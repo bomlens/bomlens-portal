@@ -71,6 +71,7 @@ from core.config import (
     security_check_ingest_lock_timeout_seconds,
     security_check_ingest_max_attempts,
     security_check_rules_max,
+    security_finding_states_enabled,
 )
 from core.db import sync_session_scope
 from integrations.sarif import (
@@ -92,6 +93,7 @@ from models import (
 )
 from models.security_check_vocab import BASELINE_INELIGIBLE_API_REASONS
 from services import security_check_files as files
+from services import security_finding_ingest as finding_states
 
 log = structlog.get_logger("security_check.ingest")
 
@@ -600,7 +602,9 @@ def persist_results(
     """Replace this run's occurrences and fold them into the finding layer.
 
     The caller holds the judgment lock. A finding that already counted this run
-    (it is being processed again) does not count it twice.
+    (it is being processed again) does not count it twice. ``eligible`` decides
+    whether the baseline observation columns move: the run's eligibility, or
+    with stage 2a states on, whether it becomes its unit's current run (R3).
     """
     counted_before = set(
         session.execute(
@@ -682,7 +686,18 @@ def _complete(
     eligible = not reasons
 
     acquire_judgment_lock(session, run.project_id, run.check_type)
-    persist_results(session, run, document.results, eligible=eligible)
+    # Stage 2a (unit 2a-05), read once so the whole run sees one answer.
+    plan = (
+        finding_states.plan_run(
+            session, run, tool_family=document.run.tool_family, eligible=eligible
+        )
+        if security_finding_states_enabled()
+        else None
+    )
+    # R3: with states on, only a run that becomes its unit's current baseline
+    # run moves the baseline observation columns.
+    observes_baseline = plan.observes_baseline if plan is not None else eligible
+    persist_results(session, run, document.results, eligible=observes_baseline)
 
     previous = run.processing_status
     # With the dictionary the normalizer built: a plain ``None`` in a JSONB
@@ -699,8 +714,17 @@ def _complete(
         document_path=document_path,
         cleaned_document_sha256=cleaned_document_sha256,
     )
+    judged = finding_states.apply_run(session, run, plan) if plan is not None else None
     _add_audit(session, run, previous_status=previous)
     session.commit()
+    if judged is not None:
+        log.info(
+            "security_check.ingest.judged",
+            run_id=str(run.id),
+            project_id=str(run.project_id),
+            check_type=run.check_type,
+            **judged.as_log(),
+        )
     log.info(
         "security_check.ingest.completed",
         run_id=str(run.id),
