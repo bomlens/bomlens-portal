@@ -894,6 +894,35 @@ def test_every_approvable_status_is_a_real_finding_status() -> None:
     assert APPROVABLE_STATUSES <= set(ALL_STATUSES)
 
 
+def test_finding_statuses_match_the_shared_fixture() -> None:
+    """The stored finding-status enum vs the list every screen labels.
+
+    The frontend labels a status in more than one namespace (the findings
+    table, the approval queue, the policy editor) and asserts each against
+    ``tests/contracts/vuln-finding-statuses.json``. A status added here but not
+    to the fixture would leave those checks green while the screens render a
+    raw key. The service's transition table is held to the same set, so a
+    status the enum stores is one the workflow can reach.
+    """
+    import json
+    from pathlib import Path
+
+    from models.scan import VULN_FINDING_STATUS_VALUES
+    from services.vulnerability_service import ALL_STATUSES
+
+    fixture = Path(__file__).resolve().parents[4] / "tests/contracts/vuln-finding-statuses.json"
+    assert fixture.is_file(), f"shared finding-status fixture missing: {fixture}"
+    statuses = json.loads(fixture.read_text(encoding="utf-8"))["statuses"]
+
+    assert list(VULN_FINDING_STATUS_VALUES) == statuses, (
+        "vuln_finding_status drifted from the shared fixture. Update "
+        "tests/contracts/vuln-finding-statuses.json AND the frontend mirror "
+        "(ALL_VULNERABILITY_STATUSES in vulnerabilityTransitions.ts, plus the "
+        "status labels in every locale namespace) together."
+    )
+    assert set(ALL_STATUSES) == set(statuses)
+
+
 def test_approval_failure_reasons_match_the_shared_fixture() -> None:
     """The tokens the API stamps vs the list the UI can translate.
 

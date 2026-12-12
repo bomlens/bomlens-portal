@@ -146,8 +146,8 @@
       "status": {
         "not_affected": "영향 없음",
         "false_positive": "오탐",
-        "fixed": "해결됨",
-        "suppressed": "예외 처리"
+        "fixed": "수정됨",
+        "suppressed": "억제됨"
       },
       "override": "이 팀의 동의 필요 상태를 직접 정합니다"
     },

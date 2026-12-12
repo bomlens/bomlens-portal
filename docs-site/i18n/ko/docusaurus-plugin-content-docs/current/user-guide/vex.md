@@ -51,7 +51,7 @@ enum(임의의 분석가 서술로는 추론할 수 없는 정확한 법적 의�
 | **신규** | `under_investigation` | `in_triage` |
 | **분석 중** | `under_investigation` | `in_triage` |
 | **악용 가능** | `affected` | `exploitable` |
-| **해당 없음** | `not_affected` | `not_affected` |
+| **영향 없음** | `not_affected` | `not_affected` |
 | **오탐** | `not_affected` | `false_positive` |
 | **억제됨** | `not_affected` | `not_affected` |
 | **수정됨** | `fixed` | `resolved` |
@@ -110,7 +110,7 @@ VEX 문서 다운로드는 `developer` 이상이 필요합니다. 크로스팀 �
 
 대표적 사용 사례:
 
-- 벤더나 상위 메인테이너가 특정 CVE를 자신의 패키지에서 **해당 없음(not affected)**
+- 벤더나 상위 메인테이너가 특정 CVE를 자신의 패키지에서 **영향 없음(not affected)**
   으로 선언한 VEX 문서를 발행하면, 수동 재분류 대신 그 문서를 import.
 - VEX 문서를 export해 다른 도구에서 편집한 뒤 결정을 포털로 되돌리기.
 - CI 단계에서 생성한 VEX 문서를 다음 동기화 때 소비하기.
@@ -135,7 +135,7 @@ import는 각 VEX 상태를 하나의 정규 포털 상태로 역매핑합니다
 
 | OpenVEX `status` | CycloneDX `analysis.state` | 포털 상태 |
 |---|---|---|
-| `not_affected` | `not_affected` | **해당 없음** |
+| `not_affected` | `not_affected` | **영향 없음** |
 | — | `false_positive` | **오탐** |
 | `affected` | `exploitable` | **악용 가능** |
 | `fixed` | `resolved` | **수정됨** |
