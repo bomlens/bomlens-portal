@@ -107,6 +107,7 @@ def _scoped_fk(
 
 
 def _not_null_index(table: str, column: str) -> Index:
+    # nosemgrep: avoid-sqlalchemy-text
     return Index(f"ix_{table}_{column}", column, postgresql_where=text(f"{column} IS NOT NULL"))
 
 

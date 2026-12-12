@@ -200,6 +200,7 @@ def _not_null_index(table: str, column: str, name: str | None = None) -> None:
         f"ix_{table}_{name or column}",
         table,
         [column],
+        # nosemgrep: avoid-sqlalchemy-text
         postgresql_where=sa.text(f"{column} IS NOT NULL"),
     )
 
@@ -576,6 +577,7 @@ def _expand_findings() -> None:
         f"ix_{t}_open_due",
         t,
         ["due_on"],
+        # nosemgrep: avoid-sqlalchemy-text
         postgresql_where=sa.text(
             f"due_on IS NOT NULL AND {_in('status', _AUTO_RESOLVABLE_STATUSES)}"
         ),

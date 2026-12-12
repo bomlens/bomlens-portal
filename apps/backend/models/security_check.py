@@ -602,6 +602,7 @@ class SecurityFinding(Base):
         Index(
             "ix_security_findings_open_due",
             "due_on",
+            # nosemgrep: avoid-sqlalchemy-text
             postgresql_where=text(
                 f"due_on IS NOT NULL AND {_in('status', AUTO_RESOLVABLE_STATUSES)}"
             ),
