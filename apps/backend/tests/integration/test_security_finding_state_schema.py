@@ -608,7 +608,7 @@ INVARIANTS: list[tuple[str, Callable[[World], object]]] = [
     ("ck_finding_exceptions_text_not_blank", lambda w: w.exception(rule_id=" ")),
     (
         "ck_finding_exceptions_approval_fields",
-        lambda w: w.exception(status="approved"),
+        lambda w: w.exception(status="approved", approver_user_id=w.other_user.id),
     ),
     (
         "ck_finding_exceptions_approval_fields",
@@ -618,9 +618,21 @@ INVARIANTS: list[tuple[str, Callable[[World], object]]] = [
         "ck_finding_exceptions_approval_fields",
         lambda w: w.exception(approver_user_id=w.other_user.id),
     ),
+    # Revoked, so the approval trigger (which fires first, on approval) stays
+    # out of the way and the CHECK is what refuses it.
     (
         "ck_finding_exceptions_not_self_approved",
-        lambda w: w.exception(status="approved", approved_at=_NOW, approver_user_id=w.user.id),
+        lambda w: w.exception(
+            status="revoked",
+            approved_at=_NOW,
+            approver_user_id=w.user.id,
+            closed_at=_NOW,
+            revoke_reason="Withdrawn",
+        ),
+    ),
+    (
+        "ck_finding_exceptions_target_not_requester",
+        lambda w: w.exception(approval_target_user_id=w.user.id),
     ),
     (
         "ck_finding_exceptions_closed_fields",
@@ -729,17 +741,7 @@ def test_valid_shapes_the_invariants_allow(world: World) -> None:
             scope_kind="path_pattern", path_pattern="tests/**", rule_id=None, check_type=None
         ),
     )
-    # The same person may not approve their own request, but a deleted
-    # requester (NULL) does not make an approval invalid.
-    _accepts(
-        world,
-        lambda: world.exception(
-            status="approved",
-            approved_at=_NOW,
-            approver_user_id=world.user.id,
-            requested_by_user_id=None,
-        ),
-    )
+    _accepts(world, lambda: world.exception(approval_target_user_id=world.other_user.id))
     # An unapproved request may expire.
     _accepts(world, lambda: world.exception(status="expired", closed_at=_NOW))
     _accepts(world, lambda: world.approval(security_finding_id=world.finding()))
@@ -943,14 +945,14 @@ def test_targets_do_not_block_the_retention_delete_of_a_finding(world: World) ->
     world.s.commit()
     world.s.execute(sa.delete(SecurityCheckRun).where(SecurityCheckRun.id == run))
     world.s.commit()
-    assert (
-        world.s.execute(
-            sa.select(SecurityFindingTarget.evidence_run_id).where(
-                SecurityFindingTarget.id == target
-            )
-        ).scalar_one()
-        is None
-    )
+    # SET NULL (evidence_run_id): the tenant copies stay.
+    assert world.s.execute(
+        sa.select(
+            SecurityFindingTarget.evidence_run_id,
+            SecurityFindingTarget.project_id,
+            SecurityFindingTarget.check_type,
+        ).where(SecurityFindingTarget.id == target)
+    ).one() == (None, world.project.id, "sast")
     world.s.execute(sa.delete(SecurityFinding).where(SecurityFinding.id == finding))
     world.s.commit()
     assert _count(world.s, "security_finding_targets", id=target) == 0
@@ -971,24 +973,23 @@ def test_deleting_an_unreferenced_exception_clears_active_exception(world: World
 
 
 def test_deleting_a_user_keeps_every_record(world: World) -> None:
-    user = world.make_user()
+    user, target = world.make_user(), world.make_user()
     finding = world.finding(assignee_user_id=user.id, analyst_user_id=user.id)
-    exception = world.exception(requested_by_user_id=user.id, approval_target_user_id=user.id)
+    exception = world.exception(requested_by_user_id=user.id, approval_target_user_id=target.id)
     hold = world.hold(status="released", decided_at=_NOW, decided_by_user_id=user.id)
     world.s.commit()
-    world.s.execute(sa.delete(User).where(User.id == user.id))
+    world.s.execute(sa.delete(User).where(User.id.in_([user.id, target.id])))
     world.s.commit()
     assert world.s.execute(
         sa.select(SecurityFinding.assignee_user_id, SecurityFinding.analyst_user_id).where(
             SecurityFinding.id == finding
         )
     ).one() == (None, None)
-    assert (
-        world.s.execute(
-            sa.select(FindingException.requested_by_user_id).where(FindingException.id == exception)
-        ).scalar_one()
-        is None
-    )
+    assert world.s.execute(
+        sa.select(
+            FindingException.requested_by_user_id, FindingException.approval_target_user_id
+        ).where(FindingException.id == exception)
+    ).one() == (None, None)
     assert (
         world.s.execute(
             sa.select(SecurityFindingHold.decided_by_user_id).where(SecurityFindingHold.id == hold)
@@ -1173,3 +1174,222 @@ def test_upgrade_keeps_existing_rows_valid(
             )
         ).scalar_one()
         assert validated is True
+
+
+# ---------------------------------------------------------------------------
+# Review fixes: approval guard, active exception scope, scoped target FKs
+# ---------------------------------------------------------------------------
+
+_GUARD = "trg_finding_exceptions_approval_guard"
+_SCOPE = "trg_security_findings_active_exception_scope"
+
+
+def _approved(w: World, **over: Any) -> dict[str, Any]:
+    row: dict[str, Any] = {
+        "status": "approved",
+        "approved_at": _NOW,
+        "approver_user_id": w.other_user.id,
+    }
+    row.update(over)
+    return row
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"requested_by_user_id": None},
+        {"approver_user_id": None},
+        {"approver_user_id": "requester"},
+    ],
+    ids=["no-requester", "no-approver", "self"],
+)
+def test_insert_as_approved_needs_two_different_people(world: World, over: dict[str, Any]) -> None:
+    if over.get("approver_user_id") == "requester":
+        over = {"approver_user_id": world.user.id}
+    _violates(world, _GUARD, lambda: world.exception(**_approved(world, **over)))
+
+
+def test_insert_as_approved_by_another_person_is_accepted(world: World) -> None:
+    _accepts(world, lambda: world.exception(**_approved(world)))
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"approver_user_id": None},
+        {"approver_user_id": "requester"},
+        {"requested_by_user_id": None, "approver_user_id": "other"},
+    ],
+    ids=["no-approver", "self", "no-requester"],
+)
+def test_transition_to_approved_needs_two_different_people(
+    world: World, values: dict[str, Any]
+) -> None:
+    exception = world.exception()
+    world.s.commit()
+    people = {"requester": world.user.id, "other": world.other_user.id}
+    values = {k: people.get(v, v) if isinstance(v, str) else v for k, v in values.items()}
+    _violates(
+        world,
+        _GUARD,
+        lambda: world.s.execute(
+            sa.update(FindingException)
+            .where(FindingException.id == exception)
+            .values(status="approved", approved_at=_NOW, **values)
+        ),
+    )
+
+
+def test_repointing_the_approver_of_an_approved_row_to_the_requester_is_refused(
+    world: World,
+) -> None:
+    exception = world.exception(**_approved(world))
+    world.s.commit()
+    # The CHECK would also refuse this; the trigger fires first (BEFORE).
+    _violates(
+        world,
+        _GUARD,
+        lambda: world.s.execute(
+            sa.update(FindingException)
+            .where(FindingException.id == exception)
+            .values(approver_user_id=world.user.id)
+        ),
+    )
+
+
+def test_user_deletion_after_approval_keeps_the_row(world: World) -> None:
+    requester, approver = world.make_user(), world.make_user()
+    exception = world.exception(
+        **_approved(world, requested_by_user_id=requester.id, approver_user_id=approver.id)
+    )
+    world.s.commit()
+    world.s.execute(sa.delete(User).where(User.id.in_([requester.id, approver.id])))
+    world.s.commit()
+    row = world.s.execute(
+        sa.select(
+            FindingException.status,
+            FindingException.requested_by_user_id,
+            FindingException.approver_user_id,
+        ).where(FindingException.id == exception)
+    ).one()
+    assert tuple(row) == ("approved", None, None)
+    # A later unrelated update of the same row still passes.
+    world.s.execute(
+        sa.update(FindingException).where(FindingException.id == exception).values(pauses_sla=True)
+    )
+    world.s.commit()
+
+
+def _group(w: World, parent: uuid.UUID | None) -> uuid.UUID:
+    suffix = uuid.uuid4().hex[:8]
+    group = Team(
+        organization_id=w.org.id, name=f"G {suffix}", slug=f"g-{suffix}", parent_group_id=parent
+    )
+    w.s.add(group)
+    w.s.flush()
+    return group.id
+
+
+def _project_in(w: World, group_id: uuid.UUID) -> uuid.UUID:
+    suffix = uuid.uuid4().hex[:8]
+    project = Project(team_id=group_id, name=f"P {suffix}", slug=f"p-{suffix}", visibility="team")
+    w.s.add(project)
+    w.s.flush()
+    return project.id
+
+
+def _set_active(w: World, finding: uuid.UUID, exception: uuid.UUID) -> None:
+    w.s.execute(
+        sa.update(SecurityFinding)
+        .where(SecurityFinding.id == finding)
+        .values(active_exception_id=exception)
+    )
+
+
+def _group_rule(w: World, group_id: uuid.UUID, **over: Any) -> uuid.UUID:
+    return w.exception(scope_kind="group_rule", project_id=None, group_id=group_id, **over)
+
+
+def test_active_exception_of_the_same_project_is_accepted(world: World) -> None:
+    finding = world.finding()
+    _accepts(world, lambda: _set_active(world, finding, world.exception()))
+    _accepts(
+        world,
+        lambda: world.finding(active_exception_id=world.exception()),
+    )
+
+
+def test_active_exception_of_another_project_is_refused(world: World) -> None:
+    finding = world.finding()
+    other = world.exception(project_id=world.other_project.id)
+    _violates(world, _SCOPE, lambda: _set_active(world, finding, other))
+    other = world.exception(project_id=world.other_project.id)
+    _violates(world, _SCOPE, lambda: world.finding(active_exception_id=other))
+
+
+def test_group_rule_of_the_project_group_or_an_ancestor_is_accepted(world: World) -> None:
+    child = _group(world, world.group.id)
+    grandchild = _group(world, child)
+    project = _project_in(world, grandchild)
+    finding = world.finding(project_id=project)
+    for group in (grandchild, child, world.group.id):
+        _set_active(world, finding, _group_rule(world, group))
+        world.s.flush()
+    world.s.rollback()
+
+
+@pytest.mark.parametrize("where", ["descendant", "sibling", "other-root"])
+def test_group_rule_outside_the_project_tree_is_refused(world: World, where: str) -> None:
+    child = _group(world, world.group.id)
+    project = _project_in(world, child)
+    finding = world.finding(project_id=project)
+    group = {
+        "descendant": lambda: _group(world, child),
+        "sibling": lambda: _group(world, world.group.id),
+        "other-root": lambda: _group(world, None),
+    }[where]()
+    exception = _group_rule(world, group)
+    _violates(world, _SCOPE, lambda: _set_active(world, finding, exception))
+
+
+def test_active_exception_of_another_gate_is_refused(world: World) -> None:
+    finding = world.finding()
+    exception = world.exception(check_type="iac")
+    _violates(world, _SCOPE, lambda: _set_active(world, finding, exception))
+
+
+def test_finding_scope_exception_covers_only_its_finding(world: World) -> None:
+    first, second = world.finding(), world.finding()
+    exception = world.exception(scope_kind="finding", rule_id=None, security_finding_id=first)
+    world.s.commit()
+    _accepts(world, lambda: _set_active(world, first, exception))
+    _violates(world, _SCOPE, lambda: _set_active(world, second, exception))
+
+
+def test_target_hold_must_be_of_the_same_unit(world: World) -> None:
+    hold = world.hold(unit_id=world.unit())
+    _violates(
+        world,
+        "fk_security_finding_targets_hold",
+        lambda: world.target(unit_id=world.unit(), state="held", hold_reason="drop", hold_id=hold),
+    )
+
+
+def test_target_evidence_run_must_be_of_the_same_project(world: World) -> None:
+    run = world.run(project_id=world.other_project.id)
+    _violates(
+        world,
+        "fk_security_finding_targets_evidence_run",
+        lambda: world.target(evidence_run_id=run),
+    )
+
+
+def test_evidence_run_fk_clears_only_its_own_column(sync_session: Session) -> None:
+    definition = sync_session.execute(
+        sa.text(
+            "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+            "WHERE conname = 'fk_security_finding_targets_evidence_run'"
+        )
+    ).scalar_one()
+    assert "(evidence_run_id, project_id, check_type)" in definition
+    assert definition.endswith("ON DELETE SET NULL (evidence_run_id)"), definition

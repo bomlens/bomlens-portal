@@ -26,7 +26,14 @@ What:
     (present, absent, held).
   - ``security_finding_holds``: a batch of resolutions held for a person.
   - ``finding_exceptions``: risk acceptance with scope, approver and a
-    mandatory expiry date. Never deleted by the application.
+    mandatory expiry date. Retention never deletes one; it goes only with
+    its project or group (CASCADE), and the application archives projects
+    rather than deleting them. A trigger refuses an approval without two
+    different people, and the approval target may not be the requester.
+  - Triggers on ``security_findings``: ``active_exception_id`` must name an
+    exception of the finding's project, or a group rule of the project's
+    group or one of its ancestors, of the same gate, and a finding-scope
+    exception only for that finding.
   - ``transition_approvals``: ``finding_id`` becomes nullable and the row
     names exactly one subject among ``finding_id``, ``security_finding_id``,
     ``hold_id`` and ``exception_id``, with one open request per subject.
@@ -46,9 +53,12 @@ Notes:
     (ISO/IEC 18974 4.3.2.2), so every new FK from ``transition_approvals``
     and ``finding_exceptions`` to a finding, a hold or an exception is
     ``RESTRICT``, as are the FKs that keep a hold's run and unit and a unit's
-    current and previous current run. Deleting a project or a group still
-    removes everything in one statement: PostgreSQL checks ``RESTRICT`` after
-    the cascades of that statement have run. Nothing references these rows
+    current and previous current run. ``RESTRICT`` is checked immediately
+    for each deleted row; unlike ``NO ACTION`` it cannot be deferred.
+    Deleting a project or an organization still succeeds, because the
+    referencing rows are removed by the cascades of the same statement;
+    ``tests/integration/test_security_finding_state_schema.py`` pins both,
+    measured on PostgreSQL 16 and run on 17 in CI. Nothing references these rows
     yet, so the retention task is unaffected today; unit 2a-03 teaches it to
     leave referenced rows alone before anything writes them.
   - A ``transition_approvals`` row has no project column and is removed with
@@ -57,8 +67,10 @@ Notes:
     instead of deleting them.
   - ``reopened_count`` is NOT NULL with a constant default: PostgreSQL 11+
     adds it without rewriting the table. Every other new column of
-    ``security_findings`` is nullable. The new CHECKs and FKs on it read the
-    table once, and every row passes because the new columns are NULL.
+    ``security_findings`` is nullable. Validating the new CHECKs and FKs
+    reads the table once under an ACCESS EXCLUSIVE lock, so writes to it wait
+    for a time proportional to its size; every row passes because the new
+    columns are NULL.
   - The new tables are empty and nothing writes them until
     ``SECURITY_FINDING_STATES_ENABLED`` is turned on by a later unit.
   - Vocabularies are written out below and frozen with this revision. The
@@ -305,7 +317,11 @@ def _create_holds() -> None:
         # A run holds at most one batch per reason in a unit. Leads with
         # unit_id, so it also serves the unit FK.
         sa.UniqueConstraint("unit_id", "run_id", "reason", name=f"uq_{t}_unit_run_reason"),
-        sa.UniqueConstraint("id", "project_id", "check_type", name=f"uq_{t}_id_project_check_type"),
+        # The composite FK from targets points here, so a target can only
+        # name a hold of its own unit, project and gate.
+        sa.UniqueConstraint(
+            "id", "unit_id", "project_id", "check_type", name=f"uq_{t}_id_unit_project_check_type"
+        ),
     )
     op.create_index(f"ix_{t}_run_id", t, ["run_id"])
     # Holds of a project and gate, newest last; serves the projects FK.
@@ -326,11 +342,16 @@ def _create_targets() -> None:
         sa.Column("state", sa.String(16), nullable=False),
         sa.Column("hold_reason", sa.String(32), nullable=True),
         _uuid("hold_id", nullable=True),
-        _fk("evidence_run_id", "security_check_runs.id", "SET NULL", nullable=True),
+        _uuid("evidence_run_id", nullable=True),
         _ts("changed_at"),
         _scoped_fk(t, "finding", "finding_id", _FINDINGS, "CASCADE"),
         _scoped_fk(t, "unit", "unit_id", _UNITS, "CASCADE"),
-        _scoped_fk(t, "hold", "hold_id", _HOLDS, "RESTRICT"),
+        sa.ForeignKeyConstraint(
+            ["hold_id", "unit_id", "project_id", "check_type"],
+            [f"{_HOLDS}.id", f"{_HOLDS}.unit_id", f"{_HOLDS}.project_id", f"{_HOLDS}.check_type"],
+            ondelete="RESTRICT",
+            name=f"fk_{t}_hold",
+        ),
         sa.CheckConstraint(_in("check_type", _CHECK_TYPES), name=f"ck_{t}_check_type"),
         sa.CheckConstraint(_in("state", _TARGET_STATES), name=f"ck_{t}_state"),
         sa.CheckConstraint(_nullable_in("hold_reason", _HOLD_REASONS), name=f"ck_{t}_hold_reason"),
@@ -345,6 +366,16 @@ def _create_targets() -> None:
     # Findings of a unit by state; leads with unit_id for the unit FK.
     op.create_index(f"ix_{t}_unit_state", t, ["unit_id", "state"])
     _not_null_index(t, "hold_id")
+    # Scoped to the project and gate like the other run FKs. SET NULL with a
+    # column list (PostgreSQL 15+) clears only evidence_run_id; a plain SET
+    # NULL would clear project_id and check_type too. SQLAlchemy cannot emit
+    # the column list, hence the literal SQL.
+    op.execute(
+        f"ALTER TABLE {t} ADD CONSTRAINT fk_{t}_evidence_run "
+        "FOREIGN KEY (evidence_run_id, project_id, check_type) "
+        "REFERENCES security_check_runs (id, project_id, check_type) "
+        "ON DELETE SET NULL (evidence_run_id)"
+    )
     # The retention task deletes old runs; SET NULL needs to find the rows.
     _not_null_index(t, "evidence_run_id")
 
@@ -426,6 +457,11 @@ def _create_exceptions() -> None:
             "approver_user_id IS NULL OR requested_by_user_id IS NULL "
             "OR approver_user_id <> requested_by_user_id",
             name=f"ck_{t}_not_self_approved",
+        ),
+        sa.CheckConstraint(
+            "approval_target_user_id IS NULL OR requested_by_user_id IS NULL "
+            "OR approval_target_user_id <> requested_by_user_id",
+            name=f"ck_{t}_target_not_requester",
         ),
         sa.CheckConstraint(
             f"(status IN {_list(closed)}) = (closed_at IS NOT NULL) "
@@ -549,6 +585,111 @@ def _expand_findings() -> None:
     _not_null_index(t, "active_exception_id")
 
 
+# The CHECKs above allow NULL users so that a later user deletion (SET NULL)
+# does not invalidate a decided row. That leaves a gap at the moment of
+# approval: a row could be written as approved with no requester or no
+# approver, and the not-self-approved CHECK would pass. This trigger closes it
+# for the write that approves, and for a write that re-points the approver or
+# requester of an approved row to another person. A SET NULL changes neither
+# to a non-NULL value and passes.
+_EXCEPTION_APPROVAL_GUARD = """
+CREATE FUNCTION finding_exceptions_guard_approval()
+RETURNS trigger AS $$
+BEGIN
+  IF NEW.status = 'approved' AND (
+       TG_OP = 'INSERT'
+       OR OLD.status IS DISTINCT FROM 'approved'
+       OR (NEW.approver_user_id IS NOT NULL
+           AND NEW.approver_user_id IS DISTINCT FROM OLD.approver_user_id)
+       OR (NEW.requested_by_user_id IS NOT NULL
+           AND NEW.requested_by_user_id IS DISTINCT FROM OLD.requested_by_user_id)
+     ) THEN
+    IF NEW.requested_by_user_id IS NULL
+       OR NEW.approver_user_id IS NULL
+       OR NEW.approver_user_id = NEW.requested_by_user_id THEN
+      RAISE EXCEPTION 'an exception is approved by someone other than its requester'
+        USING ERRCODE = 'check_violation',
+              TABLE = 'finding_exceptions',
+              CONSTRAINT = 'trg_finding_exceptions_approval_guard';
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp;
+
+CREATE TRIGGER trg_finding_exceptions_approval_guard
+  BEFORE INSERT OR UPDATE ON finding_exceptions
+  FOR EACH ROW EXECUTE FUNCTION finding_exceptions_guard_approval();
+"""
+
+# ``active_exception_id`` is a plain FK because a group rule has no project to
+# compose with. This keeps the tenant boundary: the exception belongs to the
+# finding's project, or is a group rule of the project's group or one of its
+# ancestors (``groups.path`` holds the ancestor ids, 0091). It also refuses an
+# exception of another gate and a finding-scope exception of another finding.
+# Checked when the column is written; moving a project to another group later
+# does not re-check rows already pointing at a group rule.
+_ACTIVE_EXCEPTION_SCOPE = """
+CREATE FUNCTION security_findings_check_active_exception()
+RETURNS trigger AS $$
+DECLARE
+  e record;
+  project_group uuid;
+  ancestors uuid[];
+BEGIN
+  SELECT x.project_id, x.group_id, x.check_type, x.scope_kind, x.security_finding_id
+    INTO e
+    FROM public.finding_exceptions x
+   WHERE x.id = NEW.active_exception_id;
+  IF NOT FOUND THEN
+    RETURN NULL;  -- the FK reports a missing row
+  END IF;
+  IF e.project_id IS NOT NULL THEN
+    IF e.project_id <> NEW.project_id THEN
+      RAISE EXCEPTION 'active exception belongs to another project'
+        USING ERRCODE = 'check_violation', TABLE = 'security_findings',
+              CONSTRAINT = 'trg_security_findings_active_exception_scope';
+    END IF;
+  ELSE
+    SELECT g.id, g.path INTO project_group, ancestors
+      FROM public.projects p JOIN public.groups g ON g.id = p.group_id
+     WHERE p.id = NEW.project_id;
+    IF project_group IS DISTINCT FROM e.group_id
+       AND NOT (e.group_id = ANY (coalesce(ancestors, '{}'::uuid[]))) THEN
+      RAISE EXCEPTION 'active exception is a rule of a group outside the project''s tree'
+        USING ERRCODE = 'check_violation', TABLE = 'security_findings',
+              CONSTRAINT = 'trg_security_findings_active_exception_scope';
+    END IF;
+  END IF;
+  IF (e.check_type IS NOT NULL AND e.check_type <> NEW.check_type)
+     OR (e.scope_kind = 'finding' AND e.security_finding_id <> NEW.id) THEN
+    RAISE EXCEPTION 'active exception does not cover this finding'
+      USING ERRCODE = 'check_violation', TABLE = 'security_findings',
+            CONSTRAINT = 'trg_security_findings_active_exception_scope';
+  END IF;
+  RETURN NULL;
+END;
+$$ LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp;
+
+CREATE CONSTRAINT TRIGGER trg_security_findings_active_exception_scope_insert
+  AFTER INSERT ON security_findings
+  FOR EACH ROW
+  WHEN (NEW.active_exception_id IS NOT NULL)
+  EXECUTE FUNCTION security_findings_check_active_exception();
+
+CREATE CONSTRAINT TRIGGER trg_security_findings_active_exception_scope_update
+  AFTER UPDATE OF active_exception_id, project_id, check_type ON security_findings
+  FOR EACH ROW
+  WHEN (NEW.active_exception_id IS NOT NULL)
+  EXECUTE FUNCTION security_findings_check_active_exception();
+"""
+
+
+def _create_triggers() -> None:
+    op.execute(_EXCEPTION_APPROVAL_GUARD)
+    op.execute(_ACTIVE_EXCEPTION_SCOPE)
+
+
 def _generalize_approvals() -> None:
     t = _APPROVALS
     op.alter_column(t, "finding_id", existing_type=sa.UUID(as_uuid=True), nullable=True)
@@ -617,6 +758,7 @@ def upgrade() -> None:
     _create_targets()
     _create_exceptions()
     _expand_findings()
+    _create_triggers()
     _generalize_approvals()
     _grant()
 

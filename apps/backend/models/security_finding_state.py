@@ -24,10 +24,16 @@ behind:
 Delete rules. Holds, exceptions and approvals are evidence of what was
 decided, so every FK that points at one of them, or at a finding from an
 approval or an exception, is ``RESTRICT``; so are the FKs that keep a hold's
-run and a unit's current and previous current run. A project or group
-deletion removes everything in one statement, because PostgreSQL checks
-``RESTRICT`` after the cascades of the statement. The retention task must
-leave referenced rows alone (unit 2a-03).
+run and a unit's current and previous current run. ``RESTRICT`` is checked
+immediately for each deleted row and cannot be deferred. Deleting a project
+or an organization still succeeds because the referencing rows are removed
+by the cascades of the same statement (pinned by
+``tests/integration/test_security_finding_state_schema.py``). The retention
+task must leave referenced rows alone (unit 2a-03).
+
+Two triggers (0105) cover what a CHECK cannot: an exception is approved only
+by a person other than a known requester, and ``active_exception_id`` names
+an exception of the finding's project, gate and tree of groups.
 
 Tenancy. Every table carries ``project_id`` (exceptions: ``project_id`` or
 ``group_id``) and ``check_type``; composite FKs to the parent's
@@ -303,9 +309,14 @@ class SecurityFindingHold(Base):
         UniqueConstraint(
             "unit_id", "run_id", "reason", name="uq_security_finding_holds_unit_run_reason"
         ),
-        # The composite FK from targets points here.
+        # The composite FK from targets points here, so a target can only
+        # name a hold of its own unit.
         UniqueConstraint(
-            "id", "project_id", "check_type", name="uq_security_finding_holds_id_project_check_type"
+            "id",
+            "unit_id",
+            "project_id",
+            "check_type",
+            name="uq_security_finding_holds_id_unit_project_check_type",
         ),
         Index("ix_security_finding_holds_run_id", "run_id"),
         # Leads with project_id, so it also serves the projects FK.
@@ -337,10 +348,11 @@ class SecurityFindingTarget(Base):
     #: The hold batch a held resolution belongs to, when there is one.
     hold_id: Mapped[uuid.UUID | None] = mapped_column(UUID_PK, nullable=True)
     #: The baseline run that set ``state``. Informational, so retention may
-    #: remove the run.
-    evidence_run_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID_PK, ForeignKey("security_check_runs.id", ondelete="SET NULL"), nullable=True
-    )
+    #: remove the run. The FK is scoped to the project and gate and is
+    #: ``ON DELETE SET NULL (evidence_run_id)`` in the database (0105), which
+    #: clears only this column; SQLAlchemy cannot express the column list,
+    #: so the model says ``SET NULL`` and never creates this table.
+    evidence_run_id: Mapped[uuid.UUID | None] = mapped_column(UUID_PK, nullable=True)
     changed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=NOW
     )
@@ -352,8 +364,23 @@ class SecurityFindingTarget(Base):
         _scoped_fk(
             "security_finding_targets", "unit", "unit_id", "security_check_units", "CASCADE"
         ),
+        ForeignKeyConstraint(
+            ["hold_id", "unit_id", "project_id", "check_type"],
+            [
+                "security_finding_holds.id",
+                "security_finding_holds.unit_id",
+                "security_finding_holds.project_id",
+                "security_finding_holds.check_type",
+            ],
+            ondelete="RESTRICT",
+            name="fk_security_finding_targets_hold",
+        ),
         _scoped_fk(
-            "security_finding_targets", "hold", "hold_id", "security_finding_holds", "RESTRICT"
+            "security_finding_targets",
+            "evidence_run",
+            "evidence_run_id",
+            "security_check_runs",
+            "SET NULL",
         ),
         CheckConstraint(
             _in("check_type", CHECK_TYPE_VALUES), name="ck_security_finding_targets_check_type"
@@ -391,7 +418,9 @@ class FindingException(Base):
     (optionally narrowed to a gate and a rule); a rule in a group. The scope
     CHECKs pin which of ``project_id``, ``group_id``, ``security_finding_id``,
     ``check_type``, ``rule_id`` and ``path_pattern`` each scope fills.
-    Never deleted by the application (D2-7); the expiry date is required.
+    Retention never deletes one (D2-7); it goes only with its project or
+    group (CASCADE), and the application archives projects rather than
+    deleting them. The expiry date is required.
     """
 
     __tablename__ = "finding_exceptions"
@@ -506,6 +535,11 @@ class FindingException(Base):
             "approver_user_id IS NULL OR requested_by_user_id IS NULL "
             "OR approver_user_id <> requested_by_user_id",
             name="ck_finding_exceptions_not_self_approved",
+        ),
+        CheckConstraint(
+            "approval_target_user_id IS NULL OR requested_by_user_id IS NULL "
+            "OR approval_target_user_id <> requested_by_user_id",
+            name="ck_finding_exceptions_target_not_requester",
         ),
         CheckConstraint(
             f"(status IN {sql_in_list(EXCEPTION_CLOSED_STATUSES)}) = (closed_at IS NOT NULL) "
