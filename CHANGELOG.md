@@ -58,6 +58,18 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   open holds of each project and gate in one alert, again every seven days
   while any stays open. With the
   flag off, processing is unchanged and both do nothing.
+- With `SECURITY_FINDING_STATES_ENABLED` on (still unsupported), a task every
+  fifteen minutes gives findings recorded before the flag their first state,
+  one project and gate at a time, and then hands the pair to processing. A
+  finding the current baseline run still shows opens, with its SLA starting
+  no earlier than this calculation. One no current run shows is fixed only
+  when the run that last showed it still exists, its scan target is still
+  active and the next run's rule listing confirms the absence; otherwise it
+  stays open and waits in a hold for a person. Secrets open, and the baseline
+  observation columns are recomputed from the runs that became current. Each
+  change gets one audit row, and running it again changes nothing.
+  `python -m scripts.security_finding_initial_calc` runs the same calculation
+  at once.
 
 ## [0.28.0] - 2026-12-12
 

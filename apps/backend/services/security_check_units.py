@@ -58,10 +58,15 @@ class UnitSelection:
     last_received_at: datetime
 
 
-def _replay(ordered: Sequence[BaselineRun]) -> tuple[BaselineRun, set[uuid.UUID]]:
+def _replay(
+    ordered: Sequence[BaselineRun], takeovers: list[uuid.UUID] | None = None
+) -> tuple[BaselineRun, set[uuid.UUID]]:
     """The current run after ``ordered`` (arrival order), and for each refused
-    old commit the earlier run that shows it is old."""
+    old commit the earlier run that shows it is old. ``takeovers``, when
+    given, receives each run that became current on arrival, in order."""
     current = ordered[0]
+    if takeovers is not None:
+        takeovers.append(current.id)
     # Per commit, the runs seen so far in order-key order.
     seen: dict[str, list[tuple[tuple[datetime, datetime, uuid.UUID], uuid.UUID]]] = {}
     witnesses: set[uuid.UUID] = set()
@@ -75,6 +80,8 @@ def _replay(ordered: Sequence[BaselineRun]) -> tuple[BaselineRun, set[uuid.UUID]
                 witnesses.add(same[behind - 1][1])
             else:
                 current = run
+                if takeovers is not None:
+                    takeovers.append(run.id)
         if run.commit_sha is not None:
             insort(seen.setdefault(run.commit_sha, []), (run.order_key, run.id))
     return current, witnesses
@@ -101,6 +108,15 @@ def select_current(runs: Sequence[BaselineRun]) -> UnitSelection:
         frozenset({current.id, newest.id, *witnesses}),
         ordered[-1].received_at,
     )
+
+
+def current_making(runs: Sequence[BaselineRun]) -> list[uuid.UUID]:
+    """The runs that became the unit's current run when they arrived, in
+    arrival order; the current run is the last. Stage 2a counts only their
+    observations as baseline evidence (R3)."""
+    takeovers: list[uuid.UUID] = []
+    _replay(_arrival(runs), takeovers)
+    return takeovers
 
 
 def removable(runs: Sequence[BaselineRun], candidates: set[uuid.UUID]) -> set[uuid.UUID]:
@@ -165,6 +181,7 @@ __all__ = [
     "WARNING_TOO_MANY",
     "BaselineRun",
     "UnitSelection",
+    "current_making",
     "is_active",
     "removable",
     "select_current",

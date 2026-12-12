@@ -48,7 +48,7 @@ API's audit listener is installed records nothing twice.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
@@ -176,7 +176,9 @@ def _unit_prior_runs(
     return tuple(BaselineRun(*row) for row in rows)
 
 
-def _flag_set(session: Session, project_id: uuid.UUID, check_type: str) -> bool:
+def flag_set(session: Session, project_id: uuid.UUID, check_type: str) -> bool:
+    """Whether the pair's first state calculation is done (R1). Read it under
+    the judgment lock."""
     state = SecurityCheckJudgmentState
     return (
         session.execute(
@@ -223,7 +225,7 @@ def plan_run(
     baseline = _baseline_run(run)
     prior = _unit_prior_runs(session, run, tool_family) if eligible else ()
     current = eligible and judgment.becomes_current(prior, baseline)
-    flag = _flag_set(session, run.project_id, run.check_type)
+    flag = flag_set(session, run.project_id, run.check_type)
     history = False if flag else _has_baseline_history(session, run)
     return UnitPlan(
         tool_family=tool_family,
@@ -288,26 +290,35 @@ def _finding_rows(
                 finding.check_type == check_type,
             )
         ).scalars():
-            is_secret = row.check_type == SECRET_CHECK_TYPE or row.secret_category
-            rows[row.id] = judgment.FindingRow(
-                id=row.id,
-                check_type=row.check_type,
-                rule_id=row.rule_id,
-                status=row.status,
-                first_seen_at=row.first_seen_at,
-                first_detected_at=row.first_detected_at,
-                sla_started_at=row.sla_started_at,
-                resolved_at=row.resolved_at,
-                resolution_context=row.resolution_context,
-                reopened_count=row.reopened_count,
-                is_secret=is_secret,
-                is_secondary_source=secondary and not is_secret,
-                revocation_confirmed_at=row.revocation_confirmed_at,
-                package_purl=row.package_purl,
-                package_ref=row.package_ref,
-                vulnerability_ref=row.vulnerability_ref,
-            )
+            rows[row.id] = finding_row(row, secondary=secondary)
     return rows
+
+
+def is_secret_finding(row: SecurityFinding) -> bool:
+    return row.check_type == SECRET_CHECK_TYPE or bool(row.secret_category)
+
+
+def finding_row(row: SecurityFinding, *, secondary: bool) -> judgment.FindingRow:
+    """What the judgment reads from a finding row."""
+    is_secret = is_secret_finding(row)
+    return judgment.FindingRow(
+        id=row.id,
+        check_type=row.check_type,
+        rule_id=row.rule_id,
+        status=row.status,
+        first_seen_at=row.first_seen_at,
+        first_detected_at=row.first_detected_at,
+        sla_started_at=row.sla_started_at,
+        resolved_at=row.resolved_at,
+        resolution_context=row.resolution_context,
+        reopened_count=row.reopened_count,
+        is_secret=is_secret,
+        is_secondary_source=secondary and not is_secret,
+        revocation_confirmed_at=row.revocation_confirmed_at,
+        package_purl=row.package_purl,
+        package_ref=row.package_ref,
+        vulnerability_ref=row.vulnerability_ref,
+    )
 
 
 def _unit_targets(session: Session, unit_id: uuid.UUID) -> list[judgment.TargetState]:
@@ -365,13 +376,16 @@ def _seen_in_other_active_units(
 # ---------------------------------------------------------------------------
 
 
-def _start_judgment(session: Session, run: SecurityCheckRun) -> None:
-    """R1: set the flag of a pair without baseline history."""
+def set_flag(
+    session: Session, project_id: uuid.UUID, check_type: str, at: datetime | None = None
+) -> None:
+    """R1: set the pair's flag, from now on judged live. A flag already set
+    keeps its time. ``at`` defaults to the transaction's ``now()``."""
     state = SecurityCheckJudgmentState
     statement = pg_insert(state).values(
-        project_id=run.project_id,
-        check_type=run.check_type,
-        initial_calc_completed_at=func.now(),
+        project_id=project_id,
+        check_type=check_type,
+        initial_calc_completed_at=at if at is not None else func.now(),
     )
     session.execute(
         statement.on_conflict_do_update(
@@ -736,8 +750,40 @@ def write_transitions(
     *,
     unit: SecurityCheckUnit | None,
 ) -> int:
+    """:func:`write_finding_transitions` for the transitions one run made."""
+    context = {
+        "run_id": run.id,
+        "unit_id": unit.id if unit is not None else None,
+        "scan_target": run.scan_target,
+        "scan_target_raw": run.scan_target_raw,
+        "task_id": run.ingest_task_id,
+    }
+    return write_finding_transitions(
+        session,
+        run.project_id,
+        run.check_type,
+        transitions,
+        findings,
+        audit,
+        reason="security_finding_judged",
+        context=lambda _item: context,
+    )
+
+
+def write_finding_transitions(
+    session: Session,
+    project_id: uuid.UUID,
+    check_type: str,
+    transitions: Sequence[judgment.FindingTransition],
+    findings: dict[uuid.UUID, judgment.FindingRow],
+    audit: AuditBatch,
+    *,
+    reason: str,
+    context: Callable[[judgment.FindingTransition], dict[str, Any]],
+) -> int:
     """Write every state column of each transition, ``None`` included, and one
-    audit row per transition. Raises when a row changed under the lock."""
+    audit row per transition (``reason``, plus what ``context`` returns for
+    it). Raises when a row changed under the lock."""
     if not transitions:
         return 0
     params = []
@@ -746,8 +792,8 @@ def write_transitions(
         params.append(
             {
                 "p_id": item.finding_id,
-                "p_project_id": run.project_id,
-                "p_check_type": run.check_type,
+                "p_project_id": project_id,
+                "p_check_type": check_type,
                 "p_expected": before.status,
                 "p_status": item.status,
                 "p_first_detected_at": item.first_detected_at,
@@ -762,15 +808,12 @@ def write_transitions(
             "security_findings",
             item.finding_id,
             {
-                "reason": "security_finding_judged",
+                "reason": reason,
                 "transition": item.kind,
-                "project_id": run.project_id,
-                "check_type": run.check_type,
+                "project_id": project_id,
+                "check_type": check_type,
                 "rule_id": before.rule_id,
-                "run_id": run.id,
-                "unit_id": unit.id if unit is not None else None,
-                "scan_target": run.scan_target,
-                "scan_target_raw": run.scan_target_raw,
+                **context(item),
                 "previous_status": before.status,
                 "status": item.status if item.status is not None else before.status,
                 "previous_resolved_at": before.resolved_at,
@@ -781,7 +824,6 @@ def write_transitions(
                 "reopened_count": item.reopened_count,
                 "first_detected_at": item.first_detected_at,
                 "sla_started_at": item.sla_started_at,
-                "task_id": run.ingest_task_id,
             },
         )
     written = 0
@@ -927,7 +969,8 @@ def apply_run(session: Session, run: SecurityCheckRun, plan: UnitPlan) -> Outcom
     outcome = Outcome()
     audit = AuditBatch(team_of(session, run.project_id))
     if plan.start_judgment:
-        _start_judgment(session, run)
+        # R1: a pair without baseline history.
+        set_flag(session, run.project_id, run.check_type)
         audit.add(
             "create",
             "security_check_judgment_states",
@@ -1025,10 +1068,15 @@ __all__ = [
     "UnitPlan",
     "apply_run",
     "close_emptied_holds",
+    "finding_row",
+    "flag_set",
     "is_secondary_source",
+    "is_secret_finding",
     "plan_run",
+    "set_flag",
     "team_of",
     "unit_diff",
+    "write_finding_transitions",
     "write_holds",
     "write_targets",
     "write_transitions",

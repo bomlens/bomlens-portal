@@ -203,6 +203,8 @@ _TASK_INCLUDES = [
     "tasks.security_check_alerts",
     # Stage 2a: retire verdict units without a baseline run (R2).
     "tasks.security_check_unit_retire_sweep",
+    # Stage 2a: first state calculation of pairs with history (R1).
+    "tasks.security_finding_initial_calc",
 ]
 
 # S3 (concurrency-scaling-plan-2026-08-22.md §3.2/§4, S3 row): the two queue
@@ -248,14 +250,16 @@ _ENGINE_TASK_NAMES = (
 # security check worker, the one worker that mounts the security check files.
 # That is also why the reclaim task and backup/restore are routed here: they
 # read, write and delete those files. The unit retirement sweep writes the
-# finding layer under the ingest's judgment lock; on this one-at-a-time worker
-# it never waits for that lock behind an upload of its own worker.
+# finding layer under the ingest's judgment lock, and so does the first state
+# calculation; on this one-at-a-time worker neither waits for that lock behind
+# an upload of its own worker.
 _SECURITY_CHECK_QUEUE = "trustedoss.security_check"
 _SECURITY_CHECK_TASK_NAMES = (
     "trustedoss.security_check_ingest",
     "trustedoss.security_check_reclaim",
     "trustedoss.security_check_retention",
     "trustedoss.security_check_unit_retire_sweep",
+    "trustedoss.security_finding_initial_calc",
     "trustedoss.backup.run",
     "trustedoss.backup.restore",
 )
@@ -414,6 +418,7 @@ def _build_beat_schedule() -> dict[str, dict[str, object]]:
       - ``trustedoss.security_check_retention``     : every 6 hours at :30
       - ``trustedoss.security_check_alerts``        : daily at 03:10 UTC
       - ``trustedoss.security_check_unit_retire_sweep`` : daily at 02:50 UTC
+      - ``trustedoss.security_finding_initial_calc`` : every 15 minutes
       - ``trustedoss.backup.run``                   — daily at 00:00 UTC
       - ``trustedoss.vulnerability_rematch_enqueue`` — every 6h at :15
       - ``trustedoss.kev_catalog_refresh``          — daily at 01:45 UTC
@@ -539,6 +544,16 @@ def _base_beat_schedule() -> dict[str, dict[str, object]]:
             "task": "trustedoss.security_check_unit_retire_sweep",
             "schedule": crontab(hour=2, minute=50),
             "options": {"expires": 24 * 3600},
+        },
+        # security_check (stage 2a, R1): the first state calculation of pairs
+        # with baseline history and no flag. Periodic, not once at worker
+        # start: a failed pair or a late history is finished by a later pass.
+        # One SELECT when nothing waits; a no-op while
+        # SECURITY_FINDING_STATES_ENABLED is off.
+        "security-finding-initial-calc-quarter-hourly": {
+            "task": "trustedoss.security_finding_initial_calc",
+            "schedule": _schedule(timedelta(minutes=15)),
+            "options": {"expires": 15 * 60},
         },
         # security_check: baseline keys about to stop working and unstable
         # scan_target values, to the project's group admins.
