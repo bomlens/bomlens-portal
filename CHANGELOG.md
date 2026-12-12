@@ -40,6 +40,19 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   as its current or previous current run, is kept as well; its results and
   cleaned copy follow the result retention unless the hold is still open. A
   stored retirement of a unit decides whether its runs are still protected.
+- With `SECURITY_FINDING_STATES_ENABLED` on (still unsupported), processing a
+  security check run now keeps the findings workflow up to date in the same
+  transaction: verdict units and per-unit observations, finding states
+  (opened, fixed, reopened, a person's closed status kept), holds for a
+  rule missing from the listing, a changed tool version and a sharp drop,
+  and one audit row per change with the scan target redacted. Secrets open in
+  any completed run and are never resolved automatically, and SCA or
+  container uploads to a gate the portal scans itself get no state. Only a
+  run that becomes its scan target's current baseline run moves the baseline
+  observation columns. The drop hold limits are
+  `SECURITY_CHECK_DROP_HOLD_MIN` (new, default 20) and
+  `SECURITY_CHECK_DROP_HOLD_RATIO` (new, default 0.5); both defaults are
+  estimates. With the flag off, processing is unchanged.
 
 ## [0.28.0] - 2026-12-12
 

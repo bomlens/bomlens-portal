@@ -23,15 +23,22 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from core.db import sync_session_scope
-from integrations.sarif import normalize_sarif
+from integrations.sarif import NormalizerLimits, normalize_sarif
 from models import (
     AuditLog,
     Project,
     SecurityCheckJudgmentState,
     SecurityCheckUnit,
     SecurityFinding,
+    SecurityFindingHold,
     SecurityFindingTarget,
 )
+from models import SecurityCheckRun as SecurityCheckRunModel
+from models.security_check_vocab import (
+    BASELINE_INELIGIBLE_API_REASONS,
+    BASELINE_INELIGIBLE_REASON_VALUES,
+)
+from services.security_finding_ingest import AUDIT_REQUEST_ID
 from tests._db_required import migrate_to_head
 from tests._helpers import make_organization, make_project, make_team
 from tests._security_check_ingest import findings_of, get_run, ingest_run, seed_upload
@@ -112,10 +119,12 @@ def upload(
     gate: str,
     hours: float,
     eligible: bool = True,
+    reasons: tuple[str, ...] | None = None,
     **columns: Any,
 ) -> uuid.UUID:
     """Seed and process one run received ``hours`` after T0."""
-    reasons = () if eligible else ("pull_request_trigger",)
+    if reasons is None:
+        reasons = () if eligible else ("pull_request_trigger",)
     run_id = seed_upload(
         project_id,
         data,
@@ -125,7 +134,7 @@ def upload(
         **columns,
     )
     assert ingest_run(run_id)["status"] == "completed"
-    assert get_run(run_id).baseline_eligible is eligible
+    assert get_run(run_id).baseline_eligible is (eligible and not reasons)
     return run_id
 
 
@@ -182,6 +191,67 @@ def audit_rows(project_id: uuid.UUID, table: str | None = None) -> int:
         if table is not None:
             query = query.where(AuditLog.target_table == table)
         return int(session.execute(query).scalar_one())
+
+
+def judgment_audits(project_id: uuid.UUID, table: str | None = None) -> list[AuditLog]:
+    """The explicit judgment audit rows of the project (R13)."""
+    with sync_session_scope() as session:
+        team_id = session.execute(
+            select(Project.team_id).where(Project.id == project_id)
+        ).scalar_one()
+        query = select(AuditLog).where(
+            AuditLog.group_id == team_id, AuditLog.request_id == AUDIT_REQUEST_ID
+        )
+        if table is not None:
+            query = query.where(AuditLog.target_table == table)
+        rows = list(session.execute(query.order_by(AuditLog.created_at)).scalars())
+        session.expunge_all()
+    return rows
+
+
+def finding_audits(project_id: uuid.UUID, run_id: uuid.UUID) -> dict[str, list[str]]:
+    """Transition kinds per finding id written for ``run_id``."""
+    found: dict[str, list[str]] = {}
+    for row in judgment_audits(project_id, "security_findings"):
+        assert row.diff is not None and row.target_id is not None
+        if row.diff["run_id"] == str(run_id):
+            found.setdefault(row.target_id, []).append(row.diff["transition"])
+    return found
+
+
+def holds_of(project_id: uuid.UUID) -> list[SecurityFindingHold]:
+    with sync_session_scope() as session:
+        rows = list(
+            session.execute(
+                select(SecurityFindingHold)
+                .where(SecurityFindingHold.project_id == project_id)
+                .order_by(SecurityFindingHold.created_at)
+            ).scalars()
+        )
+        session.expunge_all()
+    return rows
+
+
+def hold_ids_of(project_id: uuid.UUID) -> dict[str, uuid.UUID | None]:
+    with sync_session_scope() as session:
+        rows = session.execute(
+            select(SecurityFinding.fingerprint, SecurityFindingTarget.hold_id)
+            .join(SecurityFinding, SecurityFinding.id == SecurityFindingTarget.finding_id)
+            .where(SecurityFindingTarget.project_id == project_id)
+        ).all()
+    return dict(rows)
+
+
+def set_status(finding_id: uuid.UUID, status: str) -> None:
+    """What a person's transition leaves (unit 2a-09 writes it later)."""
+    values: dict[str, Any] = {"status": status}
+    if status == "fixed":
+        values["resolved_at"] = T0
+    with sync_session_scope() as session:
+        session.execute(
+            update(SecurityFinding).where(SecurityFinding.id == finding_id).values(**values)
+        )
+        session.commit()
 
 
 def retire(unit_id: uuid.UUID) -> None:
@@ -402,3 +472,537 @@ def test_each_scan_target_is_a_unit_of_its_own(project) -> None:
         )
     # Nothing is absent: b's first run resolves nothing in a.
     assert set(per_unit.values()) == {"present"}
+
+
+# ---------------------------------------------------------------------------
+# State transitions and their audit rows (C2, C3, C14)
+# ---------------------------------------------------------------------------
+
+
+def test_first_baseline_run_opens_every_finding_with_one_audit_row_each(project) -> None:
+    run_id = upload(project.id, CHECKOV, gate="iac", hours=0, scan_target="infra")
+    received = get_run(run_id).received_at
+
+    rows = findings_of(project.id)
+    assert len(rows) == 21
+    for row in rows:
+        assert row.status == "new"
+        assert row.first_detected_at == row.sla_started_at == received
+        assert (row.resolved_at, row.resolution_context, row.reopened_count) == (None, None, 0)
+    audits = finding_audits(project.id, run_id)
+    assert audits == {str(row.id): ["new"] for row in rows}
+    [started] = judgment_audits(project.id, "security_check_judgment_states")
+    assert started.diff is not None
+    assert started.diff["reason"] == "security_finding_judgment_started"
+    assert started.actor_user_id is None
+
+
+def test_appear_fix_reappear(project) -> None:
+    """C2 and the lifecycle (rule 5): one row across runs; a fix records the
+    fixing run's receipt (R3); a reappearance reopens it and counts."""
+    first = upload(project.id, CHECKOV, gate="iac", hours=0)
+    fixed = upload(project.id, checkov_without_rule(), gate="iac", hours=1)
+    back = upload(project.id, CHECKOV, gate="iac", hours=2)
+
+    rows = by_fingerprint(project.id)
+    assert len(rows) == 21  # C2: one row per finding, however many runs
+    gone = {fp: row for fp, row in rows.items() if row.rule_id == CHECKOV_RULE}
+    assert len(gone) == 3
+    ids = {str(row.id) for row in gone.values()}
+    assert finding_audits(project.id, fixed) == dict.fromkeys(ids, ["fixed"])
+    assert finding_audits(project.id, back) == dict.fromkeys(ids, ["reopen"])
+    for row in gone.values():
+        assert row.status == "new"
+        assert row.reopened_count == 1
+        assert (row.resolved_at, row.resolution_context) == (None, None)
+        # The SLA start is kept across the recurrence (2a-04).
+        assert row.sla_started_at == get_run(first).received_at
+    fixed_audit = next(
+        a
+        for a in judgment_audits(project.id, "security_findings")
+        if a.diff is not None and a.diff["run_id"] == str(fixed)
+    )
+    assert fixed_audit.diff is not None
+    assert fixed_audit.diff["resolved_at"] == get_run(fixed).received_at.isoformat()
+    assert fixed_audit.diff["resolution_context"] == "general"
+    assert (fixed_audit.diff["previous_status"], fixed_audit.diff["status"]) == ("new", "fixed")
+    # Nothing else moved: one audit row per change.
+    assert len(judgment_audits(project.id, "security_findings")) == 21 + 3 + 3
+
+
+def test_a_fixed_finding_records_the_fixing_run(project) -> None:
+    upload(project.id, CHECKOV, gate="iac", hours=0)
+    fixed = upload(project.id, checkov_without_rule(), gate="iac", hours=1)
+
+    for row in findings_of(project.id):
+        if row.rule_id == CHECKOV_RULE:
+            assert row.status == "fixed"
+            assert row.resolved_at == get_run(fixed).received_at
+            assert row.resolution_context == "general"
+        else:
+            assert (row.status, row.resolved_at) == ("new", None)
+
+
+def test_same_commit_rerun_is_judged_and_an_old_commit_is_not(project) -> None:
+    """C10, C12: a rerun of the current commit with a larger order key is
+    used; a late build of an older commit neither resolves nor reopens."""
+    upload(project.id, CHECKOV, gate="iac", hours=0, commit_sha="a" * 40)
+    upload(project.id, CHECKOV, gate="iac", hours=1, commit_sha="b" * 40)
+    rerun = upload(project.id, checkov_without_rule(), gate="iac", hours=2, commit_sha="b" * 40)
+    assert {f.status for f in findings_of(project.id) if f.rule_id == CHECKOV_RULE} == {"fixed"}
+
+    # Commit a built again, after b: an old commit, not used (contract 5.3).
+    old = upload(project.id, CHECKOV, gate="iac", hours=3, commit_sha="a" * 40)
+
+    [unit] = units_of(project.id)
+    assert unit.current_run_id == rerun
+    assert finding_audits(project.id, old) == {}
+    assert {f.status for f in findings_of(project.id) if f.rule_id == CHECKOV_RULE} == {"fixed"}
+    assert {f.reopened_count for f in findings_of(project.id)} == {0}
+
+
+def test_pull_request_runs_neither_resolve_nor_reopen(project) -> None:
+    """C6: unmerged pull request runs that show and hide a finding leave it
+    alone."""
+    upload(project.id, CHECKOV, gate="iac", hours=0)
+    upload(project.id, checkov_without_rule(), gate="iac", hours=1)
+    pr_show = upload(project.id, CHECKOV, gate="iac", hours=2, eligible=False)
+    pr_hide = upload(project.id, checkov_without_rule(), gate="iac", hours=3, eligible=False)
+    upload(project.id, CHECKOV, gate="iac", hours=4, eligible=False)
+
+    rows = [f for f in findings_of(project.id) if f.rule_id == CHECKOV_RULE]
+    assert {(f.status, f.reopened_count) for f in rows} == {("fixed", 0)}
+    assert finding_audits(project.id, pr_show) == finding_audits(project.id, pr_hide) == {}
+
+
+def test_a_finding_first_seen_in_a_pull_request_gets_no_state(project) -> None:
+    upload(project.id, checkov_without_rule(), gate="iac", hours=0)
+    upload(project.id, CHECKOV, gate="iac", hours=1, eligible=False)
+
+    rows = [f for f in findings_of(project.id) if f.rule_id == CHECKOV_RULE]
+    assert len(rows) == 3
+    assert {(f.status, f.first_detected_at) for f in rows} == {(None, None)}
+
+
+@pytest.mark.parametrize("status", ["not_affected", "false_positive", "suppressed"])
+def test_a_status_a_person_chose_is_kept(project, status: str) -> None:
+    """D2-3, R10: resolved_at and the count move, the status does not."""
+    upload(project.id, CHECKOV, gate="iac", hours=0)
+    target = next(f for f in findings_of(project.id) if f.rule_id == CHECKOV_RULE)
+    set_status(target.id, status)
+    fixed = upload(project.id, checkov_without_rule(), gate="iac", hours=1)
+    row = by_fingerprint(project.id)[target.fingerprint]
+    assert (row.status, row.resolved_at) == (status, get_run(fixed).received_at)
+    assert finding_audits(project.id, fixed)[str(target.id)] == ["closed_resolved"]
+
+    back = upload(project.id, CHECKOV, gate="iac", hours=2)
+    row = by_fingerprint(project.id)[target.fingerprint]
+    assert (row.status, row.resolved_at, row.reopened_count) == (status, None, 1)
+    assert finding_audits(project.id, back)[str(target.id)] == ["closed_reopen"]
+
+
+def test_a_person_s_fixed_reopens_when_still_present(project) -> None:
+    upload(project.id, CHECKOV, gate="iac", hours=0)
+    target = next(f for f in findings_of(project.id) if f.rule_id == CHECKOV_RULE)
+    set_status(target.id, "fixed")
+    upload(project.id, CHECKOV, gate="iac", hours=1)
+
+    row = by_fingerprint(project.id)[target.fingerprint]
+    assert (row.status, row.reopened_count) == ("new", 1)
+
+
+def test_two_units_resolve_only_when_both_lose_it(project) -> None:
+    """C4, C5: a finding seen in two scan targets resolves when it is gone
+    from both."""
+    upload(project.id, CHECKOV, gate="iac", hours=0, scan_target="a")
+    upload(project.id, CHECKOV, gate="iac", hours=1, scan_target="b")
+    upload(project.id, checkov_without_rule(), gate="iac", hours=2, scan_target="b")
+    gone = [f for f in findings_of(project.id) if f.rule_id == CHECKOV_RULE]
+    assert {f.status for f in gone} == {"new"}
+
+    last = upload(project.id, checkov_without_rule(), gate="iac", hours=3, scan_target="a")
+    gone = [f for f in findings_of(project.id) if f.rule_id == CHECKOV_RULE]
+    assert {(f.status, f.resolved_at) for f in gone} == {("fixed", get_run(last).received_at)}
+
+
+# ---------------------------------------------------------------------------
+# C3: one failed eligibility condition, neither resolution nor recurrence
+# ---------------------------------------------------------------------------
+
+
+def semgrep_one_fixed(*extra: Callable[[dict[str, Any]], None]) -> bytes:
+    return variant(fx.SEMGREP, lambda d: d["runs"][0]["results"].pop(), *extra)
+
+
+def tool_failed(document: dict[str, Any]) -> None:
+    document["runs"][0]["invocations"][0]["executionSuccessful"] = False
+
+
+def results_missing(document: dict[str, Any]) -> None:
+    del document["runs"][0]["results"]
+
+
+def ineligible_upload(project_id: uuid.UUID, code: str, data: bytes, hours: float) -> uuid.UUID:
+    """A run that breaks exactly one condition, processed for real."""
+    received = T0 + timedelta(hours=hours)
+    if code in BASELINE_INELIGIBLE_API_REASONS:
+        return upload(project_id, data, gate="sast", hours=hours, reasons=(code,))
+    if code == "processing_failed":
+        run_id = seed_upload(
+            project_id, data, check_type="sast", received_at=received, write_file=False
+        )
+        assert ingest_run(run_id)["status"] == "failed"
+        return run_id
+    if code == "tool_execution_failed":
+        data = fx.encode(_changed(data, tool_failed))
+    elif code == "results_missing":
+        data = fx.encode(_changed(data, results_missing))
+    run_id = seed_upload(project_id, data, check_type="sast", received_at=received)
+    with pytest.MonkeyPatch.context() as patch:
+        if code == "truncated":
+            from services import security_check_ingest_service as service
+
+            patch.setattr(
+                service, "_limits", lambda: NormalizerLimits(max_stored_results_per_run=1)
+            )
+        assert ingest_run(run_id)["status"] == "completed"
+    run = get_run(run_id)
+    assert run.baseline_ineligible_reasons == [code]
+    return run_id
+
+
+def _changed(data: bytes, change: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
+    document: dict[str, Any] = json.loads(data)
+    change(document)
+    return document
+
+
+@pytest.mark.parametrize("code", BASELINE_INELIGIBLE_REASON_VALUES)
+def test_a_run_failing_one_condition_neither_resolves_nor_reopens(project, code: str) -> None:
+    upload(project.id, SEMGREP, gate="sast", hours=0)
+    not_a_fix = ineligible_upload(project.id, code, semgrep_one_fixed(), 1)
+    assert {f.status for f in findings_of(project.id)} == {"new"}
+    assert finding_audits(project.id, not_a_fix) == {}
+
+    fixed = upload(project.id, semgrep_one_fixed(), gate="sast", hours=2)
+    [gone] = finding_audits(project.id, fixed)
+    not_a_recurrence = ineligible_upload(project.id, code, SEMGREP, 3)
+
+    row = next(f for f in findings_of(project.id) if str(f.id) == gone)
+    assert (row.status, row.reopened_count) == ("fixed", 0)
+    assert finding_audits(project.id, not_a_recurrence) == {}
+    assert holds_of(project.id) == []
+    [unit] = units_of(project.id)
+    assert unit.current_run_id == fixed
+
+
+# ---------------------------------------------------------------------------
+# Holds (C7, C8, C9)
+# ---------------------------------------------------------------------------
+
+
+SEMGREP_RULE = "rules.python.lang.security.audit.subprocess-shell-true.subprocess-shell-true"
+
+
+def semgrep_rule_unlisted(document: dict[str, Any]) -> None:
+    """The rule's results are gone and so is the rule from the full listing."""
+    drop_results(lambda r: r["ruleId"] != SEMGREP_RULE, prune_rules=False)(document)
+    driver = document["runs"][0]["tool"]["driver"]
+    driver["rules"] = [rule for rule in driver["rules"] if rule["id"] != SEMGREP_RULE]
+
+
+def test_a_full_listing_without_the_rule_holds_and_a_reappearance_empties_it(project) -> None:
+    upload(project.id, SEMGREP, gate="sast", hours=0)
+    held_run = upload(project.id, variant(fx.SEMGREP, semgrep_rule_unlisted), gate="sast", hours=1)
+
+    [hold] = holds_of(project.id)
+    assert (hold.reason, hold.status, hold.run_id, hold.finding_count) == (
+        "rules_listing",
+        "open",
+        held_run,
+        4,
+    )
+    assert set(targets_of(project.id).values()) == {("held", "rules_listing")}
+    assert set(hold_ids_of(project.id).values()) == {hold.id}
+    assert {f.status for f in findings_of(project.id)} == {"new"}
+    assert finding_audits(project.id, held_run) == {}
+    [opened] = judgment_audits(project.id, "security_finding_holds")
+    assert opened.action == "create" and opened.target_id == str(hold.id)
+
+    upload(project.id, SEMGREP, gate="sast", hours=2)
+    [hold] = holds_of(project.id)
+    assert (hold.status, hold.decided_by_user_id) == ("dismissed", None)
+    assert hold.decided_at is not None
+    assert set(targets_of(project.id).values()) == {("present", None)}
+    assert set(hold_ids_of(project.id).values()) == {None}
+    assert len(judgment_audits(project.id, "security_finding_holds")) == 2
+
+
+def test_a_full_listing_with_the_rule_resolves(project) -> None:
+    upload(project.id, SEMGREP, gate="sast", hours=0)
+    one_less = variant(fx.SEMGREP, lambda d: d["runs"][0]["results"].pop())
+    upload(project.id, one_less, gate="sast", hours=1)
+
+    assert holds_of(project.id) == []
+    assert sorted(f.status or "" for f in findings_of(project.id)) == ["fixed", "new", "new", "new"]
+
+
+def bump(version: str) -> Callable[[dict[str, Any]], None]:
+    def change(document: dict[str, Any]) -> None:
+        document["runs"][0]["tool"]["driver"]["version"] = version
+
+    return change
+
+
+def test_a_tool_version_change_holds_then_the_same_version_resolves(project) -> None:
+    """C8: fired-only, the rule no longer fires and the tool changed: held.
+    The next current run with the same version resolves at the time of the
+    run that opened the hold, and releases the hold."""
+    upload(project.id, CHECKOV, gate="iac", hours=0)
+    held_run = upload(project.id, checkov_without_rule(bump("3.4.12")), gate="iac", hours=1)
+    [hold] = holds_of(project.id)
+    assert (hold.reason, hold.finding_count, hold.status) == ("tool_version_changed", 3, "open")
+    assert {f.status for f in findings_of(project.id)} == {"new"}
+
+    again = upload(project.id, checkov_without_rule(bump("3.4.12")), gate="iac", hours=2)
+    [hold] = holds_of(project.id)
+    assert hold.status == "released"
+    gone = [f for f in findings_of(project.id) if f.rule_id == CHECKOV_RULE]
+    assert {(f.status, f.resolution_context) for f in gone} == {("fixed", "tool_version_changed")}
+    assert {f.resolved_at for f in gone} == {get_run(held_run).received_at}
+    assert list(finding_audits(project.id, again).values()) == [["fixed"]] * 3
+
+
+def test_a_sharp_drop_holds_every_resolution_of_the_run(project) -> None:
+    """C9 with the default limits: all 21 results gone at once."""
+    upload(project.id, CHECKOV, gate="iac", hours=0)
+    empty = variant(fx.CHECKOV, drop_results(lambda r: False, prune_rules=True))
+    held_run = upload(project.id, empty, gate="iac", hours=1)
+
+    [hold] = holds_of(project.id)
+    assert (hold.reason, hold.finding_count, hold.run_id) == ("drop", 21, held_run)
+    assert set(targets_of(project.id).values()) == {("held", "drop")}
+    assert {f.status for f in findings_of(project.id)} == {"new"}
+
+    upload(project.id, CHECKOV, gate="iac", hours=2)
+    [hold] = holds_of(project.id)
+    assert hold.status == "dismissed"
+    assert {f.reopened_count for f in findings_of(project.id)} == {0}
+
+
+def test_drop_limits_are_read_when_the_run_is_judged(project, monkeypatch) -> None:
+    upload(project.id, CHECKOV, gate="iac", hours=0)
+    monkeypatch.setenv("SECURITY_CHECK_DROP_HOLD_MIN", "3")
+    monkeypatch.setenv("SECURITY_CHECK_DROP_HOLD_RATIO", "0.1")
+    upload(project.id, checkov_without_rule(), gate="iac", hours=1)
+
+    [hold] = holds_of(project.id)
+    assert (hold.reason, hold.finding_count) == ("drop", 3)
+
+
+def test_drop_limits_below_the_count_do_not_hold(project, monkeypatch) -> None:
+    upload(project.id, CHECKOV, gate="iac", hours=0)
+    monkeypatch.setenv("SECURITY_CHECK_DROP_HOLD_MIN", "4")
+    monkeypatch.setenv("SECURITY_CHECK_DROP_HOLD_RATIO", "0.1")
+    upload(project.id, checkov_without_rule(), gate="iac", hours=1)
+
+    assert holds_of(project.id) == []
+
+
+# ---------------------------------------------------------------------------
+# Secrets (R4, C11) and the secondary source (R14)
+# ---------------------------------------------------------------------------
+
+
+GITLEAKS_PR = read(fx.GITLEAKS_PR)
+
+
+def test_a_secret_opens_in_any_completed_run(project) -> None:
+    """R4: a pull request run opens a secret; the SLA starts at first sight."""
+    run_id = upload(project.id, GITLEAKS_PR, gate="secret_detection", hours=0, eligible=False)
+
+    rows = findings_of(project.id)
+    assert len(rows) == 2
+    received = get_run(run_id).received_at
+    assert {(f.status, f.first_detected_at, f.sla_started_at) for f in rows} == {
+        ("new", received, received)
+    }
+    assert units_of(project.id) == []
+    assert list(finding_audits(project.id, run_id).values()) == [["new"]] * 2
+
+
+def test_a_secret_opens_even_while_the_pair_awaits_the_first_calculation(
+    project, monkeypatch
+) -> None:
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "false")
+    upload(project.id, read("gitleaks-8.30.1_git_empty.sarif"), gate="secret_detection", hours=0)
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    upload(project.id, GITLEAKS_PR, gate="secret_detection", hours=1)
+
+    assert judgment_state(project.id, "secret_detection") is None
+    secrets = findings_of(project.id)
+    assert len(secrets) == 2 and {f.status for f in secrets} == {"new"}
+
+
+def test_a_secret_gone_from_a_current_run_is_marked_not_resolved(project) -> None:
+    """C11: disappearance leaves the status to a person; the targets carry
+    the "no longer detected" mark, and a reappearance clears it."""
+    upload(project.id, GITLEAKS_PR, gate="secret_detection", hours=0)
+    empty = read("gitleaks-8.30.1_git_empty.sarif")
+    gone = upload(project.id, empty, gate="secret_detection", hours=1)
+
+    rows = findings_of(project.id)
+    assert {f.status for f in rows} == {"new"}
+    assert set(targets_of(project.id).values()) == {("absent", None)}
+    assert finding_audits(project.id, gone) == {}
+    assert holds_of(project.id) == []
+
+    upload(project.id, GITLEAKS_PR, gate="secret_detection", hours=2)
+    assert set(targets_of(project.id).values()) == {("present", None)}
+    assert {(f.status, f.reopened_count) for f in findings_of(project.id)} == {("new", 0)}
+
+
+async def test_secondary_source_findings_get_no_state(project, db_factory) -> None:
+    """R14: the portal has scanned this project's SCA gate itself, so the
+    SARIF upload is the secondary source."""
+    with sync_session_scope() as session:
+        from models import SecurityCheckRun
+
+        session.add(
+            SecurityCheckRun(
+                project_id=project.id,
+                check_type="sca",
+                source="self_scan",
+                processing_status="completed",
+                baseline_eligible=False,
+                baseline_ineligible_reasons=["self_scan"],
+            )
+        )
+        session.commit()
+    upload(project.id, read(fx.GRYPE_CVE), gate="sca", hours=0)
+
+    rows = findings_of(project.id)
+    assert len(rows) == 13 and {f.status for f in rows} == {None}
+    assert set(targets_of(project.id).values()) == {("present", None)}
+    assert judgment_audits(project.id, "security_findings") == []
+
+
+def test_without_a_portal_scan_sarif_is_the_primary_source(project) -> None:
+    upload(project.id, read(fx.GRYPE_CVE), gate="sca", hours=0)
+    assert {f.status for f in findings_of(project.id)} == {"new"}
+
+
+# ---------------------------------------------------------------------------
+# Audit redaction and the write guard
+# ---------------------------------------------------------------------------
+
+
+def test_audit_rows_redact_the_scan_target(project) -> None:
+    secret = "s3cr3tvalue"
+    upload(
+        project.id,
+        SEMGREP,
+        gate="sast",
+        hours=0,
+        scan_target=f"deploy:{secret}@example.com/app",
+        scan_target_raw=f"https://deploy:{secret}@example.com/app",
+    )
+    rows = judgment_audits(project.id)
+    assert len(rows) == 5  # four findings and the started flag
+    finding_rows = [r for r in rows if r.target_table == "security_findings"]
+    assert all(r.diff is not None and "scan_target" in r.diff for r in finding_rows)
+    assert all(secret not in json.dumps(r.diff) for r in rows)
+
+
+def test_a_state_changed_under_the_lock_fails_the_write(project) -> None:
+    """The guard on the status read under the lock: a stale read raises
+    instead of overwriting another writer's change."""
+    from services import security_finding_ingest as writer
+    from services import security_finding_judgment as j
+
+    run_id = upload(project.id, SEMGREP, gate="sast", hours=0)
+    row = findings_of(project.id)[0]
+    set_status(row.id, "analyzing")
+    stale = j.FindingRow(
+        id=row.id,
+        check_type="sast",
+        rule_id=row.rule_id,
+        status="new",
+        first_seen_at=row.first_seen_at,
+    )
+    transition = j.FindingTransition(
+        finding_id=row.id,
+        kind=j.TRANSITION_FIXED,
+        status="fixed",
+        first_detected_at=row.first_detected_at,
+        sla_started_at=row.sla_started_at,
+        resolved_at=row.first_seen_at,
+        resolution_context="general",
+        reopened_count=0,
+    )
+    with sync_session_scope() as session:
+        run = session.get(SecurityCheckRunModel, run_id)
+        assert run is not None
+        with pytest.raises(RuntimeError, match="under the judgment lock"):
+            writer.write_transitions(
+                session,
+                run,
+                [transition],
+                {row.id: stale},
+                writer.AuditBatch(project.team_id),
+                unit=None,
+            )
+        session.rollback()
+    assert by_fingerprint(project.id)[row.fingerprint].status == "analyzing"
+
+
+# ---------------------------------------------------------------------------
+# Two runs of one pair at once
+# ---------------------------------------------------------------------------
+
+
+def test_concurrent_runs_of_one_pair_are_judged_one_after_the_other(project) -> None:
+    """The judgment lock serializes the two transactions. Either order is a
+    valid outcome of contract 5.3; a mix of the two is not."""
+    import threading
+
+    first = seed_upload(project.id, CHECKOV, check_type="iac", received_at=T0)
+    second = seed_upload(
+        project.id, checkov_without_rule(), check_type="iac", received_at=T0 + timedelta(hours=1)
+    )
+    barrier = threading.Barrier(2)
+    errors: list[BaseException] = []
+
+    def go(run_id: uuid.UUID) -> None:
+        try:
+            barrier.wait()
+            assert ingest_run(run_id)["status"] == "completed"
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=go, args=(r,)) for r in (first, second)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=120)
+    assert not errors
+
+    [unit] = units_of(project.id)
+    assert unit.current_run_id == second
+    rows = findings_of(project.id)
+    gone = [f for f in rows if f.rule_id == CHECKOV_RULE]
+    kept = [f for f in rows if f.rule_id != CHECKOV_RULE]
+    assert {f.status for f in kept} == {"new"}
+    statuses = {f.status for f in gone}
+    # First run judged first: opened, then fixed. Second run first: the first
+    # run arrives with a smaller order key and is not used.
+    assert statuses in ({"fixed"}, {None})
+    per_finding: dict[str, list[str]] = {}
+    for row in judgment_audits(project.id, "security_findings"):
+        assert row.diff is not None and row.target_id is not None
+        per_finding.setdefault(row.target_id, []).append(row.diff["transition"])
+    expected = ["new", "fixed"] if statuses == {"fixed"} else None
+    for finding in gone:
+        assert per_finding.get(str(finding.id)) == expected
+    for finding in kept:
+        assert per_finding[str(finding.id)] == ["new"]

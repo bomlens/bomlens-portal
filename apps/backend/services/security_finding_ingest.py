@@ -19,7 +19,19 @@ Two calls per run:
    (``security_check_units``: current and previous current run, last baseline
    receipt, a retired unit coming back) and, when the pair is judged live,
    runs :func:`services.security_finding_judgment.judge_unit_run` and writes
-   its target rows.
+   what it decides: target rows, hold rows (rules listing, tool version,
+   sharp drop), finding transitions, and the closing of a hold whose
+   findings all left it. Secrets are judged for every completed run,
+   whatever the unit or the flag (R4), with
+   :func:`~services.security_finding_judgment.judge_secret_run`; their
+   "no longer detected" mark lives in their target rows. An SCA or container
+   upload to a gate the portal scans itself is the secondary source and gets
+   no state (R14).
+
+Every change gets one explicit audit row (R13): a transition, a hold opened
+or emptied, the flag set, a unit brought back. The judgment module's
+transitions are written column for column, ``None`` included, and only over
+the status read under the lock; a row that changed anyway fails the run.
 
 R1. The first-calculation flag is per ``(project_id, check_type)``, the key
 of the lock (``security_check_judgment_states``). A pair with no flag and no
@@ -37,15 +49,21 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import datetime
 from typing import Any
 
-import structlog
-from sqlalchemy import exists, func, or_, select, update
+from sqlalchemy import String, Table, bindparam, cast, exists, func, insert, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
+from core.audit import mask_sensitive_columns
+from core.config import security_check_drop_hold_min, security_check_drop_hold_ratio
+from integrations.sarif.catalog import PACKAGE_CHECK_TYPES
 from models import (
+    AuditLog,
+    Project,
+    Scan,
     SecurityCheckJudgmentState,
     SecurityCheckResult,
     SecurityCheckRun,
@@ -55,17 +73,20 @@ from models import (
     SecurityFindingTarget,
 )
 from services import security_finding_judgment as judgment
+from services.security_check_self_scan import CHECK_TYPE_BY_SCAN_KIND, SELF_SCAN
 from services.security_check_units import BaselineRun, select_current
-
-log = structlog.get_logger("security_finding.ingest")
 
 #: Rows written or read per statement.
 BATCH_SIZE = 1000
 
 SECRET_CHECK_TYPE = "secret_detection"  # noqa: S105 - a gate name
 
-#: Until unit 2a-05's settings land, the plan's defaults (D2-11).
-DEFAULT_THRESHOLDS = judgment.DropHoldThresholds(min_count=20, ratio=0.5)
+#: ``request_id`` of the audit rows written here.
+AUDIT_REQUEST_ID = "security_finding_judgment"
+
+HOLD_OPEN = "open"
+HOLD_RELEASED = "released"
+HOLD_DISMISSED = "dismissed"
 
 
 @dataclass(frozen=True)
@@ -100,6 +121,10 @@ class Outcome:
     became_current: bool = False
     unit_reactivated: bool = False
     target_changes: int = 0
+    transitions: int = 0
+    holds_opened: int = 0
+    holds_closed: int = 0
+    audit_rows: int = 0
     counts: dict[str, int] = field(default_factory=dict)
 
     def as_log(self) -> dict[str, Any]:
@@ -109,6 +134,10 @@ class Outcome:
             "became_current": self.became_current,
             "unit_reactivated": self.unit_reactivated,
             "target_changes": self.target_changes,
+            "transitions": self.transitions,
+            "holds_opened": self.holds_opened,
+            "holds_closed": self.holds_closed,
+            "audit_rows": self.audit_rows,
             **self.counts,
         }
 
@@ -399,20 +428,22 @@ def _keep_unit(
     return reactivated
 
 
-def _write_targets(
+def write_targets(
     session: Session,
-    run: SecurityCheckRun,
+    project_id: uuid.UUID,
+    check_type: str,
     changes: Sequence[judgment.TargetChange],
     hold_ids: dict[tuple[uuid.UUID, uuid.UUID, str], uuid.UUID],
 ) -> None:
+    """Upsert one target row per change; a held one names its hold."""
     target = SecurityFindingTarget
     rows = [
         {
             "id": uuid.uuid4(),
             "finding_id": change.finding_id,
             "unit_id": change.unit_id,
-            "project_id": run.project_id,
-            "check_type": run.check_type,
+            "project_id": project_id,
+            "check_type": check_type,
             "state": change.state,
             "hold_reason": change.hold_reason,
             "hold_id": (
@@ -443,6 +474,395 @@ def _write_targets(
 
 
 # ---------------------------------------------------------------------------
+# Holds, transitions and their audit rows
+# ---------------------------------------------------------------------------
+
+
+def _json(value: Any) -> Any:
+    if isinstance(value, uuid.UUID):
+        return str(value)
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return value
+
+
+class AuditBatch:
+    """Explicit audit rows, one per change (R13), inserted together.
+
+    The audit listener is not installed on worker sessions, and the finding
+    layer is excluded from it anyway, so every row is written here. Each diff
+    goes through :func:`core.audit.mask_sensitive_columns`, which redacts
+    ``scan_target``, ``scan_target_raw`` and ``ticket_url``.
+    """
+
+    def __init__(self, team_id: uuid.UUID | None) -> None:
+        self.team_id = team_id
+        self.rows: list[dict[str, Any]] = []
+
+    def add(self, action: str, table: str, target_id: object, diff: dict[str, Any]) -> None:
+        masked = mask_sensitive_columns(diff)
+        self.rows.append(
+            {
+                "id": uuid.uuid4(),
+                "actor_user_id": None,  # the worker
+                "group_id": self.team_id,
+                "action": action,
+                "target_table": table,
+                "target_id": str(target_id),
+                "request_id": AUDIT_REQUEST_ID,
+                "diff": {key: _json(value) for key, value in masked.items()},
+            }
+        )
+
+    def flush(self, session: Session) -> int:
+        for batch in _chunks(self.rows):
+            session.execute(insert(AuditLog), list(batch))
+        written, self.rows = len(self.rows), []
+        return written
+
+
+def team_of(session: Session, project_id: uuid.UUID) -> uuid.UUID | None:
+    return session.execute(
+        select(Project.team_id).where(Project.id == project_id)
+    ).scalar_one_or_none()
+
+
+def unit_diff(unit: SecurityCheckUnit) -> dict[str, Any]:
+    """Who the unit is, for an audit row. ``scan_target`` is redacted there."""
+    return {
+        "project_id": unit.project_id,
+        "check_type": unit.check_type,
+        "unit_id": unit.id,
+        "tool_family": unit.tool_family,
+        "scan_target": unit.scan_target,
+    }
+
+
+def write_holds(
+    session: Session,
+    unit: SecurityCheckUnit,
+    holds: Sequence[judgment.HoldToOpen],
+    audit: AuditBatch,
+) -> dict[tuple[uuid.UUID, uuid.UUID, str], uuid.UUID]:
+    """Open the hold rows; ``(unit, run, reason)`` to hold id."""
+    hold = SecurityFindingHold
+    ids: dict[tuple[uuid.UUID, uuid.UUID, str], uuid.UUID] = {}
+    for item in holds:
+        hold_id = session.execute(
+            pg_insert(hold)
+            .values(
+                id=uuid.uuid4(),
+                project_id=unit.project_id,
+                check_type=unit.check_type,
+                unit_id=item.unit_id,
+                run_id=item.run_id,
+                reason=item.reason,
+                finding_count=item.finding_count,
+            )
+            .on_conflict_do_nothing(constraint="uq_security_finding_holds_unit_run_reason")
+            .returning(hold.id)
+        ).scalar_one_or_none()
+        if hold_id is None:
+            # Already opened for this run (the run is judged once; defensive).
+            hold_id = session.execute(
+                select(hold.id).where(
+                    hold.unit_id == item.unit_id,
+                    hold.run_id == item.run_id,
+                    hold.reason == item.reason,
+                )
+            ).scalar_one()
+        else:
+            audit.add(
+                "create",
+                "security_finding_holds",
+                hold_id,
+                {
+                    "reason": "security_finding_hold_opened",
+                    **unit_diff(unit),
+                    "hold_reason": item.reason,
+                    "run_id": item.run_id,
+                    "finding_count": item.finding_count,
+                    "status": HOLD_OPEN,
+                },
+            )
+        ids[(item.unit_id, item.run_id, item.reason)] = hold_id
+    return ids
+
+
+def close_emptied_holds(
+    session: Session,
+    unit: SecurityCheckUnit,
+    left: dict[uuid.UUID, bool],
+    audit: AuditBatch,
+) -> int:
+    """Close the open holds whose findings all left them.
+
+    ``left``: hold id to whether a finding left it by resolving. Such a hold
+    is ``released`` (its resolutions are recorded, for a tool-version hold
+    by the re-check); one whose findings all came back is ``dismissed``.
+    Either way nobody decided, so ``decided_by_user_id`` stays NULL.
+    """
+    if not left:
+        return 0
+    hold = SecurityFindingHold
+    target = SecurityFindingTarget
+    still_held = exists().where(target.hold_id == hold.id, target.state == judgment.STATE_HELD)
+    emptied = session.execute(
+        select(hold.id, hold.reason)
+        .where(hold.id.in_(list(left)), hold.status == HOLD_OPEN, ~still_held)
+        .with_for_update()
+    ).all()
+    for hold_id, reason in emptied:
+        status = HOLD_RELEASED if left[hold_id] else HOLD_DISMISSED
+        session.execute(
+            update(hold)
+            .where(hold.id == hold_id, hold.status == HOLD_OPEN)
+            .values(status=status, decided_at=func.now(), updated_at=func.now()),
+            execution_options={"synchronize_session": False},
+        )
+        audit.add(
+            "update",
+            "security_finding_holds",
+            hold_id,
+            {
+                "reason": "security_finding_hold_emptied",
+                **unit_diff(unit),
+                "hold_reason": reason,
+                "previous_status": HOLD_OPEN,
+                "status": status,
+            },
+        )
+    return len(emptied)
+
+
+def _left_holds(
+    changes: Sequence[judgment.TargetChange], targets: Sequence[judgment.TargetState]
+) -> dict[uuid.UUID, bool]:
+    by_finding = {(t.finding_id, t.unit_id): t for t in targets}
+    left: dict[uuid.UUID, bool] = {}
+    for change in changes:
+        before = by_finding.get((change.finding_id, change.unit_id))
+        if before is None or before.hold_id is None or change.state == judgment.STATE_HELD:
+            continue
+        left[before.hold_id] = left.get(before.hold_id, False) or (
+            change.state == judgment.STATE_ABSENT
+        )
+    return left
+
+
+_STATUS_TYPE = SecurityFinding.__table__.c.status.type
+
+
+def _transition_statement() -> Any:
+    # On the table: an ORM ``update`` with a parameter list is the ORM's bulk
+    # update by primary key, which takes no WHERE of its own.
+    table: Table = SecurityFinding.__table__  # type: ignore[assignment]
+    c = table.c
+    return (
+        update(table)
+        .where(
+            c.id == bindparam("p_id"),
+            # Read under the lock; a mismatch means another writer skipped it.
+            c.status.is_not_distinct_from(
+                cast(bindparam("p_expected", type_=_STATUS_TYPE), _STATUS_TYPE)
+            ),
+        )
+        .values(
+            # None keeps the status: a person closed it.
+            status=func.coalesce(
+                cast(bindparam("p_status", type_=_STATUS_TYPE), _STATUS_TYPE), c.status
+            ),
+            first_detected_at=bindparam("p_first_detected_at"),
+            sla_started_at=bindparam("p_sla_started_at"),
+            resolved_at=bindparam("p_resolved_at"),
+            resolution_context=bindparam("p_resolution_context"),
+            reopened_count=bindparam("p_reopened_count"),
+            updated_at=func.now(),
+        )
+    )
+
+
+def write_transitions(
+    session: Session,
+    run: SecurityCheckRun,
+    transitions: Sequence[judgment.FindingTransition],
+    findings: dict[uuid.UUID, judgment.FindingRow],
+    audit: AuditBatch,
+    *,
+    unit: SecurityCheckUnit | None,
+) -> int:
+    """Write every state column of each transition, ``None`` included, and one
+    audit row per transition. Raises when a row changed under the lock."""
+    if not transitions:
+        return 0
+    params = []
+    for item in transitions:
+        before = findings[item.finding_id]
+        params.append(
+            {
+                "p_id": item.finding_id,
+                "p_expected": before.status,
+                "p_status": item.status,
+                "p_first_detected_at": item.first_detected_at,
+                "p_sla_started_at": item.sla_started_at,
+                "p_resolved_at": item.resolved_at,
+                "p_resolution_context": item.resolution_context,
+                "p_reopened_count": item.reopened_count,
+            }
+        )
+        audit.add(
+            "update",
+            "security_findings",
+            item.finding_id,
+            {
+                "reason": "security_finding_judged",
+                "transition": item.kind,
+                "project_id": run.project_id,
+                "check_type": run.check_type,
+                "rule_id": before.rule_id,
+                "run_id": run.id,
+                "unit_id": unit.id if unit is not None else None,
+                "scan_target": run.scan_target,
+                "scan_target_raw": run.scan_target_raw,
+                "previous_status": before.status,
+                "status": item.status if item.status is not None else before.status,
+                "previous_resolved_at": before.resolved_at,
+                "resolved_at": item.resolved_at,
+                "previous_resolution_context": before.resolution_context,
+                "resolution_context": item.resolution_context,
+                "previous_reopened_count": before.reopened_count,
+                "reopened_count": item.reopened_count,
+                "first_detected_at": item.first_detected_at,
+                "sla_started_at": item.sla_started_at,
+                "task_id": run.ingest_task_id,
+            },
+        )
+    written = 0
+    statement = _transition_statement()
+    for batch in _chunks(params):
+        written += session.execute(statement, list(batch)).rowcount
+    if written != len(params):
+        raise RuntimeError(
+            f"security finding state changed under the judgment lock "
+            f"({written} of {len(params)} written)"
+        )
+    return written
+
+
+# ---------------------------------------------------------------------------
+# Secrets (R4)
+# ---------------------------------------------------------------------------
+
+
+def _secret_targets(
+    session: Session, finding_ids: Iterable[uuid.UUID]
+) -> dict[uuid.UUID, list[tuple[uuid.UUID, str]]]:
+    """``(unit_id, state)`` of each secret finding's targets."""
+    target = SecurityFindingTarget
+    found: dict[uuid.UUID, list[tuple[uuid.UUID, str]]] = {}
+    for batch in _chunks(sorted(set(finding_ids))):
+        for finding_id, unit_id, state in session.execute(
+            select(target.finding_id, target.unit_id, target.state).where(
+                target.finding_id.in_(batch)
+            )
+        ):
+            found.setdefault(finding_id, []).append((unit_id, state))
+    return found
+
+
+def _judge_secrets(
+    session: Session,
+    run: SecurityCheckRun,
+    plan: UnitPlan,
+    unit: SecurityCheckUnit | None,
+    observed: frozenset[uuid.UUID],
+    audit: AuditBatch,
+    outcome: Outcome,
+) -> None:
+    """Every completed run, whatever its unit or the pair's flag (R4).
+
+    The markers have no column (2a-04): a secret's targets carry them. A
+    current baseline run marks what it shows ``present`` in its unit and what
+    the unit showed before and no longer does ``absent``; "no longer
+    detected" is a secret whose targets are all ``absent``.
+    """
+    is_current = plan.observes_baseline and unit is not None
+    present_before: set[uuid.UUID] = set()
+    if is_current and unit is not None:
+        target = SecurityFindingTarget
+        present_before = set(
+            session.execute(
+                select(target.finding_id).where(
+                    target.unit_id == unit.id, target.state == judgment.STATE_PRESENT
+                )
+            ).scalars()
+        )
+    rows = _finding_rows(session, [*observed, *present_before], secondary=False)
+    secrets = {fid: row for fid, row in rows.items() if row.is_secret}
+    if not secrets:
+        return
+    targets = _secret_targets(session, secrets)
+    for fid, row in secrets.items():
+        states = [state for _, state in targets.get(fid, [])]
+        gone = bool(states) and all(state == judgment.STATE_ABSENT for state in states)
+        secrets[fid] = replace(row, no_longer_detected=gone)
+    result = judgment.judge_secret_run(
+        completed=True,
+        is_current_baseline=is_current,
+        observed=frozenset(fid for fid in observed if fid in secrets),
+        findings=secrets,
+        previously_present=frozenset(fid for fid in present_before if fid in secrets),
+    )
+    outcome.transitions += write_transitions(
+        session, run, result.transitions, secrets, audit, unit=unit
+    )
+    for marker in result.markers:
+        outcome.counts[f"secret_{marker.kind}"] = outcome.counts.get(f"secret_{marker.kind}", 0) + 1
+    if is_current and unit is not None:
+        in_unit = {fid for fid in present_before if fid in secrets}
+        changes = [
+            judgment.TargetChange(fid, unit.id, None, judgment.STATE_PRESENT, None, run.id)
+            for fid in sorted(secrets)
+            if fid in observed and fid not in in_unit
+        ] + [
+            judgment.TargetChange(fid, unit.id, None, judgment.STATE_ABSENT, None, run.id)
+            for fid in sorted(in_unit - observed)
+        ]
+        write_targets(session, run.project_id, run.check_type, changes, {})
+
+
+# ---------------------------------------------------------------------------
+# Secondary source (contract 10, R14)
+# ---------------------------------------------------------------------------
+
+
+def is_secondary_source(session: Session, project_id: uuid.UUID, check_type: str) -> bool:
+    """An SCA or container gate the portal has scanned itself is judged from
+    its own scans (contract 10): uploads to it are the secondary source, and
+    their findings get no state (R14). Any scan record or succeeded scan
+    counts, however old (D1-3, revision 2)."""
+    if check_type not in PACKAGE_CHECK_TYPES:
+        return False
+    kinds = [kind for kind, gate in CHECK_TYPE_BY_SCAN_KIND.items() if gate == check_type]
+    run = SecurityCheckRun
+    statement = select(
+        or_(
+            exists().where(
+                run.project_id == project_id,
+                run.check_type == check_type,
+                run.source == SELF_SCAN,
+            ),
+            exists().where(
+                Scan.project_id == project_id,
+                cast(Scan.kind, String).in_(kinds),
+                cast(Scan.status, String) == "succeeded",
+            ),
+        )
+    )
+    return bool(session.execute(statement).scalar())
+
+
+# ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 
@@ -454,18 +874,45 @@ def apply_run(session: Session, run: SecurityCheckRun, plan: UnitPlan) -> Outcom
     completed run row, and commits.
     """
     outcome = Outcome()
+    audit = AuditBatch(team_of(session, run.project_id))
     if plan.start_judgment:
         _start_judgment(session, run)
-    if not plan.eligible:
-        return outcome
-
-    unit = _locked_unit(session, run, plan)
-    outcome.unit_id = unit.id
-    outcome.became_current = plan.becomes_current
-    if not plan.awaiting_initial_calc:
-        outcome.judged = True
-        _judge_unit(session, run, plan, unit, outcome)
-    outcome.unit_reactivated = _keep_unit(session, unit, run, plan)
+        audit.add(
+            "create",
+            "security_check_judgment_states",
+            f"{run.project_id}:{run.check_type}",
+            {
+                "reason": "security_finding_judgment_started",
+                "project_id": run.project_id,
+                "check_type": run.check_type,
+                "run_id": run.id,
+            },
+        )
+    observed = _observed(session, run.id)
+    unit: SecurityCheckUnit | None = None
+    if plan.eligible:
+        unit = _locked_unit(session, run, plan)
+        outcome.unit_id = unit.id
+        outcome.became_current = plan.becomes_current
+        if not plan.awaiting_initial_calc:
+            outcome.judged = True
+            _judge_unit(session, run, plan, unit, observed, audit, outcome)
+        outcome.unit_reactivated = _keep_unit(session, unit, run, plan)
+        if outcome.unit_reactivated:
+            audit.add(
+                "update",
+                "security_check_units",
+                unit.id,
+                {
+                    "reason": "security_check_unit_reactivated",
+                    **unit_diff(unit),
+                    "run_id": run.id,
+                    "previous_retired_at": unit.retired_at,
+                    "previous_retired_kind": unit.retired_kind,
+                },
+            )
+    _judge_secrets(session, run, plan, unit, observed, audit, outcome)
+    outcome.audit_rows = audit.flush(session)
     return outcome
 
 
@@ -474,6 +921,8 @@ def _judge_unit(
     run: SecurityCheckRun,
     plan: UnitPlan,
     unit: SecurityCheckUnit,
+    observed: frozenset[uuid.UUID],
+    audit: AuditBatch,
     outcome: Outcome,
 ) -> None:
     previous_run: judgment.RunInfo | None = None
@@ -484,10 +933,11 @@ def _judge_unit(
             raise RuntimeError("the previous current run is gone")
         previous_run = _run_info(previous_row)
 
-    observed = _observed(session, run.id)
     targets = _unit_targets(session, unit.id)
     findings = _finding_rows(
-        session, [*observed, *(t.finding_id for t in targets)], secondary=False
+        session,
+        [*observed, *(t.finding_id for t in targets)],
+        secondary=is_secondary_source(session, run.project_id, run.check_type),
     )
     result = judgment.judge_unit_run(
         unit=judgment.UnitInfo(id=unit.id, retired=unit.retired_at is not None),
@@ -498,17 +948,35 @@ def _judge_unit(
         targets=targets,
         findings=findings,
         observed_in_other_active_units=_seen_in_other_active_units(session, run, unit.id),
-        thresholds=DEFAULT_THRESHOLDS,
+        thresholds=judgment.DropHoldThresholds(
+            min_count=security_check_drop_hold_min(), ratio=security_check_drop_hold_ratio()
+        ),
     )
-    _write_targets(session, run, result.target_changes, {})
+    hold_ids = write_holds(session, unit, result.holds, audit)
+    write_targets(session, run.project_id, run.check_type, result.target_changes, hold_ids)
     outcome.target_changes = len(result.target_changes)
+    outcome.holds_opened = len(result.holds)
+    outcome.holds_closed = close_emptied_holds(
+        session, unit, _left_holds(result.target_changes, targets), audit
+    )
+    outcome.transitions += write_transitions(
+        session, run, result.transitions, findings, audit, unit=unit
+    )
 
 
 __all__ = [
+    "AUDIT_REQUEST_ID",
     "BATCH_SIZE",
-    "DEFAULT_THRESHOLDS",
+    "AuditBatch",
     "Outcome",
     "UnitPlan",
     "apply_run",
+    "close_emptied_holds",
+    "is_secondary_source",
     "plan_run",
+    "team_of",
+    "unit_diff",
+    "write_holds",
+    "write_targets",
+    "write_transitions",
 ]

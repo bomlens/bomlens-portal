@@ -22,6 +22,8 @@ import pytest
 
 from core.audit import _NON_AUDITED_TABLES
 from core.config import (
+    security_check_drop_hold_min,
+    security_check_drop_hold_ratio,
     security_finding_resolved_retention_days,
     security_finding_states_enabled,
 )
@@ -113,3 +115,41 @@ def test_every_excluded_table_exists() -> None:
     """A misspelt name would exclude nothing and audit the real table."""
     missing = _NON_AUDITED_TABLES - set(Base.metadata.tables) - {"alembic_version"}
     assert not missing, missing
+
+
+def test_drop_hold_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SECURITY_CHECK_DROP_HOLD_MIN", raising=False)
+    monkeypatch.delenv("SECURITY_CHECK_DROP_HOLD_RATIO", raising=False)
+    assert security_check_drop_hold_min() == 20
+    assert security_check_drop_hold_ratio() == 0.5
+
+
+@pytest.mark.parametrize(
+    ("raw", "count"),
+    [("5", 5), ("0", 1), ("-3", 1), ("junk", 20), ("", 20), ("999999999", 100_000)],
+)
+def test_drop_hold_min_is_clamped_toward_holding(
+    monkeypatch: pytest.MonkeyPatch, raw: str, count: int
+) -> None:
+    """A lower limit holds more resolutions, never fewer, so a value below 1
+    becomes 1; junk is the default."""
+    monkeypatch.setenv("SECURITY_CHECK_DROP_HOLD_MIN", raw)
+    assert security_check_drop_hold_min() == count
+
+
+@pytest.mark.parametrize(
+    ("raw", "ratio"),
+    [("0.25", 0.25), ("-1", 0.0), ("7", 1.0), ("nan", 0.5), ("inf", 0.5), ("half", 0.5)],
+)
+def test_drop_hold_ratio_is_clamped_into_zero_to_one(
+    monkeypatch: pytest.MonkeyPatch, raw: str, ratio: float
+) -> None:
+    monkeypatch.setenv("SECURITY_CHECK_DROP_HOLD_RATIO", raw)
+    assert security_check_drop_hold_ratio() == ratio
+
+
+def test_drop_hold_settings_are_read_at_call_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SECURITY_CHECK_DROP_HOLD_MIN", "3")
+    assert security_check_drop_hold_min() == 3
+    monkeypatch.setenv("SECURITY_CHECK_DROP_HOLD_MIN", "4")
+    assert security_check_drop_hold_min() == 4
