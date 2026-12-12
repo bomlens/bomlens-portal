@@ -191,6 +191,40 @@ class DeclarationProjectArchived(SecurityCheckProblem):
         super().__init__("the project is archived; declare after restoring it")
 
 
+class SecurityFindingsDisabled(SecurityCheckProblem):
+    """``SECURITY_FINDING_STATES_ENABLED`` is off: the findings endpoints answer
+    as if they did not exist, the same for every caller and project, before
+    anything about the project is read."""
+
+    status_code = 404
+    title = "Not Found"
+    type_uri = PROBLEM_BASE + "security-findings-disabled"
+
+    def __init__(self) -> None:
+        super().__init__("security findings are not enabled on this server")
+
+
+class FindingNotInProject(SecurityCheckProblem):
+    """No such finding in the project. Another project's finding id looks the same."""
+
+    status_code = 404
+    title = "Finding Not Found"
+
+    def __init__(self) -> None:
+        super().__init__("security finding not found")
+
+
+class InvalidRef(SecurityCheckProblem):
+    """The ``ref`` filter does not normalize to a ref any run can carry."""
+
+    status_code = 422
+    title = "Invalid Ref"
+    type_uri = PROBLEM_BASE + "security-findings-invalid-ref"
+
+    def __init__(self) -> None:
+        super().__init__("the ref filter is not a valid git ref")
+
+
 __all__ = [
     "ApiKeyNotFound",
     "BaselineKeyAlreadyDesignated",
@@ -202,10 +236,13 @@ __all__ = [
     "DesignationProjectArchived",
     "DocumentFailedVerification",
     "DocumentUnavailable",
+    "FindingNotInProject",
     "InvalidCursor",
+    "InvalidRef",
     "NotApplicableNotAllowed",
     "ProjectNotVisible",
     "RoleInsufficient",
     "RunNotInProject",
     "SecurityCheckProblem",
+    "SecurityFindingsDisabled",
 ]

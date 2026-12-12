@@ -1200,6 +1200,21 @@
     },
     {
       "method": "GET",
+      "path": "/v1/projects/{project_id}/security-checks/runs/{run_id}/finding-changes",
+      "gate": "role>=viewer"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/{project_id}/findings",
+      "gate": "role>=viewer"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/{project_id}/findings/{finding_id}",
+      "gate": "role>=viewer"
+    },
+    {
+      "method": "GET",
       "path": "/v1/projects/{project_id}/security-checks/runs/{run_id}/document",
       "gate": "role>=developer"
     },

@@ -409,6 +409,25 @@
   "GET /v1/projects/{project_id}/evidence/iso-18974": [
     "project_id"
   ],
+  "GET /v1/projects/{project_id}/findings": [
+    "assignee",
+    "check_type",
+    "cursor",
+    "fingerprint_basis",
+    "held",
+    "hold_reason",
+    "limit",
+    "pr_only",
+    "project_id",
+    "ref",
+    "severity",
+    "sort",
+    "status"
+  ],
+  "GET /v1/projects/{project_id}/findings/{finding_id}": [
+    "finding_id",
+    "project_id"
+  ],
   "GET /v1/projects/{project_id}/gate-result": [
     "project_id",
     "ref",
@@ -549,6 +568,11 @@
     "trigger"
   ],
   "GET /v1/projects/{project_id}/security-checks/runs/{run_id}/document": [
+    "project_id",
+    "run_id"
+  ],
+  "GET /v1/projects/{project_id}/security-checks/runs/{run_id}/finding-changes": [
+    "limit",
     "project_id",
     "run_id"
   ],

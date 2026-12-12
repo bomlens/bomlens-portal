@@ -75,6 +75,7 @@ from api.v1 import (
 from api.v1.project_evidence import router as project_evidence_router
 from api.v1.security_check_projects import router as security_check_projects_router
 from api.v1.security_checks import router as security_checks_router
+from api.v1.security_findings import router as security_findings_router
 from core.audit import install_audit_listeners
 from core.config import (
     api_key_hmac_secret,
@@ -461,6 +462,9 @@ app.include_router(sbom_router)
 app.include_router(security_checks_router)
 # Summary, history, downloads and baseline keys of those uploads.
 app.include_router(security_check_projects_router)
+# Stage 2a findings of those checks. Off with SECURITY_FINDING_STATES_ENABLED,
+# when every route answers 404.
+app.include_router(security_findings_router)
 # ISO/IEC 18974 evidence of one project, read from the same records.
 app.include_router(project_evidence_router)
 # v2.1 Track A (A1): VEX document export (OpenVEX / CycloneDX-VEX) derived from
