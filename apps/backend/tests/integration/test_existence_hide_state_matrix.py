@@ -43,6 +43,10 @@ reach a state-derived 409:
   - gate policy read  × team with no row, for a stranger
                                        → GatePolicyScopeNotFound (not the
                                           "not set" answer a member gets)
+  - security findings read × archived project, bad cursor, bad ref, missing
+                             finding, missing run
+                                       → ProjectNotVisible (not the 200, 422
+                                          or the finding/run 404 a member gets)
 
 The two sbom-ingest rows pin the NEW 409 surfaces this feature introduces
 (``POST /v1/projects/{id}/sbom-ingest``): the endpoint reuses
@@ -1073,3 +1077,74 @@ async def test_declaration_on_an_archived_project_stays_behind_the_permission_ga
 
     assert answers[caller.id] == (403 if actor_kind == "developer" else 404)
     assert answers[admin.id] == 409
+
+
+# ---------------------------------------------------------------------------
+# Security findings read (stage 2a, unit 2a-08)
+#
+# No 409 here, but the same question: a request that probes a state (an
+# archived project, a cursor or ref the service rejects, a finding or run id)
+# must get the hidden project's 404 from an outsider, not the answer a member
+# gets. The full actor list is in tests/integration/test_security_findings_read_api.py.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("probe", "member_status"),
+    [
+        ("archived", 200),
+        ("bad-cursor", 422),
+        ("bad-ref", 422),
+        ("missing-finding", 404),
+        ("missing-run", 404),
+    ],
+)
+async def test_security_findings_read_hides_the_project_before_any_state(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    probe: str,
+    member_status: int,
+) -> None:
+    from httpx import ASGITransport, AsyncClient
+
+    from api.v1.security_findings import router
+    from tests._security_check_upload import build_app, jwt_for
+
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    org = await make_organization(db_session)
+    team = await make_team(db_session, organization=org)
+    elsewhere = await make_team(db_session, organization=org)
+    project = await make_project(db_session, team=team, archived=probe == "archived")
+    member = await make_user(db_session)
+    await make_membership(db_session, user=member, team=team, role="viewer")
+    outsider = await make_user(db_session)
+    await make_membership(db_session, user=outsider, team=elsewhere, role="group_admin")
+    base = f"/v1/projects/{project.id}"
+    url, params = {
+        "archived": (f"{base}/findings", None),
+        "bad-cursor": (f"{base}/findings", {"cursor": "bm9wZQ"}),
+        "bad-ref": (f"{base}/findings", {"ref": "../x"}),
+        "missing-finding": (f"{base}/findings/{uuid.uuid4()}", None),
+        "missing-run": (f"{base}/security-checks/runs/{uuid.uuid4()}/finding-changes", None),
+    }[probe]
+
+    app = build_app()
+    app.include_router(router)
+    answers = {}
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        for who in (outsider, member):
+            response = await client.get(
+                url, params=params, headers={"authorization": f"Bearer {jwt_for(who)}"}
+            )
+            answers[who.id] = response
+    if getattr(app.state, "engine", None) is not None:
+        await app.state.engine.dispose()
+
+    assert answers[outsider.id].status_code == 404
+    assert answers[outsider.id].json()["title"] == "Project Not Found"
+    # The state really answers differently for someone who may read.
+    assert answers[member.id].status_code == member_status, answers[member.id].text
+    if member_status == 404:
+        assert answers[member.id].json()["title"] != "Project Not Found"

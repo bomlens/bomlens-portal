@@ -22,6 +22,20 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - **`SECURITY_FINDING_STATES_ENABLED` is reserved** for that workflow. Leave
   it unset; turning it on is not supported yet.
 
+### Added
+
+- A read API for security check findings, behind
+  `SECURITY_FINDING_STATES_ENABLED` (404 while it is off):
+  `GET /v1/projects/{project_id}/findings` lists a project's findings with
+  filters for check, status, severity, assignee, fingerprint basis, PR-only,
+  ref and holds, in keyset pages; `GET .../findings/{finding_id}` adds the
+  runs that reported a finding and its state in each scan target; and
+  `GET .../security-checks/runs/{run_id}/finding-changes` compares a run with
+  the previous run of its scan target and ref. The list names the checks that
+  have uploads but no baseline upload key. A secret finding shows its rule,
+  location and commit only. Viewer role or higher; the project is hidden
+  (404) before any other answer.
+
 ### Changed
 
 - Finding statuses now carry one Korean label on every screen and in the

@@ -126,6 +126,7 @@ const sidebars: SidebarsConfig = {
         "reference/env-variables",
         "reference/api-overview",
         "reference/sarif-upload-api",
+        "reference/security-findings-api",
         "reference/postman-collection",
         "reference/python-sdk",
         "reference/data-sources",

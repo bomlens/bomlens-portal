@@ -101,6 +101,10 @@ key a CI job holds cannot read the project's results or designate itself.
 `GET /v1/api-keys/{key_id}/upload-rejections` lists everything refused for one
 key in the last 24 hours, for whoever can see the key.
 
+The findings these runs leave, one per problem across runs, are read through
+the [security findings API](../reference/security-findings-api.md). It is not
+enabled in this release.
+
 A download is checked against the stored SHA-256 first. A copy that fails the
 check is not sent, and the answer is 500.
 
