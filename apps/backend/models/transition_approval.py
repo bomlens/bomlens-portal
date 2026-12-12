@@ -65,10 +65,9 @@ class TransitionApproval(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID_PK, primary_key=True, server_default=GEN_UUID)
 
-    # Nullable since 0105 (expand). Typed as always set because every caller
-    # today is the SCA approval service, which only reads rows it wrote with a
-    # finding; unit 2a-07 splits the service by subject and widens the type.
-    finding_id: Mapped[uuid.UUID] = mapped_column(
+    # Nullable since 0105: a row names exactly one subject, and only SCA rows
+    # set this column. The SCA approval service refuses rows without it.
+    finding_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID_PK,
         ForeignKey("vulnerability_findings.id", ondelete="CASCADE"),
         nullable=True,
