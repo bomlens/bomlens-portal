@@ -9,28 +9,40 @@
   replaced. Once per designation.
 * Too many verdict units, or many new ones, which means ``scan_target`` changes
   from run to run. Again every seven days while it lasts.
+* An open hold of the findings workflow (stage 2a, R15): resolutions waiting
+  for a person. Once per hold, again every seven days while it stays open,
+  counted on the hold itself (``last_alerted_at``, which the task sets once
+  the alerts are queued). Only while ``SECURITY_FINDING_STATES_ENABLED`` is
+  on, and only for a hold with a finding that has a state: a hold of
+  secondary-source findings alone is not reported (R14).
 
-Whether a person has been told is read from their inbox, so a person who
-becomes an admin later is told too. Archived projects are skipped.
+Except for holds, whether a person has been told is read from their inbox, so
+a person who becomes an admin later is told too. Archived projects are
+skipped.
 """
 
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import exists, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
 
-from core.config import group_cascade_enabled
+from core.config import group_cascade_enabled, security_finding_states_enabled
 from models import (
     APIKey,
     Membership,
     Notification,
     Project,
     ProjectSecurityCheckBaselineKey,
+    SecurityFinding,
+    SecurityFindingHold,
+    SecurityFindingTarget,
     User,
 )
 from models.auth import Group
@@ -48,9 +60,13 @@ KEY_EXPIRING = "security_check_baseline_key_expiring"
 KEY_INVALID = "security_check_baseline_key_invalid"
 ACCOUNT_UNOWNED = "security_check_baseline_account_unowned"
 MANY_TARGETS = "security_check_many_targets"
-MESSAGE_KEYS = (KEY_EXPIRING, KEY_INVALID, ACCOUNT_UNOWNED, MANY_TARGETS)
+FINDINGS_HELD = "security_check_findings_held"
+MESSAGE_KEYS = (KEY_EXPIRING, KEY_INVALID, ACCOUNT_UNOWNED, MANY_TARGETS, FINDINGS_HELD)
 
 EXPIRY_WARN_DAYS = 14
+#: An open hold is reported again after this many days (R15).
+HOLD_REALERT_DAYS = 7
+HOLD_TABLE = "security_finding_holds"
 
 
 @dataclass(frozen=True)
@@ -246,13 +262,95 @@ async def _target_alerts(session: AsyncSession, now: datetime) -> list[Alert]:
     return alerts
 
 
+def _hold_due(now: datetime) -> Any:
+    hold = SecurityFindingHold
+    return or_(
+        hold.last_alerted_at.is_(None),
+        hold.last_alerted_at <= now - timedelta(days=HOLD_REALERT_DAYS),
+    )
+
+
+async def _hold_alerts(session: AsyncSession, now: datetime) -> list[Alert]:
+    hold = SecurityFindingHold
+    target = SecurityFindingTarget
+    finding = SecurityFinding
+    with_state = exists().where(
+        target.hold_id == hold.id,
+        target.state == "held",
+        finding.id == target.finding_id,
+        finding.status.is_not(None),
+    )
+    rows = (
+        await session.execute(
+            select(hold, Project)
+            .join(Project, Project.id == hold.project_id)
+            .where(
+                hold.status == "open",
+                Project.archived_at.is_(None),
+                _hold_due(now),
+                with_state,
+            )
+            .order_by(hold.created_at, hold.id)
+        )
+    ).all()
+    alerts: list[Alert] = []
+    for row, project in rows:
+        params = {
+            "project_name": project.name,
+            "check_type": row.check_type,
+            "finding_count": row.finding_count,
+            "hold_reason": row.reason,
+        }
+        for user_id in await _admins(session, project.team_id):
+            alerts.append(
+                Alert(
+                    user_id=user_id,
+                    message_key=FINDINGS_HELD,
+                    project_id=project.id,
+                    target_table=HOLD_TABLE,
+                    target_id=row.id,
+                    title=f"Findings held for review: {project.name}",
+                    body=(
+                        f"{row.check_type} of {project.name}: {row.finding_count} findings "
+                        "that a run would have resolved are held. A Group Admin decides "
+                        "whether they are fixed."
+                    ),
+                    params=params,
+                )
+            )
+    return alerts
+
+
+def mark_holds_alerted(session: Session, hold_ids: Sequence[uuid.UUID], now: datetime) -> int:
+    """Record that the open holds were reported (R15). The caller commits.
+
+    The same due condition as the query, so two passes that overlap record
+    one alert time.
+    """
+    if not hold_ids:
+        return 0
+    hold = SecurityFindingHold
+    result = session.execute(
+        update(hold)
+        .where(hold.id.in_(list(hold_ids)), hold.status == "open", _hold_due(now))
+        .values(last_alerted_at=now),
+        execution_options={"synchronize_session": False},
+    )
+    return int(result.rowcount)
+
+
 async def due_alerts(session: AsyncSession, now: datetime) -> list[Alert]:
-    return [*await _key_alerts(session, now), *await _target_alerts(session, now)]
+    alerts = [*await _key_alerts(session, now), *await _target_alerts(session, now)]
+    if security_finding_states_enabled():
+        alerts.extend(await _hold_alerts(session, now))
+    return alerts
 
 
 __all__ = [
     "ACCOUNT_UNOWNED",
     "EXPIRY_WARN_DAYS",
+    "FINDINGS_HELD",
+    "HOLD_REALERT_DAYS",
     "KEY_EXPIRING",
     "KEY_INVALID",
     "KIND",
@@ -260,4 +358,5 @@ __all__ = [
     "MESSAGE_KEYS",
     "Alert",
     "due_alerts",
+    "mark_holds_alerted",
 ]

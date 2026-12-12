@@ -3,7 +3,9 @@
 """``trustedoss.security_check_alerts``: daily Celery beat, default queue.
 
 Reads what is due (:mod:`services.security_check_alerts`) and enqueues one
-in-app notification per admin. Nothing here writes to the database.
+in-app notification per admin. The one write is the alert time of an open
+finding hold (R15), set after its notifications are queued: a hold whose
+queueing failed for everyone is asked about again the next day.
 """
 
 from __future__ import annotations
@@ -14,8 +16,14 @@ from typing import Any
 
 import structlog
 
-from core.db import build_engine, build_session_factory
-from services.security_check_alerts import KIND, Alert, due_alerts
+from core.db import build_engine, build_session_factory, sync_session_scope
+from services.security_check_alerts import (
+    HOLD_TABLE,
+    KIND,
+    Alert,
+    due_alerts,
+    mark_holds_alerted,
+)
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.security_check_alerts")
@@ -23,21 +31,22 @@ log = structlog.get_logger("tasks.security_check_alerts")
 TASK_NAME = "trustedoss.security_check_alerts"
 
 
-async def _collect() -> list[Alert]:
+async def _collect(now: datetime) -> list[Alert]:
     # The upload authorization these checks reuse is async. The engine lives
     # and dies with this event loop.
     engine = build_engine()
     try:
         async with build_session_factory(engine)() as session:
-            return await due_alerts(session, datetime.now(tz=UTC))
+            return await due_alerts(session, now)
     finally:
         await engine.dispose()
 
 
-def _enqueue(alerts: list[Alert]) -> int:
+def _enqueue(alerts: list[Alert]) -> list[Alert]:
+    """The alerts that were queued."""
     from tasks.notify import send_notification_task
 
-    enqueued = 0
+    enqueued: list[Alert] = []
     for alert in alerts:
         try:
             send_notification_task.delay(
@@ -54,7 +63,7 @@ def _enqueue(alerts: list[Alert]) -> int:
                 in_app_message_key=alert.message_key,
                 in_app_params=alert.params,
             )
-            enqueued += 1
+            enqueued.append(alert)
         except Exception as exc:  # noqa: BLE001 - the next daily run asks again
             log.warning("security_check.alerts.dispatch_failed", error_type=type(exc).__name__)
     return enqueued
@@ -62,8 +71,16 @@ def _enqueue(alerts: list[Alert]) -> int:
 
 @celery_app.task(name=TASK_NAME)  # type: ignore[misc]
 def security_check_alerts_task() -> dict[str, Any]:
-    alerts = asyncio.run(_collect())
-    summary = {"due": len(alerts), "enqueued": _enqueue(alerts)}
+    now = datetime.now(tz=UTC)
+    alerts = asyncio.run(_collect(now))
+    enqueued = _enqueue(alerts)
+    holds = sorted({a.target_id for a in enqueued if a.target_table == HOLD_TABLE})
+    marked = 0
+    if holds:
+        with sync_session_scope() as session:
+            marked = mark_holds_alerted(session, holds, now)
+            session.commit()
+    summary = {"due": len(alerts), "enqueued": len(enqueued), "holds_alerted": marked}
     log.info("security_check.alerts.done", **summary)
     return summary
 

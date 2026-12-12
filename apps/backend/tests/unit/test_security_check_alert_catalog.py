@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+"""Every security check alert has its text in the SPA catalogs.
+
+The server stores a ``message_key`` and ``params``; the inbox renders the
+English or Korean text from ``notifications:message.<key>`` and falls back to
+the stored English otherwise. The keys live in
+``services.security_check_alerts.MESSAGE_KEYS`` and in two JSON catalogs, so
+the three are held together here (hardening rule 2), along with the
+placeholders each text uses.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+from services.security_check_alerts import FINDINGS_HELD, MESSAGE_KEYS
+
+LOCALES = Path(__file__).resolve().parents[3] / "frontend" / "src" / "locales"
+PLACEHOLDER = re.compile(r"{{(\w+)}}")
+
+
+def _catalog(lang: str) -> dict[str, Any]:
+    data: dict[str, Any] = json.loads(
+        (LOCALES / lang / "notifications.json").read_text(encoding="utf-8")
+    )
+    return data["message"]  # type: ignore[no-any-return]
+
+
+def test_every_alert_key_has_english_and_korean_text_with_the_same_placeholders() -> None:
+    en, ko = _catalog("en"), _catalog("ko")
+    for key in MESSAGE_KEYS:
+        for part in ("title", "body"):
+            assert set(PLACEHOLDER.findall(en[key][part])) == set(
+                PLACEHOLDER.findall(ko[key][part])
+            ), f"{key}.{part}"
+
+
+def test_the_hold_alert_text_needs_only_what_the_alert_carries() -> None:
+    # ``check`` is what the SPA makes of ``check_type`` (notificationText.ts).
+    carried = {"project_name", "check", "finding_count", "hold_reason"}
+    en = _catalog("en")[FINDINGS_HELD]
+    used = set(PLACEHOLDER.findall(en["title"])) | set(PLACEHOLDER.findall(en["body"]))
+    assert used and used <= carried

@@ -116,6 +116,10 @@
     "security_check_many_targets": {
       "title": "Check the scan targets of {{project_name}}",
       "body": "{{check}} has {{active}} active scan targets, {{new}} of them new in the last 7 days. A scan_target that changes between runs keeps results from being compared."
+    },
+    "security_check_findings_held": {
+      "title": "Findings held for review: {{project_name}}",
+      "body": "{{check}} of {{project_name}}: {{finding_count}} findings that a run would have resolved are held. A Group Admin decides whether they are fixed."
     }
   },
   "prefs": {
