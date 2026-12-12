@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 BomLens Portal contributors
-"""``SECURITY_FINDING_STATES_ENABLED`` and the audit exclusions of migration 0105.
+"""Stage 2a settings and the audit exclusions of migration 0105.
 
 The flag keeps the stage 2a findings workflow off until its last unit ships
 (plan revision 1, R8): off by default, and anything but an explicit true
@@ -10,6 +10,10 @@ The audit exclusion list decides which tables the ORM listener writes audit
 rows for. Stage 2a adds two high-volume bookkeeping tables to it and leaves
 holds, exceptions and judgment states audited (R13), so the whole list is
 pinned here: a table that drops off or joins it shows up as a diff.
+
+``SECURITY_FINDING_RESOLVED_RETENTION_DAYS`` decides when a resolved finding
+may be deleted (unit 2a-03). A value below its minimum, 0 included, must not
+shorten the window: the default is used.
 """
 
 from __future__ import annotations
@@ -17,7 +21,10 @@ from __future__ import annotations
 import pytest
 
 from core.audit import _NON_AUDITED_TABLES
-from core.config import security_finding_states_enabled
+from core.config import (
+    security_finding_resolved_retention_days,
+    security_finding_states_enabled,
+)
 from models import Base
 
 
@@ -43,6 +50,34 @@ def test_read_at_call_time(monkeypatch: pytest.MonkeyPatch) -> None:
     assert security_finding_states_enabled() is False
     monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
     assert security_finding_states_enabled() is True
+
+
+def test_resolved_retention_defaults_to_two_years(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SECURITY_FINDING_RESOLVED_RETENTION_DAYS", raising=False)
+    assert security_finding_resolved_retention_days() == 730
+
+
+@pytest.mark.parametrize(("raw", "days"), [("365", 365), ("1000", 1000), ("9999", 3650)])
+def test_resolved_retention_accepts_one_year_to_ten(
+    monkeypatch: pytest.MonkeyPatch, raw: str, days: int
+) -> None:
+    monkeypatch.setenv("SECURITY_FINDING_RESOLVED_RETENTION_DAYS", raw)
+    assert security_finding_resolved_retention_days() == days
+
+
+@pytest.mark.parametrize("raw", ["0", "-1", "30", "364", "junk"])
+def test_resolved_retention_below_the_minimum_uses_the_default(
+    monkeypatch: pytest.MonkeyPatch, raw: str
+) -> None:
+    monkeypatch.setenv("SECURITY_FINDING_RESOLVED_RETENTION_DAYS", raw)
+    assert security_finding_resolved_retention_days() == 730
+
+
+def test_resolved_retention_is_read_at_call_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SECURITY_FINDING_RESOLVED_RETENTION_DAYS", "400")
+    assert security_finding_resolved_retention_days() == 400
+    monkeypatch.setenv("SECURITY_FINDING_RESOLVED_RETENTION_DAYS", "500")
+    assert security_finding_resolved_retention_days() == 500
 
 
 def test_audit_exclusions_are_pinned() -> None:

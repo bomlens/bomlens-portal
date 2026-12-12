@@ -2654,6 +2654,14 @@ def security_check_target_retire_days() -> int:
     return _deletion_env("SECURITY_CHECK_TARGET_RETIRE_DAYS", 90, minimum=7, maximum=3650)
 
 
+def security_finding_resolved_retention_days() -> int:
+    """``SECURITY_FINDING_RESOLVED_RETENTION_DAYS``: how long a finding with a
+    status is kept after it was resolved. One that is not resolved is never
+    removed. Two years by default, so an audit can still read why a finding was
+    closed; at least one year."""
+    return _deletion_env("SECURITY_FINDING_RESOLVED_RETENTION_DAYS", 730, minimum=365, maximum=3650)
+
+
 def security_check_targets_warn() -> int:
     """``SECURITY_CHECK_TARGETS_WARN``: active verdict units of one project and
     check above which the portal warns that ``scan_target`` is unstable."""

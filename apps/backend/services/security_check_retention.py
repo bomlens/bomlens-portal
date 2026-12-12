@@ -14,12 +14,26 @@ Four steps per ``(project_id, check_type)``, each in batches:
    by the portal decides which source it is judged from (D1-3).
 3. Findings no occurrence points at: one no baseline run has seen after the
    result window (secret findings excepted), one a baseline run has seen after
-   the run window.
+   the run window. A finding with a status also has to be closed (``fixed``
+   or closed by a person) and have been resolved
+   ``SECURITY_FINDING_RESOLVED_RETENTION_DAYS`` ago; an open one stays
+   whatever its ``resolved_at`` (a reopened finding keeps the old value).
+   Whatever its status, a
+   finding is kept while an exception or a two-person approval names it, an
+   exception is recorded as covering it, or one of its targets is held:
+   those are the evidence of a decision (stage 2a, R6).
 4. Rule rows nothing points at.
 
 Steps 1 and 2 leave alone the runs
 :func:`services.security_check_units.select_current` keeps for an active verdict
 unit, whatever their age; their results then protect the findings and rules.
+A unit with a stored row is active while that row is not retired; without one
+its activity is computed from its last baseline run (R2). Step 1 also leaves
+alone the runs of open holds, whose release reads them. Step 2 keeps every run
+a ``RESTRICT`` FK points at (any hold's run, each unit's current and previous
+current run, retired or not), whose removal would fail the batch; such a run
+may still lose its content in step 1. The FKs handled are listed in
+:data:`RESTRICT_FOREIGN_KEYS`, which a test compares with the database.
 
 Each batch is one transaction holding the same ``(project_id, check_type)``
 lock as ingestion, and decides what is protected inside it. Files are removed
@@ -46,14 +60,25 @@ from core.config import (
     security_check_result_keep_runs,
     security_check_result_retention_days,
     security_check_run_retention_days,
+    security_finding_resolved_retention_days,
 )
 from core.db import sync_session_scope
 from models import (
+    FindingException,
     SecurityCheckResult,
     SecurityCheckRule,
     SecurityCheckRun,
+    SecurityCheckUnit,
     SecurityCheckUploadRejection,
     SecurityFinding,
+    SecurityFindingHold,
+    SecurityFindingTarget,
+    TransitionApproval,
+)
+from models.security_finding_vocab import (
+    HUMAN_CLOSED_STATUSES,
+    RESOLVED_STATUS,
+    TARGET_STATE_HELD,
 )
 from services import security_check_files as files
 from services.security_check_ingest_service import TERMINAL_STATUSES, acquire_judgment_lock
@@ -72,6 +97,26 @@ RUN_BATCH = 50
 ROW_BATCH = 2000
 #: Refusals are shown for 24 hours.
 REJECTION_KEEP_HOURS = 48
+#: Statuses with which a finding may go once resolved for the window.
+CLOSED_STATUSES: tuple[str, ...] = (RESOLVED_STATUS, *HUMAN_CLOSED_STATUSES)
+#: Hold status whose run step 1 keeps (its release reads the run).
+OPEN_HOLD_STATUS = "open"
+
+#: Every FK into ``security_findings`` or ``security_check_runs`` that refuses
+#: a delete (``RESTRICT`` / ``NO ACTION``), and so must have a guard here.
+#: ``tests/integration/test_security_finding_retention.py`` compares this with
+#: ``pg_constraint``: a new one fails that test until it is handled.
+RESTRICT_FOREIGN_KEYS: frozenset[str] = frozenset(
+    {
+        # delete_old_findings: named_by_exception, named_by_approval
+        "fk_finding_exceptions_security_finding",
+        "transition_approvals_security_finding_id_fkey",
+        # _referenced_run_ids
+        "fk_security_finding_holds_run",
+        "fk_security_check_units_current_run",
+        "fk_security_check_units_previous_current_run",
+    }
+)
 
 
 class StorageMissing(Exception):
@@ -116,15 +161,64 @@ def _active_units(
         units.setdefault((family, target), []).append(
             BaselineRun(run_id, received_at, executed_at, commit_sha)
         )
-    selected = [(runs, select_current(runs)) for runs in units.values()]
-    return [(runs, selection) for runs, selection in selected if is_active(selection, now)]
+    unit = SecurityCheckUnit
+    stored = {
+        (family, target): retired_at is None
+        for family, target, retired_at in session.execute(
+            select(unit.tool_family, unit.scan_target, unit.retired_at).where(
+                unit.project_id == project_id, unit.check_type == check_type
+            )
+        )
+    }
+    active = []
+    for key, runs in units.items():
+        selection = select_current(runs)
+        # A stored retirement, or its absence, wins over the computed one (R2).
+        if stored.get(key, is_active(selection, now)):
+            active.append((runs, selection))
+    return active
+
+
+def _referenced_run_ids(session: Session, project_id: uuid.UUID, check_type: str) -> set[uuid.UUID]:
+    """Runs a ``RESTRICT`` FK keeps: removing one would fail the batch.
+
+    A hold's run, and each unit's current and previous current run, retired
+    unit or not.
+    """
+    unit = SecurityCheckUnit
+    hold = SecurityFindingHold
+    statement = union(
+        select(hold.run_id).where(hold.project_id == project_id, hold.check_type == check_type),
+        select(unit.current_run_id).where(
+            unit.project_id == project_id,
+            unit.check_type == check_type,
+            unit.current_run_id.is_not(None),
+        ),
+        select(unit.previous_current_run_id).where(
+            unit.project_id == project_id,
+            unit.check_type == check_type,
+            unit.previous_current_run_id.is_not(None),
+        ),
+    )
+    return set(session.execute(statement).scalars())
+
+
+def _open_hold_run_ids(session: Session, project_id: uuid.UUID, check_type: str) -> set[uuid.UUID]:
+    hold = SecurityFindingHold
+    statement = select(hold.run_id).where(
+        hold.project_id == project_id,
+        hold.check_type == check_type,
+        hold.status == OPEN_HOLD_STATUS,
+    )
+    return set(session.execute(statement).scalars())
 
 
 def protected_run_ids(
     session: Session, project_id: uuid.UUID, check_type: str, now: datetime
 ) -> set[uuid.UUID]:
-    """Runs no step may touch: what each active verdict unit stands on."""
-    protected: set[uuid.UUID] = set()
+    """Runs whose content step 1 keeps: what each active verdict unit stands
+    on, and the runs of open holds. Step 2 keeps more (:func:`_referenced_run_ids`)."""
+    protected = _open_hold_run_ids(session, project_id, check_type)
     for _, selection in _active_units(session, project_id, check_type, now):
         protected |= selection.keep
     return protected
@@ -224,6 +318,7 @@ def delete_old_runs(
     run = SecurityCheckRun
     units = _active_units(session, project_id, check_type, now)
     keep = _state_run_ids(session, project_id, check_type)
+    keep |= _referenced_run_ids(session, project_id, check_type)
     for _, selection in units:
         keep |= selection.keep
     while True:
@@ -269,10 +364,39 @@ def delete_old_runs(
 def delete_old_findings(
     session: Session, project_id: uuid.UUID, check_type: str, now: datetime
 ) -> int:
-    """Step 3, one batch. A finding with an occurrence left is never removed."""
+    """Step 3, one batch. A finding with an occurrence left is never removed,
+    nor one a decision record or a held target stands on."""
     finding = SecurityFinding
     referenced = exists(
         select(SecurityCheckResult.id).where(SecurityCheckResult.finding_id == finding.id)
+    )
+    # Evidence of a decision, in any status. The first two are RESTRICT FKs;
+    # the last two are not, so only this keeps them.
+    named_by_exception = exists(
+        select(FindingException.id).where(FindingException.security_finding_id == finding.id)
+    )
+    named_by_approval = exists(
+        select(TransitionApproval.id).where(TransitionApproval.security_finding_id == finding.id)
+    )
+    covered_by_exception = exists(
+        select(FindingException.id).where(FindingException.id == finding.active_exception_id)
+    )
+    held = exists(
+        select(SecurityFindingTarget.id).where(
+            SecurityFindingTarget.finding_id == finding.id,
+            SecurityFindingTarget.state == TARGET_STATE_HELD,
+        )
+    )
+    # A finding with a status goes only once it is closed and has been
+    # resolved for the window. An open one stays however old its resolved_at:
+    # a reopened finding keeps the value of its earlier resolution.
+    stateless_or_long_resolved = or_(
+        finding.status.is_(None),
+        and_(
+            finding.status.in_(CLOSED_STATUSES),
+            finding.resolved_at
+            < now - timedelta(days=security_finding_resolved_retention_days()),
+        ),
     )
     never_baseline = and_(
         finding.first_seen_baseline_at.is_(None),
@@ -292,6 +416,11 @@ def delete_old_findings(
             finding.check_type == check_type,
             or_(never_baseline, long_gone),
             not_(referenced),
+            stateless_or_long_resolved,
+            not_(named_by_exception),
+            not_(named_by_approval),
+            not_(covered_by_exception),
+            not_(held),
         )
         .limit(ROW_BATCH)
     )
@@ -430,8 +559,11 @@ def run_retention(
 
 
 __all__ = [
+    "CLOSED_STATUSES",
+    "OPEN_HOLD_STATUS",
     "REJECTION_KEEP_HOURS",
     "ROW_BATCH",
+    "RESTRICT_FOREIGN_KEYS",
     "RUN_BATCH",
     "StorageMissing",
     "Summary",
