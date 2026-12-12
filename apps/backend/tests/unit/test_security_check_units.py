@@ -14,6 +14,7 @@ import pytest
 from core import config
 from services.security_check_units import (
     BaselineRun,
+    current_making,
     is_active,
     removable,
     select_current,
@@ -140,6 +141,31 @@ def test_the_selection_matches_the_rule_written_plainly() -> None:
         selection = select_current(history)
         assert selection.current == current, history
         assert selection.keep == {current.id, newest.id, *witnesses}, history
+
+
+def test_current_making_runs_are_those_that_took_over_on_arrival() -> None:
+    """One replay gives what asking "does it become current?" of every
+    arrival prefix gives (the first state calculation reads it, R3)."""
+    rng = random.Random(13)
+    took_over_later = 0
+    for _ in range(3000):
+        history = [
+            run(day, rng.choice(["a", "b", "c", None]), executed=day - rng.randrange(5))
+            for day in range(rng.randrange(1, 12))
+        ]
+        rng.shuffle(history)
+        arrival = sorted(history, key=lambda r: (r.received_at, r.id))
+        plain = [
+            r.id
+            for i, r in enumerate(arrival)
+            if select_current([*arrival[:i], r]).current.id == r.id
+        ]
+        making = current_making(history)
+        assert making == plain, history
+        assert making[-1] == select_current(history).current.id
+        took_over_later += len(making) < len(history)
+    # Some histories must refuse a run, or the equality says little.
+    assert took_over_later > 500
 
 
 @pytest.mark.parametrize("value", ["0", "-5", "3"])
