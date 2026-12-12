@@ -1140,3 +1140,109 @@ def test_supersede_without_package_or_start_keeps_values() -> None:
     assert by_id[no_package.id].resolution_context == j.CONTEXT_GENERAL
     assert by_id[old.id].resolution_context == j.CONTEXT_SUPERSEDED
     assert by_id[new.id].sla_started_at == _run(2).received_at
+
+
+# ---------------------------------------------------------------------------
+# Resolution columns are always written fresh (2a-03 security review)
+# ---------------------------------------------------------------------------
+
+
+def _apply(row: j.FindingRow, transition: j.FindingTransition) -> j.FindingRow:
+    """What 2a-05 writes: every column of the transition, None included."""
+    return replace(
+        row,
+        status=transition.status if transition.status is not None else row.status,
+        first_detected_at=transition.first_detected_at,
+        sla_started_at=transition.sla_started_at,
+        resolved_at=transition.resolved_at,
+        resolution_context=transition.resolution_context,
+        reopened_count=transition.reopened_count,
+    )
+
+
+@pytest.mark.parametrize("status", ["new", "false_positive"])
+def test_resolve_reopen_resolve_writes_fresh_resolution_columns(status: str) -> None:
+    """Lifecycle (hardening rule 5): each reopen clears resolved_at and the
+    context, each later resolution records its own run's time."""
+    row = _finding(1, status)
+    history = [_run(1)]
+    resolved_times = []
+    for n in range(2, 8):
+        run = _run(n)
+        absent = n % 2 == 0
+        target = j.TargetState(row.id, UNIT.id, j.STATE_ABSENT if not absent else j.STATE_PRESENT)
+        judgment = _judge(
+            run,
+            history[-1],
+            prior=history,
+            observed=[] if absent else [row.id],
+            targets=[target],
+            findings=[row],
+        )
+        (transition,) = judgment.transitions
+        if absent:
+            assert transition.kind in j.RESOLVING_KINDS
+            assert transition.resolved_at == run.received_at
+            assert transition.resolution_context == j.CONTEXT_GENERAL
+            resolved_times.append(transition.resolved_at)
+        else:
+            assert transition.kind in j.REOPENING_KINDS
+            assert transition.resolved_at is None
+            assert transition.resolution_context is None
+        row = _apply(row, transition)
+        history.append(run)
+    assert row.reopened_count == 3
+    assert len(set(resolved_times)) == 3
+
+
+def test_stale_resolution_on_an_open_finding_is_replaced() -> None:
+    """An open finding that still carries an old resolved_at (rows written
+    before this rule) resolves at the new run, not at the old time."""
+    stale = _finding(
+        1, "analyzing", resolved_at=T0 - timedelta(days=9), resolution_context="drop_hold"
+    )
+    run = _run(2)
+    (transition,) = _judge(run, _run(1), targets=_present(stale.id), findings=[stale]).transitions
+    assert (transition.resolved_at, transition.resolution_context) == (
+        run.received_at,
+        j.CONTEXT_GENERAL,
+    )
+
+
+def _transition(
+    kind: str, resolved_at: datetime | None, context: str | None
+) -> j.FindingTransition:
+    return j.FindingTransition(_id(1), kind, None, T0, T0, resolved_at, context, 0)
+
+
+@pytest.mark.parametrize("kind", [*j.REOPENING_KINDS, j.TRANSITION_NEW])
+@pytest.mark.parametrize(
+    ("resolved_at", "context"),
+    [(T0, None), (None, "general"), (T0, "general")],
+)
+def test_reopening_transition_cannot_carry_a_resolution(
+    kind: str, resolved_at: datetime | None, context: str | None
+) -> None:
+    with pytest.raises(ValueError, match="must clear"):
+        _transition(kind, resolved_at, context)
+
+
+@pytest.mark.parametrize("kind", j.RESOLVING_KINDS)
+@pytest.mark.parametrize(("resolved_at", "context"), [(None, "general"), (T0, None), (None, None)])
+def test_resolving_transition_needs_both_columns(
+    kind: str, resolved_at: datetime | None, context: str | None
+) -> None:
+    with pytest.raises(ValueError, match="needs"):
+        _transition(kind, resolved_at, context)
+
+
+def test_transition_kind_is_closed() -> None:
+    with pytest.raises(ValueError, match="unknown"):
+        _transition("resolved", T0, "general")
+    assert {*j.RESOLVING_KINDS, *j.REOPENING_KINDS, j.TRANSITION_NEW} == {
+        j.TRANSITION_NEW,
+        j.TRANSITION_FIXED,
+        j.TRANSITION_REOPEN,
+        j.TRANSITION_CLOSED_RESOLVED,
+        j.TRANSITION_CLOSED_REOPEN,
+    }

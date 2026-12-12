@@ -73,6 +73,10 @@ TRANSITION_REOPEN = "reopen"
 TRANSITION_CLOSED_RESOLVED = "closed_resolved"
 #: A person closed it, it had resolved, and it is back: count only.
 TRANSITION_CLOSED_REOPEN = "closed_reopen"
+#: Kinds that record a resolution: fresh ``resolved_at`` and context.
+RESOLVING_KINDS: tuple[str, ...] = (TRANSITION_FIXED, TRANSITION_CLOSED_RESOLVED)
+#: Kinds that undo a resolution: ``resolved_at`` and context become NULL.
+REOPENING_KINDS: tuple[str, ...] = (TRANSITION_REOPEN, TRANSITION_CLOSED_REOPEN)
 
 # Secret markers (R4). Storage is the caller's choice.
 #: A current baseline run no longer shows a secret it showed before.
@@ -199,7 +203,16 @@ class FindingTransition:
     """New values for a finding's state columns.
 
     ``status`` None means the status stays as it is (a person closed it).
-    The other fields are the full new value of their column.
+    The other fields are the full new value of their column, and the caller
+    writes every one of them, ``None`` included: ``resolved_at`` and
+    ``resolution_context`` are always written, never merged with the row.
+
+    Invariant, checked on construction so no transition can carry a stale
+    resolution (retention reads ``resolved_at``):
+
+    * :data:`RESOLVING_KINDS` set ``resolved_at`` to the resolving run's time
+      and a ``resolution_context``, both fresh, never the earlier values.
+    * :data:`REOPENING_KINDS` and ``new`` clear both.
     """
 
     finding_id: uuid.UUID
@@ -210,6 +223,16 @@ class FindingTransition:
     resolved_at: datetime | None
     resolution_context: str | None
     reopened_count: int
+
+    def __post_init__(self) -> None:
+        if self.kind in RESOLVING_KINDS:
+            if self.resolved_at is None or self.resolution_context is None:
+                raise ValueError(f"{self.kind} needs resolved_at and resolution_context")
+        elif self.kind in (*REOPENING_KINDS, TRANSITION_NEW):
+            if self.resolved_at is not None or self.resolution_context is not None:
+                raise ValueError(f"{self.kind} must clear resolved_at and resolution_context")
+        else:
+            raise ValueError(f"unknown transition kind {self.kind!r}")
 
 
 @dataclass(frozen=True)
@@ -754,6 +777,8 @@ __all__ = [
     "MARKER_DETECTED_AGAIN",
     "MARKER_NO_LONGER_DETECTED",
     "MARKER_REVOKED_VALUE_REDETECTED",
+    "REOPENING_KINDS",
+    "RESOLVING_KINDS",
     "STATE_ABSENT",
     "STATE_HELD",
     "STATE_PRESENT",
