@@ -78,6 +78,15 @@
     "approve": "Agree",
     "reject": "Refuse",
     "waiting_on_someone_else": "You asked for this. Waiting on someone else.",
+    "status": {
+      "new": "New",
+      "analyzing": "Analyzing",
+      "exploitable": "Exploitable",
+      "not_affected": "Not affected",
+      "false_positive": "False positive",
+      "suppressed": "Suppressed",
+      "fixed": "Fixed"
+    },
     "toast": {
       "approved": "Agreed. The finding has moved.",
       "rejected": "Refused. The finding stays where it was.",

@@ -25,8 +25,16 @@ import {
   useDecideTransition,
   usePendingTransitions,
 } from "@/features/approvals/useTransitionApprovals";
+import {
+  ALL_VULNERABILITY_STATUSES,
+  type VulnerabilityStatus,
+} from "@/features/projects/lib/vulnerabilityTransitions";
 import { problemMessage } from "@/lib/problemMessage";
 import { approvalFailureReason } from "@/lib/transitionApprovalsApi";
+
+function isFindingStatus(value: string): value is VulnerabilityStatus {
+  return (ALL_VULNERABILITY_STATUSES as readonly string[]).includes(value);
+}
 
 interface TransitionApprovalsPanelProps {
   /** The signed-in user, so their own requests render as waiting rather than actionable. */
@@ -114,9 +122,25 @@ export function TransitionApprovalsPanel({
             >
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex items-center gap-2">
-                  <Badge variant="outline" className="font-mono text-xs">
-                    {item.target_status}
-                  </Badge>
+                  {isFindingStatus(item.target_status) ? (
+                    <Badge
+                      variant="outline"
+                      className="text-xs"
+                      data-testid={`transition-approval-status-${item.id}`}
+                    >
+                      {t(`transitions.status.${item.target_status}`)}
+                    </Badge>
+                  ) : (
+                    // A status this build does not know yet: show the stored
+                    // value rather than a raw i18n key.
+                    <Badge
+                      variant="outline"
+                      className="font-mono text-xs"
+                      data-testid={`transition-approval-status-${item.id}`}
+                    >
+                      {item.target_status}
+                    </Badge>
+                  )}
                   <span className="text-xs text-muted-foreground">
                     <RelativeTime value={item.created_at} />
                   </span>

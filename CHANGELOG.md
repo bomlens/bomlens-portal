@@ -7,6 +7,16 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Changed
+
+- Finding statuses now carry one Korean label on every screen and in the
+  Korean guides: `not_affected` is 영향 없음 (no longer 해당 없음, which the
+  DevSecOps screens use for a check that does not apply), `fixed` is 수정됨
+  and `suppressed` is 억제됨 in the policy editor too. The approval queue
+  shows the requested status by its translated name instead of the stored
+  value, and a contract test holds every namespace that labels finding
+  statuses to the stored enum and to the same wording.
+
 ## [0.28.0] - 2026-12-12
 
 ### Added

@@ -67,4 +67,49 @@ describe("TransitionApprovalsPanel", () => {
     );
     expect(alert).not.toHaveTextContent("database unavailable");
   });
+
+  function pendingItem(id: string, targetStatus: string) {
+    return {
+      id,
+      finding_id: `finding-${id}`,
+      team_id: "team-1",
+      target_status: targetStatus,
+      justification: "Unreachable code path in our build.",
+      requested_by_user_id: "someone-else",
+      state: "pending" as const,
+      decided_by_user_id: null,
+      decision_note: null,
+      decided_at: null,
+      created_at: "2026-12-01T00:00:00Z",
+    };
+  }
+
+  it("labels the requested status with the translated status name", async () => {
+    listPending.mockResolvedValue({
+      items: [pendingItem("a", "not_affected"), pendingItem("b", "suppressed")],
+      total: 2,
+    });
+
+    renderPanel();
+
+    expect(
+      await screen.findByTestId("transition-approval-status-a"),
+    ).toHaveTextContent(/^Not affected$/);
+    expect(screen.getByTestId("transition-approval-status-b")).toHaveTextContent(
+      /^Suppressed$/,
+    );
+  });
+
+  it("shows a status this build does not know as stored, not as a raw key", async () => {
+    listPending.mockResolvedValue({
+      items: [pendingItem("c", "accepted_risk")],
+      total: 1,
+    });
+
+    renderPanel();
+
+    const badge = await screen.findByTestId("transition-approval-status-c");
+    expect(badge).toHaveTextContent(/^accepted_risk$/);
+    expect(badge).not.toHaveTextContent("transitions.status");
+  });
 });

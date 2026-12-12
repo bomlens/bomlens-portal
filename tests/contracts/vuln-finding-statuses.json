@@ -1,0 +1,22 @@
+{
+  "_comment": [
+    "The stored vulnerability finding statuses (Postgres enum vuln_finding_status).",
+    "",
+    "There is one stored vocabulary; screens differ only in the label they show.",
+    "The backend enum, the frontend mirror (ALL_VULNERABILITY_STATUSES) and every",
+    "locale namespace that labels a status assert against this file, and the",
+    "frontend also asserts that each status carries the same label in every",
+    "namespace, so a screen cannot rename a status on its own.",
+    "",
+    "Order is asserted: it is the enum declaration order."
+  ],
+  "statuses": [
+    "new",
+    "analyzing",
+    "exploitable",
+    "not_affected",
+    "false_positive",
+    "suppressed",
+    "fixed"
+  ]
+}

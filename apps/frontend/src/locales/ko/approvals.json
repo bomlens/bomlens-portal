@@ -78,6 +78,15 @@
     "approve": "동의",
     "reject": "거절",
     "waiting_on_someone_else": "직접 요청한 건입니다. 다른 사람의 동의를 기다립니다.",
+    "status": {
+      "new": "신규",
+      "analyzing": "분석 중",
+      "exploitable": "악용 가능",
+      "not_affected": "영향 없음",
+      "false_positive": "오탐",
+      "suppressed": "억제됨",
+      "fixed": "수정됨"
+    },
     "toast": {
       "approved": "동의했습니다. 항목이 옮겨졌습니다.",
       "rejected": "거절했습니다. 항목은 그대로 둡니다.",

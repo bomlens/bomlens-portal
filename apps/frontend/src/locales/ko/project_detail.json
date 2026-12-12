@@ -663,7 +663,7 @@
       "new": "신규",
       "analyzing": "분석 중",
       "exploitable": "악용 가능",
-      "not_affected": "해당 없음",
+      "not_affected": "영향 없음",
       "false_positive": "오탐",
       "suppressed": "억제됨",
       "fixed": "수정됨"
@@ -794,7 +794,7 @@
         "new": "신규로 다시 열기",
         "analyzing": "분석 시작",
         "exploitable": "악용 가능으로 표시",
-        "not_affected": "해당 없음으로 표시",
+        "not_affected": "영향 없음으로 표시",
         "false_positive": "오탐으로 표시",
         "suppressed": "억제",
         "fixed": "수정됨으로 표시"
