@@ -751,6 +751,40 @@ def test_one_failing_pair_does_not_stop_the_others(
     assert set(statuses(broken).values()) == {"new"}
 
 
+def test_a_pass_out_of_time_leaves_the_rest_for_the_next(
+    project, other_project, mine, monkeypatch
+) -> None:
+    """The budget is checked before each pair: with a budget that runs out
+    during the first pair, one pass takes one pair, reports the other as
+    left without failing, and the next pass takes it."""
+    import tasks.security_finding_initial_calc as task_module
+
+    mine.update({project.id, other_project.id})
+    history(project.id, CHECKOV, gate="iac", hours=0)
+    history(other_project.id, CHECKOV, gate="iac", hours=0)
+    monkeypatch.setattr(task_module, "BUDGET_SECONDS", 0.05)
+    real = initial_calc.calculate_pair
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        result = real(*args, **kwargs)
+        threading.Event().wait(0.1)  # longer than the budget
+        return result
+
+    monkeypatch.setattr(initial_calc, "calculate_pair", slow)
+
+    first = calculate(monkeypatch)
+    assert (first["pairs"], first["pairs_calculated"], first["pairs_left"]) == (2, 1, 1)
+    assert first["unfinished"] is True and first["failed_checks"] == 0
+    done = [p for p in (project.id, other_project.id) if judgment_state(p, "iac") is not None]
+    assert len(done) == 1
+
+    second = calculate(monkeypatch)
+    assert (second["pairs"], second["pairs_calculated"], second["pairs_left"]) == (1, 1, 0)
+    assert second["unfinished"] is False
+    assert judgment_state(project.id, "iac") is not None
+    assert judgment_state(other_project.id, "iac") is not None
+
+
 def test_the_operator_script_runs_the_same_calculation(project, mine, monkeypatch, capsys) -> None:
     from scripts import security_finding_initial_calc as script
 

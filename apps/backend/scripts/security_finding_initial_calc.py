@@ -13,11 +13,14 @@ failed (see the worker log for its error type).
 
 from __future__ import annotations
 
+import math
+
 from services.security_finding_initial_calc import run_initial_calc
 
 
 def main() -> int:
-    summary = run_initial_calc()
+    # No budget: the operator asked for every waiting pair now.
+    summary = run_initial_calc(budget_seconds=math.inf)
     if not summary.enabled:
         print("SECURITY_FINDING_STATES_ENABLED is off: nothing to calculate")
         return 0

@@ -61,6 +61,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - With `SECURITY_FINDING_STATES_ENABLED` on (still unsupported), a task every
   fifteen minutes gives findings recorded before the flag their first state,
   one project and gate at a time, and then hands the pair to processing. A
+  pass starts no new pair after four minutes; the rest wait for the next. A
   finding the current baseline run still shows opens, with its SLA starting
   no earlier than this calculation. One no current run shows is fixed only
   when the run that last showed it still exists, its scan target is still

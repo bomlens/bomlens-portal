@@ -54,6 +54,7 @@ counted in the flag row, as ingestion counts them in its run row.
 
 from __future__ import annotations
 
+import time
 import uuid
 from collections import defaultdict
 from collections.abc import Sequence
@@ -155,7 +156,14 @@ class RunSummary:
     pairs_calculated: int = 0
     pairs_skipped: int = 0
     failed_checks: int = 0
+    #: Pairs not started because the time budget ran out; the next pass
+    #: takes them. Not a failure.
+    pairs_left: int = 0
     totals: dict[str, int] = field(default_factory=dict)
+
+    @property
+    def unfinished(self) -> bool:
+        return self.pairs_left > 0
 
     def as_dict(self) -> dict[str, Any]:
         if not self.enabled:
@@ -166,6 +174,8 @@ class RunSummary:
             "pairs_calculated": self.pairs_calculated,
             "pairs_skipped": self.pairs_skipped,
             "failed_checks": self.failed_checks,
+            "pairs_left": self.pairs_left,
+            "unfinished": self.unfinished,
             **self.totals,
         }
 
@@ -860,16 +870,25 @@ def _write_holds(
 # ---------------------------------------------------------------------------
 
 
-def run_initial_calc(*, task_id: str | None = None) -> RunSummary:
+def run_initial_calc(*, budget_seconds: float, task_id: str | None = None) -> RunSummary:
     """Every waiting pair, one transaction each. A pair that fails is logged
-    by error type only and left for the next pass; the others go on."""
+    by error type only and left for the next pass; the others go on.
+
+    No pair is started once ``budget_seconds`` have passed (as retention
+    does); the pairs left are counted and the next pass takes them. A pair
+    already started runs to its end: its transaction is all or nothing.
+    """
     if not security_finding_states_enabled():
         return RunSummary(enabled=False)
+    deadline = time.monotonic() + budget_seconds
     with sync_session_scope() as session:
         pairs = pairs_awaiting(session)
         session.rollback()
     summary = RunSummary(pairs=len(pairs))
-    for project_id, check_type in pairs:
+    for index, (project_id, check_type) in enumerate(pairs):
+        if time.monotonic() >= deadline:
+            summary.pairs_left = len(pairs) - index
+            break
         try:
             with sync_session_scope() as session:
                 result = calculate_pair(session, project_id, check_type, task_id=task_id)
