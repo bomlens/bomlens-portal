@@ -9,12 +9,13 @@
   replaced. Once per designation.
 * Too many verdict units, or many new ones, which means ``scan_target`` changes
   from run to run. Again every seven days while it lasts.
-* An open hold of the findings workflow (stage 2a, R15): resolutions waiting
-  for a person. Once per hold, again every seven days while it stays open,
-  counted on the hold itself (``last_alerted_at``, which the task sets once
-  the alerts are queued). Only while ``SECURITY_FINDING_STATES_ENABLED`` is
-  on, and only for a hold with a finding that has a state: a hold of
-  secondary-source findings alone is not reported (R14).
+* Open holds of the findings workflow (stage 2a, R15): resolutions waiting
+  for a person. One alert per project and gate however many holds it has,
+  again every seven days while any stays open, counted on the holds
+  (``last_alerted_at``, which the task sets once the alerts are queued).
+  Only while ``SECURITY_FINDING_STATES_ENABLED`` is on, and only for held
+  findings that have a state: a hold of secondary-source findings alone is
+  not reported (R14).
 
 Except for holds, whether a person has been told is read from their inbox, so
 a person who becomes an admin later is told too. Archived projects are
@@ -29,9 +30,9 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import exists, or_, select, update
+from sqlalchemy import and_, distinct, exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from core.config import group_cascade_enabled, security_finding_states_enabled
 from models import (
@@ -66,7 +67,6 @@ MESSAGE_KEYS = (KEY_EXPIRING, KEY_INVALID, ACCOUNT_UNOWNED, MANY_TARGETS, FINDIN
 EXPIRY_WARN_DAYS = 14
 #: An open hold is reported again after this many days (R15).
 HOLD_REALERT_DAYS = 7
-HOLD_TABLE = "security_finding_holds"
 
 
 @dataclass(frozen=True)
@@ -262,44 +262,55 @@ async def _target_alerts(session: AsyncSession, now: datetime) -> list[Alert]:
     return alerts
 
 
-def _hold_due(now: datetime) -> Any:
+def _alerted_recently(now: datetime) -> Any:
+    """An open hold of the same pair was reported within the re-alert window."""
+    other = aliased(SecurityFindingHold)
     hold = SecurityFindingHold
-    return or_(
-        hold.last_alerted_at.is_(None),
-        hold.last_alerted_at <= now - timedelta(days=HOLD_REALERT_DAYS),
+    return exists().where(
+        other.project_id == hold.project_id,
+        other.check_type == hold.check_type,
+        other.status == "open",
+        other.last_alerted_at > now - timedelta(days=HOLD_REALERT_DAYS),
     )
 
 
 async def _hold_alerts(session: AsyncSession, now: datetime) -> list[Alert]:
+    """One alert per admin per ``(project_id, check_type)`` with open holds.
+
+    R15, per pair: a pair is reported when none of its open holds was
+    reported in the last :data:`HOLD_REALERT_DAYS` days, so a hold opened in
+    between joins the next report instead of making its own. Counted over
+    the held targets whose finding has a state (R14).
+    """
     hold = SecurityFindingHold
     target = SecurityFindingTarget
     finding = SecurityFinding
-    with_state = exists().where(
-        target.hold_id == hold.id,
-        target.state == "held",
-        finding.id == target.finding_id,
-        finding.status.is_not(None),
-    )
     rows = (
         await session.execute(
-            select(hold, Project)
-            .join(Project, Project.id == hold.project_id)
-            .where(
-                hold.status == "open",
-                Project.archived_at.is_(None),
-                _hold_due(now),
-                with_state,
+            select(
+                hold.project_id,
+                hold.check_type,
+                func.count(distinct(hold.id)),
+                func.count(distinct(target.finding_id)),
             )
-            .order_by(hold.created_at, hold.id)
+            .join(target, and_(target.hold_id == hold.id, target.state == "held"))
+            .join(finding, and_(finding.id == target.finding_id, finding.status.is_not(None)))
+            .join(Project, Project.id == hold.project_id)
+            .where(hold.status == "open", Project.archived_at.is_(None), ~_alerted_recently(now))
+            .group_by(hold.project_id, hold.check_type)
+            .order_by(hold.project_id, hold.check_type)
         )
     ).all()
     alerts: list[Alert] = []
-    for row, project in rows:
+    for project_id, check_type, hold_count, finding_count in rows:
+        project = await session.get(Project, project_id)
+        if project is None:  # pragma: no cover - joined above
+            continue
         params = {
             "project_name": project.name,
-            "check_type": row.check_type,
-            "finding_count": row.finding_count,
-            "hold_reason": row.reason,
+            "check_type": check_type,
+            "hold_count": int(hold_count),
+            "finding_count": int(finding_count),
         }
         for user_id in await _admins(session, project.team_id):
             alerts.append(
@@ -307,13 +318,13 @@ async def _hold_alerts(session: AsyncSession, now: datetime) -> list[Alert]:
                     user_id=user_id,
                     message_key=FINDINGS_HELD,
                     project_id=project.id,
-                    target_table=HOLD_TABLE,
-                    target_id=row.id,
+                    target_table="projects",
+                    target_id=project.id,
                     title=f"Findings held for review: {project.name}",
                     body=(
-                        f"{row.check_type} of {project.name}: {row.finding_count} findings "
-                        "that a run would have resolved are held. A Group Admin decides "
-                        "whether they are fixed."
+                        f"{check_type} of {project.name}: {hold_count} open holds, "
+                        f"{finding_count} findings that runs would have resolved. "
+                        "A Group Admin decides whether they are fixed."
                     ),
                     params=params,
                 )
@@ -321,22 +332,32 @@ async def _hold_alerts(session: AsyncSession, now: datetime) -> list[Alert]:
     return alerts
 
 
-def mark_holds_alerted(session: Session, hold_ids: Sequence[uuid.UUID], now: datetime) -> int:
-    """Record that the open holds were reported (R15). The caller commits.
+def mark_holds_alerted(
+    session: Session, pairs: Sequence[tuple[uuid.UUID, str]], now: datetime
+) -> int:
+    """Record that the pairs' open holds were reported (R15): every open hold
+    of each pair, so the next report waits the full window. The caller
+    commits.
 
     The same due condition as the query, so two passes that overlap record
     one alert time.
     """
-    if not hold_ids:
-        return 0
     hold = SecurityFindingHold
-    result = session.execute(
-        update(hold)
-        .where(hold.id.in_(list(hold_ids)), hold.status == "open", _hold_due(now))
-        .values(last_alerted_at=now),
-        execution_options={"synchronize_session": False},
-    )
-    return int(result.rowcount)
+    marked = 0
+    for project_id, check_type in sorted(set(pairs)):
+        result = session.execute(
+            update(hold)
+            .where(
+                hold.project_id == project_id,
+                hold.check_type == check_type,
+                hold.status == "open",
+                ~_alerted_recently(now),
+            )
+            .values(last_alerted_at=now),
+            execution_options={"synchronize_session": False},
+        )
+        marked += int(result.rowcount)
+    return marked
 
 
 async def due_alerts(session: AsyncSession, now: datetime) -> list[Alert]:

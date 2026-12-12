@@ -119,7 +119,7 @@
     },
     "security_check_findings_held": {
       "title": "Findings held for review: {{project_name}}",
-      "body": "{{check}} of {{project_name}}: {{finding_count}} findings that a run would have resolved are held. A Group Admin decides whether they are fixed."
+      "body": "{{check}} of {{project_name}}: {{hold_count}} open holds, {{finding_count}} findings that runs would have resolved. A Group Admin decides whether they are fixed."
     }
   },
   "prefs": {

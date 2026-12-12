@@ -119,7 +119,7 @@
     },
     "security_check_findings_held": {
       "title": "판단을 기다리는 결과: {{project_name}}",
-      "body": "{{project_name}}의 {{check}}에서 실행 하나가 해결로 처리할 결과 {{finding_count}}개를 보류했습니다. 수정된 것인지는 Group Admin이 판단합니다."
+      "body": "{{project_name}}의 {{check}}에 열린 보류가 {{hold_count}}건 있습니다. 실행이 해결로 처리할 수 있었던 결과 {{finding_count}}개가 보류되어 있으며, 수정된 것인지는 Group Admin이 판단합니다."
     }
   },
   "prefs": {

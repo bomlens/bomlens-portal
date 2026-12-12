@@ -3,9 +3,10 @@
 """``trustedoss.security_check_alerts``: daily Celery beat, default queue.
 
 Reads what is due (:mod:`services.security_check_alerts`) and enqueues one
-in-app notification per admin. The one write is the alert time of an open
-finding hold (R15), set after its notifications are queued: a hold whose
-queueing failed for everyone is asked about again the next day.
+in-app notification per admin. The one write is the alert time of the open
+finding holds of a project and gate (R15), set after its notifications are
+queued: a pair whose queueing failed for everyone is asked about again the
+next day.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ import structlog
 
 from core.db import build_engine, build_session_factory, sync_session_scope
 from services.security_check_alerts import (
-    HOLD_TABLE,
+    FINDINGS_HELD,
     KIND,
     Alert,
     due_alerts,
@@ -74,11 +75,17 @@ def security_check_alerts_task() -> dict[str, Any]:
     now = datetime.now(tz=UTC)
     alerts = asyncio.run(_collect(now))
     enqueued = _enqueue(alerts)
-    holds = sorted({a.target_id for a in enqueued if a.target_table == HOLD_TABLE})
+    pairs = sorted(
+        {
+            (a.project_id, str(a.params["check_type"]))
+            for a in enqueued
+            if a.message_key == FINDINGS_HELD
+        }
+    )
     marked = 0
-    if holds:
+    if pairs:
         with sync_session_scope() as session:
-            marked = mark_holds_alerted(session, holds, now)
+            marked = mark_holds_alerted(session, pairs, now)
             session.commit()
     summary = {"due": len(alerts), "enqueued": len(enqueued), "holds_alerted": marked}
     log.info("security_check.alerts.done", **summary)

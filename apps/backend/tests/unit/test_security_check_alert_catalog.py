@@ -41,7 +41,9 @@ def test_every_alert_key_has_english_and_korean_text_with_the_same_placeholders(
 
 def test_the_hold_alert_text_needs_only_what_the_alert_carries() -> None:
     # ``check`` is what the SPA makes of ``check_type`` (notificationText.ts).
-    carried = {"project_name", "check", "finding_count", "hold_reason"}
+    carried = {"project_name", "check", "hold_count", "finding_count"}
     en = _catalog("en")[FINDINGS_HELD]
     used = set(PLACEHOLDER.findall(en["title"])) | set(PLACEHOLDER.findall(en["body"]))
-    assert used and used <= carried
+    assert used <= carried
+    # Both counts are in the text, or the aggregate says less than it carries.
+    assert {"hold_count", "finding_count"} <= set(PLACEHOLDER.findall(en["body"]))

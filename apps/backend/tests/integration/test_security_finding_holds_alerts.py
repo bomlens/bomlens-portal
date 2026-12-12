@@ -192,6 +192,38 @@ def test_the_sweep_does_nothing_while_states_are_off(world, monkeypatch) -> None
     assert unit.retired_at is None
 
 
+def test_one_failing_pair_does_not_stop_the_sweep(world, monkeypatch) -> None:
+    """Review S3: the first pair raises something other than a database error;
+    the second is still retired and committed, and the task ends failed."""
+    import tasks.security_check_unit_retire_sweep as task_module
+
+    project, _, _ = world
+    upload(project.id, CHECKOV, gate="iac", hours=0)
+    broken = (uuid.uuid4(), "iac")
+    seen: list[tuple[uuid.UUID, str]] = []
+    from services.security_check_unit_retirement import retire_due_units as real
+
+    def retire(session: Any, project_id: uuid.UUID, check_type: str, now: datetime) -> Any:
+        seen.append((project_id, check_type))
+        if (project_id, check_type) == broken:
+            raise ValueError("not a database error")
+        return real(session, project_id, check_type, now)
+
+    monkeypatch.setattr(
+        task_module, "pairs_with_due_units", lambda session, now: [broken, (project.id, "iac")]
+    )
+    monkeypatch.setattr(task_module, "retire_due_units", retire)
+
+    with pytest.raises(RuntimeError, match="unit retirement failed for 1 checks"):
+        security_check_unit_retire_sweep_task.apply(throw=True).get()
+
+    assert seen == [broken, (project.id, "iac")]
+    [unit] = units_of(project.id)
+    assert unit.retired_kind == "auto"
+    [hold] = holds_of(project.id)
+    assert (hold.reason, hold.finding_count) == ("unit_retired", 21)
+
+
 def test_retire_then_a_new_run_brings_the_unit_back(world) -> None:
     """Lifecycle (rule 5): retired, then a baseline run; what it shows again
     is present, what it no longer shows resolves, and the hold closes."""
@@ -285,11 +317,14 @@ def test_an_open_hold_is_reported_once_and_again_after_seven_days(world) -> None
     run_alerts()
     [alert] = held_alerts(admin)
     assert held_alerts(developer) == []
-    assert (alert.target_table, alert.target_id) == ("security_finding_holds", hold.id)
+    assert (alert.target_table, alert.target_id) == ("projects", project.id)
     assert alert.params is not None
-    assert set(alert.params) == {"project_name", "check_type", "finding_count", "hold_reason"}
-    assert alert.params["check_type"] == "sast"
-    assert alert.params["finding_count"] == 4
+    assert alert.params == {
+        "project_name": project.name,
+        "check_type": "sast",
+        "hold_count": 1,
+        "finding_count": 4,
+    }
     [hold] = holds_of(project.id)
     assert hold.last_alerted_at is not None
 
@@ -303,6 +338,58 @@ def test_an_open_hold_is_reported_once_and_again_after_seven_days(world) -> None
     age_alert(hold.id, 7.1)
     run_alerts()
     assert len(held_alerts(admin)) == 2
+
+
+def test_holds_of_one_gate_make_one_alert_and_wait_together(world, monkeypatch) -> None:
+    """Review S2: two open holds of one project and gate are one alert per
+    admin. A third hold opened inside the window waits for the next report,
+    and that report covers all three; every open hold of the pair is marked."""
+    project, admin, _ = world
+    monkeypatch.setenv("SECURITY_CHECK_DROP_HOLD_MIN", "3")
+    monkeypatch.setenv("SECURITY_CHECK_DROP_HOLD_RATIO", "0.1")
+    for target in ("a", "b"):
+        upload(project.id, CHECKOV, gate="iac", hours=0, scan_target=target)
+        upload(project.id, checkov_without_rule(), gate="iac", hours=1, scan_target=target)
+    assert [h.reason for h in holds_of(project.id)] == ["drop", "drop"]
+
+    run_alerts()
+    [alert] = held_alerts(admin)
+    assert alert.params is not None
+    assert (alert.params["hold_count"], alert.params["finding_count"]) == (2, 3)
+    assert {h.last_alerted_at is not None for h in holds_of(project.id)} == {True}
+
+    upload(project.id, CHECKOV, gate="iac", hours=2, scan_target="c")
+    upload(project.id, checkov_without_rule(), gate="iac", hours=3, scan_target="c")
+    assert len(holds_of(project.id)) == 3
+    run_alerts()
+    assert len(held_alerts(admin)) == 1
+
+    for hold in holds_of(project.id):
+        if hold.last_alerted_at is not None:
+            age_alert(hold.id, 7.1)
+    run_alerts()
+    alerts = held_alerts(admin)
+    assert len(alerts) == 2
+    assert alerts[-1].params is not None
+    assert alerts[-1].params["hold_count"] == 3
+    assert len({h.last_alerted_at for h in holds_of(project.id)}) == 1
+
+
+def test_one_recent_alert_in_the_pair_keeps_it_quiet(world, monkeypatch) -> None:
+    """The window is per pair: with one hold reported a day ago, an older
+    report on the other hold does not make the pair due."""
+    project, admin, _ = world
+    monkeypatch.setenv("SECURITY_CHECK_DROP_HOLD_MIN", "3")
+    monkeypatch.setenv("SECURITY_CHECK_DROP_HOLD_RATIO", "0.1")
+    for target in ("a", "b"):
+        upload(project.id, CHECKOV, gate="iac", hours=0, scan_target=target)
+        upload(project.id, checkov_without_rule(), gate="iac", hours=1, scan_target=target)
+    first, second = holds_of(project.id)
+    age_alert(first.id, 30)
+    age_alert(second.id, 1)
+
+    run_alerts()
+    assert held_alerts(admin) == []
 
 
 def test_a_closed_hold_is_not_reported(world) -> None:
@@ -393,7 +480,17 @@ def test_every_held_target_kind_is_reported(world, monkeypatch) -> None:
     reasons = {h.reason for h in holds_of(project.id) if h.status == "open"}
     assert reasons == {"drop", "tool_version_changed", "rules_listing", "unit_retired"}
     run_alerts()
-    assert {a.params["hold_reason"] for a in held_alerts(admin) if a.params} == reasons
+    # One alert per gate: iac has the drop and the tool-version hold, both
+    # over the same three findings (counted once).
+    reported = {
+        a.params["check_type"]: (a.params["hold_count"], a.params["finding_count"])
+        for a in held_alerts(admin)
+        if a.params
+    }
+    assert len(held_alerts(admin)) == 3
+    assert reported["iac"] == (2, 3)
+    assert reported["sast"] == (1, 4)
+    assert reported["dast"][0] == 1
 
 
 def test_a_retired_unit_does_not_keep_another_unit_from_resolving(world) -> None:

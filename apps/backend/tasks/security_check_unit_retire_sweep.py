@@ -16,7 +16,6 @@ from datetime import UTC, datetime
 from typing import Any
 
 import structlog
-from sqlalchemy.exc import SQLAlchemyError
 
 from core.config import security_finding_states_enabled
 from core.db import sync_session_scope
@@ -42,13 +41,17 @@ def security_check_unit_retire_sweep_task() -> dict[str, Any]:
             with sync_session_scope() as session:
                 result = retire_due_units(session, project_id, check_type, now)
                 session.commit()
-        except SQLAlchemyError as exc:
-            # The next daily pass tries again; the others go on.
+        except Exception as exc:  # noqa: BLE001 - one pair must not stop the rest
+            # The next daily pass tries again; the others go on. Not only
+            # database errors: a refused write (a decided hold, a held target
+            # without its hold) is a RuntimeError.
             summary["failed_checks"] += 1
             log.error(
                 "security_check.unit_retire.failed",
                 project_id=str(project_id),
                 check_type=check_type,
+                # The type only: a database error's text carries statement
+                # parameters, among them scan targets.
                 error_type=type(exc).__name__,
             )
             continue

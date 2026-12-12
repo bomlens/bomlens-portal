@@ -54,8 +54,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   `SECURITY_CHECK_DROP_HOLD_RATIO` (new, default 0.5); both defaults are
   estimates. A daily task retires a scan target without a baseline run for
   `SECURITY_CHECK_TARGET_RETIRE_DAYS` and holds the findings only it still
-  showed, and the daily security check alerts tell Group Admins about each
-  open hold once and again every seven days while it stays open. With the
+  showed, and the daily security check alerts tell Group Admins about the
+  open holds of each project and gate in one alert, again every seven days
+  while any stays open. With the
   flag off, processing is unchanged and both do nothing.
 
 ## [0.28.0] - 2026-12-12
