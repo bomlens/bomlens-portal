@@ -32,6 +32,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from core.db import sync_session_scope
 from models import (
     FindingException,
+    SecurityCheckResult,
     SecurityCheckRun,
     SecurityCheckUnit,
     SecurityFinding,
@@ -39,7 +40,12 @@ from models import (
     SecurityFindingTarget,
     TransitionApproval,
 )
-from models.security_finding_vocab import TARGET_STATE_VALUES
+from models.security_finding_vocab import (
+    HUMAN_CLOSED_STATUSES,
+    RESOLVED_STATUS,
+    TARGET_STATE_HELD,
+    TARGET_STATE_VALUES,
+)
 from services import security_check_retention as retention
 from tasks.security_check_retention import security_check_retention_task
 from tests._db_required import migrate_to_head
@@ -186,7 +192,28 @@ def fk_refuses_delete(model: Any, row_id: uuid.UUID) -> str | None:
 
 
 def test_held_is_a_target_state() -> None:
-    assert retention.HELD in TARGET_STATE_VALUES
+    assert TARGET_STATE_HELD in TARGET_STATE_VALUES
+
+
+def test_closed_statuses_are_fixed_and_the_human_closed_ones() -> None:
+    assert set(retention.CLOSED_STATUSES) == {RESOLVED_STATUS, *HUMAN_CLOSED_STATUSES}
+
+
+def test_every_refusing_fk_into_findings_and_runs_is_handled(ctx: Ctx) -> None:
+    """A new RESTRICT / NO ACTION FK into either table would fail a batch
+    until retention has a guard for it and lists it."""
+    with sync_session_scope() as session:
+        live = set(
+            session.execute(
+                sa.text(
+                    "SELECT conname FROM pg_constraint WHERE contype = 'f' "
+                    "AND confrelid IN ('security_findings'::regclass, "
+                    "'security_check_runs'::regclass) "
+                    "AND confdeltype IN ('r', 'a')"
+                )
+            ).scalars()
+        )
+    assert live == retention.RESTRICT_FOREIGN_KEYS
 
 
 def test_a_resolved_finding_goes_once_the_window_has_passed(ctx: Ctx) -> None:
@@ -221,6 +248,10 @@ def test_a_resolved_finding_goes_once_the_window_has_passed(ctx: Ctx) -> None:
         ("suppressed", None),
         ("fixed", 729),
         ("not_affected", 729),
+        # Open again after an old resolution: resolved_at stays, the row stays.
+        ("new", 1000),
+        ("analyzing", 1000),
+        ("exploitable", 1000),
     ],
 )
 def test_a_finding_with_a_status_stays_until_resolved_for_the_window(
@@ -438,26 +469,92 @@ def test_the_guard_skips_without_relying_on_the_fk(ctx: Ctx) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_the_run_a_hold_was_made_from_stays_with_its_results(ctx: Ctx) -> None:
+def intact(run_id: uuid.UUID) -> bool:
+    return bool(results_of(run_id)) and get_run(run_id).document_path is not None
+
+
+def emptied(run_id: uuid.UUID) -> bool:
+    return not results_of(run_id) and get_run(run_id).document_path is None
+
+
+def hold_on(c: Ctx, run_id: uuid.UUID, unit_id: uuid.UUID, status: str) -> None:
+    insert(
+        SecurityFindingHold,
+        project_id=c.project_id,
+        check_type="sast",
+        unit_id=unit_id,
+        run_id=run_id,
+        reason="drop",
+        status=status,
+        decided_at=None if status == "open" else ago(1),
+    )
+
+
+@pytest.mark.parametrize("status", ["open", "released", "dismissed"])
+def test_the_run_a_hold_was_made_from_stays(ctx: Ctx, status: str) -> None:
+    """Every hold keeps its run row (RESTRICT); only an open hold, whose release
+    reads the run, keeps its results and copy."""
     baseline = upload(ctx, days=1, baseline=True)
     held = upload(ctx, days=40)
     control = upload(ctx, days=40)
     upload(ctx, days=2)
-    insert(
-        SecurityFindingHold,
-        project_id=ctx.project_id,
-        check_type="sast",
-        unit_id=unit_of(ctx, baseline, current_run_id=baseline),
-        run_id=held,
-        reason="drop",
-    )
+    hold_on(ctx, held, unit_of(ctx, baseline, current_run_id=baseline), status)
     assert fk_refuses_delete(SecurityCheckRun, held) == "fk_security_finding_holds_run"
 
     run_task()
 
     assert exists(SecurityCheckRun, held)
-    assert results_of(held)
+    assert intact(held) if status == "open" else emptied(held)
     assert not exists(SecurityCheckRun, control)
+
+
+def only_in(run_id: uuid.UUID, finding_id: uuid.UUID) -> None:
+    """Leave ``finding_id`` with its occurrences in ``run_id`` only, old and
+    long resolved, so that once the run's results go nothing but a decision
+    guard keeps it."""
+    with sync_session_scope() as session:
+        session.execute(
+            sa.delete(SecurityCheckResult).where(
+                SecurityCheckResult.finding_id == finding_id,
+                SecurityCheckResult.run_id != run_id,
+            )
+        )
+        session.execute(
+            sa.update(SecurityFinding)
+            .where(SecurityFinding.id == finding_id)
+            .values(
+                first_seen_at=ago(1000),
+                last_seen_at=ago(1000),
+                first_seen_baseline_at=ago(1000),
+                last_seen_baseline_at=ago(1000),
+                status="fixed",
+                resolved_at=ago(1000),
+            )
+        )
+        session.commit()
+
+
+def test_pruning_a_runs_results_does_not_free_a_referenced_finding(ctx: Ctx) -> None:
+    """A released hold's run loses its results; a finding only those results
+    pointed at is then kept by its approval, not by the results."""
+    baseline = upload(ctx, days=1, baseline=True)
+    pruned = upload(ctx, days=40)
+    upload(ctx, days=2)
+    hold_on(ctx, pruned, unit_of(ctx, baseline, current_run_id=baseline), "released")
+    findings = sorted({r.finding_id for r in results_of(pruned)})
+    assert len(findings) >= 2
+    kept, freed = findings[0], findings[1]
+    for finding_id in (kept, freed):
+        only_in(pruned, finding_id)
+    _approval_naming(ctx, kept, "approved")
+
+    run_task()
+
+    assert emptied(pruned)
+    assert exists(SecurityFinding, kept)
+    # The same shape without the approval goes: the results were the only
+    # other thing keeping it.
+    assert not exists(SecurityFinding, freed)
 
 
 def test_a_retired_units_current_run_stays(ctx: Ctx) -> None:
@@ -469,6 +566,9 @@ def test_a_retired_units_current_run_stays(ctx: Ctx) -> None:
     """
     current = upload(ctx, days=40, baseline=True, scan_target="retired")
     unit_of(ctx, current, current_run_id=current, **RETIRED)
+    # Newer runs of the same tool, target and ref, so its content is old enough.
+    for days in (3, 2):
+        upload(ctx, days=days, scan_target="retired")
     control = upload(ctx, days=40)
     upload(ctx, days=1)
     assert fk_refuses_delete(SecurityCheckRun, current) == "fk_security_check_units_current_run"
@@ -476,6 +576,8 @@ def test_a_retired_units_current_run_stays(ctx: Ctx) -> None:
     run_task()
 
     assert exists(SecurityCheckRun, current)
+    # The row stays for the FK; the content goes with the unit retired.
+    assert emptied(current)
     assert not exists(SecurityCheckRun, control)
 
 
@@ -483,6 +585,8 @@ def test_an_active_units_previous_current_run_stays(ctx: Ctx) -> None:
     """Older than the current run of an active unit, so its selection does not
     keep it, and removing it does not change which run is current."""
     previous = upload(ctx, days=40, baseline=True, scan_target="app")
+    for days in (3, 2):
+        upload(ctx, days=days, scan_target="app")
     current = upload(ctx, days=1, baseline=True, scan_target="app")
     unit_of(ctx, current, current_run_id=current, previous_current_run_id=previous)
     control = upload(ctx, days=40)
@@ -494,7 +598,8 @@ def test_an_active_units_previous_current_run_stays(ctx: Ctx) -> None:
     run_task()
 
     assert exists(SecurityCheckRun, previous)
-    assert exists(SecurityCheckRun, current)
+    assert emptied(previous)
+    assert intact(current)
     assert not exists(SecurityCheckRun, control)
 
 

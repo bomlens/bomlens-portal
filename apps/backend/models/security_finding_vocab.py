@@ -68,6 +68,10 @@ RESOLUTION_CONTEXTS_EXCLUDED_FROM_MTTR: tuple[str, ...] = ("initial_calc", "supe
 #: A finding's state in one verdict unit (``security_finding_targets.state``).
 TARGET_STATE_VALUES: tuple[str, ...] = ("present", "absent", "held")
 
+#: The target state of a resolution waiting for a person. Retention keeps a
+#: finding with such a target.
+TARGET_STATE_HELD = "held"
+
 #: Why a resolution was held instead of recorded. Shared by
 #: ``security_finding_targets.hold_reason`` and ``security_finding_holds.reason``.
 HOLD_REASON_VALUES: tuple[str, ...] = (
@@ -141,6 +145,7 @@ __all__ = [
     "RESOLUTION_CONTEXTS_EXCLUDED_FROM_MTTR",
     "RESOLUTION_CONTEXT_VALUES",
     "RESOLVED_STATUS",
+    "TARGET_STATE_HELD",
     "TARGET_STATE_VALUES",
     "UNIT_RETIRED_KIND_VALUES",
 ]

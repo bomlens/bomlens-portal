@@ -32,13 +32,14 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   value, and a contract test holds every namespace that labels finding
   statuses to the stored enum and to the same wording.
 - Security check retention keeps what the upcoming findings workflow will
-  rely on. A finding with a status is removed only once it has been resolved
-  for `SECURITY_FINDING_RESOLVED_RETENTION_DAYS` (new, default 730, at least
-  365); a finding that an exception or a two-person approval names, that an
-  exception covers or that waits in a hold is kept whatever its age. Runs a
-  hold was made from, and each verdict unit's current and previous current
-  run, are kept as well, and a stored retirement of a unit decides whether
-  its runs are still protected.
+  rely on. A finding with a status is removed only once it is closed and has
+  been resolved for `SECURITY_FINDING_RESOLVED_RETENTION_DAYS` (new, default
+  730, 365 to 3650); a finding that an exception or a two-person approval
+  names, that an exception covers or that waits in a hold is kept whatever its
+  age. The record of a run a hold was made from, or that a verdict unit names
+  as its current or previous current run, is kept as well; its results and
+  cleaned copy follow the result retention unless the hold is still open. A
+  stored retirement of a unit decides whether its runs are still protected.
 
 ## [0.28.0] - 2026-12-12
 
