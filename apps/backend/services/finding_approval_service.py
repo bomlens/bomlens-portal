@@ -64,7 +64,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from typing import Any, cast
 
 import structlog
@@ -234,6 +234,13 @@ class _Subject:
     ) -> None:
         raise NotImplementedError
 
+    def check_rejectable(self, subject: Any) -> None:
+        """409 when a rejection would change a subject that has moved on.
+
+        Rejecting a finding or hold request changes only the request, so it is
+        always allowed. Rejecting an exception closes the exception too.
+        """
+
     async def apply(
         self,
         session: AsyncSession,
@@ -399,10 +406,18 @@ class _HoldSubject(_Subject):
                 .where(SecurityFindingHold.id == scope.subject_id)
             )
         ).first()
-        # No designation (it was revoked and removed with its key, or the run
-        # had none) leaves nobody to exclude beyond the requester. A key whose
-        # maker is unknown (NULL) excludes the designator only, as 4.5 allows.
-        if holders is not None and actor.id in {holders[0], holders[1]}:
+        # Fail closed when the designator cannot be named: the designation is
+        # gone (removed with its key) or its designator's account was deleted.
+        # Nobody can then show the decider is not that person, as with a
+        # request whose requester is gone. Only baseline runs make holds, and
+        # every baseline run had a designation. A key whose maker is unknown
+        # (NULL) excludes the designator only, as contract 4.5 allows.
+        if holders is None or holders[0] is None:
+            raise ApprovalKeyHolder(
+                "the baseline key designation behind this hold no longer names who "
+                "designated it, so nobody can be shown to be someone else"
+            )
+        if actor.id in {holders[0], holders[1]}:
             raise ApprovalKeyHolder(
                 "the person who designated or made the baseline key behind this hold "
                 "cannot agree to release it"
@@ -457,7 +472,7 @@ class _ExceptionSubject(_Subject):
     def _assert_open(exception: FindingException) -> None:
         if exception.status != "requested":
             raise ApprovalSubjectState(f"this exception is already {exception.status}")
-        if exception.expires_on < date.today():
+        if exception.expires_on < datetime.now(tz=UTC).date():
             raise ApprovalSubjectState("this exception's expiry date has passed")
 
     async def check_request(
@@ -486,6 +501,13 @@ class _ExceptionSubject(_Subject):
             raise ApprovalSelfDecision(
                 "the person who asked for this exception cannot be the one who agrees to it"
             )
+
+    def check_rejectable(self, subject: Any) -> None:
+        # Not the expiry date: refusing an exception that ran out while it
+        # waited is still a correct answer to the request.
+        exception = cast(FindingException, subject)
+        if exception.status != "requested":
+            raise ApprovalSubjectState(f"this exception is already {exception.status}")
 
     def check_approvable(
         self, actor: CurrentUser, scope: SubjectScope, subject: Any, row: TransitionApproval
@@ -590,16 +612,17 @@ async def _hide(
 async def _lock(session: AsyncSession, scope: SubjectScope, model: type[Any]) -> Any:
     """The judgment lock when the subject has one key, then the subject row.
 
-    A path-pattern exception may span gates and a group rule spans projects,
-    so they have no single key; only their own row is locked. Applying them
-    to findings (2a-11) takes the lock of each pair it writes.
+    ``lock_timeout`` is set first and bounds every lock taken after it in the
+    transaction, the row locks included. A path-pattern exception may span
+    gates and a group rule spans projects, so they have no single key; only
+    their own row is locked. Applying them to findings (2a-11) takes the lock
+    of each pair it writes.
     """
+    timeout = security_finding_api_lock_timeout_seconds()
+    await session.execute(select(func.set_config("lock_timeout", f"{timeout * 1000}ms", True)))
     if scope.project_id is not None and scope.check_type is not None:
         await acquire_judgment_lock_async(
-            session,
-            scope.project_id,
-            scope.check_type,
-            timeout_seconds=security_finding_api_lock_timeout_seconds(),
+            session, scope.project_id, scope.check_type, timeout_seconds=timeout
         )
     return (
         await session.execute(
@@ -609,6 +632,48 @@ async def _lock(session: AsyncSession, scope: SubjectScope, model: type[Any]) ->
             .execution_options(populate_existing=True)
         )
     ).scalar_one()
+
+
+async def _group_under_lock(session: AsyncSession, scope: SubjectScope) -> uuid.UUID:
+    """The subject's group, read again once its row is locked.
+
+    The project row is read ``FOR SHARE`` so a move to another group waits for
+    this transaction instead of landing between the check and the write. A
+    group rule's group is a column of the exception row, already locked.
+    """
+    group_id: uuid.UUID | None
+    if scope.project_id is not None:
+        group_id = (
+            await session.execute(
+                select(Project.group_id)
+                .where(Project.id == scope.project_id)
+                .with_for_update(read=True)
+            )
+        ).scalar_one()
+    else:
+        group_id = (
+            await session.execute(
+                select(FindingException.group_id).where(FindingException.id == scope.subject_id)
+            )
+        ).scalar_one()
+    assert isinstance(group_id, uuid.UUID)
+    return group_id
+
+
+async def _rescope_under_lock(
+    session: AsyncSession, actor: CurrentUser, scope: SubjectScope, check: Any
+) -> SubjectScope:
+    """Re-run the permission checks if the group moved while waiting for the lock.
+
+    The checks before the lock read the group without holding anything; a
+    project moved meanwhile is answered as the group it is in now.
+    """
+    group_id = await _group_under_lock(session, scope)
+    if group_id == scope.group_id:
+        return scope
+    fresh = SubjectScope(scope.kind, scope.subject_id, group_id, scope.project_id, scope.check_type)
+    await check(fresh)
+    return fresh
 
 
 def _is_lock_timeout(exc: DBAPIError) -> bool:
@@ -647,8 +712,13 @@ async def request_approval(
     await _hide(session, actor, scope, resource_id=subject_id, message=missing)
     subject_rules.check_request_grade(actor, scope, target_status)
 
+    async def permitted(fresh: SubjectScope) -> None:
+        await _hide(session, actor, fresh, resource_id=subject_id, message=missing)
+        subject_rules.check_request_grade(actor, fresh, target_status)
+
     try:
         subject = await _lock(session, scope, subject_rules.model)
+        scope = await _rescope_under_lock(session, actor, scope, permitted)
         await subject_rules.check_request(
             session, scope, subject, actor, target_status, justification
         )
@@ -731,8 +801,16 @@ async def decide_approval(
         )
     await subject_rules.check_decider(session, actor, scope)
 
+    async def permitted(fresh: SubjectScope) -> None:
+        await _hide(session, actor, fresh, resource_id=approval_id, message=missing)
+        if not _has_team_admin(actor, fresh.group_id):
+            raise ApprovalForbidden(
+                "deciding a request requires role >= team_admin in the subject's group"
+            )
+
     try:
         subject = await _lock(session, scope, subject_rules.model)
+        scope = await _rescope_under_lock(session, actor, scope, permitted)
         locked = (
             await session.execute(
                 select(TransitionApproval)
@@ -749,6 +827,8 @@ async def decide_approval(
             )
         if approve:
             subject_rules.check_approvable(actor, scope, subject, locked)
+        else:
+            subject_rules.check_rejectable(subject)
         now = datetime.now(tz=UTC)
         locked.state = "approved" if approve else "rejected"
         locked.decided_by_user_id = actor.id

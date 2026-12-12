@@ -883,3 +883,172 @@ async def test_the_requester_hears_self_decision_on_a_decided_request(client) ->
 
     assert again.status_code == 403, again.text
     assert again.json()["reason"] == "self_decision"
+
+
+async def _third_admin(client: AsyncClient, seed: dict) -> User:
+    from models import Team
+
+    factory = await _factory(client)
+    async with factory() as session:
+        user = await make_user(session)
+        team = await session.get(Team, seed["team_id"])
+        assert team is not None
+        await make_membership(session, user=user, team=team, role="group_admin")
+        return user
+
+
+@pytest.mark.parametrize("second_approves", [False, True])
+async def test_two_decisions_at_once_leave_one_answer(
+    client, second_approves: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Approve and reject (or approve twice) sent together: one wins, one hears 409.
+
+    Both requests first read the row unlocked. The locked read in ``decide``
+    must see the other decision once it waits its turn; reading back its own
+    earlier copy would let the second overwrite the first.
+    """
+    import asyncio
+
+    from models import TransitionApproval
+    from services import transition_approval_service
+
+    seed = await _seed(client, approval_statuses=["suppressed"])
+    other = await _third_admin(client, seed)
+    body = await _open_sca(client, seed)
+
+    # Both decisions read the row unlocked before either takes the lock, as
+    # two requests arriving together do; the barrier makes that certain.
+    barrier = asyncio.Barrier(2)
+    original = transition_approval_service._load_finding_scope
+
+    async def both_read_first(*args, **kwargs):
+        loaded = await original(*args, **kwargs)
+        await asyncio.wait_for(barrier.wait(), timeout=5)
+        return loaded
+
+    monkeypatch.setattr(transition_approval_service, "_load_finding_scope", both_read_first)
+
+    async def decide_as(user: User, approve: bool):
+        return await client.post(
+            f"/v1/transition-approvals/{body['id']}/decision",
+            headers=_bearer_for(user),
+            json={"approve": approve, "note": None},
+        )
+
+    first, second = await asyncio.gather(
+        decide_as(seed["approver"], True), decide_as(other, second_approves)
+    )
+
+    codes = sorted([first.status_code, second.status_code])
+    assert codes == [200, 409], (first.text, second.text)
+    loser = first if first.status_code == 409 else second
+    assert loser.json()["reason"] == "already_decided"
+    winner = first if first.status_code == 200 else second
+    factory = await _factory(client)
+    async with factory() as session:
+        row = await session.get(TransitionApproval, uuid.UUID(body["id"]))
+        assert row is not None
+        assert row.state == winner.json()["state"]
+    expected = "suppressed" if winner.json()["state"] == "approved" else "analyzing"
+    assert await _status_of(client, seed["finding_id"]) == expected
+
+
+async def test_sca_audit_rows_carry_the_findings_current_group(client) -> None:
+    from sqlalchemy import select
+
+    from models import AuditLog, Project
+
+    seed = await _seed(client, approval_statuses=["suppressed"])
+    elsewhere = await _seed(client, approval_statuses=["suppressed"])
+    body = await _open_sca(client, seed)
+    factory = await _factory(client)
+    async with factory() as session:
+        project = await session.get(Project, seed["project_id"])
+        assert project is not None
+        project.team_id = elsewhere["team_id"]
+        await session.commit()
+
+    decided = await client.post(
+        f"/v1/transition-approvals/{body['id']}/decision",
+        headers=_bearer_for(elsewhere["approver"]),
+        json={"approve": False, "note": None},
+    )
+    assert decided.status_code == 200, decided.text
+
+    async with factory() as session:
+        rows = (
+            await session.execute(
+                select(AuditLog.action, AuditLog.group_id)
+                .where(
+                    AuditLog.target_table == "transition_approvals",
+                    AuditLog.target_id == body["id"],
+                )
+                .order_by(AuditLog.created_at)
+            )
+        ).all()
+    assert [tuple(r) for r in rows] == [
+        ("create", seed["team_id"]),
+        ("update", elsewhere["team_id"]),
+    ]
+
+
+@pytest.mark.parametrize("step", ["request", "decision"])
+async def test_a_project_move_waits_for_an_sca_approval_write(
+    client, step: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The project is read FOR SHARE, so a move cannot land between check and write."""
+    import asyncio
+    import time
+
+    from sqlalchemy import update
+
+    from models import Project
+    from services import transition_approval_service
+
+    seed = await _seed(client, approval_statuses=["suppressed"])
+    elsewhere = await _seed(client, approval_statuses=["suppressed"])
+    body = await _open_sca(client, seed) if step == "decision" else None
+    checked = asyncio.Event()
+    waited: list[float] = []
+    original = transition_approval_service.assert_team_access  # type: ignore[attr-defined]
+
+    async def slow_access(*args, **kwargs):
+        await original(*args, **kwargs)
+        checked.set()
+        await asyncio.sleep(0.6)
+
+    monkeypatch.setattr(transition_approval_service, "assert_team_access", slow_access)
+
+    async def mover() -> None:
+        await checked.wait()
+        factory = await _factory(client)
+        async with factory() as session:
+            started = time.monotonic()
+            await session.execute(
+                update(Project)
+                .where(Project.id == seed["project_id"])
+                .values(group_id=elsewhere["team_id"])
+            )
+            waited.append(time.monotonic() - started)
+            await session.commit()
+
+    async def act():
+        if body is None:
+            return await client.post(
+                "/v1/transition-approvals",
+                headers=_bearer_for(seed["requester"]),
+                json={
+                    "finding_id": str(seed["finding_id"]),
+                    "target_status": "suppressed",
+                    "justification": "accepted for this release",
+                },
+            )
+        return await client.post(
+            f"/v1/transition-approvals/{body['id']}/decision",
+            headers=_bearer_for(seed["approver"]),
+            json={"approve": False, "note": None},
+        )
+
+    _, response = await asyncio.gather(mover(), act())
+    assert response.status_code in (200, 201), response.text
+    assert waited and waited[0] > 0.3, waited

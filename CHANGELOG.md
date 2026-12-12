@@ -49,7 +49,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   a request is the project's current one. Each request in
   `/v1/transition-approvals` carries `subject_kind` (`sca_finding` today) and
   the ids of the other subjects (null), and the requester hears that they may
-  not decide their own request before anything about its state. Requests on
+  not decide their own request before anything about its state. A
+  justification or decision note longer than 4000 characters is refused with
+  422, and two decisions sent at once leave exactly one answer. Requests on
   security findings, holds and exceptions are accepted only once
   `SECURITY_FINDING_STATES_ENABLED` is supported; until then they answer 404
   and the queue lists SCA requests only.

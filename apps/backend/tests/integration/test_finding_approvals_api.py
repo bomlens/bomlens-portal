@@ -500,6 +500,11 @@ async def test_a_request_whose_asker_is_gone_cannot_be_decided(client, states_on
     assert decided.json()["reason"] == "not_team_admin"
 
 
+def _utc_yesterday() -> date:
+    # The service compares with the UTC date; a local date can be a day off.
+    return datetime.now(tz=UTC).date() - timedelta(days=1)
+
+
 def _ta() -> Any:
     from models import TransitionApproval
 
@@ -640,7 +645,7 @@ async def test_an_expired_exception_cannot_be_asked_for(client, states_on) -> No
 
     scene = await _seed(client)
     await _set(
-        client, FindingException, scene.exception_id, expires_on=date.today() - timedelta(days=1)
+        client, FindingException, scene.exception_id, expires_on=_utc_yesterday()
     )
     opened = await _request(client, scene.developer, "exception", scene.exception_id)
     assert opened.status_code == 409, opened.text
@@ -760,7 +765,7 @@ async def test_an_exception_that_expired_while_waiting_cannot_be_approved(
     scene = await _seed(client)
     opened = await _request(client, scene.developer, "exception", scene.exception_id)
     await _set(
-        client, FindingException, scene.exception_id, expires_on=date.today() - timedelta(days=1)
+        client, FindingException, scene.exception_id, expires_on=_utc_yesterday()
     )
 
     approved = await _decide(client, scene.approver, opened.json()["id"], approve=True)
@@ -1045,3 +1050,243 @@ async def test_a_request_is_held_to_the_transition_matrix(client, states_on) -> 
 
     # new -> false_positive is not a legal move; analyzing comes first.
     assert opened.status_code == 422, opened.text
+
+
+# ---------------------------------------------------------------------------
+# Security review follow-ups
+# ---------------------------------------------------------------------------
+
+
+async def test_rejecting_needs_the_exception_still_requested(client, states_on) -> None:
+    from models import FindingException
+
+    scene = await _seed(client)
+    approval = await _insert_approval(client, scene, "exception")
+    await _set(
+        client,
+        FindingException,
+        scene.exception_id,
+        status="approved",
+        approver_user_id=scene.approver.id,
+        approved_at=datetime.now(tz=UTC),
+    )
+
+    rejected = await _decide(client, scene.approver, approval, approve=False, note="too wide")
+
+    assert rejected.status_code == 409, rejected.text
+    assert rejected.json()["reason"] == "subject_state"
+    row = await _row(client, _ta(), approval)
+    assert (row.state, row.decided_by_user_id) == ("pending", None)
+    assert (await _row(client, FindingException, scene.exception_id)).status == "approved"
+
+
+@pytest.mark.parametrize("gone", ["designator", "designation"])
+async def test_an_unknown_designator_closes_the_hold_to_everyone(
+    client, states_on, gone: str
+) -> None:
+    from models import ProjectSecurityCheckBaselineKey, SecurityCheckRun
+
+    scene = await _seed(client)
+    run = await _row(client, SecurityCheckRun, scene.run_id)
+    if gone == "designator":
+        await _set(
+            client,
+            ProjectSecurityCheckBaselineKey,
+            run.baseline_designation_id,
+            designated_by_user_id=None,
+        )
+    else:
+        await _set(client, SecurityCheckRun, scene.run_id, baseline_designation_id=None)
+    approval = await _insert_approval(client, scene, "hold")
+
+    decided = await _decide(client, scene.approver, approval, approve=False, note="no")
+
+    assert decided.status_code == 403, decided.text
+    assert decided.json()["reason"] == "baseline_key_holder"
+
+
+async def _move_project_while_locked(client: AsyncClient, scene: Scene, call: Any) -> Any:
+    from models import Project
+    from services.security_check_ingest_service import acquire_judgment_lock_async
+
+    ready = asyncio.Event()
+
+    async def holder() -> None:
+        async with _factory(client)() as s:
+            await acquire_judgment_lock_async(s, scene.project_id, "sast", timeout_seconds=30)
+            ready.set()
+            await asyncio.sleep(0.6)
+            await s.execute(
+                sa.update(Project)
+                .where(Project.id == scene.project_id)
+                .values(group_id=scene.other_group_id)
+            )
+            await s.commit()
+
+    async def caller() -> Any:
+        await ready.wait()
+        return await call()
+
+    _, response = await asyncio.gather(holder(), caller())
+    return response
+
+
+async def test_a_move_while_waiting_for_the_lock_is_seen_by_a_request(
+    client, states_on
+) -> None:
+    scene = await _seed(client)
+    response = await _move_project_while_locked(
+        client, scene, lambda: _request(client, scene.requester, "hold", scene.hold_id)
+    )
+    assert response.status_code == 404, response.text
+    assert await _count_hold_approvals(client, scene) == 0
+
+
+async def test_a_move_while_waiting_for_the_lock_is_seen_by_a_decision(
+    client, states_on
+) -> None:
+    scene = await _seed(client)
+    approval = await _insert_approval(client, scene, "hold")
+    response = await _move_project_while_locked(
+        client,
+        scene,
+        lambda: _decide(client, scene.approver, approval, approve=False, note="no"),
+    )
+    assert response.status_code == 404, response.text
+    assert (await _row(client, _ta(), approval)).state == "pending"
+
+
+async def _count_hold_approvals(client: AsyncClient, scene: Scene) -> int:
+    async with _factory(client)() as s:
+        count = await s.scalar(
+            sa.select(sa.func.count()).select_from(_ta()).where(_ta().hold_id == scene.hold_id)
+        )
+    return int(count or 0)
+
+
+async def test_a_locked_group_rule_answers_busy_in_time(
+    client, states_on, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No judgment lock for a group rule, but its row lock is bounded too."""
+    from models import FindingException
+    from services import finding_approval_service
+
+    monkeypatch.setattr(
+        finding_approval_service, "security_finding_api_lock_timeout_seconds", lambda: 1
+    )
+    scene = await _seed(client)
+    async with _factory(client)() as s:
+        rule = FindingException(
+            group_id=scene.group_id,
+            scope_kind="group_rule",
+            check_type="sast",
+            rule_id="rule.c",
+            justification="Compensated across the group",
+            decision_kind="accept",
+            requested_by_user_id=scene.exc_requester.id,
+            expires_on=date.today() + timedelta(days=30),
+        )
+        s.add(rule)
+        await s.commit()
+    ready = asyncio.Event()
+
+    async def holder() -> None:
+        async with _factory(client)() as s:
+            await s.execute(
+                sa.select(FindingException.id)
+                .where(FindingException.id == rule.id)
+                .with_for_update()
+            )
+            ready.set()
+            await asyncio.sleep(2.5)
+            await s.commit()
+
+    async def requester() -> Any:
+        await ready.wait()
+        return await _request(client, scene.developer, "exception", rule.id)
+
+    _, response = await asyncio.gather(holder(), requester())
+    assert response.status_code == 503, response.text
+    assert response.json()["reason"] == "subject_busy"
+
+
+async def test_the_expiry_is_compared_with_the_utc_date(
+    client, states_on, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An exception expiring on day D is still open at 23:30 UTC on D."""
+    from models import FindingException
+    from services import finding_approval_service
+
+    day = date(2026, 1, 1)
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> datetime:  # type: ignore[override]
+            return datetime(2026, 1, 1, 23, 30, tzinfo=UTC).astimezone(tz)
+
+    monkeypatch.setattr(finding_approval_service, "datetime", _Clock)
+    scene = await _seed(client)
+    await _set(client, FindingException, scene.exception_id, expires_on=day)
+
+    opened = await _request(client, scene.developer, "exception", scene.exception_id)
+
+    assert opened.status_code == 201, opened.text
+
+
+@pytest.mark.parametrize(("length", "code"), [(4000, 201), (4001, 422)])
+async def test_a_justification_has_a_ceiling(client, states_on, length: int, code: int) -> None:
+    scene = await _seed(client)
+    opened = await _request(
+        client, scene.requester, "hold", scene.hold_id, justification="x" * length
+    )
+    assert opened.status_code == code, opened.text
+
+
+@pytest.mark.parametrize(("length", "code"), [(4000, 200), (4001, 422)])
+async def test_a_note_has_a_ceiling(client, states_on, length: int, code: int) -> None:
+    scene = await _seed(client)
+    approval = await _insert_approval(client, scene, "hold")
+    decided = await _decide(client, scene.approver, approval, approve=False, note="n" * length)
+    assert decided.status_code == code, decided.text
+
+
+async def test_a_move_cannot_land_between_the_check_and_the_write(
+    client, states_on, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The project is read FOR SHARE under the lock: a move waits for the request."""
+    import time
+
+    from models import Project
+    from services import finding_approval_service
+
+    scene = await _seed(client)
+    checked = asyncio.Event()
+    waited: list[float] = []
+    original = finding_approval_service._HoldSubject.check_request
+
+    async def slow_check(self: Any, *args: Any, **kwargs: Any) -> None:
+        checked.set()
+        await asyncio.sleep(0.6)
+        await original(self, *args, **kwargs)
+
+    monkeypatch.setattr(finding_approval_service._HoldSubject, "check_request", slow_check)
+
+    async def mover() -> None:
+        await checked.wait()
+        async with _factory(client)() as s:
+            started = time.monotonic()
+            await s.execute(
+                sa.update(Project)
+                .where(Project.id == scene.project_id)
+                .values(group_id=scene.other_group_id)
+            )
+            waited.append(time.monotonic() - started)
+            await s.commit()
+
+    _, response = await asyncio.gather(
+        mover(), _request(client, scene.requester, "hold", scene.hold_id)
+    )
+    assert response.status_code == 201, response.text
+    # The move waited for the request's transaction (most of the 0.6 s pause)
+    # instead of committing while the request still acted on the old group.
+    assert waited and waited[0] > 0.3, waited

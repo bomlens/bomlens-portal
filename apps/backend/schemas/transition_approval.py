@@ -26,6 +26,11 @@ from models.transition_approval import (
 #: not a way to record a thinner reason.
 MIN_JUSTIFICATION_LEN = 10
 
+#: The longest justification or decision note accepted. A reason a reviewer
+#: reads is a paragraph or two; the bound keeps the queue and the audit diff,
+#: which copies the text, from carrying documents.
+MAX_TEXT_LEN = 4000
+
 
 class TransitionApprovalRequestIn(BaseModel):
     """Ask for a change that needs a second person, on exactly one subject.
@@ -51,6 +56,7 @@ class TransitionApprovalRequestIn(BaseModel):
     )
     justification: str = Field(
         min_length=MIN_JUSTIFICATION_LEN,
+        max_length=MAX_TEXT_LEN,
         description=(
             "Why the change is being asked for. Required, and required to be "
             "substantive: the approver has nothing else to judge."
@@ -93,6 +99,7 @@ class TransitionApprovalDecisionIn(BaseModel):
     approve: bool
     note: str | None = Field(
         default=None,
+        max_length=MAX_TEXT_LEN,
         description="Optional reasoning. Kept whether the answer was yes or no.",
     )
 
