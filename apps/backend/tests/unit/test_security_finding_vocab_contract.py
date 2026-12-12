@@ -1,0 +1,154 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+"""Migration 0105's frozen vocabularies vs ``models.security_finding_vocab``.
+
+Hardening rule 2: a vocabulary in two places needs a test that imports both.
+The two places are the literal tuples migration 0105 writes into its CHECK
+constraints and index predicates, and the tuples the judgment module and the
+services import. The live-database half is
+``tests/integration/test_security_finding_state_schema.py``.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import re
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+from models import Base
+from models import security_check_vocab as check_vocab
+from models import security_finding_vocab as vocab
+from models.scan import VULN_FINDING_STATUS_VALUES
+from models.transition_approval import TRANSITION_APPROVAL_NEW_SUBJECT_COLUMNS
+
+_MIGRATION_PATH = (
+    Path(__file__).resolve().parents[2]
+    / "alembic"
+    / "versions"
+    / "0105_security_finding_state_schema.py"
+)
+
+#: Each vocabulary CHECK in 0105 and the module tuple it must equal. A CHECK
+#: added to the migration's table without a row here fails
+#: ``test_every_vocab_check_is_paired``.
+EXPECTED: dict[str, tuple[str, ...]] = {
+    "ck_security_findings_resolution_context": vocab.RESOLUTION_CONTEXT_VALUES,
+    "ck_security_check_units_check_type": check_vocab.CHECK_TYPE_VALUES,
+    "ck_security_check_units_retired_kind": vocab.UNIT_RETIRED_KIND_VALUES,
+    "ck_security_check_judgment_states_check_type": check_vocab.CHECK_TYPE_VALUES,
+    "ck_security_finding_targets_check_type": check_vocab.CHECK_TYPE_VALUES,
+    "ck_security_finding_targets_state": vocab.TARGET_STATE_VALUES,
+    "ck_security_finding_targets_hold_reason": vocab.HOLD_REASON_VALUES,
+    "ck_security_finding_holds_check_type": check_vocab.CHECK_TYPE_VALUES,
+    "ck_security_finding_holds_reason": vocab.HOLD_REASON_VALUES,
+    "ck_security_finding_holds_status": vocab.HOLD_STATUS_VALUES,
+    "ck_finding_exceptions_check_type": check_vocab.CHECK_TYPE_VALUES,
+    "ck_finding_exceptions_scope_kind": vocab.EXCEPTION_SCOPE_VALUES,
+    "ck_finding_exceptions_status": vocab.EXCEPTION_STATUS_VALUES,
+    "ck_finding_exceptions_decision_kind": vocab.EXCEPTION_DECISION_KIND_VALUES,
+}
+
+
+@pytest.fixture(scope="module")
+def migration() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("security_finding_state_0105", _MIGRATION_PATH)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_every_vocab_check_is_paired(migration: ModuleType) -> None:
+    assert set(migration._VOCAB_CHECKS) == set(EXPECTED)
+
+
+@pytest.mark.parametrize("name", sorted(EXPECTED))
+def test_migration_vocab_equals_module_vocab(migration: ModuleType, name: str) -> None:
+    frozen = migration._VOCAB_CHECKS[name]
+    assert len(frozen) == len(set(frozen)), f"{name} lists a value twice"
+    assert set(frozen) == set(EXPECTED[name]), (
+        f"{name}: migration 0105 has {sorted(frozen)}, the vocabulary module has "
+        f"{sorted(EXPECTED[name])}. A change needs a new revision that replaces the CHECK."
+    )
+
+
+@pytest.mark.parametrize("name", sorted(EXPECTED))
+def test_the_model_declares_the_same_vocabulary(name: str) -> None:
+    """The model's CHECK text lists the same values, so the live-schema test
+    and the model cannot both pass while disagreeing."""
+    [constraint] = [
+        c for table in Base.metadata.tables.values() for c in table.constraints if c.name == name
+    ]
+    literals = set(re.findall(r"'([^']*)'", str(constraint.sqltext)))  # type: ignore[attr-defined]
+    assert literals == set(EXPECTED[name])
+
+
+def test_status_vocabulary_is_the_shared_enum() -> None:
+    """One stored vocabulary for SCA and the security finding layer (D2-2)."""
+    assert vocab.FINDING_STATUS_VALUES == VULN_FINDING_STATUS_VALUES
+
+
+def test_status_sets_partition_the_vocabulary() -> None:
+    """R10: every status is either open to automatic resolution, closed by a
+    person, or the resolved status, and no status is two of these."""
+    auto = set(vocab.AUTO_RESOLVABLE_STATUSES)
+    human = set(vocab.HUMAN_CLOSED_STATUSES)
+    assert not auto & human
+    assert vocab.RESOLVED_STATUS not in auto | human
+    assert auto | human | {vocab.RESOLVED_STATUS} == set(vocab.FINDING_STATUS_VALUES)
+    assert vocab.INITIAL_STATUS in auto
+
+
+def test_status_sets_as_decided() -> None:
+    """The decision itself, so a change to it is a visible edit here."""
+    assert set(vocab.AUTO_RESOLVABLE_STATUSES) == {"new", "analyzing", "exploitable"}
+    assert set(vocab.HUMAN_CLOSED_STATUSES) == {"not_affected", "false_positive", "suppressed"}
+
+
+def test_open_due_index_lists_the_auto_resolvable_statuses(migration: ModuleType) -> None:
+    assert set(migration._AUTO_RESOLVABLE_STATUSES) == set(vocab.AUTO_RESOLVABLE_STATUSES)
+    [index] = [
+        i
+        for i in Base.metadata.tables["security_findings"].indexes
+        if i.name == "ix_security_findings_open_due"
+    ]
+    predicate = str(index.dialect_options["postgresql"]["where"])
+    assert set(re.findall(r"'([^']*)'", predicate)) == set(vocab.AUTO_RESOLVABLE_STATUSES)
+
+
+def test_every_hold_reason_resolves_under_one_context() -> None:
+    mapping = vocab.HOLD_REASON_RESOLUTION_CONTEXT
+    assert set(mapping) == set(vocab.HOLD_REASON_VALUES)
+    assert set(mapping.values()) <= set(vocab.RESOLUTION_CONTEXT_VALUES)
+    assert len(set(mapping.values())) == len(mapping)
+
+
+def test_exception_status_subsets() -> None:
+    statuses = set(vocab.EXCEPTION_STATUS_VALUES)
+    assert vocab.EXCEPTION_ACTIVE_STATUS in statuses
+    assert set(vocab.EXCEPTION_CLOSED_STATUSES) <= statuses
+    assert set(vocab.EXCEPTION_APPROVED_STATUSES) <= statuses
+    assert vocab.EXCEPTION_ACTIVE_STATUS not in vocab.EXCEPTION_CLOSED_STATUSES
+    assert "requested" not in vocab.EXCEPTION_CLOSED_STATUSES
+
+
+def test_mttr_exclusions_are_resolution_contexts() -> None:
+    assert set(vocab.RESOLUTION_CONTEXTS_EXCLUDED_FROM_MTTR) <= set(vocab.RESOLUTION_CONTEXT_VALUES)
+
+
+def test_check_types_match_the_stage_one_vocabulary(migration: ModuleType) -> None:
+    assert migration._CHECK_TYPES == check_vocab.CHECK_TYPE_VALUES
+
+
+def test_approval_subject_columns_match_the_migration() -> None:
+    """The model builds its indexes from the tuple; the migration lists the
+    columns itself. Both must name the same three."""
+    source = _MIGRATION_PATH.read_text()
+    for column in TRANSITION_APPROVAL_NEW_SUBJECT_COLUMNS:
+        assert f'("{column}"' in source, column
+    model_indexes = {i.name for i in Base.metadata.tables["transition_approvals"].indexes}
+    for column in TRANSITION_APPROVAL_NEW_SUBJECT_COLUMNS:
+        assert f"uq_transition_approvals_open_{column.removesuffix('_id')}" in model_indexes

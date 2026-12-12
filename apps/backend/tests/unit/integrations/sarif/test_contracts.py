@@ -146,7 +146,36 @@ def test_finding_columns_cover_the_table() -> None:
         "created_at",
         "updated_at",
     }
-    assert set(row.finding_columns()) == _columns(SecurityFinding) - supplied_by_caller
+    # Stage 2a state (migration 0105): written by the judgment and the finding
+    # services, never by the normalizer, so an upload cannot set a state.
+    state_owned_by_judgment = {
+        "status",
+        "analysis_justification",
+        "analyst_user_id",
+        "analyzed_at",
+        "assignee_user_id",
+        "due_on",
+        "ticket_url",
+        "ticket_key",
+        "ticket_status",
+        "ticket_resolved",
+        "ticket_checked_at",
+        "ticket_check_error",
+        "first_detected_at",
+        "sla_started_at",
+        "resolved_at",
+        "resolution_context",
+        "reopened_count",
+        "revocation_confirmed_at",
+        "revocation_confirmed_by_user_id",
+        "revocation_note",
+        "active_exception_id",
+    }
+    assert not set(row.finding_columns()) & state_owned_by_judgment
+    assert (
+        set(row.finding_columns())
+        == _columns(SecurityFinding) - supplied_by_caller - state_owned_by_judgment
+    )
 
 
 def test_run_columns_are_the_ones_the_normalizer_owns() -> None:

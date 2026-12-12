@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+"""``SECURITY_FINDING_STATES_ENABLED`` and the audit exclusions of migration 0105.
+
+The flag keeps the stage 2a findings workflow off until its last unit ships
+(plan revision 1, R8): off by default, and anything but an explicit true
+token leaves it off.
+
+The audit exclusion list decides which tables the ORM listener writes audit
+rows for. Stage 2a adds two high-volume bookkeeping tables to it and leaves
+holds, exceptions and judgment states audited (R13), so the whole list is
+pinned here: a table that drops off or joins it shows up as a diff.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from core.audit import _NON_AUDITED_TABLES
+from core.config import security_finding_states_enabled
+from models import Base
+
+
+def test_off_when_unset(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SECURITY_FINDING_STATES_ENABLED", raising=False)
+    assert security_finding_states_enabled() is False
+
+
+@pytest.mark.parametrize("raw", ["true", "TRUE", "1", "yes", "on", " true "])
+def test_on_for_true_tokens(monkeypatch: pytest.MonkeyPatch, raw: str) -> None:
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", raw)
+    assert security_finding_states_enabled() is True
+
+
+@pytest.mark.parametrize("raw", ["", "false", "0", "no", "off", "ture", "enabled"])
+def test_off_for_anything_else(monkeypatch: pytest.MonkeyPatch, raw: str) -> None:
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", raw)
+    assert security_finding_states_enabled() is False
+
+
+def test_read_at_call_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "false")
+    assert security_finding_states_enabled() is False
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    assert security_finding_states_enabled() is True
+
+
+def test_audit_exclusions_are_pinned() -> None:
+    assert _NON_AUDITED_TABLES == {
+        "audit_logs",
+        "alembic_version",
+        "report_downloads",
+        "audit_export_cursors",
+        "security_check_upload_rejections",
+        "security_check_results",
+        "security_check_rules",
+        "security_findings",
+        "security_check_units",
+        "security_finding_targets",
+    }
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        "security_finding_holds",
+        "finding_exceptions",
+        "security_check_judgment_states",
+        "transition_approvals",
+    ],
+)
+def test_decision_tables_stay_audited(table: str) -> None:
+    assert table in Base.metadata.tables
+    assert table not in _NON_AUDITED_TABLES
+
+
+def test_every_excluded_table_exists() -> None:
+    """A misspelt name would exclude nothing and audit the real table."""
+    missing = _NON_AUDITED_TABLES - set(Base.metadata.tables) - {"alembic_version"}
+    assert not missing, missing
