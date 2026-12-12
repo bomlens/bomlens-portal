@@ -1,0 +1,862 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+"""
+Two-person approvals for every subject a request can name.
+
+Since migration 0105 a request names an SCA finding, a security finding, a hold
+(a batch of resolutions held for a person) or a finding exception. This module
+is the one entry point for all four: request, decide, list what is pending.
+The SCA kind keeps its own service (:mod:`services.transition_approval_service`)
+and is delegated to unchanged; the other three share one flow here and differ
+only in the per-kind rules of a :class:`_Subject`.
+
+The rules every kind keeps:
+
+* The group is derived from the subject as it is now: the finding's or the
+  hold's project, the exception's project or group. Never from the client and
+  never from the row's ``team_id``, which is a copy taken when the request was
+  opened and goes stale when a project moves.
+* Permission is answered before state (hardening rule 1): a caller outside the
+  group gets 404, a caller without the grade or the wrong person gets 403, and
+  only then does a request that is decided, or a subject that moved, get 409.
+* The requester never decides. For a hold, neither does the person who
+  designated the baseline key of the run that made the hold, nor the person
+  who made that key (upload contract 4.5): one person must not be able to make
+  a key, upload results with findings removed and release the resulting hold.
+* A change on the findings layer takes the ``(project_id, check_type)``
+  judgment lock before reading its rows ``FOR UPDATE`` (plan revision 1, R5),
+  in the order the ingest takes them. A request takes it too: a hold release
+  skips findings with an open request (R7), and a request inserted while the
+  release runs would otherwise land on a finding the release just resolved.
+* Each change writes one audit row through the ORM listener: the approval row
+  on request and on decision, and the exception row when a decision changes
+  it. ``transition_approvals`` and ``finding_exceptions`` are audited tables,
+  and the listener redacts the diff (``core.audit.mask_sensitive_columns``).
+  The group recorded on the audit row is the derived one.
+
+Overlap between subjects (plan section 6). One open request per subject is
+enforced by a partial unique index per column. Requests on different subjects
+that cover the same finding are allowed together: an exception request is
+independent of a status request on the same finding, and a hold request may
+be open while some of the hold's findings have a status request of their own.
+The hold release (unit 2a-10) leaves such findings in the hold rather than
+resolving them under a request that asked for something else;
+:func:`security_findings_with_open_approval` is what it reads.
+
+What an approval changes, per kind:
+
+* SCA finding: the status transition, in the same transaction (unchanged).
+* Exception: the exception row becomes ``approved`` (approver and time) or
+  ``rejected`` (reason required). Writing ``active_exception_id`` onto the
+  findings it covers and pausing the SLA belong to the exception unit
+  (2a-11).
+* Security finding and hold: the transition and the hold release belong to
+  units 2a-09 and 2a-10. Until they supply :meth:`_Subject.apply`, approving
+  such a request is refused (:class:`ApprovalApplyUnavailable`) and nothing
+  is recorded, so no agreement exists that nothing applied. Rejecting works.
+
+None of the three new kinds is reachable while
+``SECURITY_FINDING_STATES_ENABLED`` is off (R8): requests naming them answer
+404 and the queue lists SCA requests only.
+"""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
+from typing import Any, cast
+
+import structlog
+from sqlalchemy import func, or_, select
+from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
+
+from core.audit import bind_audit_team
+from core.authz import assert_team_access, super_admin_group_filter
+from core.config import (
+    security_finding_api_lock_timeout_seconds,
+    security_finding_states_enabled,
+)
+from core.security import CurrentUser
+from models import (
+    FindingException,
+    Project,
+    ProjectSecurityCheckBaselineKey,
+    Scan,
+    SecurityCheckRun,
+    SecurityFinding,
+    SecurityFindingHold,
+    TransitionApproval,
+    VulnerabilityFinding,
+)
+from models.security_finding_vocab import EXCEPTION_ACTIVE_STATUS, RESOLVED_STATUS
+from models.transition_approval import (
+    TRANSITION_APPROVAL_SUBJECT_COLUMNS,
+    ApprovalSubjectKind,
+)
+from services import transition_approval_service as sca
+from services.gate_policy_service import statuses_requiring_approval
+from services.group_service import group_scoped_subquery_predicate
+from services.security_check_ingest_service import acquire_judgment_lock_async
+from services.transition_approval_service import (
+    ApprovalAlreadyDecided,
+    ApprovalAlreadyOpen,
+    ApprovalForbidden,
+    ApprovalNotFound,
+    ApprovalNotRequired,
+    ApprovalSelfDecision,
+    TransitionApprovalError,
+    _is_open_request_conflict,
+)
+from services.vulnerability_service import (
+    STATUS_REQUIRES_TEAM_ADMIN,
+    VulnerabilityForbidden,
+    _assert_can_transition,
+    _assert_justification_sufficient,
+    _has_team_admin,
+)
+
+log = structlog.get_logger("services.finding_approval")
+
+#: Postgres SQLSTATE for ``lock_timeout`` expiring.
+_LOCK_NOT_AVAILABLE = "55P03"
+
+#: ``finding_exceptions.reject_reason`` is ``varchar(2000)``. The whole note
+#: stays on the approval row's ``decision_note``.
+_REJECT_REASON_MAX = 2000
+
+
+class ApprovalSubjectState(TransitionApprovalError):
+    """The subject is not in a state this request can be opened or approved in.
+
+    A hold that is no longer open, an exception that is no longer requested or
+    whose expiry date has passed, a security finding outside the workflow.
+    """
+
+
+class ApprovalKeyHolder(ApprovalForbidden):
+    """The caller designated or made the baseline key behind this hold (contract 4.5)."""
+
+
+class ApprovalSubjectBusy(TransitionApprovalError):
+    """The judgment lock was not free in time; an upload is being judged."""
+
+
+class ApprovalApplyUnavailable(TransitionApprovalError):
+    """Approving this kind needs the unit that applies it, which is not in yet."""
+
+
+class ApprovalNoteRequired(TransitionApprovalError):
+    """Rejecting an exception needs a reason (plan UI 9)."""
+
+
+@dataclass(frozen=True)
+class SubjectScope:
+    """What a request is about, and the group that decides who may touch it."""
+
+    kind: ApprovalSubjectKind
+    subject_id: uuid.UUID
+    group_id: uuid.UUID
+    project_id: uuid.UUID | None
+    check_type: str | None
+
+
+@dataclass(frozen=True)
+class ApprovalView:
+    """A request with the scope derived from its subject, for the response."""
+
+    row: TransitionApproval
+    kind: ApprovalSubjectKind
+    group_id: uuid.UUID
+    project_id: uuid.UUID | None
+
+
+def subject_kind_of(row: TransitionApproval) -> ApprovalSubjectKind:
+    """The kind of the one subject column that is set."""
+    for kind, column in TRANSITION_APPROVAL_SUBJECT_COLUMNS.items():
+        if getattr(row, column) is not None:
+            return cast(ApprovalSubjectKind, kind)
+    # ck_transition_approvals_one_subject makes this unreachable.
+    raise ValueError(f"approval {row.id} names no subject")
+
+
+def _subject_id(row: TransitionApproval, kind: ApprovalSubjectKind) -> uuid.UUID:
+    value = getattr(row, TRANSITION_APPROVAL_SUBJECT_COLUMNS[kind])
+    assert isinstance(value, uuid.UUID)
+    return value
+
+
+# ---------------------------------------------------------------------------
+# Per-kind rules
+# ---------------------------------------------------------------------------
+
+
+class _Subject:
+    """The rules one kind of subject adds to the shared flow.
+
+    Methods are called in this order, each only after the one before passed:
+    ``scope`` (no lock), ``check_request_grade`` or ``check_decider`` (403),
+    then under the lock with the subject row locked, ``check_request`` or
+    ``check_approvable`` (409, 422), and on a decision ``apply``.
+    """
+
+    kind: ApprovalSubjectKind
+    model: type[Any]
+
+    async def scope(self, session: AsyncSession, subject_id: uuid.UUID) -> SubjectScope | None:
+        raise NotImplementedError
+
+    def check_request_grade(
+        self, actor: CurrentUser, scope: SubjectScope, target_status: str
+    ) -> None:
+        """403 when the caller may not ask for this. Membership is already checked."""
+
+    async def check_request(
+        self,
+        session: AsyncSession,
+        scope: SubjectScope,
+        subject: Any,
+        actor: CurrentUser,
+        target_status: str,
+        justification: str,
+    ) -> None:
+        raise NotImplementedError
+
+    async def check_decider(
+        self, session: AsyncSession, actor: CurrentUser, scope: SubjectScope
+    ) -> None:
+        """403 for people this kind excludes beyond the requester."""
+
+    def check_approvable(
+        self, actor: CurrentUser, scope: SubjectScope, subject: Any, row: TransitionApproval
+    ) -> None:
+        raise NotImplementedError
+
+    async def apply(
+        self,
+        session: AsyncSession,
+        actor: CurrentUser,
+        subject: Any,
+        row: TransitionApproval,
+        *,
+        approve: bool,
+        note: str | None,
+        now: datetime,
+    ) -> None:
+        raise NotImplementedError
+
+
+class _SecurityFindingSubject(_Subject):
+    kind: ApprovalSubjectKind = "security_finding"
+    model = SecurityFinding
+
+    async def scope(self, session: AsyncSession, subject_id: uuid.UUID) -> SubjectScope | None:
+        found = (
+            await session.execute(
+                select(SecurityFinding.project_id, SecurityFinding.check_type, Project.group_id)
+                .join(Project, Project.id == SecurityFinding.project_id)
+                .where(SecurityFinding.id == subject_id)
+            )
+        ).first()
+        if found is None:
+            return None
+        return SubjectScope(self.kind, subject_id, found[2], found[0], found[1])
+
+    def check_request_grade(
+        self, actor: CurrentUser, scope: SubjectScope, target_status: str
+    ) -> None:
+        # The same bar as making the change directly, as for SCA findings.
+        if target_status in STATUS_REQUIRES_TEAM_ADMIN and not _has_team_admin(
+            actor, scope.group_id
+        ):
+            raise VulnerabilityForbidden(
+                f"transitioning a finding to {target_status!r} requires role >= team_admin"
+            )
+
+    async def check_request(
+        self,
+        session: AsyncSession,
+        scope: SubjectScope,
+        subject: Any,
+        actor: CurrentUser,
+        target_status: str,
+        justification: str,
+    ) -> None:
+        assert scope.project_id is not None
+        if target_status not in await statuses_requiring_approval(session, scope.project_id):
+            raise ApprovalNotRequired(
+                f"status {target_status!r} does not need a second person for this project"
+            )
+        finding = cast(SecurityFinding, subject)
+        if finding.status is None:
+            raise ApprovalSubjectState(
+                "this finding has no status yet: no baseline run has seen it"
+            )
+        _assert_can_transition(
+            actor,
+            current_status=finding.status,
+            target_status=target_status,
+            team_id=scope.group_id,
+        )
+        _assert_justification_sufficient(target_status, justification)
+
+    def check_approvable(
+        self, actor: CurrentUser, scope: SubjectScope, subject: Any, row: TransitionApproval
+    ) -> None:
+        finding = cast(SecurityFinding, subject)
+        if finding.status is None:
+            raise ApprovalSubjectState("this finding no longer has a status")
+        if finding.status != row.target_status:
+            _assert_can_transition(
+                actor,
+                current_status=finding.status,
+                target_status=row.target_status,
+                team_id=scope.group_id,
+            )
+
+    async def apply(
+        self,
+        session: AsyncSession,
+        actor: CurrentUser,
+        subject: Any,
+        row: TransitionApproval,
+        *,
+        approve: bool,
+        note: str | None,
+        now: datetime,
+    ) -> None:
+        if approve:
+            # The transition of a security finding (resolution time, a secret's
+            # revocation confirmation, its explicit audit row) is unit 2a-09's.
+            raise ApprovalApplyUnavailable(
+                "approving a security finding request is not available yet; reject it or wait"
+            )
+
+
+class _HoldSubject(_Subject):
+    kind: ApprovalSubjectKind = "hold"
+    model = SecurityFindingHold
+
+    async def scope(self, session: AsyncSession, subject_id: uuid.UUID) -> SubjectScope | None:
+        found = (
+            await session.execute(
+                select(
+                    SecurityFindingHold.project_id,
+                    SecurityFindingHold.check_type,
+                    Project.group_id,
+                )
+                .join(Project, Project.id == SecurityFindingHold.project_id)
+                .where(SecurityFindingHold.id == subject_id)
+            )
+        ).first()
+        if found is None:
+            return None
+        return SubjectScope(self.kind, subject_id, found[2], found[0], found[1])
+
+    def check_request_grade(
+        self, actor: CurrentUser, scope: SubjectScope, target_status: str
+    ) -> None:
+        # Releasing a hold is a Group Admin's act (D2-11); asking for the
+        # release to be agreed is held to the same bar.
+        if not _has_team_admin(actor, scope.group_id):
+            raise ApprovalForbidden("releasing a hold requires role >= team_admin")
+
+    async def check_request(
+        self,
+        session: AsyncSession,
+        scope: SubjectScope,
+        subject: Any,
+        actor: CurrentUser,
+        target_status: str,
+        justification: str,
+    ) -> None:
+        assert scope.project_id is not None
+        # Contract 4.5: a hold release goes through two people when the policy
+        # names ``fixed``, the status the release records.
+        if RESOLVED_STATUS not in await statuses_requiring_approval(session, scope.project_id):
+            raise ApprovalNotRequired(
+                "releasing a hold does not need a second person for this project"
+            )
+        if cast(SecurityFindingHold, subject).status != "open":
+            raise ApprovalSubjectState("this hold has already been released or dismissed")
+
+    async def check_decider(
+        self, session: AsyncSession, actor: CurrentUser, scope: SubjectScope
+    ) -> None:
+        holders = (
+            await session.execute(
+                select(
+                    ProjectSecurityCheckBaselineKey.designated_by_user_id,
+                    ProjectSecurityCheckBaselineKey.key_minted_by_user_id,
+                )
+                .join(
+                    SecurityCheckRun,
+                    SecurityCheckRun.baseline_designation_id == ProjectSecurityCheckBaselineKey.id,
+                )
+                .join(SecurityFindingHold, SecurityFindingHold.run_id == SecurityCheckRun.id)
+                .where(SecurityFindingHold.id == scope.subject_id)
+            )
+        ).first()
+        # No designation (it was revoked and removed with its key, or the run
+        # had none) leaves nobody to exclude beyond the requester. A key whose
+        # maker is unknown (NULL) excludes the designator only, as 4.5 allows.
+        if holders is not None and actor.id in {holders[0], holders[1]}:
+            raise ApprovalKeyHolder(
+                "the person who designated or made the baseline key behind this hold "
+                "cannot agree to release it"
+            )
+
+    def check_approvable(
+        self, actor: CurrentUser, scope: SubjectScope, subject: Any, row: TransitionApproval
+    ) -> None:
+        if cast(SecurityFindingHold, subject).status != "open":
+            raise ApprovalSubjectState("this hold has already been released or dismissed")
+
+    async def apply(
+        self,
+        session: AsyncSession,
+        actor: CurrentUser,
+        subject: Any,
+        row: TransitionApproval,
+        *,
+        approve: bool,
+        note: str | None,
+        now: datetime,
+    ) -> None:
+        if approve:
+            # Recording the held resolutions at the run's order key, skipping
+            # findings with an open request (R7), is unit 2a-10's.
+            raise ApprovalApplyUnavailable(
+                "approving a hold release is not available yet; reject it or wait"
+            )
+
+
+class _ExceptionSubject(_Subject):
+    kind: ApprovalSubjectKind = "exception"
+    model = FindingException
+
+    async def scope(self, session: AsyncSession, subject_id: uuid.UUID) -> SubjectScope | None:
+        found = (
+            await session.execute(
+                select(
+                    FindingException.project_id,
+                    FindingException.check_type,
+                    func.coalesce(Project.group_id, FindingException.group_id),
+                )
+                .outerjoin(Project, Project.id == FindingException.project_id)
+                .where(FindingException.id == subject_id)
+            )
+        ).first()
+        if found is None or found[2] is None:
+            return None
+        return SubjectScope(self.kind, subject_id, found[2], found[0], found[1])
+
+    @staticmethod
+    def _assert_open(exception: FindingException) -> None:
+        if exception.status != "requested":
+            raise ApprovalSubjectState(f"this exception is already {exception.status}")
+        if exception.expires_on < date.today():
+            raise ApprovalSubjectState("this exception's expiry date has passed")
+
+    async def check_request(
+        self,
+        session: AsyncSession,
+        scope: SubjectScope,
+        subject: Any,
+        actor: CurrentUser,
+        target_status: str,
+        justification: str,
+    ) -> None:
+        # Every exception needs a second person; there is no policy to ask.
+        self._assert_open(cast(FindingException, subject))
+
+    async def check_decider(
+        self, session: AsyncSession, actor: CurrentUser, scope: SubjectScope
+    ) -> None:
+        requester = (
+            await session.execute(
+                select(FindingException.requested_by_user_id).where(
+                    FindingException.id == scope.subject_id
+                )
+            )
+        ).scalar_one_or_none()
+        if requester is not None and requester == actor.id:
+            raise ApprovalSelfDecision(
+                "the person who asked for this exception cannot be the one who agrees to it"
+            )
+
+    def check_approvable(
+        self, actor: CurrentUser, scope: SubjectScope, subject: Any, row: TransitionApproval
+    ) -> None:
+        exception = cast(FindingException, subject)
+        self._assert_open(exception)
+        if exception.requested_by_user_id is None:
+            # The trigger would refuse it too; this says why.
+            raise ApprovalForbidden(
+                "this exception no longer names who asked for it; open a new one"
+            )
+
+    async def apply(
+        self,
+        session: AsyncSession,
+        actor: CurrentUser,
+        subject: Any,
+        row: TransitionApproval,
+        *,
+        approve: bool,
+        note: str | None,
+        now: datetime,
+    ) -> None:
+        exception = cast(FindingException, subject)
+        if approve:
+            exception.status = EXCEPTION_ACTIVE_STATUS
+            exception.approver_user_id = actor.id
+            exception.approved_at = now
+            return
+        reason = (note or "").strip()
+        if not reason:
+            raise ApprovalNoteRequired("rejecting an exception needs a reason")
+        exception.status = "rejected"
+        exception.reject_reason = reason[:_REJECT_REASON_MAX]
+        exception.closed_at = now
+        exception.closed_by_user_id = actor.id
+
+
+_SUBJECTS: dict[ApprovalSubjectKind, _Subject] = {
+    "security_finding": _SecurityFindingSubject(),
+    "hold": _HoldSubject(),
+    "exception": _ExceptionSubject(),
+}
+
+
+async def _sca_scope(session: AsyncSession, finding_id: uuid.UUID) -> SubjectScope | None:
+    found = (
+        await session.execute(
+            select(Project.id, Project.group_id)
+            .join(Scan, Scan.project_id == Project.id)
+            .join(VulnerabilityFinding, VulnerabilityFinding.scan_id == Scan.id)
+            .where(VulnerabilityFinding.id == finding_id)
+        )
+    ).first()
+    if found is None:
+        return None
+    return SubjectScope("sca_finding", finding_id, found[1], found[0], None)
+
+
+async def _scope_of(session: AsyncSession, row: TransitionApproval) -> SubjectScope | None:
+    kind = subject_kind_of(row)
+    subject_id = _subject_id(row, kind)
+    if kind == "sca_finding":
+        return await _sca_scope(session, subject_id)
+    return await _SUBJECTS[kind].scope(session, subject_id)
+
+
+async def describe(session: AsyncSession, row: TransitionApproval) -> ApprovalView:
+    """The row with its kind and derived group, as the API reports it."""
+    scope = await _scope_of(session, row)
+    if scope is None:
+        # Every subject FK is RESTRICT or CASCADE, so a row outliving its
+        # subject cannot happen; answer as for a missing row if it ever does.
+        raise ApprovalNotFound(f"approval {row.id} not found")
+    return ApprovalView(row, scope.kind, scope.group_id, scope.project_id)
+
+
+# ---------------------------------------------------------------------------
+# Shared flow
+# ---------------------------------------------------------------------------
+
+
+async def _hide(
+    session: AsyncSession,
+    actor: CurrentUser,
+    scope: SubjectScope,
+    *,
+    resource_id: uuid.UUID,
+    message: str,
+) -> None:
+    await assert_team_access(
+        session,
+        actor,
+        scope.group_id,
+        log=log,
+        resource="transition_approval",
+        resource_id=str(resource_id),
+        deny=lambda: ApprovalNotFound(message),
+    )
+
+
+async def _lock(session: AsyncSession, scope: SubjectScope, model: type[Any]) -> Any:
+    """The judgment lock when the subject has one key, then the subject row.
+
+    A path-pattern exception may span gates and a group rule spans projects,
+    so they have no single key; only their own row is locked. Applying them
+    to findings (2a-11) takes the lock of each pair it writes.
+    """
+    if scope.project_id is not None and scope.check_type is not None:
+        await acquire_judgment_lock_async(
+            session,
+            scope.project_id,
+            scope.check_type,
+            timeout_seconds=security_finding_api_lock_timeout_seconds(),
+        )
+    return (
+        await session.execute(
+            select(model)
+            .where(model.id == scope.subject_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+
+
+def _is_lock_timeout(exc: DBAPIError) -> bool:
+    orig = getattr(exc, "orig", None)
+    return getattr(orig, "sqlstate", None) == _LOCK_NOT_AVAILABLE
+
+
+async def request_approval(
+    session: AsyncSession,
+    actor: CurrentUser,
+    *,
+    kind: ApprovalSubjectKind,
+    subject_id: uuid.UUID,
+    target_status: str,
+    justification: str,
+) -> ApprovalView:
+    """Open a request on any subject. The subject does not change."""
+    if kind == "sca_finding":
+        row = await sca.request_transition(
+            session,
+            actor,
+            finding_id=subject_id,
+            target_status=target_status,
+            justification=justification,
+        )
+        return await describe(session, row)
+
+    label = f"{kind.replace('_', ' ')} {subject_id}"
+    missing = f"{label} not found"
+    if not security_finding_states_enabled():
+        raise ApprovalNotFound(missing)
+    subject_rules = _SUBJECTS[kind]
+    scope = await subject_rules.scope(session, subject_id)
+    if scope is None:
+        raise ApprovalNotFound(missing)
+    await _hide(session, actor, scope, resource_id=subject_id, message=missing)
+    subject_rules.check_request_grade(actor, scope, target_status)
+
+    try:
+        subject = await _lock(session, scope, subject_rules.model)
+        await subject_rules.check_request(
+            session, scope, subject, actor, target_status, justification
+        )
+        row = TransitionApproval(
+            team_id=scope.group_id,
+            target_status=target_status,
+            justification=justification,
+            requested_by_user_id=actor.id,
+            state="pending",
+        )
+        setattr(row, TRANSITION_APPROVAL_SUBJECT_COLUMNS[kind], subject_id)
+        # Before the flush: the listener builds the audit row from the
+        # context at flush time.
+        bind_audit_team(scope.group_id)
+        session.add(row)
+        await session.flush()
+    except IntegrityError as exc:
+        await session.rollback()
+        if not _is_open_request_conflict(exc):
+            raise
+        raise ApprovalAlreadyOpen(f"{label} already has a request waiting") from exc
+    except DBAPIError as exc:
+        await session.rollback()
+        if _is_lock_timeout(exc):
+            raise ApprovalSubjectBusy("an upload is being judged; try again shortly") from exc
+        raise
+    except BaseException:
+        # Release the locks now rather than when the request's session closes.
+        await session.rollback()
+        raise
+    await session.commit()
+    await session.refresh(row)
+    log.info(
+        "transition_approval_requested",
+        subject_kind=kind,
+        subject_id=str(subject_id),
+        target_status=target_status,
+    )
+    return ApprovalView(row, kind, scope.group_id, scope.project_id)
+
+
+async def decide_approval(
+    session: AsyncSession,
+    actor: CurrentUser,
+    *,
+    approval_id: uuid.UUID,
+    approve: bool,
+    note: str | None,
+) -> ApprovalView:
+    """Approve or reject a request of any kind, as somebody allowed to."""
+    missing = f"approval {approval_id} not found"
+    row = (
+        await session.execute(
+            select(TransitionApproval).where(TransitionApproval.id == approval_id)
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise ApprovalNotFound(missing)
+    kind = subject_kind_of(row)
+    if kind == "sca_finding":
+        decided = await sca.decide_and_apply(
+            session, actor, approval_id=approval_id, approve=approve, note=note
+        )
+        return await describe(session, decided)
+
+    if not security_finding_states_enabled():
+        raise ApprovalNotFound(missing)
+    subject_rules = _SUBJECTS[kind]
+    scope = await subject_rules.scope(session, _subject_id(row, kind))
+    if scope is None:
+        raise ApprovalNotFound(missing)
+    await _hide(session, actor, scope, resource_id=approval_id, message=missing)
+    if not _has_team_admin(actor, scope.group_id):
+        raise ApprovalForbidden(
+            "deciding a request requires role >= team_admin in the subject's group"
+        )
+    if row.requested_by_user_id is not None and row.requested_by_user_id == actor.id:
+        raise ApprovalSelfDecision(
+            "the person who asked for this change cannot be the one who agrees to it"
+        )
+    await subject_rules.check_decider(session, actor, scope)
+
+    try:
+        subject = await _lock(session, scope, subject_rules.model)
+        locked = (
+            await session.execute(
+                select(TransitionApproval)
+                .where(TransitionApproval.id == approval_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one()
+        if locked.state != "pending":
+            raise ApprovalAlreadyDecided(f"approval {approval_id} was already {locked.state}")
+        if locked.requested_by_user_id is None:
+            raise ApprovalForbidden(
+                "this request no longer names who asked for it; open a new one"
+            )
+        if approve:
+            subject_rules.check_approvable(actor, scope, subject, locked)
+        now = datetime.now(tz=UTC)
+        locked.state = "approved" if approve else "rejected"
+        locked.decided_by_user_id = actor.id
+        locked.decision_note = note
+        locked.decided_at = now
+        await subject_rules.apply(
+            session, actor, subject, locked, approve=approve, note=note, now=now
+        )
+        if approve:
+            locked.applied_at = now
+        bind_audit_team(scope.group_id)
+        await session.flush()
+    except DBAPIError as exc:
+        await session.rollback()
+        if _is_lock_timeout(exc):
+            raise ApprovalSubjectBusy("an upload is being judged; try again shortly") from exc
+        raise
+    except BaseException:
+        await session.rollback()
+        raise
+    await session.commit()
+    await session.refresh(locked)
+    log.info(
+        "transition_approval_decided",
+        approval_id=str(approval_id),
+        subject_kind=kind,
+        state=locked.state,
+    )
+    return ApprovalView(locked, kind, scope.group_id, scope.project_id)
+
+
+async def list_pending(session: AsyncSession, actor: CurrentUser) -> list[ApprovalView]:
+    """The queue of every kind, oldest first, scoped by each subject's group.
+
+    The group of each row is derived in the query from its subject, so the
+    scope follows a project that moved. A super admin sees what their reach
+    allows (every row on a normal deployment, demo groups on the public demo)
+    in addition to their memberships, as before.
+    """
+    team_ids = list(actor.team_ids)
+    if not team_ids and not actor.is_superuser:
+        return []
+
+    sca_project = aliased(Project)
+    finding_project = aliased(Project)
+    hold_project = aliased(Project)
+    exception_project = aliased(Project)
+    group_expr = func.coalesce(
+        sca_project.group_id,
+        finding_project.group_id,
+        hold_project.group_id,
+        exception_project.group_id,
+        FindingException.group_id,
+    )
+    project_expr = func.coalesce(
+        sca_project.id,
+        SecurityFinding.project_id,
+        SecurityFindingHold.project_id,
+        FindingException.project_id,
+    )
+    stmt = (
+        select(TransitionApproval, group_expr, project_expr)
+        .outerjoin(VulnerabilityFinding, VulnerabilityFinding.id == TransitionApproval.finding_id)
+        .outerjoin(Scan, Scan.id == VulnerabilityFinding.scan_id)
+        .outerjoin(sca_project, sca_project.id == Scan.project_id)
+        .outerjoin(SecurityFinding, SecurityFinding.id == TransitionApproval.security_finding_id)
+        .outerjoin(finding_project, finding_project.id == SecurityFinding.project_id)
+        .outerjoin(SecurityFindingHold, SecurityFindingHold.id == TransitionApproval.hold_id)
+        .outerjoin(hold_project, hold_project.id == SecurityFindingHold.project_id)
+        .outerjoin(FindingException, FindingException.id == TransitionApproval.exception_id)
+        .outerjoin(exception_project, exception_project.id == FindingException.project_id)
+        .where(TransitionApproval.state == "pending")
+    )
+    if not security_finding_states_enabled():
+        stmt = stmt.where(TransitionApproval.finding_id.is_not(None))
+
+    # The helper is typed for a mapped column; any column expression works.
+    visible = group_scoped_subquery_predicate(cast(Any, group_expr), team_ids)
+    if actor.is_superuser:
+        # The flag alone, not the derived role, decides who gets the
+        # administrator view here, as it did before.
+        reach = super_admin_group_filter(actor, group_expr)
+        if reach is not None:
+            visible = or_(visible, reach)
+    stmt = stmt.where(visible).order_by(TransitionApproval.created_at.asc())
+
+    views: list[ApprovalView] = []
+    for row, group_id, project_id in (await session.execute(stmt)).all():
+        views.append(ApprovalView(row, subject_kind_of(row), group_id, project_id))
+    return views
+
+
+async def security_findings_with_open_approval(
+    session: AsyncSession, finding_ids: list[uuid.UUID]
+) -> set[uuid.UUID]:
+    """Which of these findings have a pending status request of their own.
+
+    The hold release (2a-10) leaves them in the hold (R7): resolving a finding
+    while a request on it waits would decide that request's question for it.
+    Call under the judgment lock; requests take it too, so none can appear
+    between this read and the release.
+    """
+    if not finding_ids:
+        return set()
+    rows = await session.execute(
+        select(TransitionApproval.security_finding_id).where(
+            TransitionApproval.state == "pending",
+            TransitionApproval.security_finding_id.in_(finding_ids),
+        )
+    )
+    return {value for (value,) in rows if value is not None}

@@ -2699,6 +2699,16 @@ def security_finding_states_enabled() -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
+def security_finding_api_lock_timeout_seconds() -> int:
+    """Longest wait for the judgment lock in an API request on the findings layer.
+
+    An upload being judged holds the lock for as long as its processing takes,
+    up to the ingest's own two minutes. A person clicking a button should get
+    an answer to try again long before that.
+    """
+    return 10
+
+
 def devsecops_applied_window_days() -> int:
     """``DEVSECOPS_APPLIED_WINDOW_DAYS``: how recent a successful run must be
     for a security check to count as applied (plan, "적용 상태 어휘").

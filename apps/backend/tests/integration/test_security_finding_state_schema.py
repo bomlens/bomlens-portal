@@ -212,6 +212,10 @@ class World:
             "justification": "Fixed upstream",
             "requested_by_user_id": self.user.id,
         }
+        if "exception_id" in over:
+            # ck_transition_approvals_target_status (0106): an exception asks
+            # to be approved.
+            row["target_status"] = "approved"
         row.update(over)
         return self._insert(TransitionApproval, row)  # type: ignore[no-any-return]
 
@@ -665,7 +669,52 @@ INVARIANTS: list[tuple[str, Callable[[World], object]]] = [
         "ck_transition_approvals_one_subject",
         lambda w: w.approval(security_finding_id=w.finding(), hold_id=w.hold()),
     ),
+    (
+        "ck_transition_approvals_target_status",
+        lambda w: w.approval(hold_id=w.hold(), target_status="suppressed"),
+    ),
+    (
+        "ck_transition_approvals_target_status",
+        lambda w: w.approval(exception_id=w.exception(), target_status="fixed"),
+    ),
+    (
+        "ck_transition_approvals_target_status",
+        lambda w: w.approval(security_finding_id=w.finding(), target_status="approved"),
+    ),
 ]
+
+
+# The live CHECK (0106) against the model's sets, one kind at a time: every
+# value the model allows is accepted, and every value another kind allows
+# but this one does not is rejected. The SCA kind needs a vulnerability
+# finding this world does not build; the unit contract test compares its set.
+_TARGET_KINDS = ("security_finding", "hold", "exception")
+
+
+@pytest.mark.parametrize("kind", _TARGET_KINDS)
+def test_target_status_check_follows_the_model(world: World, kind: str) -> None:
+    from models.transition_approval import (
+        TRANSITION_APPROVAL_SUBJECT_COLUMNS,
+        TRANSITION_APPROVAL_TARGET_STATUSES,
+    )
+
+    def subject() -> dict[str, uuid.UUID]:
+        column = TRANSITION_APPROVAL_SUBJECT_COLUMNS[kind]
+        build = {"security_finding": world.finding, "hold": world.hold}.get(kind, world.exception)
+        return {column: build()}
+
+    def asking_for(value: str) -> Callable[[], object]:
+        return lambda: world.approval(**subject(), target_status=value)
+
+    allowed = TRANSITION_APPROVAL_TARGET_STATUSES[kind]
+    for value in allowed:
+        _accepts(world, asking_for(value))
+        world.s.rollback()
+    others = {v for values in TRANSITION_APPROVAL_TARGET_STATUSES.values() for v in values}
+    refused = sorted(others - set(allowed))
+    assert refused
+    for value in refused:
+        _violates(world, "ck_transition_approvals_target_status", asking_for(value))
 
 
 @pytest.mark.parametrize(

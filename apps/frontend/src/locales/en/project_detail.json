@@ -818,7 +818,12 @@
         "approval_failed_not_found": "This finding is no longer available.",
         "approval_failed_self_decision": "You asked for this change, so somebody else has to agree to it.",
         "approval_failed_not_team_admin": "You may not ask for this change.",
-        "approval_failed_already_decided": "This request has already been decided."
+        "approval_failed_already_decided": "This request has already been decided.",
+        "approval_failed_baseline_key_holder": "You designated or made the baseline key behind this, so somebody else has to agree.",
+        "approval_failed_subject_state": "This finding cannot be sent for agreement in its current state.",
+        "approval_failed_note_required": "A reason is required.",
+        "approval_failed_subject_busy": "Results are being processed. Try again in a moment.",
+        "approval_failed_apply_unavailable": "This change cannot be agreed to yet."
       },
       "copy_cve": "CVE id",
       "copy_vector": "CVSS vector",

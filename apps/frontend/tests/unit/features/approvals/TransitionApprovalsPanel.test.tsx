@@ -68,15 +68,24 @@ describe("TransitionApprovalsPanel", () => {
     expect(alert).not.toHaveTextContent("database unavailable");
   });
 
-  function pendingItem(id: string, targetStatus: string) {
+  function pendingItem(
+    id: string,
+    targetStatus: string,
+    kind: transitionApprovalsApi.ApprovalSubjectKind = "sca_finding",
+  ): transitionApprovalsApi.TransitionApprovalOut {
     return {
       id,
-      finding_id: `finding-${id}`,
+      subject_kind: kind,
+      finding_id: kind === "sca_finding" ? `finding-${id}` : null,
+      security_finding_id: kind === "security_finding" ? `sf-${id}` : null,
+      hold_id: kind === "hold" ? `hold-${id}` : null,
+      exception_id: kind === "exception" ? `exc-${id}` : null,
+      project_id: "project-1",
       team_id: "team-1",
       target_status: targetStatus,
       justification: "Unreachable code path in our build.",
       requested_by_user_id: "someone-else",
-      state: "pending" as const,
+      state: "pending",
       decided_by_user_id: null,
       decision_note: null,
       decided_at: null,
@@ -111,5 +120,38 @@ describe("TransitionApprovalsPanel", () => {
     const badge = await screen.findByTestId("transition-approval-status-c");
     expect(badge).toHaveTextContent(/^accepted_risk$/);
     expect(badge).not.toHaveTextContent("transitions.status");
+  });
+
+  it("leaves requests of the findings workflow to their own screen", async () => {
+    listPending.mockResolvedValue({
+      items: [
+        pendingItem("h", "fixed", "hold"),
+        pendingItem("e", "approved", "exception"),
+        pendingItem("s", "false_positive", "security_finding"),
+      ],
+      total: 3,
+    });
+
+    const { container } = renderPanel();
+
+    await waitFor(() => expect(listPending).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("transition-approvals-loading"),
+      ).not.toBeInTheDocument(),
+    );
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("still lists the SCA requests beside them", async () => {
+    listPending.mockResolvedValue({
+      items: [pendingItem("h", "fixed", "hold"), pendingItem("a", "suppressed")],
+      total: 2,
+    });
+
+    renderPanel();
+
+    expect(await screen.findByTestId("transition-approval-a")).toBeInTheDocument();
+    expect(screen.queryByTestId("transition-approval-h")).not.toBeInTheDocument();
   });
 });

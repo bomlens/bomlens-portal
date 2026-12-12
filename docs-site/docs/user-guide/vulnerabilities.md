@@ -129,6 +129,14 @@ finding (the package was upgraded, or the advisory withdrawn), the finding is
 removed and its request goes with it, because there is nothing left for the
 request to apply to.
 
+A request follows its finding's project. If the project moves to another
+group, the requests waiting on it move to that group's **Approvals** page and
+its administrators decide them; the group a request shows (`team_id` in the
+API) is always the project's current group. Each request the API returns names
+what it is about in `subject_kind`. Today that is always `sca_finding`; the
+other kinds belong to the security check findings workflow, which is not
+switched on yet.
+
 ## The findings table
 
 Columns:

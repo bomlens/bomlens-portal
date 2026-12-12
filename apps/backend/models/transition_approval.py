@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from sqlalchemy import (
     CheckConstraint,
@@ -41,6 +42,8 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from . import Base
+from .security_check_vocab import sql_in_list
+from .security_finding_vocab import FINDING_STATUS_VALUES
 
 UUID_PK = UUID(as_uuid=True)
 GEN_UUID = text("gen_random_uuid()")
@@ -56,6 +59,43 @@ TRANSITION_APPROVAL_NEW_SUBJECT_COLUMNS: tuple[str, ...] = (
     "hold_id",
     "exception_id",
 )
+
+
+#: The kinds of subject a request can name. Not stored; see below.
+ApprovalSubjectKind = Literal["sca_finding", "security_finding", "hold", "exception"]
+
+#: The subject a request names, by kind, and the column that names it. The
+#: kind is not stored: exactly one column is set (``ck_transition_approvals_one_subject``),
+#: so the column is the kind.
+TRANSITION_APPROVAL_SUBJECT_COLUMNS: dict[str, str] = {
+    "sca_finding": "finding_id",
+    "security_finding": "security_finding_id",
+    "hold": "hold_id",
+    "exception": "exception_id",
+}
+
+#: What a request of each kind may ask for (migration 0106). A finding of
+#: either layer asks for a status of the one stored vocabulary (D2-2). A hold
+#: asks for its held resolutions to be recorded, which is ``fixed`` and nothing
+#: else: dismissing a hold keeps findings open and accepts no risk. An
+#: exception asks to be approved; refusing or revoking one needs nobody else.
+TRANSITION_APPROVAL_TARGET_STATUSES: dict[str, tuple[str, ...]] = {
+    # The stored vocabulary of both layers (D2-2); the contract test pins it
+    # to ``models.scan.VULN_FINDING_STATUS_VALUES``.
+    "sca_finding": FINDING_STATUS_VALUES,
+    "security_finding": FINDING_STATUS_VALUES,
+    "hold": ("fixed",),
+    "exception": ("approved",),
+}
+
+
+def target_status_check_sql() -> str:
+    """The body of ``ck_transition_approvals_target_status``, one clause per kind."""
+    return " AND ".join(
+        f"({column} IS NULL OR target_status IN "
+        f"{sql_in_list(TRANSITION_APPROVAL_TARGET_STATUSES[kind])})"
+        for kind, column in TRANSITION_APPROVAL_SUBJECT_COLUMNS.items()
+    )
 
 
 class TransitionApproval(Base):
@@ -140,6 +180,7 @@ class TransitionApproval(Base):
             "num_nonnulls(finding_id, security_finding_id, hold_id, exception_id) = 1",
             name="ck_transition_approvals_one_subject",
         ),
+        CheckConstraint(target_status_check_sql(), name="ck_transition_approvals_target_status"),
         Index(
             "uq_transition_approvals_open",
             "finding_id",

@@ -9,6 +9,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Upgrade notes
 
+- **Database migration 0106 is applied.** It is forward-only and adds one
+  check constraint to `transition_approvals`: what a request may ask for
+  depends on what it names (a finding status for a finding, `fixed` for a
+  hold, `approved` for an exception). Existing rows all name SCA findings and
+  pass.
 - **Database migration 0105 is applied.** It is forward-only. It adds state
   columns to `security_findings`, five empty tables for the upcoming findings
   workflow (verdict units, judgment states, per-unit observations, holds and
@@ -38,6 +43,16 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Changed
 
+- Two-person approvals: a request now follows its finding's project. When a
+  project moves to another group, its waiting requests move to that group's
+  queue and its administrators decide them, and the group the API reports on
+  a request is the project's current one. Each request in
+  `/v1/transition-approvals` carries `subject_kind` (`sca_finding` today) and
+  the ids of the other subjects (null), and the requester hears that they may
+  not decide their own request before anything about its state. Requests on
+  security findings, holds and exceptions are accepted only once
+  `SECURITY_FINDING_STATES_ENABLED` is supported; until then they answer 404
+  and the queue lists SCA requests only.
 - Finding statuses now carry one Korean label on every screen and in the
   Korean guides: `not_affected` is 영향 없음 (no longer 해당 없음, which the
   DevSecOps screens use for a check that does not apply), `fixed` is 수정됨

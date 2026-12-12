@@ -47,6 +47,17 @@ reach a state-derived 409:
                              finding, missing run
                                        → ProjectNotVisible (not the 200, 422
                                           or the finding/run 404 a member gets)
+  - approval request on a security finding, hold or exception
+                      × subject closed, request already open
+                                       → ApprovalNotFound (stranger) /
+                                          ApprovalForbidden (developer, hold)
+                                          (not ApprovalSubjectState /
+                                          ApprovalAlreadyOpen)
+  - approval decision on those subjects × decided, subject closed
+                                       → ApprovalNotFound / ApprovalForbidden /
+                                          ApprovalSelfDecision / ApprovalKeyHolder
+                                          (not ApprovalAlreadyDecided /
+                                          ApprovalSubjectState)
 
 The two sbom-ingest rows pin the NEW 409 surfaces this feature introduces
 (``POST /v1/projects/{id}/sbom-ingest``): the endpoint reuses
@@ -73,6 +84,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -1148,3 +1160,206 @@ async def test_security_findings_read_hides_the_project_before_any_state(
     assert answers[member.id].status_code == member_status, answers[member.id].text
     if member_status == 404:
         assert answers[member.id].json()["title"] != "Project Not Found"
+
+
+# ---------------------------------------------------------------------------
+# approvals on security findings, holds and exceptions (stage 2a, 2a-07)
+# ---------------------------------------------------------------------------
+
+
+_SUBJECT_KINDS = ("security_finding", "hold", "exception")
+_SUBJECT_COLUMN = {
+    "security_finding": "security_finding_id",
+    "hold": "hold_id",
+    "exception": "exception_id",
+}
+_SUBJECT_TARGET = {"security_finding": "false_positive", "hold": "fixed", "exception": "approved"}
+
+
+async def _subjects(db_session: AsyncSession, *, closed: bool):
+    """A group with one subject of each kind, open or closed, and its people."""
+    from datetime import UTC, date, datetime, timedelta
+
+    from models import (
+        FindingException,
+        GatePolicy,
+        SecurityCheckRun,
+        SecurityCheckUnit,
+        SecurityFinding,
+        SecurityFindingHold,
+    )
+
+    org = await make_organization(db_session)
+    team = await make_team(db_session, organization=org)
+    elsewhere = await make_team(db_session, organization=org)
+    project = await make_project(db_session, team=team)
+    people = {}
+    for name, where, role in (
+        ("admin", team, "group_admin"),
+        ("other_admin", team, "group_admin"),
+        ("developer", team, "developer"),
+        ("stranger", elsewhere, "group_admin"),
+    ):
+        user = await make_user(db_session)
+        await make_membership(db_session, user=user, team=where, role=role)
+        people[name] = user
+    db_session.add(
+        GatePolicy(
+            organization_id=org.id,
+            team_id=None,
+            approval_required_statuses=["false_positive", "fixed"],
+        )
+    )
+    now = datetime.now(tz=UTC)
+    run = SecurityCheckRun(
+        project_id=project.id,
+        check_type="sast",
+        source="sarif_upload",
+        document_sha256="d" * 64,
+        document_bytes=1,
+    )
+    unit = SecurityCheckUnit(
+        project_id=project.id, check_type="sast", tool_family="t", scan_target=uuid.uuid4().hex
+    )
+    db_session.add_all([run, unit])
+    await db_session.flush()
+    subjects: dict[str, Any] = {
+        "hold": SecurityFindingHold(
+            project_id=project.id,
+            check_type="sast",
+            unit_id=unit.id,
+            run_id=run.id,
+            reason="drop",
+            status="dismissed" if closed else "open",
+            decided_at=now if closed else None,
+        ),
+        "security_finding": SecurityFinding(
+            project_id=project.id,
+            check_type="sast",
+            fingerprint=uuid.uuid4().hex * 2,
+            fingerprint_version=1,
+            tool_family="t",
+            rule_id="r",
+            fingerprint_basis="line",
+            severity="high",
+            first_seen_at=now,
+            last_seen_at=now,
+            status=None if closed else "analyzing",
+        ),
+        "exception": FindingException(
+            project_id=project.id,
+            scope_kind="project_rule",
+            check_type="sast",
+            rule_id="r",
+            justification="j",
+            decision_kind="accept",
+            requested_by_user_id=people["other_admin"].id,
+            expires_on=date.today() + timedelta(days=9),
+            status="rejected" if closed else "requested",
+            reject_reason="no" if closed else None,
+            closed_at=now if closed else None,
+        ),
+    }
+    db_session.add_all(subjects.values())
+    await db_session.commit()
+    actors = {
+        name: await principal_loaded_from_db(db_session, user=user)
+        for name, user in people.items()
+    }
+    return team, actors, {kind: row.id for kind, row in subjects.items()}
+
+
+@pytest.mark.parametrize("kind", _SUBJECT_KINDS)
+@pytest.mark.parametrize("subject_state", ["closed", "already_open"])
+async def test_approval_request_on_a_new_subject_hides_its_state(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    subject_state: str,
+) -> None:
+    """A member would get 409 (closed subject or open request); a stranger 404."""
+    from models import TransitionApproval
+    from services.finding_approval_service import (
+        ApprovalSubjectState,
+        request_approval,
+    )
+    from services.transition_approval_service import ApprovalAlreadyOpen, ApprovalNotFound
+
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    team, actors, ids = await _subjects(db_session, closed=subject_state == "closed")
+    if subject_state == "already_open":
+        row = TransitionApproval(
+            team_id=team.id,
+            target_status=_SUBJECT_TARGET[kind],
+            justification="j",
+            requested_by_user_id=actors["admin"].id,
+        )
+        setattr(row, _SUBJECT_COLUMN[kind], ids[kind])
+        db_session.add(row)
+        await db_session.commit()
+
+    async def ask(actor: CurrentUser) -> None:
+        await request_approval(
+            db_session,
+            actor,
+            kind=kind,  # type: ignore[arg-type]
+            subject_id=ids[kind],
+            target_status=_SUBJECT_TARGET[kind],
+            justification="the reason a reviewer can judge",
+        )
+
+    with pytest.raises(ApprovalNotFound):
+        await ask(actors["stranger"])
+    member_error = ApprovalSubjectState if subject_state == "closed" else ApprovalAlreadyOpen
+    with pytest.raises(member_error):
+        await ask(actors["other_admin"])
+
+
+@pytest.mark.parametrize("kind", _SUBJECT_KINDS)
+@pytest.mark.parametrize("decided", ["approved", "rejected", "subject_closed"])
+@pytest.mark.parametrize(
+    ("caller", "expected"),
+    [
+        ("stranger", "ApprovalNotFound"),
+        ("developer", "ApprovalForbidden"),
+        ("admin", "ApprovalSelfDecision"),
+    ],
+)
+async def test_approval_decision_on_a_new_subject_hides_its_state(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    decided: str,
+    caller: str,
+    expected: str,
+) -> None:
+    """Decided requests and closed subjects are 409 only for the right person."""
+    from datetime import UTC, datetime
+
+    from models import TransitionApproval
+    from services import finding_approval_service, transition_approval_service
+    from services.finding_approval_service import decide_approval
+
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    team, actors, ids = await _subjects(db_session, closed=decided == "subject_closed")
+    row = TransitionApproval(
+        team_id=team.id,
+        target_status=_SUBJECT_TARGET[kind],
+        justification="j",
+        requested_by_user_id=actors["admin"].id,
+        state="pending" if decided == "subject_closed" else decided,
+    )
+    if decided != "subject_closed":
+        row.decided_at = datetime.now(tz=UTC)
+    setattr(row, _SUBJECT_COLUMN[kind], ids[kind])
+    db_session.add(row)
+    await db_session.commit()
+
+    error = getattr(transition_approval_service, expected, None) or getattr(
+        finding_approval_service, expected
+    )
+    with pytest.raises(error) as excinfo:
+        await decide_approval(
+            db_session, actors[caller], approval_id=row.id, approve=True, note="ok"
+        )
+    assert type(excinfo.value) is error
