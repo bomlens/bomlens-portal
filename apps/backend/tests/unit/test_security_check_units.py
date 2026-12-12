@@ -181,3 +181,17 @@ def test_both_jobs_are_scheduled_and_registered() -> None:
     routes = celery_app.conf.task_routes
     assert routes[security_check_retention_task.name]["queue"] == "trustedoss.security_check"
     assert security_check_alerts_task.name not in routes
+
+
+def test_the_unit_retirement_sweep_is_scheduled_daily_on_the_security_check_queue() -> None:
+    from celery.schedules import crontab
+
+    from tasks.celery_app import _build_beat_schedule, celery_app
+    from tasks.security_check_unit_retire_sweep import security_check_unit_retire_sweep_task
+
+    name = security_check_unit_retire_sweep_task.name
+    [entry] = [e for e in _build_beat_schedule().values() if e["task"] == name]
+    assert isinstance(entry["schedule"], crontab)
+    assert entry["schedule"].hour == {2} and entry["schedule"].minute == {50}
+    assert name in celery_app.tasks
+    assert celery_app.conf.task_routes[name]["queue"] == "trustedoss.security_check"

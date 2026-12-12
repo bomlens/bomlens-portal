@@ -115,7 +115,6 @@ class RunInfo:
     #: ``rules_listing``; NULL is read as ``absent``.
     rules_listing: str | None
     evaluated_rule_ids: frozenset[str] | None
-    result_count: int
 
     @property
     def id(self) -> uuid.UUID:
@@ -346,12 +345,17 @@ def versionless_package_key(package_purl: str | None, package_ref: str | None) -
     return None
 
 
-def _drop_triggered(
-    count: int, previous_run: RunInfo | None, thresholds: DropHoldThresholds
-) -> bool:
-    if previous_run is None or count == 0:
+def _drop_triggered(count: int, shown_before: int, thresholds: DropHoldThresholds) -> bool:
+    """``count`` resolutions out of ``shown_before`` findings the unit showed.
+
+    ``shown_before`` counts target rows, not the previous run's
+    ``result_count``: that is the raw SARIF result count, with ``kind: pass``
+    results and repeats of one fingerprint, and would hide a drop behind an
+    inflated denominator.
+    """
+    if count == 0:
         return False
-    return count >= thresholds.min_count and count >= thresholds.ratio * previous_run.result_count
+    return count >= thresholds.min_count and count >= thresholds.ratio * shown_before
 
 
 def _finding(findings: Mapping[uuid.UUID, FindingRow], finding_id: uuid.UUID) -> FindingRow:
@@ -446,9 +450,27 @@ def judge_unit_run(
         run.tool_version, previous_run.tool_version
     )
     fresh: list[uuid.UUID] = []
+    # Tool-version holds the re-check would resolve, with the time they
+    # resolve at.
+    rechecked: dict[uuid.UUID, datetime] = {}
     held: dict[str, list[uuid.UUID]] = defaultdict(list)
     # Finding id to the resolution this run makes in the unit.
     resolving: dict[uuid.UUID, tuple[datetime, str]] = {}
+    # Non-secret findings the unit showed before this run: present, or held
+    # for a reason this run can resolve (the drop denominator; the numerator
+    # is always a part of it).
+    shown_before = sum(
+        1
+        for target in targets
+        if not _finding(findings, target.finding_id).is_secret
+        and (
+            target.state == STATE_PRESENT
+            or (
+                target.state == STATE_HELD
+                and target.hold_reason in (HOLD_UNIT_RETIRED, HOLD_TOOL_VERSION_CHANGED)
+            )
+        )
+    )
 
     for target in sorted(targets, key=lambda t: t.finding_id):
         finding_id = target.finding_id
@@ -472,24 +494,29 @@ def judge_unit_run(
             # current run changes. Resolves at the time of the run that
             # opened the hold (decision: its received_at, R3's time basis).
             if rules_listing_hold(row.rule_id, run, previous_run) is None:
-                change(finding_id, STATE_ABSENT)
-                resolving[finding_id] = (
-                    target.hold_run_received_at or run.received_at,
-                    CONTEXT_TOOL_VERSION_CHANGED,
-                )
+                rechecked[finding_id] = target.hold_run_received_at or run.received_at
         # Absent stays absent. Rules-listing, drop, and first-calculation
         # holds wait for a person or a reappearance (decision: the plan
         # re-checks only the tool-version hold on its own).
 
-    # Drop hold (plan, D2-11): counted over the unit's fresh disappearances
-    # that pass the rules-listing check, before looking at other units.
-    if _drop_triggered(len(fresh), previous_run, thresholds):
-        held[HOLD_DROP].extend(fresh)
+    # Drop hold (plan, D2-11): counted over every resolution the run would
+    # make in the unit, before looking at other units: the fresh
+    # disappearances that pass the rules-listing check and the tool-version
+    # holds the re-check would resolve. Leaving the second out let a version
+    # change followed by an empty run of the same version resolve everything
+    # without a person (the first run holds, so nothing there is fresh).
+    if previous_run is not None and _drop_triggered(
+        len(fresh) + len(rechecked), shown_before, thresholds
+    ):
+        held[HOLD_DROP].extend([*fresh, *rechecked])
     else:
         context = CONTEXT_TOOL_VERSION_CHANGED if version_changed else CONTEXT_GENERAL
         for finding_id in fresh:
             change(finding_id, STATE_ABSENT)
             resolving[finding_id] = (run.received_at, context)
+        for finding_id, resolved_at in rechecked.items():
+            change(finding_id, STATE_ABSENT)
+            resolving[finding_id] = (resolved_at, CONTEXT_TOOL_VERSION_CHANGED)
 
     holds: list[HoldToOpen] = []
     for reason in sorted(held):

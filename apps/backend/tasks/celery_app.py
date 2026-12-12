@@ -201,6 +201,8 @@ _TASK_INCLUDES = [
     # Retention (same queue, it removes files) and the warnings to group admins.
     "tasks.security_check_retention",
     "tasks.security_check_alerts",
+    # Stage 2a: retire verdict units without a baseline run (R2).
+    "tasks.security_check_unit_retire_sweep",
 ]
 
 # S3 (concurrency-scaling-plan-2026-08-22.md §3.2/§4, S3 row): the two queue
@@ -245,12 +247,15 @@ _ENGINE_TASK_NAMES = (
 # notifications and sweeps of the default queue. Its only consumer is the
 # security check worker, the one worker that mounts the security check files.
 # That is also why the reclaim task and backup/restore are routed here: they
-# read, write and delete those files.
+# read, write and delete those files. The unit retirement sweep writes the
+# finding layer under the ingest's judgment lock; on this one-at-a-time worker
+# it never waits for that lock behind an upload of its own worker.
 _SECURITY_CHECK_QUEUE = "trustedoss.security_check"
 _SECURITY_CHECK_TASK_NAMES = (
     "trustedoss.security_check_ingest",
     "trustedoss.security_check_reclaim",
     "trustedoss.security_check_retention",
+    "trustedoss.security_check_unit_retire_sweep",
     "trustedoss.backup.run",
     "trustedoss.backup.restore",
 )
@@ -408,6 +413,7 @@ def _build_beat_schedule() -> dict[str, dict[str, object]]:
       - ``trustedoss.security_check_reclaim``       : every 10 minutes
       - ``trustedoss.security_check_retention``     : every 6 hours at :30
       - ``trustedoss.security_check_alerts``        : daily at 03:10 UTC
+      - ``trustedoss.security_check_unit_retire_sweep`` : daily at 02:50 UTC
       - ``trustedoss.backup.run``                   — daily at 00:00 UTC
       - ``trustedoss.vulnerability_rematch_enqueue`` — every 6h at :15
       - ``trustedoss.kev_catalog_refresh``          — daily at 01:45 UTC
@@ -524,6 +530,15 @@ def _base_beat_schedule() -> dict[str, dict[str, object]]:
             "task": "trustedoss.security_check_retention",
             "schedule": crontab(minute=30, hour="*/6"),
             "options": {"expires": 6 * 3600},
+        },
+        # security_check (stage 2a, R2): retire verdict units without a
+        # baseline run for SECURITY_CHECK_TARGET_RETIRE_DAYS and hold what only
+        # they showed. Before the alerts, so a new hold is reported the same
+        # day. A no-op while SECURITY_FINDING_STATES_ENABLED is off.
+        "security-check-unit-retire-sweep-daily": {
+            "task": "trustedoss.security_check_unit_retire_sweep",
+            "schedule": crontab(hour=2, minute=50),
+            "options": {"expires": 24 * 3600},
         },
         # security_check: baseline keys about to stop working and unstable
         # scan_target values, to the project's group admins.

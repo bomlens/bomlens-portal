@@ -2668,6 +2668,24 @@ def security_check_targets_warn() -> int:
     return _int_env("SECURITY_CHECK_TARGETS_WARN", 20, minimum=1, maximum=100_000)
 
 
+def security_check_drop_hold_min() -> int:
+    """``SECURITY_CHECK_DROP_HOLD_MIN``: findings that one baseline run of a
+    verdict unit would resolve at once, at or above which (with the ratio
+    below) the resolutions are held for a person instead (plan D2-11).
+
+    A value below 1 is raised to 1: a smaller limit holds more, never less.
+    The ceiling keeps a typo from switching the hold off silently.
+    """
+    return _int_env("SECURITY_CHECK_DROP_HOLD_MIN", 20, minimum=1, maximum=100_000)
+
+
+def security_check_drop_hold_ratio() -> float:
+    """``SECURITY_CHECK_DROP_HOLD_RATIO``: the share of the previous current
+    run's results that must disappear at once, together with the minimum
+    above, for the resolutions to be held. Between 0 and 1; junk uses 0.5."""
+    return _float_env("SECURITY_CHECK_DROP_HOLD_RATIO", 0.5, minimum=0.0, maximum=1.0)
+
+
 def security_finding_states_enabled() -> bool:
     """``SECURITY_FINDING_STATES_ENABLED``: reserved for the findings workflow.
 
