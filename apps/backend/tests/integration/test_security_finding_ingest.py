@@ -12,6 +12,7 @@ and rule listing (rule 3).
 
 from __future__ import annotations
 
+import copy
 import json
 import uuid
 from collections.abc import Callable
@@ -68,6 +69,14 @@ def states_on(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 async def project(db_factory: async_sessionmaker[Any]) -> Any:
+    async with db_factory() as session:
+        org = await make_organization(session)
+        team = await make_team(session, organization=org)
+        return await make_project(session, team=team)
+
+
+@pytest.fixture
+async def other_project(db_factory: async_sessionmaker[Any]) -> Any:
     async with db_factory() as session:
         org = await make_organization(session)
         team = await make_team(session, organization=org)
@@ -809,6 +818,70 @@ def test_drop_limits_below_the_count_do_not_hold(project, monkeypatch) -> None:
     assert holds_of(project.id) == []
 
 
+def test_a_version_change_then_an_empty_run_of_that_version_holds_for_drop(project) -> None:
+    """Review M1, lifecycle: every result gone in a run of a new version
+    (tool-version hold, nothing fresh), then an empty run of the same version.
+    The re-check would resolve all 21 without a person; they count toward the
+    drop limits and move to a drop hold. The emptied tool-version hold is
+    dismissed (its findings stay open)."""
+    upload(project.id, CHECKOV, gate="iac", hours=0)
+    empty = variant(fx.CHECKOV, drop_results(lambda r: False, prune_rules=True), bump("3.4.12"))
+    upload(project.id, empty, gate="iac", hours=1)
+    [version_hold] = holds_of(project.id)
+    assert (version_hold.reason, version_hold.finding_count) == ("tool_version_changed", 21)
+
+    drop_run = upload(project.id, empty, gate="iac", hours=2)
+
+    holds = {h.reason: h for h in holds_of(project.id)}
+    assert set(holds) == {"tool_version_changed", "drop"}
+    assert holds["tool_version_changed"].status == "dismissed"
+    assert (holds["drop"].status, holds["drop"].finding_count, holds["drop"].run_id) == (
+        "open",
+        21,
+        drop_run,
+    )
+    assert set(targets_of(project.id).values()) == {("held", "drop")}
+    assert set(hold_ids_of(project.id).values()) == {holds["drop"].id}
+    assert {f.status for f in findings_of(project.id)} == {"new"}
+    assert finding_audits(project.id, drop_run) == {}
+    hold_audits = [
+        a.diff["reason"]
+        for a in judgment_audits(project.id, "security_finding_holds")
+        if a.diff is not None
+    ]
+    assert sorted(hold_audits) == [
+        "security_finding_hold_emptied",
+        "security_finding_hold_opened",
+        "security_finding_hold_opened",
+    ]
+
+
+def repeat_results(times: int) -> Callable[[dict[str, Any]], None]:
+    """Each result written ``times`` times: one fingerprint, many results."""
+
+    def change(document: dict[str, Any]) -> None:
+        run = document["runs"][0]
+        run["results"] = [copy.deepcopy(r) for r in run["results"] for _ in range(times)]
+
+    return change
+
+
+def test_the_drop_ratio_counts_findings_not_raw_results(project) -> None:
+    """Review S1: the previous run repeats every result ten times
+    (result_count 210, 21 findings). Losing all 21 is a drop: the ratio is
+    over the unit's present targets, not the raw result count."""
+    inflated = upload(project.id, variant(fx.CHECKOV, repeat_results(10)), gate="iac", hours=0)
+    assert get_run(inflated).result_count == 210
+    assert len(findings_of(project.id)) == 21
+
+    empty = variant(fx.CHECKOV, drop_results(lambda r: False, prune_rules=True))
+    upload(project.id, empty, gate="iac", hours=1)
+
+    [hold] = holds_of(project.id)
+    assert (hold.reason, hold.finding_count) == ("drop", 21)
+    assert {f.status for f in findings_of(project.id)} == {"new"}
+
+
 # ---------------------------------------------------------------------------
 # Secrets (R4, C11) and the secondary source (R14)
 # ---------------------------------------------------------------------------
@@ -954,6 +1027,149 @@ def test_a_state_changed_under_the_lock_fails_the_write(project) -> None:
             )
         session.rollback()
     assert by_fingerprint(project.id)[row.fingerprint].status == "analyzing"
+
+
+def _fixed(row: SecurityFinding) -> Any:
+    from services import security_finding_judgment as j
+
+    return j.FindingTransition(
+        finding_id=row.id,
+        kind=j.TRANSITION_FIXED,
+        status="fixed",
+        first_detected_at=row.first_detected_at,
+        sla_started_at=row.sla_started_at,
+        resolved_at=row.first_seen_at,
+        resolution_context="general",
+        reopened_count=0,
+    )
+
+
+def _as_read(row: SecurityFinding, status: str | None) -> Any:
+    from services import security_finding_judgment as j
+
+    return j.FindingRow(
+        id=row.id,
+        check_type=row.check_type,
+        rule_id=row.rule_id,
+        status=status,
+        first_seen_at=row.first_seen_at,
+    )
+
+
+def test_one_stale_row_among_several_fails_the_whole_write(project) -> None:
+    """Review note 4: four transitions, one over a status another writer
+    changed. The summed rowcount is 3 of 4, the write raises, and the
+    rollback leaves all four rows as they were."""
+    from services import security_finding_ingest as writer
+
+    run_id = upload(project.id, SEMGREP, gate="sast", hours=0)
+    rows = findings_of(project.id)[:4]
+    assert len(rows) == 4
+    set_status(rows[2].id, "analyzing")
+    with sync_session_scope() as session:
+        run = session.get(SecurityCheckRunModel, run_id)
+        assert run is not None
+        with pytest.raises(RuntimeError, match=r"\(3 of 4 written\)"):
+            writer.write_transitions(
+                session,
+                run,
+                [_fixed(r) for r in rows],
+                {r.id: _as_read(r, "new") for r in rows},
+                writer.AuditBatch(project.team_id),
+                unit=None,
+            )
+        session.rollback()
+    after = by_fingerprint(project.id)
+    assert [after[r.fingerprint].status for r in rows] == ["new", "new", "analyzing", "new"]
+
+
+def test_a_transition_reaches_only_the_run_s_own_pair(project, other_project) -> None:
+    """Review note 3: the UPDATE names the run's project and gate, so a
+    transition for a finding of another project or gate writes nothing (and
+    the write raises), and the readers do not load such findings."""
+    from services import security_finding_ingest as writer
+
+    upload(project.id, CHECKOV, gate="iac", hours=0)
+    upload(other_project.id, SEMGREP, gate="sast", hours=0)
+    sast_run = upload(project.id, SEMGREP, gate="sast", hours=1)
+    rows = {f.check_type: f for f in findings_of(project.id)}
+    foreign = [findings_of(other_project.id)[0], rows["iac"]]
+    with sync_session_scope() as session:
+        run = session.get(SecurityCheckRunModel, sast_run)
+        assert run is not None
+        for row in foreign:
+            with pytest.raises(RuntimeError, match=r"\(0 of 1 written\)"):
+                writer.write_transitions(
+                    session,
+                    run,
+                    [_fixed(row)],
+                    {row.id: _as_read(row, "new")},
+                    writer.AuditBatch(project.team_id),
+                    unit=None,
+                )
+        ids = [row.id for row in foreign]
+        assert writer._finding_rows(session, project.id, "sast", ids, secondary=False) == {}
+        own = rows["sast"]
+        assert set(
+            writer._finding_rows(session, project.id, "sast", [*ids, own.id], secondary=False)
+        ) == {own.id}
+        assert writer._secret_targets(session, project.id, "sast", ids) == {}
+        session.rollback()
+    assert {f.status for f in findings_of(other_project.id)} == {"new"}
+
+
+def test_a_decided_hold_is_not_reused(project) -> None:
+    """Review S4: a second hold for the same unit, run and reason reuses an
+    open one (no second audit row) and refuses a decided one."""
+    from services import security_finding_ingest as writer
+    from services import security_finding_judgment as j
+
+    upload(project.id, SEMGREP, gate="sast", hours=0)
+    upload(project.id, variant(fx.SEMGREP, semgrep_rule_unlisted), gate="sast", hours=1)
+    [hold] = holds_of(project.id)
+    item = j.HoldToOpen(hold.unit_id, hold.run_id, hold.reason, (uuid.uuid4(),))
+    with sync_session_scope() as session:
+        unit = session.get(SecurityCheckUnit, hold.unit_id)
+        assert unit is not None
+        audit = writer.AuditBatch(project.team_id)
+        ids = writer.write_holds(session, unit, [item], audit)
+        assert ids == {(hold.unit_id, hold.run_id, hold.reason): hold.id}
+        assert audit.flush(session) == 0
+        session.rollback()
+
+    upload(project.id, SEMGREP, gate="sast", hours=2)
+    [hold] = holds_of(project.id)
+    assert hold.status == "dismissed"
+    with sync_session_scope() as session:
+        unit = session.get(SecurityCheckUnit, hold.unit_id)
+        assert unit is not None
+        with pytest.raises(RuntimeError, match="already dismissed"):
+            writer.write_holds(session, unit, [item], writer.AuditBatch(project.team_id))
+        session.rollback()
+
+
+def test_a_held_target_without_its_hold_is_refused(project) -> None:
+    """Review S4: write_targets raises on a held change whose hold was not
+    opened, and writes the target only once the hold id is there."""
+    from services import security_finding_ingest as writer
+    from services import security_finding_judgment as j
+
+    upload(project.id, CHECKOV, gate="iac", hours=0)
+    [unit] = units_of(project.id)
+    row = findings_of(project.id)[0]
+    assert unit.current_run_id is not None
+    change = j.TargetChange(
+        row.id, unit.id, j.STATE_PRESENT, j.STATE_HELD, j.HOLD_DROP, unit.current_run_id
+    )
+    with sync_session_scope() as session:
+        with pytest.raises(RuntimeError, match="has no hold"):
+            writer.write_targets(session, project.id, "iac", [change], {})
+        # Another reason's hold id is not this change's hold.
+        other_key = (unit.id, unit.current_run_id, j.HOLD_RULES_LISTING)
+        with pytest.raises(RuntimeError, match="has no hold"):
+            writer.write_targets(session, project.id, "iac", [change], {other_key: uuid.uuid4()})
+        session.rollback()
+    assert set(targets_of(project.id).values()) == {("present", None)}
 
 
 # ---------------------------------------------------------------------------

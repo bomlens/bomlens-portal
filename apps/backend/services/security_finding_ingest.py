@@ -250,7 +250,6 @@ def _run_info(row: SecurityCheckRun) -> judgment.RunInfo:
         tool_version=row.tool_version,
         rules_listing=row.rules_listing,
         evaluated_rule_ids=frozenset(rules) if rules is not None else None,
-        result_count=row.result_count,
     )
 
 
@@ -270,12 +269,25 @@ def _chunks(items: Sequence[Any]) -> Iterable[Sequence[Any]]:
 
 
 def _finding_rows(
-    session: Session, ids: Iterable[uuid.UUID], *, secondary: bool
+    session: Session,
+    project_id: uuid.UUID,
+    check_type: str,
+    ids: Iterable[uuid.UUID],
+    *,
+    secondary: bool,
 ) -> dict[uuid.UUID, judgment.FindingRow]:
+    """The pair's findings among ``ids``; a finding of another pair is not
+    read (and the judgment then refuses the id it does not know)."""
     finding = SecurityFinding
     rows: dict[uuid.UUID, judgment.FindingRow] = {}
     for batch in _chunks(sorted(set(ids))):
-        for row in session.execute(select(finding).where(finding.id.in_(batch))).scalars():
+        for row in session.execute(
+            select(finding).where(
+                finding.id.in_(batch),
+                finding.project_id == project_id,
+                finding.check_type == check_type,
+            )
+        ).scalars():
             is_secret = row.check_type == SECRET_CHECK_TYPE or row.secret_category
             rows[row.id] = judgment.FindingRow(
                 id=row.id,
@@ -435,26 +447,37 @@ def write_targets(
     changes: Sequence[judgment.TargetChange],
     hold_ids: dict[tuple[uuid.UUID, uuid.UUID, str], uuid.UUID],
 ) -> None:
-    """Upsert one target row per change; a held one names its hold."""
+    """Upsert one target row per change; a held one names its hold.
+
+    A held change whose hold was not opened raises: a held target without its
+    hold row would never reach a person (alerts and decisions go by hold).
+    """
     target = SecurityFindingTarget
-    rows = [
-        {
-            "id": uuid.uuid4(),
-            "finding_id": change.finding_id,
-            "unit_id": change.unit_id,
-            "project_id": project_id,
-            "check_type": check_type,
-            "state": change.state,
-            "hold_reason": change.hold_reason,
-            "hold_id": (
-                hold_ids.get((change.unit_id, change.evidence_run_id, change.hold_reason))
-                if change.hold_reason is not None
-                else None
-            ),
-            "evidence_run_id": change.evidence_run_id,
-        }
-        for change in changes
-    ]
+    rows = []
+    for change in changes:
+        hold_id = (
+            hold_ids.get((change.unit_id, change.evidence_run_id, change.hold_reason))
+            if change.hold_reason is not None
+            else None
+        )
+        if change.state == judgment.STATE_HELD and hold_id is None:
+            raise RuntimeError(
+                f"held target of finding {change.finding_id} has no hold "
+                f"({change.hold_reason} for run {change.evidence_run_id})"
+            )
+        rows.append(
+            {
+                "id": uuid.uuid4(),
+                "finding_id": change.finding_id,
+                "unit_id": change.unit_id,
+                "project_id": project_id,
+                "check_type": check_type,
+                "state": change.state,
+                "hold_reason": change.hold_reason,
+                "hold_id": hold_id,
+                "evidence_run_id": change.evidence_run_id,
+            }
+        )
     for batch in _chunks(rows):
         statement = pg_insert(target)
         new = statement.excluded
@@ -563,14 +586,28 @@ def write_holds(
             .returning(hold.id)
         ).scalar_one_or_none()
         if hold_id is None:
-            # Already opened for this run (the run is judged once; defensive).
-            hold_id = session.execute(
-                select(hold.id).where(
+            # Already opened for this run and reason (a run is judged once;
+            # defensive). Only a hold still open is reused: a decided one is
+            # a person's record, and putting new findings under it would make
+            # them look decided. Raising leaves the transaction to roll back.
+            # Decision: no path writes a second hold for the same unit, run
+            # and reason today; when a person's release can make a retired
+            # unit's targets present again without a new current run, the key
+            # needs a generation instead.
+            hold_id, status = session.execute(
+                select(hold.id, hold.status)
+                .where(
                     hold.unit_id == item.unit_id,
                     hold.run_id == item.run_id,
                     hold.reason == item.reason,
                 )
-            ).scalar_one()
+                .with_for_update()
+            ).one()
+            if status != HOLD_OPEN:
+                raise RuntimeError(
+                    f"hold {hold_id} ({item.reason}) for this unit and run is already "
+                    f"{status}; a decided hold is not reopened"
+                )
         else:
             audit.add(
                 "create",
@@ -638,11 +675,17 @@ def close_emptied_holds(
 def _left_holds(
     changes: Sequence[judgment.TargetChange], targets: Sequence[judgment.TargetState]
 ) -> dict[uuid.UUID, bool]:
+    """Holds a changed target leaves, and whether it left by resolving.
+
+    A target moving to another hold leaves its old one as well (a re-checked
+    tool-version hold or a retired unit's hold that becomes a drop hold): the
+    new hold always belongs to this run, so it is never the old one.
+    """
     by_finding = {(t.finding_id, t.unit_id): t for t in targets}
     left: dict[uuid.UUID, bool] = {}
     for change in changes:
         before = by_finding.get((change.finding_id, change.unit_id))
-        if before is None or before.hold_id is None or change.state == judgment.STATE_HELD:
+        if before is None or before.hold_id is None:
             continue
         left[before.hold_id] = left.get(before.hold_id, False) or (
             change.state == judgment.STATE_ABSENT
@@ -662,6 +705,8 @@ def _transition_statement() -> Any:
         update(table)
         .where(
             c.id == bindparam("p_id"),
+            c.project_id == bindparam("p_project_id"),
+            c.check_type == bindparam("p_check_type"),
             # Read under the lock; a mismatch means another writer skipped it.
             c.status.is_not_distinct_from(
                 cast(bindparam("p_expected", type_=_STATUS_TYPE), _STATUS_TYPE)
@@ -701,6 +746,8 @@ def write_transitions(
         params.append(
             {
                 "p_id": item.finding_id,
+                "p_project_id": run.project_id,
+                "p_check_type": run.check_type,
                 "p_expected": before.status,
                 "p_status": item.status,
                 "p_first_detected_at": item.first_detected_at,
@@ -755,15 +802,17 @@ def write_transitions(
 
 
 def _secret_targets(
-    session: Session, finding_ids: Iterable[uuid.UUID]
+    session: Session, project_id: uuid.UUID, check_type: str, finding_ids: Iterable[uuid.UUID]
 ) -> dict[uuid.UUID, list[tuple[uuid.UUID, str]]]:
-    """``(unit_id, state)`` of each secret finding's targets."""
+    """``(unit_id, state)`` of each secret finding's targets in the pair."""
     target = SecurityFindingTarget
     found: dict[uuid.UUID, list[tuple[uuid.UUID, str]]] = {}
     for batch in _chunks(sorted(set(finding_ids))):
         for finding_id, unit_id, state in session.execute(
             select(target.finding_id, target.unit_id, target.state).where(
-                target.finding_id.in_(batch)
+                target.finding_id.in_(batch),
+                target.project_id == project_id,
+                target.check_type == check_type,
             )
         ):
             found.setdefault(finding_id, []).append((unit_id, state))
@@ -797,11 +846,13 @@ def _judge_secrets(
                 )
             ).scalars()
         )
-    rows = _finding_rows(session, [*observed, *present_before], secondary=False)
+    rows = _finding_rows(
+        session, run.project_id, run.check_type, [*observed, *present_before], secondary=False
+    )
     secrets = {fid: row for fid, row in rows.items() if row.is_secret}
     if not secrets:
         return
-    targets = _secret_targets(session, secrets)
+    targets = _secret_targets(session, run.project_id, run.check_type, secrets)
     for fid, row in secrets.items():
         states = [state for _, state in targets.get(fid, [])]
         gone = bool(states) and all(state == judgment.STATE_ABSENT for state in states)
@@ -936,6 +987,8 @@ def _judge_unit(
     targets = _unit_targets(session, unit.id)
     findings = _finding_rows(
         session,
+        run.project_id,
+        run.check_type,
         [*observed, *(t.finding_id for t in targets)],
         secondary=is_secondary_source(session, run.project_id, run.check_type),
     )

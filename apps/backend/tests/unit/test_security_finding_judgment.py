@@ -54,7 +54,6 @@ def _run(
     version: str | None = "1.0",
     listing: str | None = "not_applicable",
     rules: Iterable[str] | None = None,
-    result_count: int = 0,
 ) -> j.RunInfo:
     received = T0 + timedelta(hours=n if hours is None else hours)
     executed = None if executed_hours is None else T0 + timedelta(hours=executed_hours)
@@ -64,7 +63,6 @@ def _run(
         tool_version=version,
         rules_listing=listing,
         evaluated_rule_ids=None if rules is None else frozenset(rules),
-        result_count=result_count,
     )
 
 
@@ -469,7 +467,6 @@ class _Recorded:
             version=summary.tool_version,
             listing=summary.rules_listing,
             rules=summary.evaluated_rule_ids,
-            result_count=summary.result_count,
         )
 
     @staticmethod
@@ -731,7 +728,7 @@ def test_sharp_drop_holds_every_resolution_of_the_run() -> None:
 
 
 @pytest.mark.parametrize(
-    ("gone", "previous_count", "held"),
+    ("gone", "shown", "held"),
     [
         pytest.param(20, 40, True, id="both-limits-met"),
         pytest.param(19, 21, False, id="below-minimum"),
@@ -739,11 +736,13 @@ def test_sharp_drop_holds_every_resolution_of_the_run() -> None:
         pytest.param(1, 1, False, id="last-result-fixed"),
     ],
 )
-def test_drop_hold_needs_both_limits(gone: int, previous_count: int, held: bool) -> None:
-    findings = [_finding(i) for i in range(gone)]
+def test_drop_hold_needs_both_limits(gone: int, shown: int, held: bool) -> None:
+    """The ratio is over the findings the unit showed (its present targets)."""
+    findings = [_finding(i) for i in range(shown)]
     judgment = _judge(
         _run(2),
-        _run(1, result_count=previous_count),
+        _run(1),
+        observed=[f.id for f in findings[gone:]],
         targets=_present(*(f.id for f in findings)),
         findings=findings,
     )
@@ -761,6 +760,92 @@ def test_drop_hold_is_released_by_reappearance() -> None:
     judgment = _judge(_run(2), _run(1), observed=[finding.id], targets=[held], findings=[finding])
     assert _states(judgment) == {finding.id: (j.STATE_PRESENT, None)}
     assert judgment.transitions == ()
+
+
+def test_version_change_then_same_version_empty_run_holds_for_drop() -> None:
+    """Review M1. Every Checkov result is gone in a run of a new version: all
+    21 are held for the version change, none fresh. The next empty run of the
+    same version would resolve them all through the re-check; they count
+    toward the drop limits instead and move to a drop hold."""
+    base = fx.normalize(fx.CHECKOV)
+    recorded = _Recorded(base, "iac")
+    everything = set(recorded.rows)
+    assert len(everything) == 21
+    empty = _variant(
+        fx.CHECKOV,
+        lambda d: _drop_results(d, lambda r: False, prune_rules=True),
+        lambda d: _set_version(d, "3.4.12"),
+    )
+
+    hold_run, judgment = recorded.judge(empty)
+    assert judgment.transitions == ()
+    assert [(h.reason, h.finding_count) for h in judgment.holds] == [
+        (j.HOLD_TOOL_VERSION_CHANGED, 21)
+    ]
+    held_targets = [
+        j.TargetState(
+            t.finding_id,
+            UNIT.id,
+            j.STATE_HELD,
+            j.HOLD_TOOL_VERSION_CHANGED,
+            uuid.UUID(int=77),
+            hold_run.received_at,
+        )
+        for t in recorded.targets
+    ]
+
+    run, judgment = recorded.judge(
+        empty, 3, previous=hold_run, prior=[recorded.previous, hold_run], targets=held_targets
+    )
+    assert judgment.transitions == ()
+    (hold,) = judgment.holds
+    assert (hold.reason, set(hold.finding_ids), hold.run_id) == (j.HOLD_DROP, everything, run.id)
+    assert _states(judgment) == dict.fromkeys(everything, (j.STATE_HELD, j.HOLD_DROP))
+
+
+def test_recheck_and_fresh_resolutions_are_counted_together() -> None:
+    """12 tool-version holds the re-check would resolve and 10 fresh
+    disappearances: neither reaches 20 alone, together they do."""
+    rechecked = [_finding(i, rule_id="CKV_X") for i in range(12)]
+    fresh = [_finding(100 + i, rule_id="CKV_X") for i in range(10)]
+    previous = _run(2, version="2.0", listing="fired_only", rules=[])
+    run = _run(3, version="2.0", listing="fired_only", rules=[])
+    targets = [
+        j.TargetState(f.id, UNIT.id, j.STATE_HELD, j.HOLD_TOOL_VERSION_CHANGED, _id(50), T0)
+        for f in rechecked
+    ] + _present(*(f.id for f in fresh))
+    judgment = _judge(run, previous, targets=targets, findings=[*rechecked, *fresh])
+    (hold,) = judgment.holds
+    assert (hold.reason, hold.finding_count) == (j.HOLD_DROP, 22)
+    assert judgment.transitions == ()
+
+    # Below the minimum the re-check resolves as before, at the hold's time.
+    judgment = _judge(run, previous, targets=targets[:12], findings=rechecked)
+    assert judgment.holds == ()
+    assert _kinds(judgment) == dict.fromkeys((f.id for f in rechecked), j.TRANSITION_FIXED)
+    assert {t.resolved_at for t in judgment.transitions} == {T0}
+
+
+def test_drop_ratio_counts_only_what_the_unit_showed() -> None:
+    """Review S1: the denominator is the unit's present targets (plus holds
+    this run can resolve), not secrets or holds that wait for a person."""
+    gone = [_finding(i) for i in range(20)]
+    waiting = [_finding(100 + i) for i in range(100)]
+    secrets = [_finding(300 + i, is_secret=True) for i in range(100)]
+    targets = [
+        *_present(*(f.id for f in gone)),
+        *(j.TargetState(f.id, UNIT.id, j.STATE_HELD, j.HOLD_RULES_LISTING) for f in waiting),
+        *_present(*(f.id for f in secrets)),
+    ]
+    judgment = _judge(
+        _run(2),
+        _run(1),
+        observed=[f.id for f in secrets],
+        targets=targets,
+        findings=[*gone, *waiting, *secrets],
+    )
+    (hold,) = judgment.holds
+    assert (hold.reason, hold.finding_count) == (j.HOLD_DROP, 20)
 
 
 # ---------------------------------------------------------------------------

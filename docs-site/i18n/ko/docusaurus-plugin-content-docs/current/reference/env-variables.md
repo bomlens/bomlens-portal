@@ -218,8 +218,8 @@ CI 빌드 게이트는 기본적으로 Critical CVE와 금지 라이선스에서
 | `SECURITY_CHECK_RESULT_KEEP_RUNS` | `5` | `config.py` | 도구, 검사 대상, ref마다 결과 보존 기간이 지나도 실행 보존 기간까지 결과를 남기는 최신 완료 실행 수입니다. 1에서 1000까지이며 더 작은 값이면 기본값을 사용합니다. |
 | `SECURITY_CHECK_TARGET_RETIRE_DAYS` | `90` | `config.py` | 이 기간 동안 근거 실행이 없는 검사 대상은 정리에서 보호하지 않습니다. 7에서 3650까지이며 더 작은 값이면 기본값을 사용합니다. |
 | `SECURITY_CHECK_TARGETS_WARN` | `20` | `config.py` | 한 프로젝트와 검사의 활성 검사 대상이 이 수를 넘으면 Group Admin에게 경고합니다. [보존 기간과 경고](../admin-guide/security-check-uploads.md#retention)를 참고하십시오. |
-| `SECURITY_CHECK_DROP_HOLD_MIN` | `20` | `config.py` | 근거 실행 하나가 한 검사 대상의 보안 검사 결과를 이 수 이상 한꺼번에 해결하고, 그 수가 직전 실행 결과의 `SECURITY_CHECK_DROP_HOLD_RATIO` 이상이면 해결로 기록하지 않고 Group Admin의 판단을 기다리도록 보류합니다. 1보다 작은 값은 1로 올리고 100000보다 큰 값은 100000으로 제한합니다. `SECURITY_FINDING_STATES_ENABLED`가 켜져 있을 때만 사용합니다. 기본값은 추정치이므로 프로젝트에 맞게 조정하십시오. |
-| `SECURITY_CHECK_DROP_HOLD_RATIO` | `0.5` | `config.py` | `SECURITY_CHECK_DROP_HOLD_MIN`과 함께 보류 여부를 정하는 비율로, 직전 실행 결과 중 한꺼번에 사라진 몫입니다. 0에서 1까지이며 범위를 벗어난 값은 범위 안으로 맞추고 숫자가 아니면 기본값을 사용합니다. |
+| `SECURITY_CHECK_DROP_HOLD_MIN` | `20` | `config.py` | 근거 실행 하나가 한 검사 대상의 보안 검사 결과를 이 수 이상 한꺼번에 해결하고, 그 수가 실행 전에 그 검사 대상에 있던 결과의 `SECURITY_CHECK_DROP_HOLD_RATIO` 이상이면 해결로 기록하지 않고 Group Admin의 판단을 기다리도록 보류합니다. 도구 버전이 바뀌어 보류됐다가 이번 실행에서 해결될 결과도 이 수에 포함합니다. 1보다 작은 값은 1로 올리고 100000보다 큰 값은 100000으로 제한합니다. `SECURITY_FINDING_STATES_ENABLED`가 켜져 있을 때만 사용합니다. 기본값은 추정치이므로 프로젝트에 맞게 조정하십시오. |
+| `SECURITY_CHECK_DROP_HOLD_RATIO` | `0.5` | `config.py` | `SECURITY_CHECK_DROP_HOLD_MIN`과 함께 보류 여부를 정하는 비율로, 검사 대상에 있던 결과(원본 결과 건수가 아닙니다) 중 한꺼번에 사라진 몫입니다. 0에서 1까지이며 범위를 벗어난 값은 범위 안으로 맞추고 숫자가 아니면 기본값을 사용합니다. |
 | `SECURITY_FINDING_RESOLVED_RETENTION_DAYS` | `730` | `config.py` | 상태가 있는 보안 검사 결과를 해결된 뒤 보존하는 일수입니다. 해결되지 않은 결과는 지우지 않으며, 예외나 두 사람 승인이 가리키는 결과와 판단 보류 중인 결과도 지우지 않습니다. 365에서 3650까지입니다. 더 작은 값이면 기본값을 사용하고, 더 큰 값은 3650으로 제한합니다. |
 | `SECURITY_FINDING_STATES_ENABLED` | `false` | `config.py` | 앞으로 추가될 보안 검사 결과 관리 기능(결과 상태, 판단 보류, 예외)을 위해 예약한 값입니다. 이번 릴리스에서는 기능이 완성되지 않았으므로 `false`로 두십시오. 켜는 것은 지원하지 않습니다. |
 | `SECURITY_CHECK_PROXY_MAX_BODY_BYTES` | `11534336` | `docker-compose.yml` | Traefik에서 업로드 경로에 거는 본문 상한입니다. 위 값보다 크게 두십시오. |
