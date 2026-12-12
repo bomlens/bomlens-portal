@@ -216,8 +216,19 @@ _SCAN_TARGET_COLUMNS = frozenset({"scan_target", "scan_target_raw"})
 # ``security_check_results``, ``security_check_rules`` and
 # ``security_findings`` (D1-5): one upload
 # writes tens of thousands of rows, and what came in is already proven by the
-# run row's counts and ``document_sha256``, which stay audited. When stage 2
-# gives findings a state, a person's change of it has to be audited again.
+# run row's counts and ``document_sha256``, which stay audited. Stage 2a gives
+# findings a state and keeps them here: the judgment writes them in bulk
+# through Core, which this listener never sees, so every service that
+# changes a state must write an explicit audit row for each change, automatic
+# or by a person (plan revision 1, R13). Excluding the table keeps the ORM path from adding a
+# second, partial copy of the same change.
+#
+# ``security_check_units`` and ``security_finding_targets`` (0105) are
+# judgment bookkeeping: every baseline run moves a unit's current run and
+# rewrites the targets of every finding it saw. The run row and the explicit
+# judgment audit rows record what happened; a Group Admin retiring a unit is
+# audited explicitly by that endpoint. Holds, exceptions and judgment states
+# are few and each change is a decision, so they stay audited automatically.
 _NON_AUDITED_TABLES = frozenset(
     {
         "audit_logs",
@@ -228,6 +239,8 @@ _NON_AUDITED_TABLES = frozenset(
         "security_check_results",
         "security_check_rules",
         "security_findings",
+        "security_check_units",
+        "security_finding_targets",
     }
 )
 

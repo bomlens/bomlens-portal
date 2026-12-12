@@ -9,7 +9,14 @@ afterwards shows the outcome and the person who caused it; an organization that
 wants the decision agreed by someone else has nowhere to record that agreement,
 and an audit asking who signed off has only one name to find.
 
-Only one request may be open per finding. Two people queueing different
+Since migration 0105 a request names exactly one subject: an SCA finding
+(``finding_id``), a security finding (``security_finding_id``), a batch of
+held resolutions (``hold_id``) or a finding exception (``exception_id``). The
+three new FKs are ``RESTRICT``: the record of who agreed must not disappear
+with what it was about. ``finding_id`` keeps its CASCADE until the SCA
+judgment moves to the finding layer (stage 2b) and the column is contracted.
+
+Only one request may be open per subject. Two people queueing different
 outcomes for the same finding would leave an approver deciding a question they
 cannot see the whole of, and whichever landed second would silently overwrite
 the first. The partial unique index makes the second request fail rather than
@@ -43,6 +50,13 @@ NOW = text("now()")
 #: of the record is that it survives the decision.
 TRANSITION_APPROVAL_STATES: tuple[str, ...] = ("pending", "approved", "rejected")
 
+#: Subject columns added by 0105, each with its own one-open-request index.
+TRANSITION_APPROVAL_NEW_SUBJECT_COLUMNS: tuple[str, ...] = (
+    "security_finding_id",
+    "hold_id",
+    "exception_id",
+)
+
 
 class TransitionApproval(Base):
     """One request, and its decision once someone else has made it."""
@@ -51,10 +65,27 @@ class TransitionApproval(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID_PK, primary_key=True, server_default=GEN_UUID)
 
-    finding_id: Mapped[uuid.UUID] = mapped_column(
+    # Nullable since 0105: a row names exactly one subject, and only SCA rows
+    # set this column. The SCA approval service refuses rows without it.
+    finding_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID_PK,
         ForeignKey("vulnerability_findings.id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,
+    )
+    security_finding_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID_PK,
+        ForeignKey("security_findings.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    hold_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID_PK,
+        ForeignKey("security_finding_holds.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    exception_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID_PK,
+        ForeignKey("finding_exceptions.id", ondelete="RESTRICT"),
+        nullable=True,
     )
     # Denormalised from the finding's project so the review queue can be
     # scoped without joining three tables on every poll.
@@ -105,11 +136,34 @@ class TransitionApproval(Base):
             "state IN ('pending', 'approved', 'rejected')",
             name="ck_transition_approvals_state",
         ),
+        CheckConstraint(
+            "num_nonnulls(finding_id, security_finding_id, hold_id, exception_id) = 1",
+            name="ck_transition_approvals_one_subject",
+        ),
         Index(
             "uq_transition_approvals_open",
             "finding_id",
             unique=True,
             postgresql_where=text("state = 'pending'"),
+        ),
+        *(
+            index
+            for column in TRANSITION_APPROVAL_NEW_SUBJECT_COLUMNS
+            for index in (
+                Index(
+                    f"uq_transition_approvals_open_{column.removesuffix('_id')}",
+                    column,
+                    unique=True,
+                    postgresql_where=text("state = 'pending'"),
+                ),
+                # The partial unique index covers pending rows only; the
+                # RESTRICT check has to find decided ones too.
+                Index(
+                    f"ix_transition_approvals_{column}",
+                    column,
+                    postgresql_where=text(f"{column} IS NOT NULL"),
+                ),
+            )
         ),
         Index("ix_transition_approvals_team_state", "team_id", "state"),
     )

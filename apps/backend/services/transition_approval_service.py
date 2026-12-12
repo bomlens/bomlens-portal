@@ -176,7 +176,7 @@ async def decide(
             .with_for_update()
         )
     ).scalar_one_or_none()
-    if row is None:
+    if row is None or row.finding_id is None:
         raise ApprovalNotFound(f"approval {approval_id} not found")
 
     if row.state != "pending":
@@ -307,8 +307,13 @@ async def decide_and_apply(
             select(TransitionApproval).where(TransitionApproval.id == approval_id)
         )
     ).scalar_one_or_none()
-    if row is None:
+    if row is None or row.finding_id is None:
+        # A row without an SCA finding names a security finding, a hold or an
+        # exception. Those have their own decision path and authorization; this
+        # one must not reject them on a team check alone, so it answers as if
+        # the row did not exist.
         raise ApprovalNotFound(f"approval {approval_id} not found")
+    sca_finding_id = row.finding_id
 
     await assert_team_access(
         session,
@@ -355,7 +360,7 @@ async def decide_and_apply(
         # the request could not be decided again to fix it.
         await update_vulnerability_status(
             session,
-            finding_id=decided.finding_id,
+            finding_id=sca_finding_id,
             actor=actor,
             target_status=decided.target_status,
             justification=decided.justification,
@@ -386,7 +391,12 @@ async def list_pending_for_teams(
     row on a normal deployment, the demo organisation's rows on the public
     demo. Rows it admits are shown in addition to the membership scope.
     """
-    stmt = select(TransitionApproval).where(TransitionApproval.state == "pending")
+    # Only SCA rows: the response names an SCA finding, and the other subjects
+    # are listed and decided by their own services.
+    stmt = select(TransitionApproval).where(
+        TransitionApproval.state == "pending",
+        TransitionApproval.finding_id.is_not(None),
+    )
     if not team_ids and super_admin_reach is None:
         return []
     # Phase 2 PR 2-C: was `TransitionApproval.team_id.in_(team_ids)`.

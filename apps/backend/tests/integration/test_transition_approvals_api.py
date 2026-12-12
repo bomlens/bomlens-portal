@@ -647,3 +647,121 @@ async def test_a_developer_cannot_decide(client) -> None:
     assert decided.json()["reason"] == "not_team_admin"
     assert await _approval_state(client, opened.json()["id"]) == "pending"
     assert await _status_of(client, seed["finding_id"]) == "analyzing"
+
+
+async def _security_finding_approval(client: AsyncClient, seed: dict) -> uuid.UUID:
+    """A pending request that names a security finding instead of an SCA one.
+
+    Nothing writes these yet; the row is inserted directly to stand for what
+    the stage 2a services will write.
+    """
+    from datetime import UTC, datetime
+
+    from models import SecurityFinding, TransitionApproval
+
+    factory = await _factory(client)
+    async with factory() as session:
+        now = datetime.now(tz=UTC)
+        finding = SecurityFinding(
+            project_id=seed["project_id"],
+            check_type="sast",
+            fingerprint=uuid.uuid4().hex + uuid.uuid4().hex,
+            fingerprint_version=1,
+            tool_family="semgrep",
+            rule_id="rule",
+            fingerprint_basis="line",
+            severity="high",
+            first_seen_at=now,
+            last_seen_at=now,
+        )
+        session.add(finding)
+        await session.flush()
+        row = TransitionApproval(
+            security_finding_id=finding.id,
+            team_id=seed["team_id"],
+            target_status="false_positive",
+            justification="not reachable",
+            requested_by_user_id=seed["requester"].id,
+        )
+        session.add(row)
+        await session.commit()
+        return row.id
+
+
+async def test_a_security_finding_request_is_not_in_the_sca_queue(client) -> None:
+    """The queue's items name an SCA finding; another subject would break it."""
+    seed = await _seed(client, approval_statuses=["suppressed"])
+    other = await _security_finding_approval(client, seed)
+
+    queue = await client.get(
+        "/v1/transition-approvals", headers=_bearer_for(seed["approver"])
+    )
+
+    assert queue.status_code == 200, queue.text
+    assert all(item["id"] != str(other) for item in queue.json()["items"])
+
+
+@pytest.mark.parametrize("approve", [True, False])
+async def test_a_security_finding_request_cannot_be_decided_here(
+    client, approve: bool
+) -> None:
+    """Neither yes nor no: that subject has its own decision path."""
+    seed = await _seed(client, approval_statuses=["suppressed"])
+    other = await _security_finding_approval(client, seed)
+
+    decided = await client.post(
+        f"/v1/transition-approvals/{other}/decision",
+        headers=_bearer_for(seed["approver"]),
+        json={"approve": approve, "note": None},
+    )
+
+    assert decided.status_code == 404, decided.text
+    assert await _approval_state(client, other) == "pending"
+
+
+async def test_a_developer_learns_nothing_about_a_security_finding_request(
+    client,
+) -> None:
+    """404 before the administrator check, so the route does not confirm the row."""
+    seed = await _seed(client, approval_statuses=["suppressed"])
+    other = await _security_finding_approval(client, seed)
+    from models import Team
+
+    factory = await _factory(client)
+    async with factory() as session:
+        developer = await make_user(session)
+        team = await session.get(Team, seed["team_id"])
+        assert team is not None
+        await make_membership(session, user=developer, team=team, role="developer")
+
+    decided = await client.post(
+        f"/v1/transition-approvals/{other}/decision",
+        headers=_bearer_for(developer),
+        json={"approve": False, "note": None},
+    )
+
+    assert decided.status_code == 404, decided.text
+    assert await _approval_state(client, other) == "pending"
+
+
+async def test_decide_itself_refuses_a_security_finding_request(client) -> None:
+    """The lower layer holds on its own, without the route's early check."""
+    from core.security import CurrentUser as _CurrentUser
+    from services.transition_approval_service import ApprovalNotFound, decide
+
+    seed = await _seed(client, approval_statuses=["suppressed"])
+    other = await _security_finding_approval(client, seed)
+    approver = seed["approver"]
+    actor = _CurrentUser(
+        id=approver.id,
+        email=approver.email,
+        role="group_admin",
+        team_ids=[seed["team_id"]],
+        team_roles={seed["team_id"]: "group_admin"},
+    )
+
+    factory = await _factory(client)
+    async with factory() as session:
+        with pytest.raises(ApprovalNotFound):
+            await decide(session, actor, approval_id=other, approve=False, note=None)
+    assert await _approval_state(client, other) == "pending"

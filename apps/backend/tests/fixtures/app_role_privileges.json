@@ -61,6 +61,11 @@
       "SELECT",
       "UPDATE"
     ],
+    "finding_exceptions": [
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
     "gate_policies": [
       "DELETE",
       "INSERT",
@@ -260,6 +265,11 @@
       "SELECT",
       "UPDATE"
     ],
+    "security_check_judgment_states": [
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
     "security_check_results": [
       "DELETE",
       "INSERT",
@@ -277,8 +287,23 @@
       "SELECT",
       "UPDATE"
     ],
+    "security_check_units": [
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
     "security_check_upload_rejections": [
       "DELETE",
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
+    "security_finding_holds": [
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
+    "security_finding_targets": [
       "INSERT",
       "SELECT",
       "UPDATE"

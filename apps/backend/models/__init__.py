@@ -143,6 +143,13 @@ from .security_check import (  # noqa: E402,F401  (imported for metadata side ef
     SecurityCheckUploadRejection,
     SecurityFinding,
 )
+from .security_finding_state import (  # noqa: E402,F401  (imported for metadata side effects)
+    FindingException,
+    SecurityCheckJudgmentState,
+    SecurityCheckUnit,
+    SecurityFindingHold,
+    SecurityFindingTarget,
+)
 from .task_run import (  # noqa: E402,F401  (imported for metadata side effects)
     TASK_RUN_OUTCOME_VALUES,
     TaskRun,
@@ -222,6 +229,11 @@ __all__ = [
     "SecurityCheckRun",
     "SecurityCheckUploadRejection",
     "SecurityFinding",
+    "FindingException",
+    "SecurityCheckJudgmentState",
+    "SecurityCheckUnit",
+    "SecurityFindingHold",
+    "SecurityFindingTarget",
     "SCAN_SCHEDULE_CADENCE_VALUES",
     "Scan",
     "ScanArtifact",

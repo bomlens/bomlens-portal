@@ -41,7 +41,7 @@ row; the normalizer writes occurrences through Core ``insert()``.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -49,6 +49,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
@@ -67,7 +68,7 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from . import Base
-from .scan import VULN_SEVERITY_VALUES
+from .scan import VULN_FINDING_STATUS_VALUES, VULN_SEVERITY_VALUES
 from .security_check_vocab import (
     BASELINE_INELIGIBLE_REASON_VALUES,
     BASELINE_KEY_KIND_VALUES,
@@ -87,6 +88,7 @@ from .security_check_vocab import (
     sql_in_list,
     sql_jsonb_array,
 )
+from .security_finding_vocab import AUTO_RESOLVABLE_STATUSES, RESOLUTION_CONTEXT_VALUES
 
 UUID_PK = UUID(as_uuid=True)
 GEN_UUID = text("gen_random_uuid()")
@@ -111,6 +113,11 @@ SEVERITY_COUNT_COLUMNS: tuple[str, ...] = tuple(f"{s}_count" for s in VULN_SEVER
 def _vuln_severity_enum() -> PG_ENUM:
     # The type is created by 0003; bind by name and never (re)create it.
     return PG_ENUM(*VULN_SEVERITY_VALUES, name="vuln_severity", create_type=False)
+
+
+def _vuln_finding_status_enum() -> PG_ENUM:
+    # The type is created by 0003 and shared with vulnerability_findings.
+    return PG_ENUM(*VULN_FINDING_STATUS_VALUES, name="vuln_finding_status", create_type=False)
 
 
 def _in(column: str, values: tuple[str, ...]) -> str:
@@ -432,9 +439,16 @@ class SecurityCheckRun(Base):
 class SecurityFinding(Base):
     """Finding layer: one row per ``(project_id, check_type, fingerprint)``.
 
-    Stage 1 has no state column. The fingerprint recalculation inputs are
-    kept here too (values of the latest observation), so a fingerprint rule
-    change can recompute rows whose occurrences were already pruned.
+    The fingerprint recalculation inputs are kept here too (values of the
+    latest observation), so a fingerprint rule change can recompute rows whose
+    occurrences were already pruned.
+
+    Stage 2a (migration 0105) adds the state columns by expand. ``status`` is
+    NULL for a finding outside the workflow: one no baseline run has seen
+    (PR-only observation) and a secondary-source SCA finding. Nothing writes
+    them while ``SECURITY_FINDING_STATES_ENABLED`` is off. The assignee and
+    ticket columns carry the names and types of ``vulnerability_findings`` so
+    the ticket status service can read both.
     """
 
     __tablename__ = "security_findings"
@@ -485,6 +499,61 @@ class SecurityFinding(Base):
     )
     seen_run_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
 
+    # Stage 2a state (0105).
+    status: Mapped[str | None] = mapped_column(_vuln_finding_status_enum(), nullable=True)
+    analysis_justification: Mapped[str | None] = mapped_column(Text, nullable=True)
+    analyst_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID_PK, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    analyzed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    assignee_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID_PK, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    due_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    ticket_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    ticket_key: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    ticket_status: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    ticket_resolved: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    ticket_checked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    ticket_check_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: When the finding entered the workflow (``first_seen_baseline_at``, or
+    #: ``first_seen_at`` for secrets, D2-8).
+    first_detected_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    #: Where the SLA clock starts. Later than ``first_detected_at`` for
+    #: findings open at the first calculation (D2-10) or inherited on
+    #: ``superseded`` (D2-8).
+    sla_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: The ``received_at`` of the run that resolved it (R3).
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolution_context: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    reopened_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=ZERO)
+    #: A secret's ``fixed`` needs a person to confirm the credential was
+    #: revoked (D2-2).
+    revocation_confirmed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    revocation_confirmed_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID_PK, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    revocation_note: Mapped[str | None] = mapped_column(String(2000), nullable=True)
+    #: The approved exception that covers it, kept by the exception service so
+    #: a list never joins exceptions (R11). ``use_alter``: the two tables
+    #: point at each other.
+    active_exception_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID_PK,
+        ForeignKey(
+            "finding_exceptions.id",
+            ondelete="SET NULL",
+            use_alter=True,
+            name="security_findings_active_exception_id_fkey",
+        ),
+        nullable=True,
+    )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=NOW
     )
@@ -495,6 +564,63 @@ class SecurityFinding(Base):
     __table_args__ = (
         CheckConstraint(
             _in("check_type", CHECK_TYPE_VALUES), name="ck_security_findings_check_type"
+        ),
+        CheckConstraint(
+            _nullable_in("resolution_context", RESOLUTION_CONTEXT_VALUES),
+            name="ck_security_findings_resolution_context",
+        ),
+        CheckConstraint("reopened_count >= 0", name="ck_security_findings_reopened_count"),
+        CheckConstraint(
+            "status IS DISTINCT FROM 'fixed' OR resolved_at IS NOT NULL",
+            name="ck_security_findings_fixed_has_resolved_at",
+        ),
+        CheckConstraint(
+            "resolution_context IS NULL OR resolved_at IS NOT NULL",
+            name="ck_security_findings_resolution_context_needs_resolved_at",
+        ),
+        CheckConstraint(
+            "revocation_confirmed_at IS NOT NULL OR "
+            "(revocation_confirmed_by_user_id IS NULL AND revocation_note IS NULL)",
+            name="ck_security_findings_revocation_fields",
+        ),
+        CheckConstraint(
+            "revocation_confirmed_at IS NULL OR check_type = 'secret_detection' "
+            "OR secret_category",
+            name="ck_security_findings_revocation_secret_only",
+        ),
+        Index(
+            "ix_security_findings_project_status",
+            "project_id",
+            "status",
+            postgresql_where=text("status IS NOT NULL"),
+        ),
+        Index(
+            "ix_security_findings_assignee",
+            "assignee_user_id",
+            postgresql_where=text("assignee_user_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_security_findings_open_due",
+            "due_on",
+            # nosemgrep: avoid-sqlalchemy-text
+            postgresql_where=text(
+                f"due_on IS NOT NULL AND {_in('status', AUTO_RESOLVABLE_STATUSES)}"
+            ),
+        ),
+        Index(
+            "ix_security_findings_analyst_user_id",
+            "analyst_user_id",
+            postgresql_where=text("analyst_user_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_security_findings_revocation_confirmed_by_user_id",
+            "revocation_confirmed_by_user_id",
+            postgresql_where=text("revocation_confirmed_by_user_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_security_findings_active_exception_id",
+            "active_exception_id",
+            postgresql_where=text("active_exception_id IS NOT NULL"),
         ),
         CheckConstraint(
             _in("fingerprint_basis", FINGERPRINT_BASIS_VALUES),

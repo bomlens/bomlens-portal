@@ -7,6 +7,21 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **Database migration 0105 is applied.** It is forward-only. It adds state
+  columns to `security_findings`, five empty tables for the upcoming findings
+  workflow (verdict units, judgment states, per-unit observations, holds and
+  exceptions), and lets a two-person approval name a security finding, a hold
+  or an exception instead of an SCA finding. Existing rows keep their values
+  and nothing writes the new columns yet. While it checks the new
+  constraints, the migration holds an exclusive lock on `security_findings`
+  for a time proportional to the table's size, so scans that write findings
+  wait until it finishes. To go back, restore
+  the backup taken before the upgrade.
+- **`SECURITY_FINDING_STATES_ENABLED` is reserved** for that workflow. Leave
+  it unset; turning it on is not supported yet.
+
 ### Changed
 
 - Finding statuses now carry one Korean label on every screen and in the

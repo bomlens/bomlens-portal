@@ -2660,6 +2660,19 @@ def security_check_targets_warn() -> int:
     return _int_env("SECURITY_CHECK_TARGETS_WARN", 20, minimum=1, maximum=100_000)
 
 
+def security_finding_states_enabled() -> bool:
+    """``SECURITY_FINDING_STATES_ENABLED``: reserved for the findings workflow.
+
+    Stage 2a builds finding states, holds, exceptions and their APIs over
+    several releases. Until the last screen ships, this stays off and those
+    paths do nothing (plan revision 1, R8). The schema exists either way.
+    Only ``true`` / ``1`` / ``yes`` / ``on`` enable it; anything else, a typo
+    included, leaves it off. Read at call time (rule #11).
+    """
+    raw = os.getenv("SECURITY_FINDING_STATES_ENABLED", "false").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
 def devsecops_applied_window_days() -> int:
     """``DEVSECOPS_APPLIED_WINDOW_DAYS``: how recent a successful run must be
     for a security check to count as applied (plan, "적용 상태 어휘").
