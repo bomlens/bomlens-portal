@@ -97,22 +97,37 @@ def _is_direct_env_read(node: ast.Call) -> bool:
 
 
 def _helper_names(tree: ast.AST) -> set[str]:
-    """Functions that forward their own first parameter into a direct read."""
+    """Functions that forward their own first parameter into a read, directly or
+    through another such function (``_deletion_env`` forwards to ``_int_env``)."""
+    functions = [
+        fn
+        for fn in ast.walk(tree)
+        if isinstance(fn, ast.FunctionDef | ast.AsyncFunctionDef) and fn.args.args
+    ]
     helpers: set[str] = set()
-    for fn in ast.walk(tree):
-        if not isinstance(fn, ast.FunctionDef | ast.AsyncFunctionDef) or not fn.args.args:
-            continue
-        first_param = fn.args.args[0].arg
-        for node in ast.walk(fn):
-            if (
-                isinstance(node, ast.Call)
-                and _is_direct_env_read(node)
-                and node.args
-                and isinstance(node.args[0], ast.Name)
-                and node.args[0].id == first_param
-            ):
-                helpers.add(fn.name)
+    grew = True
+    while grew:
+        grew = False
+        for fn in functions:
+            if fn.name in helpers:
+                continue
+            first_param = fn.args.args[0].arg
+            for node in ast.walk(fn):
+                if (
+                    isinstance(node, ast.Call)
+                    and (_is_direct_env_read(node) or _callee(node) in helpers)
+                    and node.args
+                    and isinstance(node.args[0], ast.Name)
+                    and node.args[0].id == first_param
+                ):
+                    helpers.add(fn.name)
+                    grew = True
+                    break
     return helpers
+
+
+def _callee(node: ast.Call) -> str:
+    return node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
 
 
 # Cached: parsing and walking the whole backend takes seconds, and several
@@ -149,12 +164,7 @@ def _keys_read_by_backend() -> dict[str, set[str]]:
                 ):
                     key = node.slice.value
             elif isinstance(node, ast.Call) and node.args:
-                callee = (
-                    node.func.attr
-                    if isinstance(node.func, ast.Attribute)
-                    else getattr(node.func, "id", "")
-                )
-                if _is_direct_env_read(node) or callee in helpers:
+                if _is_direct_env_read(node) or _callee(node) in helpers:
                     first = node.args[0]
                     if isinstance(first, ast.Constant) and isinstance(first.value, str):
                         key = first.value
