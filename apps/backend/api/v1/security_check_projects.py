@@ -11,6 +11,8 @@
 ``POST   /v1/projects/{project_id}/security-checks/{check_type}/baseline-keys``     group_admin
 ``POST   .../security-checks/{check_type}/baseline-keys/{id}/revoke``              group_admin
 ``PUT    /v1/projects/{project_id}/security-checks/{check_type}/settings``          group_admin
+``GET    /v1/projects/{project_id}/security-checks/{check_type}/baseline-source``   viewer
+``PUT    /v1/projects/{project_id}/security-checks/{check_type}/baseline-source``   group_admin
 
 These take a signed-in user's token only. An API key is what a CI job holds,
 and a CI job must not be able to make its own key the one whose uploads count
@@ -40,6 +42,9 @@ from schemas.security_check_read import (
     BaselineKeyCreate,
     BaselineKeyRead,
     BaselineKeyRevoke,
+    BaselineSourceChange,
+    BaselineSourceRead,
+    BaselineSourceUpdate,
     CheckType,
     ProjectSecuritySummary,
     RuleCount,
@@ -50,6 +55,7 @@ from schemas.security_check_read import (
     UploadKeyList,
 )
 from services import security_check_baseline_service as baseline
+from services import security_check_baseline_source as sources
 from services import security_check_read_service as reads
 from services import security_check_settings_service as settings
 from services.security_check_project_access import (
@@ -67,7 +73,7 @@ _RUN_LIMIT_MAX = 100
 
 
 def _problem(request: Request, exc: SecurityCheckProblem) -> JSONResponse:
-    return problem_response(
+    response = problem_response(
         status_code=exc.status_code,
         title=exc.title,
         detail=exc.detail,
@@ -75,6 +81,10 @@ def _problem(request: Request, exc: SecurityCheckProblem) -> JSONResponse:
         type_=exc.type_uri,
         **exc.extensions,
     )
+    retry_after = getattr(exc, "retry_after_seconds", None)
+    if retry_after is not None:
+        response.headers["Retry-After"] = str(retry_after)
+    return response
 
 
 def _described(description: str) -> dict[str, Any]:
@@ -329,6 +339,51 @@ async def set_check_applicability(
         return await settings.set_applicability(
             session, actor, access.project, check_type, payload
         )
+    except SecurityCheckProblem as exc:
+        return _problem(request, exc)
+
+
+@router.get(
+    "/{check_type}/baseline-source",
+    response_model=BaselineSourceRead,
+    summary="Which source of the SCA or container check is the baseline",
+    responses={422: _described("Only the SCA and container checks have a baseline source.")},
+)
+async def get_baseline_source(
+    project_id: uuid.UUID,
+    check_type: CheckType,
+    request: Request,
+    session: AsyncSession = Depends(get_db),
+    actor: CurrentUser = Depends(require_role(VIEW_MIN_ROLE)),
+) -> BaselineSourceRead | JSONResponse:
+    try:
+        await authorize_project(session, actor, project_id, minimum_role=VIEW_MIN_ROLE)
+        return await sources.read_source(session, project_id, check_type)
+    except SecurityCheckProblem as exc:
+        return _problem(request, exc)
+
+
+@router.put(
+    "/{check_type}/baseline-source",
+    response_model=BaselineSourceChange,
+    summary="Pin the baseline source of the SCA or container check, or use the automatic rule",
+    responses={
+        409: _described("The project is archived."),
+        422: _described("Only the SCA and container checks have a baseline source."),
+        503: _described("An upload of this check is being judged. Sent with `Retry-After`."),
+    },
+)
+async def set_baseline_source(
+    project_id: uuid.UUID,
+    check_type: CheckType,
+    payload: BaselineSourceUpdate,
+    request: Request,
+    session: AsyncSession = Depends(get_db),
+    actor: CurrentUser = Depends(require_role(MANAGE_MIN_ROLE)),
+) -> BaselineSourceChange | JSONResponse:
+    try:
+        access = await authorize_project(session, actor, project_id, minimum_role=MANAGE_MIN_ROLE)
+        return await sources.set_source(session, actor, access.project, check_type, payload)
     except SecurityCheckProblem as exc:
         return _problem(request, exc)
 

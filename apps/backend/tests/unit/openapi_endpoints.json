@@ -416,6 +416,7 @@
     "fingerprint_basis",
     "held",
     "hold_reason",
+    "include_secondary",
     "limit",
     "pr_only",
     "project_id",
@@ -590,6 +591,10 @@
     "check_type",
     "page",
     "page_size",
+    "project_id"
+  ],
+  "GET /v1/projects/{project_id}/security-checks/{check_type}/baseline-source": [
+    "check_type",
     "project_id"
   ],
   "GET /v1/projects/{project_id}/source-file": [
@@ -927,6 +932,10 @@
   ],
   "PUT /v1/projects/{project_id}/obligations/{obligation_id}/fulfilment": [
     "obligation_id",
+    "project_id"
+  ],
+  "PUT /v1/projects/{project_id}/security-checks/{check_type}/baseline-source": [
+    "check_type",
     "project_id"
   ],
   "PUT /v1/projects/{project_id}/security-checks/{check_type}/settings": [

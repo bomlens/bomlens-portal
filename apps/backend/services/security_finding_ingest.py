@@ -53,17 +53,15 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import String, Table, bindparam, cast, exists, func, insert, or_, select, update
+from sqlalchemy import Table, bindparam, cast, exists, func, insert, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from core.audit import mask_sensitive_columns
 from core.config import security_check_drop_hold_min, security_check_drop_hold_ratio
-from integrations.sarif.catalog import PACKAGE_CHECK_TYPES
 from models import (
     AuditLog,
     Project,
-    Scan,
     SecurityCheckJudgmentState,
     SecurityCheckResult,
     SecurityCheckRun,
@@ -72,8 +70,8 @@ from models import (
     SecurityFindingHold,
     SecurityFindingTarget,
 )
+from services import security_check_baseline_source as baseline_source
 from services import security_finding_judgment as judgment
-from services.security_check_self_scan import CHECK_TYPE_BY_SCAN_KIND, SELF_SCAN
 from services.security_check_units import BaselineRun, select_current
 
 #: Rows written or read per statement.
@@ -308,6 +306,7 @@ def finding_row(row: SecurityFinding, *, secondary: bool) -> judgment.FindingRow
         status=row.status,
         first_seen_at=row.first_seen_at,
         first_detected_at=row.first_detected_at,
+        first_seen_baseline_at=row.first_seen_baseline_at,
         sla_started_at=row.sla_started_at,
         resolved_at=row.resolved_at,
         resolution_context=row.resolution_context,
@@ -532,8 +531,18 @@ class AuditBatch:
     ``scan_target``, ``scan_target_raw`` and ``ticket_url``.
     """
 
-    def __init__(self, team_id: uuid.UUID | None) -> None:
+    def __init__(
+        self,
+        team_id: uuid.UUID | None,
+        *,
+        actor_user_id: uuid.UUID | None = None,
+        request_id: str = AUDIT_REQUEST_ID,
+    ) -> None:
+        """``actor_user_id`` and ``request_id`` name a person's request; the
+        defaults are the worker's."""
         self.team_id = team_id
+        self.actor_user_id = actor_user_id
+        self.request_id = request_id
         self.rows: list[dict[str, Any]] = []
 
     def add(self, action: str, table: str, target_id: object, diff: dict[str, Any]) -> None:
@@ -541,12 +550,12 @@ class AuditBatch:
         self.rows.append(
             {
                 "id": uuid.uuid4(),
-                "actor_user_id": None,  # the worker
+                "actor_user_id": self.actor_user_id,
                 "group_id": self.team_id,
                 "action": action,
                 "target_table": table,
                 "target_id": str(target_id),
-                "request_id": AUDIT_REQUEST_ID,
+                "request_id": self.request_id,
                 "diff": {key: _json(value) for key, value in masked.items()},
             }
         )
@@ -828,8 +837,15 @@ def write_finding_transitions(
         )
     written = 0
     statement = _transition_statement()
-    for batch in _chunks(params):
-        written += session.execute(statement, list(batch)).rowcount
+    if not session.get_bind().dialect.is_async:
+        for batch in _chunks(params):
+            written += session.execute(statement, list(batch)).rowcount
+    else:
+        # asyncpg (an API request on the async session, through ``run_sync``)
+        # reports no row count for an executemany (-1); one statement per row
+        # keeps the guard below. psycopg2 sums the batch's counts.
+        for one in params:
+            written += session.execute(statement, one).rowcount
     if written != len(params):
         raise RuntimeError(
             f"security finding state changed under the judgment lock "
@@ -930,29 +946,12 @@ def _judge_secrets(
 
 
 def is_secondary_source(session: Session, project_id: uuid.UUID, check_type: str) -> bool:
-    """An SCA or container gate the portal has scanned itself is judged from
-    its own scans (contract 10): uploads to it are the secondary source, and
-    their findings get no state (R14). Any scan record or succeeded scan
-    counts, however old (D1-3, revision 2)."""
-    if check_type not in PACKAGE_CHECK_TYPES:
-        return False
-    kinds = [kind for kind, gate in CHECK_TYPE_BY_SCAN_KIND.items() if gate == check_type]
-    run = SecurityCheckRun
-    statement = select(
-        or_(
-            exists().where(
-                run.project_id == project_id,
-                run.check_type == check_type,
-                run.source == SELF_SCAN,
-            ),
-            exists().where(
-                Scan.project_id == project_id,
-                cast(Scan.kind, String).in_(kinds),
-                cast(Scan.status, String) == "succeeded",
-            ),
-        )
-    )
-    return bool(session.execute(statement).scalar())
+    """Whether the pair's uploads are the secondary source (contract 10): an
+    SCA or container gate whose baseline source is the portal's own scan,
+    pinned by a Group Admin or by the automatic rule. Their findings get no
+    state (R14). :mod:`services.security_check_baseline_source` holds the
+    rule, in SQL, for every caller."""
+    return baseline_source.is_secondary_source(session, project_id, check_type)
 
 
 # ---------------------------------------------------------------------------

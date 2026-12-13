@@ -19,6 +19,9 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 #: ``models.security_check_vocab.CHECK_TYPE_VALUES``; a unit test holds the two.
 CheckType = Literal["secret_detection", "sast", "sca", "container", "iac", "dast"]
 Trigger = Literal["pull_request", "push", "schedule", "manual", "other"]
+#: Mirrors ``models.security_check_vocab.BASELINE_SOURCE_VALUES``; a unit test
+#: holds the two.
+BaselineSource = Literal["sarif_upload", "self_scan"]
 
 
 class SeverityCounts(BaseModel):
@@ -215,6 +218,99 @@ class SecurityCheckSettingRead(BaseModel):
     declared_at: datetime | None
 
 
+class BaselineSourceUpdate(BaseModel):
+    """Pin the baseline source of the SCA or container check, or go back to
+    the automatic rule with ``null``. The reason is required and audited."""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
+            "examples": [
+                {
+                    "baseline_source": "sarif_upload",
+                    "reason": "the team triages grype results in CI",
+                }
+            ]
+        },
+    )
+
+    baseline_source: BaselineSource | None = Field(
+        description="`sarif_upload`, `self_scan`, or null for the automatic rule."
+    )
+    reason: Annotated[
+        str,
+        StringConstraints(
+            strip_whitespace=True, min_length=1, max_length=500, pattern=r"^[^\x00]*$"
+        ),
+    ]
+
+
+class BaselineSourceRead(BaseModel):
+    """Which source of the SCA or container check is the baseline."""
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "check_type": "sca",
+                    "baseline_source": "sarif_upload",
+                    "configured_source": "sarif_upload",
+                    "automatic_source": "self_scan",
+                    "self_scan_history": True,
+                    "reason": "the team triages grype results in CI",
+                    "changed_at": "2026-12-13T09:00:00Z",
+                    "changed_by_display_name": "Kim Admin",
+                }
+            ]
+        }
+    )
+
+    check_type: str
+    baseline_source: BaselineSource = Field(
+        description=(
+            "The source in effect. Findings of the other source are secondary: "
+            "they get no state and are folded away in the findings list."
+        )
+    )
+    configured_source: BaselineSource | None = Field(
+        description="What a Group Admin pinned. Null: the automatic rule decides."
+    )
+    automatic_source: BaselineSource = Field(
+        description=(
+            "What the automatic rule gives: `self_scan` once the portal has scanned "
+            "this check of the project, however long ago, otherwise `sarif_upload`."
+        )
+    )
+    self_scan_history: bool = Field(
+        description="The portal has a record or a succeeded scan of this check."
+    )
+    reason: str | None = Field(description="Of the last change. Null when never changed.")
+    changed_at: datetime | None
+    changed_by_display_name: str | None
+
+
+class BaselineSourceChange(BaselineSourceRead):
+    """The setting after a change, and what the change did to the findings."""
+
+    switched_at: datetime | None = Field(
+        description=(
+            "Set when this request changed the source in effect: the moment the "
+            "SLA of findings it brought into the workflow starts."
+        )
+    )
+    findings_rederived: bool = Field(
+        description=(
+            "The findings of the check were brought in line with the new source. "
+            "False when the source in effect did not change, the findings workflow "
+            "is not enabled, or the check waits for its first state calculation."
+        )
+    )
+    findings_opened: int = Field(description="Findings without a state that the switch made `new`.")
+    findings_changed: int = Field(
+        description="Findings that kept an earlier state and were resolved or reopened."
+    )
+
+
 class RuleCount(BaseModel):
     """What one rule reported in one run."""
 
@@ -357,6 +453,10 @@ class KeyUploadRejections(BaseModel):
 
 __all__ = [
     "BaselineKeyCreate",
+    "BaselineSource",
+    "BaselineSourceChange",
+    "BaselineSourceRead",
+    "BaselineSourceUpdate",
     "BaselineKeyRead",
     "BaselineKeyRevoke",
     "BaselineUnit",

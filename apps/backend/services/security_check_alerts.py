@@ -14,8 +14,9 @@
   again every seven days while any stays open, counted on the holds
   (``last_alerted_at``, which the task sets once the alerts are queued).
   Only while ``SECURITY_FINDING_STATES_ENABLED`` is on, and only for held
-  findings that have a state: a hold of secondary-source findings alone is
-  not reported (R14).
+  findings that have a state, of a gate whose uploads are not the secondary
+  source: a hold of secondary-source findings alone is not reported (R14),
+  also when they kept a state from before a baseline source switch.
 
 Except for holds, whether a person has been told is read from their inbox, so
 a person who becomes an admin later is told too. Archived projects are
@@ -49,6 +50,7 @@ from models import (
 from models.auth import Group
 from services.group_service import effective_role_at
 from services.security_check_access import key_meets_baseline_conditions
+from services.security_check_baseline_source import secondary_condition
 from services.security_check_units import (
     NEW_UNITS_WINDOW_DAYS,
     unit_counts_statement,
@@ -296,7 +298,15 @@ async def _hold_alerts(session: AsyncSession, now: datetime) -> list[Alert]:
             .join(target, and_(target.hold_id == hold.id, target.state == "held"))
             .join(finding, and_(finding.id == target.finding_id, finding.status.is_not(None)))
             .join(Project, Project.id == hold.project_id)
-            .where(hold.status == "open", Project.archived_at.is_(None), ~_alerted_recently(now))
+            .where(
+                hold.status == "open",
+                Project.archived_at.is_(None),
+                ~_alerted_recently(now),
+                # R14: a finding of a gate whose uploads are the secondary
+                # source keeps the state it had before the switch (2a-13),
+                # so the status alone does not leave it out.
+                ~secondary_condition(hold.project_id, hold.check_type),
+            )
             .group_by(hold.project_id, hold.check_type)
             .order_by(hold.project_id, hold.check_type)
         )

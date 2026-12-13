@@ -39,6 +39,8 @@ HoldReason = Literal[
     "rules_listing", "tool_version_changed", "drop", "unit_retired", "initial_calc"
 ]
 FindingSort = Literal["severity", "last_seen", "first_seen"]
+#: Mirrors ``models.security_check_vocab.BASELINE_SOURCE_VALUES``.
+BaselineSourceValue = Literal["sarif_upload", "self_scan"]
 
 
 class SecurityFindingItem(BaseModel):
@@ -83,6 +85,8 @@ class SecurityFindingItem(BaseModel):
                     "no_longer_detected": None,
                     "active_exception_id": None,
                     "revocation_confirmed_at": None,
+                    "secondary_source": False,
+                    "source_switched_at": None,
                 }
             ]
         }
@@ -147,6 +151,37 @@ class SecurityFindingItem(BaseModel):
     )
     active_exception_id: uuid.UUID | None
     revocation_confirmed_at: datetime | None
+    secondary_source: bool = Field(
+        description=(
+            "An SCA or container finding from SARIF uploads while the portal's own scan "
+            "is the check's baseline source. It gets no state from runs, and the list "
+            "leaves it out unless `include_secondary` is `true`."
+        )
+    )
+    source_switched_at: datetime | None = Field(
+        description=(
+            "When a change of the check's baseline source brought it into the workflow. "
+            "Its SLA starts then."
+        )
+    )
+
+
+class BaselineSourceSummary(BaseModel):
+    """The baseline source of one of the two checks that have two sources."""
+
+    check_type: Literal["sca", "container"]
+    baseline_source: BaselineSourceValue = Field(
+        description=(
+            "`self_scan`: the portal's own scan is the baseline and SARIF findings of the "
+            "check are secondary. `sarif_upload`: SARIF findings are the baseline."
+        )
+    )
+    configured_source: BaselineSourceValue | None = Field(
+        description="What a Group Admin pinned. Null: the automatic rule decides."
+    )
+    secondary_total: int = Field(
+        description="Findings of the check folded away as secondary, whatever the filters."
+    )
 
 
 class SecurityFindingPage(BaseModel):
@@ -161,6 +196,9 @@ class SecurityFindingPage(BaseModel):
             "Checks that received uploads but have no active baseline upload key. "
             "Their findings cannot be resolved until a key is designated."
         )
+    )
+    baseline_sources: list[BaselineSourceSummary] = Field(
+        description="The SCA and container checks, always both, in that order."
     )
 
 
@@ -206,6 +244,12 @@ class FindingOccurrence(BaseModel):
 class SecurityFindingDetail(SecurityFindingItem):
     """One finding with its history and its state in each verdict unit."""
 
+    gate_baseline_source: BaselineSourceValue | None = Field(
+        description=(
+            "The baseline source of the finding's check, for SCA and container. "
+            "Null for the checks that have one source."
+        )
+    )
     first_seen_run_id: uuid.UUID | None
     last_seen_run_id: uuid.UUID | None
     first_seen_baseline_at: datetime | None
@@ -267,6 +311,8 @@ class RunFindingChanges(BaseModel):
 
 
 __all__ = [
+    "BaselineSourceSummary",
+    "BaselineSourceValue",
     "FindingChangeItem",
     "FindingOccurrence",
     "FindingSort",

@@ -144,6 +144,13 @@ async def list_security_findings(
     hold_reason: list[HoldReason] = Query(
         default=[], description="Repeatable. Held for one of these reasons."
     ),
+    include_secondary: bool = Query(
+        default=False,
+        description=(
+            "`true`: also list SCA and container findings of SARIF uploads while the "
+            "portal's own scan is the check's baseline source (folded away by default)."
+        ),
+    ),
     sort: FindingSort = Query(
         default="severity",
         description=(
@@ -172,6 +179,7 @@ async def list_security_findings(
                 ref=ref,
                 held=held,
                 hold_reasons=hold_reason,
+                include_secondary=include_secondary,
             ),
             sort=sort,
             limit=limit,

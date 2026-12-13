@@ -170,6 +170,8 @@ def test_finding_columns_cover_the_table() -> None:
         "revocation_confirmed_by_user_id",
         "revocation_note",
         "active_exception_id",
+        # 2a-13 (0107): written by a baseline source switch.
+        "source_switched_at",
     }
     assert not set(row.finding_columns()) & state_owned_by_judgment
     assert (

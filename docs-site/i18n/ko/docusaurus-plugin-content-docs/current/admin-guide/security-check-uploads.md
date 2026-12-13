@@ -249,6 +249,54 @@ docker-compose exec backend python -m scripts.backfill_self_scan_runs
 kubectl exec deploy/<release>-backend -- python -m scripts.backfill_self_scan_runs
 ```
 
+## SCA와 컨테이너의 기준 출처 {#baseline-source}
+
+`sca`와 `container` 검사는 출처가 둘일 수 있습니다. 포털 자체 스캔과 SARIF
+업로드입니다. 같은 CVE가 두 번 보이지 않도록 둘 중 하나를 기준 출처로, 다른
+하나를 보조 출처로 둡니다. 결과 목록에 결과를 더하는 쪽은 SARIF 업로드뿐이라
+이 설정은 SARIF 결과를 어떻게 다룰지를 정합니다. 포털 자체 스캔이 기준 출처인
+동안 SARIF 결과에는 상태가 붙지 않고, 목록은 요청하지 않으면 이 결과를 보여
+주지 않습니다([보안 결과 API](../reference/security-findings-api.md#baseline-source)
+참고).
+
+기본값으로는 프로젝트에 그 검사의 포털 자체 스캔(성공한 스캔이나 스캔이 남긴
+기록)이 하나라도 있으면 오래된 것이라도 포털 자체 스캔이 기준 출처입니다. 그
+전에는 SARIF 업로드가 기준 출처입니다. 시간이 지났다는 이유만으로 바뀌지는
+않습니다.
+
+그룹 관리자는 검사의 기준 출처를 고정하거나 기본값으로 되돌릴 수 있습니다.
+
+```
+GET /v1/projects/{project_id}/security-checks/{check_type}/baseline-source
+PUT /v1/projects/{project_id}/security-checks/{check_type}/baseline-source
+{"baseline_source": "sarif_upload", "reason": "the team triages grype results in CI"}
+```
+
+`baseline_source`는 `sarif_upload`, `self_scan`, 기본값을 뜻하는 `null` 중
+하나입니다. 사유는 필수입니다. 조회에는 Viewer 역할이, 변경에는 Group Admin
+역할이 필요합니다. 변경은 누가 왜 바꿨는지와 함께 감사 로그에 남습니다.
+
+SARIF 업로드를 기준 출처로 바꾸면 그 결과가 바로 워크플로에 들어옵니다. 검사
+대상이 아직 보여 주는 결과는 `new`가 되고 `source_switched_at`이 표시되며,
+SLA는 처음 탐지한 때가 아니라 전환한 때부터 셉니다. 예전에 기준 출처였던
+기간의 상태가 남아 있는 결과는 그 상태를 유지하고, 그사이 실행이 본 내용에
+맞춰 갱신됩니다. 모든 검사 대상에서 사라졌으면 해결로, 해결된 결과가 다시
+나타났으면 재발로 기록합니다.
+포털 자체 스캔을 기준 출처로 바꾸면 아무것도 다시 쓰지 않습니다. SARIF 결과는
+상태를 그대로 유지하고, 그 뒤로는 실행이 상태를 바꾸지 않으며 보류 경고에서도
+빠집니다. 포털 자체 스캔의 취약점 결과는 어느 방향으로 바꿔도 달라지지 않습니다.
+`SECURITY_FINDING_STATES_ENABLED`가 꺼져 있으면 설정만 저장합니다.
+
+같은 검사의 업로드를 처리하는 중이면 변경은 처리가 끝나기를 기다립니다. 10초가
+넘으면 `Retry-After`와 함께 503으로 응답합니다. 보관 처리된 프로젝트는 409로
+거절합니다. 이 설정은 `sca`와 `container`에만 있고 다른 검사는 422로 응답합니다.
+
+<!-- docs-uat: id=security-check-baseline-source-422 kind=api auth=admin url=/v1/projects/${PROJECT_ID}/security-checks/sast/baseline-source expect=status:422 tier=nightly -->
+- `sast`처럼 출처가 하나인 검사의 설정을 조회하면 422로 응답합니다.
+
+<!-- docs-uat: id=security-check-baseline-source-body-422 kind=api method=PUT auth=admin url=/v1/projects/${PROJECT_ID}/security-checks/sca/baseline-source expect=status:422 tier=nightly -->
+- 본문 없이 변경을 요청하면 422로 거절합니다.
+
 ## 보존 기간 {#retention}
 
 정리 작업은 `worker-security-check`에서 6시간마다 실행합니다.

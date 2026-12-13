@@ -68,6 +68,7 @@ cursor of the next page.
 | `ref` | A branch or ref, such as `main` or `refs/pull/7/merge` | Findings a run on this ref reported, among the runs retention still keeps |
 | `held` | `true`, `false` | `true`: findings whose resolution waits for a Group Admin |
 | `hold_reason` | `rules_listing`, `tool_version_changed`, `drop`, `unit_retired`, `initial_calc` | Findings held for one of these reasons |
+| `include_secondary` | `true`, `false` (default) | `true`: also the SCA and container findings of the secondary source, described below |
 | `sort` | `severity` (default), `last_seen`, `first_seen` | The order, described below |
 | `limit` | 1 to 100, default 50 | Findings per page |
 | `cursor` | The `next_cursor` of the previous page | The next page |
@@ -85,9 +86,27 @@ between. Pass the cursor with the same `sort` that produced it; a cursor of
 another sort gets 422.
 
 A finding's `status` is null when it is outside the workflow: no baseline run
-has seen it (`pr_only` is `true`), it is an SCA or container upload the
-portal's own scan of the project supersedes, or the first state calculation of
-its check has not run yet.
+has seen it (`pr_only` is `true`), it is an SCA or container upload of the
+secondary source, or the first state calculation of its check has not run yet.
+
+### SCA and container: baseline source {#baseline-source}
+
+The `sca` and `container` checks can have two sources, the portal's own scans
+and SARIF uploads, and one of them is the baseline. While the portal's own scan
+is the baseline, the SARIF findings of that check are the secondary source:
+runs give them no state, and the list leaves them out unless `include_secondary`
+is `true`. Such a finding has `secondary_source: true`. It may still show the
+state it had before the source changed; runs no longer move it. The portal's
+own findings of the check are on the project's Vulnerabilities tab.
+
+`baseline_sources` lists both checks, always in the order `sca`, `container`:
+the source in effect (`baseline_source`), the one a Group Admin pinned
+(`configured_source`, null for the default rule), and `secondary_total`, the
+number of findings folded away whatever the other filters. How the source is
+chosen and changed is in
+[Baseline source of SCA and container](../admin-guide/security-check-uploads.md#baseline-source).
+A finding that a change of the source brought into the workflow has
+`source_switched_at`; its SLA starts then.
 
 ### Checks that cannot resolve findings {#baseline-key-missing}
 
@@ -109,6 +128,9 @@ See [Baseline upload keys](../admin-guide/security-check-uploads.md#baseline-key
   entered the workflow (`first_detected_at`), when it was resolved
   (`resolved_at`, with `resolution_context`), and how often it came back
   (`reopened_count`).
+- `gate_baseline_source`: the baseline source of the finding's check for `sca`
+  and `container`, null for the other checks. With `secondary_source` it says
+  which of the two sources the finding belongs to.
 
 A finding of another project gets the same 404 as one that does not exist.
 

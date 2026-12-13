@@ -1028,12 +1028,19 @@ async def test_the_list_runs_a_fixed_number_of_statements(client: AsyncClient, d
         client,
         url,
         who,
-        [("ref", "main"), ("held", "false"), ("hold_reason", "drop"), ("assignee", "me")],
+        [
+            ("ref", "main"),
+            ("held", "false"),
+            ("hold_reason", "drop"),
+            ("assignee", "me"),
+            ("include_secondary", "true"),
+        ],
     )
     assert len(set(counts.values())) == 1, counts
     assert filtered == counts[1]
-    # The two reads of the service and the project's authorization.
-    assert counts[1] <= 6, counts
+    # The three reads of the service (findings, baseline keys, baseline
+    # sources) and the project's authorization.
+    assert counts[1] <= 7, counts
 
 
 async def test_the_detail_runs_a_fixed_number_of_statements(
@@ -1045,7 +1052,7 @@ async def test_the_detail_runs_a_fixed_number_of_statements(
     who = data.people["developer"]
     a = await _counted(client, f"{findings_url(data.project_id)}/{one.id}", who)
     b = await _counted(client, f"{findings_url(data.project_id)}/{many.id}", who)
-    assert a == b <= 7
+    assert a == b <= 8
 
 
 async def test_run_changes_run_a_fixed_number_of_statements(
@@ -1074,12 +1081,42 @@ async def test_a_secondary_source_finding_is_listed_without_a_status(
         await make_scan(session, project=project, status="succeeded")
         await make_membership(session, user=data.people["viewer"], team=team, role="viewer")
     await asyncio.to_thread(upload, project.id, read(fx.GRYPE_CVE), gate="sca", hours=0)
+    viewer = data.people["viewer"]
+    # Folded away by default (contract 10), with the count of what was folded.
+    folded = (await get(client, findings_url(project.id), viewer, {"status": "none"})).json()
+    assert folded["items"] == []
+    assert folded["baseline_sources"] == [
+        {
+            "check_type": "sca",
+            "baseline_source": "self_scan",
+            "configured_source": None,
+            "secondary_total": 13,
+        },
+        {
+            "check_type": "container",
+            "baseline_source": "sarif_upload",
+            "configured_source": None,
+            "secondary_total": 0,
+        },
+    ]
     response = await get(
-        client, findings_url(project.id), data.people["viewer"], {"status": "none"}
+        client,
+        findings_url(project.id),
+        viewer,
+        {"status": "none", "include_secondary": "true"},
     )
     items = response.json()["items"]
     assert len(items) == 13
-    assert {(i["status"], i["pr_only"]) for i in items} == {(None, False)}
+    assert {(i["status"], i["pr_only"], i["secondary_source"]) for i in items} == {
+        (None, False, True)
+    }
     assert (
-        await get(client, findings_url(project.id), data.people["viewer"], {"status": "new"})
+        await get(
+            client,
+            findings_url(project.id),
+            viewer,
+            {"status": "new", "include_secondary": "true"},
+        )
     ).json()["items"] == []
+    detail = (await get(client, f"{findings_url(project.id)}/{items[0]['id']}", viewer)).json()
+    assert (detail["secondary_source"], detail["gate_baseline_source"]) == (True, "self_scan")
