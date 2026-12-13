@@ -32,11 +32,11 @@ function HomepageHero(): ReactNode {
             to="/docs/quickstart"
           >
             <Translate id="homepage.hero.cta.quickstart">
-              Quickstart — 5 min
+              Quickstart in 5 minutes
             </Translate>
           </Link>
           <Link
-            className="button button--secondary button--lg"
+            className="button button--outline button--secondary button--lg"
             href="https://bomlens.github.io/bomlens-portal/demo/"
           >
             <Translate id="homepage.hero.cta.demo">Try the demo</Translate>

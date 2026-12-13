@@ -1,49 +1,250 @@
 /**
  * BomLens Portal: Docusaurus theme overrides.
  *
- * Color tokens echo the in-app design system:
- *   primary  #0f172a  (deep navy)
- *   risk:
- *     critical #dc2626   high #ea580c   medium #ca8a04
- *     low      #0891b2   info #71717a
+ * Values come from the BomLens design tokens, injected into <head> by
+ * plugins/bomlens-tokens.ts from the copy the app pins. The layout follows
+ * the BomLens documentation site: white canvas, hairline borders, quiet
+ * sidebar, no thick accent bar on one side of a box, red only for danger.
+ * Token values are HSL or RGB triples, so they are wrapped in hsl() or rgb().
  */
 
-:root {
-  --ifm-color-primary: #0f172a;
-  --ifm-color-primary-dark: #0b1220;
-  --ifm-color-primary-darker: #0a1020;
-  --ifm-color-primary-darkest: #07101c;
-  --ifm-color-primary-light: #1e293b;
-  --ifm-color-primary-lighter: #334155;
-  --ifm-color-primary-lightest: #475569;
+/* Both selectors: Docusaurus sets its dark values on html[data-theme="dark"],
+   which outranks :root alone. */
+:root,
+html[data-theme="dark"] {
+  --ifm-font-family-base: -apple-system, BlinkMacSystemFont, "Segoe UI",
+    "Noto Sans", "Apple SD Gothic Neo", "Noto Sans KR", Helvetica, Arial,
+    sans-serif;
+  --ifm-font-family-monospace: ui-monospace, SFMono-Regular, Menlo, Consolas,
+    monospace;
+  --ifm-line-height-base: 1.6;
+  --ifm-code-font-size: 90%;
+  --ifm-global-radius: 0.375rem;
+  --ifm-button-border-radius: 0.375rem;
 
-  --ifm-code-font-size: 92%;
-  --ifm-font-family-base:
-    "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --ifm-font-family-monospace:
-    "JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace;
+  --ifm-color-primary: hsl(var(--brand));
+  --ifm-color-primary-dark: hsl(var(--brand-hover));
+  --ifm-color-primary-darker: hsl(var(--brand-hover));
+  --ifm-color-primary-darkest: hsl(var(--brand-hover));
+  --ifm-color-primary-light: hsl(var(--brand));
+  --ifm-color-primary-lighter: hsl(var(--brand));
+  --ifm-color-primary-lightest: hsl(var(--brand));
+  --ifm-link-color: hsl(var(--brand-strong));
 
-  --docusaurus-highlighted-code-line-bg: rgba(15, 23, 42, 0.08);
+  --ifm-background-color: hsl(var(--background));
+  --ifm-background-surface-color: hsl(var(--background));
+  --ifm-font-color-base: hsl(var(--foreground));
+  --ifm-heading-color: hsl(var(--foreground));
+  --ifm-color-content-secondary: hsl(var(--muted-foreground));
+  --ifm-hr-background-color: hsl(var(--border));
+  --ifm-toc-border-color: hsl(var(--border));
+  --ifm-table-border-color: hsl(var(--border));
+  --ifm-table-stripe-background: transparent;
+  --ifm-code-background: hsl(var(--muted));
+  --ifm-card-background-color: hsl(var(--background));
+
+  --ifm-navbar-height: 4rem;
+  --ifm-navbar-background-color: hsl(var(--background));
+  --ifm-navbar-shadow: none;
+  --ifm-navbar-link-color: hsl(var(--foreground));
+  --ifm-navbar-link-hover-color: hsl(var(--brand-strong));
+
+  --ifm-menu-color: hsl(var(--foreground));
+  --ifm-menu-color-active: hsl(var(--foreground));
+  --ifm-menu-color-background-active: hsl(var(--muted));
+  --ifm-menu-color-background-hover: hsl(var(--muted));
+
+  --ifm-footer-background-color: hsl(var(--background));
+  --ifm-footer-color: hsl(var(--muted-foreground));
+  --ifm-footer-link-color: hsl(var(--muted-foreground));
+  --ifm-footer-link-hover-color: hsl(var(--brand-strong));
+  --ifm-footer-title-color: hsl(var(--foreground));
+
+  --docusaurus-highlighted-code-line-bg: hsl(var(--border) / 0.6);
 }
 
-[data-theme="dark"] {
-  --ifm-color-primary: #93c5fd;
-  --ifm-color-primary-dark: #60a5fa;
-  --ifm-color-primary-darker: #3b82f6;
-  --ifm-color-primary-darkest: #2563eb;
-  --ifm-color-primary-light: #bfdbfe;
-  --ifm-color-primary-lighter: #dbeafe;
-  --ifm-color-primary-lightest: #eff6ff;
-
-  --docusaurus-highlighted-code-line-bg: rgba(255, 255, 255, 0.10);
+html[data-theme="dark"] {
+  /* The brand blue is too dark for text on the dark canvas; links and the
+     current-section marks use the lighter brand shade. Filled buttons keep
+     the brand blue with white text in both themes. */
+  --ifm-color-primary: hsl(var(--brand-strong));
+  --ifm-color-primary-dark: hsl(var(--brand-strong));
+  --ifm-color-primary-darker: hsl(var(--brand-strong));
+  --ifm-color-primary-darkest: hsl(var(--brand-strong));
+  --ifm-color-primary-light: hsl(var(--brand-strong));
+  --ifm-color-primary-lighter: hsl(var(--brand-strong));
+  --ifm-color-primary-lightest: hsl(var(--brand-strong));
 }
 
-/* Make admonitions feel a touch denser, in line with the in-app density. */
-.theme-admonition {
-  font-size: 0.95rem;
+/* Navbar: a hairline under the bar instead of a shadow. */
+.navbar {
+  border-bottom: 1px solid hsl(var(--border));
+}
+.navbar__brand {
+  font-weight: 600;
+}
+.navbar__title {
+  font-size: 1.0625rem;
+}
+.navbar__logo {
+  height: 1.75rem;
 }
 
-/* JetBrains Mono for inline code (CVE IDs, hashes, package names). */
+/* Sidebar: the current page is a light tint with bold text, not a coloured
+   fill or coloured text. */
+.menu__link {
+  font-size: 0.9375rem;
+  border-radius: 0.375rem;
+}
+.menu__link--active:not(.menu__link--sublist) {
+  font-weight: 600;
+  background: hsl(var(--muted));
+}
+.menu__link--sublist.menu__link--active,
+.menu__link--sublist.menu__link--active:hover {
+  color: hsl(var(--foreground));
+  background: transparent;
+}
+.theme-doc-sidebar-container {
+  border-right-color: hsl(var(--border)) !important;
+}
+
+/* Body text */
+.markdown a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.markdown h2 {
+  font-size: 1.5rem;
+  font-weight: 600;
+}
+.markdown h3 {
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+.markdown img {
+  border: 1px solid hsl(var(--border));
+  border-radius: 0.5rem;
+}
+
+/* Tables: no vertical rules, 14px text, one hairline per row. */
+.markdown table {
+  font-size: 0.875rem;
+}
+.markdown table thead tr,
+.markdown table tr {
+  border: 0;
+  border-bottom: 1px solid hsl(var(--border));
+  background: transparent;
+}
+.markdown table th,
+.markdown table td {
+  border: 0;
+  padding: 0.75rem 0.75rem 0.75rem 0;
+  background: transparent;
+}
+.markdown table th {
+  font-weight: 600;
+}
+.markdown td:first-child code {
+  white-space: nowrap;
+}
+
+/* Inline code and code blocks sit on the muted surface in both themes. */
 code {
   font-family: var(--ifm-font-family-monospace);
+  border: 0;
+}
+.theme-code-block {
+  --prism-background-color: hsl(var(--muted)) !important;
+  border: 1px solid hsl(var(--border));
+  box-shadow: none;
+}
+
+/* Admonitions: a full 1px border and a tinted background instead of a thick
+   bar on the left. The role tokens carry the tints. */
+.theme-admonition {
+  font-size: 0.95rem;
+  border: 1px solid hsl(var(--border));
+  border-left-width: 1px;
+  border-radius: 0.5rem;
+  box-shadow: none;
+  background: hsl(var(--muted));
+  color: hsl(var(--foreground));
+}
+.theme-admonition-note,
+.theme-admonition-info {
+  background: rgb(var(--role-info-muted));
+  border-color: rgb(var(--role-info-border));
+}
+.theme-admonition-tip {
+  background: rgb(var(--role-success-muted));
+  border-color: rgb(var(--role-success-border));
+}
+.theme-admonition-warning,
+.theme-admonition-caution {
+  background: rgb(var(--role-attention-muted));
+  border-color: rgb(var(--role-attention-border));
+}
+.theme-admonition-danger {
+  background: rgb(var(--role-danger-muted));
+  border-color: rgb(var(--role-danger-border));
+}
+.theme-admonition [class*="admonitionHeading"] {
+  color: hsl(var(--foreground));
+}
+.theme-admonition a {
+  color: hsl(var(--brand-strong));
+  text-decoration-color: currentColor;
+}
+
+/* Table of contents: smaller, muted, the current entry in body colour. */
+.table-of-contents {
+  font-size: 0.8125rem;
+}
+.table-of-contents__link {
+  color: hsl(var(--muted-foreground));
+}
+.table-of-contents__link--active,
+.table-of-contents__link:hover {
+  color: hsl(var(--brand-strong));
+}
+
+/* Breadcrumbs: plain text, no pill around the current page. */
+.breadcrumbs__item--active .breadcrumbs__link {
+  background: transparent;
+  color: hsl(var(--foreground));
+  font-weight: 600;
+}
+
+/* Footer: same canvas as the page, separated by a hairline. */
+.footer {
+  border-top: 1px solid hsl(var(--border));
+  font-size: 0.875rem;
+}
+.footer__title {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+/* Buttons: 6px corners, brand blue with white text for the filled one. */
+.button {
+  font-weight: 600;
+}
+.button--primary {
+  --ifm-button-background-color: hsl(var(--brand));
+  --ifm-button-border-color: hsl(var(--brand));
+  --ifm-button-color: hsl(var(--brand-foreground));
+}
+.button--primary:hover {
+  --ifm-button-background-color: hsl(var(--brand-hover));
+  --ifm-button-border-color: hsl(var(--brand-hover));
+}
+
+/* Focus ring: 2px brand outline, the same in both themes. */
+a:focus-visible,
+button:focus-visible,
+.button:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 2px;
 }
