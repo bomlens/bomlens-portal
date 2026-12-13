@@ -3,7 +3,7 @@
 """
 Redis-backed WebSocket connection registry (W4).
 
-`core.concurrency-scaling-plan-2026-08-22.md` (trusca-internal) §1.7 traced a
+`core.concurrency-scaling-plan-2026-08-22.md` (bomlens-portal-internal) §1.7 traced a
 correctness defect, not a capacity one: the per-user connection cap in
 `api/v1/ws.py` used to live in a plain process-local dict, so whether a given
 user's Nth socket got evicted depended on which uvicorn worker (or which pod)

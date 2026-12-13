@@ -36,7 +36,7 @@ previous run or see a trend. Every run now also lands in a SQLite warehouse
 (`warehouse.db`, default location is this directory) and prints a summary of what
 changed since the previous run. Why not the portal's own Postgres is written up in
 the plan document
-(`~/projects/trusca-internal/docs/self-resource-validation-plan-2026-08-30.md` §6-1):
+(`~/projects/bomlens-portal-internal/docs/self-resource-validation-plan-2026-08-30.md` §6-1):
 the portal's findings retention policy deletes them after 7 days, so it can't be used
 as-is.
 

@@ -20,7 +20,7 @@ Defaults from `tests/load/locust.conf`: **50 users, 5 users/s spawn rate, 10 min
 
 ## Capacity, buffer, and stress: not "10,000 users"
 
-An earlier version of this file called 10,000 concurrent users the load test's "design target". It was not derived from anything. `~/projects/trusca-internal/docs/concurrency-scaling-plan-2026-08-22.md` §0.3 works the number from first principles (developer counts, session rates, burst margin) per deployment tier, and the largest realistic self-hosted tier comes out to **N=250** concurrent portal users, alongside a CI/API-key rate of ~17 requests/second. This file now runs three distinct stages:
+An earlier version of this file called 10,000 concurrent users the load test's "design target". It was not derived from anything. `~/projects/bomlens-portal-internal/docs/concurrency-scaling-plan-2026-08-22.md` §0.3 works the number from first principles (developer counts, session rates, burst margin) per deployment tier, and the largest realistic self-hosted tier comes out to **N=250** concurrent portal users, alongside a CI/API-key rate of ~17 requests/second. This file now runs three distinct stages:
 
 | Stage | Load | Gate |
 |---|---|---|
