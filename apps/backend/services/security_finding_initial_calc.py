@@ -79,6 +79,7 @@ from models import (
 )
 from models.security_finding_vocab import INITIAL_STATUS, RESOLVED_STATUS
 from services import security_finding_judgment as judgment
+from services.security_check_baseline_source import freeze_automatic
 from services.security_check_ingest_service import acquire_judgment_lock
 from services.security_check_units import (
     BaselineRun,
@@ -418,11 +419,15 @@ def calculate_pair(
         return PairResult(skipped=True)
 
     now: datetime = session.execute(select(func.now())).scalar_one()
+    # The source in effect is recorded before the plan reads it: a portal
+    # scan finishing while the plan is built must not leave the findings
+    # judged as the baseline and the gate recorded as secondary.
+    recorded = freeze_automatic(session, project_id, check_type, now)
+    secondary = is_secondary_source(session, project_id, check_type)
     units = _load_units(session, project_id, check_type)
     result = PairResult()
     result.units_created = _keep_unit_rows(session, project_id, check_type, units, now)
     seen = _observations(session, project_id, check_type)
-    secondary = is_secondary_source(session, project_id, check_type)
 
     run_by_id = {run.id: run for item in units.values() for run in item.runs}
     unit_of_run = {run.id: key for key, item in units.items() for run in item.runs}
@@ -535,7 +540,8 @@ def calculate_pair(
         reason=AUDIT_REASON_TRANSITION,
         context=lambda item: plan.context[item.finding_id],
     )
-    recorded = set_flag(session, project_id, check_type, now)
+    # The source was recorded above; this records nothing more.
+    set_flag(session, project_id, check_type, now)
     audit.add(
         "create",
         "security_check_judgment_states",

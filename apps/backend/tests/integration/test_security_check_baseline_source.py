@@ -968,6 +968,57 @@ async def test_the_first_calculation_records_the_source_too(
     assert (body["baseline_source"], body["origin"]) == ("self_scan", "automatic")
 
 
+async def test_a_portal_scan_during_the_first_calculation_does_not_split_the_source(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first calculation records the source before it plans: a portal
+    scan that finishes while the plan is written leaves the gate judged as
+    the baseline and recorded as SARIF, not judged as the baseline and
+    recorded as the portal's scan."""
+    import services.security_finding_initial_calc as initial_calc
+
+    project = world.project
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "false")
+    await asyncio.to_thread(upload, project.id, read(fx.GRYPE_CVE), gate="sca", hours=0)
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    original = initial_calc._write_holds
+    scanned: list[bool] = []
+
+    def scan_finishes_meanwhile(*args: Any, **kwargs: Any) -> Any:
+        with sync_session_scope() as other:
+            other.add(
+                Scan(
+                    project_id=project.id,
+                    kind="source",
+                    status="succeeded",
+                    progress_percent=100,
+                    scan_metadata={},
+                )
+            )
+            other.commit()
+        scanned.append(True)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(initial_calc, "_write_holds", scan_finishes_meanwhile)
+
+    def calculate() -> None:
+        with sync_session_scope() as session:
+            initial_calc.calculate_pair(session, project.id, "sca")
+            session.commit()
+
+    await asyncio.to_thread(calculate)
+    assert scanned == [True]
+    assert statuses(project.id) == {"new"}
+    row = setting(project.id)
+    assert row is not None
+    assert (row.baseline_source, row.baseline_source_origin) == ("sarif_upload", "automatic")
+    [completed] = audits(project.id, reason=initial_calc.AUDIT_REASON_COMPLETED)
+    assert (diff(completed)["baseline_source_recorded"], diff(completed)["secondary_source"]) == (
+        "sarif_upload",
+        False,
+    )
+
+
 async def test_only_package_checks_get_a_recorded_source(world: World) -> None:
     await asyncio.to_thread(upload, world.project.id, read(fx.CHECKOV), gate="iac", hours=0)
     assert setting(world.project.id, "iac") is None
