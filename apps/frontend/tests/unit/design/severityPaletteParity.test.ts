@@ -1,19 +1,19 @@
 /**
- * The severity palette lives in six places, and they must agree.
+ * The severity palette lives in five places, and they must agree.
  *
  * `index.css` is the source, but the same five hexes are restated where the
  * stylesheet cannot reach: the backend paints them into PDF and Excel
- * reports, the design-system reference documents them in two languages, the
- * user guide shows them beside the CVSS bands, and the docs site's theme
- * header records them. When Low moved from blue to cyan in 2026-11, each of
+ * reports, the design-system reference documents them in two languages, and
+ * the user guide shows them beside the CVSS bands. (The docs site's theme
+ * header used to restate them too; it now reads the shared BomLens tokens and
+ * holds no severity colours.) When Low moved from blue to cyan in 2026-11, each of
  * those was a separate edit that nothing tied together; a report printed in
  * the old blue would have been green everywhere (CLAUDE.md hardening rule 2).
  *
  * Every copy is read from its named definition, not found by searching for a
  * hex: the `--risk-X` declaration in the `:root` block, the `_SEVERITY_COLOR`
  * dict in `report_service.py`, the `--risk-X` rows of the design-system
- * tables, the severity rows of the user-guide table, and the `risk:` lines of
- * the `custom.css` header. Searching for a hex would pass whenever the value
+ * tables, and the severity rows of the user-guide table. Searching for a hex would pass whenever the value
  * appears anywhere, which is the failure this exists to catch.
  */
 import * as fs from "node:fs";
@@ -90,20 +90,6 @@ function fromUserGuide(rel: string): Palette {
   return out;
 }
 
-/** The `risk:` lines of the docs-site theme header comment. */
-function fromDocsTheme(): Palette {
-  const css = read("docs-site/src/css/custom.css");
-  const header = /^\/\*\*([\s\S]*?)\*\//.exec(css);
-  if (!header) throw new Error("custom.css lost its header comment");
-  const risk = header[1].slice(header[1].indexOf("risk:"));
-  const out: Palette = {};
-  for (const name of SEVERITIES) {
-    const m = new RegExp(`\\b${name}\\s+(${HEX})`).exec(risk);
-    if (m) out[name] = m[1].toLowerCase();
-  }
-  return out;
-}
-
 const SOURCES: Array<[string, () => Palette]> = [
   ["report_service.py _SEVERITY_COLOR", fromReportService],
   [
@@ -128,7 +114,6 @@ const SOURCES: Array<[string, () => Palette]> = [
         "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/user-guide/vulnerabilities.md",
       ),
   ],
-  ["docs-site custom.css header", fromDocsTheme],
 ];
 
 describe("severity palette parity", () => {
@@ -150,7 +135,7 @@ describe("severity palette parity", () => {
 
   it("states Low as the 2026-11 cyan in every copy", () => {
     // Named on its own because Low is the value that moved. A test that only
-    // compared the copies with each other would pass if all six reverted.
+    // compared the copies with each other would pass if all five reverted.
     expect(source.low).toBe("#0891b2");
     for (const [, load] of SOURCES) expect(load().low).toBe("#0891b2");
   });
