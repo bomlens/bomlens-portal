@@ -289,6 +289,28 @@ describe("status view", () => {
     );
   });
 
+  it("puts the reported run time on a line of its own", async () => {
+    // Inline after the label, the time's first word joined the label's line
+    // or not depending on how wide that time's digits were, so the row height
+    // and column width changed with the clock and the visual gate failed at
+    // some times of day. jsdom has no layout, so the shape is asserted.
+    tab("developer");
+    await screen.findByTestId("devsecops-gates");
+    const line = screen.getByTestId("devsecops-reported-time-sast");
+    expect(line).toHaveTextContent(/^Reported run:/);
+    const time = line.querySelector("time");
+    expect(time?.getAttribute("dateTime")).toBe("2026-12-01T00:00:00Z");
+    expect(time?.parentElement).toBe(line);
+    // Nothing but the label sits beside the time.
+    expect(
+      Array.from(line.childNodes)
+        .filter((node) => node !== time)
+        .map((node) => node.textContent)
+        .join(""),
+    ).toBe("Reported run:");
+    expect(time).toHaveClass("block", "whitespace-nowrap", "tabular-nums");
+  });
+
   it("places 30-day runs on the pipeline stages", async () => {
     tab("developer");
     await screen.findByTestId("devsecops-stages");

@@ -275,10 +275,22 @@ function GateRow({
         {run ? (
           <>
             <RelativeTime value={run.received_at} />
+            {/* The reported time gets a line of its own, never wraps and
+                uses equal-width digits. Left inline after the label, the
+                browser put its first word on the label's line or not
+                depending on how wide the digits of that time were, so the
+                row's height and the column's width followed the clock. */}
             {run.executed_at ? (
-              <span className="block text-muted-foreground">
-                {t("table.reported_time")}{" "}
-                <RelativeTime value={run.executed_at} display="absolute" />
+              <span
+                className="block text-muted-foreground"
+                data-testid={`devsecops-reported-time-${gate.check_type}`}
+              >
+                {t("table.reported_time")}
+                <RelativeTime
+                  value={run.executed_at}
+                  display="absolute"
+                  className="block whitespace-nowrap tabular-nums"
+                />
               </span>
             ) : null}
           </>
