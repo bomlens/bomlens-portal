@@ -20,12 +20,13 @@
 # `<compose-project-name>_default`, and the project name is the checkout
 # directory's basename, which is not the same on every machine this gets
 # cloned onto. Find yours with `docker network ls` (look for the one the dev
-# stack's containers are on) and export LOAD_NETWORK before bringing this up
-# if it is not the default below.
+# stack's containers are on) and export LOAD_NETWORK before bringing this up.
+# There is no default: a guessed name fails later and less clearly.
 #
 # Usage (see tests/load/README.md for the full runbook):
 #   docker-compose -f docker-compose.dev.yml up -d          # the app stack first
-#   LOAD_NETWORK=<your-network> docker-compose -f docker-compose.load.yml up -d locust-master
+#   export LOAD_NETWORK=<your-network>
+#   docker-compose -f docker-compose.load.yml up -d locust-master
 #   docker-compose -f docker-compose.load.yml up -d --scale locust-worker=4 locust-worker
 #   open http://localhost:8089
 #
@@ -71,5 +72,5 @@ services:
 
 networks:
   default:
-    name: ${LOAD_NETWORK:-trustedoss-portal_default}
+    name: ${LOAD_NETWORK:?set LOAD_NETWORK to the dev stack network, see docker network ls}
     external: true

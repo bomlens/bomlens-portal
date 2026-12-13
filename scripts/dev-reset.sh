@@ -32,7 +32,11 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 COMPOSE_FILE="docker-compose.dev.yml"
-PROJECT_LABEL="com.docker.compose.project=trustedoss-portal"
+# The project name docker-compose derives (COMPOSE_PROJECT_NAME, else the
+# checkout directory), so the prune below matches the volumes `down -v` left.
+# shellcheck source=scripts/lib/engine_env.sh
+source "$ROOT_DIR/scripts/lib/engine_env.sh"
+PROJECT_LABEL="com.docker.compose.project=$(engine_project_name)"
 
 REBUILD_WORKER=0
 SEED=0

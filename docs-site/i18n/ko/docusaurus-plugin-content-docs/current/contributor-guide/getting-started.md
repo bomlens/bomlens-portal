@@ -117,7 +117,7 @@ make dev-reset                   # 대화형: 볼륨 삭제 후 스택 재생성
 make dev-reset-rebuild           # 볼륨 삭제 + worker 재빌드 + e2e 사용자 시드
 ```
 
-`scripts/dev-reset.sh`는 프로젝트 범위입니다 — `com.docker.compose.project=trustedoss-portal` 라벨이 붙은 볼륨만 prune 하므로 동일 호스트의 다른 Compose 프로젝트는 영향받지 않습니다. CI에서는 `--no-prompt`로 확인 프롬프트를 건너뛸 수 있습니다.
+`scripts/dev-reset.sh`는 프로젝트 범위입니다. 이 체크아웃의 compose 프로젝트(`COMPOSE_PROJECT_NAME`, 비어 있으면 체크아웃 디렉터리 이름) 라벨이 붙은 볼륨만 prune 하므로 동일 호스트의 다른 Compose 프로젝트는 영향받지 않습니다. CI에서는 `--no-prompt`로 확인 프롬프트를 건너뛸 수 있습니다.
 
 ## 테스트 실행
 
