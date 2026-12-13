@@ -306,13 +306,24 @@ async def test_the_tracker_call_runs_off_the_event_loop(
     )
     loop_thread = threading.current_thread()
     seen: list[threading.Thread] = []
+    guarded: list[threading.Thread] = []
 
     def _fake_fetch(**kwargs: object) -> TicketStatusResult:
         seen.append(threading.current_thread())
         return TicketStatusResult(status_name="Done", resolved=True)
 
-    monkeypatch.setattr("services.ticket_status_service.fetch_ticket_status", _fake_fetch)
+    from core.url_guard import validate_http_url
 
-    await refresh_ticket_status(session, finding_id=fx.finding_id, actor=fx.actor)
-    assert len(seen) == 1
+    def _guard(url: str) -> str:
+        # The guard resolves the host name, which blocks as well.
+        guarded.append(threading.current_thread())
+        return validate_http_url(url)
+
+    monkeypatch.setattr("services.ticket_status_service.fetch_ticket_status", _fake_fetch)
+    monkeypatch.setattr("services.ticket_status_service.validate_http_url", _guard)
+
+    result = await refresh_ticket_status(session, finding_id=fx.finding_id, actor=fx.actor)
+    assert result.ticket_status == "Done"
+    assert len(seen) == 1 and len(guarded) == 1
     assert seen[0] is not loop_thread
+    assert guarded[0] is not loop_thread

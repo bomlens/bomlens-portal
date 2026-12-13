@@ -154,7 +154,9 @@ async def check_ticket(
     writes the answer afterwards.
     """
     try:
-        normalized_url = validate_http_url(ticket_url)
+        # The guard resolves the host (``getaddrinfo`` blocks); off the event
+        # loop, as the tracker call below.
+        normalized_url = await asyncio.to_thread(validate_http_url, ticket_url)
     except TicketUrlValidationError as exc:
         log.warning("ticket_status_url_rejected", finding_id=log_id, reason=str(exc))
         return TicketCheck(None, None, "ticket_url is not reachable from this deployment")
