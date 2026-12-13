@@ -469,13 +469,14 @@ async def set_source(
             check_type,
             timeout_seconds=security_finding_api_lock_timeout_seconds(),
         )
-        # FOR SHARE: holds off archiving, which updates the row, without
-        # queueing behind other readers of the project.
+        # FOR NO KEY UPDATE: holds off archiving, which updates the row, and
+        # leaves the FOR KEY SHARE that inserts referencing the project take
+        # (an upload's run row, a scan) free, which FOR UPDATE would block.
         archived_at = (
             await session.execute(
                 select(Project.archived_at)
                 .where(Project.id == project.id)
-                .with_for_update(read=True)
+                .with_for_update(key_share=True)
             )
         ).scalar_one()
         if archived_at is not None:

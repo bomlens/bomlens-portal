@@ -1078,37 +1078,63 @@ async def test_a_notification_failure_leaves_the_change(
 # ---------------------------------------------------------------------------
 
 
-async def test_a_change_does_not_wait_for_readers_of_the_project(
-    client: AsyncClient, world: World, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("held", "expected"),
+    [
+        # What an insert referencing the project takes: FOR UPDATE would wait.
+        ("key_share", 200),
+        # Archiving, an UPDATE of the row, and a share lock both conflict.
+        ("update", 503),
+        ("share", 503),
+    ],
+)
+async def test_the_project_row_is_held_for_no_key_update(
+    client: AsyncClient,
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+    held: str,
+    expected: int,
 ) -> None:
-    """The project row is held FOR SHARE: another reader's share lock does
-    not block it, and archiving (an UPDATE) still waits for it."""
+    """Security review decision 3: the project row is locked FOR NO KEY
+    UPDATE. Another transaction holds the row in each mode while the change
+    runs; the change waits only where the modes conflict (503 once the
+    lock timeout passes)."""
     monkeypatch.setattr(
         "services.security_check_baseline_source.security_finding_api_lock_timeout_seconds",
         lambda: 1,
     )
     project = world.project
-    held = threading.Event()
+    hold = threading.Event()
     release = threading.Event()
 
-    def share_project() -> None:
+    def hold_project() -> None:
         with sync_session_scope() as session:
-            session.execute(
-                select(Project.id).where(Project.id == project.id).with_for_update(read=True)
-            )
-            held.set()
+            if held == "update":
+                session.execute(
+                    update(Project).where(Project.id == project.id).values(name=Project.name)
+                )
+            else:
+                session.execute(
+                    select(Project.id)
+                    .where(Project.id == project.id)
+                    .with_for_update(read=True, key_share=held == "key_share")
+                )
+            hold.set()
             release.wait(timeout=30)
             session.rollback()
 
-    thread = threading.Thread(target=share_project)
+    thread = threading.Thread(target=hold_project)
     thread.start()
     try:
-        assert held.wait(timeout=10)
+        assert hold.wait(timeout=10)
         response = await put(client, world.people["group_admin"], project.id, "sarif_upload")
     finally:
         release.set()
         thread.join(timeout=30)
-    assert response.status_code == 200, response.text
+    assert response.status_code == expected, response.text
+    if expected == 503:
+        assert response.json()["type"].endswith("security-check-busy")
+        assert setting(project.id) is None
 
 
 async def test_changes_are_rate_limited_per_person(

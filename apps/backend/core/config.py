@@ -2711,13 +2711,16 @@ def security_finding_api_lock_timeout_seconds() -> int:
 
 def security_finding_mutation_rate_limit() -> str:
     """``SECURITY_FINDING_MUTATION_RATE_LIMIT``: slowapi limit per person on the
-    routes that change findings (status, bulk status, assignment).
+    routes that change findings (status, bulk status, assignment), the
+    transition approval requests and decisions, and the baseline source change
+    of the SCA and container checks: one budget per person across all of them.
 
     Each such request waits for the judgment lock for up to
     :func:`security_finding_api_lock_timeout_seconds` while an upload is
-    judged, holding a pooled database connection as it waits. The limit keeps
-    one person's retries from holding many connections at once. Keyed per
-    actor via ``_authenticated_user_key``. Read at call time (rule #11).
+    judged, holding a pooled database connection as it waits, and a baseline
+    source change may rewrite the state of every finding of the check. The
+    limit keeps one person's retries from holding many connections at once.
+    Keyed per actor via ``_authenticated_user_key``. Read at call time (rule #11).
     """
     return os.getenv("SECURITY_FINDING_MUTATION_RATE_LIMIT", "30/minute")
 
