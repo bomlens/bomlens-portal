@@ -1,5 +1,5 @@
 .features {
-  padding: 4rem 0 5rem;
+  padding: 3.5rem 0 4rem;
   background: var(--ifm-background-color);
 }
 
@@ -10,15 +10,15 @@
 
 .sectionHeader h2 {
   margin: 0 0 0.5rem;
-  font-size: 2rem;
-  font-weight: 700;
+  font-size: 1.5rem;
+  font-weight: 600;
   letter-spacing: -0.01em;
 }
 
 .sectionHeader p {
   margin: 0;
-  color: var(--ifm-color-emphasis-700);
-  font-size: 1.05rem;
+  color: hsl(var(--muted-foreground));
+  font-size: 1rem;
   line-height: 1.6;
 }
 
@@ -32,63 +32,52 @@
   flex-direction: column;
   width: 100%;
   padding: 1.5rem;
-  border: 1px solid var(--ifm-color-emphasis-200);
-  border-radius: 8px;
-  background: var(--ifm-background-surface-color);
+  border: 1px solid hsl(var(--border));
+  border-radius: 0.5rem;
+  background: hsl(var(--background));
   text-decoration: none;
   color: inherit;
   transition:
-    border-color 120ms ease,
-    transform 120ms ease,
-    box-shadow 120ms ease;
+    border-color 150ms ease,
+    background-color 150ms ease;
 }
 
 .featureCard:hover,
 .featureCard:focus-visible {
-  border-color: var(--ifm-color-primary);
+  border-color: hsl(var(--brand-strong));
+  background: hsl(var(--muted));
   text-decoration: none;
   color: inherit;
-  transform: translateY(-2px);
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
 }
 
 .featureAudience {
   display: inline-block;
   margin: 0 0 0.5rem;
-  font-family: var(--ifm-font-family-monospace);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 600;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--ifm-color-emphasis-600);
+  color: hsl(var(--muted-foreground));
 }
 
 .featureTitle {
   margin: 0 0 0.5rem;
-  font-size: 1.15rem;
+  font-size: 1rem;
   font-weight: 600;
-  color: var(--ifm-color-primary);
-}
-
-[data-theme="dark"] .featureTitle {
-  color: var(--ifm-color-primary-lightest);
+  color: hsl(var(--foreground));
 }
 
 .featureDesc {
   flex: 1;
   margin: 0 0 1rem;
-  font-size: 0.95rem;
-  line-height: 1.55;
-  color: var(--ifm-color-emphasis-800);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: hsl(var(--muted-foreground));
+  word-break: keep-all;
 }
 
 .featureLink {
   font-size: 0.875rem;
   font-weight: 600;
-  color: var(--ifm-color-primary);
-  font-family: var(--ifm-font-family-monospace);
-}
-
-[data-theme="dark"] .featureLink {
-  color: var(--ifm-color-primary-lightest);
+  color: hsl(var(--brand-strong));
 }

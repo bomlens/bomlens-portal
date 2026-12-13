@@ -12,7 +12,7 @@
     "message": "오픈소스 SCA와 보안 현황 관리: 의존성, 파이프라인 결과, 증적을 한곳에서. 사용자 수에 따른 라이선스 비용은 없습니다."
   },
   "homepage.hero.cta.quickstart": {
-    "message": "Quickstart — 5분"
+    "message": "5분 빠른 시작"
   },
   "homepage.hero.cta.demo": {
     "message": "데모 둘러보기"

@@ -1,10 +1,10 @@
 /**
- * Product screenshot showcase — shares the landing design system:
- *   deep navy primary, card hover transform/shadow, light/dark aware.
+ * Product screenshot showcase, in the style of the landing page: hairline
+ * frames, no lift or shadow on hover. Colours come from the BomLens tokens.
  */
 
 .showcase {
-  padding: 0 0 5rem;
+  padding: 0 0 4rem;
   background: var(--ifm-background-color);
 }
 
@@ -15,15 +15,15 @@
 
 .sectionHeader h2 {
   margin: 0 0 0.5rem;
-  font-size: 2rem;
-  font-weight: 700;
+  font-size: 1.5rem;
+  font-weight: 600;
   letter-spacing: -0.01em;
 }
 
 .sectionHeader p {
   margin: 0;
-  color: var(--ifm-color-emphasis-700);
-  font-size: 1.05rem;
+  color: hsl(var(--muted-foreground));
+  font-size: 1rem;
   line-height: 1.6;
 }
 
@@ -41,26 +41,15 @@
 
 .frame {
   overflow: hidden;
-  border: 1px solid var(--ifm-color-emphasis-200);
-  border-radius: 8px;
-  background: var(--ifm-background-surface-color);
-  transition:
-    border-color 120ms ease,
-    transform 120ms ease,
-    box-shadow 120ms ease;
+  border: 1px solid hsl(var(--border));
+  border-radius: 0.5rem;
+  background: hsl(var(--background));
+  transition: border-color 150ms ease;
 }
 
 .frame:hover,
 .frame:focus-within {
-  border-color: var(--ifm-color-primary);
-  transform: translateY(-2px);
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
-}
-
-[data-theme="dark"] .frame:hover,
-[data-theme="dark"] .frame:focus-within {
-  border-color: var(--ifm-color-primary-lightest);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  border-color: hsl(var(--brand-strong));
 }
 
 .image {
@@ -78,8 +67,7 @@
   margin: 0.75rem 0 0;
   font-size: 0.875rem;
   line-height: 1.5;
-  color: var(--ifm-color-emphasis-700);
-  font-family: var(--ifm-font-family-monospace);
+  color: hsl(var(--muted-foreground));
 }
 
 @media (max-width: 996px) {

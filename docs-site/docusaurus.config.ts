@@ -5,6 +5,7 @@
 // GitHub Pages at https://bomlens.github.io/bomlens-portal/.
 
 import { themes as prismThemes } from "prism-react-renderer";
+import bomlensTokensPlugin from "./plugins/bomlens-tokens";
 import type { Config } from "@docusaurus/types";
 import type * as Preset from "@docusaurus/preset-classic";
 
@@ -86,9 +87,8 @@ const config: Config = {
           },
         ],
         theme: {
-          // Match the site's primary (dark navy, enterprise style) so the
-          // Redoc panel does not look bolted on.
-          primaryColor: "#0f172a",
+          // The BomLens brand blue, the site's primary in the light theme.
+          primaryColor: "#1d4ed8",
         },
       },
     ],
@@ -153,7 +153,7 @@ const config: Config = {
       ],
     },
     footer: {
-      style: "dark",
+      style: "light",
       links: [
         {
           title: "Docs",
@@ -200,7 +200,7 @@ const config: Config = {
     },
     prism: {
       theme: prismThemes.github,
-      darkTheme: prismThemes.dracula,
+      darkTheme: prismThemes.oneDark,
       additionalLanguages: [
         "bash",
         "yaml",
@@ -232,6 +232,8 @@ const config: Config = {
     ],
     "@docusaurus/theme-mermaid",
   ],
+
+  plugins: [bomlensTokensPlugin],
 };
 
 export default config;
