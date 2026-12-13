@@ -14,9 +14,24 @@ import { api } from "@/lib/api";
 
 export type TransitionApprovalState = "pending" | "approved" | "rejected";
 
+/** Which subject a request names; exactly one of the four ids is set. */
+export type ApprovalSubjectKind =
+  | "sca_finding"
+  | "security_finding"
+  | "hold"
+  | "exception";
+
 export interface TransitionApprovalOut {
   id: string;
-  finding_id: string;
+  subject_kind: ApprovalSubjectKind;
+  /** The SCA finding. Null for the other kinds. */
+  finding_id: string | null;
+  security_finding_id: string | null;
+  hold_id: string | null;
+  exception_id: string | null;
+  /** Null only for an exception that is a group rule. */
+  project_id: string | null;
+  /** The subject's group as it is now, not when the request was opened. */
   team_id: string;
   target_status: string;
   justification: string;
@@ -88,6 +103,11 @@ export const APPROVAL_FAILURE_REASONS = [
   "already_open",
   "already_decided",
   "not_found",
+  "baseline_key_holder",
+  "subject_state",
+  "note_required",
+  "subject_busy",
+  "apply_unavailable",
 ] as const;
 
 export type ApprovalFailureReason = (typeof APPROVAL_FAILURE_REASONS)[number];

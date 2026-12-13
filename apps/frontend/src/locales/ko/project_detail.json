@@ -818,7 +818,12 @@
         "approval_failed_not_found": "더 이상 볼 수 없는 항목입니다.",
         "approval_failed_self_decision": "직접 요청한 건이라 다른 사람이 동의해야 합니다.",
         "approval_failed_not_team_admin": "이 변경을 요청할 권한이 없습니다.",
-        "approval_failed_already_decided": "이미 결정이 끝난 요청입니다."
+        "approval_failed_already_decided": "이미 결정이 끝난 요청입니다.",
+        "approval_failed_baseline_key_holder": "이 항목의 근거 키를 지정했거나 발급한 사람이라 다른 사람이 동의해야 합니다.",
+        "approval_failed_subject_state": "이 항목은 지금 상태에서 동의를 요청할 수 없습니다.",
+        "approval_failed_note_required": "사유를 적어야 합니다.",
+        "approval_failed_subject_busy": "결과를 처리하는 중입니다. 잠시 뒤에 다시 시도하세요.",
+        "approval_failed_apply_unavailable": "이 변경은 아직 동의할 수 없습니다."
       },
       "copy_cve": "CVE 식별자",
       "copy_vector": "CVSS 벡터",

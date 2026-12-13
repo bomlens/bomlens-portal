@@ -13,28 +13,84 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field, model_validator
+
+from models.transition_approval import (
+    TRANSITION_APPROVAL_SUBJECT_COLUMNS,
+    TRANSITION_APPROVAL_TARGET_STATUSES,
+    ApprovalSubjectKind,
+)
 
 #: The shortest justification a request may carry. Matches the bar the direct
 #: VEX transitions already hold callers to, so routing through an approval is
 #: not a way to record a thinner reason.
 MIN_JUSTIFICATION_LEN = 10
 
+#: The longest justification or decision note accepted. A reason a reviewer
+#: reads is a paragraph or two; the bound keeps the queue and the audit diff,
+#: which copies the text, from carrying documents.
+MAX_TEXT_LEN = 4000
+
 
 class TransitionApprovalRequestIn(BaseModel):
-    """Ask for a finding to move into a status that needs a second person."""
+    """Ask for a change that needs a second person, on exactly one subject.
 
-    finding_id: uuid.UUID
+    ``finding_id`` names an SCA finding, as it always has. The other three
+    subjects (a security finding, a hold, an exception) are part of the
+    findings workflow and answer 404 while it is switched off.
+    """
+
+    finding_id: uuid.UUID | None = Field(default=None, description="An SCA finding.")
+    security_finding_id: uuid.UUID | None = Field(
+        default=None, description="A finding of a security check gate."
+    )
+    hold_id: uuid.UUID | None = Field(
+        default=None, description="A batch of resolutions held for a person."
+    )
+    exception_id: uuid.UUID | None = Field(default=None, description="A finding exception.")
     target_status: str = Field(
-        description="The status being asked for. Must be one the policy names."
+        description=(
+            "What is being asked for. For a finding, a status the policy names; "
+            "for a hold, ``fixed``; for an exception, ``approved``."
+        )
     )
     justification: str = Field(
         min_length=MIN_JUSTIFICATION_LEN,
+        max_length=MAX_TEXT_LEN,
         description=(
             "Why the change is being asked for. Required, and required to be "
             "substantive: the approver has nothing else to judge."
         ),
     )
+
+    @model_validator(mode="after")
+    def _one_subject(self) -> TransitionApprovalRequestIn:
+        named = [
+            kind
+            for kind, column in TRANSITION_APPROVAL_SUBJECT_COLUMNS.items()
+            if getattr(self, column) is not None
+        ]
+        if len(named) != 1:
+            raise ValueError(
+                "name exactly one of finding_id, security_finding_id, hold_id, exception_id"
+            )
+        kind = named[0]
+        # An SCA target is checked against the transition matrix after the
+        # existence check, as before; the other kinds have a fixed vocabulary.
+        if kind != "sca_finding" and (
+            self.target_status not in TRANSITION_APPROVAL_TARGET_STATUSES[kind]
+        ):
+            allowed = ", ".join(TRANSITION_APPROVAL_TARGET_STATUSES[kind])
+            raise ValueError(f"target_status for a {kind} request must be one of: {allowed}")
+        return self
+
+    @property
+    def subject(self) -> tuple[ApprovalSubjectKind, uuid.UUID]:
+        for kind, column in TRANSITION_APPROVAL_SUBJECT_COLUMNS.items():
+            value = getattr(self, column)
+            if value is not None:
+                return kind, value  # type: ignore[return-value]
+        raise AssertionError("validated to name one subject")
 
 
 class TransitionApprovalDecisionIn(BaseModel):
@@ -43,15 +99,29 @@ class TransitionApprovalDecisionIn(BaseModel):
     approve: bool
     note: str | None = Field(
         default=None,
+        max_length=MAX_TEXT_LEN,
         description="Optional reasoning. Kept whether the answer was yes or no.",
     )
 
 
 class TransitionApprovalOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
+    """One request. ``subject_kind`` says which of the four subject ids is set.
+
+    ``team_id`` is the group of the subject as it is now (the project's group,
+    or an exception's own group), not the group recorded when the request was
+    opened. The SCA fields keep their names; ``finding_id`` is null for the
+    other kinds.
+    """
 
     id: uuid.UUID
-    finding_id: uuid.UUID
+    subject_kind: ApprovalSubjectKind
+    finding_id: uuid.UUID | None
+    security_finding_id: uuid.UUID | None
+    hold_id: uuid.UUID | None
+    exception_id: uuid.UUID | None
+    project_id: uuid.UUID | None = Field(
+        description="The subject's project. Null for an exception that is a group rule."
+    )
     team_id: uuid.UUID
     target_status: str
     justification: str
@@ -61,6 +131,37 @@ class TransitionApprovalOut(BaseModel):
     decision_note: str | None
     decided_at: datetime | None
     created_at: datetime
+
+    @classmethod
+    def from_view(
+        cls,
+        row: object,
+        *,
+        kind: ApprovalSubjectKind,
+        group_id: uuid.UUID,
+        project_id: uuid.UUID | None,
+    ) -> TransitionApprovalOut:
+        names = (
+            "id",
+            "finding_id",
+            "security_finding_id",
+            "hold_id",
+            "exception_id",
+            "target_status",
+            "justification",
+            "requested_by_user_id",
+            "state",
+            "decided_by_user_id",
+            "decision_note",
+            "decided_at",
+            "created_at",
+        )
+        return cls(
+            **{name: getattr(row, name) for name in names},
+            subject_kind=kind,
+            team_id=group_id,
+            project_id=project_id,
+        )
 
 
 class TransitionApprovalListOut(BaseModel):

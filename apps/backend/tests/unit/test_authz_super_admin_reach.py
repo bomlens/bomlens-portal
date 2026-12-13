@@ -172,7 +172,9 @@ _ALLOWED: dict[tuple[str, str], str] = {
     ("services/project_service.py", "list_projects"): "empty-membership early exit",
     ("services/scan_service.py", "list_scans_for_actor"): "empty-membership early exit",
     ("services/dashboard_service.py", "_accessible_project_ids"): "empty-membership early exit",
-    ("api/v1/transition_approvals.py", "list_pending_endpoint"): "selects the shared reach",
+    ("services/finding_approval_service.py", "list_pending"): (
+        "empty-membership early exit; selects the shared reach"
+    ),
 }
 
 _SUPER = "super_admin"

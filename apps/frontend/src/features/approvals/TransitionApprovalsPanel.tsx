@@ -65,7 +65,12 @@ export function TransitionApprovalsPanel({
       </Alert>
     );
   }
-  const items = query.data?.items ?? [];
+  // SCA requests only. The other kinds (security findings, holds,
+  // exceptions) come with the findings workflow, which is switched off until
+  // their screen ships; this panel's wording is about moving a finding.
+  const items = (query.data?.items ?? []).filter(
+    (item) => item.subject_kind === "sca_finding",
+  );
   if (items.length === 0) return null;
 
   const onDecide = (approvalId: string, approve: boolean) => {

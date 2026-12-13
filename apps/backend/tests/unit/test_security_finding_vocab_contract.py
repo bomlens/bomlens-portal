@@ -22,7 +22,13 @@ from models import Base
 from models import security_check_vocab as check_vocab
 from models import security_finding_vocab as vocab
 from models.scan import VULN_FINDING_STATUS_VALUES
-from models.transition_approval import TRANSITION_APPROVAL_NEW_SUBJECT_COLUMNS
+from models.transition_approval import (
+    TRANSITION_APPROVAL_NEW_SUBJECT_COLUMNS,
+    TRANSITION_APPROVAL_SUBJECT_COLUMNS,
+    TRANSITION_APPROVAL_TARGET_STATUSES,
+    ApprovalSubjectKind,
+    target_status_check_sql,
+)
 
 _MIGRATION_PATH = (
     Path(__file__).resolve().parents[2]
@@ -152,3 +158,48 @@ def test_approval_subject_columns_match_the_migration() -> None:
     model_indexes = {i.name for i in Base.metadata.tables["transition_approvals"].indexes}
     for column in TRANSITION_APPROVAL_NEW_SUBJECT_COLUMNS:
         assert f"uq_transition_approvals_open_{column.removesuffix('_id')}" in model_indexes
+
+
+# ---------------------------------------------------------------------------
+# 0106: target status per subject kind
+# ---------------------------------------------------------------------------
+
+_MIGRATION_0106 = _MIGRATION_PATH.with_name("0106_transition_approval_target_status.py")
+
+
+def _load_0106() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("transition_approval_0106", _MIGRATION_0106)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_subject_kinds_are_one_vocabulary() -> None:
+    """The Literal the services type with and the column map name the same kinds."""
+    import typing
+
+    assert set(typing.get_args(ApprovalSubjectKind)) == set(TRANSITION_APPROVAL_SUBJECT_COLUMNS)
+    assert set(TRANSITION_APPROVAL_TARGET_STATUSES) == set(TRANSITION_APPROVAL_SUBJECT_COLUMNS)
+    assert set(TRANSITION_APPROVAL_NEW_SUBJECT_COLUMNS) == (
+        set(TRANSITION_APPROVAL_SUBJECT_COLUMNS.values()) - {"finding_id"}
+    )
+
+
+def test_target_statuses_match_migration_0106() -> None:
+    migration = _load_0106()
+    by_column = {
+        TRANSITION_APPROVAL_SUBJECT_COLUMNS[kind]: values
+        for kind, values in TRANSITION_APPROVAL_TARGET_STATUSES.items()
+    }
+    assert migration._TARGET_STATUSES == by_column
+    # Both finding layers share the stored status vocabulary (D2-2).
+    assert migration._FINDING_STATUSES == VULN_FINDING_STATUS_VALUES == vocab.FINDING_STATUS_VALUES
+
+
+def test_model_check_matches_migration_0106() -> None:
+    """The model's CHECK text is the migration's, so autogenerate sees no drift."""
+    assert target_status_check_sql() == _load_0106()._check_sql()
+    table = Base.metadata.tables["transition_approvals"]
+    names = {c.name for c in table.constraints}
+    assert "ck_transition_approvals_target_status" in names

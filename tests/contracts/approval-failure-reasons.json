@@ -19,6 +19,11 @@
     "approval_not_required",
     "already_open",
     "already_decided",
-    "not_found"
+    "not_found",
+    "baseline_key_holder",
+    "subject_state",
+    "note_required",
+    "subject_busy",
+    "apply_unavailable"
   ]
 }

@@ -64,6 +64,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session, aliased
 
 from core.config import (
@@ -423,13 +424,38 @@ def claim_run(run_id: uuid.UUID) -> Claim:
 # ---------------------------------------------------------------------------
 
 
+_JUDGMENT_LOCK_SQL = text("SELECT pg_advisory_xact_lock(:class_id, hashtext(:key))")
+
+
+def _judgment_lock_params(project_id: uuid.UUID, check_type: str) -> dict[str, object]:
+    return {"class_id": ADVISORY_LOCK_CLASS, "key": f"{project_id}:{check_type}"}
+
+
 def acquire_judgment_lock(session: Session, project_id: uuid.UUID, check_type: str) -> None:
     """The ``(project_id, check_type)`` lock, held until the transaction ends."""
     _set_lock_timeout(session)
-    session.execute(
-        text("SELECT pg_advisory_xact_lock(:class_id, hashtext(:key))"),
-        {"class_id": ADVISORY_LOCK_CLASS, "key": f"{project_id}:{check_type}"},
+    session.execute(_JUDGMENT_LOCK_SQL, _judgment_lock_params(project_id, check_type))
+
+
+async def acquire_judgment_lock_async(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    check_type: str,
+    *,
+    timeout_seconds: int,
+) -> None:
+    """The same lock for an API request on the async session (plan R5).
+
+    An API that changes the findings layer takes it before reading its rows
+    ``FOR UPDATE``, in the order the ingest takes them, so the two never wait
+    on each other in opposite orders. ``timeout_seconds`` is the caller's:
+    a request should give up long before a worker would. The ``lock_timeout``
+    it sets is transaction-local and also bounds the row locks that follow.
+    """
+    await session.execute(
+        select(func.set_config("lock_timeout", f"{timeout_seconds * 1000}ms", True))
     )
+    await session.execute(_JUDGMENT_LOCK_SQL, _judgment_lock_params(project_id, check_type))
 
 
 def _limits() -> NormalizerLimits:
@@ -770,6 +796,7 @@ __all__ = [
     "OriginalMissing",
     "SarifError",
     "acquire_judgment_lock",
+    "acquire_judgment_lock_async",
     "claim_run",
     "discard_original",
     "fail_run",

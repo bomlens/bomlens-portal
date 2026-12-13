@@ -1217,8 +1217,12 @@ def test_concurrent_runs_of_one_pair_are_judged_one_after_the_other(project) -> 
     for row in judgment_audits(project.id, "security_findings"):
         assert row.diff is not None and row.target_id is not None
         per_finding.setdefault(row.target_id, []).append(row.diff["transition"])
-    expected = ["new", "fixed"] if statuses == {"fixed"} else None
+    # created_at is the transaction's start time, and the run judged second may
+    # have started its transaction first while it waited on the lock, so the
+    # two rows are compared as a set. The final status above fixes the order.
+    expected = ["fixed", "new"] if statuses == {"fixed"} else None
     for finding in gone:
-        assert per_finding.get(str(finding.id)) == expected
+        seen = per_finding.get(str(finding.id))
+        assert (sorted(seen) if seen is not None else None) == expected
     for finding in kept:
         assert per_finding[str(finding.id)] == ["new"]

@@ -96,7 +96,12 @@
       "failed_already_decided": "이미 다른 사람이 결정한 요청입니다.",
       "failed_not_found": "더 이상 볼 수 없는 요청입니다.",
       "failed_already_open": "이 항목에는 이미 대기 중인 요청이 있습니다.",
-      "failed_approval_not_required": "이 상태에는 더 이상 다른 사람의 동의가 필요하지 않습니다."
+      "failed_approval_not_required": "이 상태에는 더 이상 다른 사람의 동의가 필요하지 않습니다.",
+      "failed_baseline_key_holder": "이 보류를 만든 근거 키를 지정했거나 발급한 사람이라 다른 사람이 동의해야 합니다.",
+      "failed_subject_state": "요청 대상의 상태가 바뀌어 더 이상 동의할 수 없습니다.",
+      "failed_note_required": "거절하려면 사유를 적어야 합니다.",
+      "failed_subject_busy": "결과를 처리하는 중입니다. 잠시 뒤에 다시 시도하세요.",
+      "failed_apply_unavailable": "이 종류의 요청은 아직 동의할 수 없습니다. 거절은 할 수 있습니다."
     },
     "request": {
       "title": "이 변경에는 다른 사람의 동의가 필요합니다",

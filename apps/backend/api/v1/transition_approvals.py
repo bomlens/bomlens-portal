@@ -3,6 +3,11 @@
 """
 Transition approvals over HTTP (prefix ``/v1/transition-approvals``).
 
+One queue for every subject a request can name: an SCA finding, and, once the
+findings workflow is switched on, a security finding, a hold or an exception
+(``services.finding_approval_service``). Each item says which in
+``subject_kind``.
+
 Three routes, deliberately separate from the transition endpoint itself. A
 PATCH that silently opened a request instead of doing what it was asked would
 report success for a change that had not happened; here the caller asks for a
@@ -22,16 +27,25 @@ import structlog
 from fastapi import APIRouter, Depends, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.authz import super_admin_group_filter
 from core.db import get_db
 from core.errors import problem_response
 from core.security import CurrentUser, require_role
-from models import TransitionApproval
 from schemas.transition_approval import (
     TransitionApprovalDecisionIn,
     TransitionApprovalListOut,
     TransitionApprovalOut,
     TransitionApprovalRequestIn,
+)
+from services.finding_approval_service import (
+    ApprovalApplyUnavailable,
+    ApprovalKeyHolder,
+    ApprovalNoteRequired,
+    ApprovalSubjectBusy,
+    ApprovalSubjectState,
+    ApprovalView,
+    decide_approval,
+    list_pending,
+    request_approval,
 )
 from services.project_service import ProjectError
 from services.transition_approval_service import (
@@ -42,9 +56,6 @@ from services.transition_approval_service import (
     ApprovalNotRequired,
     ApprovalSelfDecision,
     TransitionApprovalError,
-    decide_and_apply,
-    list_pending_for_teams,
-    request_transition,
 )
 from services.vulnerability_service import VulnerabilityError
 
@@ -61,12 +72,23 @@ _STATUS_FOR: dict[type[Exception], int] = {
     ApprovalAlreadyOpen: status.HTTP_409_CONFLICT,
     ApprovalAlreadyDecided: status.HTTP_409_CONFLICT,
     ApprovalNotRequired: status.HTTP_409_CONFLICT,
+    ApprovalKeyHolder: status.HTTP_403_FORBIDDEN,
+    ApprovalSubjectState: status.HTTP_409_CONFLICT,
+    ApprovalNoteRequired: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    ApprovalSubjectBusy: status.HTTP_503_SERVICE_UNAVAILABLE,
+    ApprovalApplyUnavailable: status.HTTP_501_NOT_IMPLEMENTED,
 }
+
+#: Seconds a client waits before retrying a request refused for the lock.
+_BUSY_RETRY_AFTER_SECONDS = 5
 
 _TITLE_FOR: dict[int, str] = {
     status.HTTP_404_NOT_FOUND: "Not Found",
     status.HTTP_403_FORBIDDEN: "Forbidden",
     status.HTTP_409_CONFLICT: "Conflict",
+    status.HTTP_422_UNPROCESSABLE_CONTENT: "Unprocessable Entity",
+    status.HTTP_501_NOT_IMPLEMENTED: "Not Implemented",
+    status.HTTP_503_SERVICE_UNAVAILABLE: "Service Unavailable",
 }
 
 #: A stable token per failure, carried as a Problem extension.
@@ -84,6 +106,11 @@ _REASON_FOR: dict[type[Exception], str] = {
     ApprovalAlreadyOpen: "already_open",
     ApprovalAlreadyDecided: "already_decided",
     ApprovalNotFound: "not_found",
+    ApprovalKeyHolder: "baseline_key_holder",
+    ApprovalSubjectState: "subject_state",
+    ApprovalNoteRequired: "note_required",
+    ApprovalSubjectBusy: "subject_busy",
+    ApprovalApplyUnavailable: "apply_unavailable",
 }
 
 
@@ -104,7 +131,7 @@ def _problem_for(request: Request, exc: Exception) -> Response:
         )
     code = _STATUS_FOR.get(type(exc), status.HTTP_409_CONFLICT)
     title = _TITLE_FOR.get(code, "Conflict")
-    return problem_response(
+    response = problem_response(
         status_code=code,
         title=title,
         detail=str(exc) or title,
@@ -113,6 +140,15 @@ def _problem_for(request: Request, exc: Exception) -> Response:
         # ApprovalForbidden, and walking the hierarchy would label it with the
         # parent's token and lose the distinction this exists for.
         reason=_REASON_FOR.get(type(exc), "conflict"),
+    )
+    if isinstance(exc, ApprovalSubjectBusy):
+        response.headers["Retry-After"] = str(_BUSY_RETRY_AFTER_SECONDS)
+    return response
+
+
+def _out(view: ApprovalView) -> TransitionApprovalOut:
+    return TransitionApprovalOut.from_view(
+        view.row, kind=view.kind, group_id=view.group_id, project_id=view.project_id
     )
 
 
@@ -130,21 +166,31 @@ def _json(model: TransitionApprovalOut | TransitionApprovalListOut, code: int) -
     status_code=status.HTTP_201_CREATED,
     summary="Ask for a status change that needs a second person",
     responses={
-        201: {"description": "Request recorded. The finding has not moved."},
-        403: {"description": "Caller may not make this transition even with agreement."},
+        201: {"description": "Request recorded. The subject has not changed."},
+        403: {
+            "description": (
+                "Caller may not make this change even with agreement (a hold "
+                "release needs a Group Admin)."
+            )
+        },
         404: {
             "description": (
-                "Finding does not exist, or the caller is not a member of its "
-                "team. Returned in lieu of 403 so membership does not leak."
+                "Subject does not exist, or the caller is not a member of its "
+                "group. Returned in lieu of 403 so membership does not leak. A "
+                "security finding, hold or exception also answers 404 while the "
+                "findings workflow is switched off."
             )
         },
         409: {
             "description": (
                 "The policy does not ask for approval on this status (make the "
-                "change directly), or a request for this finding is already open."
+                "change directly), a request for this subject is already open, "
+                "or the subject is not in a state the request can be opened in "
+                "(``reason``: ``subject_state``)."
             )
         },
         422: {"description": "Transition is not legal from the current status."},
+        503: {"description": "An upload is being judged; retry after ``Retry-After``."},
     },
 )
 async def request_transition_endpoint(
@@ -153,17 +199,19 @@ async def request_transition_endpoint(
     session: AsyncSession = Depends(get_db),
     actor: CurrentUser = Depends(require_role("developer")),
 ) -> Response:
+    kind, subject_id = payload.subject
     try:
-        row = await request_transition(
+        view = await request_approval(
             session,
             actor,
-            finding_id=payload.finding_id,
+            kind=kind,
+            subject_id=subject_id,
             target_status=payload.target_status,
             justification=payload.justification,
         )
     except (TransitionApprovalError, VulnerabilityError, ProjectError) as exc:
         return _problem_for(request, exc)
-    return _json(TransitionApprovalOut.model_validate(row), status.HTTP_201_CREATED)
+    return _json(_out(view), status.HTTP_201_CREATED)
 
 
 @router.post(
@@ -173,18 +221,33 @@ async def request_transition_endpoint(
     responses={
         200: {
             "description": (
-                "Decision recorded. On approval the finding has been "
-                "transitioned, audited like any other status change."
+                "Decision recorded. On approval of an SCA finding request the "
+                "finding has been transitioned, audited like any other status "
+                "change; on approval of an exception the exception is approved."
             )
         },
         403: {
             "description": (
-                "Caller opened this request, or does not administer the team. "
-                "The requester may not decide their own request."
+                "Caller opened this request, does not administer the subject's "
+                "group, asked for the exception, or designated or made the "
+                "baseline key behind the hold."
             )
         },
         404: {"description": "No such request, or it is not the caller's to see."},
-        409: {"description": "The request has already been decided."},
+        409: {
+            "description": (
+                "The request has already been decided, or its subject moved to a "
+                "state it can no longer be approved in."
+            )
+        },
+        422: {"description": "Rejecting an exception needs a note (the reason)."},
+        501: {
+            "description": (
+                "Approving a security finding or hold request is not available "
+                "yet. Rejecting is."
+            )
+        },
+        503: {"description": "An upload is being judged; retry after ``Retry-After``."},
     },
 )
 async def decide_endpoint(
@@ -195,7 +258,7 @@ async def decide_endpoint(
     actor: CurrentUser = Depends(require_role("developer")),
 ) -> Response:
     try:
-        row = await decide_and_apply(
+        view = await decide_approval(
             session,
             actor,
             approval_id=approval_id,
@@ -204,7 +267,7 @@ async def decide_endpoint(
         )
     except (TransitionApprovalError, VulnerabilityError, ProjectError) as exc:
         return _problem_for(request, exc)
-    return _json(TransitionApprovalOut.model_validate(row), status.HTTP_200_OK)
+    return _json(_out(view), status.HTTP_200_OK)
 
 
 @router.get(
@@ -216,20 +279,12 @@ async def list_pending_endpoint(
     session: AsyncSession = Depends(get_db),
     actor: CurrentUser = Depends(require_role("viewer")),
 ) -> Response:
-    """Scoped to the caller's own teams, so the queue never shows another team's work."""
-    # The flag alone, not the derived role, decides who gets the administrator
-    # view here, as it did before; the reach (demo boundary included) comes
-    # from the shared helper.
-    rows = await list_pending_for_teams(
-        session,
-        team_ids=list(actor.team_ids),
-        super_admin_reach=(
-            super_admin_group_filter(actor, TransitionApproval.team_id)
-            if actor.is_superuser
-            else None
-        ),
-    )
-    items = [TransitionApprovalOut.model_validate(row) for row in rows]
+    """Scoped to the caller's own groups, so the queue never shows another group's work.
+
+    Each row is scoped by the group of its subject as it is now.
+    """
+    views = await list_pending(session, actor)
+    items = [_out(view) for view in views]
     return _json(
         TransitionApprovalListOut(items=items, total=len(items)), status.HTTP_200_OK
     )

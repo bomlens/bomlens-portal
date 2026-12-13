@@ -96,7 +96,12 @@
       "failed_already_decided": "Somebody already decided this request.",
       "failed_not_found": "This request is no longer available.",
       "failed_already_open": "A request for this finding is already waiting.",
-      "failed_approval_not_required": "This status no longer needs a second person."
+      "failed_approval_not_required": "This status no longer needs a second person.",
+      "failed_baseline_key_holder": "You designated or made the baseline key behind this hold, so somebody else has to agree.",
+      "failed_subject_state": "What this request is about has changed, so it can no longer be agreed to.",
+      "failed_note_required": "Refusing this needs a reason.",
+      "failed_subject_busy": "Results are being processed. Try again in a moment.",
+      "failed_apply_unavailable": "This kind of request cannot be agreed to yet. You can refuse it."
     },
     "request": {
       "title": "This change needs a second person",

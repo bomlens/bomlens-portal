@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from core.security import CurrentUser
 from models import User
+from services.finding_approval_service import list_pending
 from services.gate_policy_service import statuses_requiring_approval
 from services.transition_approval_service import (
     ApprovalAlreadyDecided,
@@ -26,7 +27,6 @@ from services.transition_approval_service import (
     ApprovalNotFound,
     ApprovalSelfDecision,
     decide,
-    list_pending_for_teams,
     open_request,
 )
 from tests._db_required import migrate_to_head
@@ -533,6 +533,35 @@ async def test_the_queue_is_scoped_to_the_teams_asked_for(db_session: AsyncSessi
         justification="b",
     )
 
-    queue = await list_pending_for_teams(db_session, team_ids=[team_a.id])
+    reader = await make_user(db_session)
+    queue = await list_pending(db_session, principal_for(reader, team_ids=[team_a.id]))
 
-    assert [row.finding_id for row in queue] == [finding_a.id]
+    assert [view.row.finding_id for view in queue] == [finding_a.id]
+
+
+async def test_decide_names_the_requester_before_the_state(db_session: AsyncSession) -> None:
+    """``decide`` alone, without the route's early check (hardening rules 1 and 8)."""
+    _, team, _, finding = await _seed_finding(db_session)
+    requester = await make_user(db_session)
+    approver = await make_user(db_session)
+    row = await open_request(
+        db_session,
+        _principal(requester, team.id),
+        finding_id=finding.id,
+        team_id=team.id,
+        target_status="suppressed",
+        justification="accepted for this release",
+    )
+    await decide(
+        db_session, _principal(approver, team.id), approval_id=row.id, approve=False, note=None
+    )
+    await db_session.commit()
+
+    with pytest.raises(ApprovalSelfDecision):
+        await decide(
+            db_session,
+            _principal(requester, team.id),
+            approval_id=row.id,
+            approve=True,
+            note=None,
+        )

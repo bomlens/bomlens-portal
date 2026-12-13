@@ -21,16 +21,15 @@ import uuid
 from datetime import UTC, datetime
 
 import structlog
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.sql.elements import ColumnElement
 
+from core.audit import bind_audit_team
 from core.authz import assert_team_access
 from core.security import CurrentUser
 from models import Project, Scan, TransitionApproval, VulnerabilityFinding
 from services.gate_policy_service import statuses_requiring_approval
-from services.group_service import group_scoped_subquery_predicate
 from services.vulnerability_service import (
     _assert_can_transition,
     _assert_justification_sufficient,
@@ -120,6 +119,9 @@ async def open_request(
         requested_by_user_id=actor.id,
         state="pending",
     )
+    # The audit row is built at flush time from the context; record it under
+    # the finding's group rather than none.
+    bind_audit_team(team_id)
     session.add(row)
     try:
         await session.flush()
@@ -174,10 +176,21 @@ async def decide(
             select(TransitionApproval)
             .where(TransitionApproval.id == approval_id)
             .with_for_update()
+            # The caller usually loaded this row unlocked a moment ago; without
+            # this the locked read hands back that copy, still ``pending``,
+            # and two concurrent decisions both pass the state check.
+            .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
     if row is None or row.finding_id is None:
         raise ApprovalNotFound(f"approval {approval_id} not found")
+
+    # Who is asking comes before what state the row is in (hardening rule 1):
+    # the requester is the wrong person whatever the row says, and stays so.
+    if row.requested_by_user_id is not None and row.requested_by_user_id == actor.id:
+        raise ApprovalSelfDecision(
+            "the person who asked for this change cannot be the one who agrees to it"
+        )
 
     if row.state != "pending":
         raise ApprovalAlreadyDecided(
@@ -191,11 +204,6 @@ async def decide(
         # what the record exists for. A fresh request names somebody again.
         raise ApprovalForbidden(
             "this request no longer names who asked for it; open a new one"
-        )
-
-    if row.requested_by_user_id == actor.id:
-        raise ApprovalSelfDecision(
-            "the person who asked for this change cannot be the one who agrees to it"
         )
 
     row.state = "approved" if approve else "rejected"
@@ -212,17 +220,26 @@ async def decide(
 
 
 async def _load_finding_scope(
-    session: AsyncSession, finding_id: uuid.UUID
+    session: AsyncSession, finding_id: uuid.UUID, *, hold_group: bool = False
 ) -> tuple[VulnerabilityFinding, Project] | None:
-    """The finding with the project that decides who may see it."""
-    row = (
-        await session.execute(
-            select(VulnerabilityFinding, Project)
-            .join(Scan, Scan.id == VulnerabilityFinding.scan_id)
-            .join(Project, Project.id == Scan.project_id)
-            .where(VulnerabilityFinding.id == finding_id)
+    """The finding with the project that decides who may see it.
+
+    ``hold_group`` reads the project ``FOR SHARE``: a decision checks access
+    against the project's group, and a concurrent move to another group must
+    wait until the decision commits rather than slip in between the check and
+    the write.
+    """
+    stmt = (
+        select(VulnerabilityFinding, Project)
+        .join(Scan, Scan.id == VulnerabilityFinding.scan_id)
+        .join(Project, Project.id == Scan.project_id)
+        .where(VulnerabilityFinding.id == finding_id)
+    )
+    if hold_group:
+        stmt = stmt.with_for_update(read=True, of=Project).execution_options(
+            populate_existing=True
         )
-    ).first()
+    row = (await session.execute(stmt)).first()
     if row is None:
         return None
     return row[0], row[1]
@@ -244,7 +261,7 @@ async def request_transition(
     start a risk acceptance, and widening later is easy where narrowing later
     breaks whatever people have built on it.
     """
-    loaded = await _load_finding_scope(session, finding_id)
+    loaded = await _load_finding_scope(session, finding_id, hold_group=True)
     if loaded is None:
         raise ApprovalNotFound(f"vulnerability finding {finding_id} not found")
     finding, project = loaded
@@ -315,38 +332,50 @@ async def decide_and_apply(
         raise ApprovalNotFound(f"approval {approval_id} not found")
     sca_finding_id = row.finding_id
 
+    # The group comes from the finding's project as it is now, not from the
+    # row's ``team_id``, which was copied when the request was opened: a
+    # project moved to another group since then is decided by that group's
+    # administrators, and the old group learns nothing about it.
+    scope = await _load_finding_scope(session, sca_finding_id, hold_group=True)
+    if scope is None:
+        raise ApprovalNotFound(f"approval {approval_id} not found")
+    finding, project = scope
+    group_id = project.team_id
+
     await assert_team_access(
         session,
         actor,
-        row.team_id,
+        group_id,
         log=log,
         resource="transition_approval",
         resource_id=str(approval_id),
         deny=lambda: ApprovalNotFound(f"approval {approval_id} not found"),
     )
-    if not _has_team_admin(actor, row.team_id):
+    if not _has_team_admin(actor, group_id):
         raise ApprovalForbidden(
             "deciding a transition request requires role >= team_admin in the project's team"
         )
+    # Also checked inside ``decide``; here so the requester hears that they
+    # are the wrong person before anything about the finding's state.
+    if row.requested_by_user_id is not None and row.requested_by_user_id == actor.id:
+        raise ApprovalSelfDecision(
+            "the person who asked for this change cannot be the one who agrees to it"
+        )
 
-    if approve:
+    if approve and finding.status != row.target_status:
         # Check the transition before recording the agreement, not after: a
         # finding that moved while the request waited would otherwise be found
         # out only once the decision was written. The apply below runs in the
         # same transaction, so a late failure rolls the decision back too, but
         # failing here gives the caller the real reason instead of a rollback.
-        scope = await _load_finding_scope(session, row.finding_id)
-        if scope is None:
-            raise ApprovalNotFound(f"vulnerability finding {row.finding_id} not found")
-        finding, _project = scope
-        if finding.status != row.target_status:
-            _assert_can_transition(
-                actor,
-                current_status=finding.status,
-                target_status=row.target_status,
-                team_id=row.team_id,
-            )
+        _assert_can_transition(
+            actor,
+            current_status=finding.status,
+            target_status=row.target_status,
+            team_id=group_id,
+        )
 
+    bind_audit_team(group_id)
     decided = await decide(
         session, actor, approval_id=approval_id, approve=approve, note=note
     )
@@ -374,44 +403,3 @@ async def decide_and_apply(
     await session.commit()
     await session.refresh(decided)
     return decided
-
-
-async def list_pending_for_teams(
-    session: AsyncSession,
-    *,
-    team_ids: list[uuid.UUID],
-    super_admin_reach: ColumnElement[bool] | None = None,
-) -> list[TransitionApproval]:
-    """The queue, oldest first, so the longest wait is answered first.
-
-    ``super_admin_reach`` is for the deployment administrator, whose job is the
-    whole installation and who often belongs to no team at all; scoping them to
-    their memberships would show them an empty queue while requests pile up.
-    The caller builds it with ``core.authz.super_admin_group_filter``: every
-    row on a normal deployment, the demo organisation's rows on the public
-    demo. Rows it admits are shown in addition to the membership scope.
-    """
-    # Only SCA rows: the response names an SCA finding, and the other subjects
-    # are listed and decided by their own services.
-    stmt = select(TransitionApproval).where(
-        TransitionApproval.state == "pending",
-        TransitionApproval.finding_id.is_not(None),
-    )
-    if not team_ids and super_admin_reach is None:
-        return []
-    # Phase 2 PR 2-C: was `TransitionApproval.team_id.in_(team_ids)`.
-    # `team_ids` is the caller's DIRECT memberships (see
-    # `api.v1.transition_approvals.list_pending_endpoint`);
-    # `group_scoped_subquery_predicate` expands that to the group
-    # subtree when the cascade flag is on, and is byte-for-byte the same
-    # `IN` predicate (wrapped in a subquery) when it is off. ORing in a
-    # ``true()`` reach collapses the clause, so a normal deployment's
-    # administrator sees the whole queue as before.
-    visible = group_scoped_subquery_predicate(TransitionApproval.team_id, team_ids)
-    if super_admin_reach is not None:
-        visible = or_(visible, super_admin_reach)
-    stmt = stmt.where(visible)
-    rows = (
-        await session.execute(stmt.order_by(TransitionApproval.created_at.asc()))
-    ).scalars()
-    return list(rows)
