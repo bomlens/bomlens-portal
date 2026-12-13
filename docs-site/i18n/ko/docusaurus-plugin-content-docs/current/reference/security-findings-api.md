@@ -1,7 +1,7 @@
 ---
 id: security-findings-api
 title: 보안 결과 API
-description: 프로젝트의 보안 검사 결과 목록, 결과 하나의 이력, 실행 하나와 직전 실행의 비교를 읽습니다.
+description: 프로젝트의 보안 검사 결과 목록, 결과 하나의 이력, 실행 하나와 직전 실행의 비교를 읽고, 결과의 상태와 담당자, 티켓을 바꿉니다.
 sidebar_label: 보안 결과 API
 ---
 
@@ -15,18 +15,23 @@ sidebar_label: 보안 결과 API
 :::
 
 결과는 보안 검사가 프로젝트에서 보고한 문제 하나이고, 검사 종류와 결과의 지문으로
-구분합니다. 여러 실행이 같은 결과를 보고해도 결과는 하나입니다. 이 엔드포인트는
-결과를 읽기만 하고 바꾸지 않습니다.
+구분합니다. 여러 실행이 같은 결과를 보고해도 결과는 하나입니다. 앞의 세
+엔드포인트는 결과를 읽고, 나머지는 결과를 바꿉니다([결과 바꾸기](#changes) 참고).
 
 ```
-GET /v1/projects/{project_id}/findings
-GET /v1/projects/{project_id}/findings/{finding_id}
-GET /v1/projects/{project_id}/security-checks/runs/{run_id}/finding-changes
+GET   /v1/projects/{project_id}/findings
+GET   /v1/projects/{project_id}/findings/{finding_id}
+GET   /v1/projects/{project_id}/security-checks/runs/{run_id}/finding-changes
+PATCH /v1/projects/{project_id}/findings/{finding_id}/status
+POST  /v1/projects/{project_id}/findings:bulk-transition
+PATCH /v1/projects/{project_id}/findings/{finding_id}/assignment
+POST  /v1/projects/{project_id}/findings/{finding_id}/ticket-status/refresh
 Authorization: Bearer <액세스 토큰>
 ```
 
-모든 엔드포인트는 로그인한 사용자의 액세스 토큰을 받고, 프로젝트 팀에서 Viewer
-이상의 역할이 필요합니다. API 키로 호출하면 401을 받습니다.
+모든 엔드포인트는 로그인한 사용자의 액세스 토큰을 받습니다. 읽으려면 프로젝트 팀에서
+Viewer 이상, 바꾸려면 Developer 이상의 역할이 필요합니다. API 키로 호출하면 401을
+받습니다.
 
 ## 응답 순서 {#answer-order}
 
@@ -119,3 +124,99 @@ ref가 모두 같은 실행입니다.
 저장하지 않고, 시크릿의 발생 기록에는 메시지가 없습니다. `no_longer_detected`는
 시크릿을 보여 준 모든 검사 대상에서 더 이상 탐지되지 않으면 `true`가 됩니다. 이때도
 자격 증명은 따로 폐기해야 합니다.
+
+## 결과 바꾸기 {#changes}
+
+결과의 상태는 SCA 취약점과 같은 흐름을 따릅니다. 상태 목록, 허용되는 이동, 사유
+규칙이 모두 같고, 다른 점은 두 가지입니다.
+
+- 어느 검사도 `suppressed`를 허용하지 않습니다. 결과 계층에서 위험을 받아들일 때는
+  억제 대신 만료일이 있는 예외를 씁니다. 요청하면 `reason`이 `invalid_transition`인
+  422를 받습니다.
+- 시크릿을 `fixed`로 옮기려면 `revocation_confirmed: true`와, 자격 증명을 어떻게
+  폐기했는지 적은 10자 이상의 `justification`이 필요합니다. 둘 중 하나라도 없으면
+  `reason`이 `revocation_required`인 422를 받습니다. 포털은 확인한 사람, 시각, 메모를
+  기록하고, `fixed`에서 벗어나면 이 기록을 지웁니다.
+
+변경 요청은 다음 순서로 응답합니다. 인증(401), 형식에 맞지 않는 본문(422), 결과
+기능이 꺼져 있음(404), 프로젝트(볼 수 없으면 404), 결과(404), 역할(403), 보관된
+프로젝트(409), 그다음 결과의 상태(409)와 흐름 규칙(422) 순서입니다. 보관된
+프로젝트의 결과는 바꿀 수 없습니다.
+
+<!-- docs-uat: id=security-findings-bulk-401 kind=api method=POST url=/v1/projects/00000000-0000-0000-0000-000000000000/findings:bulk-transition expect=status:401 tier=nightly -->
+- 토큰이 없으면 변경 요청은 401입니다.
+
+<!-- docs-uat: id=security-findings-bulk-422 kind=api method=POST auth=admin url=/v1/projects/00000000-0000-0000-0000-000000000000/findings:bulk-transition expect=status:422 tier=nightly -->
+- 본문이 없는 변경 요청은 422입니다.
+
+변경은 바뀐 결과마다 감사 로그 항목을 하나씩 남기고, 이전 값과 새 값을 함께
+기록합니다. 아무것도 바꾸지 않은 요청은 항목을 남기지 않습니다.
+
+### 결과 하나의 상태 {#status}
+
+`PATCH /v1/projects/{project_id}/findings/{finding_id}/status`는 다음 필드를 받습니다.
+
+| 필드 | 뜻 |
+|---|---|
+| `status` | 옮길 상태 |
+| `justification` | 사유. `exploitable`, `not_affected`, `false_positive`와 시크릿의 `fixed`는 10자 이상이어야 합니다 |
+| `expected_status` | 선택. 요청하는 사람이 본 상태입니다. 그사이 결과가 바뀌었으면 `reason`이 `status_changed`이고 `current_status`가 담긴 409를 받습니다 |
+| `revocation_confirmed` | 시크릿의 `fixed`에서, 자격 증명을 폐기했다는 확인 |
+
+응답은 [결과 하나](#detail)가 돌려주는 형태의 결과입니다. 이미 그 상태인 결과에
+같은 상태를 요청하면 아무것도 바꾸지 않고 200을 돌려줍니다. 관리 흐름 밖의 결과(상태
+null)는 `reason`이 `no_status`인 409를 받습니다. 흐름이 허용하지 않는 이동은 422를
+받고, `allowed_to`에 옮길 수 있는 상태가 담깁니다.
+
+`fixed`는 해결 시각을 기록합니다. `new`, `analyzing`, `exploitable`로 되돌리면 이
+시각을 지웁니다. 사람이 `fixed`로 표시한 결과를 이후 근거 실행이 여전히 보고하면
+결과는 `new`로 다시 열리고 `reopened_count`가 하나 늘어납니다. 폐기를 확인한 시크릿은
+`fixed`로 남습니다.
+
+조직의 게이트 정책이 `approval_required_statuses`에 넣은 상태는 바로 적용되지
+않습니다. 응답은 두 사람 승인 요청과 함께 202이고, 요청한 사람이 아닌 Group Admin이
+[승인 대기 목록](../user-guide/approvals.md)에서 요청을 승인할 때 적용됩니다. 승인할
+때 그 시점의 결과 상태를 기준으로 흐름 규칙을 다시 확인합니다.
+
+같은 검사의 업로드를 처리하는 중이면 변경은 최대 10초까지 기다립니다. 그래도 처리가
+끝나지 않으면 `Retry-After` 헤더와 함께 503을 받습니다.
+
+### 여러 결과를 한 번에 {#bulk}
+
+`POST /v1/projects/{project_id}/findings:bulk-transition`은 결과를 최대 200개까지
+하나의 `target_status`로 옮깁니다. 대상은 다음 두 방법 중 하나로 고릅니다.
+
+- `finding_ids`: 결과 id 목록. 같은 id가 여러 번 있으면 한 번으로 셉니다.
+- `secret_location`: 시크릿의 `rule_id`, `location_uri`, `ref`. 그 ref의 실행이
+  보고한 결과 가운데 같은 규칙과 위치의 시크릿 결과를 모두 고르므로, 여러 커밋에서
+  발견된 자격 증명 하나를 한 번에 닫을 수 있습니다.
+
+`justification`과 `revocation_confirmed`는 모든 결과에 적용됩니다. 응답은 고른
+결과를 요청 순서대로 나열하고, 결과마다 `status_code`를, 거부된 결과에는 `error`와
+`allowed_to`를 담습니다. 통과한 결과는 함께 바뀌고, 하나가 거부되어도 나머지는
+바뀝니다. 두 사람 승인이 필요한 `target_status`는 요청 전체가 `reason`이
+`approval_required`인 409로 거부됩니다. 이런 상태는 결과 하나씩 요청합니다.
+
+### 담당자와 티켓 {#assignment}
+
+`PATCH /v1/projects/{project_id}/findings/{finding_id}/assignment`는
+`assignee_user_id`, `ticket_url`, `ticket_key` 가운데 보낸 필드를 바꿉니다. 보내지
+않은 필드는 그대로 두고, `null`은 값을 지웁니다. 담당자는 변경 시점에 프로젝트가 속한
+그룹의 활성 구성원이어야 하며, 그렇지 않으면 `reason`이 `assignee_not_assignable`인
+422를 받습니다. `ticket_url`은 사용자 이름이나 비밀번호가 없는 `http` 또는 `https`
+주소여야 합니다(422 `invalid_ticket_url`). 티켓을 바꾸면 마지막 티켓 확인 결과를
+지웁니다.
+
+`POST /v1/projects/{project_id}/findings/{finding_id}/ticket-status/refresh`는 이슈
+트래커에 티켓 상태를 묻습니다. 트래커 자격 증명과 외부 주소 검사는
+[SCA 티켓](../admin-guide/ticket-integration.md)과 같습니다. 티켓이 없는 결과는
+`reason`이 `no_ticket`인 422를 받습니다. 확인에 실패하면 그 내용이
+`ticket_check_error`에 담기고 마지막으로 알던 상태는 그대로 둡니다. 트래커가 응답하는
+사이에 티켓이 바뀌었으면 `reason`이 `ticket_changed`인 409를 받고 아무것도 기록하지
+않습니다.
+
+### 요청 수 제한 {#rate-limits}
+
+상태 변경, 일괄 변경, 담당자 변경은 사용자마다
+`SECURITY_FINDING_MUTATION_RATE_LIMIT`(기본값 `30/minute`)로 제한됩니다. 티켓 확인은
+SCA 티켓 확인과 같은 제한을 씁니다. 제한을 넘으면 429를 받습니다.

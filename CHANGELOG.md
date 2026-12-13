@@ -40,6 +40,17 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   have uploads but no baseline upload key. A secret finding shows its rule,
   location and commit only. Viewer role or higher; the project is hidden
   (404) before any other answer.
+- Changing security check findings, behind the same setting:
+  `PATCH .../findings/{finding_id}/status`, `POST .../findings:bulk-transition`
+  (up to 200 findings, or every secret finding of one rule and location on a
+  ref), `PATCH .../findings/{finding_id}/assignment` and
+  `POST .../findings/{finding_id}/ticket-status/refresh`. The status workflow
+  is the SCA one, except that no check allows `suppressed` and a secret is
+  `fixed` only with a confirmed revocation. A status the gate policy lists for
+  two-person approval opens a request (202), and approving it applies the
+  change. Every change writes one audit entry per finding. Developer role or
+  higher; `SECURITY_FINDING_MUTATION_RATE_LIMIT` (default `30/minute`) limits
+  each user.
 
 ### Changed
 

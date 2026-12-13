@@ -2709,6 +2709,19 @@ def security_finding_api_lock_timeout_seconds() -> int:
     return 10
 
 
+def security_finding_mutation_rate_limit() -> str:
+    """``SECURITY_FINDING_MUTATION_RATE_LIMIT``: slowapi limit per person on the
+    routes that change findings (status, bulk status, assignment).
+
+    Each such request waits for the judgment lock for up to
+    :func:`security_finding_api_lock_timeout_seconds` while an upload is
+    judged, holding a pooled database connection as it waits. The limit keeps
+    one person's retries from holding many connections at once. Keyed per
+    actor via ``_authenticated_user_key``. Read at call time (rule #11).
+    """
+    return os.getenv("SECURITY_FINDING_MUTATION_RATE_LIMIT", "30/minute")
+
+
 def devsecops_applied_window_days() -> int:
     """``DEVSECOPS_APPLIED_WINDOW_DAYS``: how recent a successful run must be
     for a security check to count as applied (plan, "적용 상태 어휘").

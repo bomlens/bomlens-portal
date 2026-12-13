@@ -48,6 +48,7 @@ from services.finding_approval_service import (
     request_approval,
 )
 from services.project_service import ProjectError
+from services.security_finding_transition import TransitionGradeTooLow, TransitionRefused
 from services.transition_approval_service import (
     ApprovalAlreadyDecided,
     ApprovalAlreadyOpen,
@@ -122,6 +123,24 @@ def _problem_for(request: Request, exc: Exception) -> Response:
     they keep the codes that endpoint already uses so a client does not have to
     learn two vocabularies for the same refusal.
     """
+    if isinstance(exc, TransitionRefused):
+        # The security finding rules (matrix, gate ban list, justification, a
+        # secret's revocation). Like the SCA refusals in the branch below they
+        # carry no ``reason`` token here: this route's tokens are a shared
+        # vocabulary with the client (tests/contracts/approval-failure-reasons.json),
+        # and the findings routes give these refusals their own tokens.
+        code = (
+            status.HTTP_403_FORBIDDEN
+            if isinstance(exc, TransitionGradeTooLow)
+            else status.HTTP_422_UNPROCESSABLE_CONTENT
+        )
+        return problem_response(
+            status_code=code,
+            title=_TITLE_FOR[code],
+            detail=str(exc),
+            instance=request.url.path,
+            allowed_to=exc.allowed_to,
+        )
     if isinstance(exc, VulnerabilityError | ProjectError):
         return problem_response(
             status_code=exc.status_code,
@@ -189,7 +208,13 @@ def _json(model: TransitionApprovalOut | TransitionApprovalListOut, code: int) -
                 "(``reason``: ``subject_state``)."
             )
         },
-        422: {"description": "Transition is not legal from the current status."},
+        422: {
+            "description": (
+                "Transition is not legal from the current status, the gate does "
+                "not allow the target, or a secret's ``fixed`` lacks the "
+                "revocation confirmation."
+            )
+        },
         503: {"description": "An upload is being judged; retry after ``Retry-After``."},
     },
 )
@@ -208,8 +233,9 @@ async def request_transition_endpoint(
             subject_id=subject_id,
             target_status=payload.target_status,
             justification=payload.justification,
+            revocation_confirmed=payload.revocation_confirmed,
         )
-    except (TransitionApprovalError, VulnerabilityError, ProjectError) as exc:
+    except (TransitionApprovalError, VulnerabilityError, ProjectError, TransitionRefused) as exc:
         return _problem_for(request, exc)
     return _json(_out(view), status.HTTP_201_CREATED)
 
@@ -221,9 +247,10 @@ async def request_transition_endpoint(
     responses={
         200: {
             "description": (
-                "Decision recorded. On approval of an SCA finding request the "
-                "finding has been transitioned, audited like any other status "
-                "change; on approval of an exception the exception is approved."
+                "Decision recorded. On approval of an SCA or security finding "
+                "request the finding has been transitioned, audited like any "
+                "other status change; on approval of an exception the exception "
+                "is approved."
             )
         },
         403: {
@@ -240,13 +267,14 @@ async def request_transition_endpoint(
                 "state it can no longer be approved in."
             )
         },
-        422: {"description": "Rejecting an exception needs a note (the reason)."},
-        501: {
+        422: {
             "description": (
-                "Approving a security finding or hold request is not available "
-                "yet. Rejecting is."
+                "Rejecting an exception needs a note (the reason), or the "
+                "finding moved and the change is no longer one the workflow "
+                "allows (``allowed_to`` lists the legal next states)."
             )
         },
+        501: {"description": "Approving a hold release is not available yet. Rejecting is."},
         503: {"description": "An upload is being judged; retry after ``Retry-After``."},
     },
 )
@@ -265,7 +293,7 @@ async def decide_endpoint(
             approve=payload.approve,
             note=payload.note,
         )
-    except (TransitionApprovalError, VulnerabilityError, ProjectError) as exc:
+    except (TransitionApprovalError, VulnerabilityError, ProjectError, TransitionRefused) as exc:
         return _problem_for(request, exc)
     return _json(_out(view), status.HTTP_200_OK)
 

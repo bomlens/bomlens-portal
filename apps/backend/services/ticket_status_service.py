@@ -105,7 +105,7 @@ async def _load_finding_with_team(
     return row[0], row[1], row[2]
 
 
-def _ticket_key_from(finding: VulnerabilityFinding, url_path: str) -> str | None:
+def _ticket_key_from(stored_key: str | None, url_path: str) -> str | None:
     """Prefer the URL's last path segment; fall back to the stored `ticket_key`.
 
     The URL is what the SSRF guard just validated, and its final path
@@ -121,9 +121,68 @@ def _ticket_key_from(finding: VulnerabilityFinding, url_path: str) -> str | None
     segment = url_path.rstrip("/").rsplit("/", 1)[-1]
     if segment:
         return segment
-    if finding.ticket_key and finding.ticket_key.strip():
-        return finding.ticket_key.strip()
+    if stored_key and stored_key.strip():
+        return stored_key.strip()
     return None
+
+
+@dataclass(frozen=True)
+class TicketCheck:
+    """One outbound check's answer: a status, or why there is none."""
+
+    status_name: str | None
+    resolved: bool | None
+    error: str | None
+
+
+async def check_ticket(
+    session: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    ticket_url: str,
+    ticket_key: str | None,
+    log_id: str,
+) -> TicketCheck:
+    """Ask the tracker named in ``ticket_url`` once; write nothing.
+
+    The outbound safety lives here, so every finding kind gets the same: the
+    SSRF guard on the URL (:func:`core.url_guard.validate_http_url`), a key
+    taken from the URL rather than free text, the organization's credential
+    for exactly that host, and the adapter's own timeouts. Every failure is
+    an answer (``error``), never an exception. Holds no lock: the caller
+    writes the answer afterwards.
+    """
+    try:
+        normalized_url = validate_http_url(ticket_url)
+    except TicketUrlValidationError as exc:
+        log.warning("ticket_status_url_rejected", finding_id=log_id, reason=str(exc))
+        return TicketCheck(None, None, "ticket_url is not reachable from this deployment")
+
+    parts = urlsplit(normalized_url)
+    host = (parts.hostname or "").lower()
+    key = _ticket_key_from(ticket_key, parts.path)
+    if not key:
+        return TicketCheck(None, None, "could not determine a ticket key from ticket_url")
+
+    credential = await credential_for_host(session, organization_id=organization_id, host=host)
+    if credential is None:
+        return TicketCheck(None, None, f"no ticket-tracker credential configured for {host!r}")
+    auth_scheme, username, api_token = credential
+
+    try:
+        status_result = fetch_ticket_status(
+            auth_scheme=auth_scheme,
+            host=host,
+            ticket_key=key,
+            username=username,
+            api_token=api_token,
+        )
+    except TicketStatusError as exc:
+        return TicketCheck(None, None, str(exc))
+    log.info(
+        "ticket_status_refreshed", finding_id=log_id, host=host, resolved=status_result.resolved
+    )
+    return TicketCheck(status_result.status_name, status_result.resolved, None)
 
 
 async def refresh_ticket_status(
@@ -160,72 +219,25 @@ async def refresh_ticket_status(
         raise NoTicketConfigured(f"finding {finding_id} has no ticket_url set")
 
     now = datetime.now(tz=UTC)
-
-    def _record_failure(reason: str) -> TicketStatusRefreshResult:
-        finding.ticket_checked_at = now
-        finding.ticket_check_error = reason
-        return TicketStatusRefreshResult(
-            finding_id=finding_id,
-            ticket_status=finding.ticket_status,
-            ticket_resolved=finding.ticket_resolved,
-            ticket_checked_at=now,
-            ticket_check_error=reason,
-        )
-
-    try:
-        normalized_url = validate_http_url(ticket_url)
-    except TicketUrlValidationError as exc:
-        log.warning("ticket_status_url_rejected", finding_id=str(finding_id), reason=str(exc))
-        result = _record_failure("ticket_url is not reachable from this deployment")
-        await session.commit()
-        return result
-
-    parts = urlsplit(normalized_url)
-    host = (parts.hostname or "").lower()
-    ticket_key = _ticket_key_from(finding, parts.path)
-    if not ticket_key:
-        result = _record_failure("could not determine a ticket key from ticket_url")
-        await session.commit()
-        return result
-
-    credential = await credential_for_host(session, organization_id=organization_id, host=host)
-    if credential is None:
-        result = _record_failure(f"no ticket-tracker credential configured for {host!r}")
-        await session.commit()
-        return result
-    auth_scheme, username, api_token = credential
-
-    try:
-        status_result = fetch_ticket_status(
-            auth_scheme=auth_scheme,
-            host=host,
-            ticket_key=ticket_key,
-            username=username,
-            api_token=api_token,
-        )
-    except TicketStatusError as exc:
-        result = _record_failure(str(exc))
-        await session.commit()
-        return result
-
-    finding.ticket_status = status_result.status_name
-    finding.ticket_resolved = status_result.resolved
-    finding.ticket_checked_at = now
-    finding.ticket_check_error = None
-    await session.commit()
-
-    log.info(
-        "ticket_status_refreshed",
-        finding_id=str(finding_id),
-        host=host,
-        resolved=status_result.resolved,
+    answer = await check_ticket(
+        session,
+        organization_id=organization_id,
+        ticket_url=ticket_url,
+        ticket_key=finding.ticket_key,
+        log_id=str(finding_id),
     )
+    finding.ticket_checked_at = now
+    finding.ticket_check_error = answer.error
+    if answer.error is None:
+        finding.ticket_status = answer.status_name
+        finding.ticket_resolved = answer.resolved
+    await session.commit()
     return TicketStatusRefreshResult(
         finding_id=finding_id,
         ticket_status=finding.ticket_status,
         ticket_resolved=finding.ticket_resolved,
         ticket_checked_at=now,
-        ticket_check_error=None,
+        ticket_check_error=answer.error,
     )
 
 
@@ -233,6 +245,8 @@ __all__ = [
     "FindingNotFound",
     "NoTicketConfigured",
     "TicketStatusRefreshResult",
+    "TicketCheck",
     "TicketStatusServiceError",
+    "check_ticket",
     "refresh_ticket_status",
 ]

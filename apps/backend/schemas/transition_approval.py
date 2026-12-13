@@ -63,6 +63,15 @@ class TransitionApprovalRequestIn(BaseModel):
         ),
     )
 
+    revocation_confirmed: bool = Field(
+        default=False,
+        description=(
+            "For a secret finding asked to become ``fixed``: the asker confirms "
+            "the credential was revoked, and the justification says how. "
+            "Required there, ignored elsewhere."
+        ),
+    )
+
     @model_validator(mode="after")
     def _one_subject(self) -> TransitionApprovalRequestIn:
         named = [

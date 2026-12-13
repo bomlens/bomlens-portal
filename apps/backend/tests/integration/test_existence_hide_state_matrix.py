@@ -58,6 +58,16 @@ reach a state-derived 409:
                                           ApprovalSelfDecision / ApprovalKeyHolder
                                           (not ApprovalAlreadyDecided /
                                           ApprovalSubjectState)
+  - security finding writes (status, bulk, assignment, ticket)
+                      × archived project, stale expected_status, no status,
+                        request already open, two-person target in a batch
+                                       → ProjectNotVisible (stranger) /
+                                          RoleInsufficient (viewer)
+                                          (not FindingsProjectArchived /
+                                          FindingStatusChanged /
+                                          FindingOutsideWorkflow /
+                                          ApprovalAlreadyOpen /
+                                          FindingApprovalRequired)
 
 The two sbom-ingest rows pin the NEW 409 surfaces this feature introduces
 (``POST /v1/projects/{id}/sbom-ingest``): the endpoint reuses
@@ -947,7 +957,9 @@ async def test_sarif_upload_permission_beats_both_409s(
     await seed_run(factory, project_id=project_id, principal=caller_id, run_key="k")
     if state == "archived":
         await db_session.execute(
-            update(Project).where(Project.id == project_id).values(archived_at=datetime.now(tz=UTC))
+            update(Project)
+            .where(Project.id == project_id)
+            .values(archived_at=datetime.now(tz=UTC))
         )
         await db_session.commit()
 
@@ -1363,3 +1375,114 @@ async def test_approval_decision_on_a_new_subject_hides_its_state(
             db_session, actors[caller], approval_id=row.id, approve=True, note="ok"
         )
     assert type(excinfo.value) is error
+
+
+# ---------------------------------------------------------------------------
+# Security finding writes (stage 2a, unit 2a-09)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("write", "state", "member_error"),
+    [
+        ("status", "archived", "FindingsProjectArchived"),
+        ("status", "stale", "FindingStatusChanged"),
+        ("status", "no_status", "FindingOutsideWorkflow"),
+        ("status", "already_open", "ApprovalAlreadyOpen"),
+        ("bulk", "archived", "FindingsProjectArchived"),
+        ("bulk", "two_person", "FindingApprovalRequired"),
+        ("assignment", "archived", "FindingsProjectArchived"),
+        ("ticket", "archived", "FindingsProjectArchived"),
+    ],
+)
+async def test_security_finding_writes_hide_the_state_from_strangers(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    write: str,
+    state: str,
+    member_error: str,
+) -> None:
+    """A member hears the 409; a stranger the hidden project's 404, a viewer 403."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy import select, update
+
+    from models import Project, SecurityFinding, TransitionApproval
+    from services import security_check_project_errors as errors
+    from services import security_finding_write_service as writes
+    from services import transition_approval_service
+
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    team, actors, ids = await _subjects(db_session, closed=state == "no_status")
+    finding_id = ids["security_finding"]
+    project_id = (
+        await db_session.execute(
+            select(SecurityFinding.project_id).where(SecurityFinding.id == finding_id)
+        )
+    ).scalar_one()
+    viewer = await make_user(db_session)
+    await make_membership(db_session, user=viewer, team=team, role="viewer")
+    actors["viewer"] = await principal_loaded_from_db(db_session, user=viewer)
+    await db_session.execute(
+        update(SecurityFinding)
+        .where(SecurityFinding.id == finding_id)
+        .values(ticket_url="https://tracker.example.com/browse/SEC-1")
+    )
+    if state == "archived":
+        await db_session.execute(
+            update(Project)
+            .where(Project.id == project_id)
+            .values(archived_at=datetime.now(tz=UTC))
+        )
+    if state == "already_open":
+        db_session.add(
+            TransitionApproval(
+                team_id=team.id,
+                target_status="false_positive",
+                justification="j",
+                requested_by_user_id=actors["admin"].id,
+                security_finding_id=finding_id,
+            )
+        )
+    await db_session.commit()
+    target = "false_positive" if state in ("already_open", "two_person") else "exploitable"
+
+    async def attempt(actor: CurrentUser) -> None:
+        if write == "status":
+            await writes.transition_finding(
+                db_session,
+                actor,
+                project_id,
+                finding_id,
+                target=target,
+                justification="the reason a reviewer can judge",
+                expected_status="new" if state == "stale" else None,
+                revocation_confirmed=False,
+            )
+        elif write == "bulk":
+            await writes.bulk_transition(
+                db_session,
+                actor,
+                project_id,
+                finding_ids=[finding_id],
+                secret=None,
+                target=target,
+                justification="the reason a reviewer can judge",
+                revocation_confirmed=False,
+            )
+        elif write == "assignment":
+            await writes.update_assignment(
+                db_session, actor, project_id, finding_id, changes={"ticket_key": "SEC-2"}
+            )
+        else:
+            await writes.refresh_ticket(db_session, actor, project_id, finding_id)
+
+    with pytest.raises(errors.ProjectNotVisible):
+        await attempt(actors["stranger"])
+    with pytest.raises(errors.RoleInsufficient):
+        await attempt(actors["viewer"])
+    error = getattr(errors, member_error, None) or getattr(
+        transition_approval_service, member_error
+    )
+    with pytest.raises(error):
+        await attempt(actors["developer"])

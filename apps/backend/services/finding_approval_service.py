@@ -50,10 +50,17 @@ What an approval changes, per kind:
   ``rejected`` (reason required). Writing ``active_exception_id`` onto the
   findings it covers and pausing the SLA belong to the exception unit
   (2a-11).
-* Security finding and hold: the transition and the hold release belong to
-  units 2a-09 and 2a-10. Until they supply :meth:`_Subject.apply`, approving
-  such a request is refused (:class:`ApprovalApplyUnavailable`) and nothing
-  is recorded, so no agreement exists that nothing applied. Rejecting works.
+* Security finding: the transition, in the same transaction and under the
+  same rules as a direct one (:mod:`services.security_finding_transition`:
+  the SCA matrix, the gate's ban list, a secret's revocation), written by
+  :func:`services.security_finding_write_service.write_transitions` with its
+  explicit audit row (unit 2a-09). The request's justification is the
+  recorded reason, and for a secret also the revocation note, confirmed by
+  the person who asked when they asked.
+* Hold: the hold release belongs to unit 2a-10. Until it supplies
+  :meth:`_Subject.apply`, approving such a request is refused
+  (:class:`ApprovalApplyUnavailable`) and nothing is recorded, so no
+  agreement exists that nothing applied. Rejecting works.
 
 None of the three new kinds is reachable while
 ``SECURITY_FINDING_STATES_ENABLED`` is off (R8): requests naming them answer
@@ -100,6 +107,7 @@ from services import transition_approval_service as sca
 from services.gate_policy_service import statuses_requiring_approval
 from services.group_service import group_scoped_subquery_predicate
 from services.security_check_ingest_service import acquire_judgment_lock_async
+from services.security_finding_transition import assert_reason, assert_transition, is_secret
 from services.transition_approval_service import (
     ApprovalAlreadyDecided,
     ApprovalAlreadyOpen,
@@ -113,8 +121,6 @@ from services.transition_approval_service import (
 from services.vulnerability_service import (
     STATUS_REQUIRES_TEAM_ADMIN,
     VulnerabilityForbidden,
-    _assert_can_transition,
-    _assert_justification_sufficient,
     _has_team_admin,
 )
 
@@ -221,6 +227,8 @@ class _Subject:
         actor: CurrentUser,
         target_status: str,
         justification: str,
+        *,
+        revocation_confirmed: bool = False,
     ) -> None:
         raise NotImplementedError
 
@@ -245,6 +253,7 @@ class _Subject:
         self,
         session: AsyncSession,
         actor: CurrentUser,
+        scope: SubjectScope,
         subject: Any,
         row: TransitionApproval,
         *,
@@ -290,6 +299,8 @@ class _SecurityFindingSubject(_Subject):
         actor: CurrentUser,
         target_status: str,
         justification: str,
+        *,
+        revocation_confirmed: bool = False,
     ) -> None:
         assert scope.project_id is not None
         if target_status not in await statuses_requiring_approval(session, scope.project_id):
@@ -301,13 +312,20 @@ class _SecurityFindingSubject(_Subject):
             raise ApprovalSubjectState(
                 "this finding has no status yet: no baseline run has seen it"
             )
-        _assert_can_transition(
-            actor,
-            current_status=finding.status,
-            target_status=target_status,
-            team_id=scope.group_id,
+        # The rules of a direct transition: the matrix, the gate's ban list,
+        # the justification, and a secret's revocation confirmation.
+        assert_transition(
+            check_type=finding.check_type,
+            current=finding.status,
+            target=target_status,
+            is_group_admin=_has_team_admin(actor, scope.group_id),
         )
-        _assert_justification_sufficient(target_status, justification)
+        assert_reason(
+            target=target_status,
+            justification=justification,
+            secret=is_secret(finding.check_type, finding.secret_category),
+            revocation_confirmed=revocation_confirmed,
+        )
 
     def check_approvable(
         self, actor: CurrentUser, scope: SubjectScope, subject: Any, row: TransitionApproval
@@ -316,17 +334,27 @@ class _SecurityFindingSubject(_Subject):
         if finding.status is None:
             raise ApprovalSubjectState("this finding no longer has a status")
         if finding.status != row.target_status:
-            _assert_can_transition(
-                actor,
-                current_status=finding.status,
-                target_status=row.target_status,
-                team_id=scope.group_id,
+            # Moved while the request waited: the change must still be one a
+            # person could make directly now. The revocation was confirmed
+            # when the request was opened (``check_request``).
+            assert_transition(
+                check_type=finding.check_type,
+                current=finding.status,
+                target=row.target_status,
+                is_group_admin=_has_team_admin(actor, scope.group_id),
+            )
+            assert_reason(
+                target=row.target_status,
+                justification=row.justification,
+                secret=is_secret(finding.check_type, finding.secret_category),
+                revocation_confirmed=True,
             )
 
     async def apply(
         self,
         session: AsyncSession,
         actor: CurrentUser,
+        scope: SubjectScope,
         subject: Any,
         row: TransitionApproval,
         *,
@@ -334,12 +362,33 @@ class _SecurityFindingSubject(_Subject):
         note: str | None,
         now: datetime,
     ) -> None:
-        if approve:
-            # The transition of a security finding (resolution time, a secret's
-            # revocation confirmation, its explicit audit row) is unit 2a-09's.
-            raise ApprovalApplyUnavailable(
-                "approving a security finding request is not available yet; reject it or wait"
-            )
+        finding = cast(SecurityFinding, subject)
+        if not approve or finding.status == row.target_status:
+            # Already there: the agreement is spent on nothing, as for SCA.
+            return
+        from services.security_finding_write_service import (
+            TransitionSpec,
+            write_transitions,
+        )
+
+        await write_transitions(
+            session,
+            project_id=finding.project_id,
+            group_id=scope.group_id,
+            rows=[finding],
+            spec=TransitionSpec(
+                target=row.target_status,
+                justification=row.justification,
+                # The approver records the change, as for SCA; the person who
+                # asked confirmed the revocation, when they asked.
+                analyst_id=actor.id,
+                confirmed_by=row.requested_by_user_id,
+                confirmed_at=row.created_at,
+                approval_id=row.id,
+            ),
+            now=now,
+            actor_id=actor.id,
+        )
 
 
 class _HoldSubject(_Subject):
@@ -378,6 +427,8 @@ class _HoldSubject(_Subject):
         actor: CurrentUser,
         target_status: str,
         justification: str,
+        *,
+        revocation_confirmed: bool = False,
     ) -> None:
         assert scope.project_id is not None
         # Contract 4.5: a hold release goes through two people when the policy
@@ -433,6 +484,7 @@ class _HoldSubject(_Subject):
         self,
         session: AsyncSession,
         actor: CurrentUser,
+        scope: SubjectScope,
         subject: Any,
         row: TransitionApproval,
         *,
@@ -483,6 +535,8 @@ class _ExceptionSubject(_Subject):
         actor: CurrentUser,
         target_status: str,
         justification: str,
+        *,
+        revocation_confirmed: bool = False,
     ) -> None:
         # Every exception needs a second person; there is no policy to ask.
         self._assert_open(cast(FindingException, subject))
@@ -524,6 +578,7 @@ class _ExceptionSubject(_Subject):
         self,
         session: AsyncSession,
         actor: CurrentUser,
+        scope: SubjectScope,
         subject: Any,
         row: TransitionApproval,
         *,
@@ -689,8 +744,13 @@ async def request_approval(
     subject_id: uuid.UUID,
     target_status: str,
     justification: str,
+    revocation_confirmed: bool = False,
 ) -> ApprovalView:
-    """Open a request on any subject. The subject does not change."""
+    """Open a request on any subject. The subject does not change.
+
+    ``revocation_confirmed``: for a secret finding asked to become ``fixed``,
+    the asker confirms the credential was revoked; the justification says how.
+    """
     if kind == "sca_finding":
         row = await sca.request_transition(
             session,
@@ -720,7 +780,13 @@ async def request_approval(
         subject = await _lock(session, scope, subject_rules.model)
         scope = await _rescope_under_lock(session, actor, scope, permitted)
         await subject_rules.check_request(
-            session, scope, subject, actor, target_status, justification
+            session,
+            scope,
+            subject,
+            actor,
+            target_status,
+            justification,
+            revocation_confirmed=revocation_confirmed,
         )
         row = TransitionApproval(
             team_id=scope.group_id,
@@ -835,7 +901,7 @@ async def decide_approval(
         locked.decision_note = note
         locked.decided_at = now
         await subject_rules.apply(
-            session, actor, subject, locked, approve=approve, note=note, now=now
+            session, actor, scope, subject, locked, approve=approve, note=note, now=now
         )
         if approve:
             locked.applied_at = now

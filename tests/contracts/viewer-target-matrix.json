@@ -524,6 +524,22 @@
       "/v1/vulnerability_findings/{finding_id}/ticket-status/refresh"
     ],
     [
+      "PATCH",
+      "/v1/projects/{project_id}/findings/{finding_id}/status"
+    ],
+    [
+      "POST",
+      "/v1/projects/{project_id}/findings:bulk-transition"
+    ],
+    [
+      "PATCH",
+      "/v1/projects/{project_id}/findings/{finding_id}/assignment"
+    ],
+    [
+      "POST",
+      "/v1/projects/{project_id}/findings/{finding_id}/ticket-status/refresh"
+    ],
+    [
       "POST",
       "/v1/transition-approvals"
     ],
