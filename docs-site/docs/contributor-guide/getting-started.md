@@ -118,7 +118,7 @@ make dev-reset                   # interactive: drops volumes, recreates stack
 make dev-reset-rebuild           # destroys volumes, rebuilds worker, seeds e2e user
 ```
 
-`scripts/dev-reset.sh` is project-scoped — it only prunes volumes labelled `com.docker.compose.project=trustedoss-portal`, leaving other Compose projects on the host untouched. Pass `--no-prompt` to skip the destructive-action confirmation in CI.
+`scripts/dev-reset.sh` is project-scoped: it only prunes volumes labelled with this checkout's compose project (`COMPOSE_PROJECT_NAME`, or the checkout directory name when that is unset), leaving other Compose projects on the host untouched. Pass `--no-prompt` to skip the destructive-action confirmation in CI.
 
 ## Run the tests
 

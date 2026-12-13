@@ -14,9 +14,12 @@
 # LOAD_MAX_P99_MS, LOAD_MAX_FAIL_RATIO, LOAD_NETWORK, LOAD_HOST.
 set -u
 U=${1:-200}; R=${2:-40}; T=${3:-90s}
-NET=${LOAD_NETWORK:-trustedoss-portal_default}
 HOST=${LOAD_HOST:-http://backend:8000}
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# The dev stack's default network is <compose project>_default, and the
+# project name comes from COMPOSE_PROJECT_NAME or the checkout directory.
+# shellcheck source=scripts/lib/engine_env.sh
+NET=${LOAD_NETWORK:-$(cd "$HERE/../.." && source scripts/lib/engine_env.sh && engine_project_name)_default}
 
 echo "=== LOAD RUN u=$U r=$R t=$T host=$HOST net=$NET ==="
 docker run --rm --network "$NET" \
