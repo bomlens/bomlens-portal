@@ -1019,6 +1019,89 @@ async def test_a_portal_scan_during_the_first_calculation_does_not_split_the_sou
     )
 
 
+def _freeze_against_a_first_declaration(project_id: uuid.UUID) -> list[str]:
+    """A first not-applicable declaration of ``container`` (as
+    ``security_check_settings_service.set_applicability`` writes it: the
+    project row FOR UPDATE, then the insert) and the freeze of the same gate,
+    on two connections. The declaration holds the row until the freeze waits,
+    then inserts and commits. Returns what went wrong, if anything."""
+    from services.security_check_baseline_source import freeze_automatic
+
+    errors: list[str] = []
+    freeze_pid: list[int] = []
+
+    def freeze() -> None:
+        try:
+            with sync_session_scope() as session:
+                session.execute(text("SET LOCAL lock_timeout = '15s'"))
+                freeze_pid.append(session.execute(text("SELECT pg_backend_pid()")).scalar_one())
+                freeze_automatic(session, project_id, "container")
+                session.commit()
+        except Exception as exc:  # noqa: BLE001 - reported to the test
+            errors.append(f"freeze: {type(exc).__name__}: {exc}")
+
+    with sync_session_scope() as declaring:
+        declaring.execute(text("SET LOCAL lock_timeout = '15s'"))
+        declaring.execute(
+            select(Project.archived_at).where(Project.id == project_id).with_for_update()
+        )
+        thread = threading.Thread(target=freeze)
+        thread.start()
+        waiting = False
+        with sync_session_scope() as probe:
+            for _ in range(200):
+                if freeze_pid:
+                    waiting = bool(
+                        probe.execute(
+                            text(
+                                "SELECT wait_event_type = 'Lock' FROM pg_stat_activity "
+                                "WHERE pid = :pid"
+                            ),
+                            {"pid": freeze_pid[0]},
+                        ).scalar()
+                    )
+                if waiting:
+                    break
+                probe.rollback()
+                threading.Event().wait(0.05)
+        if not waiting:
+            errors.append("the freeze never waited for the declaration")
+        try:
+            declaring.add(
+                ProjectSecurityCheckSetting(
+                    project_id=project_id,
+                    check_type="container",
+                    not_applicable=True,
+                    reason="no images in this repository",
+                )
+            )
+            declaring.commit()
+        except Exception as exc:  # noqa: BLE001 - reported to the test
+            errors.append(f"declaration: {type(exc).__name__}: {exc}")
+            declaring.rollback()
+        thread.join(timeout=30)
+    return errors
+
+
+async def test_the_freeze_waits_for_a_first_declaration_without_a_deadlock(
+    world: World,
+) -> None:
+    """Security re-review: the freeze takes the project row FOR KEY SHARE
+    before it inserts, so it waits behind the declaration's FOR UPDATE with no
+    tuple of its own yet, and then records the source on the declared row."""
+    project = world.project
+    errors = await asyncio.to_thread(_freeze_against_a_first_declaration, project.id)
+    assert errors == []
+    row = setting(project.id, "container")
+    assert row is not None
+    assert (row.not_applicable, row.reason, row.baseline_source, row.baseline_source_origin) == (
+        True,
+        "no images in this repository",
+        "sarif_upload",
+        "automatic",
+    )
+
+
 async def test_only_package_checks_get_a_recorded_source(world: World) -> None:
     await asyncio.to_thread(upload, world.project.id, read(fx.CHECKOV), gate="iac", hours=0)
     assert setting(world.project.id, "iac") is None

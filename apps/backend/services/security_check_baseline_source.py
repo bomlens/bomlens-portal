@@ -210,6 +210,16 @@ def freeze_automatic(
     """
     if check_type not in BASELINE_SOURCE_CHECK_TYPES:
         return None
+    # FOR KEY SHARE first, the lock the foreign key check of the insert takes
+    # anyway. A first not-applicable declaration holds the project row FOR
+    # UPDATE and then inserts the same key: taken here, the wait comes before
+    # this insert's tuple exists, not after, where the two would deadlock.
+    session.execute(
+        select(literal(1))
+        .select_from(Project)
+        .where(Project.id == project_id)
+        .with_for_update(read=True, key_share=True)
+    )
     table = S.__table__
     statement = pg_insert(S).values(
         project_id=project_id,
