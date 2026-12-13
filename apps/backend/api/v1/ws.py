@@ -58,7 +58,7 @@ Close codes (single source of truth):
            existing connection is evicted for this one; see "Connection
            caps" below)
 
-Connection caps (W4, `core.ws_registry`, `trusca-internal`
+Connection caps (W4, `core.ws_registry`, `bomlens-portal-internal`
 `docs/concurrency-scaling-plan-2026-08-22.md` §1.7):
     Both caps are enforced against Redis sorted sets shared by every backend
     process, not a process-local dict, so admission no longer depends on

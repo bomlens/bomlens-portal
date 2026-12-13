@@ -24,7 +24,7 @@
 # this answers "does a scan complete with no egress at all" - mixing the two
 # makes a red run ambiguous about which question failed.
 #
-# Reference: `~/projects/trusca-internal/docs/testing-hardening-plan-2026-08.md`,
+# Reference: `~/projects/bomlens-portal-internal/docs/testing-hardening-plan-2026-08.md`,
 # type E ("offline operating mode"), unit "E1. egress-cut real scan job". The
 # metadata-judgement contrast step below is the "E1 internal contrast" that unit
 # E2 (`apps/backend/tests/unit/integrations/test_trivy_db_metadata_oracle.py`)

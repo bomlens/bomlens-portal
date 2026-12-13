@@ -1,7 +1,7 @@
 """
 ``get_trivy_db_status`` vs. a zero-value ``DownloadedAt`` (E2, unit half).
 
-Context: ``~/projects/trusca-internal/docs/testing-hardening-plan-2026-08.md``,
+Context: ``~/projects/bomlens-portal-internal/docs/testing-hardening-plan-2026-08.md``,
 type E ("offline operating mode"), unit ``E2. metadata.json 판정 일치``.
 
 The on-disk ``metadata.json`` written by ``trivy --download-db-only`` carries

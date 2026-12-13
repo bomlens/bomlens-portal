@@ -393,15 +393,5 @@
       "0\\.26\\.0까지 TRUSCA, 그 이전에는 TrustedOSS Portal이라는",
       "`TRUSCA_INSTANCE_ID`"
     ]
-  },
-
-  "internal_docs_directory": {
-    "$reason": "Path of the maintainers' internal documents outside the repository. The directory keeps its name so session records and references resolve.",
-    "globs": [
-      "**"
-    ],
-    "patterns": [
-      "trusca-internal"
-    ]
   }
 }
