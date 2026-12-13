@@ -117,6 +117,7 @@ from services.transition_approval_service import (
     ApprovalSelfDecision,
     TransitionApprovalError,
     _is_open_request_conflict,
+    assert_may_request,
 )
 from services.vulnerability_service import (
     STATUS_REQUIRES_TEAM_ADMIN,
@@ -210,6 +211,9 @@ class _Subject:
 
     kind: ApprovalSubjectKind
     model: type[Any]
+    #: An archived project's findings and holds do not change, so a request
+    #: on them is neither opened nor approved (409). Exceptions are 2a-11's.
+    refuses_archived: bool = False
 
     async def scope(self, session: AsyncSession, subject_id: uuid.UUID) -> SubjectScope | None:
         raise NotImplementedError
@@ -267,6 +271,7 @@ class _Subject:
 class _SecurityFindingSubject(_Subject):
     kind: ApprovalSubjectKind = "security_finding"
     model = SecurityFinding
+    refuses_archived = True
 
     async def scope(self, session: AsyncSession, subject_id: uuid.UUID) -> SubjectScope | None:
         found = (
@@ -394,6 +399,7 @@ class _SecurityFindingSubject(_Subject):
 class _HoldSubject(_Subject):
     kind: ApprovalSubjectKind = "hold"
     model = SecurityFindingHold
+    refuses_archived = True
 
     async def scope(self, session: AsyncSession, subject_id: uuid.UUID) -> SubjectScope | None:
         found = (
@@ -689,22 +695,26 @@ async def _lock(session: AsyncSession, scope: SubjectScope, model: type[Any]) ->
     ).scalar_one()
 
 
-async def _group_under_lock(session: AsyncSession, scope: SubjectScope) -> uuid.UUID:
-    """The subject's group, read again once its row is locked.
+async def _group_under_lock(session: AsyncSession, scope: SubjectScope) -> tuple[uuid.UUID, bool]:
+    """The subject's group, and whether its project is archived, read again
+    once its row is locked.
 
-    The project row is read ``FOR SHARE`` so a move to another group waits for
-    this transaction instead of landing between the check and the write. A
-    group rule's group is a column of the exception row, already locked.
+    The project row is read ``FOR SHARE`` so a move to another group or an
+    archiving waits for this transaction instead of landing between the check
+    and the write. A group rule's group is a column of the exception row,
+    already locked; it has no project to archive.
     """
     group_id: uuid.UUID | None
+    archived = False
     if scope.project_id is not None:
-        group_id = (
+        group_id, archived_at = (
             await session.execute(
-                select(Project.group_id)
+                select(Project.group_id, Project.archived_at)
                 .where(Project.id == scope.project_id)
                 .with_for_update(read=True)
             )
-        ).scalar_one()
+        ).one()
+        archived = archived_at is not None
     else:
         group_id = (
             await session.execute(
@@ -712,23 +722,27 @@ async def _group_under_lock(session: AsyncSession, scope: SubjectScope) -> uuid.
             )
         ).scalar_one()
     assert isinstance(group_id, uuid.UUID)
-    return group_id
+    return group_id, archived
 
 
 async def _rescope_under_lock(
     session: AsyncSession, actor: CurrentUser, scope: SubjectScope, check: Any
-) -> SubjectScope:
+) -> tuple[SubjectScope, bool]:
     """Re-run the permission checks if the group moved while waiting for the lock.
 
     The checks before the lock read the group without holding anything; a
-    project moved meanwhile is answered as the group it is in now.
+    project moved meanwhile is answered as the group it is in now. Also
+    returns whether the subject's project is archived now.
     """
-    group_id = await _group_under_lock(session, scope)
+    group_id, archived = await _group_under_lock(session, scope)
     if group_id == scope.group_id:
-        return scope
+        return scope, archived
     fresh = SubjectScope(scope.kind, scope.subject_id, group_id, scope.project_id, scope.check_type)
     await check(fresh)
-    return fresh
+    return fresh, archived
+
+
+_ARCHIVED = "the project is archived; its findings and holds do not change"
 
 
 def _is_lock_timeout(exc: DBAPIError) -> bool:
@@ -770,15 +784,19 @@ async def request_approval(
     if scope is None:
         raise ApprovalNotFound(missing)
     await _hide(session, actor, scope, resource_id=subject_id, message=missing)
+    await assert_may_request(session, actor, scope.group_id)
     subject_rules.check_request_grade(actor, scope, target_status)
 
     async def permitted(fresh: SubjectScope) -> None:
         await _hide(session, actor, fresh, resource_id=subject_id, message=missing)
+        await assert_may_request(session, actor, fresh.group_id)
         subject_rules.check_request_grade(actor, fresh, target_status)
 
     try:
         subject = await _lock(session, scope, subject_rules.model)
-        scope = await _rescope_under_lock(session, actor, scope, permitted)
+        scope, archived = await _rescope_under_lock(session, actor, scope, permitted)
+        if archived and subject_rules.refuses_archived:
+            raise ApprovalSubjectState(_ARCHIVED)
         await subject_rules.check_request(
             session,
             scope,
@@ -876,7 +894,7 @@ async def decide_approval(
 
     try:
         subject = await _lock(session, scope, subject_rules.model)
-        scope = await _rescope_under_lock(session, actor, scope, permitted)
+        scope, archived = await _rescope_under_lock(session, actor, scope, permitted)
         locked = (
             await session.execute(
                 select(TransitionApproval)
@@ -888,10 +906,11 @@ async def decide_approval(
         if locked.state != "pending":
             raise ApprovalAlreadyDecided(f"approval {approval_id} was already {locked.state}")
         if locked.requested_by_user_id is None:
-            raise ApprovalForbidden(
-                "this request no longer names who asked for it; open a new one"
-            )
+            raise ApprovalForbidden("this request no longer names who asked for it; open a new one")
         if approve:
+            # Rejecting stays possible: it changes only the request.
+            if archived and subject_rules.refuses_archived:
+                raise ApprovalSubjectState(_ARCHIVED)
             subject_rules.check_approvable(actor, scope, subject, locked)
         else:
             subject_rules.check_rejectable(subject)

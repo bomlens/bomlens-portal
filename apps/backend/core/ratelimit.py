@@ -67,7 +67,11 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
 from core import redis_degradation
-from core.config import redis_url
+from core.config import (
+    redis_url,
+    security_finding_mutation_rate_limit,
+    ticket_status_refresh_rate_limit,
+)
 from core.errors import PROBLEM_CONTENT_TYPE
 
 log = structlog.get_logger("ratelimit")
@@ -282,6 +286,26 @@ limiter = Limiter(
         "socket_connect_timeout": _SOCKET_TIMEOUT_SECONDS,  # type: ignore[dict-item]
     },
     enabled=_limiter_enabled(),
+)
+
+
+# Budgets shared by several routes. ``shared_limit`` with a fixed ``scope``
+# keys the bucket on (user, scope) only; a plain ``limit`` also keys on the
+# route path, which carries ids, so every finding would get its own bucket.
+#
+# Changes to the findings layer and the approval requests and decisions on
+# them: each can wait up to the lock timeout holding a pooled connection.
+security_finding_mutation_limit = limiter.shared_limit(
+    security_finding_mutation_rate_limit,
+    scope="security_finding_mutation",
+    key_func=_authenticated_user_key,
+)
+# A ticket check spends the organization's tracker credential; the SCA and
+# the security finding routes draw on one budget.
+ticket_status_refresh_limit = limiter.shared_limit(
+    ticket_status_refresh_rate_limit,
+    scope="ticket_status_refresh",
+    key_func=_authenticated_user_key,
 )
 
 

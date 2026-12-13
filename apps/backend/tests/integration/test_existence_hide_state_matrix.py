@@ -395,9 +395,7 @@ async def test_vuln_status_other_team_stale_ifmatch_is_404_not_409(
     # shared test database. It failed exactly that way on 2026-08-02, on a
     # commit that touched nothing near this file. Every other integration test
     # that mints a CVE id uses the full suffix; this line was the outlier.
-    vuln = Vulnerability(
-        external_id=f"CVE-2026-{suffix.upper()}", source="trivy", severity="high"
-    )
+    vuln = Vulnerability(external_id=f"CVE-2026-{suffix.upper()}", source="trivy", severity="high")
     db_session.add(vuln)
     await db_session.flush()
     finding = VulnerabilityFinding(
@@ -443,9 +441,7 @@ async def test_approval_transition_other_team_terminal_is_404_not_409(
     project = await make_project(db_session, team=owning_team)
 
     suffix = uuid.uuid4().hex[:10]
-    component = Component(
-        purl=f"pkg:npm/appr-{suffix}", name=f"appr-{suffix}", package_type="npm"
-    )
+    component = Component(purl=f"pkg:npm/appr-{suffix}", name=f"appr-{suffix}", package_type="npm")
     db_session.add(component)
     await db_session.flush()
     from datetime import UTC, datetime
@@ -495,9 +491,7 @@ async def _gated_finding(
     )
 
     suffix = uuid.uuid4().hex[:10]
-    component = Component(
-        purl=f"pkg:npm/gate-{suffix}", name=f"gate-{suffix}", package_type="npm"
-    )
+    component = Component(purl=f"pkg:npm/gate-{suffix}", name=f"gate-{suffix}", package_type="npm")
     db_session.add(component)
     await db_session.flush()
     cv = ComponentVersion(
@@ -507,9 +501,7 @@ async def _gated_finding(
     )
     db_session.add(cv)
     await db_session.flush()
-    vuln = Vulnerability(
-        external_id=f"CVE-2026-{suffix.upper()}", source="trivy", severity="high"
-    )
+    vuln = Vulnerability(external_id=f"CVE-2026-{suffix.upper()}", source="trivy", severity="high")
     db_session.add(vuln)
     await db_session.flush()
     finding = VulnerabilityFinding(
@@ -682,9 +674,7 @@ async def test_reading_another_projects_effective_verdict_is_404(
     actor, owning_team = await _outsider_and_resource_team(db_session)
     project = await make_project(db_session, team=owning_team)
     suffix = uuid.uuid4().hex[:10]
-    component = Component(
-        purl=f"pkg:npm/hide-{suffix}", name=f"hide-{suffix}", package_type="npm"
-    )
+    component = Component(purl=f"pkg:npm/hide-{suffix}", name=f"hide-{suffix}", package_type="npm")
     db_session.add(component)
     await db_session.commit()
     await db_session.refresh(component)
@@ -720,9 +710,7 @@ async def test_an_outsider_asking_about_an_unowned_account_gets_404(
 
     actor, owning_team = await _outsider_and_resource_team(db_session)
     owner = await make_user(db_session)
-    await make_membership(
-        db_session, user=owner, team=owning_team, role="group_admin"
-    )
+    await make_membership(db_session, user=owner, team=owning_team, role="group_admin")
     owner_principal = await principal_loaded_from_db(db_session, user=owner)
     account = await create_service_account(
         db_session,
@@ -818,9 +806,7 @@ async def test_gate_policy_write_answers_permission_before_the_precondition(
     from schemas.gate_policy import GatePolicyUpsertIn
     from services import gate_policy_service
 
-    actor, team_id, precondition = await _gate_policy_scene(
-        db_session, caller=caller, state=state
-    )
+    actor, team_id, precondition = await _gate_policy_scene(db_session, caller=caller, state=state)
 
     with pytest.raises(gate_policy_service.GatePolicyError) as raised:
         await gate_policy_service.upsert_team_policy(
@@ -860,7 +846,7 @@ async def test_gate_policy_org_write_answers_permission_before_the_precondition(
 async def test_gate_policy_read_of_a_rowless_team_hides_the_team_first(
     db_session: AsyncSession, caller: str
 ) -> None:
-    """"No row yet" is a fact about a team, so only somebody who sees it hears it.
+    """ "No row yet" is a fact about a team, so only somebody who sees it hears it.
 
     The router turns ``None`` into the not-set problem type and a scope miss
     into the plain 404. A stranger has to reach the second, or the distinct
@@ -957,9 +943,7 @@ async def test_sarif_upload_permission_beats_both_409s(
     await seed_run(factory, project_id=project_id, principal=caller_id, run_key="k")
     if state == "archived":
         await db_session.execute(
-            update(Project)
-            .where(Project.id == project_id)
-            .values(archived_at=datetime.now(tz=UTC))
+            update(Project).where(Project.id == project_id).values(archived_at=datetime.now(tz=UTC))
         )
         await db_session.commit()
 
@@ -1275,8 +1259,7 @@ async def _subjects(db_session: AsyncSession, *, closed: bool):
     db_session.add_all(subjects.values())
     await db_session.commit()
     actors = {
-        name: await principal_loaded_from_db(db_session, user=user)
-        for name, user in people.items()
+        name: await principal_loaded_from_db(db_session, user=user) for name, user in people.items()
     }
     return team, actors, {kind: row.id for kind, row in subjects.items()}
 
@@ -1430,9 +1413,7 @@ async def test_security_finding_writes_hide_the_state_from_strangers(
     )
     if state == "archived":
         await db_session.execute(
-            update(Project)
-            .where(Project.id == project_id)
-            .values(archived_at=datetime.now(tz=UTC))
+            update(Project).where(Project.id == project_id).values(archived_at=datetime.now(tz=UTC))
         )
     if state == "already_open":
         db_session.add(
@@ -1486,3 +1467,169 @@ async def test_security_finding_writes_hide_the_state_from_strangers(
     )
     with pytest.raises(error):
         await attempt(actors["developer"])
+
+
+# ---------------------------------------------------------------------------
+# Approval requests: the role in the subject's group (2a-09 security review)
+# ---------------------------------------------------------------------------
+
+
+async def _sca_finding_in(db_session: AsyncSession, project_id: uuid.UUID) -> uuid.UUID:
+    from models import Component, ComponentVersion, Project, Vulnerability, VulnerabilityFinding
+
+    project = await db_session.get(Project, project_id)
+    scan = await make_scan(db_session, project=project, status="succeeded")
+    suffix = uuid.uuid4().hex
+    component = Component(purl=f"pkg:npm/req-{suffix}", name=f"req-{suffix}", package_type="npm")
+    db_session.add(component)
+    await db_session.flush()
+    cv = ComponentVersion(
+        component_id=component.id,
+        version="1.0.0",
+        purl_with_version=f"pkg:npm/req-{suffix}@1.0.0",
+    )
+    vuln = Vulnerability(external_id=f"CVE-2026-{suffix.upper()}", source="trivy", severity="high")
+    db_session.add_all([cv, vuln])
+    await db_session.flush()
+    finding = VulnerabilityFinding(
+        scan_id=scan.id, component_version_id=cv.id, vulnerability_id=vuln.id, status="analyzing"
+    )
+    db_session.add(finding)
+    await db_session.commit()
+    return finding.id
+
+
+@pytest.mark.parametrize("kind", ("sca_finding", *_SUBJECT_KINDS))
+async def test_a_viewer_of_the_group_cannot_ask_as_a_developer_elsewhere(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The route's ``require_role("developer")`` reads the highest role held
+    anywhere; the request is about one group, and there this caller views."""
+    from sqlalchemy import select
+
+    from models import SecurityFinding
+    from services.finding_approval_service import request_approval
+    from services.transition_approval_service import ApprovalForbidden
+
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    team, _actors, ids = await _subjects(db_session, closed=False)
+    project_id = (
+        await db_session.execute(
+            select(SecurityFinding.project_id).where(SecurityFinding.id == ids["security_finding"])
+        )
+    ).scalar_one()
+    elsewhere = await make_team(db_session, organization=await _org_of(db_session, team))
+    user = await make_user(db_session)
+    await make_membership(db_session, user=user, team=team, role="viewer")
+    await make_membership(db_session, user=user, team=elsewhere, role="developer")
+    actor = await principal_loaded_from_db(db_session, user=user)
+    if kind == "sca_finding":
+        ids["sca_finding"] = await _sca_finding_in(db_session, project_id)
+    target = {**_SUBJECT_TARGET, "sca_finding": "false_positive"}[kind]
+
+    with pytest.raises(ApprovalForbidden) as excinfo:
+        await request_approval(
+            db_session,
+            actor,
+            kind=kind,  # type: ignore[arg-type]
+            subject_id=ids[kind],
+            target_status=target,
+            justification="the reason a reviewer can judge",
+        )
+    # The group's own floor answers first, for a hold too (which then also
+    # needs a Group Admin).
+    assert "role >= developer" in str(excinfo.value)
+
+
+async def _org_of(db_session: AsyncSession, team: Any) -> Any:
+    from models import Organization
+
+    return await db_session.get(Organization, team.organization_id)
+
+
+# ---------------------------------------------------------------------------
+# Approval requests and decisions on an archived project (2a-09 review)
+# ---------------------------------------------------------------------------
+
+
+async def _archive_project_of(db_session: AsyncSession, finding_id: uuid.UUID) -> None:
+    from datetime import UTC, datetime
+
+    from sqlalchemy import select, update
+
+    from models import Project, SecurityFinding
+
+    project_id = (
+        await db_session.execute(
+            select(SecurityFinding.project_id).where(SecurityFinding.id == finding_id)
+        )
+    ).scalar_one()
+    await db_session.execute(
+        update(Project).where(Project.id == project_id).values(archived_at=datetime.now(tz=UTC))
+    )
+    await db_session.commit()
+
+
+@pytest.mark.parametrize("kind", ["security_finding", "hold"])
+async def test_an_archived_projects_subject_takes_no_request(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    from services.finding_approval_service import ApprovalSubjectState, request_approval
+    from services.transition_approval_service import ApprovalNotFound
+
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    _team, actors, ids = await _subjects(db_session, closed=False)
+    await _archive_project_of(db_session, ids["security_finding"])
+
+    async def ask(actor: CurrentUser) -> None:
+        await request_approval(
+            db_session,
+            actor,
+            kind=kind,  # type: ignore[arg-type]
+            subject_id=ids[kind],
+            target_status=_SUBJECT_TARGET[kind],
+            justification="the reason a reviewer can judge",
+        )
+
+    with pytest.raises(ApprovalNotFound):
+        await ask(actors["stranger"])
+    with pytest.raises(ApprovalSubjectState) as excinfo:
+        await ask(actors["other_admin"])
+    assert "archived" in str(excinfo.value)
+
+
+@pytest.mark.parametrize("approve", [True, False])
+async def test_an_archived_projects_finding_request_is_only_rejected(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, approve: bool
+) -> None:
+    from models import TransitionApproval
+    from services.finding_approval_service import ApprovalSubjectState, decide_approval
+    from services.transition_approval_service import ApprovalNotFound
+
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    team, actors, ids = await _subjects(db_session, closed=False)
+    row = TransitionApproval(
+        team_id=team.id,
+        target_status="false_positive",
+        justification="the reason a reviewer can judge",
+        requested_by_user_id=actors["admin"].id,
+        security_finding_id=ids["security_finding"],
+    )
+    db_session.add(row)
+    await db_session.commit()
+    await _archive_project_of(db_session, ids["security_finding"])
+
+    async def decide(actor: CurrentUser) -> Any:
+        return await decide_approval(
+            db_session, actor, approval_id=row.id, approve=approve, note="a note on it"
+        )
+
+    with pytest.raises(ApprovalNotFound):
+        await decide(actors["stranger"])
+    if approve:
+        with pytest.raises(ApprovalSubjectState) as excinfo:
+            await decide(actors["other_admin"])
+        assert "archived" in str(excinfo.value)
+    else:
+        view = await decide(actors["other_admin"])
+        assert view.row.state == "rejected"

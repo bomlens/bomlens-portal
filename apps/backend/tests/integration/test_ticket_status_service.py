@@ -285,3 +285,34 @@ async def test_a_known_status_survives_a_failed_recheck(
     # The status from the FIRST (successful) check is still there.
     assert second.ticket_status == "In Progress"
     assert second.ticket_resolved is False
+
+
+async def test_the_tracker_call_runs_off_the_event_loop(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The adapter blocks on HTTP; run on the loop it would stall every other
+    request of the worker for as long as the tracker takes to answer."""
+    import threading
+
+    _resolve_test_host_only(monkeypatch, "example.atlassian.net", "8.8.8.8")
+    fx = await _seed_finding(session, ticket_url="https://example.atlassian.net/browse/PROJ-1")
+    await upsert_credential(
+        session,
+        organization_id=fx.org.id,
+        host="example.atlassian.net",
+        auth_scheme="jira_basic",
+        username="bot@example.com",
+        api_token="tok",  # noqa: S106
+    )
+    loop_thread = threading.current_thread()
+    seen: list[threading.Thread] = []
+
+    def _fake_fetch(**kwargs: object) -> TicketStatusResult:
+        seen.append(threading.current_thread())
+        return TicketStatusResult(status_name="Done", resolved=True)
+
+    monkeypatch.setattr("services.ticket_status_service.fetch_ticket_status", _fake_fetch)
+
+    await refresh_ticket_status(session, finding_id=fx.finding_id, actor=fx.actor)
+    assert len(seen) == 1
+    assert seen[0] is not loop_thread

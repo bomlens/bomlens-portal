@@ -54,6 +54,13 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Changed
 
+- Asking for a two-person approval of an SCA finding now needs the Developer
+  role in the finding's group; the Developer role in another group no longer
+  lets a viewer of this one ask (403). `POST /v1/transition-approvals` and
+  its decisions are limited per user by `SECURITY_FINDING_MUTATION_RATE_LIMIT`,
+  and the SCA ticket check shares its `TICKET_STATUS_REFRESH_RATE_LIMIT` budget
+  with the security finding one. The tracker call no longer blocks the
+  server's event loop.
 - Two-person approvals: a request now follows its finding's project. When a
   project moves to another group, its waiting requests move to that group's
   queue and its administrators decide them, and the group the API reports on

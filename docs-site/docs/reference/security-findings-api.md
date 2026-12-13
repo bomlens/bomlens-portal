@@ -190,11 +190,15 @@ A status the organization's gate policy lists in `approval_required_statuses`
 is not applied at once. The answer is 202 with a two-person approval request,
 and a Group Admin other than the requester applies it by approving the request
 in the [approval queue](../user-guide/approvals.md). The approval checks the
-workflow rules again against the finding's status at that time.
+workflow rules again against the finding's status at that time. Asking for a
+request, here or on `POST /v1/transition-approvals`, needs the Developer role
+in the project's group; a role in another group does not count. While the
+project is archived, a request is neither opened nor approved (409); it can
+still be rejected.
 
 When an upload of the same check is being processed, the change waits for it
-for up to 10 seconds. If it is still running, the answer is 503 with a
-`Retry-After` header.
+for up to 10 seconds in total, also when a batch spans several checks. If it
+is still running, the answer is 503 with a `Retry-After` header.
 
 ### Many findings at once {#bulk}
 
@@ -220,7 +224,9 @@ needs two-person approval is refused for the whole request with 409 and
 as it is, and `null` clears it. The assignee has to be an active member of the
 group the project belongs to at the time of the change; anyone else gets 422
 with `reason` `assignee_not_assignable`. A `ticket_url` has to be an `http` or
-`https` address without a user name or password (422 `invalid_ticket_url`).
+`https` address without a user name or password (422 `invalid_ticket_url`),
+and a `ticket_key` may not contain control characters (422
+`invalid_ticket_key`).
 A new ticket clears the last ticket check.
 
 `POST /v1/projects/{project_id}/findings/{finding_id}/ticket-status/refresh`
@@ -234,6 +240,9 @@ changed while the tracker answered, the answer is 409 with `reason`
 
 ### Rate limits {#rate-limits}
 
-Status, bulk and assignment changes are limited per user by
-`SECURITY_FINDING_MUTATION_RATE_LIMIT` (default `30/minute`). Ticket checks
-share the limit of SCA ticket checks. Above the limit, the answer is 429.
+Status, bulk and assignment changes, and the requests and decisions on
+`/v1/transition-approvals`, draw on one budget per user set by
+`SECURITY_FINDING_MUTATION_RATE_LIMIT` (default `30/minute`), whichever
+findings they name. Ticket checks of security findings and of SCA findings
+share one budget, `TICKET_STATUS_REFRESH_RATE_LIMIT`. Above the limit, the
+answer is 429.

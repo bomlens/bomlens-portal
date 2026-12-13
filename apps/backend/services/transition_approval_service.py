@@ -27,9 +27,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.audit import bind_audit_team
 from core.authz import assert_team_access
-from core.security import CurrentUser
+from core.security import CurrentUser, _has_at_least
 from models import Project, Scan, TransitionApproval, VulnerabilityFinding
 from services.gate_policy_service import statuses_requiring_approval
+from services.security_check_access import effective_project_role
 from services.vulnerability_service import (
     _assert_can_transition,
     _assert_justification_sufficient,
@@ -193,18 +194,14 @@ async def decide(
         )
 
     if row.state != "pending":
-        raise ApprovalAlreadyDecided(
-            f"approval {approval_id} was already {row.state}"
-        )
+        raise ApprovalAlreadyDecided(f"approval {approval_id} was already {row.state}")
 
     if row.requested_by_user_id is None:
         # The requester's account is gone, so the row can no longer show that
         # two different people were involved. Deciding it would record an
         # agreement whose other half cannot be named, which is the opposite of
         # what the record exists for. A fresh request names somebody again.
-        raise ApprovalForbidden(
-            "this request no longer names who asked for it; open a new one"
-        )
+        raise ApprovalForbidden("this request no longer names who asked for it; open a new one")
 
     row.state = "approved" if approve else "rejected"
     row.decided_by_user_id = actor.id
@@ -217,6 +214,32 @@ async def decide(
         state=row.state,
     )
     return row
+
+
+#: Asking for a change needs what making it directly needs (developer), held
+#: in the subject's group. The route's ``require_role`` only sets a floor on
+#: the highest role a person holds anywhere.
+REQUEST_MIN_ROLE = "developer"
+
+
+async def assert_may_request(
+    session: AsyncSession, actor: CurrentUser, group_id: uuid.UUID
+) -> None:
+    """403 unless the caller is at least a developer in ``group_id``.
+
+    Called after the existence check, so a caller outside the group has
+    already heard 404.
+    """
+    role = await effective_project_role(session, actor, group_id)
+    if role is None or not _has_at_least(role, REQUEST_MIN_ROLE):
+        log.warning(
+            "transition_approval.request.role_insufficient",
+            actor_id=str(actor.id),
+            group_id=str(group_id),
+        )
+        raise ApprovalForbidden(
+            f"asking for a change requires role >= {REQUEST_MIN_ROLE} in the subject's group"
+        )
 
 
 async def _load_finding_scope(
@@ -236,9 +259,7 @@ async def _load_finding_scope(
         .where(VulnerabilityFinding.id == finding_id)
     )
     if hold_group:
-        stmt = stmt.with_for_update(read=True, of=Project).execution_options(
-            populate_existing=True
-        )
+        stmt = stmt.with_for_update(read=True, of=Project).execution_options(populate_existing=True)
     row = (await session.execute(stmt)).first()
     if row is None:
         return None
@@ -277,6 +298,7 @@ async def request_transition(
         resource_id=str(finding_id),
         deny=lambda: ApprovalNotFound(f"vulnerability finding {finding_id} not found"),
     )
+    await assert_may_request(session, actor, project.team_id)
 
     if target_status not in await statuses_requiring_approval(session, project.id):
         # Nothing to review. Writing a request here would leave a row nobody is
@@ -376,9 +398,7 @@ async def decide_and_apply(
         )
 
     bind_audit_team(group_id)
-    decided = await decide(
-        session, actor, approval_id=approval_id, approve=approve, note=note
-    )
+    decided = await decide(session, actor, approval_id=approval_id, approve=approve, note=note)
     if decided.state == "approved":
         # The justification travels with the request: the reason the approver
         # agreed to is the reason recorded on the finding, not a new one typed

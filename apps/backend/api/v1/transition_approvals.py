@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.db import get_db
 from core.errors import problem_response
+from core.ratelimit import security_finding_mutation_limit
 from core.security import CurrentUser, require_role
 from schemas.transition_approval import (
     TransitionApprovalDecisionIn,
@@ -218,6 +219,7 @@ def _json(model: TransitionApprovalOut | TransitionApprovalListOut, code: int) -
         503: {"description": "An upload is being judged; retry after ``Retry-After``."},
     },
 )
+@security_finding_mutation_limit
 async def request_transition_endpoint(
     request: Request,
     payload: TransitionApprovalRequestIn,
@@ -278,6 +280,7 @@ async def request_transition_endpoint(
         503: {"description": "An upload is being judged; retry after ``Retry-After``."},
     },
 )
+@security_finding_mutation_limit
 async def decide_endpoint(
     request: Request,
     approval_id: uuid.UUID,
@@ -313,6 +316,4 @@ async def list_pending_endpoint(
     """
     views = await list_pending(session, actor)
     items = [_out(view) for view in views]
-    return _json(
-        TransitionApprovalListOut(items=items, total=len(items)), status.HTTP_200_OK
-    )
+    return _json(TransitionApprovalListOut(items=items, total=len(items)), status.HTTP_200_OK)

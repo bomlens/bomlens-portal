@@ -37,6 +37,7 @@ audit insert.
 
 from __future__ import annotations
 
+import time
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
@@ -45,7 +46,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import structlog
-from sqlalchemy import and_, exists, insert, literal, or_, select, update
+from sqlalchemy import and_, exists, func, insert, literal, or_, select, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -68,7 +69,10 @@ from services import security_finding_read_service as reads
 from services.assignee import is_assignable_to_team
 from services.gate_policy_service import statuses_requiring_approval
 from services.scan_service import normalize_ref
-from services.security_check_ingest_service import acquire_judgment_lock_async
+from services.security_check_ingest_service import (
+    _JUDGMENT_LOCK_SQL,
+    _judgment_lock_params,
+)
 from services.security_check_project_access import (
     EVIDENCE_MIN_ROLE,
     MANAGE_MIN_ROLE,
@@ -189,6 +193,27 @@ async def _writing(session: AsyncSession) -> AsyncIterator[None]:
         raise
 
 
+_DEADLINE_KEY = "security_finding_lock_deadline"
+
+
+async def _lock_budget(session: AsyncSession) -> None:
+    """Set ``lock_timeout`` to what is left of the request's one deadline.
+
+    Called before every lock a write takes (each gate's judgment lock, the
+    project row, the finding rows), so a write spanning several gates waits
+    at most :func:`security_finding_api_lock_timeout_seconds` in total, not
+    that long per lock. Raises :class:`FindingBusy` once the time is spent.
+    """
+    deadline = session.info.get(_DEADLINE_KEY)
+    if deadline is None:
+        deadline = time.monotonic() + security_finding_api_lock_timeout_seconds()
+        session.info[_DEADLINE_KEY] = deadline
+    left_ms = int((deadline - time.monotonic()) * 1000)
+    if left_ms <= 0:
+        raise FindingBusy()
+    await session.execute(select(func.set_config("lock_timeout", f"{left_ms}ms", True)))
+
+
 async def _lock(
     session: AsyncSession,
     actor: CurrentUser,
@@ -199,12 +224,15 @@ async def _lock(
 
     Returns the access as it is under the lock: a project that moved to
     another group while the request waited is authorized again (404 or 403
-    for a caller who lost it), and an archived one refuses (409).
+    for a caller who lost it), and an archived one refuses (409). All locks
+    share one deadline (:func:`_lock_budget`), set before the first.
     """
     project_id = access.project.id
-    timeout = security_finding_api_lock_timeout_seconds()
+    session.info.pop(_DEADLINE_KEY, None)
     for check_type in sorted(set(check_types)):
-        await acquire_judgment_lock_async(session, project_id, check_type, timeout_seconds=timeout)
+        await _lock_budget(session)
+        await session.execute(_JUDGMENT_LOCK_SQL, _judgment_lock_params(project_id, check_type))
+    await _lock_budget(session)
     group_id, archived_at = (
         await session.execute(
             select(Project.group_id, Project.archived_at)
@@ -224,6 +252,7 @@ async def _lock(
 async def _rows_for_update(
     session: AsyncSession, project_id: uuid.UUID, finding_ids: Sequence[uuid.UUID]
 ) -> dict[uuid.UUID, SecurityFinding]:
+    await _lock_budget(session)
     rows = await session.execute(
         select(F)
         .where(F.id.in_(list(finding_ids)), F.project_id == project_id)
@@ -394,6 +423,7 @@ async def write_transitions(
                         "resolution_context": row.resolution_context,
                         "revocation_confirmed_at": row.revocation_confirmed_at,
                         "revocation_confirmed_by_user_id": row.revocation_confirmed_by_user_id,
+                        "revocation_note": row.revocation_note,
                         "analysis_justification": row.analysis_justification,
                     },
                     context={
@@ -452,6 +482,7 @@ async def transition_finding(
         )
 
     changed = False
+    policy_changed = False
     async with _writing(session):
         access = await _lock(session, actor, access, [finding.check_type])
         locked = (await _rows_for_update(session, project_id, [finding_id])).get(finding_id)
@@ -459,9 +490,14 @@ async def transition_finding(
             # Retention removed it while the request waited.
             raise FindingNotInProject()
         _assert_state(locked, expected_status)
+        # The policy read before the lock may be stale: a status given to two
+        # people meanwhile becomes a request, as if it had been so all along.
+        policy_changed = target in await statuses_requiring_approval(session, project_id)
         assert locked.status is not None
         previous = locked.status
-        if locked.status != target:
+        if policy_changed:
+            await session.rollback()
+        elif locked.status != target:
             assert_transition(
                 check_type=locked.check_type,
                 current=locked.status,
@@ -489,7 +525,21 @@ async def transition_finding(
                 actor_id=actor.id,
             )
             changed = True
-        await session.commit()
+        if not policy_changed:
+            await session.commit()
+    if policy_changed:
+        # The rollback expired the unlocked copy; read it again.
+        finding = await _finding_in_project(session, project_id, finding_id)
+        return await _request_instead(
+            session,
+            actor,
+            project_id,
+            finding,
+            target=target,
+            justification=justification,
+            expected_status=expected_status,
+            revocation_confirmed=revocation_confirmed,
+        )
     log.info(
         "security_finding.status.updated" if changed else "security_finding.status.noop",
         finding_id=str(finding_id),
@@ -656,10 +706,25 @@ async def bulk_transition(
             )
         ).scalars()
     )
+    if not check_types:
+        # None of them is in this project: nothing to lock or write.
+        return [
+            _bulk_outcome(
+                None,
+                finding_id,
+                target=target,
+                admin=False,
+                justification=justification,
+                revocation_confirmed=revocation_confirmed,
+            )
+            for finding_id in ids
+        ]
     results: list[BulkRow] = []
     async with _writing(session):
         access = await _lock(session, actor, access, check_types)
-        rows = await _rows_for_update(session, project_id, ids) if check_types else {}
+        if target in await statuses_requiring_approval(session, project_id):
+            raise FindingApprovalRequired(target)
+        rows = await _rows_for_update(session, project_id, ids)
         admin = _is_group_admin(access)
         changing: list[SecurityFinding] = []
         for finding_id in ids:
@@ -797,7 +862,14 @@ async def update_assignment(
         except VulnerabilityAssignmentInvalid as exc:
             raise FindingAssignmentInvalid(str(exc), reason="invalid_ticket_url") from exc
     if "ticket_key" in changes and changes["ticket_key"] is not None:
-        changes["ticket_key"] = changes["ticket_key"].strip() or None
+        key = changes["ticket_key"]
+        # As for the URL: control characters split log lines and break
+        # rendering, and the key is shown and sent to the tracker.
+        if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in key):
+            raise FindingAssignmentInvalid(
+                "ticket_key must not contain control characters", reason="invalid_ticket_key"
+            )
+        changes["ticket_key"] = key.strip() or None
 
     async with _writing(session):
         access = await _lock(session, actor, access, [check_type])

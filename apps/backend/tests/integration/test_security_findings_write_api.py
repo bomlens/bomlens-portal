@@ -559,6 +559,7 @@ async def test_a_secret_is_fixed_only_with_a_confirmed_revocation(client: AsyncC
     assert (row.revocation_confirmed_at, row.revocation_note) == (None, None)
     audits = await _audits(client, secret.id)
     assert audits[-1].diff["previous"]["revocation_confirmed_by_user_id"] == str(scene.developer.id)
+    assert audits[-1].diff["previous"]["revocation_note"] == REVOKED
 
 
 async def test_a_finding_that_is_not_a_secret_ignores_the_confirmation(
@@ -1412,18 +1413,64 @@ async def test_a_ticket_changed_during_the_check_keeps_no_answer(
 async def test_changes_are_limited_per_person(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("SECURITY_FINDING_MUTATION_RATE_LIMIT", "2/minute")
+    """One budget per person across every finding and every findings-layer
+    change, approval requests and decisions included: a plain per-route limit
+    keys on the path, which carries the finding id, and gives each finding
+    its own budget."""
+    monkeypatch.setenv("SECURITY_FINDING_MUTATION_RATE_LIMIT", "3/minute")
     scene = await _scene(client)
-    finding = (await _sast(client, scene))[0]
+    first, second, third = (await _sast(client, scene))[:3]
 
     codes = [
-        (await patch_status(client, scene.developer, scene, finding.id, status="new")).status_code
-        for _ in range(3)
+        (await patch_status(client, scene.developer, scene, first.id, status="new")).status_code,
+        (await assign(client, scene.developer, scene, second.id, ticket_key="SEC-1")).status_code,
+        (
+            await client.post(
+                "/v1/transition-approvals",
+                headers=_auth(scene.developer),
+                json={
+                    "security_finding_id": str(third.id),
+                    "target_status": "analyzing",
+                    "justification": REASON,
+                },
+            )
+        ).status_code,
     ]
-    other = await patch_status(client, scene.developer2, scene, finding.id, status="new")
+    limited = [
+        await bulk(
+            client, scene.developer, scene, finding_ids=[str(third.id)], target_status="new"
+        ),
+        await client.post(
+            f"/v1/transition-approvals/{uuid.uuid4()}/decision",
+            headers=_auth(scene.developer),
+            json={"approve": True},
+        ),
+    ]
+    other = await patch_status(client, scene.developer2, scene, first.id, status="new")
 
-    assert codes == [200, 200, 429]
+    assert codes[:2] == [200, 200] and codes[2] != 429, codes
+    assert [r.status_code for r in limited] == [429, 429]
     assert other.status_code == 200
+
+
+async def test_ticket_checks_share_one_budget_with_sca(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TICKET_STATUS_REFRESH_RATE_LIMIT", "2/minute")
+    scene = await _scene(client)
+    first, second = (await _sast(client, scene))[:2]
+
+    findings = [
+        (await refresh(client, scene.developer, scene, finding.id)).status_code
+        for finding in (first, second)
+    ]
+    sca = await client.post(
+        f"/v1/vulnerability_findings/{uuid.uuid4()}/ticket-status/refresh",
+        headers=_auth(scene.developer),
+    )
+
+    assert findings == [422, 422]
+    assert sca.status_code == 429, sca.text
 
 
 async def test_the_documented_answers_hold_while_switched_off(
@@ -1557,6 +1604,304 @@ async def test_the_grade_is_answered_before_an_archived_project(
 
     response = await patch_status(
         client, scene.developer, scene, finding.id, status="suppressed", justification=REASON
+    )
+
+    assert response.status_code == 403, response.text
+
+
+# ---------------------------------------------------------------------------
+# Security review of 2a-09
+# ---------------------------------------------------------------------------
+
+
+async def _add_policy(client: AsyncClient, scene: Scene, statuses: list[str]) -> None:
+    from models import GatePolicy
+
+    async with _factory(client)() as s:
+        s.add(
+            GatePolicy(
+                organization_id=scene.org_id, team_id=None, approval_required_statuses=statuses
+            )
+        )
+        await s.commit()
+
+
+async def test_a_policy_added_during_the_wait_turns_the_change_into_a_request(
+    client: AsyncClient,
+) -> None:
+    scene = await _scene(client)
+    finding = (await _sast(client, scene))[0]
+    await _set(client, finding.id, status="analyzing")
+
+    response = await _while_locked(
+        client,
+        scene,
+        lambda: _add_policy(client, scene, ["false_positive"]),
+        lambda: patch_status(
+            client,
+            scene.developer,
+            scene,
+            finding.id,
+            status="false_positive",
+            justification=REASON,
+        ),
+    )
+
+    assert response.status_code == 202, response.text
+    assert response.json()["security_finding_id"] == str(finding.id)
+    assert (await _finding(client, finding.id)).status == "analyzing"
+    assert await _audits(client, finding.id) == []
+
+
+async def test_a_policy_added_during_the_wait_refuses_the_bulk(client: AsyncClient) -> None:
+    scene = await _scene(client)
+    rows = await _sast(client, scene)
+    for row in rows:
+        await _set(client, row.id, status="analyzing")
+
+    response = await _while_locked(
+        client,
+        scene,
+        lambda: _add_policy(client, scene, ["false_positive"]),
+        lambda: bulk(
+            client,
+            scene.developer,
+            scene,
+            finding_ids=[str(r.id) for r in rows],
+            target_status="false_positive",
+            justification=REASON,
+        ),
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["reason"] == "approval_required"
+    assert {(await _finding(client, r.id)).status for r in rows} == {"analyzing"}
+
+
+async def test_a_bulk_over_two_gates_waits_once_in_total(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ``sast`` lock is held 0.8 s and the secret one 1.5 s, against a 1 s
+    budget. Timed per lock the bulk would get both (0.8 s, then 0.7 s more);
+    one deadline for the whole write answers busy."""
+    from services import security_finding_write_service as writes
+    from services.security_check_ingest_service import acquire_judgment_lock_async
+
+    monkeypatch.setattr(writes, "security_finding_api_lock_timeout_seconds", lambda: 1)
+    scene = await _scene(client, secrets=True)
+    sast = (await _sast(client, scene))[0]
+    secret = (await _findings(client, scene.project_id, "secret_detection"))[0]
+    held = asyncio.Event()
+    ready: list[str] = []
+
+    async def holder(gate: str, seconds: float) -> None:
+        async with _factory(client)() as s:
+            await acquire_judgment_lock_async(s, scene.project_id, gate, timeout_seconds=30)
+            ready.append(gate)
+            if len(ready) == 2:
+                held.set()
+            await asyncio.sleep(seconds)
+            await s.rollback()
+
+    async def caller() -> Response:
+        await held.wait()
+        return await bulk(
+            client,
+            scene.developer,
+            scene,
+            finding_ids=[str(sast.id), str(secret.id)],
+            target_status="analyzing",
+        )
+
+    *_, response = await asyncio.gather(
+        holder("sast", 0.8), holder("secret_detection", 1.5), caller()
+    )
+
+    assert response.status_code == 503, response.text
+    assert {(await _finding(client, f.id)).status for f in (sast, secret)} == {"new"}
+
+
+async def test_a_bulk_naming_no_finding_of_the_project_locks_nothing(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the project row held exclusively, a bulk whose ids are all
+    elsewhere still answers at once: it has nothing to lock."""
+    from models import Project
+    from services import security_finding_write_service as writes
+
+    monkeypatch.setattr(writes, "security_finding_api_lock_timeout_seconds", lambda: 1)
+    scene = await _scene(client)
+    await upload(scene, fx.SEMGREP, gate="sast", hours=0, project_id=scene.other_project_id)
+    foreign = (await _findings(client, scene.other_project_id, "sast"))[0]
+    ready = asyncio.Event()
+
+    async def holder() -> None:
+        async with _factory(client)() as s:
+            await s.execute(
+                sa.select(Project.id).where(Project.id == scene.project_id).with_for_update()
+            )
+            ready.set()
+            await asyncio.sleep(1.5)
+            await s.rollback()
+
+    async def caller() -> Response:
+        await ready.wait()
+        return await bulk(
+            client,
+            scene.developer,
+            scene,
+            finding_ids=[str(foreign.id), str(uuid.uuid4())],
+            target_status="analyzing",
+        )
+
+    _, response = await asyncio.gather(holder(), caller())
+
+    assert response.status_code == 200, response.text
+    assert {r["status_code"] for r in response.json()["results"]} == {404}
+
+
+async def test_a_bulk_leaves_another_projects_finding_alone(client: AsyncClient) -> None:
+    scene = await _scene(client)
+    rows = await _sast(client, scene)
+    await upload(scene, fx.SEMGREP, gate="sast", hours=0, project_id=scene.other_project_id)
+    foreign = (await _findings(client, scene.other_project_id, "sast"))[0]
+    await _set(client, rows[1].id, status="analyzing")
+    ids = [rows[0].id, foreign.id, rows[1].id, rows[2].id]
+
+    response = await bulk(
+        client, scene.developer, scene, finding_ids=[str(i) for i in ids], target_status="analyzing"
+    )
+
+    body = response.json()
+    outcome = {r["finding_id"]: (r["status_code"], r["error"]) for r in body["results"]}
+    assert outcome[str(foreign.id)] == (404, "not_found")
+    assert outcome[str(rows[1].id)] == (200, "already_at_target")
+    assert (await _finding(client, foreign.id)).status == "new"
+    assert await _audits(client, foreign.id) == []
+    changed = [rows[0].id, rows[2].id]
+    from models import AuditLog
+
+    async with _factory(client)() as s:
+        written = (
+            await s.execute(
+                sa.select(sa.func.count())
+                .select_from(AuditLog)
+                .where(
+                    AuditLog.target_table == "security_findings",
+                    AuditLog.target_id.in_([str(i) for i in ids]),
+                    AuditLog.actor_user_id == scene.developer.id,
+                )
+            )
+        ).scalar_one()
+    assert written == len(changed)
+
+
+async def test_a_secret_selection_stays_in_its_project(client: AsyncClient) -> None:
+    scene = await _scene(client, secrets=True)
+    await upload(
+        scene,
+        fx.GITLEAKS_SQUASH,
+        gate="secret_detection",
+        hours=2,
+        project_id=scene.other_project_id,
+    )
+    foreign = await _findings(client, scene.other_project_id, "secret_detection")
+    assert {(f.rule_id, f.location_uri) for f in foreign} == {(SECRET_RULE, SECRET_PATH)}
+    selection = {"rule_id": SECRET_RULE, "location_uri": SECRET_PATH, "ref": "main"}
+
+    response = await bulk(
+        client, scene.developer, scene, secret_location=selection, target_status="analyzing"
+    )
+
+    assert response.status_code == 200, response.text
+    chosen = {r["finding_id"] for r in response.json()["results"]}
+    assert len(chosen) == 2
+    assert not chosen & {str(f.id) for f in foreign}
+    assert {
+        f.status for f in await _findings(client, scene.other_project_id, "secret_detection")
+    } == {"new"}
+
+
+async def test_a_ticket_key_with_control_characters_is_refused(client: AsyncClient) -> None:
+    scene = await _scene(client)
+    finding = (await _sast(client, scene))[0]
+
+    response = await assign(client, scene.developer, scene, finding.id, ticket_key="SEC-1\nX")
+
+    assert response.status_code == 422, response.text
+    assert response.json()["reason"] == "invalid_ticket_key"
+    assert (await _finding(client, finding.id)).ticket_key is None
+
+
+async def _move_to(client: AsyncClient, scene: Scene, group_id: uuid.UUID) -> None:
+    await _project(client, scene, group_id=group_id)
+
+
+async def test_a_request_is_asked_with_the_role_in_the_subjects_group(
+    client: AsyncClient,
+) -> None:
+    """A viewer of the finding's group who is a developer elsewhere passes the
+    route's floor (the highest role anywhere) and must still be refused."""
+    scene = await _scene(client, policy=["false_positive"])
+    finding = (await _sast(client, scene))[0]
+    await _set(client, finding.id, status="analyzing")
+    async with _factory(client)() as s:
+        await make_membership(
+            s, user=scene.viewer, team=await _team(s, scene.other_group_id), role="developer"
+        )
+        await s.commit()
+
+    via_route = await client.post(
+        "/v1/transition-approvals",
+        headers=_auth(scene.viewer),
+        json={
+            "security_finding_id": str(finding.id),
+            "target_status": "false_positive",
+            "justification": REASON,
+        },
+    )
+    via_patch = await patch_status(
+        client, scene.viewer, scene, finding.id, status="false_positive", justification=REASON
+    )
+
+    assert via_route.status_code == 403, via_route.text
+    assert via_patch.status_code == 403, via_patch.text
+    assert (await _finding(client, finding.id)).status == "analyzing"
+
+
+async def _team(session: Any, group_id: uuid.UUID) -> Any:
+    from models import Team
+
+    return await session.get(Team, group_id)
+
+
+async def test_a_request_is_asked_again_with_the_group_after_a_move(
+    client: AsyncClient,
+) -> None:
+    """The developer is only a viewer in the group the project moved to while
+    the request waited for the lock."""
+    scene = await _scene(client, policy=["false_positive"])
+    finding = (await _sast(client, scene))[0]
+    await _set(client, finding.id, status="analyzing")
+    async with _factory(client)() as s:
+        await make_membership(
+            s, user=scene.developer, team=await _team(s, scene.other_group_id), role="viewer"
+        )
+        await s.commit()
+
+    response = await _while_locked(
+        client,
+        scene,
+        lambda: _move_to(client, scene, scene.other_group_id),
+        lambda: client.post(
+            "/v1/transition-approvals",
+            headers=_auth(scene.developer),
+            json={
+                "security_finding_id": str(finding.id),
+                "target_status": "false_positive",
+                "justification": REASON,
+            },
+        ),
     )
 
     assert response.status_code == 403, response.text

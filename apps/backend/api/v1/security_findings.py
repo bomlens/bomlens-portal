@@ -44,13 +44,11 @@ from api.v1.security_check_projects import _described, _problem
 from api.v1.transition_approvals import _out as _approval_out
 from api.v1.transition_approvals import _problem_for as _approval_problem
 from core.config import (
-    security_finding_mutation_rate_limit,
     security_finding_states_enabled,
-    ticket_status_refresh_rate_limit,
 )
 from core.db import get_db
 from core.errors import problem_response
-from core.ratelimit import _authenticated_user_key, limiter
+from core.ratelimit import security_finding_mutation_limit, ticket_status_refresh_limit
 from core.security import CurrentUser, require_role
 from schemas.security_check_read import CheckType
 from schemas.security_finding_read import (
@@ -310,7 +308,7 @@ _WRITE_ERRORS = (
         ),
     },
 )
-@limiter.limit(security_finding_mutation_rate_limit, key_func=_authenticated_user_key)
+@security_finding_mutation_limit
 async def update_security_finding_status(
     project_id: uuid.UUID,
     finding_id: uuid.UUID,
@@ -365,7 +363,7 @@ async def update_security_finding_status(
         ),
     },
 )
-@limiter.limit(security_finding_mutation_rate_limit, key_func=_authenticated_user_key)
+@security_finding_mutation_limit
 async def bulk_transition_security_findings(
     project_id: uuid.UUID,
     payload: SecurityFindingBulkStatusUpdate,
@@ -428,7 +426,7 @@ async def bulk_transition_security_findings(
         ),
     },
 )
-@limiter.limit(security_finding_mutation_rate_limit, key_func=_authenticated_user_key)
+@security_finding_mutation_limit
 async def update_security_finding_assignment(
     project_id: uuid.UUID,
     finding_id: uuid.UUID,
@@ -463,7 +461,7 @@ async def update_security_finding_assignment(
         422: _described("The finding has no ticket URL."),
     },
 )
-@limiter.limit(ticket_status_refresh_rate_limit, key_func=_authenticated_user_key)
+@ticket_status_refresh_limit
 async def refresh_security_finding_ticket(
     project_id: uuid.UUID,
     finding_id: uuid.UUID,

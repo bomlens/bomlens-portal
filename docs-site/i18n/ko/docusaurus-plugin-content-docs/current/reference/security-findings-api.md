@@ -176,10 +176,14 @@ null)는 `reason`이 `no_status`인 409를 받습니다. 흐름이 허용하지 
 조직의 게이트 정책이 `approval_required_statuses`에 넣은 상태는 바로 적용되지
 않습니다. 응답은 두 사람 승인 요청과 함께 202이고, 요청한 사람이 아닌 Group Admin이
 [승인 대기 목록](../user-guide/approvals.md)에서 요청을 승인할 때 적용됩니다. 승인할
-때 그 시점의 결과 상태를 기준으로 흐름 규칙을 다시 확인합니다.
+때 그 시점의 결과 상태를 기준으로 흐름 규칙을 다시 확인합니다. 여기서든
+`POST /v1/transition-approvals`에서든 요청하려면 프로젝트가 속한 그룹에서 Developer
+역할이 필요하고, 다른 그룹의 역할은 인정하지 않습니다. 프로젝트가 보관된 동안에는
+요청을 열 수도 승인할 수도 없고(409), 거절은 할 수 있습니다.
 
-같은 검사의 업로드를 처리하는 중이면 변경은 최대 10초까지 기다립니다. 그래도 처리가
-끝나지 않으면 `Retry-After` 헤더와 함께 503을 받습니다.
+같은 검사의 업로드를 처리하는 중이면 변경은 모두 합쳐 최대 10초까지 기다립니다.
+일괄 변경이 여러 검사에 걸쳐 있어도 같습니다. 그래도 처리가 끝나지 않으면
+`Retry-After` 헤더와 함께 503을 받습니다.
 
 ### 여러 결과를 한 번에 {#bulk}
 
@@ -204,7 +208,8 @@ null)는 `reason`이 `no_status`인 409를 받습니다. 흐름이 허용하지 
 않은 필드는 그대로 두고, `null`은 값을 지웁니다. 담당자는 변경 시점에 프로젝트가 속한
 그룹의 활성 구성원이어야 하며, 그렇지 않으면 `reason`이 `assignee_not_assignable`인
 422를 받습니다. `ticket_url`은 사용자 이름이나 비밀번호가 없는 `http` 또는 `https`
-주소여야 합니다(422 `invalid_ticket_url`). 티켓을 바꾸면 마지막 티켓 확인 결과를
+주소여야 하고(422 `invalid_ticket_url`), `ticket_key`에는 제어 문자를 넣을 수
+없습니다(422 `invalid_ticket_key`). 티켓을 바꾸면 마지막 티켓 확인 결과를
 지웁니다.
 
 `POST /v1/projects/{project_id}/findings/{finding_id}/ticket-status/refresh`는 이슈
@@ -217,6 +222,8 @@ null)는 `reason`이 `no_status`인 409를 받습니다. 흐름이 허용하지 
 
 ### 요청 수 제한 {#rate-limits}
 
-상태 변경, 일괄 변경, 담당자 변경은 사용자마다
-`SECURITY_FINDING_MUTATION_RATE_LIMIT`(기본값 `30/minute`)로 제한됩니다. 티켓 확인은
-SCA 티켓 확인과 같은 제한을 씁니다. 제한을 넘으면 429를 받습니다.
+상태 변경, 일괄 변경, 담당자 변경과 `/v1/transition-approvals`의 요청·결정은
+어떤 결과를 다루든 사용자마다 하나의 한도를 함께 씁니다. 한도는
+`SECURITY_FINDING_MUTATION_RATE_LIMIT`(기본값 `30/minute`)입니다. 보안 결과와 SCA
+결과의 티켓 확인은 `TICKET_STATUS_REFRESH_RATE_LIMIT` 한도 하나를 함께 씁니다. 한도를
+넘으면 429를 받습니다.

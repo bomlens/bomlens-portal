@@ -30,10 +30,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.v1._csv_export_response import csv_stream_response
 from api.v1._snapshot_anchor import snapshot_anchor
-from core.config import csv_export_rate_limit, ticket_status_refresh_rate_limit
+from core.config import csv_export_rate_limit
 from core.db import get_db
 from core.errors import problem_response
-from core.ratelimit import _authenticated_user_key, limiter
+from core.ratelimit import _authenticated_user_key, limiter, ticket_status_refresh_limit
 from core.security import CurrentUser, require_role
 from schemas.vulnerability_detail import (
     TicketStatusRefreshOut,
@@ -578,9 +578,7 @@ async def update_vulnerability_assignment_endpoint(
     # the model's values instead would unassign every finding whose PATCH only
     # meant to set a ticket.
     changes = {
-        field: getattr(payload, field)
-        for field in payload.model_fields_set
-        if field != "if_match"
+        field: getattr(payload, field) for field in payload.model_fields_set if field != "if_match"
     }
     try:
         result = await update_finding_assignment(
@@ -628,7 +626,7 @@ async def update_vulnerability_assignment_endpoint(
 # One call spends the org's shared tracker credential against a third-party
 # host, so it is rate-limited the same as the other submit-triggered
 # external lookups even though it is a deliberate button click.
-@limiter.limit(ticket_status_refresh_rate_limit, key_func=_authenticated_user_key)
+@ticket_status_refresh_limit
 async def refresh_ticket_status_endpoint(
     request: Request,
     finding_id: uuid.UUID,

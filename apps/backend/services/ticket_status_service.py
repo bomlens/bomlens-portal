@@ -27,6 +27,7 @@ already there.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -170,7 +171,10 @@ async def check_ticket(
     auth_scheme, username, api_token = credential
 
     try:
-        status_result = fetch_ticket_status(
+        # The adapter is a blocking HTTP client; off the event loop so one slow
+        # tracker does not stall every other request of this worker.
+        status_result = await asyncio.to_thread(
+            fetch_ticket_status,
             auth_scheme=auth_scheme,
             host=host,
             ticket_key=key,
