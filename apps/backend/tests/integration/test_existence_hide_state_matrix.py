@@ -43,10 +43,12 @@ reach a state-derived 409:
   - gate policy read  × team with no row, for a stranger
                                        → GatePolicyScopeNotFound (not the
                                           "not set" answer a member gets)
-  - baseline source write × archived project, check with one source
+  - baseline source write × archived project, check with one source, no
+                            portal scan for self_scan
                                        → ProjectNotVisible / RoleInsufficient (not
                                           BaselineSourceProjectArchived /
-                                          BaselineSourceNotApplicable)
+                                          BaselineSourceNotApplicable /
+                                          BaselineSourceNoSelfScan)
   - security findings read × archived project, bad cursor, bad ref, missing
                              finding, missing run
                                        → ProjectNotVisible (not the 200, 422
@@ -1094,15 +1096,17 @@ async def test_declaration_on_an_archived_project_stays_behind_the_permission_ga
 # ---------------------------------------------------------------------------
 # Baseline source setting (stage 2a, unit 2a-13)
 #
-# The archived project (409) and the check with one source (422) are state
-# and resource answers; both stay behind the hidden project's 404 and the
-# role's 403. The full actor list is in
+# The archived project (409), the check with one source (422) and the portal
+# scan that never ran (422) are state and resource answers; all stay behind
+# the hidden project's 404 and the role's 403. The full actor list is in
 # tests/integration/test_security_check_baseline_source.py.
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("actor_kind", ["outsider", "developer"])
-@pytest.mark.parametrize(("probe", "admin_status"), [("archived", 409), ("one-source", 422)])
+@pytest.mark.parametrize(
+    ("probe", "admin_status"), [("archived", 409), ("one-source", 422), ("no-self-scan", 422)]
+)
 async def test_baseline_source_change_stays_behind_the_permission_gate(
     db_session: AsyncSession, actor_kind: str, probe: str, admin_status: int
 ) -> None:
@@ -1126,7 +1130,8 @@ async def test_baseline_source_change_stays_behind_the_permission_gate(
     if probe == "archived":
         project.archived_at = datetime.now(tz=UTC)
     await db_session.commit()
-    gate = "sca" if probe == "archived" else "sast"
+    gate = "sast" if probe == "one-source" else "sca"
+    source = "self_scan" if probe == "no-self-scan" else "sarif_upload"
 
     app = build_app()
     app.include_router(router)
@@ -1137,7 +1142,7 @@ async def test_baseline_source_change_stays_behind_the_permission_gate(
         for who in (caller, admin):
             response = await client.put(
                 f"/v1/projects/{project.id}/security-checks/{gate}/baseline-source",
-                json={"baseline_source": "sarif_upload", "reason": "x"},
+                json={"baseline_source": source, "reason": "x"},
                 headers={"authorization": f"Bearer {jwt_for(who)}"},
             )
             answers[who.id] = response.status_code

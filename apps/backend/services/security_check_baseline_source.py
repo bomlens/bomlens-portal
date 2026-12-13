@@ -10,11 +10,19 @@ findings get no state (R14) and the findings list folds them away.
 
 The rule, in one place and in SQL so every reader applies the same one:
 
-* ``project_security_check_settings.baseline_source`` when a Group Admin
-  pinned it;
-* otherwise the automatic rule: ``self_scan`` once the project has a record
-  of the portal's own scan of that gate or a succeeded scan of its kind,
-  however old (D1-3, revision 2), and ``sarif_upload`` before that.
+* ``project_security_check_settings.baseline_source`` when it is recorded:
+  pinned by a Group Admin (``baseline_source_origin = 'pinned'``), or the
+  automatic rule's answer recorded when the gate's judging started (R1 flag,
+  :func:`freeze_automatic`) or when a Group Admin went back to the rule after
+  that (``'automatic'``);
+* otherwise, before the gate is judged, the automatic rule: ``self_scan`` once
+  the project has a record of the portal's own scan of that gate or a
+  succeeded scan of its kind, however old (D1-3, revision 2), and
+  ``sarif_upload`` before that.
+
+Once recorded, only a Group Admin changes it: a later scan, SBOM ingest,
+deletion or retention leaves the source in effect alone, so someone who can
+only run scans cannot make the gate's uploads secondary.
 
 Changing the setting (:func:`set_source`) holds the gate's judgment lock, so
 no ingest judges the gate in between. When the source in effect becomes
@@ -25,7 +33,8 @@ starts at the switch. When it becomes ``self_scan`` nothing is rewritten: the
 SARIF findings keep whatever state they had, and from then on no run, sweep
 or alert touches them. The portal's own findings
 (``vulnerability_findings``) have their own workflow until stage 2b and are
-not touched either way.
+not touched either way. The group admins get an in-app notification of every
+change of the source in effect.
 """
 
 from __future__ import annotations
@@ -41,12 +50,12 @@ import structlog
 from sqlalchemy import String, and_, case, cast, column, exists, func, literal, or_, select, update
 from sqlalchemy import values as sql_values
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
-from core.audit import get_audit_context
 from core.config import security_finding_api_lock_timeout_seconds, security_finding_states_enabled
 from core.security import CurrentUser
 from models import (
@@ -58,15 +67,21 @@ from models import (
     SecurityFindingTarget,
     User,
 )
-from models.security_check_vocab import BASELINE_SOURCE_CHECK_TYPES
+from models.security_check_vocab import (
+    BASELINE_SOURCE_CHECK_TYPES,
+    BASELINE_SOURCE_ORIGIN_AUTOMATIC,
+    BASELINE_SOURCE_ORIGIN_PINNED,
+)
 from schemas.security_check_read import (
     BaselineSource,
     BaselineSourceChange,
+    BaselineSourceOrigin,
     BaselineSourceRead,
     BaselineSourceUpdate,
 )
 from services.security_check_project_errors import (
     BaselineSourceBusy,
+    BaselineSourceNoSelfScan,
     BaselineSourceNotApplicable,
     BaselineSourceProjectArchived,
 )
@@ -82,6 +97,12 @@ PackageCheckType = Literal["sca", "container"]
 #: ``reason`` of the audit rows a switch writes.
 AUDIT_REASON_SWITCHED = "security_check_baseline_source_switched"
 AUDIT_REASON_FINDING = "security_finding_source_switched"
+
+#: In-app notification of the group admins when the source in effect changes,
+#: one message per new source so the reader's language names it.
+MESSAGE_KEY_TO_UPLOAD = "security_check_baseline_source_upload"
+MESSAGE_KEY_TO_SELF_SCAN = "security_check_baseline_source_self_scan"
+MESSAGE_KEYS = (MESSAGE_KEY_TO_UPLOAD, MESSAGE_KEY_TO_SELF_SCAN)
 
 #: Postgres SQLSTATE for ``lock_timeout`` expiring.
 _LOCK_NOT_AVAILABLE = "55P03"
@@ -151,8 +172,9 @@ def automatic_source(project_id: ProjectArg, check_type: GateArg) -> ColumnEleme
 
 
 def effective_source(project_id: ProjectArg, check_type: GateArg) -> ColumnElement[str]:
-    """The source in effect for an SCA or container gate. Meaningless for the
-    other gates, which have one source; pair it with a gate condition."""
+    """The source in effect for an SCA or container gate: the recorded one,
+    else the automatic rule. Meaningless for the other gates, which have one
+    source; pair it with a gate condition."""
     return func.coalesce(
         _setting(S.baseline_source, project_id, check_type),
         automatic_source(project_id, check_type),
@@ -174,6 +196,45 @@ def is_secondary_source(session: Session, project_id: uuid.UUID, check_type: str
     if check_type not in BASELINE_SOURCE_CHECK_TYPES:
         return False
     return bool(session.execute(select(secondary_condition(project_id, check_type))).scalar())
+
+
+def freeze_automatic(
+    session: Session, project_id: uuid.UUID, check_type: str, at: datetime | None = None
+) -> str | None:
+    """Record what the automatic rule gives now, as the gate's judging starts.
+
+    Called with the R1 flag (:func:`services.security_finding_ingest.set_flag`)
+    under the judgment lock. A source already recorded stays. Returns the
+    source recorded by this call, else ``None`` (also for a gate with one
+    source). ``at`` defaults to the transaction's ``now()``.
+    """
+    if check_type not in BASELINE_SOURCE_CHECK_TYPES:
+        return None
+    table = S.__table__
+    statement = pg_insert(S).values(
+        project_id=project_id,
+        check_type=check_type,
+        not_applicable=False,
+        baseline_source=automatic_source(project_id, check_type),
+        baseline_source_origin=BASELINE_SOURCE_ORIGIN_AUTOMATIC,
+        baseline_source_changed_at=at if at is not None else func.now(),
+    )
+    recorded = session.execute(
+        statement.on_conflict_do_update(
+            constraint="pk_project_security_check_settings",
+            set_={
+                "baseline_source": statement.excluded.baseline_source,
+                "baseline_source_origin": statement.excluded.baseline_source_origin,
+                "baseline_source_changed_at": statement.excluded.baseline_source_changed_at,
+                # A reason or a person would describe the earlier change.
+                "baseline_source_reason": None,
+                "baseline_source_changed_by_user_id": None,
+                "updated_at": func.now(),
+            },
+            where=table.c.baseline_source.is_(None),
+        ).returning(table.c.baseline_source)
+    ).scalar_one_or_none()
+    return str(recorded) if recorded is not None else None
 
 
 # ---------------------------------------------------------------------------
@@ -207,7 +268,8 @@ def _state_statement(project_id: uuid.UUID, check_type: str) -> Any:
         self_scan_history(project_id, check_type).label("history"),
         automatic_source(project_id, check_type).label("automatic"),
         effective_source(project_id, check_type).label("effective"),
-        _setting(S.baseline_source, project_id, check_type).label("configured"),
+        _setting(S.baseline_source, project_id, check_type).label("recorded"),
+        _setting(S.baseline_source_origin, project_id, check_type).label("origin"),
         _setting(S.baseline_source_reason, project_id, check_type).label("reason"),
         _setting(S.baseline_source_changed_at, project_id, check_type).label("changed_at"),
         changed_by.label("changed_by"),
@@ -224,11 +286,18 @@ async def read_source(
     return _read(check_type, row)
 
 
+def _pinned(recorded: Any, origin: Any) -> BaselineSource | None:
+    if origin != BASELINE_SOURCE_ORIGIN_PINNED:
+        return None
+    return cast_type(BaselineSource, recorded)
+
+
 def _read(check_type: str, row: Any) -> BaselineSourceRead:
     return BaselineSourceRead(
         check_type=check_type,
         baseline_source=row.effective,
-        configured_source=row.configured,
+        configured_source=_pinned(row.recorded, row.origin),
+        origin=cast_type(BaselineSourceOrigin | None, row.origin),
         automatic_source=row.automatic,
         self_scan_history=bool(row.history),
         reason=row.reason,
@@ -253,6 +322,7 @@ async def gate_sources(session: AsyncSession, project_id: uuid.UUID) -> list[Gat
             gate,
             effective_source(project_id, gate),
             _setting(S.baseline_source, project_id, gate),
+            _setting(S.baseline_source_origin, project_id, gate),
             finding_total,
         )
     )
@@ -260,10 +330,10 @@ async def gate_sources(session: AsyncSession, project_id: uuid.UUID) -> list[Gat
         str(name): GateSource(
             check_type=cast_type(PackageCheckType, str(name)),
             baseline_source=cast_type(BaselineSource, str(effective)),
-            configured_source=cast_type(BaselineSource | None, configured),
+            configured_source=_pinned(recorded, origin),
             secondary_total=int(total) if effective == SELF_SCAN else 0,
         )
-        for name, effective, configured, total in rows.all()
+        for name, effective, recorded, origin, total in rows.all()
     }
     return [found[g] for g in BASELINE_SOURCE_CHECK_TYPES]
 
@@ -381,11 +451,14 @@ async def set_source(
 
     The caller authorized the project (group admin). Takes the gate's judgment
     lock first, as the ingest does, then the project and setting rows.
+    Going back to the rule on a judged gate records the rule's answer now
+    (``origin`` ``automatic``), so the source stays put until the next change.
+    The same setting with another reason replaces the reason.
     """
     # Imported here: the ingest service imports the ingest module, which
     # imports this one.
     from services.security_check_ingest_service import acquire_judgment_lock_async
-    from services.security_finding_ingest import AUDIT_REQUEST_ID, AuditBatch, flag_set
+    from services.security_finding_ingest import AuditBatch, flag_set
 
     if check_type not in BASELINE_SOURCE_CHECK_TYPES:
         raise BaselineSourceNotApplicable(check_type)
@@ -396,9 +469,13 @@ async def set_source(
             check_type,
             timeout_seconds=security_finding_api_lock_timeout_seconds(),
         )
+        # FOR SHARE: holds off archiving, which updates the row, without
+        # queueing behind other readers of the project.
         archived_at = (
             await session.execute(
-                select(Project.archived_at).where(Project.id == project.id).with_for_update()
+                select(Project.archived_at)
+                .where(Project.id == project.id)
+                .with_for_update(read=True)
             )
         ).scalar_one()
         if archived_at is not None:
@@ -407,14 +484,30 @@ async def set_source(
             S, (project.id, check_type), populate_existing=True, with_for_update=True
         )
         before = (await session.execute(_state_statement(project.id, check_type))).one()
+        if payload.baseline_source == SELF_SCAN and not before.history:
+            raise BaselineSourceNoSelfScan(check_type)
+        judged = await session.run_sync(lambda sync: flag_set(sync, project.id, check_type))
+        target: tuple[str | None, str | None]
+        if payload.baseline_source is not None:
+            target = (payload.baseline_source, BASELINE_SOURCE_ORIGIN_PINNED)
+        elif judged:
+            # The automatic rule's answer now, kept until the next change.
+            target = (str(before.automatic), BASELINE_SOURCE_ORIGIN_AUTOMATIC)
+        else:
+            target = (None, None)
+        current = (
+            (row.baseline_source, row.baseline_source_origin, row.baseline_source_reason)
+            if row is not None
+            else (None, None, None)
+        )
         counts = SwitchCounts()
         switched_at: datetime | None = None
-        if (row.baseline_source if row is not None else None) != payload.baseline_source:
+        if current != (*target, payload.reason):
             now: datetime = (await session.execute(select(func.now()))).scalar_one()
             if row is None:
                 row = S(project_id=project.id, check_type=check_type, not_applicable=False)
                 session.add(row)
-            row.baseline_source = payload.baseline_source
+            row.baseline_source, row.baseline_source_origin = target
             row.baseline_source_reason = payload.reason
             row.baseline_source_changed_at = now
             row.baseline_source_changed_by_user_id = actor.id
@@ -423,15 +516,11 @@ async def set_source(
             after = (await session.execute(_state_statement(project.id, check_type))).one()
             if after.effective != before.effective:
                 switched_at = now
-                audit = AuditBatch(
-                    project.team_id,
-                    actor_user_id=actor.id,
-                    request_id=str(get_audit_context().get("request_id") or AUDIT_REQUEST_ID),
-                )
+                audit = AuditBatch.for_request(project.team_id, actor.id)
 
                 def _switch(sync: Session) -> SwitchCounts:
                     result = SwitchCounts()
-                    if security_finding_states_enabled() and flag_set(sync, project.id, check_type):
+                    if security_finding_states_enabled() and judged:
                         result = rederive_findings(
                             sync,
                             project.id,
@@ -450,8 +539,9 @@ async def set_source(
                             "check_type": check_type,
                             "previous_baseline_source": before.effective,
                             "baseline_source": after.effective,
-                            "previous_configured_source": before.configured,
-                            "configured_source": after.configured,
+                            "previous_configured_source": _pinned(before.recorded, before.origin),
+                            "configured_source": _pinned(after.recorded, after.origin),
+                            "origin": after.origin,
                             "switched_at": now,
                             "findings_rederived": result.rederived,
                             "findings_opened": result.opened,
@@ -492,19 +582,82 @@ async def set_source(
             findings_opened=counts.opened,
             findings_changed=counts.changed,
         )
+        await notify_admins(session, project, check_type, answer.baseline_source)
     return answer
+
+
+def _notification_text(project_name: str, check_type: str, source: str) -> tuple[str, str, str]:
+    """``(message_key, title, body)``: the English fallback of the catalog text."""
+    if source == SARIF_UPLOAD:
+        return (
+            MESSAGE_KEY_TO_UPLOAD,
+            f"SARIF uploads are now the baseline: {project_name}",
+            f"{check_type} of {project_name} is now judged on SARIF uploads. "
+            "The portal's own scan of it is the secondary source.",
+        )
+    return (
+        MESSAGE_KEY_TO_SELF_SCAN,
+        f"The portal's own scan is now the baseline: {project_name}",
+        f"{check_type} of {project_name} is now judged on the portal's own scan. "
+        "SARIF uploads of it are the secondary source: their findings get no state "
+        "and no alerts.",
+    )
+
+
+async def notify_admins(
+    session: AsyncSession, project: Project, check_type: str, source: str
+) -> int:
+    """Queue an in-app notification of the new source for each group admin
+    of the project. Best effort, after the commit: a broker failure is logged
+    and leaves the change in place. Returns how many were queued."""
+    # Imported here: the alerts module imports this one for the rule.
+    from services.security_check_alerts import KIND, _admins
+    from tasks.notify import send_notification_task
+
+    message_key, title, body = _notification_text(project.name, check_type, source)
+    params = {"project_name": project.name, "check_type": check_type}
+    queued = 0
+    for user_id in await _admins(session, project.team_id):
+        try:
+            send_notification_task.delay(
+                KIND,
+                {"project_id": str(project.id)},
+                [],  # channels: in-app only
+                [],
+                user_id=str(user_id),
+                in_app_title=title,
+                in_app_body=body,
+                in_app_link=f"/projects/{project.id}?tab=devsecops",
+                in_app_target_table="projects",
+                in_app_target_id=str(project.id),
+                in_app_message_key=message_key,
+                in_app_params=params,
+            )
+            queued += 1
+        except Exception as exc:  # noqa: BLE001 - the change is committed already
+            log.warning(
+                "security_check.baseline_source.notify_failed",
+                project_id=str(project.id),
+                error_type=type(exc).__name__,
+            )
+    return queued
 
 
 __all__ = [
     "AUDIT_REASON_FINDING",
     "AUDIT_REASON_SWITCHED",
+    "MESSAGE_KEYS",
+    "MESSAGE_KEY_TO_SELF_SCAN",
+    "MESSAGE_KEY_TO_UPLOAD",
     "SARIF_UPLOAD",
     "GateSource",
     "SwitchCounts",
     "automatic_source",
     "effective_source",
+    "freeze_automatic",
     "gate_sources",
     "is_secondary_source",
+    "notify_admins",
     "read_source",
     "rederive_findings",
     "secondary_condition",

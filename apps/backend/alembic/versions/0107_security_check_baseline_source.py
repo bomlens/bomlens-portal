@@ -10,8 +10,11 @@ Forward-only: yes
 
 What:
   - ``project_security_check_settings``: ``baseline_source`` (``sarif_upload``
-    or ``self_scan``, NULL for the automatic rule), allowed on the ``sca`` and
-    ``container`` rows only; ``baseline_source_reason``,
+    or ``self_scan``, NULL while the automatic rule decides), allowed on the
+    ``sca`` and ``container`` rows only; ``baseline_source_origin``
+    (``pinned`` by a Group Admin, or ``automatic``: the automatic rule's
+    answer, recorded when the gate's judging started or when a Group Admin
+    went back to the rule after that); ``baseline_source_reason``,
     ``baseline_source_changed_at`` and ``baseline_source_changed_by_user_id``
     (FK to ``users``, SET NULL, with a partial index).
   - ``reason`` of the same table becomes nullable. It is the reason of the
@@ -27,6 +30,10 @@ Why:
     a Group Admin can change which source of the SCA or container gate is
     the baseline; findings that only the new baseline source had come up
     marked as switched and their SLA starts at the switch.
+  - Once a gate is judged, the source in effect is recorded and stays until a
+    Group Admin changes it. A later scan, SBOM ingest, deletion or retention
+    no longer moves it, so a person who can only run scans cannot make the
+    gate's uploads secondary.
 
 Notes:
   - Every new column is nullable without a default, so the ALTERs only touch
@@ -57,6 +64,7 @@ depends_on: str | Sequence[str] | None = None
 
 BASELINE_SOURCE_VALUES: tuple[str, ...] = ("sarif_upload", "self_scan")
 BASELINE_SOURCE_CHECK_TYPES: tuple[str, ...] = ("sca", "container")
+BASELINE_SOURCE_ORIGIN_VALUES: tuple[str, ...] = ("automatic", "pinned")
 
 _SETTINGS = "project_security_check_settings"
 
@@ -73,6 +81,7 @@ def upgrade() -> None:
     op.create_check_constraint(f"ck_{t}_na_reason", t, "NOT not_applicable OR reason IS NOT NULL")
 
     op.add_column(t, sa.Column("baseline_source", sa.String(16), nullable=True))
+    op.add_column(t, sa.Column("baseline_source_origin", sa.String(16), nullable=True))
     op.add_column(t, sa.Column("baseline_source_reason", sa.String(500), nullable=True))
     op.add_column(
         t, sa.Column("baseline_source_changed_at", sa.DateTime(timezone=True), nullable=True)
@@ -97,6 +106,22 @@ def upgrade() -> None:
         f"baseline_source IS NULL OR check_type IN {_list(BASELINE_SOURCE_CHECK_TYPES)}",
     )
     op.create_check_constraint(
+        f"ck_{t}_baseline_source_origin",
+        t,
+        "baseline_source_origin IS NULL OR baseline_source_origin IN "
+        f"{_list(BASELINE_SOURCE_ORIGIN_VALUES)}",
+    )
+    op.create_check_constraint(
+        f"ck_{t}_baseline_source_origin_set",
+        t,
+        "(baseline_source IS NULL) = (baseline_source_origin IS NULL)",
+    )
+    op.create_check_constraint(
+        f"ck_{t}_baseline_source_pinned",
+        t,
+        "baseline_source_origin IS DISTINCT FROM 'pinned' OR baseline_source_reason IS NOT NULL",
+    )
+    op.create_check_constraint(
         f"ck_{t}_baseline_source_reason",
         t,
         "baseline_source_reason IS NULL OR btrim(baseline_source_reason) <> ''",
@@ -104,7 +129,8 @@ def upgrade() -> None:
     op.create_check_constraint(
         f"ck_{t}_baseline_source_changed",
         t,
-        "(baseline_source_changed_at IS NULL) = (baseline_source_reason IS NULL)",
+        "baseline_source_changed_at IS NOT NULL "
+        "OR (baseline_source IS NULL AND baseline_source_reason IS NULL)",
     )
     op.create_index(
         f"ix_{t}_baseline_source_by",

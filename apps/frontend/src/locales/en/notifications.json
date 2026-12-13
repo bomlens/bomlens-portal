@@ -120,6 +120,14 @@
     "security_check_findings_held": {
       "title": "Findings held for review: {{project_name}}",
       "body": "{{check}} of {{project_name}}: {{hold_count}} open holds, {{finding_count}} findings that runs would have resolved. A Group Admin decides whether they are fixed."
+    },
+    "security_check_baseline_source_upload": {
+      "title": "SARIF uploads are now the baseline: {{project_name}}",
+      "body": "{{check}} of {{project_name}} is now judged on SARIF uploads. The portal's own scan of it is the secondary source."
+    },
+    "security_check_baseline_source_self_scan": {
+      "title": "The portal's own scan is now the baseline: {{project_name}}",
+      "body": "{{check}} of {{project_name}} is now judged on the portal's own scan. SARIF uploads of it are the secondary source: their findings get no state and no alerts."
     }
   },
   "prefs": {

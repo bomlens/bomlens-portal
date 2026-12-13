@@ -74,6 +74,7 @@ from .security_check_vocab import (
     BASELINE_KEY_KIND_VALUES,
     BASELINE_KEY_REVOKE_REASON_VALUES,
     BASELINE_SOURCE_CHECK_TYPES,
+    BASELINE_SOURCE_ORIGIN_VALUES,
     BASELINE_SOURCE_VALUES,
     BASELINE_STATE_VALUES,
     CHECK_TYPE_VALUES,
@@ -984,10 +985,14 @@ class ProjectSecurityCheckSetting(Base):
     reason of the last applicability change; a row made only for the baseline
     source has none (migration 0107).
 
-    ``baseline_source`` (SCA and container only, migration 0107) pins which
-    source of the gate is the baseline (upload contract 10, D1-3). NULL is
-    the automatic rule: the portal's own scan once the project has one,
-    otherwise SARIF uploads.
+    ``baseline_source`` (SCA and container only, migration 0107) is the
+    source of the gate that is the baseline (upload contract 10, D1-3).
+    ``baseline_source_origin`` says who decided it: ``pinned``, a Group
+    Admin; ``automatic``, the automatic rule, recorded when the gate's
+    judging started (R1 flag) or when a Group Admin went back to the rule
+    after that. NULL in both: the automatic rule decides live (the portal's
+    own scan once the project has one, otherwise SARIF uploads), which only
+    happens before the gate is judged.
     """
 
     __tablename__ = "project_security_check_settings"
@@ -1002,6 +1007,7 @@ class ProjectSecurityCheckSetting(Base):
         UUID_PK, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     baseline_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    baseline_source_origin: Mapped[str | None] = mapped_column(String(16), nullable=True)
     baseline_source_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
     baseline_source_changed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
@@ -1045,11 +1051,25 @@ class ProjectSecurityCheckSetting(Base):
             name="ck_project_security_check_settings_baseline_source_gate",
         ),
         CheckConstraint(
+            _nullable_in("baseline_source_origin", BASELINE_SOURCE_ORIGIN_VALUES),
+            name="ck_project_security_check_settings_baseline_source_origin",
+        ),
+        CheckConstraint(
+            "(baseline_source IS NULL) = (baseline_source_origin IS NULL)",
+            name="ck_project_security_check_settings_baseline_source_origin_set",
+        ),
+        CheckConstraint(
+            "baseline_source_origin IS DISTINCT FROM 'pinned' "
+            "OR baseline_source_reason IS NOT NULL",
+            name="ck_project_security_check_settings_baseline_source_pinned",
+        ),
+        CheckConstraint(
             "baseline_source_reason IS NULL OR btrim(baseline_source_reason) <> ''",
             name="ck_project_security_check_settings_baseline_source_reason",
         ),
         CheckConstraint(
-            "(baseline_source_changed_at IS NULL) = (baseline_source_reason IS NULL)",
+            "baseline_source_changed_at IS NOT NULL "
+            "OR (baseline_source IS NULL AND baseline_source_reason IS NULL)",
             name="ck_project_security_check_settings_baseline_source_changed",
         ),
         Index("ix_project_security_check_settings_updated_by", "updated_by_user_id"),

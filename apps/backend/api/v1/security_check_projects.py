@@ -33,10 +33,12 @@ from fastapi import APIRouter, Depends, Query, Request, Response, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.config import security_finding_mutation_rate_limit
 from core.db import get_db
 from core.errors import problem_response
 from core.openapi import PROBLEM_SCHEMA_NAME
 from core.pagination import Page, PageParams
+from core.ratelimit import _authenticated_user_key, limiter
 from core.security import CurrentUser, require_role
 from schemas.security_check_read import (
     BaselineKeyCreate,
@@ -369,10 +371,15 @@ async def get_baseline_source(
     summary="Pin the baseline source of the SCA or container check, or use the automatic rule",
     responses={
         409: _described("The project is archived."),
-        422: _described("Only the SCA and container checks have a baseline source."),
+        422: _described(
+            "Only the SCA and container checks have a baseline source, and the "
+            "portal's own scan can be the baseline only after the portal scanned the check."
+        ),
+        429: _described("Too many changes. Sent with `Retry-After`."),
         503: _described("An upload of this check is being judged. Sent with `Retry-After`."),
     },
 )
+@limiter.limit(security_finding_mutation_rate_limit, key_func=_authenticated_user_key)
 async def set_baseline_source(
     project_id: uuid.UUID,
     check_type: CheckType,

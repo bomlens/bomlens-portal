@@ -626,6 +626,10 @@ def _unit_transitions(
     return _supersede(transitions, findings)
 
 
+#: Transitions that open a finding without a status, for D2-8.
+_OPENING_KINDS = frozenset({TRANSITION_NEW, TRANSITION_SOURCE_SWITCH})
+
+
 def _supersede(
     transitions: list[FindingTransition], findings: Mapping[uuid.UUID, FindingRow]
 ) -> list[FindingTransition]:
@@ -634,7 +638,8 @@ def _supersede(
     A new SCA or container finding with the same version-less package and
     vulnerability id as one this run moved to ``fixed`` starts its SLA where
     the old one did, and the old resolution is ``superseded`` (left out of
-    mean time to remediate).
+    mean time to remediate). A baseline source switch applies it the same
+    way to the findings it opens and resolves.
     """
     resolved_by_key: dict[tuple[str, str, str], list[FindingRow]] = defaultdict(list)
     for item in transitions:
@@ -649,7 +654,7 @@ def _supersede(
     superseded: set[uuid.UUID] = set()
     inherited: dict[uuid.UUID, datetime] = {}
     for item in transitions:
-        if item.kind != TRANSITION_NEW:
+        if item.kind not in _OPENING_KINDS:
             continue
         key = _supersede_key(findings[item.finding_id])
         olds = resolved_by_key.get(key) if key is not None else None
@@ -835,6 +840,10 @@ def judge_source_switch(
       ``absent`` past the rules listing and drop checks. The SLA start is
       kept.
 
+    D2-8 applies as in a run (:func:`_supersede`): a finding this switch
+    opens takes the SLA start of one of the same version-less package and
+    vulnerability that it resolves, and that resolution is ``superseded``.
+
     Secrets are never secondary and are left out.
     """
     by_finding: dict[uuid.UUID, list[TargetState]] = defaultdict(list)
@@ -896,7 +905,7 @@ def judge_source_switch(
                 reopened_count=row.reopened_count + (0 if resolving else 1),
             )
         )
-    return transitions
+    return _supersede(transitions, findings)
 
 
 __all__ = [

@@ -21,6 +21,7 @@ import pytest
 from integrations.sarif.catalog import PACKAGE_CHECK_TYPES
 from models.security_check_vocab import (
     BASELINE_SOURCE_CHECK_TYPES,
+    BASELINE_SOURCE_ORIGIN_VALUES,
     BASELINE_SOURCE_VALUES,
     RUN_SOURCE_VALUES,
 )
@@ -240,6 +241,46 @@ def test_the_switch_kind_must_clear_the_resolution() -> None:
 
 
 # ---------------------------------------------------------------------------
+# D2-8 at a switch (security review decision 7)
+# ---------------------------------------------------------------------------
+
+
+def test_a_version_bump_seen_while_secondary_supersedes_at_the_switch() -> None:
+    """The old version's finding, open from an earlier baseline period, is
+    gone; the new version's, without a state, is shown. As in a run, the new
+    one takes the old SLA start and the old resolution is ``superseded``."""
+    started = T0 - timedelta(days=30)
+    old = _finding(
+        1,
+        "new",
+        package_purl="pkg:pypi/requests@2.31.0",
+        vulnerability_ref="CVE-2024-47081",
+        sla_started_at=started,
+    )
+    bumped = _finding(
+        2, None, package_purl="pkg:pypi/requests@2.32.0", vulnerability_ref="CVE-2024-47081"
+    )
+    gone_at = T0 + timedelta(days=2)
+    result = _switch([old, bumped], [_target(1, j.STATE_ABSENT, at=gone_at), _target(2, "present")])
+    assert (result[old.id].kind, result[old.id].resolution_context) == (
+        j.TRANSITION_FIXED,
+        j.CONTEXT_SUPERSEDED,
+    )
+    assert (result[bumped.id].kind, result[bumped.id].sla_started_at) == (
+        j.TRANSITION_SOURCE_SWITCH,
+        started,
+    )
+
+
+def test_another_vulnerability_does_not_supersede_at_the_switch() -> None:
+    old = _finding(1, "new", package_purl="pkg:pypi/a@1", vulnerability_ref="CVE-1")
+    other = _finding(2, None, package_purl="pkg:pypi/a@2", vulnerability_ref="CVE-2")
+    result = _switch([old, other], [_target(1, j.STATE_ABSENT), _target(2, j.STATE_PRESENT)])
+    assert result[old.id].resolution_context == j.CONTEXT_GENERAL
+    assert result[other.id].sla_started_at == SWITCH
+
+
+# ---------------------------------------------------------------------------
 # Vocabulary (hardening rule 2)
 # ---------------------------------------------------------------------------
 
@@ -272,6 +313,7 @@ def test_the_migration_literals_match_the_module() -> None:
     migration = _migration()
     assert migration.BASELINE_SOURCE_VALUES == BASELINE_SOURCE_VALUES
     assert migration.BASELINE_SOURCE_CHECK_TYPES == BASELINE_SOURCE_CHECK_TYPES
+    assert migration.BASELINE_SOURCE_ORIGIN_VALUES == BASELINE_SOURCE_ORIGIN_VALUES
 
 
 def test_the_api_types_match_the_module() -> None:
@@ -282,3 +324,6 @@ def test_the_api_types_match_the_module() -> None:
     summary = security_finding_read.BaselineSourceSummary.model_fields["check_type"].annotation
     assert set(typing.get_args(summary)) == set(BASELINE_SOURCE_CHECK_TYPES)
     assert set(typing.get_args(sources.PackageCheckType)) == set(BASELINE_SOURCE_CHECK_TYPES)
+    assert set(typing.get_args(security_check_read.BaselineSourceOrigin)) == set(
+        BASELINE_SOURCE_ORIGIN_VALUES
+    )

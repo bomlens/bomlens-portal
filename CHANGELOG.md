@@ -11,8 +11,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 - **Database migration 0107 is applied.** It is forward-only and only adds
   nullable columns and check constraints: the baseline source setting of the
-  `sca` and `container` checks on `project_security_check_settings`, and
-  `source_switched_at` on `security_findings`. The `reason` column of
+  `sca` and `container` checks on `project_security_check_settings` (the
+  source, who decided it, and the reason), and `source_switched_at` on
+  `security_findings`. The `reason` column of
   `project_security_check_settings` becomes nullable; a not applicable
   declaration still needs one.
 - **Database migration 0106 is applied.** It is forward-only and adds one
@@ -43,7 +44,12 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   Behind `SECURITY_FINDING_STATES_ENABLED`, a switch to SARIF brings its
   findings into the workflow with the SLA starting at the switch, and the
   findings list leaves out the secondary source unless `include_secondary` is
-  `true`; each finding says whether it is secondary.
+  `true`; each finding says whether it is secondary. Once a check is judged,
+  the source in effect is recorded and only a Group Admin changes it; later
+  scans, SBOM uploads or deleted scans no longer move it. `self_scan` needs a
+  portal scan of the check (422 otherwise). The Group Admins get an in-app
+  notification of each change, and changes are limited per person by the new
+  `SECURITY_FINDING_MUTATION_RATE_LIMIT` (default `30/minute`).
 - A read API for security check findings, behind
   `SECURITY_FINDING_STATES_ENABLED` (404 while it is off):
   `GET /v1/projects/{project_id}/findings` lists a project's findings with

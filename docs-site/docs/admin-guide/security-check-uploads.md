@@ -261,6 +261,13 @@ By default the portal's own scan is the baseline once the project has one for
 that check (a succeeded scan, or the record it leaves), however old. Before
 that, SARIF uploads are the baseline. Time alone never changes it.
 
+The default is followed only until the check's findings are first judged:
+the first upload of a new check, or the first state calculation of a check
+with earlier uploads. At that moment the source in effect is recorded, and
+from then on only a Group Admin changes it. A later scan, SBOM upload,
+deleted scan or retention cleanup leaves it as it is, so someone who can
+only run scans cannot make a check's uploads secondary.
+
 A Group Admin can pin the source of a check, or go back to the default:
 
 ```
@@ -272,11 +279,24 @@ PUT /v1/projects/{project_id}/security-checks/{check_type}/baseline-source
 `baseline_source` is `sarif_upload`, `self_scan`, or `null` for the default.
 The reason is required. Reading needs the Viewer role, changing it the Group
 Admin role. The change is recorded in the audit log with who made it and why.
+`self_scan` needs a scan of that check by the portal; without one the answer
+is 422. `null` on a check that is already judged records what the default
+gives at that moment, and that stays until the next change. The read answers
+`origin`: `pinned` for a Group Admin's choice, `automatic` for a recorded
+default, and `null` while the default still decides. Sending the same source
+with another reason replaces the reason.
+
+The Group Admins of the project get an in-app notification whenever the source
+in effect changes. Changes are limited to `SECURITY_FINDING_MUTATION_RATE_LIMIT`
+per person (30 a minute by default); past it the answer is 429 with
+`Retry-After`.
 
 When the change makes SARIF uploads the baseline, their findings enter the
 workflow at once. A finding a scan target still shows becomes `new`, marked
 with `source_switched_at`, and its SLA starts at the switch, not at its first
-detection. A finding that already had a state from an earlier period as the
+detection. When it is a newer version of a package whose finding for the same
+vulnerability the switch fixes, it takes over that finding's SLA start and
+the old one is marked superseded, as in a run. A finding that already had a state from an earlier period as the
 baseline keeps it and catches up with what the runs saw in between: it is
 fixed if it left every scan target, and reopened if a fixed one came back.
 When the change makes the portal's own scan the baseline, nothing is

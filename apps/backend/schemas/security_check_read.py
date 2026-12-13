@@ -22,6 +22,7 @@ Trigger = Literal["pull_request", "push", "schedule", "manual", "other"]
 #: Mirrors ``models.security_check_vocab.BASELINE_SOURCE_VALUES``; a unit test
 #: holds the two.
 BaselineSource = Literal["sarif_upload", "self_scan"]
+BaselineSourceOrigin = Literal["automatic", "pinned"]
 
 
 class SeverityCounts(BaseModel):
@@ -220,7 +221,12 @@ class SecurityCheckSettingRead(BaseModel):
 
 class BaselineSourceUpdate(BaseModel):
     """Pin the baseline source of the SCA or container check, or go back to
-    the automatic rule with ``null``. The reason is required and audited."""
+    the automatic rule with ``null``. The reason is required and audited.
+
+    ``self_scan`` needs a scan of the check by the portal. Once the check is
+    judged, ``null`` records what the automatic rule gives at that moment,
+    and it stays until the next change. The same value with another reason
+    replaces the reason."""
 
     model_config = ConfigDict(
         extra="forbid",
@@ -255,6 +261,7 @@ class BaselineSourceRead(BaseModel):
                     "check_type": "sca",
                     "baseline_source": "sarif_upload",
                     "configured_source": "sarif_upload",
+                    "origin": "pinned",
                     "automatic_source": "self_scan",
                     "self_scan_history": True,
                     "reason": "the team triages grype results in CI",
@@ -273,7 +280,16 @@ class BaselineSourceRead(BaseModel):
         )
     )
     configured_source: BaselineSource | None = Field(
-        description="What a Group Admin pinned. Null: the automatic rule decides."
+        description="What a Group Admin pinned. Null: the automatic rule decided."
+    )
+    origin: BaselineSourceOrigin | None = Field(
+        description=(
+            "Who decided the source in effect. `pinned`: a Group Admin. `automatic`: "
+            "the automatic rule, recorded when the check's judging started or when a "
+            "Group Admin went back to the rule after that; it stays until the next "
+            "change. Null: the check is not judged yet and the automatic rule decides "
+            "on every read."
+        )
     )
     automatic_source: BaselineSource = Field(
         description=(
@@ -284,7 +300,12 @@ class BaselineSourceRead(BaseModel):
     self_scan_history: bool = Field(
         description="The portal has a record or a succeeded scan of this check."
     )
-    reason: str | None = Field(description="Of the last change. Null when never changed.")
+    reason: str | None = Field(
+        description=(
+            "Of the last change by a Group Admin. Null when none, or when the source "
+            "was recorded as the check's judging started."
+        )
+    )
     changed_at: datetime | None
     changed_by_display_name: str | None
 

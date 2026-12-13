@@ -535,7 +535,7 @@ def calculate_pair(
         reason=AUDIT_REASON_TRANSITION,
         context=lambda item: plan.context[item.finding_id],
     )
-    set_flag(session, project_id, check_type, now)
+    recorded = set_flag(session, project_id, check_type, now)
     audit.add(
         "create",
         "security_check_judgment_states",
@@ -546,6 +546,7 @@ def calculate_pair(
             "check_type": check_type,
             "initial_calc_completed_at": now,
             "secondary_source": secondary,
+            "baseline_source_recorded": recorded,
             "recomputed_without_transition": plan.recomputed_only,
             "task_id": task_id,
             **result.counts(),

@@ -366,6 +366,22 @@ class BaselineSourceNotApplicable(SecurityCheckProblem):
         )
 
 
+class BaselineSourceNoSelfScan(SecurityCheckProblem):
+    """The portal has never scanned this check of the project, so its own
+    scan cannot be the baseline: the gate would have no findings at all."""
+
+    status_code = 422
+    title = "No Portal Scan"
+    type_uri = PROBLEM_BASE + "security-check-baseline-source-no-self-scan"
+
+    def __init__(self, check_type: str) -> None:
+        super().__init__(
+            "the portal has not scanned this check of the project; run a scan before "
+            "making the portal's own scan the baseline",
+            extensions={"check_type": check_type},
+        )
+
+
 class BaselineSourceProjectArchived(SecurityCheckProblem):
     status_code = 409
     title = "Project Archived"
@@ -391,6 +407,7 @@ class BaselineSourceBusy(SecurityCheckProblem):
 __all__ = [
     "ApiKeyNotFound",
     "BaselineSourceBusy",
+    "BaselineSourceNoSelfScan",
     "BaselineSourceNotApplicable",
     "BaselineSourceProjectArchived",
     "BaselineKeyAlreadyDesignated",

@@ -11,6 +11,10 @@ The lifecycle test walks the plan's sequence (rule 5): the portal scans the
 project, so SARIF uploads are secondary (A); a Group Admin pins SARIF (B);
 then the portal's own scan again (A); then SARIF again (B). Each step checks
 the states, where the SLA starts, and the audit rows.
+
+Once judging starts the source in effect is recorded, and only a Group Admin
+moves it: the later-scan, SBOM and deletion tests hold that (security review).
+Notifications are recorded, not queued, by the ``notified`` fixture.
 """
 
 from __future__ import annotations
@@ -18,22 +22,32 @@ from __future__ import annotations
 import asyncio
 import threading
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from datetime import datetime
 from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient, Response
-from sqlalchemy import func, select, text
+from sqlalchemy import Table, delete, func, select, text, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from api.v1.security_check_projects import router as projects_router
 from api.v1.security_findings import router as findings_router
 from core.db import sync_session_scope
-from models import AuditLog, Project, ProjectSecurityCheckSetting, SecurityFinding, User
+from models import (
+    AuditLog,
+    Project,
+    ProjectSecurityCheckSetting,
+    Scan,
+    SecurityCheckRun,
+    SecurityFinding,
+    User,
+)
 from services.security_check_baseline_source import (
     AUDIT_REASON_FINDING,
     AUDIT_REASON_SWITCHED,
+    MESSAGE_KEY_TO_SELF_SCAN,
+    MESSAGE_KEY_TO_UPLOAD,
 )
 from services.security_check_ingest_service import ADVISORY_LOCK_CLASS
 from tests._db_required import migrate_to_head
@@ -57,6 +71,7 @@ from tests.unit.integrations.sarif import _fixtures as fx
 
 pytestmark = pytest.mark.integration
 
+USER_AGENT = "baseline-source-test/1.0"
 LOG4SHELL = "CVE-2021-44228-log4j-core"
 REQUESTS = "CVE-2024-47081-requests"
 
@@ -72,6 +87,30 @@ def workspace(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setenv("SECURITY_CHECK_STORAGE_PATH", str(tmp_path / "security-checks"))
     monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
     return tmp_path
+
+
+@pytest.fixture(autouse=True)
+def _no_rate_counters_left() -> Iterator[None]:
+    """Every PUT counts against the limiter in Redis. The suite resets it
+    before each test; this also clears what the last test leaves."""
+    from core.ratelimit import limiter
+
+    yield
+    limiter.reset()
+
+
+@pytest.fixture(autouse=True)
+def notified(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """In-app notifications the changes queued, instead of queueing them."""
+    from tasks.notify import send_notification_task
+
+    sent: list[dict[str, Any]] = []
+
+    def record(*args: Any, **kwargs: Any) -> None:
+        sent.append({"args": args, **kwargs})
+
+    monkeypatch.setattr(send_notification_task, "delay", record)
+    return sent
 
 
 class World:
@@ -103,7 +142,13 @@ async def world(db_factory: async_sessionmaker[Any]) -> World:
 
 @pytest.fixture
 async def client() -> AsyncIterator[AsyncClient]:
+    from slowapi.errors import RateLimitExceeded
+
+    from core.ratelimit import rate_limit_exceeded_handler
+
     app = build_app()
+    # As main.py installs it: RFC 7807 with Retry-After.
+    app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)  # type: ignore[arg-type]
     app.include_router(projects_router)
     app.include_router(findings_router)
     transport = ASGITransport(app=app, raise_app_exceptions=False)
@@ -130,7 +175,7 @@ async def put(
     return await client.put(
         url(project_id, gate),
         json={"baseline_source": source, "reason": reason},
-        headers={"authorization": f"Bearer {jwt_for(who)}"},
+        headers={"authorization": f"Bearer {jwt_for(who)}", "user-agent": USER_AGENT},
     )
 
 
@@ -140,9 +185,43 @@ async def get(client: AsyncClient, who: User, path: str, params: Any = None) -> 
     )
 
 
-async def portal_scanned(db_factory: async_sessionmaker[Any], project: Project) -> None:
+async def portal_scanned(
+    db_factory: async_sessionmaker[Any], project: Project, kind: str = "source"
+) -> None:
     async with db_factory() as session:
-        await make_scan(session, project=project, kind="source", status="succeeded")
+        await make_scan(session, project=project, kind=kind, status="succeeded")
+
+
+def self_scan_recorded(project_id: uuid.UUID, gate: str = "sca") -> None:
+    """A record of the portal's own scan of the gate, as the scan pipeline writes."""
+    with sync_session_scope() as session:
+        session.add(
+            SecurityCheckRun(
+                project_id=project_id,
+                check_type=gate,
+                source="self_scan",
+                processing_status="completed",
+                baseline_eligible=False,
+                baseline_ineligible_reasons=["self_scan"],
+            )
+        )
+        session.commit()
+
+
+def portal_history_deleted(project_id: uuid.UUID) -> None:
+    """Every scan and self-scan record of the project, gone (deletion or retention)."""
+    with sync_session_scope() as session:
+        session.execute(delete(Scan).where(Scan.project_id == project_id))
+        session.execute(
+            delete(SecurityCheckRun).where(
+                SecurityCheckRun.project_id == project_id, SecurityCheckRun.source == "self_scan"
+            )
+        )
+        session.commit()
+
+
+def statuses(project_id: uuid.UUID) -> set[str | None]:
+    return {f.status for f in findings_of(project_id)}
 
 
 def by_rule(project_id: uuid.UUID) -> dict[str, SecurityFinding]:
@@ -294,22 +373,63 @@ async def test_the_read_follows_the_automatic_rule(
     )
 
 
-async def test_the_same_value_again_changes_nothing(client: AsyncClient, world: World) -> None:
+async def test_the_same_source_with_another_reason_replaces_the_reason(
+    client: AsyncClient, world: World, notified: list[dict[str, Any]]
+) -> None:
+    """Security review decision 6: the reason is updated (the listener audits
+    it) and answered; the source in effect does not move. The same reason
+    again changes nothing."""
     admin = world.people["group_admin"]
-    first = await put(client, admin, world.project.id, "self_scan", reason="first")
+    first = await put(client, admin, world.project.id, "sarif_upload", reason="first")
     assert first.status_code == 200
-    changed_at = setting(world.project.id).baseline_source_changed_at  # type: ignore[union-attr]
-    again = await put(client, admin, world.project.id, "self_scan", reason="second")
+    again = await put(client, admin, world.project.id, "sarif_upload", reason="second")
     assert again.status_code == 200
     body = again.json()
     assert (body["switched_at"], body["findings_rederived"], body["reason"]) == (
         None,
         False,
-        "first",
+        "second",
     )
     row = setting(world.project.id)
+    assert row is not None
+    assert (row.baseline_source, row.baseline_source_origin, row.baseline_source_reason) == (
+        "sarif_upload",
+        "pinned",
+        "second",
+    )
+    changed_at = row.baseline_source_changed_at
+    rows = listener_rows(world.project.id)
+    assert len(rows) == 2
+    assert "baseline_source_reason" in diff(rows[-1])
+    third = await put(client, admin, world.project.id, "sarif_upload", reason="second")
+    assert third.status_code == 200 and third.json()["reason"] == "second"
+    row = setting(world.project.id)
     assert row is not None and row.baseline_source_changed_at == changed_at
-    assert len(listener_rows(world.project.id)) == 1
+    assert len(listener_rows(world.project.id)) == 2
+    assert audits(world.project.id, reason=AUDIT_REASON_SWITCHED) == []
+    assert notified == []
+
+
+async def test_the_portal_scan_needs_a_scan_to_be_the_baseline(
+    client: AsyncClient, world: World, db_factory: async_sessionmaker[Any]
+) -> None:
+    """Security review decision 2: without any portal scan of the check its
+    own scan cannot be the baseline (the gate would show nothing)."""
+    project, admin = world.project, world.people["group_admin"]
+    response = await put(client, admin, project.id, "self_scan")
+    assert response.status_code == 422
+    assert response.headers["content-type"].startswith("application/problem+json")
+    problem = response.json()
+    assert problem["type"].endswith("security-check-baseline-source-no-self-scan")
+    assert problem["check_type"] == "sca"
+    assert setting(project.id) is None
+    # A container scan is not an SCA scan.
+    await portal_scanned(db_factory, project, kind="container")
+    assert (await put(client, admin, project.id, "self_scan")).status_code == 422
+    assert (await put(client, admin, project.id, "self_scan", gate="container")).status_code == 200
+    # A record of the portal's own scan counts as well as a succeeded scan.
+    self_scan_recorded(project.id)
+    assert (await put(client, admin, project.id, "self_scan")).status_code == 200
 
 
 async def test_pinning_the_source_already_in_effect_is_not_a_switch(
@@ -328,6 +448,11 @@ async def test_pinning_the_source_already_in_effect_is_not_a_switch(
         None,
         False,
     )
+    # Recorded by the upload as judging started, now pinned.
+    assert (body["origin"], setting(project.id).baseline_source_origin) == (  # type: ignore[union-attr]
+        "pinned",
+        "pinned",
+    )
     assert audits(project.id, reason=AUDIT_REASON_SWITCHED) == []
     assert len(listener_rows(project.id)) == 1
     assert {f.status for f in findings_of(project.id)} == {None}
@@ -339,7 +464,7 @@ async def test_a_row_made_for_the_source_keeps_the_declaration_empty(
     """``reason`` belongs to the applicability declaration (0107)."""
     admin = world.people["group_admin"]
     assert (
-        await put(client, admin, world.project.id, "self_scan", gate="container")
+        await put(client, admin, world.project.id, "sarif_upload", gate="container")
     ).status_code == 200
     row = setting(world.project.id, "container")
     assert row is not None
@@ -357,7 +482,11 @@ async def test_a_row_made_for_the_source_keeps_the_declaration_empty(
     assert response.status_code == 200, response.text
     row = setting(world.project.id, "container")
     assert row is not None
-    assert (row.not_applicable, row.reason, row.baseline_source) == (True, "no images", "self_scan")
+    assert (row.not_applicable, row.reason, row.baseline_source) == (
+        True,
+        "no images",
+        "sarif_upload",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -366,7 +495,10 @@ async def test_a_row_made_for_the_source_keeps_the_declaration_empty(
 
 
 async def test_switching_back_and_forth(
-    client: AsyncClient, world: World, db_factory: async_sessionmaker[Any]
+    client: AsyncClient,
+    world: World,
+    db_factory: async_sessionmaker[Any],
+    notified: list[dict[str, Any]],
 ) -> None:
     project, admin = world.project, world.people["group_admin"]
     await portal_scanned(db_factory, project)
@@ -411,7 +543,18 @@ async def test_switching_back_and_forth(
         "baseline_source": "sarif_upload",
     }
     assert (switch_row.diff["findings_opened"], switch_row.diff["findings_changed"]) == (13, 0)
-    assert len(listener_rows(project.id)) == 1
+    [listener] = listener_rows(project.id)
+    # Decision 4: the explicit rows name the request as the listener's do.
+    assert listener.user_agent == USER_AGENT and listener.ip is not None
+    assert {(a.request_id, a.ip, a.user_agent) for a in [switch_row, *finding_rows]} == {
+        (listener.request_id, listener.ip, listener.user_agent)
+    }
+    # Decision 8: the group admins are told, once each.
+    assert [(n["user_id"], n["in_app_message_key"]) for n in notified] == [
+        (str(admin.id), MESSAGE_KEY_TO_UPLOAD)
+    ]
+    assert notified[0]["in_app_params"] == {"project_name": project.name, "check_type": "sca"}
+    assert notified[0]["in_app_link"] == f"/projects/{project.id}?tab=devsecops"
 
     # Live judgment now writes states: two findings leave and are fixed.
     gone = await asyncio.to_thread(
@@ -437,6 +580,7 @@ async def test_switching_back_and_forth(
     }
     assert len(audits(project.id, reason=AUDIT_REASON_SWITCHED)) == 2
     assert len(audits(project.id, reason=AUDIT_REASON_FINDING)) == 13
+    assert notified[-1]["in_app_message_key"] == MESSAGE_KEY_TO_SELF_SCAN
     # Log4Shell comes back and a third finding leaves: no state moves (R14).
     third = "CVE-2024-21272-mysql-connector-python"
     later = await asyncio.to_thread(
@@ -474,6 +618,7 @@ async def test_switching_back_and_forth(
     assert sorted(diff(a)["transition"] for a in finding_rows[13:]) == ["fixed", "reopen"]
     assert len(audits(project.id, reason=AUDIT_REASON_SWITCHED)) == 3
     assert len(listener_rows(project.id)) == 3
+    assert len(notified) == 3
 
 
 async def test_the_automatic_rule_again_is_a_switch_too(
@@ -485,14 +630,58 @@ async def test_the_automatic_rule_again_is_a_switch_too(
     assert (await put(client, admin, project.id, "sarif_upload")).json()["switched_at"]
     await asyncio.to_thread(upload, project.id, read(fx.GRYPE_CVE), gate="sca", hours=0)
     assert {f.status for f in findings_of(project.id)} == {"new"}
-    body = (await put(client, admin, project.id, None)).json()
-    assert (body["baseline_source"], body["configured_source"]) == ("self_scan", None)
+    body = (await put(client, admin, project.id, None, reason="the rule again")).json()
+    assert (body["baseline_source"], body["configured_source"], body["origin"]) == (
+        "self_scan",
+        None,
+        "automatic",
+    )
     assert body["switched_at"] is not None
+    # The check is judged, so the rule's answer is recorded and stays.
     row = setting(project.id)
-    assert row is not None and row.baseline_source is None
-    assert row.baseline_source_reason == "the team triages in CI"
+    assert row is not None
+    assert (
+        row.baseline_source,
+        row.baseline_source_origin,
+        row.baseline_source_reason,
+        row.baseline_source_changed_by_user_id,
+    ) == ("self_scan", "automatic", "the rule again", admin.id)
+    portal_history_deleted(project.id)
     await asyncio.to_thread(upload, project.id, without(LOG4SHELL), gate="sca", hours=1)
     assert by_rule(project.id)[LOG4SHELL].status == "new"
+    assert (await get(client, admin, url(project.id))).json()["baseline_source"] == "self_scan"
+
+
+async def test_before_judging_the_automatic_rule_decides_on_every_read(
+    client: AsyncClient, world: World, db_factory: async_sessionmaker[Any]
+) -> None:
+    """Null on a check not judged yet records nothing: the rule stays live."""
+    project, admin = world.project, world.people["group_admin"]
+    assert (await put(client, admin, project.id, "sarif_upload")).status_code == 200
+    body = (await put(client, admin, project.id, None, reason="back to the rule")).json()
+    assert (body["baseline_source"], body["origin"], body["reason"]) == (
+        "sarif_upload",
+        None,
+        "back to the rule",
+    )
+    row = setting(project.id)
+    assert row is not None
+    assert (row.baseline_source, row.baseline_source_origin) == (None, None)
+    await portal_scanned(db_factory, project)
+    after = (await get(client, admin, url(project.id))).json()
+    assert (after["baseline_source"], after["origin"]) == ("self_scan", None)
+    # Judging starts: the rule's answer is recorded, and the reason and person
+    # of the earlier change no longer describe the row.
+    await asyncio.to_thread(upload, project.id, read(fx.GRYPE_CVE), gate="sca", hours=0)
+    assert statuses(project.id) == {None}
+    row = setting(project.id)
+    assert row is not None
+    assert (
+        row.baseline_source,
+        row.baseline_source_origin,
+        row.baseline_source_reason,
+        row.baseline_source_changed_by_user_id,
+    ) == ("self_scan", "automatic", None, None)
 
 
 # ---------------------------------------------------------------------------
@@ -501,15 +690,22 @@ async def test_the_automatic_rule_again_is_a_switch_too(
 
 
 async def test_a_pinned_portal_source_makes_uploads_secondary(
-    client: AsyncClient, world: World
+    client: AsyncClient, world: World, db_factory: async_sessionmaker[Any]
 ) -> None:
-    """No portal scan, but a Group Admin pinned it: R14 holds."""
+    """Pinned before any upload: the first upload starts judging and keeps
+    the pinned source rather than recording the rule's."""
     project = world.project
+    await portal_scanned(db_factory, project, kind="sbom")
     body = (await put(client, world.people["group_admin"], project.id, "self_scan")).json()
     # Nothing to re-derive: the check has no findings yet and no flag.
-    assert (body["switched_at"] is not None, body["findings_rederived"]) == (True, False)
+    assert (body["switched_at"], body["findings_rederived"]) == (None, False)
     await asyncio.to_thread(upload, project.id, read(fx.GRYPE_CVE), gate="sca", hours=0)
-    assert {f.status for f in findings_of(project.id)} == {None}
+    assert statuses(project.id) == {None}
+    row = setting(project.id)
+    assert row is not None
+    assert (row.baseline_source, row.baseline_source_origin) == ("self_scan", "pinned")
+    [started] = audits(project.id, reason="security_finding_judgment_started")
+    assert diff(started)["baseline_source_recorded"] is None
 
 
 async def test_a_pinned_sarif_source_is_judged_despite_a_portal_scan(
@@ -551,6 +747,9 @@ async def test_a_check_waiting_for_its_first_calculation_is_left_to_it(
     await asyncio.to_thread(calculate)
     # Judged as the baseline: the pinned SARIF source, not the portal's scan.
     assert {f.status for f in findings_of(project.id)} == {"new"}
+    row = setting(project.id)
+    assert row is not None
+    assert (row.baseline_source, row.baseline_source_origin) == ("sarif_upload", "pinned")
 
 
 async def test_with_the_flag_off_only_the_setting_changes(
@@ -657,8 +856,367 @@ async def test_a_switch_waits_for_the_judgment_lock(
     assert setting(project.id) is None
     # Another gate's lock is another key.
     assert (
-        await put(client, world.people["group_admin"], project.id, "self_scan", gate="container")
+        await put(client, world.people["group_admin"], project.id, "sarif_upload", gate="container")
     ).status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# Once judging starts, only a Group Admin moves the source (decision 1)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("record", ["source_scan", "sbom_ingest", "self_scan_record"])
+async def test_a_portal_scan_after_judging_started_leaves_the_uploads_the_baseline(
+    client: AsyncClient,
+    world: World,
+    db_factory: async_sessionmaker[Any],
+    notified: list[dict[str, Any]],
+    record: str,
+) -> None:
+    """Someone who can only scan or upload an SBOM cannot make the SARIF
+    gate secondary once it is judged."""
+    project, viewer = world.project, world.people["viewer"]
+    await asyncio.to_thread(upload, project.id, read(fx.GRYPE_CVE), gate="sca", hours=0)
+    assert statuses(project.id) == {"new"}
+    row = setting(project.id)
+    assert row is not None
+    assert (
+        row.baseline_source,
+        row.baseline_source_origin,
+        row.baseline_source_reason,
+        row.baseline_source_changed_by_user_id,
+        row.not_applicable,
+        row.reason,
+    ) == ("sarif_upload", "automatic", None, None, False, None)
+    [started] = audits(project.id, reason="security_finding_judgment_started")
+    assert diff(started)["baseline_source_recorded"] == "sarif_upload"
+
+    if record == "source_scan":
+        await portal_scanned(db_factory, project)
+    elif record == "sbom_ingest":
+        await portal_scanned(db_factory, project, kind="sbom")
+    else:
+        self_scan_recorded(project.id)
+
+    body = (await get(client, viewer, url(project.id))).json()
+    assert (
+        body["baseline_source"],
+        body["automatic_source"],
+        body["origin"],
+        body["configured_source"],
+    ) == ("sarif_upload", "self_scan", "automatic", None)
+    run = await asyncio.to_thread(upload, project.id, without(LOG4SHELL), gate="sca", hours=1)
+    assert by_rule(project.id)[LOG4SHELL].status == "fixed"
+    assert by_rule(project.id)[LOG4SHELL].resolved_at == get_run(run).received_at
+    listing = (await get(client, viewer, f"/v1/projects/{project.id}/findings")).json()
+    assert listing["baseline_sources"][0]["secondary_total"] == 0
+    assert len(listing["items"]) == 13
+    assert notified == []
+
+
+async def test_deleting_the_portal_scans_keeps_the_portal_the_baseline(
+    client: AsyncClient, world: World, db_factory: async_sessionmaker[Any]
+) -> None:
+    project = world.project
+    await portal_scanned(db_factory, project)
+    self_scan_recorded(project.id)
+    await asyncio.to_thread(upload, project.id, read(fx.GRYPE_CVE), gate="sca", hours=0)
+    assert statuses(project.id) == {None}
+    portal_history_deleted(project.id)
+    body = (await get(client, world.people["viewer"], url(project.id))).json()
+    assert (
+        body["baseline_source"],
+        body["automatic_source"],
+        body["self_scan_history"],
+        body["origin"],
+    ) == ("self_scan", "sarif_upload", False, "automatic")
+    await asyncio.to_thread(upload, project.id, without(LOG4SHELL), gate="sca", hours=1)
+    assert statuses(project.id) == {None}
+
+
+async def test_the_first_calculation_records_the_source_too(
+    client: AsyncClient,
+    world: World,
+    db_factory: async_sessionmaker[Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from services.security_finding_initial_calc import AUDIT_REASON_COMPLETED, calculate_pair
+
+    project, viewer = world.project, world.people["viewer"]
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "false")
+    await asyncio.to_thread(upload, project.id, read(fx.GRYPE_CVE), gate="sca", hours=0)
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    assert setting(project.id) is None
+    # Not judged yet: the rule follows the portal's scans either way.
+    await portal_scanned(db_factory, project)
+    assert (await get(client, viewer, url(project.id))).json()["baseline_source"] == "self_scan"
+    portal_history_deleted(project.id)
+    assert (await get(client, viewer, url(project.id))).json()["baseline_source"] == "sarif_upload"
+    await portal_scanned(db_factory, project)
+
+    def calculate() -> None:
+        with sync_session_scope() as session:
+            calculate_pair(session, project.id, "sca")
+            session.commit()
+
+    await asyncio.to_thread(calculate)
+    assert statuses(project.id) == {None}
+    [completed] = audits(project.id, reason=AUDIT_REASON_COMPLETED)
+    assert diff(completed)["baseline_source_recorded"] == "self_scan"
+    portal_history_deleted(project.id)
+    body = (await get(client, viewer, url(project.id))).json()
+    assert (body["baseline_source"], body["origin"]) == ("self_scan", "automatic")
+
+
+async def test_only_package_checks_get_a_recorded_source(world: World) -> None:
+    await asyncio.to_thread(upload, world.project.id, read(fx.CHECKOV), gate="iac", hours=0)
+    assert setting(world.project.id, "iac") is None
+
+
+# ---------------------------------------------------------------------------
+# Notifications (decision 8)
+# ---------------------------------------------------------------------------
+
+
+async def test_the_group_admins_are_told_of_each_change_in_effect(
+    client: AsyncClient,
+    world: World,
+    db_factory: async_sessionmaker[Any],
+    notified: list[dict[str, Any]],
+) -> None:
+    project, admin = world.project, world.people["group_admin"]
+    # Pinning the source already in effect, and a new reason: no change in effect.
+    await put(client, admin, project.id, "sarif_upload")
+    await put(client, admin, project.id, "sarif_upload", reason="another")
+    assert notified == []
+    await portal_scanned(db_factory, project)
+    # The super admin changes it; the group admins are told, not the actor's role.
+    response = await put(client, world.people["super_admin"], project.id, "self_scan")
+    assert response.status_code == 200
+    assert [
+        (n["user_id"], n["in_app_message_key"], n["in_app_target_table"], n["in_app_target_id"])
+        for n in notified
+    ] == [(str(admin.id), MESSAGE_KEY_TO_SELF_SCAN, "projects", str(project.id))]
+    assert notified[0]["args"][2] == []  # in-app only
+    assert "portal's own scan" in notified[0]["in_app_title"]
+
+
+async def test_a_notification_failure_leaves_the_change(
+    client: AsyncClient,
+    world: World,
+    db_factory: async_sessionmaker[Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tasks.notify import send_notification_task
+
+    def broken(*_args: Any, **_kwargs: Any) -> None:
+        raise ConnectionError("broker down")
+
+    monkeypatch.setattr(send_notification_task, "delay", broken)
+    project = world.project
+    await portal_scanned(db_factory, project)
+    response = await put(client, world.people["group_admin"], project.id, "sarif_upload")
+    assert response.status_code == 200, response.text
+    assert response.json()["switched_at"] is not None
+    row = setting(project.id)
+    assert row is not None and row.baseline_source == "sarif_upload"
+
+
+# ---------------------------------------------------------------------------
+# Locks and rate (decision 3)
+# ---------------------------------------------------------------------------
+
+
+async def test_a_change_does_not_wait_for_readers_of_the_project(
+    client: AsyncClient, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The project row is held FOR SHARE: another reader's share lock does
+    not block it, and archiving (an UPDATE) still waits for it."""
+    monkeypatch.setattr(
+        "services.security_check_baseline_source.security_finding_api_lock_timeout_seconds",
+        lambda: 1,
+    )
+    project = world.project
+    held = threading.Event()
+    release = threading.Event()
+
+    def share_project() -> None:
+        with sync_session_scope() as session:
+            session.execute(
+                select(Project.id).where(Project.id == project.id).with_for_update(read=True)
+            )
+            held.set()
+            release.wait(timeout=30)
+            session.rollback()
+
+    thread = threading.Thread(target=share_project)
+    thread.start()
+    try:
+        assert held.wait(timeout=10)
+        response = await put(client, world.people["group_admin"], project.id, "sarif_upload")
+    finally:
+        release.set()
+        thread.join(timeout=30)
+    assert response.status_code == 200, response.text
+
+
+async def test_changes_are_rate_limited_per_person(
+    client: AsyncClient, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SECURITY_FINDING_MUTATION_RATE_LIMIT", "2/minute")
+    admin, project = world.people["group_admin"], world.project
+    for reason in ("one", "two"):
+        assert (
+            await put(client, admin, project.id, "sarif_upload", reason=reason)
+        ).status_code == 200
+    limited = await put(client, admin, project.id, "sarif_upload", reason="three")
+    assert limited.status_code == 429
+    assert limited.headers["content-type"].startswith("application/problem+json")
+    assert int(limited.headers["retry-after"]) > 0
+    assert setting(project.id).baseline_source_reason == "two"  # type: ignore[union-attr]
+    # Another person has a budget of their own.
+    other = await put(client, world.people["super_admin"], project.id, "sarif_upload", reason="x")
+    assert other.status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# The writer's guard on the async driver (decision 5)
+# ---------------------------------------------------------------------------
+
+
+def _fix_all(project_id: uuid.UUID) -> tuple[Any, dict[uuid.UUID, Any], list[Any]]:
+    """The findings as read, and a transition to ``fixed`` for each."""
+    from services import security_finding_judgment as judgment
+    from services.security_finding_ingest import finding_row
+
+    rows = {f.id: finding_row(f, secondary=False) for f in findings_of(project_id)}
+    at = datetime.fromisoformat("2026-12-13T00:00:00+00:00")
+    transitions = [
+        judgment.FindingTransition(
+            finding_id=row.id,
+            kind=judgment.TRANSITION_FIXED,
+            status="fixed",
+            first_detected_at=row.first_detected_at,
+            sla_started_at=row.sla_started_at,
+            resolved_at=at,
+            resolution_context="general",
+            reopened_count=row.reopened_count,
+        )
+        for row in rows.values()
+    ]
+    return at, rows, transitions
+
+
+async def _write_async(
+    db_factory: async_sessionmaker[Any],
+    project: Project,
+    rows: dict[uuid.UUID, Any],
+    transitions: list[Any],
+) -> int:
+    from sqlalchemy.orm import Session
+
+    from services.security_finding_ingest import AuditBatch, write_finding_transitions
+
+    async with db_factory() as session:
+        assert session.get_bind().dialect.driver == "asyncpg"
+
+        def write(sync: Session) -> int:
+            return write_finding_transitions(
+                sync,
+                project.id,
+                "sca",
+                transitions,
+                rows,
+                AuditBatch(project.team_id),
+                reason="test",
+                context=lambda _item: {},
+            )
+
+        try:
+            written = await session.run_sync(write)
+        except BaseException:
+            await session.rollback()
+            raise
+        await session.commit()
+        return int(written)
+
+
+async def test_the_async_writer_writes_each_chunk_in_one_statement(
+    world: World, db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sqlalchemy.orm import Session
+
+    import services.security_finding_ingest as writer
+
+    project = world.project
+    await asyncio.to_thread(upload, project.id, read(fx.GRYPE_CVE), gate="sca", hours=0)
+    at, rows, transitions = _fix_all(project.id)
+    monkeypatch.setattr(writer, "BATCH_SIZE", 5)
+    updates: list[Any] = []
+    original = Session.execute
+
+    def spy(self: Session, statement: Any, params: Any = None, **kwargs: Any) -> Any:
+        if getattr(statement, "table", None) is SecurityFinding.__table__:
+            updates.append(params)
+        return original(self, statement, params, **kwargs)
+
+    monkeypatch.setattr(Session, "execute", spy)
+    assert await _write_async(db_factory, project, rows, transitions) == 13
+    # 13 rows in chunks of 5: three statements, none an executemany.
+    assert updates == [None, None, None]
+    assert {(f.status, f.resolved_at) for f in findings_of(project.id)} == {("fixed", at)}
+
+
+async def test_the_async_writer_refuses_a_status_changed_under_it(
+    world: World, db_factory: async_sessionmaker[Any]
+) -> None:
+    project = world.project
+    await asyncio.to_thread(upload, project.id, read(fx.GRYPE_CVE), gate="sca", hours=0)
+    _at, rows, transitions = _fix_all(project.id)
+    # Another writer changes one finding between the read and the write.
+    moved = transitions[0].finding_id
+    with sync_session_scope() as session:
+        session.execute(
+            update(SecurityFinding).where(SecurityFinding.id == moved).values(status="analyzing")
+        )
+        session.commit()
+    with pytest.raises(RuntimeError, match=r"changed under the judgment lock \(12 of 13 written\)"):
+        await _write_async(db_factory, project, rows, transitions)
+    # Nothing of the chunk stays written.
+    assert {f.status for f in findings_of(project.id) if f.id != moved} == {"new"}
+
+
+async def test_the_async_writer_refuses_a_finding_written_twice(
+    world: World, db_factory: async_sessionmaker[Any]
+) -> None:
+    """Two transitions of one finding in a chunk write one row: the count
+    tells, as it would for an executemany asyncpg cannot count (-1)."""
+    project = world.project
+    await asyncio.to_thread(upload, project.id, read(fx.GRYPE_CVE), gate="sca", hours=0)
+    _at, rows, transitions = _fix_all(project.id)
+    with pytest.raises(RuntimeError, match=r"\(1 of 2 written\)"):
+        await _write_async(db_factory, project, rows, [transitions[0], transitions[0]])
+    assert statuses(project.id) == {"new"}
+
+
+async def test_asyncpg_cannot_count_an_executemany(
+    world: World, db_factory: async_sessionmaker[Any]
+) -> None:
+    """Why the guard counts returned ids: a row count of a batched UPDATE on
+    asyncpg is -1, so a guard on it would refuse everything or nothing."""
+    from sqlalchemy import bindparam
+
+    project = world.project
+    await asyncio.to_thread(upload, project.id, read(fx.GRYPE_CVE), gate="sca", hours=0)
+    ids = [f.id for f in findings_of(project.id)][:2]
+    table: Table = SecurityFinding.__table__  # type: ignore[assignment]
+    async with db_factory() as session:
+        result = await session.execute(
+            update(table).where(table.c.id == bindparam("p_id")).values(updated_at=func.now()),
+            [{"p_id": i} for i in ids],
+        )
+        await session.rollback()
+    assert result.rowcount == -1
 
 
 # ---------------------------------------------------------------------------
@@ -667,7 +1225,11 @@ async def test_a_switch_waits_for_the_judgment_lock(
 
 
 def test_live_constraints_list_the_vocabulary() -> None:
-    from models.security_check_vocab import BASELINE_SOURCE_CHECK_TYPES, BASELINE_SOURCE_VALUES
+    from models.security_check_vocab import (
+        BASELINE_SOURCE_CHECK_TYPES,
+        BASELINE_SOURCE_ORIGIN_VALUES,
+        BASELINE_SOURCE_VALUES,
+    )
 
     with sync_session_scope() as session:
         rows: dict[str, str] = dict(
@@ -680,17 +1242,49 @@ def test_live_constraints_list_the_vocabulary() -> None:
         )
     source = rows["ck_project_security_check_settings_baseline_source"]
     gate = rows["ck_project_security_check_settings_baseline_source_gate"]
+    origin = rows["ck_project_security_check_settings_baseline_source_origin"]
+    assert all(f"'{v}'" in origin for v in BASELINE_SOURCE_ORIGIN_VALUES), origin
+    assert origin.count("'") == 2 * len(BASELINE_SOURCE_ORIGIN_VALUES), origin
     assert all(f"'{v}'" in source for v in BASELINE_SOURCE_VALUES), source
     assert source.count("'") == 2 * len(BASELINE_SOURCE_VALUES), source
     assert all(f"'{v}'" in gate for v in BASELINE_SOURCE_CHECK_TYPES), gate
     assert gate.count("'") == 2 * len(BASELINE_SOURCE_CHECK_TYPES), gate
 
 
+#: A recorded automatic source, which every CHECK accepts.
+AUTOMATIC: dict[str, Any] = {
+    "baseline_source": "self_scan",
+    "baseline_source_origin": "automatic",
+    "baseline_source_changed_at": func.now(),
+}
+
+
+async def test_the_recorded_automatic_source_is_a_valid_row(world: World) -> None:
+    """The base the refusals below change one column of."""
+    from sqlalchemy import insert
+
+    with sync_session_scope() as session:
+        session.execute(
+            insert(ProjectSecurityCheckSetting).values(
+                project_id=world.project.id, check_type="sca", **AUTOMATIC
+            )
+        )
+        session.rollback()
+
+
 @pytest.mark.parametrize(
     ("values", "constraint"),
     [
-        ({"check_type": "sast", "baseline_source": "self_scan"}, "baseline_source_gate"),
-        ({"baseline_source": "portal"}, "baseline_source"),
+        ({"check_type": "sast", **AUTOMATIC}, "baseline_source_gate"),
+        ({**AUTOMATIC, "baseline_source": "portal"}, "baseline_source"),
+        ({**AUTOMATIC, "baseline_source_origin": "admin"}, "baseline_source_origin"),
+        ({**AUTOMATIC, "baseline_source_origin": None}, "baseline_source_origin_set"),
+        (
+            {"baseline_source_origin": "automatic", "baseline_source_changed_at": func.now()},
+            "baseline_source_origin_set",
+        ),
+        ({**AUTOMATIC, "baseline_source_origin": "pinned"}, "baseline_source_pinned"),
+        ({**AUTOMATIC, "baseline_source_changed_at": None}, "baseline_source_changed"),
         (
             {"baseline_source_reason": " ", "baseline_source_changed_at": func.now()},
             "baseline_source_reason",

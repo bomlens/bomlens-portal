@@ -53,11 +53,12 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Table, bindparam, cast, exists, func, insert, or_, select, update
+from sqlalchemy import Table, cast, column, exists, func, insert, or_, select, update
+from sqlalchemy import values as sql_values
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
-from core.audit import mask_sensitive_columns
+from core.audit import get_audit_context, mask_sensitive_columns
 from core.config import security_check_drop_hold_min, security_check_drop_hold_ratio
 from models import (
     AuditLog,
@@ -377,9 +378,14 @@ def _seen_in_other_active_units(
 
 def set_flag(
     session: Session, project_id: uuid.UUID, check_type: str, at: datetime | None = None
-) -> None:
+) -> str | None:
     """R1: set the pair's flag, from now on judged live. A flag already set
-    keeps its time. ``at`` defaults to the transaction's ``now()``."""
+    keeps its time. ``at`` defaults to the transaction's ``now()``.
+
+    An SCA or container gate also gets the baseline source then in effect
+    recorded, so only a Group Admin changes it from here on
+    (:func:`services.security_check_baseline_source.freeze_automatic`).
+    Returns the source recorded by this call, if any."""
     state = SecurityCheckJudgmentState
     statement = pg_insert(state).values(
         project_id=project_id,
@@ -398,6 +404,7 @@ def set_flag(
             },
         )
     )
+    return baseline_source.freeze_automatic(session, project_id, check_type, at)
 
 
 def _locked_unit(session: Session, run: SecurityCheckRun, plan: UnitPlan) -> SecurityCheckUnit:
@@ -537,13 +544,30 @@ class AuditBatch:
         *,
         actor_user_id: uuid.UUID | None = None,
         request_id: str = AUDIT_REQUEST_ID,
+        ip: str | None = None,
+        user_agent: str | None = None,
     ) -> None:
-        """``actor_user_id`` and ``request_id`` name a person's request; the
-        defaults are the worker's."""
+        """``actor_user_id``, ``request_id``, ``ip`` and ``user_agent`` name a
+        person's request (:meth:`for_request`); the defaults are the worker's."""
         self.team_id = team_id
         self.actor_user_id = actor_user_id
         self.request_id = request_id
+        self.ip = ip
+        self.user_agent = user_agent
         self.rows: list[dict[str, Any]] = []
+
+    @classmethod
+    def for_request(cls, team_id: uuid.UUID | None, actor_user_id: uuid.UUID) -> AuditBatch:
+        """A batch for a person's request: the request id, address and user
+        agent the middleware bound, as the audit listener's rows carry."""
+        context = get_audit_context()
+        return cls(
+            team_id,
+            actor_user_id=actor_user_id,
+            request_id=str(context.get("request_id") or AUDIT_REQUEST_ID),
+            ip=context.get("ip"),
+            user_agent=context.get("user_agent"),
+        )
 
     def add(self, action: str, table: str, target_id: object, diff: dict[str, Any]) -> None:
         masked = mask_sensitive_columns(diff)
@@ -556,6 +580,8 @@ class AuditBatch:
                 "target_table": table,
                 "target_id": str(target_id),
                 "request_id": self.request_id,
+                "ip": self.ip,
+                "user_agent": self.user_agent,
                 "diff": {key: _json(value) for key, value in masked.items()},
             }
         )
@@ -719,34 +745,63 @@ def _left_holds(
 _STATUS_TYPE = SecurityFinding.__table__.c.status.type
 
 
-def _transition_statement() -> Any:
-    # On the table: an ORM ``update`` with a parameter list is the ORM's bulk
-    # update by primary key, which takes no WHERE of its own.
+#: Columns of a transition, in the order of the ``VALUES`` rows.
+_TRANSITION_COLUMNS = (
+    "id",
+    "status",
+    "first_detected_at",
+    "sla_started_at",
+    "resolved_at",
+    "resolution_context",
+    "reopened_count",
+)
+
+
+def _transition_statement(
+    project_id: uuid.UUID, check_type: str, rows: Sequence[tuple[Any, ...]]
+) -> Any:
+    """One ``UPDATE ... FROM (VALUES ...) ... RETURNING id`` for a chunk.
+
+    Each row is ``(expected, *_TRANSITION_COLUMNS)``. A finding is written only
+    when its status is still the one read under the lock; the ids returned are
+    the rows written, which the caller counts. This holds on both drivers:
+    asyncpg reports no row count for an executemany, and the count of a
+    single statement with ``RETURNING`` does not depend on the driver.
+    """
     table: Table = SecurityFinding.__table__  # type: ignore[assignment]
     c = table.c
+    data = sql_values(
+        column("expected", _STATUS_TYPE),
+        *(column(name, c[name].type) for name in _TRANSITION_COLUMNS),
+        name="transitions",
+    ).data(list(rows))
+    v = data.c
+
+    def typed(name: str) -> Any:
+        # The VALUES column takes its type from the rows; an all-NULL column
+        # is text, so every value is cast to the column it is written to.
+        return cast(v[name], c[name].type)
+
     return (
         update(table)
         .where(
-            c.id == bindparam("p_id"),
-            c.project_id == bindparam("p_project_id"),
-            c.check_type == bindparam("p_check_type"),
+            c.id == typed("id"),
+            c.project_id == project_id,
+            c.check_type == check_type,
             # Read under the lock; a mismatch means another writer skipped it.
-            c.status.is_not_distinct_from(
-                cast(bindparam("p_expected", type_=_STATUS_TYPE), _STATUS_TYPE)
-            ),
+            c.status.is_not_distinct_from(cast(v.expected, _STATUS_TYPE)),
         )
         .values(
             # None keeps the status: a person closed it.
-            status=func.coalesce(
-                cast(bindparam("p_status", type_=_STATUS_TYPE), _STATUS_TYPE), c.status
-            ),
-            first_detected_at=bindparam("p_first_detected_at"),
-            sla_started_at=bindparam("p_sla_started_at"),
-            resolved_at=bindparam("p_resolved_at"),
-            resolution_context=bindparam("p_resolution_context"),
-            reopened_count=bindparam("p_reopened_count"),
+            status=func.coalesce(typed("status"), c.status),
+            first_detected_at=typed("first_detected_at"),
+            sla_started_at=typed("sla_started_at"),
+            resolved_at=typed("resolved_at"),
+            resolution_context=typed("resolution_context"),
+            reopened_count=typed("reopened_count"),
             updated_at=func.now(),
         )
+        .returning(c.id)
     )
 
 
@@ -795,22 +850,20 @@ def write_finding_transitions(
     it). Raises when a row changed under the lock."""
     if not transitions:
         return 0
-    params = []
+    rows: list[tuple[Any, ...]] = []
     for item in transitions:
         before = findings[item.finding_id]
-        params.append(
-            {
-                "p_id": item.finding_id,
-                "p_project_id": project_id,
-                "p_check_type": check_type,
-                "p_expected": before.status,
-                "p_status": item.status,
-                "p_first_detected_at": item.first_detected_at,
-                "p_sla_started_at": item.sla_started_at,
-                "p_resolved_at": item.resolved_at,
-                "p_resolution_context": item.resolution_context,
-                "p_reopened_count": item.reopened_count,
-            }
+        rows.append(
+            (
+                before.status,
+                item.finding_id,
+                item.status,
+                item.first_detected_at,
+                item.sla_started_at,
+                item.resolved_at,
+                item.resolution_context,
+                item.reopened_count,
+            )
         )
         audit.add(
             "update",
@@ -836,21 +889,16 @@ def write_finding_transitions(
             },
         )
     written = 0
-    statement = _transition_statement()
-    if not session.get_bind().dialect.is_async:
-        for batch in _chunks(params):
-            written += session.execute(statement, list(batch)).rowcount
-    else:
-        # asyncpg (an API request on the async session, through ``run_sync``)
-        # reports no row count for an executemany (-1); one statement per row
-        # keeps the guard below. psycopg2 sums the batch's counts.
-        for one in params:
-            written += session.execute(statement, one).rowcount
-    if written != len(params):
-        raise RuntimeError(
-            f"security finding state changed under the judgment lock "
-            f"({written} of {len(params)} written)"
+    for batch in _chunks(rows):
+        returned = len(
+            session.execute(_transition_statement(project_id, check_type, batch)).all()
         )
+        if returned != len(batch):
+            raise RuntimeError(
+                f"security finding state changed under the judgment lock "
+                f"({returned} of {len(batch)} written)"
+            )
+        written += returned
     return written
 
 
@@ -969,7 +1017,7 @@ def apply_run(session: Session, run: SecurityCheckRun, plan: UnitPlan) -> Outcom
     audit = AuditBatch(team_of(session, run.project_id))
     if plan.start_judgment:
         # R1: a pair without baseline history.
-        set_flag(session, run.project_id, run.check_type)
+        recorded = set_flag(session, run.project_id, run.check_type)
         audit.add(
             "create",
             "security_check_judgment_states",
@@ -979,6 +1027,7 @@ def apply_run(session: Session, run: SecurityCheckRun, plan: UnitPlan) -> Outcom
                 "project_id": run.project_id,
                 "check_type": run.check_type,
                 "run_id": run.id,
+                "baseline_source_recorded": recorded,
             },
         )
     observed = _observed(session, run.id)

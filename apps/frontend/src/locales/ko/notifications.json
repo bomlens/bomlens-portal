@@ -120,6 +120,14 @@
     "security_check_findings_held": {
       "title": "판단을 기다리는 결과: {{project_name}}",
       "body": "{{project_name}}의 {{check}}에 열린 보류가 {{hold_count}}건 있습니다. 실행이 해결로 처리할 수 있었던 결과 {{finding_count}}개가 보류되어 있으며, 수정된 것인지는 Group Admin이 판단합니다."
+    },
+    "security_check_baseline_source_upload": {
+      "title": "SARIF 업로드가 기준 출처로 바뀜: {{project_name}}",
+      "body": "{{project_name}}의 {{check}}는 이제 SARIF 업로드로 판정합니다. 포털 자체 스캔은 보조 출처가 됩니다."
+    },
+    "security_check_baseline_source_self_scan": {
+      "title": "포털 자체 스캔이 기준 출처로 바뀜: {{project_name}}",
+      "body": "{{project_name}}의 {{check}}는 이제 포털 자체 스캔으로 판정합니다. SARIF 업로드는 보조 출처가 되어, 그 결과에는 상태와 경고가 붙지 않습니다."
     }
   },
   "prefs": {

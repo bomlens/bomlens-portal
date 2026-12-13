@@ -461,9 +461,10 @@ def test_a_gate_that_became_secondary_keeps_its_holds_unreported(
     world, monkeypatch, pinned
 ) -> None:
     """R14 after a source switch (2a-13): the findings kept the state they
-    had as the baseline, so the status no longer tells them apart. A portal
-    scan arriving later (the automatic rule) or a pinned portal source
-    silences the gate; SARIF pinned despite the portal scan keeps it."""
+    had as the baseline, so the status no longer tells them apart. A pinned
+    portal source silences the gate. A record of the portal's own scan
+    arriving after judging started does not: the source in effect was
+    recorded then (``None``), and SARIF pinned keeps it too."""
     from models import ProjectSecurityCheckSetting
 
     project, admin, _ = world
@@ -487,19 +488,25 @@ def test_a_gate_that_became_secondary_keeps_its_holds_unreported(
             )
         )
         if pinned is not None:
-            session.add(
-                ProjectSecurityCheckSetting(
-                    project_id=project.id,
-                    check_type="sca",
+            # The row the first upload recorded when judging started.
+            pinning = session.execute(
+                update(ProjectSecurityCheckSetting)
+                .where(
+                    ProjectSecurityCheckSetting.project_id == project.id,
+                    ProjectSecurityCheckSetting.check_type == "sca",
+                )
+                .values(
                     baseline_source=pinned,
+                    baseline_source_origin="pinned",
                     baseline_source_reason="test",
                     baseline_source_changed_at=datetime.now(tz=UTC),
                 )
             )
+            assert pinning.rowcount == 1
         session.commit()
 
     run_alerts()
-    assert len(held_alerts(admin)) == (1 if pinned == "sarif_upload" else 0)
+    assert len(held_alerts(admin)) == (0 if pinned == "self_scan" else 1)
 
 
 def test_every_held_target_kind_is_reported(world, monkeypatch) -> None:
