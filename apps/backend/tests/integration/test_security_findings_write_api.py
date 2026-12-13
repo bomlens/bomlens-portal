@@ -910,7 +910,13 @@ async def test_secrets_are_closed_by_rule_location_and_ref(client: AsyncClient) 
     assert {str(s.id) for s in after if s.status == "fixed"} == fixed
     assert all(s.revocation_note == REVOKED for s in after if s.status == "fixed")
     # The two seen only on the pull request branch are untouched.
-    assert len([s for s in after if s.status == "new"]) == 2
+    untouched = [s for s in after if s.status == "new"]
+    assert len(untouched) == 2
+    # One audit row per finding per change (triage, then fixed), none for the
+    # refused call and none for the findings the selection left out (R13).
+    counts = {s.id: len(await _audits(client, s.id)) for s in after}
+    assert sorted(counts.values()) == [0, 0, 2, 2]
+    assert {counts[s.id] for s in untouched} == {0}
 
 
 async def test_a_secret_selection_is_bounded_and_checks_its_ref(
@@ -1775,6 +1781,20 @@ async def test_a_bulk_leaves_another_projects_finding_alone(client: AsyncClient)
     body = response.json()
     outcome = {r["finding_id"]: (r["status_code"], r["error"]) for r in body["results"]}
     assert outcome[str(foreign.id)] == (404, "not_found")
+    # Indistinguishable from an id that names nothing: the answer does not say
+    # the finding exists elsewhere.
+    nowhere = await bulk(
+        client,
+        scene.developer,
+        scene,
+        finding_ids=[str(rows[0].id), str(uuid.uuid4())],
+        target_status="analyzing",
+    )
+    foreign_row = next(r for r in body["results"] if r["finding_id"] == str(foreign.id))
+    nowhere_row = nowhere.json()["results"][1]
+    assert {k: v for k, v in foreign_row.items() if k != "finding_id"} == {
+        k: v for k, v in nowhere_row.items() if k != "finding_id"
+    }
     assert outcome[str(rows[1].id)] == (200, "already_at_target")
     assert (await _finding(client, foreign.id)).status == "new"
     assert await _audits(client, foreign.id) == []
