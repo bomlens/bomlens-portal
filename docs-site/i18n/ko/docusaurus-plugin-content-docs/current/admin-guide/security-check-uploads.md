@@ -281,8 +281,9 @@ PUT /v1/projects/{project_id}/security-checks/{check_type}/baseline-source
 `baseline_source`는 `sarif_upload`, `self_scan`, 기본값을 뜻하는 `null` 중
 하나입니다. 사유는 필수입니다. 조회에는 Viewer 역할이, 변경에는 Group Admin
 역할이 필요합니다. 변경은 누가 왜 바꿨는지와 함께 감사 로그에 남습니다.
-`self_scan`은 포털이 그 검사를 스캔한 적이 있어야 하며, 없으면 422로
-응답합니다. 이미 판정 중인 검사에 `null`을 보내면 그 순간 기본값이 정하는
+`self_scan`은 포털이 그 검사를 스캔한 적이 있어야 합니다. 스캔한 적이 없으면
+그 검사에 보이는 결과가 하나도 없게 되므로 문제 유형
+`security-check-baseline-source-no-self-scan`과 함께 422로 응답합니다. 이미 판정 중인 검사에 `null`을 보내면 그 순간 기본값이 정하는
 출처를 기록하고, 다음 변경 전까지 유지합니다. 조회 결과의 `origin`은 그룹
 관리자가 고른 출처면 `pinned`, 기록된 기본값이면 `automatic`, 아직 기본값이
 정하는 중이면 `null`입니다. 같은 출처를 다른 사유로 보내면 사유만 바뀝니다.
@@ -307,7 +308,8 @@ SLA는 처음 탐지한 때가 아니라 전환한 때부터 셉니다. 같은 �
 
 같은 검사의 업로드를 처리하는 중이면 변경은 처리가 끝나기를 기다립니다. 10초가
 넘으면 `Retry-After`와 함께 503으로 응답합니다. 보관 처리된 프로젝트는 409로
-거절합니다. 이 설정은 `sca`와 `container`에만 있고 다른 검사는 422로 응답합니다.
+거절합니다. 이 설정은 `sca`와 `container`에만 있고 다른 검사는 문제 유형
+`security-check-baseline-source-not-applicable`과 함께 422로 응답합니다.
 
 <!-- docs-uat: id=security-check-baseline-source-422 kind=api auth=admin url=/v1/projects/${PROJECT_ID}/security-checks/sast/baseline-source expect=status:422 tier=nightly -->
 - `sast`처럼 출처가 하나인 검사의 설정을 조회하면 422로 응답합니다.

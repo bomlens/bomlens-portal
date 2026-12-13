@@ -280,7 +280,8 @@ PUT /v1/projects/{project_id}/security-checks/{check_type}/baseline-source
 The reason is required. Reading needs the Viewer role, changing it the Group
 Admin role. The change is recorded in the audit log with who made it and why.
 `self_scan` needs a scan of that check by the portal; without one the answer
-is 422. `null` on a check that is already judged records what the default
+is 422 with the problem type `security-check-baseline-source-no-self-scan`,
+since the check would then show no findings at all. `null` on a check that is already judged records what the default
 gives at that moment, and that stays until the next change. The read answers
 `origin`: `pinned` for a Group Admin's choice, `automatic` for a recorded
 default, and `null` while the default still decides. Sending the same source
@@ -308,7 +309,8 @@ vulnerability findings are not changed by either direction. With
 The change waits for an upload of the same check that is being processed. If
 that takes longer than 10 seconds, the answer is 503 with `Retry-After`. An
 archived project refuses the change with 409. Only `sca` and `container` have
-the setting; the other checks answer 422.
+the setting; the other checks answer 422 with the problem type
+`security-check-baseline-source-not-applicable`.
 
 <!-- docs-uat: id=security-check-baseline-source-422 kind=api auth=admin url=/v1/projects/${PROJECT_ID}/security-checks/sast/baseline-source expect=status:422 tier=nightly -->
 - Reading the setting of a check with one source, such as `sast`, gets 422.
