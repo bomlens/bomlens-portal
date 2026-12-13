@@ -1084,6 +1084,7 @@ async def test_a_lock_held_too_long_answers_busy(
     scene = await _scene(client)
     finding = (await _sast(client, scene))[0]
     ready = asyncio.Event()
+    released = asyncio.Event()
 
     async def holder() -> None:
         async with _factory(client)() as s:
@@ -1091,13 +1092,18 @@ async def test_a_lock_held_too_long_answers_busy(
             ready.set()
             await asyncio.sleep(1.6)
             await s.rollback()
+            released.set()
 
-    async def changer() -> Response:
+    async def changer() -> tuple[Response, bool]:
         await ready.wait()
-        return await patch_status(client, scene.developer, scene, finding.id, status="analyzing")
+        answer = await patch_status(client, scene.developer, scene, finding.id, status="analyzing")
+        return answer, released.is_set()
 
-    _, response = await asyncio.gather(holder(), changer())
+    _, (response, after_release) = await asyncio.gather(holder(), changer())
     assert response.status_code == 503, response.text
+    # The lock wait itself gave up (``lock_timeout``); the deadline check after
+    # each lock would also answer 503, but only once the holder let go.
+    assert not after_release
     assert response.headers["Retry-After"] == "5"
     assert response.json()["reason"] == "subject_busy"
     assert (await _finding(client, finding.id)).status == "new"
@@ -1699,6 +1705,7 @@ async def test_a_bulk_over_two_gates_waits_once_in_total(
     secret = (await _findings(client, scene.project_id, "secret_detection"))[0]
     held = asyncio.Event()
     ready: list[str] = []
+    released: set[str] = set()
 
     async def holder(gate: str, seconds: float) -> None:
         async with _factory(client)() as s:
@@ -1708,22 +1715,26 @@ async def test_a_bulk_over_two_gates_waits_once_in_total(
                 held.set()
             await asyncio.sleep(seconds)
             await s.rollback()
+            released.add(gate)
 
-    async def caller() -> Response:
+    async def caller() -> tuple[Response, set[str]]:
         await held.wait()
-        return await bulk(
+        answer = await bulk(
             client,
             scene.developer,
             scene,
             finding_ids=[str(sast.id), str(secret.id)],
             target_status="analyzing",
         )
+        return answer, set(released)
 
-    *_, response = await asyncio.gather(
+    *_, (response, gone) = await asyncio.gather(
         holder("sast", 0.8), holder("secret_detection", 1.5), caller()
     )
 
     assert response.status_code == 503, response.text
+    # Given up while the secret lock was still held, not after it.
+    assert "secret_detection" not in gone
     assert {(await _finding(client, f.id)).status for f in (sast, secret)} == {"new"}
 
 
