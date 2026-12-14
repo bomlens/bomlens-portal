@@ -51,6 +51,12 @@ export interface SecurityFindingItem {
   package_ref: string | null;
   vulnerability_ref: string | null;
   status: FindingStatus | null;
+  /**
+   * What the finding reads as: `suppressed` while an approved exception
+   * covers an open finding, otherwise `status` (which the exception leaves
+   * as it was).
+   */
+  effective_status: FindingStatus | null;
   pr_only: boolean;
   assignee_user_id: string | null;
   assignee_display_name: string | null;
@@ -70,7 +76,12 @@ export interface SecurityFindingItem {
   held: boolean;
   hold_reasons: HoldReason[];
   no_longer_detected: boolean | null;
+  /** The approved exception that covers it today, the narrowest first. */
   active_exception_id: string | null;
+  /** The last day (UTC) of that exception. */
+  exception_expires_on: string | null;
+  /** That exception stops the remediation clock. */
+  sla_paused: boolean;
   revocation_confirmed_at: string | null;
   secondary_source: boolean;
   source_switched_at: string | null;
@@ -175,6 +186,8 @@ export interface FindingFilters {
   assignee: "me" | "none" | null;
   pr_only: boolean | null;
   include_secondary: boolean;
+  /** Covered by an approved exception today (`true`), not covered (`false`), or either. */
+  excepted: boolean | null;
   sort: FindingSort;
 }
 
@@ -197,6 +210,7 @@ export const DEFAULT_FILTERS: FindingFilters = {
   assignee: null,
   pr_only: false,
   include_secondary: false,
+  excepted: null,
   sort: "severity",
 };
 
@@ -220,6 +234,7 @@ export function findingParams(
   if (filters.assignee) params.assignee = filters.assignee;
   if (filters.pr_only !== null) params.pr_only = String(filters.pr_only);
   if (filters.include_secondary) params.include_secondary = "true";
+  if (filters.excepted !== null) params.excepted = String(filters.excepted);
   if (cursor) params.cursor = cursor;
   return params;
 }

@@ -23,6 +23,8 @@ import { Skeleton } from "@/components/primer/Skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/primer/tabs";
 import { useGroupDetail } from "@/features/groups/api/useGroupDetail";
 import { useGroups } from "@/features/groups/api/useGroups";
+import { useAbout } from "@/features/about/api/useAbout";
+import { GroupExceptionsPanel } from "@/features/groups/components/GroupExceptionsPanel";
 import { GroupMembersPanel } from "@/features/groups/components/GroupMembersPanel";
 import { ProjectRow } from "@/features/projects/ProjectListPage";
 import { useDemoMode } from "@/hooks/useDemoMode";
@@ -31,7 +33,7 @@ import { useUrlEnum, useUrlFlag } from "@/hooks/useUrlState";
 import { listProjects, type ProjectPublic } from "@/lib/projectsApi";
 import { useUIStore } from "@/stores/uiStore";
 
-const DETAIL_TABS = ["subgroups", "projects", "members"] as const;
+const DETAIL_TABS = ["subgroups", "projects", "members", "exceptions"] as const;
 type DetailTab = (typeof DETAIL_TABS)[number];
 
 const PROJECTS_PAGE_SIZE = 100;
@@ -67,6 +69,10 @@ export function GroupDetailPage() {
   useDocumentTitle(group?.name, t("page.title"));
 
   const [tab, setTab] = useUrlEnum<DetailTab>("dtab", DETAIL_TABS, "subgroups");
+  // Finding exceptions are part of the findings workflow
+  // (SECURITY_FINDING_STATES_ENABLED, read from /v1/about).
+  const about = useAbout();
+  const findingsOn = about.data?.features?.security_finding_states === true;
 
   const { demoReadOnly } = useDemoMode();
   const setActiveTeamId = useUIStore((s) => s.setActiveTeamId);
@@ -213,6 +219,11 @@ export function GroupDetailPage() {
               <TabsTrigger value="members" data-testid="group-detail-tab-members">
                 {t("detail.tabs.members")}
               </TabsTrigger>
+              {findingsOn ? (
+                <TabsTrigger value="exceptions" data-testid="group-detail-tab-exceptions">
+                  {t("detail.tabs.exceptions")}
+                </TabsTrigger>
+              ) : null}
             </TabsList>
 
             <TabsContent value="subgroups">
@@ -224,6 +235,11 @@ export function GroupDetailPage() {
             <TabsContent value="members">
               <GroupMembersPanel groupId={group.id} active={tab === "members"} />
             </TabsContent>
+            {findingsOn ? (
+              <TabsContent value="exceptions">
+                {tab === "exceptions" ? <GroupExceptionsPanel group={group} /> : null}
+              </TabsContent>
+            ) : null}
           </Tabs>
         </>
       ) : null}

@@ -10,10 +10,12 @@ import type { TeamScopedRole } from "@/features/projects/api/projectDetailApi";
 import { useAbout } from "@/features/about/api/useAbout";
 import { useDemoMode } from "@/hooks/useDemoMode";
 import { problemMessage } from "@/lib/problemMessage";
+import { useAuthStore } from "@/stores/authStore";
 
 import { useSecuritySummary } from "./api";
 import { CiView } from "./CiView";
 import { EvidenceView } from "./EvidenceView";
+import { EXCEPTION_PARAM, EXCEPTIONS_PARAM } from "./exceptionsApi";
 import { FINDING_PARAM, type FindingsAvailability } from "./findingsApi";
 import { FindingsView } from "./FindingsView";
 import { HOLDS_PARAM } from "./holdsApi";
@@ -32,17 +34,21 @@ export function DevSecOpsTab({
   projectId,
   role,
   defaultBranch,
+  groupId = null,
 }: {
   projectId: string;
   /** The caller's role on this project; undefined until it is known. */
   role: TeamScopedRole | undefined;
   defaultBranch: string | null;
+  /** The project's group: its Group Admins decide exceptions. */
+  groupId?: string | null;
 }) {
   const { t } = useTranslation("devsecops");
   const [params, setParams] = useSearchParams();
   const view = readView(params.get("view"));
   const summary = useSecuritySummary(projectId);
   const { demoReadOnly } = useDemoMode();
+  const currentUserId = useAuthStore((s) => s.user?.id ?? null);
   const canSeeKeys = role != null && role !== "viewer";
   const canManage =
     !demoReadOnly && (role === "group_admin" || role === "super_admin");
@@ -69,6 +75,8 @@ export function DevSecOpsTab({
         if (next !== "findings") {
           merged.delete(FINDING_PARAM);
           merged.delete(HOLDS_PARAM);
+          merged.delete(EXCEPTIONS_PARAM);
+          merged.delete(EXCEPTION_PARAM);
         }
         return merged;
       },
@@ -120,6 +128,8 @@ export function DevSecOpsTab({
           canManage={canManage}
           isSuperAdmin={role === "super_admin"}
           availability={findings}
+          groupId={groupId}
+          currentUserId={currentUserId}
         />
       ) : summary.isLoading ? (
         <div

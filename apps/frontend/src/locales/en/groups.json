@@ -51,7 +51,8 @@
     "tabs": {
       "subgroups": "Subgroups",
       "projects": "Projects",
-      "members": "Members"
+      "members": "Members",
+      "exceptions": "Exceptions"
     },
     "subgroups": {
       "empty": "No subgroups.",
