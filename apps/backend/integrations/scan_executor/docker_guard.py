@@ -20,10 +20,18 @@ A worker counts as reaching the Docker API when ``DOCKER_HOST`` is set (any
 scheme, ``unix://`` included), when a Docker socket exists at a standard path
 (a raw socket mount, as ``SCAN_EXECUTOR=local_docker`` used to need), or when
 the proxy's service name (``docker-socket-proxy``) resolves.
+
+The name lookup runs once per process. Every task call passes through the
+task guard, and where the resolver does not answer (no reachable DNS server,
+as in an air-gapped host) one lookup takes the resolver's full timeout, about
+10 seconds with the glibc defaults. Paid per task, that delayed every
+notification by 10 seconds. Which networks a worker container is attached to
+is fixed when it starts, so the first answer holds for the process.
 """
 
 from __future__ import annotations
 
+import functools
 import os
 import socket
 import stat
@@ -53,6 +61,16 @@ def _socket_at(paths: Iterable[str]) -> str | None:
     return None
 
 
+@functools.lru_cache(maxsize=1)
+def _proxy_name_resolves() -> bool:
+    """Whether the proxy's service name resolves, looked up once per process."""
+    try:
+        socket.getaddrinfo(PROXY_SERVICE_NAME, 2375)
+    except OSError:
+        return False
+    return True
+
+
 def docker_api_reachable() -> str | None:
     """Why this worker can reach the Docker API, or ``None`` when it cannot."""
     if os.getenv("DOCKER_HOST", "").strip():
@@ -60,9 +78,7 @@ def docker_api_reachable() -> str | None:
     found = _socket_at(DOCKER_SOCKET_PATHS)
     if found is not None:
         return f"a Docker socket is mounted at {found}"
-    try:
-        socket.getaddrinfo(PROXY_SERVICE_NAME, 2375)
-    except OSError:
+    if not _proxy_name_resolves():
         return None
     return f"the Docker API proxy ({PROXY_SERVICE_NAME}) is reachable by name"
 

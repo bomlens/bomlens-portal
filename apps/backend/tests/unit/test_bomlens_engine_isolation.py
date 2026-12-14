@@ -21,6 +21,7 @@ import json
 import re
 import socket
 import uuid
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,7 @@ from integrations.scan_executor.docker_guard import (
     DockerApiReachable,
     docker_api_reachable,
     refuse_build_with_docker_access,
+    refuse_task_with_docker_access,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -51,13 +53,18 @@ def _queues(service: str, variable: str) -> list[str]:
 
 
 @pytest.fixture
-def no_docker(monkeypatch: pytest.MonkeyPatch) -> None:
+def no_docker(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.delenv("DOCKER_HOST", raising=False)
 
     def unresolvable(*_a: Any, **_k: Any) -> Any:
         raise socket.gaierror("not found")
 
     monkeypatch.setattr(socket, "getaddrinfo", unresolvable)
+    # The proxy lookup is cached per process: start from no answer, and leave
+    # none behind, so a stubbed answer never reaches another test.
+    docker_guard._proxy_name_resolves.cache_clear()
+    yield
+    docker_guard._proxy_name_resolves.cache_clear()
 
 
 # ---------------------------------------------------------------------------
@@ -237,6 +244,26 @@ def test_a_resolvable_proxy_name_is_refused(
     monkeypatch.setattr(socket, "getaddrinfo", resolves)
     with pytest.raises(DockerApiReachable, match="docker-socket-proxy"):
         refuse_build_with_docker_access("x")
+    assert asked == ["docker-socket-proxy"]
+
+
+def test_the_proxy_name_is_looked_up_once_per_process(
+    no_docker: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every task call runs the guard. Where the resolver does not answer, one
+    lookup waits out its timeout (10 s with the glibc defaults), which held each
+    notification of a sweep for 10 s and timed out a CI shard. The answer is a
+    property of the container's networks, so it is looked up once."""
+    asked: list[str] = []
+
+    def unanswered(host: str, *_a: Any, **_k: Any) -> Any:
+        asked.append(host)
+        raise socket.gaierror(socket.EAI_AGAIN, "Temporary failure in name resolution")
+
+    monkeypatch.setattr(socket, "getaddrinfo", unanswered)
+    for _ in range(3):
+        refuse_task_with_docker_access("trustedoss.send_notification", ())
+    refuse_build_with_docker_access("x")
     assert asked == ["docker-socket-proxy"]
 
 
