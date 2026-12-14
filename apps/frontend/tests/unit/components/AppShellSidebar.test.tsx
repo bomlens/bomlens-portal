@@ -220,16 +220,23 @@ describe("AppShell - skip link and profile menu (C1)", () => {
     }
 
     await user.click(screen.getByTestId("header-profile-menu"));
-    for (const id of [
-      "header-profile-link",
-      "logout-button",
-      "theme-toggle",
-      "language-toggle",
-      "header-docs-link",
-      "header-shortcuts-link",
-    ]) {
-      expect(await screen.findByTestId(id)).toBeInTheDocument();
-    }
+    // One waitFor over all six, not a findByTestId per item. Each awaited
+    // lookup lets pending renders flush before the next line runs, and on a
+    // slow runner an item found by findByTestId was already detached when the
+    // assertion read it (#757). A single pass that retries as a whole still
+    // fails if an item is missing or the menu stays closed.
+    await waitFor(() => {
+      for (const id of [
+        "header-profile-link",
+        "logout-button",
+        "theme-toggle",
+        "language-toggle",
+        "header-docs-link",
+        "header-shortcuts-link",
+      ]) {
+        expect(screen.getByTestId(id)).toBeInTheDocument();
+      }
+    });
   });
 
   it("gives every control in the menu a menuitem role", async () => {
