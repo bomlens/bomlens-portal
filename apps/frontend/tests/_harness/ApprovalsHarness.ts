@@ -29,8 +29,9 @@ export interface ApprovalApiRow {
 
 /**
  * A stand-in for the requests of the findings workflow in the approval
- * queue (security findings, holds, exceptions), for scenarios on a server
- * that runs with `SECURITY_FINDING_STATES_ENABLED` off. The server's own
+ * queue (security findings, holds, exceptions), for scenarios that need
+ * requests the stack has no data for, whatever its
+ * `SECURITY_FINDING_STATES_ENABLED`. The server's own
  * queue (SCA requests) is kept and these rows are added to it. Shapes follow
  * apps/backend/schemas/transition_approval.py.
  */

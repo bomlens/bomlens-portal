@@ -363,12 +363,53 @@ A daily task sends in-app notifications to the Group Admins of a project:
 The CI integration view of the project shows the scan target warning too. It
 usually means `scan_target` contains a value that changes from run to run.
 
+## Turning on the findings workflow {#findings-workflow-first-boot}
+
+`SECURITY_FINDING_STATES_ENABLED` turns on finding statuses, held resolutions
+and exceptions. It is on by default: an upgrade that does not set it turns the
+workflow on at the first start. Set it to `false` before upgrading to keep
+uploads and coverage only, in `.env` for Docker Compose (an empty value counts
+as off) or with `env.securityFindingStates=false` for Helm.
+
+What happens after the first start with the workflow on:
+
+- **First statuses.** A task every fifteen minutes gives the findings already
+  stored their first status, one project and check at a time. A finding the
+  current baseline run still shows opens. One that no current run shows is
+  fixed only when the portal can prove it is gone; otherwise it stays open and
+  waits in a hold with the reason `initial_calc` for a Group Admin.
+- **Idle scan targets.** The daily retire task (02:50 UTC) may, on the first
+  day, retire every scan target without a baseline run for
+  `SECURITY_CHECK_TARGET_RETIRE_DAYS` (90) and hold the findings only those
+  targets still showed.
+- **Alerts.** The daily security check alerts (03:10 UTC) tell the Group
+  Admins about open holds, one alert per project and check. Where the
+  portal's own scan becomes the baseline of `sca` or `container`, the Group
+  Admins also get a notice that the uploads of that check are now the
+  secondary source.
+- **Processing delay.** The first calculation of a project and check with
+  very many findings holds the judgment lock of that check while it runs, so
+  uploads of the same check wait until it ends.
+
+To finish the first calculation at once instead of over several passes, run
+it in a maintenance window:
+
+<!-- docs-uat: id=findings-initial-calc kind=shell ctx=host tier=manual waiver=needs-populated-database -->
+```bash
+docker-compose exec backend python -m scripts.security_finding_initial_calc
+```
+
+Turning the workflow off and on again later is not supported cleanly.
+Uploads received while it is off are not judged, and the first baseline run
+after it is on again compares with the current run from before, so it may
+resolve many findings at once or open drop holds.
+
 ## Finding exceptions {#finding-exceptions}
 
-:::caution Not enabled yet
-Exceptions are part of the findings workflow and work only with
-`SECURITY_FINDING_STATES_ENABLED`, which this release does not support turning
-on.
+:::note Switched by a setting
+Exceptions are part of the findings workflow and work while
+`SECURITY_FINDING_STATES_ENABLED` is on, which is the default. The screens
+are described in [DevSecOps findings](../user-guide/devsecops-findings.md#exceptions).
 :::
 
 An exception accepts the risk of security check findings until a date: one

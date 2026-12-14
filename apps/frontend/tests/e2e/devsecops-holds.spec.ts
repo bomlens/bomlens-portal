@@ -4,8 +4,9 @@
  * against the docker-compose dev stack.
  *
  * The findings and hold endpoints, and the flag in `/v1/about`, answer from
- * stubs in the harness: the server runs with `SECURITY_FINDING_STATES_ENABLED`
- * off until stage 2a ends, so it has no holds to show. Roles, sign-in and the
+ * stubs in the harness, so the scenario does not depend on uploads that would
+ * have to make holds first, nor on the server's
+ * `SECURITY_FINDING_STATES_ENABLED`. Roles, sign-in and the
  * rest of the page are the real stack. Selectors live in
  * `tests/_harness/ProjectDevSecOpsHarness.ts`.
  */

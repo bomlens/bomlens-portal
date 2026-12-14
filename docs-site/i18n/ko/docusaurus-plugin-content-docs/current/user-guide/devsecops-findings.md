@@ -10,9 +10,9 @@ description: 프로젝트의 보안 게이트 결과를 목록으로 보고, 드
 행입니다. 이 보기는 [보안 결과 API](../reference/security-findings-api.md)를
 읽습니다.
 
-:::caution 아직 켜지지 않음
-결과 상태 관리는 `SECURITY_FINDING_STATES_ENABLED`로 켜며, 이번 릴리스의
-기본값은 꺼짐입니다. 꺼져 있으면 탭에 결과 보기가 나오지 않고, 결과 보기로 바로
+:::note 설정으로 끌 수 있음
+결과 상태 관리는 `SECURITY_FINDING_STATES_ENABLED`로 켜며, 기본값은 켜짐입니다.
+배포가 이 값을 `false`로 두면 탭에 결과 보기가 나오지 않고, 결과 보기로 바로
 가는 링크를 열면 이 서버에서는 결과를 쓸 수 없다고 안내합니다. 현황 보기와 CI 연동
 보기에서는 업로드를 모두 볼 수 있습니다.
 :::

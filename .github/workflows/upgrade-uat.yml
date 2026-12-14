@@ -23,6 +23,11 @@ name: Upgrade UAT (previous release to HEAD)
 #   7. run scripts/upgrade.sh and check what it provides for the BomLens engine:
 #      the volume names in .env, the egress network, and a running worker-engine
 #      and docker-socket-proxy (scripts/ci/assert-engine-upgrade.sh)
+#   8. with the findings workflow on by its default (SECURITY_FINDING_STATES_ENABLED,
+#      stage 2a R8; nothing in this job or the operator's .env sets it), upload a
+#      SARIF document with a designated baseline key and read the findings, a
+#      finding's detail and an exception request back
+#      (scripts/ci/security-findings-smoke.sh)
 #
 # IMAGE_REGISTRY is never set in the environment of an upgrade.sh run. The
 # operator's .env carries it, as install.sh wrote it from the previous
@@ -60,6 +65,7 @@ on:
       - "scripts/lib/**"
       - "scripts/ci/upgrade-smoke.sh"
       - "scripts/ci/assert-engine-upgrade.sh"
+      - "scripts/ci/security-findings-smoke.sh"
       - "docker-compose.yml"
       - "docker-compose.smoke.yml"
       - ".github/workflows/upgrade-uat.yml"
@@ -522,6 +528,11 @@ jobs:
           SCAN_ENGINE: ""
           SCAN_CONTAINER_ENGINE: ""
         run: scripts/ci/security-check-smoke.sh "${RUNNER_TEMP}/upgrade-state.json"
+
+      # The findings workflow is on by default since stage 2a (R8): the
+      # upgraded stack judges a baseline upload and reads its findings back.
+      - name: Upload SARIF with a baseline key and read the findings
+        run: scripts/ci/security-findings-smoke.sh "${RUNNER_TEMP}/upgrade-state.json"
 
       - name: Dump compose logs on failure
         if: failure()

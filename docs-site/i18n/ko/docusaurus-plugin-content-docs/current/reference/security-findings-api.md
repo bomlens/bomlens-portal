@@ -7,11 +7,11 @@ sidebar_label: 보안 결과 API
 
 # 보안 결과 API
 
-:::caution 아직 켜지 않은 기능
-이 엔드포인트는 아직 만드는 중인 결과 관리 기능의 일부입니다.
-`SECURITY_FINDING_STATES_ENABLED`가 켜져 있을 때만 응답하며, 이번 릴리스에서는
-켜는 것을 지원하지 않습니다. 꺼져 있으면 여기의 모든 엔드포인트가 호출자와
-프로젝트에 관계없이 문제 유형 `security-findings-disabled`와 함께 404를 돌려줍니다.
+:::note 설정으로 켜고 끄는 기능
+이 엔드포인트는 결과 관리 기능의 일부이며, `SECURITY_FINDING_STATES_ENABLED`로
+켭니다(기본값은 켜짐). 이 값을 `false`로 둔 배포에서는 여기의 모든 엔드포인트가
+호출자와 프로젝트에 관계없이 문제 유형 `security-findings-disabled`와 함께 404를
+돌려줍니다.
 :::
 
 결과는 보안 검사가 프로젝트에서 보고한 문제 하나이고, 검사 종류와 결과의 지문으로

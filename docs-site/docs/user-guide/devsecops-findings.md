@@ -10,9 +10,10 @@ checks found. A finding is one problem, identified by its check and its
 fingerprint, however many runs reported it. The view reads the
 [Security findings API](../reference/security-findings-api.md).
 
-:::caution Not enabled yet
+:::note Can be switched off
 Finding statuses are turned on by `SECURITY_FINDING_STATES_ENABLED`, which is
-off by default in this release. While it is off, the tab does not show the
+on by default. A deployment that sets it to `false` keeps them off. While it
+is off, the tab does not show the
 **Findings** view, and a link straight to it says that findings are not
 available on this server. The Status and CI integration views still show
 every upload.

@@ -22,9 +22,10 @@ export type CheckKey =
   | "dast";
 
 /**
- * A stand-in for the findings API, for scenarios that need findings while
- * the server runs with `SECURITY_FINDING_STATES_ENABLED` off (its default
- * until stage 2a ends). Shapes follow apps/backend/schemas/security_finding_*.
+ * A stand-in for the findings API, for scenarios that need findings the
+ * stack has no uploads for, whatever its `SECURITY_FINDING_STATES_ENABLED`
+ * (on by default since stage 2a ended). Shapes follow
+ * apps/backend/schemas/security_finding_*.
  */
 export interface FindingsStub {
   /** The list page: `items`, `baseline_sources` and so on. */

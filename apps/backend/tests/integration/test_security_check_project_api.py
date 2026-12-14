@@ -1318,9 +1318,16 @@ async def test_key_list_shows_designations_of_visible_projects_only(
     assert item["baseline_designations"] == expected
 
 
-async def test_summary_names_the_verdict_unit_of_each_target(client, db_factory, world) -> None:
+async def test_summary_names_the_verdict_unit_of_each_target(
+    client, db_factory, world, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A target with neither findings nor holds is retired from the status
-    view (unit 2a-14c), which needs the unit's id; a retired one says so."""
+    view (unit 2a-14c), which needs the unit's id; a retired one says so.
+
+    The findings workflow is off here so the upload makes no unit row and the
+    rows below are the only ones: what is under test is the summary's lookup.
+    """
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "false")
     assert (await designate(client, world)).status_code == 201
     run_id = await upload(client, world)
 

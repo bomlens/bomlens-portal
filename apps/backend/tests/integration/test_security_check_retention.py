@@ -169,7 +169,13 @@ def test_young_runs_keep_their_results_however_many(project) -> None:
     assert all(intact(project.id, r) for r in runs)
 
 
-def test_old_run_rows_are_removed_except_what_a_unit_stands_on(project) -> None:
+def test_old_run_rows_are_removed_except_what_a_unit_stands_on(
+    project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # With the findings workflow off no verdict unit rows exist, and the
+    # retention reads the units from the runs alone. With it on, the stored
+    # unit rows decide (the tests below that write them).
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "false")
     active = upload(project.id, days=60, baseline=True, scan_target="app")
     retired = upload(project.id, days=100, baseline=True, scan_target="gone")
     plain = upload(project.id, days=40)

@@ -42,8 +42,30 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   for a time proportional to the table's size, so scans that write findings
   wait until it finishes. To go back, restore
   the backup taken before the upgrade.
-- **`SECURITY_FINDING_STATES_ENABLED` is reserved** for that workflow. Leave
-  it unset; turning it on is not supported yet.
+- **`SECURITY_FINDING_STATES_ENABLED` is now on by default**, and the
+  findings workflow is supported. After the upgrade, a task every fifteen
+  minutes gives the findings already recorded their first state, one project
+  and check at a time (`python -m scripts.security_finding_initial_calc` does
+  it at once); from then on each upload updates finding states, holds and
+  exceptions, the daily tasks retire idle scan targets, end expired
+  exceptions and send hold alerts, and the DevSecOps tab offers the Findings
+  view. To keep uploads and coverage only, set
+  `SECURITY_FINDING_STATES_ENABLED=false` in `.env` for Docker Compose (an
+  empty value also counts as off) or `env.securityFindingStates=false` for
+  Helm before upgrading; any value other than `true`, `1`, `yes` or `on`
+  turns it off. On the first start: findings the portal cannot prove gone
+  wait in `initial_calc` holds; the daily retire task (02:50 UTC) may retire
+  on day one every scan target without a baseline run for 90 days and hold
+  its findings; the 03:10 UTC alerts name the open holds per project and
+  check; Group Admins get a notice where the portal's own scan becomes the
+  baseline of `sca` or `container`; and a project and check with very many
+  findings delays the uploads of that check during its first calculation.
+  Run `python -m scripts.security_finding_initial_calc` in a maintenance
+  window to finish early. Turning it off and on again later is not supported
+  cleanly: uploads received while off are not judged, and the first baseline
+  run after re-enabling compares with the old current run and may resolve
+  many findings at once or open drop holds. See the security check uploads
+  admin guide.
 
 ### Added
 
@@ -132,6 +154,18 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   `sla_paused` fields. An exception of one finding of an SCA or container check whose
   uploads are the secondary source is refused (409); wider exceptions record
   nothing on those findings.
+
+- Screens for finding exceptions: a developer asks for an exception of one
+  finding from its drawer, a Group Admin also for its rule or a path pattern
+  (checked as it is typed) and for a group rule on the group page, optionally
+  naming a Group Admin to decide and choosing whether the SLA pauses. An
+  exceptions panel and drawer show the status, the last day, the SLA pause,
+  inherited group rules and the findings covered, and revoke with a reason;
+  the findings list gains an excepted filter and badge. Approvals lists and
+  decides security finding, hold and exception requests with a note
+  (required to reject an exception) and names each refusal.
+  `GateSummary.baseline_units` gains `unit_id` and `unit_retired_at`, and the
+  status view retires a scan target that has neither findings nor holds.
 
 ### Changed
 

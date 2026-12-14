@@ -37,6 +37,10 @@ data:
   ACCESS_TOKEN_EXPIRE_MINUTES: {{ .Values.env.accessTokenExpireMinutes | quote }}
   REFRESH_TOKEN_EXPIRE_DAYS: {{ .Values.env.refreshTokenExpireDays | quote }}
 
+  # The findings workflow (stage 2a). Read by backend, workers and beat alike:
+  # processing, the API and the daily tasks have to agree.
+  SECURITY_FINDING_STATES_ENABLED: {{ .Values.env.securityFindingStates | quote }}
+
   # B3: AUTO_MIGRATE=false on every workload — the Helm migration Job (a
   # pre-install/pre-upgrade hook) is the SOLE migrator. The advisory lock in
   # alembic/env.py remains a safety net, but pods never run alembic on start.
