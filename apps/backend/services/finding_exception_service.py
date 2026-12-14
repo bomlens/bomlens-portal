@@ -153,7 +153,7 @@ LIST_LIMIT_MAX = 100
 #: ``lock_not_available`` (lock_timeout) and ``deadlock_detected``.
 BUSY_SQLSTATES = frozenset({"55P03", "40P01"})
 
-#: The table's copies of the duplicate and expiry rules (0109). A request that
+#: The table's copies of the duplicate and expiry rules (0108). A request that
 #: races past the service's check meets these instead.
 _OPEN_FINDING_INDEX = "uq_finding_exceptions_open_finding"
 _EXPIRY_CHECK = "ck_finding_exceptions_expiry_after_request"

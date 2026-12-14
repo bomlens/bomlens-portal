@@ -1,6 +1,6 @@
 """finding exceptions: an expiry after the request day, one open exception per finding
 
-Revision ID: 0109
+Revision ID: 0108
 Revises: 0107
 Create Date: 2026-12-14
 
@@ -49,7 +49,7 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "0109"
+revision: str = "0108"
 down_revision: str | None = "0107"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None

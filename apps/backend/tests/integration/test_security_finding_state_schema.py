@@ -838,7 +838,7 @@ def test_one_judgment_state_per_project_and_gate(world: World) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Finding exceptions: the service's rules held by the table (0109)
+# Finding exceptions: the service's rules held by the table (0108)
 # ---------------------------------------------------------------------------
 
 #: 23:30 UTC on 1 December, which is already 2 December in Seoul: the CHECK

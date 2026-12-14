@@ -9,6 +9,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Upgrade notes
 
+- **Database migration 0108 is applied.** It is forward-only and adds a check
+  constraint (a finding exception ends after the UTC day it was asked for)
+  and a partial unique index (one requested or approved exception per
+  finding) to `finding_exceptions`, which nothing writes until
+  `SECURITY_FINDING_STATES_ENABLED` is supported.
 - **Database migration 0107 is applied.** It is forward-only and only adds
   nullable columns and check constraints: the baseline source setting of the
   `sca` and `container` checks on `project_security_check_settings` (the

@@ -82,7 +82,7 @@ def _approved_exception(scene: dict[str, Any], *, days: int, **scope: Any) -> uu
             approved_at=now,
             status="approved",
             expires_on=now.date() + timedelta(days=days),
-            # The table wants the expiry after the request day (0109).
+            # The table wants the expiry after the request day (0108).
             requested_at=min(now, now + timedelta(days=days - 1)),
             **scope,
         )

@@ -18,8 +18,9 @@ every project.
 A finding is one problem a security check reported in a project, identified by
 the check and the finding's fingerprint. The same finding reported by many runs
 is one finding. The first three endpoints read findings, the next four change
-them (see [Changing findings](#changes)), and the last eight ask for, read and
-revoke [exceptions](#exceptions).
+them (see [Changing findings](#changes)), the four after them list and decide
+[holds](#holds), and the last eight ask for, read and revoke
+[exceptions](#exceptions).
 
 ```
 GET   /v1/projects/{project_id}/findings

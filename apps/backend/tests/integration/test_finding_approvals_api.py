@@ -507,7 +507,7 @@ def _utc_yesterday() -> date:
 
 def _asked_before(expires_on: date) -> dict[str, Any]:
     """An expiry moved back, with the request day moved before it: the table
-    refuses an expiry on or before the request day (0109)."""
+    refuses an expiry on or before the request day (0108)."""
     asked = datetime.combine(expires_on - timedelta(days=1), datetime.min.time(), tzinfo=UTC)
     return {"expires_on": expires_on, "requested_at": asked}
 
