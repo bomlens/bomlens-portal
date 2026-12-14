@@ -677,6 +677,9 @@ async def test_with_fixed_given_to_two_people_the_release_is_a_request(
     assert approved.json()["state"] == "approved"
     row = await _approval(client, opened.json()["id"])
     assert row.applied_at is not None
+    # The request being approved is not closed with its hold as well.
+    closing = await _audits(client, "transition_approvals", target_id=opened.json()["id"])
+    assert "transition_approval_closed_with_hold" not in [a.diff.get("reason") for a in closing]
     hold = await _hold(client, hold_id)
     assert (hold.status, hold.decided_by_user_id) == ("released", scene.admin2.id)
     findings = await _findings(client, scene)
