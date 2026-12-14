@@ -518,6 +518,9 @@ async def test_an_exception_that_does_not_pause_leaves_the_clock(client: AsyncCl
         False,
         True,
     )
+    # The filters read the same: overdue, not paused.
+    assert str(finding_id) in await _listed(client, scene, scene.viewer, sla="overdue")
+    assert str(finding_id) not in await _listed(client, scene, scene.viewer, sla="paused")
 
 
 async def test_the_refresh_is_idempotent_and_follows_the_environment(
@@ -771,6 +774,11 @@ async def test_an_exception_past_its_last_day_no_longer_pauses_before_its_sweep(
     assert row.active_exception_id is not None
     assert (row.sla_paused_on, row.sla_paused_days) == (None, 3)
     assert row.due_on == started.date() + timedelta(days=33)
+    # The list does not read the expired exception as a pause either.
+    assert str(finding_id) not in await _listed(client, scene, scene.viewer, sla="paused")
+    assert str(finding_id) in await _listed(
+        client, scene, scene.viewer, sla="due_soon", due_within_days=40
+    )
 
 
 async def test_the_sweep_conditions_each_leave_out_their_finding(client: AsyncClient) -> None:
