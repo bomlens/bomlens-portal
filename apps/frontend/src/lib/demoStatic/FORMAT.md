@@ -81,6 +81,11 @@ A list request with no file of its own is answered from the full list by
 the handler in `lists/` named in `lists.json`. A query the handler cannot
 answer the server's way is treated as a missing file.
 
+A list paged by cursor (`"style": "keyset"`) is fetched by following the
+server's `next_cursor` until it is null. The browser answers it with cursors
+of its own (`static:<position>`), which only it reads back; it refuses the
+server's.
+
 ## Dates
 
 `manifest.json` holds the capture time. Dates of system events in JSON

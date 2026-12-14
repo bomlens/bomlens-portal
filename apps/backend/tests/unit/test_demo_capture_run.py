@@ -52,6 +52,13 @@ SOURCES = {
         parent="project",
         may_be_empty=True,
     ),
+    "keyset": Source(
+        request="/v1/projects/{project_id}/findings?limit=2",
+        items="items",
+        fields={"finding_id": "id"},
+        parent="project",
+        cursor="next_cursor",
+    ),
 }
 PLAN = (
     Capture("/auth/me", both()),
@@ -643,3 +650,48 @@ def test_main_reports_failure(
     code = cli.main(["--base-url", "http://backend", "--out", str(tmp_path / "b")])
     assert code == 1
     assert "not a read-only demo" in capsys.readouterr().err
+
+
+def _keyset_pages(
+    pages: dict[str | None, tuple[list[str], str | None]],
+) -> Callable[[str], httpx.Response]:
+    def answer(cursor: str | None) -> httpx.Response:
+        ids, following = pages[cursor]
+        return httpx.Response(
+            200, json={"items": [{"id": i} for i in ids], "next_cursor": following}
+        )
+
+    return answer
+
+
+def test_a_keyset_source_follows_its_cursor(server: FakeServer) -> None:
+    """Ids past the first page of a keyset list are bound too (unit 2a-14c)."""
+    pages = _keyset_pages({None: (["f1", "f2"], "c/2=="), "c/2==": (["f3"], None)})
+    server.extra["/v1/projects/p1/findings?limit=2"] = lambda user: pages(None)
+    # The cursor goes back escaped, as the server's opaque value.
+    server.extra["/v1/projects/p1/findings?limit=2&cursor=c%2F2%3D%3D"] = lambda user: pages(
+        "c/2=="
+    )
+    bindings, problems = _bindings(server, "keyset")
+    assert problems == []
+    assert [b["finding_id"] for b in bindings] == ["f1", "f2", "f3"]
+
+
+def test_a_keyset_source_that_repeats_its_cursor_is_a_problem(server: FakeServer) -> None:
+    server.extra["/v1/projects/p1/findings?limit=2"] = lambda user: httpx.Response(
+        200, json={"items": [{"id": "f1"}], "next_cursor": "c1"}
+    )
+    server.extra["/v1/projects/p1/findings?limit=2&cursor=c1"] = lambda user: httpx.Response(
+        200, json={"items": [{"id": "f2"}], "next_cursor": "c1"}
+    )
+    bindings, problems = _bindings(server, "keyset")
+    assert bindings == []
+    assert problems[0] == "explore: id source keyset has no usable next cursor"
+
+
+def test_a_source_without_a_cursor_reads_one_page(server: FakeServer) -> None:
+    server.extra["/v1/projects/p1/things"] = lambda user: httpx.Response(
+        200, json={"items": [{"id": "t1"}], "next_cursor": "ignored"}
+    )
+    bindings, problems = _bindings(server, "optional")
+    assert (bindings, problems) == ([{"project_id": "p1", "thing_id": "t1"}], [])

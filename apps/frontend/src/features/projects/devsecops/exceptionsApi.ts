@@ -126,12 +126,22 @@ export function useExceptions(
       };
       if (statuses.length > 0) params.status = statuses;
       if (pageParam) params.cursor = pageParam;
-      return (
-        await api.get<FindingExceptionPage>(root(owner), {
-          params,
-          paramsSerializer: { indexes: null },
-        })
-      ).data;
+      const config = { params, paramsSerializer: { indexes: null } };
+      // Spelled out per owner: the static demo's capture plan reads the
+      // paths the app calls from these literals.
+      return owner.kind === "project"
+        ? (
+            await api.get<FindingExceptionPage>(
+              `/v1/projects/${owner.id}/finding-exceptions`,
+              config,
+            )
+          ).data
+        : (
+            await api.get<FindingExceptionPage>(
+              `/v1/groups/${owner.id}/finding-exceptions`,
+              config,
+            )
+          ).data;
     },
   });
 }
@@ -140,8 +150,12 @@ export function useException(owner: ExceptionOwner, exceptionId: string | null) 
   return useQuery({
     queryKey: exceptionsKey(owner, "detail", exceptionId),
     enabled: exceptionId != null,
-    queryFn: async () =>
-      (await api.get<FindingException>(`${root(owner)}/${exceptionId}`)).data,
+    queryFn: () =>
+      getExceptionFor(
+        owner.kind === "project" ? owner.id : null,
+        owner.id,
+        exceptionId as string,
+      ),
   });
 }
 
@@ -154,11 +168,17 @@ export async function getExceptionFor(
   groupId: string,
   exceptionId: string,
 ): Promise<FindingException> {
-  const owner: ExceptionOwner = projectId
-    ? { kind: "project", id: projectId }
-    : { kind: "group", id: groupId };
-  return (await api.get<FindingException>(`${root(owner)}/${exceptionId}`))
-    .data;
+  return projectId
+    ? (
+        await api.get<FindingException>(
+          `/v1/projects/${projectId}/finding-exceptions/${exceptionId}`,
+        )
+      ).data
+    : (
+        await api.get<FindingException>(
+          `/v1/groups/${groupId}/finding-exceptions/${exceptionId}`,
+        )
+      ).data;
 }
 
 /** After a write: the list, and on a project the findings it may cover. */

@@ -86,7 +86,9 @@ class Source:
     differently by the kind of item. A source may come back empty for a role
     only if ``may_be_empty`` says so; otherwise an empty list fails the
     capture, so a broken id source cannot leave a screen out without anyone
-    noticing.
+    noticing. ``cursor`` names the envelope key of a keyset list's next
+    cursor: the source follows it, sending it back as ``cursor``, until it is
+    null, so ids past the first page are bound too.
     """
 
     request: str
@@ -95,6 +97,7 @@ class Source:
     parent: str | None = None
     may_be_empty: bool = False
     where: Mapping[str, str] = field(default_factory=dict)
+    cursor: str | None = None
 
 
 @dataclass(frozen=True)
@@ -271,6 +274,42 @@ SOURCES: Mapping[str, Source] = {
         fields={"approval_id": "id"},
         may_be_empty=True,
     ),
+    # The six checks of a project, from its status summary: the hold list
+    # is asked per check.
+    "project_gate": Source(
+        parent="project",
+        request="/v1/projects/{project_id}/security-checks",
+        items="gates",
+        fields={"check_type": "check_type"},
+    ),
+    # Every finding of a project, the secondary source's and pull request
+    # only ones included, for the finding drawer. Keyset paged.
+    "project_finding": Source(
+        parent="project",
+        request="/v1/projects/{project_id}/findings?include_secondary=true&limit=100&sort=severity",
+        items="items",
+        fields={"finding_id": "id"},
+        may_be_empty=True,
+        cursor="next_cursor",
+    ),
+    # Exceptions of a project (its own and the group rules reaching it) and
+    # of a group, for the exception drawer. The demo seed asks for none.
+    "project_exception": Source(
+        parent="project",
+        request="/v1/projects/{project_id}/finding-exceptions?limit=100",
+        items="items",
+        fields={"exception_id": "id"},
+        may_be_empty=True,
+        cursor="next_cursor",
+    ),
+    "group_exception": Source(
+        parent="group",
+        request="/v1/groups/{group_id}/finding-exceptions?limit=100",
+        items="items",
+        fields={"exception_id": "id"},
+        may_be_empty=True,
+        cursor="next_cursor",
+    ),
     "about_document": Source(
         request="/v1/about",
         items="documents",
@@ -374,6 +413,40 @@ CAPTURES: tuple[Capture, ...] = (
             queries=("page=1&page_size=20",),
         )
         for check in CHECK_TYPES
+    ),
+    # The Findings view (stage 2a): the list and its pull request only
+    # section on first load (other queries are the list engine's), the
+    # drawer, each check's open holds and the project's exceptions.
+    Capture(
+        "/v1/projects/{project_id}/findings",
+        both(),
+        source="project",
+        queries=(
+            "limit=50&pr_only=false&sort=severity",
+            "limit=50&pr_only=true&sort=severity",
+        ),
+    ),
+    Capture(
+        "/v1/projects/{project_id}/findings/{finding_id}",
+        both(),
+        source="project_finding",
+    ),
+    Capture(
+        "/v1/projects/{project_id}/security-checks/{check_type}/holds",
+        both(),
+        source="project_gate",
+        queries=("limit=50&status=open",),
+    ),
+    Capture(
+        "/v1/projects/{project_id}/finding-exceptions",
+        both(),
+        source="project",
+        queries=("limit=50&status=requested&status=approved",),
+    ),
+    Capture(
+        "/v1/projects/{project_id}/finding-exceptions/{exception_id}",
+        both(),
+        source="project_exception",
     ),
     Capture("/v1/projects/{project_id}/evidence/iso-18974", both(), source="project"),
     Capture(
@@ -508,6 +581,17 @@ CAPTURES: tuple[Capture, ...] = (
         queries=("page=1&page_size=100&parent_id={group_id}",),
     ),
     Capture("/v1/groups/{group_id}/members", both(), source="group"),
+    Capture(
+        "/v1/groups/{group_id}/finding-exceptions",
+        both(),
+        source="group",
+        queries=("limit=50&status=requested&status=approved",),
+    ),
+    Capture(
+        "/v1/groups/{group_id}/finding-exceptions/{exception_id}",
+        both(),
+        source="group_exception",
+    ),
     # Inventory.
     Capture(
         "/v1/inventory/components",
@@ -607,17 +691,6 @@ EXCLUDED: Mapping[str, str] = {
         "Filtered CSV export; filters are a later PR."
     ),
     "/v1/inventory/components/export.csv": "Filtered CSV export; filters are a later PR.",
-    "/v1/projects/{project_id}/findings": (
-        "Findings are off on the capture server; /v1/about says so and the tab "
-        "hides the Findings view without asking the list."
-    ),
-    "/v1/projects/{project_id}/findings/{finding_id}": (
-        "Findings are off on the capture server, so the list offers no finding to open."
-    ),
-    "/v1/projects/{project_id}/security-checks/{check_type}/holds": (
-        "Findings are off on the capture server, so the Findings view and its hold "
-        "panel are not offered."
-    ),
     "/v1/projects/{project_id}/security-checks/upload-keys": (
         "Upload keys belong to the CI set-up view, which the read-only demo does not offer."
     ),
@@ -918,5 +991,45 @@ SAMPLES: Mapping[str, tuple[Sample, ...]] = {
         Sample("kind=sbom&page=1&page_size=50"),
         Sample("page=1&page_size=50&project=PORTAL"),
         Sample("page=2&page_size=2"),
+    ),
+    # The findings workflow (stage 2a). The demo seed's baseline runs give
+    # findings with a status; the data step's uploads, made without a
+    # baseline key, findings only other runs reported. Exceptions and holds
+    # the read-only demo has none of, so those samples check the envelope.
+    "project-findings": (
+        Sample("limit=50&sort=severity"),
+        Sample("limit=50&sort=last_seen"),
+        Sample("limit=50&sort=first_seen"),
+        Sample("limit=3&sort=severity"),
+        Sample("include_secondary=true&limit=50&sort=severity"),
+        Sample("limit=50&pr_only=false&sort=severity", 0),
+        Sample("limit=50&pr_only=true&sort=severity", 0),
+        Sample("check_type=secret_detection&limit=50&sort=severity", 0),
+        Sample("check_type=iac&check_type=sast&limit=50&sort=last_seen", 0),
+        Sample("limit=50&sort=severity&status=new", 0),
+        Sample("limit=50&sort=severity&status=none", 0),
+        Sample("limit=50&severity=critical&severity=high&sort=severity", 0),
+        Sample("assignee=none&limit=50&sort=severity"),
+        Sample("assignee=me&limit=50&sort=severity", 0),
+        Sample("excepted=false&limit=50&sort=severity"),
+        Sample("excepted=true&limit=50&sort=severity", 0),
+    ),
+    "project-holds": (
+        Sample("limit=50&status=open", 0),
+        Sample("limit=50", 0),
+        Sample("limit=50&status=released&status=dismissed", 0),
+        Sample("limit=2", 0),
+    ),
+    "project-exceptions": (
+        Sample("limit=50&status=requested&status=approved", 0),
+        Sample("limit=50", 0),
+        Sample("limit=50&status=rejected&status=expired&status=revoked", 0),
+        Sample("limit=2", 0),
+    ),
+    "group-exceptions": (
+        Sample("limit=50&status=requested&status=approved", 0),
+        Sample("limit=50", 0),
+        Sample("limit=50&status=rejected&status=expired&status=revoked", 0),
+        Sample("limit=2", 0),
     ),
 }

@@ -88,6 +88,11 @@ jobs:
       DATABASE_URL: postgresql+asyncpg://trustedoss:capture-${{ github.run_id }}-${{ github.run_attempt }}@localhost:5432/trustedoss
       REDIS_URL: redis://localhost:6379/0
       APP_ENV: demo
+      # The findings workflow, for the seed (its baseline runs get finding
+      # states), the data step and the capture: the demo shows the Findings
+      # view with data. Set here as well as by its default so a release
+      # whose default differs still builds the same demo.
+      SECURITY_FINDING_STATES_ENABLED: "true"
     steps:
       # The calling run's own commit. No input chooses what is checked out:
       # a release is built from a run on its tag (demo-bundle.yml).

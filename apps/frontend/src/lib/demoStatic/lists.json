@@ -53,14 +53,24 @@
       "name": "projects",
       "path": "/v1/projects",
       "source": null,
-      "paging": { "style": "page", "page": "page", "size": "size", "max": 100 },
+      "paging": {
+        "style": "page",
+        "page": "page",
+        "size": "size",
+        "max": 100
+      },
       "fixed": "include_archived=true"
     },
     {
       "name": "scans",
       "path": "/v1/scans",
       "source": null,
-      "paging": { "style": "page", "page": "page", "size": "size", "max": 100 },
+      "paging": {
+        "style": "page",
+        "page": "page",
+        "size": "size",
+        "max": 100
+      },
       "fixed": ""
     },
     {
@@ -132,6 +142,58 @@
         "page": "page",
         "size": "page_size",
         "max": 200
+      },
+      "fixed": ""
+    },
+    {
+      "name": "project-findings",
+      "path": "/v1/projects/{project_id}/findings",
+      "source": "project",
+      "paging": {
+        "style": "keyset",
+        "size": "limit",
+        "cursor": "cursor",
+        "next": "next_cursor",
+        "max": 100
+      },
+      "fixed": "include_secondary=true&sort=severity"
+    },
+    {
+      "name": "project-holds",
+      "path": "/v1/projects/{project_id}/security-checks/{check_type}/holds",
+      "source": "project_gate",
+      "paging": {
+        "style": "keyset",
+        "size": "limit",
+        "cursor": "cursor",
+        "next": "next_cursor",
+        "max": 200
+      },
+      "fixed": ""
+    },
+    {
+      "name": "project-exceptions",
+      "path": "/v1/projects/{project_id}/finding-exceptions",
+      "source": "project",
+      "paging": {
+        "style": "keyset",
+        "size": "limit",
+        "cursor": "cursor",
+        "next": "next_cursor",
+        "max": 100
+      },
+      "fixed": ""
+    },
+    {
+      "name": "group-exceptions",
+      "path": "/v1/groups/{group_id}/finding-exceptions",
+      "source": "group",
+      "paging": {
+        "style": "keyset",
+        "size": "limit",
+        "cursor": "cursor",
+        "next": "next_cursor",
+        "max": 100
       },
       "fixed": ""
     }
