@@ -27,10 +27,12 @@ from typing import Any
 from sqlalchemy import insert, select, update
 from sqlalchemy.orm import Session
 
-from models import AuditLog, FindingException, Project, User
+from models import AuditLog, FindingException, Membership, Project, User
 from models.auth import Group
 from models.security_finding_vocab import EXCEPTION_ACTIVE_STATUS
 from services import finding_exception_apply as apply_mod
+from services import group_inheritance
+from services.group_service import effective_role_at
 from services.security_check_ingest_service import acquire_judgment_lock
 
 X = FindingException
@@ -99,6 +101,35 @@ def _exception_audit(row: FindingException, group_id: uuid.UUID, now: datetime) 
     }
 
 
+def _with_access(
+    session: Session, user_ids: list[uuid.UUID], group_id: uuid.UUID
+) -> list[uuid.UUID]:
+    """Of ``user_ids``, the active people who can see the group now: a
+    membership of it or, with the cascade, of a group above it. Someone who
+    left the group is not told about its findings (N7)."""
+    if not user_ids:
+        return []
+    path = group_inheritance.ancestors_sync(session, group_id)
+    rows = session.execute(
+        select(Membership.user_id, Membership.team_id, Membership.role)
+        .join(User, User.id == Membership.user_id)
+        .where(
+            Membership.user_id.in_(user_ids),
+            Membership.team_id.in_([group_id, *path]),
+            User.is_active.is_(True),
+            User.is_service_account.is_(False),
+        )
+    ).all()
+    roles: dict[uuid.UUID, dict[uuid.UUID, str]] = {}
+    for user_id, team_id, role in rows:
+        roles.setdefault(user_id, {})[team_id] = role
+    return [
+        user_id
+        for user_id in user_ids
+        if user_id in roles and effective_role_at(roles[user_id], path, group_id) is not None
+    ]
+
+
 def expire_one(
     session: Session, exception_id: uuid.UUID, *, today: date, now: datetime
 ) -> Expired | None:
@@ -146,16 +177,7 @@ def expire_one(
     from services.security_check_alerts import admins_sync
 
     named = [p for p in (row.requested_by_user_id, row.approver_user_id) if p is not None]
-    active = set(
-        session.execute(
-            select(User.id).where(
-                User.id.in_(named),
-                User.is_active.is_(True),
-                User.is_service_account.is_(False),
-            )
-        ).scalars()
-    )
-    people = [*(p for p in named if p in active), *admins_sync(session, group_id)]
+    people = [*_with_access(session, named, group_id), *admins_sync(session, group_id)]
     recipients = tuple(dict.fromkeys(people))
     return Expired(
         exception_id=row.id,
