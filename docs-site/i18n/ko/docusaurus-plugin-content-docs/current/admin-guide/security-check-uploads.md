@@ -296,7 +296,8 @@ PUT /v1/projects/{project_id}/security-checks/{check_type}/baseline-source
 
 적용 중인 출처가 바뀌면 프로젝트의 그룹 관리자에게 앱 내 알림이 갑니다. 변경은
 사람마다 `SECURITY_FINDING_MUTATION_RATE_LIMIT`(기본값 분당 30회)까지
-허용하며, 넘으면 `Retry-After`와 함께 429로 응답합니다.
+허용합니다. 이 한도는 모든 프로젝트와 검사에 걸쳐 결과의 상태·담당자 변경, 그
+승인과 함께 쓰며, 넘으면 `Retry-After`와 함께 429로 응답합니다.
 
 SARIF 업로드를 기준 출처로 바꾸면 그 결과가 바로 워크플로에 들어옵니다. 검사
 대상이 아직 보여 주는 결과는 `new`가 되고 `source_switched_at`이 표시되며,

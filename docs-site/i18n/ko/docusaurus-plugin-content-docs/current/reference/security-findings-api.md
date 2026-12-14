@@ -244,8 +244,9 @@ null)는 `reason`이 `no_status`인 409를 받습니다. 흐름이 허용하지 
 
 ### 요청 수 제한 {#rate-limits}
 
-상태 변경, 일괄 변경, 담당자 변경과 `/v1/transition-approvals`의 요청·결정은
-어떤 결과를 다루든 사용자마다 하나의 한도를 함께 씁니다. 한도는
+상태 변경, 일괄 변경, 담당자 변경과 `/v1/transition-approvals`의 요청·결정,
+[기준 출처](../admin-guide/security-check-uploads.md#baseline-source) 변경은 어떤
+결과나 프로젝트, 검사를 다루든 사용자마다 하나의 한도를 함께 씁니다. 한도는
 `SECURITY_FINDING_MUTATION_RATE_LIMIT`(기본값 `30/minute`)입니다. 보안 결과와 SCA
 결과의 티켓 확인은 `TICKET_STATUS_REFRESH_RATE_LIMIT` 한도 하나를 함께 씁니다. 한도를
 넘으면 429를 받습니다.

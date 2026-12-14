@@ -262,9 +262,10 @@ changed while the tracker answered, the answer is 409 with `reason`
 
 ### Rate limits {#rate-limits}
 
-Status, bulk and assignment changes, and the requests and decisions on
-`/v1/transition-approvals`, draw on one budget per user set by
-`SECURITY_FINDING_MUTATION_RATE_LIMIT` (default `30/minute`), whichever
-findings they name. Ticket checks of security findings and of SCA findings
+Status, bulk and assignment changes, the requests and decisions on
+`/v1/transition-approvals`, and changes of the
+[baseline source](../admin-guide/security-check-uploads.md#baseline-source)
+draw on one budget per user set by `SECURITY_FINDING_MUTATION_RATE_LIMIT`
+(default `30/minute`), whichever findings, project or check they name. Ticket checks of security findings and of SCA findings
 share one budget, `TICKET_STATUS_REFRESH_RATE_LIMIT`. Above the limit, the
 answer is 429.

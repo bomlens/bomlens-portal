@@ -33,12 +33,11 @@ from fastapi import APIRouter, Depends, Query, Request, Response, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.config import security_finding_mutation_rate_limit
 from core.db import get_db
 from core.errors import problem_response
 from core.openapi import PROBLEM_SCHEMA_NAME
 from core.pagination import Page, PageParams
-from core.ratelimit import _authenticated_user_key, limiter
+from core.ratelimit import security_finding_mutation_limit
 from core.security import CurrentUser, require_role
 from schemas.security_check_read import (
     BaselineKeyCreate,
@@ -379,7 +378,8 @@ async def get_baseline_source(
         503: _described("An upload of this check is being judged. Sent with `Retry-After`."),
     },
 )
-@limiter.limit(security_finding_mutation_rate_limit, key_func=_authenticated_user_key)
+# One budget with the finding writes and approvals (core.ratelimit).
+@security_finding_mutation_limit
 async def set_baseline_source(
     project_id: uuid.UUID,
     check_type: CheckType,

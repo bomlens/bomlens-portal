@@ -1369,10 +1369,12 @@ async def test_changes_are_rate_limited_per_person(
 ) -> None:
     monkeypatch.setenv("SECURITY_FINDING_MUTATION_RATE_LIMIT", "2/minute")
     admin, project = world.people["group_admin"], world.project
-    for reason in ("one", "two"):
-        assert (
-            await put(client, admin, project.id, "sarif_upload", reason=reason)
-        ).status_code == 200
+    assert (await put(client, admin, project.id, "sarif_upload", reason="one")).status_code == 200
+    assert (await put(client, admin, project.id, "sarif_upload", reason="two")).status_code == 200
+    # One budget per person, shared with the finding writes and approvals, not
+    # one per project and check: the other check draws on it too.
+    limited = await put(client, admin, project.id, "sarif_upload", reason="x", gate="container")
+    assert limited.status_code == 429
     limited = await put(client, admin, project.id, "sarif_upload", reason="three")
     assert limited.status_code == 429
     assert limited.headers["content-type"].startswith("application/problem+json")

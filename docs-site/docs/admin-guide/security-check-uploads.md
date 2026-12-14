@@ -296,8 +296,9 @@ with another reason replaces the reason.
 
 The Group Admins of the project get an in-app notification whenever the source
 in effect changes. Changes are limited to `SECURITY_FINDING_MUTATION_RATE_LIMIT`
-per person (30 a minute by default); past it the answer is 429 with
-`Retry-After`.
+per person (30 a minute by default), one budget shared with the finding status
+and assignment changes and the approvals on them, across every project and
+check; past it the answer is 429 with `Retry-After`.
 
 When the change makes SARIF uploads the baseline, their findings enter the
 workflow at once. A finding a scan target still shows becomes `new`, marked
