@@ -135,6 +135,11 @@ describe("ReleaseSwitcher", () => {
     // "Release: v0.2 · Latest" — the live-view affordance, not read-only.
     expect(label).toContain("Latest");
     expect(label).not.toContain("read-only");
+    // The label can carry a release date; equal-width digits keep the
+    // picker one width from one day to the next.
+    expect(screen.getByTestId("release-switcher-label")).toHaveClass(
+      "tabular-nums",
+    );
     expect(screen.getByTestId("release-switcher")).toHaveAttribute(
       "data-historical",
       "false",

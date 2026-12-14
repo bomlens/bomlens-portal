@@ -308,7 +308,28 @@ describe("status view", () => {
         .map((node) => node.textContent)
         .join(""),
     ).toBe("Reported run:");
-    expect(time).toHaveClass("block", "whitespace-nowrap", "tabular-nums");
+    expect(time).toHaveClass("block", "whitespace-nowrap");
+  });
+
+  it("keeps the Last run column one width whatever the date", async () => {
+    // The table lays itself out from its content, so a column whose text
+    // follows the clock moved every other column: a seed one day later
+    // wrapped the tool names differently and failed the visual gate. jsdom
+    // has no layout, so the classes that pin the width are asserted.
+    tab("developer");
+    await screen.findByTestId("devsecops-gates");
+    expect(screen.getByTestId("devsecops-column-last_run")).toHaveClass("w-56");
+    const box = screen.getByTestId("devsecops-last-run-sast");
+    // A fixed box: the cell's minimum and maximum width are both its width.
+    expect(box).toHaveClass("w-52", "tabular-nums");
+    expect(box.parentElement?.tagName).toBe("TD");
+    // Both times sit in the box, unwrapped, so neither can widen it.
+    const times = box.querySelectorAll("time");
+    expect(Array.from(times, (el) => el.getAttribute("dateTime"))).toEqual([
+      "2026-12-01T00:01:00Z",
+      "2026-12-01T00:00:00Z",
+    ]);
+    times.forEach((el) => expect(el).toHaveClass("whitespace-nowrap"));
   });
 
   it("places 30-day runs on the pipeline stages", async () => {

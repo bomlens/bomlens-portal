@@ -159,8 +159,11 @@ export function ReleaseSwitcher({
           {isHistorical ? (
             <HistoryIcon size={12} className="text-risk-medium" />
           ) : null}
+          {/* Equal-width digits: the label carries the release date, and
+              without them the picker's width changed from one day to the
+              next. */}
           <span
-            className="max-w-[16rem] truncate"
+            className="max-w-[16rem] truncate tabular-nums"
             data-testid="release-switcher-label"
           >
             {triggerLabel}
