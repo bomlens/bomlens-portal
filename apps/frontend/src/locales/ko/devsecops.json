@@ -86,7 +86,8 @@
     "rules": "마지막으로 처리한 실행의 규칙별 결과(규칙 {{total}}개 중 {{shown}}개)",
     "suppressed": "도구가 억제한 결과 {{count}}건",
     "truncated": "결과 일부만 저장했습니다",
-    "ci_run": "CI 실행"
+    "ci_run": "CI 실행",
+    "targets": "검사 대상({{total}}개 중 {{shown}}개)"
   },
   "declare": {
     "open": "해당 없음 선언",

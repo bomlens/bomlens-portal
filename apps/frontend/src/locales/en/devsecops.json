@@ -86,7 +86,8 @@
     "rules": "Results by rule in the last processed run ({{shown}} of {{total}} rules)",
     "suppressed": "Suppressed by the tool: {{count}}",
     "truncated": "Only part of the results was stored",
-    "ci_run": "CI run"
+    "ci_run": "CI run",
+    "targets": "Scan targets ({{shown}} of {{total}})"
   },
   "declare": {
     "open": "Declare not applicable",

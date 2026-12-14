@@ -38,6 +38,7 @@ from models import (
     SecurityCheckResult,
     SecurityCheckRule,
     SecurityCheckRun,
+    SecurityCheckUnit,
     SecurityCheckUploadRejection,
     User,
 )
@@ -236,6 +237,19 @@ async def _baseline_counts(
         .where(numbered.c.position <= BASELINE_UNIT_LIMIT)
         .order_by(numbered.c.check_type, numbered.c.position)
     )
+    # The verdict unit row of each listed target, when the findings workflow
+    # made one: its id lets a Group Admin retire a target that has neither
+    # findings nor holds, and its retirement says it is retired already.
+    unit = SecurityCheckUnit
+    unit_rows = await session.execute(
+        select(unit.id, unit.check_type, unit.tool_family, unit.scan_target, unit.retired_at).where(
+            unit.project_id == project_id
+        )
+    )
+    units = {
+        (check_type, tool_family, scan_target): (unit_id, retired_at)
+        for unit_id, check_type, tool_family, scan_target, retired_at in unit_rows.all()
+    }
     out: dict[str, tuple[int, SeverityCounts, list[BaselineUnit]]] = {}
     for row in rows.mappings():
         check_type = row["check_type"]
@@ -244,8 +258,13 @@ async def _baseline_counts(
                 **{s: int(row[f"{s}_total"] or 0) for s in VULN_SEVERITY_VALUES}
             )
             out[check_type] = (int(row["unit_total"]), totals, [])
+        unit_id, retired_at = units.get(
+            (check_type, row["tool_family"], row["scan_target"]), (None, None)
+        )
         out[check_type][2].append(
             BaselineUnit(
+                unit_id=unit_id,
+                unit_retired_at=retired_at,
                 tool_family=row["tool_family"],
                 scan_target=row["scan_target"],
                 run_id=row["run_id"],
@@ -453,9 +472,7 @@ async def rule_counts(
     mine = and_(result.run_id == run_id, result.project_id == project_id)
     severity = cast(result.severity, String)
     by_severity = [
-        func.count()
-        .filter(severity == s, result.tool_suppressed.is_(False))
-        .label(f"{s}_count")
+        func.count().filter(severity == s, result.tool_suppressed.is_(False)).label(f"{s}_count")
         for s in VULN_SEVERITY_VALUES
     ]
     # Worst first: more criticals, then more highs, and so on.

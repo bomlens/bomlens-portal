@@ -127,6 +127,17 @@ class NotApplicableDeclaration(BaseModel):
 class BaselineUnit(BaseModel):
     """The current baseline run of one verdict unit (tool family and target)."""
 
+    unit_id: uuid.UUID | None = Field(
+        default=None,
+        description=(
+            "The verdict unit, for `targets/retire`. Null while the findings "
+            "workflow has not judged a run of this target."
+        ),
+    )
+    unit_retired_at: datetime | None = Field(
+        default=None,
+        description="When the target was retired; a new baseline run brings it back.",
+    )
     tool_family: str | None
     scan_target: str
     run_id: uuid.UUID

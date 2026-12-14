@@ -26,6 +26,7 @@ import {
   type SecurityCheckRun,
   type SecuritySummary,
 } from "./api";
+import { BaselineUnits } from "./BaselineUnits";
 import { GateStateLabel, OutcomeLabel, ProcessingLabel } from "./labels";
 import { MaturityBand } from "./MaturityBand";
 import { ReasonDialog } from "./ReasonDialog";
@@ -56,10 +57,13 @@ export function PostureView({
   projectId,
   summary,
   canManage,
+  canRetire = false,
 }: {
   projectId: string;
   summary: SecuritySummary;
   canManage: boolean;
+  /** A Group Admin on a server with findings on: retires scan targets. */
+  canRetire?: boolean;
 }) {
   const { t, i18n } = useTranslation("devsecops");
   const [expanded, setExpanded] = useState<CheckType | null>(null);
@@ -156,6 +160,7 @@ export function PostureView({
                         projectId={projectId}
                         gate={gate}
                         canManage={canManage}
+                        canRetire={canRetire}
                         onDeclare={() => setTarget(gate)}
                       />
                     </td>
@@ -354,11 +359,13 @@ function GateDetail({
   projectId,
   gate,
   canManage,
+  canRetire,
   onDeclare,
 }: {
   projectId: string;
   gate: GateSummary;
   canManage: boolean;
+  canRetire: boolean;
   onDeclare: () => void;
 }) {
   const { t } = useTranslation("devsecops");
@@ -393,6 +400,14 @@ function GateDetail({
           {t("detail.vulnerabilities")}
         </Link>
       ) : null}
+
+      <BaselineUnits
+        projectId={projectId}
+        checkType={gate.check_type}
+        units={gate.baseline_units}
+        total={gate.baseline_unit_count}
+        canRetire={canRetire}
+      />
 
       {runs.isLoading ? <Skeleton className="h-16 w-full" /> : null}
       {runs.isError ? <Notice tone="error">{t("load_failed")}</Notice> : null}

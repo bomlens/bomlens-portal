@@ -193,7 +193,11 @@ time.
 A scan target that nothing scans any more keeps its findings open until the
 daily sweep retires it. A Group Admin can retire it now: choose **Retire**
 next to the target in the finding drawer, or in its row of the hold panel,
-and give a reason of at least 10 characters.
+and give a reason of at least 10 characters. A target with no findings and no
+holds is retired from the **Status** view: expand the check's row, where its
+scan targets are listed with their current baseline run, and choose
+**Retire** next to the target. A target the findings workflow has not judged
+a run of yet is not offered.
 
 Retiring resolves nothing. The findings that only this target still reports
 are held with the reason "the scan target was retired", for another Group

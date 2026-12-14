@@ -157,6 +157,7 @@ export function DevSecOpsTab({
           projectId={projectId}
           summary={summary.data}
           canManage={canManage}
+          canRetire={canManage && findings === "on"}
         />
       )}
     </div>
