@@ -7,18 +7,14 @@ import { Notice } from "@/components/primer/Notice";
 import { SegmentedControl } from "@/components/primer/SegmentedControl";
 import { Skeleton } from "@/components/primer/Skeleton";
 import type { TeamScopedRole } from "@/features/projects/api/projectDetailApi";
+import { useAbout } from "@/features/about/api/useAbout";
 import { useDemoMode } from "@/hooks/useDemoMode";
 import { problemMessage } from "@/lib/problemMessage";
 
 import { useSecuritySummary } from "./api";
 import { CiView } from "./CiView";
 import { EvidenceView } from "./EvidenceView";
-import {
-  DEFAULT_FILTERS,
-  FINDING_PARAM,
-  isFindingsDisabled,
-  useFindings,
-} from "./findingsApi";
+import { FINDING_PARAM, type FindingsAvailability } from "./findingsApi";
 import { FindingsView } from "./FindingsView";
 import { PostureView } from "./PostureView";
 
@@ -50,16 +46,18 @@ export function DevSecOpsTab({
   const canManage =
     !demoReadOnly && (role === "group_admin" || role === "super_admin");
   const canWriteFindings = !demoReadOnly && role != null && role !== "viewer";
-  // No endpoint says whether findings are enabled on this server, so the
-  // first page of the list is the probe (the view's own first query, one
-  // cache entry). The sub view is offered once the list answers, and stays
-  // hidden while the API says the feature is off. A link straight to
-  // `?view=findings` still opens the view, which then explains.
-  const findingsProbe = useFindings(projectId, DEFAULT_FILTERS);
-  const findingsOffered =
-    findingsProbe.isSuccess ||
-    (findingsProbe.isError && !isFindingsDisabled(findingsProbe.error)) ||
-    view === "findings";
+  // `/v1/about` says whether this server turned findings on
+  // (SECURITY_FINDING_STATES_ENABLED). The sub view is offered only then; a
+  // link straight to `?view=findings` still opens the view, which explains.
+  const about = useAbout();
+  const findings: FindingsAvailability = about.isSuccess
+    ? about.data.features?.security_finding_states === true
+      ? "on"
+      : "off"
+    : about.isError
+      ? "unknown"
+      : "pending";
+  const findingsOffered = findings === "on" || view === "findings";
 
   function setView(next: View) {
     setParams(
@@ -78,7 +76,7 @@ export function DevSecOpsTab({
     <div
       className="space-y-4 p-4 sm:p-6"
       data-testid="devsecops-tab"
-      data-findings-probe={findingsProbe.status}
+      data-findings={findings}
     >
       <SegmentedControl<View>
         aria-label={t("view.label")}
@@ -112,7 +110,11 @@ export function DevSecOpsTab({
       {view === "evidence" ? (
         <EvidenceView projectId={projectId} />
       ) : view === "findings" ? (
-        <FindingsView projectId={projectId} canWrite={canWriteFindings} />
+        <FindingsView
+          projectId={projectId}
+          canWrite={canWriteFindings}
+          availability={findings}
+        />
       ) : summary.isLoading ? (
         <div
           className="space-y-2"

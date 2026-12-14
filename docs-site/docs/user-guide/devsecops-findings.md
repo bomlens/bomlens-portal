@@ -90,8 +90,9 @@ The change carries the status you saw. If an upload or another person moved
 the finding meanwhile, the drawer says so and offers to load it again.
 
 When an upload of the same check is being processed, the change waits for it
-briefly. If the upload is still running, the drawer asks you to try again in a
-few seconds. Too many changes in a short time are refused for about a minute.
+briefly. If the upload is still running, the drawer asks you to try again and
+says after how many seconds. Too many changes in a short time are refused for
+a while, and the drawer says how long to wait.
 
 ## Assignee and ticket {#assignment}
 

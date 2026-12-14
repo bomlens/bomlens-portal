@@ -76,12 +76,12 @@ export class ProjectDevSecOpsHarness extends PortalPage {
   }
 
   /**
-   * Whether the tab offers the sub view, judged after the probe answered:
+   * Whether the tab offers the sub view, judged after `/v1/about` answered:
    * the sub view is hidden while the answer is on its way too.
    */
   async expectFindingsViewOffered(offered: boolean): Promise<void> {
     const tab = this.page.getByTestId("devsecops-tab");
-    await expect(tab).toHaveAttribute("data-findings-probe", /^(success|error)$/, {
+    await expect(tab).toHaveAttribute("data-findings", /^(on|off|unknown)$/, {
       timeout: TIMEOUT,
     });
     await expect(this.page.getByTestId("devsecops-view-findings")).toHaveCount(
@@ -95,8 +95,22 @@ export class ProjectDevSecOpsHarness extends PortalPage {
     });
   }
 
-  /** Answer the findings endpoints of `projectId` from `stub`. */
+  /**
+   * Answer the findings endpoints of `projectId` from `stub`, and have
+   * `/v1/about` say findings are on (the rest of its answer is the server's).
+   */
   async stubFindingsApi(projectId: string, stub: FindingsStub): Promise<void> {
+    await this.page.route(
+      (url) => url.pathname.endsWith("/v1/about"),
+      async (route) => {
+        const response = await route.fetch();
+        const body = (await response.json()) as { features?: Record<string, boolean> };
+        await route.fulfill({
+          response,
+          json: { ...body, features: { ...body.features, security_finding_states: true } },
+        });
+      },
+    );
     let busy = stub.busyOnce === true;
     const root = `/v1/projects/${projectId}/findings`;
     const json = (route: Route, status: number, body: unknown) =>
@@ -136,7 +150,12 @@ export class ProjectDevSecOpsHarness extends PortalPage {
           const body = request.postDataJSON() as { status: string };
           if (busy) {
             busy = false;
-            return json(route, 503, problem(503, "security-finding-busy", "subject_busy"));
+            return route.fulfill({
+              status: 503,
+              contentType: "application/problem+json",
+              headers: { "Retry-After": "5" },
+              body: JSON.stringify(problem(503, "security-finding-busy", "subject_busy")),
+            });
           }
           if (stub.approvalTargets?.includes(body.status)) {
             return json(route, 202, {
@@ -250,12 +269,10 @@ export class ProjectDevSecOpsHarness extends PortalPage {
     await expect(this.page.getByTestId(`finding-transition-${target}`)).toHaveCount(0);
   }
 
-  async expectTransitionError(token: string): Promise<void> {
-    await expect(this.page.getByTestId("finding-transition-error")).toHaveAttribute(
-      "data-error",
-      token,
-      { timeout: TIMEOUT },
-    );
+  async expectTransitionError(token: string, text?: RegExp): Promise<void> {
+    const notice = this.page.getByTestId("finding-transition-error");
+    await expect(notice).toHaveAttribute("data-error", token, { timeout: TIMEOUT });
+    if (text) await expect(notice).toHaveText(text);
   }
 
   async expectApprovalRequested(): Promise<void> {
@@ -376,7 +393,10 @@ export class ProjectDevSecOpsHarness extends PortalPage {
   }
 
   // ───── REST (seed shaping) ─────────────────────────────────────────────
-  /** Whether this server answers the findings API (the feature flag). */
+  /**
+   * Whether this server turned findings on, from `/v1/about`, held against
+   * the findings API's own answer so the two cannot disagree.
+   */
   async apiFindingsEnabled(
     email: string,
     password: string,
@@ -389,15 +409,24 @@ export class ProjectDevSecOpsHarness extends PortalPage {
     const { access_token: token } = (await login.json()) as {
       access_token: string;
     };
+    const headers = { Authorization: `Bearer ${token}` };
+    const about = await this.page.request.get(`${BACKEND_URL}/v1/about`, { headers });
+    expect(about.ok()).toBe(true);
+    const enabled =
+      ((await about.json()) as { features?: Record<string, boolean> }).features
+        ?.security_finding_states === true;
     const response = await this.page.request.get(
       `${BACKEND_URL}/v1/projects/${projectId}/findings?limit=1`,
-      { headers: { Authorization: `Bearer ${token}` } },
+      { headers },
     );
-    if (response.status() === 200) return true;
-    const body = (await response.json()) as { type?: string };
-    expect(response.status()).toBe(404);
-    expect(body.type ?? "").toMatch(/security-findings-disabled$/);
-    return false;
+    if (enabled) {
+      expect(response.status()).toBe(200);
+    } else {
+      expect(response.status()).toBe(404);
+      const body = (await response.json()) as { type?: string };
+      expect(body.type ?? "").toMatch(/security-findings-disabled$/);
+    }
+    return enabled;
   }
 
   /** One SAST upload as a signed-in user; returns the run id. */

@@ -5,11 +5,11 @@
  * its query hooks. Every key starts with `["security-checks", projectId]`
  * like the rest of the tab, so a write here also refreshes the status view.
  *
- * The API answers 404 with the problem type `security-findings-disabled`
- * while `SECURITY_FINDING_STATES_ENABLED` is off, for every caller and every
- * project. No other endpoint says whether the feature is on, so the first
- * page of the list is the probe: the tab hides the "Findings" sub view when
- * that page answers with this problem type (`isFindingsDisabled`).
+ * Whether the server turned findings on (`SECURITY_FINDING_STATES_ENABLED`)
+ * comes from `/v1/about` (`features.security_finding_states`). With it off,
+ * the API answers 404 with the problem type `security-findings-disabled`;
+ * `isFindingsDisabled` still reads that answer for the case where `/v1/about`
+ * could not be read.
  */
 import {
   useInfiniteQuery,
@@ -178,16 +178,18 @@ export interface FindingFilters {
   sort: FindingSort;
 }
 
+/**
+ * What `/v1/about` said about findings: on, off, not yet answered, or
+ * unknown because it failed (the list is then asked and its answer decides).
+ */
+export type FindingsAvailability = "on" | "off" | "pending" | "unknown";
+
 export const PAGE_SIZE = 50;
 
 /** The query parameter that holds the finding open in the drawer. */
 export const FINDING_PARAM = "finding";
 
-/**
- * What the view asks for first. The tab's probe sends the same query, so the
- * two share one cache entry and the static demo one stored answer
- * (`limit=50&pr_only=false&sort=severity`).
- */
+/** What the view asks for first. */
 export const DEFAULT_FILTERS: FindingFilters = {
   check_type: [],
   status: [],

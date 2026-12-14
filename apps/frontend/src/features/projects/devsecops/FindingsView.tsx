@@ -25,6 +25,7 @@ import {
   isFindingsDisabled,
   useFindings,
   type FindingFilters,
+  type FindingsAvailability,
   type SecurityFindingItem,
   type SecurityFindingPage,
 } from "./findingsApi";
@@ -54,9 +55,12 @@ import { CHECK_TYPES, type CheckType } from "./vocabulary";
 export function FindingsView({
   projectId,
   canWrite,
+  availability,
 }: {
   projectId: string;
   canWrite: boolean;
+  /** What `/v1/about` said; the list is asked only when it may answer. */
+  availability: FindingsAvailability;
 }) {
   const { t } = useTranslation("devsecops");
   const [params, setParams] = useSearchParams();
@@ -65,7 +69,8 @@ export function FindingsView({
     () => new Map(),
   );
   const [prOpen, setPrOpen] = useState(false);
-  const findings = useFindings(projectId, filters);
+  const askable = availability === "on" || availability === "unknown";
+  const findings = useFindings(projectId, filters, askable);
   const openId = params.get(FINDING_PARAM);
 
   function setOpen(id: string | null) {
@@ -87,7 +92,18 @@ export function FindingsView({
 
   const firstPage = findings.data?.pages[0];
 
-  if (findings.isError && isFindingsDisabled(findings.error)) {
+  if (availability === "pending") {
+    return (
+      <div className="space-y-2" aria-busy="true" data-testid="findings-pending">
+        <Skeleton className="h-10 w-full" />
+        <Skeleton className="h-40 w-full" />
+      </div>
+    );
+  }
+  if (
+    availability === "off" ||
+    (findings.isError && isFindingsDisabled(findings.error))
+  ) {
     return (
       <Notice data-testid="findings-unavailable">
         <span className="block font-medium">

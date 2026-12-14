@@ -174,6 +174,8 @@ function page(patch: Partial<SecurityFindingPage> = {}): SecurityFindingPage {
 type Get = (url: string, config?: { params?: Record<string, unknown> }) => unknown;
 
 let getHandler: Get;
+/** What `/v1/about` says about findings, or "fail" for an error. */
+let about: boolean | "fail";
 let listCalls: Record<string, unknown>[];
 
 beforeEach(async () => {
@@ -196,7 +198,12 @@ beforeEach(async () => {
       return { project_id: "p1", applied_window_days: 30, maturity: { level: 1, missing_for_next_level: [], not_applicable_in_level: [], next_level_decided: true }, gates: [] };
     throw new Error(`unexpected GET ${url}`);
   };
+  about = true;
   vi.spyOn(api, "get").mockImplementation(async (url: string, config?: unknown) => {
+    if (url === "/v1/about") {
+      if (about === "fail") throw problem(500, "server-error");
+      return { data: { product: "BomLens Portal", documents: [], features: { security_finding_states: about } } };
+    }
     const answer = getHandler(url, config as { params?: Record<string, unknown> });
     if (answer instanceof Error) throw answer;
     return { data: answer };
@@ -233,38 +240,55 @@ async function openDrawer(id: string) {
   return screen.findByTestId("finding-status-form");
 }
 
+const SUMMARY = {
+  project_id: "p1",
+  applied_window_days: 30,
+  maturity: { level: 1, missing_for_next_level: [], not_applicable_in_level: [], next_level_decided: true },
+  gates: [],
+};
+
 describe("the findings sub view and the feature flag", () => {
-  it("is hidden while the API says findings are disabled", async () => {
-    getHandler = (url) => {
-      if (url === LIST) return problem(404, "security-findings-disabled");
-      if (url === "/v1/projects/p1/security-checks")
-        return { project_id: "p1", applied_window_days: 30, maturity: { level: 1, missing_for_next_level: [], not_applicable_in_level: [], next_level_decided: true }, gates: [] };
-      throw new Error(url);
-    };
+  it("is hidden while /v1/about says findings are off, and the list is not asked", async () => {
+    about = false;
     renderTab("developer", "?tab=devsecops");
-    // Absence is asserted once the probe has its answer, not while it is
-    // still on the way (the sub view is hidden then too).
+    // Absence is asserted once the flag is known, not while it is on the way
+    // (the sub view is hidden then too).
     await waitFor(() =>
-      expect(screen.getByTestId("devsecops-tab")).toHaveAttribute("data-findings-probe", "error"),
+      expect(screen.getByTestId("devsecops-tab")).toHaveAttribute("data-findings", "off"),
     );
-    expect(screen.queryByTestId("devsecops-view-findings")).toBeNull();
     expect(screen.getByTestId("devsecops-view-ci")).toBeInTheDocument();
+    expect(screen.queryByTestId("devsecops-view-findings")).toBeNull();
+    expect(listCalls).toEqual([]);
   });
 
-  it("is offered once the list answers", async () => {
+  it("is offered when /v1/about says findings are on", async () => {
     renderTab("developer", "?tab=devsecops");
     expect(await screen.findByTestId("devsecops-view-findings")).toBeInTheDocument();
+    expect(screen.getByTestId("devsecops-tab")).toHaveAttribute("data-findings", "on");
   });
 
-  it("explains itself on a direct link when the feature is off", async () => {
-    getHandler = (url) => {
-      if (url === LIST) return problem(404, "security-findings-disabled");
-      throw new Error(url);
-    };
+  it("explains itself on a direct link when the flag is off, without asking the list", async () => {
+    about = false;
     renderTab();
     expect(await screen.findByTestId("findings-unavailable")).toHaveTextContent(
       "Findings are not available on this server",
     );
+    expect(listCalls).toEqual([]);
+  });
+
+  it("asks the list when /v1/about failed, and reads its disabled answer", async () => {
+    about = "fail";
+    getHandler = (url) => {
+      if (url === LIST) {
+        listCalls.push({});
+        return problem(404, "security-findings-disabled");
+      }
+      if (url === "/v1/projects/p1/security-checks") return SUMMARY;
+      throw new Error(url);
+    };
+    renderTab();
+    expect(await screen.findByTestId("findings-unavailable")).toBeInTheDocument();
+    expect(listCalls.length).toBeGreaterThan(0);
   });
 
   it("tells a project 404 apart from the disabled feature", async () => {
@@ -432,6 +456,28 @@ describe("the drawer", () => {
     expect(notice).toHaveAttribute("data-error", token);
     expect(notice).toHaveTextContent(text);
     expect(notice).not.toHaveTextContent("refused in English");
+  });
+
+  it.each([
+    [503, "security-finding-busy", "busy", "Try again in 7 seconds"],
+    [429, "rate-limited", "rate_limited", "Try again in 7 seconds"],
+  ])("names the wait the server asked for (%i)", async (status, slug, token, text) => {
+    vi.spyOn(api, "patch").mockRejectedValue(
+      new ProblemError("refused", {
+        status,
+        title: "Refused",
+        detail: "refused in English",
+        problem: { type: `${BASE}${slug}`, title: "Refused", status, detail: "x" },
+        retryAfterSeconds: 7,
+      }),
+    );
+    renderTab();
+    await openDrawer("f1");
+    await userEvent.click(screen.getByTestId("finding-transition-fixed"));
+    await userEvent.click(screen.getByTestId("finding-transition-submit"));
+    const notice = await screen.findByTestId("finding-transition-error");
+    expect(notice).toHaveAttribute("data-error", token);
+    expect(notice).toHaveTextContent(text);
   });
 
   it("offers to load the finding again after a status change by someone else", async () => {

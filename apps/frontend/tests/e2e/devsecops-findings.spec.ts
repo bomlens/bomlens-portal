@@ -2,12 +2,12 @@
  * The "Findings" sub view of a project's DevSecOps tab (stage 2a, unit
  * 2a-14a), against the docker-compose dev stack.
  *
- * The first scenario asks the live server whether findings are enabled
+ * The first scenario reads the live server's flag from `/v1/about`
  * (`SECURITY_FINDING_STATES_ENABLED`, off by default until stage 2a ends)
- * and holds the tab to that answer. The others answer the findings API from
- * a stub in the harness, because the server cannot produce findings with
- * states while the flag is off; everything else on the page is the real
- * stack. Selectors live in `tests/_harness/ProjectDevSecOpsHarness.ts`.
+ * and holds the tab to it. The others answer the findings API, and the flag
+ * in `/v1/about`, from a stub in the harness, because the server cannot
+ * produce findings with states while the flag is off; everything else on the
+ * page is the real stack. Selectors live in `tests/_harness/ProjectDevSecOpsHarness.ts`.
  */
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
@@ -187,9 +187,10 @@ test.describe("@devsecops findings view", () => {
     await tab.expectDrawerFor("f1");
     await tab.expectTransitionTargetAbsent("suppressed");
 
-    // An upload being judged answers 503 first; the second try goes through.
+    // An upload being judged answers 503 with Retry-After first; the drawer
+    // names the wait, and the second try goes through.
     await tab.changeStatus("fixed");
-    await tab.expectTransitionError("busy");
+    await tab.expectTransitionError("busy", /5/);
     await page.getByTestId("finding-transition-submit").click();
     await tab.closeDrawer();
     await tab.expectFindingStatus("f1", "fixed");

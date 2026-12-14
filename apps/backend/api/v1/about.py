@@ -25,7 +25,11 @@ import structlog
 from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import PlainTextResponse
 
-from core.config import external_package_lookup_enabled, intake_requests_enabled
+from core.config import (
+    external_package_lookup_enabled,
+    intake_requests_enabled,
+    security_finding_states_enabled,
+)
 from core.errors import problem_response
 from core.security import CurrentUser, get_current_user
 from schemas.about import AboutResponse, NoticeDocumentOut
@@ -71,6 +75,9 @@ async def get_about(
         features={
             "intake_requests": intake_requests_enabled(),
             "external_package_lookup": external_package_lookup_enabled(),
+            # The DevSecOps tab offers its Findings view only when the
+            # findings API answers (stage 2a).
+            "security_finding_states": security_finding_states_enabled(),
         },
     )
 
