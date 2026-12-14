@@ -375,7 +375,11 @@ test.describe("@devsecops finding exceptions", () => {
       rule_id: "CKV_AWS_18",
     });
 
-    // A Group Admin revokes any approved exception of the project.
+    // A Group Admin revokes any approved exception of the project. The two
+    // new requests fill the first page (two a page), so exc-1 is on the next.
+    await tab.expectExceptionRows(2);
+    await tab.loadMoreExceptions();
+    await tab.expectExceptionRows(4);
     await tab.openException("exc-1");
     await tab.expectRevokeOffered(true);
   });

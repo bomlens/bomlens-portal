@@ -544,6 +544,19 @@ describe("the findings table layout", () => {
     }
     expect(within(row).getByTestId("finding-row-open").closest('[role="cell"]')).toHaveClass("min-w-40");
   });
+
+  it("keeps the exceptions list a table, whose columns size to their content", async () => {
+    // The findings list is a flex row with fixed columns and one that takes
+    // the rest; the exceptions list must not become one without the same
+    // minimum widths, or its open buttons can collapse to no width.
+    renderTab("developer", "?tab=devsecops&view=findings&exceptions=1");
+    const list = await screen.findByTestId("exceptions-list");
+    expect(list.tagName).toBe("TABLE");
+    for (const button of screen.getAllByTestId("exception-row-open")) {
+      expect(button.closest("td")).not.toBeNull();
+      expect(button.closest("td")).not.toHaveClass("flex-1");
+    }
+  });
 });
 
 describe("the finding drawer", () => {
