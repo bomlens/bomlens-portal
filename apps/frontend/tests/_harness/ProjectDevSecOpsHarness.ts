@@ -153,7 +153,14 @@ export class ProjectDevSecOpsHarness extends PortalPage {
             return route.fulfill({
               status: 503,
               contentType: "application/problem+json",
-              headers: { "Retry-After": "5" },
+              // The SPA (:5173) and the API (:8000) are different origins
+              // here, and Retry-After is not CORS-safelisted: without the
+              // expose header the browser hides it, as the backend's
+              // CORSMiddleware would without `retry-after` in its list.
+              headers: {
+                "Retry-After": "5",
+                "Access-Control-Expose-Headers": "Retry-After",
+              },
               body: JSON.stringify(problem(503, "security-finding-busy", "subject_busy")),
             });
           }
