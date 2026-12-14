@@ -94,12 +94,14 @@ reach a state-derived 409:
                                           per-hold ``hold_closed`` row or
                                           UnitAlreadyRetired)
   - finding exception request (project, group rule)
-                      × archived project, same scope already open
+                      × archived project, same scope already open,
+                        one finding of a secondary-source gate
                                        → ProjectNotVisible / GroupNotVisible
                                           (stranger) / RoleInsufficient /
                                           GroupRoleInsufficient (viewer)
                                           (not FindingsProjectArchived /
-                                          ExceptionAlreadyOpen)
+                                          ExceptionAlreadyOpen /
+                                          ExceptionSecondarySource)
   - finding exception revoke × archived project, not approved
                                        → ProjectNotVisible / GroupNotVisible /
                                           RoleInsufficient /
@@ -2138,7 +2140,7 @@ async def _exception_scene(db_session: AsyncSession):
     }
 
 
-@pytest.mark.parametrize("state", ["archived", "already_open"])
+@pytest.mark.parametrize("state", ["archived", "already_open", "secondary_source"])
 async def test_asking_for_an_exception_hides_the_state_from_strangers(
     db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, state: str
 ) -> None:
@@ -2160,6 +2162,37 @@ async def test_asking_for_an_exception_hides_the_state_from_strangers(
             update(Project).where(Project.id == project.id).values(archived_at=datetime.now(tz=UTC))
         )
         await db_session.commit()
+    if state == "secondary_source":
+        from models import ProjectSecurityCheckSetting, SecurityFinding
+
+        now = datetime.now(tz=UTC)
+        finding = SecurityFinding(
+            project_id=project.id,
+            check_type="sca",
+            fingerprint=uuid.uuid4().hex * 2,
+            fingerprint_version=1,
+            rule_id="CVE-2026-0001",
+            fingerprint_basis="package",
+            severity="high",
+            first_seen_at=now,
+            last_seen_at=now,
+        )
+        db_session.add_all(
+            [
+                finding,
+                ProjectSecurityCheckSetting(
+                    project_id=project.id,
+                    check_type="sca",
+                    not_applicable=False,
+                    baseline_source="self_scan",
+                    baseline_source_origin="pinned",
+                    baseline_source_reason="the portal scans it",
+                    baseline_source_changed_at=now,
+                ),
+            ]
+        )
+        await db_session.commit()
+    project_id = project.id
     body = ProjectExceptionCreate(
         scope_kind="project_rule" if state == "already_open" else "finding",
         security_finding_id=None if state == "already_open" else finding.id,
@@ -2171,15 +2204,17 @@ async def test_asking_for_an_exception_hides_the_state_from_strangers(
     )
 
     async def attempt(name: str) -> None:
-        await svc.create_project_exception(db_session, actors[name], project.id, body)
+        await svc.create_project_exception(db_session, actors[name], project_id, body)
 
     with pytest.raises(errors.ProjectNotVisible):
         await attempt("stranger")
     with pytest.raises(errors.RoleInsufficient):
         await attempt("viewer")
-    member_error = (
-        errors.FindingsProjectArchived if state == "archived" else exc_errors.ExceptionAlreadyOpen
-    )
+    member_error = {
+        "archived": errors.FindingsProjectArchived,
+        "already_open": exc_errors.ExceptionAlreadyOpen,
+        "secondary_source": exc_errors.ExceptionSecondarySource,
+    }[state]
     with pytest.raises(member_error):
         await attempt("admin")
 
@@ -2206,10 +2241,11 @@ async def test_revoking_an_exception_hides_the_state_from_strangers(
         )
         await db_session.commit()
     target = ids["approved"] if state == "archived" else ids["rejected"]
+    project_id = project.id
 
     async def attempt(name: str) -> None:
         await svc.revoke_project_exception(
-            db_session, actors[name], project.id, target, reason="no longer needed"
+            db_session, actors[name], project_id, target, reason="no longer needed"
         )
 
     with pytest.raises(errors.ProjectNotVisible):
@@ -2236,6 +2272,8 @@ async def test_a_group_rule_hides_its_state_from_strangers(
 
     monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
     _project, team, _finding, actors, ids = await _exception_scene(db_session)
+    # Read now: a refused call rolls back, and the rollback expires the row.
+    team_id = team.id
     body = GroupExceptionCreate(
         check_type="sast",
         rule_id="r",
@@ -2245,11 +2283,11 @@ async def test_a_group_rule_hides_its_state_from_strangers(
     )
 
     async def ask(name: str) -> None:
-        await svc.create_group_exception(db_session, actors[name], team.id, body)
+        await svc.create_group_exception(db_session, actors[name], team_id, body)
 
     async def revoke(name: str) -> None:
         await svc.revoke_group_exception(
-            db_session, actors[name], team.id, ids["group_rule"], reason="no longer needed"
+            db_session, actors[name], team_id, ids["group_rule"], reason="no longer needed"
         )
 
     for attempt, member_error in ((ask, exc_errors.ExceptionAlreadyOpen),

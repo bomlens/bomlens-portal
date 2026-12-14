@@ -544,6 +544,18 @@ async def set_source(
                             switched_at=now,
                             audit=audit,
                         )
+                    if security_finding_states_enabled():
+                        # Exceptions follow the source (unit 2a-11): cleared
+                        # on the secondary source, recorded on the baseline.
+                        from services.security_finding_ingest import apply_exceptions
+
+                        apply_exceptions(
+                            sync,
+                            project.id,
+                            check_type,
+                            audit,
+                            cause="baseline_source_switched",
+                        )
                     audit.add(
                         "update",
                         "project_security_check_settings",

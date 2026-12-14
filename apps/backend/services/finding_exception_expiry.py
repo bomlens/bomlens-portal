@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import insert, select
+from sqlalchemy import insert, select, update
 from sqlalchemy.orm import Session
 
 from models import AuditLog, FindingException, Project, User
@@ -80,7 +80,7 @@ def _owner(session: Session, row: FindingException) -> tuple[uuid.UUID, str]:
     return row.group_id, name
 
 
-def _exception_audit(row: FindingException, group_id: uuid.UUID) -> dict[str, Any]:
+def _exception_audit(row: FindingException, group_id: uuid.UUID, now: datetime) -> dict[str, Any]:
     return {
         "id": uuid.uuid4(),
         "actor_user_id": None,
@@ -93,7 +93,7 @@ def _exception_audit(row: FindingException, group_id: uuid.UUID) -> dict[str, An
             "reason": "security_finding_exception_expired",
             "status": EXPIRED_STATUS,
             "expires_on": row.expires_on.isoformat(),
-            "closed_at": row.closed_at.isoformat() if row.closed_at else None,
+            "closed_at": now.isoformat(),
             "previous": {"status": EXCEPTION_ACTIVE_STATUS},
         },
     }
@@ -118,14 +118,18 @@ def expire_one(
     ).scalar_one()
     if row.status != EXCEPTION_ACTIVE_STATUS or row.expires_on >= today:
         return None
-    row.status = EXPIRED_STATUS
-    row.closed_at = now
-    row.closed_by_user_id = None
-    session.flush()
+    # A Core UPDATE, so a process where the API's audit listener is installed
+    # does not record the change a second time next to the explicit row.
+    session.execute(
+        update(X)
+        .where(X.id == row.id, X.status == EXCEPTION_ACTIVE_STATUS)
+        .values(status=EXPIRED_STATUS, closed_at=now, closed_by_user_id=None, updated_at=now)
+        .execution_options(synchronize_session=False)
+    )
     group_id, name = _owner(session, row)
     changes = apply_mod.refresh_exception(session, row, today=today, lock=_worker_lock)
     audit = [
-        _exception_audit(row, group_id),
+        _exception_audit(row, group_id, now),
         *(
             {k: v for k, v in r.items() if k not in ("ip", "user_agent")}
             for r in apply_mod.audit_rows(

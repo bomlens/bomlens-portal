@@ -43,11 +43,11 @@ ORM listener: one row for the request, one per decision or revocation. Each
 finding whose recorded exception changes gets one explicit row (R13), since
 the listener skips ``security_findings``.
 
-Not here yet: refusing an exception on a secondary-source finding (an SCA or
-container upload the portal's own scan supersedes, R14) needs unit 2a-13's
-source setting. It belongs in :func:`create_project_exception`, after the
-finding is found and before the state checks, and in the approval's
-``check_approvable``.
+Secondary source (R14, 2a-13). A finding of an SCA or container gate judged on
+the portal's own scan has no state, so an exception of that one finding is
+refused when asked for and when approved (409 ``secondary_source``). A wider
+scope is accepted, and simply records nothing on such a gate
+(:func:`services.finding_exception_apply.recompute_pair`).
 """
 
 from __future__ import annotations
@@ -102,6 +102,7 @@ from services.finding_exception_errors import (
     ExceptionNotApproved,
     ExceptionNotFound,
     ExceptionRevokeForbidden,
+    ExceptionSecondarySource,
     ExceptionWideScopeForbidden,
     GroupNotVisible,
     GroupRoleInsufficient,
@@ -114,6 +115,7 @@ from services.finding_exception_rules import (
     normalize_path_pattern,
 )
 from services.security_check_access import effective_project_role
+from services.security_check_baseline_source import secondary_condition
 from services.security_check_ingest_service import (
     _JUDGMENT_LOCK_SQL,
     ADVISORY_LOCK_CLASS,
@@ -208,6 +210,17 @@ async def _can_decide(session: AsyncSession, user_id: uuid.UUID, group_id: uuid.
         )
     ).scalar_one_or_none()
     return role == "group_admin"
+
+
+async def secondary_source(
+    session: AsyncSession, project_id: uuid.UUID, check_type: str | None
+) -> bool:
+    """Whether the gate's uploads are the secondary source (R14, 2a-13)."""
+    if check_type is None:
+        return False
+    return bool(
+        (await session.execute(select(secondary_condition(project_id, check_type)))).scalar()
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -485,6 +498,8 @@ async def create_project_exception(
         raise ExceptionWideScopeForbidden()
     if project.archived_at is not None:
         raise FindingsProjectArchived()
+    if body.scope_kind == "finding" and await secondary_source(session, project.id, check_type):
+        raise ExceptionSecondarySource()
     pattern = _check_project_fields(body)
     _check_expiry(body.expires_on)
     await _check_target(session, actor, body.approval_target_user_id, project.group_id)

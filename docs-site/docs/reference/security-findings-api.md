@@ -500,6 +500,16 @@ with its `exception_id`).
 <!-- docs-uat: id=finding-exceptions-404 kind=api auth=admin url=/v1/projects/00000000-0000-0000-0000-000000000000/finding-exceptions expect=status:404 tier=nightly -->
 - For a project you cannot see, the answer is 404.
 
+An SCA or container check whose baseline is the portal's own scan treats
+uploads as the [secondary source](../admin-guide/security-check-uploads.md#baseline-source):
+their findings have no state, so they take no exception. Asking for an
+exception of one such finding gets 409 with `reason` `secondary_source` and
+the problem type `finding-exception-secondary-source`, after the project, role
+and archive answers; approving a request whose check became the secondary
+source meanwhile gets 409 with the same problem type. A wider scope is
+accepted and records nothing on that check's findings until the check's
+uploads are the baseline again, at which point it is recorded at once.
+
 When `SECURITY_FINDING_EXCEPTION_MAX_DAYS` is lowered while a request waits, a
 request that no longer fits, counted from the day it was asked for, cannot be
 approved (409); it can still be rejected. An exception of an archived project
@@ -542,4 +552,3 @@ Exceptions are never deleted; their record stays with the project or group.
 Asking, deciding and revoking each write an audit log entry for the
 exception, and every finding whose recorded exception changes gets its own
 entry, whether a person, an upload or the expiry task changed it.
-

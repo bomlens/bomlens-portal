@@ -139,8 +139,10 @@ def test_a_new_finding_in_scope_records_the_exception_on_upload(scene) -> None:
     # One audit row, for the one finding the upload changed.
     audits = _ingest_audits(set(after))
     assert [a.target_id for a in audits] == [str(next(iter(new)))]
-    assert audits[0].diff["active_exception_id"] == str(exception_id)
-    assert audits[0].diff["previous"] == {"active_exception_id": None}
+    diff = audits[0].diff
+    assert diff is not None
+    assert diff["active_exception_id"] == str(exception_id)
+    assert diff["previous"] == {"active_exception_id": None}
     assert audits[0].actor_user_id is None
     # The upload did not change the finding's own status (N5).
     assert {f.status for f in findings_of(project_id)} == {"new"}

@@ -460,6 +460,15 @@ Developer가 요청하면 `reason`이 `wide_scope_needs_group_admin`인 403을 �
 <!-- docs-uat: id=finding-exceptions-404 kind=api auth=admin url=/v1/projects/00000000-0000-0000-0000-000000000000/finding-exceptions expect=status:404 tier=nightly -->
 - 볼 수 없는 프로젝트는 404입니다.
 
+기준이 포털 자체 스캔인 SCA·컨테이너 검사에서는 업로드가
+[보조 출처](../admin-guide/security-check-uploads.md#baseline-source)이며, 그 결과에는
+상태가 없으므로 예외도 둘 수 없습니다. 그런 결과 하나의 예외를 요청하면 프로젝트,
+역할, 보관 여부에 대한 응답 다음에 `reason`이 `secondary_source`이고 문제 유형이
+`finding-exception-secondary-source`인 409를 받습니다. 요청이 기다리는 동안 검사가 보조
+출처로 바뀌었으면 승인도 같은 문제 유형의 409를 받습니다. 더 넓은 범위의 예외는 요청할
+수 있지만, 그 검사의 업로드가 다시 기준이 되기 전까지는 그 결과에 기록되지 않고, 기준이
+되는 즉시 기록됩니다.
+
 요청이 기다리는 동안 `SECURITY_FINDING_EXCEPTION_MAX_DAYS`를 줄여서 요청한 날부터
 센 기간이 새 상한을 넘게 되면, 그 요청은 승인할 수 없고(409) 거절만 할 수 있습니다.
 보관된 프로젝트의 예외는 요청하거나 승인할 수 없습니다.
@@ -497,4 +506,3 @@ Developer가 요청하면 `reason`이 `wide_scope_needs_group_admin`인 403을 �
 예외는 지우지 않으며, 기록은 프로젝트나 그룹과 함께 남습니다. 요청, 결정, 철회는
 각각 예외에 대한 감사 로그 항목을 남기고, 기록된 예외가 바뀐 결과도 사람, 업로드,
 만료 작업 중 무엇이 바꾸었든 결과마다 항목을 하나씩 남깁니다.
-

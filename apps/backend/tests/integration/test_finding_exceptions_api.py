@@ -108,6 +108,7 @@ FINDINGS: dict[str, tuple[str, str, str, str | None, str | None]] = {
     "infra_iac": ("p", "iac", "r1", "infra/main.tf", "new"),
     "pr_only": ("p", "sast", "r3", "tests/pr.py", None),
     "child_r1": ("c", "sast", "r1", "lib/x.py", "new"),
+    "sca_pkg": ("p", "sca", "CVE-2026-0001", "deps/requirements.txt", "new"),
 }
 
 
@@ -896,3 +897,111 @@ async def test_an_exception_past_its_day_is_not_applied_anew(client, states_on) 
     assert {c.previous for c in changes} == {uuid.UUID(rule["id"])}
     assert {c.current for c in changes} == {None}
     assert (await _exception(client, rule["id"])).status == "approved"
+
+
+# ---------------------------------------------------------------------------
+# Secondary source (R14, 2a-13): the gate is judged on the portal's own scan
+# ---------------------------------------------------------------------------
+
+
+async def _pin(client: AsyncClient, scene: Scene, source: str) -> None:
+    from models import ProjectSecurityCheckSetting
+
+    async with _factory(client)() as s:
+        s.add(
+            ProjectSecurityCheckSetting(
+                project_id=scene.project_id,
+                check_type="sca",
+                not_applicable=False,
+                baseline_source=source,
+                baseline_source_origin="pinned",
+                baseline_source_reason="the portal scans this project",
+                baseline_source_changed_at=datetime.now(tz=UTC),
+            )
+        )
+        await s.commit()
+
+
+async def test_a_finding_of_a_secondary_gate_takes_no_exception(client, states_on) -> None:
+    scene = await _seed(client)
+    await _pin(client, scene, "self_scan")
+
+    refused = await _ask_finding(client, scene.developer, scene, "sca_pkg")
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["reason"] == "secondary_source"
+    assert refused.json()["type"].endswith("/finding-exception-secondary-source")
+    # Permission first: a stranger hears 404, a viewer 403.
+    assert (await _ask_finding(client, scene.outsider, scene, "sca_pkg")).status_code == 404
+    assert (await _ask_finding(client, scene.viewer, scene, "sca_pkg")).status_code == 403
+    # Another gate of the same project is unaffected.
+    assert (await _ask_finding(client, scene.developer, scene, "src_r1")).status_code == 201
+
+
+async def test_an_exception_asked_before_the_gate_turned_secondary_is_not_approved(
+    client, states_on
+) -> None:
+    scene = await _seed(client)
+    opened = await _ask_finding(client, scene.developer, scene, "sca_pkg")
+    assert opened.status_code == 201, opened.text
+    await _pin(client, scene, "self_scan")
+
+    decided = await _decide(client, scene.admin, opened.json()["approval_id"])
+    assert decided.status_code == 409, decided.text
+    assert decided.json()["type"].endswith("/finding-exception-secondary-source")
+    assert decided.json()["reason"] == "subject_state"
+    assert (await _exception(client, opened.json()["id"])).status == "requested"
+    assert (await _recorded(client, scene))["sca_pkg"] is None
+    # It can still be rejected.
+    rejected = await _decide(client, scene.admin, opened.json()["approval_id"], approve=False)
+    assert rejected.status_code == 200, rejected.text
+
+
+async def test_a_wide_exception_records_nothing_on_a_secondary_gate(client, states_on) -> None:
+    scene = await _seed(client)
+    await _pin(client, scene, "self_scan")
+    every = await _approved(
+        client, scene.admin, scene.admin2, scene, scope_kind="path_pattern",
+        path_pattern="deps/**",
+    )
+    assert (await _recorded(client, scene))["sca_pkg"] is None
+
+    # The gate becomes the baseline again: the exception is recorded at once.
+    switched = await client.put(
+        f"/v1/projects/{scene.project_id}/security-checks/sca/baseline-source",
+        headers=_auth(scene.admin),
+        json={"baseline_source": "sarif_upload", "reason": "CI uploads are the baseline now"},
+    )
+    assert switched.status_code == 200, switched.text
+    assert (await _recorded(client, scene))["sca_pkg"] == uuid.UUID(every["id"])
+    audits = await _finding_audits_by_cause(client, "baseline_source_switched", scene)
+    assert [a.target_id for a in audits] == [str(scene.findings["sca_pkg"])]
+
+    # And back: secondary again (a portal scan exists), the finding records none.
+    from models import Project
+    from tests._helpers import make_scan
+
+    async with _factory(client)() as s:
+        project = await s.get(Project, scene.project_id)
+        await make_scan(s, project=project, kind="source", status="succeeded")
+    back = await client.put(
+        f"/v1/projects/{scene.project_id}/security-checks/sca/baseline-source",
+        headers=_auth(scene.admin),
+        json={"baseline_source": "self_scan", "reason": "the portal scans it again"},
+    )
+    assert back.status_code == 200, back.text
+    assert (await _recorded(client, scene))["sca_pkg"] is None
+
+
+async def _finding_audits_by_cause(client: AsyncClient, cause: str, scene: Scene) -> list[Any]:
+    from models import AuditLog
+
+    async with _factory(client)() as s:
+        rows = await s.execute(
+            sa.select(AuditLog).where(
+                AuditLog.target_table == "security_findings",
+                AuditLog.diff["cause"].astext == cause,
+                AuditLog.target_id.in_([str(f) for f in scene.findings.values()]),
+            )
+        )
+        return list(rows.scalars())
+

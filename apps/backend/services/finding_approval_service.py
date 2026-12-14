@@ -191,6 +191,12 @@ class ApprovalApplyUnavailable(TransitionApprovalError):
     """
 
 
+class ApprovalExceptionSecondarySource(ApprovalSecondarySource):
+    """An exception of one finding whose gate's uploads are the secondary
+    source (R14, 2a-13): that finding has no state to accept. Its own problem
+    type, ``finding-exception-secondary-source``."""
+
+
 class ApprovalNoteRequired(TransitionApprovalError):
     """Rejecting an exception needs a reason (plan UI 9)."""
 
@@ -582,6 +588,21 @@ class _HoldSubject(_Subject):
             )
 
 
+async def _refuse_secondary_exception(
+    session: AsyncSession, exception: FindingException, scope: SubjectScope
+) -> None:
+    """An exception of one finding of a secondary-source gate is refused (409)."""
+    if exception.scope_kind != "finding" or scope.project_id is None:
+        return
+    from services.finding_exception_service import secondary_source
+
+    if await secondary_source(session, scope.project_id, scope.check_type):
+        raise ApprovalExceptionSecondarySource(
+            "this finding comes from uploads the portal's own scan supersedes; "
+            "it takes no exception while the gate's baseline is the portal's scan"
+        )
+
+
 class _ExceptionSubject(_Subject):
     kind: ApprovalSubjectKind = "exception"
     model = FindingException
@@ -623,7 +644,9 @@ class _ExceptionSubject(_Subject):
         revocation_confirmed: bool = False,
     ) -> None:
         # Every exception needs a second person; there is no policy to ask.
-        self._assert_open(cast(FindingException, subject))
+        exception = cast(FindingException, subject)
+        self._assert_open(exception)
+        await _refuse_secondary_exception(session, exception, scope)
 
     async def check_decider(
         self, session: AsyncSession, actor: CurrentUser, scope: SubjectScope
@@ -677,6 +700,7 @@ class _ExceptionSubject(_Subject):
     ) -> None:
         exception = cast(FindingException, subject)
         if approve:
+            await _refuse_secondary_exception(session, exception, scope)
             exception.status = EXCEPTION_ACTIVE_STATUS
             exception.approver_user_id = actor.id
             exception.approved_at = now

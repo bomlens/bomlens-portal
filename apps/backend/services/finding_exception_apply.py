@@ -50,6 +50,7 @@ from models.auth import Group
 from models.security_check_vocab import CHECK_TYPE_VALUES
 from models.security_finding_vocab import EXCEPTION_ACTIVE_STATUS
 from services.finding_exception_rules import Candidate, precedence, sql_regex
+from services.security_check_baseline_source import is_secondary_source
 
 F = SecurityFinding
 X = FindingException
@@ -176,14 +177,23 @@ def recompute_pair(
 ) -> list[ExceptionChange]:
     """Write ``active_exception_id`` for every finding of the pair whose answer
     changed, in one statement. The caller holds the pair's judgment lock.
+
+    A gate whose uploads are the secondary source (an SCA or container gate
+    judged on the portal's own scan, R14) records no exception: its findings
+    have no state, so nothing is accepted on them. Every finding of such a
+    pair is cleared, and recorded again if the gate becomes the baseline.
     """
-    found = candidates(
-        session,
-        project_id,
-        check_type,
-        today=today,
-        assume_active=assume_active,
-        assume_inactive=assume_inactive,
+    found = (
+        []
+        if is_secondary_source(session, project_id, check_type)
+        else candidates(
+            session,
+            project_id,
+            check_type,
+            today=today,
+            assume_active=assume_active,
+            assume_inactive=assume_inactive,
+        )
     )
     if found:
         chosen: Any = case(

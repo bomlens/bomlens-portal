@@ -115,6 +115,27 @@ class ExceptionAlreadyOpen(SecurityCheckProblem):
         )
 
 
+#: Problem ``type`` of an exception of one finding whose gate is the
+#: secondary source. Shared with the approval route.
+SECONDARY_SOURCE_TYPE = PROBLEM_BASE + "finding-exception-secondary-source"
+
+
+class ExceptionSecondarySource(SecurityCheckProblem):
+    """The finding's gate is judged on the portal's own scan, so its upload
+    findings have no state and nothing to accept (R14, 2a-13)."""
+
+    status_code = 409
+    title = "Secondary Source"
+    type_uri = SECONDARY_SOURCE_TYPE
+
+    def __init__(self) -> None:
+        super().__init__(
+            "this finding comes from uploads the portal's own scan supersedes; "
+            "it takes no exception while the gate's baseline is the portal's scan",
+            extensions={"reason": "secondary_source"},
+        )
+
+
 class ExceptionNotApproved(SecurityCheckProblem):
     """Only an approved exception can be revoked."""
 
@@ -136,7 +157,9 @@ __all__ = [
     "ExceptionNotApproved",
     "ExceptionNotFound",
     "ExceptionRevokeForbidden",
+    "ExceptionSecondarySource",
     "ExceptionWideScopeForbidden",
     "GroupNotVisible",
     "GroupRoleInsufficient",
+    "SECONDARY_SOURCE_TYPE",
 ]

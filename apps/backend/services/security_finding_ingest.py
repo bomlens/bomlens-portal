@@ -72,8 +72,8 @@ from models import (
     SecurityFindingTarget,
     TransitionApproval,
 )
-from services import security_check_baseline_source as baseline_source
 from services import finding_exception_apply as exception_apply
+from services import security_check_baseline_source as baseline_source
 from services import security_finding_judgment as judgment
 from services.security_check_units import BaselineRun, select_current
 
@@ -1123,33 +1123,44 @@ def apply_run(session: Session, run: SecurityCheckRun, plan: UnitPlan) -> Outcom
                 },
             )
     _judge_secrets(session, run, plan, unit, observed, audit, outcome)
-    outcome.exception_changes = apply_exceptions(session, run, audit)
+    outcome.exception_changes = apply_exceptions(session, run.project_id, run.check_type, audit)
     outcome.audit_rows = audit.flush(session)
     return outcome
 
 
-def apply_exceptions(session: Session, run: SecurityCheckRun, audit: AuditBatch) -> int:
+def apply_exceptions(
+    session: Session,
+    project_id: uuid.UUID,
+    check_type: str,
+    audit: AuditBatch,
+    *,
+    cause: str = "ingest",
+) -> int:
     """Record approved exceptions on the pair's findings (unit 2a-11, R11).
 
     A finding this run created, or one a run brought back, gets the exception
-    that covers it now; an exception past its last day is not applied anew.
+    that covers it now; an exception past its last day is not applied anew,
+    and a gate whose uploads are the secondary source records none (R14).
     The whole pair is recomputed because that is what the approval, the
     revocation and the expiry do, so every path gives the same answer. The
-    caller holds the pair's judgment lock.
+    caller holds the pair's judgment lock. Also called when a gate's baseline
+    source changes (``cause="baseline_source_switched"``).
     """
     changes = exception_apply.recompute_pair(
-        session, run.project_id, run.check_type, today=datetime.now(tz=UTC).date()
+        session, project_id, check_type, today=datetime.now(tz=UTC).date()
     )
-    for row in exception_apply.audit_rows(
-        changes,
-        groups={run.project_id: audit.team_id} if audit.team_id else {},
-        actor_id=None,
-        request_id=AUDIT_REQUEST_ID,
-        cause="ingest",
-        exception_id=None,
-    ):
-        # The batch's rows carry no request columns; one key set per insert.
-        audit.rows.append({k: v for k, v in row.items() if k not in ("ip", "user_agent")})
+    audit.rows.extend(
+        exception_apply.audit_rows(
+            changes,
+            groups={project_id: audit.team_id} if audit.team_id else {},
+            actor_id=audit.actor_user_id,
+            request_id=audit.request_id,
+            ip=audit.ip,
+            user_agent=audit.user_agent,
+            cause=cause,
+            exception_id=None,
+        )
+    )
     return len(changes)
 
 

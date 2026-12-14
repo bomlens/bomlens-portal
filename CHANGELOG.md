@@ -105,7 +105,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   date and notifies the requester, the approver and the Group Admins. Either
   a Group Admin or the requester can revoke one. Finding lists gain an
   `excepted` filter and `effective_status`, `exception_expires_on` and
-  `sla_paused` fields.
+  `sla_paused` fields. An exception of one finding of an SCA or container check whose
+  uploads are the secondary source is refused (409); wider exceptions record
+  nothing on those findings.
 
 ### Changed
 
