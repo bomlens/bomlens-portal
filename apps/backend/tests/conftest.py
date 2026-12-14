@@ -218,7 +218,7 @@ def _redis_index_is_not_shared() -> None:
     )
 
 @pytest.fixture(autouse=True)
-def _no_docker_socket_on_the_test_host(monkeypatch: pytest.MonkeyPatch) -> None:
+def _no_docker_socket_on_the_test_host(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Hide the test host's own Docker socket from the Docker-access guard.
 
     ``integrations.scan_executor.docker_guard`` refuses in-process builds and
@@ -226,10 +226,16 @@ def _no_docker_socket_on_the_test_host(monkeypatch: pytest.MonkeyPatch) -> None:
     one at /var/run/docker.sock for its own use, and the tests run on it as
     plain processes, not as a BomLens Portal worker. The guard's own tests set the
     paths they need (tests/unit/test_bomlens_engine_isolation.py).
+
+    The guard caches its proxy name lookup; it is cleared before and after
+    each test so an answer a test stubbed never reaches the next one.
     """
     from integrations.scan_executor import docker_guard
 
     monkeypatch.setattr(docker_guard, "DOCKER_SOCKET_PATHS", ())
+    docker_guard._reset_proxy_lookup_cache()
+    yield
+    docker_guard._reset_proxy_lookup_cache()
 
 
 @pytest.fixture(autouse=True)
