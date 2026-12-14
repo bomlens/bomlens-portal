@@ -1056,3 +1056,66 @@ async def test_writes_are_limited_per_person(
     assert first.status_code == 200, first.text
     assert second.status_code == 429, second.text
     assert (await _hold(client, hold_id)).status == "open"
+
+
+async def test_an_archived_project_answers_without_waiting_for_the_lock(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule 8: the archive check before the lock answers on its own (the one
+    under the lock would only answer after the wait)."""
+    from models import Project
+    from services import security_finding_write_service as writes
+    from services.security_check_ingest_service import acquire_judgment_lock_async
+
+    monkeypatch.setattr(writes, "security_finding_api_lock_timeout_seconds", lambda: 1)
+    scene, hold_id = await _drop_hold(client)
+    await _set(client, Project, scene.project_id, archived_at=sa.func.now())
+    ready = asyncio.Event()
+
+    async def holder() -> None:
+        async with _factory(client)() as s:
+            await acquire_judgment_lock_async(s, scene.project_id, GATE, timeout_seconds=30)
+            ready.set()
+            await asyncio.sleep(1.6)
+            await s.rollback()
+
+    async def releaser() -> Response:
+        await ready.wait()
+        return await release(client, scene.admin, scene, hold_id)
+
+    _, response = await asyncio.gather(holder(), releaser())
+
+    assert response.status_code == 409, response.text
+
+
+async def test_a_project_archived_while_waiting_is_refused_under_the_lock(
+    client: AsyncClient,
+) -> None:
+    """Rule 8, the other layer: archived after the first check, while the
+    release waits for the lock."""
+    from models import Project
+    from services.security_check_ingest_service import acquire_judgment_lock_async
+
+    scene, hold_id = await _drop_hold(client)
+    ready = asyncio.Event()
+
+    async def holder() -> None:
+        async with _factory(client)() as s:
+            await acquire_judgment_lock_async(s, scene.project_id, GATE, timeout_seconds=30)
+            ready.set()
+            await asyncio.sleep(0.6)
+            await s.execute(
+                sa.update(Project)
+                .where(Project.id == scene.project_id)
+                .values(archived_at=sa.func.now())
+            )
+            await s.commit()
+
+    async def releaser() -> Response:
+        await ready.wait()
+        return await release(client, scene.admin, scene, hold_id)
+
+    _, response = await asyncio.gather(holder(), releaser())
+
+    assert response.status_code == 409, response.text
+    assert (await _hold(client, hold_id)).status == "open"
