@@ -34,6 +34,7 @@ from schemas.finding_exception import (
     ProjectExceptionScope,
 )
 from services.finding_exception_rules import (
+    WILDCARD_MAX,
     Candidate,
     ExpiryOutOfRange,
     PathPatternInvalid,
@@ -74,6 +75,10 @@ PATH_CASES: list[tuple[str, str, bool]] = [
     ("vendor**", "vendor/x/y.c", True),
     ("vendor**", "vendored.c", True),
     ("경로/*.py", "경로/a.py", True),
+    # A newline in a location: ``.`` matches it in both engines (N2).
+    ("vendor**", "vendor/a\nb.c", True),
+    ("src/**", "src/a\n/b.py", True),
+    ("src/*", "src/a\nb", True),
 ]
 
 
@@ -93,11 +98,22 @@ def test_the_sql_expression_is_the_python_one_anchored() -> None:
     assert glob_to_regex("a/*.py") == "a/[^/]*\\.py"
 
 
-@pytest.mark.parametrize("raw", ["", "   ", "**", "*/**", "?", "/", "**/*"])
-def test_an_empty_or_everything_pattern_is_refused(raw: str) -> None:
+@pytest.mark.parametrize(
+    "raw", ["", "   ", "**", "*/**", "?", "/", "**/*", "**/test_*.py", "src*/x", "/abs/x", "?rc/x"]
+)
+def test_an_empty_or_unanchored_pattern_is_refused(raw: str) -> None:
     with pytest.raises(PathPatternInvalid) as caught:
         normalize_path_pattern(raw)
     assert caught.value.reason in {"path_pattern_empty", "path_pattern_too_wide"}
+
+
+def test_at_most_sixteen_wildcards() -> None:
+    sixteen = "src/" + "/".join(["*"] * 16)
+    assert normalize_path_pattern(sixteen) == sixteen
+    with pytest.raises(PathPatternInvalid) as caught:
+        normalize_path_pattern(sixteen + "?")
+    assert caught.value.reason == "path_pattern_too_complex"
+    assert WILDCARD_MAX == 16
 
 
 def test_a_control_character_or_an_overlong_pattern_is_refused() -> None:
@@ -219,3 +235,17 @@ def test_the_cap_setting_defaults_and_clamps(monkeypatch: pytest.MonkeyPatch) ->
     for raw, expected in (("30", 30), ("0", 1), ("-5", 1), ("5000", 1095), ("x", 180), ("", 180)):
         monkeypatch.setenv("SECURITY_FINDING_EXCEPTION_MAX_DAYS", raw)
         assert security_finding_exception_max_days() == expected, raw
+
+
+@pytest.mark.parametrize("sqlstate", ["55P03", "40P01"])
+def test_a_lock_timeout_and_a_deadlock_both_answer_busy(sqlstate: str) -> None:
+    """S2: both SQLSTATEs map to 503 in the exceptions and the approval paths."""
+    from types import SimpleNamespace
+
+    from services import finding_approval_service, finding_exception_service
+
+    exc = SimpleNamespace(orig=SimpleNamespace(sqlstate=sqlstate))
+    assert finding_exception_service._is_lock_timeout(exc)  # type: ignore[arg-type]
+    assert finding_approval_service._is_lock_timeout(exc)  # type: ignore[arg-type]
+    other = SimpleNamespace(orig=SimpleNamespace(sqlstate="23505"))
+    assert not finding_exception_service._is_lock_timeout(other)  # type: ignore[arg-type]

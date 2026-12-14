@@ -13,8 +13,9 @@ characters across segments, and ``**/`` also matches no directory at all
 (``src/**/test_*.py`` covers ``src/test_a.py``). Everything else matches
 itself. The whole location has to match. The glob becomes one regular
 expression that PostgreSQL's ``~`` and Python's :func:`re.fullmatch` read the
-same way; ``tests/integration/test_finding_exceptions_api.py`` holds the two
-together over a table of cases.
+same way (``.`` matches a newline in both); ``tests/integration/test_finding_exceptions_api.py``
+holds the two together over a table of cases. A pattern starts with a literal
+segment and holds at most 16 wildcard characters.
 
 Expiry (D2-5). An exception ends on its ``expires_on`` (it still applies that
 day, UTC) and has to be asked for with a date after the day it is asked for
@@ -41,8 +42,12 @@ PATH_PATTERN_MAX = 1024
 #: escaped with a backslash, which both dialects read as the character itself.
 _REGEX_SPECIAL = frozenset("\\.^$+(){}[]|")
 
-#: A pattern made of these only covers every path of the project.
-_WILDCARD_ONLY = frozenset("*?/")
+#: Wildcard characters of a pattern.
+_WILDCARDS = frozenset("*?")
+
+#: Most wildcard characters one pattern may hold. Bounds the backtracking a
+#: crafted pattern could cost PostgreSQL's and Python's regex engines.
+WILDCARD_MAX = 16
 
 
 class PathPatternInvalid(ValueError):
@@ -65,9 +70,11 @@ class ExpiryOutOfRange(ValueError):
 def normalize_path_pattern(raw: str) -> str:
     """The pattern as stored, or :class:`PathPatternInvalid`.
 
-    Surrounding white space is dropped. A pattern of wildcards and slashes
-    only (``**``, ``*/**``) would cover every finding with a location; that
-    is a project rule without a rule, which no scope offers.
+    Surrounding white space is dropped. The first path segment has to be a
+    name without wildcards (``tests/**``, not ``**/tests`` or ``*``), so a
+    pattern never covers every path of the project; that would be a project
+    rule without a rule, which no scope offers. At most :data:`WILDCARD_MAX`
+    wildcard characters, which also bounds regex backtracking.
     """
     pattern = raw.strip()
     if not pattern:
@@ -81,10 +88,17 @@ def normalize_path_pattern(raw: str) -> str:
         raise PathPatternInvalid(
             "the path pattern contains a control character", reason="path_pattern_invalid"
         )
-    if set(pattern) <= _WILDCARD_ONLY:
+    first = pattern.split("/", 1)[0]
+    if not first or set(first) & _WILDCARDS:
         raise PathPatternInvalid(
-            "the path pattern covers every path; name a directory or a file",
+            "the path pattern has to start with a directory or file name without "
+            "wildcards, such as tests/** or src/gen/*.go",
             reason="path_pattern_too_wide",
+        )
+    if sum(pattern.count(ch) for ch in _WILDCARDS) > WILDCARD_MAX:
+        raise PathPatternInvalid(
+            f"the path pattern has more than {WILDCARD_MAX} wildcard characters",
+            reason="path_pattern_too_complex",
         )
     return pattern
 
@@ -129,7 +143,8 @@ def path_matches(pattern: str, location_uri: str | None) -> bool:
     """Python's reading of the same pattern. A finding without a location never matches."""
     if location_uri is None:
         return False
-    return re.fullmatch(glob_to_regex(pattern), location_uri) is not None
+    # DOTALL: PostgreSQL's ``~`` lets ``.`` match a newline, so Python does too.
+    return re.fullmatch(glob_to_regex(pattern), location_uri, flags=re.DOTALL) is not None
 
 
 def latest_expiry(today: date, cap_days: int) -> date:
@@ -229,6 +244,7 @@ def choose(
 
 __all__ = [
     "PATH_PATTERN_MAX",
+    "WILDCARD_MAX",
     "Candidate",
     "ExpiryOutOfRange",
     "PathPatternInvalid",
