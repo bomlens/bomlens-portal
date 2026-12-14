@@ -1,0 +1,149 @@
+{
+  "_comment": "Modules that read the SCA judgment columns of vulnerability_findings. Kept exact by tests/unit/test_judgment_read_sites.py; see docs-site contributor-guide testing-guide.",
+  "sites": [
+    {
+      "module": "api/v1/policy_gate.py",
+      "reason": "Gate endpoint, PR comment and SARIF filter open SCA findings by status.",
+      "reads_security_findings_in_2b": true,
+      "pr_gate_path": true,
+      "reads_active_exception_id": false,
+      "note": "PR gate path. The SCA axis does not read security_findings.active_exception_id today. If 2b makes it read the materialised exception, revisit the 2a-15 threat model note (uploader-controlled location_uri on PR-only rows)."
+    },
+    {
+      "module": "scripts/seed_e2e_user.py",
+      "reason": "E2E seed copies status and analysis_state onto a cloned scan's findings.",
+      "reads_security_findings_in_2b": false,
+      "pr_gate_path": false,
+      "reads_active_exception_id": false,
+      "note": "2b keeps one verdict per identity row, so the copy goes away instead of moving."
+    },
+    {
+      "module": "services/action_queue_service.py",
+      "reason": "Action queue counts and lists open findings by status.",
+      "reads_security_findings_in_2b": true,
+      "pr_gate_path": false,
+      "reads_active_exception_id": false
+    },
+    {
+      "module": "services/dashboard_trends_service.py",
+      "reason": "Open-finding trend series filters on status.",
+      "reads_security_findings_in_2b": true,
+      "pr_gate_path": false,
+      "reads_active_exception_id": false
+    },
+    {
+      "module": "services/inventory_service.py",
+      "reason": "Inventory rows show each finding's status.",
+      "reads_security_findings_in_2b": true,
+      "pr_gate_path": false,
+      "reads_active_exception_id": false
+    },
+    {
+      "module": "services/iso18974_evidence_service.py",
+      "reason": "ISO/IEC 18974 evidence uses the latest analyzed_at per project as the last review date.",
+      "reads_security_findings_in_2b": true,
+      "pr_gate_path": false,
+      "reads_active_exception_id": false
+    },
+    {
+      "module": "services/metrics_service.py",
+      "reason": "Metrics endpoint counts open findings by severity, filtered on status.",
+      "reads_security_findings_in_2b": true,
+      "pr_gate_path": false,
+      "reads_active_exception_id": false
+    },
+    {
+      "module": "services/policy_gate.py",
+      "reason": "Build gate evaluation counts open findings by status; owner of _CLOSED_FINDING_STATUSES.",
+      "reads_security_findings_in_2b": true,
+      "pr_gate_path": true,
+      "reads_active_exception_id": false,
+      "note": "PR gate path. The SCA axis does not read security_findings.active_exception_id today. If 2b makes it read the materialised exception, revisit the 2a-15 threat model note (uploader-controlled location_uri on PR-only rows)."
+    },
+    {
+      "module": "services/project_diff_service.py",
+      "reason": "Scan-to-scan diff compares open findings, filtered on status.",
+      "reads_security_findings_in_2b": true,
+      "pr_gate_path": false,
+      "reads_active_exception_id": false
+    },
+    {
+      "module": "services/remediation_service.py",
+      "reason": "Remediation dry-run picks the open findings to upgrade away, by status.",
+      "reads_security_findings_in_2b": true,
+      "pr_gate_path": false,
+      "reads_active_exception_id": false
+    },
+    {
+      "module": "services/sbom_export.py",
+      "reason": "CycloneDX export writes status and justification into the vulnerability analysis.",
+      "reads_security_findings_in_2b": true,
+      "pr_gate_path": false,
+      "reads_active_exception_id": false
+    },
+    {
+      "module": "services/search_results_service.py",
+      "reason": "Finding search shows and filters by status.",
+      "reads_security_findings_in_2b": true,
+      "pr_gate_path": false,
+      "reads_active_exception_id": false
+    },
+    {
+      "module": "services/security_check_self_scan.py",
+      "reason": "Self-scan run record stores open finding counts filtered by status.",
+      "reads_security_findings_in_2b": true,
+      "pr_gate_path": false,
+      "reads_active_exception_id": false
+    },
+    {
+      "module": "services/transition_approval_service.py",
+      "reason": "Two-person approval checks the finding's current status before request and decision.",
+      "reads_security_findings_in_2b": true,
+      "pr_gate_path": false,
+      "reads_active_exception_id": false
+    },
+    {
+      "module": "services/upgrade_cluster_service.py",
+      "reason": "Upgrade clusters group open findings by status.",
+      "reads_security_findings_in_2b": true,
+      "pr_gate_path": false,
+      "reads_active_exception_id": false
+    },
+    {
+      "module": "services/vex_export.py",
+      "reason": "VEX export writes status and justification per statement.",
+      "reads_security_findings_in_2b": true,
+      "pr_gate_path": false,
+      "reads_active_exception_id": false
+    },
+    {
+      "module": "services/vex_import.py",
+      "reason": "VEX import reads the current status to plan the legal transition path.",
+      "reads_security_findings_in_2b": true,
+      "pr_gate_path": false,
+      "reads_active_exception_id": false
+    },
+    {
+      "module": "services/vulnerability_matching.py",
+      "reason": "FindingReconciler and capture_triage_state carry verdicts across rescans.",
+      "reads_security_findings_in_2b": false,
+      "pr_gate_path": false,
+      "reads_active_exception_id": false,
+      "note": "2b removes the inheritance instead of redirecting it: the verdict no longer lives on per-scan rows."
+    },
+    {
+      "module": "services/vulnerability_service.py",
+      "reason": "Triage API lists, filters, shows and transitions the verdict.",
+      "reads_security_findings_in_2b": true,
+      "pr_gate_path": false,
+      "reads_active_exception_id": false
+    },
+    {
+      "module": "tasks/vuln_sla_sweep.py",
+      "reason": "SLA sweep finds open findings past their deadline by status.",
+      "reads_security_findings_in_2b": true,
+      "pr_gate_path": false,
+      "reads_active_exception_id": false
+    }
+  ]
+}

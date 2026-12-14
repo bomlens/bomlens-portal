@@ -641,6 +641,30 @@ early rejection and the counter's guard covered for each other; an audit
 trigger the GRANT layer had kept from ever being exercised. Assert separately
 that each layer is reached and that it works alone.
 
+### Which modules read the SCA verdict {#judgment-read-sites}
+
+The SCA verdict (`status`, the `analysis_*` columns, `vex_origin`,
+`analyst_user_id`, `analyzed_at`) lives on the per-scan
+`vulnerability_findings` rows today and will move to `security_findings`.
+`apps/backend/tests/unit/judgment_read_sites.json` lists every backend module
+that reads those columns, with a one-line reason and three flags: whether the
+module will read `security_findings` after the move, whether it is on the PR
+gate path, and whether it reads `security_findings.active_exception_id`.
+`tests/unit/test_judgment_read_sites.py` keeps the list exact. It parses each
+module with `ast` and reports a read only when the owner resolves to
+`VulnerabilityFinding` (class attribute, `__table__.c`, an instance whose type
+it can follow, `filter_by`, or SQL in `text()` that names the table), so
+`Scan.status` and `SecurityFinding.status` are not hits. A read in an unlisted
+module fails with the module, line and column. A listed module with no read
+left fails as stale. The `active_exception_id` flag is checked against the
+code, because the PR gate starting to read it changes the threat model.
+
+When the test fails on your change, add the module with its reason and flags,
+or route the read through a module already listed. When it reports a stale
+entry, delete the entry. The test's column set must equal `_TRIAGE_FIELDS` in
+`services/vulnerability_matching.py`, so a new verdict column fails the test
+until it is added to the guard as well.
+
 ### Two regression nets, on purpose
 
 `tests/verify-specs/` vendors the verification team's deterministic spec
