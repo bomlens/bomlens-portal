@@ -218,7 +218,7 @@ def _redis_index_is_not_shared() -> None:
     )
 
 @pytest.fixture(autouse=True)
-def _no_docker_socket_on_the_test_host(monkeypatch: pytest.MonkeyPatch) -> None:
+def _no_docker_socket_on_the_test_host(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Hide the test host's own Docker socket from the Docker-access guard.
 
     ``integrations.scan_executor.docker_guard`` refuses in-process builds and
@@ -226,10 +226,25 @@ def _no_docker_socket_on_the_test_host(monkeypatch: pytest.MonkeyPatch) -> None:
     one at /var/run/docker.sock for its own use, and the tests run on it as
     plain processes, not as a BomLens Portal worker. The guard's own tests set the
     paths they need (tests/unit/test_bomlens_engine_isolation.py).
+
+    The proxy's name does not exist on a test host either, so its lookup is
+    pinned to that answer without asking DNS: where the runner's resolver does
+    not answer, a real lookup waits about 10 s. The guard caches the lookup;
+    the cache is cleared before and after each test so an answer a test
+    stubbed never reaches the next one.
     """
+    import socket
+
     from integrations.scan_executor import docker_guard
 
+    def _proxy_name_does_not_exist() -> None:
+        raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+
     monkeypatch.setattr(docker_guard, "DOCKER_SOCKET_PATHS", ())
+    monkeypatch.setattr(docker_guard, "_resolve_proxy_name", _proxy_name_does_not_exist)
+    docker_guard._reset_proxy_lookup_cache()
+    yield
+    docker_guard._reset_proxy_lookup_cache()
 
 
 @pytest.fixture(autouse=True)

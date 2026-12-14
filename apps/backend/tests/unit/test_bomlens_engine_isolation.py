@@ -21,6 +21,7 @@ import json
 import re
 import socket
 import uuid
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -32,7 +33,11 @@ from integrations.scan_executor.docker_guard import (
     DockerApiReachable,
     docker_api_reachable,
     refuse_build_with_docker_access,
+    refuse_task_with_docker_access,
 )
+
+#: The guard's real lookup, captured before tests/conftest.py pins it.
+_REAL_RESOLVE_PROXY_NAME = docker_guard._resolve_proxy_name
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 CONTRACT = json.loads((REPO_ROOT / "tests" / "contracts" / "queue-names.json").read_text())
@@ -51,13 +56,21 @@ def _queues(service: str, variable: str) -> list[str]:
 
 
 @pytest.fixture
-def no_docker(monkeypatch: pytest.MonkeyPatch) -> None:
+def no_docker(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.delenv("DOCKER_HOST", raising=False)
 
     def unresolvable(*_a: Any, **_k: Any) -> Any:
         raise socket.gaierror("not found")
 
     monkeypatch.setattr(socket, "getaddrinfo", unresolvable)
+    # tests/conftest.py pins the lookup to "does not exist"; these tests drive
+    # the real one through their getaddrinfo stubs.
+    monkeypatch.setattr(docker_guard, "_resolve_proxy_name", _REAL_RESOLVE_PROXY_NAME)
+    # The proxy lookup is cached per process: start from no answer, and leave
+    # none behind, so a stubbed answer never reaches another test.
+    docker_guard._reset_proxy_lookup_cache()
+    yield
+    docker_guard._reset_proxy_lookup_cache()
 
 
 # ---------------------------------------------------------------------------
@@ -238,6 +251,128 @@ def test_a_resolvable_proxy_name_is_refused(
     with pytest.raises(DockerApiReachable, match="docker-socket-proxy"):
         refuse_build_with_docker_access("x")
     assert asked == ["docker-socket-proxy"]
+
+
+class _Resolver:
+    """A ``getaddrinfo`` stand-in that answers from a list, one per lookup,
+    and a clock the guard's TTL reads."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, answers: list[str]) -> None:
+        self.answers = answers
+        self.asked: list[str] = []
+        self.now = 1000.0
+        monkeypatch.setattr(socket, "getaddrinfo", self._lookup)
+        monkeypatch.setattr(docker_guard, "_monotonic", lambda: self.now)
+
+    def _lookup(self, host: str, *_a: Any, **_k: Any) -> Any:
+        self.asked.append(host)
+        answer = self.answers[min(len(self.asked), len(self.answers)) - 1]
+        if answer == "resolves":
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.2", 2375))]
+        if answer == "timeout":
+            raise TimeoutError("timed out")
+        raise socket.gaierror(getattr(socket, answer), answer)
+
+
+def _task_guard_refuses() -> bool:
+    try:
+        refuse_task_with_docker_access("trustedoss.send_notification", ())
+    except DockerApiReachable:
+        return True
+    return False
+
+
+TTL = docker_guard.INCONCLUSIVE_LOOKUP_TTL_SECONDS
+
+
+@pytest.mark.parametrize(
+    ("answer", "refused"),
+    [("resolves", True), ("EAI_NONAME", False)]
+    + ([("EAI_NODATA", False)] if hasattr(socket, "EAI_NODATA") else []),
+)
+def test_a_definite_answer_is_looked_up_once_per_process(
+    no_docker: None, monkeypatch: pytest.MonkeyPatch, answer: str, refused: bool
+) -> None:
+    """Every task call runs the guard; where the resolver does not answer, one
+    lookup waits out its timeout (10 s with the glibc defaults), which held
+    each notification of a sweep for 10 s and timed out a CI shard. A definite
+    answer is kept for the process, past the inconclusive TTL too."""
+    resolver = _Resolver(monkeypatch, [answer])
+    assert [_task_guard_refuses() for _ in range(3)] == [refused] * 3
+    resolver.now += TTL * 10
+    assert _task_guard_refuses() is refused
+    assert resolver.asked == ["docker-socket-proxy"]
+
+
+@pytest.mark.parametrize("answer", ["EAI_AGAIN", "EAI_FAIL", "timeout"])
+def test_an_unanswered_lookup_holds_for_the_ttl_only(
+    no_docker: None, monkeypatch: pytest.MonkeyPatch, answer: str
+) -> None:
+    resolver = _Resolver(monkeypatch, [answer])
+    assert [_task_guard_refuses() for _ in range(3)] == [False] * 3
+    resolver.now += TTL - 1
+    assert _task_guard_refuses() is False
+    assert len(resolver.asked) == 1
+    resolver.now += 2
+    assert _task_guard_refuses() is False
+    assert len(resolver.asked) == 2
+
+
+def test_an_unanswered_lookup_warns_once(no_docker: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    warned: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        docker_guard.log, "warning", lambda event, **kw: warned.append({"event": event, **kw})
+    )
+    resolver = _Resolver(monkeypatch, ["EAI_AGAIN"])
+    _task_guard_refuses()
+    resolver.now += TTL + 1
+    _task_guard_refuses()
+    assert len(resolver.asked) == 2
+    assert warned == [
+        {
+            "event": "docker_proxy_lookup_inconclusive",
+            "detail": "proxy name lookup inconclusive (EAI_AGAIN); "
+            "treating as unreachable for 300 s",
+        }
+    ]
+
+
+def test_a_proxy_that_appears_after_an_unanswered_lookup_is_refused_after_the_ttl(
+    no_docker: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An operator can attach a running worker to the proxy's network."""
+    resolver = _Resolver(monkeypatch, ["EAI_AGAIN", "resolves"])
+    assert _task_guard_refuses() is False
+    resolver.now += TTL + 1
+    assert _task_guard_refuses() is True
+    resolver.now += TTL * 10
+    assert _task_guard_refuses() is True
+    assert len(resolver.asked) == 2
+
+
+@pytest.mark.parametrize("answer", ["EAI_NONAME", "EAI_AGAIN"])
+def test_the_build_guard_looks_the_name_up_every_time(
+    no_docker: None, monkeypatch: pytest.MonkeyPatch, answer: str
+) -> None:
+    """Scanned code runs right after this check, so a cached "unreachable" is
+    not trusted there; the build is refused once the name resolves."""
+    resolver = _Resolver(monkeypatch, [answer, answer, "resolves"])
+    _task_guard_refuses()
+    refuse_build_with_docker_access("x")
+    assert len(resolver.asked) == 2
+    with pytest.raises(DockerApiReachable, match="docker-socket-proxy"):
+        refuse_build_with_docker_access("x")
+    assert len(resolver.asked) == 3
+
+
+def test_the_build_guard_reuses_a_cached_resolves(
+    no_docker: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    resolver = _Resolver(monkeypatch, ["resolves"])
+    assert _task_guard_refuses() is True
+    with pytest.raises(DockerApiReachable):
+        refuse_build_with_docker_access("x")
+    assert len(resolver.asked) == 1
 
 
 def test_in_process_build_is_refused_before_prep_runs(
