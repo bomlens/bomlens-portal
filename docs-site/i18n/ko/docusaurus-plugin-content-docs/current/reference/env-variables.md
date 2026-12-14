@@ -113,7 +113,7 @@ sidebar_position: 2
 
 | 키 | 기본값 | 읽는 위치 | 설명 |
 |---|---|---|---|
-| `VULN_SLA_DAYS_CRITICAL` | `7` | `config.py` | Critical 결과의 조치 기간(일). 숫자가 아니거나 0 이하인 값은 시계를 끄는 대신 기본값으로 되돌아갑니다. |
+| `VULN_SLA_DAYS_CRITICAL` | `7` | `config.py` | Critical 결과의 조치 기간(일). 1에서 3650 사이의 정수가 아닌 값은 시계를 끄거나 범위를 넘기는 대신 기본값으로 되돌아갑니다. |
 | `VULN_SLA_DAYS_HIGH` | `30` | `config.py` | High 결과의 조치 기간(일). 대체 규칙은 위와 같습니다. |
 | `VULN_SLA_DAYS_MEDIUM` | `90` | `config.py` | Medium 결과의 조치 기간(일). 대체 규칙은 위와 같습니다. |
 | `VULN_SLA_DAYS_LOW` | `180` | `config.py` | Low 결과의 조치 기간(일). 대체 규칙은 위와 같습니다. `Info` / `Unknown` 심각도에는 기간도 키도 없습니다 — SLA를 부여하지 않습니다. |
@@ -222,6 +222,7 @@ CI 빌드 게이트는 기본적으로 Critical CVE와 금지 라이선스에서
 | `SECURITY_CHECK_DROP_HOLD_RATIO` | `0.5` | `config.py` | `SECURITY_CHECK_DROP_HOLD_MIN`과 함께 보류 여부를 정하는 비율로, 검사 대상에 있던 결과(원본 결과 건수가 아닙니다) 중 한꺼번에 사라진 몫입니다. 0에서 1까지이며 범위를 벗어난 값은 범위 안으로 맞추고 숫자가 아니면 기본값을 사용합니다. |
 | `SECURITY_FINDING_RESOLVED_RETENTION_DAYS` | `730` | `config.py` | 상태가 있는 보안 검사 결과를 해결된 뒤 보존하는 일수입니다. 해결되지 않은 결과는 지우지 않으며, 예외나 두 사람 승인이 가리키는 결과와 판단 보류 중인 결과도 지우지 않습니다. 365에서 3650까지입니다. 더 작은 값이면 기본값을 사용하고, 더 큰 값은 3650으로 제한합니다. |
 | `SECURITY_FINDING_EXCEPTION_MAX_DAYS` | `180` | `config.py` | 보안 검사 결과 예외를 둘 수 있는 가장 긴 기간입니다. 만료일은 요청한 날 다음 날부터 이 일수 안이어야 합니다. 결과 하나부터 그룹 규칙까지 모든 범위에 적용됩니다. 값을 줄이면 새 상한을 넘는 대기 중 요청은 승인할 수 없습니다. 1에서 1095까지이며 1보다 작은 값은 1로 올리고 더 큰 값은 1095로 제한합니다. `SECURITY_FINDING_STATES_ENABLED`가 켜져 있을 때만 사용합니다. [보안 결과 API](./security-findings-api.md#exceptions)를 봅니다. |
+| `SECURITY_FINDING_SLA_DAYS_<CHECK>_<SEVERITY>` | 설정 안 함 | `config.py` | 보안 검사 결과의 조치 기간(일)입니다. 검사(`SECRET_DETECTION`, `SAST`, `SCA`, `CONTAINER`, `IAC`, `DAST`)와 심각도(`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`)마다 키가 하나씩 있습니다(예: `SECURITY_FINDING_SLA_DAYS_SAST_HIGH`). 설정하지 않거나 비어 있으면 시크릿 탐지는 7·7·14·30일을, 나머지 검사는 `VULN_SLA_DAYS_<SEVERITY>`를 씁니다. 1에서 3650 사이의 정수가 아니면 설정하지 않은 것으로 봅니다. `info`와 `unknown` 결과에는 기간이 없습니다. `SECURITY_FINDING_STATES_ENABLED`가 켜져 있을 때만 사용합니다. [보안 결과 API](./security-findings-api.md#sla)를 봅니다. |
 | `SECURITY_FINDING_STATES_ENABLED` | `false` | `config.py` | 앞으로 추가될 보안 검사 결과 관리 기능(결과 상태, 판단 보류, 예외)을 위해 예약한 값입니다. 이번 릴리스에서는 기능이 완성되지 않았으므로 `false`로 두십시오. 켜는 것은 지원하지 않습니다. 꺼져 있는 동안 [보안 결과 API](security-findings-api.md)는 404로 응답합니다. |
 | `SECURITY_CHECK_PROXY_MAX_BODY_BYTES` | `11534336` | `docker-compose.yml` | Traefik에서 업로드 경로에 거는 본문 상한입니다. 위 값보다 크게 두십시오. |
 | `WORKER_SECURITY_CHECK_MEMORY_LIMIT` | `3g` | `docker-compose.yml` | `worker-security-check`의 메모리 상한입니다. |

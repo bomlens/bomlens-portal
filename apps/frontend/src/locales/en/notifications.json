@@ -136,6 +136,10 @@
     "security_finding_exception_expired": {
       "title": "Finding exception expired: {{name}}",
       "body": "An exception of {{name}} ended on {{expires_on}}. The {{finding_count}} findings it covered read as their own status again unless another exception covers them."
+    },
+    "security_finding_sla_breach": {
+      "title": "Security findings past their deadline: {{project_name}}",
+      "body": "{{count}} open findings of {{project_name}} passed their remediation deadline since {{since}}. Fix them, or record an exception or a verdict."
     }
   },
   "prefs": {

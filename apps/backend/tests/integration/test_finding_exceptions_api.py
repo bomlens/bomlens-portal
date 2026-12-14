@@ -305,9 +305,11 @@ async def test_the_lifecycle_of_a_finding_exception(client, states_on, monkeypat
     from models import FindingException, SecurityFinding
 
     scene = await _seed(client)
-    opened = await _ask_finding(client, scene.developer, scene, "src_r1")
+    # Pausing the SLA is an explicit choice (security review N5).
+    opened = await _ask_finding(client, scene.developer, scene, "src_r1", pauses_sla=True)
     assert opened.status_code == 201, opened.text
     body = opened.json()
+    assert body["pauses_sla"] is True
     assert (body["status"], body["scope_kind"], body["check_type"]) == (
         "requested",
         "finding",

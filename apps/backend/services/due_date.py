@@ -178,7 +178,43 @@ def manual_due_is_ignored(
     return due_on > sla_due.astimezone(UTC).date()
 
 
+def security_finding_due_on(
+    *,
+    sla_started_at: datetime | None,
+    days: int | None,
+    paused_days: int = 0,
+) -> date | None:
+    """The last day of a security check finding's remediation window (2a-12).
+
+    The UTC day the clock started, plus the gate's window for the severity,
+    plus the days earlier exception pauses took. ``None`` when there is no
+    start or no window. A security check finding has one deadline, the SLA
+    one: nobody writes ``due_on`` by hand on this layer, so there is no
+    earlier-of-two rule as for the SCA list.
+
+    The day is read in UTC, as an exception's ``expires_on`` is: both
+    decide what the findings list shows on a given UTC day, and a deadline
+    in one zone next to an exception end in another would let the two
+    disagree for part of a day. ``services.security_finding_sla`` computes the
+    same value in SQL; ``tests`` hold the two together.
+    """
+    if sla_started_at is None or days is None:
+        return None
+    started = sla_started_at.astimezone(UTC).date()
+    return started + timedelta(days=days + paused_days)
+
+
+def security_finding_overdue(
+    *, due_on: date | None, open_status: bool, paused: bool, today: date
+) -> bool:
+    """A deadline of the 7th is met by work done during the 7th: overdue from
+    the 8th (UTC), while the finding is open and its clock is not paused."""
+    return due_on is not None and open_status and not paused and due_on < today
+
+
 __all__ = [
+    "security_finding_due_on",
+    "security_finding_overdue",
     "DUE_SOURCE_MANUAL",
     "DUE_SOURCE_SLA",
     "DUE_SOURCE_VALUES",

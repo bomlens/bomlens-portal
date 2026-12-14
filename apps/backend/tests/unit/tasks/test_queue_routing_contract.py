@@ -121,6 +121,10 @@ def test_the_security_check_queue_and_task_match_the_contract() -> None:
     from tasks.security_check_unit_retire_sweep import security_check_unit_retire_sweep_task
     from tasks.security_finding_exception_expiry import security_finding_exception_expiry_task
     from tasks.security_finding_initial_calc import security_finding_initial_calc_task
+    from tasks.security_finding_sla import (
+        security_finding_sla_refresh_task,
+        security_finding_sla_sweep_task,
+    )
 
     contract = _load_contract()
     queue = str(contract["security_check_queue"])
@@ -133,6 +137,8 @@ def test_the_security_check_queue_and_task_match_the_contract() -> None:
         security_check_unit_retire_sweep_task.name,
         security_finding_initial_calc_task.name,
         security_finding_exception_expiry_task.name,
+        security_finding_sla_refresh_task.name,
+        security_finding_sla_sweep_task.name,
         run_backup_task.name,
         restore_backup_task.name,
     }

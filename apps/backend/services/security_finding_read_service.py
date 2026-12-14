@@ -57,6 +57,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from core.security import CurrentUser
 from models import (
     FindingException,
+    Project,
     ProjectSecurityCheckBaselineKey,
     SecurityCheckResult,
     SecurityCheckRule,
@@ -68,6 +69,7 @@ from models import (
 )
 from models.scan import VULN_SEVERITY_VALUES
 from models.security_check_vocab import CHECK_TYPE_VALUES
+from models.security_finding_vocab import AUTO_RESOLVABLE_STATUSES
 from schemas.security_finding_read import (
     BaselineSourceSummary,
     FindingChangeItem,
@@ -78,6 +80,8 @@ from schemas.security_finding_read import (
     SecurityFindingItem,
     SecurityFindingPage,
 )
+from services import security_finding_sla as sla_service
+from services.due_date import security_finding_overdue
 from services.finding_exception_rules import effective_status
 from services.scan_service import normalize_ref
 from services.security_check_baseline_source import GateSource, gate_sources
@@ -220,6 +224,8 @@ class _Extras:
     #: The recorded exception's SLA pause and last day (unit 2a-11).
     exception_pauses_sla: bool | None = None
     exception_expires_on: date | None = None
+    #: The project is archived: nothing in it is overdue (unit 2a-12).
+    project_archived: bool = False
 
 
 def _in_force(row: SecurityFinding, extras: _Extras) -> bool:
@@ -281,6 +287,13 @@ def _item_fields(
         "active_exception_id": row.active_exception_id if excepted else None,
         "exception_expires_on": extras.exception_expires_on if excepted else None,
         "sla_paused": excepted and bool(extras.exception_pauses_sla),
+        "overdue": security_finding_overdue(
+            due_on=row.due_on,
+            open_status=row.status in AUTO_RESOLVABLE_STATUSES and not extras.project_archived,
+            paused=excepted and bool(extras.exception_pauses_sla),
+            today=datetime.now(tz=UTC).date(),
+        ),
+        "sla_paused_days": row.sla_paused_days,
         "revocation_confirmed_at": row.revocation_confirmed_at,
         "secondary_source": row.check_type in secondary_gates and not secret,
         "source_switched_at": row.source_switched_at,
@@ -304,6 +317,10 @@ def _finding_select() -> tuple[Any, Any]:
             targets.c.hold_reasons,
             FindingException.pauses_sla,
             FindingException.expires_on,
+            select(Project.archived_at.is_not(None))
+            .where(Project.id == F.project_id)
+            .correlate(F)
+            .scalar_subquery(),
         )
         .outerjoin(assignee, assignee.id == F.assignee_user_id)
         .outerjoin(FindingException, FindingException.id == F.active_exception_id)
@@ -321,6 +338,7 @@ def _extras(row: Any) -> _Extras:
         hold_reasons=row[5],
         exception_pauses_sla=row[6],
         exception_expires_on=row[7],
+        project_archived=bool(row[8]),
     )
 
 
@@ -345,6 +363,10 @@ class FindingFilters:
     include_secondary: bool = False
     #: ``true``: an approved exception covers it (unit 2a-11).
     excepted: bool | None = None
+    #: ``overdue``, ``due_soon``, ``paused`` or ``none`` (unit 2a-12).
+    sla: str | None = None
+    #: The ``due_soon`` window in days.
+    due_within_days: int = sla_service.DUE_SOON_DAYS_DEFAULT
 
 
 def _excepted_now() -> ColumnElement[bool]:
@@ -429,6 +451,12 @@ def _conditions(
     if filters.excepted is not None:
         where.append(
             _excepted_now() if filters.excepted else ~_excepted_now()
+        )
+    if filters.sla is not None:
+        where.append(
+            sla_service.sla_filter(
+                filters.sla, datetime.now(tz=UTC).date(), filters.due_within_days
+            )
         )
     return where
 

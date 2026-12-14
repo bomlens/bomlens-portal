@@ -39,6 +39,8 @@ HoldReason = Literal[
     "rules_listing", "tool_version_changed", "drop", "unit_retired", "initial_calc"
 ]
 FindingSort = Literal["severity", "last_seen", "first_seen"]
+#: Mirrors ``services.security_finding_sla.SLA_FILTER_VALUES``.
+SlaFilter = Literal["overdue", "due_soon", "paused", "none"]
 #: Mirrors ``models.security_check_vocab.BASELINE_SOURCE_VALUES``.
 BaselineSourceValue = Literal["sarif_upload", "self_scan"]
 
@@ -68,7 +70,7 @@ class SecurityFindingItem(BaseModel):
                     "pr_only": False,
                     "assignee_user_id": None,
                     "assignee_display_name": None,
-                    "due_on": None,
+                    "due_on": "2026-12-31",
                     "ticket_key": None,
                     "ticket_url": None,
                     "ticket_status": None,
@@ -87,6 +89,8 @@ class SecurityFindingItem(BaseModel):
                     "active_exception_id": None,
                     "exception_expires_on": None,
                     "sla_paused": False,
+                    "overdue": False,
+                    "sla_paused_days": 0,
                     "revocation_confirmed_at": None,
                     "secondary_source": False,
                     "source_switched_at": None,
@@ -135,7 +139,14 @@ class SecurityFindingItem(BaseModel):
     )
     assignee_user_id: uuid.UUID | None
     assignee_display_name: str | None
-    due_on: date | None
+    due_on: date | None = Field(
+        description=(
+            "Last day of the remediation window (UTC): the UTC day of `sla_started_at` plus "
+            "the window of the check and severity plus `sla_paused_days`. Null when there "
+            "is no window (status null, `info` or `unknown` severity, the secondary source) "
+            "and while an exception pauses the clock (`sla_paused`)."
+        )
+    )
     ticket_key: str | None
     ticket_url: str | None
     ticket_status: str | None
@@ -170,6 +181,13 @@ class SecurityFindingItem(BaseModel):
     sla_paused: bool = Field(
         description="That exception stops the remediation clock (`pauses_sla`)."
     )
+    overdue: bool = Field(
+        description=(
+            "Open (`new`, `analyzing`, `exploitable`), not paused, and `due_on` is "
+            "before today (UTC). Never for an archived project's findings."
+        )
+    )
+    sla_paused_days: int = Field(description="Days earlier exception pauses added to the deadline.")
     revocation_confirmed_at: datetime | None
     secondary_source: bool = Field(
         description=(

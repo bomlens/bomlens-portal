@@ -59,8 +59,11 @@ class _ExceptionRequestBase(BaseModel):
         )
     )
     pauses_sla: bool = Field(
-        default=True,
-        description="While approved, the covered findings' remediation clock stands still.",
+        default=False,
+        description=(
+            "While approved, the covered findings' remediation clock stands still. "
+            "Off unless asked for: pausing the SLA is an explicit choice."
+        ),
     )
     approval_target_user_id: uuid.UUID | None = Field(
         default=None,

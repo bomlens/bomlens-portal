@@ -328,6 +328,8 @@ def finding_row(row: SecurityFinding, *, secondary: bool) -> judgment.FindingRow
         package_purl=row.package_purl,
         package_ref=row.package_ref,
         vulnerability_ref=row.vulnerability_ref,
+        location_uri=row.location_uri,
+        fingerprint_basis=row.fingerprint_basis,
     )
 
 

@@ -85,6 +85,8 @@ cursor of the next page.
 | `hold_reason` | `rules_listing`, `tool_version_changed`, `drop`, `unit_retired`, `initial_calc` | Findings held for one of these reasons |
 | `include_secondary` | `true`, `false` (default) | `true`: also the SCA and container findings of the secondary source, described below |
 | `excepted` | `true`, `false` | `true`: findings an approved exception covers |
+| `sla` | `overdue`, `due_soon`, `paused`, `none` | Findings by remediation deadline, described in [Remediation SLA](#sla) |
+| `due_within_days` | 1 to 365, default 7 | The window of `sla=due_soon` |
 | `sort` | `severity` (default), `last_seen`, `first_seen` | The order, described below |
 | `limit` | 1 to 100, default 50 | Findings per page |
 | `cursor` | The `next_cursor` of the previous page | The next page |
@@ -115,6 +117,56 @@ findings then are recorded as part of the restore.
 A finding's `status` is null when it is outside the workflow: no baseline run
 has seen it (`pr_only` is `true`), it is an SCA or container upload of the
 secondary source, or the first state calculation of its check has not run yet.
+
+### Remediation SLA {#sla}
+
+Every finding with a status has a remediation deadline. `due_on` is its last
+day, in UTC: the UTC day of `sla_started_at`, plus the window of its check and
+severity, plus `sla_paused_days`. The clock starts at the first baseline
+observation, at the first sighting for a secret, at the switch for a finding a
+[baseline source](#baseline-source) change brought in, and where the replaced
+finding's clock started for a finding that replaces another in the same run
+(a version bump of a package, or a finding whose fingerprint depended on its
+line number and moved). A finding that comes back after `fixed` keeps its
+start, so it can be overdue at once.
+
+The window is `SECURITY_FINDING_SLA_DAYS_<CHECK>_<SEVERITY>` when it is set,
+then the check's default (secret detection: 7, 7, 14 and 30 days for critical,
+high, medium and low), then `VULN_SLA_DAYS_<SEVERITY>`, as in the
+[environment reference](./env-variables.md). `info` and `unknown` have no
+window, and neither do findings outside the workflow or of the secondary
+source; their `due_on` is null.
+
+An approved exception with `pauses_sla` stops the clock. While it covers the
+finding, `sla_paused` is `true` and `due_on` is null. When it ends, the days
+it took are added to `sla_paused_days` and the deadline comes back that much
+later, so the finding keeps the days it had left. Days are counted in whole
+UTC days. An hourly task, and every change that can move a deadline, keep
+`due_on` current; for up to an hour after an exception's last day the finding
+can read as having no deadline.
+
+`overdue` is `true` when the finding is open (`new`, `analyzing`,
+`exploitable`), not paused, and `due_on` is before today (UTC). An archived
+project's findings are never overdue or due soon. The `sla`
+filter keeps:
+
+| Value | Findings |
+|---|---|
+| `overdue` | `overdue` is `true` |
+| `due_soon` | Open, not paused, `due_on` today or within `due_within_days` days |
+| `paused` | An exception with `pauses_sla` covers it today |
+| `none` | No `due_on` and no pause |
+
+<!-- docs-uat: id=security-findings-sla-422 kind=api auth=admin url=/v1/projects/00000000-0000-0000-0000-000000000000/findings?sla=late expect=status:422 tier=nightly -->
+- A value outside the list, such as `sla=late`, gets 422.
+
+<!-- docs-uat: id=security-findings-due-within-422 kind=api auth=admin url=/v1/projects/00000000-0000-0000-0000-000000000000/findings?sla=due_soon&due_within_days=366 expect=status:422 tier=nightly -->
+- `due_within_days` above 365 gets 422.
+
+A daily task at 03:05 UTC sends one in-app notification per project to the
+people who can see it when open findings crossed their deadline since the
+previous run; see the
+[administrator guide](../admin-guide/security-check-uploads.md#finding-sla).
 
 ### SCA and container: baseline source {#baseline-source}
 
@@ -477,7 +529,7 @@ Both take:
 | `justification` | Why the risk is accepted, 10 to 4000 characters |
 | `decision_kind` | `accept`, or `compensating_control` when another control mitigates it |
 | `expires_on` | The last day it applies (UTC). After today and at most `SECURITY_FINDING_EXCEPTION_MAX_DAYS` days ahead (default 180) |
-| `pauses_sla` | Optional, default `true`. While approved, the covered findings' remediation clock stands still |
+| `pauses_sla` | Optional, default `false`. `true`: while approved, the covered findings' remediation clock stands still. Pausing the SLA is an explicit choice of the requester, visible to the approver |
 | `approval_target_user_id` | Optional. A Group Admin you ask to approve it |
 
 The answer is 201 with the exception in `requested` and `approval_id`, the

@@ -454,6 +454,8 @@ class _Recorded:
                 package_purl=r.package_purl,
                 package_ref=r.package_ref,
                 vulnerability_ref=r.vulnerability_ref,
+                location_uri=r.location_uri,
+                fingerprint_basis=r.fingerprint_basis,
             )
             for r in base.results
         }
@@ -486,6 +488,8 @@ class _Recorded:
                     package_purl=r.package_purl,
                     package_ref=r.package_ref,
                     vulnerability_ref=r.vulnerability_ref,
+                    location_uri=r.location_uri,
+                    fingerprint_basis=r.fingerprint_basis,
                 ),
             )
 
@@ -901,6 +905,133 @@ def test_version_bump_supersedes_and_hands_over_the_sla_start() -> None:
     assert by_id[old("CVE-2024-35195")].resolution_context == j.CONTEXT_GENERAL
     # log4j untouched.
     assert len(judgment.transitions) == 5
+
+
+def test_a_line_fingerprint_that_moved_hands_over_the_sla_start() -> None:
+    """Recorded Semgrep output before and after code moved down three lines
+    (unit 2a-12). The two findings whose fingerprint is the line number get
+    new identities; the new ones keep the old clock and the old ones are
+    superseded, while the two ``resource`` findings simply stay."""
+    base = fx.normalize(fx.SEMGREP, gate="sast")
+    shifted = fx.normalize(fx.SEMGREP_SHIFT, gate="sast")
+    recorded = _Recorded(base, "sast")
+    started = T0 - timedelta(days=20)
+    for fid, row in list(recorded.rows.items()):
+        recorded.rows[fid] = replace(row, sla_started_at=started)
+    by_line_before = {r.start_line: _fid(r.fingerprint) for r in base.results}
+    by_line_after = {r.start_line: _fid(r.fingerprint) for r in shifted.results}
+
+    run, judgment = recorded.judge(shifted)
+    by_id = {t.finding_id: t for t in judgment.transitions}
+    for line in (6, 16):
+        assert by_id[by_line_before[line]].kind == j.TRANSITION_FIXED
+        assert by_id[by_line_before[line]].resolution_context == j.CONTEXT_SUPERSEDED
+    for line in (9, 19):
+        assert by_id[by_line_after[line]].kind == j.TRANSITION_NEW
+        assert by_id[by_line_after[line]].sla_started_at == started
+        assert by_id[by_line_after[line]].first_detected_at == run.received_at
+    assert len(judgment.transitions) == 4
+
+
+def test_a_move_needs_a_line_fingerprint_on_the_resolved_side() -> None:
+    old = _finding(1, location_uri="a.py", fingerprint_basis="resource")
+    new = _finding(2, None, location_uri="a.py", fingerprint_basis="line")
+    judgment = _judge(
+        _run(2), _run(1), observed=[new.id], targets=_present(old.id), findings=[old, new]
+    )
+    by_id = {t.finding_id: t for t in judgment.transitions}
+    assert by_id[old.id].resolution_context == j.CONTEXT_GENERAL
+    assert by_id[new.id].sla_started_at == _run(2).received_at
+
+
+@pytest.mark.parametrize(
+    ("changes", "inherits"),
+    [
+        ({}, True),
+        # A line fingerprint that falls back to ``resource`` once its twin is
+        # removed (2a-04 notes) is still the same problem.
+        ({"fingerprint_basis": "resource"}, True),
+        ({"rule_id": "rule.b"}, False),
+        ({"location_uri": "b.py"}, False),
+        ({"location_uri": None}, False),
+        ({"check_type": "iac"}, False),
+        ({"is_secret": True}, False),
+    ],
+)
+def test_a_move_needs_the_same_rule_file_and_gate(changes: dict[str, Any], inherits: bool) -> None:
+    started = T0 - timedelta(days=9)
+    old = _finding(1, location_uri="a.py", fingerprint_basis="line", sla_started_at=started)
+    values: dict[str, Any] = {"location_uri": "a.py", "fingerprint_basis": "line", **changes}
+    new = _finding(2, None, **values)
+    judgment = _judge(
+        _run(2), _run(1), observed=[new.id], targets=_present(old.id), findings=[old, new]
+    )
+    by_id = {t.finding_id: t for t in judgment.transitions}
+    if changes.get("is_secret"):
+        # A secret is judged elsewhere (R4): the unit run opens nothing for it.
+        assert new.id not in by_id
+        assert by_id[old.id].resolution_context == j.CONTEXT_GENERAL
+        return
+    assert (by_id[new.id].sla_started_at == started) is inherits
+    expected = j.CONTEXT_SUPERSEDED if inherits else j.CONTEXT_GENERAL
+    assert by_id[old.id].resolution_context == expected
+
+
+def test_a_move_replaces_only_the_earliest_started_finding() -> None:
+    """One to one (security review N3): the earliest-started old finding is
+    superseded, the other keeps its resolution for mean time to remediate."""
+    early, late = T0 - timedelta(days=30), T0 - timedelta(days=3)
+    first = _finding(1, location_uri="a.py", fingerprint_basis="line", sla_started_at=late)
+    second = _finding(
+        2,
+        location_uri="a.py",
+        fingerprint_basis="line",
+        sla_started_at=None,
+        first_detected_at=early,
+    )
+    new = _finding(3, None, location_uri="a.py", fingerprint_basis="resource")
+    judgment = _judge(
+        _run(2),
+        _run(1),
+        observed=[new.id],
+        targets=_present(first.id, second.id),
+        findings=[first, second, new],
+    )
+    by_id = {t.finding_id: t for t in judgment.transitions}
+    assert by_id[new.id].sla_started_at == early
+    assert by_id[second.id].resolution_context == j.CONTEXT_SUPERSEDED
+    assert by_id[first.id].resolution_context == j.CONTEXT_GENERAL
+
+
+def test_two_moves_pair_with_two_old_findings_in_start_order() -> None:
+    early, late = T0 - timedelta(days=30), T0 - timedelta(days=3)
+    first = _finding(1, location_uri="a.py", fingerprint_basis="line", sla_started_at=late)
+    second = _finding(2, location_uri="a.py", fingerprint_basis="line", sla_started_at=early)
+    third = _finding(3, location_uri="a.py", fingerprint_basis="line", sla_started_at=late)
+    new_a = _finding(4, None, location_uri="a.py", fingerprint_basis="line")
+    new_b = _finding(5, None, location_uri="a.py", fingerprint_basis="line")
+    judgment = _judge(
+        _run(2),
+        _run(1),
+        observed=[new_a.id, new_b.id],
+        targets=_present(first.id, second.id, third.id),
+        findings=[first, second, third, new_a, new_b],
+    )
+    by_id = {t.finding_id: t for t in judgment.transitions}
+    # Paired in finding order with the old ones in start order (then id).
+    assert (by_id[new_a.id].sla_started_at, by_id[new_b.id].sla_started_at) == (early, late)
+    contexts = {old.id: by_id[old.id].resolution_context for old in (first, second, third)}
+    assert contexts == {
+        first.id: j.CONTEXT_SUPERSEDED,
+        second.id: j.CONTEXT_SUPERSEDED,
+        third.id: j.CONTEXT_GENERAL,
+    }
+
+
+def test_the_line_basis_is_the_schema_vocabulary() -> None:
+    from models.security_check_vocab import FINGERPRINT_BASIS_VALUES
+
+    assert j.FINGERPRINT_LINE in FINGERPRINT_BASIS_VALUES
 
 
 def test_supersede_needs_the_same_vulnerability_and_gate() -> None:

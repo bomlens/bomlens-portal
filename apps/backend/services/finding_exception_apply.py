@@ -26,6 +26,10 @@ the finding moves to the next instead of losing its exception.
 An exception applies through its ``expires_on`` (UTC); a row the sweep has not
 reached yet is not applied anew after that day.
 
+Every recomputation also refreshes the pair's SLA columns
+(:func:`services.security_finding_sla.refresh_pair`, unit 2a-12): an exception
+with ``pauses_sla`` stops the clock while it is recorded.
+
 Sync SQLAlchemy. The API calls it through ``AsyncSession.run_sync``, so the
 ingest, the sweep and the API run the same statements. Every changed finding
 is returned so the caller writes one audit row for it (R13);
@@ -242,6 +246,13 @@ def recompute_pair(
         .execution_options(synchronize_session=False)
     )
     rows = session.execute(statement).all()
+    # The SLA pause follows the recorded exception (unit 2a-12), under the
+    # same lock, so no read sees an exception without its pause.
+    from services.security_finding_sla import log_pause_ends, refresh_pair
+
+    log_pause_ends(
+        refresh_pair(session, project_id, check_type, today=today), cause="exception_recompute"
+    )
     return [
         ExceptionChange(
             finding_id=row[0],

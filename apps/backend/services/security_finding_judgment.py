@@ -32,7 +32,7 @@ import uuid
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from integrations.sarif.catalog import (
     PACKAGE_CHECK_TYPES,
@@ -52,6 +52,10 @@ from services.security_check_units import BaselineRun, select_current
 STATE_PRESENT = "present"
 STATE_ABSENT = "absent"
 STATE_HELD = "held"
+
+#: ``models.security_check_vocab.FINGERPRINT_BASIS_VALUES``: an identity that
+#: depends on the line number.
+FINGERPRINT_LINE = "line"
 
 # Hold reasons (models.security_finding_vocab.HOLD_REASON_VALUES).
 HOLD_RULES_LISTING = "rules_listing"
@@ -174,6 +178,10 @@ class FindingRow:
     package_purl: str | None = None
     package_ref: str | None = None
     vulnerability_ref: str | None = None
+    #: For a line-fingerprint move (unit 2a-12): where the finding is and
+    #: whether its identity depends on the line number.
+    location_uri: str | None = None
+    fingerprint_basis: str | None = None
 
 
 @dataclass(frozen=True)
@@ -669,38 +677,63 @@ _OPENING_KINDS = frozenset({TRANSITION_NEW, TRANSITION_SOURCE_SWITCH})
 def _supersede(
     transitions: list[FindingTransition], findings: Mapping[uuid.UUID, FindingRow]
 ) -> list[FindingTransition]:
-    """D2-8: a version bump in one run hands the SLA start to the new finding.
+    """D2-8: a finding that replaces another in one run keeps its SLA start.
 
-    A new SCA or container finding with the same version-less package and
-    vulnerability id as one this run moved to ``fixed`` starts its SLA where
-    the old one did, and the old resolution is ``superseded`` (left out of
-    mean time to remediate). A baseline source switch applies it the same
-    way to the findings it opens and resolves.
+    Two kinds of replacement:
+
+    * A version bump. A new SCA or container finding with the same
+      version-less package and vulnerability id as one this run moved to
+      ``fixed``.
+    * A line-fingerprint move (unit 2a-12, the note from the 2a-04/2a-05
+      review). A finding whose fingerprint depends on its line number
+      (``fingerprint_basis == 'line'``) gets a new identity when code above
+      it moves, or when one of two identical snippets is removed and the
+      other falls back to a ``resource`` fingerprint (2a-04 notes). A new
+      finding with the same rule and file as a ``line`` finding this run
+      moved to ``fixed`` is treated as the same problem, one to one: each
+      new finding takes the earliest-started old one still unpaired, and
+      old ones left over keep their resolution. Decided in favour
+      of the earlier deadline: a genuinely new instance of the rule in that
+      file starts its clock early, but moving code can never restart one.
+
+    The new finding starts its SLA where the earliest replaced one did, and
+    the replaced resolution is ``superseded`` (left out of mean time to
+    remediate: nothing was fixed). A baseline source switch applies it the
+    same way to the findings it opens and resolves. Secrets are judged
+    elsewhere (R4) and never take part.
     """
-    resolved_by_key: dict[tuple[str, str, str], list[FindingRow]] = defaultdict(list)
+    resolved_by_key: dict[tuple[str, ...], list[FindingRow]] = defaultdict(list)
+    moved_by_key: dict[tuple[str, ...], list[FindingRow]] = defaultdict(list)
     for item in transitions:
         if item.kind != TRANSITION_FIXED:
             continue
-        key = _supersede_key(findings[item.finding_id])
-        if key is not None:
-            resolved_by_key[key].append(findings[item.finding_id])
-    if not resolved_by_key:
+        row = findings[item.finding_id]
+        if (package := _supersede_key(row)) is not None:
+            resolved_by_key[package].append(row)
+        if row.fingerprint_basis == FINGERPRINT_LINE and (move := _move_key(row)) is not None:
+            moved_by_key[move].append(row)
+    if not resolved_by_key and not moved_by_key:
         return transitions
+    # A move pairs one old finding with one new one, the earliest-started old
+    # finding first: a second resolution of the same rule in the file may be
+    # a real fix and keeps its place in mean time to remediate.
+    for olds in moved_by_key.values():
+        olds.sort(key=lambda old: (_start_of(old) or datetime.max.replace(tzinfo=UTC), old.id))
 
     superseded: set[uuid.UUID] = set()
     inherited: dict[uuid.UUID, datetime] = {}
     for item in transitions:
         if item.kind not in _OPENING_KINDS:
             continue
-        key = _supersede_key(findings[item.finding_id])
-        olds = resolved_by_key.get(key) if key is not None else None
+        row = findings[item.finding_id]
+        package = _supersede_key(row)
+        olds = list(resolved_by_key.get(package, ())) if package is not None else []
+        move = _move_key(row)
+        if move is not None and moved_by_key.get(move):
+            olds.append(moved_by_key[move].pop(0))
         if not olds:
             continue
-        starts = [
-            start
-            for start in (old.sla_started_at or old.first_detected_at for old in olds)
-            if start is not None
-        ]
+        starts = [start for start in (_start_of(old) for old in olds) if start is not None]
         if starts:
             inherited[item.finding_id] = min(starts)
         superseded.update(old.id for old in olds)
@@ -715,6 +748,10 @@ def _supersede(
     return result
 
 
+def _start_of(row: FindingRow) -> datetime | None:
+    return row.sla_started_at or row.first_detected_at
+
+
 def _supersede_key(row: FindingRow) -> tuple[str, str, str] | None:
     if row.check_type not in PACKAGE_CHECK_TYPES or not row.vulnerability_ref:
         return None
@@ -722,6 +759,12 @@ def _supersede_key(row: FindingRow) -> tuple[str, str, str] | None:
     if package is None:
         return None
     return (row.check_type, package, row.vulnerability_ref)
+
+
+def _move_key(row: FindingRow) -> tuple[str, ...] | None:
+    if row.is_secret or not row.location_uri:
+        return None
+    return ("line", row.check_type, row.rule_id, row.location_uri)
 
 
 # ---------------------------------------------------------------------------

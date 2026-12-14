@@ -9,6 +9,12 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Upgrade notes
 
+- **Database migration 0109 is applied.** It is forward-only and adds two
+  columns to `security_findings`, the day an exception paused a finding's
+  remediation clock (`sla_paused_on`, nullable) and the days earlier pauses
+  took (`sla_paused_days`, default 0, not negative). Adding them does not
+  rewrite the table, and nothing writes them until
+  `SECURITY_FINDING_STATES_ENABLED` is supported.
 - **Database migration 0108 is applied.** It is forward-only and adds a check
   constraint (a finding exception ends after the UTC day it was asked for)
   and a partial unique index (one requested or approved exception per
@@ -41,6 +47,19 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Added
 
+- Remediation deadlines for security check findings, behind
+  `SECURITY_FINDING_STATES_ENABLED`. Each finding with a status gets `due_on`
+  from its SLA start and a window per check and severity,
+  `SECURITY_FINDING_SLA_DAYS_<CHECK>_<SEVERITY>`, falling back to 7, 7, 14
+  and 30 days for secret detection and to `VULN_SLA_DAYS_<SEVERITY>` for the
+  other checks. An approved exception with `pauses_sla` stops the clock and
+  the deadline moves by the days it was paused. The findings list takes
+  `sla=overdue|due_soon|paused|none` (with `due_within_days`) and every
+  finding carries `overdue` and `sla_paused_days`. An hourly task keeps the
+  deadlines current, and a daily sweep at 03:05 UTC sends one in-app
+  notification per project when open findings cross their deadline. A
+  finding whose line-number fingerprint changed because code moved keeps the
+  SLA start of the finding it replaces, which is recorded as superseded.
 - A baseline source setting for the `sca` and `container` checks, where the
   portal's own scan and SARIF uploads can report the same CVE.
   `GET`/`PUT /v1/projects/{project_id}/security-checks/{check_type}/baseline-source`

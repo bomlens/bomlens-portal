@@ -82,6 +82,8 @@ API는 다음 중 처음 해당하는 것으로 응답합니다. 인증(401), �
 | `hold_reason` | `rules_listing`, `tool_version_changed`, `drop`, `unit_retired`, `initial_calc` | 이 이유로 보류된 결과 |
 | `include_secondary` | `true`, `false`(기본값) | `true`이면 아래에서 설명하는 보조 출처의 SCA·컨테이너 결과도 포함 |
 | `excepted` | `true`, `false` | `true`이면 승인된 예외가 적용되는 결과 |
+| `sla` | `overdue`, `due_soon`, `paused`, `none` | 조치 기한에 따른 결과. [조치 기한](#sla)에서 설명합니다 |
+| `due_within_days` | 1~365, 기본값 7 | `sla=due_soon`의 기간 |
 | `sort` | `severity`(기본값), `last_seen`, `first_seen` | 정렬 순서. 아래에서 설명합니다 |
 | `limit` | 1~100, 기본값 50 | 한 페이지의 결과 수 |
 | `cursor` | 직전 페이지의 `next_cursor` | 다음 페이지 |
@@ -109,6 +111,49 @@ API 스키마에서 반복 가능으로 표시된 매개변수(`check_type`, `st
 결과의 `status`가 null이면 관리 흐름 밖의 결과입니다. 근거 실행이 한 번도 보지
 않았거나(`pr_only`가 `true`), 보조 출처의 SCA·컨테이너 업로드 결과이거나, 그
 검사의 첫 상태 계산이 아직 돌지 않은 경우입니다.
+
+### 조치 기한 {#sla}
+
+상태가 있는 결과에는 모두 조치 기한이 있습니다. `due_on`은 기한의 마지막 날(UTC)이며,
+`sla_started_at`의 UTC 날짜에 검사와 심각도별 기간과 `sla_paused_days`를 더한 날입니다.
+기한 계산은 근거 실행이 처음 결과를 본 때부터 시작합니다. 시크릿은 처음 탐지한 때부터,
+[기준 출처](#baseline-source) 전환으로 관리 흐름에 들어온 결과는 전환한 때부터 셉니다.
+같은 실행에서 다른 결과를 대신하는 결과(패키지 버전을 올린 경우, 또는 줄 번호에 따라
+지문이 정해지던 결과가 위치만 옮긴 경우)는 대신한 결과의 시작 시각을 이어받습니다.
+`fixed` 뒤에 다시 나타난 결과도 원래 시작 시각을 유지하므로 바로 기한 초과일 수 있습니다.
+
+기간은 `SECURITY_FINDING_SLA_DAYS_<CHECK>_<SEVERITY>`가 설정되어 있으면 그 값을,
+없으면 검사의 기본값(시크릿 탐지는 critical·high·medium·low 순서로 7·7·14·30일)을,
+그것도 없으면 `VULN_SLA_DAYS_<SEVERITY>`를 씁니다. [환경 변수 참조](./env-variables.md)를
+봅니다. `info`와 `unknown`에는 기간이 없고, 관리 흐름 밖의 결과와 보조 출처의 결과에도
+없습니다. 이 결과들의 `due_on`은 null입니다.
+
+`pauses_sla`가 켜진 승인된 예외는 기한 계산을 멈춥니다. 예외가 적용되는 동안
+`sla_paused`는 `true`이고 `due_on`은 null입니다. 예외가 끝나면 멈춘 일수를
+`sla_paused_days`에 더하고 기한도 그만큼 뒤로 옮기므로, 결과는 남아 있던 일수를 그대로
+가집니다. 일수는 UTC 기준 하루 단위로 셉니다. 한 시간마다 도는 작업과 기한을 바꿀 수 있는
+모든 변경이 `due_on`을 최신으로 유지합니다. 예외의 마지막 날이 지난 뒤 최대 한 시간 동안은
+결과에 기한이 없는 것처럼 보일 수 있습니다.
+
+`overdue`는 결과가 열려 있고(`new`, `analyzing`, `exploitable`) 멈추지 않았으며
+`due_on`이 오늘(UTC)보다 앞이면 `true`입니다. 보관된 프로젝트의 결과는 기한 초과나 기한 임박으로 보지 않습니다. `sla` 필터는 다음 결과를 남깁니다.
+
+| 값 | 결과 |
+|---|---|
+| `overdue` | `overdue`가 `true`인 결과 |
+| `due_soon` | 열려 있고 멈추지 않았으며 `due_on`이 오늘이거나 `due_within_days`일 안인 결과 |
+| `paused` | 오늘 `pauses_sla`가 켜진 예외가 적용되는 결과 |
+| `none` | `due_on`이 없고 멈추지도 않은 결과 |
+
+<!-- docs-uat: id=security-findings-sla-422 kind=api auth=admin url=/v1/projects/00000000-0000-0000-0000-000000000000/findings?sla=late expect=status:422 tier=nightly -->
+- `sla=late`처럼 목록에 없는 값은 422입니다.
+
+<!-- docs-uat: id=security-findings-due-within-422 kind=api auth=admin url=/v1/projects/00000000-0000-0000-0000-000000000000/findings?sla=due_soon&due_within_days=366 expect=status:422 tier=nightly -->
+- `due_within_days`가 365보다 크면 422입니다.
+
+매일 03:05 UTC에 도는 작업이, 직전 실행 이후 기한을 넘긴 열린 결과가 있으면 그
+프로젝트를 볼 수 있는 사람에게 프로젝트마다 앱 알림 하나를 보냅니다.
+[관리자 가이드](../admin-guide/security-check-uploads.md#finding-sla)를 봅니다.
 
 ### SCA와 컨테이너의 기준 출처 {#baseline-source}
 
@@ -438,7 +483,7 @@ Group Admin 역할이 필요합니다. 폐기는 아무것도 해결하지 않�
 | `justification` | 위험을 받아들이는 이유. 10자에서 4000자 |
 | `decision_kind` | `accept`, 또는 다른 통제가 위험을 줄이면 `compensating_control` |
 | `expires_on` | 예외가 적용되는 마지막 날(UTC). 오늘 이후이고 `SECURITY_FINDING_EXCEPTION_MAX_DAYS`일(기본값 180) 이내여야 합니다 |
-| `pauses_sla` | 선택. 기본값 `true`. 승인된 동안 적용 대상 결과의 조치 기한 계산을 멈춥니다 |
+| `pauses_sla` | 선택. 기본값 `false`. `true`이면 승인된 동안 적용 대상 결과의 조치 기한 계산을 멈춥니다. 기한을 멈출지는 요청자가 직접 정하고 승인자가 그 선택을 봅니다 |
 | `approval_target_user_id` | 선택. 승인을 부탁할 Group Admin |
 
 응답은 201이며, `requested` 상태의 예외와 같은 호출이 연 두 사람 승인 요청의

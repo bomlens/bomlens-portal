@@ -562,6 +562,14 @@ class SecurityFinding(Base):
     source_switched_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    #: The UTC day an exception that pauses the SLA started covering it; NULL
+    #: while the clock runs (unit 2a-12, migration 0109).
+    sla_paused_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    #: The last day of the exception pausing it now: a pause never counts
+    #: past it, whenever the refresh next runs.
+    sla_paused_until: Mapped[date | None] = mapped_column(Date, nullable=True)
+    #: Days of earlier pauses that ended; ``due_on`` moves by them.
+    sla_paused_days: Mapped[int] = mapped_column(Integer, nullable=False, server_default=ZERO)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=NOW
@@ -579,6 +587,11 @@ class SecurityFinding(Base):
             name="ck_security_findings_resolution_context",
         ),
         CheckConstraint("reopened_count >= 0", name="ck_security_findings_reopened_count"),
+        CheckConstraint("sla_paused_days >= 0", name="ck_security_findings_sla_paused_days"),
+        CheckConstraint(
+            "(sla_paused_on IS NULL) = (sla_paused_until IS NULL)",
+            name="ck_security_findings_sla_paused_until",
+        ),
         CheckConstraint(
             "status IS DISTINCT FROM 'fixed' OR resolved_at IS NOT NULL",
             name="ck_security_findings_fixed_has_resolved_at",

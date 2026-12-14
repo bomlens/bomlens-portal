@@ -33,6 +33,10 @@ ALLOWED: dict[str, str] = {
     "services/finding_exception_service.py": "covered_finding_count",
     # Keeps an exception a finding points at from being deleted.
     "services/security_check_retention.py": "retention protection",
+    # The SLA pause (unit 2a-12): pause_in_force compares expires_on with the
+    # day as _excepted_now does, and adds pauses_sla. Held by
+    # test_an_exception_past_its_last_day_no_longer_pauses_before_its_sweep.
+    "services/security_finding_sla.py": "SLA pause, compares the expiry date",
 }
 
 #: Declarations, not reads.
