@@ -40,6 +40,12 @@ import {
 const SEVERITY_COLUMNS = ["critical", "high", "medium", "low"] as const;
 const SEVERITIES = [...SEVERITY_COLUMNS, "info", "unknown"] as const;
 const COLUMN_COUNT = 13;
+// The Last run column is as wide as its fixed box plus the cell padding
+// (13 rem + 2 x 0.5 rem). The box fits the longest absolute time the locales
+// print, "2026. 12. 30. 오후 12:58 UTC+5:30", at about 203 px, and its
+// digits are tabular so one date takes the same room as any other.
+const LAST_RUN_COLUMN = "w-56";
+const LAST_RUN_BOX = "w-52 tabular-nums";
 
 function sampleUrl(language: string | undefined): string {
   const locale = language?.startsWith("ko") ? "" : "en/";
@@ -105,7 +111,15 @@ export function PostureView({
               </th>
               {["check", "tool", "state", "last_run", "trigger", "outcome"].map(
                 (column) => (
-                  <th key={column} scope="col" className="px-2 py-2">
+                  <th
+                    key={column}
+                    scope="col"
+                    className={cn(
+                      "px-2 py-2",
+                      column === "last_run" && LAST_RUN_COLUMN,
+                    )}
+                    data-testid={`devsecops-column-${column}`}
+                  >
                     {t(`table.${column}`)}
                   </th>
                 ),
@@ -273,13 +287,23 @@ function GateRow({
       </td>
       <td className="px-2 py-2.5 text-xs">
         {run ? (
-          <>
-            <RelativeTime value={run.received_at} />
-            {/* The reported time gets a line of its own, never wraps and
-                uses equal-width digits. Left inline after the label, the
-                browser put its first word on the label's line or not
-                depending on how wide the digits of that time were, so the
-                row's height and the column's width followed the clock. */}
+          // A box of fixed width, so the cell's minimum and maximum width are
+          // the same whatever date and time it holds. The auto table layout
+          // sizes every column from its content, and with this column
+          // following the clock a day's difference in the seed moved the
+          // other columns and rewrapped their text.
+          <div
+            className={LAST_RUN_BOX}
+            data-testid={`devsecops-last-run-${gate.check_type}`}
+          >
+            <RelativeTime
+              value={run.received_at}
+              className="block whitespace-nowrap"
+            />
+            {/* The reported time gets a line of its own and never wraps.
+                Left inline after the label, the browser put its first word
+                on the label's line or not depending on how wide the digits
+                of that time were. */}
             {run.executed_at ? (
               <span
                 className="block text-muted-foreground"
@@ -289,11 +313,11 @@ function GateRow({
                 <RelativeTime
                   value={run.executed_at}
                   display="absolute"
-                  className="block whitespace-nowrap tabular-nums"
+                  className="block whitespace-nowrap"
                 />
               </span>
             ) : null}
-          </>
+          </div>
         ) : null}
       </td>
       <td className="px-2 py-2.5 text-xs">
@@ -448,7 +472,11 @@ function RunLine({ run }: { run: SecurityCheckRun }) {
       data-testid="devsecops-run"
       data-run-id={run.run_id}
     >
-      <RelativeTime value={run.received_at} display="absolute" />
+      <RelativeTime
+        value={run.received_at}
+        display="absolute"
+        className="tabular-nums"
+      />
       <ProcessingLabel status={run.processing_status} />
       <OutcomeLabel outcome={run.reported_outcome} />
       <span>{t(`trigger.${run.trigger}`)}</span>
