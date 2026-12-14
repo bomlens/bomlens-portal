@@ -1,0 +1,354 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 BomLens Portal contributors
+import { useTranslation } from "react-i18next";
+
+import RelativeTime from "@/components/RelativeTime";
+import { Notice } from "@/components/primer/Notice";
+import { PrimerDialog } from "@/components/primer/PrimerDialog";
+import { Skeleton } from "@/components/primer/Skeleton";
+import { SeverityBadge } from "@/features/projects/components/SeverityBadge";
+import { VulnerabilityStatusBadge } from "@/features/projects/components/VulnerabilityStatusBadge";
+
+import { FindingAssignment } from "./FindingAssignment";
+import { findingErrorMessage } from "./findingErrors";
+import {
+  useFindingDetail,
+  type FindingOccurrence,
+  type FindingUnitState,
+  type SecurityFindingDetail,
+} from "./findingsApi";
+import { FindingStatusForm } from "./FindingStatusForm";
+
+/** Occurrences shown before the total; the API sends at most 50. */
+const OCCURRENCES_SHOWN = 10;
+
+/**
+ * One finding, in a drawer from the right. The URL carries `?finding=<id>`,
+ * so a reload or a shared link opens the same finding.
+ *
+ * Extension points for the later units: the hold panel (2a-14b) reads
+ * `units[].hold_id`, and the exception drawer (2a-14c) starts from
+ * `active_exception_id`; both get a section next to the status form.
+ */
+export function FindingDrawer({
+  projectId,
+  findingId,
+  canWrite,
+  onClose,
+}: {
+  projectId: string;
+  findingId: string | null;
+  canWrite: boolean;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation("devsecops");
+  const detail = useFindingDetail(projectId, findingId);
+  const finding = detail.data;
+
+  return (
+    <PrimerDialog
+      open={findingId != null}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      title={finding?.rule_id ?? t("findings.drawer.loading")}
+      titleTestId="finding-drawer-title"
+      description={finding ? t(`check.${finding.check_type}`) : undefined}
+      position="right"
+      width="xlarge"
+      testId="finding-drawer"
+    >
+      <div className="flex flex-col gap-6" data-finding-id={findingId ?? ""}>
+        {detail.isLoading ? (
+          <div
+            className="flex flex-col gap-3"
+            data-testid="finding-drawer-loading"
+          >
+            <Skeleton className="h-6 w-1/3" />
+            <Skeleton className="h-6 w-2/3" />
+            <Skeleton className="h-32 w-full" />
+          </div>
+        ) : null}
+        {detail.isError ? (
+          <Notice tone="error" data-testid="finding-drawer-error">
+            {findingErrorMessage(
+              detail.error,
+              t,
+              "findings.drawer.load_failed",
+            )}
+          </Notice>
+        ) : null}
+        {finding ? (
+          <>
+            <Summary finding={finding} />
+            <FindingStatusForm
+              projectId={projectId}
+              finding={finding}
+              canWrite={canWrite}
+              onReload={() => void detail.refetch()}
+            />
+            <FindingAssignment
+              projectId={projectId}
+              finding={finding}
+              canWrite={canWrite}
+            />
+            <Units units={finding.units} />
+            <Occurrences
+              occurrences={finding.occurrences}
+              total={finding.occurrence_total}
+              secret={finding.secret}
+            />
+          </>
+        ) : null}
+      </div>
+    </PrimerDialog>
+  );
+}
+
+function Summary({ finding }: { finding: SecurityFindingDetail }) {
+  const { t } = useTranslation("devsecops");
+  const location = finding.location_uri
+    ? `${finding.location_uri}${finding.start_line ? `:${finding.start_line}` : ""}`
+    : (finding.package_purl ?? finding.resource_key ?? null);
+  return (
+    <section className="space-y-3" data-testid="finding-summary">
+      <div className="flex flex-wrap items-center gap-2">
+        <SeverityBadge severity={finding.severity} />
+        {finding.status ? (
+          <VulnerabilityStatusBadge status={finding.status} />
+        ) : (
+          <span className="text-xs text-muted-foreground">
+            {t("findings.status_none")}
+          </span>
+        )}
+        {finding.pr_only ? (
+          <span className="text-xs text-muted-foreground">
+            {t("findings.pr_only_label")}
+          </span>
+        ) : null}
+      </div>
+      {finding.secret ? (
+        <Notice tone="warning" data-testid="finding-secret-notice">
+          {t("findings.drawer.secret")}{" "}
+          {finding.no_longer_detected ? t("findings.drawer.secret_gone") : null}
+        </Notice>
+      ) : null}
+      {finding.secondary_source ? (
+        <Notice data-testid="finding-secondary-notice">
+          {t("findings.drawer.secondary")}
+        </Notice>
+      ) : null}
+      <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1.5 text-sm">
+        <dt className="text-muted-foreground">
+          {t("findings.drawer.location")}
+        </dt>
+        <dd className="break-all font-mono text-xs">
+          {location ?? t("findings.drawer.none")}
+        </dd>
+        {finding.vulnerability_ref ? (
+          <>
+            <dt className="text-muted-foreground">
+              {t("findings.drawer.vulnerability")}
+            </dt>
+            <dd className="font-mono text-xs">{finding.vulnerability_ref}</dd>
+          </>
+        ) : null}
+        <dt className="text-muted-foreground">{t("findings.drawer.tool")}</dt>
+        <dd>{finding.tool_family ?? t("findings.drawer.none")}</dd>
+        {finding.gate_baseline_source ? (
+          <>
+            <dt className="text-muted-foreground">
+              {t("findings.drawer.baseline_source")}
+            </dt>
+            <dd data-testid="finding-gate-baseline-source">
+              {t(`findings.baseline_source.${finding.gate_baseline_source}`)}
+            </dd>
+          </>
+        ) : null}
+        <dt className="text-muted-foreground">
+          {t("findings.drawer.first_seen")}
+        </dt>
+        <dd>
+          <RelativeTime value={finding.first_seen_at} display="absolute" />
+        </dd>
+        <dt className="text-muted-foreground">
+          {t("findings.drawer.last_seen")}
+        </dt>
+        <dd>
+          <RelativeTime value={finding.last_seen_at} display="absolute" />
+        </dd>
+        {finding.first_detected_at ? (
+          <>
+            <dt className="text-muted-foreground">
+              {t("findings.drawer.first_detected")}
+            </dt>
+            <dd>
+              <RelativeTime
+                value={finding.first_detected_at}
+                display="absolute"
+              />
+            </dd>
+          </>
+        ) : null}
+        {finding.resolved_at ? (
+          <>
+            <dt className="text-muted-foreground">
+              {t("findings.drawer.resolved")}
+            </dt>
+            <dd>
+              <RelativeTime value={finding.resolved_at} display="absolute" />
+              {finding.resolution_context ? (
+                <span className="ml-2 text-xs text-muted-foreground">
+                  {t(`findings.resolution.${finding.resolution_context}`)}
+                </span>
+              ) : null}
+            </dd>
+          </>
+        ) : null}
+        {finding.reopened_count > 0 ? (
+          <>
+            <dt className="text-muted-foreground">
+              {t("findings.drawer.reopened")}
+            </dt>
+            <dd>
+              {t("findings.drawer.reopened_count", {
+                count: finding.reopened_count,
+              })}
+            </dd>
+          </>
+        ) : null}
+        {finding.revocation_confirmed_at ? (
+          <>
+            <dt className="text-muted-foreground">
+              {t("findings.drawer.revoked")}
+            </dt>
+            <dd>
+              <RelativeTime
+                value={finding.revocation_confirmed_at}
+                display="absolute"
+              />
+              {finding.revocation_note ? (
+                <span className="block break-words text-xs">
+                  {finding.revocation_note}
+                </span>
+              ) : null}
+            </dd>
+          </>
+        ) : null}
+        {finding.analysis_justification ? (
+          <>
+            <dt className="text-muted-foreground">
+              {t("findings.drawer.justification")}
+            </dt>
+            <dd className="break-words">{finding.analysis_justification}</dd>
+          </>
+        ) : null}
+      </dl>
+    </section>
+  );
+}
+
+function Units({ units }: { units: FindingUnitState[] }) {
+  const { t } = useTranslation("devsecops");
+  if (units.length === 0) return null;
+  return (
+    <section className="space-y-2" data-testid="finding-units">
+      <h3 className="text-sm font-semibold">{t("findings.drawer.units")}</h3>
+      <ul className="space-y-1 text-xs">
+        {units.map((unit) => (
+          <li
+            key={unit.unit_id}
+            className="flex flex-wrap items-center gap-2"
+            data-testid="finding-unit"
+            data-state={unit.state}
+          >
+            <span className="font-mono">
+              {[
+                unit.tool_family,
+                unit.scan_target || t("findings.drawer.root_target"),
+              ]
+                .filter(Boolean)
+                .join(" / ")}
+            </span>
+            <span>{t(`findings.unit_state.${unit.state}`)}</span>
+            {unit.hold_reason ? (
+              <span className="text-muted-foreground">
+                {t(`findings.hold_reason.${unit.hold_reason}`)}
+              </span>
+            ) : null}
+            {unit.unit_retired_at ? (
+              <span className="text-muted-foreground">
+                {t("findings.drawer.retired")}
+              </span>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function Occurrences({
+  occurrences,
+  total,
+  secret,
+}: {
+  occurrences: FindingOccurrence[];
+  total: number;
+  secret: boolean;
+}) {
+  const { t } = useTranslation("devsecops");
+  const shown = occurrences.slice(0, OCCURRENCES_SHOWN);
+  return (
+    <section className="space-y-2" data-testid="finding-occurrences">
+      <h3 className="text-sm font-semibold">
+        {t("findings.drawer.occurrences", { shown: shown.length, total })}
+      </h3>
+      {shown.length === 0 ? (
+        <p className="text-xs text-muted-foreground">
+          {t("findings.drawer.no_occurrences")}
+        </p>
+      ) : (
+        <ul className="space-y-2 text-xs">
+          {shown.map((occurrence) => (
+            <li
+              key={occurrence.run_id}
+              className="space-y-0.5"
+              data-testid="finding-occurrence"
+            >
+              <span className="flex flex-wrap items-center gap-2">
+                <RelativeTime
+                  value={occurrence.received_at}
+                  display="absolute"
+                />
+                <span>
+                  {t(`trigger.${occurrence.trigger}`, {
+                    defaultValue: occurrence.trigger,
+                  })}
+                </span>
+                {occurrence.ref ? (
+                  <span className="font-mono">{occurrence.ref}</span>
+                ) : null}
+                {occurrence.commit_sha ? (
+                  <span className="font-mono">
+                    {occurrence.commit_sha.slice(0, 12)}
+                  </span>
+                ) : null}
+                {occurrence.tool_name ? (
+                  <span className="text-muted-foreground">
+                    {occurrence.tool_name} {occurrence.tool_version ?? ""}
+                  </span>
+                ) : null}
+              </span>
+              {!secret && occurrence.message ? (
+                <span className="block break-words text-muted-foreground">
+                  {occurrence.message}
+                </span>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}

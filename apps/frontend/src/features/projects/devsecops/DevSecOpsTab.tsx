@@ -13,12 +13,21 @@ import { problemMessage } from "@/lib/problemMessage";
 import { useSecuritySummary } from "./api";
 import { CiView } from "./CiView";
 import { EvidenceView } from "./EvidenceView";
+import {
+  DEFAULT_FILTERS,
+  FINDING_PARAM,
+  isFindingsDisabled,
+  useFindings,
+} from "./findingsApi";
+import { FindingsView } from "./FindingsView";
 import { PostureView } from "./PostureView";
 
-type View = "posture" | "ci" | "evidence";
+type View = "posture" | "findings" | "ci" | "evidence";
 
 function readView(value: string | null): View {
-  return value === "ci" || value === "evidence" ? value : "posture";
+  return value === "ci" || value === "evidence" || value === "findings"
+    ? value
+    : "posture";
 }
 
 /** The DevSecOps tab. The sub view lives in `?view=` so a link keeps it. */
@@ -40,6 +49,17 @@ export function DevSecOpsTab({
   const canSeeKeys = role != null && role !== "viewer";
   const canManage =
     !demoReadOnly && (role === "group_admin" || role === "super_admin");
+  const canWriteFindings = !demoReadOnly && role != null && role !== "viewer";
+  // No endpoint says whether findings are enabled on this server, so the
+  // first page of the list is the probe (the view's own first query, one
+  // cache entry). The sub view is offered once the list answers, and stays
+  // hidden while the API says the feature is off. A link straight to
+  // `?view=findings` still opens the view, which then explains.
+  const findingsProbe = useFindings(projectId, DEFAULT_FILTERS);
+  const findingsOffered =
+    findingsProbe.isSuccess ||
+    (findingsProbe.isError && !isFindingsDisabled(findingsProbe.error)) ||
+    view === "findings";
 
   function setView(next: View) {
     setParams(
@@ -47,6 +67,7 @@ export function DevSecOpsTab({
         const merged = new URLSearchParams(prev);
         if (next === "posture") merged.delete("view");
         else merged.set("view", next);
+        if (next !== "findings") merged.delete(FINDING_PARAM);
         return merged;
       },
       { replace: false },
@@ -54,7 +75,11 @@ export function DevSecOpsTab({
   }
 
   return (
-    <div className="space-y-4 p-4 sm:p-6" data-testid="devsecops-tab">
+    <div
+      className="space-y-4 p-4 sm:p-6"
+      data-testid="devsecops-tab"
+      data-findings-probe={findingsProbe.status}
+    >
       <SegmentedControl<View>
         aria-label={t("view.label")}
         value={view}
@@ -65,6 +90,15 @@ export function DevSecOpsTab({
             label: t("view.posture"),
             testId: "devsecops-view-posture",
           },
+          ...(findingsOffered
+            ? [
+                {
+                  value: "findings" as const,
+                  label: t("view.findings"),
+                  testId: "devsecops-view-findings",
+                },
+              ]
+            : []),
           { value: "ci", label: t("view.ci"), testId: "devsecops-view-ci" },
           {
             value: "evidence",
@@ -73,12 +107,18 @@ export function DevSecOpsTab({
           },
         ]}
       />
-      {/* The evidence view reads its own endpoint and does not wait on the
-          check summary. */}
+      {/* The evidence and findings views read their own endpoints and do not
+          wait on the check summary. */}
       {view === "evidence" ? (
         <EvidenceView projectId={projectId} />
+      ) : view === "findings" ? (
+        <FindingsView projectId={projectId} canWrite={canWriteFindings} />
       ) : summary.isLoading ? (
-        <div className="space-y-2" aria-busy="true" data-testid="devsecops-loading">
+        <div
+          className="space-y-2"
+          aria-busy="true"
+          data-testid="devsecops-loading"
+        >
           <Skeleton className="h-12 w-full" />
           <Skeleton className="h-64 w-full" />
         </div>

@@ -1,0 +1,128 @@
+/**
+ * The findings view's vocabulary against the backend's
+ * (`apps/backend/schemas/security_finding_read.py`,
+ * `apps/backend/models/security_finding_vocab.py`,
+ * `apps/backend/services/security_finding_transition.py`) and against both
+ * locales (hardening rule 2).
+ */
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+import { FINDING_ERROR_TOKENS } from "@/features/projects/devsecops/findingErrors";
+import {
+  allowedTargets,
+  bulkTargets,
+  FINDING_SEVERITIES,
+  FINDING_SORTS,
+  FINGERPRINT_BASES,
+  GATE_FORBIDDEN_TARGETS,
+  HOLD_REASONS,
+  RESOLUTION_CONTEXTS,
+  STATUS_FILTER_VALUES,
+  STATUS_REQUIRES_JUSTIFICATION,
+  TARGET_STATES,
+  transitionNeeds,
+} from "@/features/projects/devsecops/findingsVocabulary";
+import { CHECK_TYPES } from "@/features/projects/devsecops/vocabulary";
+import en from "@/locales/en/devsecops.json";
+import ko from "@/locales/ko/devsecops.json";
+
+const backendRoot = resolve(__dirname, "../../../../backend");
+const read = (path: string) => readFileSync(resolve(backendRoot, path), "utf-8");
+const SCHEMA = read("schemas/security_finding_read.py");
+const VOCAB = read("models/security_finding_vocab.py");
+const SERVICE = read("services/vulnerability_service.py");
+const TRANSITION = read("services/security_finding_transition.py");
+
+const sorted = (values: Iterable<string>) => [...values].sort();
+const literals = (body: string) =>
+  [...body.replace(/#.*$/gm, "").matchAll(/"([a-z_]+)"/g)].map((m) => m[1]).sort();
+
+/** The values of a `Name = Literal[...]` alias. */
+function literal(name: string): string[] {
+  const match = new RegExp(`^${name} = Literal\\[([\\s\\S]*?)\\]`, "m").exec(SCHEMA);
+  expect(match, `${name} not found`).not.toBeNull();
+  return literals(match![1]);
+}
+
+/** The values of a tuple or frozenset assignment. */
+function tuple(source: string, name: string): string[] {
+  const match = new RegExp(
+    `^${name}\\b[^=]*=\\s*(?:frozenset\\(\\s*)?[({]([\\s\\S]*?)[)}]`,
+    "m",
+  ).exec(source);
+  expect(match, `${name} not found`).not.toBeNull();
+  return literals(match![1]);
+}
+
+describe("security finding vocabulary", () => {
+  it("mirrors the query parameter literals", () => {
+    expect(sorted(FINDING_SEVERITIES)).toEqual(literal("Severity"));
+    expect(sorted(FINGERPRINT_BASES)).toEqual(literal("FingerprintBasis"));
+    expect(sorted(HOLD_REASONS)).toEqual(literal("HoldReason"));
+    expect(sorted(FINDING_SORTS)).toEqual(literal("FindingSort"));
+    expect(sorted(STATUS_FILTER_VALUES)).toEqual(literal("FindingStatusFilter"));
+  });
+
+  it("mirrors the stored vocabularies", () => {
+    expect(sorted(RESOLUTION_CONTEXTS)).toEqual(tuple(VOCAB, "RESOLUTION_CONTEXT_VALUES"));
+    expect(sorted(TARGET_STATES)).toEqual(tuple(VOCAB, "TARGET_STATE_VALUES"));
+    expect(sorted(HOLD_REASONS)).toEqual(tuple(VOCAB, "HOLD_REASON_VALUES"));
+    expect(sorted(STATUS_REQUIRES_JUSTIFICATION)).toEqual(
+      tuple(SERVICE, "STATUS_REQUIRES_JUSTIFICATION"),
+    );
+  });
+
+  it("bans the target the backend bans, on every check", () => {
+    const match = /GATE_FORBIDDEN_TARGETS[^=]*=\s*\{([\s\S]*?)\n\}/.exec(TRANSITION);
+    expect(match).not.toBeNull();
+    const banned = /frozenset\(\{([^}]*)\}\)/.exec(match![1]);
+    expect(banned).not.toBeNull();
+    expect(match![1]).toContain("for check_type in CHECK_TYPE_VALUES");
+    for (const check of CHECK_TYPES) {
+      expect(sorted(GATE_FORBIDDEN_TARGETS[check])).toEqual(literals(banned![1]));
+    }
+  });
+
+  it("never offers a banned target, in the drawer or the bulk bar", () => {
+    for (const check of CHECK_TYPES) {
+      expect(allowedTargets(check, "analyzing")).not.toContain("suppressed");
+      expect(allowedTargets(check, "new")).toEqual(["analyzing"]);
+      expect(allowedTargets(check, "suppressed")).toEqual(["analyzing"]);
+    }
+    expect(bulkTargets()).not.toContain("suppressed");
+    expect(bulkTargets()).not.toContain("new");
+  });
+
+  it("asks a secret's fixed for the revocation and a note, and nobody else's", () => {
+    expect(transitionNeeds("fixed", true)).toEqual({ justification: true, revocation: true });
+    expect(transitionNeeds("fixed", false)).toEqual({ justification: false, revocation: false });
+    expect(transitionNeeds("false_positive", false)).toEqual({
+      justification: true,
+      revocation: false,
+    });
+  });
+
+  it.each([
+    ["en", en],
+    ["ko", ko],
+  ])("%s names every value the view prints", (_locale, bundle) => {
+    const f = bundle.findings;
+    expect(sorted(Object.keys(f.hold_reason))).toEqual(sorted(HOLD_REASONS));
+    expect(sorted(Object.keys(f.resolution))).toEqual(sorted(RESOLUTION_CONTEXTS));
+    expect(sorted(Object.keys(f.unit_state))).toEqual(sorted(TARGET_STATES));
+    expect(sorted(Object.keys(f.sort))).toEqual(sorted(FINDING_SORTS));
+    expect(sorted(Object.keys(f.baseline_source))).toEqual(literal("BaselineSourceValue"));
+    expect(sorted(Object.keys(f.errors))).toEqual(sorted(FINDING_ERROR_TOKENS));
+  });
+
+  it("keeps the EN and KO findings keys identical", () => {
+    const keys = (value: unknown, prefix = ""): string[] =>
+      typeof value === "object" && value !== null
+        ? Object.entries(value).flatMap(([k, v]) => keys(v, `${prefix}${k}.`))
+        : [prefix];
+    expect(sorted(keys(ko.findings))).toEqual(sorted(keys(en.findings)));
+  });
+});

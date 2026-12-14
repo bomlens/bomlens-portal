@@ -376,6 +376,20 @@ CAPTURES: tuple[Capture, ...] = (
         for check in CHECK_TYPES
     ),
     Capture("/v1/projects/{project_id}/evidence/iso-18974", both(), source="project"),
+    # The DevSecOps tab asks for the first page of findings to learn whether
+    # findings are enabled, and hides its "Findings" view when they are not.
+    # The capture runs with SECURITY_FINDING_STATES_ENABLED at its default
+    # (off) until stage 2a turns it on, so the stored answer is that 404.
+    Capture(
+        "/v1/projects/{project_id}/findings",
+        both(404),
+        source="project",
+        queries=("limit=50&pr_only=false&sort=severity",),
+        note=(
+            "Findings are off on the capture server (security-findings-disabled); "
+            "the tab hides the Findings view."
+        ),
+    ),
     Capture(
         "/v1/projects/{project_id}/source-tree",
         both(404),
@@ -607,6 +621,9 @@ EXCLUDED: Mapping[str, str] = {
         "Filtered CSV export; filters are a later PR."
     ),
     "/v1/inventory/components/export.csv": "Filtered CSV export; filters are a later PR.",
+    "/v1/projects/{project_id}/findings/{finding_id}": (
+        "Findings are off on the capture server, so the list offers no finding to open."
+    ),
     "/v1/projects/{project_id}/security-checks/upload-keys": (
         "Upload keys belong to the CI set-up view, which the read-only demo does not offer."
     ),
