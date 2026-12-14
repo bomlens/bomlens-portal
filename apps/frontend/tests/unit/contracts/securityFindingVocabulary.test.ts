@@ -28,7 +28,17 @@ import {
   TARGET_STATES,
   transitionNeeds,
 } from "@/features/projects/devsecops/findingsVocabulary";
+import { HOLD_ERROR_TOKENS } from "@/features/projects/devsecops/holdErrors";
+import {
+  HOLD_BATCH_MAX,
+  HOLD_OUTCOME_ERRORS,
+  HOLD_REASON_MAX,
+  HOLD_REASON_MIN,
+  HOLD_STATUSES,
+  RETIRE_REASON_MAX,
+} from "@/features/projects/devsecops/holdsApi";
 import { CHECK_TYPES } from "@/features/projects/devsecops/vocabulary";
+import { APPROVAL_FAILURE_REASONS } from "@/lib/transitionApprovalsApi";
 import en from "@/locales/en/devsecops.json";
 import ko from "@/locales/ko/devsecops.json";
 
@@ -38,6 +48,8 @@ const SCHEMA = read("schemas/security_finding_read.py");
 const VOCAB = read("models/security_finding_vocab.py");
 const SERVICE = read("services/vulnerability_service.py");
 const TRANSITION = read("services/security_finding_transition.py");
+const HOLD_SCHEMA = read("schemas/security_finding_hold.py");
+const HOLD_SERVICE = read("services/security_finding_hold_service.py");
 
 const sorted = (values: Iterable<string>) => [...values].sort();
 const literals = (body: string) =>
@@ -132,5 +144,57 @@ describe("security finding vocabulary", () => {
         ? Object.entries(value).flatMap(([k, v]) => keys(v, `${prefix}${k}.`))
         : [prefix];
     expect(sorted(keys(ko.findings))).toEqual(sorted(keys(en.findings)));
+  });
+
+  it("mirrors the hold vocabulary and limits (unit 2a-14b)", () => {
+    const status = /^HoldStatus = Literal\[([^\]]*)\]/m.exec(HOLD_SCHEMA);
+    expect(status).not.toBeNull();
+    expect(sorted(HOLD_STATUSES)).toEqual(literals(status![1]));
+    // The per-hold `error` values, as the schema documents them...
+    const field = /error: str \| None = Field\(([\s\S]*?)\n {4}\)/.exec(HOLD_SCHEMA);
+    expect(field).not.toBeNull();
+    const documented = [...field![1].matchAll(/`([a-z_]+)`/g)].map((m) => m[1]);
+    expect(sorted(HOLD_OUTCOME_ERRORS)).toEqual(sorted(documented));
+    // ...and as the service answers them.
+    const answered = [
+      ...HOLD_SERVICE.matchAll(/_refused\(\s*hold_id,\s*\d+,\s*"([a-z_]+)"/g),
+    ].map((m) => m[1]);
+    // not_found, hold_closed, secondary_source, approval_required and
+    // findings_have_open_requests; the 403s come from a variable.
+    expect(sorted(new Set(answered))).toHaveLength(5);
+    for (const token of answered) expect(HOLD_OUTCOME_ERRORS).toContain(token);
+    for (const [name, value] of [
+      ["HOLD_BATCH_MAX", HOLD_BATCH_MAX],
+      ["REASON_MIN", HOLD_REASON_MIN],
+      ["REASON_MAX", HOLD_REASON_MAX],
+      ["RETIRE_REASON_MAX", RETIRE_REASON_MAX],
+    ] as const) {
+      expect(HOLD_SCHEMA).toMatch(new RegExp(`^${name} = ${value}$`, "m"));
+    }
+  });
+
+  it("reads only approval tokens the approval endpoint sends", () => {
+    for (const reason of ["not_team_admin", "approval_not_required", "already_open", "subject_state"]) {
+      expect(APPROVAL_FAILURE_REASONS).toContain(reason);
+    }
+  });
+
+  it.each([
+    ["en", en],
+    ["ko", ko],
+  ])("%s names every hold status, outcome and refusal", (_locale, bundle) => {
+    const h = bundle.findings.holds;
+    expect(sorted(Object.keys(h.status))).toEqual(sorted(HOLD_STATUSES));
+    expect(sorted(Object.keys(h.errors))).toEqual(sorted(HOLD_ERROR_TOKENS));
+    expect(sorted(Object.keys(h.outcome))).toEqual(
+      sorted([
+        ...HOLD_OUTCOME_ERRORS,
+        "other",
+        "released",
+        "still_reported",
+        "skipped",
+        "dismissed",
+      ]),
+    );
   });
 });

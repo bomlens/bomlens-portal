@@ -41,6 +41,25 @@ export interface FindingsStub {
 
 const PROBLEM_BASE = "https://trustedoss.dev/problems/";
 
+/**
+ * A stand-in for the hold and scan target retirement API (unit 2a-14b), used
+ * with `stubFindingsApi`. Shapes follow apps/backend/schemas/security_finding_hold.py.
+ */
+export interface HoldsStub {
+  /** Holds by check type, newest first. A decision changes their status. */
+  holds: Record<string, Array<Record<string, unknown>>>;
+  /** Holds per page (keyset paging); 50 when absent. */
+  pageSize?: number;
+  /** A release refuses these holds: hold id -> [status code, error token]. */
+  releaseRefusals?: Record<string, [number, string]>;
+  /** The first retirement answers 503 busy with Retry-After. */
+  retireBusyOnce?: boolean;
+  /** Findings a retirement says it held. */
+  retireHeld?: number;
+  /** Bodies of the release requests sent to `/v1/transition-approvals`. */
+  requests?: Array<Record<string, unknown>>;
+}
+
 export class ProjectDevSecOpsHarness extends PortalPage {
   async open(projectId: string, view?: "ci" | "evidence"): Promise<void> {
     await this.gotoProjectDetail(projectId, {
@@ -200,6 +219,243 @@ export class ProjectDevSecOpsHarness extends PortalPage {
         return route.continue();
       },
     );
+  }
+
+  /**
+   * Answer the hold list, release, dismissal and retirement of `projectId`
+   * from `stub`, and the hold release requests on `/v1/transition-approvals`.
+   */
+  async stubHoldsApi(projectId: string, stub: HoldsStub): Promise<void> {
+    const size = stub.pageSize ?? 50;
+    let busy = stub.retireBusyOnce === true;
+    const json = (route: Route, status: number, body: unknown, headers?: Record<string, string>) =>
+      route.fulfill({
+        status,
+        contentType: status >= 400 ? "application/problem+json" : "application/json",
+        // Retry-After is not CORS-safelisted; see `stubFindingsApi`.
+        headers,
+        body: JSON.stringify(body),
+      });
+    const pattern = new RegExp(
+      `/v1/projects/${projectId}/security-checks/([a-z_]+)/(holds|holds:release|holds:dismiss|targets/retire)$`,
+    );
+    await this.page.route(
+      (url) => pattern.test(url.pathname),
+      async (route) => {
+        const request = route.request();
+        const url = new URL(request.url());
+        const [, check, action] = pattern.exec(url.pathname)!;
+        const holds = stub.holds[check] ?? [];
+        if (request.method() === "GET" && action === "holds") {
+          const statuses = url.searchParams.getAll("status");
+          const kept = holds.filter((hold) => statuses.length === 0 || statuses.includes(String(hold.status)));
+          const start = Number(url.searchParams.get("cursor") ?? "0");
+          const items = kept.slice(start, start + size);
+          const next = start + size < kept.length ? String(start + size) : null;
+          return json(route, 200, { items, next_cursor: next });
+        }
+        if (request.method() === "POST" && action !== "targets/retire") {
+          const decision = action === "holds:release" ? "release" : "dismiss";
+          const body = request.postDataJSON() as { hold_ids: string[] };
+          const results = body.hold_ids.map((id) => {
+            const hold = holds.find((candidate) => candidate.id === id);
+            const refusal = decision === "release" ? stub.releaseRefusals?.[id] : undefined;
+            if (!hold) {
+              return { hold_id: id, success: false, status_code: 404, error: "not_found", detail: null, hold_status: null, released_count: 0, resolved_count: 0, returned_count: 0, skipped_finding_ids: [] };
+            }
+            if (refusal) {
+              return { hold_id: id, success: false, status_code: refusal[0], error: refusal[1], detail: null, hold_status: hold.status, released_count: 0, resolved_count: 0, returned_count: 0, skipped_finding_ids: [] };
+            }
+            const held = Number(hold.held_count);
+            hold.status = decision === "release" ? "released" : "dismissed";
+            hold.held_count = 0;
+            return {
+              hold_id: id,
+              success: true,
+              status_code: 200,
+              error: null,
+              detail: null,
+              hold_status: hold.status,
+              released_count: decision === "release" ? held : 0,
+              resolved_count: decision === "release" ? held : 0,
+              returned_count: decision === "dismiss" ? held : 0,
+              skipped_finding_ids: [],
+            };
+          });
+          const succeeded = results.filter((row) => row.success).length;
+          return json(route, 200, { action: decision, total: results.length, succeeded, failed: results.length - succeeded, results });
+        }
+        if (request.method() === "POST" && action === "targets/retire") {
+          if (busy) {
+            busy = false;
+            return json(
+              route,
+              503,
+              { type: `${PROBLEM_BASE}security-finding-busy`, title: "Busy", status: 503, detail: "busy", reason: "subject_busy" },
+              { "Retry-After": "5", "Access-Control-Expose-Headers": "Retry-After" },
+            );
+          }
+          const body = request.postDataJSON() as { unit_ids: string[] };
+          return json(route, 200, {
+            units: body.unit_ids.map((unit_id) => ({ unit_id, tool_family: "semgrep", scan_target: "legacy/", retired_at: "2026-12-14T09:00:00Z" })),
+            findings_held: stub.retireHeld ?? 0,
+          });
+        }
+        return route.continue();
+      },
+    );
+    await this.page.route(
+      (url) => url.pathname.endsWith("/v1/transition-approvals"),
+      async (route) => {
+        const request = route.request();
+        const body = request.method() === "POST" ? (request.postDataJSON() as Record<string, unknown>) : null;
+        if (!body || typeof body.hold_id !== "string") return route.continue();
+        stub.requests?.push(body);
+        return json(route, 201, {
+          id: `approval-${body.hold_id}`,
+          subject_kind: "hold",
+          finding_id: null,
+          security_finding_id: null,
+          hold_id: body.hold_id,
+          exception_id: null,
+          project_id: projectId,
+          team_id: "team",
+          target_status: "fixed",
+          justification: body.justification,
+          requested_by_user_id: null,
+          state: "pending",
+          decided_by_user_id: null,
+          decision_note: null,
+          decided_at: null,
+          created_at: "2026-12-14T09:00:00Z",
+        });
+      },
+    );
+  }
+
+  // ───── holds, retirement and the baseline key banner (unit 2a-14b) ─────
+  /** Open the held resolutions panel on `check`. */
+  async openHolds(check: CheckKey): Promise<void> {
+    const toggle = this.page.getByTestId("findings-holds-toggle");
+    if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+    await this.page.getByTestId("holds-check").selectOption(check);
+    await expect(this.page).toHaveURL(new RegExp(`holds=${check}`));
+    await expect(
+      this.page.getByTestId("holds-list").or(this.page.getByTestId("holds-empty")),
+    ).toBeVisible({ timeout: TIMEOUT });
+  }
+
+  private holdRow(holdId: string) {
+    return this.page.locator(`[data-testid="hold-row"][data-hold-id="${holdId}"]`);
+  }
+
+  async expectHoldRows(count: number): Promise<void> {
+    await expect(this.page.getByTestId("hold-row")).toHaveCount(count, { timeout: TIMEOUT });
+  }
+
+  async expectHoldStatus(holdId: string, status: string): Promise<void> {
+    await expect(this.holdRow(holdId)).toHaveAttribute("data-status", status, { timeout: TIMEOUT });
+  }
+
+  /** Keep the holds in these statuses (the filter starts at open only). */
+  async filterHolds(statuses: string[]): Promise<void> {
+    await this.page.getByTestId("holds-filter-status").click();
+    for (const status of ["open", "released", "dismissed"]) {
+      const option = this.page.locator(
+        `[data-testid="holds-filter-status-option"][data-value="${status}"]`,
+      );
+      const checked = (await option.getAttribute("aria-checked")) === "true";
+      if (checked !== statuses.includes(status)) await option.click();
+    }
+    await this.page.keyboard.press("Escape");
+  }
+
+  async loadMoreHolds(): Promise<void> {
+    await this.page.getByTestId("holds-load-more").click();
+  }
+
+  async selectHolds(holdIds: string[]): Promise<void> {
+    for (const id of holdIds) {
+      await this.holdRow(id).getByTestId("hold-row-select").check();
+    }
+    await expect(this.page.getByTestId("holds-bar")).toHaveAttribute(
+      "data-selected",
+      String(holdIds.length),
+    );
+  }
+
+  async decideHolds(action: "release" | "dismiss", justification: string): Promise<void> {
+    await this.page.getByTestId("holds-justification").fill(justification);
+    await this.page.getByTestId(`holds-${action}`).click();
+  }
+
+  /** The answer of the last decision: counts, then the refusal of each hold. */
+  async expectHoldOutcome(
+    succeeded: number,
+    refused: Record<string, string> = {},
+  ): Promise<void> {
+    const result = this.page.getByTestId("holds-result");
+    await expect(result).toHaveAttribute("data-succeeded", String(succeeded), { timeout: TIMEOUT });
+    await expect(result).toHaveAttribute("data-failed", String(Object.keys(refused).length));
+    for (const [holdId, error] of Object.entries(refused)) {
+      await expect(
+        result.locator(`[data-testid="hold-outcome"][data-hold-id="${holdId}"]`),
+      ).toHaveAttribute("data-error", error);
+    }
+  }
+
+  /** Send the release requests the last answer asked for (`approval_required`). */
+  async requestHoldReleases(sent: number): Promise<void> {
+    await this.page.getByTestId("holds-request-releases").click();
+    await expect(this.page.getByTestId("holds-requests-result")).toHaveAttribute(
+      "data-sent",
+      String(sent),
+      { timeout: TIMEOUT },
+    );
+  }
+
+  /** A viewer or developer reads the holds and cannot decide them. */
+  async expectHoldsReadOnly(): Promise<void> {
+    await expect(this.page.getByTestId("holds-read-only")).toBeVisible({ timeout: TIMEOUT });
+    await expect(this.page.getByTestId("hold-row-select")).toHaveCount(0);
+    await expect(this.page.getByTestId("holds-bar")).toHaveCount(0);
+  }
+
+  /** Retire a scan target from the open drawer's list of targets. */
+  async retireTargetFromDrawer(unitId: string, reason: string): Promise<void> {
+    const unit = this.page.locator(`[data-testid="finding-unit"][data-unit-id="${unitId}"]`);
+    await unit.getByTestId("unit-retire").click();
+    await this.page.getByTestId("retire-reason").fill(reason);
+    await this.page.getByTestId("retire-submit").click();
+  }
+
+  async expectRetireError(token: string, text?: RegExp): Promise<void> {
+    const notice = this.page.getByTestId("retire-error");
+    await expect(notice).toHaveAttribute("data-error", token, { timeout: TIMEOUT });
+    if (text) await expect(notice).toHaveText(text);
+  }
+
+  async expectRetired(findingsHeld: number): Promise<void> {
+    await expect(this.page.getByTestId("retire-result")).toHaveAttribute(
+      "data-held",
+      String(findingsHeld),
+      { timeout: TIMEOUT },
+    );
+  }
+
+  async expectRetireOffered(offered: boolean): Promise<void> {
+    await expect(this.page.getByTestId("finding-units")).toBeVisible({ timeout: TIMEOUT });
+    await expect(this.page.getByTestId("unit-retire")).toHaveCount(offered ? 1 : 0);
+  }
+
+  /** The banner for checks whose findings no baseline key can resolve. */
+  async expectBaselineKeyBanner(checks: CheckKey[]): Promise<void> {
+    const banner = this.page.getByTestId("findings-baseline-key-banner");
+    if (checks.length === 0) {
+      await expect(banner).toHaveCount(0);
+      return;
+    }
+    await expect(banner).toHaveAttribute("data-checks", checks.join(","), { timeout: TIMEOUT });
   }
 
   async expectFindingRows(count: number): Promise<void> {

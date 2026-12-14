@@ -1,6 +1,6 @@
 ---
 title: DevSecOps findings
-description: List a project's security check findings, open one in a drawer, change its status, assignee and ticket, and change many at once.
+description: List a project's security check findings, open one in a drawer, change its status, assignee and ticket, change many at once, decide held resolutions and retire scan targets.
 ---
 
 # DevSecOps findings
@@ -112,3 +112,88 @@ Each finding is answered on its own: the ones the workflow allows change, and
 the others are listed with the reason, for example a finding whose status does
 not allow the move. A status that needs two people is refused for the whole
 selection; change those findings one at a time to send a request for each.
+
+## Checks without a baseline key {#baseline-key-missing}
+
+Only a baseline run resolves a finding. When a check received uploads but no
+[baseline upload key](../admin-guide/security-check-uploads.md#baseline-keys)
+is designated for it, a banner above the list names the check: its findings
+stay open until a Group Admin designates a key. Group Admins get a link to the
+CI integration view, where keys are designated.
+
+## Held resolutions {#holds}
+
+Some resolutions are not recorded on their own. When a baseline run would
+resolve many findings at once, when the tool's version changed, when the
+run's rule list does not say whether a rule was checked, or when a scan target
+was retired, the portal holds those resolutions for a Group Admin. A hold is
+the batch one baseline run would have resolved in one scan target. The
+findings stay open while they are held.
+
+Open **Held resolutions** above the list and choose a check. The address keeps
+the panel (`?holds=<check>`), and a scan target in the finding drawer whose
+resolution is held links to it. The panel lists the open holds first; the
+status filter also shows released and dismissed ones. Each row shows the scan
+target, the reason, the status, how many findings it holds now and held when
+it opened, and the baseline run. Notes say when the scan target is retired,
+when a release request is waiting for a second person, and when only a super
+admin can release the hold. More holds load with **Load more holds**.
+
+Viewers and developers read the panel. Group Admins decide.
+
+### Release or dismiss {#holds-decide}
+
+Select open holds, up to 50 at once, write a justification of at least 10
+characters (blanks at either end do not count), and choose:
+
+- **Release** records the held resolutions at the time of the run that made
+  the hold. A retired scan target's hold resolves at the time of the release
+  instead. A finding that another scan target still reports leaves the hold
+  without resolving, and a finding with its own waiting status request stays
+  in the hold, which then stays open.
+- **Dismiss** keeps the findings open. The next baseline run of the scan
+  target judges them again.
+
+Each hold is answered on its own, with what happened or why it was refused:
+
+- You designated or made the baseline key behind the hold's run. Somebody
+  else releases it.
+- The key designation behind the run is gone. Only a super admin who did not
+  make the key releases it.
+- You retired the scan target yourself. Somebody else releases its hold.
+- The hold was already released or dismissed.
+- The check takes its baseline from the portal's own scan, so the holds of
+  its uploaded findings are not released. Dismissing still works.
+- Every finding in the hold has its own open request. Decide those first.
+
+None of these limits apply to a dismissal, because it resolves nothing.
+Dismissing a hold that has a release request waiting closes the request as
+rejected, and the bar says so before you dismiss.
+
+### When a release needs two people {#holds-two-person}
+
+When your organization's gate policy gives Fixed to two people, a release is
+refused with that reason, and the answer offers **Send the release requests**.
+One request per hold goes to the [approval queue](approvals.md) with the same
+justification, and the hold is released when another Group Admin approves it.
+A request that cannot be sent says why: a request for the hold is already
+waiting, the hold closed meanwhile, or the policy no longer needs a second
+person.
+
+When an upload of the same check is being processed, a decision waits for it
+briefly. If the upload is still running, the panel asks you to try again and
+says after how many seconds. The same applies to too many changes in a short
+time.
+
+## Retire a scan target {#retire}
+
+A scan target that nothing scans any more keeps its findings open until the
+daily sweep retires it. A Group Admin can retire it now: choose **Retire**
+next to the target in the finding drawer, or in its row of the hold panel,
+and give a reason of at least 10 characters.
+
+Retiring resolves nothing. The findings that only this target still reports
+are held with the reason "the scan target was retired", for another Group
+Admin to release or dismiss; the person who retired the target cannot release
+that hold. A new baseline run of the target brings it back. A target that is
+already retired, or no longer in the check, is refused with that reason.

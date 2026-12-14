@@ -17,6 +17,7 @@ import { VIRTUOSO_TABLE_BODY } from "@/components/primer/virtuoso-table-body";
 import { SeverityBadge } from "@/features/projects/components/SeverityBadge";
 import { VulnerabilityStatusBadge } from "@/features/projects/components/VulnerabilityStatusBadge";
 
+import { BaselineKeyBanner } from "./BaselineKeyBanner";
 import { FindingDrawer } from "./FindingDrawer";
 import { findingErrorMessage } from "./findingErrors";
 import {
@@ -30,6 +31,8 @@ import {
   type SecurityFindingPage,
 } from "./findingsApi";
 import { FindingsBulkBar } from "./FindingsBulkBar";
+import { HOLDS_PARAM } from "./holdsApi";
+import { HoldsPanel } from "./HoldsPanel";
 import {
   FINDING_SEVERITIES,
   FINDING_SORTS,
@@ -48,17 +51,22 @@ import { CHECK_TYPES, type CheckType } from "./vocabulary";
  * below it, outside the workflow. SCA and container findings of the secondary
  * source are folded away, and a banner says how many and offers to show them.
  *
- * Later units add here: the hold panel and the "no baseline key" banner
- * (2a-14b, from `baseline_key_missing_check_types` and the holds endpoint),
- * and the exception drawer (2a-14c).
+ * Unit 2a-14b adds the held resolutions panel, scan target retirement and a
+ * banner for checks no baseline key can resolve. The exception drawer
+ * (2a-14c) comes later.
  */
 export function FindingsView({
   projectId,
   canWrite,
+  canManage,
+  isSuperAdmin,
   availability,
 }: {
   projectId: string;
   canWrite: boolean;
+  /** Group Admin or super admin: decides holds and retires scan targets. */
+  canManage: boolean;
+  isSuperAdmin: boolean;
   /** What `/v1/about` said; the list is asked only when it may answer. */
   availability: FindingsAvailability;
 }) {
@@ -79,6 +87,32 @@ export function FindingsView({
         const merged = new URLSearchParams(prev);
         if (id) merged.set(FINDING_PARAM, id);
         else merged.delete(FINDING_PARAM);
+        return merged;
+      },
+      { replace: false },
+    );
+  }
+
+  /** Show a check's holds; from the drawer, which closes. */
+  function showHolds(check: CheckType) {
+    setParams(
+      (prev) => {
+        const merged = new URLSearchParams(prev);
+        merged.set(HOLDS_PARAM, check);
+        merged.delete(FINDING_PARAM);
+        return merged;
+      },
+      { replace: false },
+    );
+  }
+
+  function openCi() {
+    setParams(
+      (prev) => {
+        const merged = new URLSearchParams(prev);
+        merged.set("view", "ci");
+        merged.delete(FINDING_PARAM);
+        merged.delete(HOLDS_PARAM);
         return merged;
       },
       { replace: false },
@@ -118,6 +152,13 @@ export function FindingsView({
     <div className="space-y-4" data-testid="devsecops-findings">
       <p className="text-xs text-muted-foreground">{t("findings.intro")}</p>
       {firstPage ? (
+        <BaselineKeyBanner
+          checks={firstPage.baseline_key_missing_check_types}
+          canManage={canManage}
+          onOpenCi={openCi}
+        />
+      ) : null}
+      {firstPage ? (
         <SecondaryBanner
           page={firstPage}
           shown={filters.include_secondary}
@@ -126,6 +167,15 @@ export function FindingsView({
           }
         />
       ) : null}
+      <HoldsPanel
+        projectId={projectId}
+        canDecide={canManage}
+        isSuperAdmin={isSuperAdmin}
+        defaultCheck={
+          firstPage?.items.find((item) => item.held)?.check_type ??
+          CHECK_TYPES[0]
+        }
+      />
       <Filters filters={filters} onChange={update} />
       {canWrite ? (
         <FindingsBulkBar
@@ -200,6 +250,8 @@ export function FindingsView({
         projectId={projectId}
         findingId={openId}
         canWrite={canWrite}
+        canManage={canManage}
+        onShowHolds={showHolds}
         onClose={() => setOpen(null)}
       />
     </div>
