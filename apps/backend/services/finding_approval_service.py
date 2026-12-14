@@ -554,15 +554,18 @@ class _HoldSubject(_Subject):
         await session.flush()
 
         def release(sync: Any) -> Any:
-            # The judgment lock and the hold row are held (``_lock``).
-            outcome = release_hold(
-                sync,
-                cast(uuid.UUID, row.hold_id),
-                actor_id=actor.id,
-                justification=row.justification,
-                audit=audit,
-                approval_id=row.id,
-            )
+            # The judgment lock and the hold row are held (``_lock``). No
+            # autoflush: the explicit flush above is what writes the decision
+            # first, and nothing else may depend on it happening by chance.
+            with sync.no_autoflush:
+                outcome = release_hold(
+                    sync,
+                    cast(uuid.UUID, row.hold_id),
+                    actor_id=actor.id,
+                    justification=row.justification,
+                    audit=audit,
+                    approval_id=row.id,
+                )
             audit.flush(sync)
             return outcome
 
