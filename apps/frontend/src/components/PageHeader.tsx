@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 BomLens Portal contributors
-import type { HTMLAttributes, ReactNode } from "react";
+import { Fragment, type HTMLAttributes, type ReactNode } from "react";
 
 import { PageTitle, Subtitle } from "@/components/primer/typography";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
@@ -10,50 +10,40 @@ import { cn } from "@/lib/utils";
 type DataAttributes = { [key: `data-${string}`]: string | number | boolean };
 
 /**
- * PageHeader — W12-A canonical page-header pattern.
+ * PageHeader, the one page-header pattern (design-system principle 11, the
+ * BomLens ResultHeader): an `h1`, an optional sentence under it, one meta line
+ * of facts separated by middle dots, and secondary actions on the right. A
+ * screen has at most one primary button, and it is usually not here.
  *
- * Before W12-A every route hand-rolled its own `<header>` + `<h1>` + optional
- * `<p>`, and they drifted: title `text-lg` vs `text-base`, subtitle `text-sm`
- * vs `text-xs`, chrome `bg-card` vs `bg-background`. This component funnels all
- * page headers through one place so the page-title typography and header chrome
- * are identical everywhere, while still supporting the two legitimate
- * archetypes the portal uses:
+ * The meta line is muted small text with tabular numbers. Pass `meta` as an
+ * array and each item becomes one entry with a dot between them ("Projects
+ * 42 · Updated 2 min ago"); pass a single node and it is the whole line. Put
+ * each number in its own node (`<span>{count}</span>`), so the narrow-screen
+ * gate can widen it.
  *
- *   variant="stacked" (default) — taller header (`py-4`) carrying a title and a
- *     muted subtitle. For pages that need an explanatory line (Scans, Admin).
+ * Until DA-1 there were two archetypes: a 48 px `bar` row for five dense
+ * pages and this stacked header for the rest. The bar is gone; those pages
+ * now render the same pattern, with their meta (the Dashboard's "last
+ * updated") on the meta line. The `actions` slot is caller-owned markup, so
+ * harness `data-testid`s on buttons and meta survive.
  *
- *   variant="bar" — slim 48 px row (`var(--layout-header)`), title on the left
- *     and an optional right slot (actions or meta), no subtitle. For dense
- *     pages whose purpose is self-evident (Dashboard, Project list).
- *
- * Chrome is unified to `bg-background` + `border-b`: the off-white canvas with
- * a hairline divider, so the white surfaces (cards, tables) below read as
- * raised — consistent with the token philosophy in `index.css`.
- *
- * The `actions` slot is a generic right-aligned area: it holds buttons
- * (Project list "Register") or meta text (Dashboard "last updated"); the caller
- * keeps full control of its markup and `data-testid`, so existing harness
- * selectors are preserved.
+ * Chrome is `bg-background` + `border-b`: the canvas with a hairline divider.
  */
 export interface PageHeaderProps {
   /** Already-translated page title (rendered as the single H1). */
   title: ReactNode;
-  /** Optional muted subtitle (stacked variant only). */
+  /** Optional muted sentence under the title. */
   description?: ReactNode;
   /**
-   * Optional block rendered under the description (stacked variant only) —
-   * e.g. a "last updated 2m ago" timestamp line with its own test id. Kept
-   * separate from `description` so the caller controls its element + styling
-   * without nesting block content inside the subtitle `<p>`.
+   * The meta line under the title. An array is joined with middle dots;
+   * empty entries (`null`, `false`, `""`) are dropped with their dot.
    */
-  meta?: ReactNode;
-  /** Optional right-aligned slot: action buttons or meta text. */
+  meta?: ReactNode | readonly ReactNode[];
+  /** Optional right-aligned slot for secondary actions. */
   actions?: ReactNode;
-  /** Layout archetype — see component doc. */
-  variant?: "stacked" | "bar";
   /** Class overrides for the `<header>` element. */
   className?: string;
-  /** Test id forwarded to the `<header>` root. */
+  /** Test id forwarded to the `<header>` root; the meta line gets `<id>-meta`. */
   "data-testid"?: string;
   /** Extra props (e.g. `data-testid`) forwarded to the H1 title element. */
   titleProps?: HTMLAttributes<HTMLHeadingElement> & DataAttributes;
@@ -70,12 +60,15 @@ export interface PageHeaderProps {
   documentTitle?: string | null;
 }
 
+function isPresent(node: ReactNode): boolean {
+  return node !== null && node !== undefined && node !== false && node !== "";
+}
+
 export function PageHeader({
   title,
   description,
   meta,
   actions,
-  variant = "stacked",
   className,
   "data-testid": testId,
   titleProps,
@@ -93,23 +86,7 @@ export function PageHeader({
       : documentTitle;
   useDocumentTitle(resolvedTitle);
 
-  if (variant === "bar") {
-    return (
-      <header
-        data-testid={testId}
-        className={cn(
-          "flex shrink-0 items-center justify-between border-b bg-background px-6",
-          className,
-        )}
-        style={{ height: "var(--layout-header)" }}
-      >
-        <PageTitle {...titleProps}>{title}</PageTitle>
-        {actions ? (
-          <div className="flex items-center gap-2">{actions}</div>
-        ) : null}
-      </header>
-    );
-  }
+  const metaItems = (Array.isArray(meta) ? meta : [meta]).filter(isPresent);
 
   return (
     <header
@@ -124,7 +101,19 @@ export function PageHeader({
               {description}
             </Subtitle>
           ) : null}
-          {meta ? <div className="mt-1">{meta}</div> : null}
+          {metaItems.length > 0 ? (
+            <div
+              className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground tabular-nums"
+              data-testid={testId ? `${testId}-meta` : undefined}
+            >
+              {metaItems.map((item, i) => (
+                <Fragment key={i}>
+                  {i > 0 ? <span aria-hidden="true">·</span> : null}
+                  {item}
+                </Fragment>
+              ))}
+            </div>
+          ) : null}
         </div>
         {actions ? (
           <div className="flex shrink-0 items-center gap-2">{actions}</div>

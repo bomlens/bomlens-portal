@@ -212,7 +212,6 @@ export function SearchPage() {
   return (
     <div className="flex min-h-screen flex-col" data-testid="search-page">
       <PageHeader
-        variant="bar"
         title={t("page.title")}
         actions={
           <SaveSearchButton
