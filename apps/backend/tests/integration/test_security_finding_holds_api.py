@@ -255,6 +255,12 @@ async def _set(client: AsyncClient, model: Any, row_id: Any, **values: Any) -> N
         await s.commit()
 
 
+async def _db_now(client: AsyncClient) -> datetime:
+    async with _factory(client)() as s:
+        now: datetime = (await s.execute(sa.select(sa.func.now()))).scalar_one()
+        return now
+
+
 async def _received_at(client: AsyncClient, run_id: uuid.UUID) -> datetime:
     from models import SecurityCheckRun
 
@@ -861,11 +867,21 @@ async def test_retiring_a_target_holds_what_only_it_shows_and_resolves_nothing(
         "the old stack was deleted",
     )
 
-    # Releasing the retirement hold resolves them under its own context.
+    # The person who retired it does not release what the retirement held.
+    by_retirer = _only(await release(client, scene.admin, scene, hold.id))
+    assert (by_retirer["status_code"], by_retirer["error"]) == (403, "target_retirer")
+    assert (await _hold(client, hold.id)).status == "open"
+
+    # Somebody else does: resolved under its own context, at the decision
+    # (by the database's clock), not at the time of the last run that still
+    # showed them, which would backdate the resolution.
+    before = await _db_now(client)
     row = _only(await release(client, scene.admin2, scene, hold.id))
     assert row["resolved_count"] == 3
     gone = [f for f in await _findings(client, scene) if f.rule_id == CHECKOV_RULE]
     assert {(f.status, f.resolution_context) for f in gone} == {("fixed", "unit_retired_hold")}
+    run_time = await _received_at(client, hold.run_id)
+    assert all(f.resolved_at >= before > run_time for f in gone)
 
 
 async def test_a_new_baseline_run_brings_a_retired_target_back(client: AsyncClient) -> None:
@@ -1393,3 +1409,120 @@ async def test_a_secondary_gate_s_hold_takes_no_release_request(
 
     assert response.status_code == 409, response.text
     assert response.json()["type"].endswith("security-finding-secondary-source")
+
+
+# ---------------------------------------------------------------------------
+# Security review follow-ups (2a-10)
+# ---------------------------------------------------------------------------
+
+
+async def test_the_retirer_may_not_agree_to_release_the_retirement_hold(
+    client: AsyncClient,
+) -> None:
+    scene, units = await _two_targets(client)
+    await retire(client, scene.admin, scene, [units["old"].id])
+    [hold] = await _holds(client, scene)
+    request_id = await _open_request(client, scene, hold_id=hold.id)
+    url = f"/v1/transition-approvals/{request_id}/decision"
+
+    by_retirer = await client.post(url, headers=_auth(scene.admin), json={"approve": True})
+    by_other = await client.post(url, headers=_auth(scene.super_admin), json={"approve": True})
+
+    assert by_retirer.status_code == 403, by_retirer.text
+    assert by_retirer.json()["reason"] == "self_decision"
+    assert by_retirer.json()["type"].endswith("security-finding-hold-target-retirer")
+    assert by_other.status_code == 200, by_other.text
+    assert (await _hold(client, hold.id)).status == "released"
+
+
+@pytest.mark.parametrize("field", ["justification", "reason"])
+async def test_blank_padding_does_not_count_toward_the_minimum(
+    client: AsyncClient, field: str
+) -> None:
+    scene, units = await _two_targets(client)
+    padded = "   short   " + " " * 20
+    if field == "justification":
+        response = await decide(
+            client, scene.admin, scene, "dismiss", [uuid.uuid4()], justification=padded
+        )
+    else:
+        response = await client.post(
+            f"{_base(scene)}/targets/retire",
+            headers=_auth(scene.admin),
+            json={"unit_ids": [str(units["old"].id)], "reason": padded},
+        )
+
+    assert response.status_code == 422, response.text
+
+
+async def test_a_decider_who_became_the_designator_while_waiting_is_refused(
+    client: AsyncClient,
+) -> None:
+    """The exclusion is read again under the lock (rule 8, that layer alone):
+    the designation changed while the decision waited."""
+    from models import ProjectSecurityCheckBaselineKey
+    from services.security_check_ingest_service import acquire_judgment_lock_async
+
+    scene, hold_id = await _drop_hold(client, policy=["fixed"])
+    request_id = await _open_request(client, scene, hold_id=hold_id)
+    ready = asyncio.Event()
+
+    async def holder() -> None:
+        async with _factory(client)() as s:
+            await acquire_judgment_lock_async(s, scene.project_id, GATE, timeout_seconds=30)
+            ready.set()
+            await asyncio.sleep(0.6)
+            await s.execute(
+                sa.update(ProjectSecurityCheckBaselineKey)
+                .where(ProjectSecurityCheckBaselineKey.id == scene.designation_id)
+                .values(designated_by_user_id=scene.admin.id)
+            )
+            await s.commit()
+
+    async def decider() -> Response:
+        await ready.wait()
+        return await client.post(
+            f"/v1/transition-approvals/{request_id}/decision",
+            headers=_auth(scene.admin),
+            json={"approve": True},
+        )
+
+    _, response = await asyncio.gather(holder(), decider())
+
+    assert response.status_code == 403, response.text
+    assert response.json()["reason"] == "baseline_key_holder"
+    assert (await _hold(client, hold_id)).status == "open"
+
+
+async def test_a_key_holder_is_refused_without_waiting_for_the_lock(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule 8, the other layer: the check before the lock answers on its own."""
+    from services import finding_approval_service
+    from services.security_check_ingest_service import acquire_judgment_lock_async
+
+    monkeypatch.setattr(
+        finding_approval_service, "security_finding_api_lock_timeout_seconds", lambda: 1
+    )
+    scene, hold_id = await _drop_hold(client, policy=["fixed"])
+    request_id = await _open_request(client, scene, hold_id=hold_id)
+    ready = asyncio.Event()
+
+    async def holder() -> None:
+        async with _factory(client)() as s:
+            await acquire_judgment_lock_async(s, scene.project_id, GATE, timeout_seconds=30)
+            ready.set()
+            await asyncio.sleep(1.6)
+            await s.rollback()
+
+    async def decider() -> Response:
+        await ready.wait()
+        return await client.post(
+            f"/v1/transition-approvals/{request_id}/decision",
+            headers=_auth(scene.designator),
+            json={"approve": True},
+        )
+
+    _, response = await asyncio.gather(holder(), decider())
+
+    assert response.status_code == 403, response.text

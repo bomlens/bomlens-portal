@@ -324,7 +324,8 @@ is waiting, and `designator_known` (see below).
 
 `POST .../holds:release` records the held resolutions, and
 `POST .../holds:dismiss` keeps the findings open. Both take up to 50
-`hold_ids` and a `justification` of at least 10 characters, need the Group
+`hold_ids` and a `justification` of at least 10 characters (blanks at
+either end do not count), need the Group
 Admin role, and answer every hold in request order with its own
 `status_code`, `error` and `hold_status`, as the bulk status change does.
 
@@ -332,7 +333,10 @@ A release resolves each held finding as the run that opened the hold would
 have: at that run's receipt time (`run_received_at`), not at the time of the
 release, and with a `resolution_context` that names the hold reason
 (`drop_hold`, `tool_version_changed`, `rules_listing_hold`,
-`unit_retired_hold` or `initial_calc`). A finding that another active scan
+`unit_retired_hold` or `initial_calc`). A retired scan target's hold is the
+exception: its run is the last one that still reported the findings, so they
+resolve at the time of the release, and `unit_retired_hold` resolutions are
+left out of mean time to remediate. A finding that another active scan
 target of the check still reports leaves the hold without resolving. A
 finding a person closed keeps its status and gets the resolution time only.
 If a later baseline run reports a released finding again, it reopens as
@@ -346,7 +350,10 @@ baseline upload key behind the hold's run, and not the person who made that
 key (`error` `baseline_key_holder`, 403). When the designation no longer says
 who designated it, because the key was removed with its designation or the
 account was deleted, only a super admin who did not make the key may release
-(`designator_unknown`, 403). Dismissing has no such limit, because it
+(`designator_unknown`, 403). The person who retired a scan target by hand does
+not release the hold that retirement opened (`target_retirer`, 403; on
+`/v1/transition-approvals` the decision gets 403 with `reason`
+`self_decision` and the problem type `security-finding-hold-target-retirer`). Dismissing has no such limit, because it
 resolves nothing.
 
 The other answers per hold are 404 `not_found` (not a hold of this project's
@@ -382,7 +389,8 @@ waiting `SECURITY_CHECK_TARGET_RETIRE_DAYS` without a baseline run. It takes
 up to 50 `unit_ids` (`unit_id` in a finding's `units`, or a hold's `unit`) and
 a `reason` of 10 to 500 characters, and needs the Group Admin role. Retiring
 resolves nothing: findings that only the retired targets still report are
-held with reason `unit_retired`, for a Group Admin to release or dismiss. A
+held with reason `unit_retired`, for another Group Admin to release or
+dismiss. A
 later baseline run of a target brings it back. A target that is not in this
 check gets 404, and one that is already retired gets 409 with `reason`
 `unit_retired`; either way nothing is retired.

@@ -757,8 +757,8 @@ def reject_pending_hold_approvals(
     applied nothing. There is no ``cancelled`` state: the row becomes
     ``rejected`` with nobody as the decider and ``note`` as the reason. A
     request being approved while it releases its hold is not among them: the
-    decision is flushed (``approved``) before the release runs, by the
-    autoflush of the release's first ORM statement. One audit row each (the
+    approval flushes its decision (``approved``) before the release runs. One
+    audit row each (the
     update is a Core statement, which the listener does not see).
     """
     if not hold_ids:
@@ -956,9 +956,7 @@ def write_finding_transitions(
         )
     written = 0
     for batch in _chunks(rows):
-        returned = len(
-            session.execute(_transition_statement(project_id, check_type, batch)).all()
-        )
+        returned = len(session.execute(_transition_statement(project_id, check_type, batch)).all())
         if returned != len(batch):
             raise RuntimeError(
                 f"security finding state changed under the judgment lock "

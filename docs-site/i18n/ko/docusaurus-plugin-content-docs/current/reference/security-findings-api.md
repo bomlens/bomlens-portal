@@ -299,14 +299,16 @@ null)는 `reason`이 `no_status`인 409를 받습니다. 흐름이 허용하지 
 ### 해제와 기각 {#holds-decide}
 
 `POST .../holds:release`는 보류된 해결을 기록하고, `POST .../holds:dismiss`는 결과를
-열린 채로 둡니다. 둘 다 `hold_ids`를 최대 50개, 10자 이상의 `justification`을 받고,
+열린 채로 둡니다. 둘 다 `hold_ids`를 최대 50개, 앞뒤 공백을 빼고 10자 이상인 `justification`을 받고,
 Group Admin 역할이 필요합니다. 응답은 일괄 상태 변경처럼 요청 순서대로 보류마다
 `status_code`, `error`, `hold_status`를 담습니다.
 
 해제는 보류를 만든 실행이 해결했을 방식 그대로 결과를 해결합니다. 해결 시각은 해제한
 시각이 아니라 그 실행의 수신 시각(`run_received_at`)이고, `resolution_context`에는
 보류 이유가 담깁니다(`drop_hold`, `tool_version_changed`, `rules_listing_hold`,
-`unit_retired_hold`, `initial_calc`). 같은 검사의 다른 활성 검사 대상이 아직 보고하는
+`unit_retired_hold`, `initial_calc`). 폐기된 검사 대상의 보류는 예외입니다. 그
+실행은 결과를 마지막으로 보고한 실행이므로 결과는 해제한 시각에 해결되고,
+`unit_retired_hold` 해결은 평균 해결 시간 계산에서 뺍니다. 같은 검사의 다른 활성 검사 대상이 아직 보고하는
 결과는 보류에서 빠지지만 해결되지는 않습니다. 사람이 닫은 결과는 상태를 그대로 두고
 해결 시각만 기록합니다. 해제한 결과를 이후 근거 실행이 다시 보고하면 평소처럼 다시
 열립니다.
@@ -318,6 +320,9 @@ Group Admin 역할이 필요합니다. 응답은 일괄 상태 변경처럼 요�
 사람과 그 키를 만든 사람은 해제할 수 없습니다(`error` `baseline_key_holder`, 403).
 키가 지정과 함께 삭제되었거나 지정한 사람의 계정이 삭제되어 누가 지정했는지 알 수
 없으면, 키를 만들지 않은 슈퍼 관리자만 해제할 수 있습니다(`designator_unknown`, 403).
+검사 대상을 직접 폐기한 사람은 그 폐기가 연 보류를 해제할 수 없습니다(`target_retirer`,
+403. `/v1/transition-approvals`에서 결정하면 `reason`이 `self_decision`이고 문제 유형이
+`security-finding-hold-target-retirer`인 403을 받습니다).
 기각은 아무것도 해결하지 않으므로 이런 제한이 없습니다.
 
 보류마다 받을 수 있는 다른 응답은 404 `not_found`(이 프로젝트 검사의 보류가 아님)와,
@@ -351,7 +356,8 @@ Group Admin 역할이 필요합니다. 응답은 일괄 상태 변경처럼 요�
 지나기를 기다리지 않고 그 검사의 검사 대상을 바로 폐기합니다. `unit_ids`를 최대
 50개(결과의 `units`에 있는 `unit_id`나 보류의 `unit`)와 10~500자의 `reason`을 받고,
 Group Admin 역할이 필요합니다. 폐기는 아무것도 해결하지 않습니다. 폐기한 대상만 아직
-보고하던 결과는 `unit_retired` 이유로 보류되어 Group Admin이 해제하거나 기각합니다.
+보고하던 결과는 `unit_retired` 이유로 보류되어 폐기한 사람이 아닌 Group Admin이
+해제하거나 기각합니다.
 이후 그 대상의 근거 실행이 오면 대상은 다시 활성이 됩니다. 이 검사에 없는 대상은
 404, 이미 폐기된 대상은 `reason`이 `unit_retired`인 409를 받고, 어느 경우든 아무
 대상도 폐기하지 않습니다.

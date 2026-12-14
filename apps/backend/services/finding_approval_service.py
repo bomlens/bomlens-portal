@@ -166,6 +166,14 @@ class ApprovalKeyHolder(ApprovalForbidden):
     """The caller designated or made the baseline key behind this hold (contract 4.5)."""
 
 
+class ApprovalTargetRetirer(ApprovalForbidden):
+    """The caller retired the scan target whose hold this is (unit 2a-10).
+
+    Answered with the ``self_decision`` token (deciding on one's own act) and
+    a problem type of its own, so the client vocabulary stays as it is.
+    """
+
+
 class ApprovalSubjectBusy(TransitionApprovalError):
     """The judgment lock was not free in time; an upload is being judged."""
 
@@ -481,6 +489,7 @@ class _HoldSubject(_Subject):
     ) -> None:
         from services.security_finding_holds import (
             REFUSAL_KEY_HOLDER,
+            REFUSAL_TARGET_RETIRER,
             key_holders,
             release_refusal,
         )
@@ -499,6 +508,11 @@ class _HoldSubject(_Subject):
             if holders is not None
             else "designator_unknown"
         )
+        if refusal == REFUSAL_TARGET_RETIRER:
+            raise ApprovalTargetRetirer(
+                "the person who retired the scan target behind this hold cannot agree "
+                "to release it"
+            )
         if refusal == REFUSAL_KEY_HOLDER:
             raise ApprovalKeyHolder(
                 "the person who designated or made the baseline key behind this hold "
@@ -535,11 +549,12 @@ class _HoldSubject(_Subject):
         from services.security_finding_ingest import AuditBatch
 
         audit = AuditBatch.for_request(scope.group_id, actor.id)
+        # The request being approved is written as approved before the
+        # release closes the hold, so closing it does not close the request too.
+        await session.flush()
 
         def release(sync: Any) -> Any:
-            # The judgment lock and the hold row are held (``_lock``). The
-            # request being approved is flushed as approved by the first ORM
-            # statement, so closing the hold does not close it as well.
+            # The judgment lock and the hold row are held (``_lock``).
             outcome = release_hold(
                 sync,
                 cast(uuid.UUID, row.hold_id),
@@ -949,6 +964,10 @@ async def decide_approval(
     try:
         subject = await _lock(session, scope, subject_rules.model)
         scope, archived = await _rescope_under_lock(session, actor, scope, permitted)
+        # Again under the lock: who the kind excludes is read from rows (a
+        # hold's key designation, its target's retirement) that may have
+        # changed while the decision waited, as the direct release reads them.
+        await subject_rules.check_decider(session, actor, scope)
         locked = (
             await session.execute(
                 select(TransitionApproval)

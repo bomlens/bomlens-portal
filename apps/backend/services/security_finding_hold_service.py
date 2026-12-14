@@ -241,6 +241,9 @@ _REFUSAL_DETAIL = {
     holds.REFUSAL_KEY_HOLDER: (
         "the person who designated or made the baseline key behind this hold cannot release it"
     ),
+    holds.REFUSAL_TARGET_RETIRER: (
+        "you retired the scan target behind this hold; somebody else releases it"
+    ),
     holds.REFUSAL_DESIGNATOR_UNKNOWN: (
         "the baseline key designation behind this hold no longer names who designated it; "
         "only a super admin who did not make the key may release it"

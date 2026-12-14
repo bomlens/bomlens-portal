@@ -10,7 +10,8 @@ approval applies a release the same way; retention runs
 
 Release. The held resolutions are recorded as the run that opened the hold
 would have recorded them (:func:`services.security_finding_judgment.
-judge_hold_release`): at that run's ``received_at``, under the hold reason's
+judge_hold_release`): at that run's ``received_at`` (a retired scan target's
+hold: at the decision, :func:`_resolution_time`), under the hold reason's
 resolution context, only for findings no other active unit still shows. The
 targets leave the hold as ``absent`` in its unit. A finding with its own open
 status request stays in the hold (plan revision 1, R7: one open request per
@@ -41,6 +42,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import exists, func, select, update
@@ -76,6 +78,7 @@ HOLD_DECIDED_NOTE = "closed without a decision: the hold was released or dismiss
 #: Refusal tokens of :func:`release_refusal`.
 REFUSAL_KEY_HOLDER = "baseline_key_holder"
 REFUSAL_DESIGNATOR_UNKNOWN = "designator_unknown"
+REFUSAL_TARGET_RETIRER = "target_retirer"
 
 
 # ---------------------------------------------------------------------------
@@ -92,6 +95,9 @@ class KeyHolders:
     designator_id: uuid.UUID | None
     #: NULL when the key's maker is not known (a key made before 0096).
     minter_id: uuid.UUID | None
+    #: For a retired scan target's hold: the person who retired the target
+    #: by hand (``retired_kind = 'manual'``), while it stays retired.
+    retirer_id: uuid.UUID | None = None
 
     @property
     def designator_known(self) -> bool:
@@ -103,24 +109,34 @@ def key_holders(session: Session, hold_ids: list[uuid.UUID]) -> dict[uuid.UUID, 
     if not hold_ids:
         return {}
     key = ProjectSecurityCheckBaselineKey
+    hold, unit = SecurityFindingHold, SecurityCheckUnit
     rows = session.execute(
         select(
-            SecurityFindingHold.id,
+            hold.id,
             key.id,
             key.designated_by_user_id,
             key.key_minted_by_user_id,
+            hold.reason,
+            unit.retired_kind,
+            unit.retired_by_user_id,
         )
-        .join(SecurityCheckRun, SecurityCheckRun.id == SecurityFindingHold.run_id)
+        .join(SecurityCheckRun, SecurityCheckRun.id == hold.run_id)
+        .join(unit, unit.id == hold.unit_id)
         .outerjoin(key, key.id == SecurityCheckRun.baseline_designation_id)
-        .where(SecurityFindingHold.id.in_(hold_ids))
+        .where(hold.id.in_(hold_ids))
     ).all()
     return {
         hold_id: KeyHolders(
             designation_found=designation_id is not None,
             designator_id=designator,
             minter_id=minter,
+            retirer_id=(
+                retired_by
+                if reason == judgment.HOLD_UNIT_RETIRED and retired_kind == "manual"
+                else None
+            ),
         )
-        for hold_id, designation_id, designator, minter in rows
+        for hold_id, designation_id, designator, minter, reason, retired_kind, retired_by in rows
     }
 
 
@@ -134,13 +150,18 @@ def release_refusal(holders: KeyHolders, actor_id: uuid.UUID, *, super_admin: bo
     release, and still not the key's maker when that is known (unit 2a-10;
     the plan's proposal, decision recorded in the PR). A key whose maker is
     unknown excludes the designator only, as contract 4.5 allows.
+
+    Separation of duties for a retired scan target: the person who retired
+    it by hand does not also release the hold the retirement opened, or one
+    person could retire a target and resolve what only it still showed.
     """
     if not holders.designator_known:
         if not super_admin or actor_id == holders.minter_id:
             return REFUSAL_DESIGNATOR_UNKNOWN
-        return None
-    if actor_id in (holders.designator_id, holders.minter_id):
+    elif actor_id in (holders.designator_id, holders.minter_id):
         return REFUSAL_KEY_HOLDER
+    if holders.retirer_id is not None and actor_id == holders.retirer_id:
+        return REFUSAL_TARGET_RETIRER
     return None
 
 
@@ -324,9 +345,7 @@ def release_hold(
     if releasing:
         finding_ids = [finding_id for _, finding_id in releasing]
         _move_targets(session, [t for t, _ in releasing], hold.id, judgment.STATE_ABSENT)
-        received_at = session.execute(
-            select(SecurityCheckRun.received_at).where(SecurityCheckRun.id == hold.run_id)
-        ).scalar_one()
+        resolved_at = _resolution_time(session, hold)
         findings = _finding_rows(
             session,
             hold.project_id,
@@ -336,7 +355,7 @@ def release_hold(
         )
         transitions = judgment.judge_hold_release(
             finding_ids=finding_ids,
-            resolved_at=received_at,
+            resolved_at=resolved_at,
             context=HOLD_REASON_RESOLUTION_CONTEXT[hold.reason],
             findings=findings,
             blocked=_shown_elsewhere(session, hold, finding_ids),
@@ -389,6 +408,26 @@ def release_hold(
         extra=counts,
     )
     return result
+
+
+def _resolution_time(session: Session, hold: SecurityFindingHold) -> datetime:
+    """When a released hold's findings resolve.
+
+    The run's receipt for a hold on what a run reported (a drop, a tool
+    version change, a rule list, the first calculation): the resolution
+    belongs to the run's place in the order (R3). A retired scan target's hold
+    has no run that saw the findings go: its run is the last one that still
+    showed them, so its time would backdate the resolution. It resolves when
+    the person decides, by the database's clock, and the context
+    (``unit_retired_hold``) keeps it out of mean time to remediate.
+    """
+    if hold.reason == judgment.HOLD_UNIT_RETIRED:
+        now: datetime = session.execute(select(func.now())).scalar_one()
+        return now
+    received: datetime = session.execute(
+        select(SecurityCheckRun.received_at).where(SecurityCheckRun.id == hold.run_id)
+    ).scalar_one()
+    return received
 
 
 def _shown_elsewhere(
@@ -495,6 +534,7 @@ __all__ = [
     "HOLD_DECIDED_NOTE",
     "REFUSAL_DESIGNATOR_UNKNOWN",
     "REFUSAL_KEY_HOLDER",
+    "REFUSAL_TARGET_RETIRER",
     "HoldNotOpen",
     "KeyHolders",
     "ReleaseResult",

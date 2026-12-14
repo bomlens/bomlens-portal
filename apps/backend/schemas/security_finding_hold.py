@@ -16,7 +16,7 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from schemas.security_finding_read import HoldReason
 
@@ -32,6 +32,12 @@ REASON_MIN = 10
 REASON_MAX = 4000
 #: ``security_check_units.retired_reason`` is ``varchar(500)``.
 RETIRE_REASON_MAX = 500
+
+
+def _stripped(value: object) -> object:
+    """Strip before the length is checked, so blanks do not count toward the
+    minimum (422), as the finding workflow counts a justification."""
+    return value.strip() if isinstance(value, str) else value
 
 
 class HoldUnit(BaseModel):
@@ -132,6 +138,8 @@ class SecurityFindingHoldDecision(BaseModel):
         description="Recorded on the hold's audit row and on each resolution it records.",
     )
 
+    _strip_justification = field_validator("justification", mode="before")(_stripped)
+
 
 class SecurityFindingHoldResult(BaseModel):
     hold_id: uuid.UUID
@@ -140,7 +148,8 @@ class SecurityFindingHoldResult(BaseModel):
     error: str | None = Field(
         default=None,
         description=(
-            "`not_found`, `designator_unknown`, `baseline_key_holder`, `hold_closed`, "
+            "`not_found`, `designator_unknown`, `baseline_key_holder`, `target_retirer`, "
+            "`hold_closed`, "
             "`secondary_source`, `approval_required` or `findings_have_open_requests`."
         ),
     )
@@ -194,6 +203,8 @@ class ScanTargetRetirement(BaseModel):
         description="Verdict units (`unit_id` in a finding's `units`, or a hold's `unit`).",
     )
     reason: str = Field(min_length=REASON_MIN, max_length=RETIRE_REASON_MAX)
+
+    _strip_reason = field_validator("reason", mode="before")(_stripped)
 
 
 class RetiredScanTarget(BaseModel):

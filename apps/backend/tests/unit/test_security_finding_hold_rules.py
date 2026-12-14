@@ -8,9 +8,11 @@ import uuid
 
 import pytest
 
+from models.security_finding_vocab import RESOLUTION_CONTEXTS_EXCLUDED_FROM_MTTR
 from services.security_finding_holds import (
     REFUSAL_DESIGNATOR_UNKNOWN,
     REFUSAL_KEY_HOLDER,
+    REFUSAL_TARGET_RETIRER,
     KeyHolders,
     release_refusal,
 )
@@ -23,6 +25,13 @@ KNOWN = KeyHolders(designation_found=True, designator_id=DESIGNATOR, minter_id=M
 MAKER_UNKNOWN = KeyHolders(designation_found=True, designator_id=DESIGNATOR, minter_id=None)
 DESIGNATOR_GONE = KeyHolders(designation_found=True, designator_id=None, minter_id=MINTER)
 DESIGNATION_GONE = KeyHolders(designation_found=False, designator_id=None, minter_id=None)
+RETIRER = uuid.UUID(int=4)
+RETIRED = KeyHolders(
+    designation_found=True, designator_id=DESIGNATOR, minter_id=MINTER, retirer_id=RETIRER
+)
+RETIRED_UNKNOWN = KeyHolders(
+    designation_found=False, designator_id=None, minter_id=None, retirer_id=RETIRER
+)
 
 
 @pytest.mark.parametrize(
@@ -45,6 +54,14 @@ DESIGNATION_GONE = KeyHolders(designation_found=False, designator_id=None, minte
         (DESIGNATOR_GONE, MINTER, True, REFUSAL_DESIGNATOR_UNKNOWN),
         (DESIGNATION_GONE, OTHER, False, REFUSAL_DESIGNATOR_UNKNOWN),
         (DESIGNATION_GONE, OTHER, True, None),
+        # Whoever retired the scan target by hand does not release its hold,
+        # a super admin included.
+        (RETIRED, RETIRER, False, REFUSAL_TARGET_RETIRER),
+        (RETIRED, RETIRER, True, REFUSAL_TARGET_RETIRER),
+        (RETIRED, OTHER, False, None),
+        (RETIRED, DESIGNATOR, False, REFUSAL_KEY_HOLDER),
+        (RETIRED_UNKNOWN, RETIRER, True, REFUSAL_TARGET_RETIRER),
+        (RETIRED_UNKNOWN, OTHER, True, None),
     ],
 )
 def test_release_refusal(
@@ -57,3 +74,8 @@ def test_a_designation_without_a_designator_is_not_known() -> None:
     assert KNOWN.designator_known
     assert not DESIGNATOR_GONE.designator_known
     assert not DESIGNATION_GONE.designator_known
+
+
+def test_a_retired_target_s_release_is_left_out_of_mean_time_to_remediate() -> None:
+    """It resolves at the decision, not when the fix happened."""
+    assert "unit_retired_hold" in RESOLUTION_CONTEXTS_EXCLUDED_FROM_MTTR

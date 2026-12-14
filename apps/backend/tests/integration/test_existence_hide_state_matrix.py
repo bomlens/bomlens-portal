@@ -81,6 +81,11 @@ reach a state-derived 409:
                                           (not FindingSecondarySource /
                                           ApprovalSecondarySource / the
                                           per-hold ``secondary_source`` row)
+  - hold release × the caller retired the scan target by hand (2a-10)
+                                       → ProjectNotVisible (stranger) /
+                                          RoleInsufficient (developer)
+                                          (not the per-hold ``target_retirer``
+                                          row)
   - hold release and dismissal, scan target retirement (2a-10)
                       × archived project, closed hold, retired target
                                        → ProjectNotVisible (stranger) /
@@ -1955,3 +1960,74 @@ async def test_a_secondary_gate_s_hold_release_hides_the_state_from_strangers(
     root = await make_user(db_session, is_superuser=True)
     [row] = await attempt(await principal_loaded_from_db(db_session, user=root))
     assert (row.status_code, row.error) == (409, "secondary_source")
+
+
+async def test_a_retirer_s_release_refusal_stays_behind_the_permission_gate(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A super admin retires the target, so the designator rule lets them
+    reach the hold; the retirer rule then refuses (403 row). Strangers and
+    developers hear the project's 404 and the role's 403 first."""
+    from sqlalchemy import select
+
+    from models import SecurityFindingHold, SecurityFindingTarget
+    from services import security_check_project_errors as errors
+    from services import security_finding_hold_service as hold_service
+
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    _team, actors, ids = await _subjects(db_session, closed=False)
+    hold = await db_session.get(SecurityFindingHold, ids["hold"])
+    assert hold is not None
+    project_id, unit_id = hold.project_id, hold.unit_id
+    # Give the unit a present target and a current run so retiring holds it.
+    from sqlalchemy import update
+
+    from models import SecurityCheckUnit
+
+    await db_session.execute(
+        update(SecurityCheckUnit)
+        .where(SecurityCheckUnit.id == unit_id)
+        .values(current_run_id=hold.run_id)
+    )
+    db_session.add(
+        SecurityFindingTarget(
+            finding_id=ids["security_finding"],
+            unit_id=unit_id,
+            project_id=project_id,
+            check_type="sast",
+            state="present",
+        )
+    )
+    await db_session.commit()
+    root = await principal_loaded_from_db(
+        db_session, user=await make_user(db_session, is_superuser=True)
+    )
+    await hold_service.retire_targets(
+        db_session, root, project_id, "sast", unit_ids=[unit_id], reason="the stack was removed"
+    )
+    retirement = (
+        await db_session.execute(
+            select(SecurityFindingHold.id).where(
+                SecurityFindingHold.unit_id == unit_id,
+                SecurityFindingHold.reason == "unit_retired",
+            )
+        )
+    ).scalar_one()
+
+    async def attempt(actor: CurrentUser) -> Any:
+        return await hold_service.decide_holds(
+            db_session,
+            actor,
+            project_id,
+            "sast",
+            action="release",
+            hold_ids=[retirement],
+            justification="the reason a reviewer can judge",
+        )
+
+    with pytest.raises(errors.ProjectNotVisible):
+        await attempt(actors["stranger"])
+    with pytest.raises(errors.RoleInsufficient):
+        await attempt(actors["developer"])
+    [row] = await attempt(root)
+    assert (row.status_code, row.error) == (403, "target_retirer")

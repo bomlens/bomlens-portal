@@ -44,6 +44,7 @@ from services.finding_approval_service import (
     ApprovalSecondarySource,
     ApprovalSubjectBusy,
     ApprovalSubjectState,
+    ApprovalTargetRetirer,
     ApprovalView,
     decide_approval,
     list_pending,
@@ -79,6 +80,7 @@ _STATUS_FOR: dict[type[Exception], int] = {
     ApprovalKeyHolder: status.HTTP_403_FORBIDDEN,
     ApprovalSubjectState: status.HTTP_409_CONFLICT,
     ApprovalSecondarySource: status.HTTP_409_CONFLICT,
+    ApprovalTargetRetirer: status.HTTP_403_FORBIDDEN,
     ApprovalNoteRequired: status.HTTP_422_UNPROCESSABLE_CONTENT,
     ApprovalSubjectBusy: status.HTTP_503_SERVICE_UNAVAILABLE,
     ApprovalApplyUnavailable: status.HTTP_501_NOT_IMPLEMENTED,
@@ -119,6 +121,15 @@ _REASON_FOR: dict[type[Exception], str] = {
 }
 
 
+#: Refusals of unit 2a-10 that the client already has a sentence for: the
+#: problem type that says which, and the existing token. Keeps one token per
+#: exception in ``_REASON_FOR`` and the shared vocabulary unchanged.
+_VARIANTS: dict[type[Exception], tuple[str, str]] = {
+    ApprovalSecondarySource: ("security-finding-secondary-source", "subject_state"),
+    ApprovalTargetRetirer: ("security-finding-hold-target-retirer", "self_decision"),
+}
+
+
 def _problem_for(request: Request, exc: Exception) -> Response:
     """Render a domain failure as Problem Details.
 
@@ -154,11 +165,9 @@ def _problem_for(request: Request, exc: Exception) -> Response:
         )
     code = _STATUS_FOR.get(type(exc), status.HTTP_409_CONFLICT)
     title = _TITLE_FOR.get(code, "Conflict")
-    type_ = (
-        PROBLEM_BASE + "security-finding-secondary-source"
-        if isinstance(exc, ApprovalSecondarySource)
-        else "about:blank"
-    )
+    # Refusals that reuse a client token and say which with a problem type.
+    variant = next((item for kind, item in _VARIANTS.items() if isinstance(exc, kind)), None)
+    type_ = PROBLEM_BASE + variant[0] if variant is not None else "about:blank"
     response = problem_response(
         status_code=code,
         title=title,
@@ -168,10 +177,7 @@ def _problem_for(request: Request, exc: Exception) -> Response:
         # Exact type, not isinstance: ApprovalSelfDecision subclasses
         # ApprovalForbidden, and walking the hierarchy would label it with the
         # parent's token and lose the distinction this exists for.
-        reason=_REASON_FOR.get(type(exc))
-        # A kind of subject_state: the client's vocabulary stays as it is and
-        # the problem type says which (unit 2a-10).
-        or ("subject_state" if isinstance(exc, ApprovalSecondarySource) else "conflict"),
+        reason=_REASON_FOR.get(type(exc)) or (variant[1] if variant is not None else "conflict"),
     )
     if isinstance(exc, ApprovalSubjectBusy):
         response.headers["Retry-After"] = str(_BUSY_RETRY_AFTER_SECONDS)
