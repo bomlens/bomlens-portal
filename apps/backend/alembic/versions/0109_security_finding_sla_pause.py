@@ -55,13 +55,6 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 _FINDINGS = "security_findings"
-_CHECKS = (
-    ("ck_security_findings_sla_paused_days", "sla_paused_days >= 0"),
-    (
-        "ck_security_findings_sla_paused_until",
-        "(sla_paused_on IS NULL) = (sla_paused_until IS NULL)",
-    ),
-)
 
 
 def upgrade() -> None:
@@ -71,9 +64,21 @@ def upgrade() -> None:
         _FINDINGS,
         sa.Column("sla_paused_days", sa.Integer(), nullable=False, server_default=sa.text("0")),
     )
-    for name, condition in _CHECKS:
-        op.execute(f"ALTER TABLE {_FINDINGS} ADD CONSTRAINT {name} CHECK ({condition}) NOT VALID")
-        op.execute(f"ALTER TABLE {_FINDINGS} VALIDATE CONSTRAINT {name}")
+    # Literal statements: the SAST gate refuses formatted SQL in migrations.
+    op.execute(
+        "ALTER TABLE security_findings ADD CONSTRAINT ck_security_findings_sla_paused_days "
+        "CHECK (sla_paused_days >= 0) NOT VALID"
+    )
+    op.execute(
+        "ALTER TABLE security_findings VALIDATE CONSTRAINT ck_security_findings_sla_paused_days"
+    )
+    op.execute(
+        "ALTER TABLE security_findings ADD CONSTRAINT ck_security_findings_sla_paused_until "
+        "CHECK ((sla_paused_on IS NULL) = (sla_paused_until IS NULL)) NOT VALID"
+    )
+    op.execute(
+        "ALTER TABLE security_findings VALIDATE CONSTRAINT ck_security_findings_sla_paused_until"
+    )
 
 
 def downgrade() -> None:
