@@ -1478,7 +1478,8 @@ async def _expired_path_exception(client: AsyncClient, scene: Scene) -> dict[str
         expires_on=_today() - timedelta(days=1),
         requested_at=datetime.now(tz=UTC) - timedelta(days=2),
     )
-    return exception
+    found: dict[str, Any] = exception
+    return found
 
 
 async def test_the_expiry_sweep_waits_for_judgment_locks_holding_no_row(client, states_on) -> None:
