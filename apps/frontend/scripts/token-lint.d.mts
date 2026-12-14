@@ -61,3 +61,17 @@ export function primerBypasses(
   code: string,
   relPath: string,
 ): Array<{ line: number; text: string }>;
+
+/** Design rule violations per file and rule (`design-lint-rules.mjs`). */
+export function designScan(
+  root?: string,
+  frontendRoot?: string,
+): {
+  counts: Record<string, Record<string, number>>;
+  findings: Array<{ file: string; line: number; rule: string }>;
+};
+
+/** `{file: {rule: n}}` to `{"file :: rule": n}`, the shape `diff` takes. */
+export function flattenDesignCounts(
+  counts: Record<string, Record<string, number>>,
+): Record<string, number>;

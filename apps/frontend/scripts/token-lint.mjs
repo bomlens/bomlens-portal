@@ -38,10 +38,13 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { lintLine } from "./design-lint-rules.mjs";
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FRONTEND_ROOT = path.join(__dirname, "..");
 const SRC_ROOT = path.join(FRONTEND_ROOT, "src");
 const BASELINE_PATH = path.join(__dirname, "token-lint-baseline.json");
+const DESIGN_BASELINE_PATH = path.join(__dirname, "design-lint-baseline.json");
 
 /**
  * Tailwind palette families that carry colour. Semantic scales the design
@@ -287,8 +290,99 @@ export function diff(counts, baseline) {
   };
 }
 
+/**
+ * Design rule violations (design-lint-rules.mjs) per file and rule, in
+ * .ts and .tsx files. Stylesheets define the tokens these rules guard, and
+ * test files assert on the classes by nature.
+ *
+ * @returns {{counts: Record<string, Record<string, number>>, findings: Array<{file: string, line: number, rule: string}>}}
+ */
+export function designScan(root = SRC_ROOT, frontendRoot = FRONTEND_ROOT) {
+  const counts = {};
+  const findings = [];
+  for (const absolute of walk(root)) {
+    if (!/\.tsx?$/.test(absolute)) continue;
+    const rel = path.relative(frontendRoot, absolute).split(path.sep).join("/");
+    if (/\.(test|spec)\.tsx?$/.test(rel)) continue;
+    const raw = fs.readFileSync(absolute, "utf8");
+    const rawLines = raw.split("\n");
+    stripComments(raw)
+      .split("\n")
+      .forEach((code, index) => {
+        for (const rule of lintLine(code, rel, rawLines[index])) {
+          counts[rel] ??= {};
+          counts[rel][rule] = (counts[rel][rule] ?? 0) + 1;
+          findings.push({ file: rel, line: index + 1, rule });
+        }
+      });
+  }
+  return { counts, findings };
+}
+
+/** Flatten `{file: {rule: n}}` to `{"file :: rule": n}` so `diff` applies unchanged. */
+export function flattenDesignCounts(counts) {
+  const out = {};
+  for (const [file, rules] of Object.entries(counts)) {
+    for (const [rule, n] of Object.entries(rules)) out[`${file} :: ${rule}`] = n;
+  }
+  return out;
+}
+
+function sortedDesignCounts(counts) {
+  return Object.fromEntries(
+    Object.keys(counts)
+      .sort((a, b) => a.localeCompare(b))
+      .map((file) => [
+        file,
+        Object.fromEntries(Object.entries(counts[file]).sort(([a], [b]) => a.localeCompare(b))),
+      ]),
+  );
+}
+
+/** The design ratchet: same rules as the token one, keyed by file and rule. */
+function checkDesign(update) {
+  const { counts, findings } = designScan();
+  if (update) {
+    fs.writeFileSync(DESIGN_BASELINE_PATH, `${JSON.stringify(sortedDesignCounts(counts), null, 2)}\n`);
+    const total = Object.values(flattenDesignCounts(counts)).reduce((a, b) => a + b, 0);
+    console.log(`design-lint: baseline updated, ${total} known violations`);
+    return 0;
+  }
+  if (!fs.existsSync(DESIGN_BASELINE_PATH)) {
+    console.error("design-lint: no baseline found. Run `node scripts/token-lint.mjs --update` once and commit it.");
+    return 1;
+  }
+  const baseline = flattenDesignCounts(JSON.parse(fs.readFileSync(DESIGN_BASELINE_PATH, "utf8")));
+  const result = diff(flattenDesignCounts(counts), baseline);
+  if (result.ok) {
+    console.log(`design-lint: OK, ${result.total} known violations, none added (budget ${result.baselineTotal}).`);
+    return 0;
+  }
+  const where = (key) => {
+    const [file, rule] = key.split(" :: ");
+    return findings.filter((f) => f.file === file && f.rule === rule);
+  };
+  for (const { file: key } of [...result.added, ...result.grew]) {
+    console.error(`\ndesign-lint: new violation of "${key.split(" :: ")[1]}"`);
+    for (const f of where(key)) console.error(`  ${f.file}:${f.line}`);
+  }
+  if (result.shrank.length > 0) {
+    console.error("\ndesign-lint: violations DECREASED. Commit the lowered baseline:");
+    console.error("              node scripts/token-lint.mjs --update\n");
+    for (const { file: key, count, budget } of result.shrank) console.error(`  ${key}  ${budget} -> ${count}`);
+  }
+  console.error("\nSee docs-site/docs/reference/design-system.md#composition-principles.\n");
+  return 1;
+}
+
 function main() {
   const update = process.argv.includes("--update");
+  const tokenStatus = checkTokens(update);
+  const designStatus = checkDesign(update);
+  return tokenStatus || designStatus;
+}
+
+function checkTokens(update) {
   const { counts, findings } = scan();
 
   if (update) {

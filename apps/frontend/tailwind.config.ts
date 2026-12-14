@@ -24,10 +24,12 @@ import animate from "tailwindcss-animate";
  * populated in W11 — v2.5+ trail. Components should NOT use `dark:` here.
  */
 /**
- * Wrap each `--risk-*` custom property so Tailwind's opacity modifier reaches
- * it. See the `risk:` block below for why a bare `var()` cannot be used.
+ * Wrap each custom property that holds a complete colour (a hex) so Tailwind's
+ * opacity modifier reaches it. See the `risk:` block below for why a bare
+ * `var()` cannot be used. `colorAlphaModifier.test.ts` compiles every slashed
+ * colour class the source uses and fails on one that emits no rule.
  */
-function riskTint(tokens: Record<string, string>): Record<string, string> {
+function withAlpha(tokens: Record<string, string>): Record<string, string> {
   return Object.fromEntries(
     Object.entries(tokens).map(([key, cssVar]) => [
       key,
@@ -115,7 +117,7 @@ const config: Config = {
         //
         // `riskTintOpacity.test.ts` compiles this config and fails if any
         // step stops emitting a rule.
-        risk: riskTint({
+        risk: withAlpha({
           critical: "--risk-critical",
           "critical-foreground": "--risk-critical-foreground",
           high: "--risk-high",
@@ -127,12 +129,15 @@ const config: Config = {
           info: "--risk-info",
           "info-foreground": "--risk-info-foreground",
         }),
-        // Brand accent (W14) — product identity, applied to a whitelist.
-        brand: {
-          DEFAULT: "var(--brand)",
-          subtle: "var(--brand-subtle)",
-          "on-ink": "var(--brand-on-ink)",
-        },
+        // Brand accent (W14) - product identity, applied to a whitelist.
+        // Wrapped like the risk family: `bg-brand/40` was written with a bare
+        // `var(--brand)` here, Tailwind emitted no rule for it, and the
+        // DevSecOps maturity bar drew its level 2 and level 3 segments empty.
+        brand: withAlpha({
+          DEFAULT: "--brand",
+          subtle: "--brand-subtle",
+          "on-ink": "--brand-on-ink",
+        }),
         // Global bar (W14) — the dark surface at the top of the shell.
         topbar: {
           DEFAULT: "var(--topbar)",

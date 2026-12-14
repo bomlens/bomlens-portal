@@ -1,0 +1,334 @@
+{
+  "src/components/AppShell.tsx": {
+    "brand accent outside primary button, link, focus, logo, tab and checked control": 2,
+    "font weight other than 400 and 600": 3
+  },
+  "src/components/CommandMenu.tsx": {
+    "font weight other than 400 and 600": 1
+  },
+  "src/components/DemoBanner.tsx": {
+    "font weight other than 400 and 600": 1
+  },
+  "src/components/ErrorBoundary.tsx": {
+    "font weight other than 400 and 600": 1
+  },
+  "src/components/primer/alert.tsx": {
+    "font weight other than 400 and 600": 1
+  },
+  "src/components/primer/badge.tsx": {
+    "brand accent outside primary button, link, focus, logo, tab and checked control": 1,
+    "font weight other than 400 and 600": 1
+  },
+  "src/components/primer/CommandPalette.tsx": {
+    "font weight other than 400 and 600": 1
+  },
+  "src/components/primer/form.tsx": {
+    "font weight other than 400 and 600": 2
+  },
+  "src/components/primer/Label.tsx": {
+    "font weight other than 400 and 600": 1
+  },
+  "src/components/primer/progress.tsx": {
+    "brand accent outside primary button, link, focus, logo, tab and checked control": 1
+  },
+  "src/components/primer/tabs.tsx": {
+    "font weight other than 400 and 600": 1
+  },
+  "src/features/about/AboutPage.tsx": {
+    "font weight other than 400 and 600": 7
+  },
+  "src/features/admin/components/RoleBadge.tsx": {
+    "brand accent outside primary button, link, focus, logo, tab and checked control": 1
+  },
+  "src/features/admin/health/EolPanel.tsx": {
+    "font weight other than 400 and 600": 4
+  },
+  "src/features/admin/health/KevFeedPanel.tsx": {
+    "font weight other than 400 and 600": 2
+  },
+  "src/features/admin/health/TrivyDBPanel.tsx": {
+    "font weight other than 400 and 600": 5
+  },
+  "src/features/approvals/ApprovalsPage.tsx": {
+    "font weight other than 400 and 600": 2
+  },
+  "src/features/dashboard/ActionQueuePanel.tsx": {
+    "font weight other than 400 and 600": 2
+  },
+  "src/features/dashboard/DashboardPage.tsx": {
+    "font weight other than 400 and 600": 2
+  },
+  "src/features/dashboard/MiniSeverityBar.tsx": {
+    "font weight other than 400 and 600": 1
+  },
+  "src/features/dashboard/OnboardingChecklist.tsx": {
+    "brand accent outside primary button, link, focus, logo, tab and checked control": 2,
+    "font weight other than 400 and 600": 1
+  },
+  "src/features/dashboard/TrendsPanel.tsx": {
+    "font weight other than 400 and 600": 2
+  },
+  "src/features/devsecops/CheckMatrix.tsx": {
+    "brand accent outside primary button, link, focus, logo, tab and checked control": 1,
+    "font weight other than 400 and 600": 1
+  },
+  "src/features/devsecops/DevSecOpsLayout.tsx": {
+    "brand accent outside primary button, link, focus, logo, tab and checked control": 1
+  },
+  "src/features/devsecops/EvidenceItems.tsx": {
+    "font weight other than 400 and 600": 3
+  },
+  "src/features/devsecops/PortfolioPanels.tsx": {
+    "brand accent outside primary button, link, focus, logo, tab and checked control": 3,
+    "font weight other than 400 and 600": 3
+  },
+  "src/features/groups/components/GroupMembersPanel.tsx": {
+    "font weight other than 400 and 600": 2
+  },
+  "src/features/groups/GroupDetailPage.tsx": {
+    "font weight other than 400 and 600": 1
+  },
+  "src/features/groups/GroupListPage.tsx": {
+    "font weight other than 400 and 600": 4
+  },
+  "src/features/integrations/IntegrationsPage.tsx": {
+    "brand accent outside primary button, link, focus, logo, tab and checked control": 1,
+    "font weight other than 400 and 600": 1
+  },
+  "src/features/integrations/ServiceAccountsPanel.tsx": {
+    "font weight other than 400 and 600": 1
+  },
+  "src/features/inventory/components/AffectedProjectsSection.tsx": {
+    "font weight other than 400 and 600": 1
+  },
+  "src/features/inventory/components/InventoryDrawer.tsx": {
+    "font weight other than 400 and 600": 1
+  },
+  "src/features/inventory/components/InventoryRow.tsx": {
+    "font weight other than 400 and 600": 2
+  },
+  "src/features/inventory/InventoryPage.tsx": {
+    "font weight other than 400 and 600": 1
+  },
+  "src/features/notifications/NotificationsPage.tsx": {
+    "brand accent outside primary button, link, focus, logo, tab and checked control": 1,
+    "font weight other than 400 and 600": 2,
+    "risk token as text colour (use the -foreground shade)": 8
+  },
+  "src/features/policies/GatePolicyPanel.tsx": {
+    "brand accent outside primary button, link, focus, logo, tab and checked control": 1,
+    "font weight other than 400 and 600": 1
+  },
+  "src/features/policies/PoliciesPage.tsx": {
+    "font weight other than 400 and 600": 1
+  },
+  "src/features/policies/PolicyEditorForm.tsx": {
+    "font weight other than 400 and 600": 6
+  },
+  "src/features/profile/MfaEnrolment.tsx": {
+    "font weight other than 400 and 600": 1
+  },
+  "src/features/profile/UserProfilePage.tsx": {
+    "font weight other than 400 and 600": 3
+  },
+  "src/features/projects/ComparePage.tsx": {
+    "font weight other than 400 and 600": 15,
+    "risk token as text colour (use the -foreground shade)": 4
+  },
+  "src/features/projects/components/ComplianceTab.tsx": {
+    "font weight other than 400 and 600": 9
+  },
+  "src/features/projects/components/ComponentDetailBody.tsx": {
+    "font weight other than 400 and 600": 1
+  },
+  "src/features/projects/components/ComponentsTab.tsx": {
+    "font weight other than 400 and 600": 3
+  },
+  "src/features/projects/components/ComponentsToolbar.tsx": {
+    "font weight other than 400 and 600": 1
+  },
+  "src/features/projects/components/DependencyGraph.tsx": {
+    "font weight other than 400 and 600": 1
+  },
+  "src/features/projects/components/GovernanceBand.tsx": {
+    "font weight other than 400 and 600": 1
+  },
+  "src/features/projects/components/LicenseDistributionChart.tsx": {
+    "font weight other than 400 and 600": 1
+  },
+  "src/features/projects/components/LicenseDrawer.tsx": {
+    "font weight other than 400 and 600": 1
+  },
+  "src/features/projects/components/LicenseWaiveAction.tsx": {
+    "font weight other than 400 and 600": 3
+  },
+  "src/features/projects/components/ObligationDrawer.tsx": {
+    "font weight other than 400 and 600": 1
+  },
+  "src/features/projects/components/ObligationsToolbar.tsx": {
+    "font weight other than 400 and 600": 6
+  },
+  "src/features/projects/components/OverviewNoticeGroup.tsx": {
+    "font weight other than 400 and 600": 1
+  },
+  "src/features/projects/components/ProjectListToolbar.tsx": {
+    "font weight other than 400 and 600": 1
+  },
+  "src/features/projects/components/RecentScansTable.tsx": {
+    "font weight other than 400 and 600": 5
+  },
+  "src/features/projects/components/ReleasesTab.tsx": {
+    "font weight other than 400 and 600": 7
+  },
+  "src/features/projects/components/ReleaseSwitcher.tsx": {
+    "font weight other than 400 and 600": 4,
+    "risk token as text colour (use the -foreground shade)": 1
+  },
+  "src/features/projects/components/RemediationTab.tsx": {
+    "font weight other than 400 and 600": 4
+  },
+  "src/features/projects/components/ReportsTab.tsx": {
+    "font weight other than 400 and 600": 8
+  },
+  "src/features/projects/components/SandboxScanNotice.tsx": {
+    "font weight other than 400 and 600": 3
+  },
+  "src/features/projects/components/SbomSignatureSection.tsx": {
+    "font weight other than 400 and 600": 3
+  },
+  "src/features/projects/components/SbomTab.tsx": {
+    "font weight other than 400 and 600": 2
+  },
+  "src/features/projects/components/SettingsTab.tsx": {
+    "font weight other than 400 and 600": 1
+  },
+  "src/features/projects/components/SeverityDistributionChart.tsx": {
+    "font weight other than 400 and 600": 1
+  },
+  "src/features/projects/components/SnapshotBanner.tsx": {
+    "font weight other than 400 and 600": 1,
+    "risk token as text colour (use the -foreground shade)": 1
+  },
+  "src/features/projects/components/SourceFileViewer.tsx": {
+    "brand accent outside primary button, link, focus, logo, tab and checked control": 3,
+    "font weight other than 400 and 600": 2
+  },
+  "src/features/projects/components/UpgradeClusterList.tsx": {
+    "font weight other than 400 and 600": 2
+  },
+  "src/features/projects/components/VexImportDialog.tsx": {
+    "font weight other than 400 and 600": 2
+  },
+  "src/features/projects/components/VulnerabilitiesTab.tsx": {
+    "brand accent outside primary button, link, focus, logo, tab and checked control": 1,
+    "font weight other than 400 and 600": 2
+  },
+  "src/features/projects/components/VulnerabilitiesToolbar.tsx": {
+    "font weight other than 400 and 600": 11
+  },
+  "src/features/projects/components/VulnerabilityAssignmentEditor.tsx": {
+    "font weight other than 400 and 600": 3
+  },
+  "src/features/projects/components/VulnerabilityBulkActionBar.tsx": {
+    "font weight other than 400 and 600": 1
+  },
+  "src/features/projects/components/VulnerabilityDetailBody.tsx": {
+    "brand accent outside primary button, link, focus, logo, tab and checked control": 2,
+    "font weight other than 400 and 600": 4
+  },
+  "src/features/projects/devsecops/BaselineKeys.tsx": {
+    "font weight other than 400 and 600": 4
+  },
+  "src/features/projects/devsecops/CiView.tsx": {
+    "font weight other than 400 and 600": 2
+  },
+  "src/features/projects/devsecops/FindingAssignment.tsx": {
+    "font weight other than 400 and 600": 3
+  },
+  "src/features/projects/devsecops/FindingsBulkBar.tsx": {
+    "font weight other than 400 and 600": 3
+  },
+  "src/features/projects/devsecops/FindingStatusForm.tsx": {
+    "font weight other than 400 and 600": 1
+  },
+  "src/features/projects/devsecops/FindingsView.tsx": {
+    "font weight other than 400 and 600": 4
+  },
+  "src/features/projects/devsecops/HoldsPanel.tsx": {
+    "font weight other than 400 and 600": 4
+  },
+  "src/features/projects/devsecops/MaturityBand.tsx": {
+    "brand accent outside primary button, link, focus, logo, tab and checked control": 1
+  },
+  "src/features/projects/devsecops/PostureView.tsx": {
+    "font weight other than 400 and 600": 3
+  },
+  "src/features/projects/devsecops/ReasonDialog.tsx": {
+    "font weight other than 400 and 600": 1
+  },
+  "src/features/projects/devsecops/RetireTargetForm.tsx": {
+    "font weight other than 400 and 600": 2
+  },
+  "src/features/projects/ProjectDetailPage.tsx": {
+    "font weight other than 400 and 600": 1
+  },
+  "src/features/projects/ProjectListPage.tsx": {
+    "font weight other than 400 and 600": 5
+  },
+  "src/features/scan/SbomConformancePanel.tsx": {
+    "font weight other than 400 and 600": 6
+  },
+  "src/features/scan/SbomIngestDialog.tsx": {
+    "font weight other than 400 and 600": 3
+  },
+  "src/features/scan/ScanDetailPage.tsx": {
+    "font weight other than 400 and 600": 2
+  },
+  "src/features/scan/ScanProgress.tsx": {
+    "brand accent outside primary button, link, focus, logo, tab and checked control": 1,
+    "font weight other than 400 and 600": 2,
+    "risk token as text colour (use the -foreground shade)": 1
+  },
+  "src/features/scan/ScanProvenancePanel.tsx": {
+    "font weight other than 400 and 600": 2
+  },
+  "src/features/scan/SourceSelectDialog.tsx": {
+    "font weight other than 400 and 600": 7
+  },
+  "src/features/scan/StreamStopped.tsx": {
+    "font weight other than 400 and 600": 1
+  },
+  "src/features/scan/ToolLogLine.tsx": {
+    "brand accent outside primary button, link, focus, logo, tab and checked control": 1
+  },
+  "src/features/scans/ScansPage.tsx": {
+    "font weight other than 400 and 600": 2
+  },
+  "src/features/search/components/SearchResultsTable.tsx": {
+    "font weight other than 400 and 600": 4
+  },
+  "src/pages/auth/AuthLayout.tsx": {
+    "brand accent outside primary button, link, focus, logo, tab and checked control": 1
+  },
+  "src/pages/auth/DemoCredentialsHint.tsx": {
+    "font weight other than 400 and 600": 1
+  },
+  "src/pages/auth/ForgotPasswordPage.tsx": {
+    "font weight other than 400 and 600": 1
+  },
+  "src/pages/auth/LoginPage.tsx": {
+    "font weight other than 400 and 600": 3
+  },
+  "src/pages/auth/RegisterPage.tsx": {
+    "font weight other than 400 and 600": 1
+  },
+  "src/pages/auth/ResetPasswordPage.tsx": {
+    "font weight other than 400 and 600": 3
+  },
+  "src/pages/auth/StaticDemoRolePicker.tsx": {
+    "font weight other than 400 and 600": 1
+  },
+  "src/pages/dev/DesignSystemPreview.tsx": {
+    "font weight other than 400 and 600": 10
+  }
+}

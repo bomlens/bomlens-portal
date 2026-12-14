@@ -999,7 +999,7 @@ function ComplianceTableHeader({
         </span>
       ) : null}
       {showAffected ? (
-        <span className="flex-1" role="columnheader">
+        <span className={AFFECTED_COLUMN} role="columnheader">
           {t("compliance.column.affected")}
         </span>
       ) : null}
@@ -1036,7 +1036,16 @@ interface ComplianceGridRowProps {
   policy: LicensePolicyOut | null;
 }
 
-const AFFECTED_PREVIEW_CAP = 3;
+/**
+ * One component name, then "+N more". The affected cell is the only flexible
+ * column in the row, so three badges shared whatever width the fixed columns
+ * left and, being truncating flex items, shrank to zero width on a laptop
+ * screen: empty pills with no text. One badge with a minimum width always
+ * shows a readable name, and the drawer lists the rest.
+ */
+const AFFECTED_PREVIEW_CAP = 1;
+/** Minimum width of the affected column, shared by header and row. */
+const AFFECTED_COLUMN = "min-w-40 flex-1";
 const AFFECTED_COLUMN_RULES: readonly EmptyColumnRule<ComplianceRowItem>[] = [
   { id: "affected", hasValue: (r) => r.affected_component_count > 0 },
 ];
@@ -1177,19 +1186,20 @@ function ComplianceGridRow({
         ) : null}
         {showAffected ? (
           <span
-            className="flex flex-1 items-center gap-1 overflow-hidden"
+            className={cn(AFFECTED_COLUMN, "flex items-center gap-1 overflow-hidden")}
             role="cell"
             data-testid="compliance-row-affected"
           >
             <span className="font-mono text-xs tabular-nums text-muted-foreground">
               {row.affected_component_count}
             </span>
-            <span className="flex flex-1 items-center gap-1 overflow-hidden">
+            <span className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
               {affectedPreview.map((c) => (
                 <Badge
                   key={c.component_version_id}
                   tone="info"
-                  className="max-w-[10rem] truncate"
+                  className="min-w-16 max-w-40 truncate"
+                  data-testid="compliance-row-affected-badge"
                   title={`${c.name}@${c.version}`}
                 >
                   <span className="truncate">{`${c.name}@${c.version}`}</span>

@@ -24,7 +24,7 @@ This page is the single source of truth for visual decisions. The implementation
 
 BomLens Portal is a **risk-first, information-dense, modern enterprise SCA** tool. The visual identity must:
 
-1. **Communicate severity at a glance.** Risk colours (Critical / High / Medium / Low / Info) appear next to a textual label and an icon or dot — colour is never the sole signal.
+1. **Communicate severity at a glance.** Risk colours (Critical / High / Medium / Low / Info) appear next to a textual label and a shape (see [Severity shapes](#severity-shapes)). Colour is never the sole signal.
 2. **Pack data without feeling cramped.** Compact 40 px table rows; 256 px sidebar; 56 px global bar; 16 / 20 / 24 px card padding scale.
 3. **Read as a modern enterprise product.** Warm near-black (`#18181b`) text and global bar; a navy accent (`#1d4ed8`) shared by the primary button, the focus ring and active marks; a white canvas and card shared with BomLens, the card marked by a hairline border and a subtle shadow; semibold headings; visible focus rings.
 4. **Move only as much as needed.** Motion is short and ease-out — 150 ms for hover / focus, 200 ms for drawer slide, 250 ms for page-level chrome. No bounce, no fade-in delays.
@@ -327,7 +327,7 @@ BomLens Portal and BomLens share a lineage and are reviewed against each other. 
 
 **Card padding** standardises to **16 / 20 / 24 px** (Tailwind `p-4` / `p-5` / `p-6`):
 
-- `p-4` — compact cards (dashboard tiles, stat cards).
+- `p-4`: compact boxes (summary boxes, filter bars, drawer sections).
 - `p-5` — standard cards (project list rows, drawer sections).
 - `p-6` — primary content cards (page-level wrappers, dialogs).
 
@@ -350,7 +350,7 @@ Vercel-style subtle elevation. Light shadows only — no glow.
 
 | Token | Value | Use |
 |---|---|---|
-| `--shadow-sm` | `0 1px 2px 0 rgb(0 0 0 / 0.04)` | Cards, stat tiles. |
+| `--shadow-sm` | `0 1px 2px 0 rgb(0 0 0 / 0.04)` | Kept for the `Card` primitive while screens move to bordered boxes. New boxes take a border and no shadow ([Surfaces](#surfaces)). |
 | `--shadow-md` | `0 2px 8px -2px rgb(0 0 0 / 0.08), 0 1px 2px 0 rgb(0 0 0 / 0.04)` | Dropdown, popover, tooltip. |
 | `--shadow-lg` | `0 10px 28px -8px rgb(0 0 0 / 0.12), 0 3px 8px -3px rgb(0 0 0 / 0.06)` | Drawer, dialog. |
 
@@ -387,11 +387,11 @@ OpenType features `rlig` and `calt` are enabled on `body` for proper Inter rende
 | `Subtitle` | `p` | Muted line beneath a page title — 14 px. |
 | `Body` | `p` | Body copy — 14 px (`muted` prop for secondary copy). |
 | `Caption` | `span` | Dense meta (timestamps, counts) — 12 px muted. |
-| `Eyebrow` | `span` | Overline, column header, KPI or meta label. 12 px semibold muted, sentence case. |
+| `Eyebrow` | `span` | Overline, column header, metric row label or meta label. 12 px semibold muted, sentence case. |
 
 Reach for a raw `text-*` utility only for one-off inline spans that no primitive covers; never hand-roll a page title.
 
-**12 px is the floor, and labels are sentence case.** No text is smaller than `text-xs` (12 px), badges included; a badge keeps its height by trimming vertical padding, not by shrinking the text. Overlines, table headers, KPI labels and meta labels use `text-xs font-semibold text-muted-foreground` with no `uppercase` and no wide tracking. Korean has no case, so an uppercase label gave English and Korean different hierarchies. Text that is capitals because it is data (CVE ids, SPDX ids such as `MIT`, the `VEX` marker) is written that way in the data or the translation. `tests/unit/design/typeFloor.test.ts` fails on any size under 12 px and on the `uppercase` utility in `src/`.
+**12 px is the floor, and labels are sentence case.** No text is smaller than `text-xs` (12 px), badges included; a badge keeps its height by trimming vertical padding, not by shrinking the text. Overlines, table headers, metric row labels and meta labels use `text-xs font-semibold text-muted-foreground` with no `uppercase` and no wide tracking. Korean has no case, so an uppercase label gave English and Korean different hierarchies. Text that is capitals because it is data (CVE ids, SPDX ids such as `MIT`, the `VEX` marker) is written that way in the data or the translation. `tests/unit/design/typeFloor.test.ts` fails on any size under 12 px and on the `uppercase` utility in `src/`.
 
 ## Focus ring
 
@@ -407,6 +407,60 @@ focus-visible:ring-offset-2
 `--ring` is the accent navy, the same hue as the primary fill (in dark it is the lighter `#60a5fa`, because the fill itself measures 2.61:1 on a card). `ring-offset-2` adds a 2 px breathing gap so the ring is legible against tinted backgrounds (severity badges, alert cards).
 
 **Never disable the focus ring.** The 2 px outline is the keyboard user's primary affordance — removing it makes the UI unreachable.
+
+## Composition principles {#composition-principles}
+
+Tokens say which colour and size exist; these rules say how a screen uses them. They follow BomLens, the scanner the portal shares its tokens with, except where marked as portal-specific because the portal also summarises a portfolio of projects.
+
+### Counts and numbers {#counts-and-numbers}
+
+1. **No number cards.** A number card is a bordered box whose main content is one large number. Counts go where the reader already looks: a Counter next to a sidebar item, tab or segment, the meta line under the page title, the subtitle of a summary box, a filter chip with its count, and chart legends.
+2. **A count is a link to the rows it counts.** Selecting it opens that exact row set: the list it came from, filtered the same way. If no such list exists, build the list or do not show the count. A zero is shown muted and is not a link.
+3. **Derived metrics are not counts** (portal-specific). A score, ratio, average, change, age, MTTR or SLA attainment appears as a metric row in a summary box: label, value, change, sparkline, and one line naming the source and the time window. It links to the screen that explains it, not to a filtered list.
+4. **One place per number** (portal-specific). A screen shows a given number large in one place only. A navigation Counter repeating the header meta line is allowed; BomLens does the same.
+
+### Summary boxes and distribution bars {#summary-boxes-and-distribution-bars}
+
+5. **Summaries are list boxes stacked vertically.** A summary box has a muted head (14 px semibold title, optional subtitle, optional link or hint on the right) and compact rows below it. A count row is an icon, a two-line label, a Counter and a chevron; a metric row is described above. A distribution is an 8 px segmented bar with rounded ends and a legend of shape, number and label per segment; a zero segment is muted. Rows stay compact so screens keep their information density.
+
+### Accent and red {#accent-and-red}
+
+6. **The navy accent marks action and choice, not data.** It is used for the primary button, links, the focus ring, the logo, the active tab underline and checked controls (checkbox, radio, toggle, a selected tile). A selected segment or filter chip is drawn in neutral near-black, not navy. Badges, chart fills, data bars and decoration never use the accent.
+7. **Red means Critical, an error or a failure, and nothing else.** No surface is filled with a meaning colour: a risk score, a gate result or a queue is shown with a shape, a word or a bordered label, not a red or amber panel. No thick left accent bar on a box, row or menu item; a 1 px divider is fine.
+
+### Severity shapes {#severity-shapes}
+
+8. **Severity and grades are a shape and a word, plus the number when there is one**: Critical ◆, High ▲, Medium ●, Low ■, Info ○, Unknown –. The shape carries the order in greyscale and the word carries the meaning. Info's ○ is portal-specific. This replaces the earlier "colour, label and dot" rule.
+
+### Surfaces {#surfaces}
+
+9. **Borders, not shadows.** Boxes have a 1 px border and a 6 px radius on the same surface as the canvas. Shadows are for popovers, menus and tooltips (and the drawer and dialog panels). No card inside a card.
+
+### Type weights and sizes {#type-weights-and-sizes}
+
+10. **Two weights and named sizes.** Text uses weight 400 or 600 only. Sizes come from named roles (page title, section title, heading, body, small body, label, mono), never from a pixel value typed at the call site; the portal keeps its 12 px floor, so it has no role below 12 px. Numbers use `tabular-nums`; identifiers (hashes, PURLs, CVE ids) are mono at 12 px; a version sits next to its name in muted text. The logo lockup (`BrandLockup`) is exempt. The weight rule is portal-specific.
+
+### Page header {#page-header-pattern}
+
+11. **One header pattern.** An `h1`, one meta line below it with items separated by a middle dot (·), and secondary buttons on the right. A screen has at most one primary button.
+
+### Filter bar and tables {#filter-bar-and-tables}
+
+12. **One filter row above the table**: search, dropdown filters, a View menu (density and columns) and Export on the right. Applied filters show as removable chips. No filter dialogs. Tables keep the header row and the first column fixed while scrolling, can expand a row in place, and offer 32 or 40 px row density, remembered per user. Row actions are icon buttons that appear on hover and on focus, not outlined buttons in every row.
+
+### Microcopy {#microcopy}
+
+13. **Short plain sentences.** Say where a number comes from and what it does not cover, next to the number. Describe, do not judge ("3 components have no licence" rather than "Licence coverage is poor"). The same concept has the same name everywhere, and the same name BomLens uses for it.
+
+### Motion and shortcuts {#motion-and-shortcuts}
+
+14. **Motion stays near 150 ms**, hover changes the background colour only, and `prefers-reduced-motion` removes animation (see [Micro-interaction guide](#micro-interaction-guide)). Keyboard shortcuts are shown as key caps next to the action they trigger.
+
+### How the rules are checked {#how-the-rules-are-checked}
+
+- `tests/unit/design/numberCards.test.ts` parses every component and fails on a number card, reported as `file:line` with the component name. It defines a card by structure (a bordered box whose main content is one number), not by component name. Cards that predate the rule are listed in `numberCardAllowlist.ts` with the change that removes each; an entry whose card is gone fails too, so the list only shrinks.
+- `npm run token:lint` applies the design rules in `scripts/design-lint-rules.mjs`: no arbitrary font size, weights 400 and 600 only, the brand accent only in its allowed uses, no bare risk colour as text, no thick left border, no arbitrary shadow or radius. Each rule is marked as shared with BomLens or portal-specific. Existing violations are budgeted per file and rule in `scripts/design-lint-baseline.json`, which can only go down.
+- `tests/unit/design/colorAlphaModifier.test.ts` compiles every slashed theme colour class in `src/` (`bg-brand/40`) and fails on one that produces no rule, which is how a colour that cannot take an opacity used to render as nothing.
 
 ## Component conventions
 
@@ -445,9 +499,9 @@ Do not hand-roll a `<header><h1>` block — extend `PageHeader` if a new layout 
 
 ### Card
 
-- Pure-white surface (`bg-card`) on the off-white canvas — lifts visually without a heavy shadow.
-- `rounded-md` (6 px) by default; `rounded-lg` (8 px) for primary content cards.
-- `shadow-sm` for stats / tiles; `shadow-md` for elevated popovers.
+- A box is a 1 px `border` on the same surface as the canvas, `rounded-md` (6 px), and no shadow. Elevation (`shadow-md`) belongs to popovers, menus and tooltips; drawers and dialogs take `shadow-lg`.
+- No card inside a card, and no card whose main content is one number. Summaries are [summary boxes](#summary-boxes-and-distribution-bars) stacked vertically.
+- The `Card` primitive still draws `rounded-lg` with `shadow-sm`. Existing screens move off it as their summaries become summary boxes.
 
 ### Table
 
@@ -572,13 +626,13 @@ Severity hex values (`#dc2626` / `#ea580c` / `#ca8a04` / `#0891b2` / `#71717a`) 
 
 Until G0-7 these were spelled as raw Tailwind palette classes (`text-red-700`) with the measurements written in a code comment. They are tokens now, so the same pairing is reused everywhere and the numbers come from a test rather than a comment.
 
-The **dot indicators** (in `SeverityBadge`, chart legends, status pills) continue to use the raw `bg-risk-X` token - colour identity stays recognisable; only text shade is darkened. The reference implementation is `apps/frontend/src/components/primer/badge.tsx`.
+The **shape glyphs** (in `SeverityBadge`, chart legends and distribution bar legends, see [Severity shapes](#severity-shapes)) take the raw `bg-risk-X` or `text-risk-X` token, because a glyph is not body text; only the text shade is darkened. Screens that still draw a dot are moving to the shapes. The reference implementation is `apps/frontend/src/components/primer/badge.tsx`.
 
 One consequence worth stating plainly: `--muted-foreground` has a small margin on the page ground (5.20:1), so it does **not** clear AA on a risk tint (3.80:1 on the critical `/20` tint). Secondary text inside a tinted callout takes `text-foreground` and relies on size and weight for hierarchy.
 
 ### Colour is not the only signal
 
-Every place severity is shown, colour is paired with one of: a textual label ("Critical"), a Lucide icon (`ShieldAlert`, `TriangleAlert`), or a dot + label combination. The portal must remain usable in greyscale.
+Every place severity is shown, colour is paired with the severity word and its shape (◆ Critical, ▲ High, ● Medium, ■ Low, ○ Info, – Unknown), and with the number when there is one. The portal must remain usable in greyscale.
 
 ### Keyboard navigation
 
