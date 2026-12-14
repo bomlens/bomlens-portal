@@ -1119,3 +1119,46 @@ async def test_a_project_archived_while_waiting_is_refused_under_the_lock(
 
     assert response.status_code == 409, response.text
     assert (await _hold(client, hold_id)).status == "open"
+
+
+async def test_a_project_moved_while_waiting_is_authorized_again_as_a_group_admin(
+    client: AsyncClient,
+) -> None:
+    """The caller administers the project's group but only develops in the
+    group it moves to while the release waits for the lock: 403, nothing."""
+    from models import Project
+    from services.security_check_ingest_service import acquire_judgment_lock_async
+
+    scene, hold_id = await _drop_hold(client)
+    async with _factory(client)() as s:
+        org_id = (
+            await s.execute(
+                sa.text("SELECT organization_id FROM groups WHERE id = :g"), {"g": scene.group_id}
+            )
+        ).scalar_one()
+        from models import Organization
+
+        target = await make_team(s, organization=await s.get(Organization, org_id))
+        await make_membership(s, user=scene.admin, team=target, role="developer")
+        await s.commit()
+        target_id = target.id
+    ready = asyncio.Event()
+
+    async def holder() -> None:
+        async with _factory(client)() as s:
+            await acquire_judgment_lock_async(s, scene.project_id, GATE, timeout_seconds=30)
+            ready.set()
+            await asyncio.sleep(0.6)
+            await s.execute(
+                sa.update(Project).where(Project.id == scene.project_id).values(group_id=target_id)
+            )
+            await s.commit()
+
+    async def releaser() -> Response:
+        await ready.wait()
+        return await release(client, scene.admin, scene, hold_id)
+
+    _, response = await asyncio.gather(holder(), releaser())
+
+    assert response.status_code == 403, response.text
+    assert (await _hold(client, hold_id)).status == "open"
