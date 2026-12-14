@@ -46,6 +46,7 @@ from models import (
 from services.security_check_baseline_source import (
     AUDIT_REASON_FINDING,
     AUDIT_REASON_SWITCHED,
+    MESSAGE_KEY_RECORDED_SELF_SCAN,
     MESSAGE_KEY_TO_SELF_SCAN,
     MESSAGE_KEY_TO_UPLOAD,
 )
@@ -508,6 +509,11 @@ async def test_switching_back_and_forth(
     received = get_run(first).received_at
     rows = by_rule(project.id)
     assert len(rows) == 13 and {f.status for f in rows.values()} == {None}
+    # Judging started with the portal's scan recorded: the admins are told.
+    assert [(n["user_id"], n["in_app_message_key"]) for n in notified] == [
+        (str(admin.id), MESSAGE_KEY_RECORDED_SELF_SCAN)
+    ]
+    notified.clear()
 
     # B: SARIF pinned. Every finding a unit shows opens, its SLA from the switch.
     response = await put(client, admin, project.id, "sarif_upload")
@@ -1102,6 +1108,115 @@ async def test_the_freeze_waits_for_a_first_declaration_without_a_deadlock(
     )
 
 
+async def test_the_admins_are_told_when_judging_records_the_portal_scan(
+    world: World,
+    db_factory: async_sessionmaker[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    notified: list[dict[str, Any]],
+) -> None:
+    """Security re-review: the first upload of a check the portal scans
+    makes the uploads secondary without anyone choosing it, so the group
+    admins are told once, after the commit. Recording SARIF tells nobody."""
+    from tasks.notify import send_notification_task
+
+    project, admin = world.project, world.people["group_admin"]
+    committed: list[bool] = []
+
+    def record(*args: Any, **kwargs: Any) -> None:
+        # Sent only once the run's transaction is visible to others.
+        row = setting(project.id)
+        committed.append(row is not None and row.baseline_source == "self_scan")
+        notified.append({"args": args, **kwargs})
+
+    monkeypatch.setattr(send_notification_task, "delay", record)
+    await asyncio.to_thread(upload, project.id, read(fx.GRYPE_CVE), gate="container", hours=0)
+    assert setting(project.id, "container").baseline_source == "sarif_upload"  # type: ignore[union-attr]
+    assert notified == []
+    await portal_scanned(db_factory, project)
+    await asyncio.to_thread(upload, project.id, read(fx.GRYPE_CVE), gate="sca", hours=0)
+    await asyncio.to_thread(upload, project.id, without(LOG4SHELL), gate="sca", hours=1)
+    assert [
+        (
+            n["user_id"],
+            n["in_app_message_key"],
+            n["in_app_params"],
+            n["in_app_target_id"],
+            n["args"][2],
+        )
+        for n in notified
+    ] == [
+        (
+            str(admin.id),
+            MESSAGE_KEY_RECORDED_SELF_SCAN,
+            {"project_name": project.name, "check_type": "sca"},
+            str(project.id),
+            [],
+        )
+    ]
+    assert "secondary source" in notified[0]["in_app_title"]
+    assert committed == [True]
+
+
+async def test_the_first_calculation_tells_the_admins_after_it_commits(
+    world: World,
+    db_factory: async_sessionmaker[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    notified: list[dict[str, Any]],
+) -> None:
+    import services.security_finding_initial_calc as initial_calc
+
+    project, admin = world.project, world.people["group_admin"]
+    await portal_scanned(db_factory, project)
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "false")
+    await asyncio.to_thread(upload, project.id, read(fx.GRYPE_CVE), gate="sca", hours=0)
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    assert notified == []
+    committed: list[bool] = []
+
+    def record(*_args: Any, **kwargs: Any) -> None:
+        # Other projects' waiting pairs may be calculated in the same pass.
+        if kwargs["in_app_target_id"] != str(project.id):
+            return
+        # Sent only once the pair's transaction is visible to others.
+        row = setting(project.id)
+        committed.append(row is not None and row.baseline_source == "self_scan")
+        notified.append(kwargs)
+
+    from tasks.notify import send_notification_task
+
+    monkeypatch.setattr(send_notification_task, "delay", record)
+    summary = await asyncio.to_thread(lambda: initial_calc.run_initial_calc(budget_seconds=60))
+    assert summary.pairs_calculated >= 1
+    assert committed == [True]
+    assert [(n["user_id"], n["in_app_message_key"]) for n in notified] == [
+        (str(admin.id), MESSAGE_KEY_RECORDED_SELF_SCAN)
+    ]
+
+
+async def test_a_failing_recorded_source_notice_leaves_the_upload(
+    world: World,
+    db_factory: async_sessionmaker[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    notified: list[dict[str, Any]],
+) -> None:
+    """The notice is best effort: a failing admin lookup after the commit
+    leaves the run completed and judged."""
+    from sqlalchemy.exc import OperationalError
+
+    import services.security_check_alerts as alerts
+
+    def broken(*_args: Any, **_kwargs: Any) -> list[uuid.UUID]:
+        raise OperationalError("SELECT groups.path", {}, Exception("connection lost"))
+
+    monkeypatch.setattr(alerts, "admins_sync", broken)
+    project = world.project
+    await portal_scanned(db_factory, project)
+    run_id = await asyncio.to_thread(upload, project.id, read(fx.GRYPE_CVE), gate="sca", hours=0)
+    assert get_run(run_id).processing_status == "completed"
+    assert setting(project.id).baseline_source == "self_scan"  # type: ignore[union-attr]
+    assert notified == []
+
+
 async def test_only_package_checks_get_a_recorded_source(world: World) -> None:
     await asyncio.to_thread(upload, world.project.id, read(fx.CHECKOV), gate="iac", hours=0)
     assert setting(world.project.id, "iac") is None
@@ -1154,6 +1269,33 @@ async def test_a_notification_failure_leaves_the_change(
     assert response.json()["switched_at"] is not None
     row = setting(project.id)
     assert row is not None and row.baseline_source == "sarif_upload"
+
+
+async def test_a_failing_admin_lookup_leaves_the_change(
+    client: AsyncClient,
+    world: World,
+    db_factory: async_sessionmaker[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    notified: list[dict[str, Any]],
+) -> None:
+    """Security re-review: the lookup of the group admins runs after the
+    commit too, so a database error there is logged, not a 500."""
+    from sqlalchemy.exc import OperationalError
+
+    import services.security_check_alerts as alerts
+
+    async def broken(*_args: Any, **_kwargs: Any) -> list[uuid.UUID]:
+        raise OperationalError("SELECT groups.path", {}, Exception("connection lost"))
+
+    monkeypatch.setattr(alerts, "_admins", broken)
+    project = world.project
+    await portal_scanned(db_factory, project)
+    response = await put(client, world.people["group_admin"], project.id, "sarif_upload")
+    assert response.status_code == 200, response.text
+    assert response.json()["switched_at"] is not None
+    row = setting(project.id)
+    assert row is not None and row.baseline_source == "sarif_upload"
+    assert notified == []
 
 
 # ---------------------------------------------------------------------------

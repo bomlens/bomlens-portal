@@ -128,6 +128,10 @@
     "security_check_baseline_source_self_scan": {
       "title": "The portal's own scan is now the baseline: {{project_name}}",
       "body": "{{check}} of {{project_name}} is now judged on the portal's own scan. SARIF uploads of it are the secondary source: their findings get no state and no alerts."
+    },
+    "security_check_baseline_source_recorded_self_scan": {
+      "title": "SARIF uploads are the secondary source: {{project_name}}",
+      "body": "SARIF uploads of {{check}} in {{project_name}} are now the secondary source because the portal scans this project. Their findings get no state and no alerts. A Group Admin can make the uploads the baseline."
     }
   },
   "prefs": {

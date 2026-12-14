@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import uuid
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
@@ -102,7 +103,10 @@ AUDIT_REASON_FINDING = "security_finding_source_switched"
 #: one message per new source so the reader's language names it.
 MESSAGE_KEY_TO_UPLOAD = "security_check_baseline_source_upload"
 MESSAGE_KEY_TO_SELF_SCAN = "security_check_baseline_source_self_scan"
-MESSAGE_KEYS = (MESSAGE_KEY_TO_UPLOAD, MESSAGE_KEY_TO_SELF_SCAN)
+#: The first judgment recorded the portal's own scan (``freeze_automatic``):
+#: the uploads are secondary from then on, without anyone having chosen it.
+MESSAGE_KEY_RECORDED_SELF_SCAN = "security_check_baseline_source_recorded_self_scan"
+MESSAGE_KEYS = (MESSAGE_KEY_TO_UPLOAD, MESSAGE_KEY_TO_SELF_SCAN, MESSAGE_KEY_RECORDED_SELF_SCAN)
 
 #: Postgres SQLSTATE for ``lock_timeout`` expiring.
 _LOCK_NOT_AVAILABLE = "55P03"
@@ -615,32 +619,44 @@ def _notification_text(project_name: str, check_type: str, source: str) -> tuple
     )
 
 
-async def notify_admins(
-    session: AsyncSession, project: Project, check_type: str, source: str
+def _recorded_text(project_name: str, check_type: str) -> tuple[str, str]:
+    """``(title, body)``: the English fallback of the catalog text of
+    :data:`MESSAGE_KEY_RECORDED_SELF_SCAN`."""
+    return (
+        f"SARIF uploads are the secondary source: {project_name}",
+        f"SARIF uploads of {check_type} in {project_name} are now the secondary "
+        "source because the portal scans this project. Their findings get no "
+        "state and no alerts. A Group Admin can make the uploads the baseline.",
+    )
+
+
+def _queue(
+    project_id: uuid.UUID,
+    user_ids: Sequence[uuid.UUID],
+    message_key: str,
+    title: str,
+    body: str,
+    params: dict[str, Any],
 ) -> int:
-    """Queue an in-app notification of the new source for each group admin
-    of the project. Best effort, after the commit: a broker failure is logged
-    and leaves the change in place. Returns how many were queued."""
-    # Imported here: the alerts module imports this one for the rule.
-    from services.security_check_alerts import KIND, _admins
+    """Queue one in-app notification per person. A broker failure is logged
+    per person and skipped."""
+    from services.security_check_alerts import KIND
     from tasks.notify import send_notification_task
 
-    message_key, title, body = _notification_text(project.name, check_type, source)
-    params = {"project_name": project.name, "check_type": check_type}
     queued = 0
-    for user_id in await _admins(session, project.team_id):
+    for user_id in user_ids:
         try:
             send_notification_task.delay(
                 KIND,
-                {"project_id": str(project.id)},
+                {"project_id": str(project_id)},
                 [],  # channels: in-app only
                 [],
                 user_id=str(user_id),
                 in_app_title=title,
                 in_app_body=body,
-                in_app_link=f"/projects/{project.id}?tab=devsecops",
+                in_app_link=f"/projects/{project_id}?tab=devsecops",
                 in_app_target_table="projects",
-                in_app_target_id=str(project.id),
+                in_app_target_id=str(project_id),
                 in_app_message_key=message_key,
                 in_app_params=params,
             )
@@ -648,16 +664,76 @@ async def notify_admins(
         except Exception as exc:  # noqa: BLE001 - the change is committed already
             log.warning(
                 "security_check.baseline_source.notify_failed",
-                project_id=str(project.id),
+                project_id=str(project_id),
+                message_key=message_key,
                 error_type=type(exc).__name__,
             )
     return queued
+
+
+async def notify_admins(
+    session: AsyncSession, project: Project, check_type: str, source: str
+) -> int:
+    """Queue an in-app notification of the new source for each group admin
+    of the project. Best effort, after the commit: any failure, of the
+    admins query or of the broker, is logged and leaves the change in place.
+    Returns how many were queued."""
+    try:
+        # Imported here: the alerts module imports this one for the rule.
+        from services.security_check_alerts import _admins
+
+        message_key, title, body = _notification_text(project.name, check_type, source)
+        params = {"project_name": project.name, "check_type": check_type}
+        admins = await _admins(session, project.team_id)
+        return _queue(project.id, admins, message_key, title, body, params)
+    except Exception as exc:  # noqa: BLE001 - the change is committed already
+        log.warning(
+            "security_check.baseline_source.notify_failed",
+            project_id=str(project.id),
+            message_key=None,
+            error_type=type(exc).__name__,
+        )
+        try:
+            await session.rollback()
+        except Exception:  # noqa: BLE001, S110 - the session is closed after the request
+            pass
+        return 0
+
+
+def notify_recorded_self_scan(project_id: uuid.UUID, check_type: str) -> int:
+    """The first judgment of the gate recorded the portal's own scan as its
+    baseline (:func:`freeze_automatic`): tell the group admins, who did not
+    choose it. Called by the workers after their transaction commits, on a
+    session of its own. Best effort: any failure is logged. Returns how many
+    were queued."""
+    from core.db import sync_session_scope
+    from services.security_check_alerts import admins_sync
+
+    try:
+        with sync_session_scope() as session:
+            project = session.execute(
+                select(Project.name, Project.team_id).where(Project.id == project_id)
+            ).one()
+            admins = admins_sync(session, project.team_id)
+            session.rollback()
+        title, body = _recorded_text(project.name, check_type)
+        params = {"project_name": project.name, "check_type": check_type}
+        return _queue(project_id, admins, MESSAGE_KEY_RECORDED_SELF_SCAN, title, body, params)
+    except Exception as exc:  # noqa: BLE001 - the judgment is committed already
+        log.warning(
+            "security_check.baseline_source.notify_failed",
+            project_id=str(project_id),
+            message_key=MESSAGE_KEY_RECORDED_SELF_SCAN,
+            error_type=type(exc).__name__,
+        )
+        return 0
 
 
 __all__ = [
     "AUDIT_REASON_FINDING",
     "AUDIT_REASON_SWITCHED",
     "MESSAGE_KEYS",
+    "MESSAGE_KEY_RECORDED_SELF_SCAN",
     "MESSAGE_KEY_TO_SELF_SCAN",
     "MESSAGE_KEY_TO_UPLOAD",
     "SARIF_UPLOAD",
@@ -669,6 +745,7 @@ __all__ = [
     "gate_sources",
     "is_secondary_source",
     "notify_admins",
+    "notify_recorded_self_scan",
     "read_source",
     "rederive_findings",
     "secondary_condition",

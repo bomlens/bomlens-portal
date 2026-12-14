@@ -125,6 +125,8 @@ class Outcome:
     holds_closed: int = 0
     audit_rows: int = 0
     counts: dict[str, int] = field(default_factory=dict)
+    #: The source the start of judging recorded (``set_flag``), if any.
+    baseline_source_recorded: str | None = None
 
     def as_log(self) -> dict[str, Any]:
         return {
@@ -1018,6 +1020,7 @@ def apply_run(session: Session, run: SecurityCheckRun, plan: UnitPlan) -> Outcom
     if plan.start_judgment:
         # R1: a pair without baseline history.
         recorded = set_flag(session, run.project_id, run.check_type)
+        outcome.baseline_source_recorded = recorded
         audit.add(
             "create",
             "security_check_judgment_states",

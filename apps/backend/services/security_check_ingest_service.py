@@ -95,6 +95,8 @@ from models import (
 from models.security_check_vocab import BASELINE_INELIGIBLE_API_REASONS
 from services import security_check_files as files
 from services import security_finding_ingest as finding_states
+from services.security_check_baseline_source import notify_recorded_self_scan
+from services.security_check_self_scan import SELF_SCAN
 
 log = structlog.get_logger("security_check.ingest")
 
@@ -743,6 +745,10 @@ def _complete(
     judged = finding_states.apply_run(session, run, plan) if plan is not None else None
     _add_audit(session, run, previous_status=previous)
     session.commit()
+    if judged is not None and judged.baseline_source_recorded == SELF_SCAN:
+        # After the commit: the uploads became secondary without anyone
+        # choosing it. Best effort.
+        notify_recorded_self_scan(run.project_id, run.check_type)
     if judged is not None:
         log.info(
             "security_check.ingest.judged",

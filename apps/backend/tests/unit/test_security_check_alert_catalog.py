@@ -65,3 +65,13 @@ def test_the_baseline_source_text_matches_its_english_fallback(source: str) -> N
     values = {"project_name": "Billing", "check": "sca"}
     assert PLACEHOLDER.sub(lambda m: values[m.group(1)], en["title"]) == title
     assert PLACEHOLDER.sub(lambda m: values[m.group(1)], en["body"]) == body
+
+
+def test_the_recorded_source_text_matches_its_english_fallback() -> None:
+    title, body = baseline_source._recorded_text("Billing", "sca")
+    en = _catalog("en")[baseline_source.MESSAGE_KEY_RECORDED_SELF_SCAN]
+    used = set(PLACEHOLDER.findall(en["title"])) | set(PLACEHOLDER.findall(en["body"]))
+    assert used == {"project_name", "check"}
+    values = {"project_name": "Billing", "check": "sca"}
+    assert PLACEHOLDER.sub(lambda m: values[m.group(1)], en["title"]) == title
+    assert PLACEHOLDER.sub(lambda m: values[m.group(1)], en["body"]) == body
