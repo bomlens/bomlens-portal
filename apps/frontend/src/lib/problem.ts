@@ -159,6 +159,13 @@ export class ProblemError extends Error {
   readonly title: string;
   readonly detail: string;
   readonly problem: ProblemDetails | null;
+  /**
+   * Seconds the server asked the client to wait (the `Retry-After` header of
+   * a 429 or 503), or null when it named none. Kept off `problem`: the
+   * header is not part of the body, and the extension whitelist is about
+   * what the body may carry.
+   */
+  readonly retryAfterSeconds: number | null;
 
   constructor(
     message: string,
@@ -167,6 +174,7 @@ export class ProblemError extends Error {
       title: string;
       detail: string;
       problem: ProblemDetails | null;
+      retryAfterSeconds?: number | null;
     },
   ) {
     super(message);
@@ -175,7 +183,29 @@ export class ProblemError extends Error {
     this.title = options.title;
     this.detail = options.detail;
     this.problem = options.problem;
+    this.retryAfterSeconds = options.retryAfterSeconds ?? null;
   }
+}
+
+/**
+ * The `Retry-After` header as whole seconds from now: delta-seconds or an
+ * HTTP date (RFC 9110 10.2.3). Null when absent or unreadable; a date in the
+ * past is 0.
+ */
+export function parseRetryAfter(
+  value: unknown,
+  now: number = Date.now(),
+): number | null {
+  if (typeof value !== "string" && typeof value !== "number") return null;
+  const text = String(value).trim();
+  if (text === "") return null;
+  if (/^\d+$/.test(text)) return Number.parseInt(text, 10);
+  // An HTTP date names its month; anything else (`-3`, `1.5`) is not a form
+  // the header allows, though `Date.parse` would read some of it.
+  if (!/[a-z]/i.test(text)) return null;
+  const at = Date.parse(text);
+  if (Number.isNaN(at)) return null;
+  return Math.max(0, Math.ceil((at - now) / 1000));
 }
 
 /**

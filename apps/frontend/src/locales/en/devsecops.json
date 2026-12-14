@@ -522,7 +522,9 @@
     "errors": {
       "disabled": "Finding statuses are turned off on this server.",
       "busy": "An upload of this check is being processed. Try again in a few seconds.",
+      "busy_after": "An upload of this check is being processed. Try again in {{count}} seconds.",
       "rate_limited": "Too many changes in a short time. Wait a minute and try again.",
+      "rate_limited_after": "Too many changes in a short time. Try again in {{count}} seconds.",
       "secondary_source": "This check takes its baseline from the portal's own scan, so the status of its uploaded findings is not changed here.",
       "status_changed": "Someone or an upload changed this finding meanwhile. Load it again and decide on the current status.",
       "no_status": "This finding has no status, so it cannot be changed.",

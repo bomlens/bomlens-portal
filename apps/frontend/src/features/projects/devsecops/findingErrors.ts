@@ -74,6 +74,12 @@ export function findingErrorToken(error: unknown): FindingErrorToken | null {
   return null;
 }
 
+/**
+ * Tokens whose sentence names the wait when the server sent `Retry-After`
+ * (`findings.errors.<token>_after`, with the seconds as `count`).
+ */
+export const RETRY_AFTER_TOKENS = ["busy", "rate_limited"] as const;
+
 /** Display text for a failed findings call. */
 export function findingErrorMessage(
   error: unknown,
@@ -81,6 +87,15 @@ export function findingErrorMessage(
   action: string,
 ): string {
   const token = findingErrorToken(error);
+  if (
+    (token === "busy" || token === "rate_limited") &&
+    error instanceof ProblemError &&
+    error.retryAfterSeconds !== null
+  ) {
+    return t(`devsecops:findings.errors.${token}_after`, {
+      count: Math.max(1, error.retryAfterSeconds),
+    });
+  }
   if (token !== null) return t(`devsecops:findings.errors.${token}`);
   return problemMessage(error, t, { action });
 }

@@ -38,7 +38,12 @@ import axios, {
   type InternalAxiosRequestConfig,
 } from "axios";
 
-import { ProblemError, parseProblemBody, unwrapBlobBody } from "@/lib/problem";
+import {
+  ProblemError,
+  parseProblemBody,
+  parseRetryAfter,
+  unwrapBlobBody,
+} from "@/lib/problem";
 import { effectiveRole } from "@/lib/roles";
 import { type AuthUser, useAuthStore } from "@/stores/authStore";
 
@@ -164,6 +169,18 @@ function refreshOnce(): Promise<string> {
   return inflightRefresh;
 }
 
+/** One response header, from axios' header object or a plain map. */
+function readHeader(headers: unknown, name: string): unknown {
+  if (headers == null || typeof headers !== "object") return undefined;
+  const getter = (headers as { get?: unknown }).get;
+  if (typeof getter === "function") {
+    return (getter as (key: string) => unknown).call(headers, name);
+  }
+  const map = headers as Record<string, unknown>;
+  const key = Object.keys(map).find((k) => k.toLowerCase() === name);
+  return key === undefined ? undefined : map[key];
+}
+
 // ---------- response interceptor: 401 → refresh, errors → ProblemError ------
 
 api.interceptors.response.use(
@@ -212,11 +229,17 @@ api.interceptors.response.use(
       status: error.response.status,
       statusText: error.response.statusText,
     });
+    // Only where waiting is the remedy: a rate limit or a busy server.
+    const retryAfterSeconds =
+      error.response.status === 429 || error.response.status === 503
+        ? parseRetryAfter(readHeader(error.response.headers, "retry-after"))
+        : null;
     throw new ProblemError(parsed.detail, {
       status: error.response.status,
       title: parsed.title,
       detail: parsed.detail,
       problem: parsed.problem,
+      retryAfterSeconds,
     });
   },
 );

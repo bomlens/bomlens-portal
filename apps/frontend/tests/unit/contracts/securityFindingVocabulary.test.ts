@@ -10,7 +10,10 @@ import { resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { FINDING_ERROR_TOKENS } from "@/features/projects/devsecops/findingErrors";
+import {
+  FINDING_ERROR_TOKENS,
+  RETRY_AFTER_TOKENS,
+} from "@/features/projects/devsecops/findingErrors";
 import {
   allowedTargets,
   bulkTargets,
@@ -115,7 +118,12 @@ describe("security finding vocabulary", () => {
     expect(sorted(Object.keys(f.unit_state))).toEqual(sorted(TARGET_STATES));
     expect(sorted(Object.keys(f.sort))).toEqual(sorted(FINDING_SORTS));
     expect(sorted(Object.keys(f.baseline_source))).toEqual(literal("BaselineSourceValue"));
-    expect(sorted(Object.keys(f.errors))).toEqual(sorted(FINDING_ERROR_TOKENS));
+    expect(sorted(Object.keys(f.errors))).toEqual(
+      sorted([...FINDING_ERROR_TOKENS, ...RETRY_AFTER_TOKENS.map((t) => `${t}_after`)]),
+    );
+    for (const token of RETRY_AFTER_TOKENS) {
+      expect(f.errors[`${token}_after`]).toContain("{{count}}");
+    }
   });
 
   it("keeps the EN and KO findings keys identical", () => {
