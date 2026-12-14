@@ -337,6 +337,14 @@ def test_normalize_spdx_id(raw: str, expected: list[str]) -> None:
 
 같은 결과를 낼 수 있는 층이 둘이면 서로를 가립니다. 어느 쪽을 지워도 결과가 같으므로 둘 다 검증되지 않습니다. 반대 경우도 있습니다. 바깥 검사가 안쪽을 도달 불가로 만들고 있으면 겹쳐 보이는 방어가 실은 하나이고, 바깥을 완화하는 순간 안쪽이 조용히 사라집니다. 도입 준비도 점검에서 세 건이 나왔습니다. 매니페스트 사전 점검 때문에 도달할 수 없던 체크섬 검증, 라우터의 조기 거절과 카운터 가드가 서로를 덮던 로그인 잠금, GRANT 층에 가려 한 번도 시험된 적 없던 감사 트리거입니다. 각 층이 실제로 도달되는지와 혼자서도 작동하는지를 따로 단언합니다.
 
+### SCA 판정을 읽는 모듈 목록 {#judgment-read-sites}
+
+SCA 판정(`status`, `analysis_*` 열, `vex_origin`, `analyst_user_id`, `analyzed_at`)은 지금 스캔마다 생기는 `vulnerability_findings` 행에 있고, 앞으로 `security_findings`로 옮겨 갑니다. `apps/backend/tests/unit/judgment_read_sites.json`은 이 열을 읽는 백엔드 모듈을 모두 적은 목록입니다. 모듈마다 한 줄 이유와 세 가지 표시를 둡니다. 옮긴 뒤 `security_findings`를 읽어야 하는지, PR 게이트 경로에 있는지, `security_findings.active_exception_id`를 읽는지입니다.
+
+`tests/unit/test_judgment_read_sites.py`가 이 목록을 코드와 정확히 맞춥니다. 각 모듈을 `ast`로 파싱하고, 읽는 대상이 `VulnerabilityFinding`으로 확인될 때만 읽기로 셉니다. 클래스 속성, `__table__.c`, 타입을 따라갈 수 있는 인스턴스, `filter_by`, 테이블 이름이 들어 있는 `text()` SQL이 여기에 해당합니다. 그래서 `Scan.status`나 `SecurityFinding.status`는 걸리지 않습니다. 목록에 없는 모듈에서 읽으면 모듈, 줄, 열 이름을 담아 실패합니다. 목록에 있는데 더 이상 읽지 않는 모듈은 오래된 항목으로 실패합니다. `active_exception_id` 표시도 코드와 대조합니다. PR 게이트가 이 열을 읽기 시작하면 위협 모델을 다시 봐야 하기 때문입니다.
+
+변경 때문에 이 시험이 실패하면 모듈을 이유와 표시와 함께 추가하거나, 이미 목록에 있는 모듈을 거쳐 읽도록 바꿉니다. 오래된 항목이라고 나오면 그 항목을 지웁니다. 시험이 감시하는 열 집합은 `services/vulnerability_matching.py`의 `_TRIAGE_FIELDS`와 같아야 합니다. 그래서 판정 열이 새로 생기면 시험의 열 목록에도 넣을 때까지 실패합니다.
+
 ### 회귀망은 의도적으로 두 겹
 
 `tests/verify-specs/`는 검증팀의 결정적 스펙 모듈을 저장소에 포함한 것이고(동봉 `PROVENANCE.md` 참조) nightly(`verify-specs-nightly.yml`)가 신선하게 시드된 스택에 전수 실행합니다. 이 nightly는 우리 내부 회귀망입니다 — 검증팀의 독립 Tier-3 재검증을 대체하지 않으며, 후자의 가치는 오라클이 우리 것이 아니라는 데 있습니다.
