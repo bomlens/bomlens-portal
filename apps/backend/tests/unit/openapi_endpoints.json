@@ -597,6 +597,13 @@
     "check_type",
     "project_id"
   ],
+  "GET /v1/projects/{project_id}/security-checks/{check_type}/holds": [
+    "check_type",
+    "cursor",
+    "limit",
+    "project_id",
+    "status"
+  ],
   "GET /v1/projects/{project_id}/source-file": [
     "path",
     "project_id",
@@ -856,6 +863,18 @@
   "POST /v1/projects/{project_id}/security-checks/{check_type}/baseline-keys/{designation_id}/revoke": [
     "check_type",
     "designation_id",
+    "project_id"
+  ],
+  "POST /v1/projects/{project_id}/security-checks/{check_type}/holds:dismiss": [
+    "check_type",
+    "project_id"
+  ],
+  "POST /v1/projects/{project_id}/security-checks/{check_type}/holds:release": [
+    "check_type",
+    "project_id"
+  ],
+  "POST /v1/projects/{project_id}/security-checks/{check_type}/targets/retire": [
+    "check_type",
     "project_id"
   ],
   "POST /v1/projects/{project_id}/source-archive": [

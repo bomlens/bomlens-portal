@@ -251,7 +251,9 @@ async def request_transition_endpoint(
             "description": (
                 "Decision recorded. On approval of an SCA or security finding "
                 "request the finding has been transitioned, audited like any "
-                "other status change; on approval of an exception the exception "
+                "other status change; on approval of a hold release the held "
+                "resolutions are recorded (findings with their own open request "
+                "stay in the hold); on approval of an exception the exception "
                 "is approved."
             )
         },
@@ -259,14 +261,16 @@ async def request_transition_endpoint(
             "description": (
                 "Caller opened this request, does not administer the subject's "
                 "group, asked for the exception, or designated or made the "
-                "baseline key behind the hold."
+                "baseline key behind the hold (when the designator is no longer "
+                "known, only a super admin who did not make the key decides)."
             )
         },
         404: {"description": "No such request, or it is not the caller's to see."},
         409: {
             "description": (
                 "The request has already been decided, or its subject moved to a "
-                "state it can no longer be approved in."
+                "state it can no longer be approved in (a hold no longer open, or "
+                "one whose every finding has its own open request)."
             )
         },
         422: {
@@ -276,7 +280,6 @@ async def request_transition_endpoint(
                 "allows (``allowed_to`` lists the legal next states)."
             )
         },
-        501: {"description": "Approving a hold release is not available yet. Rejecting is."},
         503: {"description": "An upload is being judged; retry after ``Retry-After``."},
     },
 )

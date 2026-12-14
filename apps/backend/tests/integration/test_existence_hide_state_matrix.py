@@ -74,6 +74,13 @@ reach a state-derived 409:
                                           FindingOutsideWorkflow /
                                           ApprovalAlreadyOpen /
                                           FindingApprovalRequired)
+  - hold release and dismissal, scan target retirement (2a-10)
+                      × archived project, closed hold, retired target
+                                       → ProjectNotVisible (stranger) /
+                                          RoleInsufficient (developer)
+                                          (not FindingsProjectArchived, the
+                                          per-hold ``hold_closed`` row or
+                                          UnitAlreadyRetired)
 
 The two sbom-ingest rows pin the NEW 409 surfaces this feature introduces
 (``POST /v1/projects/{id}/sbom-ingest``): the endpoint reuses
@@ -1700,3 +1707,82 @@ async def test_an_archived_projects_finding_request_is_only_rejected(
     else:
         view = await decide(actors["other_admin"])
         assert view.row.state == "rejected"
+
+
+# ---------------------------------------------------------------------------
+# Holds and scan target retirement (stage 2a, unit 2a-10)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("write", "state"),
+    [
+        ("release", "archived"),
+        ("release", "closed"),
+        ("dismiss", "archived"),
+        ("dismiss", "closed"),
+        ("retire", "archived"),
+        ("retire", "retired"),
+    ],
+)
+async def test_hold_and_retirement_writes_hide_the_state_from_strangers(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, write: str, state: str
+) -> None:
+    """A Group Admin hears the 409 (or the per-hold 409 row); a stranger the
+    hidden project's 404, a developer of the group 403."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy import update
+
+    from models import Project, SecurityCheckUnit, SecurityFindingHold
+    from services import security_check_project_errors as errors
+    from services import security_finding_hold_service as hold_service
+
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    _team, actors, ids = await _subjects(db_session, closed=state == "closed")
+    hold = await db_session.get(SecurityFindingHold, ids["hold"])
+    assert hold is not None
+    project_id, unit_id = hold.project_id, hold.unit_id
+    if state == "archived":
+        await db_session.execute(
+            update(Project).where(Project.id == project_id).values(archived_at=datetime.now(tz=UTC))
+        )
+    if state == "retired":
+        await db_session.execute(
+            update(SecurityCheckUnit)
+            .where(SecurityCheckUnit.id == unit_id)
+            .values(retired_at=datetime.now(tz=UTC), retired_kind="auto")
+        )
+    await db_session.commit()
+
+    async def attempt(actor: CurrentUser) -> Any:
+        if write == "retire":
+            return await hold_service.retire_targets(
+                db_session, actor, project_id, "sast", unit_ids=[unit_id], reason="the reason"
+            )
+        return await hold_service.decide_holds(
+            db_session,
+            actor,
+            project_id,
+            "sast",
+            action=write,  # type: ignore[arg-type]
+            hold_ids=[ids["hold"]],
+            justification="the reason a reviewer can judge",
+        )
+
+    with pytest.raises(errors.ProjectNotVisible):
+        await attempt(actors["stranger"])
+    with pytest.raises(errors.RoleInsufficient):
+        await attempt(actors["developer"])
+    if state == "closed":
+        [row] = await attempt(actors["admin"])
+        # The run behind this hold names no designation: a release is a
+        # super admin's (403 first); a dismissal reaches the closed hold.
+        expected = (403, "designator_unknown") if write == "release" else (409, "hold_closed")
+        assert (row.status_code, row.error) == expected
+        return
+    member_error = (
+        errors.FindingsProjectArchived if state == "archived" else errors.UnitAlreadyRetired
+    )
+    with pytest.raises(member_error):
+        await attempt(actors["admin"])

@@ -1331,3 +1331,70 @@ def test_transition_kind_is_closed() -> None:
         j.TRANSITION_CLOSED_RESOLVED,
         j.TRANSITION_CLOSED_REOPEN,
     }
+
+
+# ---------------------------------------------------------------------------
+# Hold release (unit 2a-10)
+# ---------------------------------------------------------------------------
+
+
+def _release(
+    findings: dict[uuid.UUID, j.FindingRow], blocked: Iterable[uuid.UUID] = ()
+) -> dict[uuid.UUID, j.FindingTransition]:
+    transitions = j.judge_hold_release(
+        finding_ids=list(findings),
+        resolved_at=T0 + timedelta(hours=7),
+        context=HOLD_REASON_RESOLUTION_CONTEXT["drop"],
+        findings=findings,
+        blocked=frozenset(blocked),
+    )
+    return {t.finding_id: t for t in transitions}
+
+
+@pytest.mark.parametrize("status", AUTO_RESOLVABLE_STATUSES)
+def test_a_release_resolves_an_open_finding_at_the_hold_run_time(status: str) -> None:
+    row = _finding(1, status, reopened_count=2)
+
+    [(finding_id, transition)] = _release({row.id: row}).items()
+
+    assert finding_id == row.id
+    assert (transition.kind, transition.status) == (j.TRANSITION_FIXED, "fixed")
+    assert transition.resolved_at == T0 + timedelta(hours=7)
+    assert transition.resolution_context == "drop_hold"
+    # Not a recurrence: the count and the SLA start stay.
+    assert (transition.reopened_count, transition.sla_started_at) == (2, T0)
+
+
+@pytest.mark.parametrize("status", HUMAN_CLOSED_STATUSES)
+def test_a_release_records_only_the_resolution_of_a_closed_finding(status: str) -> None:
+    row = _finding(1, status)
+
+    transition = _release({row.id: row})[row.id]
+
+    assert (transition.kind, transition.status) == (j.TRANSITION_CLOSED_RESOLVED, None)
+    assert transition.resolved_at == T0 + timedelta(hours=7)
+
+
+@pytest.mark.parametrize(
+    ("label", "row", "blocked"),
+    [
+        ("shown by another active unit", _finding(1), True),
+        ("secondary source", _finding(1, is_secondary_source=True), False),
+        ("no status", _finding(1, None), False),
+        ("already fixed", _finding(1, "fixed", resolved_at=T0), False),
+        ("closed and already resolved", _finding(1, "false_positive", resolved_at=T0), False),
+    ],
+)
+def test_a_release_leaves_alone(label: str, row: j.FindingRow, blocked: bool) -> None:
+    assert _release({row.id: row}, [row.id] if blocked else []) == {}, label
+
+
+def test_a_release_of_an_unknown_finding_is_refused() -> None:
+    with pytest.raises(ValueError):
+        j.judge_hold_release(
+            finding_ids=[_id(9)],
+            resolved_at=T0,
+            context="drop_hold",
+            findings={},
+            blocked=frozenset(),
+        )

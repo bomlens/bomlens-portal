@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 BomLens Portal contributors
-"""Security findings API (stage 2a, units 2a-08 and 2a-09).
+"""Security findings API (stage 2a, units 2a-08, 2a-09 and 2a-10).
 
 ``GET   /v1/projects/{project_id}/findings``                                       viewer
 ``GET   /v1/projects/{project_id}/findings/{finding_id}``                          viewer
@@ -9,6 +9,10 @@
 ``POST  /v1/projects/{project_id}/findings:bulk-transition``                       developer
 ``PATCH /v1/projects/{project_id}/findings/{finding_id}/assignment``               developer
 ``POST  /v1/projects/{project_id}/findings/{finding_id}/ticket-status/refresh``    developer
+``GET   /v1/projects/{project_id}/security-checks/{check_type}/holds``             viewer
+``POST  /v1/projects/{project_id}/security-checks/{check_type}/holds:release``     group_admin
+``POST  /v1/projects/{project_id}/security-checks/{check_type}/holds:dismiss``     group_admin
+``POST  /v1/projects/{project_id}/security-checks/{check_type}/targets/retire``    group_admin
 
 The finding layer of the six security checks, with the state stage 2a gives
 it. Signed-in users only, as the rest of the project-side security check API.
@@ -29,6 +33,11 @@ status or an assignment are limited per person
 (``SECURITY_FINDING_MUTATION_RATE_LIMIT``) because each may wait up to ten
 seconds for the judgment lock while holding a database connection; the ticket
 check keeps the ticket check limit of the SCA route.
+
+Holds and scan target retirement (unit 2a-10) follow the same order with a
+Group Admin floor; their per-hold answers are in
+:mod:`services.security_finding_hold_service`. They share the per-person
+limit, since each waits for the judgment lock too.
 """
 
 from __future__ import annotations
@@ -51,6 +60,14 @@ from core.errors import problem_response
 from core.ratelimit import security_finding_mutation_limit, ticket_status_refresh_limit
 from core.security import CurrentUser, require_role
 from schemas.security_check_read import CheckType
+from schemas.security_finding_hold import (
+    HoldStatus,
+    ScanTargetRetirement,
+    ScanTargetRetirementResult,
+    SecurityFindingHoldDecision,
+    SecurityFindingHoldDecisionResponse,
+    SecurityFindingHoldPage,
+)
 from schemas.security_finding_read import (
     FindingSort,
     FindingStatusFilter,
@@ -70,6 +87,7 @@ from schemas.security_finding_write import (
 )
 from schemas.transition_approval import TransitionApprovalOut
 from schemas.vulnerability_detail import TicketStatusRefreshOut
+from services import security_finding_hold_service as hold_service
 from services import security_finding_read_service as reads
 from services import security_finding_write_service as writes
 from services.project_service import ProjectError
@@ -488,6 +506,178 @@ async def refresh_security_finding_ticket(
         ticket_checked_at=result.ticket_checked_at,
         ticket_check_error=result.ticket_check_error,
     )
+
+
+# ---------------------------------------------------------------------------
+# Holds and scan target retirement (unit 2a-10)
+# ---------------------------------------------------------------------------
+
+
+@router.get(
+    "/security-checks/{check_type}/holds",
+    response_model=SecurityFindingHoldPage,
+    summary="Resolutions of a check held for a Group Admin",
+    responses={
+        **_COMMON_RESPONSES,
+        422: _described("A filter value or the cursor is not valid."),
+    },
+)
+async def list_security_finding_holds(
+    project_id: uuid.UUID,
+    check_type: CheckType,
+    request: Request,
+    hold_status: list[HoldStatus] = Query(
+        default=[], alias="status", description="Repeatable. Every status when absent."
+    ),
+    cursor: str | None = Query(default=None, max_length=512),
+    limit: int = Query(
+        default=hold_service.LIST_LIMIT_DEFAULT, ge=1, le=hold_service.LIST_LIMIT_MAX
+    ),
+    session: AsyncSession = Depends(get_db),
+    actor: CurrentUser = Depends(require_role(VIEW_MIN_ROLE)),
+) -> SecurityFindingHoldPage | JSONResponse:
+    try:
+        return await hold_service.list_holds(
+            session,
+            actor,
+            project_id,
+            check_type,
+            statuses=hold_status,
+            limit=limit,
+            cursor=cursor,
+        )
+    except SecurityCheckProblem as exc:
+        return _problem(request, exc)
+
+
+_HOLD_RESPONSES: dict[int | str, dict[str, Any]] = {
+    **_WRITE_RESPONSES,
+    403: _described("Your role on the project is below Group Admin."),
+    404: _described(
+        "The project is not visible to you, or findings are not enabled on this server."
+    ),
+    409: _described("The project is archived."),
+    422: _described(
+        "No hold, more than 50, or a justification shorter than 10 characters. "
+        "Per-hold refusals are in `results`."
+    ),
+}
+
+
+async def _decide_holds(
+    request: Request,
+    session: AsyncSession,
+    actor: CurrentUser,
+    project_id: uuid.UUID,
+    check_type: str,
+    payload: SecurityFindingHoldDecision,
+    action: hold_service.HoldAction,
+) -> SecurityFindingHoldDecisionResponse | Response:
+    try:
+        rows = await hold_service.decide_holds(
+            session,
+            actor,
+            project_id,
+            check_type,
+            action=action,
+            hold_ids=payload.hold_ids,
+            justification=payload.justification,
+        )
+    except _WRITE_ERRORS as exc:
+        return _write_problem(request, exc)
+    succeeded = sum(1 for row in rows if row.success)
+    return SecurityFindingHoldDecisionResponse(
+        action=action,
+        total=len(rows),
+        succeeded=succeeded,
+        failed=len(rows) - succeeded,
+        results=rows,
+    )
+
+
+@router.post(
+    "/security-checks/{check_type}/holds:release",
+    response_model=SecurityFindingHoldDecisionResponse,
+    summary="Record the resolutions held in these holds",
+    responses=_HOLD_RESPONSES,
+)
+@security_finding_mutation_limit
+async def release_security_finding_holds(
+    project_id: uuid.UUID,
+    check_type: CheckType,
+    payload: SecurityFindingHoldDecision,
+    request: Request,
+    session: AsyncSession = Depends(get_db),
+    actor: CurrentUser = Depends(require_role(hold_service.DECIDE_MIN_ROLE)),
+) -> SecurityFindingHoldDecisionResponse | Response:
+    """Per hold: 404 ``not_found``; 403 ``baseline_key_holder`` (you designated
+    or made the baseline key behind its run) or ``designator_unknown`` (the
+    designation no longer names who designated it: only a super admin who did
+    not make the key releases); 409 ``hold_closed``, ``approval_required`` (the
+    policy gives `fixed` to two people: ask through `/v1/transition-approvals`
+    with `hold_id`) or ``findings_have_open_requests``. A finding with an open
+    request of its own stays in the hold, which then stays open."""
+    return await _decide_holds(request, session, actor, project_id, check_type, payload, "release")
+
+
+@router.post(
+    "/security-checks/{check_type}/holds:dismiss",
+    response_model=SecurityFindingHoldDecisionResponse,
+    summary="Keep the findings of these holds open",
+    responses=_HOLD_RESPONSES,
+)
+@security_finding_mutation_limit
+async def dismiss_security_finding_holds(
+    project_id: uuid.UUID,
+    check_type: CheckType,
+    payload: SecurityFindingHoldDecision,
+    request: Request,
+    session: AsyncSession = Depends(get_db),
+    actor: CurrentUser = Depends(require_role(hold_service.DECIDE_MIN_ROLE)),
+) -> SecurityFindingHoldDecisionResponse | Response:
+    """Per hold: 404 ``not_found``, 409 ``hold_closed``. The held findings go
+    back to present in their scan target and stay open."""
+    return await _decide_holds(request, session, actor, project_id, check_type, payload, "dismiss")
+
+
+@router.post(
+    "/security-checks/{check_type}/targets/retire",
+    response_model=ScanTargetRetirementResult,
+    summary="Retire scan targets of a check now, without resolving anything",
+    responses={
+        **_WRITE_RESPONSES,
+        403: _described("Your role on the project is below Group Admin."),
+        404: _described(
+            "The project is not visible to you, findings are not enabled on this server, "
+            "or a scan target you named is not in this check."
+        ),
+        409: _described("The project is archived, or a scan target is already retired."),
+        422: _described("No scan target, more than 50, or a reason shorter than 10 characters."),
+    },
+)
+@security_finding_mutation_limit
+async def retire_security_check_targets(
+    project_id: uuid.UUID,
+    check_type: CheckType,
+    payload: ScanTargetRetirement,
+    request: Request,
+    session: AsyncSession = Depends(get_db),
+    actor: CurrentUser = Depends(require_role(hold_service.DECIDE_MIN_ROLE)),
+) -> ScanTargetRetirementResult | Response:
+    """The findings only these targets still show are held (``unit_retired``)
+    for a Group Admin to release or dismiss. A new baseline run of a target
+    brings it back."""
+    try:
+        return await hold_service.retire_targets(
+            session,
+            actor,
+            project_id,
+            check_type,
+            unit_ids=payload.unit_ids,
+            reason=payload.reason,
+        )
+    except _WRITE_ERRORS as exc:
+        return _write_problem(request, exc)
 
 
 __all__ = ["router"]

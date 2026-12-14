@@ -57,10 +57,13 @@ What an approval changes, per kind:
   explicit audit row (unit 2a-09). The request's justification is the
   recorded reason, and for a secret also the revocation note, confirmed by
   the person who asked when they asked.
-* Hold: the hold release belongs to unit 2a-10. Until it supplies
-  :meth:`_Subject.apply`, approving such a request is refused
-  (:class:`ApprovalApplyUnavailable`) and nothing is recorded, so no
-  agreement exists that nothing applied. Rejecting works.
+* Hold: the release, in the same transaction
+  (:func:`services.security_finding_holds.release_hold`, unit 2a-10): the
+  held resolutions are recorded at the hold run's ``received_at``, findings
+  with an open request of their own stay in the hold (R7), and approving a
+  release that would leave everything there is refused (409). Who may not
+  decide: see :func:`services.security_finding_holds.release_refusal`. A hold
+  that closes by any other path closes its waiting request with it.
 
 None of the three new kinds is reachable while
 ``SECURITY_FINDING_STATES_ENABLED`` is off (R8): requests naming them answer
@@ -80,8 +83,8 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from core.audit import bind_audit_team
-from core.authz import assert_team_access, super_admin_group_filter
+from core.audit import bind_audit_team, get_audit_context
+from core.authz import assert_team_access, is_super_admin, super_admin_group_filter
 from core.config import (
     security_finding_api_lock_timeout_seconds,
     security_finding_states_enabled,
@@ -90,9 +93,7 @@ from core.security import CurrentUser
 from models import (
     FindingException,
     Project,
-    ProjectSecurityCheckBaselineKey,
     Scan,
-    SecurityCheckRun,
     SecurityFinding,
     SecurityFindingHold,
     TransitionApproval,
@@ -152,7 +153,12 @@ class ApprovalSubjectBusy(TransitionApprovalError):
 
 
 class ApprovalApplyUnavailable(TransitionApprovalError):
-    """Approving this kind needs the unit that applies it, which is not in yet."""
+    """Approving this kind needs the unit that applies it, which is not in yet.
+
+    No kind raises it since unit 2a-10; the class and its ``apply_unavailable``
+    token stay because the token is part of the client contract
+    (``tests/contracts/approval-failure-reasons.json``).
+    """
 
 
 class ApprovalNoteRequired(TransitionApprovalError):
@@ -449,35 +455,35 @@ class _HoldSubject(_Subject):
     async def check_decider(
         self, session: AsyncSession, actor: CurrentUser, scope: SubjectScope
     ) -> None:
-        holders = (
-            await session.execute(
-                select(
-                    ProjectSecurityCheckBaselineKey.designated_by_user_id,
-                    ProjectSecurityCheckBaselineKey.key_minted_by_user_id,
-                )
-                .join(
-                    SecurityCheckRun,
-                    SecurityCheckRun.baseline_designation_id == ProjectSecurityCheckBaselineKey.id,
-                )
-                .join(SecurityFindingHold, SecurityFindingHold.run_id == SecurityCheckRun.id)
-                .where(SecurityFindingHold.id == scope.subject_id)
-            )
-        ).first()
-        # Fail closed when the designator cannot be named: the designation is
-        # gone (removed with its key) or its designator's account was deleted.
-        # Nobody can then show the decider is not that person, as with a
-        # request whose requester is gone. Only baseline runs make holds, and
-        # every baseline run had a designation. A key whose maker is unknown
-        # (NULL) excludes the designator only, as contract 4.5 allows.
-        if holders is None or holders[0] is None:
-            raise ApprovalKeyHolder(
-                "the baseline key designation behind this hold no longer names who "
-                "designated it, so nobody can be shown to be someone else"
-            )
-        if actor.id in {holders[0], holders[1]}:
+        from services.security_finding_holds import (
+            REFUSAL_KEY_HOLDER,
+            key_holders,
+            release_refusal,
+        )
+
+        holders = (await session.run_sync(lambda sync: key_holders(sync, [scope.subject_id]))).get(
+            scope.subject_id
+        )
+        # Only baseline runs make holds, and every baseline run had a
+        # designation. When the designator cannot be named (the designation
+        # went with its key, or the account was deleted) nobody can be shown
+        # not to be that person: only a super admin decides then (unit
+        # 2a-10), and never the key's maker. A key whose maker is unknown
+        # excludes the designator only, as contract 4.5 allows.
+        refusal = (
+            release_refusal(holders, actor.id, super_admin=is_super_admin(actor))
+            if holders is not None
+            else "designator_unknown"
+        )
+        if refusal == REFUSAL_KEY_HOLDER:
             raise ApprovalKeyHolder(
                 "the person who designated or made the baseline key behind this hold "
                 "cannot agree to release it"
+            )
+        if refusal is not None:
+            raise ApprovalKeyHolder(
+                "the baseline key designation behind this hold no longer names who "
+                "designated it; only a super admin who did not make the key may decide"
             )
 
     def check_approvable(
@@ -498,11 +504,40 @@ class _HoldSubject(_Subject):
         note: str | None,
         now: datetime,
     ) -> None:
-        if approve:
-            # Recording the held resolutions at the run's order key, skipping
-            # findings with an open request (R7), is unit 2a-10's.
-            raise ApprovalApplyUnavailable(
-                "approving a hold release is not available yet; reject it or wait"
+        if not approve:
+            return
+        from services.security_finding_holds import release_hold
+        from services.security_finding_ingest import AuditBatch
+
+        ctx = get_audit_context()
+        audit = AuditBatch(
+            scope.group_id,
+            actor_user_id=actor.id,
+            request_id=ctx.get("request_id"),
+            ip=ctx.get("ip"),
+            user_agent=ctx.get("user_agent"),
+        )
+
+        def release(sync: Any) -> Any:
+            # The judgment lock and the hold row are held (``_lock``). The
+            # request is the one being approved: its own decision closes it.
+            outcome = release_hold(
+                sync,
+                cast(uuid.UUID, row.hold_id),
+                actor_id=actor.id,
+                justification=row.justification,
+                audit=audit,
+                approval_id=row.id,
+            )
+            audit.flush(sync)
+            return outcome
+
+        outcome = await session.run_sync(release)
+        if outcome.released == 0 and outcome.skipped:
+            # R7 left everything in the hold: approving would spend the
+            # agreement on nothing. Decide the findings' own requests first.
+            raise ApprovalSubjectState(
+                "every finding in this hold has its own open request; decide those first"
             )
 
 
@@ -1014,14 +1049,10 @@ async def security_findings_with_open_approval(
     The hold release (2a-10) leaves them in the hold (R7): resolving a finding
     while a request on it waits would decide that request's question for it.
     Call under the judgment lock; requests take it too, so none can appear
-    between this read and the release.
+    between this read and the release. The release reads the same thing on
+    its sync session (:func:`services.security_finding_holds.
+    open_approval_finding_ids`).
     """
-    if not finding_ids:
-        return set()
-    rows = await session.execute(
-        select(TransitionApproval.security_finding_id).where(
-            TransitionApproval.state == "pending",
-            TransitionApproval.security_finding_id.in_(finding_ids),
-        )
-    )
-    return {value for (value,) in rows if value is not None}
+    from services.security_finding_holds import open_approval_finding_ids
+
+    return await session.run_sync(lambda sync: open_approval_finding_ids(sync, finding_ids))

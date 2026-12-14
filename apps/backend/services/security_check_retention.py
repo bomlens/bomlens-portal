@@ -23,6 +23,8 @@ Four steps per ``(project_id, check_type)``, each in batches:
    exception is recorded as covering it, or one of its targets is held:
    those are the evidence of a decision (stage 2a, R6).
 4. Rule rows nothing points at.
+5. With ``SECURITY_FINDING_STATES_ENABLED`` on, open holds that no longer
+   hold any target (:func:`close_empty_holds_of`).
 
 Steps 1 and 2 leave alone the runs
 :func:`services.security_check_units.select_current` keeps for an active verdict
@@ -61,6 +63,7 @@ from core.config import (
     security_check_result_retention_days,
     security_check_run_retention_days,
     security_finding_resolved_retention_days,
+    security_finding_states_enabled,
 )
 from core.db import sync_session_scope
 from models import (
@@ -130,6 +133,8 @@ class Summary:
     findings_deleted: int = 0
     rules_deleted: int = 0
     rejections_deleted: int = 0
+    #: Open holds left with nothing to hold (step 5).
+    holds_closed: int = 0
     #: True when the time budget ran out; the next pass continues.
     unfinished: bool = False
     failed_checks: int = 0
@@ -452,6 +457,20 @@ def delete_unused_rules(session: Session, project_id: uuid.UUID, check_type: str
     return len(removed.all())
 
 
+def close_empty_holds_of(session: Session, project_id: uuid.UUID, check_type: str) -> int:
+    """Step 5. Open holds with no held target left (unit 2a-10): a finding
+    leaves the hold only through the judgment or a person, but a target row
+    also goes with its finding. Dismissed by nobody, with an audit row, and
+    their waiting release requests closed. The caller holds the lock."""
+    from services.security_finding_holds import close_empty_holds
+    from services.security_finding_ingest import AuditBatch, team_of
+
+    audit = AuditBatch(team_of(session, project_id))
+    closed = close_empty_holds(session, project_id, check_type, audit)
+    audit.flush(session)
+    return closed
+
+
 def _locked_batch(
     project_id: uuid.UUID, check_type: str, step: Callable[[Session, datetime], Any]
 ) -> Any:
@@ -481,6 +500,9 @@ def _prune_check(
     def rules(session: Session, _now: datetime) -> int:
         return delete_unused_rules(session, project_id, check_type)
 
+    def empty_holds(session: Session, _now: datetime) -> int:
+        return close_empty_holds_of(session, project_id, check_type)
+
     for run_step, field in ((content, "runs_pruned"), (runs, "runs_deleted")):
         while True:
             if out_of_time():
@@ -501,6 +523,11 @@ def _prune_check(
             setattr(summary, field, getattr(summary, field) + count)
             if count < ROW_BATCH:
                 break
+    if security_finding_states_enabled():
+        if out_of_time():
+            summary.unfinished = True
+            return
+        summary.holds_closed += _locked_batch(project_id, check_type, empty_holds)
 
 
 def _checks() -> list[tuple[uuid.UUID, str]]:
