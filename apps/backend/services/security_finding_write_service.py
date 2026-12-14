@@ -13,7 +13,8 @@ Answer order, the same for every route here and the order of 2a-07 and 2a-08:
 project not visible (404) or a role below developer (403); the finding not in
 the project (404); a target that needs a Group Admin (403); and only then the
 state: an archived project (409), ``expected_status`` that no longer holds
-(409), a finding without a status (409), the transition itself (422).
+(409), a finding without a status (409), a gate whose uploads are the
+secondary source (409, unit 2a-10), the transition itself (422).
 
 Locks (plan revision 1, R5): every write takes the ``(project_id,
 check_type)`` judgment lock of each gate it touches, in a fixed order, then
@@ -86,6 +87,7 @@ from services.security_check_project_errors import (
     FindingNoTicket,
     FindingNotInProject,
     FindingOutsideWorkflow,
+    FindingSecondarySource,
     FindingSelectionInvalid,
     FindingsProjectArchived,
     FindingStatusChanged,
@@ -144,6 +146,23 @@ async def _authorize(
     if not security_finding_states_enabled():
         raise SecurityFindingsDisabled()
     return await authorize_project(session, actor, project_id, minimum_role=WRITE_MIN_ROLE)
+
+
+async def secondary_gates(
+    session: AsyncSession, project_id: uuid.UUID, check_types: Sequence[str]
+) -> set[str]:
+    """Which of these gates of the project take their baseline from the
+    portal's own scan, so that their uploaded findings are the secondary
+    source (unit 2a-13's rule, :func:`services.security_check_baseline_source.
+    is_secondary_source`). A person changes neither their status nor their
+    holds (unit 2a-10). Read under the judgment lock: a change of the source
+    takes it too."""
+    from services.security_check_baseline_source import is_secondary_source
+
+    gates = sorted(set(check_types))
+    return await session.run_sync(
+        lambda sync: {gate for gate in gates if is_secondary_source(sync, project_id, gate)}
+    )
 
 
 def _is_group_admin(access: ProjectAccess) -> bool:
@@ -490,6 +509,8 @@ async def transition_finding(
             # Retention removed it while the request waited.
             raise FindingNotInProject()
         _assert_state(locked, expected_status)
+        if await secondary_gates(session, project_id, [locked.check_type]):
+            raise FindingSecondarySource(locked.check_type)
         # The policy read before the lock may be stale: a status given to two
         # people meanwhile becomes a request, as if it had been so all along.
         policy_changed = target in await statuses_requiring_approval(session, project_id)
@@ -674,7 +695,8 @@ async def bulk_transition(
     envelope refused only for what is the same for every row: the project,
     a target the policy gives to two people (409, open requests one finding at
     a time) and a missing justification (422). Per row: not in the project
-    (404), the grade (403), no status (409), already there (200,
+    (404), the grade (403), a gate whose uploads are the secondary source
+    (409, ``secondary_source``), no status (409), already there (200,
     ``already_at_target``), the transition (422) and a secret's revocation
     (422), in that order.
     """
@@ -726,6 +748,7 @@ async def bulk_transition(
             raise FindingApprovalRequired(target)
         rows = await _rows_for_update(session, project_id, ids)
         admin = _is_group_admin(access)
+        secondary = await secondary_gates(session, project_id, check_types)
         changing: list[SecurityFinding] = []
         for finding_id in ids:
             row = rows.get(finding_id)
@@ -736,6 +759,7 @@ async def bulk_transition(
                 admin=admin,
                 justification=justification,
                 revocation_confirmed=revocation_confirmed,
+                secondary=row is not None and row.check_type in secondary,
             )
             results.append(outcome)
             if outcome.success and outcome.error is None and row is not None:
@@ -775,6 +799,7 @@ def _bulk_outcome(
     admin: bool,
     justification: str | None,
     revocation_confirmed: bool,
+    secondary: bool = False,
 ) -> BulkRow:
     if row is None:
         return BulkRow(
@@ -787,6 +812,15 @@ def _bulk_outcome(
             403,
             "forbidden",
             f"transitioning a finding to {target!r} requires role >= group_admin",
+        )
+    if secondary:
+        return BulkRow(
+            finding_id,
+            False,
+            409,
+            "secondary_source",
+            "this check takes its baseline from the portal's own scan; its uploaded "
+            "findings are not changed here",
         )
     if row.status is None:
         return BulkRow(finding_id, False, 409, "no_status", "no baseline run has seen this finding")
@@ -1021,6 +1055,7 @@ __all__ = [
     "TransitionOutcome",
     "TransitionSpec",
     "audit_row",
+    "secondary_gates",
     "bulk_transition",
     "refresh_ticket",
     "transition_finding",

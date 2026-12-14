@@ -165,6 +165,14 @@ ref가 모두 같은 실행입니다.
   `reason`이 `revocation_required`인 422를 받습니다. 포털은 확인한 사람, 시각, 메모를
   기록하고, `fixed`에서 벗어나면 이 기록을 지웁니다.
 
+[기준 출처](../admin-guide/security-check-uploads.md#baseline-source)가 포털 자체
+스캔인 SCA·컨테이너 검사는 업로드한 결과를 보조 출처로 둡니다. 이런 결과의 상태는
+여기서 바꾸지 않습니다. 변경 요청은 문제 유형 `security-finding-secondary-source`와
+`reason` `secondary_source`인 409를 받고, 일괄 변경은 결과마다 같은 이유를 알립니다.
+두 사람 승인을 요청하거나, 출처가 바뀌기 전에 열린 요청을 승인해도 같은 문제 유형과
+`reason` `subject_state`인 409를 받습니다. 이런 요청을 거절하는 것은 그대로
+가능합니다.
+
 변경 요청은 다음 순서로 응답합니다. 인증(401), 형식에 맞지 않는 본문(422), 결과
 기능이 꺼져 있음(404), 프로젝트(볼 수 없으면 404), 결과(404), 역할(403), 보관된
 프로젝트(409), 그다음 결과의 상태(409)와 흐름 규칙(422) 순서입니다. 보관된
@@ -318,6 +326,7 @@ Group Admin 역할이 필요합니다. 응답은 일괄 상태 변경처럼 요�
 | `error` | 뜻 |
 |---|---|
 | `hold_closed` | 이미 해제되었거나 기각된 보류 |
+| `secondary_source` | 기준 출처가 포털 자체 스캔인 검사. 업로드한 결과의 보류는 해제하지 않습니다(기각은 가능하고, 해제 요청은 문제 유형 `security-finding-secondary-source`인 409를 받습니다) |
 | `approval_required` | 게이트 정책의 `approval_required_statuses`에 `fixed`가 있음. `POST /v1/transition-approvals`에 `hold_id`와 `target_status` `fixed`로 해제를 요청하고, 그 요청을 승인하면 해제가 기록됩니다 |
 | `findings_have_open_requests` | 보류의 모든 결과에 각자의 상태 변경 요청이 기다리는 중(`skipped_finding_ids`) |
 

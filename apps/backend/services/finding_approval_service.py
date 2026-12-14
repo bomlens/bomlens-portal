@@ -144,6 +144,24 @@ class ApprovalSubjectState(TransitionApprovalError):
     """
 
 
+class ApprovalSecondarySource(ApprovalSubjectState):
+    """The subject's gate takes its baseline from the portal's own scan: its
+    uploaded findings are the secondary source and their state is not managed
+    here (unit 2a-10). Answered with the ``subject_state`` token and a problem
+    type of its own."""
+
+
+async def _refuse_secondary(session: AsyncSession, scope: SubjectScope) -> None:
+    from services.security_finding_write_service import secondary_gates
+
+    assert scope.project_id is not None and scope.check_type is not None
+    if await secondary_gates(session, scope.project_id, [scope.check_type]):
+        raise ApprovalSecondarySource(
+            "this check takes its baseline from the portal's own scan; its uploaded "
+            "findings and their holds are not changed here"
+        )
+
+
 class ApprovalKeyHolder(ApprovalForbidden):
     """The caller designated or made the baseline key behind this hold (contract 4.5)."""
 
@@ -318,6 +336,7 @@ class _SecurityFindingSubject(_Subject):
             raise ApprovalNotRequired(
                 f"status {target_status!r} does not need a second person for this project"
             )
+        await _refuse_secondary(session, scope)
         finding = cast(SecurityFinding, subject)
         if finding.status is None:
             raise ApprovalSubjectState(
@@ -373,8 +392,12 @@ class _SecurityFindingSubject(_Subject):
         note: str | None,
         now: datetime,
     ) -> None:
+        if not approve:
+            return
+        # Under the lock, before anything is written; rejecting stays possible.
+        await _refuse_secondary(session, scope)
         finding = cast(SecurityFinding, subject)
-        if not approve or finding.status == row.target_status:
+        if finding.status == row.target_status:
             # Already there: the agreement is spent on nothing, as for SCA.
             return
         from services.security_finding_write_service import (
@@ -451,6 +474,7 @@ class _HoldSubject(_Subject):
             )
         if cast(SecurityFindingHold, subject).status != "open":
             raise ApprovalSubjectState("this hold has already been released or dismissed")
+        await _refuse_secondary(session, scope)
 
     async def check_decider(
         self, session: AsyncSession, actor: CurrentUser, scope: SubjectScope
@@ -506,6 +530,7 @@ class _HoldSubject(_Subject):
     ) -> None:
         if not approve:
             return
+        await _refuse_secondary(session, scope)
         from services.security_finding_holds import release_hold
         from services.security_finding_ingest import AuditBatch
 

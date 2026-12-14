@@ -141,7 +141,7 @@ class SecurityFindingHoldResult(BaseModel):
         default=None,
         description=(
             "`not_found`, `designator_unknown`, `baseline_key_holder`, `hold_closed`, "
-            "`approval_required` or `findings_have_open_requests`."
+            "`secondary_source`, `approval_required` or `findings_have_open_requests`."
         ),
     )
     detail: str | None = None

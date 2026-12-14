@@ -17,7 +17,8 @@ lock with its bounded wait (503 with ``Retry-After``) and the project row
 check (404), the caller may not release it (403: the designator or maker of
 the baseline key behind its run, contract 4.5, or anyone but a super admin
 when the designator is no longer known), the hold is no longer open (409),
-the policy gives ``fixed`` to two people (409, ask through
+the gate's uploads are the secondary source (409, unit 2a-13's rule), the
+policy gives ``fixed`` to two people (409, ask through
 ``/v1/transition-approvals`` with ``hold_id``), every finding in it has an
 open request of its own (409). A retirement names its units all or nothing:
 one not in the check (404) or already retired (409) refuses the call.
@@ -81,6 +82,7 @@ from services.security_finding_write_service import (
     _is_group_admin,
     _lock,
     _writing,
+    secondary_gates,
 )
 
 log = structlog.get_logger("services.security_finding_hold")
@@ -269,6 +271,9 @@ async def decide_holds(
         needs_two = action == "release" and RESOLVED_STATUS in await statuses_requiring_approval(
             session, project_id
         )
+        secondary = action == "release" and bool(
+            await secondary_gates(session, project_id, [check_type])
+        )
         audit = _audit(access.project.group_id, actor)
 
         def work(sync: Session) -> list[SecurityFindingHoldResult]:
@@ -297,6 +302,7 @@ async def decide_holds(
                     actor_id=actor.id,
                     super_admin=super_admin,
                     needs_two=needs_two,
+                    secondary=secondary,
                     justification=reason,
                     audit=audit,
                 )
@@ -328,6 +334,7 @@ def _decide_one(
     actor_id: uuid.UUID,
     super_admin: bool,
     needs_two: bool,
+    secondary: bool,
     justification: str,
     audit: AuditBatch,
 ) -> SecurityFindingHoldResult:
@@ -360,6 +367,15 @@ def _decide_one(
             status_code=200,
             hold_status="dismissed",
             returned_count=returned,
+        )
+    if secondary:
+        return _refused(
+            hold_id,
+            409,
+            "secondary_source",
+            "this check takes its baseline from the portal's own scan; the holds of "
+            "its uploaded findings are not released here",
+            hold_status=HOLD_OPEN,
         )
     if needs_two:
         return _refused(

@@ -41,6 +41,7 @@ from services.finding_approval_service import (
     ApprovalApplyUnavailable,
     ApprovalKeyHolder,
     ApprovalNoteRequired,
+    ApprovalSecondarySource,
     ApprovalSubjectBusy,
     ApprovalSubjectState,
     ApprovalView,
@@ -49,6 +50,7 @@ from services.finding_approval_service import (
     request_approval,
 )
 from services.project_service import ProjectError
+from services.security_check_errors import PROBLEM_BASE
 from services.security_finding_transition import TransitionGradeTooLow, TransitionRefused
 from services.transition_approval_service import (
     ApprovalAlreadyDecided,
@@ -76,6 +78,7 @@ _STATUS_FOR: dict[type[Exception], int] = {
     ApprovalNotRequired: status.HTTP_409_CONFLICT,
     ApprovalKeyHolder: status.HTTP_403_FORBIDDEN,
     ApprovalSubjectState: status.HTTP_409_CONFLICT,
+    ApprovalSecondarySource: status.HTTP_409_CONFLICT,
     ApprovalNoteRequired: status.HTTP_422_UNPROCESSABLE_CONTENT,
     ApprovalSubjectBusy: status.HTTP_503_SERVICE_UNAVAILABLE,
     ApprovalApplyUnavailable: status.HTTP_501_NOT_IMPLEMENTED,
@@ -110,6 +113,9 @@ _REASON_FOR: dict[type[Exception], str] = {
     ApprovalNotFound: "not_found",
     ApprovalKeyHolder: "baseline_key_holder",
     ApprovalSubjectState: "subject_state",
+    # A kind of subject_state (the client's vocabulary is unchanged); its
+    # problem type says which.
+    ApprovalSecondarySource: "subject_state",
     ApprovalNoteRequired: "note_required",
     ApprovalSubjectBusy: "subject_busy",
     ApprovalApplyUnavailable: "apply_unavailable",
@@ -151,11 +157,17 @@ def _problem_for(request: Request, exc: Exception) -> Response:
         )
     code = _STATUS_FOR.get(type(exc), status.HTTP_409_CONFLICT)
     title = _TITLE_FOR.get(code, "Conflict")
+    type_ = (
+        PROBLEM_BASE + "security-finding-secondary-source"
+        if isinstance(exc, ApprovalSecondarySource)
+        else "about:blank"
+    )
     response = problem_response(
         status_code=code,
         title=title,
         detail=str(exc) or title,
         instance=request.url.path,
+        type_=type_,
         # Exact type, not isinstance: ApprovalSelfDecision subclasses
         # ApprovalForbidden, and walking the hierarchy would label it with the
         # parent's token and lose the distinction this exists for.

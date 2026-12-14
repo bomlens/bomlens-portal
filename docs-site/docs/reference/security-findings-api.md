@@ -176,6 +176,16 @@ things differ.
   `revocation_required`. The portal keeps who confirmed it, when, and the note;
   leaving `fixed` clears them.
 
+An SCA or container check whose
+[baseline source](../admin-guide/security-check-uploads.md#baseline-source) is
+the portal's own scan keeps its uploaded findings as the secondary source.
+Their status is not changed here: a change gets 409 with the problem type
+`security-finding-secondary-source` and `reason` `secondary_source`, a batch
+reports that per finding, and asking for a two-person approval of one, or
+approving a request opened before the source changed, gets 409 with that
+problem type and `reason` `subject_state`. Rejecting such a request still
+works.
+
 A write is answered in this order: authentication (401), a body outside its
 form (422), findings not enabled (404), the project (404 when you cannot see
 it), the finding (404), the role (403), an archived project (409), then the
@@ -345,6 +355,7 @@ check) and, after the 403s, 409 with one of these `error` values:
 | `error` | Meaning |
 |---|---|
 | `hold_closed` | The hold was released or dismissed already |
+| `secondary_source` | The check takes its baseline from the portal's own scan; its uploaded findings' holds are not released (dismissing still works, and a release request gets 409 with the problem type `security-finding-secondary-source`) |
 | `approval_required` | The gate policy lists `fixed` in `approval_required_statuses`. Ask for the release on `POST /v1/transition-approvals` with `hold_id` and `target_status` `fixed`; approving it records the release |
 | `findings_have_open_requests` | Every finding in the hold has a status request of its own waiting (`skipped_finding_ids`) |
 

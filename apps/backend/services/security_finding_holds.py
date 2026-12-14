@@ -31,9 +31,10 @@ it (:func:`services.security_finding_ingest.reject_pending_hold_approvals`).
 Every change writes an explicit audit row: the hold, each finding
 transition, each closed request.
 
-Secondary source (2a-13): refusing to release the holds of a gate whose
-findings come from the secondary source belongs in :func:`release_hold`
-before any write, once the source rule of unit 2a-13 is on main.
+Secondary source (unit 2a-13): the callers refuse to release a hold of a
+gate whose uploads are the secondary source, before calling
+:func:`release_hold` (the hold API per hold, the approval on request and
+approval). Dismissing one resolves nothing and stays allowed.
 """
 
 from __future__ import annotations

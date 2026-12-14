@@ -325,7 +325,9 @@ _WRITE_ERRORS = (
         **_WRITE_RESPONSES,
         409: _described(
             "The project is archived, the finding left `expected_status`, it has no "
-            "status (no baseline run saw it), or a request for it is already open."
+            "status (no baseline run saw it), its check takes its baseline from the "
+            "portal's own scan (`security-finding-secondary-source`), or a request "
+            "for it is already open."
         ),
         422: _described(
             "The workflow or the gate does not allow the move (`allowed_to`), a "

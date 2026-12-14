@@ -85,6 +85,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   stays in the hold. With `fixed` in the gate policy's two-person statuses,
   a release is asked for and approved on `/v1/transition-approvals`, and
   approving it now applies it instead of answering 501.
+- Findings of an SCA or container check whose baseline source is the
+  portal's own scan are the secondary source and keep their state: changing
+  their status, asking for or approving a two-person change, and releasing
+  their holds answer 409 (`security-finding-secondary-source`); a batch
+  reports it per finding.
 
 ### Changed
 

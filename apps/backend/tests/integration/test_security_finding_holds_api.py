@@ -123,9 +123,9 @@ def _upload(scene: Scene, data: bytes, *, hours: float, **columns: Any) -> uuid.
     run_id = seed_upload(
         columns.pop("project_id", scene.project_id),
         data,
-        check_type=GATE,
+        check_type=columns.pop("check_type", GATE),
         received_at=scene.t0 + timedelta(hours=hours),
-        baseline_designation_id=scene.designation_id,
+        baseline_designation_id=columns.pop("baseline_designation_id", scene.designation_id),
         **columns,
     )
     assert ingest_run(run_id)["status"] == "completed"
@@ -266,7 +266,12 @@ async def _received_at(client: AsyncClient, run_id: uuid.UUID) -> datetime:
 
 
 async def _open_request(
-    client: AsyncClient, scene: Scene, *, finding_id: Any = None, hold_id: Any = None
+    client: AsyncClient,
+    scene: Scene,
+    *,
+    finding_id: Any = None,
+    hold_id: Any = None,
+    target: str = "false_positive",
 ) -> uuid.UUID:
     """A pending request, as the approval route leaves it."""
     from models import TransitionApproval
@@ -274,7 +279,7 @@ async def _open_request(
     async with _factory(client)() as s:
         row = TransitionApproval(
             team_id=scene.group_id,
-            target_status="fixed" if hold_id is not None else "false_positive",
+            target_status="fixed" if hold_id is not None else target,
             justification="the reason a reviewer can judge",
             requested_by_user_id=scene.admin2.id,
             security_finding_id=finding_id,
@@ -1166,3 +1171,225 @@ async def test_a_project_moved_while_waiting_is_authorized_again_as_a_group_admi
 
     assert response.status_code == 403, response.text
     assert (await _hold(client, hold_id)).status == "open"
+
+
+# ---------------------------------------------------------------------------
+# A gate whose uploads are the secondary source (unit 2a-13's rule)
+# ---------------------------------------------------------------------------
+
+SCA = "sca"
+
+
+async def _sca_scene(client: AsyncClient, *, policy: list[str] | None = None) -> Any:
+    """An SCA gate judged from uploads (a Grype baseline, then a run without
+    one result: a hold), and a SAST finding of the same project."""
+    from models import ProjectSecurityCheckBaselineKey
+
+    scene = await _scene(client, policy=policy)
+    async with _factory(client)() as s:
+        base = await s.get(ProjectSecurityCheckBaselineKey, scene.designation_id)
+        assert base is not None
+        designation = ProjectSecurityCheckBaselineKey(
+            project_id=scene.project_id,
+            check_type=SCA,
+            api_key_id=base.api_key_id,
+            declared_default_branch=True,
+            declared_full_scope=True,
+            declared_unfiltered=True,
+            key_kind="group_admin_issued",
+            designated_by_user_id=scene.designator.id,
+            key_minted_by_user_id=scene.minter.id,
+        )
+        s.add(designation)
+        await s.commit()
+        sca_designation = designation.id
+    grype = (fx.FIXTURES / fx.GRYPE_CVE).read_bytes()
+    await upload(scene, grype, hours=0, check_type=SCA, baseline_designation_id=sca_designation)
+    await upload(
+        scene,
+        variant(fx.GRYPE_CVE, _drop_one),
+        hours=1,
+        check_type=SCA,
+        baseline_designation_id=sca_designation,
+    )
+    await upload(scene, CHECKOV, hours=0)
+    return scene
+
+
+async def _make_secondary(client: AsyncClient, scene: Scene) -> None:
+    """Pin the SCA gate to the portal's own scan, as a Group Admin would. The
+    row exists: judging the gate recorded its automatic source."""
+    from models import ProjectSecurityCheckSetting as S
+
+    async with _factory(client)() as s:
+        updated = await s.execute(
+            sa.update(S)
+            .where(S.project_id == scene.project_id, S.check_type == SCA)
+            .values(
+                baseline_source="self_scan",
+                baseline_source_origin="pinned",
+                baseline_source_reason="the portal scans this repository",
+                baseline_source_changed_at=sa.func.now(),
+            )
+        )
+        assert updated.rowcount == 1
+        await s.commit()
+
+
+async def _of_gate(client: AsyncClient, scene: Scene, gate: str) -> list[Any]:
+    from models import SecurityFinding as F
+
+    return await _rows(
+        client,
+        sa.select(F)
+        .where(F.project_id == scene.project_id, F.check_type == gate, F.status.is_not(None))
+        .order_by(F.id),
+    )
+
+
+@pytest.fixture
+def low_drop(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SECURITY_CHECK_DROP_HOLD_MIN", "1")
+    monkeypatch.setenv("SECURITY_CHECK_DROP_HOLD_RATIO", "0.01")
+
+
+@pytest.mark.parametrize("secondary", [False, True])
+async def test_a_secondary_gate_s_findings_keep_their_status(
+    client: AsyncClient, low_drop: None, secondary: bool
+) -> None:
+    """The same change succeeds while the uploads are the baseline (control)."""
+    scene = await _sca_scene(client)
+    finding = (await _of_gate(client, scene, SCA))[0]
+    if secondary:
+        await _make_secondary(client, scene)
+
+    response = await client.patch(
+        f"/v1/projects/{scene.project_id}/findings/{finding.id}/status",
+        headers=_auth(scene.developer),
+        json={"status": "analyzing"},
+    )
+
+    if not secondary:
+        assert response.status_code == 200, response.text
+        return
+    assert response.status_code == 409, response.text
+    body = response.json()
+    assert body["type"].endswith("security-finding-secondary-source")
+    assert (body["reason"], body["check_type"]) == ("secondary_source", SCA)
+    assert (await _of_gate(client, scene, SCA))[0].status == finding.status
+
+
+async def test_a_bulk_change_skips_a_secondary_gate_s_findings_per_row(
+    client: AsyncClient, low_drop: None
+) -> None:
+    scene = await _sca_scene(client)
+    sca = (await _of_gate(client, scene, SCA))[0]
+    sast = (await _of_gate(client, scene, GATE))[0]
+    await _make_secondary(client, scene)
+
+    response = await client.post(
+        f"/v1/projects/{scene.project_id}/findings:bulk-transition",
+        headers=_auth(scene.developer),
+        json={"finding_ids": [str(sca.id), str(sast.id)], "target_status": "analyzing"},
+    )
+
+    assert response.status_code == 200, response.text
+    rows = {r["finding_id"]: r for r in response.json()["results"]}
+    assert (rows[str(sca.id)]["status_code"], rows[str(sca.id)]["error"]) == (
+        409,
+        "secondary_source",
+    )
+    assert rows[str(sast.id)]["status_code"] == 200
+    assert (await _of_gate(client, scene, SCA))[0].status == sca.status
+
+
+@pytest.mark.parametrize("secondary", [False, True])
+async def test_a_secondary_gate_s_finding_takes_no_request(
+    client: AsyncClient, low_drop: None, secondary: bool
+) -> None:
+    scene = await _sca_scene(client, policy=["analyzing"])
+    finding = (await _of_gate(client, scene, SCA))[0]
+    if secondary:
+        await _make_secondary(client, scene)
+
+    response = await client.post(
+        "/v1/transition-approvals",
+        headers=_auth(scene.developer),
+        json={
+            "security_finding_id": str(finding.id),
+            "target_status": "analyzing",
+            "justification": REASON,
+        },
+    )
+
+    if not secondary:
+        assert response.status_code == 201, response.text
+        return
+    assert response.status_code == 409, response.text
+    assert response.json()["reason"] == "subject_state"
+    assert response.json()["type"].endswith("security-finding-secondary-source")
+
+
+@pytest.mark.parametrize("kind", ["finding", "hold"])
+async def test_a_request_opened_before_the_switch_is_not_approved_after_it(
+    client: AsyncClient, low_drop: None, kind: str
+) -> None:
+    """Opened while the uploads were the baseline; approving it now would
+    change a secondary finding. Rejecting still works."""
+    scene = await _sca_scene(client, policy=["analyzing", "fixed"])
+    if kind == "finding":
+        finding = (await _of_gate(client, scene, SCA))[0]
+        request_id = await _open_request(client, scene, finding_id=finding.id, target="analyzing")
+    else:
+        hold = [h for h in await _holds(client, scene) if h.check_type == SCA][0]
+        request_id = await _open_request(client, scene, hold_id=hold.id)
+    await _make_secondary(client, scene)
+    url = f"/v1/transition-approvals/{request_id}/decision"
+
+    approved = await client.post(url, headers=_auth(scene.admin), json={"approve": True})
+    rejected = await client.post(
+        url, headers=_auth(scene.admin), json={"approve": False, "note": "secondary now"}
+    )
+
+    assert approved.status_code == 409, approved.text
+    assert approved.json()["type"].endswith("security-finding-secondary-source")
+    assert rejected.status_code == 200, rejected.text
+    assert rejected.json()["state"] == "rejected"
+
+
+@pytest.mark.parametrize("secondary", [False, True])
+async def test_a_secondary_gate_s_hold_is_not_released(
+    client: AsyncClient, low_drop: None, secondary: bool
+) -> None:
+    scene = await _sca_scene(client)
+    [hold] = [h for h in await _holds(client, scene) if h.check_type == SCA]
+    if secondary:
+        await _make_secondary(client, scene)
+
+    row = _only(await decide(client, scene.admin, scene, "release", [hold.id], gate=SCA))
+
+    if not secondary:
+        assert row["hold_status"] == "released", row
+        return
+    assert (row["status_code"], row["error"]) == (409, "secondary_source")
+    assert (await _hold(client, hold.id)).status == "open"
+    # Dismissing resolves nothing and stays possible.
+    dismissed = _only(await decide(client, scene.admin, scene, "dismiss", [hold.id], gate=SCA))
+    assert dismissed["hold_status"] == "dismissed"
+
+
+async def test_a_secondary_gate_s_hold_takes_no_release_request(
+    client: AsyncClient, low_drop: None
+) -> None:
+    scene = await _sca_scene(client, policy=["fixed"])
+    [hold] = [h for h in await _holds(client, scene) if h.check_type == SCA]
+    await _make_secondary(client, scene)
+
+    response = await client.post(
+        "/v1/transition-approvals",
+        headers=_auth(scene.admin),
+        json={"hold_id": str(hold.id), "target_status": "fixed", "justification": REASON},
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["type"].endswith("security-finding-secondary-source")
