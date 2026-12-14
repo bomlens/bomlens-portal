@@ -63,7 +63,7 @@ from typing import Any
 
 import structlog
 from sqlalchemy import func, insert, or_, select
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
@@ -150,6 +150,11 @@ LIST_LIMIT_DEFAULT = 50
 LIST_LIMIT_MAX = 100
 
 _LOCK_NOT_AVAILABLE = "55P03"
+
+#: The table's copies of the duplicate and expiry rules (0109). A request that
+#: races past the service's check meets these instead.
+_OPEN_FINDING_INDEX = "uq_finding_exceptions_open_finding"
+_EXPIRY_CHECK = "ck_finding_exceptions_expiry_after_request"
 
 
 class LockBudgetSpent(Exception):
@@ -417,6 +422,26 @@ async def _check_target(
         )
 
 
+def _violated_constraint(exc: IntegrityError) -> str | None:
+    """The constraint an integrity error names, read from the driver error.
+
+    asyncpg puts ``constraint_name`` on its own exception, which SQLAlchemy
+    keeps as the cause of ``exc.orig``; psycopg puts it on ``orig.diag``.
+    """
+    current: BaseException | None = exc
+    for _ in range(10):
+        if current is None:
+            break
+        name = getattr(current, "constraint_name", None) or getattr(
+            getattr(current, "diag", None), "constraint_name", None
+        )
+        if isinstance(name, str):
+            return name
+        nxt = getattr(current, "orig", None)
+        current = nxt if isinstance(nxt, BaseException) else current.__cause__
+    return None
+
+
 async def _insert(
     session: AsyncSession,
     actor: CurrentUser,
@@ -446,6 +471,24 @@ async def _insert(
         )
         session.add(approval)
         await session.flush()
+    except IntegrityError as exc:
+        await session.rollback()
+        constraint = _violated_constraint(exc)
+        if constraint == _OPEN_FINDING_INDEX:
+            # Another request for the finding committed between our check and
+            # our insert; answer as the check would have.
+            raced = await _open_duplicate(session, row)
+            if raced is not None:
+                raise ExceptionAlreadyOpen(str(raced)) from exc
+        elif constraint == _EXPIRY_CHECK:
+            # The service's day is the app clock's, requested_at the
+            # database's; around midnight UTC they can differ by one day.
+            raise ExceptionExpiryInvalid(
+                "an exception has to end after the day it is asked for",
+                reason="expiry_not_after_today",
+                latest_allowed=latest_expiry(utc_today(), security_finding_exception_max_days()),
+            ) from exc
+        raise
     except DBAPIError as exc:
         await session.rollback()
         if _is_lock_timeout(exc):

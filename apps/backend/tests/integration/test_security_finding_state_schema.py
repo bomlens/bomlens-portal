@@ -838,6 +838,82 @@ def test_one_judgment_state_per_project_and_gate(world: World) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Finding exceptions: the service's rules held by the table (0109)
+# ---------------------------------------------------------------------------
+
+#: 23:30 UTC on 1 December, which is already 2 December in Seoul: the CHECK
+#: has to read the request day in UTC, not in the session's time zone.
+_LATE_REQUEST = datetime(2026, 12, 1, 23, 30, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("expires_on", [date(2026, 12, 1), date(2026, 11, 30)])
+def test_an_exception_ends_after_the_day_it_was_asked_for(world: World, expires_on: date) -> None:
+    world.s.execute(sa.text("SET LOCAL TIME ZONE 'Asia/Seoul'"))
+    _violates(
+        world,
+        "ck_finding_exceptions_expiry_after_request",
+        lambda: world.exception(requested_at=_LATE_REQUEST, expires_on=expires_on),
+    )
+
+
+def test_an_exception_may_end_the_day_after_it_was_asked_for(world: World) -> None:
+    world.s.execute(sa.text("SET LOCAL TIME ZONE 'Asia/Seoul'"))
+    _accepts(
+        world, lambda: world.exception(requested_at=_LATE_REQUEST, expires_on=date(2026, 12, 2))
+    )
+
+
+def _finding_exception(world: World, finding: uuid.UUID, **over: Any) -> uuid.UUID:
+    return world.exception(scope_kind="finding", security_finding_id=finding, rule_id=None, **over)
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        {},
+        {"status": "approved", "approved_at": _NOW, "approver_user_id": "other"},
+    ],
+    ids=["requested", "approved"],
+)
+def test_one_open_exception_per_finding(world: World, first: dict[str, Any]) -> None:
+    finding = world.finding()
+    if first.get("approver_user_id") == "other":
+        first = {**first, "approver_user_id": world.other_user.id}
+    _finding_exception(world, finding, **first)
+    world.s.flush()
+    _violates(
+        world,
+        "uq_finding_exceptions_open_finding",
+        lambda: _finding_exception(world, finding),
+    )
+
+
+def test_a_closed_exception_leaves_its_finding_open_to_a_new_one(world: World) -> None:
+    finding = world.finding()
+    _finding_exception(
+        world, finding, status="rejected", closed_at=_NOW, reject_reason="Not convincing"
+    )
+    _finding_exception(world, finding, status="expired", closed_at=_NOW)
+    _finding_exception(
+        world,
+        finding,
+        status="revoked",
+        approved_at=_NOW,
+        approver_user_id=world.other_user.id,
+        closed_at=_NOW,
+        revoke_reason="Fixed after all",
+    )
+    _accepts(world, lambda: _finding_exception(world, finding))
+
+
+def test_the_open_exception_index_leaves_wider_scopes_alone(world: World) -> None:
+    """Only the finding scope is unique in the table; the others are the
+    service's to keep (their columns are nullable)."""
+    world.exception()
+    _accepts(world, lambda: world.exception())
+
+
+# ---------------------------------------------------------------------------
 # One open approval per subject
 # ---------------------------------------------------------------------------
 

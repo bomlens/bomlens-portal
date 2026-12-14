@@ -557,6 +557,21 @@ class FindingException(Base):
             "AND (revoke_reason IS NULL OR btrim(revoke_reason) <> '')",
             name="ck_finding_exceptions_revoke_reason",
         ),
+        # The service's lower bound (check_expiry), held by the table too.
+        CheckConstraint(
+            "expires_on > (requested_at AT TIME ZONE 'UTC')::date",
+            name="ck_finding_exceptions_expiry_after_request",
+        ),
+        # One open exception per finding: the service's duplicate rule for the
+        # finding scope, so two requests racing past its check cannot both land.
+        Index(
+            "uq_finding_exceptions_open_finding",
+            "security_finding_id",
+            unique=True,
+            postgresql_where=text(
+                "status IN ('requested', 'approved') AND security_finding_id IS NOT NULL"
+            ),
+        ),
         Index(
             "ix_finding_exceptions_project_status",
             "project_id",

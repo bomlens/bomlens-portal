@@ -347,7 +347,13 @@ async def test_the_lifecycle_of_a_finding_exception(client, states_on, monkeypat
     # Expiry: the day passes, the sweep ends it and tells the people.
     sent: list[dict[str, Any]] = []
     _capture_notifications(monkeypatch, sent)
-    await _set(client, FindingException, body["id"], expires_on=_today() - timedelta(days=1))
+    await _set(
+        client,
+        FindingException,
+        body["id"],
+        expires_on=_today() - timedelta(days=1),
+        requested_at=datetime.now(tz=UTC) - timedelta(days=2),
+    )
     from tasks.security_finding_exception_expiry import security_finding_exception_expiry_task
 
     summary = security_finding_exception_expiry_task.run()
@@ -694,6 +700,64 @@ async def test_two_identical_requests_at_once_open_one(client, states_on, monkey
     assert sorted(a.status_code for a in answers) == [201, 409], [a.text for a in answers]
 
 
+async def test_a_request_that_raced_past_the_check_answers_409(
+    client, states_on, monkeypatch
+) -> None:
+    """The check saw no open exception, but one committed before our insert:
+    the table's unique index refuses the row and the answer is the check's."""
+    from services import finding_exception_service as svc
+
+    scene = await _seed(client)
+    first = await _ask_finding(client, scene.developer, scene, "src_r1")
+    assert first.status_code == 201, first.text
+
+    original = svc._open_duplicate
+    calls: list[str] = []
+
+    async def missed_once(session: Any, row: Any) -> Any:
+        calls.append("check")
+        if len(calls) == 1:
+            return None
+        return await original(session, row)
+
+    monkeypatch.setattr(svc, "_open_duplicate", missed_once)
+    raced = await _ask_finding(client, scene.developer2, scene, "src_r1")
+    assert raced.status_code == 409, raced.text
+    assert (raced.json()["reason"], raced.json()["exception_id"]) == (
+        "exception_exists",
+        first.json()["id"],
+    )
+    # The first call is the bypassed check; the second looks up the winner.
+    assert calls == ["check", "check"]
+
+
+async def test_a_request_day_the_database_reads_later_answers_422(
+    client, states_on, monkeypatch
+) -> None:
+    """The service's day is the app clock's and requested_at the database's.
+    When they straddle midnight UTC the table's CHECK refuses the expiry, and
+    the answer is the service's own, not a 500."""
+    from services import finding_exception_service as svc
+
+    real_today = _today()
+    monkeypatch.setattr(svc, "utc_today", lambda: real_today - timedelta(days=1))
+    scene = await _seed(client)
+    answer = await _ask_finding(
+        client, scene.developer, scene, "src_r1", expires_on=real_today.isoformat()
+    )
+    assert answer.status_code == 422, answer.text
+    assert answer.json()["reason"] == "expiry_not_after_today"
+    from models import FindingException
+
+    async with _factory(client)() as s:
+        stored = await s.scalar(
+            sa.select(sa.func.count())
+            .select_from(FindingException)
+            .where(FindingException.security_finding_id == scene.findings["src_r1"])
+        )
+    assert stored == 0
+
+
 async def test_the_approver_named_has_to_be_able_to_decide(client, states_on) -> None:
     scene = await _seed(client)
     for target, reason in (
@@ -908,7 +972,13 @@ async def test_an_exception_past_its_day_is_not_applied_anew(client, states_on) 
         check_type="sast",
         rule_id="r1",
     )
-    await _set(client, FindingException, rule["id"], expires_on=_today() - timedelta(days=1))
+    await _set(
+        client,
+        FindingException,
+        rule["id"],
+        expires_on=_today() - timedelta(days=1),
+        requested_at=datetime.now(tz=UTC) - timedelta(days=2),
+    )
     with sync_session_scope() as session:
         changes = recompute_pair(session, scene.project_id, "sast", today=_today())
         session.commit()
