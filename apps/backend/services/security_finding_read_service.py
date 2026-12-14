@@ -222,10 +222,21 @@ class _Extras:
     exception_expires_on: date | None = None
 
 
+def _in_force(row: SecurityFinding, extras: _Extras) -> bool:
+    """The recorded exception still applies: through its last day (UTC). A
+    sweep that runs late does not keep a finding hidden (2a-11, S3)."""
+    return (
+        row.active_exception_id is not None
+        and extras.exception_expires_on is not None
+        and extras.exception_expires_on >= datetime.now(tz=UTC).date()
+    )
+
+
 def _item_fields(
     row: SecurityFinding, extras: _Extras, secondary_gates: frozenset[str]
 ) -> dict[str, Any]:
     secret = is_secret(row)
+    excepted = _in_force(row, extras)
     return {
         "id": row.id,
         "check_type": row.check_type,
@@ -242,7 +253,7 @@ def _item_fields(
         "vulnerability_ref": row.vulnerability_ref,
         "status": row.status,
         "effective_status": effective_status(
-            row.status, excepted=row.active_exception_id is not None
+            row.status, excepted=excepted
         ),
         "pr_only": row.first_seen_baseline_at is None,
         "assignee_user_id": row.assignee_user_id,
@@ -267,11 +278,9 @@ def _item_fields(
             if secret
             else None
         ),
-        "active_exception_id": row.active_exception_id,
-        "exception_expires_on": (
-            extras.exception_expires_on if row.active_exception_id is not None else None
-        ),
-        "sla_paused": row.active_exception_id is not None and bool(extras.exception_pauses_sla),
+        "active_exception_id": row.active_exception_id if excepted else None,
+        "exception_expires_on": extras.exception_expires_on if excepted else None,
+        "sla_paused": excepted and bool(extras.exception_pauses_sla),
         "revocation_confirmed_at": row.revocation_confirmed_at,
         "secondary_source": row.check_type in secondary_gates and not secret,
         "source_switched_at": row.source_switched_at,
@@ -336,6 +345,18 @@ class FindingFilters:
     include_secondary: bool = False
     #: ``true``: an approved exception covers it (unit 2a-11).
     excepted: bool | None = None
+
+
+def _excepted_now() -> ColumnElement[bool]:
+    """The recorded exception applies today (UTC); see :func:`_in_force`."""
+    return exists(
+        select(literal(1))
+        .where(
+            FindingException.id == F.active_exception_id,
+            FindingException.expires_on >= datetime.now(tz=UTC).date(),
+        )
+        .correlate(F)
+    )
 
 
 def _held_in(project_id: uuid.UUID, reasons: Sequence[str] = ()) -> ColumnElement[bool]:
@@ -407,9 +428,7 @@ def _conditions(
         where.append(_held_in(project_id, filters.hold_reasons))
     if filters.excepted is not None:
         where.append(
-            F.active_exception_id.is_not(None)
-            if filters.excepted
-            else F.active_exception_id.is_(None)
+            _excepted_now() if filters.excepted else ~_excepted_now()
         )
     return where
 

@@ -161,7 +161,10 @@ class SecurityFindingItem(BaseModel):
         )
     )
     active_exception_id: uuid.UUID | None = Field(
-        description="The approved exception that covers it today, the narrowest scope first."
+        description=(
+            "The approved exception that covers it today, the narrowest scope first. "
+            "Null once its last day has passed, even before the daily sweep ends it."
+        )
     )
     exception_expires_on: date | None = Field(description="The last day of that exception (UTC).")
     sla_paused: bool = Field(
