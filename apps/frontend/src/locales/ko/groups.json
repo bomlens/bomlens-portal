@@ -51,7 +51,8 @@
     "tabs": {
       "subgroups": "하위 그룹",
       "projects": "프로젝트",
-      "members": "멤버"
+      "members": "멤버",
+      "exceptions": "예외"
     },
     "subgroups": {
       "empty": "하위 그룹이 없습니다.",

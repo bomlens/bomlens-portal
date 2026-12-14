@@ -3,11 +3,11 @@
  * 2a-14a), against the docker-compose dev stack.
  *
  * The first scenario reads the live server's flag from `/v1/about`
- * (`SECURITY_FINDING_STATES_ENABLED`, off by default until stage 2a ends)
- * and holds the tab to it. The others answer the findings API, and the flag
- * in `/v1/about`, from a stub in the harness, because the server cannot
- * produce findings with states while the flag is off; everything else on the
- * page is the real stack. Selectors live in `tests/_harness/ProjectDevSecOpsHarness.ts`.
+ * (`SECURITY_FINDING_STATES_ENABLED`, on by default since stage 2a ended)
+ * and holds the tab to it, whichever way it is set. The others answer the
+ * findings API, and the flag in `/v1/about`, from a stub in the harness, so
+ * they do not depend on uploads the stack would have to judge first;
+ * everything else on the page is the real stack. Selectors live in `tests/_harness/ProjectDevSecOpsHarness.ts`.
  */
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";

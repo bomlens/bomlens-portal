@@ -72,10 +72,16 @@ export function firstDifference(
 }
 
 function withoutClock(entry: ListEntry, body: unknown): unknown {
-  const fields = CLOCK_FIELDS[entry.name];
-  if (!fields || !body || typeof body !== "object") return body;
+  if (!body || typeof body !== "object") return body;
   const copy = { ...(body as Row) };
-  for (const f of fields) delete copy[f];
+  for (const f of CLOCK_FIELDS[entry.name] ?? []) delete copy[f];
+  // A keyset list's cursor is the server's own encoding, and the browser
+  // makes its own (`securityFindings.ts`): only whether there is a next
+  // page is compared.
+  const next = entry.paging.next;
+  if (entry.paging.style === "keyset" && typeof next === "string" && next in copy) {
+    copy[next] = copy[next] != null;
+  }
   return copy;
 }
 

@@ -101,7 +101,22 @@
       "failed_subject_state": "요청 대상의 상태가 바뀌어 더 이상 동의할 수 없습니다.",
       "failed_note_required": "거절하려면 사유를 적어야 합니다.",
       "failed_subject_busy": "결과를 처리하는 중입니다. 잠시 뒤에 다시 시도하세요.",
-      "failed_apply_unavailable": "이 종류의 요청은 아직 동의할 수 없습니다. 거절은 할 수 있습니다."
+      "failed_apply_unavailable": "이 종류의 요청은 아직 동의할 수 없습니다. 거절은 할 수 있습니다.",
+      "approved_sca_finding": "동의했습니다. 항목이 옮겨졌습니다.",
+      "approved_security_finding": "동의했습니다. 결과가 옮겨졌습니다.",
+      "approved_hold": "동의했습니다. 보류된 해결을 기록했습니다.",
+      "approved_exception": "승인했습니다. 이제 예외가 적용됩니다.",
+      "rejected_sca_finding": "거절했습니다. 항목은 그대로 둡니다.",
+      "rejected_security_finding": "거절했습니다. 결과는 그대로 둡니다.",
+      "rejected_hold": "거절했습니다. 결과는 계속 보류됩니다.",
+      "rejected_exception": "거절했습니다. 예외는 적용되지 않습니다.",
+      "failed_subject_busy_after": "결과를 처리하는 중입니다. {{count}}초 뒤에 다시 시도하세요.",
+      "failed_rate_limited": "짧은 시간에 변경이 너무 많습니다. 1분 정도 기다린 뒤 다시 시도하세요.",
+      "failed_rate_limited_after": "짧은 시간에 변경이 너무 많습니다. {{count}}초 뒤에 다시 시도하세요.",
+      "failed_transition_refused": "그 사이 결과가 바뀌어 현재 상태에서는 이 변경을 할 수 없습니다.",
+      "failed_exception_secondary_source": "포털 자체 스캔이 기준 출처인 게이트의 업로드 결과라서 지금은 예외를 둘 수 없습니다. 거절은 할 수 있습니다.",
+      "failed_secondary_source": "포털 자체 스캔이 기준 출처인 게이트라서 업로드한 결과와 보류는 여기서 바꾸지 않습니다. 거절은 할 수 있습니다.",
+      "failed_target_retirer": "이 보류의 검사 대상을 직접 폐기했으므로 다른 사람이 동의해야 합니다."
     },
     "request": {
       "title": "이 변경에는 다른 사람의 동의가 필요합니다",
@@ -115,6 +130,26 @@
     },
     "errors": {
       "load_failed": "승인을 기다리는 상태 변경 목록을 불러오지 못했습니다."
-    }
+    },
+    "count": "{{count}}건 대기",
+    "kind": {
+      "sca_finding": "SCA 결과",
+      "security_finding": "보안 결과",
+      "hold": "해결 보류",
+      "exception": "예외"
+    },
+    "target": {
+      "hold": "보류 해제",
+      "exception": "예외 승인"
+    },
+    "named": "결정자로 지정됨",
+    "note": "메모(선택)",
+    "note_exception": "메모(거절하려면 필수, 거절 사유)",
+    "exception_summary": "{{scope}}: {{subject}}, 마지막 날 {{date}}(UTC)",
+    "open_finding": "결과 열기",
+    "open_findings": "결과 보기 열기",
+    "open_exception": "예외 열기",
+    "exception_pauses_sla": "적용되는 동안 SLA를 멈춥니다.",
+    "exception_sla_runs": "SLA는 계속 흐릅니다."
   }
 }

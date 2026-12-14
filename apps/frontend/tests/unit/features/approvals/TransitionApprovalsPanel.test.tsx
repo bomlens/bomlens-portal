@@ -6,6 +6,7 @@
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TransitionApprovalsPanel } from "@/features/approvals/TransitionApprovalsPanel";
@@ -25,7 +26,9 @@ function renderPanel() {
   });
   return render(
     <QueryClientProvider client={client}>
-      <TransitionApprovalsPanel currentUserId="me" />
+      <MemoryRouter>
+        <TransitionApprovalsPanel currentUserId="me" />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -122,25 +125,22 @@ describe("TransitionApprovalsPanel", () => {
     expect(badge).not.toHaveTextContent("transitions.status");
   });
 
-  it("leaves requests of the findings workflow to their own screen", async () => {
+  it("lists the requests of the findings workflow, each with its kind", async () => {
     listPending.mockResolvedValue({
       items: [
         pendingItem("h", "fixed", "hold"),
-        pendingItem("e", "approved", "exception"),
         pendingItem("s", "false_positive", "security_finding"),
       ],
-      total: 3,
+      total: 2,
     });
 
-    const { container } = renderPanel();
+    renderPanel();
 
-    await waitFor(() => expect(listPending).toHaveBeenCalled());
-    await waitFor(() =>
-      expect(
-        screen.queryByTestId("transition-approvals-loading"),
-      ).not.toBeInTheDocument(),
-    );
-    expect(container).toBeEmptyDOMElement();
+    expect(await screen.findByTestId("transition-approval-h")).toHaveAttribute("data-kind", "hold");
+    expect(screen.getByTestId("transition-approval-kind-h")).toHaveTextContent("Held resolutions");
+    expect(screen.getByTestId("transition-approval-status-h")).toHaveTextContent("Release the hold");
+    expect(screen.getByTestId("transition-approval-s")).toHaveAttribute("data-kind", "security_finding");
+    expect(screen.getByTestId("transition-approval-status-s")).toHaveTextContent(/^False positive$/);
   });
 
   it("still lists the SCA requests beside them", async () => {
@@ -152,6 +152,6 @@ describe("TransitionApprovalsPanel", () => {
     renderPanel();
 
     expect(await screen.findByTestId("transition-approval-a")).toBeInTheDocument();
-    expect(screen.queryByTestId("transition-approval-h")).not.toBeInTheDocument();
+    expect(screen.getByTestId("transition-approval-h")).toBeInTheDocument();
   });
 });

@@ -469,6 +469,7 @@ The values you most often set:
 | `image.tag` | `0.28.0` | Image tag for backend / worker / frontend (never `:latest`). |
 | `ingress.host` | `""` | **Required.** Public hostname. |
 | `env.corsAllowedOrigins` | `""` | **Required in prod.** Allowed browser origins (no wildcard). |
+| `env.securityFindingStates` | `true` | `SECURITY_FINDING_STATES_ENABLED`, the findings workflow of the security checks. `false` keeps uploads and coverage only. See [Turning on the findings workflow](../admin-guide/security-check-uploads.md#findings-workflow-first-boot) before you change it on a running install. |
 | `env.secret.secretKey` | `""` | `SECRET_KEY` (≥32 chars). Required unless `existingSecret`. |
 | `env.secret.apiKeyHmacSecret` | `""` | `API_KEY_HMAC_SECRET` (≥32 chars), a dedicated key for hashing stored API-key secrets. Required unless `existingSecret`; never the same value as `secretKey`. |
 | `env.secret.githubAppEncryptionKey` | `""` | `GITHUB_APP_ENCRYPTION_KEY`, URL-safe base64 of 32 bytes, the key that encrypts stored credentials. Required unless `existingSecret`; never the same value as `secretKey`. |

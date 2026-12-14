@@ -22,9 +22,10 @@ export type CheckKey =
   | "dast";
 
 /**
- * A stand-in for the findings API, for scenarios that need findings while
- * the server runs with `SECURITY_FINDING_STATES_ENABLED` off (its default
- * until stage 2a ends). Shapes follow apps/backend/schemas/security_finding_*.
+ * A stand-in for the findings API, for scenarios that need findings the
+ * stack has no uploads for, whatever its `SECURITY_FINDING_STATES_ENABLED`
+ * (on by default since stage 2a ended). Shapes follow
+ * apps/backend/schemas/security_finding_*.
  */
 export interface FindingsStub {
   /** The list page: `items`, `baseline_sources` and so on. */
@@ -37,6 +38,23 @@ export interface FindingsStub {
   busyOnce?: boolean;
   /** Finding ids a bulk change refuses with `invalid_transition`. */
   bulkRefuses?: string[];
+}
+
+/**
+ * Answer a stubbed route with the server's own answer, changed by `edit`.
+ * A refetch the screen starts as the test ends (a write that refreshes a
+ * list) finds the page closed; that is not a failure of the scenario, so it
+ * is dropped here instead of failing the test from inside the handler.
+ */
+async function patchJson<T>(route: Route, edit: (body: T) => unknown): Promise<void> {
+  try {
+    const response = await route.fetch();
+    const body = (await response.json()) as T;
+    await route.fulfill({ response, json: edit(body) });
+  } catch (error) {
+    if (/has been closed|Target closed/.test(String(error))) return;
+    throw error;
+  }
 }
 
 const PROBLEM_BASE = "https://trustedoss.dev/problems/";
@@ -58,6 +76,29 @@ export interface HoldsStub {
   retireHeld?: number;
   /** Bodies of the release requests sent to `/v1/transition-approvals`. */
   requests?: Array<Record<string, unknown>>;
+}
+
+/**
+ * A stand-in for the finding exceptions API (unit 2a-11), used with
+ * `stubFindingsApi`. Shapes follow apps/backend/schemas/finding_exception.py.
+ * A new request lands in `items` (or `groupItems`) as `requested`; a
+ * revocation turns an approved one `revoked`.
+ */
+export interface ExceptionsStub {
+  /** The project's list, newest first, inherited group rules included. */
+  items: Array<Record<string, unknown>>;
+  /** Group rules by group id, for the group page. */
+  groupItems?: Record<string, Array<Record<string, unknown>>>;
+  /** Exceptions per page (keyset paging); 50 when absent. */
+  pageSize?: number;
+  /** Bodies of the requests, project and group alike. */
+  created?: Array<Record<string, unknown>>;
+  /** The first request answers this refusal: [status, problem slug, extensions]. */
+  createRefusalOnce?: [number, string, Record<string, unknown>];
+  /** The first revocation answers 503 busy with Retry-After. */
+  revokeBusyOnce?: boolean;
+  /** Revocation reasons by exception id. */
+  revoked?: Record<string, string>;
 }
 
 export class ProjectDevSecOpsHarness extends PortalPage {
@@ -121,14 +162,11 @@ export class ProjectDevSecOpsHarness extends PortalPage {
   async stubFindingsApi(projectId: string, stub: FindingsStub): Promise<void> {
     await this.page.route(
       (url) => url.pathname.endsWith("/v1/about"),
-      async (route) => {
-        const response = await route.fetch();
-        const body = (await response.json()) as { features?: Record<string, boolean> };
-        await route.fulfill({
-          response,
-          json: { ...body, features: { ...body.features, security_finding_states: true } },
-        });
-      },
+      (route) =>
+        patchJson<{ features?: Record<string, boolean> }>(route, (body) => ({
+          ...body,
+          features: { ...body.features, security_finding_states: true },
+        })),
     );
     let busy = stub.busyOnce === true;
     const root = `/v1/projects/${projectId}/findings`;
@@ -152,10 +190,18 @@ export class ProjectDevSecOpsHarness extends PortalPage {
         const path = new URL(request.url()).pathname;
         const tail = path.slice(path.indexOf(root) + root.length);
         if (request.method() === "GET" && tail === "") {
-          const prOnly = new URL(request.url()).searchParams.get("pr_only") === "true";
+          const search = new URL(request.url()).searchParams;
+          const prOnly = search.get("pr_only") === "true";
+          // `excepted`: whether an approved exception covers the finding today.
+          const excepted = search.get("excepted");
           return json(route, 200, {
             ...stub.page,
-            items: stub.page.items.filter((item) => item.pr_only === prOnly),
+            items: stub.page.items.filter(
+              (item) =>
+                item.pr_only === prOnly &&
+                (excepted === null ||
+                  (item.active_exception_id != null) === (excepted === "true")),
+            ),
           });
         }
         if (request.method() === "GET") {
@@ -585,6 +631,336 @@ export class ProjectDevSecOpsHarness extends PortalPage {
     await expect(this.page).toHaveURL(/view=ci/);
   }
 
+  // ───── exceptions (unit 2a-14c) ────────────────────────────────────────
+  /**
+   * Answer the exception endpoints of `projectId` (and of the groups in
+   * `stub.groupItems`) from `stub`.
+   */
+  async stubExceptionsApi(projectId: string, stub: ExceptionsStub): Promise<void> {
+    const size = stub.pageSize ?? 50;
+    let refusal = stub.createRefusalOnce ?? null;
+    let busy = stub.revokeBusyOnce === true;
+    let next = 0;
+    const json = (route: Route, status: number, body: unknown, headers?: Record<string, string>) =>
+      route.fulfill({
+        status,
+        contentType: status >= 400 ? "application/problem+json" : "application/json",
+        // Retry-After is not CORS-safelisted; see `stubFindingsApi`.
+        headers,
+        body: JSON.stringify(body),
+      });
+    const pattern = /\/v1\/(projects|groups)\/([^/]+)\/finding-exceptions(?:\/([^/]+))?(\/revoke)?$/;
+    await this.page.route(
+      (url) => pattern.test(url.pathname),
+      async (route) => {
+        const request = route.request();
+        const url = new URL(request.url());
+        const [, kind, owner, id, revoke] = pattern.exec(url.pathname)!;
+        const list =
+          kind === "projects"
+            ? owner === projectId
+              ? stub.items
+              : null
+            : (stub.groupItems?.[owner] ?? null);
+        if (list === null) return route.continue();
+        if (request.method() === "GET" && !id) {
+          const statuses = url.searchParams.getAll("status");
+          const kept = list.filter((row) => statuses.length === 0 || statuses.includes(String(row.status)));
+          const start = Number(url.searchParams.get("cursor") ?? "0");
+          const items = kept.slice(start, start + size);
+          return json(route, 200, {
+            items,
+            next_cursor: start + size < kept.length ? String(start + size) : null,
+          });
+        }
+        if (request.method() === "GET") {
+          const found = list.find((row) => row.id === id);
+          return found
+            ? json(route, 200, found)
+            : json(route, 404, { type: "about:blank", title: "Exception Not Found", status: 404, detail: "finding exception not found" });
+        }
+        if (request.method() === "POST" && !id) {
+          const body = request.postDataJSON() as Record<string, unknown>;
+          stub.created?.push(body);
+          if (refusal) {
+            const [status, slug, extensions] = refusal;
+            refusal = null;
+            return json(route, status, { type: `${PROBLEM_BASE}${slug}`, title: "Refused", status, detail: "refused", ...extensions });
+          }
+          next += 1;
+          const row = {
+            id: `exc-new-${next}`,
+            scope_kind: kind === "groups" ? "group_rule" : body.scope_kind,
+            project_id: kind === "groups" ? null : projectId,
+            group_id: kind === "groups" ? owner : "group",
+            security_finding_id: body.security_finding_id ?? null,
+            check_type: body.check_type ?? null,
+            rule_id: body.rule_id ?? null,
+            path_pattern: body.path_pattern ?? null,
+            justification: body.justification,
+            decision_kind: body.decision_kind,
+            requested_by_user_id: "me",
+            approval_target_user_id: body.approval_target_user_id ?? null,
+            approver_user_id: null,
+            requested_at: "2026-12-14T09:00:00Z",
+            approved_at: null,
+            expires_on: body.expires_on,
+            status: "requested",
+            reject_reason: null,
+            revoke_reason: null,
+            closed_at: null,
+            closed_by_user_id: null,
+            pauses_sla: body.pauses_sla ?? true,
+            approval_id: `approval-exc-new-${next}`,
+            covered_finding_count: 0,
+            inherited: false,
+          };
+          list.unshift(row);
+          return json(route, 201, row);
+        }
+        if (request.method() === "POST" && revoke) {
+          if (busy) {
+            busy = false;
+            return json(
+              route,
+              503,
+              { type: `${PROBLEM_BASE}security-finding-busy`, title: "Busy", status: 503, detail: "busy", reason: "subject_busy" },
+              { "Retry-After": "5", "Access-Control-Expose-Headers": "Retry-After" },
+            );
+          }
+          const row = list.find((candidate) => candidate.id === id);
+          if (!row) return json(route, 404, { type: "about:blank", title: "Not Found", status: 404, detail: "not found" });
+          const body = request.postDataJSON() as { reason: string };
+          if (stub.revoked) stub.revoked[id] = body.reason;
+          Object.assign(row, {
+            status: "revoked",
+            revoke_reason: body.reason,
+            closed_at: "2026-12-14T10:00:00Z",
+            covered_finding_count: 0,
+          });
+          return json(route, 200, row);
+        }
+        return route.continue();
+      },
+    );
+  }
+
+  /** Open the exceptions panel of the findings view. */
+  async openExceptions(): Promise<void> {
+    const toggle = this.page.getByTestId("findings-exceptions-toggle");
+    if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+    await expect(this.page).toHaveURL(/exceptions=1/);
+    await expect(
+      this.page.getByTestId("exceptions-list").or(this.page.getByTestId("exceptions-empty")),
+    ).toBeVisible({ timeout: TIMEOUT });
+  }
+
+  private exceptionRow(exceptionId: string) {
+    return this.page.locator(`[data-testid="exception-row"][data-exception-id="${exceptionId}"]`);
+  }
+
+  async expectExceptionRows(count: number): Promise<void> {
+    await expect(this.page.getByTestId("exception-row")).toHaveCount(count, { timeout: TIMEOUT });
+  }
+
+  async expectExceptionStatus(exceptionId: string, status: string): Promise<void> {
+    await expect(this.exceptionRow(exceptionId)).toHaveAttribute("data-status", status, { timeout: TIMEOUT });
+  }
+
+  /** Keep the exceptions in these statuses (the filter starts at requested and approved). */
+  async filterExceptions(statuses: string[]): Promise<void> {
+    await this.page.getByTestId("exceptions-filter-status").click();
+    for (const status of ["requested", "approved", "rejected", "expired", "revoked"]) {
+      const option = this.page.locator(
+        `[data-testid="exceptions-filter-status-option"][data-value="${status}"]`,
+      );
+      const checked = (await option.getAttribute("aria-checked")) === "true";
+      if (checked !== statuses.includes(status)) await option.click();
+    }
+    await this.page.keyboard.press("Escape");
+  }
+
+  async loadMoreExceptions(): Promise<void> {
+    await this.page.getByTestId("exceptions-load-more").click();
+  }
+
+  /** Open an exception's drawer from its row; the URL keeps it. */
+  async openException(exceptionId: string): Promise<void> {
+    await this.exceptionRow(exceptionId).getByTestId("exception-row-open").click();
+    await this.expectExceptionDrawerFor(exceptionId);
+  }
+
+  async expectExceptionDrawerFor(exceptionId: string): Promise<void> {
+    const drawer = this.page.getByTestId("exception-drawer");
+    await expect(drawer.locator(`[data-exception-id="${exceptionId}"]`)).toBeVisible({
+      timeout: TIMEOUT,
+    });
+    await expect(this.page).toHaveURL(new RegExp(`exception=${exceptionId}`));
+  }
+
+  /** What the drawer says of the exception: its status, whether it applies today, and how many findings it covers. */
+  async expectExceptionDetail(expected: {
+    status: string;
+    inForce?: boolean;
+    covered?: number;
+    slaPaused?: boolean;
+    inherited?: boolean;
+  }): Promise<void> {
+    const status = this.page.getByTestId("exception-drawer-status");
+    await expect(status).toHaveAttribute("data-status", expected.status, { timeout: TIMEOUT });
+    if (expected.inForce !== undefined) {
+      await expect(status).toHaveAttribute("data-in-force", String(expected.inForce));
+    }
+    if (expected.covered !== undefined) {
+      await expect(this.page.getByTestId("exception-covered")).toHaveAttribute(
+        "data-count",
+        String(expected.covered),
+      );
+    }
+    if (expected.slaPaused !== undefined) {
+      await expect(this.page.getByTestId("exception-sla-paused")).toHaveCount(expected.slaPaused ? 1 : 0);
+    }
+    if (expected.inherited !== undefined) {
+      await expect(this.page.getByTestId("exception-inherited")).toHaveCount(expected.inherited ? 1 : 0);
+    }
+  }
+
+  async expectRevokeOffered(offered: boolean): Promise<void> {
+    await expect(this.page.getByTestId("exception-drawer-status")).toBeVisible({ timeout: TIMEOUT });
+    await expect(this.page.getByTestId("exception-revoke")).toHaveCount(offered ? 1 : 0);
+  }
+
+  /** Revoke the exception open in the drawer; the reason is required. */
+  async revokeException(reason: string): Promise<void> {
+    await this.page.getByTestId("exception-revoke").click();
+    const submit = this.page.getByTestId("exception-revoke-submit");
+    await expect(submit).toBeDisabled();
+    await this.page.getByTestId("exception-revoke-reason").fill(reason);
+    await submit.click();
+  }
+
+  async expectRevokeError(token: string, text?: RegExp): Promise<void> {
+    const notice = this.page.getByTestId("exception-revoke-error");
+    await expect(notice).toHaveAttribute("data-error", token, { timeout: TIMEOUT });
+    if (text) await expect(notice).toHaveText(text);
+  }
+
+  /** From the finding drawer: the exception that covers it, and its expiry. */
+  async expectFindingExcepted(exceptionId: string | null): Promise<void> {
+    const section = this.page.getByTestId("finding-exception");
+    await expect(section).toBeVisible({ timeout: TIMEOUT });
+    await expect(section).toHaveAttribute("data-exception-id", exceptionId ?? "");
+  }
+
+  async openFindingException(): Promise<void> {
+    await this.page.getByTestId("finding-exception-open").click();
+    await expect(this.page.getByTestId("exception-drawer")).toBeVisible({ timeout: TIMEOUT });
+    await expect(this.page).not.toHaveURL(/finding=/);
+  }
+
+  /** A finding row reads as excepted (`effective_status` suppressed). */
+  async expectRowExcepted(findingId: string, excepted: boolean): Promise<void> {
+    await expect(this.row(findingId)).toHaveAttribute("data-excepted", String(excepted), {
+      timeout: TIMEOUT,
+    });
+  }
+
+  async filterExcepted(value: "any" | "true" | "false"): Promise<void> {
+    await this.page.getByTestId("findings-filter-excepted").selectOption(value === "any" ? "" : value);
+  }
+
+  /** Start a request: from the open finding drawer, or a new rule from the panel. */
+  async startExceptionRequest(from: "finding" | "panel"): Promise<void> {
+    await this.page
+      .getByTestId(from === "finding" ? "finding-exception-request" : "exceptions-new")
+      .click();
+    await expect(this.page.getByTestId("exception-form")).toBeVisible({ timeout: TIMEOUT });
+  }
+
+  async expectExceptionScopes(scopes: string[]): Promise<void> {
+    const options = this.page.getByTestId("exception-scope").locator("option");
+    await expect(options).toHaveCount(scopes.length);
+    for (const [index, scope] of scopes.entries()) {
+      await expect(options.nth(index)).toHaveAttribute("value", scope);
+    }
+  }
+
+  /** Fill the request form; fields left out keep their defaults. */
+  async fillExceptionRequest(fields: {
+    scope?: string;
+    check?: string;
+    rule?: string;
+    path?: string;
+    decision?: "accept" | "compensating_control";
+    justification?: string;
+    expiresOn?: string;
+    pausesSla?: boolean;
+    approverUserId?: string;
+  }): Promise<void> {
+    if (fields.scope) await this.page.getByTestId("exception-scope").selectOption(fields.scope);
+    if (fields.check) await this.page.getByTestId("exception-check").selectOption(fields.check);
+    if (fields.rule !== undefined) await this.page.getByTestId("exception-rule").fill(fields.rule);
+    if (fields.path !== undefined) await this.page.getByTestId("exception-path").fill(fields.path);
+    if (fields.decision) await this.page.getByTestId("exception-decision").selectOption(fields.decision);
+    if (fields.justification !== undefined) {
+      await this.page.getByTestId("exception-justification").fill(fields.justification);
+    }
+    if (fields.expiresOn) await this.page.getByTestId("exception-expires").fill(fields.expiresOn);
+    if (fields.pausesSla !== undefined) {
+      await this.page.getByTestId("exception-pauses-sla").setChecked(fields.pausesSla);
+    }
+    if (fields.approverUserId) {
+      await this.page.getByTestId("exception-approver").selectOption(fields.approverUserId);
+    }
+  }
+
+  /** The path pattern is refused before it is sent, for this reason. */
+  async expectPathPatternRefused(reason: string | null): Promise<void> {
+    const error = this.page.getByTestId("exception-path-error");
+    if (reason === null) {
+      // The submit button also waits for the reason and the date, which the
+      // scenario may not have filled yet: the pattern itself is what is checked.
+      await expect(error).toHaveCount(0);
+      await expect(this.page.getByTestId("exception-path")).not.toHaveAttribute(
+        "aria-invalid",
+        "true",
+      );
+      return;
+    }
+    await expect(error).toHaveAttribute("data-error", reason);
+    await expect(this.page.getByTestId("exception-submit")).toBeDisabled();
+  }
+
+  /** A Group Admin of the project's group can be named to approve. */
+  async expectApproverOffered(userId: string): Promise<void> {
+    await expect(
+      this.page.getByTestId("exception-approver").locator(`option[value="${userId}"]`),
+    ).toHaveCount(1, { timeout: TIMEOUT });
+  }
+
+  async submitExceptionRequest(): Promise<void> {
+    await this.page.getByTestId("exception-submit").click();
+  }
+
+  async expectExceptionRequested(): Promise<void> {
+    await expect(this.page.getByTestId("exception-requested")).toBeVisible({ timeout: TIMEOUT });
+  }
+
+  async expectExceptionRequestError(token: string, text?: RegExp): Promise<void> {
+    const notice = this.page.getByTestId("exception-error");
+    await expect(notice).toHaveAttribute("data-error", token, { timeout: TIMEOUT });
+    if (text) await expect(notice).toHaveText(text);
+  }
+
+  /** The group page's exceptions tab (group rules). */
+  async openGroupExceptions(groupId: string): Promise<void> {
+    await this.page.goto(`${this.baseUrl}/groups/${groupId}?dtab=exceptions`);
+    await expect(this.page.getByTestId("group-exceptions")).toBeVisible({ timeout: TIMEOUT });
+    await expect(
+      this.page.getByTestId("exceptions-list").or(this.page.getByTestId("exceptions-empty")),
+    ).toBeVisible({ timeout: TIMEOUT });
+  }
+
   // ───── status view ─────────────────────────────────────────────────────
   async expectGateState(check: CheckKey, state: string): Promise<void> {
     await expect(this.page.getByTestId(`devsecops-gate-${check}`)).toHaveAttribute(
@@ -621,6 +997,66 @@ export class ProjectDevSecOpsHarness extends PortalPage {
     await expect(
       this.page.getByTestId(`devsecops-declared-${check}`),
     ).toContainText(reason);
+  }
+
+  /**
+   * Put these scan targets on `check`'s row of the status summary (the
+   * rest of the answer is the server's), with `/v1/about` saying findings
+   * are on.
+   */
+  async stubBaselineUnits(
+    projectId: string,
+    check: CheckKey,
+    units: Array<Record<string, unknown>>,
+  ): Promise<void> {
+    await this.page.route(
+      (url) => url.pathname.endsWith("/v1/about"),
+      (route) =>
+        patchJson<{ features?: Record<string, boolean> }>(route, (body) => ({
+          ...body,
+          features: { ...body.features, security_finding_states: true },
+        })),
+    );
+    await this.page.route(
+      (url) => url.pathname.endsWith(`/v1/projects/${projectId}/security-checks`),
+      async (route) => {
+        if (route.request().method() !== "GET") return route.continue();
+        return patchJson<{ gates: Array<Record<string, unknown>> }>(route, (body) => {
+          for (const gate of body.gates) {
+            if (gate.check_type === check) {
+              gate.baseline_units = units;
+              gate.baseline_unit_count = units.length;
+            }
+          }
+          return body;
+        });
+      },
+    );
+  }
+
+  async expectBaselineUnits(check: CheckKey, count: number): Promise<void> {
+    await expect(
+      this.page.getByTestId(`devsecops-detail-${check}`).getByTestId("devsecops-baseline-unit"),
+    ).toHaveCount(count, { timeout: TIMEOUT });
+  }
+
+  /** Whether a Group Admin is offered retirement of this target in the status view. */
+  async expectStatusRetireOffered(check: CheckKey, unitId: string, offered: boolean): Promise<void> {
+    const unit = this.page
+      .getByTestId(`devsecops-detail-${check}`)
+      .locator(`[data-testid="devsecops-baseline-unit"][data-unit-id="${unitId}"]`);
+    await expect(unit).toBeVisible({ timeout: TIMEOUT });
+    await expect(unit.getByTestId("devsecops-unit-retire")).toHaveCount(offered ? 1 : 0);
+  }
+
+  /** Retire a scan target from the expanded row of the status view. */
+  async retireTargetFromStatus(check: CheckKey, unitId: string, reason: string): Promise<void> {
+    const unit = this.page
+      .getByTestId(`devsecops-detail-${check}`)
+      .locator(`[data-testid="devsecops-baseline-unit"][data-unit-id="${unitId}"]`);
+    await unit.getByTestId("devsecops-unit-retire").click();
+    await this.page.getByTestId("retire-reason").fill(reason);
+    await this.page.getByTestId("retire-submit").click();
   }
 
   async expectMaturityVisible(): Promise<void> {

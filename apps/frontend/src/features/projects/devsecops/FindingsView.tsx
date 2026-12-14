@@ -8,6 +8,7 @@ import { useSearchParams } from "react-router-dom";
 import { Virtuoso } from "react-virtuoso";
 
 import RelativeTime from "@/components/RelativeTime";
+import { Badge } from "@/components/primer/badge";
 import { Button } from "@/components/primer/Button";
 import { Checkbox } from "@/components/primer/Checkbox";
 import { MultiSelect } from "@/components/primer/multi-select";
@@ -18,6 +19,9 @@ import { SeverityBadge } from "@/features/projects/components/SeverityBadge";
 import { VulnerabilityStatusBadge } from "@/features/projects/components/VulnerabilityStatusBadge";
 
 import { BaselineKeyBanner } from "./BaselineKeyBanner";
+import { ExceptionDrawer } from "./ExceptionDrawer";
+import { ExceptionsPanel } from "./ExceptionsPanel";
+import { EXCEPTION_PARAM, EXCEPTIONS_PARAM } from "./exceptionsApi";
 import { FindingDrawer } from "./FindingDrawer";
 import { findingErrorMessage } from "./findingErrors";
 import {
@@ -52,8 +56,10 @@ import { CHECK_TYPES, type CheckType } from "./vocabulary";
  * source are folded away, and a banner says how many and offers to show them.
  *
  * Unit 2a-14b adds the held resolutions panel, scan target retirement and a
- * banner for checks no baseline key can resolve. The exception drawer
- * (2a-14c) comes later.
+ * banner for checks no baseline key can resolve. Unit 2a-14c adds finding
+ * exceptions: the `excepted` filter and badge, the exception panel, the
+ * request form in the finding drawer and the exception drawer
+ * (`?exception=<id>`).
  */
 export function FindingsView({
   projectId,
@@ -61,6 +67,8 @@ export function FindingsView({
   canManage,
   isSuperAdmin,
   availability,
+  groupId,
+  currentUserId,
 }: {
   projectId: string;
   canWrite: boolean;
@@ -69,6 +77,9 @@ export function FindingsView({
   isSuperAdmin: boolean;
   /** What `/v1/about` said; the list is asked only when it may answer. */
   availability: FindingsAvailability;
+  /** The project's group: its Group Admins decide exceptions. */
+  groupId: string | null;
+  currentUserId: string | null;
 }) {
   const { t } = useTranslation("devsecops");
   const [params, setParams] = useSearchParams();
@@ -80,6 +91,7 @@ export function FindingsView({
   const askable = availability === "on" || availability === "unknown";
   const findings = useFindings(projectId, filters, askable);
   const openId = params.get(FINDING_PARAM);
+  const exceptionId = params.get(EXCEPTION_PARAM);
 
   function setOpen(id: string | null) {
     setParams(
@@ -87,6 +99,33 @@ export function FindingsView({
         const merged = new URLSearchParams(prev);
         if (id) merged.set(FINDING_PARAM, id);
         else merged.delete(FINDING_PARAM);
+        return merged;
+      },
+      { replace: false },
+    );
+  }
+
+  /** Open an exception's drawer; a finding's drawer closes. */
+  function showException(id: string | null) {
+    setParams(
+      (prev) => {
+        const merged = new URLSearchParams(prev);
+        if (id) merged.set(EXCEPTION_PARAM, id);
+        else merged.delete(EXCEPTION_PARAM);
+        merged.delete(FINDING_PARAM);
+        return merged;
+      },
+      { replace: false },
+    );
+  }
+
+  /** From an exception of one finding back to its finding. */
+  function showFinding(id: string) {
+    setParams(
+      (prev) => {
+        const merged = new URLSearchParams(prev);
+        merged.delete(EXCEPTION_PARAM);
+        merged.set(FINDING_PARAM, id);
         return merged;
       },
       { replace: false },
@@ -113,6 +152,8 @@ export function FindingsView({
         merged.set("view", "ci");
         merged.delete(FINDING_PARAM);
         merged.delete(HOLDS_PARAM);
+        merged.delete(EXCEPTIONS_PARAM);
+        merged.delete(EXCEPTION_PARAM);
         return merged;
       },
       { replace: false },
@@ -140,7 +181,7 @@ export function FindingsView({
   ) {
     return (
       <Notice data-testid="findings-unavailable">
-        <span className="block font-medium">
+        <span className="block font-semibold">
           {t("findings.unavailable.title")}
         </span>
         <span className="block">{t("findings.unavailable.text")}</span>
@@ -175,6 +216,13 @@ export function FindingsView({
           firstPage?.items.find((item) => item.held)?.check_type ??
           CHECK_TYPES[0]
         }
+      />
+      <ExceptionsPanel
+        projectId={projectId}
+        groupId={groupId}
+        currentUserId={currentUserId}
+        canRequest={canManage}
+        onOpen={showException}
       />
       <Filters filters={filters} onChange={update} />
       {canWrite ? (
@@ -251,8 +299,20 @@ export function FindingsView({
         findingId={openId}
         canWrite={canWrite}
         canManage={canManage}
+        groupId={groupId}
+        currentUserId={currentUserId}
         onShowHolds={showHolds}
+        onShowException={showException}
         onClose={() => setOpen(null)}
+      />
+      <ExceptionDrawer
+        owner={{ kind: "project", id: projectId }}
+        exceptionId={exceptionId}
+        canManage={canManage}
+        canWrite={canWrite}
+        currentUserId={currentUserId}
+        onOpenFinding={showFinding}
+        onClose={() => showException(null)}
       />
     </div>
   );
@@ -263,7 +323,8 @@ function filtersAreDefault(filters: FindingFilters): boolean {
     filters.check_type.length === 0 &&
     filters.status.length === 0 &&
     filters.severity.length === 0 &&
-    filters.assignee === null
+    filters.assignee === null &&
+    filters.excepted === null
   );
 }
 
@@ -344,6 +405,7 @@ function Filters({
 }) {
   const { t } = useTranslation("devsecops");
   const assigneeId = useId();
+  const exceptedId = useId();
   const sortId = useId();
   return (
     <div
@@ -396,7 +458,7 @@ function Filters({
       <div className="space-y-1">
         <label
           htmlFor={assigneeId}
-          className="block text-xs font-medium text-muted-foreground"
+          className="block text-xs font-semibold text-muted-foreground"
         >
           {t("findings.filters.assignee")}
         </label>
@@ -423,8 +485,40 @@ function Filters({
       </div>
       <div className="space-y-1">
         <label
+          htmlFor={exceptedId}
+          className="block text-xs font-semibold text-muted-foreground"
+        >
+          {t("findings.filters.excepted")}
+        </label>
+        <Select
+          id={exceptedId}
+          size="small"
+          value={filters.excepted === null ? "" : String(filters.excepted)}
+          onChange={(event) =>
+            onChange({
+              excepted:
+                event.target.value === "true"
+                  ? true
+                  : event.target.value === "false"
+                    ? false
+                    : null,
+            })
+          }
+          data-testid="findings-filter-excepted"
+        >
+          <Select.Option value="">{t("findings.filters.excepted_any")}</Select.Option>
+          <Select.Option value="true">
+            {t("findings.filters.excepted_yes")}
+          </Select.Option>
+          <Select.Option value="false">
+            {t("findings.filters.excepted_no")}
+          </Select.Option>
+        </Select>
+      </div>
+      <div className="space-y-1">
+        <label
           htmlFor={sortId}
-          className="block text-xs font-medium text-muted-foreground"
+          className="block text-xs font-semibold text-muted-foreground"
         >
           {t("findings.filters.sort")}
         </label>
@@ -458,7 +552,7 @@ function FilterField({
   return (
     <div className="space-y-1">
       <span
-        className="block text-xs font-medium text-muted-foreground"
+        className="block text-xs font-semibold text-muted-foreground"
         aria-hidden
       >
         {label}
@@ -543,14 +637,17 @@ function FindingsTable({
       data-testid={testId}
       data-loaded={items.length}
     >
-      <div className="min-w-[960px]">
+      {/* Wide enough for the fixed columns, their gaps and padding (980 px)
+          plus the rule column's minimum. Below it the rule column, whose
+          basis is zero, was squeezed to no width and its open button hidden. */}
+      <div className="min-w-[1152px]">
         <div
           className="flex items-center gap-3 border-b bg-muted/30 px-3 text-xs font-semibold text-muted-foreground"
           style={{ height: "32px" }}
           role="row"
           aria-rowindex={1}
         >
-          <span className="w-6" role="columnheader">
+          <span className="w-6 shrink-0" role="columnheader">
             {selection ? (
               <Checkbox
                 checked={allChosen}
@@ -563,25 +660,25 @@ function FindingsTable({
               <span className="sr-only">{t("findings.table.select")}</span>
             )}
           </span>
-          <span className="w-28" role="columnheader">
+          <span className="w-28 shrink-0" role="columnheader">
             {t("findings.table.severity")}
           </span>
-          <span className="flex-1" role="columnheader">
+          <span className="min-w-40 flex-1" role="columnheader">
             {t("findings.table.rule")}
           </span>
-          <span className="w-28" role="columnheader">
+          <span className="w-28 shrink-0" role="columnheader">
             {t("findings.table.check")}
           </span>
-          <span className="w-56" role="columnheader">
+          <span className="w-56 shrink-0" role="columnheader">
             {t("findings.table.location")}
           </span>
-          <span className="w-32" role="columnheader">
+          <span className="w-40 shrink-0" role="columnheader">
             {t("findings.table.status")}
           </span>
-          <span className="w-32" role="columnheader">
+          <span className="w-32 shrink-0" role="columnheader">
             {t("findings.table.assignee")}
           </span>
-          <span className="w-28" role="columnheader">
+          <span className="w-28 shrink-0" role="columnheader">
             {t("findings.table.last_seen")}
           </span>
         </div>
@@ -635,10 +732,12 @@ function FindingRow({
       data-testid="finding-row"
       data-finding-id={item.id}
       data-status={item.status ?? "none"}
+      data-effective-status={item.effective_status ?? "none"}
+      data-excepted={String(item.active_exception_id !== null)}
       data-severity={item.severity}
       data-check={item.check_type}
     >
-      <span className="w-6" role="cell">
+      <span className="w-6 shrink-0" role="cell">
         {selection && selectable(item) ? (
           <Checkbox
             checked={selection.selected.has(item.id)}
@@ -648,10 +747,10 @@ function FindingRow({
           />
         ) : null}
       </span>
-      <span className="w-28" role="cell">
+      <span className="w-28 shrink-0" role="cell">
         <SeverityBadge severity={item.severity} />
       </span>
-      <span className="flex-1 truncate" role="cell">
+      <span className="min-w-40 flex-1 truncate" role="cell">
         <button
           type="button"
           onClick={onOpen}
@@ -667,19 +766,32 @@ function FindingRow({
           </span>
         ) : null}
       </span>
-      <span className="w-28 truncate text-xs" role="cell">
+      <span className="w-28 shrink-0 truncate text-xs" role="cell">
         {t(`check.${item.check_type}`)}
       </span>
       <span
-        className="w-56 truncate font-mono text-xs"
+        className="w-56 shrink-0 truncate font-mono text-xs"
         role="cell"
         title={location}
       >
         {location}
       </span>
-      <span className="w-32" role="cell">
+      <span className="flex w-40 shrink-0 items-center gap-1" role="cell">
         {item.status ? (
-          <VulnerabilityStatusBadge status={item.status} />
+          <>
+            <VulnerabilityStatusBadge status={item.status} />
+            {item.active_exception_id !== null ? (
+              <Badge
+                variant="outline"
+                title={t("findings.exceptions.finding.covered", {
+                  date: item.exception_expires_on ?? "",
+                })}
+                data-testid="finding-row-excepted"
+              >
+                {t("findings.table.excepted")}
+              </Badge>
+            ) : null}
+          </>
         ) : (
           <span className="text-xs text-muted-foreground">
             {item.secondary_source
@@ -688,11 +800,11 @@ function FindingRow({
           </span>
         )}
       </span>
-      <span className="w-32 truncate text-xs" role="cell">
+      <span className="w-32 shrink-0 truncate text-xs" role="cell">
         {item.assignee_display_name ??
           (item.assignee_user_id ? t("findings.assignment.unnamed") : "")}
       </span>
-      <span className="w-28 text-xs" role="cell">
+      <span className="w-28 shrink-0 text-xs" role="cell">
         <RelativeTime value={item.last_seen_at} />
       </span>
     </div>

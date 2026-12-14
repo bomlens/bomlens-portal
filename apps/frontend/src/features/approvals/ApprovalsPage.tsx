@@ -286,8 +286,12 @@ export function ApprovalsPage() {
     : null;
 
   return (
+    // `min-h-full`, not `h-full`: the status changes above the list grow with
+    // the number of requests, and a page held to the viewport height gave the
+    // list (flex-1, scrolling) whatever was left, nothing at all once enough
+    // requests waited. The page grows instead and <main> scrolls it.
     <div
-      className="flex h-full flex-col"
+      className="flex min-h-full flex-col"
       data-testid="approvals-page"
     >
       {/* Page header */}

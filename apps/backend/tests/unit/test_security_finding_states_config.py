@@ -2,9 +2,10 @@
 # Copyright 2026 BomLens Portal contributors
 """Stage 2a settings and the audit exclusions of migration 0105.
 
-The flag keeps the stage 2a findings workflow off until its last unit ships
-(plan revision 1, R8): off by default, and anything but an explicit true
-token leaves it off.
+The flag turns the stage 2a findings workflow on. It was off by default until
+its last screen shipped (unit 2a-14c, plan revision 1, R8) and is on by
+default since: unset means on, and a value set to anything but an explicit
+true token, a typo included, turns it off.
 
 The audit exclusion list decides which tables the ORM listener writes audit
 rows for. Stage 2a adds two high-volume bookkeeping tables to it and leaves
@@ -18,6 +19,9 @@ shorten the window: the default is used.
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 import pytest
 
 from core.audit import _NON_AUDITED_TABLES
@@ -30,8 +34,63 @@ from core.config import (
 from models import Base
 
 
-def test_off_when_unset(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_on_when_unset(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("SECURITY_FINDING_STATES_ENABLED", raising=False)
+    assert security_finding_states_enabled() is True
+
+
+_COMPOSE_LINE = re.compile(
+    r"^\s+SECURITY_FINDING_STATES_ENABLED: "
+    r"\$\{SECURITY_FINDING_STATES_ENABLED(?P<op>:?-)(?P<default>[^}]*)\}$",
+    re.M,
+)
+
+
+def _render(op: str, default: str, env: dict[str, str]) -> str:
+    """Compose's interpolation of ``${VAR<op>default}`` (compose file spec):
+    ``:-`` takes the default when VAR is unset or empty, ``-`` only when unset."""
+    name = "SECURITY_FINDING_STATES_ENABLED"
+    if name not in env:
+        return default
+    if op == ":-" and env[name] == "":
+        return default
+    return env[name]
+
+
+def _compose_entry() -> tuple[str, str]:
+    compose = (Path(__file__).resolve().parents[4] / "docker-compose.yml").read_text()
+    [match] = list(_COMPOSE_LINE.finditer(compose))
+    return match.group("op"), match.group("default")
+
+
+def test_compose_passes_the_same_default() -> None:
+    """docker-compose.yml fills an unset variable with the code's default."""
+    _op, default = _compose_entry()
+    assert default == "true"
+
+
+@pytest.mark.parametrize(
+    ("env", "enabled"),
+    [
+        ({}, True),
+        ({"SECURITY_FINDING_STATES_ENABLED": ""}, False),
+        ({"SECURITY_FINDING_STATES_ENABLED": "false"}, False),
+        ({"SECURITY_FINDING_STATES_ENABLED": "true"}, True),
+    ],
+)
+def test_compose_renders_an_empty_value_as_off(
+    monkeypatch: pytest.MonkeyPatch, env: dict[str, str], enabled: bool
+) -> None:
+    """An empty ``SECURITY_FINDING_STATES_ENABLED=`` in .env reaches the backend
+    as empty and turns the workflow off; ``:-`` would have turned it into the
+    default (2a-14c security review S1)."""
+    op, default = _compose_entry()
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", _render(op, default, env))
+    assert security_finding_states_enabled() is enabled
+
+
+def test_an_empty_value_is_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "")
     assert security_finding_states_enabled() is False
 
 
@@ -153,3 +212,18 @@ def test_drop_hold_settings_are_read_at_call_time(monkeypatch: pytest.MonkeyPatc
     assert security_check_drop_hold_min() == 3
     monkeypatch.setenv("SECURITY_CHECK_DROP_HOLD_MIN", "4")
     assert security_check_drop_hold_min() == 4
+
+
+def test_the_helm_chart_passes_the_switch_with_the_same_default() -> None:
+    """Helm installs turn the workflow off the way compose installs do: one
+    value, rendered into the ConfigMap that backend, workers and beat read."""
+    import yaml
+
+    chart = Path(__file__).resolve().parents[4] / "charts" / "trustedoss"
+    values = yaml.safe_load((chart / "values.yaml").read_text())
+    assert values["env"]["securityFindingStates"] is True
+    configmap = (chart / "templates" / "configmap-env.yaml").read_text()
+    assert (
+        "SECURITY_FINDING_STATES_ENABLED: {{ .Values.env.securityFindingStates | quote }}"
+        in configmap
+    )

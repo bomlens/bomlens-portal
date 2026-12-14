@@ -580,3 +580,97 @@ describe("list engine building blocks", () => {
     );
   });
 });
+
+describe("keyset lists of the findings workflow (unit 2a-14c)", () => {
+  it("pages by its own cursor to the end, with no row twice", () => {
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    let pages = 0;
+    do {
+      const body = answer(
+        "project-findings",
+        `limit=4&sort=severity${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+      );
+      seen.push(...(body.items as Row[]).map((r) => String(r.id)));
+      cursor = body.next_cursor as string | null;
+      pages += 1;
+    } while (cursor !== null && pages < 50);
+    const all = answer("project-findings", "limit=100&sort=severity");
+    expect(seen).toEqual((all.items as Row[]).map((r) => String(r.id)));
+    expect(new Set(seen).size).toBe(seen.length);
+    expect(pages).toBe(Math.ceil(seen.length / 4));
+  });
+
+  it("refuses a cursor it did not make, and filters the screens never send", () => {
+    for (const query of [
+      "limit=50&cursor=WyJzZXZlcml0eSJd",
+      "limit=50&cursor=static:x",
+      "limit=101",
+      "limit=50&assignee=0b8e7a52-1c55-4c8f-9a43-5f0e1d2c3b4a",
+      "limit=50&held=true",
+      "limit=50&severity=bogus",
+      "limit=50&sort=name",
+    ]) {
+      expect(() => answer("project-findings", query), query).toThrow(Unsupported);
+    }
+    expect(() => answer("project-holds", "limit=50&status=bogus")).toThrow(Unsupported);
+    expect(() => answer("project-exceptions", "limit=50&cursor=abc")).toThrow(Unsupported);
+  });
+
+  it("compares only whether a keyset list has a next page", () => {
+    const record = FIXTURE.records.find(
+      (r) => r.list === "project-findings" && r.query === "limit=3&sort=severity",
+    )!;
+    expect((record.body as Row).next_cursor).toEqual(expect.any(String));
+    const entries = [entry("project-findings")];
+    const ok = verifySamples({ ...fixtureInput([record]), entries });
+    expect(ok.failures).toEqual([]);
+    const other = { ...record, body: { ...(record.body as Row), next_cursor: "another-encoding" } };
+    expect(verifySamples({ ...fixtureInput([other]), entries }).failures).toEqual([]);
+    const ended = { ...record, body: { ...(record.body as Row), next_cursor: null } };
+    expect(verifySamples({ ...fixtureInput([ended]), entries }).failures[0]).toContain(
+      "next_cursor",
+    );
+  });
+
+  function withRows(list: string, edit: (rows: Row[]) => Row[]): Row {
+    const { full } = fullOf(list);
+    return { ...full, items: edit(structuredClone(full.items as Row[])) };
+  }
+  const ids = (body: unknown) => ((body as Row).items as Row[]).map((r) => r.id);
+
+  it("folds the secondary source away unless asked, and reads no status as none", () => {
+    const full = withRows("project-findings", (rows) => {
+      rows[0].secondary_source = true;
+      rows[1].status = null;
+      return rows;
+    });
+    const first = (full.items as Row[])[0].id;
+    const second = (full.items as Row[])[1].id;
+    const ask = (query: string) =>
+      answerList(entry("project-findings"), full, query, { userId: null });
+    expect(ids(ask("limit=100&sort=severity"))).not.toContain(first);
+    expect(ids(ask("include_secondary=true&limit=100&sort=severity"))).toContain(first);
+    expect(ids(ask("limit=100&sort=severity&status=none"))).toEqual([second]);
+    expect(ids(ask("limit=100&sort=severity&status=new"))).not.toContain(second);
+  });
+
+  it("orders holds and exceptions newest first whatever order the rows came in", () => {
+    for (const [list, time] of [
+      ["project-holds", "created_at"],
+      ["project-exceptions", "requested_at"],
+      ["group-exceptions", "requested_at"],
+    ] as const) {
+      const full = withRows(list, (rows) => {
+        const extra: Row = { ...rows[0], id: "00000000-0000-4000-8000-000000000000" };
+        extra[time] = "2030-01-01T00:00:00Z";
+        return [...rows, extra];
+      });
+      const body = answerList(entry(list), full, "limit=50", { userId: null }) as Row;
+      const times = ((body.items as Row[]).map((r) => String(r[time])));
+      expect(times[0], list).toBe("2030-01-01T00:00:00Z");
+      expect([...times].sort().reverse(), list).toEqual(times);
+    }
+  });
+});
+

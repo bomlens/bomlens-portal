@@ -47,6 +47,9 @@ export interface SecurityCheckRun {
 }
 
 export interface BaselineUnit {
+  /** The verdict unit, for retirement; null until the findings workflow judged a run. */
+  unit_id: string | null;
+  unit_retired_at: string | null;
   tool_family: string | null;
   scan_target: string;
   run_id: string;

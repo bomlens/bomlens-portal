@@ -366,3 +366,86 @@ def test_every_list_pages_at_the_apis_own_maximum(openapi: dict[str, Any]) -> No
             if pair.split("=", 1)[0] not in params:
                 wrong.append(f"{entry.name}: fixed {pair} is not a parameter")
     assert wrong == []
+
+
+# ---------------------------------------------------------------------------
+# Keyset lists (unit 2a-14c): the findings workflow pages by cursor.
+# ---------------------------------------------------------------------------
+
+KEYSET = ListEntry(
+    name="findings",
+    path="/v1/findings",
+    source=None,
+    paging={
+        "style": "keyset",
+        "size": "limit",
+        "cursor": "cursor",
+        "next": "next_cursor",
+        "max": 3,
+    },
+    fixed="sort=severity",
+)
+
+
+class KeysetPager:
+    """A list endpoint that pages ``ROWS`` by an opaque cursor, with no total."""
+
+    def __init__(self, repeat_cursor: bool = False) -> None:
+        self.requested: list[str] = []
+        self.repeat_cursor = repeat_cursor
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requested.append(str(request.url).split("testserver", 1)[1])
+        params = request.url.params
+        size = int(params["limit"])
+        start = int(params["cursor"].removeprefix("at/")) if "cursor" in params else 0
+        page = ROWS[start : start + size]
+        end = start + len(page)
+        following = None if end >= len(ROWS) else f"at/{end}"
+        if self.repeat_cursor and start > 0:
+            following = params["cursor"]
+        return httpx.Response(
+            200, json={"items": page, "next_cursor": following, "banner": ["iac"]}
+        )
+
+
+def test_a_keyset_list_follows_the_cursor_to_the_end() -> None:
+    server = KeysetPager()
+    problems: list[str] = []
+    response, full = fetch_full_list(session_for(server).get, KEYSET, "/v1/findings", problems, "x")
+    assert problems == []
+    assert response.status_code == 200
+    assert full is not None
+    assert [r["id"] for r in full["items"]] == [r["id"] for r in ROWS]
+    assert full["banner"] == ["iac"]
+    # No total: the null cursor ends it. The cursor goes back escaped.
+    assert server.requested == [
+        "/v1/findings?limit=3&sort=severity",
+        "/v1/findings?limit=3&cursor=at%2F3&sort=severity",
+        "/v1/findings?limit=3&cursor=at%2F6&sort=severity",
+    ]
+
+
+def test_a_keyset_list_that_repeats_its_cursor_is_a_problem() -> None:
+    problems: list[str] = []
+    _, full = fetch_full_list(
+        session_for(KeysetPager(repeat_cursor=True)).get, KEYSET, "/v1/findings", problems, "x"
+    )
+    assert full is None
+    assert problems == ["x: /v1/findings page 2 has no usable next cursor"]
+
+
+def test_every_keyset_list_names_the_apis_cursor_parameter(openapi: dict[str, Any]) -> None:
+    keyset = [e for e in ENTRIES if e.paging["style"] == "keyset"]
+    assert {e.name for e in keyset} == {
+        "project-findings",
+        "project-holds",
+        "project-exceptions",
+        "group-exceptions",
+    }
+    for entry in keyset:
+        params = {p["name"] for p in openapi["paths"][entry.path]["get"]["parameters"]}
+        assert entry.paging["cursor"] in params, entry.name
+        response = openapi["paths"][entry.path]["get"]["responses"]["200"]["content"]
+        ref = response["application/json"]["schema"]["$ref"].rsplit("/", 1)[-1]
+        assert entry.paging["next"] in openapi["components"]["schemas"][ref]["properties"]

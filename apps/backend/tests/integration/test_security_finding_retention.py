@@ -71,6 +71,10 @@ def _settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SECURITY_CHECK_RESULT_KEEP_RUNS", "2")
     monkeypatch.setenv("SECURITY_CHECK_RUN_RETENTION_DAYS", "30")
     monkeypatch.setenv("SECURITY_CHECK_TARGET_RETIRE_DAYS", "90")
+    # These tests write the verdict units and states themselves; with the
+    # findings workflow on (the default since 2a-14c) processing would write
+    # its own first.
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "false")
     # The default (730) is what the lifecycle tests are about.
     monkeypatch.delenv("SECURITY_FINDING_RESOLVED_RETENTION_DAYS", raising=False)
 

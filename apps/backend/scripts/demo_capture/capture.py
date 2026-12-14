@@ -19,6 +19,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
+from urllib.parse import quote
 
 from scripts.demo_capture.key import canonical_request_key, request_key_hash
 from scripts.demo_capture.plan import (
@@ -34,6 +35,9 @@ from scripts.demo_capture.plan import (
     clean_body,
     is_forbidden,
 )
+
+#: A keyset source that keeps returning cursors would otherwise page forever.
+_MAX_SOURCE_PAGES = 1000
 
 # Response headers worth keeping (FORMAT.md, "Stored response").
 KEPT_HEADERS = ("content-type", "content-disposition")
@@ -162,6 +166,37 @@ class RoleSession:
             )
         return key, self._responses[key]
 
+    def _source_items(
+        self, name: str, source: Source, request: str, problems: list[str]
+    ) -> list[Any] | None:
+        """The items of *request*, every page of it when *source* follows a cursor."""
+        items: list[Any] = []
+        cursor: str | None = None
+        for _ in range(_MAX_SOURCE_PAGES):
+            _, response = self.get(request if cursor is None else _with_cursor(request, cursor))
+            if response.status_code != 200:
+                problems.append(f"{self.role}: id source {name} answered {response.status_code}")
+                return None
+            body = json.loads(response.content)
+            found = list_at(body, source.items)
+            if found is None:
+                problems.append(f"{self.role}: id source {name} has no list at {source.items}")
+                return None
+            items.extend(found)
+            following = (
+                body.get(source.cursor) if source.cursor and isinstance(body, dict) else None
+            )
+            if following is None:
+                return items
+            if not isinstance(following, str) or following == cursor:
+                problems.append(f"{self.role}: id source {name} has no usable next cursor")
+                return None
+            cursor = following
+        problems.append(
+            f"{self.role}: id source {name} did not end within {_MAX_SOURCE_PAGES} pages"
+        )
+        return None
+
     def bindings(self, name: str, problems: list[str]) -> list[dict[str, str]]:
         if name in self._bindings:
             return self._bindings[name]
@@ -169,13 +204,8 @@ class RoleSession:
         parents = self.bindings(source.parent, problems) if source.parent else [{}]
         out: list[dict[str, str]] = []
         for parent in parents:
-            _, response = self.get(fill(source.request, parent))
-            if response.status_code != 200:
-                problems.append(f"{self.role}: id source {name} answered {response.status_code}")
-                continue
-            items = list_at(json.loads(response.content), source.items)
+            items = self._source_items(name, source, fill(source.request, parent), problems)
             if items is None:
-                problems.append(f"{self.role}: id source {name} has no list at {source.items}")
                 continue
             for item in items:
                 if any(item.get(k) != v for k, v in source.where.items()):
@@ -198,6 +228,10 @@ class RoleSession:
             problems.append(f"{self.role}: id source {name} returned nothing")
         self._bindings[name] = unique
         return unique
+
+
+def _with_cursor(request: str, cursor: str) -> str:
+    return f"{request}{'&' if '?' in request else '?'}cursor={quote(cursor, safe='')}"
 
 
 def sign_in(client: Client, role: str, password: str) -> tuple[str, list[str]]:

@@ -1,5 +1,11 @@
 {
-  "view": { "label": "DevSecOps view", "posture": "Status", "findings": "Findings", "ci": "CI integration", "evidence": "Evidence" },
+  "view": {
+    "label": "DevSecOps view",
+    "posture": "Status",
+    "findings": "Findings",
+    "ci": "CI integration",
+    "evidence": "Evidence"
+  },
   "load_failed": "Could not load the security checks.",
   "reported_note": "Results, commits and run times are the values CI reported. The last run is ordered by the time the portal received it.",
   "processing_note": "An upload is still being processed. This view updates when it ends.",
@@ -36,7 +42,9 @@
     "completed": "Processed",
     "failed": "Processing failed"
   },
-  "source": { "self_scan": "BomLens Portal scan" },
+  "source": {
+    "self_scan": "BomLens Portal scan"
+  },
   "maturity": {
     "title": "DevSecOps maturity",
     "level_1": "Level 1: none",
@@ -78,7 +86,8 @@
     "rules": "Results by rule in the last processed run ({{shown}} of {{total}} rules)",
     "suppressed": "Suppressed by the tool: {{count}}",
     "truncated": "Only part of the results was stored",
-    "ci_run": "CI run"
+    "ci_run": "CI run",
+    "targets": "Scan targets ({{shown}} of {{total}})"
   },
   "declare": {
     "open": "Declare not applicable",
@@ -91,8 +100,15 @@
     "blocked_role": "A team admin or higher can change this.",
     "blocked_always_applies": "This check applies to every project."
   },
-  "declared": { "title": "Declared not applicable", "unknown_person": "A removed account" },
-  "dialog": { "cancel": "Cancel", "reason": "Reason", "failed": "Could not save the change." },
+  "declared": {
+    "title": "Declared not applicable",
+    "unknown_person": "A removed account"
+  },
+  "dialog": {
+    "cancel": "Cancel",
+    "reason": "Reason",
+    "failed": "Could not save the change."
+  },
   "stage": {
     "title": "Where each check ran",
     "note": "Runs of the last 30 days. A push counts as build, a schedule as after deployment, and every DAST run as after deployment.",
@@ -113,7 +129,11 @@
     "key_from_integrations": "Create a read and write key on the Integrations page",
     "example": "Upload step",
     "example_note": "Run the step even when the tool fails, and let an upload error warn without failing the job. Change check_type for each tool. A baseline job uses its own key on the default branch.",
-    "system": { "github": "GitHub Actions", "gitlab": "GitLab CI", "jenkins": "Jenkins" },
+    "system": {
+      "github": "GitHub Actions",
+      "gitlab": "GitLab CI",
+      "jenkins": "Jenkins"
+    },
     "units": "Current baseline run of each verdict unit",
     "warn_expiry": "The baseline key {{key}} has expired or expires within 14 days. Replace it before uploads stop counting.",
     "warn_branch": "A baseline run of {{check}} reports a branch other than the default branch ({{branch}}).",
@@ -378,7 +398,11 @@
       "anyone": "Anyone",
       "me": "Me",
       "nobody": "Nobody",
-      "sort": "Sort by"
+      "sort": "Sort by",
+      "excepted": "Exception",
+      "excepted_any": "Any",
+      "excepted_yes": "Covered by an exception",
+      "excepted_no": "Not covered"
     },
     "sort": {
       "severity": "Severity",
@@ -398,7 +422,8 @@
       "assignee": "Assignee",
       "last_seen": "Last seen",
       "secret": "Secret",
-      "secondary": "Secondary source"
+      "secondary": "Secondary source",
+      "excepted": "Excepted"
     },
     "empty": {
       "none": "No findings yet. A finding appears here once a baseline run reports it.",
@@ -646,6 +671,154 @@
       "text": "{{checks}}: uploads arrived, but no baseline upload key is designated. Only a baseline run resolves findings, so these findings stay open until a Group Admin designates a key.",
       "designate": "Designate a baseline key in CI integration",
       "ask": "Ask a Group Admin of the project to designate one."
+    },
+    "exceptions": {
+      "title": "Exceptions",
+      "intro": "An exception accepts the risk of findings until a date, with a reason and a second person's approval. While it applies, an open finding reads as suppressed; its own status does not change, so the finding comes back when the exception ends.",
+      "group_intro": "Rule exceptions of this group apply to its projects and, when groups pass access down, to the projects of the groups below it. A Group Admin of this group asks for one and another Group Admin approves it.",
+      "filters": "Filter the exceptions",
+      "status_filter": "Status",
+      "empty": "No exceptions in these statuses.",
+      "load_more": "Show more",
+      "new": "Ask for a rule exception",
+      "read_only": "Only Group Admins ask for rule exceptions. You can ask for an exception of one finding from its drawer.",
+      "table": {
+        "caption": "Finding exceptions",
+        "scope": "Scope",
+        "subject": "Covers",
+        "status": "Status",
+        "expires": "Last day",
+        "covered": "Findings",
+        "open": "Open the exception {{subject}}"
+      },
+      "scope": {
+        "finding": "One finding",
+        "project_rule": "A rule in this project",
+        "path_pattern": "A path pattern",
+        "group_rule": "A rule in a group"
+      },
+      "status": {
+        "requested": "Requested",
+        "approved": "Approved",
+        "rejected": "Rejected",
+        "expired": "Expired",
+        "revoked": "Revoked"
+      },
+      "decision": {
+        "accept": "Accept the risk",
+        "compensating_control": "Another control mitigates it"
+      },
+      "subject": {
+        "finding": "Finding {{id}}",
+        "any_check": "every check"
+      },
+      "inherited": "From a group",
+      "in_force": "Applies today",
+      "not_in_force": "Does not apply today",
+      "form": {
+        "title": "Ask for an exception",
+        "explain": "The request goes to the approval queue. A Group Admin of the group other than you decides it; until then nothing changes.",
+        "scope": "Scope",
+        "check": "Check",
+        "any_check": "Every check",
+        "rule": "Rule",
+        "rule_optional": "Rule (optional)",
+        "rule_needs_check": "A rule needs a check.",
+        "path": "Path pattern",
+        "path_hint": "A glob over the finding's location. * and ? stay in one directory, ** crosses directories. Start with a directory or file name, such as tests/** or src/gen/*.go.",
+        "path_matches": "Covers this finding's location.",
+        "path_misses": "Does not cover this finding's location.",
+        "decision": "Decision",
+        "justification": "Why the risk is accepted",
+        "justification_hint": "Write at least {{count}} characters. The approver judges from this text, and it is kept with the exception.",
+        "expires": "Last day (UTC)",
+        "expires_hint": "After today and within the limit your organization set.",
+        "pauses_sla": "Pause the SLA while this exception applies",
+        "approver": "Ask a Group Admin to decide (optional)",
+        "approver_any": "Any Group Admin of the group",
+        "approver_hint": "Any Group Admin of the group other than you may still decide.",
+        "submit": "Send the request",
+        "cancel": "Cancel",
+        "requested": "Requested. A Group Admin decides it in Approvals; until then nothing changes.",
+        "open_approvals": "Open Approvals",
+        "close": "Close"
+      },
+      "path_errors": {
+        "path_pattern_empty": "Write a path pattern.",
+        "path_pattern_too_long": "The path pattern is longer than 1024 characters.",
+        "path_pattern_invalid": "The path pattern has a control character.",
+        "path_pattern_too_wide": "Start with a directory or file name without wildcards, such as tests/** or src/gen/*.go. A pattern may not cover every path of the project.",
+        "path_pattern_too_complex": "Use at most 16 wildcard characters (* and ?)."
+      },
+      "drawer": {
+        "loading": "Loading the exception",
+        "load_failed": "The exception could not be loaded.",
+        "scope": "Scope",
+        "check": "Check",
+        "rule": "Rule",
+        "path": "Path pattern",
+        "finding": "Finding",
+        "open_finding": "Open the finding",
+        "decision": "Decision",
+        "justification": "Reason",
+        "requested": "Requested",
+        "approved": "Approved",
+        "expires": "Last day (UTC)",
+        "closed": "Closed",
+        "reject_reason": "Why it was rejected",
+        "revoke_reason": "Why it was revoked",
+        "covered": "Findings it covers now",
+        "covered_count": "{{count}} findings",
+        "sla_paused": "The remediation deadline of the findings it covers is paused while it applies.",
+        "sla_runs": "The remediation deadline keeps running.",
+        "waiting": "Waiting for a Group Admin in Approvals.",
+        "open_approvals": "Open Approvals",
+        "inherited": "This is a rule exception of a group above this project. It is revoked on that group's page.",
+        "open_group": "Open the group's exceptions",
+        "pauses_sla": "SLA",
+        "pauses_sla_yes": "Paused while it applies",
+        "pauses_sla_no": "Keeps running"
+      },
+      "revoke": {
+        "open": "Revoke",
+        "title": "Revoke the exception",
+        "explain": "The covered findings read as their own status again, and their remediation deadline runs again if it was paused.",
+        "reason": "Reason",
+        "reason_hint": "Required. The reason is kept with the exception and in the audit log.",
+        "submit": "Revoke the exception",
+        "cancel": "Cancel"
+      },
+      "finding": {
+        "title": "Exception",
+        "covered": "An exception covers this finding until {{date}} (UTC).",
+        "sla_paused": "Its remediation deadline is paused.",
+        "open": "Open the exception",
+        "none": "No exception covers this finding.",
+        "request": "Ask for an exception"
+      },
+      "errors": {
+        "wide_scope_needs_group_admin": "Only a Group Admin asks for an exception wider than one finding.",
+        "exception_exists": "An exception with the same scope is already requested or approved.",
+        "expiry_not_after_today": "Choose a last day after today (UTC).",
+        "expiry_beyond_cap": "Your organization allows exceptions up to {{date}}. Choose that day or an earlier one.",
+        "approval_target_is_requester": "You cannot ask yourself to decide your own request.",
+        "approval_target_ineligible": "That person is not a Group Admin of this group and cannot decide it.",
+        "scope_fields": "The scope does not match the fields sent. Check the check, rule and path pattern.",
+        "path_pattern_empty": "Write a path pattern.",
+        "path_pattern_too_long": "The path pattern is longer than 1024 characters.",
+        "path_pattern_invalid": "The path pattern has a control character.",
+        "path_pattern_too_wide": "Start the path pattern with a directory or file name without wildcards.",
+        "path_pattern_too_complex": "Use at most 16 wildcard characters (* and ?).",
+        "secondary_source": "This finding comes from uploads the portal's own scan supersedes, so it takes no exception while the check's baseline is the portal's scan.",
+        "not_approved": "Only an approved exception can be revoked. It was decided or ended in the meantime.",
+        "revoke_forbidden": "Only a Group Admin or the person who asked for it revokes an exception.",
+        "not_found": "This exception is no longer here."
+      },
+      "failed": {
+        "request": "The request could not be sent.",
+        "revoke": "The exception could not be revoked.",
+        "load": "The exceptions could not be loaded."
+      }
     }
   }
 }

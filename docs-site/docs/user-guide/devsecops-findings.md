@@ -1,6 +1,6 @@
 ---
 title: DevSecOps findings
-description: List a project's security check findings, open one in a drawer, change its status, assignee and ticket, change many at once, decide held resolutions and retire scan targets.
+description: List a project's security check findings, open one in a drawer, change its status, assignee and ticket, change many at once, decide held resolutions, retire scan targets and ask for exceptions.
 ---
 
 # DevSecOps findings
@@ -10,9 +10,10 @@ checks found. A finding is one problem, identified by its check and its
 fingerprint, however many runs reported it. The view reads the
 [Security findings API](../reference/security-findings-api.md).
 
-:::caution Not enabled yet
+:::note Can be switched off
 Finding statuses are turned on by `SECURITY_FINDING_STATES_ENABLED`, which is
-off by default in this release. While it is off, the tab does not show the
+on by default. A deployment that sets it to `false` keeps them off. While it
+is off, the tab does not show the
 **Findings** view, and a link straight to it says that findings are not
 available on this server. The Status and CI integration views still show
 every upload.
@@ -25,8 +26,11 @@ the severity, the rule, the check, the location, the status, the assignee and
 when the finding was last seen. Severity and status are written out next to
 their colour.
 
-The filters above the list narrow it by check, status, severity and assignee
-(anyone, you, or nobody), and sort it by severity, last seen or first seen.
+The filters above the list narrow it by check, status, severity, assignee
+(anyone, you, or nobody) and exception (covered by one or not), and sort it by
+severity, last seen or first seen. A finding an approved
+[exception](#exceptions) covers today is marked **Excepted** next to its
+status.
 The list loads more rows as you scroll.
 
 A finding has no status when no baseline run has reported it, when it is an
@@ -190,10 +194,104 @@ time.
 A scan target that nothing scans any more keeps its findings open until the
 daily sweep retires it. A Group Admin can retire it now: choose **Retire**
 next to the target in the finding drawer, or in its row of the hold panel,
-and give a reason of at least 10 characters.
+and give a reason of at least 10 characters. A target with no findings and no
+holds is retired from the **Status** view: expand the check's row, where its
+scan targets are listed with their current baseline run, and choose
+**Retire** next to the target. A target the findings workflow has not judged
+a run of yet is not offered.
 
 Retiring resolves nothing. The findings that only this target still reports
 are held with the reason "the scan target was retired", for another Group
 Admin to release or dismiss; the person who retired the target cannot release
 that hold. A new baseline run of the target brings it back. A target that is
 already retired, or no longer in the check, is refused with that reason.
+
+## Exceptions {#exceptions}
+
+An exception accepts the risk of findings until a date, with a reason and a
+second person's approval. While it applies, an open finding (New, Analyzing
+or Exploitable) reads as suppressed and is marked **Excepted**; its own status
+does not change, so the finding reads as before when the exception ends or is
+revoked. An exception applies through its last day (UTC), and from the next
+day the screens stop counting it even before the daily job marks it expired.
+
+There are four scopes. When more than one covers a finding, the narrowest
+wins: one finding, then a rule in the project, then a path pattern, then a
+rule of a group.
+
+| Scope | Who asks | Covers |
+|---|---|---|
+| One finding | developer or above | That finding |
+| A rule in this project | Group Admin | Findings of one rule of one check in the project |
+| A path pattern | Group Admin | Findings whose location matches the pattern, optionally of one check and one rule |
+| A rule in a group | Group Admin of the group | Findings of one rule of one check in the group's projects, and in the projects of the groups below it when groups pass access down |
+
+### Ask for an exception {#exceptions-request}
+
+Open a finding and choose **Ask for an exception**. A developer asks for that
+finding; a Group Admin can also choose its rule in the project or a path
+pattern. A Group Admin asks for a rule or a path pattern without a finding
+with **Ask for a rule exception** in the **Exceptions** panel above the list,
+and for a group rule on the group's page (**Exceptions** tab).
+
+Fill in:
+
+- **Decision**: accept the risk as it is, or another control mitigates it
+  (say which in the reason).
+- **Why the risk is accepted**: at least 10 characters. The approver judges
+  from this text.
+- **Last day (UTC)**: after today and no later than your organization's
+  limit, `SECURITY_FINDING_EXCEPTION_MAX_DAYS` (180 days by default). A later
+  day is refused with the last day allowed.
+- **Pause the SLA while this exception applies**: off unless you check it.
+  While the exception applies, the covered findings' remediation deadline
+  stands still. The approver sees this choice in Approvals and in the
+  exception's drawer.
+- **Ask a Group Admin to decide** (optional): one of the group's own Group
+  Admins other than you. Any Group Admin of the group other than you may
+  still decide.
+
+The request goes to [Approvals](#exceptions-approvals). Nothing changes until
+it is approved. A request with the same scope as one already requested or
+approved is refused.
+
+### Path patterns {#exceptions-path}
+
+A path pattern is a glob over the finding's location: `*` and `?` match
+within one directory, `**` across directories, and `**/` also matches no
+directory (`src/**/test_*.py` covers `src/test_a.py`). The whole location has
+to match. The pattern starts with a directory or file name without wildcards
+(`tests/**`, not `**/tests`), so it never covers every path of the project,
+and holds at most 16 wildcard characters. The form checks this as you type
+and, from a finding, says whether the pattern covers that finding's location.
+
+### The Exceptions panel and drawer {#exceptions-drawer}
+
+**Exceptions** above the list shows the project's exceptions and the group
+rules that reach it (marked **From a group**), requested and approved ones
+first; the status filter also shows rejected, expired and revoked ones. The
+address keeps the panel (`?exceptions=1`). A row opens the exception in a
+drawer from the right (`?exception=<id>`), and a covered finding's drawer
+links to its exception.
+
+The drawer shows the scope, the status and whether the exception applies
+today, the reason, the last day, how many findings it covers now, whether it
+pauses the remediation deadline, and when it was requested, approved and
+closed with the reason for a rejection or revocation.
+
+### Revoke an exception {#exceptions-revoke}
+
+A Group Admin, or the person who asked for it, revokes an approved exception
+before its last day with **Revoke** and a reason. The covered findings read
+as their own status again and their deadline runs again. A group rule shown
+on a project is revoked on its group's page, where the drawer links. A
+requested exception is not withdrawn; a Group Admin rejects it instead.
+
+### Decide in Approvals {#exceptions-approvals}
+
+[Approvals](approvals.md#findings-requests) lists exception requests next to
+status requests of security findings and hold release requests. A Group
+Admin of the group other than the requester approves or rejects each one with
+an optional note; rejecting an exception needs the reason. A row says when
+the requester named you to decide.
+

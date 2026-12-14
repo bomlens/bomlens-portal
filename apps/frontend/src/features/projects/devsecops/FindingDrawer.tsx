@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import RelativeTime from "@/components/RelativeTime";
+import { Badge } from "@/components/primer/badge";
 import { Button } from "@/components/primer/Button";
 import { Notice } from "@/components/primer/Notice";
 import { PrimerDialog } from "@/components/primer/PrimerDialog";
@@ -11,6 +12,8 @@ import { Skeleton } from "@/components/primer/Skeleton";
 import { SeverityBadge } from "@/features/projects/components/SeverityBadge";
 import { VulnerabilityStatusBadge } from "@/features/projects/components/VulnerabilityStatusBadge";
 
+import { ExceptionRequestForm } from "./ExceptionRequestForm";
+import { PROJECT_EXCEPTION_SCOPES } from "./exceptionRules";
 import { FindingAssignment } from "./FindingAssignment";
 import { findingErrorMessage } from "./findingErrors";
 import {
@@ -33,14 +36,19 @@ const OCCURRENCES_SHOWN = 10;
  *
  * A scan target that holds the finding's resolution links to the hold panel
  * (2a-14b), and a Group Admin retires a scan target from its row. The
- * exception drawer (2a-14c) starts from `active_exception_id`.
+ * exception that covers the finding (`active_exception_id`) opens in its own
+ * drawer, and an exception is asked for here (2a-14c): of this finding by a
+ * developer, also of its rule or a path pattern by a Group Admin.
  */
 export function FindingDrawer({
   projectId,
   findingId,
   canWrite,
   canManage,
+  groupId,
+  currentUserId,
   onShowHolds,
+  onShowException,
   onClose,
 }: {
   projectId: string;
@@ -48,8 +56,13 @@ export function FindingDrawer({
   canWrite: boolean;
   /** Group Admin or super admin: retires scan targets. */
   canManage: boolean;
+  /** The project's group: its Group Admins decide exceptions. */
+  groupId: string | null;
+  currentUserId: string | null;
   /** Open the hold panel on a check (the drawer closes). */
   onShowHolds: (check: CheckType) => void;
+  /** Open an exception's drawer (this one closes). */
+  onShowException: (exceptionId: string) => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation("devsecops");
@@ -92,6 +105,16 @@ export function FindingDrawer({
         {finding ? (
           <>
             <Summary finding={finding} />
+            <ExceptionSection
+              key={finding.id}
+              projectId={projectId}
+              finding={finding}
+              canRequest={canWrite && !finding.secondary_source}
+              canManage={canManage}
+              groupId={groupId}
+              currentUserId={currentUserId}
+              onOpen={onShowException}
+            />
             <FindingStatusForm
               projectId={projectId}
               finding={finding}
@@ -142,6 +165,11 @@ function Summary({ finding }: { finding: SecurityFindingDetail }) {
           <span className="text-xs text-muted-foreground">
             {t("findings.pr_only_label")}
           </span>
+        ) : null}
+        {finding.status !== null && finding.active_exception_id !== null ? (
+          <Badge variant="outline" data-testid="finding-excepted-badge">
+            {t("findings.table.excepted")}
+          </Badge>
         ) : null}
       </div>
       {finding.secret ? (
@@ -261,6 +289,86 @@ function Summary({ finding }: { finding: SecurityFindingDetail }) {
           </>
         ) : null}
       </dl>
+    </section>
+  );
+}
+
+/** The exception that covers the finding, or the way to ask for one. */
+function ExceptionSection({
+  projectId,
+  finding,
+  canRequest,
+  canManage,
+  groupId,
+  currentUserId,
+  onOpen,
+}: {
+  projectId: string;
+  finding: SecurityFindingDetail;
+  canRequest: boolean;
+  canManage: boolean;
+  groupId: string | null;
+  currentUserId: string | null;
+  onOpen: (exceptionId: string) => void;
+}) {
+  const { t } = useTranslation("devsecops");
+  const [requesting, setRequesting] = useState(false);
+  const active = finding.active_exception_id;
+  return (
+    <section
+      className="space-y-2"
+      data-testid="finding-exception"
+      data-exception-id={active ?? ""}
+    >
+      <h3 className="text-sm font-semibold">
+        {t("findings.exceptions.finding.title")}
+      </h3>
+      {active ? (
+        <p className="text-sm">
+          {t("findings.exceptions.finding.covered", {
+            date: finding.exception_expires_on ?? "",
+          })}{" "}
+          {finding.sla_paused ? t("findings.exceptions.finding.sla_paused") : null}
+        </p>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          {t("findings.exceptions.finding.none")}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {active ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="link"
+            onClick={() => onOpen(active)}
+            data-testid="finding-exception-open"
+          >
+            {t("findings.exceptions.finding.open")}
+          </Button>
+        ) : null}
+        {canRequest && !requesting ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => setRequesting(true)}
+            data-testid="finding-exception-request"
+          >
+            {t("findings.exceptions.finding.request")}
+          </Button>
+        ) : null}
+      </div>
+      {requesting ? (
+        <ExceptionRequestForm
+          owner={{ kind: "project", id: projectId }}
+          groupId={groupId}
+          currentUserId={currentUserId}
+          scopes={canManage ? PROJECT_EXCEPTION_SCOPES : ["finding"]}
+          finding={finding}
+          onClose={() => setRequesting(false)}
+        />
+      ) : null}
     </section>
   );
 }

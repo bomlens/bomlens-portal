@@ -76,6 +76,13 @@ env:
   accessTokenExpireMinutes: 30
   refreshTokenExpireDays: 7
 
+  # SECURITY_FINDING_STATES_ENABLED: the findings workflow of the security
+  # checks (finding statuses, held resolutions, exceptions and the Findings
+  # view). On by default; set false to keep uploads and coverage only. Any
+  # value other than true turns it off. Turning it off and on again later is
+  # not supported cleanly: see the upgrade notes in the Helm guide.
+  securityFindingStates: true
+
   # ---- Anything the chart does not spell out ------------------------------
   #
   # Every other key in this file is named explicitly, which says clearly what

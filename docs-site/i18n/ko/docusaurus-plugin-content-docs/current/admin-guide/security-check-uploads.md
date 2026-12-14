@@ -359,11 +359,47 @@ SLA는 처음 탐지한 때가 아니라 전환한 때부터 셉니다. 같은 �
 검사 대상 경고는 프로젝트의 CI 연동 화면에도 표시합니다. 대개 `scan_target`에
 실행마다 달라지는 값이 들어 있다는 뜻입니다.
 
+## 결과 관리 기능 켜기 {#findings-workflow-first-boot}
+
+`SECURITY_FINDING_STATES_ENABLED`는 결과 상태, 해결 보류, 예외를 켭니다. 기본값은
+켜짐이므로, 이 값을 정하지 않고 업그레이드하면 첫 시작 때 기능이 켜집니다. 업로드와
+적용 범위만 쓰려면 업그레이드 전에 `false`로 두십시오. Docker Compose는 `.env`에
+적고(빈 값도 꺼짐으로 봅니다), Helm은 `env.securityFindingStates=false`로 정합니다.
+
+기능을 켜고 처음 시작한 뒤에는 다음 일이 일어납니다.
+
+- **첫 상태 계산.** 15분마다 도는 작업이 이미 저장된 결과에 첫 상태를 줍니다.
+  프로젝트와 검사 하나씩 처리합니다. 현재 근거 실행이 아직 보여 주는 결과는 열리고,
+  현재 실행 어디에도 없는 결과는 없어졌다고 증명할 수 있을 때만 수정됨이 됩니다.
+  증명할 수 없으면 결과는 열린 채로 사유 `initial_calc`의 보류에 들어가 그룹
+  관리자의 판단을 기다립니다.
+- **쓰지 않는 검사 대상.** 매일 도는 폐기 작업(UTC 02:50)이 첫날에
+  `SECURITY_CHECK_TARGET_RETIRE_DAYS`(90일) 동안 근거 실행이 없던 검사 대상을 모두
+  폐기하고, 그 대상만 보여 주던 결과를 보류할 수 있습니다.
+- **알림.** 매일 보안 검사 알림(UTC 03:10)이 열린 보류를 프로젝트와 검사별로 하나씩
+  그룹 관리자에게 알립니다. 포털 자체 스캔이 `sca`나 `container`의 기준 출처가 되면,
+  그 검사의 업로드가 보조 출처가 되었다는 알림도 그룹 관리자에게 갑니다.
+- **처리 지연.** 결과가 아주 많은 프로젝트와 검사의 첫 계산은 그동안 그 검사의 판정
+  잠금을 잡으므로, 같은 검사의 업로드는 계산이 끝날 때까지 기다립니다.
+
+첫 계산을 여러 번에 나누지 않고 한 번에 끝내려면 점검 시간에 실행하십시오.
+
+<!-- docs-uat: id=findings-initial-calc kind=shell ctx=host tier=manual waiver=needs-populated-database -->
+```bash
+docker-compose exec backend python -m scripts.security_finding_initial_calc
+```
+
+기능을 껐다가 나중에 다시 켜는 것은 온전히 지원하지 않습니다. 꺼져 있는 동안 받은
+업로드는 판정하지 않으며, 다시 켠 뒤 첫 근거 실행은 꺼지기 전의 현재 실행과
+비교하므로 많은 결과를 한꺼번에 해결하거나, 결과가 한꺼번에 많이 사라졌다는 사유로
+보류를 열 수 있습니다.
+
 ## 결과 예외 {#finding-exceptions}
 
-:::caution 아직 켜지 않은 기능
-예외는 결과 관리 기능의 일부이며 `SECURITY_FINDING_STATES_ENABLED`가 켜져 있을 때만
-동작합니다. 이번 릴리스에서는 켜는 것을 지원하지 않습니다.
+:::note 설정으로 켜고 끄는 기능
+예외는 결과 관리 기능의 일부이며 `SECURITY_FINDING_STATES_ENABLED`가 켜져 있을 때
+동작합니다. 기본값은 켜짐입니다. 화면은
+[DevSecOps 결과](../user-guide/devsecops-findings.md#exceptions)에서 설명합니다.
 :::
 
 예외는 보안 검사 결과의 위험을 정해진 날까지 받아들이는 기록입니다. 범위는 결과

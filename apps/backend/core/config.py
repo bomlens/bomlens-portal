@@ -2687,15 +2687,16 @@ def security_check_drop_hold_ratio() -> float:
 
 
 def security_finding_states_enabled() -> bool:
-    """``SECURITY_FINDING_STATES_ENABLED``: reserved for the findings workflow.
+    """``SECURITY_FINDING_STATES_ENABLED``: the findings workflow of stage 2a.
 
-    Stage 2a builds finding states, holds, exceptions and their APIs over
-    several releases. Until the last screen ships, this stays off and those
-    paths do nothing (plan revision 1, R8). The schema exists either way.
-    Only ``true`` / ``1`` / ``yes`` / ``on`` enable it; anything else, a typo
-    included, leaves it off. Read at call time (rule #11).
+    Finding states, holds, exceptions and their APIs and screens. On by
+    default since its last screen shipped (unit 2a-14c, plan revision 1, R8);
+    set it to ``false`` to keep a deployment on uploads and coverage only.
+    Unset means on. A value set to anything but ``true`` / ``1`` / ``yes`` /
+    ``on``, a typo included, turns it off, so a mistyped opt-out does not
+    leave it running. Read at call time (rule #11).
     """
-    raw = os.getenv("SECURITY_FINDING_STATES_ENABLED", "false").strip().lower()
+    raw = os.getenv("SECURITY_FINDING_STATES_ENABLED", "true").strip().lower()
     return raw in ("1", "true", "yes", "on")
 
 

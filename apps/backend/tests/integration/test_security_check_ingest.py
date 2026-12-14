@@ -70,6 +70,11 @@ def _migrate_once() -> None:
 
 @pytest.fixture(autouse=True)
 def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    # Processing with the findings workflow off, which a deployment may still
+    # choose; with it on (the default since 2a-14c) the baseline observation
+    # columns and the audit rows follow the judgment instead, and
+    # test_security_finding_ingest.py covers that.
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "false")
     monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path / "workspace"))
     monkeypatch.setenv("SECURITY_CHECK_STORAGE_PATH", str(tmp_path / "security-checks"))
     return tmp_path

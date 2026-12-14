@@ -277,7 +277,11 @@ async def _set(client: AsyncClient, model: Any, row_id: Any, **values: Any) -> N
 # ---------------------------------------------------------------------------
 
 
-async def test_switched_off_every_route_answers_404(client) -> None:
+async def test_switched_off_every_route_answers_404(
+    client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Explicitly off: the workflow is on by default since 2a-14c.
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "false")
     scene = await _seed(client)
     some = uuid.uuid4()
     calls = [

@@ -28,6 +28,21 @@ import {
   TARGET_STATES,
   transitionNeeds,
 } from "@/features/projects/devsecops/findingsVocabulary";
+import { EXCEPTION_ERROR_TOKENS } from "@/features/projects/devsecops/exceptionErrors";
+import {
+  EXCEPTION_DECISION_KINDS,
+  EXCEPTION_SCOPES,
+  EXCEPTION_STATUSES,
+  EXCEPTION_WIDE_SCOPES,
+  JUSTIFICATION_MAX,
+  JUSTIFICATION_MIN,
+  PATH_PATTERN_MAX,
+  PATH_PATTERN_REASONS,
+  PROJECT_EXCEPTION_SCOPES,
+  REVOKE_REASON_MAX,
+  RULE_ID_MAX,
+  WILDCARD_MAX,
+} from "@/features/projects/devsecops/exceptionRules";
 import { HOLD_ERROR_TOKENS } from "@/features/projects/devsecops/holdErrors";
 import {
   HOLD_BATCH_MAX,
@@ -50,6 +65,10 @@ const SERVICE = read("services/vulnerability_service.py");
 const TRANSITION = read("services/security_finding_transition.py");
 const HOLD_SCHEMA = read("schemas/security_finding_hold.py");
 const HOLD_SERVICE = read("services/security_finding_hold_service.py");
+const EXC_SCHEMA = read("schemas/finding_exception.py");
+const EXC_RULES = read("services/finding_exception_rules.py");
+const EXC_SERVICE = read("services/finding_exception_service.py");
+const EXC_ERRORS = read("services/finding_exception_errors.py");
 
 const sorted = (values: Iterable<string>) => [...values].sort();
 const literals = (body: string) =>
@@ -196,5 +215,57 @@ describe("security finding vocabulary", () => {
         "dismissed",
       ]),
     );
+  });
+
+  it("mirrors the exception vocabulary and limits (unit 2a-14c)", () => {
+    const lit = (name: string) => {
+      const match = new RegExp(`^${name} = Literal\\[([^\\]]*)\\]`, "m").exec(EXC_SCHEMA);
+      expect(match, `${name} not found`).not.toBeNull();
+      return literals(match![1]);
+    };
+    expect(sorted(EXCEPTION_SCOPES)).toEqual(lit("ExceptionScope"));
+    expect(sorted(PROJECT_EXCEPTION_SCOPES)).toEqual(lit("ProjectExceptionScope"));
+    expect(sorted(EXCEPTION_STATUSES)).toEqual(lit("ExceptionStatus"));
+    expect(sorted(EXCEPTION_DECISION_KINDS)).toEqual(lit("ExceptionDecisionKind"));
+    expect(sorted(EXCEPTION_SCOPES)).toEqual(tuple(VOCAB, "EXCEPTION_SCOPE_VALUES"));
+    expect(sorted(EXCEPTION_WIDE_SCOPES)).toEqual(tuple(VOCAB, "EXCEPTION_WIDE_SCOPES"));
+    for (const [name, value] of [
+      ["JUSTIFICATION_MIN", JUSTIFICATION_MIN],
+      ["JUSTIFICATION_MAX", JUSTIFICATION_MAX],
+      ["REVOKE_REASON_MAX", REVOKE_REASON_MAX],
+    ] as const) {
+      expect(EXC_SCHEMA).toMatch(new RegExp(`^${name} = ${value}$`, "m"));
+    }
+    expect(EXC_SCHEMA).toMatch(new RegExp(`rule_id: str[^\\n]*\\n?[^)]*max_length=${RULE_ID_MAX}`));
+    expect(EXC_RULES).toMatch(new RegExp(`^PATH_PATTERN_MAX = ${PATH_PATTERN_MAX}$`, "m"));
+    expect(EXC_RULES).toMatch(new RegExp(`^WILDCARD_MAX = ${WILDCARD_MAX}$`, "m"));
+  });
+
+  it("names every reason the exception routes answer (unit 2a-14c)", () => {
+    const pattern = [...EXC_RULES.matchAll(/reason="(path_pattern_[a-z_]+)"/g)].map((m) => m[1]);
+    expect(sorted(PATH_PATTERN_REASONS)).toEqual(sorted(new Set(pattern)));
+    const answered = new Set([
+      ...[...EXC_SERVICE.matchAll(/reason="([a-z_]+)"/g)].map((m) => m[1]),
+      ...[...EXC_RULES.matchAll(/reason="([a-z_]+)"/g)].map((m) => m[1]),
+      ...[...EXC_ERRORS.matchAll(/"reason": "([a-z_]+)"/g)].map((m) => m[1]),
+    ]);
+    // A dozen or more: a regex that stopped matching would leave this empty
+    // and the loop below would pass on nothing.
+    expect(answered.size).toBeGreaterThanOrEqual(14);
+    // `forbidden` is the revocation rule's token on the screen.
+    const screen = new Set<string>([...EXCEPTION_ERROR_TOKENS, "forbidden"]);
+    for (const reason of answered) expect(screen, reason).toContain(reason);
+  });
+
+  it.each([
+    ["en", en],
+    ["ko", ko],
+  ])("%s names every exception scope, status, decision and refusal", (_locale, bundle) => {
+    const x = bundle.findings.exceptions;
+    expect(sorted(Object.keys(x.scope))).toEqual(sorted(EXCEPTION_SCOPES));
+    expect(sorted(Object.keys(x.status))).toEqual(sorted(EXCEPTION_STATUSES));
+    expect(sorted(Object.keys(x.decision))).toEqual(sorted(EXCEPTION_DECISION_KINDS));
+    expect(sorted(Object.keys(x.errors))).toEqual(sorted(EXCEPTION_ERROR_TOKENS));
+    expect(sorted(Object.keys(x.path_errors))).toEqual(sorted(PATH_PATTERN_REASONS));
   });
 });

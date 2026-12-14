@@ -310,7 +310,11 @@ async def _set(client: AsyncClient, model: Any, row_id: uuid.UUID, **values: Any
 
 
 @pytest.mark.parametrize("kind", KINDS)
-async def test_switched_off_the_new_subjects_do_not_exist(client, kind: str) -> None:
+async def test_switched_off_the_new_subjects_do_not_exist(
+    client, kind: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Explicitly off: the workflow is on by default since 2a-14c.
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "false")
     scene = await _seed(client)
     pending = await _insert_approval(client, scene, kind)
 

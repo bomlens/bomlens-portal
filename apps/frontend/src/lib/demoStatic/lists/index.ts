@@ -28,6 +28,12 @@ import {
   inventoryComponentsList,
   projectComponentsList,
 } from "@/lib/demoStatic/lists/components";
+import {
+  groupExceptions,
+  projectExceptions,
+  projectFindings,
+  projectHolds,
+} from "@/lib/demoStatic/lists/securityFindings";
 import { projectVulnerabilities } from "@/lib/demoStatic/lists/vulnerabilities";
 import {
   approvalList,
@@ -63,6 +69,10 @@ export const LIST_HANDLERS: readonly ListHandler[] = [
   adminTeams,
   adminAudit,
   adminScans,
+  projectFindings,
+  projectHolds,
+  projectExceptions,
+  groupExceptions,
 ];
 
 const HANDLERS = new Map(LIST_HANDLERS.map((h) => [h.name, h]));

@@ -118,6 +118,8 @@ const SAST: Partial<GateSummary> = {
   baseline_unit_warnings: ["many_new_targets"],
   baseline_units: [
     {
+      unit_id: "u1",
+      unit_retired_at: null,
       tool_family: "semgrep",
       scan_target: "",
       run_id: "run-1",
@@ -563,5 +565,80 @@ describe("around the tab", () => {
       build: 0,
       post_deploy: 3,
     });
+  });
+});
+
+describe("scan targets in the status view (unit 2a-14c)", () => {
+  function withUnits(units: Array<{ unit_id: string | null; unit_retired_at: string | null; scan_target: string }>, findingsOn = true) {
+    responses["/v1/about"] = { product: "BomLens Portal", documents: [], features: { security_finding_states: findingsOn } };
+    const current = responses["/v1/projects/p1/security-checks"] as { gates: Array<Record<string, unknown>> };
+    for (const gate of current.gates) {
+      if (gate.check_type === "sast") {
+        gate.baseline_units = units.map((unit) => ({
+          ...unit,
+          tool_family: "semgrep",
+          run_id: `run-${unit.scan_target}`,
+          ref: "main",
+          commit_sha: null,
+          received_at: "2026-12-01T00:01:00Z",
+        }));
+        gate.baseline_unit_count = units.length + 5;
+      }
+    }
+  }
+
+  async function expand(role: "group_admin" | "developer") {
+    tab(role);
+    await userEvent.click(await screen.findByTestId("devsecops-expand-sast"));
+    return screen.findByTestId("devsecops-baseline-units-sast");
+  }
+
+  const unitRow = (id: string) =>
+    screen.getAllByTestId("devsecops-baseline-unit").find((row) => row.getAttribute("data-unit-id") === id)!;
+
+  it("lists the targets with how many there are, and offers retirement of a live one", async () => {
+    withUnits([
+      { unit_id: "u-live", unit_retired_at: null, scan_target: "legacy/" },
+      { unit_id: "u-gone", unit_retired_at: "2026-12-12T08:00:00Z", scan_target: "removed/" },
+      { unit_id: null, unit_retired_at: null, scan_target: "new/" },
+    ]);
+    const list = await expand("group_admin");
+    expect(list).toHaveTextContent("Scan targets (3 of 8)");
+    expect(within(unitRow("u-live")).getByTestId("devsecops-unit-retire")).toHaveAccessibleName(
+      "Retire the scan target semgrep / legacy/",
+    );
+    // Retired already, or not yet a verdict unit: nothing to retire.
+    expect(within(unitRow("u-gone")).queryByTestId("devsecops-unit-retire")).toBeNull();
+    expect(within(unitRow("u-gone")).getByText(/retired/i)).toBeInTheDocument();
+    expect(within(unitRow("")).queryByTestId("devsecops-unit-retire")).toBeNull();
+  });
+
+  it("retires a target with a reason", async () => {
+    withUnits([{ unit_id: "u-live", unit_retired_at: null, scan_target: "legacy/" }]);
+    const post = vi.spyOn(api, "post").mockResolvedValue({
+      data: { units: [{ unit_id: "u-live", tool_family: "semgrep", scan_target: "legacy/", retired_at: "2026-12-14T00:00:00Z" }], findings_held: 0 },
+    });
+    await expand("group_admin");
+    await userEvent.click(screen.getByTestId("devsecops-unit-retire"));
+    await userEvent.type(screen.getByTestId("retire-reason"), "Nothing scans legacy any more.");
+    await userEvent.click(screen.getByTestId("retire-submit"));
+    expect(await screen.findByTestId("retire-result")).toHaveAttribute("data-held", "0");
+    expect(post).toHaveBeenCalledWith("/v1/projects/p1/security-checks/sast/targets/retire", {
+      unit_ids: ["u-live"],
+      reason: "Nothing scans legacy any more.",
+    });
+  });
+
+  it("offers no retirement to a developer", async () => {
+    withUnits([{ unit_id: "u-live", unit_retired_at: null, scan_target: "legacy/" }]);
+    await expand("developer");
+    expect(screen.queryByTestId("devsecops-unit-retire")).toBeNull();
+  });
+
+  it("offers no retirement while findings are off on the server", async () => {
+    withUnits([{ unit_id: "u-live", unit_retired_at: null, scan_target: "legacy/" }], false);
+    await expand("group_admin");
+    expect(screen.getAllByTestId("devsecops-baseline-unit")).toHaveLength(1);
+    expect(screen.queryByTestId("devsecops-unit-retire")).toBeNull();
   });
 });

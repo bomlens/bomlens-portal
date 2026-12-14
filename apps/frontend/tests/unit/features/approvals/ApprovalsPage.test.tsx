@@ -112,6 +112,17 @@ describe("ApprovalsPage", () => {
     expect(screen.getByTestId("approvals-table")).toBeInTheDocument();
   });
 
+  it("grows with the requests above the list instead of squeezing the list", async () => {
+    // Held to the viewport height (`h-full`), a long queue of status changes
+    // above it left the scrolling list (flex-1) no height at all: the
+    // component queue vanished once enough requests waited.
+    renderPage();
+    const page = await screen.findByTestId("approvals-page");
+    expect(page.classList).toContain("min-h-full");
+    expect(page.classList).not.toContain("h-full");
+    expect(screen.getByTestId("approvals-list").classList).toContain("flex-1");
+  });
+
   it("renders the empty state when the list is empty", async () => {
     mockedList.mockResolvedValue(page([]));
     renderPage();

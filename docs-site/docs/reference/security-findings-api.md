@@ -7,11 +7,11 @@ sidebar_label: Security findings API
 
 # Security findings API
 
-:::caution Not enabled yet
-These endpoints are part of the findings workflow that is still being built.
-They answer only when `SECURITY_FINDING_STATES_ENABLED` is on, and turning it
-on is not supported in this release. With it off, every endpoint here answers
-404 with the problem type `security-findings-disabled`, for every caller and
+:::note Switched by a setting
+These endpoints are part of the findings workflow, which
+`SECURITY_FINDING_STATES_ENABLED` turns on (the default). A deployment that
+sets it to `false` gets 404 with the problem type
+`security-findings-disabled` from every endpoint here, for every caller and
 every project.
 :::
 

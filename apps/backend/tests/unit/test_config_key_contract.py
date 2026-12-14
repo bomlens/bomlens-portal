@@ -565,7 +565,9 @@ UNPARSED_ANCHOR_ENTRIES: dict[str, str] = {
     "SECURITY_CHECK_STORAGE_PATH": "fixed to the security-checks-data volume mount",
 }
 
-_COMPOSE_DEFAULT = re.compile(r"^\$\{(?P<key>[A-Z][A-Z0-9_]*)(?P<op>:-)?(?P<default>[^${}]*)\}$")
+# `:-` (the default when unset or empty) and `-` (when unset only: an empty
+# value reaches the container, for a switch whose empty value means off).
+_COMPOSE_DEFAULT = re.compile(r"^\$\{(?P<key>[A-Z][A-Z0-9_]*)(?P<op>:?-)?(?P<default>[^${}]*)\}$")
 _COMPUTED = "<computed>"
 
 
@@ -650,7 +652,8 @@ def _dockerfile_env_keys() -> set[str]:
 
 
 def _anchor_defaults() -> dict[str, str | None]:
-    """Anchor keys written `${KEY:-default}` (the default) or `${KEY}` (None)."""
+    """Anchor keys written `${KEY:-default}` or `${KEY-default}` (the default)
+    or `${KEY}` (None)."""
     found: dict[str, str | None] = {}
     for key, raw in (_compose(COMPOSE_PROD).get("x-backend-env") or {}).items():
         match = _COMPOSE_DEFAULT.match(str(raw))

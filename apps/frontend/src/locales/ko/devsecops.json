@@ -1,5 +1,11 @@
 {
-  "view": { "label": "DevSecOps 보기", "posture": "현황", "findings": "결과", "ci": "CI 연동", "evidence": "증적" },
+  "view": {
+    "label": "DevSecOps 보기",
+    "posture": "현황",
+    "findings": "결과",
+    "ci": "CI 연동",
+    "evidence": "증적"
+  },
   "load_failed": "게이트 정보를 불러오지 못했습니다.",
   "reported_note": "결과, 커밋, 실행 시각은 CI가 보고한 값입니다. 마지막 실행은 포털이 받은 시각을 기준으로 정합니다.",
   "processing_note": "처리 중인 업로드가 있습니다. 처리가 끝나면 화면을 다시 읽습니다.",
@@ -25,14 +31,20 @@
     "manual": "수동",
     "other": "기타"
   },
-  "outcome": { "passed": "통과 보고", "failed": "실패 보고", "unknown": "보고 없음" },
+  "outcome": {
+    "passed": "통과 보고",
+    "failed": "실패 보고",
+    "unknown": "보고 없음"
+  },
   "processing": {
     "queued": "대기 중",
     "processing": "처리 중",
     "completed": "처리 완료",
     "failed": "처리 실패"
   },
-  "source": { "self_scan": "BomLens Portal 스캔" },
+  "source": {
+    "self_scan": "BomLens Portal 스캔"
+  },
   "maturity": {
     "title": "DevSecOps 성숙도",
     "level_1": "수준 1 없음",
@@ -74,7 +86,8 @@
     "rules": "마지막으로 처리한 실행의 규칙별 결과(규칙 {{total}}개 중 {{shown}}개)",
     "suppressed": "도구가 억제한 결과 {{count}}건",
     "truncated": "결과 일부만 저장했습니다",
-    "ci_run": "CI 실행"
+    "ci_run": "CI 실행",
+    "targets": "검사 대상({{total}}개 중 {{shown}}개)"
   },
   "declare": {
     "open": "해당 없음 선언",
@@ -87,8 +100,15 @@
     "blocked_role": "팀 관리자 이상만 바꿀 수 있습니다.",
     "blocked_always_applies": "모든 프로젝트에 적용되는 게이트입니다."
   },
-  "declared": { "title": "해당 없음으로 선언한 게이트", "unknown_person": "삭제된 계정" },
-  "dialog": { "cancel": "취소", "reason": "사유", "failed": "변경을 저장하지 못했습니다." },
+  "declared": {
+    "title": "해당 없음으로 선언한 게이트",
+    "unknown_person": "삭제된 계정"
+  },
+  "dialog": {
+    "cancel": "취소",
+    "reason": "사유",
+    "failed": "변경을 저장하지 못했습니다."
+  },
   "stage": {
     "title": "게이트별 실행 시점",
     "note": "최근 30일 실행입니다. 푸시는 빌드, 일정 실행은 배포 후, DAST 실행은 모두 배포 후로 셉니다.",
@@ -109,7 +129,11 @@
     "key_from_integrations": "통합 화면에서 읽기 쓰기 키를 만듭니다",
     "example": "업로드 단계",
     "example_note": "도구가 실패해도 이 단계를 실행하고, 업로드에 실패하면 잡은 실패시키지 말고 경고만 남깁니다. 도구마다 check_type을 바꿉니다. 근거 잡은 기본 브랜치에서 전용 키를 씁니다.",
-    "system": { "github": "GitHub Actions", "gitlab": "GitLab CI", "jenkins": "Jenkins" },
+    "system": {
+      "github": "GitHub Actions",
+      "gitlab": "GitLab CI",
+      "jenkins": "Jenkins"
+    },
     "units": "판정 단위별 현재 근거 실행",
     "warn_expiry": "근거 키 {{key}}가 만료되었거나 14일 안에 만료됩니다. 업로드가 근거에서 빠지기 전에 교체하십시오.",
     "warn_branch": "{{check}}의 근거 실행 중에 기본 브랜치({{branch}})가 아닌 브랜치를 보고한 실행이 있습니다.",
@@ -374,7 +398,11 @@
       "anyone": "전체",
       "me": "나",
       "nobody": "없음",
-      "sort": "정렬"
+      "sort": "정렬",
+      "excepted": "예외",
+      "excepted_any": "전체",
+      "excepted_yes": "예외 적용 중",
+      "excepted_no": "예외 없음"
     },
     "sort": {
       "severity": "심각도",
@@ -394,7 +422,8 @@
       "assignee": "담당자",
       "last_seen": "최근 발견",
       "secret": "시크릿",
-      "secondary": "보조 출처"
+      "secondary": "보조 출처",
+      "excepted": "예외"
     },
     "empty": {
       "none": "아직 결과가 없습니다. 근거 실행이 보고하면 여기에 나타납니다.",
@@ -642,6 +671,154 @@
       "text": "{{checks}}: 업로드는 받았지만 지정된 근거 업로드 키가 없습니다. 결과는 근거 실행으로만 해결되므로, 그룹 관리자가 키를 지정할 때까지 이 게이트들의 결과는 열린 상태로 남습니다.",
       "designate": "CI 연동에서 근거 키 지정",
       "ask": "프로젝트의 그룹 관리자에게 키 지정을 요청하세요."
+    },
+    "exceptions": {
+      "title": "예외",
+      "intro": "예외는 사유와 다른 사람의 승인을 받아 정한 날까지 결과의 위험을 받아들이는 것입니다. 예외가 적용되는 동안 열린 결과는 억제된 것으로 보입니다. 결과 자체의 상태는 바뀌지 않으므로 예외가 끝나면 결과가 다시 드러납니다.",
+      "group_intro": "이 그룹의 규칙 예외는 그룹의 프로젝트에 적용되고, 그룹이 접근 권한을 아래로 물려주면 하위 그룹의 프로젝트에도 적용됩니다. 이 그룹의 그룹 관리자가 요청하고 다른 그룹 관리자가 승인합니다.",
+      "filters": "예외 필터",
+      "status_filter": "상태",
+      "empty": "이 상태의 예외가 없습니다.",
+      "load_more": "더 보기",
+      "new": "규칙 예외 요청",
+      "read_only": "규칙 예외는 그룹 관리자만 요청합니다. 결과 하나의 예외는 그 결과의 드로어에서 요청할 수 있습니다.",
+      "table": {
+        "caption": "결과 예외",
+        "scope": "범위",
+        "subject": "대상",
+        "status": "상태",
+        "expires": "마지막 날",
+        "covered": "결과",
+        "open": "예외 {{subject}} 열기"
+      },
+      "scope": {
+        "finding": "결과 하나",
+        "project_rule": "이 프로젝트의 규칙",
+        "path_pattern": "경로 패턴",
+        "group_rule": "그룹의 규칙"
+      },
+      "status": {
+        "requested": "요청됨",
+        "approved": "승인됨",
+        "rejected": "거절됨",
+        "expired": "만료됨",
+        "revoked": "철회됨"
+      },
+      "decision": {
+        "accept": "위험 수용",
+        "compensating_control": "다른 통제로 완화"
+      },
+      "subject": {
+        "finding": "결과 {{id}}",
+        "any_check": "모든 게이트"
+      },
+      "inherited": "그룹에서 상속",
+      "in_force": "오늘 적용됨",
+      "not_in_force": "오늘 적용되지 않음",
+      "form": {
+        "title": "예외 요청",
+        "explain": "요청은 승인 대기 목록으로 갑니다. 요청한 사람이 아닌 그룹 관리자가 결정하며, 그 전까지는 아무것도 바뀌지 않습니다.",
+        "scope": "범위",
+        "check": "게이트",
+        "any_check": "모든 게이트",
+        "rule": "규칙",
+        "rule_optional": "규칙(선택)",
+        "rule_needs_check": "규칙을 지정하려면 게이트도 골라야 합니다.",
+        "path": "경로 패턴",
+        "path_hint": "결과 위치에 대한 glob 패턴입니다. *와 ?는 한 디렉터리 안에서만, **는 여러 디렉터리에 걸쳐 일치합니다. tests/**나 src/gen/*.go처럼 디렉터리나 파일 이름으로 시작해야 합니다.",
+        "path_matches": "이 결과의 위치가 패턴에 포함됩니다.",
+        "path_misses": "이 결과의 위치는 패턴에 포함되지 않습니다.",
+        "decision": "결정 종류",
+        "justification": "위험을 받아들이는 이유",
+        "justification_hint": "{{count}}자 이상 입력하세요. 승인자는 이 글로 판단하며, 글은 예외와 함께 남습니다.",
+        "expires": "마지막 날(UTC)",
+        "expires_hint": "오늘 이후이고 조직이 정한 상한 이내여야 합니다.",
+        "pauses_sla": "예외가 적용되는 동안 SLA 멈춤",
+        "approver": "결정할 그룹 관리자 지정(선택)",
+        "approver_any": "그룹의 그룹 관리자 누구나",
+        "approver_hint": "지정해도 요청한 사람이 아닌 그룹 관리자라면 누구나 결정할 수 있습니다.",
+        "submit": "요청 보내기",
+        "cancel": "취소",
+        "requested": "요청했습니다. 그룹 관리자가 승인 화면에서 결정하며, 그 전까지는 아무것도 바뀌지 않습니다.",
+        "open_approvals": "승인 화면 열기",
+        "close": "닫기"
+      },
+      "path_errors": {
+        "path_pattern_empty": "경로 패턴을 입력하세요.",
+        "path_pattern_too_long": "경로 패턴이 1024자를 넘습니다.",
+        "path_pattern_invalid": "경로 패턴에 제어 문자가 있습니다.",
+        "path_pattern_too_wide": "tests/**나 src/gen/*.go처럼 와일드카드 없는 디렉터리나 파일 이름으로 시작하세요. 프로젝트의 모든 경로에 일치하는 패턴은 쓸 수 없습니다.",
+        "path_pattern_too_complex": "와일드카드 문자(*, ?)는 16개까지 쓸 수 있습니다."
+      },
+      "drawer": {
+        "loading": "예외를 불러오는 중",
+        "load_failed": "예외를 불러오지 못했습니다.",
+        "scope": "범위",
+        "check": "게이트",
+        "rule": "규칙",
+        "path": "경로 패턴",
+        "finding": "결과",
+        "open_finding": "결과 열기",
+        "decision": "결정 종류",
+        "justification": "사유",
+        "requested": "요청 시각",
+        "approved": "승인 시각",
+        "expires": "마지막 날(UTC)",
+        "closed": "종료 시각",
+        "reject_reason": "거절 사유",
+        "revoke_reason": "철회 사유",
+        "covered": "현재 적용되는 결과",
+        "covered_count": "{{count}}건",
+        "sla_paused": "적용되는 동안 대상 결과의 조치 기한이 멈춥니다.",
+        "sla_runs": "조치 기한은 계속 흐릅니다.",
+        "waiting": "승인 화면에서 그룹 관리자의 결정을 기다립니다.",
+        "open_approvals": "승인 화면 열기",
+        "inherited": "이 프로젝트의 상위 그룹에 있는 규칙 예외입니다. 철회는 그 그룹 화면에서 합니다.",
+        "open_group": "그룹의 예외 열기",
+        "pauses_sla": "SLA",
+        "pauses_sla_yes": "적용되는 동안 멈춤",
+        "pauses_sla_no": "계속 흐름"
+      },
+      "revoke": {
+        "open": "철회",
+        "title": "예외 철회",
+        "explain": "대상 결과는 다시 원래 상태로 보이고, 멈췄던 조치 기한도 다시 흐릅니다.",
+        "reason": "사유",
+        "reason_hint": "필수 항목입니다. 사유는 예외와 감사 로그에 남습니다.",
+        "submit": "예외 철회",
+        "cancel": "취소"
+      },
+      "finding": {
+        "title": "예외",
+        "covered": "{{date}}(UTC)까지 예외가 이 결과에 적용됩니다.",
+        "sla_paused": "조치 기한이 멈춰 있습니다.",
+        "open": "예외 열기",
+        "none": "이 결과에 적용되는 예외가 없습니다.",
+        "request": "예외 요청"
+      },
+      "errors": {
+        "wide_scope_needs_group_admin": "결과 하나보다 넓은 범위의 예외는 그룹 관리자만 요청합니다.",
+        "exception_exists": "범위가 같은 예외가 이미 요청되었거나 승인되어 있습니다.",
+        "expiry_not_after_today": "마지막 날은 오늘(UTC) 이후로 고르세요.",
+        "expiry_beyond_cap": "조직이 허용하는 예외의 마지막 날은 {{date}}입니다. 그날이나 그 전으로 고르세요.",
+        "approval_target_is_requester": "자기 요청의 결정자로 자신을 지정할 수 없습니다.",
+        "approval_target_ineligible": "지정한 사람은 이 그룹의 그룹 관리자가 아니라서 결정할 수 없습니다.",
+        "scope_fields": "범위와 보낸 항목이 맞지 않습니다. 게이트, 규칙, 경로 패턴을 확인하세요.",
+        "path_pattern_empty": "경로 패턴을 입력하세요.",
+        "path_pattern_too_long": "경로 패턴이 1024자를 넘습니다.",
+        "path_pattern_invalid": "경로 패턴에 제어 문자가 있습니다.",
+        "path_pattern_too_wide": "경로 패턴은 와일드카드 없는 디렉터리나 파일 이름으로 시작해야 합니다.",
+        "path_pattern_too_complex": "와일드카드 문자(*, ?)는 16개까지 쓸 수 있습니다.",
+        "secondary_source": "포털 자체 스캔이 기준 출처인 게이트의 업로드 결과라서, 그동안에는 예외를 둘 수 없습니다.",
+        "not_approved": "승인된 예외만 철회할 수 있습니다. 그 사이 결정되었거나 끝났습니다.",
+        "revoke_forbidden": "예외는 그룹 관리자나 요청한 사람만 철회합니다.",
+        "not_found": "더 이상 없는 예외입니다."
+      },
+      "failed": {
+        "request": "요청을 보내지 못했습니다.",
+        "revoke": "예외를 철회하지 못했습니다.",
+        "load": "예외 목록을 불러오지 못했습니다."
+      }
     }
   }
 }

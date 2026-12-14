@@ -688,7 +688,13 @@ async def _security_finding_approval(client: AsyncClient, seed: dict) -> uuid.UU
         return row.id
 
 
-async def test_a_security_finding_request_is_not_in_the_sca_queue(client) -> None:
+@pytest.fixture
+def findings_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The findings workflow switched off (it is on by default since 2a-14c)."""
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "false")
+
+
+async def test_a_security_finding_request_is_not_in_the_sca_queue(client, findings_off) -> None:
     """While the findings workflow is off the queue lists SCA requests only.
 
     With it on, ``test_finding_approvals_api.py`` covers the merged queue.
@@ -706,7 +712,7 @@ async def test_a_security_finding_request_is_not_in_the_sca_queue(client) -> Non
 
 @pytest.mark.parametrize("approve", [True, False])
 async def test_a_security_finding_request_cannot_be_decided_here(
-    client, approve: bool
+    client, findings_off, approve: bool
 ) -> None:
     """Neither yes nor no while the findings workflow is off."""
     seed = await _seed(client, approval_statuses=["suppressed"])
@@ -723,7 +729,7 @@ async def test_a_security_finding_request_cannot_be_decided_here(
 
 
 async def test_a_developer_learns_nothing_about_a_security_finding_request(
-    client,
+    client, findings_off
 ) -> None:
     """404 before the administrator check, so the route does not confirm the row."""
     seed = await _seed(client, approval_statuses=["suppressed"])

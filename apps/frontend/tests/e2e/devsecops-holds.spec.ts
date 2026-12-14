@@ -4,8 +4,9 @@
  * against the docker-compose dev stack.
  *
  * The findings and hold endpoints, and the flag in `/v1/about`, answer from
- * stubs in the harness: the server runs with `SECURITY_FINDING_STATES_ENABLED`
- * off until stage 2a ends, so it has no holds to show. Roles, sign-in and the
+ * stubs in the harness, so the scenario does not depend on uploads that would
+ * have to make holds first, nor on the server's
+ * `SECURITY_FINDING_STATES_ENABLED`. Roles, sign-in and the
  * rest of the page are the real stack. Selectors live in
  * `tests/_harness/ProjectDevSecOpsHarness.ts`.
  */
@@ -272,6 +273,38 @@ test.describe("@devsecops held resolutions", () => {
 
     await tab.openFinding("f1");
     await tab.expectRetireOffered(false);
+  });
+
+  test("a Group Admin retires a scan target with no findings from the status view", async ({
+    page,
+  }, testInfo) => {
+    const seed = acquireSeed(testInfo);
+    if (seed === null) return;
+    const projectId = seed.project_ids[0];
+    const tab = await signIn(page, groupAdmin(seed), seed.password);
+    const unit = (unit_id: string, scan_target: string, unit_retired_at: string | null) => ({
+      unit_id,
+      unit_retired_at,
+      tool_family: "semgrep",
+      scan_target,
+      run_id: `run-${unit_id}`,
+      ref: "main",
+      commit_sha: null,
+      received_at: "2026-12-10T08:00:00Z",
+    });
+    await tab.stubBaselineUnits(projectId, "sast", [
+      unit("u-old", "legacy/", null),
+      unit("u-gone", "removed/", "2026-12-12T08:00:00Z"),
+    ]);
+    await tab.stubHoldsApi(projectId, { holds: {}, retireHeld: 0 });
+
+    await tab.open(projectId);
+    await tab.expandGate("sast");
+    await tab.expectBaselineUnits("sast", 2);
+    // A retired target is not offered again.
+    await tab.expectStatusRetireOffered("sast", "u-gone", false);
+    await tab.retireTargetFromStatus("sast", "u-old", REASON);
+    await tab.expectRetired(0);
   });
 
   for (const theme of THEMES) {

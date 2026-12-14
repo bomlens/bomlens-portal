@@ -728,6 +728,7 @@ export function ProjectDetailPage() {
                 projectId={projectId}
                 role={overview.data?.current_user_role}
                 defaultBranch={project?.default_branch ?? null}
+                groupId={project?.team_id ?? null}
               />
             </TabsContent>
             <TabsContent value="reports">

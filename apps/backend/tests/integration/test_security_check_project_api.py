@@ -38,6 +38,7 @@ from models import (
     ProjectSecurityCheckBaselineKey,
     ProjectSecurityCheckSetting,
     SecurityCheckRun,
+    SecurityCheckUnit,
     User,
 )
 from models.security_check_vocab import BASELINE_INELIGIBLE_API_REASONS
@@ -1315,3 +1316,126 @@ async def test_key_list_shows_designations_of_visible_projects_only(
         else []
     )
     assert item["baseline_designations"] == expected
+
+
+async def test_summary_names_the_verdict_unit_of_each_target(
+    client, db_factory, world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A target with neither findings nor holds is retired from the status
+    view (unit 2a-14c), which needs the unit's id; a retired one says so.
+
+    The findings workflow is off here so the upload makes no unit row and the
+    rows below are the only ones: what is under test is the summary's lookup.
+    """
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "false")
+    assert (await designate(client, world)).status_code == 201
+    run_id = await upload(client, world)
+
+    async def listed() -> dict[str, Any]:
+        gates = (await summary(client, world))["gates"]
+        (unit,) = next(g for g in gates if g["check_type"] == "sast")["baseline_units"]
+        return dict(unit)
+
+    # No unit row yet (the findings workflow has not judged a run): no id.
+    assert (await listed())["unit_id"] is None
+
+    async with db_factory() as session:
+        run = await session.get(SecurityCheckRun, run_id)
+        assert run is not None
+        tool_family, scan_target = run.tool_family, run.scan_target
+        # The same target of another check, and another target of this
+        # check: neither is the unit of the listed target.
+        session.add_all(
+            [
+                SecurityCheckUnit(
+                    project_id=world.project.id,
+                    check_type="iac",
+                    tool_family=tool_family,
+                    scan_target=scan_target,
+                ),
+                SecurityCheckUnit(
+                    project_id=world.project.id,
+                    check_type="sast",
+                    tool_family=tool_family,
+                    scan_target=scan_target + "x/",
+                ),
+            ]
+        )
+        await session.commit()
+    assert (await listed())["unit_id"] is None
+
+    retired_at = datetime(2026, 12, 12, 8, 0, tzinfo=UTC)
+    async with db_factory() as session:
+        unit = SecurityCheckUnit(
+            project_id=world.project.id,
+            check_type="sast",
+            tool_family=tool_family,
+            scan_target=scan_target,
+            retired_at=retired_at,
+            retired_kind="manual",
+            retired_reason="nothing scans it any more",
+        )
+        session.add(unit)
+        await session.commit()
+        unit_id = unit.id
+
+    now = await listed()
+    assert now["unit_id"] == str(unit_id)
+    assert datetime.fromisoformat(now["unit_retired_at"]) == retired_at
+
+
+async def test_summary_reads_the_units_of_listed_targets_only(
+    client, db_factory, world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The unit lookup is bounded by the capped listing, not by the project's
+    unit count (2a-14c security review N2)."""
+    from sqlalchemy.dialects import postgresql
+
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "false")
+    monkeypatch.setattr("services.security_check_read_service.BASELINE_UNIT_LIMIT", 2)
+    for target in ("d", "a", "c", "b"):
+        run_id = await seed_run(
+            db_factory, project_id=world.project.id, principal=uuid.uuid4(), run_key=None,
+            status="completed",
+        )
+        await update_row(
+            db_factory, SecurityCheckRun, run_id, scan_target=target, baseline_eligible=True,
+            baseline_ineligible_reasons=[],
+        )
+        async with db_factory() as session:
+            run = await session.get(SecurityCheckRun, run_id)
+            assert run is not None
+            session.add(
+                SecurityCheckUnit(
+                    project_id=world.project.id, check_type=run.check_type,
+                    tool_family=run.tool_family, scan_target=target,
+                )
+            )
+            await session.commit()
+
+    seen: list[str] = []
+    real = AsyncSession.execute
+
+    async def spy(self: AsyncSession, statement: Any, *args: Any, **kwargs: Any) -> Any:
+        if hasattr(statement, "compile"):
+            compiled = statement.compile(
+                dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+            )
+            text_ = str(compiled)
+        else:
+            text_ = str(statement)
+        if "FROM security_check_units" in text_:
+            seen.append(text_)
+        return await real(self, statement, *args, **kwargs)
+
+    monkeypatch.setattr(AsyncSession, "execute", spy)
+    gates = {g["check_type"]: g for g in (await summary(client, world))["gates"]}
+    monkeypatch.setattr(AsyncSession, "execute", real)
+
+    listed = gates["sast"]["baseline_units"]
+    assert [u["scan_target"] for u in listed] == ["a", "b"]
+    assert all(u["unit_id"] is not None for u in listed)
+    lookups = [s for s in seen if "retired_at" in s and "scan_target" in s and " IN " in s]
+    assert len(lookups) == 1, seen
+    assert "'a'" in lookups[0] and "'b'" in lookups[0]
+    assert "'c'" not in lookups[0] and "'d'" not in lookups[0]

@@ -23,6 +23,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from scripts.demo_capture.capture import Response, RoleSession, fill, stored_response
 from scripts.demo_capture.key import canonical_request_key, request_key_hash
@@ -70,9 +71,15 @@ def _join(*parts: str) -> str:
     return "&".join(p for p in parts if p)
 
 
-def _page_query(paging: Mapping[str, Any], page: int, fetched: int) -> str:
+def _page_query(
+    paging: Mapping[str, Any], page: int, fetched: int, cursor: str | None = None
+) -> str:
     style = paging["style"]
     size = int(paging["max"])
+    if style == "keyset":
+        # The first page names no cursor; each next one the server's own.
+        first = f"{paging['size']}={size}"
+        return first if cursor is None else f"{first}&{paging['cursor']}={quote(cursor, safe='')}"
     if style == "offset":
         return f"{paging['size']}={size}&{paging['offset']}={fetched}"
     if style == "page":
@@ -104,8 +111,9 @@ def fetch_full_list(
     paging = entry.paging
     rows: list[Any] = []
     first: tuple[Response, dict[str, Any]] | None = None
+    cursor: str | None = None
     for page in range(1, _MAX_PAGES + 1):
-        query = _join(_page_query(paging, page, len(rows)), entry.fixed)
+        query = _join(_page_query(paging, page, len(rows), cursor), entry.fixed)
         _, response = get(f"{path}?{query}" if query else path)
         if response.status_code != 200:
             if first is None:
@@ -122,6 +130,15 @@ def fetch_full_list(
         total = body.get("total")
         if paging["style"] == "none" or not found:
             break
+        if paging["style"] == "keyset":
+            following = body.get(paging["next"])
+            if following is None:
+                break
+            if not isinstance(following, str) or following == cursor:
+                problems.append(f"{role}: {path} page {page} has no usable next cursor")
+                return first[0], None
+            cursor = following
+            continue
         if isinstance(total, int) and len(rows) >= total:
             break
         if not isinstance(total, int) and len(found) < int(paging["max"]):

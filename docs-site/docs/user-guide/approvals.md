@@ -145,6 +145,25 @@ Where it is on, **Intake** appears in the sidebar:
 
 Only decided requests carry. One still under review is a question, not an answer, and treating it as one would mark a component approved because somebody had opened a review.
 
+## Requests of the findings workflow {#findings-requests}
+
+Where the findings workflow is on (`SECURITY_FINDING_STATES_ENABLED`), the
+panel of status changes above the queue also lists three more kinds of
+request, each labelled with its kind:
+
+- a **security finding**'s status that the gate policy gives to two people,
+- the **release of a hold** of resolutions ([held resolutions](devsecops-findings.md#holds)),
+- a **finding exception** ([exceptions](devsecops-findings.md#exceptions)),
+  with its scope, decision and last day; a row says when the requester named
+  you to decide.
+
+A Group Admin of the subject's group other than the requester decides each
+one, with an optional note kept on the record. Rejecting an exception needs
+the note as its reason. A refusal is named on the row: you asked for it, you
+retired the scan target or designated the baseline key behind a hold, the
+check takes its baseline from the portal's own scan, the subject changed
+meanwhile, or an upload is being processed (with the seconds to wait).
+
 ## Integration with external review systems
 
 The portal can post approval requests to an external system (e.g., Jira) via webhooks. See [admin notifications](../admin-guide/vulnerability-data.md#notifications) — the **approval requested** trigger wires the same event to email, Slack, Teams, and an outbound HTTP POST.

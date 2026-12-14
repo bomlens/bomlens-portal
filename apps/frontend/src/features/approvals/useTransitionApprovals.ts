@@ -59,6 +59,13 @@ export function useDecideTransition() {
         queryKey: ["vulnerability_findings", decided.finding_id],
       });
       void queryClient.invalidateQueries({ queryKey: ["projects"] });
+      // A security finding, a hold or an exception: the findings view of
+      // the project (its keys start with "security-checks") and a group's
+      // exceptions read what the decision changed.
+      if (decided.subject_kind !== "sca_finding") {
+        void queryClient.invalidateQueries({ queryKey: ["security-checks"] });
+        void queryClient.invalidateQueries({ queryKey: ["groups"] });
+      }
     },
   });
 }
