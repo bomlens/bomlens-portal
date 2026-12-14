@@ -1,10 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 BomLens Portal contributors
-"""Security findings read API (stage 2a, unit 2a-08).
+"""Security findings API (stage 2a, units 2a-08 and 2a-09).
 
-``GET /v1/projects/{project_id}/findings``                                      viewer
-``GET /v1/projects/{project_id}/findings/{finding_id}``                         viewer
-``GET /v1/projects/{project_id}/security-checks/runs/{run_id}/finding-changes`` viewer
+``GET   /v1/projects/{project_id}/findings``                                       viewer
+``GET   /v1/projects/{project_id}/findings/{finding_id}``                          viewer
+``GET   /v1/projects/{project_id}/security-checks/runs/{run_id}/finding-changes``  viewer
+``PATCH /v1/projects/{project_id}/findings/{finding_id}/status``                   developer
+``POST  /v1/projects/{project_id}/findings:bulk-transition``                       developer
+``PATCH /v1/projects/{project_id}/findings/{finding_id}/assignment``               developer
+``POST  /v1/projects/{project_id}/findings/{finding_id}/ticket-status/refresh``    developer
 
 The finding layer of the six security checks, with the state stage 2a gives
 it. Signed-in users only, as the rest of the project-side security check API.
@@ -16,6 +20,15 @@ project that does not exist); every member is at least a viewer, so the role
 refusal of :func:`authorize_project` cannot answer here. Only after that the
 finding or run (404) and the cursor or ref (422). There is no
 state-derived refusal: an archived project's findings are readable.
+
+The writes keep the same order and add, after the finding: the grade a
+target needs (403), then the state (an archived project, a status that
+changed, a finding without one: 409) and the transition (422). They are in
+:mod:`services.security_finding_write_service`. The three that change a
+status or an assignment are limited per person
+(``SECURITY_FINDING_MUTATION_RATE_LIMIT``) because each may wait up to ten
+seconds for the judgment lock while holding a database connection; the ticket
+check keeps the ticket check limit of the SCA route.
 """
 
 from __future__ import annotations
@@ -23,13 +36,19 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.v1.security_check_projects import _described, _problem
-from core.config import security_finding_states_enabled
+from api.v1.transition_approvals import _out as _approval_out
+from api.v1.transition_approvals import _problem_for as _approval_problem
+from core.config import (
+    security_finding_states_enabled,
+)
 from core.db import get_db
+from core.errors import problem_response
+from core.ratelimit import security_finding_mutation_limit, ticket_status_refresh_limit
 from core.security import CurrentUser, require_role
 from schemas.security_check_read import CheckType
 from schemas.security_finding_read import (
@@ -42,12 +61,28 @@ from schemas.security_finding_read import (
     SecurityFindingPage,
     Severity,
 )
+from schemas.security_finding_write import (
+    SecurityFindingAssignmentUpdate,
+    SecurityFindingBulkResponse,
+    SecurityFindingBulkResult,
+    SecurityFindingBulkStatusUpdate,
+    SecurityFindingStatusUpdate,
+)
+from schemas.transition_approval import TransitionApprovalOut
+from schemas.vulnerability_detail import TicketStatusRefreshOut
 from services import security_finding_read_service as reads
+from services import security_finding_write_service as writes
+from services.project_service import ProjectError
+from services.security_check_errors import PROBLEM_BASE
 from services.security_check_project_access import VIEW_MIN_ROLE, authorize_project
 from services.security_check_project_errors import (
+    FindingBusy,
     SecurityCheckProblem,
     SecurityFindingsDisabled,
 )
+from services.security_finding_transition import TransitionGradeTooLow, TransitionRefused
+from services.transition_approval_service import TransitionApprovalError
+from services.vulnerability_service import VulnerabilityError
 
 router = APIRouter(prefix="/v1/projects/{project_id}", tags=["security-findings"])
 
@@ -197,6 +232,254 @@ async def get_run_finding_changes(
         return await reads.run_finding_changes(session, project_id, run_id, limit=limit)
     except SecurityCheckProblem as exc:
         return _problem(request, exc)
+
+
+# ---------------------------------------------------------------------------
+# Writes (unit 2a-09)
+# ---------------------------------------------------------------------------
+
+#: Seconds a client waits before retrying a write refused for the lock.
+_BUSY_RETRY_AFTER_SECONDS = 5
+
+_WRITE_RESPONSES: dict[int | str, dict[str, Any]] = {
+    403: _described(
+        "Your role on the project is below developer, or the target needs a Group Admin."
+    ),
+    404: _described(
+        "The project is not visible to you, findings are not enabled on this server, "
+        "or the project has no such finding."
+    ),
+    429: _described("Too many changes; retry after `Retry-After`."),
+    503: _described("An upload is being judged; retry after `Retry-After`."),
+}
+
+
+def _write_problem(request: Request, exc: Exception) -> Response:
+    if isinstance(exc, SecurityCheckProblem):
+        response: Response = _problem(request, exc)
+        if isinstance(exc, FindingBusy):
+            response.headers["Retry-After"] = str(_BUSY_RETRY_AFTER_SECONDS)
+        return response
+    if isinstance(exc, TransitionRefused):
+        code = 403 if isinstance(exc, TransitionGradeTooLow) else 422
+        return problem_response(
+            status_code=code,
+            title="Insufficient Role" if code == 403 else "Invalid Status Transition",
+            detail=str(exc),
+            instance=request.url.path,
+            type_=PROBLEM_BASE + "security-finding-" + exc.code.replace("_", "-"),
+            reason=exc.code,
+            allowed_to=exc.allowed_to,
+        )
+    # Opening a request instead (the approval service's own refusals).
+    return _approval_problem(request, exc)
+
+
+_WRITE_ERRORS = (
+    SecurityCheckProblem,
+    TransitionRefused,
+    TransitionApprovalError,
+    VulnerabilityError,
+    ProjectError,
+)
+
+
+@router.patch(
+    "/findings/{finding_id}/status",
+    response_model=SecurityFindingDetail,
+    summary="Change a finding's status, or ask for a second person when the policy says so",
+    responses={
+        202: {
+            "model": TransitionApprovalOut,
+            "description": (
+                "The policy gives this status to two people: a request was opened and "
+                "the finding did not change."
+            ),
+        },
+        **_WRITE_RESPONSES,
+        409: _described(
+            "The project is archived, the finding left `expected_status`, it has no "
+            "status (no baseline run saw it), or a request for it is already open."
+        ),
+        422: _described(
+            "The workflow or the gate does not allow the move (`allowed_to`), a "
+            "justification is missing, or a secret's `fixed` lacks the revocation "
+            "confirmation."
+        ),
+    },
+)
+@security_finding_mutation_limit
+async def update_security_finding_status(
+    project_id: uuid.UUID,
+    finding_id: uuid.UUID,
+    payload: SecurityFindingStatusUpdate,
+    request: Request,
+    session: AsyncSession = Depends(get_db),
+    actor: CurrentUser = Depends(require_role(writes.WRITE_MIN_ROLE)),
+) -> Response:
+    try:
+        outcome = await writes.transition_finding(
+            session,
+            actor,
+            project_id,
+            finding_id,
+            target=payload.status,
+            justification=payload.justification,
+            expected_status=payload.expected_status,
+            revocation_confirmed=payload.revocation_confirmed,
+        )
+    except _WRITE_ERRORS as exc:
+        return _write_problem(request, exc)
+    if outcome.approval is not None:
+        return Response(
+            content=_approval_out(outcome.approval).model_dump_json(),
+            media_type="application/json",
+            status_code=status.HTTP_202_ACCEPTED,
+        )
+    assert outcome.detail is not None
+    return Response(
+        content=outcome.detail.model_dump_json(),
+        media_type="application/json",
+        status_code=status.HTTP_200_OK,
+    )
+
+
+@router.post(
+    "/findings:bulk-transition",
+    response_model=SecurityFindingBulkResponse,
+    summary="Change the status of many findings of a project at once",
+    responses={
+        **_WRITE_RESPONSES,
+        404: _described(
+            "The project is not visible to you, or findings are not enabled on this server."
+        ),
+        409: _described(
+            "The project is archived, or the policy gives the target to two people "
+            "(change the findings one at a time to open a request for each)."
+        ),
+        422: _described(
+            "No selection, more than 200 findings, a missing justification, or a "
+            "ref that is not a valid git ref. Per-finding refusals are in `results`."
+        ),
+    },
+)
+@security_finding_mutation_limit
+async def bulk_transition_security_findings(
+    project_id: uuid.UUID,
+    payload: SecurityFindingBulkStatusUpdate,
+    request: Request,
+    session: AsyncSession = Depends(get_db),
+    actor: CurrentUser = Depends(require_role(writes.WRITE_MIN_ROLE)),
+) -> SecurityFindingBulkResponse | Response:
+    selector = (
+        writes.SecretSelector(
+            rule_id=payload.secret_location.rule_id,
+            location_uri=payload.secret_location.location_uri,
+            ref=payload.secret_location.ref,
+        )
+        if payload.secret_location is not None
+        else None
+    )
+    try:
+        rows = await writes.bulk_transition(
+            session,
+            actor,
+            project_id,
+            finding_ids=payload.finding_ids,
+            secret=selector,
+            target=payload.target_status,
+            justification=payload.justification,
+            revocation_confirmed=payload.revocation_confirmed,
+        )
+    except _WRITE_ERRORS as exc:
+        return _write_problem(request, exc)
+    succeeded = sum(1 for row in rows if row.success)
+    return SecurityFindingBulkResponse(
+        target_status=payload.target_status,
+        total=len(rows),
+        succeeded=succeeded,
+        failed=len(rows) - succeeded,
+        results=[
+            SecurityFindingBulkResult(
+                finding_id=row.finding_id,
+                success=row.success,
+                status_code=row.status_code,
+                error=row.error,
+                detail=row.detail,
+                allowed_to=row.allowed_to,  # type: ignore[arg-type]
+            )
+            for row in rows
+        ],
+    )
+
+
+@router.patch(
+    "/findings/{finding_id}/assignment",
+    response_model=SecurityFindingDetail,
+    summary="Set who owns a finding and where it is tracked",
+    responses={
+        **_WRITE_RESPONSES,
+        409: _described("The project is archived."),
+        422: _described(
+            "No field, an assignee who is not an active person in the project's group, "
+            "or a ticket URL that is not a plain http(s) link."
+        ),
+    },
+)
+@security_finding_mutation_limit
+async def update_security_finding_assignment(
+    project_id: uuid.UUID,
+    finding_id: uuid.UUID,
+    payload: SecurityFindingAssignmentUpdate,
+    request: Request,
+    session: AsyncSession = Depends(get_db),
+    actor: CurrentUser = Depends(require_role(writes.WRITE_MIN_ROLE)),
+) -> SecurityFindingDetail | Response:
+    # Only what was sent: ``null`` clears, an absent field stays.
+    changes = {field: getattr(payload, field) for field in payload.model_fields_set}
+    try:
+        return await writes.update_assignment(
+            session, actor, project_id, finding_id, changes=changes
+        )
+    except _WRITE_ERRORS as exc:
+        return _write_problem(request, exc)
+
+
+@router.post(
+    "/findings/{finding_id}/ticket-status/refresh",
+    response_model=TicketStatusRefreshOut,
+    summary="Read the finding's ticket back from its tracker and record the answer",
+    responses={
+        200: {
+            "description": (
+                "The check ran; `ticket_check_error` says when it found no answer (no "
+                "credential, the URL failed the outbound guard, the tracker refused)."
+            )
+        },
+        **_WRITE_RESPONSES,
+        409: _described("The project is archived, or the ticket changed during the check."),
+        422: _described("The finding has no ticket URL."),
+    },
+)
+@ticket_status_refresh_limit
+async def refresh_security_finding_ticket(
+    project_id: uuid.UUID,
+    finding_id: uuid.UUID,
+    request: Request,
+    session: AsyncSession = Depends(get_db),
+    actor: CurrentUser = Depends(require_role(writes.WRITE_MIN_ROLE)),
+) -> TicketStatusRefreshOut | Response:
+    try:
+        result = await writes.refresh_ticket(session, actor, project_id, finding_id)
+    except _WRITE_ERRORS as exc:
+        return _write_problem(request, exc)
+    return TicketStatusRefreshOut(
+        finding_id=result.finding_id,
+        ticket_status=result.ticket_status,
+        ticket_resolved=result.ticket_resolved,
+        ticket_checked_at=result.ticket_checked_at,
+        ticket_check_error=result.ticket_check_error,
+    )
 
 
 __all__ = ["router"]

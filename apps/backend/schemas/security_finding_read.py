@@ -215,7 +215,13 @@ class SecurityFindingDetail(SecurityFindingItem):
     analyst_user_id: uuid.UUID | None
     analyzed_at: datetime | None
     ticket_checked_at: datetime | None
+    ticket_check_error: str | None = Field(
+        default=None, description="Why the last ticket check found no answer, or null."
+    )
     revocation_confirmed_by_user_id: uuid.UUID | None
+    revocation_note: str | None = Field(
+        default=None, description="How a secret's credential was revoked, as confirmed."
+    )
     units: list[FindingUnitState]
     occurrences: list[FindingOccurrence] = Field(description="Newest first, at most 50.")
     occurrence_total: int = Field(description="Kept runs that reported it, all of them.")

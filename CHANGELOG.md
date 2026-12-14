@@ -40,9 +40,27 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   have uploads but no baseline upload key. A secret finding shows its rule,
   location and commit only. Viewer role or higher; the project is hidden
   (404) before any other answer.
+- Changing security check findings, behind the same setting:
+  `PATCH .../findings/{finding_id}/status`, `POST .../findings:bulk-transition`
+  (up to 200 findings, or every secret finding of one rule and location on a
+  ref), `PATCH .../findings/{finding_id}/assignment` and
+  `POST .../findings/{finding_id}/ticket-status/refresh`. The status workflow
+  is the SCA one, except that no check allows `suppressed` and a secret is
+  `fixed` only with a confirmed revocation. A status the gate policy lists for
+  two-person approval opens a request (202), and approving it applies the
+  change. Every change writes one audit entry per finding. Developer role or
+  higher; `SECURITY_FINDING_MUTATION_RATE_LIMIT` (default `30/minute`) limits
+  each user.
 
 ### Changed
 
+- Asking for a two-person approval of an SCA finding now needs the Developer
+  role in the finding's group; the Developer role in another group no longer
+  lets a viewer of this one ask (403). `POST /v1/transition-approvals` and
+  its decisions are limited per user by `SECURITY_FINDING_MUTATION_RATE_LIMIT`,
+  and the SCA ticket check shares its `TICKET_STATUS_REFRESH_RATE_LIMIT` budget
+  with the security finding one. The tracker call no longer blocks the
+  server's event loop.
 - Two-person approvals: a request now follows its finding's project. When a
   project moves to another group, its waiting requests move to that group's
   queue and its administrators decide them, and the group the API reports on

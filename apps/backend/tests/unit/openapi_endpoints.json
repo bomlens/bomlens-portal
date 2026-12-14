@@ -744,6 +744,14 @@
   "PATCH /v1/projects/{project_id}": [
     "project_id"
   ],
+  "PATCH /v1/projects/{project_id}/findings/{finding_id}/assignment": [
+    "finding_id",
+    "project_id"
+  ],
+  "PATCH /v1/projects/{project_id}/findings/{finding_id}/status": [
+    "finding_id",
+    "project_id"
+  ],
   "PATCH /v1/vulnerability_findings/{finding_id}/assignment": [
     "finding_id"
   ],
@@ -814,6 +822,13 @@
     "organization_id"
   ],
   "POST /v1/projects": [],
+  "POST /v1/projects/{project_id}/findings/{finding_id}/ticket-status/refresh": [
+    "finding_id",
+    "project_id"
+  ],
+  "POST /v1/projects/{project_id}/findings:bulk-transition": [
+    "project_id"
+  ],
   "POST /v1/projects/{project_id}/remediation/npm/dry-run": [
     "project_id"
   ],

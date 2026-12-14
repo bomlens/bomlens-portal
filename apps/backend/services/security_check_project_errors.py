@@ -225,6 +225,133 @@ class InvalidRef(SecurityCheckProblem):
         super().__init__("the ref filter is not a valid git ref")
 
 
+class FindingsProjectArchived(SecurityCheckProblem):
+    """An archived project's findings are read-only until it is restored."""
+
+    status_code = 409
+    title = "Project Archived"
+    type_uri = PROBLEM_BASE + "security-check-project-archived"
+
+    def __init__(self) -> None:
+        super().__init__("the project is archived; change its findings after restoring it")
+
+
+class FindingTransitionForbidden(SecurityCheckProblem):
+    """The move needs a higher grade on the project's group."""
+
+    status_code = 403
+    title = "Insufficient Role"
+    type_uri = PROBLEM_BASE + "security-check-role-insufficient"
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail, extensions={"reason": "forbidden"})
+
+
+class FindingStatusChanged(SecurityCheckProblem):
+    """``expected_status`` no longer matches: somebody, or an upload, moved it."""
+
+    status_code = 409
+    title = "Status Changed"
+    type_uri = PROBLEM_BASE + "security-finding-status-changed"
+
+    def __init__(self, current: str | None) -> None:
+        super().__init__(
+            "the finding's status changed since you read it",
+            extensions={"current_status": current, "reason": "status_changed"},
+        )
+
+
+class FindingOutsideWorkflow(SecurityCheckProblem):
+    """No status yet: no baseline run has seen it (a pull-request-only finding)."""
+
+    status_code = 409
+    title = "Finding Has No Status"
+    type_uri = PROBLEM_BASE + "security-finding-no-status"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "this finding has no status: no baseline run has seen it",
+            extensions={"reason": "no_status"},
+        )
+
+
+class FindingBusy(SecurityCheckProblem):
+    """The judgment lock was not free in time; an upload is being judged."""
+
+    status_code = 503
+    title = "Service Unavailable"
+    type_uri = PROBLEM_BASE + "security-finding-busy"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "an upload is being judged; try again shortly",
+            extensions={"reason": "subject_busy"},
+        )
+
+
+class FindingApprovalRequired(SecurityCheckProblem):
+    """A bulk transition to a status the policy gives to two people."""
+
+    status_code = 409
+    title = "Approval Required"
+    type_uri = PROBLEM_BASE + "security-finding-approval-required"
+
+    def __init__(self, target: str) -> None:
+        super().__init__(
+            f"moving a finding to {target!r} needs a second person; change the findings "
+            "one at a time to open a request for each",
+            extensions={"reason": "approval_required"},
+        )
+
+
+class FindingAssignmentInvalid(SecurityCheckProblem):
+    """An assignee who cannot pick the work up, a ticket URL that is not a link,
+    or a body that changes nothing."""
+
+    status_code = 422
+    title = "Invalid Assignment"
+    type_uri = PROBLEM_BASE + "security-finding-invalid-assignment"
+
+    def __init__(self, detail: str, *, reason: str) -> None:
+        super().__init__(detail, extensions={"reason": reason})
+
+
+class FindingSelectionInvalid(SecurityCheckProblem):
+    """A bulk selection that names nothing, or more than one call may change."""
+
+    status_code = 422
+    title = "Invalid Selection"
+    type_uri = PROBLEM_BASE + "security-finding-invalid-selection"
+
+    def __init__(self, detail: str, *, reason: str) -> None:
+        super().__init__(detail, extensions={"reason": reason})
+
+
+class FindingNoTicket(SecurityCheckProblem):
+    """The finding has no ``ticket_url`` to check."""
+
+    status_code = 422
+    title = "No Ticket Configured"
+    type_uri = PROBLEM_BASE + "security-finding-no-ticket"
+
+    def __init__(self) -> None:
+        super().__init__("this finding has no ticket_url set", extensions={"reason": "no_ticket"})
+
+
+class FindingTicketChanged(SecurityCheckProblem):
+    """The ticket changed while its tracker was asked; the answer is not kept."""
+
+    status_code = 409
+    title = "Ticket Changed"
+    type_uri = PROBLEM_BASE + "security-finding-ticket-changed"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "the finding's ticket changed while it was being checked; check again",
+            extensions={"reason": "ticket_changed"},
+        )
+
+
 __all__ = [
     "ApiKeyNotFound",
     "BaselineKeyAlreadyDesignated",
@@ -236,6 +363,16 @@ __all__ = [
     "DesignationProjectArchived",
     "DocumentFailedVerification",
     "DocumentUnavailable",
+    "FindingApprovalRequired",
+    "FindingAssignmentInvalid",
+    "FindingBusy",
+    "FindingNoTicket",
+    "FindingOutsideWorkflow",
+    "FindingSelectionInvalid",
+    "FindingStatusChanged",
+    "FindingTicketChanged",
+    "FindingTransitionForbidden",
+    "FindingsProjectArchived",
     "FindingNotInProject",
     "InvalidCursor",
     "InvalidRef",

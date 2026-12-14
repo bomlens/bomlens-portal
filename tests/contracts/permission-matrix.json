@@ -1214,6 +1214,26 @@
       "gate": "role>=viewer"
     },
     {
+      "method": "PATCH",
+      "path": "/v1/projects/{project_id}/findings/{finding_id}/status",
+      "gate": "role>=developer"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{project_id}/findings:bulk-transition",
+      "gate": "role>=developer"
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/projects/{project_id}/findings/{finding_id}/assignment",
+      "gate": "role>=developer"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{project_id}/findings/{finding_id}/ticket-status/refresh",
+      "gate": "role>=developer"
+    },
+    {
       "method": "GET",
       "path": "/v1/projects/{project_id}/security-checks/runs/{run_id}/document",
       "gate": "role>=developer"

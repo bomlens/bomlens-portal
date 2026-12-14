@@ -50,10 +50,17 @@ What an approval changes, per kind:
   ``rejected`` (reason required). Writing ``active_exception_id`` onto the
   findings it covers and pausing the SLA belong to the exception unit
   (2a-11).
-* Security finding and hold: the transition and the hold release belong to
-  units 2a-09 and 2a-10. Until they supply :meth:`_Subject.apply`, approving
-  such a request is refused (:class:`ApprovalApplyUnavailable`) and nothing
-  is recorded, so no agreement exists that nothing applied. Rejecting works.
+* Security finding: the transition, in the same transaction and under the
+  same rules as a direct one (:mod:`services.security_finding_transition`:
+  the SCA matrix, the gate's ban list, a secret's revocation), written by
+  :func:`services.security_finding_write_service.write_transitions` with its
+  explicit audit row (unit 2a-09). The request's justification is the
+  recorded reason, and for a secret also the revocation note, confirmed by
+  the person who asked when they asked.
+* Hold: the hold release belongs to unit 2a-10. Until it supplies
+  :meth:`_Subject.apply`, approving such a request is refused
+  (:class:`ApprovalApplyUnavailable`) and nothing is recorded, so no
+  agreement exists that nothing applied. Rejecting works.
 
 None of the three new kinds is reachable while
 ``SECURITY_FINDING_STATES_ENABLED`` is off (R8): requests naming them answer
@@ -100,6 +107,7 @@ from services import transition_approval_service as sca
 from services.gate_policy_service import statuses_requiring_approval
 from services.group_service import group_scoped_subquery_predicate
 from services.security_check_ingest_service import acquire_judgment_lock_async
+from services.security_finding_transition import assert_reason, assert_transition, is_secret
 from services.transition_approval_service import (
     ApprovalAlreadyDecided,
     ApprovalAlreadyOpen,
@@ -109,12 +117,11 @@ from services.transition_approval_service import (
     ApprovalSelfDecision,
     TransitionApprovalError,
     _is_open_request_conflict,
+    assert_may_request,
 )
 from services.vulnerability_service import (
     STATUS_REQUIRES_TEAM_ADMIN,
     VulnerabilityForbidden,
-    _assert_can_transition,
-    _assert_justification_sufficient,
     _has_team_admin,
 )
 
@@ -204,6 +211,9 @@ class _Subject:
 
     kind: ApprovalSubjectKind
     model: type[Any]
+    #: An archived project's findings and holds do not change, so a request
+    #: on them is neither opened nor approved (409). Exceptions are 2a-11's.
+    refuses_archived: bool = False
 
     async def scope(self, session: AsyncSession, subject_id: uuid.UUID) -> SubjectScope | None:
         raise NotImplementedError
@@ -221,6 +231,8 @@ class _Subject:
         actor: CurrentUser,
         target_status: str,
         justification: str,
+        *,
+        revocation_confirmed: bool = False,
     ) -> None:
         raise NotImplementedError
 
@@ -245,6 +257,7 @@ class _Subject:
         self,
         session: AsyncSession,
         actor: CurrentUser,
+        scope: SubjectScope,
         subject: Any,
         row: TransitionApproval,
         *,
@@ -258,6 +271,7 @@ class _Subject:
 class _SecurityFindingSubject(_Subject):
     kind: ApprovalSubjectKind = "security_finding"
     model = SecurityFinding
+    refuses_archived = True
 
     async def scope(self, session: AsyncSession, subject_id: uuid.UUID) -> SubjectScope | None:
         found = (
@@ -290,6 +304,8 @@ class _SecurityFindingSubject(_Subject):
         actor: CurrentUser,
         target_status: str,
         justification: str,
+        *,
+        revocation_confirmed: bool = False,
     ) -> None:
         assert scope.project_id is not None
         if target_status not in await statuses_requiring_approval(session, scope.project_id):
@@ -301,13 +317,20 @@ class _SecurityFindingSubject(_Subject):
             raise ApprovalSubjectState(
                 "this finding has no status yet: no baseline run has seen it"
             )
-        _assert_can_transition(
-            actor,
-            current_status=finding.status,
-            target_status=target_status,
-            team_id=scope.group_id,
+        # The rules of a direct transition: the matrix, the gate's ban list,
+        # the justification, and a secret's revocation confirmation.
+        assert_transition(
+            check_type=finding.check_type,
+            current=finding.status,
+            target=target_status,
+            is_group_admin=_has_team_admin(actor, scope.group_id),
         )
-        _assert_justification_sufficient(target_status, justification)
+        assert_reason(
+            target=target_status,
+            justification=justification,
+            secret=is_secret(finding.check_type, finding.secret_category),
+            revocation_confirmed=revocation_confirmed,
+        )
 
     def check_approvable(
         self, actor: CurrentUser, scope: SubjectScope, subject: Any, row: TransitionApproval
@@ -316,17 +339,27 @@ class _SecurityFindingSubject(_Subject):
         if finding.status is None:
             raise ApprovalSubjectState("this finding no longer has a status")
         if finding.status != row.target_status:
-            _assert_can_transition(
-                actor,
-                current_status=finding.status,
-                target_status=row.target_status,
-                team_id=scope.group_id,
+            # Moved while the request waited: the change must still be one a
+            # person could make directly now. The revocation was confirmed
+            # when the request was opened (``check_request``).
+            assert_transition(
+                check_type=finding.check_type,
+                current=finding.status,
+                target=row.target_status,
+                is_group_admin=_has_team_admin(actor, scope.group_id),
+            )
+            assert_reason(
+                target=row.target_status,
+                justification=row.justification,
+                secret=is_secret(finding.check_type, finding.secret_category),
+                revocation_confirmed=True,
             )
 
     async def apply(
         self,
         session: AsyncSession,
         actor: CurrentUser,
+        scope: SubjectScope,
         subject: Any,
         row: TransitionApproval,
         *,
@@ -334,17 +367,39 @@ class _SecurityFindingSubject(_Subject):
         note: str | None,
         now: datetime,
     ) -> None:
-        if approve:
-            # The transition of a security finding (resolution time, a secret's
-            # revocation confirmation, its explicit audit row) is unit 2a-09's.
-            raise ApprovalApplyUnavailable(
-                "approving a security finding request is not available yet; reject it or wait"
-            )
+        finding = cast(SecurityFinding, subject)
+        if not approve or finding.status == row.target_status:
+            # Already there: the agreement is spent on nothing, as for SCA.
+            return
+        from services.security_finding_write_service import (
+            TransitionSpec,
+            write_transitions,
+        )
+
+        await write_transitions(
+            session,
+            project_id=finding.project_id,
+            group_id=scope.group_id,
+            rows=[finding],
+            spec=TransitionSpec(
+                target=row.target_status,
+                justification=row.justification,
+                # The approver records the change, as for SCA; the person who
+                # asked confirmed the revocation, when they asked.
+                analyst_id=actor.id,
+                confirmed_by=row.requested_by_user_id,
+                confirmed_at=row.created_at,
+                approval_id=row.id,
+            ),
+            now=now,
+            actor_id=actor.id,
+        )
 
 
 class _HoldSubject(_Subject):
     kind: ApprovalSubjectKind = "hold"
     model = SecurityFindingHold
+    refuses_archived = True
 
     async def scope(self, session: AsyncSession, subject_id: uuid.UUID) -> SubjectScope | None:
         found = (
@@ -378,6 +433,8 @@ class _HoldSubject(_Subject):
         actor: CurrentUser,
         target_status: str,
         justification: str,
+        *,
+        revocation_confirmed: bool = False,
     ) -> None:
         assert scope.project_id is not None
         # Contract 4.5: a hold release goes through two people when the policy
@@ -433,6 +490,7 @@ class _HoldSubject(_Subject):
         self,
         session: AsyncSession,
         actor: CurrentUser,
+        scope: SubjectScope,
         subject: Any,
         row: TransitionApproval,
         *,
@@ -483,6 +541,8 @@ class _ExceptionSubject(_Subject):
         actor: CurrentUser,
         target_status: str,
         justification: str,
+        *,
+        revocation_confirmed: bool = False,
     ) -> None:
         # Every exception needs a second person; there is no policy to ask.
         self._assert_open(cast(FindingException, subject))
@@ -524,6 +584,7 @@ class _ExceptionSubject(_Subject):
         self,
         session: AsyncSession,
         actor: CurrentUser,
+        scope: SubjectScope,
         subject: Any,
         row: TransitionApproval,
         *,
@@ -634,22 +695,26 @@ async def _lock(session: AsyncSession, scope: SubjectScope, model: type[Any]) ->
     ).scalar_one()
 
 
-async def _group_under_lock(session: AsyncSession, scope: SubjectScope) -> uuid.UUID:
-    """The subject's group, read again once its row is locked.
+async def _group_under_lock(session: AsyncSession, scope: SubjectScope) -> tuple[uuid.UUID, bool]:
+    """The subject's group, and whether its project is archived, read again
+    once its row is locked.
 
-    The project row is read ``FOR SHARE`` so a move to another group waits for
-    this transaction instead of landing between the check and the write. A
-    group rule's group is a column of the exception row, already locked.
+    The project row is read ``FOR SHARE`` so a move to another group or an
+    archiving waits for this transaction instead of landing between the check
+    and the write. A group rule's group is a column of the exception row,
+    already locked; it has no project to archive.
     """
     group_id: uuid.UUID | None
+    archived = False
     if scope.project_id is not None:
-        group_id = (
+        group_id, archived_at = (
             await session.execute(
-                select(Project.group_id)
+                select(Project.group_id, Project.archived_at)
                 .where(Project.id == scope.project_id)
                 .with_for_update(read=True)
             )
-        ).scalar_one()
+        ).one()
+        archived = archived_at is not None
     else:
         group_id = (
             await session.execute(
@@ -657,23 +722,27 @@ async def _group_under_lock(session: AsyncSession, scope: SubjectScope) -> uuid.
             )
         ).scalar_one()
     assert isinstance(group_id, uuid.UUID)
-    return group_id
+    return group_id, archived
 
 
 async def _rescope_under_lock(
     session: AsyncSession, actor: CurrentUser, scope: SubjectScope, check: Any
-) -> SubjectScope:
+) -> tuple[SubjectScope, bool]:
     """Re-run the permission checks if the group moved while waiting for the lock.
 
     The checks before the lock read the group without holding anything; a
-    project moved meanwhile is answered as the group it is in now.
+    project moved meanwhile is answered as the group it is in now. Also
+    returns whether the subject's project is archived now.
     """
-    group_id = await _group_under_lock(session, scope)
+    group_id, archived = await _group_under_lock(session, scope)
     if group_id == scope.group_id:
-        return scope
+        return scope, archived
     fresh = SubjectScope(scope.kind, scope.subject_id, group_id, scope.project_id, scope.check_type)
     await check(fresh)
-    return fresh
+    return fresh, archived
+
+
+_ARCHIVED = "the project is archived; its findings and holds do not change"
 
 
 def _is_lock_timeout(exc: DBAPIError) -> bool:
@@ -689,8 +758,13 @@ async def request_approval(
     subject_id: uuid.UUID,
     target_status: str,
     justification: str,
+    revocation_confirmed: bool = False,
 ) -> ApprovalView:
-    """Open a request on any subject. The subject does not change."""
+    """Open a request on any subject. The subject does not change.
+
+    ``revocation_confirmed``: for a secret finding asked to become ``fixed``,
+    the asker confirms the credential was revoked; the justification says how.
+    """
     if kind == "sca_finding":
         row = await sca.request_transition(
             session,
@@ -710,17 +784,27 @@ async def request_approval(
     if scope is None:
         raise ApprovalNotFound(missing)
     await _hide(session, actor, scope, resource_id=subject_id, message=missing)
+    await assert_may_request(session, actor, scope.group_id)
     subject_rules.check_request_grade(actor, scope, target_status)
 
     async def permitted(fresh: SubjectScope) -> None:
         await _hide(session, actor, fresh, resource_id=subject_id, message=missing)
+        await assert_may_request(session, actor, fresh.group_id)
         subject_rules.check_request_grade(actor, fresh, target_status)
 
     try:
         subject = await _lock(session, scope, subject_rules.model)
-        scope = await _rescope_under_lock(session, actor, scope, permitted)
+        scope, archived = await _rescope_under_lock(session, actor, scope, permitted)
+        if archived and subject_rules.refuses_archived:
+            raise ApprovalSubjectState(_ARCHIVED)
         await subject_rules.check_request(
-            session, scope, subject, actor, target_status, justification
+            session,
+            scope,
+            subject,
+            actor,
+            target_status,
+            justification,
+            revocation_confirmed=revocation_confirmed,
         )
         row = TransitionApproval(
             team_id=scope.group_id,
@@ -810,7 +894,7 @@ async def decide_approval(
 
     try:
         subject = await _lock(session, scope, subject_rules.model)
-        scope = await _rescope_under_lock(session, actor, scope, permitted)
+        scope, archived = await _rescope_under_lock(session, actor, scope, permitted)
         locked = (
             await session.execute(
                 select(TransitionApproval)
@@ -822,10 +906,11 @@ async def decide_approval(
         if locked.state != "pending":
             raise ApprovalAlreadyDecided(f"approval {approval_id} was already {locked.state}")
         if locked.requested_by_user_id is None:
-            raise ApprovalForbidden(
-                "this request no longer names who asked for it; open a new one"
-            )
+            raise ApprovalForbidden("this request no longer names who asked for it; open a new one")
         if approve:
+            # Rejecting stays possible: it changes only the request.
+            if archived and subject_rules.refuses_archived:
+                raise ApprovalSubjectState(_ARCHIVED)
             subject_rules.check_approvable(actor, scope, subject, locked)
         else:
             subject_rules.check_rejectable(subject)
@@ -835,7 +920,7 @@ async def decide_approval(
         locked.decision_note = note
         locked.decided_at = now
         await subject_rules.apply(
-            session, actor, subject, locked, approve=approve, note=note, now=now
+            session, actor, scope, subject, locked, approve=approve, note=note, now=now
         )
         if approve:
             locked.applied_at = now

@@ -684,11 +684,13 @@ async def test_reject_then_ask_again(client, states_on, kind: str) -> None:
     ]
 
 
-@pytest.mark.parametrize("kind", ["security_finding", "hold"])
+@pytest.mark.parametrize("kind", ["hold"])
 async def test_approving_without_the_applying_unit_records_nothing(
     client, states_on, kind: str
 ) -> None:
-    """Units 2a-09 and 2a-10 apply these; until then no agreement is recorded."""
+    """Unit 2a-10 applies a hold release; until then no agreement is recorded.
+    A security finding request applies since 2a-09
+    (``test_security_findings_write_api.py``)."""
     from models import SecurityFinding, SecurityFindingHold
 
     scene = await _seed(client)
@@ -971,7 +973,9 @@ async def test_the_service_hides_before_the_grade(client, states_on) -> None:
 
 
 async def test_asking_to_suppress_a_security_finding_needs_the_grade(client, states_on) -> None:
-    """The same bar as the direct transition: ``suppressed`` is a Group Admin's."""
+    """The same bar as the direct transition: ``suppressed`` is a Group Admin's,
+    and since 2a-09 no gate allows it on the findings layer (an exception
+    replaces it). The grade is answered first."""
     scene = await _seed(client, policy=["suppressed"])
 
     developer = await _request(
@@ -982,7 +986,9 @@ async def test_asking_to_suppress_a_security_finding_needs_the_grade(client, sta
     )
 
     assert developer.status_code == 403, developer.text
-    assert admin.status_code == 201, admin.text
+    assert admin.status_code == 422, admin.text
+    assert "suppressed" not in admin.json()["allowed_to"]
+    assert "exception instead" in admin.json()["detail"]
 
 
 async def test_a_decision_made_while_waiting_for_the_lock_is_seen(client, states_on) -> None:

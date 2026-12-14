@@ -1,7 +1,7 @@
 ---
 id: security-findings-api
 title: Security findings API
-description: List a project's security check findings, read one finding's history, and compare a run with the previous one.
+description: List a project's security check findings, read one finding's history, compare a run with the previous one, and change a finding's status, assignee and ticket.
 sidebar_label: Security findings API
 ---
 
@@ -17,17 +17,23 @@ every project.
 
 A finding is one problem a security check reported in a project, identified by
 the check and the finding's fingerprint. The same finding reported by many runs
-is one finding. These endpoints read findings; nothing here changes them.
+is one finding. The first three endpoints read findings, the others change
+them (see [Changing findings](#changes)).
 
 ```
-GET /v1/projects/{project_id}/findings
-GET /v1/projects/{project_id}/findings/{finding_id}
-GET /v1/projects/{project_id}/security-checks/runs/{run_id}/finding-changes
+GET   /v1/projects/{project_id}/findings
+GET   /v1/projects/{project_id}/findings/{finding_id}
+GET   /v1/projects/{project_id}/security-checks/runs/{run_id}/finding-changes
+PATCH /v1/projects/{project_id}/findings/{finding_id}/status
+POST  /v1/projects/{project_id}/findings:bulk-transition
+PATCH /v1/projects/{project_id}/findings/{finding_id}/assignment
+POST  /v1/projects/{project_id}/findings/{finding_id}/ticket-status/refresh
 Authorization: Bearer <access token>
 ```
 
-Every endpoint takes a signed-in user's access token and needs the Viewer role
-or higher on the project's team. An API key gets 401.
+Every endpoint takes a signed-in user's access token. Reading needs the Viewer
+role or higher on the project's team, changing needs Developer or higher. An
+API key gets 401.
 
 ## Answer order {#answer-order}
 
@@ -127,3 +133,116 @@ commit only. The portal never stores the matched value, and an occurrence of a
 secret carries no message. `no_longer_detected` is `true` once every scan
 target that showed the secret no longer does; the credential still has to be
 revoked.
+
+## Changing findings {#changes}
+
+A finding's status follows the same workflow as an SCA vulnerability: the
+same statuses, the same allowed moves, and the same rules for a reason. Two
+things differ.
+
+- No check allows `suppressed`. On the findings layer, an accepted risk is an
+  exception with an expiry date, not a suppression. Asking for it gets 422
+  with `reason` `invalid_transition`.
+- Moving a secret to `fixed` needs `revocation_confirmed: true` and a
+  `justification` of at least 10 characters that says how the credential was
+  revoked. Without either, the answer is 422 with `reason`
+  `revocation_required`. The portal keeps who confirmed it, when, and the note;
+  leaving `fixed` clears them.
+
+A write is answered in this order: authentication (401), a body outside its
+form (422), findings not enabled (404), the project (404 when you cannot see
+it), the finding (404), the role (403), an archived project (409), then the
+finding's state (409) and the workflow rules (422). An archived project's
+findings cannot be changed.
+
+<!-- docs-uat: id=security-findings-bulk-401 kind=api method=POST url=/v1/projects/00000000-0000-0000-0000-000000000000/findings:bulk-transition expect=status:401 tier=nightly -->
+- Without a token, a change gets 401.
+
+<!-- docs-uat: id=security-findings-bulk-422 kind=api method=POST auth=admin url=/v1/projects/00000000-0000-0000-0000-000000000000/findings:bulk-transition expect=status:422 tier=nightly -->
+- A change without a body gets 422.
+
+Every change writes one audit log entry per changed finding, with the old and
+the new values. A request that changes nothing writes none.
+
+### One finding's status {#status}
+
+`PATCH /v1/projects/{project_id}/findings/{finding_id}/status` takes:
+
+| Field | Meaning |
+|---|---|
+| `status` | The status to move to |
+| `justification` | The reason. At least 10 characters for `exploitable`, `not_affected` and `false_positive`, and for a secret's `fixed` |
+| `expected_status` | Optional. The status you saw. If the finding has moved since, the answer is 409 with `reason` `status_changed` and `current_status` |
+| `revocation_confirmed` | For a secret's `fixed`: the credential is revoked |
+
+The answer is the finding as [One finding](#detail) returns it. Asking for
+the status it already has changes nothing and answers 200. A finding outside
+the workflow (status null) gets 409 with `reason` `no_status`. A move the
+workflow does not allow gets 422 with `allowed_to`, the statuses the finding
+can move to.
+
+`fixed` records the resolution time. Moving back to `new`, `analyzing` or
+`exploitable` clears it. When a later baseline run still reports a finding a
+person marked `fixed`, the finding is reopened as `new` and `reopened_count`
+goes up; a secret whose revocation was confirmed stays `fixed`.
+
+A status the organization's gate policy lists in `approval_required_statuses`
+is not applied at once. The answer is 202 with a two-person approval request,
+and a Group Admin other than the requester applies it by approving the request
+in the [approval queue](../user-guide/approvals.md). The approval checks the
+workflow rules again against the finding's status at that time. Asking for a
+request, here or on `POST /v1/transition-approvals`, needs the Developer role
+in the project's group; a role in another group does not count. While the
+project is archived, a request is neither opened nor approved (409); it can
+still be rejected.
+
+When an upload of the same check is being processed, the change waits for it
+for up to 10 seconds in total, also when a batch spans several checks. If it
+is still running, the answer is 503 with a `Retry-After` header.
+
+### Many findings at once {#bulk}
+
+`POST /v1/projects/{project_id}/findings:bulk-transition` moves up to 200
+findings to one `target_status`. Choose them in one of two ways:
+
+- `finding_ids`: the findings' ids. A repeated id counts once.
+- `secret_location`: a secret's `rule_id`, `location_uri` and `ref`. This
+  chooses every secret finding of that rule and location that a run on that
+  ref reported, so one credential found in several commits is closed at once.
+
+`justification` and `revocation_confirmed` apply to every finding. The answer
+lists every chosen finding in request order with its own `status_code`, and
+`error` and `allowed_to` when it was refused. Findings that pass are changed
+together; one refused finding does not stop the others. A `target_status` that
+needs two-person approval is refused for the whole request with 409 and
+`reason` `approval_required`; ask for those one finding at a time.
+
+### Assignee and ticket {#assignment}
+
+`PATCH /v1/projects/{project_id}/findings/{finding_id}/assignment` sets any of
+`assignee_user_id`, `ticket_url` and `ticket_key`. A field you leave out stays
+as it is, and `null` clears it. The assignee has to be an active member of the
+group the project belongs to at the time of the change; anyone else gets 422
+with `reason` `assignee_not_assignable`. A `ticket_url` has to be an `http` or
+`https` address without a user name or password (422 `invalid_ticket_url`),
+and a `ticket_key` may not contain control characters (422
+`invalid_ticket_key`).
+A new ticket clears the last ticket check.
+
+`POST /v1/projects/{project_id}/findings/{finding_id}/ticket-status/refresh`
+asks the issue tracker for the ticket's status, with the same tracker
+credentials and outbound address checks as
+[SCA tickets](../admin-guide/ticket-integration.md). A finding without a
+ticket gets 422 with `reason` `no_ticket`. A failed check is reported in
+`ticket_check_error` and keeps the last known status. If the ticket was
+changed while the tracker answered, the answer is 409 with `reason`
+`ticket_changed` and nothing is written.
+
+### Rate limits {#rate-limits}
+
+Status, bulk and assignment changes, and the requests and decisions on
+`/v1/transition-approvals`, draw on one budget per user set by
+`SECURITY_FINDING_MUTATION_RATE_LIMIT` (default `30/minute`), whichever
+findings they name. Ticket checks of security findings and of SCA findings
+share one budget, `TICKET_STATUS_REFRESH_RATE_LIMIT`. Above the limit, the
+answer is 429.
