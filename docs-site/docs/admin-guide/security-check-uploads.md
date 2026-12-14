@@ -102,8 +102,8 @@ key a CI job holds cannot read the project's results or designate itself.
 key in the last 24 hours, for whoever can see the key.
 
 The findings these runs leave, one per problem across runs, are read through
-the [security findings API](../reference/security-findings-api.md). It is not
-enabled in this release.
+the [security findings API](../reference/security-findings-api.md). It is on by
+default; see [Turning on the findings workflow](#findings-workflow-first-boot).
 
 A download is checked against the stored SHA-256 first. A copy that fails the
 check is not sent, and the answer is 500.
@@ -399,10 +399,9 @@ it in a maintenance window:
 docker-compose exec backend python -m scripts.security_finding_initial_calc
 ```
 
-Turning the workflow off and on again later is not supported cleanly.
-Uploads received while it is off are not judged, and the first baseline run
-after it is on again compares with the current run from before, so it may
-resolve many findings at once or open drop holds.
+Decide before the first start whether to keep the workflow on: turning it
+off later and on again is not supported cleanly (see
+[Turning the workflow off](#findings-workflow-off)).
 
 ## Finding exceptions {#finding-exceptions}
 
@@ -441,10 +440,9 @@ kept too, so the record of an accepted risk stays readable.
 
 ## Remediation deadlines of findings {#finding-sla}
 
-:::caution Not enabled yet
-Deadlines are part of the findings workflow and work only with
-`SECURITY_FINDING_STATES_ENABLED`, which this release does not support turning
-on.
+:::note Switched by a setting
+Deadlines are part of the findings workflow and work while
+`SECURITY_FINDING_STATES_ENABLED` is on, which is the default.
 :::
 
 Each finding with a status gets a remediation deadline (`due_on`) from its
@@ -478,6 +476,84 @@ Two tasks on the security check worker keep the deadlines and report them:
   time, is not reported; filter the list with `sla=overdue` instead.
 
 Both do nothing while `SECURITY_FINDING_STATES_ENABLED` is off.
+
+## Running the findings workflow {#findings-workflow-operations}
+
+What the workflow guards against, and what it leaves to people, is in the
+[threat model of the findings workflow](./findings-workflow-threat-model.md).
+This section covers what it costs to run.
+
+### The judgment lock {#findings-workflow-lock}
+
+Each project and check has one judgment lock. The processing of an upload
+holds it while it judges the run, and every change that can move a finding's
+status takes it too: status and assignment changes, hold decisions, retiring
+a scan target, exceptions and baseline source changes. A person's change waits
+for it for at most 10 seconds and then answers 503 with `Retry-After`. The
+`worker-security-check` worker processes one upload at a time, so a long hold
+on the lock delays the uploads behind it.
+
+These hold the lock longest:
+
+- The first state calculation of a project and check with very many findings
+  (see [Turning on the findings workflow](#findings-workflow-first-boot)).
+- One release request resolves up to 50 holds of a check and keeps the lock
+  of that check until it ends. Uploads of the check wait meanwhile. If people
+  see 503 on hold decisions or uploads queue up behind them, release holds in
+  smaller batches.
+- An upload with many findings that change status at once.
+
+### Group rule exceptions and PostgreSQL locks {#findings-workflow-group-locks}
+
+Approving, revoking or expiring a rule exception of a group takes the
+judgment lock of every project the rule reaches, one per project and
+archived projects included, inside one transaction and one 10-second budget.
+PostgreSQL keeps these locks in a shared table whose size is
+`max_locks_per_transaction` times `max_connections` (64 and 100 by default),
+shared by every session. A rule on a group with thousands of projects below it
+can fail with `out of shared memory` and the hint to raise
+`max_locks_per_transaction`, and on a busy tree it can run out of time and
+answer 503. This release sets no limit on the size of the tree.
+
+- Ask for group rules on the lowest group that needs them, not on the root.
+- If a group rule has to cover thousands of projects, raise
+  `max_locks_per_transaction` in PostgreSQL (a restart is needed) before
+  approving it.
+- A failed expiry is retried the next day and logged as
+  `security_finding.exception_expiry.failed`; watch for it after approving a
+  wide rule.
+
+### Audit log growth {#findings-workflow-audit-growth}
+
+The workflow writes one audit log entry for each change of a finding's status,
+assignee, ticket or recorded exception, whether a run, a task or a person made
+it, and
+one for each hold opened, released, dismissed or emptied, each scan target
+retired or brought back, and each approval request closed with a hold. A bulk
+change of 200 findings writes 200 entries, and a baseline run that resolves or
+opens many findings writes one entry per finding. Values derived from others,
+such as deadlines, scan target states and "no longer detected" on a secret,
+write none.
+
+The upload limits bound the growth: 60 uploads a minute per API key or user
+(fixed, with no setting), at most 200 runs of a project waiting, and one upload
+processed at a time on the security check worker. In practice the entries
+follow the number of findings that change per run. The audit log is never
+pruned automatically; plan its size as described in
+[Audit log retention](./audit-log.md#retention).
+
+### Turning the workflow off {#findings-workflow-off}
+
+Set `SECURITY_FINDING_STATES_ENABLED=false` (`env.securityFindingStates=false`
+in Helm) and restart the backend and workers. The **Findings** view is hidden,
+the findings API answers 404, and the workflow's scheduled tasks do nothing.
+Stored statuses, holds and exceptions stay in the database, and uploads are
+still received and shown on the Status view.
+
+Turning the workflow off and on again later is not supported cleanly.
+Uploads received while it is off are not judged, and the first baseline run
+after it is on again compares with the current run from before, so it may
+resolve many findings at once or open drop holds.
 
 ## Monitoring
 

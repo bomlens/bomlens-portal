@@ -177,6 +177,12 @@ a result that disappears cannot be told apart from a result the tool stopped
 looking for. For secret detection, fetch the full history and redact the values
 in the report.
 
+A finding that a baseline run no longer reports is resolved, except when the run
+would resolve many findings of its scan target at once, the tool's version
+changed, or the run's rule list does not show that the rule was checked. Those
+resolutions wait in a [hold](../user-guide/devsecops-findings.md#holds) until a
+Group Admin releases or dismisses them.
+
 ## Who can read the keys {#key-access}
 
 A scanner that runs in the same job as the upload can read the keys of that
@@ -197,6 +203,13 @@ several images or lockfiles), give each its own `TRUSTEDOSS_SCAN_TARGET`, such
 as the folder or the image repository name. Results of one target do not
 resolve those of another. Keep the value the same from run to run, without
 build numbers, `?` or `#`.
+
+When you rename a target or stop scanning it, the old target keeps its findings
+open. A daily task retires it after `SECURITY_CHECK_TARGET_RETIRE_DAYS` (90)
+days without a baseline run, and a Group Admin can
+[retire it](../user-guide/devsecops-findings.md#retire) sooner. Retiring
+resolves nothing: the findings only that target reported wait in a hold for a
+Group Admin.
 
 ```yaml
 strategy:

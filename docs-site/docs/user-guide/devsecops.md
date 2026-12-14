@@ -23,7 +23,7 @@ Each check is in one state.
 | Stale | The last successful run is older than 30 days. |
 | Last run failed | The most recent run ended in a failure. |
 | No runs | Nothing has arrived. |
-| Not applicable | A team admin declared that the check does not apply. |
+| Not applicable | A Group Admin declared that the check does not apply. |
 
 A check with no run, or one that does not apply, shows no finding counts. Zero
 means a run found nothing. Where a baseline run exists, the counts add up the
@@ -31,6 +31,10 @@ current baseline run of each tool and scan target. Otherwise they are the counts
 of the last run.
 
 Open a row to see the last five runs, results by rule and links to the CI runs.
+Where finding statuses are enabled, the row also lists the check's scan
+targets with their current baseline run. A Group Admin can
+[retire](devsecops-findings.md#retire) a target that nothing scans any more
+from there.
 
 ### Maturity level {#maturity}
 
@@ -47,7 +51,7 @@ is uploaded from pre-commit.
 
 ## Declare a check not applicable {#not-applicable}
 
-A team admin or higher can declare SAST, container, IaC or DAST not applicable:
+A Group Admin can declare SAST, container, IaC or DAST not applicable:
 open the row, select **Declare not applicable** and give a reason. Secret
 detection and SCA apply to every project and cannot be declared. The tab shows
 who declared it, when and why. Withdrawing a declaration also needs a reason.
@@ -82,16 +86,23 @@ items across every project are on the
 ## Baseline upload keys {#baseline-keys}
 
 Only uploads made with a designated key count as evidence that a result was
-resolved. A team admin or higher designates a key per check and confirms that the
-jobs using it:
+resolved. A Group Admin designates a key per check and confirms that the jobs
+using it:
 
 1. Run on the default branch only.
 2. Scan the whole repository or scan target, not a diff.
 3. Build the SARIF without a severity filter or ignore settings.
 
-Choose a service account key or a key issued by a team admin, and keep it in a
+Choose a service account key or a key issued by a Group Admin, and keep it in a
 place only default branch jobs can read, such as a GitHub environment secret or a
 GitLab protected variable.
+
+A baseline run does not always resolve what it no longer reports. When it would
+resolve many findings at once, when the tool's version changed, or when its rule
+list does not show that a rule was checked, the resolutions wait in a
+[hold](devsecops-findings.md#holds) for a Group Admin. The person who designated
+the key and the person who made it cannot release the holds of its runs, so the
+project needs another Group Admin to decide them.
 
 To rotate a key, select **Replace** on the designation and pick the new key. To
 stop a key from counting, select **Revoke** and give a reason. Earlier runs keep

@@ -39,7 +39,7 @@ an icon and a label, so the state can be read without colour:
 | Stale | There was such a run, but the last one is older than the period. Stale still counts toward maturity. |
 | Last run failed | The most recent run failed processing or the tool did not finish, and nothing succeeded after it. |
 | No runs | Nothing has arrived for this check. |
-| Not applicable | A team admin declared that the check does not apply, with a reason. |
+| Not applicable | A Group Admin declared that the check does not apply, with a reason. |
 
 The **Maturity** column shows the project's level, and how many checks were
 declared not applicable on the way there. **Last success** is the newest
