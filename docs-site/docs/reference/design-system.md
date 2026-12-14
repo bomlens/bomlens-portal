@@ -456,6 +456,12 @@ Tokens say which colour and size exist; these rules say how a screen uses them. 
 
 14. **Motion stays near 150 ms**, hover changes the background colour only, and `prefers-reduced-motion` removes animation (see [Micro-interaction guide](#micro-interaction-guide)). Keyboard shortcuts are shown as key caps next to the action they trigger.
 
+### How the rules are checked {#how-the-rules-are-checked}
+
+- `tests/unit/design/numberCards.test.ts` parses every component and fails on a number card, reported as `file:line` with the component name. It defines a card by structure (a bordered box whose main content is one number), not by component name. Cards that predate the rule are listed in `numberCardAllowlist.ts` with the change that removes each; an entry whose card is gone fails too, so the list only shrinks.
+- `npm run token:lint` applies the design rules in `scripts/design-lint-rules.mjs`: no arbitrary font size, weights 400 and 600 only, the brand accent only in its allowed uses, no bare risk colour as text, no thick left border, no arbitrary shadow or radius. Each rule is marked as shared with BomLens or portal-specific. Existing violations are budgeted per file and rule in `scripts/design-lint-baseline.json`, which can only go down.
+- `tests/unit/design/colorAlphaModifier.test.ts` compiles every slashed theme colour class in `src/` (`bg-brand/40`) and fails on one that produces no rule, which is how a colour that cannot take an opacity used to render as nothing.
+
 ## Component conventions
 
 Every screen builds on `@primer/react` through the shared components in `apps/frontend/src/components/primer/`. A shared component keeps the vocabulary the screens already use (`Button` takes `variant` and `size`, a dialog takes `open` and `onOpenChange`) and maps it to Primer, so a screen imports from one place and never reaches into Primer's styles. Colour comes only from the tokens above; `src/primer.css` connects Primer's variables to them.

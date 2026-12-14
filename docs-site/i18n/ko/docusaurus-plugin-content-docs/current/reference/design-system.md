@@ -458,6 +458,12 @@ focus-visible:ring-offset-2
 
 14. **움직임은 150 ms 안팎으로 둡니다.** hover는 바탕색만 바꾸고, `prefers-reduced-motion`이 켜져 있으면 애니메이션을 없앱니다([마이크로인터랙션 가이드](#마이크로인터랙션-가이드) 참고). 키보드 단축키는 그 단축키가 실행하는 동작 옆에 키캡으로 보입니다.
 
+### 규칙을 확인하는 방법 {#how-the-rules-are-checked}
+
+- `tests/unit/design/numberCards.test.ts`는 모든 컴포넌트를 구문 분석해 숫자 카드를 찾으면 `file:line`과 컴포넌트 이름을 보이며 실패합니다. 카드는 컴포넌트 이름이 아니라 구조(주된 내용이 숫자 하나인 테두리 상자)로 판별합니다. 이 규칙보다 먼저 있던 카드는 `numberCardAllowlist.ts`에 그 카드를 없앨 변경과 함께 적어 둡니다. 카드가 사라졌는데 항목이 남아 있어도 실패하므로 목록은 줄어들기만 합니다.
+- `npm run token:lint`는 `scripts/design-lint-rules.mjs`의 디자인 규칙을 적용합니다. 임의 글자 크기 금지, 굵기 400과 600만 사용, 정해진 자리에서만 브랜드 강조색 사용, risk 색을 글자 색으로 그대로 쓰지 않기, 굵은 왼쪽 테두리 금지, 임의 그림자와 radius 금지입니다. 규칙마다 BomLens와 같은 규칙인지 포털 규칙인지 표시합니다. 지금 있는 위반은 `scripts/design-lint-baseline.json`에 파일과 규칙별 허용 건수로 기록하고, 이 건수는 줄어들기만 합니다.
+- `tests/unit/design/colorAlphaModifier.test.ts`는 `src/`에서 쓰는 투명도 붙은 테마 색 클래스(`bg-brand/40`)를 모두 컴파일해, 규칙이 만들어지지 않는 클래스가 있으면 실패합니다. 투명도를 받을 수 없는 색에 투명도를 붙인 요소가 아무것도 그리지 않던 결함을 막습니다.
+
 ## 컴포넌트 규약
 
 모든 화면은 `apps/frontend/src/components/primer/`의 공용 컴포넌트를 거쳐 `@primer/react` 위에 만듭니다. 공용 컴포넌트는 화면이 이미 쓰던 어휘(`Button`의 `variant`와 `size`, 대화상자의 `open`과 `onOpenChange`)를 그대로 두고 Primer에 대응시킵니다. 그래서 화면은 한 곳에서만 import하고 Primer의 스타일에 직접 손대지 않습니다. 색은 위 토큰에서만 가져오며, `src/primer.css`가 Primer의 변수를 토큰에 연결합니다.
