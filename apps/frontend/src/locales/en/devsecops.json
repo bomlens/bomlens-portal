@@ -1,5 +1,5 @@
 {
-  "view": { "label": "DevSecOps view", "posture": "Status", "ci": "CI integration", "evidence": "Evidence" },
+  "view": { "label": "DevSecOps view", "posture": "Status", "findings": "Findings", "ci": "CI integration", "evidence": "Evidence" },
   "load_failed": "Could not load the security checks.",
   "reported_note": "Results, commits and run times are the values CI reported. The last run is ordered by the time the portal received it.",
   "processing_note": "An upload is still being processed. This view updates when it ends.",
@@ -353,6 +353,193 @@
       "rematched": "Last matched again",
       "analyzed": "Last finding status change",
       "never": "None yet"
+    }
+  },
+  "findings": {
+    "intro": "Findings of the security checks, one row per problem however many runs reported it. Findings only baseline runs saw have a status; the rest are listed separately below.",
+    "load_failed": "Could not load the findings.",
+    "status_none": "No status",
+    "pr_only_label": "Reported only outside baseline runs",
+    "unavailable": {
+      "title": "Findings are not available on this server",
+      "text": "Finding statuses are turned off on this server (SECURITY_FINDING_STATES_ENABLED). The status view and the CI integration still show every upload."
+    },
+    "secondary": {
+      "text": "{{count}} findings of {{checks}} uploads are folded away: the portal's own scan is the baseline source of these checks, so their uploaded findings get no status here. The portal's own findings are on the Vulnerabilities tab.",
+      "show": "Show them",
+      "hide": "Fold them again"
+    },
+    "filters": {
+      "label": "Filter the findings",
+      "check": "Check",
+      "status": "Status",
+      "severity": "Severity",
+      "assignee": "Assignee",
+      "anyone": "Anyone",
+      "me": "Me",
+      "nobody": "Nobody",
+      "sort": "Sort by"
+    },
+    "sort": {
+      "severity": "Severity",
+      "last_seen": "Last seen",
+      "first_seen": "First seen"
+    },
+    "table": {
+      "caption": "Security findings",
+      "select_all": "Select every finding on the list",
+      "select": "Select",
+      "select_row": "Select {{rule}}",
+      "severity": "Severity",
+      "rule": "Rule",
+      "check": "Check",
+      "location": "Location",
+      "status": "Status",
+      "assignee": "Assignee",
+      "last_seen": "Last seen",
+      "secret": "Secret",
+      "secondary": "Secondary source"
+    },
+    "empty": {
+      "none": "No findings yet. A finding appears here once a baseline run reports it.",
+      "filtered": "No finding matches these filters."
+    },
+    "pr_only": {
+      "title": "Findings only pull request runs reported",
+      "text": "No baseline run has reported these, so they have no status and nothing to resolve. They leave this list when a pull request is merged and a baseline run reports them, or when retention removes their runs.",
+      "empty": "No finding was reported only outside baseline runs."
+    },
+    "drawer": {
+      "loading": "Loading the finding",
+      "load_failed": "Could not load the finding.",
+      "secret": "This is a secret. The portal keeps the rule, the location and the commit only, never the matched value.",
+      "secret_gone": "No scan target reports it any more, but the credential still has to be revoked.",
+      "secondary": "This finding belongs to the secondary source of its check, so its status is not changed here.",
+      "location": "Location",
+      "vulnerability": "Vulnerability",
+      "tool": "Tool",
+      "baseline_source": "Baseline source",
+      "first_seen": "First seen",
+      "last_seen": "Last seen",
+      "first_detected": "Entered the workflow",
+      "resolved": "Resolved",
+      "reopened": "Reopened",
+      "reopened_count": "{{count}} times",
+      "revoked": "Revocation confirmed",
+      "justification": "Reason",
+      "units": "State in each scan target",
+      "root_target": "whole repository",
+      "retired": "retired",
+      "occurrences": "Runs that reported it ({{shown}} of {{total}})",
+      "no_occurrences": "Retention has removed the runs that reported it.",
+      "none": "None",
+      "reload": "Load the finding again"
+    },
+    "baseline_source": {
+      "sarif_upload": "SARIF uploads",
+      "self_scan": "The portal's own scan"
+    },
+    "resolution": {
+      "general": "A baseline run no longer reported it",
+      "tool_version_changed": "Resolved after a tool version change",
+      "rules_listing_hold": "Released by a Group Admin (rule list)",
+      "drop_hold": "Released by a Group Admin (sudden drop)",
+      "unit_retired_hold": "Released by a Group Admin (retired scan target)",
+      "initial_calc": "Resolved by the first state calculation",
+      "superseded": "Replaced by a newer finding"
+    },
+    "unit_state": {
+      "present": "Reported",
+      "absent": "Not reported",
+      "held": "Resolution held"
+    },
+    "hold_reason": {
+      "rules_listing": "the run's rule list does not say the rule was checked",
+      "tool_version_changed": "the tool version changed",
+      "drop": "many findings disappeared at once",
+      "unit_retired": "the scan target was retired",
+      "initial_calc": "the first state calculation could not decide"
+    },
+    "status_form": {
+      "title": "Status",
+      "secondary": "The check takes its baseline from the portal's own scan, so the status of its uploaded findings is not changed here.",
+      "none": "This finding has no status yet: the first state calculation of its check has not run.",
+      "none_pr_only": "This finding has no status: no baseline run has reported it.",
+      "approval_requested": "The organization's policy needs a second person for {{status}}. A request was sent to the Group Admins; the finding stays as it is until one of them approves.",
+      "approval_link": "Open the approval queue",
+      "read_only": "You can read this finding but not change it.",
+      "no_targets": "The workflow allows no change from this status.",
+      "targets": "Change the status to",
+      "revocation_note": "How the credential was revoked",
+      "justification": "Reason",
+      "justification_required": "Write at least {{count}} characters.",
+      "justification_optional": "Optional. It is kept with the finding and in the audit log.",
+      "no_secret_value": "Do not paste the secret itself.",
+      "revocation_confirm": "I confirm the credential was revoked. Removing it from the code does not make it safe.",
+      "submit": "Change the status",
+      "failed": "Could not change the status."
+    },
+    "assignment": {
+      "title": "Assignee and ticket",
+      "assignee": "Assignee",
+      "unassigned": "Nobody",
+      "unnamed": "Unnamed member",
+      "ticket_key": "Ticket key",
+      "ticket_url": "Ticket link",
+      "save": "Save",
+      "refresh": "Check the ticket",
+      "ticket_link": "Ticket",
+      "ticket_resolved": "Resolved in the tracker ({{status}})",
+      "ticket_open": "Open in the tracker ({{status}})",
+      "checked": "Checked",
+      "check_failed": "The last ticket check got no answer from the tracker; the last known status is shown.",
+      "failed": "Could not save the assignee and ticket.",
+      "refresh_failed": "Could not check the ticket."
+    },
+    "bulk": {
+      "selected": "{{count}} selected",
+      "target": "New status",
+      "choose": "Choose a status",
+      "revocation_confirm": "I confirm the credentials of the selected secrets were revoked.",
+      "submit": "Apply",
+      "clear": "Clear the selection",
+      "over_limit": "Select at most {{count}} findings at once.",
+      "failed": "Could not change the findings.",
+      "result": "{{succeeded}} of {{total}} findings moved to {{status}}.",
+      "dismiss": "Dismiss",
+      "error": {
+        "not_found": "not found in this project",
+        "forbidden": "your role does not allow this change",
+        "no_status": "has no status",
+        "invalid_transition": "the workflow does not allow this change from its status",
+        "revocation_required": "a secret needs the revocation confirmation and a note",
+        "justification_required": "needs a reason of at least 10 characters",
+        "secondary_source": "belongs to the secondary source",
+        "status_changed": "its status changed meanwhile",
+        "other": "refused"
+      }
+    },
+    "errors": {
+      "disabled": "Finding statuses are turned off on this server.",
+      "busy": "An upload of this check is being processed. Try again in a few seconds.",
+      "busy_after": "An upload of this check is being processed. Try again in {{count}} seconds.",
+      "rate_limited": "Too many changes in a short time. Wait a minute and try again.",
+      "rate_limited_after": "Too many changes in a short time. Try again in {{count}} seconds.",
+      "secondary_source": "This check takes its baseline from the portal's own scan, so the status of its uploaded findings is not changed here.",
+      "status_changed": "Someone or an upload changed this finding meanwhile. Load it again and decide on the current status.",
+      "no_status": "This finding has no status, so it cannot be changed.",
+      "approval_required": "This status needs a second person. Change the findings one at a time to send a request for each.",
+      "already_open": "A request for this finding is already waiting for a decision.",
+      "revocation_required": "A secret is fixed once its credential is revoked: confirm the revocation and say how it was done (at least 10 characters).",
+      "justification_required": "This status needs a reason of at least 10 characters.",
+      "invalid_transition": "The workflow does not allow this change from the finding's current status.",
+      "assignee_not_assignable": "That person is not an active member of the project's group.",
+      "invalid_ticket_url": "The ticket link has to be an http or https address without a user name or password.",
+      "invalid_ticket_key": "The ticket key may not contain control characters.",
+      "no_ticket": "This finding has no ticket link to check.",
+      "ticket_changed": "The ticket changed while the tracker was asked. Check again.",
+      "archived": "The project is archived, so its findings cannot be changed.",
+      "forbidden": "Your role on this project does not allow this change."
     }
   }
 }

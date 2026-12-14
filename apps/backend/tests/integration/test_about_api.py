@@ -96,6 +96,21 @@ async def test_about_returns_identity_and_documents(client: AsyncClient) -> None
     assert ids == [doc.id for doc in NOTICE_DOCUMENTS]
 
 
+@pytest.mark.parametrize(("value", "expected"), [("true", True), ("false", False)])
+async def test_about_reports_the_findings_flag_at_request_time(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, value: str, expected: bool
+) -> None:
+    """The SPA offers the DevSecOps Findings view from this key. It is read per
+    request, so changing the variable changes the next answer without a restart."""
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", value)
+    first = (await client.get("/v1/about")).json()["features"]
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "false" if expected else "true")
+    second = (await client.get("/v1/about")).json()["features"]
+
+    assert first["security_finding_states"] is expected
+    assert second["security_finding_states"] is (not expected)
+
+
 async def test_about_document_list_carries_sizes(client: AsyncClient) -> None:
     """Sizes are real in a complete deployment — a null would mean a missing file."""
     response = await client.get("/v1/about")

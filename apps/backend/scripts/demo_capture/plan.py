@@ -607,6 +607,13 @@ EXCLUDED: Mapping[str, str] = {
         "Filtered CSV export; filters are a later PR."
     ),
     "/v1/inventory/components/export.csv": "Filtered CSV export; filters are a later PR.",
+    "/v1/projects/{project_id}/findings": (
+        "Findings are off on the capture server; /v1/about says so and the tab "
+        "hides the Findings view without asking the list."
+    ),
+    "/v1/projects/{project_id}/findings/{finding_id}": (
+        "Findings are off on the capture server, so the list offers no finding to open."
+    ),
     "/v1/projects/{project_id}/security-checks/upload-keys": (
         "Upload keys belong to the CI set-up view, which the read-only demo does not offer."
     ),

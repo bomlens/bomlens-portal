@@ -1,0 +1,648 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 BomLens Portal contributors
+import { Select } from "@primer/react";
+import { ChevronDownIcon, ChevronRightIcon } from "@primer/octicons-react";
+import { useId, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { useSearchParams } from "react-router-dom";
+import { Virtuoso } from "react-virtuoso";
+
+import RelativeTime from "@/components/RelativeTime";
+import { Button } from "@/components/primer/Button";
+import { Checkbox } from "@/components/primer/Checkbox";
+import { MultiSelect } from "@/components/primer/multi-select";
+import { Notice } from "@/components/primer/Notice";
+import { Skeleton } from "@/components/primer/Skeleton";
+import { VIRTUOSO_TABLE_BODY } from "@/components/primer/virtuoso-table-body";
+import { SeverityBadge } from "@/features/projects/components/SeverityBadge";
+import { VulnerabilityStatusBadge } from "@/features/projects/components/VulnerabilityStatusBadge";
+
+import { FindingDrawer } from "./FindingDrawer";
+import { findingErrorMessage } from "./findingErrors";
+import {
+  DEFAULT_FILTERS,
+  FINDING_PARAM,
+  isFindingsDisabled,
+  useFindings,
+  type FindingFilters,
+  type FindingsAvailability,
+  type SecurityFindingItem,
+  type SecurityFindingPage,
+} from "./findingsApi";
+import { FindingsBulkBar } from "./FindingsBulkBar";
+import {
+  FINDING_SEVERITIES,
+  FINDING_SORTS,
+  STATUS_FILTER_VALUES,
+  type FindingSeverity,
+  type FindingSort,
+  type FindingStatusFilter,
+} from "./findingsVocabulary";
+import { CHECK_TYPES, type CheckType } from "./vocabulary";
+
+/**
+ * The "Findings" sub view of the DevSecOps tab (D2-4, unit 2a-14a).
+ *
+ * The list holds the findings baseline runs have seen; the findings only
+ * pull request and other non-baseline runs reported sit in their own section
+ * below it, outside the workflow. SCA and container findings of the secondary
+ * source are folded away, and a banner says how many and offers to show them.
+ *
+ * Later units add here: the hold panel and the "no baseline key" banner
+ * (2a-14b, from `baseline_key_missing_check_types` and the holds endpoint),
+ * and the exception drawer (2a-14c).
+ */
+export function FindingsView({
+  projectId,
+  canWrite,
+  availability,
+}: {
+  projectId: string;
+  canWrite: boolean;
+  /** What `/v1/about` said; the list is asked only when it may answer. */
+  availability: FindingsAvailability;
+}) {
+  const { t } = useTranslation("devsecops");
+  const [params, setParams] = useSearchParams();
+  const [filters, setFilters] = useState<FindingFilters>(DEFAULT_FILTERS);
+  const [selected, setSelected] = useState<Map<string, SecurityFindingItem>>(
+    () => new Map(),
+  );
+  const [prOpen, setPrOpen] = useState(false);
+  const askable = availability === "on" || availability === "unknown";
+  const findings = useFindings(projectId, filters, askable);
+  const openId = params.get(FINDING_PARAM);
+
+  function setOpen(id: string | null) {
+    setParams(
+      (prev) => {
+        const merged = new URLSearchParams(prev);
+        if (id) merged.set(FINDING_PARAM, id);
+        else merged.delete(FINDING_PARAM);
+        return merged;
+      },
+      { replace: false },
+    );
+  }
+
+  function update(patch: Partial<FindingFilters>) {
+    setFilters((prev) => ({ ...prev, ...patch }));
+    setSelected(new Map());
+  }
+
+  const firstPage = findings.data?.pages[0];
+
+  if (availability === "pending") {
+    return (
+      <div className="space-y-2" aria-busy="true" data-testid="findings-pending">
+        <Skeleton className="h-10 w-full" />
+        <Skeleton className="h-40 w-full" />
+      </div>
+    );
+  }
+  if (
+    availability === "off" ||
+    (findings.isError && isFindingsDisabled(findings.error))
+  ) {
+    return (
+      <Notice data-testid="findings-unavailable">
+        <span className="block font-medium">
+          {t("findings.unavailable.title")}
+        </span>
+        <span className="block">{t("findings.unavailable.text")}</span>
+      </Notice>
+    );
+  }
+
+  return (
+    <div className="space-y-4" data-testid="devsecops-findings">
+      <p className="text-xs text-muted-foreground">{t("findings.intro")}</p>
+      {firstPage ? (
+        <SecondaryBanner
+          page={firstPage}
+          shown={filters.include_secondary}
+          onToggle={() =>
+            update({ include_secondary: !filters.include_secondary })
+          }
+        />
+      ) : null}
+      <Filters filters={filters} onChange={update} />
+      {canWrite ? (
+        <FindingsBulkBar
+          projectId={projectId}
+          selected={[...selected.values()]}
+          onClear={() => setSelected(new Map())}
+        />
+      ) : null}
+      <FindingsTable
+        query={findings}
+        label={t("findings.table.caption")}
+        testId="findings-table"
+        emptyKey={
+          filtersAreDefault(filters)
+            ? "findings.empty.none"
+            : "findings.empty.filtered"
+        }
+        selection={
+          canWrite
+            ? {
+                selected,
+                onToggle: (item) =>
+                  setSelected((prev) => {
+                    const next = new Map(prev);
+                    if (next.has(item.id)) next.delete(item.id);
+                    else next.set(item.id, item);
+                    return next;
+                  }),
+                onToggleAll: (items) =>
+                  setSelected((prev) =>
+                    items.every((item) => prev.has(item.id))
+                      ? new Map()
+                      : new Map(items.map((item) => [item.id, item])),
+                  ),
+              }
+            : null
+        }
+        onOpen={setOpen}
+      />
+      <section
+        className="rounded-md border bg-card"
+        data-testid="findings-pr-only"
+      >
+        <button
+          type="button"
+          className="flex w-full items-center gap-2 px-4 py-2 text-left text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          aria-expanded={prOpen}
+          onClick={() => setPrOpen((open) => !open)}
+          data-testid="findings-pr-only-toggle"
+        >
+          {prOpen ? (
+            <ChevronDownIcon size={16} />
+          ) : (
+            <ChevronRightIcon size={16} />
+          )}
+          {t("findings.pr_only.title")}
+        </button>
+        {prOpen ? (
+          <div className="space-y-2 px-4 pb-4">
+            <p className="text-xs text-muted-foreground">
+              {t("findings.pr_only.text")}
+            </p>
+            <PrOnlyList
+              projectId={projectId}
+              filters={filters}
+              onOpen={setOpen}
+            />
+          </div>
+        ) : null}
+      </section>
+      <FindingDrawer
+        projectId={projectId}
+        findingId={openId}
+        canWrite={canWrite}
+        onClose={() => setOpen(null)}
+      />
+    </div>
+  );
+}
+
+function filtersAreDefault(filters: FindingFilters): boolean {
+  return (
+    filters.check_type.length === 0 &&
+    filters.status.length === 0 &&
+    filters.severity.length === 0 &&
+    filters.assignee === null
+  );
+}
+
+function PrOnlyList({
+  projectId,
+  filters,
+  onOpen,
+}: {
+  projectId: string;
+  filters: FindingFilters;
+  onOpen: (id: string) => void;
+}) {
+  const { t } = useTranslation("devsecops");
+  // The status filter does not apply: these findings have no status.
+  const query = useFindings(projectId, {
+    ...filters,
+    status: [],
+    pr_only: true,
+  });
+  return (
+    <FindingsTable
+      query={query}
+      label={t("findings.pr_only.title")}
+      testId="findings-pr-only-table"
+      emptyKey="findings.pr_only.empty"
+      selection={null}
+      onOpen={onOpen}
+    />
+  );
+}
+
+function SecondaryBanner({
+  page,
+  shown,
+  onToggle,
+}: {
+  page: SecurityFindingPage;
+  shown: boolean;
+  onToggle: () => void;
+}) {
+  const { t } = useTranslation("devsecops");
+  const folded = page.baseline_sources.filter(
+    (source) =>
+      source.baseline_source === "self_scan" && source.secondary_total > 0,
+  );
+  if (folded.length === 0) return null;
+  const total = folded.reduce((sum, source) => sum + source.secondary_total, 0);
+  return (
+    <Notice data-testid="findings-secondary-banner" data-total={total}>
+      <span className="block">
+        {t("findings.secondary.text", {
+          count: total,
+          checks: folded
+            .map((source) => t(`check.${source.check_type}`))
+            .join(", "),
+        })}
+      </span>
+      <Button
+        type="button"
+        size="sm"
+        variant="link"
+        onClick={onToggle}
+        aria-pressed={shown}
+        data-testid="findings-secondary-toggle"
+      >
+        {shown ? t("findings.secondary.hide") : t("findings.secondary.show")}
+      </Button>
+    </Notice>
+  );
+}
+
+function Filters({
+  filters,
+  onChange,
+}: {
+  filters: FindingFilters;
+  onChange: (patch: Partial<FindingFilters>) => void;
+}) {
+  const { t } = useTranslation("devsecops");
+  const assigneeId = useId();
+  const sortId = useId();
+  return (
+    <div
+      className="flex flex-wrap items-end gap-3"
+      role="group"
+      aria-label={t("findings.filters.label")}
+      data-testid="findings-filters"
+    >
+      <FilterField label={t("findings.filters.check")}>
+        <MultiSelect
+          label={t("findings.filters.check")}
+          testId="findings-filter-check"
+          options={CHECK_TYPES.map((value) => ({
+            value,
+            label: t(`check.${value}`),
+          }))}
+          selected={filters.check_type}
+          onChange={(next) => onChange({ check_type: next as CheckType[] })}
+        />
+      </FilterField>
+      <FilterField label={t("findings.filters.status")}>
+        <MultiSelect
+          label={t("findings.filters.status")}
+          testId="findings-filter-status"
+          options={STATUS_FILTER_VALUES.map((value) => ({
+            value,
+            label:
+              value === "none"
+                ? t("findings.status_none")
+                : t(`project_detail:vulnerabilities.status.${value}`),
+          }))}
+          selected={filters.status}
+          onChange={(next) =>
+            onChange({ status: next as FindingStatusFilter[] })
+          }
+        />
+      </FilterField>
+      <FilterField label={t("findings.filters.severity")}>
+        <MultiSelect
+          label={t("findings.filters.severity")}
+          testId="findings-filter-severity"
+          options={FINDING_SEVERITIES.map((value) => ({
+            value,
+            label: t(`project_detail:severity.${value}`),
+          }))}
+          selected={filters.severity}
+          onChange={(next) => onChange({ severity: next as FindingSeverity[] })}
+        />
+      </FilterField>
+      <div className="space-y-1">
+        <label
+          htmlFor={assigneeId}
+          className="block text-xs font-medium text-muted-foreground"
+        >
+          {t("findings.filters.assignee")}
+        </label>
+        <Select
+          id={assigneeId}
+          size="small"
+          value={filters.assignee ?? ""}
+          onChange={(event) =>
+            onChange({
+              assignee:
+                event.target.value === "me" || event.target.value === "none"
+                  ? event.target.value
+                  : null,
+            })
+          }
+          data-testid="findings-filter-assignee"
+        >
+          <Select.Option value="">{t("findings.filters.anyone")}</Select.Option>
+          <Select.Option value="me">{t("findings.filters.me")}</Select.Option>
+          <Select.Option value="none">
+            {t("findings.filters.nobody")}
+          </Select.Option>
+        </Select>
+      </div>
+      <div className="space-y-1">
+        <label
+          htmlFor={sortId}
+          className="block text-xs font-medium text-muted-foreground"
+        >
+          {t("findings.filters.sort")}
+        </label>
+        <Select
+          id={sortId}
+          size="small"
+          value={filters.sort}
+          onChange={(event) =>
+            onChange({ sort: event.target.value as FindingSort })
+          }
+          data-testid="findings-sort"
+        >
+          {FINDING_SORTS.map((value) => (
+            <Select.Option key={value} value={value}>
+              {t(`findings.sort.${value}`)}
+            </Select.Option>
+          ))}
+        </Select>
+      </div>
+    </div>
+  );
+}
+
+function FilterField({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="space-y-1">
+      <span
+        className="block text-xs font-medium text-muted-foreground"
+        aria-hidden
+      >
+        {label}
+      </span>
+      {children}
+    </div>
+  );
+}
+
+interface Selection {
+  selected: Map<string, SecurityFindingItem>;
+  onToggle: (item: SecurityFindingItem) => void;
+  onToggleAll: (items: SecurityFindingItem[]) => void;
+}
+
+/** A finding the bulk change can name: in the workflow, of the baseline source. */
+function selectable(item: SecurityFindingItem): boolean {
+  return item.status !== null && !item.secondary_source;
+}
+
+function FindingsTable({
+  query,
+  label,
+  testId,
+  emptyKey,
+  selection,
+  onOpen,
+}: {
+  query: ReturnType<typeof useFindings>;
+  label: string;
+  testId: string;
+  emptyKey: string;
+  selection: Selection | null;
+  onOpen: (id: string) => void;
+}) {
+  const { t } = useTranslation("devsecops");
+  const items = useMemo(
+    () => query.data?.pages.flatMap((page) => page.items) ?? [],
+    [query.data],
+  );
+  const choosable = items.filter(selectable);
+
+  if (query.isLoading) {
+    return (
+      <div
+        className="space-y-2"
+        aria-busy="true"
+        data-testid={`${testId}-loading`}
+      >
+        <Skeleton className="h-10 w-full" />
+        <Skeleton className="h-10 w-full" />
+        <Skeleton className="h-10 w-full" />
+      </div>
+    );
+  }
+  if (query.isError) {
+    return (
+      <Notice tone="error" data-testid={`${testId}-error`}>
+        {findingErrorMessage(query.error, t, "findings.load_failed")}
+      </Notice>
+    );
+  }
+  if (items.length === 0) {
+    return (
+      <p
+        className="rounded-md border bg-card p-4 text-sm text-muted-foreground"
+        data-testid={`${testId}-empty`}
+      >
+        {t(emptyKey)}
+      </p>
+    );
+  }
+  const allChosen =
+    selection != null &&
+    choosable.length > 0 &&
+    choosable.every((item) => selection.selected.has(item.id));
+  return (
+    <div
+      className="overflow-x-auto rounded-md border bg-card"
+      role="table"
+      aria-label={label}
+      data-testid={testId}
+      data-loaded={items.length}
+    >
+      <div className="min-w-[960px]">
+        <div
+          className="flex items-center gap-3 border-b bg-muted/30 px-3 text-xs font-semibold text-muted-foreground"
+          style={{ height: "32px" }}
+          role="row"
+          aria-rowindex={1}
+        >
+          <span className="w-6" role="columnheader">
+            {selection ? (
+              <Checkbox
+                checked={allChosen}
+                disabled={choosable.length === 0}
+                onChange={() => selection.onToggleAll(choosable)}
+                aria-label={t("findings.table.select_all")}
+                data-testid={`${testId}-select-all`}
+              />
+            ) : (
+              <span className="sr-only">{t("findings.table.select")}</span>
+            )}
+          </span>
+          <span className="w-28" role="columnheader">
+            {t("findings.table.severity")}
+          </span>
+          <span className="flex-1" role="columnheader">
+            {t("findings.table.rule")}
+          </span>
+          <span className="w-28" role="columnheader">
+            {t("findings.table.check")}
+          </span>
+          <span className="w-56" role="columnheader">
+            {t("findings.table.location")}
+          </span>
+          <span className="w-32" role="columnheader">
+            {t("findings.table.status")}
+          </span>
+          <span className="w-32" role="columnheader">
+            {t("findings.table.assignee")}
+          </span>
+          <span className="w-28" role="columnheader">
+            {t("findings.table.last_seen")}
+          </span>
+        </div>
+        <Virtuoso
+          components={VIRTUOSO_TABLE_BODY}
+          data={items}
+          style={{
+            height: `min(${Math.max(items.length, 1) * 40}px, calc(100vh - 360px))`,
+          }}
+          endReached={() => {
+            if (query.hasNextPage && !query.isFetchingNextPage) {
+              void query.fetchNextPage();
+            }
+          }}
+          itemContent={(index, item) => (
+            <FindingRow
+              item={item}
+              rowIndex={index}
+              selection={selection}
+              onOpen={() => onOpen(item.id)}
+            />
+          )}
+        />
+      </div>
+      {query.isFetchingNextPage ? <Skeleton className="m-2 h-8" /> : null}
+    </div>
+  );
+}
+
+function FindingRow({
+  item,
+  rowIndex,
+  selection,
+  onOpen,
+}: {
+  item: SecurityFindingItem;
+  rowIndex: number;
+  selection: Selection | null;
+  onOpen: () => void;
+}) {
+  const { t } = useTranslation("devsecops");
+  const location = item.location_uri
+    ? `${item.location_uri}${item.start_line ? `:${item.start_line}` : ""}`
+    : (item.package_purl ?? "");
+  return (
+    <div
+      role="row"
+      aria-rowindex={rowIndex + 2}
+      className="flex items-center gap-3 border-b px-3 text-sm hover:bg-muted/50"
+      style={{ height: "var(--table-row)" }}
+      data-testid="finding-row"
+      data-finding-id={item.id}
+      data-status={item.status ?? "none"}
+      data-severity={item.severity}
+      data-check={item.check_type}
+    >
+      <span className="w-6" role="cell">
+        {selection && selectable(item) ? (
+          <Checkbox
+            checked={selection.selected.has(item.id)}
+            onChange={() => selection.onToggle(item)}
+            aria-label={t("findings.table.select_row", { rule: item.rule_id })}
+            data-testid="finding-row-select"
+          />
+        ) : null}
+      </span>
+      <span className="w-28" role="cell">
+        <SeverityBadge severity={item.severity} />
+      </span>
+      <span className="flex-1 truncate" role="cell">
+        <button
+          type="button"
+          onClick={onOpen}
+          title={item.rule_id}
+          className="max-w-full truncate rounded-sm text-left font-mono text-xs hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
+          data-testid="finding-row-open"
+        >
+          {item.rule_id}
+        </button>
+        {item.secret ? (
+          <span className="ml-2 text-xs text-muted-foreground">
+            {t("findings.table.secret")}
+          </span>
+        ) : null}
+      </span>
+      <span className="w-28 truncate text-xs" role="cell">
+        {t(`check.${item.check_type}`)}
+      </span>
+      <span
+        className="w-56 truncate font-mono text-xs"
+        role="cell"
+        title={location}
+      >
+        {location}
+      </span>
+      <span className="w-32" role="cell">
+        {item.status ? (
+          <VulnerabilityStatusBadge status={item.status} />
+        ) : (
+          <span className="text-xs text-muted-foreground">
+            {item.secondary_source
+              ? t("findings.table.secondary")
+              : t("findings.status_none")}
+          </span>
+        )}
+      </span>
+      <span className="w-32 truncate text-xs" role="cell">
+        {item.assignee_display_name ??
+          (item.assignee_user_id ? t("findings.assignment.unnamed") : "")}
+      </span>
+      <span className="w-28 text-xs" role="cell">
+        <RelativeTime value={item.last_seen_at} />
+      </span>
+    </div>
+  );
+}

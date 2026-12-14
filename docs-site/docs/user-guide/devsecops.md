@@ -7,7 +7,9 @@ description: Read the state of six security checks on a project, set up CI uploa
 
 The **DevSecOps** tab of a project shows which security checks run for it: secret
 detection, SAST, SCA, container, IaC and DAST. It has three views: Status, CI
-integration and Evidence. CI uploads each tool's result as
+integration and Evidence. Where finding statuses are enabled, a fourth view,
+Findings, lists what the checks found (see
+[DevSecOps findings](devsecops-findings.md)). CI uploads each tool's result as
 SARIF, and the portal records its own SCA and container scans. Results, commits
 and run times are the values CI reported.
 

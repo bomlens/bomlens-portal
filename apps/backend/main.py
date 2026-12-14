@@ -375,7 +375,12 @@ app.add_middleware(
     # `If-Match` on the transition PATCH. Cross-origin, the browser hides a
     # response header from JS unless it is in expose_headers, so without this
     # the SPA reads an empty ETag and the PATCH 400s on an empty If-Match.
-    expose_headers=["content-disposition", "etag"],
+    # `retry-after` is how a 429 (rate limit) or a 503 (a busy lock, the
+    # findings writes) says how long to wait. It is not a CORS-safelisted
+    # response header either, so cross-origin the SPA read nothing and fell
+    # back to "try again in a few seconds" (lib/api.ts reads it into
+    # ProblemError.retryAfterSeconds).
+    expose_headers=["content-disposition", "etag", "retry-after"],
 )
 
 # Added LAST so it becomes the outermost middleware — wraps CORS preflight

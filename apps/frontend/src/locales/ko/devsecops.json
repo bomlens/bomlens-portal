@@ -1,5 +1,5 @@
 {
-  "view": { "label": "DevSecOps 보기", "posture": "현황", "ci": "CI 연동", "evidence": "증적" },
+  "view": { "label": "DevSecOps 보기", "posture": "현황", "findings": "결과", "ci": "CI 연동", "evidence": "증적" },
   "load_failed": "게이트 정보를 불러오지 못했습니다.",
   "reported_note": "결과, 커밋, 실행 시각은 CI가 보고한 값입니다. 마지막 실행은 포털이 받은 시각을 기준으로 정합니다.",
   "processing_note": "처리 중인 업로드가 있습니다. 처리가 끝나면 화면을 다시 읽습니다.",
@@ -349,6 +349,193 @@
       "rematched": "마지막 재매칭",
       "analyzed": "마지막 취약점 상태 변경",
       "never": "아직 없음"
+    }
+  },
+  "findings": {
+    "intro": "보안 게이트 결과입니다. 여러 실행이 같은 문제를 보고해도 한 행으로 보입니다. 근거 실행이 본 결과에는 상태가 있고, 나머지는 아래에 따로 모았습니다.",
+    "load_failed": "결과를 불러오지 못했습니다.",
+    "status_none": "상태 없음",
+    "pr_only_label": "근거 실행 밖에서만 보고됨",
+    "unavailable": {
+      "title": "이 서버에서는 결과 보기를 쓸 수 없습니다",
+      "text": "이 서버는 결과 상태 관리가 꺼져 있습니다(SECURITY_FINDING_STATES_ENABLED). 현황 보기와 CI 연동 보기에서는 업로드를 모두 볼 수 있습니다."
+    },
+    "secondary": {
+      "text": "{{checks}} 업로드 결과 {{count}}건을 접어 두었습니다. 이 게이트들은 포털 자체 스캔이 기준 출처라서 업로드한 결과에는 여기서 상태를 붙이지 않습니다. 포털 자체 스캔 결과는 취약점 탭에서 볼 수 있습니다.",
+      "show": "펼쳐 보기",
+      "hide": "다시 접기"
+    },
+    "filters": {
+      "label": "결과 필터",
+      "check": "게이트",
+      "status": "상태",
+      "severity": "심각도",
+      "assignee": "담당자",
+      "anyone": "전체",
+      "me": "나",
+      "nobody": "없음",
+      "sort": "정렬"
+    },
+    "sort": {
+      "severity": "심각도",
+      "last_seen": "최근 발견",
+      "first_seen": "처음 발견"
+    },
+    "table": {
+      "caption": "보안 게이트 결과",
+      "select_all": "목록의 결과 모두 선택",
+      "select": "선택",
+      "select_row": "{{rule}} 선택",
+      "severity": "심각도",
+      "rule": "규칙",
+      "check": "게이트",
+      "location": "위치",
+      "status": "상태",
+      "assignee": "담당자",
+      "last_seen": "최근 발견",
+      "secret": "시크릿",
+      "secondary": "보조 출처"
+    },
+    "empty": {
+      "none": "아직 결과가 없습니다. 근거 실행이 보고하면 여기에 나타납니다.",
+      "filtered": "필터에 맞는 결과가 없습니다."
+    },
+    "pr_only": {
+      "title": "풀 리퀘스트 실행만 보고한 결과",
+      "text": "근거 실행이 보고한 적이 없어 상태가 없고 해결할 대상도 아닙니다. 풀 리퀘스트가 병합되어 근거 실행이 보고하거나, 보관 정책이 해당 실행을 지우면 이 목록에서 빠집니다.",
+      "empty": "근거 실행 밖에서만 보고된 결과가 없습니다."
+    },
+    "drawer": {
+      "loading": "결과를 불러오는 중",
+      "load_failed": "결과를 불러오지 못했습니다.",
+      "secret": "시크릿 결과입니다. 포털은 규칙, 위치, 커밋만 저장하고 탐지된 값은 저장하지 않습니다.",
+      "secret_gone": "더 이상 탐지하는 검사 대상은 없지만, 자격 증명은 따로 폐기해야 합니다.",
+      "secondary": "이 결과는 게이트의 보조 출처에 속하므로 여기서 상태를 바꾸지 않습니다.",
+      "location": "위치",
+      "vulnerability": "취약점",
+      "tool": "도구",
+      "baseline_source": "기준 출처",
+      "first_seen": "처음 발견",
+      "last_seen": "최근 발견",
+      "first_detected": "상태 관리 시작",
+      "resolved": "해결",
+      "reopened": "재발",
+      "reopened_count": "{{count}}회",
+      "revoked": "폐기 확인",
+      "justification": "근거",
+      "units": "검사 대상별 상태",
+      "root_target": "저장소 전체",
+      "retired": "폐기됨",
+      "occurrences": "보고한 실행({{total}}건 중 {{shown}}건)",
+      "no_occurrences": "보고한 실행은 보관 정책에 따라 삭제되었습니다.",
+      "none": "없음",
+      "reload": "결과 다시 불러오기"
+    },
+    "baseline_source": {
+      "sarif_upload": "SARIF 업로드",
+      "self_scan": "포털 자체 스캔"
+    },
+    "resolution": {
+      "general": "근거 실행에서 더 이상 보고되지 않음",
+      "tool_version_changed": "도구 버전 변경 뒤 해결",
+      "rules_listing_hold": "그룹 관리자가 해제(규칙 목록)",
+      "drop_hold": "그룹 관리자가 해제(급감)",
+      "unit_retired_hold": "그룹 관리자가 해제(검사 대상 폐기)",
+      "initial_calc": "첫 상태 계산에서 해결",
+      "superseded": "새 결과로 대체됨"
+    },
+    "unit_state": {
+      "present": "보고됨",
+      "absent": "보고되지 않음",
+      "held": "해결 보류"
+    },
+    "hold_reason": {
+      "rules_listing": "실행의 규칙 목록으로는 규칙 검사 여부를 알 수 없음",
+      "tool_version_changed": "도구 버전이 바뀜",
+      "drop": "결과가 한꺼번에 많이 사라짐",
+      "unit_retired": "검사 대상이 폐기됨",
+      "initial_calc": "첫 상태 계산에서 판단할 수 없었음"
+    },
+    "status_form": {
+      "title": "상태",
+      "secondary": "이 게이트는 포털 자체 스캔이 기준 출처라서 업로드한 결과의 상태는 여기서 바꾸지 않습니다.",
+      "none": "아직 상태가 없습니다. 이 게이트의 첫 상태 계산이 실행되지 않았습니다.",
+      "none_pr_only": "근거 실행이 보고한 적이 없어 상태가 없습니다.",
+      "approval_requested": "조직 정책상 {{status}} 상태로 바꾸려면 다른 사람의 승인이 필요합니다. 그룹 관리자에게 요청을 보냈고, 승인될 때까지 결과는 그대로입니다.",
+      "approval_link": "승인 대기 목록 열기",
+      "read_only": "이 결과를 볼 수는 있지만 바꿀 수는 없습니다.",
+      "no_targets": "이 상태에서는 바꿀 수 있는 상태가 없습니다.",
+      "targets": "바꿀 상태",
+      "revocation_note": "자격 증명을 폐기한 방법",
+      "justification": "근거",
+      "justification_required": "{{count}}자 이상 입력하세요.",
+      "justification_optional": "선택 사항입니다. 결과와 감사 로그에 함께 남습니다.",
+      "no_secret_value": "시크릿 값은 붙여 넣지 마세요.",
+      "revocation_confirm": "자격 증명을 폐기했음을 확인합니다. 코드에서 지우는 것만으로는 안전하지 않습니다.",
+      "submit": "상태 변경",
+      "failed": "상태를 바꾸지 못했습니다."
+    },
+    "assignment": {
+      "title": "담당자와 티켓",
+      "assignee": "담당자",
+      "unassigned": "없음",
+      "unnamed": "이름 없는 구성원",
+      "ticket_key": "티켓 키",
+      "ticket_url": "티켓 링크",
+      "save": "저장",
+      "refresh": "티켓 확인",
+      "ticket_link": "티켓",
+      "ticket_resolved": "트래커에서 해결됨({{status}})",
+      "ticket_open": "트래커에서 진행 중({{status}})",
+      "checked": "확인 시각",
+      "check_failed": "마지막 티켓 확인에서 트래커의 응답을 받지 못했습니다. 마지막으로 알려진 상태를 표시합니다.",
+      "failed": "담당자와 티켓을 저장하지 못했습니다.",
+      "refresh_failed": "티켓을 확인하지 못했습니다."
+    },
+    "bulk": {
+      "selected": "{{count}}건 선택",
+      "target": "새 상태",
+      "choose": "상태 선택",
+      "revocation_confirm": "선택한 시크릿의 자격 증명을 폐기했음을 확인합니다.",
+      "submit": "적용",
+      "clear": "선택 해제",
+      "over_limit": "한 번에 {{count}}건까지 선택할 수 있습니다.",
+      "failed": "결과를 바꾸지 못했습니다.",
+      "result": "{{total}}건 중 {{succeeded}}건을 {{status}} 상태로 바꿨습니다.",
+      "dismiss": "닫기",
+      "error": {
+        "not_found": "이 프로젝트에 없음",
+        "forbidden": "역할 권한이 부족함",
+        "no_status": "상태가 없음",
+        "invalid_transition": "현재 상태에서 허용되지 않는 변경",
+        "revocation_required": "시크릿은 폐기 확인과 메모가 필요함",
+        "justification_required": "10자 이상의 근거가 필요함",
+        "secondary_source": "보조 출처 결과",
+        "status_changed": "그 사이 상태가 바뀜",
+        "other": "거부됨"
+      }
+    },
+    "errors": {
+      "disabled": "이 서버는 결과 상태 관리가 꺼져 있습니다.",
+      "busy": "이 게이트의 업로드를 처리하는 중입니다. 몇 초 뒤에 다시 시도하세요.",
+      "busy_after": "이 게이트의 업로드를 처리하는 중입니다. {{count}}초 뒤에 다시 시도하세요.",
+      "rate_limited": "짧은 시간에 변경이 너무 많습니다. 1분 정도 기다린 뒤 다시 시도하세요.",
+      "rate_limited_after": "짧은 시간에 변경이 너무 많습니다. {{count}}초 뒤에 다시 시도하세요.",
+      "secondary_source": "이 게이트는 포털 자체 스캔이 기준 출처라서 업로드한 결과의 상태는 여기서 바꾸지 않습니다.",
+      "status_changed": "그 사이 다른 사람이나 업로드가 이 결과를 바꿨습니다. 다시 불러와서 현재 상태를 보고 결정하세요.",
+      "no_status": "상태가 없는 결과라서 바꿀 수 없습니다.",
+      "approval_required": "이 상태는 다른 사람의 승인이 필요합니다. 결과를 하나씩 바꾸면 각각 승인 요청이 만들어집니다.",
+      "already_open": "이 결과에 대한 요청이 이미 결정을 기다리고 있습니다.",
+      "revocation_required": "시크릿은 자격 증명을 폐기해야 수정된 것으로 봅니다. 폐기를 확인하고 방법을 10자 이상 적으세요.",
+      "justification_required": "이 상태로 바꾸려면 10자 이상의 근거가 필요합니다.",
+      "invalid_transition": "결과의 현재 상태에서는 이렇게 바꿀 수 없습니다.",
+      "assignee_not_assignable": "그 사람은 프로젝트 그룹의 활성 구성원이 아닙니다.",
+      "invalid_ticket_url": "티켓 링크는 사용자 이름이나 비밀번호가 없는 http 또는 https 주소여야 합니다.",
+      "invalid_ticket_key": "티켓 키에는 제어 문자를 쓸 수 없습니다.",
+      "no_ticket": "확인할 티켓 링크가 없습니다.",
+      "ticket_changed": "트래커에 묻는 동안 티켓이 바뀌었습니다. 다시 확인하세요.",
+      "archived": "보관 처리된 프로젝트라서 결과를 바꿀 수 없습니다.",
+      "forbidden": "이 프로젝트에서 내 역할로는 바꿀 수 없습니다."
     }
   }
 }
