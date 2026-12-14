@@ -274,6 +274,38 @@ test.describe("@devsecops held resolutions", () => {
     await tab.expectRetireOffered(false);
   });
 
+  test("a Group Admin retires a scan target with no findings from the status view", async ({
+    page,
+  }, testInfo) => {
+    const seed = acquireSeed(testInfo);
+    if (seed === null) return;
+    const projectId = seed.project_ids[0];
+    const tab = await signIn(page, groupAdmin(seed), seed.password);
+    const unit = (unit_id: string, scan_target: string, unit_retired_at: string | null) => ({
+      unit_id,
+      unit_retired_at,
+      tool_family: "semgrep",
+      scan_target,
+      run_id: `run-${unit_id}`,
+      ref: "main",
+      commit_sha: null,
+      received_at: "2026-12-10T08:00:00Z",
+    });
+    await tab.stubBaselineUnits(projectId, "sast", [
+      unit("u-old", "legacy/", null),
+      unit("u-gone", "removed/", "2026-12-12T08:00:00Z"),
+    ]);
+    await tab.stubHoldsApi(projectId, { holds: {}, retireHeld: 0 });
+
+    await tab.open(projectId);
+    await tab.expandGate("sast");
+    await tab.expectBaselineUnits("sast", 2);
+    // A retired target is not offered again.
+    await tab.expectStatusRetireOffered("sast", "u-gone", false);
+    await tab.retireTargetFromStatus("sast", "u-old", REASON);
+    await tab.expectRetired(0);
+  });
+
   for (const theme of THEMES) {
     test(`the holds panel passes the accessibility scan (${theme})`, async ({
       page,

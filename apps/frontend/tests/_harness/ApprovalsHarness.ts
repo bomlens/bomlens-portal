@@ -27,6 +27,29 @@ export interface ApprovalApiRow {
   version: number;
 }
 
+/**
+ * A stand-in for the requests of the findings workflow in the approval
+ * queue (security findings, holds, exceptions), for scenarios on a server
+ * that runs with `SECURITY_FINDING_STATES_ENABLED` off. The server's own
+ * queue (SCA requests) is kept and these rows are added to it. Shapes follow
+ * apps/backend/schemas/transition_approval.py.
+ */
+export interface TransitionQueueStub {
+  /** Rows to add to the queue; a decided row leaves it. */
+  items: Array<Record<string, unknown>>;
+  /** A decision on these answers a refusal instead. */
+  refusals?: Record<
+    string,
+    { status: number; reason?: string; type?: string; retryAfter?: number; once?: boolean }
+  >;
+  /** Decisions sent, in order. */
+  decisions?: Array<{ id: string; approve: boolean; note: string | null }>;
+  /** Exception details by id, answered on the project or group route. */
+  exceptions?: Record<string, Record<string, unknown>>;
+}
+
+const PROBLEM_BASE = "https://trustedoss.dev/problems/";
+
 export class ApprovalsHarness {
   readonly page: Page;
   readonly baseUrl: string;
@@ -332,6 +355,130 @@ export class ApprovalsHarness {
     await expect(
       this.page.getByTestId(`transition-approval-${approvalId}`),
     ).toHaveCount(0, { timeout: DEFAULT_TIMEOUT_MS });
+  }
+
+  /** Add `stub.items` to the queue and answer their decisions and exceptions. */
+  async stubTransitionQueue(stub: TransitionQueueStub): Promise<void> {
+    const ids = () => new Set(stub.items.map((item) => String(item.id)));
+    await this.page.route(
+      (url) => url.pathname.endsWith("/v1/transition-approvals"),
+      async (route) => {
+        if (route.request().method() !== "GET") return route.continue();
+        const response = await route.fetch();
+        const body = (await response.json()) as { items: unknown[]; total: number };
+        const items = [...body.items, ...stub.items];
+        await route.fulfill({ response, json: { items, total: items.length } });
+      },
+    );
+    await this.page.route(
+      (url) => /\/v1\/transition-approvals\/[^/]+\/decision$/.test(url.pathname),
+      async (route) => {
+        const request = route.request();
+        const id = new URL(request.url()).pathname.split("/").at(-2) ?? "";
+        if (!ids().has(id)) return route.continue();
+        const body = request.postDataJSON() as { approve: boolean; note?: string | null };
+        stub.decisions?.push({ id, approve: body.approve, note: body.note ?? null });
+        const refusal = stub.refusals?.[id];
+        if (refusal) {
+          if (refusal.once) delete stub.refusals![id];
+          const headers: Record<string, string> = {};
+          if (refusal.retryAfter !== undefined) {
+            // Retry-After is not CORS-safelisted; the stack's SPA and API
+            // are different origins.
+            headers["Retry-After"] = String(refusal.retryAfter);
+            headers["Access-Control-Expose-Headers"] = "Retry-After";
+          }
+          return route.fulfill({
+            status: refusal.status,
+            contentType: "application/problem+json",
+            headers,
+            body: JSON.stringify({
+              type: refusal.type ? `${PROBLEM_BASE}${refusal.type}` : "about:blank",
+              title: "Refused",
+              status: refusal.status,
+              detail: "refused in English",
+              ...(refusal.reason ? { reason: refusal.reason } : {}),
+            }),
+          });
+        }
+        const index = stub.items.findIndex((item) => item.id === id);
+        const [row] = stub.items.splice(index, 1);
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            ...row,
+            state: body.approve ? "approved" : "rejected",
+            decision_note: body.note ?? null,
+            decided_at: "2026-12-14T10:00:00Z",
+          }),
+        });
+      },
+    );
+    await this.page.route(
+      (url) => /\/v1\/(projects|groups)\/[^/]+\/finding-exceptions\/[^/]+$/.test(url.pathname),
+      async (route) => {
+        const id = new URL(route.request().url()).pathname.split("/").at(-1) ?? "";
+        const found = stub.exceptions?.[id];
+        if (!found || route.request().method() !== "GET") return route.continue();
+        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(found) });
+      },
+    );
+  }
+
+  private transitionRow(approvalId: string) {
+    return this.page.getByTestId(`transition-approval-${approvalId}`);
+  }
+
+  /** The row names what is asked: an SCA or security finding, a hold or an exception. */
+  async expectTransitionKind(approvalId: string, kind: string): Promise<void> {
+    await expect(this.transitionRow(approvalId)).toHaveAttribute("data-kind", kind, {
+      timeout: DEFAULT_TIMEOUT_MS,
+    });
+  }
+
+  /** An exception's scope reads in the row once its details arrive. */
+  async expectTransitionSubject(approvalId: string, text: RegExp): Promise<void> {
+    await expect(this.page.getByTestId(`transition-approval-subject-${approvalId}`)).toHaveText(
+      text,
+      { timeout: DEFAULT_TIMEOUT_MS },
+    );
+  }
+
+  /** The requester named the signed-in Group Admin to decide. */
+  async expectNamedApprover(approvalId: string, named: boolean): Promise<void> {
+    await expect(this.transitionRow(approvalId)).toBeVisible({ timeout: DEFAULT_TIMEOUT_MS });
+    await expect(this.page.getByTestId(`transition-approval-named-${approvalId}`)).toHaveCount(
+      named ? 1 : 0,
+      { timeout: DEFAULT_TIMEOUT_MS },
+    );
+  }
+
+  /** Refusing an exception needs a reason: the button waits for the note. */
+  async expectRejectNeedsNote(approvalId: string): Promise<void> {
+    await expect(this.page.getByTestId(`transition-note-${approvalId}`)).toHaveValue("");
+    await expect(this.page.getByTestId(`transition-reject-${approvalId}`)).toBeDisabled();
+  }
+
+  /** Agree or refuse, with a note the record keeps. */
+  async decideTransition(approvalId: string, approve: boolean, note?: string): Promise<void> {
+    if (note !== undefined) {
+      await this.page.getByTestId(`transition-note-${approvalId}`).fill(note);
+    }
+    await this.page
+      .getByTestId(`transition-${approve ? "approve" : "reject"}-${approvalId}`)
+      .click();
+  }
+
+  async expectTransitionGone(approvalId: string): Promise<void> {
+    await expect(this.transitionRow(approvalId)).toHaveCount(0, { timeout: DEFAULT_TIMEOUT_MS });
+  }
+
+  /** The refusal reads in the row, named by its token. */
+  async expectTransitionRefusal(approvalId: string, token: string, text?: RegExp): Promise<void> {
+    const notice = this.page.getByTestId(`transition-error-${approvalId}`);
+    await expect(notice).toHaveAttribute("data-error", token, { timeout: DEFAULT_TIMEOUT_MS });
+    if (text) await expect(notice).toHaveText(text);
   }
 
   /** POST /v1/transition-approvals: ask for a change one person may not make. */
