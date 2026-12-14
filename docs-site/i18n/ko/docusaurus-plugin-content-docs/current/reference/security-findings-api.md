@@ -1,7 +1,7 @@
 ---
 id: security-findings-api
 title: 보안 결과 API
-description: 프로젝트의 보안 검사 결과 목록, 결과 하나의 이력, 실행 하나와 직전 실행의 비교를 읽고, 결과의 상태와 담당자, 티켓을 바꿉니다.
+description: 프로젝트의 보안 검사 결과 목록, 결과 하나의 이력, 실행 하나와 직전 실행의 비교를 읽고, 결과의 상태와 담당자, 티켓을 바꾸고, 보류된 해결을 결정합니다.
 sidebar_label: 보안 결과 API
 ---
 
@@ -26,12 +26,17 @@ PATCH /v1/projects/{project_id}/findings/{finding_id}/status
 POST  /v1/projects/{project_id}/findings:bulk-transition
 PATCH /v1/projects/{project_id}/findings/{finding_id}/assignment
 POST  /v1/projects/{project_id}/findings/{finding_id}/ticket-status/refresh
+GET   /v1/projects/{project_id}/security-checks/{check_type}/holds
+POST  /v1/projects/{project_id}/security-checks/{check_type}/holds:release
+POST  /v1/projects/{project_id}/security-checks/{check_type}/holds:dismiss
+POST  /v1/projects/{project_id}/security-checks/{check_type}/targets/retire
 Authorization: Bearer <액세스 토큰>
 ```
 
 모든 엔드포인트는 로그인한 사용자의 액세스 토큰을 받습니다. 읽으려면 프로젝트 팀에서
-Viewer 이상, 바꾸려면 Developer 이상의 역할이 필요합니다. API 키로 호출하면 401을
-받습니다.
+Viewer 이상, 바꾸려면 Developer 이상의 역할이 필요하고, 보류를 결정하거나 검사 대상을
+폐기하려면 Group Admin 역할이 필요합니다([보류와 검사 대상](#holds) 참고). API 키로
+호출하면 401을 받습니다.
 
 ## 응답 순서 {#answer-order}
 
@@ -244,9 +249,115 @@ null)는 `reason`이 `no_status`인 409를 받습니다. 흐름이 허용하지 
 
 ### 요청 수 제한 {#rate-limits}
 
-상태 변경, 일괄 변경, 담당자 변경과 `/v1/transition-approvals`의 요청·결정,
+상태 변경, 일괄 변경, 담당자 변경, 보류 결정, 검사 대상 폐기와
+`/v1/transition-approvals`의 요청·결정,
 [기준 출처](../admin-guide/security-check-uploads.md#baseline-source) 변경은 어떤
 결과나 프로젝트, 검사를 다루든 사용자마다 하나의 한도를 함께 씁니다. 한도는
 `SECURITY_FINDING_MUTATION_RATE_LIMIT`(기본값 `30/minute`)입니다. 보안 결과와 SCA
 결과의 티켓 확인은 `TICKET_STATUS_REFRESH_RATE_LIMIT` 한도 하나를 함께 씁니다. 한도를
 넘으면 429를 받습니다.
+
+## 보류와 검사 대상 {#holds}
+
+어떤 해결은 자동으로 기록하지 않습니다. 근거 실행 하나가 한꺼번에 많은 결과를
+해결하려 할 때, 도구 버전이 바뀌었을 때, 실행의 규칙 목록으로는 규칙을 검사했는지 알
+수 없을 때, 검사 대상을 더 이상 검사하지 않을 때는 그 해결을 사람이 정하도록
+보류합니다. 보류 하나는 근거 실행 하나가 검사 대상 하나(도구 계열과 검사 대상의 쌍)에서
+기록했을 해결의 묶음이고, 이유를 함께 담습니다. 보류된 동안 결과는 열린 채로 남습니다.
+
+### 보류 목록 {#holds-list}
+
+`GET /v1/projects/{project_id}/security-checks/{check_type}/holds`는 그 검사의
+보류를 최신순으로 돌려주고, 다음 페이지의 커서를 함께 돌려줍니다. Viewer 역할이
+필요합니다.
+
+| 매개변수 | 값 | 남기는 보류 |
+|---|---|---|
+| `status` | `open`, `released`, `dismissed` | 이 상태의 보류. 여러 번 줄 수 있고, 없으면 모든 상태입니다 |
+| `limit` | 1~200, 기본값 50 | |
+| `cursor` | 이전 페이지의 `next_cursor` | |
+
+보류마다 검사 대상(`unit`), 해결을 보류한 실행(`run_id`, `run_received_at`),
+`reason`, 처음 보류한 결과 수(`finding_count`), 지금 보류 중인 결과 수(`held_count`),
+기다리는 두 사람 해제 요청이 있으면 `pending_approval_id`, 그리고
+`designator_known`(아래 참고)이 담깁니다.
+
+<!-- docs-uat: id=security-findings-holds-401 kind=api url=/v1/projects/00000000-0000-0000-0000-000000000000/security-checks/sast/holds expect=status:401 tier=nightly -->
+- 토큰이 없으면 목록 요청은 401입니다.
+
+<!-- docs-uat: id=security-findings-holds-404 kind=api auth=admin url=/v1/projects/00000000-0000-0000-0000-000000000000/security-checks/sast/holds expect=status:404 tier=nightly -->
+- 볼 수 없는 프로젝트는 404입니다.
+
+### 해제와 기각 {#holds-decide}
+
+`POST .../holds:release`는 보류된 해결을 기록하고, `POST .../holds:dismiss`는 결과를
+열린 채로 둡니다. 둘 다 `hold_ids`를 최대 50개, 10자 이상의 `justification`을 받고,
+Group Admin 역할이 필요합니다. 응답은 일괄 상태 변경처럼 요청 순서대로 보류마다
+`status_code`, `error`, `hold_status`를 담습니다.
+
+해제는 보류를 만든 실행이 해결했을 방식 그대로 결과를 해결합니다. 해결 시각은 해제한
+시각이 아니라 그 실행의 수신 시각(`run_received_at`)이고, `resolution_context`에는
+보류 이유가 담깁니다(`drop_hold`, `tool_version_changed`, `rules_listing_hold`,
+`unit_retired_hold`, `initial_calc`). 같은 검사의 다른 활성 검사 대상이 아직 보고하는
+결과는 보류에서 빠지지만 해결되지는 않습니다. 사람이 닫은 결과는 상태를 그대로 두고
+해결 시각만 기록합니다. 해제한 결과를 이후 근거 실행이 다시 보고하면 평소처럼 다시
+열립니다.
+
+기각은 보류된 결과를 검사 대상에서 보고된 상태로 되돌립니다. 결과는 열린 채로 남고,
+그 대상의 다음 근거 실행이 다시 판정합니다.
+
+해제할 수 없는 사람(업로드 명세 4.5절): 보류를 만든 실행의 근거 업로드 키를 지정한
+사람과 그 키를 만든 사람은 해제할 수 없습니다(`error` `baseline_key_holder`, 403).
+키가 지정과 함께 삭제되었거나 지정한 사람의 계정이 삭제되어 누가 지정했는지 알 수
+없으면, 키를 만들지 않은 슈퍼 관리자만 해제할 수 있습니다(`designator_unknown`, 403).
+기각은 아무것도 해결하지 않으므로 이런 제한이 없습니다.
+
+보류마다 받을 수 있는 다른 응답은 404 `not_found`(이 프로젝트 검사의 보류가 아님)와,
+403 다음에 오는 아래 `error` 값의 409입니다.
+
+| `error` | 뜻 |
+|---|---|
+| `hold_closed` | 이미 해제되었거나 기각된 보류 |
+| `approval_required` | 게이트 정책의 `approval_required_statuses`에 `fixed`가 있음. `POST /v1/transition-approvals`에 `hold_id`와 `target_status` `fixed`로 해제를 요청하고, 그 요청을 승인하면 해제가 기록됩니다 |
+| `findings_have_open_requests` | 보류의 모든 결과에 각자의 상태 변경 요청이 기다리는 중(`skipped_finding_ids`) |
+
+자기 상태 변경 요청이 기다리는 결과는 보류에 남고, 나머지 결과만 해제됩니다. 이때
+보류는 열린 채로 남습니다(`skipped_finding_ids`, `hold_status` `open`). 그 요청이
+결정된 뒤 다시 해제합니다. 승인된 해제 요청도 같은 규칙을 따르고, 아무것도 해제하지
+못하는 요청을 승인하면 409 `subject_state`를 받으며 요청은 그대로 남습니다.
+
+보류가 다른 방법(기각, 직접 해제, 결과를 다시 보고하는 근거 실행, 보관 처리)으로
+닫히면, 그 보류에서 기다리던 해제 요청은 결정한 사람 없이 이유를 적은 메모와 함께
+거절된 것으로 닫힙니다.
+
+<!-- docs-uat: id=security-findings-holds-release-401 kind=api method=POST url=/v1/projects/00000000-0000-0000-0000-000000000000/security-checks/sast/holds:release expect=status:401 tier=nightly -->
+- 토큰이 없으면 해제 요청은 401입니다.
+
+<!-- docs-uat: id=security-findings-holds-release-422 kind=api method=POST auth=admin url=/v1/projects/00000000-0000-0000-0000-000000000000/security-checks/sast/holds:release expect=status:422 tier=nightly -->
+- 본문이 없는 해제 요청은 422입니다.
+
+### 검사 대상 폐기 {#targets-retire}
+
+`POST .../targets/retire`는 근거 실행 없이 `SECURITY_CHECK_TARGET_RETIRE_DAYS`가
+지나기를 기다리지 않고 그 검사의 검사 대상을 바로 폐기합니다. `unit_ids`를 최대
+50개(결과의 `units`에 있는 `unit_id`나 보류의 `unit`)와 10~500자의 `reason`을 받고,
+Group Admin 역할이 필요합니다. 폐기는 아무것도 해결하지 않습니다. 폐기한 대상만 아직
+보고하던 결과는 `unit_retired` 이유로 보류되어 Group Admin이 해제하거나 기각합니다.
+이후 그 대상의 근거 실행이 오면 대상은 다시 활성이 됩니다. 이 검사에 없는 대상은
+404, 이미 폐기된 대상은 `reason`이 `unit_retired`인 409를 받고, 어느 경우든 아무
+대상도 폐기하지 않습니다.
+
+기각된 폐기 보류는 같은 근거로 다시 열지 않습니다. 더 새로운 근거 실행 없이 대상이
+돌아왔다가 다시 폐기되면, 그 결과는 폐기된 대상에서 열린 채로 남습니다.
+
+<!-- docs-uat: id=security-findings-targets-retire-401 kind=api method=POST url=/v1/projects/00000000-0000-0000-0000-000000000000/security-checks/sast/targets/retire expect=status:401 tier=nightly -->
+- 토큰이 없으면 폐기 요청은 401입니다.
+
+### 응답 순서, 잠금, 감사 {#holds-order}
+
+이 쓰기 요청은 다음 순서로 응답합니다. 인증(401), 형식에 맞지 않는 본문(422), 결과
+기능이 꺼져 있음(404), 프로젝트(404), 역할(403), 보관된 프로젝트(409), 그다음
+보류나 대상 하나하나입니다. 결과 변경과 마찬가지로 같은 검사의 업로드를 최대 10초까지
+기다리고, 그래도 끝나지 않으면 `Retry-After`와 함께 503을 받습니다. 해제된 결과,
+보류 결정, 폐기된 대상, 보류와 함께 닫힌 요청마다 감사 로그 항목을 하나씩 남기며,
+행동한 사람을 기록합니다(업로드나 보관 처리가 보류를 닫았으면 사람은 비어 있습니다).

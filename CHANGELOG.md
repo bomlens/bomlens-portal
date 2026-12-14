@@ -73,8 +73,26 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   change. Every change writes one audit entry per finding. Developer role or
   higher; `SECURITY_FINDING_MUTATION_RATE_LIMIT` (default `30/minute`) limits
   each user.
+- Deciding held resolutions and retiring scan targets, behind the same
+  setting: `GET .../security-checks/{check_type}/holds` lists a check's holds
+  (Viewer), and `POST .../holds:release`, `POST .../holds:dismiss` and
+  `POST .../targets/retire` (Group Admin) release holds (the resolutions are
+  recorded at the time of the run that made the hold), dismiss them (the
+  findings stay open), or retire scan targets without resolving anything. The
+  person who designated or made the baseline upload key behind a hold may not
+  release it; when the designator is no longer known, only a super admin who
+  did not make the key may. A finding with its own waiting status request
+  stays in the hold. With `fixed` in the gate policy's two-person statuses,
+  a release is asked for and approved on `/v1/transition-approvals`, and
+  approving it now applies it instead of answering 501.
 
 ### Changed
+
+- A release request on a hold that closes without a decision (a baseline run
+  reports its findings again, retention, or a direct release or dismissal) is
+  now closed as rejected with a note, instead of staying pending with no way
+  to approve it. Retention also closes open holds that have nothing left to
+  hold.
 
 - Asking for a two-person approval of an SCA finding now needs the Developer
   role in the finding's group; the Developer role in another group no longer
