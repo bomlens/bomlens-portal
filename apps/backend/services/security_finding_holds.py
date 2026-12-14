@@ -230,7 +230,6 @@ def _close(
     audit: AuditBatch,
     reason: str,
     note: str,
-    keep: uuid.UUID | None = None,
     extra: dict[str, Any] | None = None,
 ) -> None:
     closed = session.execute(
@@ -260,7 +259,7 @@ def _close(
             **(extra or {}),
         },
     )
-    reject_pending_hold_approvals(session, [hold.id], note=note, audit=audit, keep=keep)
+    reject_pending_hold_approvals(session, [hold.id], note=note, audit=audit)
 
 
 class HoldNotOpen(Exception):
@@ -386,7 +385,6 @@ def release_hold(
         audit=audit,
         reason="security_finding_hold_released",
         note=HOLD_DECIDED_NOTE,
-        keep=approval_id,
         extra=counts,
     )
     return result

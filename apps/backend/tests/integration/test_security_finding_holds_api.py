@@ -261,7 +261,8 @@ async def _received_at(client: AsyncClient, run_id: uuid.UUID) -> datetime:
     async with _factory(client)() as s:
         run = await s.get(SecurityCheckRun, run_id)
         assert run is not None
-        return run.received_at
+        received: datetime = run.received_at
+        return received
 
 
 async def _open_request(

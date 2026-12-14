@@ -748,7 +748,6 @@ def reject_pending_hold_approvals(
     *,
     note: str,
     audit: AuditBatch,
-    keep: uuid.UUID | None = None,
 ) -> int:
     """Close the release requests still waiting on holds that just closed.
 
@@ -756,10 +755,11 @@ def reject_pending_hold_approvals(
     left pending could only ever be rejected; closing it here leaves no
     request that looks answerable and is not, and never an approved one that
     applied nothing. There is no ``cancelled`` state: the row becomes
-    ``rejected`` with nobody as the decider and ``note`` as the reason. ``keep``
-    is the request being approved right now, which its own decision closes.
-    One audit row each (the update is a Core statement, which the listener
-    does not see).
+    ``rejected`` with nobody as the decider and ``note`` as the reason. A
+    request being approved while it releases its hold is not among them: the
+    decision is flushed (``approved``) before the release runs, by the
+    autoflush of the release's first ORM statement. One audit row each (the
+    update is a Core statement, which the listener does not see).
     """
     if not hold_ids:
         return 0
@@ -770,8 +770,6 @@ def reject_pending_hold_approvals(
         .values(state="rejected", decided_at=func.now(), decision_note=note)
         .returning(approval.id, approval.hold_id)
     )
-    if keep is not None:
-        statement = statement.where(approval.id != keep)
     closed = session.execute(statement, execution_options={"synchronize_session": False}).all()
     for approval_id, hold_id in closed:
         audit.add(
