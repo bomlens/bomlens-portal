@@ -10,9 +10,10 @@ a finding another exception still covers records that one instead
 status was never changed by the exception, so it reads as that status again
 (N5), and the requester, the approver and the Group Admins are told.
 
-One transaction per exception, in the approval's lock order: the exception's
-judgment lock when it has one key, its row ``FOR UPDATE``, then every pair it
-reaches. A row that changed meanwhile (revoked, or no longer due) is left
+One transaction per exception, in the approval's lock order: the judgment
+lock of every pair it reaches, sorted, then its row ``FOR UPDATE``. A lock wait
+past :data:`WORKER_LOCK_TIMEOUT_SECONDS` or a deadlock leaves the exception for
+the next run. A row that changed meanwhile (revoked, or no longer due) is left
 alone. Audit (R13): the worker has no audit listener, so the exception's own
 change and each finding's change get one explicit row each.
 """
@@ -24,7 +25,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import insert, select, update
+from sqlalchemy import func, insert, select, update
 from sqlalchemy.orm import Session
 
 from models import AuditLog, FindingException, Membership, Project, User
@@ -33,7 +34,7 @@ from models.security_finding_vocab import EXCEPTION_ACTIVE_STATUS
 from services import finding_exception_apply as apply_mod
 from services import group_inheritance
 from services.group_service import effective_role_at
-from services.security_check_ingest_service import acquire_judgment_lock
+from services.security_check_ingest_service import _JUDGMENT_LOCK_SQL, _judgment_lock_params
 
 X = FindingException
 
@@ -66,8 +67,28 @@ def due_exception_ids(session: Session, today: date) -> list[uuid.UUID]:
     return list(rows)
 
 
+#: Longest wait for one judgment lock. An upload holds it while it is judged;
+#: the sweep gives up on this exception and the next daily run takes it.
+WORKER_LOCK_TIMEOUT_SECONDS = 30
+
+#: ``lock_not_available`` and ``deadlock_detected``: leave the exception for
+#: the next run.
+BUSY_SQLSTATES = frozenset({"55P03", "40P01"})
+
+
 def _worker_lock(session: Session, project_id: uuid.UUID, check_type: str) -> None:
-    acquire_judgment_lock(session, project_id, check_type)
+    session.execute(
+        select(func.set_config("lock_timeout", f"{WORKER_LOCK_TIMEOUT_SECONDS * 1000}ms", True))
+    )
+    session.execute(_JUDGMENT_LOCK_SQL, _judgment_lock_params(project_id, check_type))
+
+
+def is_busy(exc: BaseException) -> bool:
+    """A lock wait that ran out, or a deadlock PostgreSQL broke."""
+    orig = getattr(exc, "orig", None)
+    # psycopg2 (the worker's sync driver) names it pgcode, asyncpg sqlstate.
+    code = getattr(orig, "pgcode", None) or getattr(orig, "sqlstate", None)
+    return code in BUSY_SQLSTATES
 
 
 def _owner(session: Session, row: FindingException) -> tuple[uuid.UUID, str]:
@@ -134,13 +155,13 @@ def expire_one(
     session: Session, exception_id: uuid.UUID, *, today: date, now: datetime
 ) -> Expired | None:
     """End one exception if it is still approved and due. The caller commits."""
-    head = session.execute(
-        select(X.project_id, X.check_type).where(X.id == exception_id)
-    ).one_or_none()
-    if head is None:
+    current = session.execute(select(X).where(X.id == exception_id)).scalar_one_or_none()
+    if current is None:
         return None
-    if head[0] is not None and head[1] is not None:
-        _worker_lock(session, head[0], head[1])
+    # Every pair it reaches, sorted, before its row: the order of the API,
+    # the ingest and a baseline source change (2a-11 S2, SF-1).
+    for project_id, check_type in apply_mod.pairs_reached(session, current):
+        _worker_lock(session, project_id, check_type)
     row = session.execute(
         select(X)
         .where(X.id == exception_id)

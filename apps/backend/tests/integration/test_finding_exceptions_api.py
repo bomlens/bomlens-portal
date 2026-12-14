@@ -1458,3 +1458,99 @@ async def test_an_exception_waits_for_judgment_locks_holding_no_row(
     )
     assert probes == {"exception": True, "project": True}
     assert response.status_code == 200, response.text
+
+
+async def _expired_path_exception(client: AsyncClient, scene: Scene) -> dict[str, Any]:
+    from models import FindingException
+
+    exception = await _approved(
+        client,
+        scene.admin,
+        scene.admin2,
+        scene,
+        scope_kind="path_pattern",
+        path_pattern="deps/**",
+    )
+    await _set(
+        client,
+        FindingException,
+        exception["id"],
+        expires_on=_today() - timedelta(days=1),
+        requested_at=datetime.now(tz=UTC) - timedelta(days=2),
+    )
+    return exception
+
+
+async def test_the_expiry_sweep_waits_for_judgment_locks_holding_no_row(client, states_on) -> None:
+    """SF-1: the sweep takes every pair lock before the exception row."""
+    from core.db import sync_session_scope
+    from models import FindingException, Project
+    from services.finding_exception_expiry import expire_one
+
+    scene = await _seed(client)
+    exception = await _expired_path_exception(client, scene)
+    ready = asyncio.Event()
+    probes: dict[str, bool] = {}
+
+    def sweep() -> Any:
+        with sync_session_scope() as session:
+            done = expire_one(
+                session, uuid.UUID(exception["id"]), today=_today(), now=datetime.now(tz=UTC)
+            )
+            session.commit()
+            return done
+
+    async def act() -> Any:
+        await ready.wait()
+        return await asyncio.to_thread(sweep)
+
+    async def probe() -> None:
+        await ready.wait()
+        await asyncio.sleep(1.0)
+        for name, model, row_id in (
+            ("exception", FindingException, uuid.UUID(exception["id"])),
+            ("project", Project, scene.project_id),
+        ):
+            async with _factory(client)() as s:
+                try:
+                    await s.execute(
+                        sa.select(model.id).where(model.id == row_id).with_for_update(nowait=True)
+                    )
+                    probes[name] = True
+                except sa.exc.DBAPIError:
+                    probes[name] = False
+                await s.rollback()
+
+    _, expired, _ = await asyncio.gather(
+        _hold_judgment_lock(client, scene.project_id, "iac", ready, 2.5), act(), probe()
+    )
+    assert probes == {"exception": True, "project": True}
+    assert expired is not None
+    assert (await _exception(client, exception["id"])).status == "expired"
+
+
+async def test_a_busy_pair_leaves_the_exception_for_the_next_sweep(
+    client, states_on, monkeypatch
+) -> None:
+    """SF-1: a lock wait that runs out is not a failure; the row stays approved."""
+    from services import finding_exception_expiry
+    from tasks.security_finding_exception_expiry import security_finding_exception_expiry_task
+
+    scene = await _seed(client)
+    exception = await _expired_path_exception(client, scene)
+    monkeypatch.setattr(finding_exception_expiry, "WORKER_LOCK_TIMEOUT_SECONDS", 1)
+    _capture_notifications(monkeypatch, [])
+    ready = asyncio.Event()
+
+    async def run() -> Any:
+        await ready.wait()
+        return await asyncio.to_thread(security_finding_exception_expiry_task.run)
+
+    _, summary = await asyncio.gather(
+        _hold_judgment_lock(client, scene.project_id, "iac", ready, 3.0), run()
+    )
+    assert summary["busy"] >= 1 and summary["failed"] == 0, summary
+    assert (await _exception(client, exception["id"])).status == "approved"
+    again = security_finding_exception_expiry_task.run()
+    assert again["failed"] == 0
+    assert (await _exception(client, exception["id"])).status == "expired"

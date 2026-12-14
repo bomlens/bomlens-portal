@@ -24,7 +24,7 @@ import structlog
 
 from core.config import security_finding_states_enabled
 from core.db import sync_session_scope
-from services.finding_exception_expiry import Expired, due_exception_ids, expire_one
+from services.finding_exception_expiry import Expired, due_exception_ids, expire_one, is_busy
 from services.security_check_alerts import EXCEPTION_EXPIRED, KIND
 from tasks.celery_app import celery_app
 
@@ -91,6 +91,7 @@ def security_finding_exception_expiry_task() -> dict[str, Any]:
         "expired": 0,
         "findings_changed": 0,
         "notifications": 0,
+        "busy": 0,
         "failed": 0,
     }
     for exception_id in due:
@@ -99,6 +100,15 @@ def security_finding_exception_expiry_task() -> dict[str, Any]:
                 expired = expire_one(session, exception_id, today=today, now=now)
                 session.commit()
         except Exception as exc:  # noqa: BLE001 - one exception must not stop the rest
+            if is_busy(exc):
+                # An upload or a person holds a pair; the next run takes it.
+                summary["busy"] += 1
+                log.warning(
+                    "security_finding.exception_expiry.busy",
+                    exception_id=str(exception_id),
+                    error_type=type(exc).__name__,
+                )
+                continue
             summary["failed"] += 1
             log.error(
                 "security_finding.exception_expiry.failed",
