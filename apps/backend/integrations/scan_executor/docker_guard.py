@@ -112,6 +112,12 @@ def _error_name(exc: OSError) -> str:
     return type(exc).__name__
 
 
+def _resolve_proxy_name() -> None:
+    """Look the proxy's name up; raises :class:`OSError` when it does not
+    resolve. A module attribute so the test suite can pin the answer."""
+    socket.getaddrinfo(PROXY_SERVICE_NAME, 2375)
+
+
 def _proxy_name_resolves(*, fresh: bool = False) -> bool:
     """Whether the proxy's service name resolves, under the cache policy in
     the module docstring. ``fresh`` ignores a cached "unreachable"."""
@@ -120,7 +126,7 @@ def _proxy_name_resolves(*, fresh: bool = False) -> bool:
         if _cached_until is None or _monotonic() < _cached_until:
             return _cached_resolves
     try:
-        socket.getaddrinfo(PROXY_SERVICE_NAME, 2375)
+        _resolve_proxy_name()
     except socket.gaierror as exc:
         if exc.errno in _NAME_DOES_NOT_EXIST:
             _cached_resolves, _cached_until = False, None

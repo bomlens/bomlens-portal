@@ -36,6 +36,9 @@ from integrations.scan_executor.docker_guard import (
     refuse_task_with_docker_access,
 )
 
+#: The guard's real lookup, captured before tests/conftest.py pins it.
+_REAL_RESOLVE_PROXY_NAME = docker_guard._resolve_proxy_name
+
 REPO_ROOT = Path(__file__).resolve().parents[4]
 CONTRACT = json.loads((REPO_ROOT / "tests" / "contracts" / "queue-names.json").read_text())
 
@@ -60,6 +63,9 @@ def no_docker(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         raise socket.gaierror("not found")
 
     monkeypatch.setattr(socket, "getaddrinfo", unresolvable)
+    # tests/conftest.py pins the lookup to "does not exist"; these tests drive
+    # the real one through their getaddrinfo stubs.
+    monkeypatch.setattr(docker_guard, "_resolve_proxy_name", _REAL_RESOLVE_PROXY_NAME)
     # The proxy lookup is cached per process: start from no answer, and leave
     # none behind, so a stubbed answer never reaches another test.
     docker_guard._reset_proxy_lookup_cache()
