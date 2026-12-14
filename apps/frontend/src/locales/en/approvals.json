@@ -101,7 +101,22 @@
       "failed_subject_state": "What this request is about has changed, so it can no longer be agreed to.",
       "failed_note_required": "Refusing this needs a reason.",
       "failed_subject_busy": "Results are being processed. Try again in a moment.",
-      "failed_apply_unavailable": "This kind of request cannot be agreed to yet. You can refuse it."
+      "failed_apply_unavailable": "This kind of request cannot be agreed to yet. You can refuse it.",
+      "approved_sca_finding": "Agreed. The finding has moved.",
+      "approved_security_finding": "Agreed. The finding has moved.",
+      "approved_hold": "Agreed. The held resolutions are recorded.",
+      "approved_exception": "Approved. The exception applies now.",
+      "rejected_sca_finding": "Refused. The finding stays where it was.",
+      "rejected_security_finding": "Refused. The finding stays where it was.",
+      "rejected_hold": "Refused. The findings stay held.",
+      "rejected_exception": "Rejected. The exception does not apply.",
+      "failed_subject_busy_after": "Results are being processed. Try again in {{count}} seconds.",
+      "failed_rate_limited": "Too many changes in a short time. Wait a minute and try again.",
+      "failed_rate_limited_after": "Too many changes in a short time. Try again in {{count}} seconds.",
+      "failed_transition_refused": "The finding moved meanwhile, so this change is no longer allowed from its status.",
+      "failed_exception_secondary_source": "This finding comes from uploads the portal's own scan supersedes, so it takes no exception now. You can refuse it.",
+      "failed_secondary_source": "This check takes its baseline from the portal's own scan, so its uploaded findings and holds are not changed here. You can refuse it.",
+      "failed_target_retirer": "You retired the scan target behind this hold, so somebody else has to agree."
     },
     "request": {
       "title": "This change needs a second person",
@@ -115,6 +130,24 @@
     },
     "errors": {
       "load_failed": "The status changes waiting on you could not be loaded."
-    }
+    },
+    "count": "{{count}} waiting",
+    "kind": {
+      "sca_finding": "SCA finding",
+      "security_finding": "Security finding",
+      "hold": "Held resolutions",
+      "exception": "Exception"
+    },
+    "target": {
+      "hold": "Release the hold",
+      "exception": "Approve the exception"
+    },
+    "named": "You were asked to decide",
+    "note": "Note (optional)",
+    "note_exception": "Note (needed to refuse: the reason)",
+    "exception_summary": "{{scope}}: {{subject}}, last day {{date}} (UTC)",
+    "open_finding": "Open the finding",
+    "open_findings": "Open the findings view",
+    "open_exception": "Open the exception"
   }
 }

@@ -124,3 +124,49 @@ export function approvalFailureReason(
     ? (reason as ApprovalFailureReason)
     : null;
 }
+
+/**
+ * Refusals the decision endpoint names with its problem type while reusing a
+ * token (apps/backend/api/v1/transition_approvals.py `_VARIANTS`): the type
+ * is read first, so "the check's baseline is the portal's own scan" is not
+ * told as "the subject changed", nor "you retired the target" as "you asked
+ * for it".
+ */
+export const APPROVAL_PROBLEM_VARIANTS = {
+  "finding-exception-secondary-source": "exception_secondary_source",
+  "security-finding-secondary-source": "secondary_source",
+  "security-finding-hold-target-retirer": "target_retirer",
+} as const;
+
+/** What the screen names a refused decision by. */
+export type ApprovalRefusal =
+  | ApprovalFailureReason
+  | (typeof APPROVAL_PROBLEM_VARIANTS)[keyof typeof APPROVAL_PROBLEM_VARIANTS]
+  | "rate_limited"
+  | "transition_refused";
+
+/**
+ * The refusal behind a failed decision: a problem type variant, then the
+ * `reason` token, then the status (503 an upload being judged, 429 the
+ * change limit, 422 a finding that moved to where the change is no longer
+ * legal). Null when none applies.
+ */
+export function approvalRefusal(error: unknown): ApprovalRefusal | null {
+  const failure = error as {
+    status?: number;
+    problem?: Record<string, unknown> | null;
+  } | null;
+  const type = failure?.problem?.type;
+  if (typeof type === "string") {
+    const slug = type.split("/").pop() ?? "";
+    if (slug in APPROVAL_PROBLEM_VARIANTS) {
+      return APPROVAL_PROBLEM_VARIANTS[slug as keyof typeof APPROVAL_PROBLEM_VARIANTS];
+    }
+  }
+  const reason = approvalFailureReason(error);
+  if (reason !== null) return reason;
+  if (failure?.status === 503) return "subject_busy";
+  if (failure?.status === 429) return "rate_limited";
+  if (failure?.status === 422) return "transition_refused";
+  return null;
+}

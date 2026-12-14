@@ -24,7 +24,7 @@ export function exceptionSubject(
   t: (key: string, options?: Record<string, unknown>) => string,
 ): string {
   if (exception.scope_kind === "finding") {
-    return t("findings.exceptions.subject.finding", {
+    return t("devsecops:findings.exceptions.subject.finding", {
       id: (exception.security_finding_id ?? "").slice(0, 8),
     });
   }
