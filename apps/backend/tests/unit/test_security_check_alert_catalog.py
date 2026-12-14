@@ -75,3 +75,17 @@ def test_the_recorded_source_text_matches_its_english_fallback() -> None:
     values = {"project_name": "Billing", "check": "sca"}
     assert PLACEHOLDER.sub(lambda m: values[m.group(1)], en["title"]) == title
     assert PLACEHOLDER.sub(lambda m: values[m.group(1)], en["body"]) == body
+
+
+def test_the_exception_expiry_text_needs_only_what_the_sweep_carries() -> None:
+    """The sweep (tasks/security_finding_exception_expiry.py) sends ``name``,
+    ``expires_on`` and ``finding_count``; a placeholder outside them would
+    render raw in the inbox."""
+    from services.security_check_alerts import EXCEPTION_EXPIRED
+
+    carried = {"name", "expires_on", "finding_count"}
+    for lang in ("en", "ko"):
+        text = _catalog(lang)[EXCEPTION_EXPIRED]
+        used = set(PLACEHOLDER.findall(text["title"])) | set(PLACEHOLDER.findall(text["body"]))
+        assert used <= carried, lang
+        assert {"expires_on", "finding_count"} <= used, lang

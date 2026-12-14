@@ -47,9 +47,13 @@ What an approval changes, per kind:
 
 * SCA finding: the status transition, in the same transaction (unchanged).
 * Exception: the exception row becomes ``approved`` (approver and time) or
-  ``rejected`` (reason required). Writing ``active_exception_id`` onto the
-  findings it covers and pausing the SLA belong to the exception unit
-  (2a-11).
+  ``rejected`` (reason required). An approval also records the exception on
+  every finding it covers (``active_exception_id``, unit 2a-11) under the
+  judgment lock of each pair it reaches
+  (:func:`services.finding_exception_service.apply_approval`); an exception
+  of an archived project is not approved (409), and one whose expiry date no
+  longer fits ``SECURITY_FINDING_EXCEPTION_MAX_DAYS``, counted from the day it
+  was asked for, is refused (409).
 * Security finding: the transition, in the same transaction and under the
   same rules as a direct one (:mod:`services.security_finding_transition`:
   the SCA matrix, the gate's ban list, a secret's revocation), written by
@@ -72,6 +76,7 @@ None of the three new kinds is reachable while
 
 from __future__ import annotations
 
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -130,6 +135,8 @@ log = structlog.get_logger("services.finding_approval")
 
 #: Postgres SQLSTATE for ``lock_timeout`` expiring.
 _LOCK_NOT_AVAILABLE = "55P03"
+#: ``lock_not_available`` and ``deadlock_detected``.
+_BUSY_SQLSTATES = frozenset({_LOCK_NOT_AVAILABLE, "40P01"})
 
 #: ``finding_exceptions.reject_reason`` is ``varchar(2000)``. The whole note
 #: stays on the approval row's ``decision_note``.
@@ -185,6 +192,12 @@ class ApprovalApplyUnavailable(TransitionApprovalError):
     token stay because the token is part of the client contract
     (``tests/contracts/approval-failure-reasons.json``).
     """
+
+
+class ApprovalExceptionSecondarySource(ApprovalSecondarySource):
+    """An exception of one finding whose gate's uploads are the secondary
+    source (R14, 2a-13): that finding has no state to accept. Its own problem
+    type, ``finding-exception-secondary-source``."""
 
 
 class ApprovalNoteRequired(TransitionApprovalError):
@@ -578,9 +591,26 @@ class _HoldSubject(_Subject):
             )
 
 
+async def _refuse_secondary_exception(
+    session: AsyncSession, exception: FindingException, scope: SubjectScope
+) -> None:
+    """An exception of one finding of a secondary-source gate is refused (409)."""
+    if exception.scope_kind != "finding" or scope.project_id is None:
+        return
+    from services.finding_exception_service import secondary_source
+
+    if await secondary_source(session, scope.project_id, scope.check_type):
+        raise ApprovalExceptionSecondarySource(
+            "this finding comes from uploads the portal's own scan supersedes; "
+            "it takes no exception while the gate's baseline is the portal's scan"
+        )
+
+
 class _ExceptionSubject(_Subject):
     kind: ApprovalSubjectKind = "exception"
     model = FindingException
+    #: A group rule has no project, so it is never archived.
+    refuses_archived = True
 
     async def scope(self, session: AsyncSession, subject_id: uuid.UUID) -> SubjectScope | None:
         found = (
@@ -617,7 +647,9 @@ class _ExceptionSubject(_Subject):
         revocation_confirmed: bool = False,
     ) -> None:
         # Every exception needs a second person; there is no policy to ask.
-        self._assert_open(cast(FindingException, subject))
+        exception = cast(FindingException, subject)
+        self._assert_open(exception)
+        await _refuse_secondary_exception(session, exception, scope)
 
     async def check_decider(
         self, session: AsyncSession, actor: CurrentUser, scope: SubjectScope
@@ -651,6 +683,11 @@ class _ExceptionSubject(_Subject):
             raise ApprovalForbidden(
                 "this exception no longer names who asked for it; open a new one"
             )
+        from services.finding_exception_service import approval_expiry_problem
+
+        problem = approval_expiry_problem(exception)
+        if problem is not None:
+            raise ApprovalSubjectState(problem)
 
     async def apply(
         self,
@@ -666,9 +703,16 @@ class _ExceptionSubject(_Subject):
     ) -> None:
         exception = cast(FindingException, subject)
         if approve:
+            await _refuse_secondary_exception(session, exception, scope)
             exception.status = EXCEPTION_ACTIVE_STATUS
             exception.approver_user_id = actor.id
             exception.approved_at = now
+            from services.finding_exception_service import LockBudgetSpent, apply_approval
+
+            try:
+                await apply_approval(session, exception, actor_id=actor.id)
+            except LockBudgetSpent as exc:
+                raise ApprovalSubjectBusy("an upload is being judged; try again shortly") from exc
             return
         reason = (note or "").strip()
         if not reason:
@@ -748,12 +792,22 @@ async def _lock(session: AsyncSession, scope: SubjectScope, model: type[Any]) ->
     ``lock_timeout`` is set first and bounds every lock taken after it in the
     transaction, the row locks included. A path-pattern exception may span
     gates and a group rule spans projects, so they have no single key; only
-    their own row is locked. Applying them to findings (2a-11) takes the lock
-    of each pair it writes.
+    their own row would be locked; since 2a-11 an exception takes the
+    judgment lock of every pair it reaches first, in sorted order, so the row
+    and the project row are never held while waiting for a judgment lock.
     """
     timeout = security_finding_api_lock_timeout_seconds()
     await session.execute(select(func.set_config("lock_timeout", f"{timeout * 1000}ms", True)))
-    if scope.project_id is not None and scope.check_type is not None:
+    if model is FindingException:
+        # Every pair the exception reaches, sorted, before any row: the order
+        # of the ingest and of a baseline source change (2a-11, S2).
+        from services.finding_exception_service import LockBudgetSpent, lock_pairs_first
+
+        try:
+            await lock_pairs_first(session, scope.subject_id, time.monotonic() + timeout)
+        except LockBudgetSpent as exc:
+            raise ApprovalSubjectBusy("an upload is being judged; try again shortly") from exc
+    elif scope.project_id is not None and scope.check_type is not None:
         await acquire_judgment_lock_async(
             session, scope.project_id, scope.check_type, timeout_seconds=timeout
         )
@@ -818,8 +872,10 @@ _ARCHIVED = "the project is archived; its findings and holds do not change"
 
 
 def _is_lock_timeout(exc: DBAPIError) -> bool:
+    """A lock wait that ran out, or a deadlock PostgreSQL broke by failing
+    this transaction: both answer 503 ``subject_busy``."""
     orig = getattr(exc, "orig", None)
-    return getattr(orig, "sqlstate", None) == _LOCK_NOT_AVAILABLE
+    return getattr(orig, "sqlstate", None) in _BUSY_SQLSTATES
 
 
 async def request_approval(

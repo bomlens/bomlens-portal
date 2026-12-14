@@ -169,6 +169,10 @@ async def list_security_findings(
             "portal's own scan is the check's baseline source (folded away by default)."
         ),
     ),
+    excepted: bool | None = Query(
+        default=None,
+        description="`true`: an approved exception covers it. `false`: none does.",
+    ),
     sort: FindingSort = Query(
         default="severity",
         description=(
@@ -198,6 +202,7 @@ async def list_security_findings(
                 held=held,
                 hold_reasons=hold_reason,
                 include_secondary=include_secondary,
+                excepted=excepted,
             ),
             sort=sort,
             limit=limit,

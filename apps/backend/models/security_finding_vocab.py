@@ -132,6 +132,25 @@ EXCEPTION_APPROVED_STATUSES: tuple[str, ...] = ("approved", "expired", "revoked"
 #: What the approver decided (``finding_exceptions.decision_kind``).
 EXCEPTION_DECISION_KIND_VALUES: tuple[str, ...] = ("accept", "compensating_control")
 
+#: Which approved exception a finding records when several cover it
+#: (``security_findings.active_exception_id``): the narrowest scope first.
+#: Not stored; a permutation of :data:`EXCEPTION_SCOPE_VALUES`.
+EXCEPTION_SCOPE_PRIORITY: tuple[str, ...] = (
+    "finding",
+    "project_rule",
+    "path_pattern",
+    "group_rule",
+)
+
+#: Scopes wider than one finding. Agreed between two Group Admins (D2-5): only
+#: a Group Admin may ask for one, and another Group Admin decides.
+EXCEPTION_WIDE_SCOPES: tuple[str, ...] = ("project_rule", "path_pattern", "group_rule")
+
+#: The status a finding reads as while an approved exception covers it and
+#: its own status is open (N5, R11). Nobody sets it on a security finding
+#: directly; every gate bans it as a target.
+EXCEPTION_EFFECTIVE_STATUS = "suppressed"
+
 
 __all__ = [
     "AUTO_RESOLVABLE_STATUSES",
@@ -139,8 +158,11 @@ __all__ = [
     "EXCEPTION_APPROVED_STATUSES",
     "EXCEPTION_CLOSED_STATUSES",
     "EXCEPTION_DECISION_KIND_VALUES",
+    "EXCEPTION_EFFECTIVE_STATUS",
+    "EXCEPTION_SCOPE_PRIORITY",
     "EXCEPTION_SCOPE_VALUES",
     "EXCEPTION_STATUS_VALUES",
+    "EXCEPTION_WIDE_SCOPES",
     "FINDING_STATUS_VALUES",
     "HOLD_REASON_RESOLUTION_CONTEXT",
     "HOLD_REASON_VALUES",

@@ -17,8 +17,10 @@ every project.
 
 A finding is one problem a security check reported in a project, identified by
 the check and the finding's fingerprint. The same finding reported by many runs
-is one finding. The first three endpoints read findings, the others change
-them (see [Changing findings](#changes)).
+is one finding. The first three endpoints read findings, the next four change
+them (see [Changing findings](#changes)), the four after them list and decide
+[holds](#holds), and the last eight ask for, read and revoke
+[exceptions](#exceptions).
 
 ```
 GET   /v1/projects/{project_id}/findings
@@ -32,6 +34,14 @@ GET   /v1/projects/{project_id}/security-checks/{check_type}/holds
 POST  /v1/projects/{project_id}/security-checks/{check_type}/holds:release
 POST  /v1/projects/{project_id}/security-checks/{check_type}/holds:dismiss
 POST  /v1/projects/{project_id}/security-checks/{check_type}/targets/retire
+POST  /v1/projects/{project_id}/finding-exceptions
+GET   /v1/projects/{project_id}/finding-exceptions
+GET   /v1/projects/{project_id}/finding-exceptions/{exception_id}
+POST  /v1/projects/{project_id}/finding-exceptions/{exception_id}/revoke
+POST  /v1/groups/{group_id}/finding-exceptions
+GET   /v1/groups/{group_id}/finding-exceptions
+GET   /v1/groups/{group_id}/finding-exceptions/{exception_id}
+POST  /v1/groups/{group_id}/finding-exceptions/{exception_id}/revoke
 Authorization: Bearer <access token>
 ```
 
@@ -74,6 +84,7 @@ cursor of the next page.
 | `held` | `true`, `false` | `true`: findings whose resolution waits for a Group Admin |
 | `hold_reason` | `rules_listing`, `tool_version_changed`, `drop`, `unit_retired`, `initial_calc` | Findings held for one of these reasons |
 | `include_secondary` | `true`, `false` (default) | `true`: also the SCA and container findings of the secondary source, described below |
+| `excepted` | `true`, `false` | `true`: findings an approved exception covers |
 | `sort` | `severity` (default), `last_seen`, `first_seen` | The order, described below |
 | `limit` | 1 to 100, default 50 | Findings per page |
 | `cursor` | The `next_cursor` of the previous page | The next page |
@@ -89,6 +100,17 @@ newest first. Findings that tie on these keys keep a fixed order, so walking
 the pages never repeats or skips one, also when new findings arrive in
 between. Pass the cursor with the same `sort` that produced it; a cursor of
 another sort gets 422.
+
+`status` is the status a person or a run gave the finding. `effective_status`
+is what it reads as: `suppressed` while an approved [exception](#exceptions)
+covers it and `status` is `new`, `analyzing` or `exploitable`, and `status`
+otherwise. `active_exception_id` names that exception, `exception_expires_on`
+its last day, and `sla_paused` whether it stops the remediation clock. Once
+the exception's last day has passed, all of these read as if no exception
+covered the finding, also before the daily task ends it, and `excepted`
+filters the same way. The findings of an archived project record no
+exception. When the project is restored, the exceptions that cover its
+findings then are recorded as part of the restore.
 
 A finding's `status` is null when it is outside the workflow: no baseline run
 has seen it (`pr_only` is `true`), it is an SCA or container upload of the
@@ -278,8 +300,8 @@ changed while the tracker answered, the answer is 409 with `reason`
 ### Rate limits {#rate-limits}
 
 Status, bulk and assignment changes, hold decisions and scan target
-retirements, the requests and decisions on `/v1/transition-approvals`, and
-changes of the
+retirements, asking for and revoking exceptions, the requests and decisions
+on `/v1/transition-approvals`, and changes of the
 [baseline source](../admin-guide/security-check-uploads.md#baseline-source)
 draw on one budget per user set by `SECURITY_FINDING_MUTATION_RATE_LIMIT`
 (default `30/minute`), whichever findings, project or check they name. Ticket
@@ -412,3 +434,134 @@ answer 503 with `Retry-After`. Every released finding, every hold decision,
 every retired target and every request closed with its hold writes one audit
 log entry, under the person who acted (with no person when an upload or
 retention closed the hold).
+
+## Exceptions {#exceptions}
+
+An exception accepts the risk of findings until a date, with a reason and a
+second person. It does not change a finding's `status`: while it applies, the
+finding reads as `suppressed` in `effective_status`, and when it ends the
+finding reads as its own status again. That is why no gate lets a person set
+`suppressed` directly.
+
+| `scope_kind` | Covers | Fields |
+|---|---|---|
+| `finding` | One finding | `security_finding_id`. The gate is the finding's |
+| `project_rule` | Every finding of one rule of one gate in the project | `check_type`, `rule_id` |
+| `path_pattern` | Every finding whose location matches the pattern, in every gate or one | `path_pattern`; optionally `check_type`, and `rule_id` with it |
+| `group_rule` | Every finding of one rule of one gate in every project of the group and, while `GROUP_CASCADE_ENABLED` is on, of the groups below it | `check_type`, `rule_id`, asked on the group |
+
+A path pattern is a glob over the finding's `location_uri`: `*` is any run of
+characters within one directory, `?` one character within a directory, `**`
+any run of characters across directories, and `**/` also matches no directory
+(`src/**/test_*.py` covers `src/test_a.py`). The whole location has to match,
+and a newline in a location is an ordinary character. The first directory or
+file name of a pattern has to be written out without wildcards: `tests/**`
+is accepted, `**/tests/*` and `*` are refused with 422 and `reason`
+`path_pattern_too_wide`. A pattern holds at most 16 wildcard characters
+(`*` and `?`); more gets 422 with `reason` `path_pattern_too_complex`. A
+finding without a location is never covered by a pattern.
+
+When several approved exceptions cover a finding, it records the narrowest:
+`finding`, then `project_rule`, `path_pattern` and `group_rule`, and among
+exceptions of one scope the one that lasts longest. When that one ends, the
+finding moves to the next.
+
+### Asking for one {#exceptions-request}
+
+`POST /v1/projects/{project_id}/finding-exceptions` asks for one of the first
+three scopes, `POST /v1/groups/{group_id}/finding-exceptions` for a group rule.
+Both take:
+
+| Field | Meaning |
+|---|---|
+| `justification` | Why the risk is accepted, 10 to 4000 characters |
+| `decision_kind` | `accept`, or `compensating_control` when another control mitigates it |
+| `expires_on` | The last day it applies (UTC). After today and at most `SECURITY_FINDING_EXCEPTION_MAX_DAYS` days ahead (default 180) |
+| `pauses_sla` | Optional, default `true`. While approved, the covered findings' remediation clock stands still |
+| `approval_target_user_id` | Optional. A Group Admin you ask to approve it |
+
+The answer is 201 with the exception in `requested` and `approval_id`, the
+two-person approval request the same call opened. A Group Admin of the group
+other than the requester approves or rejects it in the
+[approval queue](../user-guide/approvals.md); a rejection needs a reason.
+Approving records the exception on every finding it covers at once, and an
+upload records it on the findings it brings later.
+
+Who may ask: a Developer of the project's group for one finding. A wider
+scope (`project_rule`, `path_pattern`, `group_rule`) is asked for by a Group
+Admin, so two Group Admins agree to it; a Developer gets 403 with `reason`
+`wide_scope_needs_group_admin`. The named approver has to be someone who can
+decide (422 `approval_target_ineligible`), and not you (422
+`approval_target_is_requester`).
+
+The answers, in order: authentication (401), a body outside its form (422),
+findings not enabled (404), the project or group (404 when you cannot see it),
+your role (403), the finding (404), the scope's grade (403), an archived
+project (409), fields the scope does not take (422 `scope_fields`) or a
+pattern no scope accepts, the expiry date (422 `expiry_not_after_today` or
+`expiry_beyond_cap`, with `latest_allowed`), the approver, and an exception of
+the same scope that is already requested or approved (409 `exception_exists`,
+with its `exception_id`).
+
+<!-- docs-uat: id=finding-exceptions-401 kind=api method=POST url=/v1/projects/00000000-0000-0000-0000-000000000000/finding-exceptions expect=status:401 tier=nightly -->
+- Without a token, asking gets 401.
+
+<!-- docs-uat: id=finding-exceptions-404 kind=api auth=admin url=/v1/projects/00000000-0000-0000-0000-000000000000/finding-exceptions expect=status:404 tier=nightly -->
+- For a project you cannot see, the answer is 404.
+
+An SCA or container check whose baseline is the portal's own scan treats
+uploads as the [secondary source](../admin-guide/security-check-uploads.md#baseline-source):
+their findings have no state, so they take no exception. Asking for an
+exception of one such finding gets 409 with `reason` `secondary_source` and
+the problem type `finding-exception-secondary-source`, after the project, role
+and archive answers; approving a request whose check became the secondary
+source meanwhile gets 409 with the same problem type. A wider scope is
+accepted and records nothing on that check's findings until the check's
+uploads are the baseline again, at which point it is recorded at once.
+
+When `SECURITY_FINDING_EXCEPTION_MAX_DAYS` is lowered while a request waits, a
+request that no longer fits, counted from the day it was asked for, cannot be
+approved (409); it can still be rejected. An exception of an archived project
+is neither asked for nor approved.
+
+### Reading them {#exceptions-read}
+
+`GET /v1/projects/{project_id}/finding-exceptions` lists the project's
+exceptions and the group rules of its group and the groups above it, newest
+first, with `inherited: true` on the group rules. `GET
+/v1/groups/{group_id}/finding-exceptions` lists the group rules of the group
+and of the groups above it. Both take `status` (repeatable), `limit` (1 to
+100, default 50) and `cursor`. `covered_finding_count` counts the findings
+that record the exception now, in the project for the project list.
+Reading needs the Viewer role.
+
+### Revoking one {#exceptions-revoke}
+
+`POST .../finding-exceptions/{exception_id}/revoke` with a `reason` ends an
+approved exception before its day. A Group Admin of the group or the person
+who asked for it may revoke it; anyone else gets 403. An exception that is not
+approved gets 409 with `reason` `not_approved`, and so does an archived
+project's. A group rule is revoked through its group. The findings it covered
+move to the next exception that covers them, or to none.
+
+Revoking waits for an upload of the same check for up to 10 seconds in total,
+like a status change; if it is still running, the answer is 503 with a
+`Retry-After` header. So does an approval, and so does a request that
+PostgreSQL chose to fail to resolve a lock conflict with another change. An
+exception that spans several checks or projects takes the lock of each of them,
+in a fixed order, before it touches the project.
+
+### Expiry {#exceptions-expiry}
+
+An exception applies through its `expires_on`. A daily task (02:55 UTC, on the
+security check worker) moves every approved exception whose day has passed to
+`expired`, takes it off the findings that recorded it, and sends an in-app
+notification to the group's Group Admins and to the requester and the
+approver while they can still see the project or group.
+Between the end of the day and the task, an upload no longer records it on new
+findings.
+
+Exceptions are never deleted; their record stays with the project or group.
+Asking, deciding and revoking each write an audit log entry for the
+exception, and every finding whose recorded exception changes gets its own
+entry, whether a person, an upload or the expiry task changed it.

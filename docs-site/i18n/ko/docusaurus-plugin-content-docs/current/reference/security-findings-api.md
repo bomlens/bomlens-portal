@@ -16,7 +16,9 @@ sidebar_label: 보안 결과 API
 
 결과는 보안 검사가 프로젝트에서 보고한 문제 하나이고, 검사 종류와 결과의 지문으로
 구분합니다. 여러 실행이 같은 결과를 보고해도 결과는 하나입니다. 앞의 세
-엔드포인트는 결과를 읽고, 나머지는 결과를 바꿉니다([결과 바꾸기](#changes) 참고).
+엔드포인트는 결과를 읽고, 다음 네 엔드포인트는 결과를 바꾸며([결과 바꾸기](#changes)
+참고), 그다음 네 엔드포인트는 [보류](#holds)를 나열하고 결정하며, 마지막 여덟
+엔드포인트는 [예외](#exceptions)를 요청하고 읽고 철회합니다.
 
 ```
 GET   /v1/projects/{project_id}/findings
@@ -30,6 +32,14 @@ GET   /v1/projects/{project_id}/security-checks/{check_type}/holds
 POST  /v1/projects/{project_id}/security-checks/{check_type}/holds:release
 POST  /v1/projects/{project_id}/security-checks/{check_type}/holds:dismiss
 POST  /v1/projects/{project_id}/security-checks/{check_type}/targets/retire
+POST  /v1/projects/{project_id}/finding-exceptions
+GET   /v1/projects/{project_id}/finding-exceptions
+GET   /v1/projects/{project_id}/finding-exceptions/{exception_id}
+POST  /v1/projects/{project_id}/finding-exceptions/{exception_id}/revoke
+POST  /v1/groups/{group_id}/finding-exceptions
+GET   /v1/groups/{group_id}/finding-exceptions
+GET   /v1/groups/{group_id}/finding-exceptions/{exception_id}
+POST  /v1/groups/{group_id}/finding-exceptions/{exception_id}/revoke
 Authorization: Bearer <액세스 토큰>
 ```
 
@@ -71,6 +81,7 @@ API는 다음 중 처음 해당하는 것으로 응답합니다. 인증(401), �
 | `held` | `true`, `false` | `true`이면 해결 처리가 Group Admin을 기다리는 결과 |
 | `hold_reason` | `rules_listing`, `tool_version_changed`, `drop`, `unit_retired`, `initial_calc` | 이 이유로 보류된 결과 |
 | `include_secondary` | `true`, `false`(기본값) | `true`이면 아래에서 설명하는 보조 출처의 SCA·컨테이너 결과도 포함 |
+| `excepted` | `true`, `false` | `true`이면 승인된 예외가 적용되는 결과 |
 | `sort` | `severity`(기본값), `last_seen`, `first_seen` | 정렬 순서. 아래에서 설명합니다 |
 | `limit` | 1~100, 기본값 50 | 한 페이지의 결과 수 |
 | `cursor` | 직전 페이지의 `next_cursor` | 다음 페이지 |
@@ -84,6 +95,16 @@ API 스키마에서 반복 가능으로 표시된 매개변수(`check_type`, `st
 순서가 고정되어 있어서, 페이지를 넘기는 사이에 새 결과가 들어와도 같은 결과가
 두 번 나오거나 빠지지 않습니다. 커서는 그 커서를 만든 `sort`와 함께 보냅니다.
 다른 정렬의 커서는 422입니다.
+
+`status`는 사람이나 실행이 정한 결과의 상태입니다. `effective_status`는 결과가
+실제로 어떻게 보이는지를 나타냅니다. 승인된 [예외](#exceptions)가 적용되고
+`status`가 `new`, `analyzing`, `exploitable` 중 하나이면 `suppressed`이고, 그 밖에는
+`status`와 같습니다. `active_exception_id`는 그 예외를, `exception_expires_on`은
+예외의 마지막 날을, `sla_paused`는 그 예외가 조치 기한 계산을 멈추는지를 나타냅니다.
+예외의 마지막 날이 지나면 매일 도는 작업이 예외를 끝내기 전이라도 이 값들은 예외가
+없는 것처럼 보이고, `excepted` 필터도 같은 기준을 따릅니다. 보관된 프로젝트의 결과에는
+예외를 기록하지 않으며, 프로젝트를 되살리면 그때 적용되는 예외를 되살리는 과정에서
+바로 기록합니다.
 
 결과의 `status`가 null이면 관리 흐름 밖의 결과입니다. 근거 실행이 한 번도 보지
 않았거나(`pr_only`가 `true`), 보조 출처의 SCA·컨테이너 업로드 결과이거나, 그
@@ -257,7 +278,7 @@ null)는 `reason`이 `no_status`인 409를 받습니다. 흐름이 허용하지 
 
 ### 요청 수 제한 {#rate-limits}
 
-상태 변경, 일괄 변경, 담당자 변경, 보류 결정, 검사 대상 폐기와
+상태 변경, 일괄 변경, 담당자 변경, 보류 결정, 검사 대상 폐기, 예외 요청과 철회,
 `/v1/transition-approvals`의 요청·결정,
 [기준 출처](../admin-guide/security-check-uploads.md#baseline-source) 변경은 어떤
 결과나 프로젝트, 검사를 다루든 사용자마다 하나의 한도를 함께 씁니다. 한도는
@@ -376,3 +397,123 @@ Group Admin 역할이 필요합니다. 폐기는 아무것도 해결하지 않�
 기다리고, 그래도 끝나지 않으면 `Retry-After`와 함께 503을 받습니다. 해제된 결과,
 보류 결정, 폐기된 대상, 보류와 함께 닫힌 요청마다 감사 로그 항목을 하나씩 남기며,
 행동한 사람을 기록합니다(업로드나 보관 처리가 보류를 닫았으면 사람은 비어 있습니다).
+
+## 예외 {#exceptions}
+
+예외는 결과의 위험을 정해진 날까지 받아들이는 기록이며, 사유와 승인한 두 번째 사람이
+함께 남습니다. 예외는 결과의 `status`를 바꾸지 않습니다. 예외가 적용되는 동안 결과는
+`effective_status`에서 `suppressed`로 보이고, 예외가 끝나면 원래 상태로 다시
+보입니다. 그래서 어느 게이트에서도 사람이 `suppressed`를 직접 정할 수 없습니다.
+
+| `scope_kind` | 적용 대상 | 필드 |
+|---|---|---|
+| `finding` | 결과 하나 | `security_finding_id`. 게이트는 그 결과의 게이트입니다 |
+| `project_rule` | 프로젝트에서 한 게이트의 규칙 하나에 해당하는 모든 결과 | `check_type`, `rule_id` |
+| `path_pattern` | 위치가 패턴에 맞는 모든 결과. 모든 게이트 또는 게이트 하나 | `path_pattern`. 선택으로 `check_type`, 그리고 그와 함께 `rule_id` |
+| `group_rule` | 그룹의 모든 프로젝트와, `GROUP_CASCADE_ENABLED`가 켜져 있으면 하위 그룹의 모든 프로젝트에서 한 게이트의 규칙 하나에 해당하는 모든 결과 | `check_type`, `rule_id`. 그룹에서 요청합니다 |
+
+경로 패턴은 결과의 `location_uri`에 맞추는 glob입니다. `*`는 디렉터리 하나 안의
+임의 문자열, `?`는 디렉터리 하나 안의 문자 하나, `**`는 디렉터리를 넘는 임의
+문자열이며, `**/`는 디렉터리가 없는 경우에도 맞습니다(`src/**/test_*.py`는
+`src/test_a.py`에도 적용됩니다). 위치 전체가 맞아야 하며, 위치 안의 줄바꿈은 일반
+문자로 다룹니다. 패턴의 첫 디렉터리나 파일 이름은 와일드카드 없이 적어야 합니다.
+`tests/**`는 받지만 `**/tests/*`나 `*`는 `reason`이 `path_pattern_too_wide`인 422로
+거절합니다. 패턴 하나에는 와일드카드 문자(`*`, `?`)를 16개까지 쓸 수 있으며, 더 많으면
+`reason`이 `path_pattern_too_complex`인 422를 받습니다. 위치가 없는 결과에는 패턴이
+적용되지 않습니다.
+
+승인된 예외 여러 개가 한 결과에 적용되면 결과는 범위가 가장 좁은 예외를
+기록합니다. 순서는 `finding`, `project_rule`, `path_pattern`, `group_rule`이고, 같은
+범위끼리는 더 오래 유지되는 예외를 고릅니다. 그 예외가 끝나면 결과는 다음 예외로
+넘어갑니다.
+
+### 예외 요청 {#exceptions-request}
+
+앞의 세 범위는 `POST /v1/projects/{project_id}/finding-exceptions`로, 그룹 규칙은
+`POST /v1/groups/{group_id}/finding-exceptions`로 요청합니다. 두 엔드포인트 모두 다음
+필드를 받습니다.
+
+| 필드 | 뜻 |
+|---|---|
+| `justification` | 위험을 받아들이는 이유. 10자에서 4000자 |
+| `decision_kind` | `accept`, 또는 다른 통제가 위험을 줄이면 `compensating_control` |
+| `expires_on` | 예외가 적용되는 마지막 날(UTC). 오늘 이후이고 `SECURITY_FINDING_EXCEPTION_MAX_DAYS`일(기본값 180) 이내여야 합니다 |
+| `pauses_sla` | 선택. 기본값 `true`. 승인된 동안 적용 대상 결과의 조치 기한 계산을 멈춥니다 |
+| `approval_target_user_id` | 선택. 승인을 부탁할 Group Admin |
+
+응답은 201이며, `requested` 상태의 예외와 같은 호출이 연 두 사람 승인 요청의
+`approval_id`를 돌려줍니다. 요청자가 아닌 그룹의 Group Admin이
+[승인 대기 목록](../user-guide/approvals.md)에서 승인하거나 거절하며, 거절하려면
+사유가 필요합니다. 승인하면 예외가 적용되는 모든 결과에 바로 기록되고, 나중에 업로드로
+들어오는 결과에도 기록됩니다.
+
+요청할 수 있는 사람은 다음과 같습니다. 결과 하나의 예외는 프로젝트 그룹의
+Developer가 요청할 수 있습니다. 더 넓은 범위(`project_rule`, `path_pattern`,
+`group_rule`)는 Group Admin이 요청하므로 Group Admin 두 사람이 합의하게 됩니다.
+Developer가 요청하면 `reason`이 `wide_scope_needs_group_admin`인 403을 받습니다.
+승인을 부탁할 사람은 결정할 수 있는 사람이어야 하고(422
+`approval_target_ineligible`), 요청자 본인일 수 없습니다(422
+`approval_target_is_requester`).
+
+응답은 다음 순서를 따릅니다. 인증(401), 형식에 맞지 않는 본문(422), 결과 기능이
+꺼져 있음(404), 프로젝트나 그룹(볼 수 없으면 404), 역할(403), 결과(404), 범위에
+필요한 역할(403), 보관된 프로젝트(409), 범위에 없는 필드(422 `scope_fields`)나
+허용되지 않는 패턴, 만료일(422 `expiry_not_after_today` 또는 `expiry_beyond_cap`,
+`latest_allowed` 포함), 승인을 부탁할 사람, 그리고 같은 범위의 예외가 이미 요청되었거나
+승인된 경우(409 `exception_exists`, 그 예외의 `exception_id` 포함) 순서입니다.
+
+<!-- docs-uat: id=finding-exceptions-401 kind=api method=POST url=/v1/projects/00000000-0000-0000-0000-000000000000/finding-exceptions expect=status:401 tier=nightly -->
+- 토큰이 없으면 요청은 401입니다.
+
+<!-- docs-uat: id=finding-exceptions-404 kind=api auth=admin url=/v1/projects/00000000-0000-0000-0000-000000000000/finding-exceptions expect=status:404 tier=nightly -->
+- 볼 수 없는 프로젝트는 404입니다.
+
+기준이 포털 자체 스캔인 SCA·컨테이너 검사에서는 업로드가
+[보조 출처](../admin-guide/security-check-uploads.md#baseline-source)이며, 그 결과에는
+상태가 없으므로 예외도 둘 수 없습니다. 그런 결과 하나의 예외를 요청하면 프로젝트,
+역할, 보관 여부에 대한 응답 다음에 `reason`이 `secondary_source`이고 문제 유형이
+`finding-exception-secondary-source`인 409를 받습니다. 요청이 기다리는 동안 검사가 보조
+출처로 바뀌었으면 승인도 같은 문제 유형의 409를 받습니다. 더 넓은 범위의 예외는 요청할
+수 있지만, 그 검사의 업로드가 다시 기준이 되기 전까지는 그 결과에 기록되지 않고, 기준이
+되는 즉시 기록됩니다.
+
+요청이 기다리는 동안 `SECURITY_FINDING_EXCEPTION_MAX_DAYS`를 줄여서 요청한 날부터
+센 기간이 새 상한을 넘게 되면, 그 요청은 승인할 수 없고(409) 거절만 할 수 있습니다.
+보관된 프로젝트의 예외는 요청하거나 승인할 수 없습니다.
+
+### 예외 읽기 {#exceptions-read}
+
+`GET /v1/projects/{project_id}/finding-exceptions`는 프로젝트의 예외와, 프로젝트
+그룹 및 상위 그룹의 그룹 규칙을 최신순으로 나열하며, 그룹 규칙에는
+`inherited: true`가 붙습니다. `GET /v1/groups/{group_id}/finding-exceptions`는 그룹과
+상위 그룹의 그룹 규칙을 나열합니다. 두 엔드포인트 모두 `status`(반복 가능),
+`limit`(1~100, 기본값 50), `cursor`를 받습니다. `covered_finding_count`는 지금 그
+예외를 기록한 결과의 수이며, 프로젝트 목록에서는 그 프로젝트 안의 결과만 셉니다.
+읽으려면 Viewer 역할이 필요합니다.
+
+### 예외 철회 {#exceptions-revoke}
+
+`POST .../finding-exceptions/{exception_id}/revoke`에 `reason`을 보내면 승인된
+예외를 마지막 날 전에 끝냅니다. 그룹의 Group Admin이나 예외를 요청한 사람이 철회할
+수 있고, 그 밖의 사람은 403을 받습니다. 승인되지 않은 예외와 보관된 프로젝트의
+예외는 `reason`이 `not_approved`인 409를 받습니다. 그룹 규칙은 그룹에서
+철회합니다. 철회된 예외가 적용되던 결과는 다음으로 적용되는 예외로 넘어가거나, 적용되는
+예외가 없게 됩니다.
+
+철회는 상태 변경과 마찬가지로 같은 검사의 업로드를 모두 합쳐 최대 10초까지
+기다립니다. 그래도 업로드가 처리 중이면 `Retry-After` 헤더와 함께 503을 받습니다.
+승인도 같고, 다른 변경과 잠금이 충돌해 PostgreSQL이 요청 하나를 실패시킨 경우도
+같습니다. 여러 검사나 프로젝트에 걸친 예외는 프로젝트를 다루기 전에 정해진 순서로 각
+검사의 잠금을 잡습니다.
+
+### 만료 {#exceptions-expiry}
+
+예외는 `expires_on`까지 적용됩니다. 매일 도는 작업(02:55 UTC, 보안 검사 작업자)이
+마지막 날이 지난 승인된 예외를 `expired`로 바꾸고, 그 예외를 기록한 결과에서 지우며,
+그룹의 Group Admin에게, 그리고 아직 그 프로젝트나 그룹을 볼 수 있는 요청자와 승인자에게
+앱 알림을 보냅니다. 마지막 날이 끝난 뒤
+작업이 돌기 전까지는 업로드가 새 결과에 그 예외를 기록하지 않습니다.
+
+예외는 지우지 않으며, 기록은 프로젝트나 그룹과 함께 남습니다. 요청, 결정, 철회는
+각각 예외에 대한 감사 로그 항목을 남기고, 기록된 예외가 바뀐 결과도 사람, 업로드,
+만료 작업 중 무엇이 바꾸었든 결과마다 항목을 하나씩 남깁니다.

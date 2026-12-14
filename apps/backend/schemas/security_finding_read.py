@@ -64,6 +64,7 @@ class SecurityFindingItem(BaseModel):
                     "package_ref": None,
                     "vulnerability_ref": None,
                     "status": "new",
+                    "effective_status": "new",
                     "pr_only": False,
                     "assignee_user_id": None,
                     "assignee_display_name": None,
@@ -84,6 +85,8 @@ class SecurityFindingItem(BaseModel):
                     "hold_reasons": [],
                     "no_longer_detected": None,
                     "active_exception_id": None,
+                    "exception_expires_on": None,
+                    "sla_paused": False,
                     "revocation_confirmed_at": None,
                     "secondary_source": False,
                     "source_switched_at": None,
@@ -119,6 +122,14 @@ class SecurityFindingItem(BaseModel):
             "first state calculation has not run."
         )
     )
+    effective_status: FindingStatus | None = Field(
+        description=(
+            "What the finding reads as: `suppressed` while an approved exception "
+            "covers it and `status` is open (`new`, `analyzing`, `exploitable`), "
+            "otherwise `status`. The exception does not change `status`, so its "
+            "expiry or revocation leaves `status` as it was."
+        )
+    )
     pr_only: bool = Field(
         description="No baseline run has seen it: it was only reported by other runs."
     )
@@ -149,7 +160,16 @@ class SecurityFindingItem(BaseModel):
             "The credential still has to be revoked. Null for other findings."
         )
     )
-    active_exception_id: uuid.UUID | None
+    active_exception_id: uuid.UUID | None = Field(
+        description=(
+            "The approved exception that covers it today, the narrowest scope first. "
+            "Null once its last day has passed, even before the daily sweep ends it."
+        )
+    )
+    exception_expires_on: date | None = Field(description="The last day of that exception (UTC).")
+    sla_paused: bool = Field(
+        description="That exception stops the remediation clock (`pauses_sla`)."
+    )
     revocation_confirmed_at: datetime | None
     secondary_source: bool = Field(
         description=(

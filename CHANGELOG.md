@@ -9,6 +9,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Upgrade notes
 
+- **Database migration 0108 is applied.** It is forward-only and adds a check
+  constraint (a finding exception ends after the UTC day it was asked for)
+  and a partial unique index (one requested or approved exception per
+  finding) to `finding_exceptions`, which nothing writes until
+  `SECURITY_FINDING_STATES_ENABLED` is supported.
 - **Database migration 0107 is applied.** It is forward-only and only adds
   nullable columns and check constraints: the baseline source setting of the
   `sca` and `container` checks on `project_security_check_settings` (the
@@ -90,6 +95,24 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   their status, asking for or approving a two-person change, and releasing
   their holds answer 409 (`security-finding-secondary-source`); a batch
   reports it per finding.
+- Exceptions for security check findings, behind the same setting: one
+  finding, a rule in a project, a path pattern in a project, or a rule in a
+  group and the groups below it, each with a reason, a decision kind, an
+  expiry date and an optional SLA pause
+  (`/v1/projects/{project_id}/finding-exceptions`,
+  `/v1/groups/{group_id}/finding-exceptions`). Asking opens a two-person
+  approval request; approving records the exception on every finding it
+  covers, and uploads record it on findings that appear later. The finding's
+  own status is not changed: it reads as `suppressed` in `effective_status`
+  while covered. A scope wider than one finding is asked for by a Group
+  Admin. The expiry date is at most `SECURITY_FINDING_EXCEPTION_MAX_DAYS`
+  (new, default 180) days ahead; a daily task ends exceptions past their
+  date and notifies the requester, the approver and the Group Admins. Either
+  a Group Admin or the requester can revoke one. Finding lists gain an
+  `excepted` filter and `effective_status`, `exception_expires_on` and
+  `sla_paused` fields. An exception of one finding of an SCA or container check whose
+  uploads are the secondary source is refused (409); wider exceptions record
+  nothing on those findings.
 
 ### Changed
 

@@ -35,7 +35,7 @@ from sqlalchemy import and_, distinct, exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session, aliased
 
-from core.config import group_cascade_enabled, security_finding_states_enabled
+from core.config import security_finding_states_enabled
 from models import (
     APIKey,
     Membership,
@@ -47,7 +47,7 @@ from models import (
     SecurityFindingTarget,
     User,
 )
-from models.auth import Group
+from services import group_inheritance
 from services.group_service import effective_role_at
 from services.security_check_access import key_meets_baseline_conditions
 from services.security_check_baseline_source import secondary_condition
@@ -64,7 +64,16 @@ KEY_INVALID = "security_check_baseline_key_invalid"
 ACCOUNT_UNOWNED = "security_check_baseline_account_unowned"
 MANY_TARGETS = "security_check_many_targets"
 FINDINGS_HELD = "security_check_findings_held"
-MESSAGE_KEYS = (KEY_EXPIRING, KEY_INVALID, ACCOUNT_UNOWNED, MANY_TARGETS, FINDINGS_HELD)
+#: Sent by the exception expiry sweep (unit 2a-11), not by the daily alerts.
+EXCEPTION_EXPIRED = "security_finding_exception_expired"
+MESSAGE_KEYS = (
+    KEY_EXPIRING,
+    KEY_INVALID,
+    ACCOUNT_UNOWNED,
+    MANY_TARGETS,
+    FINDINGS_HELD,
+    EXCEPTION_EXPIRED,
+)
 
 EXPIRY_WARN_DAYS = 14
 #: An open hold is reported again after this many days (R15).
@@ -111,24 +120,14 @@ def _group_admins(
 async def _admins(session: AsyncSession, team_id: uuid.UUID) -> list[uuid.UUID]:
     """People whose role at the project's group is group admin. The nearest
     membership decides, so a demotion in the group overrides a parent's role."""
-    path: list[uuid.UUID] = []
-    if group_cascade_enabled():
-        found = (
-            await session.execute(select(Group.path).where(Group.id == team_id))
-        ).scalar_one_or_none()
-        path = list(found or [])
+    path = await group_inheritance.ancestors(session, team_id)
     rows = await session.execute(_memberships_statement(team_id, path))
     return _group_admins(rows, path, team_id)
 
 
 def admins_sync(session: Session, team_id: uuid.UUID) -> list[uuid.UUID]:
     """:func:`_admins` on a sync session, for the workers."""
-    path: list[uuid.UUID] = []
-    if group_cascade_enabled():
-        found = session.execute(
-            select(Group.path).where(Group.id == team_id)
-        ).scalar_one_or_none()
-        path = list(found or [])
+    path = group_inheritance.ancestors_sync(session, team_id)
     rows = session.execute(_memberships_statement(team_id, path))
     return _group_admins(rows, path, team_id)
 
@@ -401,6 +400,7 @@ async def due_alerts(session: AsyncSession, now: datetime) -> list[Alert]:
 
 __all__ = [
     "ACCOUNT_UNOWNED",
+    "EXCEPTION_EXPIRED",
     "EXPIRY_WARN_DAYS",
     "FINDINGS_HELD",
     "HOLD_REALERT_DAYS",

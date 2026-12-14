@@ -132,6 +132,10 @@
     "security_check_baseline_source_recorded_self_scan": {
       "title": "SARIF uploads are the secondary source: {{project_name}}",
       "body": "SARIF uploads of {{check}} in {{project_name}} are now the secondary source because the portal scans this project. Their findings get no state and no alerts. A Group Admin can make the uploads the baseline."
+    },
+    "security_finding_exception_expired": {
+      "title": "Finding exception expired: {{name}}",
+      "body": "An exception of {{name}} ended on {{expires_on}}. The {{finding_count}} findings it covered read as their own status again unless another exception covers them."
     }
   },
   "prefs": {

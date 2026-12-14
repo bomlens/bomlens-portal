@@ -50,7 +50,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import Table, cast, column, exists, func, insert, or_, select, update
@@ -72,6 +72,7 @@ from models import (
     SecurityFindingTarget,
     TransitionApproval,
 )
+from services import finding_exception_apply as exception_apply
 from services import security_check_baseline_source as baseline_source
 from services import security_finding_judgment as judgment
 from services.security_check_units import BaselineRun, select_current
@@ -124,6 +125,8 @@ class Outcome:
     transitions: int = 0
     holds_opened: int = 0
     holds_closed: int = 0
+    #: Findings whose recorded exception changed (unit 2a-11).
+    exception_changes: int = 0
     audit_rows: int = 0
     counts: dict[str, int] = field(default_factory=dict)
     #: The source the start of judging recorded (``set_flag``), if any.
@@ -139,6 +142,7 @@ class Outcome:
             "transitions": self.transitions,
             "holds_opened": self.holds_opened,
             "holds_closed": self.holds_closed,
+            "exception_changes": self.exception_changes,
             "audit_rows": self.audit_rows,
             **self.counts,
         }
@@ -1119,8 +1123,45 @@ def apply_run(session: Session, run: SecurityCheckRun, plan: UnitPlan) -> Outcom
                 },
             )
     _judge_secrets(session, run, plan, unit, observed, audit, outcome)
+    outcome.exception_changes = apply_exceptions(session, run.project_id, run.check_type, audit)
     outcome.audit_rows = audit.flush(session)
     return outcome
+
+
+def apply_exceptions(
+    session: Session,
+    project_id: uuid.UUID,
+    check_type: str,
+    audit: AuditBatch,
+    *,
+    cause: str = "ingest",
+) -> int:
+    """Record approved exceptions on the pair's findings (unit 2a-11, R11).
+
+    A finding this run created, or one a run brought back, gets the exception
+    that covers it now; an exception past its last day is not applied anew,
+    and a gate whose uploads are the secondary source records none (R14).
+    The whole pair is recomputed because that is what the approval, the
+    revocation and the expiry do, so every path gives the same answer. The
+    caller holds the pair's judgment lock. Also called when a gate's baseline
+    source changes (``cause="baseline_source_switched"``).
+    """
+    changes = exception_apply.recompute_pair(
+        session, project_id, check_type, today=datetime.now(tz=UTC).date()
+    )
+    audit.rows.extend(
+        exception_apply.audit_rows(
+            changes,
+            groups={project_id: audit.team_id} if audit.team_id else {},
+            actor_id=audit.actor_user_id,
+            request_id=audit.request_id,
+            ip=audit.ip,
+            user_agent=audit.user_agent,
+            cause=cause,
+            exception_id=None,
+        )
+    )
+    return len(changes)
 
 
 def _judge_unit(

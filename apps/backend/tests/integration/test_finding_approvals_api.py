@@ -505,6 +505,13 @@ def _utc_yesterday() -> date:
     return datetime.now(tz=UTC).date() - timedelta(days=1)
 
 
+def _asked_before(expires_on: date) -> dict[str, Any]:
+    """An expiry moved back, with the request day moved before it: the table
+    refuses an expiry on or before the request day (0108)."""
+    asked = datetime.combine(expires_on - timedelta(days=1), datetime.min.time(), tzinfo=UTC)
+    return {"expires_on": expires_on, "requested_at": asked}
+
+
 def _ta() -> Any:
     from models import TransitionApproval
 
@@ -644,9 +651,7 @@ async def test_an_expired_exception_cannot_be_asked_for(client, states_on) -> No
     from models import FindingException
 
     scene = await _seed(client)
-    await _set(
-        client, FindingException, scene.exception_id, expires_on=_utc_yesterday()
-    )
+    await _set(client, FindingException, scene.exception_id, **_asked_before(_utc_yesterday()))
     opened = await _request(client, scene.developer, "exception", scene.exception_id)
     assert opened.status_code == 409, opened.text
     assert opened.json()["reason"] == "subject_state"
@@ -763,9 +768,7 @@ async def test_an_exception_that_expired_while_waiting_cannot_be_approved(
 
     scene = await _seed(client)
     opened = await _request(client, scene.developer, "exception", scene.exception_id)
-    await _set(
-        client, FindingException, scene.exception_id, expires_on=_utc_yesterday()
-    )
+    await _set(client, FindingException, scene.exception_id, **_asked_before(_utc_yesterday()))
 
     approved = await _decide(client, scene.approver, opened.json()["id"], approve=True)
     rejected = await _decide(client, scene.approver, opened.json()["id"], approve=False, note="x")
@@ -1233,7 +1236,7 @@ async def test_the_expiry_is_compared_with_the_utc_date(
 
     monkeypatch.setattr(finding_approval_service, "datetime", _Clock)
     scene = await _seed(client)
-    await _set(client, FindingException, scene.exception_id, expires_on=day)
+    await _set(client, FindingException, scene.exception_id, **_asked_before(day))
 
     opened = await _request(client, scene.developer, "exception", scene.exception_id)
 

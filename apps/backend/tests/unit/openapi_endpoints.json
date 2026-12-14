@@ -248,6 +248,16 @@
   "GET /v1/groups/{group_id}": [
     "group_id"
   ],
+  "GET /v1/groups/{group_id}/finding-exceptions": [
+    "cursor",
+    "group_id",
+    "limit",
+    "status"
+  ],
+  "GET /v1/groups/{group_id}/finding-exceptions/{exception_id}": [
+    "exception_id",
+    "group_id"
+  ],
   "GET /v1/groups/{group_id}/members": [
     "group_id"
   ],
@@ -409,10 +419,21 @@
   "GET /v1/projects/{project_id}/evidence/iso-18974": [
     "project_id"
   ],
+  "GET /v1/projects/{project_id}/finding-exceptions": [
+    "cursor",
+    "limit",
+    "project_id",
+    "status"
+  ],
+  "GET /v1/projects/{project_id}/finding-exceptions/{exception_id}": [
+    "exception_id",
+    "project_id"
+  ],
   "GET /v1/projects/{project_id}/findings": [
     "assignee",
     "check_type",
     "cursor",
+    "excepted",
     "fingerprint_basis",
     "held",
     "hold_reason",
@@ -820,6 +841,13 @@
   "POST /v1/github-app-credentials/{credential_id}/installations": [
     "credential_id"
   ],
+  "POST /v1/groups/{group_id}/finding-exceptions": [
+    "group_id"
+  ],
+  "POST /v1/groups/{group_id}/finding-exceptions/{exception_id}/revoke": [
+    "exception_id",
+    "group_id"
+  ],
   "POST /v1/intake-requests": [],
   "POST /v1/license-policies/teams/{team_id}/exceptions": [
     "team_id"
@@ -834,6 +862,13 @@
     "organization_id"
   ],
   "POST /v1/projects": [],
+  "POST /v1/projects/{project_id}/finding-exceptions": [
+    "project_id"
+  ],
+  "POST /v1/projects/{project_id}/finding-exceptions/{exception_id}/revoke": [
+    "exception_id",
+    "project_id"
+  ],
   "POST /v1/projects/{project_id}/findings/{finding_id}/ticket-status/refresh": [
     "finding_id",
     "project_id"

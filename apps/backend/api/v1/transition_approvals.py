@@ -39,6 +39,7 @@ from schemas.transition_approval import (
 )
 from services.finding_approval_service import (
     ApprovalApplyUnavailable,
+    ApprovalExceptionSecondarySource,
     ApprovalKeyHolder,
     ApprovalNoteRequired,
     ApprovalSecondarySource,
@@ -125,6 +126,8 @@ _REASON_FOR: dict[type[Exception], str] = {
 #: problem type that says which, and the existing token. Keeps one token per
 #: exception in ``_REASON_FOR`` and the shared vocabulary unchanged.
 _VARIANTS: dict[type[Exception], tuple[str, str]] = {
+    # Before its parent: the first match wins (unit 2a-11).
+    ApprovalExceptionSecondarySource: ("finding-exception-secondary-source", "subject_state"),
     ApprovalSecondarySource: ("security-finding-secondary-source", "subject_state"),
     ApprovalTargetRetirer: ("security-finding-hold-target-retirer", "self_decision"),
 }
