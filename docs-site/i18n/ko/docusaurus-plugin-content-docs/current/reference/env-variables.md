@@ -113,7 +113,7 @@ sidebar_position: 2
 
 | 키 | 기본값 | 읽는 위치 | 설명 |
 |---|---|---|---|
-| `VULN_SLA_DAYS_CRITICAL` | `7` | `config.py` | Critical 결과의 조치 기간(일). 숫자가 아니거나 0 이하인 값은 시계를 끄는 대신 기본값으로 되돌아갑니다. |
+| `VULN_SLA_DAYS_CRITICAL` | `7` | `config.py` | Critical 결과의 조치 기간(일). 1에서 3650 사이의 정수가 아닌 값은 시계를 끄거나 범위를 넘기는 대신 기본값으로 되돌아갑니다. |
 | `VULN_SLA_DAYS_HIGH` | `30` | `config.py` | High 결과의 조치 기간(일). 대체 규칙은 위와 같습니다. |
 | `VULN_SLA_DAYS_MEDIUM` | `90` | `config.py` | Medium 결과의 조치 기간(일). 대체 규칙은 위와 같습니다. |
 | `VULN_SLA_DAYS_LOW` | `180` | `config.py` | Low 결과의 조치 기간(일). 대체 규칙은 위와 같습니다. `Info` / `Unknown` 심각도에는 기간도 키도 없습니다 — SLA를 부여하지 않습니다. |

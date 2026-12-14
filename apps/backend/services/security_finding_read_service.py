@@ -57,6 +57,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from core.security import CurrentUser
 from models import (
     FindingException,
+    Project,
     ProjectSecurityCheckBaselineKey,
     SecurityCheckResult,
     SecurityCheckRule,
@@ -223,6 +224,8 @@ class _Extras:
     #: The recorded exception's SLA pause and last day (unit 2a-11).
     exception_pauses_sla: bool | None = None
     exception_expires_on: date | None = None
+    #: The project is archived: nothing in it is overdue (unit 2a-12).
+    project_archived: bool = False
 
 
 def _in_force(row: SecurityFinding, extras: _Extras) -> bool:
@@ -286,7 +289,7 @@ def _item_fields(
         "sla_paused": excepted and bool(extras.exception_pauses_sla),
         "overdue": security_finding_overdue(
             due_on=row.due_on,
-            open_status=row.status in AUTO_RESOLVABLE_STATUSES,
+            open_status=row.status in AUTO_RESOLVABLE_STATUSES and not extras.project_archived,
             paused=excepted and bool(extras.exception_pauses_sla),
             today=datetime.now(tz=UTC).date(),
         ),
@@ -314,6 +317,10 @@ def _finding_select() -> tuple[Any, Any]:
             targets.c.hold_reasons,
             FindingException.pauses_sla,
             FindingException.expires_on,
+            select(Project.archived_at.is_not(None))
+            .where(Project.id == F.project_id)
+            .correlate(F)
+            .scalar_subquery(),
         )
         .outerjoin(assignee, assignee.id == F.assignee_user_id)
         .outerjoin(FindingException, FindingException.id == F.active_exception_id)
@@ -331,6 +338,7 @@ def _extras(row: Any) -> _Extras:
         hold_reasons=row[5],
         exception_pauses_sla=row[6],
         exception_expires_on=row[7],
+        project_archived=bool(row[8]),
     )
 
 

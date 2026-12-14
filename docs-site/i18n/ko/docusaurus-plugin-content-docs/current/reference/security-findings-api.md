@@ -136,7 +136,7 @@ API 스키마에서 반복 가능으로 표시된 매개변수(`check_type`, `st
 결과에 기한이 없는 것처럼 보일 수 있습니다.
 
 `overdue`는 결과가 열려 있고(`new`, `analyzing`, `exploitable`) 멈추지 않았으며
-`due_on`이 오늘(UTC)보다 앞이면 `true`입니다. `sla` 필터는 다음 결과를 남깁니다.
+`due_on`이 오늘(UTC)보다 앞이면 `true`입니다. 보관된 프로젝트의 결과는 기한 초과나 기한 임박으로 보지 않습니다. `sla` 필터는 다음 결과를 남깁니다.
 
 | 값 | 결과 |
 |---|---|
@@ -483,7 +483,7 @@ Group Admin 역할이 필요합니다. 폐기는 아무것도 해결하지 않�
 | `justification` | 위험을 받아들이는 이유. 10자에서 4000자 |
 | `decision_kind` | `accept`, 또는 다른 통제가 위험을 줄이면 `compensating_control` |
 | `expires_on` | 예외가 적용되는 마지막 날(UTC). 오늘 이후이고 `SECURITY_FINDING_EXCEPTION_MAX_DAYS`일(기본값 180) 이내여야 합니다 |
-| `pauses_sla` | 선택. 기본값 `true`. 승인된 동안 적용 대상 결과의 조치 기한 계산을 멈춥니다 |
+| `pauses_sla` | 선택. 기본값 `false`. `true`이면 승인된 동안 적용 대상 결과의 조치 기한 계산을 멈춥니다. 기한을 멈출지는 요청자가 직접 정하고 승인자가 그 선택을 봅니다 |
 | `approval_target_user_id` | 선택. 승인을 부탁할 Group Admin |
 
 응답은 201이며, `requested` 상태의 예외와 같은 호출이 연 두 사람 승인 요청의

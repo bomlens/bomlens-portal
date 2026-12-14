@@ -248,9 +248,11 @@ def recompute_pair(
     rows = session.execute(statement).all()
     # The SLA pause follows the recorded exception (unit 2a-12), under the
     # same lock, so no read sees an exception without its pause.
-    from services.security_finding_sla import refresh_pair
+    from services.security_finding_sla import log_pause_ends, refresh_pair
 
-    refresh_pair(session, project_id, check_type, today=today)
+    log_pause_ends(
+        refresh_pair(session, project_id, check_type, today=today), cause="exception_recompute"
+    )
     return [
         ExceptionChange(
             finding_id=row[0],

@@ -146,7 +146,8 @@ UTC days. An hourly task, and every change that can move a deadline, keep
 can read as having no deadline.
 
 `overdue` is `true` when the finding is open (`new`, `analyzing`,
-`exploitable`), not paused, and `due_on` is before today (UTC). The `sla`
+`exploitable`), not paused, and `due_on` is before today (UTC). An archived
+project's findings are never overdue or due soon. The `sla`
 filter keeps:
 
 | Value | Findings |
@@ -528,7 +529,7 @@ Both take:
 | `justification` | Why the risk is accepted, 10 to 4000 characters |
 | `decision_kind` | `accept`, or `compensating_control` when another control mitigates it |
 | `expires_on` | The last day it applies (UTC). After today and at most `SECURITY_FINDING_EXCEPTION_MAX_DAYS` days ahead (default 180) |
-| `pauses_sla` | Optional, default `true`. While approved, the covered findings' remediation clock stands still |
+| `pauses_sla` | Optional, default `false`. `true`: while approved, the covered findings' remediation clock stands still. Pausing the SLA is an explicit choice of the requester, visible to the approver |
 | `approval_target_user_id` | Optional. A Group Admin you ask to approve it |
 
 The answer is 201 with the exception in `requested` and `approval_id`, the

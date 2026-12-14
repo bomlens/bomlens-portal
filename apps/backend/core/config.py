@@ -3206,9 +3206,11 @@ def vuln_sla_days(severity: str) -> int | None:
     those findings carry NO SLA: informational rows are not remediation work,
     and an unknown severity must not be silently assigned a deadline.
 
-    A non-numeric or non-positive override falls back to the severity's
-    default so a fat-fingered env value cannot disable (0) or invert (-N) the
-    SLA clock. Read at call time per CLAUDE.md core rule #11 so operators can
+    A non-numeric, non-positive or larger than
+    :data:`SECURITY_FINDING_SLA_MAX_DAYS` (3650) override falls back to the
+    severity's default so a fat-fingered env value cannot disable (0), invert
+    (-N) or overflow the SLA clock. Read at call time per CLAUDE.md core
+    rule #11 so operators can
     retune per-severity windows without a rebuild.
     """
     defaults = {"critical": 7, "high": 30, "medium": 90, "low": 180}
@@ -3223,7 +3225,9 @@ def vuln_sla_days(severity: str) -> int | None:
         value = int(raw)
     except (TypeError, ValueError):
         return default
-    return value if value > 0 else default
+    # The same bound as the security check windows, which fall back to this
+    # one: a value past it would push a date past what a date column holds.
+    return value if 0 < value <= SECURITY_FINDING_SLA_MAX_DAYS else default
 
 
 def vuln_sla_alerts_enabled() -> bool:

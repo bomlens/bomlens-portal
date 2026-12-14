@@ -12,23 +12,31 @@ What:
   - ``security_findings.sla_paused_on`` (date, NULL): the UTC day an approved
     exception that pauses the SLA started covering the finding. NULL while
     the clock runs.
+  - ``security_findings.sla_paused_until`` (date, NULL): the last day of the
+    exception that pauses it now. A pause never counts past that day, also
+    when nothing ran on the day after (the setting was off, the project was
+    archived, the refresh ran late).
   - ``security_findings.sla_paused_days`` (integer, NOT NULL, default 0): the
     days of earlier pauses that ended, added to the deadline.
   - ``ck_security_findings_sla_paused_days``: not negative.
+  - ``ck_security_findings_sla_paused_until``: set exactly while a pause is
+    recorded.
 
 Why:
   - Plan UI 9 and unit 2a-12: an approved exception with ``pauses_sla`` stops
     the remediation clock, and the clock goes on with the days it had left
     when the exception ends. ``due_on`` is derived from ``sla_started_at``,
-    the window of the gate and severity, and these two columns. An
+    the window of the gate and severity, and these columns. An
     exception's own dates cannot tell when it began covering a finding (a
     rule exception covers findings that appear later), so the start of each
     pause is recorded on the finding.
 
 Notes:
   - ``ADD COLUMN ... DEFAULT 0 NOT NULL`` is a catalog-only change on
-    PostgreSQL 11 and later; the table is not rewritten. The CHECK is added
-    validated; every existing row holds the default.
+    PostgreSQL 11 and later; the table is not rewritten. The CHECKs are
+    added ``NOT VALID`` and validated in a second statement, so the scan of
+    existing rows runs under ``SHARE UPDATE EXCLUSIVE`` rather than blocking
+    writes; every existing row holds the defaults.
   - No GRANT changes: no table is added, and the app role already has
     SELECT and UPDATE on ``security_findings``.
 """
@@ -47,17 +55,25 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 _FINDINGS = "security_findings"
+_CHECKS = (
+    ("ck_security_findings_sla_paused_days", "sla_paused_days >= 0"),
+    (
+        "ck_security_findings_sla_paused_until",
+        "(sla_paused_on IS NULL) = (sla_paused_until IS NULL)",
+    ),
+)
 
 
 def upgrade() -> None:
     op.add_column(_FINDINGS, sa.Column("sla_paused_on", sa.Date(), nullable=True))
+    op.add_column(_FINDINGS, sa.Column("sla_paused_until", sa.Date(), nullable=True))
     op.add_column(
         _FINDINGS,
         sa.Column("sla_paused_days", sa.Integer(), nullable=False, server_default=sa.text("0")),
     )
-    op.create_check_constraint(
-        "ck_security_findings_sla_paused_days", _FINDINGS, "sla_paused_days >= 0"
-    )
+    for name, condition in _CHECKS:
+        op.execute(f"ALTER TABLE {_FINDINGS} ADD CONSTRAINT {name} CHECK ({condition}) NOT VALID")
+        op.execute(f"ALTER TABLE {_FINDINGS} VALIDATE CONSTRAINT {name}")
 
 
 def downgrade() -> None:

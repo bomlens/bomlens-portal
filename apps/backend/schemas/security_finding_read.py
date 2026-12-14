@@ -184,7 +184,7 @@ class SecurityFindingItem(BaseModel):
     overdue: bool = Field(
         description=(
             "Open (`new`, `analyzing`, `exploitable`), not paused, and `due_on` is "
-            "before today (UTC)."
+            "before today (UTC). Never for an archived project's findings."
         )
     )
     sla_paused_days: int = Field(description="Days earlier exception pauses added to the deadline.")

@@ -36,6 +36,7 @@ from models import (
     FindingException,
     ProjectSecurityCheckSetting,
     SecurityFinding,
+    Team,
     User,
 )
 from models.security_check_vocab import CHECK_TYPE_VALUES
@@ -353,6 +354,7 @@ async def test_the_lifecycle_new_due_paused_expired_overdue_fixed(
             "expires_on": (_today() + timedelta(days=30)).isoformat(),
             "scope_kind": "finding",
             "security_finding_id": str(finding_id),
+            "pauses_sla": True,
         },
     )
     assert opened.status_code == 201, opened.text
@@ -680,21 +682,34 @@ async def test_the_sweep_starts_where_the_last_succeeded_run_ended(
 
 
 async def _approved_exception(
-    client: AsyncClient, scene: Scene, finding_id: uuid.UUID, *, expires_on: date
+    client: AsyncClient,
+    scene: Scene,
+    finding_id: uuid.UUID,
+    *,
+    expires_on: date,
+    scope: str = "finding",
 ) -> uuid.UUID:
+    """``scope="other"``: a project rule over the finding's rule, so a second
+    one can stand next to a finding exception."""
+    scoped: dict[str, Any] = (
+        {"scope_kind": "finding", "security_finding_id": finding_id}
+        if scope == "finding"
+        else {"scope_kind": "project_rule", "rule_id": "r1"}
+    )
+    # Asked the day before its last day at the latest (the table's CHECK).
+    asked = _noon(min(expires_on, _today() - timedelta(days=4)) - timedelta(days=1))
     async with _factory(client)() as s:
         exception = FindingException(
-            scope_kind="finding",
             project_id=scene.project_id,
             check_type="sast",
-            security_finding_id=finding_id,
+            **scoped,
             justification=JUSTIFICATION,
             decision_kind="accept",
             requested_by_user_id=scene.developer.id,
             approver_user_id=scene.admin.id,
-            requested_at=datetime.now(tz=UTC) - timedelta(days=5),
+            requested_at=asked,
             status="approved",
-            approved_at=datetime.now(tz=UTC) - timedelta(days=4),
+            approved_at=asked + timedelta(hours=1),
             pauses_sla=True,
             expires_on=expires_on,
         )
@@ -744,7 +759,11 @@ async def test_an_exception_past_its_last_day_no_longer_pauses_before_its_sweep(
     scene = await _scene(client)
     started = _noon(_today() - timedelta(days=2))
     finding_id = await _finding(
-        client, scene.project_id, started=started, sla_paused_on=_today() - timedelta(days=3)
+        client,
+        scene.project_id,
+        started=started,
+        sla_paused_on=_today() - timedelta(days=3),
+        sla_paused_until=_today() - timedelta(days=1),
     )
     await _approved_exception(client, scene, finding_id, expires_on=_today() - timedelta(days=1))
     _refresh()
@@ -803,3 +822,271 @@ async def test_the_documented_422s(client: AsyncClient, params: dict[str, Any]) 
     )
     assert response.status_code == 422, response.text
     assert response.headers["content-type"].startswith("application/problem+json")
+
+
+# ---------------------------------------------------------------------------
+# Security review follow-ups
+# ---------------------------------------------------------------------------
+
+
+async def _paused(
+    client: AsyncClient, scene: Scene, *, since_days: int, last_day_ago: int
+) -> tuple[uuid.UUID, datetime]:
+    """A finding paused ``since_days`` ago by an exception whose last day was
+    ``last_day_ago`` days ago, and nothing has run since that day."""
+    started = _noon(_today() - timedelta(days=2))
+    finding_id = await _finding(
+        client,
+        scene.project_id,
+        started=started,
+        sla_paused_on=_today() - timedelta(days=since_days),
+        sla_paused_until=_today() - timedelta(days=last_day_ago),
+    )
+    await _approved_exception(
+        client, scene, finding_id, expires_on=_today() - timedelta(days=last_day_ago)
+    )
+    return finding_id, started
+
+
+async def test_a_late_refresh_adds_only_the_days_the_exception_stood(
+    client: AsyncClient,
+) -> None:
+    """S1: paused ten days ago by an exception whose last day was six days
+    ago; the refresh first runs today. Days 10..6 ago are five paused days,
+    not ten."""
+    from structlog.testing import capture_logs
+
+    scene = await _scene(client)
+    finding_id, started = await _paused(client, scene, since_days=10, last_day_ago=6)
+    with capture_logs() as logs:
+        _refresh()
+    row = await _row(client, finding_id)
+    assert (row.sla_paused_on, row.sla_paused_until, row.sla_paused_days) == (None, None, 5)
+    assert row.due_on == started.date() + timedelta(days=30 + 5)
+    # S4: one event for the days added, none for an unchanged row.
+    ended = [e for e in logs if e["event"] == "security_finding.sla_pause_ended"]
+    mine = [e for e in ended if e["finding_id"] == str(finding_id)]
+    assert [(e["days_added"], e["cause"]) for e in mine] == [(5, "sla_refresh")]
+    with capture_logs() as again:
+        _refresh()
+    assert not [
+        e
+        for e in again
+        if e["event"] == "security_finding.sla_pause_ended" and e["finding_id"] == str(finding_id)
+    ]
+
+
+async def test_turning_the_setting_on_after_the_expiry_adds_only_real_days(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene = await _scene(client)
+    finding_id, started = await _paused(client, scene, since_days=12, last_day_ago=9)
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "false")
+    from tasks.security_finding_sla import security_finding_sla_refresh_task
+
+    assert security_finding_sla_refresh_task() == {"enabled": False}
+    assert (await _row(client, finding_id)).sla_paused_days == 0
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    _refresh()
+    row = await _row(client, finding_id)
+    assert (row.sla_paused_on, row.sla_paused_days) == (None, 4)
+    assert row.due_on == started.date() + timedelta(days=34)
+
+
+async def test_an_archived_project_restored_later_adds_no_archived_days(
+    client: AsyncClient,
+) -> None:
+    from datetime import UTC as _UTC
+
+    from models import Project
+    from services.finding_exception_service import refresh_restored_project
+
+    scene = await _scene(client)
+    finding_id, started = await _paused(client, scene, since_days=20, last_day_ago=15)
+    await _set(client, Project, scene.project_id, archived_at=datetime.now(tz=_UTC))
+    _refresh()
+    assert (await _row(client, finding_id)).sla_paused_on is not None  # no writes
+    await _set(client, Project, scene.project_id, archived_at=None)
+    async with _factory(client)() as s:
+        await refresh_restored_project(s, scene.project_id, actor_id=None)
+        await s.commit()
+    row = await _row(client, finding_id)
+    assert (row.sla_paused_on, row.sla_paused_days) == (None, 6)
+    assert row.due_on == started.date() + timedelta(days=36)
+
+
+async def test_a_new_pause_after_a_run_out_one_starts_today(client: AsyncClient) -> None:
+    scene = await _scene(client)
+    finding_id, _started = await _paused(client, scene, since_days=10, last_day_ago=6)
+    other = await _approved_exception(
+        client, scene, finding_id, expires_on=_today() + timedelta(days=5), scope="other"
+    )
+    await _set(client, SecurityFinding, finding_id, active_exception_id=other)
+    _refresh()
+    row = await _row(client, finding_id)
+    assert (row.sla_paused_on, row.sla_paused_until, row.sla_paused_days) == (
+        _today(),
+        _today() + timedelta(days=5),
+        5,
+    )
+    assert row.due_on is None
+
+
+async def test_the_deadline_does_not_depend_on_the_session_time_zone(
+    client: AsyncClient,
+) -> None:
+    """N8a: the refresh in a session set to Asia/Seoul (UTC+9) writes the
+    UTC day, as the Python twin computes it."""
+    scene = await _scene(client)
+    base = datetime.combine(_today() - timedelta(days=3), time(0), tzinfo=UTC)
+    made = [
+        await _finding(client, scene.project_id, started=start)
+        for start in (base - timedelta(minutes=1), base, base + timedelta(hours=15, minutes=30))
+    ]
+    with sync_session_scope() as session:
+        session.execute(sa.text("SET TIME ZONE 'Asia/Seoul'"))
+        sla.refresh_pair(session, scene.project_id, "sast", today=_today())
+        session.commit()
+    for finding_id in made:
+        row = await _row(client, finding_id)
+        assert row.sla_started_at is not None
+        assert row.due_on == security_finding_due_on(
+            sla_started_at=row.sla_started_at, days=30
+        ), row.sla_started_at
+
+
+async def test_sweep_recipients_follow_the_group_cascade(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, sent: list[dict[str, Any]]
+) -> None:
+    """N8b: a member of the parent group is told while the cascade is on, and
+    someone with memberships at both levels is told once."""
+    scene = await _scene(client)
+    async with _factory(client)() as s:
+        both = await make_user(s)
+        group = await s.get(Team, scene.group_id)
+        assert group is not None and group.path
+        parent = await s.get(Team, group.path[-1])
+        await make_membership(s, user=both, team=parent, role="group_admin")
+        await make_membership(s, user=both, team=group, role="viewer")
+        await s.commit()
+    await _finding(client, scene.project_id, started=_noon(_today() - timedelta(days=31)))
+    monkeypatch.setenv("GROUP_CASCADE_ENABLED", "true")
+    _sweep()
+    told = [a["user_id"] for a in _to(sent, scene.project_id)]
+    assert told.count(str(both.id)) == 1
+    assert str(scene.parent_viewer.id) in told
+    sent.clear()
+    monkeypatch.setenv("GROUP_CASCADE_ENABLED", "false")
+    _sweep()
+    told = [a["user_id"] for a in _to(sent, scene.project_id)]
+    assert str(scene.parent_viewer.id) not in told
+    assert str(both.id) in told  # through the direct membership
+
+
+async def test_a_busy_or_failed_refresh_keeps_the_sweep_window_open(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, sent: list[dict[str, Any]]
+) -> None:
+    """S3 and N8c: a check another connection holds is ``busy``, an injected
+    error ``failed``, the other checks are still refreshed, and the sweep
+    then records no anchor."""
+    import services.finding_exception_expiry as expiry
+    from services.security_check_ingest_service import _JUDGMENT_LOCK_SQL, _judgment_lock_params
+    from tasks.security_finding_sla import run_sweep
+
+    scene = await _scene(client)
+    held = await _finding(client, scene.project_id, started=_noon(_today()))
+    broken = await _finding(client, scene.project_id, check_type="iac", started=_noon(_today()))
+    fine = await _finding(client, scene.project_id, check_type="dast", started=_noon(_today()))
+    monkeypatch.setattr(expiry, "WORKER_LOCK_TIMEOUT_SECONDS", 1)
+    real = sla.refresh_pair
+
+    def flaky(session: Any, project_id: uuid.UUID, check_type: str, **kwargs: Any) -> Any:
+        if (project_id, check_type) == (scene.project_id, "iac"):
+            raise RuntimeError("injected")
+        return real(session, project_id, check_type, **kwargs)
+
+    monkeypatch.setattr(sla, "refresh_pair", flaky)
+    with sync_session_scope() as holder:
+        holder.execute(_JUDGMENT_LOCK_SQL, _judgment_lock_params(scene.project_id, "sast"))
+        summary = sla.refresh_all(today=_today())
+        assert summary.busy >= 1 and summary.failed >= 1, summary
+        swept = run_sweep()
+        holder.rollback()
+    assert "detail_code" not in swept and swept["refresh"]["busy"] >= 1
+    assert (await _row(client, held)).due_on is None
+    assert (await _row(client, broken)).due_on is None
+    assert (await _row(client, fine)).due_on == _today() + timedelta(days=30)
+    from tasks.security_finding_sla import security_finding_sla_refresh_task
+
+    with pytest.raises(RuntimeError):
+        security_finding_sla_refresh_task()
+
+
+async def test_a_notification_that_could_not_be_queued_keeps_the_window_open(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tasks.notify
+    from tasks.security_finding_sla import run_sweep
+
+    scene = await _scene(client)
+    await _finding(client, scene.project_id, started=_noon(_today() - timedelta(days=31)))
+
+    def broker_down(*_args: Any, **_kwargs: Any) -> None:
+        raise ConnectionError("broker down")
+
+    monkeypatch.setattr(tasks.notify.send_notification_task, "delay", broker_down)
+    summary = run_sweep()
+    assert summary["notifications_failed"] >= 1
+    assert "detail_code" not in summary
+
+
+async def test_an_exception_does_not_pause_unless_asked(client: AsyncClient) -> None:
+    """N5: ``pauses_sla`` is false unless the request says otherwise."""
+    scene = await _scene(client)
+    finding_id = await _finding(client, scene.project_id, started=_noon(_today()))
+    opened = await client.post(
+        f"/v1/projects/{scene.project_id}/finding-exceptions",
+        headers=_auth(scene.developer),
+        json={
+            "justification": JUSTIFICATION,
+            "decision_kind": "accept",
+            "expires_on": (_today() + timedelta(days=30)).isoformat(),
+            "scope_kind": "finding",
+            "security_finding_id": str(finding_id),
+        },
+    )
+    assert opened.status_code == 201, opened.text
+    assert opened.json()["pauses_sla"] is False
+    decided = await client.post(
+        f"{APPROVALS}/{opened.json()['approval_id']}/decision",
+        headers=_auth(scene.admin),
+        json={"approve": True, "note": None},
+    )
+    assert decided.status_code == 200, decided.text
+    row = await _row(client, finding_id)
+    assert (row.sla_paused_on, row.due_on) == (None, _today() + timedelta(days=30))
+
+
+async def test_nothing_in_an_archived_project_is_overdue(client: AsyncClient) -> None:
+    """N7: the archived project's list reads no finding as overdue or due soon."""
+    scene = await _scene(client)
+    late = await _finding(client, scene.archived_id, due_on=_today() - timedelta(days=1))
+    soon = await _finding(client, scene.archived_id, due_on=_today() + timedelta(days=1))
+    response = await client.get(
+        f"/v1/projects/{scene.archived_id}/findings", headers=_auth(scene.viewer)
+    )
+    assert response.status_code == 200, response.text
+    items = {i["id"]: i for i in response.json()["items"]}
+    assert (items[str(late)]["overdue"], items[str(late)]["due_on"]) == (
+        False,
+        (_today() - timedelta(days=1)).isoformat(),
+    )
+    for value in ("overdue", "due_soon"):
+        filtered = await client.get(
+            f"/v1/projects/{scene.archived_id}/findings",
+            params={"sla": value, "due_within_days": 5},
+            headers=_auth(scene.viewer),
+        )
+        assert filtered.status_code == 200, filtered.text
+        assert filtered.json()["items"] == [], value
+    assert str(soon) in items

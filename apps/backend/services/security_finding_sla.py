@@ -16,8 +16,9 @@ window. It is derived, never typed by a person, from:
 
 A pause stops the clock. While an in-force exception that pauses the SLA
 records the finding, ``due_on`` is NULL and ``sla_paused_on`` holds the UTC
-day the pause began. When the exception ends (expiry, revocation, a narrower
-exception that does not pause), the days the pause took are added to
+day the pause began, ``sla_paused_until`` the last day of the exception. When
+the exception ends (expiry, revocation, a narrower exception that does not
+pause), the days the pause took, never past that last day, are added to
 ``sla_paused_days`` and the deadline comes back that many days later: the
 finding keeps the days it had left. Days are whole UTC days, as
 ``expires_on`` is; a pause that begins and ends on the same day moves
@@ -106,9 +107,21 @@ def open_condition() -> ColumnElement[bool]:
     return F.status.in_(AUTO_RESOLVABLE_STATUSES)
 
 
+def live_project() -> ColumnElement[bool]:
+    """The finding's project is not archived. An archived project is read-only
+    history: nothing in it is overdue or due soon, as the sweep never reports
+    it."""
+    return exists(
+        select(literal(1))
+        .where(Project.id == F.project_id, Project.archived_at.is_(None))
+        .correlate(F)
+    )
+
+
 def overdue_condition(today: date) -> ColumnElement[bool]:
     return and_(
         open_condition(),
+        live_project(),
         F.due_on.is_not(None),
         F.due_on < today,
         ~pause_in_force(today),
@@ -119,6 +132,7 @@ def due_soon_condition(today: date, within_days: int) -> ColumnElement[bool]:
     """Open, not paused, and the last day is today or within ``within_days``."""
     return and_(
         open_condition(),
+        live_project(),
         F.due_on.is_not(None),
         F.due_on >= today,
         F.due_on <= today + timedelta(days=within_days),
@@ -160,26 +174,61 @@ def _window_days(check_type: str) -> ColumnElement[Any]:
     return case(*whens, else_=cast(null(), Integer))
 
 
+@dataclass(frozen=True)
+class SlaChange:
+    """One finding whose SLA columns a refresh rewrote."""
+
+    finding_id: uuid.UUID
+    #: Days an ended pause added to ``sla_paused_days`` (0 for any other change).
+    paused_days_added: int
+
+
 def refresh_pair(
     session: Session, project_id: uuid.UUID, check_type: str, *, today: date
-) -> list[uuid.UUID]:
+) -> list[SlaChange]:
     """Bring ``due_on`` and the pause columns of one pair up to date.
 
-    One statement. The caller holds the pair's judgment lock and commits.
-    Returns the ids of the findings whose columns changed.
+    One statement. The caller holds the pair's judgment lock and commits, and
+    passes the result to :func:`log_pause_ends`.
+
+    A pause ends on the day it is seen to have ended, but never later than
+    the day after ``sla_paused_until``, the last day of the exception that
+    paused it. So a refresh that runs late, a setting switched off and on
+    again, or an archived project restored weeks later adds only the days the
+    exception really stood. When a pausing exception covers a finding whose
+    recorded pause has already run out that way, the old pause is closed and
+    a new one starts today.
     """
     tracked = and_(F.status.is_not(None), ~secondary_condition(project_id, check_type))
-    pausing = and_(tracked, pause_in_force(today))
+    in_force_until = (
+        select(X.expires_on)
+        .where(
+            X.id == F.active_exception_id,
+            X.pauses_sla.is_(True),
+            X.expires_on >= today,
+        )
+        .correlate(F)
+        .scalar_subquery()
+    )
+    pausing = and_(tracked, in_force_until.is_not(None))
     today_value = literal(today, Date)
-    new_paused_on = case((pausing, func.coalesce(F.sla_paused_on, today_value)), else_=null())
-    ended = case(
-        (
-            and_(F.sla_paused_on.is_not(None), ~pausing),
-            func.greatest(cast(today_value - F.sla_paused_on, Integer), 0),
-        ),
+    recorded = F.sla_paused_on.is_not(None)
+    # The recorded pause ran out before today: its exception's last day was
+    # before yesterday.
+    ran_out = and_(recorded, F.sla_paused_until < today - timedelta(days=1))
+    closing = and_(recorded, or_(~pausing, ran_out))
+    end_day = func.least(today_value, F.sla_paused_until + 1)
+    added = case(
+        (closing, func.greatest(cast(end_day - F.sla_paused_on, Integer), 0)),
         else_=literal(0, Integer),
     )
-    new_paused_days = F.sla_paused_days + ended
+    new_paused_on = case(
+        (and_(pausing, closing), today_value),
+        (pausing, func.coalesce(F.sla_paused_on, today_value)),
+        else_=cast(null(), Date),
+    )
+    new_until = case((pausing, in_force_until), else_=cast(null(), Date))
+    new_paused_days = F.sla_paused_days + added
     start = func.coalesce(F.sla_started_at, F.first_detected_at)
     days = _window_days(check_type)
     new_due = case(
@@ -190,8 +239,15 @@ def refresh_pair(
         else_=cast(null(), Date),
     )
     live = exists(select(literal(1)).where(Project.id == project_id, Project.archived_at.is_(None)))
-    statement = (
-        update(F)
+    desired = (
+        select(
+            F.id.label("finding_id"),
+            new_due.label("due_on"),
+            new_paused_on.label("paused_on"),
+            new_until.label("paused_until"),
+            new_paused_days.label("paused_days"),
+            added.label("added"),
+        )
         .where(
             F.project_id == project_id,
             F.check_type == check_type,
@@ -199,14 +255,50 @@ def refresh_pair(
             or_(
                 F.due_on.is_distinct_from(new_due),
                 F.sla_paused_on.is_distinct_from(new_paused_on),
+                F.sla_paused_until.is_distinct_from(new_until),
                 F.sla_paused_days != new_paused_days,
             ),
         )
-        .values(due_on=new_due, sla_paused_on=new_paused_on, sla_paused_days=new_paused_days)
-        .returning(F.id)
+        .cte("sla_refresh")
+    )
+    statement = (
+        update(F)
+        .where(
+            F.id == desired.c.finding_id,
+            F.project_id == project_id,
+            F.check_type == check_type,
+        )
+        .values(
+            due_on=desired.c.due_on,
+            sla_paused_on=desired.c.paused_on,
+            sla_paused_until=desired.c.paused_until,
+            sla_paused_days=desired.c.paused_days,
+        )
+        .returning(F.id, desired.c.added)
         .execution_options(synchronize_session=False)
     )
-    return sorted(session.execute(statement).scalars(), key=str)
+    rows = session.execute(statement).all()
+    return sorted((SlaChange(row[0], int(row[1])) for row in rows), key=lambda c: str(c.finding_id))
+
+
+def log_pause_ends(changes: list[SlaChange], *, cause: str) -> int:
+    """One log event per finding whose ended pause moved its deadline.
+
+    No audit row: the columns are derived, and the exception record and its
+    audit trail are enough to reconstruct them. Returns the events written.
+    """
+    written = 0
+    for change in changes:
+        if change.paused_days_added <= 0:
+            continue
+        log.info(
+            "security_finding.sla_pause_ended",
+            finding_id=str(change.finding_id),
+            days_added=change.paused_days_added,
+            cause=cause,
+        )
+        written += 1
+    return written
 
 
 def pairs_to_refresh(session: Session) -> list[tuple[uuid.UUID, str]]:
@@ -243,7 +335,7 @@ class RefreshSummary:
         }
 
 
-def refresh_all(*, today: date) -> RefreshSummary:
+def refresh_all(*, today: date, cause: str = "sla_refresh") -> RefreshSummary:
     """Refresh every pair, one transaction each, under the pair's judgment
     lock with the workers' bounded wait. A pair an upload holds past that
     wait, or one that fails, is left to the next pass and does not stop the
@@ -262,6 +354,7 @@ def refresh_all(*, today: date) -> RefreshSummary:
                 _worker_lock(session, project_id, check_type)
                 changed = refresh_pair(session, project_id, check_type, today=today)
                 session.commit()
+            log_pause_ends(changed, cause=cause)
         except Exception as exc:  # noqa: BLE001 - one pair must not stop the rest
             if is_busy(exc):
                 summary.busy += 1
@@ -286,12 +379,15 @@ def refresh_all(*, today: date) -> RefreshSummary:
 
 __all__ = [
     "RefreshSummary",
+    "SlaChange",
+    "log_pause_ends",
     "refresh_all",
     "DUE_SOON_DAYS_DEFAULT",
     "DUE_SOON_DAYS_MAX",
     "SLA_FILTER_VALUES",
     "SLA_SEVERITIES",
     "due_soon_condition",
+    "live_project",
     "no_sla_condition",
     "open_condition",
     "overdue_condition",

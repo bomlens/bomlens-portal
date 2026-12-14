@@ -238,3 +238,17 @@ def test_an_unexpected_error_is_no_anchor(monkeypatch: pytest.MonkeyPatch) -> No
     summary = sweep.security_finding_sla_sweep_task()
     assert summary["skipped_reason"] == "unexpected:RuntimeError"
     assert "detail_code" not in summary
+
+
+@pytest.mark.parametrize("raw", ["0", "-1", "3651", "99999999", "x"])
+def test_the_sca_fallback_has_the_same_bounds(raw: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """S2: an out of range ``VULN_SLA_DAYS_*`` falls back to its default, on
+    the SCA list and on every gate that falls back to it."""
+    monkeypatch.setenv("VULN_SLA_DAYS_HIGH", raw)
+    assert config.vuln_sla_days("high") == 30
+    assert config.security_finding_sla_days("sast", "high") == 30
+
+
+def test_the_sca_fallback_bounds_are_inclusive(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("VULN_SLA_DAYS_HIGH", "3650")
+    assert config.security_finding_sla_days("iac", "high") == 3650

@@ -35,10 +35,14 @@ The window is the vulnerability SLA sweep's (:mod:`tasks.vuln_sla_sweep`):
 it starts where the previous succeeded run ended, read from ``task_runs``, the
 trailing day without one, and reaches back at most seven days. A skipped or
 failed run is never an anchor, so the next run covers its span; delivery is
-at least once. A deadline that is already past when it is first computed
-(a finding reopened after a long time, a shorter window set in the
-environment) crosses outside every window and shows only in the list's
-``sla=overdue`` filter, as in the SCA sweep.
+at least once. Neither is a run whose refresh left a check busy or failed, or
+that could not queue every notification: its deadlines may be stale or some
+people were not told, so the next run covers the same window again.
+
+A deadline that is already past when it is first computed (a finding
+reopened after a long time, a shorter window set in the environment) crosses
+outside every window and shows only in the list's ``sla=overdue`` filter, as
+in the SCA sweep.
 
 Recipients are the active people (not service accounts) with a role in the
 project's group, directly or, with ``GROUP_CASCADE_ENABLED``, through a group
@@ -219,7 +223,8 @@ def run_sweep(*, now: datetime | None = None) -> dict[str, Any]:
         return summary
     now = (now or datetime.now(UTC)).astimezone(UTC)
     today = now.date()
-    summary["refresh"] = refresh_all(today=today).as_dict()
+    refreshed = refresh_all(today=today, cause="sla_sweep")
+    summary["refresh"] = refreshed.as_dict()
     descriptors: list[dict[str, Any]] = []
     with sync_session_scope() as session:
         start = window_start(load_anchor(session), now=now)
@@ -246,6 +251,18 @@ def run_sweep(*, now: datetime | None = None) -> dict[str, Any]:
                 )
         session.rollback()
     summary["notifications"] = _notify(descriptors)
+    summary["notifications_failed"] = len(descriptors) - summary["notifications"]
+    if refreshed.busy or refreshed.failed or summary["notifications_failed"]:
+        # Not an anchor: some deadlines may be stale, or some people were not
+        # told. The next run covers this window again; a repeat alert is the
+        # cheaper failure than a lost one.
+        log.warning(
+            "security_finding.sla_sweep.window_kept_open",
+            busy=refreshed.busy,
+            failed=refreshed.failed,
+            notifications_failed=summary["notifications_failed"],
+        )
+        return summary
     summary["detail_code"] = DETAIL_CODE
     summary["detail_params"] = {
         "window_start": summary["window_start"],
@@ -265,7 +282,7 @@ def run_sweep(*, now: datetime | None = None) -> dict[str, Any]:
 def security_finding_sla_refresh_task() -> dict[str, Any]:
     if not security_finding_states_enabled():
         return {"enabled": False}
-    summary = refresh_all(today=datetime.now(tz=UTC).date()).as_dict()
+    summary = refresh_all(today=datetime.now(tz=UTC).date(), cause="sla_refresh").as_dict()
     log.info("security_finding.sla_refresh.done", **summary)
     if summary["failed"]:
         raise RuntimeError(f"SLA refresh failed for {summary['failed']} checks")

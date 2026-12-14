@@ -544,9 +544,12 @@ def calculate_pair(
         context=lambda item: plan.context[item.finding_id],
     )
     # The deadlines of the findings that just got a state (unit 2a-12).
-    from services.security_finding_sla import refresh_pair
+    from services.security_finding_sla import log_pause_ends, refresh_pair
 
-    refresh_pair(session, project_id, check_type, today=now.astimezone(UTC).date())
+    log_pause_ends(
+        refresh_pair(session, project_id, check_type, today=now.astimezone(UTC).date()),
+        cause="initial_calc",
+    )
     # The source was recorded above; this records nothing more.
     set_flag(session, project_id, check_type, now)
     audit.add(

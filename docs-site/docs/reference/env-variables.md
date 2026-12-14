@@ -114,7 +114,7 @@ Per-severity remediation-SLA windows, counted from a finding's project-level **f
 
 | Key | Default | Read by | Description |
 |---|---|---|---|
-| `VULN_SLA_DAYS_CRITICAL` | `7` | `config.py` | Remediation window (days) for Critical findings. A non-numeric or non-positive value falls back to the default rather than disabling the clock. |
+| `VULN_SLA_DAYS_CRITICAL` | `7` | `config.py` | Remediation window (days) for Critical findings. A value that is not a whole number from 1 to 3650 falls back to the default rather than disabling or overflowing the clock. |
 | `VULN_SLA_DAYS_HIGH` | `30` | `config.py` | Remediation window (days) for High findings. Same fallback rule. |
 | `VULN_SLA_DAYS_MEDIUM` | `90` | `config.py` | Remediation window (days) for Medium findings. Same fallback rule. |
 | `VULN_SLA_DAYS_LOW` | `180` | `config.py` | Remediation window (days) for Low findings. Same fallback rule. `Info` / `Unknown` severities have no window and no key — they carry no SLA. |

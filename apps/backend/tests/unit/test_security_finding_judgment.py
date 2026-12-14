@@ -977,7 +977,9 @@ def test_a_move_needs_the_same_rule_file_and_gate(changes: dict[str, Any], inher
     assert by_id[old.id].resolution_context == expected
 
 
-def test_a_move_takes_the_earliest_start_of_the_replaced_findings() -> None:
+def test_a_move_replaces_only_the_earliest_started_finding() -> None:
+    """One to one (security review N3): the earliest-started old finding is
+    superseded, the other keeps its resolution for mean time to remediate."""
     early, late = T0 - timedelta(days=30), T0 - timedelta(days=3)
     first = _finding(1, location_uri="a.py", fingerprint_basis="line", sla_started_at=late)
     second = _finding(
@@ -997,8 +999,32 @@ def test_a_move_takes_the_earliest_start_of_the_replaced_findings() -> None:
     )
     by_id = {t.finding_id: t for t in judgment.transitions}
     assert by_id[new.id].sla_started_at == early
-    assert {by_id[first.id].resolution_context, by_id[second.id].resolution_context} == {
-        j.CONTEXT_SUPERSEDED
+    assert by_id[second.id].resolution_context == j.CONTEXT_SUPERSEDED
+    assert by_id[first.id].resolution_context == j.CONTEXT_GENERAL
+
+
+def test_two_moves_pair_with_two_old_findings_in_start_order() -> None:
+    early, late = T0 - timedelta(days=30), T0 - timedelta(days=3)
+    first = _finding(1, location_uri="a.py", fingerprint_basis="line", sla_started_at=late)
+    second = _finding(2, location_uri="a.py", fingerprint_basis="line", sla_started_at=early)
+    third = _finding(3, location_uri="a.py", fingerprint_basis="line", sla_started_at=late)
+    new_a = _finding(4, None, location_uri="a.py", fingerprint_basis="line")
+    new_b = _finding(5, None, location_uri="a.py", fingerprint_basis="line")
+    judgment = _judge(
+        _run(2),
+        _run(1),
+        observed=[new_a.id, new_b.id],
+        targets=_present(first.id, second.id, third.id),
+        findings=[first, second, third, new_a, new_b],
+    )
+    by_id = {t.finding_id: t for t in judgment.transitions}
+    # Paired in finding order with the old ones in start order (then id).
+    assert (by_id[new_a.id].sla_started_at, by_id[new_b.id].sla_started_at) == (early, late)
+    contexts = {old.id: by_id[old.id].resolution_context for old in (first, second, third)}
+    assert contexts == {
+        first.id: j.CONTEXT_SUPERSEDED,
+        second.id: j.CONTEXT_SUPERSEDED,
+        third.id: j.CONTEXT_GENERAL,
     }
 
 

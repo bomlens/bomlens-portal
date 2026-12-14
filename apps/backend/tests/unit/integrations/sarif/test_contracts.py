@@ -174,6 +174,7 @@ def test_finding_columns_cover_the_table() -> None:
         "source_switched_at",
         # 2a-12 (0109): written by the SLA refresh.
         "sla_paused_on",
+        "sla_paused_until",
         "sla_paused_days",
     }
     assert not set(row.finding_columns()) & state_owned_by_judgment
