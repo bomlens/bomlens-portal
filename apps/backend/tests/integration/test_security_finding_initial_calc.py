@@ -241,6 +241,14 @@ def test_findings_in_the_current_run_open_with_the_sla_from_the_deploy_time(
         assert row.first_detected_at == received
         assert row.sla_started_at == deploy  # max(first detection, deploy time)
         assert (row.resolved_at, row.resolution_context) == (None, None)
+        # The deadline is set in the same pass (unit 2a-12), without an audit row.
+        from core.config import security_finding_sla_days
+        from services.due_date import security_finding_due_on
+
+        assert row.due_on == security_finding_due_on(
+            sla_started_at=deploy, days=security_finding_sla_days("iac", row.severity)
+        )
+    assert any(row.due_on is not None for row in rows)
     assert set(targets_of(project.id).values()) == {("present", None)}
     [unit] = units_of(project.id)
     assert (unit.current_run_id, unit.previous_current_run_id) == (run_id, None)

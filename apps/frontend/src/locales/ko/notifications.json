@@ -136,6 +136,10 @@
     "security_finding_exception_expired": {
       "title": "결과 예외 만료: {{name}}",
       "body": "{{name}}의 예외가 {{expires_on}}에 끝났습니다. 이 예외가 적용되던 결과 {{finding_count}}개는 다른 예외가 적용되지 않으면 원래 상태로 표시됩니다."
+    },
+    "security_finding_sla_breach": {
+      "title": "보안 결과 조치 기한 초과: {{project_name}}",
+      "body": "{{project_name}}의 미해결 결과 {{count}}개가 {{since}} 이후 조치 기한을 넘겼습니다. 결과를 고치거나 예외 또는 판정을 기록하세요."
     }
   },
   "prefs": {

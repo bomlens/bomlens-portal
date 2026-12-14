@@ -3244,6 +3244,57 @@ def vuln_sla_alerts_enabled() -> bool:
     }
 
 
+#: Gates whose remediation window is not the SCA one by default (unit 2a-12).
+#: A leaked credential is usable the moment it is pushed, so the secret gate
+#: is short at every severity. The other gates fall back to
+#: ``VULN_SLA_DAYS_<SEVERITY>`` unless an operator sets their own key.
+SECURITY_FINDING_SLA_DEFAULT_DAYS: dict[str, dict[str, int]] = {
+    "secret_detection": {"critical": 7, "high": 7, "medium": 14, "low": 30},
+}
+
+#: The largest window a key may set. A larger value is treated like a
+#: non-numeric one, so a typo cannot push a deadline past what a date holds.
+SECURITY_FINDING_SLA_MAX_DAYS = 3650
+
+
+def _sla_days_env(name: str) -> int | None:
+    """A positive whole number of days from ``name``, or ``None`` when the key
+    is unset, empty (compose passes ``${KEY:-}``) or not a usable value."""
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return None
+    try:
+        value = int(raw)
+    except ValueError:
+        return None
+    return value if 0 < value <= SECURITY_FINDING_SLA_MAX_DAYS else None
+
+
+def security_finding_sla_days(check_type: str, severity: str) -> int | None:
+    """Remediation window (days) of a security check finding (unit 2a-12).
+
+    In order: ``SECURITY_FINDING_SLA_DAYS_<CHECK>_<SEVERITY>`` (for example
+    ``SECURITY_FINDING_SLA_DAYS_SAST_HIGH``), then the gate's built-in default
+    (:data:`SECURITY_FINDING_SLA_DEFAULT_DAYS`, the secret gate only), then
+    :func:`vuln_sla_days`, so a deployment that tuned the SCA windows gets the
+    same windows on every gate. ``info`` and ``unknown`` have no window on any
+    gate, as in the SCA list. An empty, non-numeric, non-positive or too large
+    value counts as unset and the next source decides. Read at call time
+    (rule #11).
+    """
+    sev = str(severity or "").strip().lower()
+    if sev not in ("critical", "high", "medium", "low"):
+        return None
+    gate = str(check_type or "").strip().lower()
+    configured = _sla_days_env(f"SECURITY_FINDING_SLA_DAYS_{gate.upper()}_{sev.upper()}")
+    if configured is not None:
+        return configured
+    default = SECURITY_FINDING_SLA_DEFAULT_DAYS.get(gate, {}).get(sev)
+    if default is not None:
+        return default
+    return vuln_sla_days(sev)
+
+
 # ---------------------------------------------------------------------------
 # W6-#44 — Trivy DB lifecycle (worker bootstrap + weekly refresh beat).
 #

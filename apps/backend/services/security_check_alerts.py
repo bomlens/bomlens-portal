@@ -66,6 +66,8 @@ MANY_TARGETS = "security_check_many_targets"
 FINDINGS_HELD = "security_check_findings_held"
 #: Sent by the exception expiry sweep (unit 2a-11), not by the daily alerts.
 EXCEPTION_EXPIRED = "security_finding_exception_expired"
+#: Sent by the SLA sweep (unit 2a-12, ``tasks.security_finding_sla``).
+SLA_BREACH = "security_finding_sla_breach"
 MESSAGE_KEYS = (
     KEY_EXPIRING,
     KEY_INVALID,
@@ -73,6 +75,7 @@ MESSAGE_KEYS = (
     MANY_TARGETS,
     FINDINGS_HELD,
     EXCEPTION_EXPIRED,
+    SLA_BREACH,
 )
 
 EXPIRY_WARN_DAYS = 14
@@ -409,6 +412,7 @@ __all__ = [
     "KIND",
     "MANY_TARGETS",
     "MESSAGE_KEYS",
+    "SLA_BREACH",
     "Alert",
     "admins_sync",
     "due_alerts",

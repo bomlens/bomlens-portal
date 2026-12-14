@@ -398,6 +398,46 @@ in the worker log as `security_finding.exception_expiry.failed`.
 Exceptions are not deleted by retention. A finding that an exception names is
 kept too, so the record of an accepted risk stays readable.
 
+## Remediation deadlines of findings {#finding-sla}
+
+:::caution Not enabled yet
+Deadlines are part of the findings workflow and work only with
+`SECURITY_FINDING_STATES_ENABLED`, which this release does not support turning
+on.
+:::
+
+Each finding with a status gets a remediation deadline (`due_on`) from its
+check and severity. Set `SECURITY_FINDING_SLA_DAYS_<CHECK>_<SEVERITY>`, for
+example `SECURITY_FINDING_SLA_DAYS_SAST_HIGH=14`, to give one check its own
+window. Without it, secret detection uses 7, 7, 14 and 30 days for critical,
+high, medium and low, and the other checks use `VULN_SLA_DAYS_<SEVERITY>`, the
+windows of the vulnerability list. A value that is not a whole number from 1 to
+3650 counts as unset. `info` and `unknown` findings get no deadline. The keys
+are listed in the [environment reference](../reference/env-variables.md).
+
+An approved exception with `pauses_sla` stops a finding's clock until it ends;
+the deadline then moves by the days it was paused. How the deadline is counted
+is in the [Security findings API](../reference/security-findings-api.md#sla).
+
+Two tasks on the security check worker keep the deadlines and report them:
+
+- Every hour at :05 the deadlines are recomputed for what no change announces,
+  such as a window changed in the environment or an exception whose last day
+  has passed. After changing a window, the new deadlines appear within the
+  hour. A run that waits too long for an upload's lock leaves that check to
+  the next run; a check that fails shows in the worker log as
+  `security_finding.sla_refresh.failed`.
+- Every day at 03:05 UTC, after the exception expiry, a sweep sends one in-app
+  notification per project to everyone with a role in its group (or, with
+  `GROUP_CASCADE_ENABLED`, a group above it) when open findings crossed their
+  deadline since the previous successful sweep. A missed day is covered by the
+  next run, up to seven days back. Findings of an archived project, of the
+  secondary source and with a paused clock are not reported. A deadline that
+  was already past when it was set, such as a finding reopened after a long
+  time, is not reported; filter the list with `sla=overdue` instead.
+
+Both do nothing while `SECURITY_FINDING_STATES_ENABLED` is off.
+
 ## Monitoring
 
 With `QUEUE_BACKLOG_METRICS_ENABLED`, `/metrics` reports the queue as

@@ -65,6 +65,13 @@ DYNAMIC_KEY_PREFIXES = {
     # core/config.py: f"VULN_SLA_DAYS_{severity.upper()}" over the four
     # severities that carry an SLA. info / unknown deliberately have none.
     "VULN_SLA_DAYS_": ("CRITICAL", "HIGH", "MEDIUM", "LOW"),
+    # core/config.py: f"SECURITY_FINDING_SLA_DAYS_{gate.upper()}_{sev.upper()}"
+    # over the six security checks and the same four severities (unit 2a-12).
+    "SECURITY_FINDING_SLA_DAYS_": tuple(
+        f"{check.upper()}_{severity}"
+        for check in ("secret_detection", "sast", "sca", "container", "iac", "dast")
+        for severity in ("CRITICAL", "HIGH", "MEDIUM", "LOW")
+    ),
 }
 
 # Declared, deliberately unread. The reference page marks each of these
@@ -469,6 +476,17 @@ def _crypto_keys() -> Any:
     return crypto.configured_keys()
 
 
+def _sla_days(suffix: str) -> Callable[[], Any]:
+    check, severity = suffix.rsplit("_", 1)
+
+    def read() -> Any:
+        from core import config
+
+        return config.security_finding_sla_days(check.lower(), severity.lower())
+
+    return read
+
+
 def _demo_password() -> Any:
     from scripts import seed_demo
 
@@ -517,6 +535,12 @@ EMPTY_READS_AS_UNSET: dict[str, tuple[Callable[[], Any], str]] = {
     "TRUSCA_INSTANCE_ID": (_config("portal_instance_id"), "an-old-instance"),
     # Read through a constant name in core.crypto, so the tree walk misses it.
     "GITHUB_APP_ENCRYPTION_KEY": (_crypto_keys, "A" * 43 + "="),
+    # Assembled at runtime (DYNAMIC_KEY_PREFIXES); empty falls back to the
+    # gate default and then to VULN_SLA_DAYS_<SEVERITY>.
+    **{
+        f"SECURITY_FINDING_SLA_DAYS_{suffix}": (_sla_days(suffix), "11")
+        for suffix in DYNAMIC_KEY_PREFIXES["SECURITY_FINDING_SLA_DAYS_"]
+    },
 }
 
 # Anchor keys passed as `${KEY:-}` that the test above cannot check, and why.

@@ -77,6 +77,7 @@ from schemas.security_finding_read import (
     SecurityFindingDetail,
     SecurityFindingPage,
     Severity,
+    SlaFilter,
 )
 from schemas.security_finding_write import (
     SecurityFindingAssignmentUpdate,
@@ -89,6 +90,7 @@ from schemas.transition_approval import TransitionApprovalOut
 from schemas.vulnerability_detail import TicketStatusRefreshOut
 from services import security_finding_hold_service as hold_service
 from services import security_finding_read_service as reads
+from services import security_finding_sla as sla_service
 from services import security_finding_write_service as writes
 from services.project_service import ProjectError
 from services.security_check_errors import PROBLEM_BASE
@@ -173,6 +175,20 @@ async def list_security_findings(
         default=None,
         description="`true`: an approved exception covers it. `false`: none does.",
     ),
+    sla: SlaFilter | None = Query(
+        default=None,
+        description=(
+            "`overdue`: open, not paused, past `due_on`. `due_soon`: open, not paused, "
+            "`due_on` today or within `due_within_days`. `paused`: an exception stops "
+            "the clock. `none`: no deadline and no pause."
+        ),
+    ),
+    due_within_days: int = Query(
+        default=sla_service.DUE_SOON_DAYS_DEFAULT,
+        ge=1,
+        le=sla_service.DUE_SOON_DAYS_MAX,
+        description="The `due_soon` window in days.",
+    ),
     sort: FindingSort = Query(
         default="severity",
         description=(
@@ -203,6 +219,8 @@ async def list_security_findings(
                 hold_reasons=hold_reason,
                 include_secondary=include_secondary,
                 excepted=excepted,
+                sla=sla,
+                due_within_days=due_within_days,
             ),
             sort=sort,
             limit=limit,

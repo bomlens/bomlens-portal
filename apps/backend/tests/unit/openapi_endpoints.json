@@ -433,6 +433,7 @@
     "assignee",
     "check_type",
     "cursor",
+    "due_within_days",
     "excepted",
     "fingerprint_basis",
     "held",
@@ -443,6 +444,7 @@
     "project_id",
     "ref",
     "severity",
+    "sla",
     "sort",
     "status"
   ],

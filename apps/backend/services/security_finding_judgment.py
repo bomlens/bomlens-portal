@@ -53,6 +53,10 @@ STATE_PRESENT = "present"
 STATE_ABSENT = "absent"
 STATE_HELD = "held"
 
+#: ``models.security_check_vocab.FINGERPRINT_BASIS_VALUES``: an identity that
+#: depends on the line number.
+FINGERPRINT_LINE = "line"
+
 # Hold reasons (models.security_finding_vocab.HOLD_REASON_VALUES).
 HOLD_RULES_LISTING = "rules_listing"
 HOLD_TOOL_VERSION_CHANGED = "tool_version_changed"
@@ -174,6 +178,10 @@ class FindingRow:
     package_purl: str | None = None
     package_ref: str | None = None
     vulnerability_ref: str | None = None
+    #: For a line-fingerprint move (unit 2a-12): where the finding is and
+    #: whether its identity depends on the line number.
+    location_uri: str | None = None
+    fingerprint_basis: str | None = None
 
 
 @dataclass(frozen=True)
@@ -669,21 +677,36 @@ _OPENING_KINDS = frozenset({TRANSITION_NEW, TRANSITION_SOURCE_SWITCH})
 def _supersede(
     transitions: list[FindingTransition], findings: Mapping[uuid.UUID, FindingRow]
 ) -> list[FindingTransition]:
-    """D2-8: a version bump in one run hands the SLA start to the new finding.
+    """D2-8: a finding that replaces another in one run keeps its SLA start.
 
-    A new SCA or container finding with the same version-less package and
-    vulnerability id as one this run moved to ``fixed`` starts its SLA where
-    the old one did, and the old resolution is ``superseded`` (left out of
-    mean time to remediate). A baseline source switch applies it the same
-    way to the findings it opens and resolves.
+    Two kinds of replacement:
+
+    * A version bump. A new SCA or container finding with the same
+      version-less package and vulnerability id as one this run moved to
+      ``fixed``.
+    * A line-fingerprint move (unit 2a-12, the note from the 2a-04/2a-05
+      review). A finding whose fingerprint depends on its line number
+      (``fingerprint_basis == 'line'``) gets a new identity when code above
+      it moves, or when one of two identical snippets is removed and the
+      other falls back to a ``resource`` fingerprint (2a-04 notes). A new
+      finding with the same rule and file as a ``line`` finding this run
+      moved to ``fixed`` is treated as the same problem. Decided in favour
+      of the earlier deadline: a genuinely new instance of the rule in that
+      file starts its clock early, but moving code can never restart one.
+
+    The new finding starts its SLA where the earliest replaced one did, and
+    the replaced resolution is ``superseded`` (left out of mean time to
+    remediate: nothing was fixed). A baseline source switch applies it the
+    same way to the findings it opens and resolves. Secrets are judged
+    elsewhere (R4) and never take part.
     """
-    resolved_by_key: dict[tuple[str, str, str], list[FindingRow]] = defaultdict(list)
+    resolved_by_key: dict[tuple[str, ...], list[FindingRow]] = defaultdict(list)
     for item in transitions:
         if item.kind != TRANSITION_FIXED:
             continue
-        key = _supersede_key(findings[item.finding_id])
-        if key is not None:
-            resolved_by_key[key].append(findings[item.finding_id])
+        row = findings[item.finding_id]
+        for key in _replaced_keys(row):
+            resolved_by_key[key].append(row)
     if not resolved_by_key:
         return transitions
 
@@ -692,8 +715,11 @@ def _supersede(
     for item in transitions:
         if item.kind not in _OPENING_KINDS:
             continue
-        key = _supersede_key(findings[item.finding_id])
-        olds = resolved_by_key.get(key) if key is not None else None
+        olds = [
+            old
+            for key in _replacing_keys(findings[item.finding_id])
+            for old in resolved_by_key.get(key, ())
+        ]
         if not olds:
             continue
         starts = [
@@ -722,6 +748,30 @@ def _supersede_key(row: FindingRow) -> tuple[str, str, str] | None:
     if package is None:
         return None
     return (row.check_type, package, row.vulnerability_ref)
+
+
+def _move_key(row: FindingRow) -> tuple[str, ...] | None:
+    if row.is_secret or not row.location_uri:
+        return None
+    return ("line", row.check_type, row.rule_id, row.location_uri)
+
+
+def _replaced_keys(row: FindingRow) -> list[tuple[str, ...]]:
+    """Keys under which a resolved finding can be replaced. Only a ``line``
+    fingerprint can be replaced by a move."""
+    keys: list[tuple[str, ...]] = []
+    if (package := _supersede_key(row)) is not None:
+        keys.append(package)
+    if row.fingerprint_basis == FINGERPRINT_LINE and (move := _move_key(row)) is not None:
+        keys.append(move)
+    return keys
+
+
+def _replacing_keys(row: FindingRow) -> list[tuple[str, ...]]:
+    """Keys under which a new finding replaces one (any fingerprint basis: a
+    snippet that stops repeating moves from ``line`` to ``resource``)."""
+    keys = [key for key in (_supersede_key(row), _move_key(row)) if key is not None]
+    return keys
 
 
 # ---------------------------------------------------------------------------

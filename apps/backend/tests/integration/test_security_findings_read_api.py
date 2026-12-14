@@ -747,7 +747,8 @@ async def test_detail_of_a_fixed_finding_has_history_and_unit_state(
     body = response.json()
     assert body["status"] == "fixed"
     assert body["resolved_at"] is not None
-    assert body["resolution_context"] == "general"
+    # A line fingerprint that moved: the shifted finding replaces it (2a-12).
+    assert body["resolution_context"] == "superseded"
     assert body["first_detected_at"] is not None
     assert body["last_seen_baseline_run_id"] == str(data.runs["sast"])
     assert [o["run_id"] for o in body["occurrences"]] == [str(data.runs["sast"])]
@@ -761,6 +762,28 @@ async def test_detail_of_a_fixed_finding_has_history_and_unit_state(
     assert occurrence["ref"] == "main"
     assert occurrence["baseline_eligible"] is True
     assert occurrence["message"]
+
+
+def test_a_moved_line_finding_keeps_the_clock_of_the_one_it_replaced(data: Data) -> None:
+    """Recorded Semgrep output, code moved down three lines (unit 2a-12): the
+    findings whose fingerprint is the line number reopen under new
+    fingerprints, and the ingest gives them the old SLA start and a deadline
+    from it, while the replaced ones are ``superseded``."""
+    from core.config import security_finding_sla_days
+    from services.due_date import security_finding_due_on
+
+    rows = [r for r in rows_of(data.project_id) if r.check_type == "sast"]
+    old = [r for r in rows if r.status == "fixed"]
+    moved = [r for r in rows if r.status == "new" and r.fingerprint_basis == "line"]
+    assert len(old) == 2 and len(moved) == 2
+    assert {r.resolution_context for r in old} == {"superseded"}
+    start = min(r.sla_started_at for r in old if r.sla_started_at is not None)
+    for row in moved:
+        assert row.sla_started_at == start
+        assert row.first_detected_at is not None and row.first_detected_at > start
+        assert row.due_on == security_finding_due_on(
+            sla_started_at=start, days=security_finding_sla_days("sast", row.severity)
+        )
 
 
 async def test_detail_of_a_held_finding_names_its_hold(client: AsyncClient, data: Data) -> None:
@@ -1034,6 +1057,7 @@ async def test_the_list_runs_a_fixed_number_of_statements(client: AsyncClient, d
             ("hold_reason", "drop"),
             ("assignee", "me"),
             ("include_secondary", "true"),
+            ("sla", "overdue"),
         ],
     )
     assert len(set(counts.values())) == 1, counts

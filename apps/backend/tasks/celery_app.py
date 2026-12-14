@@ -207,6 +207,8 @@ _TASK_INCLUDES = [
     "tasks.security_finding_initial_calc",
     # Stage 2a: end finding exceptions past their last day (2a-11).
     "tasks.security_finding_exception_expiry",
+    # Stage 2a: finding deadlines and the overdue alerts (2a-12).
+    "tasks.security_finding_sla",
 ]
 
 # S3 (concurrency-scaling-plan-2026-08-22.md §3.2/§4, S3 row): the two queue
@@ -263,6 +265,8 @@ _SECURITY_CHECK_TASK_NAMES = (
     "trustedoss.security_check_unit_retire_sweep",
     "trustedoss.security_finding_initial_calc",
     "trustedoss.security_finding_exception_expiry",
+    "trustedoss.security_finding_sla_refresh",
+    "trustedoss.security_finding_sla_sweep",
     "trustedoss.backup.run",
     "trustedoss.backup.restore",
 )
@@ -423,6 +427,8 @@ def _build_beat_schedule() -> dict[str, dict[str, object]]:
       - ``trustedoss.security_check_unit_retire_sweep`` : daily at 02:50 UTC
       - ``trustedoss.security_finding_initial_calc`` : every 15 minutes
       - ``trustedoss.security_finding_exception_expiry`` : daily at 02:55 UTC
+      - ``trustedoss.security_finding_sla_refresh`` : hourly at :05
+      - ``trustedoss.security_finding_sla_sweep``  : daily at 03:05 UTC
       - ``trustedoss.backup.run``                   — daily at 00:00 UTC
       - ``trustedoss.vulnerability_rematch_enqueue`` — every 6h at :15
       - ``trustedoss.kev_catalog_refresh``          — daily at 01:45 UTC
@@ -567,6 +573,23 @@ def _base_beat_schedule() -> dict[str, dict[str, object]]:
             "task": "trustedoss.security_finding_initial_calc",
             "schedule": _schedule(timedelta(minutes=15)),
             "options": {"expires": 15 * 60},
+        },
+        # security_check (stage 2a, 2a-12): fill and refresh the findings'
+        # deadlines, for what no write announces (a window changed in the
+        # environment, an exception past its last day before its sweep). A
+        # no-op while SECURITY_FINDING_STATES_ENABLED is off.
+        "security-finding-sla-refresh-hourly": {
+            "task": "trustedoss.security_finding_sla_refresh",
+            "schedule": crontab(minute=5),
+            "options": {"expires": 3600},
+        },
+        # security_check (stage 2a, 2a-12): deadlines crossed since the last
+        # sweep, after the exception expiry so an ended pause counts. The
+        # window anchor lives in task_runs, as for vuln_sla_sweep.
+        "security-finding-sla-sweep-daily": {
+            "task": "trustedoss.security_finding_sla_sweep",
+            "schedule": crontab(hour=3, minute=5),
+            "options": {"expires": 24 * 3600},
         },
         # security_check: baseline keys about to stop working and unstable
         # scan_target values, to the project's group admins.

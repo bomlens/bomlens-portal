@@ -1,0 +1,298 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+"""The security check findings SLA beats (stage 2a, unit 2a-12).
+
+``trustedoss.security_finding_sla_refresh``, hourly
+    Fills and refreshes ``due_on`` and the pause columns of every finding with
+    a state (:func:`services.security_finding_sla.refresh_all`, plan R9). The
+    writes that change an input already refresh their pair; this pass covers
+    what nothing announces: a window changed in the environment, and an
+    exception whose last day passed before its expiry sweep ran. Safe to
+    rerun: unchanged inputs write nothing.
+
+``trustedoss.security_finding_sla_sweep``, daily at 03:05 UTC
+    Refreshes first, then tells the people who can see a project when open
+    findings of its baseline gates crossed their deadline since the previous
+    successful sweep. One in-app alert per project per person (kind
+    ``security_check``, message ``security_finding_sla_breach``), never one
+    per finding.
+
+Both on the security check queue: they write the finding layer under the
+judgment lock, and that queue's one-at-a-time worker never waits on itself
+for it. Both do nothing while ``SECURITY_FINDING_STATES_ENABLED`` is off (R8).
+
+Selection of the sweep
+----------------------
+A finding is reported when it is open (``new``, ``analyzing``,
+``exploitable``), its clock is not paused by an in-force exception, its gate
+is not the secondary source (R14), its project is not archived, and its
+deadline crossed inside the window. ``due_on`` is the last day, so the
+deadline crosses at the start of the next UTC day::
+
+    window_start <= (due_on + 1 day) 00:00 UTC < now
+
+The window is the vulnerability SLA sweep's (:mod:`tasks.vuln_sla_sweep`):
+it starts where the previous succeeded run ended, read from ``task_runs``, the
+trailing day without one, and reaches back at most seven days. A skipped or
+failed run is never an anchor, so the next run covers its span; delivery is
+at least once. A deadline that is already past when it is first computed
+(a finding reopened after a long time, a shorter window set in the
+environment) crosses outside every window and shows only in the list's
+``sla=overdue`` filter, as in the SCA sweep.
+
+Recipients are the active people (not service accounts) with a role in the
+project's group, directly or, with ``GROUP_CASCADE_ENABLED``, through a group
+above it: everyone who can open the findings. Per-person in-app preferences
+apply downstream.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
+
+import structlog
+from sqlalchemy import DateTime, cast, func, select
+from sqlalchemy.orm import Session
+
+from core.config import security_finding_states_enabled
+from core.db import sync_session_scope
+from models import Membership, Project, SecurityFinding, User
+from models.sync_state import SYNC_SKIPPED_DISABLED, unexpected_reason
+from models.task_run import TaskRun
+from services import group_inheritance
+from services.group_service import effective_role_at
+from services.security_check_alerts import KIND, SLA_BREACH
+from services.security_check_baseline_source import secondary_condition
+from services.security_finding_sla import open_condition, pause_in_force, refresh_all
+from tasks.celery_app import celery_app
+
+log = structlog.get_logger("tasks.security_finding_sla")
+
+REFRESH_TASK_NAME = "trustedoss.security_finding_sla_refresh"
+SWEEP_TASK_NAME = "trustedoss.security_finding_sla_sweep"
+
+#: ``detail_code`` of a sweep that covered a window; only those are anchors.
+DETAIL_CODE = "security_finding_sla_sweep.complete"
+
+_DEFAULT_WINDOW = timedelta(hours=24)
+_MAX_CATCH_UP = timedelta(days=7)
+
+F = SecurityFinding
+
+
+def window_start(anchor: datetime | None, *, now: datetime) -> datetime:
+    """The trailing day without a usable anchor, at most seven days back."""
+    if anchor is None or anchor >= now:
+        return now - _DEFAULT_WINDOW
+    earliest = now - _MAX_CATCH_UP
+    if anchor < earliest:
+        log.warning(
+            "security_finding.sla_sweep.catch_up_clamped",
+            anchor=anchor.isoformat(),
+            window_start=earliest.isoformat(),
+        )
+        return earliest
+    return anchor
+
+
+def load_anchor(session: Session) -> datetime | None:
+    raw = session.execute(
+        select(TaskRun.result["detail_params"]["window_end"].astext)
+        .where(
+            TaskRun.task_name == SWEEP_TASK_NAME,
+            TaskRun.outcome == "succeeded",
+            TaskRun.result["detail_code"].astext == DETAIL_CODE,
+        )
+        .order_by(TaskRun.started_at.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    if raw is None:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(raw))
+    except ValueError:
+        return None
+    return parsed.astimezone(UTC) if parsed.tzinfo is not None else None
+
+
+def crossed_counts(
+    session: Session, *, start: datetime, now: datetime, today: date
+) -> list[tuple[uuid.UUID, str, uuid.UUID, int]]:
+    """``(project_id, project_name, group_id, findings)`` per project with a
+    deadline that crossed in ``[start, now)``. One grouped statement."""
+    crossing = func.timezone("UTC", cast(F.due_on, DateTime) + timedelta(days=1))
+    rows = session.execute(
+        select(Project.id, Project.name, Project.team_id, func.count())
+        .select_from(F)
+        .join(Project, Project.id == F.project_id)
+        .where(
+            Project.archived_at.is_(None),
+            open_condition(),
+            F.due_on.is_not(None),
+            ~pause_in_force(today),
+            ~secondary_condition(F.project_id, F.check_type),
+            crossing >= start,
+            crossing < now,
+        )
+        .group_by(Project.id, Project.name, Project.team_id)
+        .order_by(Project.id)
+    ).all()
+    return [(row[0], str(row[1]), row[2], int(row[3])) for row in rows]
+
+
+def people_with_access(session: Session, group_id: uuid.UUID) -> list[uuid.UUID]:
+    """Active people with a role at the group, the nearest membership deciding."""
+    path = group_inheritance.ancestors_sync(session, group_id)
+    rows = session.execute(
+        select(Membership.user_id, Membership.team_id, Membership.role)
+        .join(User, User.id == Membership.user_id)
+        .where(
+            Membership.team_id.in_([group_id, *path]),
+            User.is_active.is_(True),
+            User.is_service_account.is_(False),
+        )
+    ).all()
+    roles: dict[uuid.UUID, dict[uuid.UUID, str]] = {}
+    for user_id, team_id, role in rows:
+        roles.setdefault(user_id, {})[team_id] = role
+    return sorted(
+        (
+            user_id
+            for user_id, direct in roles.items()
+            if effective_role_at(direct, path, group_id) is not None
+        ),
+        key=str,
+    )
+
+
+def message_text(project_name: str, count: int, since: datetime) -> tuple[str, str]:
+    """The stored English, the catalog's English with the params filled in."""
+    since_text = since.astimezone(UTC).isoformat()
+    return (
+        f"Security findings past their deadline: {project_name}",
+        f"{count} open findings of {project_name} passed their remediation deadline "
+        f"since {since_text}. Fix them, or record an exception or a verdict.",
+    )
+
+
+def _notify(descriptors: list[dict[str, Any]]) -> int:
+    from tasks.notify import send_notification_task
+
+    queued = 0
+    for d in descriptors:
+        try:
+            send_notification_task.delay(
+                KIND,
+                {"project_id": d["project_id"], "project_name": d["project_name"]},
+                [],  # channels: in-app only
+                [],
+                user_id=d["user_id"],
+                in_app_title=d["title"],
+                in_app_body=d["body"],
+                in_app_link=d["link"],
+                in_app_target_table="projects",
+                in_app_target_id=d["project_id"],
+                in_app_message_key=SLA_BREACH,
+                in_app_params=d["params"],
+            )
+            queued += 1
+        except Exception as exc:  # noqa: BLE001 - a broker failure costs one alert
+            log.warning("security_finding.sla_sweep.dispatch_failed", error_type=type(exc).__name__)
+    return queued
+
+
+def run_sweep(*, now: datetime | None = None) -> dict[str, Any]:
+    """Body of the daily task; ``now`` is injectable for tests. Called
+    directly, nothing is recorded in ``task_runs`` and the anchor stays."""
+    summary: dict[str, Any] = {
+        "enabled": security_finding_states_enabled(),
+        "window_start": None,
+        "window_end": None,
+        "projects": 0,
+        "findings_crossed": 0,
+        "notifications": 0,
+    }
+    if not summary["enabled"]:
+        summary["skipped_reason"] = SYNC_SKIPPED_DISABLED
+        return summary
+    now = (now or datetime.now(UTC)).astimezone(UTC)
+    today = now.date()
+    summary["refresh"] = refresh_all(today=today).as_dict()
+    descriptors: list[dict[str, Any]] = []
+    with sync_session_scope() as session:
+        start = window_start(load_anchor(session), now=now)
+        summary["window_start"] = start.isoformat()
+        summary["window_end"] = now.isoformat()
+        for project_id, name, group_id, count in crossed_counts(
+            session, start=start, now=now, today=today
+        ):
+            summary["projects"] += 1
+            summary["findings_crossed"] += count
+            title, body = message_text(name, count, start)
+            params = {"project_name": name, "count": count, "since": start.isoformat()}
+            for user_id in people_with_access(session, group_id):
+                descriptors.append(
+                    {
+                        "project_id": str(project_id),
+                        "project_name": name,
+                        "user_id": str(user_id),
+                        "title": title,
+                        "body": body,
+                        "params": params,
+                        "link": f"/projects/{project_id}?tab=devsecops&view=findings",
+                    }
+                )
+        session.rollback()
+    summary["notifications"] = _notify(descriptors)
+    summary["detail_code"] = DETAIL_CODE
+    summary["detail_params"] = {
+        "window_start": summary["window_start"],
+        "window_end": summary["window_end"],
+        "projects": summary["projects"],
+        "findings_crossed": summary["findings_crossed"],
+        "notifications": summary["notifications"],
+    }
+    log.info(
+        "security_finding.sla_sweep.done",
+        **{k: v for k, v in summary.items() if k not in ("detail_code", "detail_params")},
+    )
+    return summary
+
+
+@celery_app.task(name=REFRESH_TASK_NAME)  # type: ignore[misc]
+def security_finding_sla_refresh_task() -> dict[str, Any]:
+    if not security_finding_states_enabled():
+        return {"enabled": False}
+    summary = refresh_all(today=datetime.now(tz=UTC).date()).as_dict()
+    log.info("security_finding.sla_refresh.done", **summary)
+    if summary["failed"]:
+        raise RuntimeError(f"SLA refresh failed for {summary['failed']} checks")
+    return {"enabled": True, **summary}
+
+
+@celery_app.task(name=SWEEP_TASK_NAME)  # type: ignore[misc]
+def security_finding_sla_sweep_task() -> dict[str, Any]:
+    """Never raises: an unexpected error becomes a run without a
+    ``detail_code``, which is no anchor, so the next run covers its span."""
+    try:
+        return run_sweep()
+    except Exception as exc:  # noqa: BLE001 - the next run covers this span
+        log.warning("security_finding.sla_sweep.unexpected_error", error_type=type(exc).__name__)
+        return {"enabled": True, "skipped_reason": unexpected_reason(exc)}
+
+
+__all__ = [
+    "DETAIL_CODE",
+    "REFRESH_TASK_NAME",
+    "SWEEP_TASK_NAME",
+    "crossed_counts",
+    "load_anchor",
+    "message_text",
+    "people_with_access",
+    "run_sweep",
+    "security_finding_sla_refresh_task",
+    "security_finding_sla_sweep_task",
+    "window_start",
+]
