@@ -71,11 +71,10 @@ export function exceptionErrorToken(
   if (call === "revoke" && error.status === 403 && reason === "forbidden") {
     return "revoke_forbidden";
   }
-  if (
-    error.status === 404 &&
-    slug !== "security-findings-disabled" &&
-    error.problem?.title === "Exception Not Found"
-  ) {
+  // Any other 404 of these routes: the exception, or the project or group
+  // it was read through, is not there for this caller (one answer for both).
+  // Findings turned off is a 404 too and keeps its own sentence.
+  if (error.status === 404 && slug !== "security-findings-disabled") {
     return "not_found";
   }
   return null;

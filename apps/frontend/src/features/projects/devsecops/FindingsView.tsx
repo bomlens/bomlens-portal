@@ -637,14 +637,17 @@ function FindingsTable({
       data-testid={testId}
       data-loaded={items.length}
     >
-      <div className="min-w-[960px]">
+      {/* Wide enough for the fixed columns, their gaps and padding (980 px)
+          plus the rule column's minimum. Below it the rule column, whose
+          basis is zero, was squeezed to no width and its open button hidden. */}
+      <div className="min-w-[1152px]">
         <div
           className="flex items-center gap-3 border-b bg-muted/30 px-3 text-xs font-semibold text-muted-foreground"
           style={{ height: "32px" }}
           role="row"
           aria-rowindex={1}
         >
-          <span className="w-6" role="columnheader">
+          <span className="w-6 shrink-0" role="columnheader">
             {selection ? (
               <Checkbox
                 checked={allChosen}
@@ -657,25 +660,25 @@ function FindingsTable({
               <span className="sr-only">{t("findings.table.select")}</span>
             )}
           </span>
-          <span className="w-28" role="columnheader">
+          <span className="w-28 shrink-0" role="columnheader">
             {t("findings.table.severity")}
           </span>
-          <span className="flex-1" role="columnheader">
+          <span className="min-w-40 flex-1" role="columnheader">
             {t("findings.table.rule")}
           </span>
-          <span className="w-28" role="columnheader">
+          <span className="w-28 shrink-0" role="columnheader">
             {t("findings.table.check")}
           </span>
-          <span className="w-56" role="columnheader">
+          <span className="w-56 shrink-0" role="columnheader">
             {t("findings.table.location")}
           </span>
-          <span className="w-40" role="columnheader">
+          <span className="w-40 shrink-0" role="columnheader">
             {t("findings.table.status")}
           </span>
-          <span className="w-32" role="columnheader">
+          <span className="w-32 shrink-0" role="columnheader">
             {t("findings.table.assignee")}
           </span>
-          <span className="w-28" role="columnheader">
+          <span className="w-28 shrink-0" role="columnheader">
             {t("findings.table.last_seen")}
           </span>
         </div>
@@ -734,7 +737,7 @@ function FindingRow({
       data-severity={item.severity}
       data-check={item.check_type}
     >
-      <span className="w-6" role="cell">
+      <span className="w-6 shrink-0" role="cell">
         {selection && selectable(item) ? (
           <Checkbox
             checked={selection.selected.has(item.id)}
@@ -744,10 +747,10 @@ function FindingRow({
           />
         ) : null}
       </span>
-      <span className="w-28" role="cell">
+      <span className="w-28 shrink-0" role="cell">
         <SeverityBadge severity={item.severity} />
       </span>
-      <span className="flex-1 truncate" role="cell">
+      <span className="min-w-40 flex-1 truncate" role="cell">
         <button
           type="button"
           onClick={onOpen}
@@ -763,17 +766,17 @@ function FindingRow({
           </span>
         ) : null}
       </span>
-      <span className="w-28 truncate text-xs" role="cell">
+      <span className="w-28 shrink-0 truncate text-xs" role="cell">
         {t(`check.${item.check_type}`)}
       </span>
       <span
-        className="w-56 truncate font-mono text-xs"
+        className="w-56 shrink-0 truncate font-mono text-xs"
         role="cell"
         title={location}
       >
         {location}
       </span>
-      <span className="flex w-40 items-center gap-1" role="cell">
+      <span className="flex w-40 shrink-0 items-center gap-1" role="cell">
         {item.status ? (
           <>
             <VulnerabilityStatusBadge status={item.status} />
@@ -797,11 +800,11 @@ function FindingRow({
           </span>
         )}
       </span>
-      <span className="w-32 truncate text-xs" role="cell">
+      <span className="w-32 shrink-0 truncate text-xs" role="cell">
         {item.assignee_display_name ??
           (item.assignee_user_id ? t("findings.assignment.unnamed") : "")}
       </span>
-      <span className="w-28 text-xs" role="cell">
+      <span className="w-28 shrink-0 text-xs" role="cell">
         <RelativeTime value={item.last_seen_at} />
       </span>
     </div>

@@ -501,6 +501,51 @@ describe("the findings list", () => {
   });
 });
 
+describe("the findings table layout", () => {
+  /** Tailwind spacing (4 px a step) of `prefix-N`, or `[Npx]`. */
+  function px(classes: string[], prefix: string): number | null {
+    for (const name of classes) {
+      const step = new RegExp(`^${prefix}-(\\d+)$`).exec(name);
+      if (step) return Number(step[1]) * 4;
+      const fixed = new RegExp(`^${prefix}-\\[(\\d+)px\\]$`).exec(name);
+      if (fixed) return Number(fixed[1]);
+    }
+    return null;
+  }
+
+  it("keeps the rule column, and so its open button, wider than nothing at the table's minimum", async () => {
+    renderTab("developer");
+    const row = (await screen.findAllByTestId("finding-row"))[0];
+    const table = screen.getByTestId("findings-table");
+    const inner = table.firstElementChild as HTMLElement;
+    const tableMin = px([...inner.classList], "min-w");
+    expect(tableMin).not.toBeNull();
+    const header = table.querySelector('[role="row"][aria-rowindex="1"]') as HTMLElement;
+    for (const line of [header, row]) {
+      const classes = [...line.classList];
+      const gap = px(classes, "gap")!;
+      const padding = 2 * px(classes, "px")!;
+      const cells = [...line.children] as HTMLElement[];
+      let fixed = 0;
+      let ruleMin: number | null = null;
+      for (const cell of cells) {
+        const own = [...cell.classList];
+        if (own.includes("flex-1")) {
+          ruleMin = px(own, "min-w");
+          continue;
+        }
+        // A fixed column keeps its width instead of giving it up.
+        expect(own, cell.outerHTML.slice(0, 80)).toContain("shrink-0");
+        fixed += px(own, "w")!;
+      }
+      expect(ruleMin, "the rule column has a minimum width").toBeGreaterThanOrEqual(120);
+      const needed = fixed + ruleMin! + gap * (cells.length - 1) + padding;
+      expect(needed).toBeLessThanOrEqual(tableMin!);
+    }
+    expect(within(row).getByTestId("finding-row-open").closest('[role="cell"]')).toHaveClass("min-w-40");
+  });
+});
+
 describe("the finding drawer", () => {
   it("names the exception that covers a finding and opens it in its own drawer", async () => {
     renderTab("developer", "?tab=devsecops&view=findings&finding=f2");
