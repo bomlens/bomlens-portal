@@ -51,7 +51,15 @@
     "high": "높음",
     "medium": "중간",
     "low": "낮음",
-    "info": "정보"
+    "info": "정보",
+    "none": "없음",
+    "unknown": "알 수 없음"
+  },
+  "license_class": {
+    "forbidden": "금지",
+    "conditional": "조건부",
+    "allowed": "허용",
+    "unknown": "미상"
   },
   "nav": {
     "dashboard": "대시보드",
