@@ -97,6 +97,7 @@ class Scene:
     developer2: User
     viewer: User
     outsider: User
+    child_viewer: User
     findings: dict[str, uuid.UUID]
 
 
@@ -128,6 +129,7 @@ async def _seed(client: AsyncClient) -> Scene:
             ("developer2", group, "developer"),
             ("viewer", group, "viewer"),
             ("outsider", other, "group_admin"),
+            ("child_viewer", child, "viewer"),
         ):
             people[name] = await make_user(s)
             await make_membership(s, user=people[name], team=team, role=role)
@@ -1155,3 +1157,212 @@ async def test_the_approval_queue_takes_no_request_for_a_secondary_finding(
     )
     assert asked.status_code == 409, asked.text
     assert asked.json()["type"].endswith("/finding-exception-secondary-source")
+
+
+# ---------------------------------------------------------------------------
+# Security review follow-ups (M1, S3, S4, N6, N7, S2)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("cascade", [True, False])
+async def test_a_group_rule_follows_the_group_cascade(
+    client, states_on, monkeypatch, cascade: bool
+) -> None:
+    """M1: with GROUP_CASCADE_ENABLED off, a group rule stays in its group."""
+    monkeypatch.setenv("GROUP_CASCADE_ENABLED", "true" if cascade else "false")
+    scene = await _seed(client)
+    opened = await client.post(
+        _group_route(scene.group_id),
+        headers=_auth(scene.admin),
+        json=_body(check_type="sast", rule_id="r1"),
+    )
+    assert opened.status_code == 201, opened.text
+    rule = opened.json()
+    assert (await _decide(client, scene.admin2, rule["approval_id"])).status_code == 200
+
+    covered = {k for k, v in (await _recorded(client, scene)).items() if v is not None}
+    expected = {"src_r1", "tests_r1"} | ({"child_r1"} if cascade else set())
+    assert covered == expected
+    own = await client.get(
+        _group_route(scene.group_id, f"/{rule['id']}"), headers=_auth(scene.admin)
+    )
+    assert own.json()["covered_finding_count"] == len(expected)
+
+    # What the child group and its project see.
+    from_child = await client.get(_group_route(scene.child_id), headers=_auth(scene.child_viewer))
+    assert from_child.status_code == 200, from_child.text
+    from_project = await client.get(
+        f"/v1/projects/{scene.child_project_id}/finding-exceptions",
+        headers=_auth(scene.child_viewer),
+    )
+    visible = [i["id"] for i in from_project.json()["items"]]
+    if cascade:
+        assert [i["id"] for i in from_child.json()["items"]] == [rule["id"]]
+        assert visible == [rule["id"]]
+    else:
+        assert from_child.json()["items"] == []
+        assert visible == []
+        hidden = await client.get(
+            f"/v1/projects/{scene.child_project_id}/finding-exceptions/{rule['id']}",
+            headers=_auth(scene.child_viewer),
+        )
+        assert hidden.status_code == 404, hidden.text
+
+
+async def test_a_group_list_counts_only_the_findings_of_the_group_asked_about(
+    client, states_on
+) -> None:
+    """S4: read from the child group, the parent's rule counts the child's
+    findings only, not the parent project's."""
+    scene = await _seed(client)
+    opened = await client.post(
+        _group_route(scene.group_id),
+        headers=_auth(scene.admin),
+        json=_body(check_type="sast", rule_id="r1"),
+    )
+    rule = opened.json()
+    assert (await _decide(client, scene.admin2, rule["approval_id"])).status_code == 200
+    from_child = await client.get(_group_route(scene.child_id), headers=_auth(scene.child_viewer))
+    assert [(i["id"], i["covered_finding_count"]) for i in from_child.json()["items"]] == [
+        (rule["id"], 1)
+    ]
+    one = await client.get(
+        _group_route(scene.child_id, f"/{rule['id']}"), headers=_auth(scene.child_viewer)
+    )
+    assert one.json()["covered_finding_count"] == 1
+    whole = await client.get(_group_route(scene.group_id), headers=_auth(scene.admin))
+    assert [i["covered_finding_count"] for i in whole.json()["items"]] == [3]
+
+
+async def test_an_exception_past_its_day_no_longer_hides_a_finding(client, states_on) -> None:
+    """S3: approved, recorded, its day passed, the sweep has not run."""
+    from models import FindingException
+
+    scene = await _seed(client)
+    own = await _approved(
+        client,
+        scene.developer,
+        scene.admin,
+        scene,
+        scope_kind="finding",
+        security_finding_id=str(scene.findings["src_r1"]),
+    )
+    await _set(
+        client,
+        FindingException,
+        own["id"],
+        expires_on=_today() - timedelta(days=1),
+        requested_at=datetime.now(tz=UTC) - timedelta(days=2),
+    )
+    assert (await _recorded(client, scene))["src_r1"] == uuid.UUID(own["id"])
+
+    detail = await client.get(
+        f"/v1/projects/{scene.project_id}/findings/{scene.findings['src_r1']}",
+        headers=_auth(scene.viewer),
+    )
+    body = detail.json()
+    assert (body["effective_status"], body["sla_paused"]) == ("new", False)
+    assert (body["active_exception_id"], body["exception_expires_on"]) == (None, None)
+    excepted = await client.get(
+        f"/v1/projects/{scene.project_id}/findings",
+        params={"excepted": "true"},
+        headers=_auth(scene.viewer),
+    )
+    assert excepted.json()["items"] == []
+    not_excepted = await client.get(
+        f"/v1/projects/{scene.project_id}/findings",
+        params={"excepted": "false"},
+        headers=_auth(scene.viewer),
+    )
+    assert str(scene.findings["src_r1"]) in {i["id"] for i in not_excepted.json()["items"]}
+
+
+async def test_an_archived_projects_findings_record_no_exception(client, states_on) -> None:
+    """N6: a group rule approved while a project is archived skips it."""
+    from models import Project
+
+    scene = await _seed(client)
+    await _set(client, Project, scene.child_project_id, archived_at=datetime.now(tz=UTC))
+    opened = await client.post(
+        _group_route(scene.group_id),
+        headers=_auth(scene.admin),
+        json=_body(check_type="sast", rule_id="r1"),
+    )
+    assert (await _decide(client, scene.admin2, opened.json()["approval_id"])).status_code == 200
+    recorded = await _recorded(client, scene)
+    assert recorded["child_r1"] is None
+    assert recorded["src_r1"] == uuid.UUID(opened.json()["id"])
+
+
+async def test_expiry_tells_only_people_who_can_still_see_the_project(
+    client, states_on, monkeypatch
+) -> None:
+    """N7: the requester left the group; the approver and admins are told."""
+    from models import FindingException, Membership
+
+    scene = await _seed(client)
+    own = await _approved(
+        client,
+        scene.developer,
+        scene.admin,
+        scene,
+        scope_kind="finding",
+        security_finding_id=str(scene.findings["src_r1"]),
+    )
+    async with _factory(client)() as s:
+        await s.execute(
+            sa.delete(Membership).where(
+                Membership.user_id == scene.developer.id, Membership.team_id == scene.group_id
+            )
+        )
+        await s.commit()
+    await _set(
+        client,
+        FindingException,
+        own["id"],
+        expires_on=_today() - timedelta(days=1),
+        requested_at=datetime.now(tz=UTC) - timedelta(days=2),
+    )
+    sent: list[dict[str, Any]] = []
+    _capture_notifications(monkeypatch, sent)
+    from tasks.security_finding_exception_expiry import security_finding_exception_expiry_task
+
+    assert security_finding_exception_expiry_task.run()["failed"] == 0
+    recipients = {n["user_id"] for n in sent if n["in_app_target_id"] == own["id"]}
+    assert recipients == {str(scene.admin.id), str(scene.admin2.id)}
+
+
+async def test_revoking_and_a_source_change_at_once_do_not_deadlock(client, states_on) -> None:
+    """S2: a revocation over every gate and a baseline source change on the
+    same project take the judgment locks in the same order; both finish."""
+    from models import Project
+    from tests._helpers import make_scan
+
+    scene = await _seed(client)
+    async with _factory(client)() as s:
+        project = await s.get(Project, scene.project_id)
+        await make_scan(s, project=project, kind="source", status="succeeded")
+    sources = ["self_scan", "sarif_upload"] * 3
+    for round_, source in enumerate(sources):
+        exception = await _approved(
+            client,
+            scene.admin,
+            scene.admin2,
+            scene,
+            scope_kind="path_pattern",
+            path_pattern=f"deps{round_}/**",
+        )
+        revoke, switch = await asyncio.gather(
+            client.post(
+                _project_route(scene, f"/{exception['id']}/revoke"),
+                headers=_auth(scene.admin),
+                json={"reason": "no longer needed"},
+            ),
+            client.put(
+                f"/v1/projects/{scene.project_id}/security-checks/sca/baseline-source",
+                headers=_auth(scene.admin2),
+                json={"baseline_source": source, "reason": f"round {round_}"},
+            ),
+        )
+        assert revoke.status_code == 200, revoke.text
+        assert switch.status_code == 200, switch.text

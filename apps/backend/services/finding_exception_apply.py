@@ -50,6 +50,7 @@ from models.auth import Group
 from models.security_check_vocab import CHECK_TYPE_VALUES
 from models.security_finding_vocab import EXCEPTION_ACTIVE_STATUS
 from services.finding_exception_rules import Candidate, precedence, sql_regex
+from services.group_inheritance import inherited_path, reached_by
 from services.security_check_baseline_source import is_secondary_source
 
 F = SecurityFinding
@@ -76,7 +77,8 @@ class ExceptionChange:
 
 
 def group_chain(session: Session, project_id: uuid.UUID) -> list[uuid.UUID]:
-    """The project's group and its ancestors, whose group rules reach it."""
+    """The project's group and the ancestors whose group rules reach it
+    (none with ``GROUP_CASCADE_ENABLED`` off)."""
     found = session.execute(
         select(Project.group_id, Group.path)
         .join(Group, Group.id == Project.group_id)
@@ -84,7 +86,16 @@ def group_chain(session: Session, project_id: uuid.UUID) -> list[uuid.UUID]:
     ).first()
     if found is None:
         return []
-    return [found[0], *(found[1] or [])]
+    return [found[0], *inherited_path(found[1])]
+
+
+def _archived(session: Session, project_id: uuid.UUID) -> bool:
+    return (
+        session.execute(
+            select(Project.archived_at.is_not(None)).where(Project.id == project_id)
+        ).scalar_one_or_none()
+        is True
+    )
 
 
 def candidates(
@@ -182,10 +193,15 @@ def recompute_pair(
     judged on the portal's own scan, R14) records no exception: its findings
     have no state, so nothing is accepted on them. Every finding of such a
     pair is cleared, and recorded again if the gate becomes the baseline.
+
+    An archived project's findings record none either, as they take no other
+    change (2a-09): a recomputation clears them, and the next change of an
+    exception or upload after the project is restored records them again.
     """
     found = (
         []
         if is_secondary_source(session, project_id, check_type)
+        or _archived(session, project_id)
         else candidates(
             session,
             project_id,
@@ -242,20 +258,16 @@ def pairs_in_scope(session: Session, exception: FindingException) -> list[tuple[
     """Every pair whose findings the exception can cover.
 
     A path pattern without a gate can cover every gate of its project. A
-    group rule reaches every project of its group and of the groups below it,
-    archived ones included, so a revocation clears them too.
+    group rule reaches every project of its group and, with
+    ``GROUP_CASCADE_ENABLED`` on, of the groups below it, archived ones
+    included, so a revocation clears them too.
     """
     if exception.scope_kind == "group_rule":
         assert exception.group_id is not None and exception.check_type is not None
         projects = session.execute(
             select(Project.id)
             .join(Group, Group.id == Project.group_id)
-            .where(
-                or_(
-                    Group.id == exception.group_id,
-                    Group.path.contains([exception.group_id]),
-                )
-            )
+            .where(reached_by(exception.group_id))
         ).scalars()
         return [(project_id, exception.check_type) for project_id in projects]
     assert exception.project_id is not None
@@ -273,6 +285,14 @@ def pairs_recording(session: Session, exception_id: uuid.UUID) -> list[tuple[uui
     return [(row[0], row[1]) for row in rows]
 
 
+def pairs_reached(session: Session, exception: FindingException) -> list[tuple[uuid.UUID, str]]:
+    """Every pair a change of the exception may write, in lock order."""
+    return sorted(
+        {*pairs_in_scope(session, exception), *pairs_recording(session, exception.id)},
+        key=lambda pair: (str(pair[0]), pair[1]),
+    )
+
+
 def refresh_exception(
     session: Session,
     exception: FindingException,
@@ -284,10 +304,7 @@ def refresh_exception(
 ) -> list[ExceptionChange]:
     """Recompute every pair the exception reaches, each under its lock, in
     sorted order (the order the 2a-09 writes take several locks in)."""
-    pairs = sorted(
-        {*pairs_in_scope(session, exception), *pairs_recording(session, exception.id)},
-        key=lambda pair: (str(pair[0]), pair[1]),
-    )
+    pairs = pairs_reached(session, exception)
     changes: list[ExceptionChange] = []
     for project_id, check_type in pairs:
         lock(session, project_id, check_type)
@@ -378,6 +395,7 @@ __all__ = [
     "group_chain",
     "groups_of",
     "pairs_in_scope",
+    "pairs_reached",
     "pairs_recording",
     "recompute_pair",
     "refresh_exception",

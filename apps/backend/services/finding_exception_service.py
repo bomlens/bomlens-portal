@@ -114,6 +114,7 @@ from services.finding_exception_rules import (
     latest_expiry,
     normalize_path_pattern,
 )
+from services.group_inheritance import inherited_path, reached_by
 from services.security_check_access import effective_project_role
 from services.security_check_baseline_source import secondary_condition
 from services.security_check_ingest_service import (
@@ -149,7 +150,8 @@ APPROVAL_TARGET_STATUS = "approved"
 LIST_LIMIT_DEFAULT = 50
 LIST_LIMIT_MAX = 100
 
-_LOCK_NOT_AVAILABLE = "55P03"
+#: ``lock_not_available`` (lock_timeout) and ``deadlock_detected``.
+BUSY_SQLSTATES = frozenset({"55P03", "40P01"})
 
 #: The table's copies of the duplicate and expiry rules (0109). A request that
 #: races past the service's check meets these instead.
@@ -251,7 +253,9 @@ def deadline_locker(deadline: float) -> apply_mod.PairLocker:
 
 
 def _is_lock_timeout(exc: DBAPIError) -> bool:
-    return getattr(getattr(exc, "orig", None), "sqlstate", None) == _LOCK_NOT_AVAILABLE
+    """A lock wait that ran out, or a deadlock PostgreSQL broke by failing
+    this transaction: both mean "busy, try again" to the caller."""
+    return getattr(getattr(exc, "orig", None), "sqlstate", None) in BUSY_SQLSTATES
 
 
 async def _set_lock_budget(session: AsyncSession, deadline: float) -> None:
@@ -261,17 +265,27 @@ async def _set_lock_budget(session: AsyncSession, deadline: float) -> None:
     await session.execute(select(func.set_config("lock_timeout", f"{left_ms}ms", True)))
 
 
+async def lock_pairs_first(
+    session: AsyncSession, exception_id: uuid.UUID, deadline: float
+) -> None:
+    """Every judgment lock a change of the exception takes, in sorted order,
+    before any row lock: the order of the ingest and of a baseline source
+    change (judgment lock, then the project row), so neither waits on this
+    request in the opposite order. One pair for an exception with one gate,
+    several for a path pattern over every gate or a group rule."""
+    exception = (await session.execute(select(X).where(X.id == exception_id))).scalar_one()
+    pairs = await session.run_sync(lambda sync: apply_mod.pairs_reached(sync, exception))
+    for project_id, check_type in pairs:
+        await _set_lock_budget(session, deadline)
+        await session.execute(_JUDGMENT_LOCK_SQL, _judgment_lock_params(project_id, check_type))
+
+
 async def _lock_exception(
     session: AsyncSession, exception_id: uuid.UUID, deadline: float
 ) -> FindingException:
-    """The approval's order: the exception's one judgment lock if it has one,
-    then its row ``FOR UPDATE``, read fresh."""
-    head = (
-        await session.execute(select(X.project_id, X.check_type).where(X.id == exception_id))
-    ).one()
-    if head[0] is not None and head[1] is not None:
-        await _set_lock_budget(session, deadline)
-        await session.execute(_JUDGMENT_LOCK_SQL, _judgment_lock_params(head[0], head[1]))
+    """The approval's order: the exception's judgment locks, then its row
+    ``FOR UPDATE``, read fresh."""
+    await lock_pairs_first(session, exception_id, deadline)
     await _set_lock_budget(session, deadline)
     return (
         await session.execute(
@@ -672,15 +686,28 @@ def _approval_id_column() -> Any:
     )
 
 
-def _covered_column(project_id: uuid.UUID | None) -> Any:
+def _covered_column(
+    project_id: uuid.UUID | None, group_id: uuid.UUID | None = None
+) -> Any:
+    """Findings that record the exception now: in one project, or in the
+    projects a group's rules reach (its own and, with the cascade, those below
+    it), never beyond what the caller asked about."""
     where = [SecurityFinding.active_exception_id == X.id]
+    stmt = select(func.count(SecurityFinding.id))
     if project_id is not None:
         where.append(SecurityFinding.project_id == project_id)
-    return select(func.count(SecurityFinding.id)).where(*where).correlate(X).scalar_subquery()
+    if group_id is not None:
+        stmt = stmt.join(Project, Project.id == SecurityFinding.project_id).join(
+            Group, Group.id == Project.group_id
+        )
+        where.append(reached_by(group_id))
+    return stmt.where(*where).correlate(X).scalar_subquery()
 
 
 async def _chain_of_group(session: AsyncSession, group: Group) -> list[uuid.UUID]:
-    return [group.id, *(group.path or [])]
+    """The group and the ancestors whose group rules reach it (none with
+    ``GROUP_CASCADE_ENABLED`` off)."""
+    return [group.id, *inherited_path(group.path)]
 
 
 def _encode_cursor(requested_at: datetime, row_id: uuid.UUID) -> str:
@@ -702,13 +729,13 @@ async def _page(
     *,
     visible: Any,
     owner_group: Any,
-    covered_in: uuid.UUID | None,
+    covered: Any,
     own: Any,
     statuses: Sequence[str],
     limit: int,
     cursor: str | None,
 ) -> FindingExceptionPage:
-    stmt = select(X, _approval_id_column(), _covered_column(covered_in), owner_group, own).where(
+    stmt = select(X, _approval_id_column(), covered, owner_group, own).where(
         visible
     )
     if statuses:
@@ -766,7 +793,7 @@ async def list_project_exceptions(
         session,
         visible=_project_visible(project_id, chain),
         owner_group=owner,
-        covered_in=project_id,
+        covered=_covered_column(project_id),
         own=own,
         statuses=statuses,
         limit=limit,
@@ -775,11 +802,11 @@ async def list_project_exceptions(
 
 
 async def _one(
-    session: AsyncSession, visible: Any, owner_group: Any, covered_in: uuid.UUID | None, own: Any
+    session: AsyncSession, visible: Any, owner_group: Any, covered: Any, own: Any
 ) -> FindingExceptionOut:
     row = (
         await session.execute(
-            select(X, _approval_id_column(), _covered_column(covered_in), owner_group, own).where(
+            select(X, _approval_id_column(), covered, owner_group, own).where(
                 visible
             )
         )
@@ -801,7 +828,7 @@ async def get_project_exception(
         session,
         (X.id == exception_id) & _project_visible(project_id, chain),
         func.coalesce(X.group_id, access.project.group_id),
-        project_id,
+        _covered_column(project_id),
         X.project_id == project_id,
     )
 
@@ -822,7 +849,7 @@ async def list_group_exceptions(
         session,
         visible=(X.scope_kind == "group_rule") & X.group_id.in_(chain),
         owner_group=X.group_id,
-        covered_in=None,
+        covered=_covered_column(None, access.group.id),
         own=X.group_id == access.group.id,
         statuses=statuses,
         limit=limit,
@@ -840,7 +867,7 @@ async def get_group_exception(
         session,
         (X.id == exception_id) & (X.scope_kind == "group_rule") & X.group_id.in_(chain),
         X.group_id,
-        None,
+        _covered_column(None, access.group.id),
         X.group_id == access.group.id,
     )
 

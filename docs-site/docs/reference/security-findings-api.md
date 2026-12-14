@@ -104,7 +104,12 @@ another sort gets 422.
 is what it reads as: `suppressed` while an approved [exception](#exceptions)
 covers it and `status` is `new`, `analyzing` or `exploitable`, and `status`
 otherwise. `active_exception_id` names that exception, `exception_expires_on`
-its last day, and `sla_paused` whether it stops the remediation clock.
+its last day, and `sla_paused` whether it stops the remediation clock. Once
+the exception's last day has passed, all of these read as if no exception
+covered the finding, also before the daily task ends it, and `excepted`
+filters the same way. The findings of an archived project record no
+exception; they record them again after the next change of an exception or
+the next upload once the project is restored.
 
 A finding's `status` is null when it is outside the workflow: no baseline run
 has seen it (`pr_only` is `true`), it is an SCA or container upload of the
@@ -442,15 +447,18 @@ finding reads as its own status again. That is why no gate lets a person set
 | `finding` | One finding | `security_finding_id`. The gate is the finding's |
 | `project_rule` | Every finding of one rule of one gate in the project | `check_type`, `rule_id` |
 | `path_pattern` | Every finding whose location matches the pattern, in every gate or one | `path_pattern`; optionally `check_type`, and `rule_id` with it |
-| `group_rule` | Every finding of one rule of one gate in every project of the group and of the groups below it | `check_type`, `rule_id`, asked on the group |
+| `group_rule` | Every finding of one rule of one gate in every project of the group and, while `GROUP_CASCADE_ENABLED` is on, of the groups below it | `check_type`, `rule_id`, asked on the group |
 
 A path pattern is a glob over the finding's `location_uri`: `*` is any run of
 characters within one directory, `?` one character within a directory, `**`
 any run of characters across directories, and `**/` also matches no directory
-(`src/**/test_*.py` covers `src/test_a.py`). The whole location has to match.
-A pattern of wildcards and slashes only, such as `**`, is refused with 422 and
-`reason` `path_pattern_too_wide`. A finding without a location is never
-covered by a pattern.
+(`src/**/test_*.py` covers `src/test_a.py`). The whole location has to match,
+and a newline in a location is an ordinary character. The first directory or
+file name of a pattern has to be written out without wildcards: `tests/**`
+is accepted, `**/tests/*` and `*` are refused with 422 and `reason`
+`path_pattern_too_wide`. A pattern holds at most 16 wildcard characters
+(`*` and `?`); more gets 422 with `reason` `path_pattern_too_complex`. A
+finding without a location is never covered by a pattern.
 
 When several approved exceptions cover a finding, it records the narrowest:
 `finding`, then `project_rule`, `path_pattern` and `group_rule`, and among
@@ -537,14 +545,18 @@ move to the next exception that covers them, or to none.
 
 Revoking waits for an upload of the same check for up to 10 seconds in total,
 like a status change; if it is still running, the answer is 503 with a
-`Retry-After` header. So does an approval.
+`Retry-After` header. So does an approval, and so does a request that
+PostgreSQL chose to fail to resolve a lock conflict with another change. An
+exception that spans several checks or projects takes the lock of each of them,
+in a fixed order, before it touches the project.
 
 ### Expiry {#exceptions-expiry}
 
 An exception applies through its `expires_on`. A daily task (02:55 UTC, on the
 security check worker) moves every approved exception whose day has passed to
 `expired`, takes it off the findings that recorded it, and sends an in-app
-notification to the requester, the approver and the group's Group Admins.
+notification to the group's Group Admins and to the requester and the
+approver while they can still see the project or group.
 Between the end of the day and the task, an upload no longer records it on new
 findings.
 

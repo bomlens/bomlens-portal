@@ -386,9 +386,12 @@ no longer fit cannot be approved.
 
 A daily task at 02:55 UTC on the security check worker ends approved
 exceptions whose last day has passed, takes them off the findings, and sends
-an in-app notification to the requester, the approver and the group's Group
-Admins. The findings read as their own status again unless another exception
-covers them. The task does nothing while `SECURITY_FINDING_STATES_ENABLED` is
+an in-app notification to the group's Group Admins and to the requester and
+the approver while they can still see the project or group. The findings read
+as their own status again unless another exception covers them; reads stop
+treating an exception as active at the end of its last day even if the task
+runs late. A group rule reaches the groups below its group only while
+`GROUP_CASCADE_ENABLED` is on, and archived projects record no exception. The task does nothing while `SECURITY_FINDING_STATES_ENABLED` is
 off. A failed exception is retried the next day, and the task's failure shows
 in the worker log as `security_finding.exception_expiry.failed`.
 
