@@ -1366,3 +1366,95 @@ async def test_revoking_and_a_source_change_at_once_do_not_deadlock(client, stat
         )
         assert revoke.status_code == 200, revoke.text
         assert switch.status_code == 200, switch.text
+
+
+async def test_turning_the_cascade_off_narrows_a_group_rules_reach(
+    client, states_on, monkeypatch
+) -> None:
+    """M1: recorded with the cascade on; with it off, the group counts its own
+    projects only, and the next recomputation of the child's gate clears it."""
+    from core.db import sync_session_scope
+    from services.finding_exception_apply import recompute_pair
+
+    scene = await _seed(client)
+    opened = await client.post(
+        _group_route(scene.group_id),
+        headers=_auth(scene.admin),
+        json=_body(check_type="sast", rule_id="r1"),
+    )
+    rule = opened.json()
+    assert (await _decide(client, scene.admin2, rule["approval_id"])).status_code == 200
+    assert (await _recorded(client, scene))["child_r1"] == uuid.UUID(rule["id"])
+
+    monkeypatch.setenv("GROUP_CASCADE_ENABLED", "false")
+    own = await client.get(
+        _group_route(scene.group_id, f"/{rule['id']}"), headers=_auth(scene.admin)
+    )
+    assert own.json()["covered_finding_count"] == 2
+    with sync_session_scope() as session:
+        recompute_pair(session, scene.child_project_id, "sast", today=_today())
+        session.commit()
+    assert (await _recorded(client, scene))["child_r1"] is None
+
+
+@pytest.mark.parametrize("path", ["revoke", "approve"])
+async def test_an_exception_waits_for_judgment_locks_holding_no_row(
+    client, states_on, path: str
+) -> None:
+    """S2: while it waits for an upload's judgment lock, a revocation or an
+    approval of an exception over every gate holds neither the exception row
+    nor the project row, so a baseline source change (judgment lock, then the
+    project row) cannot deadlock with it."""
+    from models import FindingException, Project
+
+    scene = await _seed(client)
+    if path == "revoke":
+        exception = await _approved(
+            client,
+            scene.admin,
+            scene.admin2,
+            scene,
+            scope_kind="path_pattern",
+            path_pattern="deps/**",
+        )
+    else:
+        exception = (
+            await _ask(
+                client, scene.admin, scene, scope_kind="path_pattern", path_pattern="deps/**"
+            )
+        ).json()
+    ready = asyncio.Event()
+    probes: dict[str, bool] = {}
+
+    async def act() -> Any:
+        await ready.wait()
+        if path == "revoke":
+            return await client.post(
+                _project_route(scene, f"/{exception['id']}/revoke"),
+                headers=_auth(scene.admin),
+                json={"reason": "no longer needed"},
+            )
+        return await _decide(client, scene.admin2, exception["approval_id"])
+
+    async def probe() -> None:
+        await ready.wait()
+        await asyncio.sleep(1.0)  # the request is now waiting for the iac lock
+        for name, model, row_id in (
+            ("exception", FindingException, uuid.UUID(exception["id"])),
+            ("project", Project, scene.project_id),
+        ):
+            async with _factory(client)() as s:
+                try:
+                    await s.execute(
+                        sa.select(model.id).where(model.id == row_id).with_for_update(nowait=True)
+                    )
+                    probes[name] = True
+                except sa.exc.DBAPIError:
+                    probes[name] = False
+                await s.rollback()
+
+    _, response, _ = await asyncio.gather(
+        _hold_judgment_lock(client, scene.project_id, "iac", ready, 2.5), act(), probe()
+    )
+    assert probes == {"exception": True, "project": True}
+    assert response.status_code == 200, response.text
