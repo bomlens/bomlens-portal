@@ -1,0 +1,229 @@
+---
+id: findings-workflow-threat-model
+title: Threat model of the findings workflow
+description: Who can change the status of security check findings, the known risks, what defends against each and what the portal accepts.
+sidebar_label: Findings workflow threat model
+---
+
+# Threat model of the findings workflow
+
+:::note Audience
+Super admins and security reviewers who decide how far to rely on the statuses,
+holds, exceptions and deadlines of security check findings. Assumes the
+[DevSecOps findings](../user-guide/devsecops-findings.md) guide and the
+[Security check uploads](./security-check-uploads.md) admin guide.
+:::
+
+The findings workflow gives each finding of an uploaded security check (SAST,
+IaC, DAST, secret detection, and SARIF uploads for SCA and container) a status.
+A **baseline run**, an upload made with a key a Group Admin designated, can
+open, resolve and reopen findings. People triage them, decide held
+resolutions, retire scan targets and accept risks with exceptions. Every
+finding with a status has a remediation deadline.
+
+This page lists who can change those records, the risks the portal knows of,
+what defends against each, and what it accepts. It covers the workflow only.
+How uploads reach the portal and how to keep keys away from the wrong jobs is
+in [Upload security check results](../ci-integration/sarif-upload.md#key-access).
+
+## Who can do what {#trust-boundaries}
+
+| Actor | What it can change | What limits it |
+|---|---|---|
+| A CI job holding a baseline upload key | Opens, resolves and reopens findings of its check, through what its SARIF contains | Drop, tool version and rule list holds; the audit log; the key can be revoked |
+| A CI job holding another key | Adds findings that only pull request or other runs reported. They get no status and resolve nothing | Cannot resolve or reopen anything |
+| Developer | Status of one finding or many (not Suppressed), assignee, ticket, exception requests for one finding | Reasons of at least 10 characters, two-person approval where the gate policy asks for it, the next baseline run reopens a finding marked Fixed that is still there, a rate limit per person |
+| Group Admin | Designates baseline keys, pins the baseline source, releases and dismisses holds, retires scan targets, asks for and approves exceptions | Not their own request; not the holds of a key they designated or made; not the hold of a target they retired; wide exceptions need a second Group Admin |
+| Super admin | What a Group Admin can, and releases holds whose key designation is gone | Not the holds of a key they made |
+| Scheduled tasks and retention | First statuses, daily retirement of idle targets, exception expiry, deadlines, deletion of old data | Take the same lock as uploads and write audit entries for status changes |
+
+The portal identifies an upload only by the key that came with it. Who can run
+a job that reads the key is decided by your CI system, not by the portal.
+
+## Risks and what defends against them {#risks}
+
+### A baseline key holder resolves findings by leaving them out {#key-holder-omits}
+
+Anyone who can make a baseline run decides what it reports. A run that leaves
+out a finding, through an ignore file, a severity filter or an edited file,
+resolves it as if it had been fixed. The portal cannot tell a fix from an
+omission. A baseline key is, by design, the permission to resolve findings.
+
+Defenses:
+
+- Only a Group Admin designates a key, and states that its jobs run on the
+  default branch, scan everything and do not filter the SARIF.
+- When one run would resolve at least `SECURITY_CHECK_DROP_HOLD_MIN` (20)
+  findings of a scan target, and at least `SECURITY_CHECK_DROP_HOLD_RATIO`
+  (0.5) of what that target showed, the resolutions are held for a Group
+  Admin. A changed tool version, and a rule list that does not show the rule
+  was checked, also hold.
+- The person who designated the key and the person who made it cannot release
+  the holds of its runs.
+- Every status change a run makes writes an audit log entry, and the cleaned
+  copy of each upload is kept for the
+  [retention period](./security-check-uploads.md#retention), so a reviewer can
+  see what the run contained.
+
+Accepted: an omission below the drop thresholds resolves without anyone
+deciding. Lower the two settings for stricter review, at the cost of more
+holds.
+
+### The uploader decides where a finding is {#uploader-controls-location}
+
+The location (`location_uri`), the rule and the scan target of a finding come
+from the SARIF file. Path pattern and group rule exceptions match on them, and
+they also cover findings that only pull request runs reported. An uploader can
+therefore place a finding under a path an exception covers.
+
+Defenses: exceptions are approved by a second person and end on a fixed day,
+and a path pattern must start with a directory or file name without
+wildcards. In this release no build gate reads the exceptions of security
+check findings, so this changes how a finding reads on the screens, not
+whether a build fails. It will be reviewed again when a gate starts reading
+them.
+
+Accepted: the portal trusts the locations in a SARIF file. Whether secret
+detection may have exceptions wider than one finding is left to your policy.
+
+### Renames and moves start a new deadline {#new-clock}
+
+A finding whose identity depends on its line number keeps its earlier deadline
+when it moves to another line in the same run. When its file is renamed, or it
+leaves in one run and comes back at another line in a later run, it is a new
+finding with a new deadline, and the old one is resolved. An uploader can use
+this to restart deadlines.
+
+The same pairing can also give a genuinely new finding of the same rule in the
+same file the start of an older one, so it can be overdue early. Releasing a
+tool version hold does not pair moved findings at all: a finding the same run
+opened keeps its own deadline.
+
+Defenses: every resolution and new finding is in the audit log and in the
+finding's history, and a mass change is held.
+
+Accepted: deadlines follow the identities the uploaded files give.
+
+### A baseline source switch moves deadlines {#source-switch}
+
+The SCA and container checks have two sources, and only the
+[baseline source](./security-check-uploads.md#baseline-source) gives SARIF
+uploads a status. A Group Admin who pins the portal's own scan and later
+switches back makes the findings that arrived in between start their deadline
+at the switch, not at their first detection. While the uploads are the
+secondary source, their findings have no deadline and no overdue notification
+goes out.
+
+Defenses: every change needs a reason, writes an audit log entry, notifies
+every Group Admin of the project, and counts against the per-person rate
+limit. The automatic choice is recorded when the check is first judged, so
+somebody who can only run scans or upload SBOMs cannot change it.
+
+Accepted: a Group Admin can delay deadlines this way, in plain view.
+
+### A person closes a finding that is not fixed {#human-close}
+
+A developer can mark a finding Fixed, Not affected or False positive.
+
+Defenses: a Fixed finding that the next baseline run still reports goes back
+to New and counts a reopening, keeping its deadline. Not affected and False
+positive need a reason. Moving a secret to Fixed needs a confirmation that it
+was revoked. Suppressed is never offered; an accepted risk is an exception with
+a last day. The gate policy can give a status to two people. Every change
+writes an audit log entry, and changes are limited per person
+(`SECURITY_FINDING_MUTATION_RATE_LIMIT`).
+
+Accepted: runs do not reopen Not affected and False positive; they only count
+that the finding came back.
+
+### Who may release a hold {#hold-release}
+
+Releasing a hold records resolutions that no run proved on its own, so the
+portal keeps the people behind that run out of it: the person who designated
+the key and the person who made it. The person who retired a scan target
+cannot release its hold. Where the key designation is gone, only a super admin
+who did not make the key can release it.
+
+Accepted:
+
+- The portal does not exclude whoever made the upload beyond the key, such as
+  a Group Admin who can read the CI secret or changed the pipeline, because it
+  cannot know who that is. When the key's maker is not recorded, only the
+  designator is excluded.
+- Dismissing a hold resolves nothing and has none of these limits. A dismissal
+  closes a release request another Group Admin sent, as rejected and with no
+  decider. The screen warns before the dismissal, and the request's note says
+  why it closed.
+
+### Notifications that do not reach everyone {#notice-gaps}
+
+- The held-findings reminder counts as sent once any Group Admin of the
+  project received it. A person who becomes a Group Admin meanwhile hears at
+  the next reminder, up to 7 days later.
+- A super admin who asked for or approved an exception without a membership in
+  its group is not told when it expires. This is intended: the notices follow
+  the group.
+- Findings of the secondary source get no hold or overdue notifications.
+
+The full list is under
+[Security check notifications](../user-guide/notifications.md#security-check-notifications).
+
+### Deadlines are counted in whole days {#date-rounding}
+
+Deadlines are UTC dates. A pause counts whole UTC days, so a finding can gain
+or lose up to a day around a pause. For up to an hour after an exception's last
+day, a finding it covered can read as having no deadline until the hourly
+refresh.
+
+### Ticket checks use the organization's tracker credential {#ticket-lookup}
+
+Anyone who can set a finding's ticket link (developer or above) can point it at
+any issue of a tracker site the organization stored a
+[credential](../user-guide/vulnerabilities.md#ticket-status-credential) for,
+and read that issue's status name and whether it is resolved. SCA tickets
+behave the same way.
+
+Defenses: one call per click, the outbound address check, only hosts with a
+stored credential, and `TICKET_STATUS_REFRESH_RATE_LIMIT`.
+
+Accepted: give the stored tracker account access only to the projects the
+portal needs to read.
+
+### A secret pasted into a revocation note {#revocation-note}
+
+Moving a secret finding to Fixed asks how the credential was revoked. The
+screen says not to paste the secret, but nothing checks the text. The note is
+stored on the finding and in the audit log, which cannot be edited.
+
+If it happens, make sure the credential is revoked, as the note claims. Moving
+the finding out of Fixed clears the note on the finding; the audit entry stays
+until a deliberate [audit log purge](./audit-log.md#retention).
+
+### Long lock holds delay uploads {#lock-contention}
+
+Uploads and people's changes of one project and check share one lock. A large
+first calculation, a release of 50 holds or a group rule over many projects
+holds it long enough for uploads to queue and for other changes to answer 503.
+A group rule on a very large group tree can also exhaust PostgreSQL's lock
+table. See
+[Running the findings workflow](./security-check-uploads.md#findings-workflow-operations).
+
+### Retention removes the evidence of old resolutions {#retention}
+
+A finding with a status is kept until
+`SECURITY_FINDING_RESOLVED_RETENTION_DAYS` (730) days after it was resolved. A
+finding that an exception, an approval request or an open hold names is kept,
+and exceptions are never deleted. The run an open hold rests on is kept.
+
+Accepted: after that period a resolution and a person's verdict remain only in
+the audit log, which is never pruned automatically. The `ref` filter of the
+findings list reads the stored occurrences, so it shows less as old runs are
+removed.
+
+## See also
+
+- [DevSecOps findings](../user-guide/devsecops-findings.md)
+- [Security check uploads](./security-check-uploads.md)
+- [Upload security check results](../ci-integration/sarif-upload.md)
+- [Security findings API](../reference/security-findings-api.md)
+- [Audit log](./audit-log.md)

@@ -71,6 +71,7 @@ const sidebars: SidebarsConfig = {
         "admin-guide/alerting",
         "admin-guide/scan-retention",
         "admin-guide/security-check-uploads",
+        "admin-guide/findings-workflow-threat-model",
         "admin-guide/data-retention",
         "admin-guide/postgres-tuning",
         "admin-guide/private-ca",
