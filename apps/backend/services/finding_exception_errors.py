@@ -108,10 +108,15 @@ class ExceptionAlreadyOpen(SecurityCheckProblem):
     title = "Exception Already Open"
     type_uri = PROBLEM_BASE + "finding-exception-exists"
 
-    def __init__(self, exception_id: str) -> None:
+    def __init__(self, exception_id: str | None) -> None:
+        # ``exception_id`` is unknown when the one that won a race has closed
+        # again before it could be read; the answer is the same 409.
+        extensions: dict[str, str] = {"reason": "exception_exists"}
+        if exception_id is not None:
+            extensions["exception_id"] = exception_id
         super().__init__(
             "an exception with the same scope is already requested or approved",
-            extensions={"reason": "exception_exists", "exception_id": exception_id},
+            extensions=extensions,
         )
 
 

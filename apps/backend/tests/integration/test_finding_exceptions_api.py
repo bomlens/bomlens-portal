@@ -1554,3 +1554,25 @@ async def test_a_busy_pair_leaves_the_exception_for_the_next_sweep(
     again = security_finding_exception_expiry_task.run()
     assert again["failed"] == 0
     assert (await _exception(client, exception["id"])).status == "expired"
+
+
+async def test_a_raced_request_whose_winner_is_gone_still_answers_409(
+    client, states_on, monkeypatch
+) -> None:
+    """SF-2: the unique index refused the row, and the re-read finds nothing
+    (the winner closed meanwhile): 409 without an id, never a 500."""
+    from services import finding_exception_service as svc
+
+    scene = await _seed(client)
+    first = await _ask_finding(client, scene.developer, scene, "src_r1")
+    assert first.status_code == 201, first.text
+
+    async def never(session: Any, row: Any) -> Any:
+        return None
+
+    monkeypatch.setattr(svc, "_open_duplicate", never)
+    raced = await _ask_finding(client, scene.developer2, scene, "src_r1")
+    assert raced.status_code == 409, raced.text
+    assert raced.json()["reason"] == "exception_exists"
+    assert "exception_id" not in raced.json()
+

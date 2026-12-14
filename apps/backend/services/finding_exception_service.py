@@ -491,9 +491,9 @@ async def _insert(
         if constraint == _OPEN_FINDING_INDEX:
             # Another request for the finding committed between our check and
             # our insert; answer as the check would have.
+            # Always the 409, with the winner's id when it can still be read.
             raced = await _open_duplicate(session, row)
-            if raced is not None:
-                raise ExceptionAlreadyOpen(str(raced)) from exc
+            raise ExceptionAlreadyOpen(str(raced) if raced is not None else None) from exc
         elif constraint == _EXPIRY_CHECK:
             # The service's day is the app clock's, requested_at the
             # database's; around midnight UTC they can differ by one day.
