@@ -882,11 +882,6 @@ async def revoke_project_exception(
     ).scalar_one_or_none()
     if found is None:
         raise ExceptionNotFound()
-    if access.project.archived_at is not None:
-        # The grade first: a developer who did not ask hears 403 before 409.
-        await _assert_revoker(session, actor, exception_id, access)
-        raise FindingsProjectArchived()
-
     async def recheck() -> uuid.UUID:
         # The project row FOR SHARE: a move or an archive waits for us.
         group_id, archived_at = (

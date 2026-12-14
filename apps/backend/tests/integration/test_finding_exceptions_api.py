@@ -673,7 +673,19 @@ async def test_one_open_exception_per_scope(client, states_on) -> None:
     assert (await _ask_finding(client, scene.developer, scene, "src_r1")).status_code == 201
 
 
-async def test_two_identical_requests_at_once_open_one(client, states_on) -> None:
+async def test_two_identical_requests_at_once_open_one(client, states_on, monkeypatch) -> None:
+    """The duplicate check waits for the scope lock: widened so both requests
+    are inside the check at once, only the lock keeps the second out."""
+    from services import finding_exception_service as svc
+
+    original = svc._open_duplicate
+
+    async def slow(session: Any, row: Any) -> Any:
+        found = await original(session, row)
+        await asyncio.sleep(0.5)
+        return found
+
+    monkeypatch.setattr(svc, "_open_duplicate", slow)
     scene = await _seed(client)
     answers = await asyncio.gather(
         _ask_finding(client, scene.developer, scene, "tests_r1"),
@@ -850,21 +862,27 @@ async def test_an_upload_being_judged_answers_busy_in_time(
         exception = opened.json()
     ready = asyncio.Event()
 
+    waited: list[float] = []
+
     async def act() -> Any:
         await ready.wait()
-        if path == "revoke":
-            return await client.post(
-                _project_route(scene, f"/{exception['id']}/revoke"),
-                headers=_auth(scene.admin),
-                json={"reason": "no longer needed"},
-            )
-        return await _decide(client, scene.admin2, exception["approval_id"])
+        started = asyncio.get_running_loop().time()
+        try:
+            if path == "revoke":
+                return await client.post(
+                    _project_route(scene, f"/{exception['id']}/revoke"),
+                    headers=_auth(scene.admin),
+                    json={"reason": "no longer needed"},
+                )
+            return await _decide(client, scene.admin2, exception["approval_id"])
+        finally:
+            waited.append(asyncio.get_running_loop().time() - started)
 
-    started = asyncio.get_running_loop().time()
     _, response = await asyncio.gather(
-        _hold_judgment_lock(client, scene.project_id, "iac", ready, 3.0), act()
+        _hold_judgment_lock(client, scene.project_id, "iac", ready, 4.0), act()
     )
-    assert asyncio.get_running_loop().time() - started < 6
+    # Given up at the one-second deadline, not when the upload let go.
+    assert waited[0] < 2.5, waited
     assert response.status_code == 503, response.text
     assert response.json()["reason"] == "subject_busy"
     if path == "revoke":
@@ -960,7 +978,11 @@ async def test_a_wide_exception_records_nothing_on_a_secondary_gate(client, stat
     scene = await _seed(client)
     await _pin(client, scene, "self_scan")
     every = await _approved(
-        client, scene.admin, scene.admin2, scene, scope_kind="path_pattern",
+        client,
+        scene.admin,
+        scene.admin2,
+        scene,
+        scope_kind="path_pattern",
         path_pattern="deps/**",
     )
     assert (await _recorded(client, scene))["sca_pkg"] is None
@@ -1005,3 +1027,61 @@ async def _finding_audits_by_cause(client: AsyncClient, cause: str, scene: Scene
         )
         return list(rows.scalars())
 
+
+async def test_the_sweep_leaves_an_exception_that_is_no_longer_due(client, states_on) -> None:
+    """Listed as due, then not due under the lock (or revoked): left alone."""
+    from core.db import sync_session_scope
+    from services.finding_exception_expiry import expire_one
+
+    scene = await _seed(client)
+    rule = await _approved(
+        client,
+        scene.admin,
+        scene.admin2,
+        scene,
+        scope_kind="project_rule",
+        check_type="sast",
+        rule_id="r1",
+    )
+    now = datetime.now(tz=UTC)
+    with sync_session_scope() as session:
+        # Its last day is today: still in force.
+        assert expire_one(session, uuid.UUID(rule["id"]), today=_today(), now=now) is None
+        session.commit()
+    assert (await _exception(client, rule["id"])).status == "approved"
+    assert (await _recorded(client, scene))["tests_r1"] == uuid.UUID(rule["id"])
+
+
+async def test_the_approval_queue_takes_no_request_for_a_secondary_finding(
+    client, states_on
+) -> None:
+    """The generic request route refuses it too, not only the exceptions route."""
+    from models import FindingException
+
+    scene = await _seed(client)
+    await _pin(client, scene, "self_scan")
+    async with _factory(client)() as s:
+        row = FindingException(
+            project_id=scene.project_id,
+            scope_kind="finding",
+            check_type="sca",
+            security_finding_id=scene.findings["sca_pkg"],
+            justification=JUSTIFICATION,
+            decision_kind="accept",
+            requested_by_user_id=scene.developer.id,
+            expires_on=_today() + timedelta(days=5),
+        )
+        s.add(row)
+        await s.commit()
+        exception_id = row.id
+    asked = await client.post(
+        APPROVALS,
+        headers=_auth(scene.developer),
+        json={
+            "exception_id": str(exception_id),
+            "target_status": "approved",
+            "justification": JUSTIFICATION,
+        },
+    )
+    assert asked.status_code == 409, asked.text
+    assert asked.json()["type"].endswith("/finding-exception-secondary-source")
