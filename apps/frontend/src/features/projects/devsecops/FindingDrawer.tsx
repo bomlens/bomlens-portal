@@ -167,7 +167,7 @@ function Summary({ finding }: { finding: SecurityFindingDetail }) {
           </span>
         ) : null}
         {finding.status !== null && finding.active_exception_id !== null ? (
-          <Badge tone="accent" data-testid="finding-excepted-badge">
+          <Badge variant="outline" data-testid="finding-excepted-badge">
             {t("findings.table.excepted")}
           </Badge>
         ) : null}

@@ -181,7 +181,7 @@ export function FindingsView({
   ) {
     return (
       <Notice data-testid="findings-unavailable">
-        <span className="block font-medium">
+        <span className="block font-semibold">
           {t("findings.unavailable.title")}
         </span>
         <span className="block">{t("findings.unavailable.text")}</span>
@@ -458,7 +458,7 @@ function Filters({
       <div className="space-y-1">
         <label
           htmlFor={assigneeId}
-          className="block text-xs font-medium text-muted-foreground"
+          className="block text-xs font-semibold text-muted-foreground"
         >
           {t("findings.filters.assignee")}
         </label>
@@ -486,7 +486,7 @@ function Filters({
       <div className="space-y-1">
         <label
           htmlFor={exceptedId}
-          className="block text-xs font-medium text-muted-foreground"
+          className="block text-xs font-semibold text-muted-foreground"
         >
           {t("findings.filters.excepted")}
         </label>
@@ -518,7 +518,7 @@ function Filters({
       <div className="space-y-1">
         <label
           htmlFor={sortId}
-          className="block text-xs font-medium text-muted-foreground"
+          className="block text-xs font-semibold text-muted-foreground"
         >
           {t("findings.filters.sort")}
         </label>
@@ -552,7 +552,7 @@ function FilterField({
   return (
     <div className="space-y-1">
       <span
-        className="block text-xs font-medium text-muted-foreground"
+        className="block text-xs font-semibold text-muted-foreground"
         aria-hidden
       >
         {label}
@@ -779,7 +779,7 @@ function FindingRow({
             <VulnerabilityStatusBadge status={item.status} />
             {item.active_exception_id !== null ? (
               <Badge
-                tone="accent"
+                variant="outline"
                 title={t("findings.exceptions.finding.covered", {
                   date: item.exception_expires_on ?? "",
                 })}

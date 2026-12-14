@@ -189,7 +189,7 @@ function ApprovalRow({
       <div className="min-w-0 flex-1 space-y-1">
         <div className="flex flex-wrap items-center gap-2">
           <Badge
-            tone="accent"
+            variant="outline"
             className="text-xs"
             data-testid={`transition-approval-kind-${item.id}`}
           >
@@ -249,7 +249,7 @@ function ApprovalRow({
           </span>
         ) : (
           <>
-            <label htmlFor={noteId} className="text-xs font-medium">
+            <label htmlFor={noteId} className="text-xs font-semibold">
               {isException ? t("transitions.note_exception") : t("transitions.note")}
             </label>
             <Textarea

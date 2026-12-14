@@ -180,7 +180,7 @@ export function ExceptionRequestForm({
     );
   }
 
-  const labelClass = "block text-xs font-medium";
+  const labelClass = "block text-xs font-semibold";
   const hintClass = "text-xs text-muted-foreground";
   return (
     <form
@@ -193,7 +193,7 @@ export function ExceptionRequestForm({
         request.mutate(body(), { onSuccess: () => setDone(true) });
       }}
     >
-      <p className="text-sm font-medium">{t("findings.exceptions.form.title")}</p>
+      <p className="text-sm font-semibold">{t("findings.exceptions.form.title")}</p>
       <p className={hintClass}>{t("findings.exceptions.form.explain")}</p>
 
       <div className="space-y-1">

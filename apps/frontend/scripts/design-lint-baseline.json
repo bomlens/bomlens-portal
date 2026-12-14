@@ -251,9 +251,6 @@
   "src/features/projects/devsecops/FindingStatusForm.tsx": {
     "font weight other than 400 and 600": 1
   },
-  "src/features/projects/devsecops/FindingsView.tsx": {
-    "font weight other than 400 and 600": 4
-  },
   "src/features/projects/devsecops/HoldsPanel.tsx": {
     "font weight other than 400 and 600": 4
   },

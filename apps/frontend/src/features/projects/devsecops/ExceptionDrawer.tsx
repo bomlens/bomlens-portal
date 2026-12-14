@@ -135,7 +135,7 @@ function Detail({
             : t("findings.exceptions.not_in_force")}
         </span>
         {exception.inherited ? (
-          <Badge tone="accent">{t("findings.exceptions.inherited")}</Badge>
+          <Badge variant="outline">{t("findings.exceptions.inherited")}</Badge>
         ) : null}
       </div>
 
@@ -308,11 +308,11 @@ function RevokeForm({
         revoke.mutate({ exceptionId, reason: reason.trim() });
       }}
     >
-      <p className="text-sm font-medium">{t("findings.exceptions.revoke.title")}</p>
+      <p className="text-sm font-semibold">{t("findings.exceptions.revoke.title")}</p>
       <p className="text-xs text-muted-foreground">
         {t("findings.exceptions.revoke.explain")}
       </p>
-      <label htmlFor={id} className="block text-xs font-medium">
+      <label htmlFor={id} className="block text-xs font-semibold">
         {t("findings.exceptions.revoke.reason")}
       </label>
       <Textarea

@@ -69,7 +69,7 @@ export function ExceptionsList({
       >
         <div className="space-y-1">
           <span
-            className="block text-xs font-medium text-muted-foreground"
+            className="block text-xs font-semibold text-muted-foreground"
             aria-hidden
           >
             {t("findings.exceptions.status_filter")}
@@ -181,7 +181,7 @@ export function ExceptionsList({
                       {t(`findings.exceptions.scope.${exception.scope_kind}`)}
                       {exception.check_type ? ` · ${t(`check.${exception.check_type}`)}` : ""}
                       {exception.inherited ? (
-                        <Badge tone="accent" className="ml-2">
+                        <Badge variant="outline" className="ml-2">
                           {t("findings.exceptions.inherited")}
                         </Badge>
                       ) : null}
