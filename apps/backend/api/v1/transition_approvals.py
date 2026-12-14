@@ -113,9 +113,6 @@ _REASON_FOR: dict[type[Exception], str] = {
     ApprovalNotFound: "not_found",
     ApprovalKeyHolder: "baseline_key_holder",
     ApprovalSubjectState: "subject_state",
-    # A kind of subject_state (the client's vocabulary is unchanged); its
-    # problem type says which.
-    ApprovalSecondarySource: "subject_state",
     ApprovalNoteRequired: "note_required",
     ApprovalSubjectBusy: "subject_busy",
     ApprovalApplyUnavailable: "apply_unavailable",
@@ -171,7 +168,10 @@ def _problem_for(request: Request, exc: Exception) -> Response:
         # Exact type, not isinstance: ApprovalSelfDecision subclasses
         # ApprovalForbidden, and walking the hierarchy would label it with the
         # parent's token and lose the distinction this exists for.
-        reason=_REASON_FOR.get(type(exc), "conflict"),
+        reason=_REASON_FOR.get(type(exc))
+        # A kind of subject_state: the client's vocabulary stays as it is and
+        # the problem type says which (unit 2a-10).
+        or ("subject_state" if isinstance(exc, ApprovalSecondarySource) else "conflict"),
     )
     if isinstance(exc, ApprovalSubjectBusy):
         response.headers["Retry-After"] = str(_BUSY_RETRY_AFTER_SECONDS)
