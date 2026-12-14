@@ -1032,11 +1032,13 @@ jobs:
   #     (tests/_shard.py) runs whole files only, weighted by
   #     tests/integration/shard_durations.json. N is the matrix size, read
   #     from `strategy.job-total`, so adding a shard is one more list entry.
-  #     Three was chosen from measured durations: the directory took 22 to 37
-  #     minutes in one job (its tests add up to about 34 minutes). Three
-  #     shards of about 11 minutes of tests plus 2 of setup each are now the
-  #     critical path of a backend pull request; more shards would shorten it
-  #     at the cost of one more runner each.
+  #     Four, from measured durations: the directory's tests add up to about
+  #     67 minutes (December 2026), and with three shards the slowest one ran
+  #     into the 30-minute timeout. Four shards of about 17 minutes of tests
+  #     plus 2 of setup each leave room under the timeout as the suite grows.
+  #     More shards would shorten the critical path at the cost of one more
+  #     runner each. Refresh the weights (tests/_shard.py) when a shard drifts
+  #     well above the others.
   #
   #     Skipped on a frontend-only pull request: nothing under
   #     tests/integration reads apps/frontend (see the `changes` job).
@@ -1053,7 +1055,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     # Keep services and env identical to test-unit-shards;
     # tests/unit/test_shard_partition.py asserts they match.
     services:
