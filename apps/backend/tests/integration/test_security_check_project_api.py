@@ -1375,3 +1375,60 @@ async def test_summary_names_the_verdict_unit_of_each_target(client, db_factory,
     now = await listed()
     assert now["unit_id"] == str(unit_id)
     assert datetime.fromisoformat(now["unit_retired_at"]) == retired_at
+
+
+async def test_summary_reads_the_units_of_listed_targets_only(
+    client, db_factory, world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The unit lookup is bounded by the capped listing, not by the project's
+    unit count (2a-14c security review N2)."""
+    from sqlalchemy.dialects import postgresql
+
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "false")
+    monkeypatch.setattr("services.security_check_read_service.BASELINE_UNIT_LIMIT", 2)
+    for target in ("d", "a", "c", "b"):
+        run_id = await seed_run(
+            db_factory, project_id=world.project.id, principal=uuid.uuid4(), run_key=None,
+            status="completed",
+        )
+        await update_row(
+            db_factory, SecurityCheckRun, run_id, scan_target=target, baseline_eligible=True,
+            baseline_ineligible_reasons=[],
+        )
+        async with db_factory() as session:
+            run = await session.get(SecurityCheckRun, run_id)
+            assert run is not None
+            session.add(
+                SecurityCheckUnit(
+                    project_id=world.project.id, check_type=run.check_type,
+                    tool_family=run.tool_family, scan_target=target,
+                )
+            )
+            await session.commit()
+
+    seen: list[str] = []
+    real = AsyncSession.execute
+
+    async def spy(self: AsyncSession, statement: Any, *args: Any, **kwargs: Any) -> Any:
+        if hasattr(statement, "compile"):
+            compiled = statement.compile(
+                dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+            )
+            text_ = str(compiled)
+        else:
+            text_ = str(statement)
+        if "FROM security_check_units" in text_:
+            seen.append(text_)
+        return await real(self, statement, *args, **kwargs)
+
+    monkeypatch.setattr(AsyncSession, "execute", spy)
+    gates = {g["check_type"]: g for g in (await summary(client, world))["gates"]}
+    monkeypatch.setattr(AsyncSession, "execute", real)
+
+    listed = gates["sast"]["baseline_units"]
+    assert [u["scan_target"] for u in listed] == ["a", "b"]
+    assert all(u["unit_id"] is not None for u in listed)
+    lookups = [s for s in seen if "retired_at" in s and "scan_target" in s and " IN " in s]
+    assert len(lookups) == 1, seen
+    assert "'a'" in lookups[0] and "'b'" in lookups[0]
+    assert "'c'" not in lookups[0] and "'d'" not in lookups[0]
