@@ -654,6 +654,7 @@ async def test_with_fixed_given_to_two_people_the_release_is_a_request(
     scene, hold_id = await _drop_hold(client, policy=["fixed"])
 
     direct = _only(await release(client, scene.admin, scene, hold_id))
+    assert (direct["status_code"], direct["error"]) == (409, "approval_required")
     opened = await client.post(
         "/v1/transition-approvals",
         headers=_auth(scene.admin),
@@ -670,7 +671,6 @@ async def test_with_fixed_given_to_two_people_the_release_is_a_request(
         json={"approve": True, "note": "checked"},
     )
 
-    assert (direct["status_code"], direct["error"]) == (409, "approval_required")
     assert opened.status_code == 201, opened.text
     assert by_holder.status_code == 403 and by_holder.json()["reason"] == "baseline_key_holder"
     assert approved.status_code == 200, approved.text
