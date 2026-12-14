@@ -541,6 +541,12 @@ describe("the request form", () => {
     expect(optionValues("exception-scope")).toEqual(["finding", "project_rule", "path_pattern"]);
   });
 
+  it("leaves the SLA running unless the requester pauses it", async () => {
+    await openForm("developer");
+    expect(screen.getByTestId("exception-pauses-sla")).not.toBeChecked();
+    expect(screen.getByLabelText("Pause the SLA while this exception applies")).toBeInTheDocument();
+  });
+
   it("names only the group's own Group Admins other than the requester", async () => {
     await openForm("developer");
     await waitFor(() => expect(optionValues("exception-approver")).toEqual(["", "a1"]));
@@ -563,7 +569,7 @@ describe("the request form", () => {
           justification: REASON,
           decision_kind: "compensating_control",
           expires_on: addDays(TODAY, 90),
-          pauses_sla: true,
+          pauses_sla: false,
           approval_target_user_id: "a1",
         },
       },
@@ -603,7 +609,7 @@ describe("the request form", () => {
       justification: REASON,
       decision_kind: "accept",
       expires_on: addDays(TODAY, 90),
-      pauses_sla: true,
+      pauses_sla: false,
     });
   });
 
@@ -655,7 +661,7 @@ describe("the request form", () => {
       justification: REASON,
       decision_kind: "accept",
       expires_on: addDays(TODAY, 90),
-      pauses_sla: false,
+      pauses_sla: true,
     });
   });
 
@@ -761,6 +767,22 @@ describe("the exception drawer", () => {
     expect(screen.getByTestId("exception-covered")).toHaveAttribute("data-count", "3");
     expect(screen.getByTestId("exception-sla-paused")).toBeInTheDocument();
     expect(screen.queryByTestId("exception-inherited")).toBeNull();
+  });
+
+  it("says whether the exception pauses the SLA, whatever its status", async () => {
+    exceptionDetails.e2 = exception("e2", { status: "requested", approved_at: null, pauses_sla: false });
+    await openDrawer("e2");
+    const setting = screen.getByTestId("exception-pauses-sla-setting");
+    expect(setting).toHaveAttribute("data-value", "false");
+    expect(setting).toHaveTextContent("Keeps running");
+  });
+
+  it("says a requested exception will pause the SLA once it applies", async () => {
+    await openDrawer("e2");
+    const setting = screen.getByTestId("exception-pauses-sla-setting");
+    expect(setting).toHaveAttribute("data-value", "true");
+    expect(setting).toHaveTextContent("Paused while it applies");
+    expect(screen.queryByTestId("exception-sla-paused")).toBeNull();
   });
 
   it("reads an approved exception past its last day as not applying, with the clock running", async () => {

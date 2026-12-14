@@ -207,6 +207,12 @@ function Detail({
         <dd className="tabular-nums" data-testid="exception-expires-on">
           {exception.expires_on}
         </dd>
+        <dt className={dt}>{t("findings.exceptions.drawer.pauses_sla")}</dt>
+        <dd data-testid="exception-pauses-sla-setting" data-value={String(exception.pauses_sla)}>
+          {exception.pauses_sla
+            ? t("findings.exceptions.drawer.pauses_sla_yes")
+            : t("findings.exceptions.drawer.pauses_sla_no")}
+        </dd>
         <dt className={dt}>{t("findings.exceptions.drawer.covered")}</dt>
         <dd data-testid="exception-covered" data-count={exception.covered_finding_count}>
           {t("findings.exceptions.drawer.covered_count", {

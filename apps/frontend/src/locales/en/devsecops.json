@@ -733,7 +733,7 @@
         "justification_hint": "Write at least {{count}} characters. The approver judges from this text, and it is kept with the exception.",
         "expires": "Last day (UTC)",
         "expires_hint": "After today and within the limit your organization set.",
-        "pauses_sla": "Pause the remediation deadline while it applies",
+        "pauses_sla": "Pause the SLA while this exception applies",
         "approver": "Ask a Group Admin to decide (optional)",
         "approver_any": "Any Group Admin of the group",
         "approver_hint": "Any Group Admin of the group other than you may still decide.",
@@ -774,7 +774,10 @@
         "waiting": "Waiting for a Group Admin in Approvals.",
         "open_approvals": "Open Approvals",
         "inherited": "This is a rule exception of a group above this project. It is revoked on that group's page.",
-        "open_group": "Open the group's exceptions"
+        "open_group": "Open the group's exceptions",
+        "pauses_sla": "SLA",
+        "pauses_sla_yes": "Paused while it applies",
+        "pauses_sla_no": "Keeps running"
       },
       "revoke": {
         "open": "Revoke",

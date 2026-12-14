@@ -733,7 +733,7 @@
         "justification_hint": "{{count}}자 이상 입력하세요. 승인자는 이 글로 판단하며, 글은 예외와 함께 남습니다.",
         "expires": "마지막 날(UTC)",
         "expires_hint": "오늘 이후이고 조직이 정한 상한 이내여야 합니다.",
-        "pauses_sla": "적용되는 동안 조치 기한 멈춤",
+        "pauses_sla": "예외가 적용되는 동안 SLA 멈춤",
         "approver": "결정할 그룹 관리자 지정(선택)",
         "approver_any": "그룹의 그룹 관리자 누구나",
         "approver_hint": "지정해도 요청한 사람이 아닌 그룹 관리자라면 누구나 결정할 수 있습니다.",
@@ -774,7 +774,10 @@
         "waiting": "승인 화면에서 그룹 관리자의 결정을 기다립니다.",
         "open_approvals": "승인 화면 열기",
         "inherited": "이 프로젝트의 상위 그룹에 있는 규칙 예외입니다. 철회는 그 그룹 화면에서 합니다.",
-        "open_group": "그룹의 예외 열기"
+        "open_group": "그룹의 예외 열기",
+        "pauses_sla": "SLA",
+        "pauses_sla_yes": "적용되는 동안 멈춤",
+        "pauses_sla_no": "계속 흐름"
       },
       "revoke": {
         "open": "철회",

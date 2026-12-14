@@ -85,7 +85,9 @@ export function ExceptionRequestForm({
   const [decision, setDecision] = useState<ExceptionDecisionKind>("accept");
   const [justification, setJustification] = useState("");
   const [expiresOn, setExpiresOn] = useState(addDays(today, DEFAULT_EXPIRY_DAYS));
-  const [pausesSla, setPausesSla] = useState(true);
+  // Pausing the SLA is an explicit choice, and it is always sent, so the
+  // form reads the same whatever the server's default is.
+  const [pausesSla, setPausesSla] = useState(false);
   const [approver, setApprover] = useState("");
   const [done, setDone] = useState(false);
   const ids = {

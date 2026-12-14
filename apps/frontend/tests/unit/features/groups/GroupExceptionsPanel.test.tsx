@@ -108,7 +108,7 @@ describe("GroupExceptionsPanel", () => {
     await screen.findByTestId("exception-requested");
     expect(posts).toHaveLength(1);
     expect(posts[0].url).toBe(ROOT);
-    expect(posts[0].body).toMatchObject({ check_type: "iac", rule_id: "CKV_AWS_18", pauses_sla: true });
+    expect(posts[0].body).toMatchObject({ check_type: "iac", rule_id: "CKV_AWS_18", pauses_sla: false });
     expect(posts[0].body).not.toHaveProperty("scope_kind");
     await waitFor(() => expect(gets.filter((url) => url === ROOT).length).toBeGreaterThan(1));
   });

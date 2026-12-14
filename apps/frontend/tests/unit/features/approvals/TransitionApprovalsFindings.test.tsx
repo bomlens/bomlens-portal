@@ -93,6 +93,7 @@ beforeEach(async () => {
           security_finding_id: null,
           expires_on: "2027-03-31",
           approval_target_user_id: "me",
+          pauses_sla: true,
         },
       };
     }
@@ -106,6 +107,7 @@ beforeEach(async () => {
           security_finding_id: null,
           expires_on: "2027-01-31",
           approval_target_user_id: "other",
+          pauses_sla: false,
         },
       };
     }
@@ -161,6 +163,16 @@ describe("findings requests in the approval queue", () => {
     expect(screen.getByTestId("transition-approval-link-s")).toHaveAttribute(
       "href",
       "/projects/p1?tab=devsecops&view=findings&finding=sf-s",
+    );
+  });
+
+  it("shows the approver whether the exception pauses the SLA", async () => {
+    renderPanel();
+    expect(await screen.findByTestId("transition-approval-sla-e")).toHaveTextContent(
+      "Pauses the SLA while it applies.",
+    );
+    expect(await screen.findByTestId("transition-approval-sla-g")).toHaveTextContent(
+      "The SLA keeps running.",
     );
   });
 

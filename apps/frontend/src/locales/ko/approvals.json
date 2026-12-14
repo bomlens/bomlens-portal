@@ -148,6 +148,8 @@
     "exception_summary": "{{scope}}: {{subject}}, 마지막 날 {{date}}(UTC)",
     "open_finding": "결과 열기",
     "open_findings": "결과 보기 열기",
-    "open_exception": "예외 열기"
+    "open_exception": "예외 열기",
+    "exception_pauses_sla": "적용되는 동안 SLA를 멈춥니다.",
+    "exception_sla_runs": "SLA는 계속 흐릅니다."
   }
 }

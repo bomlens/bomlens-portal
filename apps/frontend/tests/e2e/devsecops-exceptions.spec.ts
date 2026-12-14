@@ -256,6 +256,7 @@ test.describe("@devsecops finding exceptions", () => {
       decision: "compensating_control",
       justification: REASON,
       expiresOn: inDays(400),
+      pausesSla: true,
       approverUserId: admin.user_id,
     });
     // The server's cap is named with the latest day it allows.
@@ -413,7 +414,7 @@ test.describe("@devsecops finding exceptions", () => {
       decision_kind: "accept",
       justification: REASON,
       expires_on: inDays(45),
-      pauses_sla: true,
+      pauses_sla: false,
     });
     await tab.expectExceptionRows(2);
     await tab.openException("grp-1");

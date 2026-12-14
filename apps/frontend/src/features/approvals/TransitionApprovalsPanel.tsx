@@ -221,7 +221,15 @@ function ApprovalRow({
                 scope: t(`devsecops:findings.exceptions.scope.${exception.data.scope_kind}`),
                 subject: exceptionSubject(exception.data, t),
                 date: exception.data.expires_on,
-              })}
+              })}{" "}
+              <span
+                data-testid={`transition-approval-sla-${item.id}`}
+                data-value={String(exception.data.pauses_sla)}
+              >
+                {exception.data.pauses_sla
+                  ? t("transitions.exception_pauses_sla")
+                  : t("transitions.exception_sla_runs")}
+              </span>
             </p>
           ) : exception.isLoading ? (
             <Skeleton className="h-4 w-48" />

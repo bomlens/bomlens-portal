@@ -242,8 +242,10 @@ Fill in:
 - **Last day (UTC)**: after today and no later than your organization's
   limit, `SECURITY_FINDING_EXCEPTION_MAX_DAYS` (180 days by default). A later
   day is refused with the last day allowed.
-- **Pause the remediation deadline**: on by default. While the exception
-  applies, the covered findings' deadline stands still.
+- **Pause the SLA while this exception applies**: off unless you check it.
+  While the exception applies, the covered findings' remediation deadline
+  stands still. The approver sees this choice in Approvals and in the
+  exception's drawer.
 - **Ask a Group Admin to decide** (optional): one of the group's own Group
   Admins other than you. Any Group Admin of the group other than you may
   still decide.

@@ -148,6 +148,8 @@
     "exception_summary": "{{scope}}: {{subject}}, last day {{date}} (UTC)",
     "open_finding": "Open the finding",
     "open_findings": "Open the findings view",
-    "open_exception": "Open the exception"
+    "open_exception": "Open the exception",
+    "exception_pauses_sla": "Pauses the SLA while it applies.",
+    "exception_sla_runs": "The SLA keeps running."
   }
 }
