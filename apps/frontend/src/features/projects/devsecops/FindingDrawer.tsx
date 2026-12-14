@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 BomLens Portal contributors
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import RelativeTime from "@/components/RelativeTime";
+import { Button } from "@/components/primer/Button";
 import { Notice } from "@/components/primer/Notice";
 import { PrimerDialog } from "@/components/primer/PrimerDialog";
 import { Skeleton } from "@/components/primer/Skeleton";
@@ -18,6 +20,9 @@ import {
   type SecurityFindingDetail,
 } from "./findingsApi";
 import { FindingStatusForm } from "./FindingStatusForm";
+import { scanTargetLabel } from "./holdsApi";
+import { RetireTargetForm } from "./RetireTargetForm";
+import type { CheckType } from "./vocabulary";
 
 /** Occurrences shown before the total; the API sends at most 50. */
 const OCCURRENCES_SHOWN = 10;
@@ -26,19 +31,25 @@ const OCCURRENCES_SHOWN = 10;
  * One finding, in a drawer from the right. The URL carries `?finding=<id>`,
  * so a reload or a shared link opens the same finding.
  *
- * Extension points for the later units: the hold panel (2a-14b) reads
- * `units[].hold_id`, and the exception drawer (2a-14c) starts from
- * `active_exception_id`; both get a section next to the status form.
+ * A scan target that holds the finding's resolution links to the hold panel
+ * (2a-14b), and a Group Admin retires a scan target from its row. The
+ * exception drawer (2a-14c) starts from `active_exception_id`.
  */
 export function FindingDrawer({
   projectId,
   findingId,
   canWrite,
+  canManage,
+  onShowHolds,
   onClose,
 }: {
   projectId: string;
   findingId: string | null;
   canWrite: boolean;
+  /** Group Admin or super admin: retires scan targets. */
+  canManage: boolean;
+  /** Open the hold panel on a check (the drawer closes). */
+  onShowHolds: (check: CheckType) => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation("devsecops");
@@ -92,7 +103,13 @@ export function FindingDrawer({
               finding={finding}
               canWrite={canWrite}
             />
-            <Units units={finding.units} />
+            <Units
+              projectId={projectId}
+              checkType={finding.check_type}
+              units={finding.units}
+              canRetire={canManage}
+              onShowHolds={() => onShowHolds(finding.check_type)}
+            />
             <Occurrences
               occurrences={finding.occurrences}
               total={finding.occurrence_total}
@@ -248,41 +265,88 @@ function Summary({ finding }: { finding: SecurityFindingDetail }) {
   );
 }
 
-function Units({ units }: { units: FindingUnitState[] }) {
+function Units({
+  projectId,
+  checkType,
+  units,
+  canRetire,
+  onShowHolds,
+}: {
+  projectId: string;
+  checkType: CheckType;
+  units: FindingUnitState[];
+  canRetire: boolean;
+  onShowHolds: () => void;
+}) {
   const { t } = useTranslation("devsecops");
+  const [retiring, setRetiring] = useState<string | null>(null);
   if (units.length === 0) return null;
+  const root = t("findings.drawer.root_target");
   return (
     <section className="space-y-2" data-testid="finding-units">
       <h3 className="text-sm font-semibold">{t("findings.drawer.units")}</h3>
-      <ul className="space-y-1 text-xs">
-        {units.map((unit) => (
-          <li
-            key={unit.unit_id}
-            className="flex flex-wrap items-center gap-2"
-            data-testid="finding-unit"
-            data-state={unit.state}
-          >
-            <span className="font-mono">
-              {[
-                unit.tool_family,
-                unit.scan_target || t("findings.drawer.root_target"),
-              ]
-                .filter(Boolean)
-                .join(" / ")}
-            </span>
-            <span>{t(`findings.unit_state.${unit.state}`)}</span>
-            {unit.hold_reason ? (
-              <span className="text-muted-foreground">
-                {t(`findings.hold_reason.${unit.hold_reason}`)}
-              </span>
-            ) : null}
-            {unit.unit_retired_at ? (
-              <span className="text-muted-foreground">
-                {t("findings.drawer.retired")}
-              </span>
-            ) : null}
-          </li>
-        ))}
+      <ul className="space-y-2 text-xs">
+        {units.map((unit) => {
+          const label = scanTargetLabel(unit.tool_family, unit.scan_target, root);
+          return (
+            <li
+              key={unit.unit_id}
+              className="space-y-2"
+              data-testid="finding-unit"
+              data-unit-id={unit.unit_id}
+              data-state={unit.state}
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono">{label}</span>
+                <span>{t(`findings.unit_state.${unit.state}`)}</span>
+                {unit.hold_reason ? (
+                  <span className="text-muted-foreground">
+                    {t(`findings.hold_reason.${unit.hold_reason}`)}
+                  </span>
+                ) : null}
+                {unit.unit_retired_at ? (
+                  <span className="text-muted-foreground">
+                    {t("findings.drawer.retired")}
+                  </span>
+                ) : null}
+                {unit.hold_id ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="link"
+                    onClick={onShowHolds}
+                    data-testid="unit-show-hold"
+                  >
+                    {t("findings.drawer.show_hold")}
+                  </Button>
+                ) : null}
+                {canRetire &&
+                unit.unit_retired_at === null &&
+                retiring !== unit.unit_id ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setRetiring(unit.unit_id)}
+                    aria-label={t("findings.retire.open_for", { target: label })}
+                    data-testid="unit-retire"
+                  >
+                    {t("findings.retire.open")}
+                  </Button>
+                ) : null}
+              </div>
+              {retiring === unit.unit_id ? (
+                <RetireTargetForm
+                  projectId={projectId}
+                  checkType={checkType}
+                  unitId={unit.unit_id}
+                  targetLabel={label}
+                  onCancel={() => setRetiring(null)}
+                />
+              ) : null}
+            </li>
+          );
+        })}
       </ul>
     </section>
   );

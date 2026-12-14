@@ -16,6 +16,7 @@ import { CiView } from "./CiView";
 import { EvidenceView } from "./EvidenceView";
 import { FINDING_PARAM, type FindingsAvailability } from "./findingsApi";
 import { FindingsView } from "./FindingsView";
+import { HOLDS_PARAM } from "./holdsApi";
 import { PostureView } from "./PostureView";
 
 type View = "posture" | "findings" | "ci" | "evidence";
@@ -65,7 +66,10 @@ export function DevSecOpsTab({
         const merged = new URLSearchParams(prev);
         if (next === "posture") merged.delete("view");
         else merged.set("view", next);
-        if (next !== "findings") merged.delete(FINDING_PARAM);
+        if (next !== "findings") {
+          merged.delete(FINDING_PARAM);
+          merged.delete(HOLDS_PARAM);
+        }
         return merged;
       },
       { replace: false },
@@ -113,6 +117,8 @@ export function DevSecOpsTab({
         <FindingsView
           projectId={projectId}
           canWrite={canWriteFindings}
+          canManage={canManage}
+          isSuperAdmin={role === "super_admin"}
           availability={findings}
         />
       ) : summary.isLoading ? (

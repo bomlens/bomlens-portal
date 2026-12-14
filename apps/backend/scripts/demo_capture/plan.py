@@ -614,6 +614,10 @@ EXCLUDED: Mapping[str, str] = {
     "/v1/projects/{project_id}/findings/{finding_id}": (
         "Findings are off on the capture server, so the list offers no finding to open."
     ),
+    "/v1/projects/{project_id}/security-checks/{check_type}/holds": (
+        "Findings are off on the capture server, so the Findings view and its hold "
+        "panel are not offered."
+    ),
     "/v1/projects/{project_id}/security-checks/upload-keys": (
         "Upload keys belong to the CI set-up view, which the read-only demo does not offer."
     ),

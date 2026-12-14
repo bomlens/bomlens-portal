@@ -433,7 +433,8 @@
       "occurrences": "Runs that reported it ({{shown}} of {{total}})",
       "no_occurrences": "Retention has removed the runs that reported it.",
       "none": "None",
-      "reload": "Load the finding again"
+      "reload": "Load the finding again",
+      "show_hold": "Show the hold"
     },
     "baseline_source": {
       "sarif_upload": "SARIF uploads",
@@ -540,6 +541,111 @@
       "ticket_changed": "The ticket changed while the tracker was asked. Check again.",
       "archived": "The project is archived, so its findings cannot be changed.",
       "forbidden": "Your role on this project does not allow this change."
+    },
+    "holds": {
+      "title": "Held resolutions",
+      "intro": "When a baseline run would resolve many findings at once, the tool version changed, the rule list was unclear, or a scan target was retired, the resolutions are held for a Group Admin. The findings stay open while they are held. Releasing records the resolutions; dismissing keeps the findings open.",
+      "read_only": "Group Admins release and dismiss holds. You can read them here.",
+      "check": "Check",
+      "filters": "Filter the holds",
+      "status_filter": "Status",
+      "status": {
+        "open": "Open",
+        "released": "Released",
+        "dismissed": "Dismissed"
+      },
+      "caption": "Holds of {{check}}",
+      "select": "Select",
+      "select_all": "Select every open hold shown",
+      "select_row": "Select the hold of {{target}}",
+      "col": {
+        "target": "Scan target",
+        "reason": "Reason",
+        "status": "Status",
+        "held": "Findings held",
+        "run": "Baseline run",
+        "notes": "Notes",
+        "actions": "Actions"
+      },
+      "held_of": "{{held}} of {{count}}",
+      "note": {
+        "retired": "The scan target is retired.",
+        "pending": "A release request is waiting for a second Group Admin.",
+        "designator_unknown": "The key designation behind this run is gone: only a super admin can release it.",
+        "designator_unknown_super": "The key designation behind this run is gone: a super admin who did not make the key releases it.",
+        "decided": "Decided"
+      },
+      "empty": "No holds in this check with these statuses.",
+      "load_more": "Load more holds",
+      "load_failed": "Could not load the holds.",
+      "selected": "Holds selected: {{count}}",
+      "justification": "Justification",
+      "justification_hint": "Write at least {{count}} characters. It is kept with each hold and in the audit log.",
+      "release_explain": "Release records the held resolutions at the time of the run that made the hold. Dismiss keeps the findings open for the next baseline run to judge.",
+      "super_only": "Selected holds that only a super admin can release: {{count}}. You can still dismiss them.",
+      "pending_close": "Selected holds with a release request waiting: {{count}}. Dismissing them closes those requests as rejected.",
+      "over_limit": "Select at most {{count}} holds at once.",
+      "release": "Release",
+      "dismiss": "Dismiss",
+      "clear": "Clear the selection",
+      "failed": {
+        "decide": "Could not decide the holds.",
+        "request": "Could not send the release request.",
+        "retire": "Could not retire the scan target."
+      },
+      "result": {
+        "release": "Released {{succeeded}} of {{total}} holds.",
+        "dismiss": "Dismissed {{succeeded}} of {{total}} holds.",
+        "hide": "Hide"
+      },
+      "outcome": {
+        "released": "Findings resolved: {{count}}.",
+        "still_reported": "Left the hold without resolving, because another scan target still reports them: {{count}}.",
+        "skipped": "Still held for their own open request: {{count}}. Release the hold again once those are decided.",
+        "dismissed": "Findings open again in their scan target: {{count}}.",
+        "not_found": "not a hold of this check",
+        "designator_unknown": "the key designation behind this run is gone, so only a super admin who did not make the key can release it",
+        "baseline_key_holder": "you designated or made the baseline key behind this run, so somebody else releases it",
+        "target_retirer": "you retired this scan target, so somebody else releases its hold",
+        "hold_closed": "the hold was already released or dismissed",
+        "secondary_source": "this check takes its baseline from the portal's own scan, so holds of its uploaded findings are not released (dismissing still works)",
+        "approval_required": "the organization's policy needs a second Group Admin to release it",
+        "findings_have_open_requests": "every finding in it has its own open request; decide those first",
+        "other": "refused"
+      },
+      "requests": {
+        "explain": "Holds that need a second Group Admin: {{count}}. Send a release request for each, with the same justification.",
+        "send": "Send the release requests ({{count}})",
+        "sent": "Release requests sent: {{count}}. Each hold is released when another Group Admin approves its request."
+      },
+      "errors": {
+        "not_team_admin": "Only a Group Admin of the project asks for a hold release.",
+        "approval_not_required": "The policy no longer needs a second person for this release. Release the hold directly.",
+        "request_already_open": "A release request for this hold is already waiting for a decision.",
+        "hold_closed": "The hold was released or dismissed meanwhile, or the project is archived.",
+        "secondary_source": "This check takes its baseline from the portal's own scan, so holds of its uploaded findings are not released.",
+        "target_retired": "This scan target is already retired. A new baseline run brings it back.",
+        "target_not_found": "This scan target is no longer in the check."
+      }
+    },
+    "retire": {
+      "open": "Retire",
+      "open_for": "Retire the scan target {{target}}",
+      "dialog_title": "Retire a scan target",
+      "title": "Retire {{target}}",
+      "explain": "Do this when nothing scans this target any more. Nothing is resolved: findings that only this target still reports are held for another Group Admin to release or dismiss, and you cannot release that hold yourself. A new baseline run of the target brings it back.",
+      "reason": "Reason",
+      "reason_hint": "Write at least {{count}} characters. The reason is kept in the audit log.",
+      "submit": "Retire the scan target",
+      "cancel": "Cancel",
+      "close": "Close",
+      "done": "{{target}} is retired. Findings that only it reported and that are now held: {{count}}.",
+      "done_note": "Another Group Admin releases or dismisses that hold."
+    },
+    "baseline_key": {
+      "text": "{{checks}}: uploads arrived, but no baseline upload key is designated. Only a baseline run resolves findings, so these findings stay open until a Group Admin designates a key.",
+      "designate": "Designate a baseline key in CI integration",
+      "ask": "Ask a Group Admin of the project to designate one."
     }
   }
 }
