@@ -70,6 +70,7 @@ from models import (
     SecurityFinding,
     SecurityFindingHold,
     SecurityFindingTarget,
+    TransitionApproval,
 )
 from services import security_check_baseline_source as baseline_source
 from services import security_finding_judgment as judgment
@@ -285,11 +286,14 @@ def _finding_rows(
     rows: dict[uuid.UUID, judgment.FindingRow] = {}
     for batch in _chunks(sorted(set(ids))):
         for row in session.execute(
-            select(finding).where(
+            select(finding)
+            .where(
                 finding.id.in_(batch),
                 finding.project_id == project_id,
                 finding.check_type == check_type,
             )
+            # An API session may have read the row before the lock.
+            .execution_options(populate_existing=True)
         ).scalars():
             rows[row.id] = finding_row(row, secondary=secondary)
     return rows
@@ -528,6 +532,8 @@ def _json(value: Any) -> Any:
         return str(value)
     if isinstance(value, datetime):
         return value.isoformat()
+    if isinstance(value, list | tuple):
+        return [_json(item) for item in value]
     return value
 
 
@@ -688,7 +694,9 @@ def close_emptied_holds(
     ``left``: hold id to whether a finding left it by resolving. Such a hold
     is ``released`` (its resolutions are recorded, for a tool-version hold
     by the re-check); one whose findings all came back is ``dismissed``.
-    Either way nobody decided, so ``decided_by_user_id`` stays NULL.
+    Either way nobody decided, so ``decided_by_user_id`` stays NULL, and a
+    request to release the hold that was still waiting is closed with it
+    (:func:`reject_pending_hold_approvals`).
     """
     if not left:
         return 0
@@ -720,7 +728,63 @@ def close_emptied_holds(
                 "status": status,
             },
         )
+    reject_pending_hold_approvals(
+        session,
+        [hold_id for hold_id, _ in emptied],
+        note=HOLD_EMPTIED_NOTE,
+        audit=audit,
+    )
     return len(emptied)
+
+
+#: ``decision_note`` of a release request closed because its hold closed
+#: without a person: an upload, or retention, emptied it.
+HOLD_EMPTIED_NOTE = "closed without a decision: the hold emptied before anybody decided"
+
+
+def reject_pending_hold_approvals(
+    session: Session,
+    hold_ids: Sequence[uuid.UUID],
+    *,
+    note: str,
+    audit: AuditBatch,
+) -> int:
+    """Close the release requests still waiting on holds that just closed.
+
+    A closed hold cannot be approved (``ApprovalSubjectState``), so a request
+    left pending could only ever be rejected; closing it here leaves no
+    request that looks answerable and is not, and never an approved one that
+    applied nothing. There is no ``cancelled`` state: the row becomes
+    ``rejected`` with nobody as the decider and ``note`` as the reason. A
+    request being approved while it releases its hold is not among them: the
+    approval flushes its decision (``approved``) before the release runs. One
+    audit row each (the
+    update is a Core statement, which the listener does not see).
+    """
+    if not hold_ids:
+        return 0
+    approval = TransitionApproval
+    statement = (
+        update(approval)
+        .where(approval.hold_id.in_(list(hold_ids)), approval.state == "pending")
+        .values(state="rejected", decided_at=func.now(), decision_note=note)
+        .returning(approval.id, approval.hold_id)
+    )
+    closed = session.execute(statement, execution_options={"synchronize_session": False}).all()
+    for approval_id, hold_id in closed:
+        audit.add(
+            "update",
+            "transition_approvals",
+            approval_id,
+            {
+                "reason": "transition_approval_closed_with_hold",
+                "hold_id": hold_id,
+                "previous_state": "pending",
+                "state": "rejected",
+                "decision_note": note,
+            },
+        )
+    return len(closed)
 
 
 def _left_holds(
@@ -892,9 +956,7 @@ def write_finding_transitions(
         )
     written = 0
     for batch in _chunks(rows):
-        returned = len(
-            session.execute(_transition_statement(project_id, check_type, batch)).all()
-        )
+        returned = len(session.execute(_transition_statement(project_id, check_type, batch)).all())
         if returned != len(batch):
             raise RuntimeError(
                 f"security finding state changed under the judgment lock "
@@ -1118,12 +1180,14 @@ __all__ = [
     "Outcome",
     "UnitPlan",
     "apply_run",
+    "HOLD_EMPTIED_NOTE",
     "close_emptied_holds",
     "finding_row",
     "flag_set",
     "is_secondary_source",
     "is_secret_finding",
     "plan_run",
+    "reject_pending_hold_approvals",
     "set_flag",
     "team_of",
     "unit_diff",

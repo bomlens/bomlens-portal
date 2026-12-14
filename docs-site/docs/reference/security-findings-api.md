@@ -1,7 +1,7 @@
 ---
 id: security-findings-api
 title: Security findings API
-description: List a project's security check findings, read one finding's history, compare a run with the previous one, and change a finding's status, assignee and ticket.
+description: List a project's security check findings, read one finding's history, compare a run with the previous one, change a finding's status, assignee and ticket, and decide held resolutions.
 sidebar_label: Security findings API
 ---
 
@@ -28,12 +28,17 @@ PATCH /v1/projects/{project_id}/findings/{finding_id}/status
 POST  /v1/projects/{project_id}/findings:bulk-transition
 PATCH /v1/projects/{project_id}/findings/{finding_id}/assignment
 POST  /v1/projects/{project_id}/findings/{finding_id}/ticket-status/refresh
+GET   /v1/projects/{project_id}/security-checks/{check_type}/holds
+POST  /v1/projects/{project_id}/security-checks/{check_type}/holds:release
+POST  /v1/projects/{project_id}/security-checks/{check_type}/holds:dismiss
+POST  /v1/projects/{project_id}/security-checks/{check_type}/targets/retire
 Authorization: Bearer <access token>
 ```
 
 Every endpoint takes a signed-in user's access token. Reading needs the Viewer
-role or higher on the project's team, changing needs Developer or higher. An
-API key gets 401.
+role or higher on the project's team, changing needs Developer or higher, and
+deciding a hold or retiring a scan target needs Group Admin (see
+[Holds and scan targets](#holds)). An API key gets 401.
 
 ## Answer order {#answer-order}
 
@@ -171,6 +176,16 @@ things differ.
   `revocation_required`. The portal keeps who confirmed it, when, and the note;
   leaving `fixed` clears them.
 
+An SCA or container check whose
+[baseline source](../admin-guide/security-check-uploads.md#baseline-source) is
+the portal's own scan keeps its uploaded findings as the secondary source.
+Their status is not changed here: a change gets 409 with the problem type
+`security-finding-secondary-source` and `reason` `secondary_source`, a batch
+reports that per finding, and asking for a two-person approval of one, or
+approving a request opened before the source changed, gets 409 with that
+problem type and `reason` `subject_state`. Rejecting such a request still
+works.
+
 A write is answered in this order: authentication (401), a body outside its
 form (422), findings not enabled (404), the project (404 when you cannot see
 it), the finding (404), the role (403), an archived project (409), then the
@@ -262,10 +277,138 @@ changed while the tracker answered, the answer is 409 with `reason`
 
 ### Rate limits {#rate-limits}
 
-Status, bulk and assignment changes, the requests and decisions on
-`/v1/transition-approvals`, and changes of the
+Status, bulk and assignment changes, hold decisions and scan target
+retirements, the requests and decisions on `/v1/transition-approvals`, and
+changes of the
 [baseline source](../admin-guide/security-check-uploads.md#baseline-source)
 draw on one budget per user set by `SECURITY_FINDING_MUTATION_RATE_LIMIT`
-(default `30/minute`), whichever findings, project or check they name. Ticket checks of security findings and of SCA findings
+(default `30/minute`), whichever findings, project or check they name. Ticket
+checks of security findings and of SCA findings
 share one budget, `TICKET_STATUS_REFRESH_RATE_LIMIT`. Above the limit, the
 answer is 429.
+
+## Holds and scan targets {#holds}
+
+Some resolutions are not recorded on their own. When a baseline run would
+resolve many findings at once, when the tool's version changed, when the
+run's rule list does not say whether a rule was checked, or when a scan target
+stopped being scanned, the portal holds those resolutions for a person. A hold
+is one batch: the resolutions one baseline run would have made in one scan
+target (a tool family and scan target pair), with the reason. The findings
+stay open while they are held.
+
+### Listing holds {#holds-list}
+
+`GET /v1/projects/{project_id}/security-checks/{check_type}/holds` returns the
+check's holds, newest first, and the cursor of the next page. It needs the
+Viewer role.
+
+| Parameter | Values | Keeps |
+|---|---|---|
+| `status` | `open`, `released`, `dismissed` | Holds in this status. Repeatable; every status when absent |
+| `limit` | 1 to 200, default 50 | |
+| `cursor` | `next_cursor` of the previous page | |
+
+Each hold has its scan target (`unit`), the run whose resolutions it holds
+(`run_id`, `run_received_at`), `reason`, `finding_count` (when it opened),
+`held_count` (now), `pending_approval_id` when a two-person release request
+is waiting, and `designator_known` (see below).
+
+<!-- docs-uat: id=security-findings-holds-401 kind=api url=/v1/projects/00000000-0000-0000-0000-000000000000/security-checks/sast/holds expect=status:401 tier=nightly -->
+- Without a token, the list gets 401.
+
+<!-- docs-uat: id=security-findings-holds-404 kind=api auth=admin url=/v1/projects/00000000-0000-0000-0000-000000000000/security-checks/sast/holds expect=status:404 tier=nightly -->
+- For a project you cannot see, the answer is 404.
+
+### Releasing and dismissing {#holds-decide}
+
+`POST .../holds:release` records the held resolutions, and
+`POST .../holds:dismiss` keeps the findings open. Both take up to 50
+`hold_ids` and a `justification` of at least 10 characters (blanks at
+either end do not count), need the Group
+Admin role, and answer every hold in request order with its own
+`status_code`, `error` and `hold_status`, as the bulk status change does.
+
+A release resolves each held finding as the run that opened the hold would
+have: at that run's receipt time (`run_received_at`), not at the time of the
+release, and with a `resolution_context` that names the hold reason
+(`drop_hold`, `tool_version_changed`, `rules_listing_hold`,
+`unit_retired_hold` or `initial_calc`). A retired scan target's hold is the
+exception: its run is the last one that still reported the findings, so they
+resolve at the time of the release, and `unit_retired_hold` resolutions are
+left out of mean time to remediate. A finding that another active scan
+target of the check still reports leaves the hold without resolving. A
+finding a person closed keeps its status and gets the resolution time only.
+If a later baseline run reports a released finding again, it reopens as
+usual.
+
+A dismissal puts the held findings back as reported in their scan target. They
+stay open, and the next baseline run of that target judges them again.
+
+Who may release (upload contract 4.5): not the person who designated the
+baseline upload key behind the hold's run, and not the person who made that
+key (`error` `baseline_key_holder`, 403). When the designation no longer says
+who designated it, because the key was removed with its designation or the
+account was deleted, only a super admin who did not make the key may release
+(`designator_unknown`, 403). The person who retired a scan target by hand does
+not release the hold that retirement opened (`target_retirer`, 403; on
+`/v1/transition-approvals` the decision gets 403 with `reason`
+`self_decision` and the problem type `security-finding-hold-target-retirer`). Dismissing has no such limit, because it
+resolves nothing.
+
+The other answers per hold are 404 `not_found` (not a hold of this project's
+check) and, after the 403s, 409 with one of these `error` values:
+
+| `error` | Meaning |
+|---|---|
+| `hold_closed` | The hold was released or dismissed already |
+| `secondary_source` | The check takes its baseline from the portal's own scan; its uploaded findings' holds are not released (dismissing still works, and a release request gets 409 with the problem type `security-finding-secondary-source`) |
+| `approval_required` | The gate policy lists `fixed` in `approval_required_statuses`. Ask for the release on `POST /v1/transition-approvals` with `hold_id` and `target_status` `fixed`; approving it records the release |
+| `findings_have_open_requests` | Every finding in the hold has a status request of its own waiting (`skipped_finding_ids`) |
+
+A finding with its own waiting status request stays in the hold while the
+others are released, and the hold stays open with it (`skipped_finding_ids`,
+`hold_status` `open`). Release it again once that request is decided. An
+approved release request follows the same rule; when it would release nothing,
+approving it gets 409 `subject_state` and the request stays open.
+
+When a hold closes in any other way (a dismissal, a direct release, a baseline
+run that reports its findings again, or retention), a release request still
+waiting on it is closed as rejected, with no decider and a note that says why.
+
+<!-- docs-uat: id=security-findings-holds-release-401 kind=api method=POST url=/v1/projects/00000000-0000-0000-0000-000000000000/security-checks/sast/holds:release expect=status:401 tier=nightly -->
+- Without a token, a release gets 401.
+
+<!-- docs-uat: id=security-findings-holds-release-422 kind=api method=POST auth=admin url=/v1/projects/00000000-0000-0000-0000-000000000000/security-checks/sast/holds:release expect=status:422 tier=nightly -->
+- A release without a body gets 422.
+
+### Retiring a scan target {#targets-retire}
+
+`POST .../targets/retire` retires scan targets of the check now, instead of
+waiting `SECURITY_CHECK_TARGET_RETIRE_DAYS` without a baseline run. It takes
+up to 50 `unit_ids` (`unit_id` in a finding's `units`, or a hold's `unit`) and
+a `reason` of 10 to 500 characters, and needs the Group Admin role. Retiring
+resolves nothing: findings that only the retired targets still report are
+held with reason `unit_retired`, for another Group Admin to release or
+dismiss. A
+later baseline run of a target brings it back. A target that is not in this
+check gets 404, and one that is already retired gets 409 with `reason`
+`unit_retired`; either way nothing is retired.
+
+A retirement hold that was dismissed is not opened again on the same
+evidence: if the target comes back without a newer baseline run and is
+retired again, its findings stay open in the retired target.
+
+<!-- docs-uat: id=security-findings-targets-retire-401 kind=api method=POST url=/v1/projects/00000000-0000-0000-0000-000000000000/security-checks/sast/targets/retire expect=status:401 tier=nightly -->
+- Without a token, a retirement gets 401.
+
+### Order, locks and audit {#holds-order}
+
+The writes answer in this order: authentication (401), a body outside its
+form (422), findings not enabled (404), the project (404), the role (403), an
+archived project (409), then each hold or target. Like the finding changes,
+they wait for an upload of the same check for up to 10 seconds and then
+answer 503 with `Retry-After`. Every released finding, every hold decision,
+every retired target and every request closed with its hold writes one audit
+log entry, under the person who acted (with no person when an upload or
+retention closed the hold).

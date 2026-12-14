@@ -404,6 +404,48 @@ class BaselineSourceBusy(SecurityCheckProblem):
         super().__init__("an upload of this check is being judged; try again shortly")
 
 
+class UnitNotInCheck(SecurityCheckProblem):
+    """No such verdict unit in the project's check. Another project's unit id
+    looks the same."""
+
+    status_code = 404
+    title = "Scan Target Not Found"
+
+    def __init__(self) -> None:
+        super().__init__("scan target not found in this project's check")
+
+
+class UnitAlreadyRetired(SecurityCheckProblem):
+    """A unit named for retirement is retired already (by the sweep or a person)."""
+
+    status_code = 409
+    title = "Scan Target Already Retired"
+    type_uri = PROBLEM_BASE + "security-check-target-retired"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "a scan target you named is already retired; a new baseline run brings it back",
+            extensions={"reason": "unit_retired"},
+        )
+
+
+class FindingSecondarySource(SecurityCheckProblem):
+    """The finding's gate takes its baseline from the portal's own scan, so its
+    uploaded findings are the secondary source (contract 10, R14): their state
+    is not managed here (units 2a-13 and 2a-10)."""
+
+    status_code = 409
+    title = "Secondary Source"
+    type_uri = PROBLEM_BASE + "security-finding-secondary-source"
+
+    def __init__(self, check_type: str) -> None:
+        super().__init__(
+            "this check takes its baseline from the portal's own scan; its uploaded "
+            "findings are the secondary source and are not changed here",
+            extensions={"reason": "secondary_source", "check_type": check_type},
+        )
+
+
 __all__ = [
     "ApiKeyNotFound",
     "BaselineSourceBusy",
@@ -424,6 +466,7 @@ __all__ = [
     "FindingBusy",
     "FindingNoTicket",
     "FindingOutsideWorkflow",
+    "FindingSecondarySource",
     "FindingSelectionInvalid",
     "FindingStatusChanged",
     "FindingTicketChanged",
@@ -438,4 +481,6 @@ __all__ = [
     "RunNotInProject",
     "SecurityCheckProblem",
     "SecurityFindingsDisabled",
+    "UnitAlreadyRetired",
+    "UnitNotInCheck",
 ]

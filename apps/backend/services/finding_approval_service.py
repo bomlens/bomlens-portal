@@ -57,10 +57,13 @@ What an approval changes, per kind:
   explicit audit row (unit 2a-09). The request's justification is the
   recorded reason, and for a secret also the revocation note, confirmed by
   the person who asked when they asked.
-* Hold: the hold release belongs to unit 2a-10. Until it supplies
-  :meth:`_Subject.apply`, approving such a request is refused
-  (:class:`ApprovalApplyUnavailable`) and nothing is recorded, so no
-  agreement exists that nothing applied. Rejecting works.
+* Hold: the release, in the same transaction
+  (:func:`services.security_finding_holds.release_hold`, unit 2a-10): the
+  held resolutions are recorded at the hold run's ``received_at``, findings
+  with an open request of their own stay in the hold (R7), and approving a
+  release that would leave everything there is refused (409). Who may not
+  decide: see :func:`services.security_finding_holds.release_refusal`. A hold
+  that closes by any other path closes its waiting request with it.
 
 None of the three new kinds is reachable while
 ``SECURITY_FINDING_STATES_ENABLED`` is off (R8): requests naming them answer
@@ -81,7 +84,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from core.audit import bind_audit_team
-from core.authz import assert_team_access, super_admin_group_filter
+from core.authz import assert_team_access, is_super_admin, super_admin_group_filter
 from core.config import (
     security_finding_api_lock_timeout_seconds,
     security_finding_states_enabled,
@@ -90,9 +93,7 @@ from core.security import CurrentUser
 from models import (
     FindingException,
     Project,
-    ProjectSecurityCheckBaselineKey,
     Scan,
-    SecurityCheckRun,
     SecurityFinding,
     SecurityFindingHold,
     TransitionApproval,
@@ -143,8 +144,34 @@ class ApprovalSubjectState(TransitionApprovalError):
     """
 
 
+class ApprovalSecondarySource(ApprovalSubjectState):
+    """The subject's gate takes its baseline from the portal's own scan: its
+    uploaded findings are the secondary source and their state is not managed
+    here (unit 2a-10). Answered with the ``subject_state`` token and a problem
+    type of its own."""
+
+
+async def _refuse_secondary(session: AsyncSession, scope: SubjectScope) -> None:
+    from services.security_finding_write_service import secondary_gates
+
+    assert scope.project_id is not None and scope.check_type is not None
+    if await secondary_gates(session, scope.project_id, [scope.check_type]):
+        raise ApprovalSecondarySource(
+            "this check takes its baseline from the portal's own scan; its uploaded "
+            "findings and their holds are not changed here"
+        )
+
+
 class ApprovalKeyHolder(ApprovalForbidden):
     """The caller designated or made the baseline key behind this hold (contract 4.5)."""
+
+
+class ApprovalTargetRetirer(ApprovalForbidden):
+    """The caller retired the scan target whose hold this is (unit 2a-10).
+
+    Answered with the ``self_decision`` token (deciding on one's own act) and
+    a problem type of its own, so the client vocabulary stays as it is.
+    """
 
 
 class ApprovalSubjectBusy(TransitionApprovalError):
@@ -152,7 +179,12 @@ class ApprovalSubjectBusy(TransitionApprovalError):
 
 
 class ApprovalApplyUnavailable(TransitionApprovalError):
-    """Approving this kind needs the unit that applies it, which is not in yet."""
+    """Approving this kind needs the unit that applies it, which is not in yet.
+
+    No kind raises it since unit 2a-10; the class and its ``apply_unavailable``
+    token stay because the token is part of the client contract
+    (``tests/contracts/approval-failure-reasons.json``).
+    """
 
 
 class ApprovalNoteRequired(TransitionApprovalError):
@@ -312,6 +344,7 @@ class _SecurityFindingSubject(_Subject):
             raise ApprovalNotRequired(
                 f"status {target_status!r} does not need a second person for this project"
             )
+        await _refuse_secondary(session, scope)
         finding = cast(SecurityFinding, subject)
         if finding.status is None:
             raise ApprovalSubjectState(
@@ -367,8 +400,12 @@ class _SecurityFindingSubject(_Subject):
         note: str | None,
         now: datetime,
     ) -> None:
+        if not approve:
+            return
+        # Under the lock, before anything is written; rejecting stays possible.
+        await _refuse_secondary(session, scope)
         finding = cast(SecurityFinding, subject)
-        if not approve or finding.status == row.target_status:
+        if finding.status == row.target_status:
             # Already there: the agreement is spent on nothing, as for SCA.
             return
         from services.security_finding_write_service import (
@@ -445,39 +482,46 @@ class _HoldSubject(_Subject):
             )
         if cast(SecurityFindingHold, subject).status != "open":
             raise ApprovalSubjectState("this hold has already been released or dismissed")
+        await _refuse_secondary(session, scope)
 
     async def check_decider(
         self, session: AsyncSession, actor: CurrentUser, scope: SubjectScope
     ) -> None:
-        holders = (
-            await session.execute(
-                select(
-                    ProjectSecurityCheckBaselineKey.designated_by_user_id,
-                    ProjectSecurityCheckBaselineKey.key_minted_by_user_id,
-                )
-                .join(
-                    SecurityCheckRun,
-                    SecurityCheckRun.baseline_designation_id == ProjectSecurityCheckBaselineKey.id,
-                )
-                .join(SecurityFindingHold, SecurityFindingHold.run_id == SecurityCheckRun.id)
-                .where(SecurityFindingHold.id == scope.subject_id)
+        from services.security_finding_holds import (
+            REFUSAL_KEY_HOLDER,
+            REFUSAL_TARGET_RETIRER,
+            key_holders,
+            release_refusal,
+        )
+
+        holders = (await session.run_sync(lambda sync: key_holders(sync, [scope.subject_id]))).get(
+            scope.subject_id
+        )
+        # Only baseline runs make holds, and every baseline run had a
+        # designation. When the designator cannot be named (the designation
+        # went with its key, or the account was deleted) nobody can be shown
+        # not to be that person: only a super admin decides then (unit
+        # 2a-10), and never the key's maker. A key whose maker is unknown
+        # excludes the designator only, as contract 4.5 allows.
+        refusal = (
+            release_refusal(holders, actor.id, super_admin=is_super_admin(actor))
+            if holders is not None
+            else "designator_unknown"
+        )
+        if refusal == REFUSAL_TARGET_RETIRER:
+            raise ApprovalTargetRetirer(
+                "the person who retired the scan target behind this hold cannot agree "
+                "to release it"
             )
-        ).first()
-        # Fail closed when the designator cannot be named: the designation is
-        # gone (removed with its key) or its designator's account was deleted.
-        # Nobody can then show the decider is not that person, as with a
-        # request whose requester is gone. Only baseline runs make holds, and
-        # every baseline run had a designation. A key whose maker is unknown
-        # (NULL) excludes the designator only, as contract 4.5 allows.
-        if holders is None or holders[0] is None:
-            raise ApprovalKeyHolder(
-                "the baseline key designation behind this hold no longer names who "
-                "designated it, so nobody can be shown to be someone else"
-            )
-        if actor.id in {holders[0], holders[1]}:
+        if refusal == REFUSAL_KEY_HOLDER:
             raise ApprovalKeyHolder(
                 "the person who designated or made the baseline key behind this hold "
                 "cannot agree to release it"
+            )
+        if refusal is not None:
+            raise ApprovalKeyHolder(
+                "the baseline key designation behind this hold no longer names who "
+                "designated it; only a super admin who did not make the key may decide"
             )
 
     def check_approvable(
@@ -498,11 +542,39 @@ class _HoldSubject(_Subject):
         note: str | None,
         now: datetime,
     ) -> None:
-        if approve:
-            # Recording the held resolutions at the run's order key, skipping
-            # findings with an open request (R7), is unit 2a-10's.
-            raise ApprovalApplyUnavailable(
-                "approving a hold release is not available yet; reject it or wait"
+        if not approve:
+            return
+        await _refuse_secondary(session, scope)
+        from services.security_finding_holds import release_hold
+        from services.security_finding_ingest import AuditBatch
+
+        audit = AuditBatch.for_request(scope.group_id, actor.id)
+        # The request being approved is written as approved before the
+        # release closes the hold, so closing it does not close the request too.
+        await session.flush()
+
+        def release(sync: Any) -> Any:
+            # The judgment lock and the hold row are held (``_lock``). No
+            # autoflush: the explicit flush above is what writes the decision
+            # first, and nothing else may depend on it happening by chance.
+            with sync.no_autoflush:
+                outcome = release_hold(
+                    sync,
+                    cast(uuid.UUID, row.hold_id),
+                    actor_id=actor.id,
+                    justification=row.justification,
+                    audit=audit,
+                    approval_id=row.id,
+                )
+            audit.flush(sync)
+            return outcome
+
+        outcome = await session.run_sync(release)
+        if outcome.released == 0 and outcome.skipped:
+            # R7 left everything in the hold: approving would spend the
+            # agreement on nothing. Decide the findings' own requests first.
+            raise ApprovalSubjectState(
+                "every finding in this hold has its own open request; decide those first"
             )
 
 
@@ -895,6 +967,10 @@ async def decide_approval(
     try:
         subject = await _lock(session, scope, subject_rules.model)
         scope, archived = await _rescope_under_lock(session, actor, scope, permitted)
+        # Again under the lock: who the kind excludes is read from rows (a
+        # hold's key designation, its target's retirement) that may have
+        # changed while the decision waited, as the direct release reads them.
+        await subject_rules.check_decider(session, actor, scope)
         locked = (
             await session.execute(
                 select(TransitionApproval)
@@ -1014,14 +1090,10 @@ async def security_findings_with_open_approval(
     The hold release (2a-10) leaves them in the hold (R7): resolving a finding
     while a request on it waits would decide that request's question for it.
     Call under the judgment lock; requests take it too, so none can appear
-    between this read and the release.
+    between this read and the release. The release reads the same thing on
+    its sync session (:func:`services.security_finding_holds.
+    open_approval_finding_ids`).
     """
-    if not finding_ids:
-        return set()
-    rows = await session.execute(
-        select(TransitionApproval.security_finding_id).where(
-            TransitionApproval.state == "pending",
-            TransitionApproval.security_finding_id.in_(finding_ids),
-        )
-    )
-    return {value for (value,) in rows if value is not None}
+    from services.security_finding_holds import open_approval_finding_ids
+
+    return await session.run_sync(lambda sync: open_approval_finding_ids(sync, finding_ids))

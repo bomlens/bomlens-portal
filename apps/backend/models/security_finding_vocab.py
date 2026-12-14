@@ -61,9 +61,14 @@ RESOLUTION_CONTEXT_VALUES: tuple[str, ...] = (
 )
 
 #: Resolution contexts excluded from mean time to remediate: the time is not
-#: when the fix happened (``initial_calc``) or nothing was fixed
-#: (``superseded``).
-RESOLUTION_CONTEXTS_EXCLUDED_FROM_MTTR: tuple[str, ...] = ("initial_calc", "superseded")
+#: when the fix happened (``initial_calc``; ``unit_retired_hold``, recorded
+#: when a person released a retired scan target's hold, unit 2a-10) or nothing
+#: was fixed (``superseded``).
+RESOLUTION_CONTEXTS_EXCLUDED_FROM_MTTR: tuple[str, ...] = (
+    "initial_calc",
+    "unit_retired_hold",
+    "superseded",
+)
 
 #: A finding's state in one verdict unit (``security_finding_targets.state``).
 TARGET_STATE_VALUES: tuple[str, ...] = ("present", "absent", "held")

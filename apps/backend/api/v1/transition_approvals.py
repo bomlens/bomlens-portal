@@ -41,14 +41,17 @@ from services.finding_approval_service import (
     ApprovalApplyUnavailable,
     ApprovalKeyHolder,
     ApprovalNoteRequired,
+    ApprovalSecondarySource,
     ApprovalSubjectBusy,
     ApprovalSubjectState,
+    ApprovalTargetRetirer,
     ApprovalView,
     decide_approval,
     list_pending,
     request_approval,
 )
 from services.project_service import ProjectError
+from services.security_check_errors import PROBLEM_BASE
 from services.security_finding_transition import TransitionGradeTooLow, TransitionRefused
 from services.transition_approval_service import (
     ApprovalAlreadyDecided,
@@ -76,6 +79,8 @@ _STATUS_FOR: dict[type[Exception], int] = {
     ApprovalNotRequired: status.HTTP_409_CONFLICT,
     ApprovalKeyHolder: status.HTTP_403_FORBIDDEN,
     ApprovalSubjectState: status.HTTP_409_CONFLICT,
+    ApprovalSecondarySource: status.HTTP_409_CONFLICT,
+    ApprovalTargetRetirer: status.HTTP_403_FORBIDDEN,
     ApprovalNoteRequired: status.HTTP_422_UNPROCESSABLE_CONTENT,
     ApprovalSubjectBusy: status.HTTP_503_SERVICE_UNAVAILABLE,
     ApprovalApplyUnavailable: status.HTTP_501_NOT_IMPLEMENTED,
@@ -116,6 +121,15 @@ _REASON_FOR: dict[type[Exception], str] = {
 }
 
 
+#: Refusals of unit 2a-10 that the client already has a sentence for: the
+#: problem type that says which, and the existing token. Keeps one token per
+#: exception in ``_REASON_FOR`` and the shared vocabulary unchanged.
+_VARIANTS: dict[type[Exception], tuple[str, str]] = {
+    ApprovalSecondarySource: ("security-finding-secondary-source", "subject_state"),
+    ApprovalTargetRetirer: ("security-finding-hold-target-retirer", "self_decision"),
+}
+
+
 def _problem_for(request: Request, exc: Exception) -> Response:
     """Render a domain failure as Problem Details.
 
@@ -151,15 +165,19 @@ def _problem_for(request: Request, exc: Exception) -> Response:
         )
     code = _STATUS_FOR.get(type(exc), status.HTTP_409_CONFLICT)
     title = _TITLE_FOR.get(code, "Conflict")
+    # Refusals that reuse a client token and say which with a problem type.
+    variant = next((item for kind, item in _VARIANTS.items() if isinstance(exc, kind)), None)
+    type_ = PROBLEM_BASE + variant[0] if variant is not None else "about:blank"
     response = problem_response(
         status_code=code,
         title=title,
         detail=str(exc) or title,
         instance=request.url.path,
+        type_=type_,
         # Exact type, not isinstance: ApprovalSelfDecision subclasses
         # ApprovalForbidden, and walking the hierarchy would label it with the
         # parent's token and lose the distinction this exists for.
-        reason=_REASON_FOR.get(type(exc), "conflict"),
+        reason=_REASON_FOR.get(type(exc)) or (variant[1] if variant is not None else "conflict"),
     )
     if isinstance(exc, ApprovalSubjectBusy):
         response.headers["Retry-After"] = str(_BUSY_RETRY_AFTER_SECONDS)
@@ -251,7 +269,9 @@ async def request_transition_endpoint(
             "description": (
                 "Decision recorded. On approval of an SCA or security finding "
                 "request the finding has been transitioned, audited like any "
-                "other status change; on approval of an exception the exception "
+                "other status change; on approval of a hold release the held "
+                "resolutions are recorded (findings with their own open request "
+                "stay in the hold); on approval of an exception the exception "
                 "is approved."
             )
         },
@@ -259,14 +279,16 @@ async def request_transition_endpoint(
             "description": (
                 "Caller opened this request, does not administer the subject's "
                 "group, asked for the exception, or designated or made the "
-                "baseline key behind the hold."
+                "baseline key behind the hold (when the designator is no longer "
+                "known, only a super admin who did not make the key decides)."
             )
         },
         404: {"description": "No such request, or it is not the caller's to see."},
         409: {
             "description": (
                 "The request has already been decided, or its subject moved to a "
-                "state it can no longer be approved in."
+                "state it can no longer be approved in (a hold no longer open, or "
+                "one whose every finding has its own open request)."
             )
         },
         422: {
@@ -276,7 +298,6 @@ async def request_transition_endpoint(
                 "allows (``allowed_to`` lists the legal next states)."
             )
         },
-        501: {"description": "Approving a hold release is not available yet. Rejecting is."},
         503: {"description": "An upload is being judged; retry after ``Retry-After``."},
     },
 )

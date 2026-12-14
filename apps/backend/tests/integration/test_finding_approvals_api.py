@@ -684,27 +684,24 @@ async def test_reject_then_ask_again(client, states_on, kind: str) -> None:
     ]
 
 
-@pytest.mark.parametrize("kind", ["hold"])
-async def test_approving_without_the_applying_unit_records_nothing(
-    client, states_on, kind: str
-) -> None:
-    """Unit 2a-10 applies a hold release; until then no agreement is recorded.
-    A security finding request applies since 2a-09
-    (``test_security_findings_write_api.py``)."""
-    from models import SecurityFinding, SecurityFindingHold
+async def test_approving_a_hold_release_applies_it(client, states_on) -> None:
+    """Unit 2a-10 applies a hold release (``test_security_finding_holds_api.py``
+    has the release of real held findings). This hold holds nothing, so the
+    release closes it as dismissed, by the approver, and the request is spent."""
+    from models import SecurityFindingHold
 
     scene = await _seed(client)
-    opened = await _request(client, scene.requester, kind, scene.subject(kind))
+    opened = await _request(client, scene.requester, "hold", scene.hold_id)
 
     approved = await _decide(client, scene.approver, opened.json()["id"], approve=True)
 
-    assert approved.status_code == 501, approved.text
-    assert approved.json()["reason"] == "apply_unavailable"
+    assert approved.status_code == 200, approved.text
     row = await _row(client, _ta(), opened.json()["id"])
-    assert (row.state, row.decided_by_user_id, row.applied_at) == ("pending", None, None)
-    assert len(await _audit(client, "transition_approvals", row.id)) == 1
-    assert (await _row(client, SecurityFinding, scene.finding_id)).status == "analyzing"
-    assert (await _row(client, SecurityFindingHold, scene.hold_id)).status == "open"
+    assert (row.state, row.decided_by_user_id) == ("approved", scene.approver.id)
+    assert row.applied_at is not None
+    hold = await _row(client, SecurityFindingHold, scene.hold_id)
+    assert (hold.status, hold.decided_by_user_id) == ("dismissed", scene.approver.id)
+    assert (await _row(client, _ta(), opened.json()["id"])).state == "approved"
 
 
 async def test_an_approved_exception_is_approved_and_refuses_another_request(
@@ -1087,7 +1084,7 @@ async def test_rejecting_needs_the_exception_still_requested(client, states_on) 
 
 
 @pytest.mark.parametrize("gone", ["designator", "designation"])
-async def test_an_unknown_designator_closes_the_hold_to_everyone(
+async def test_an_unknown_designator_leaves_the_hold_to_a_super_admin(
     client, states_on, gone: str
 ) -> None:
     from models import ProjectSecurityCheckBaselineKey, SecurityCheckRun
@@ -1106,9 +1103,13 @@ async def test_an_unknown_designator_closes_the_hold_to_everyone(
     approval = await _insert_approval(client, scene, "hold")
 
     decided = await _decide(client, scene.approver, approval, approve=False, note="no")
+    by_root = await _decide(client, scene.superuser, approval, approve=False, note="no")
 
     assert decided.status_code == 403, decided.text
     assert decided.json()["reason"] == "baseline_key_holder"
+    # Unit 2a-10: a super admin decides then.
+    assert by_root.status_code == 200, by_root.text
+    assert by_root.json()["state"] == "rejected"
 
 
 async def _move_project_while_locked(client: AsyncClient, scene: Scene, call: Any) -> Any:

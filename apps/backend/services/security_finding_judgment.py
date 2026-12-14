@@ -598,6 +598,18 @@ def _unit_transitions(
                 )
             )
 
+    transitions.extend(_resolutions(resolving, findings, blocked))
+    return _supersede(transitions, findings)
+
+
+def _resolutions(
+    resolving: Mapping[uuid.UUID, tuple[datetime, str]],
+    findings: Mapping[uuid.UUID, FindingRow],
+    blocked: frozenset[uuid.UUID],
+) -> list[FindingTransition]:
+    """The resolutions of findings gone from a unit, at the given time and
+    context, for those no other active unit still shows (``blocked``)."""
+    transitions: list[FindingTransition] = []
     for finding_id in sorted(resolving):
         row = _finding(findings, finding_id)
         if row.is_secondary_source or finding_id in blocked:
@@ -623,7 +635,31 @@ def _unit_transitions(
                 reopened_count=row.reopened_count,
             )
         )
-    return _supersede(transitions, findings)
+    return transitions
+
+
+def judge_hold_release(
+    *,
+    finding_ids: Iterable[uuid.UUID],
+    resolved_at: datetime,
+    context: str,
+    findings: Mapping[uuid.UUID, FindingRow],
+    blocked: frozenset[uuid.UUID],
+) -> tuple[FindingTransition, ...]:
+    """A person releases a hold (unit 2a-10): the held findings resolve as the
+    run that opened the hold would have resolved them.
+
+    ``resolved_at`` is that run's ``received_at`` (R3: the resolution belongs
+    to the run's place in the order, not to the time of the release) and
+    ``context`` the hold reason's resolution context
+    (:data:`models.security_finding_vocab.HOLD_REASON_RESOLUTION_CONTEXT`).
+    The rules are the run's own: only open statuses become ``fixed``, a status
+    a person closed records ``resolved_at`` only, and a finding another active
+    unit still shows (``blocked``) or one from the secondary source does not
+    resolve. No supersession: a release opens nothing.
+    """
+    resolving = {finding_id: (resolved_at, context) for finding_id in finding_ids}
+    return tuple(_resolutions(resolving, findings, blocked))
 
 
 #: Transitions that open a finding without a status, for D2-8.
@@ -944,6 +980,7 @@ __all__ = [
     "UnitInfo",
     "UnitJudgment",
     "becomes_current",
+    "judge_hold_release",
     "judge_unit_run",
     "judge_secret_run",
     "judge_source_switch",

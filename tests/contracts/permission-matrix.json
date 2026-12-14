@@ -1235,6 +1235,26 @@
     },
     {
       "method": "GET",
+      "path": "/v1/projects/{project_id}/security-checks/{check_type}/holds",
+      "gate": "role>=viewer"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{project_id}/security-checks/{check_type}/holds:release",
+      "gate": "role>=group_admin"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{project_id}/security-checks/{check_type}/holds:dismiss",
+      "gate": "role>=group_admin"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{project_id}/security-checks/{check_type}/targets/retire",
+      "gate": "role>=group_admin"
+    },
+    {
+      "method": "GET",
       "path": "/v1/projects/{project_id}/security-checks/runs/{run_id}/document",
       "gate": "role>=developer"
     },

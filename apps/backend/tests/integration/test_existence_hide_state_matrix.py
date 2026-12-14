@@ -74,6 +74,25 @@ reach a state-derived 409:
                                           FindingOutsideWorkflow /
                                           ApprovalAlreadyOpen /
                                           FindingApprovalRequired)
+  - security finding status change, approval request, hold release
+                      × gate whose uploads are the secondary source (2a-10)
+                                       → ProjectNotVisible / ApprovalNotFound
+                                          (stranger), RoleInsufficient (viewer)
+                                          (not FindingSecondarySource /
+                                          ApprovalSecondarySource / the
+                                          per-hold ``secondary_source`` row)
+  - hold release × the caller retired the scan target by hand (2a-10)
+                                       → ProjectNotVisible (stranger) /
+                                          RoleInsufficient (developer)
+                                          (not the per-hold ``target_retirer``
+                                          row)
+  - hold release and dismissal, scan target retirement (2a-10)
+                      × archived project, closed hold, retired target
+                                       → ProjectNotVisible (stranger) /
+                                          RoleInsufficient (developer)
+                                          (not FindingsProjectArchived, the
+                                          per-hold ``hold_closed`` row or
+                                          UnitAlreadyRetired)
 
 The two sbom-ingest rows pin the NEW 409 surfaces this feature introduces
 (``POST /v1/projects/{id}/sbom-ingest``): the endpoint reuses
@@ -1700,3 +1719,315 @@ async def test_an_archived_projects_finding_request_is_only_rejected(
     else:
         view = await decide(actors["other_admin"])
         assert view.row.state == "rejected"
+
+
+# ---------------------------------------------------------------------------
+# Holds and scan target retirement (stage 2a, unit 2a-10)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("write", "state"),
+    [
+        ("release", "archived"),
+        ("release", "closed"),
+        ("dismiss", "archived"),
+        ("dismiss", "closed"),
+        ("retire", "archived"),
+        ("retire", "retired"),
+    ],
+)
+async def test_hold_and_retirement_writes_hide_the_state_from_strangers(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, write: str, state: str
+) -> None:
+    """A Group Admin hears the 409 (or the per-hold 409 row); a stranger the
+    hidden project's 404, a developer of the group 403."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy import update
+
+    from models import Project, SecurityCheckUnit, SecurityFindingHold
+    from services import security_check_project_errors as errors
+    from services import security_finding_hold_service as hold_service
+
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    _team, actors, ids = await _subjects(db_session, closed=state == "closed")
+    hold = await db_session.get(SecurityFindingHold, ids["hold"])
+    assert hold is not None
+    project_id, unit_id = hold.project_id, hold.unit_id
+    if state == "archived":
+        await db_session.execute(
+            update(Project).where(Project.id == project_id).values(archived_at=datetime.now(tz=UTC))
+        )
+    if state == "retired":
+        await db_session.execute(
+            update(SecurityCheckUnit)
+            .where(SecurityCheckUnit.id == unit_id)
+            .values(retired_at=datetime.now(tz=UTC), retired_kind="auto")
+        )
+    await db_session.commit()
+
+    async def attempt(actor: CurrentUser) -> Any:
+        if write == "retire":
+            return await hold_service.retire_targets(
+                db_session, actor, project_id, "sast", unit_ids=[unit_id], reason="the reason"
+            )
+        return await hold_service.decide_holds(
+            db_session,
+            actor,
+            project_id,
+            "sast",
+            action=write,  # type: ignore[arg-type]
+            hold_ids=[ids["hold"]],
+            justification="the reason a reviewer can judge",
+        )
+
+    with pytest.raises(errors.ProjectNotVisible):
+        await attempt(actors["stranger"])
+    with pytest.raises(errors.RoleInsufficient):
+        await attempt(actors["developer"])
+    if state == "closed":
+        [row] = await attempt(actors["admin"])
+        # The run behind this hold names no designation: a release is a
+        # super admin's (403 first); a dismissal reaches the closed hold.
+        expected = (403, "designator_unknown") if write == "release" else (409, "hold_closed")
+        assert (row.status_code, row.error) == expected
+        return
+    member_error = (
+        errors.FindingsProjectArchived if state == "archived" else errors.UnitAlreadyRetired
+    )
+    with pytest.raises(member_error):
+        await attempt(actors["admin"])
+
+
+async def _secondary_sca(db_session: AsyncSession) -> tuple[Any, dict[str, Any], dict[str, Any]]:
+    """An SCA finding with a status and an SCA hold, in a gate pinned to the
+    portal's own scan (its uploads are the secondary source)."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy import select, update
+
+    from models import (
+        ProjectSecurityCheckSetting,
+        SecurityCheckUnit,
+        SecurityFinding,
+        SecurityFindingHold,
+    )
+
+    team, actors, ids = await _subjects(db_session, closed=False)
+    hold = await db_session.get(SecurityFindingHold, ids["hold"])
+    assert hold is not None
+    project_id = hold.project_id
+    # The fixtures are SAST; move them to the SCA gate.
+    await db_session.execute(
+        update(SecurityFinding)
+        .where(SecurityFinding.id == ids["security_finding"])
+        .values(check_type="sca")
+    )
+    unit = SecurityCheckUnit(
+        project_id=project_id, check_type="sca", tool_family="t", scan_target=uuid.uuid4().hex
+    )
+    db_session.add(unit)
+    await db_session.flush()
+    from models import SecurityCheckRun
+
+    run = SecurityCheckRun(
+        project_id=project_id,
+        check_type="sca",
+        source="sarif_upload",
+        document_sha256="e" * 64,
+        document_bytes=1,
+    )
+    db_session.add(run)
+    await db_session.flush()
+    sca_hold = SecurityFindingHold(
+        project_id=project_id, check_type="sca", unit_id=unit.id, run_id=run.id, reason="drop"
+    )
+    db_session.add(sca_hold)
+    db_session.add(
+        ProjectSecurityCheckSetting(
+            project_id=project_id,
+            check_type="sca",
+            baseline_source="self_scan",
+            baseline_source_origin="pinned",
+            baseline_source_reason="the portal scans it",
+            baseline_source_changed_at=datetime.now(tz=UTC),
+        )
+    )
+    await db_session.commit()
+    viewer = await make_user(db_session)
+    await make_membership(db_session, user=viewer, team=team, role="viewer")
+    actors["viewer"] = await principal_loaded_from_db(db_session, user=viewer)
+    found = (
+        await db_session.execute(
+            select(SecurityFinding.id).where(SecurityFinding.id == ids["security_finding"])
+        )
+    ).scalar_one()
+    return (
+        project_id,
+        actors,
+        {"finding": found, "hold": sca_hold.id},
+    )
+
+
+async def test_a_secondary_gate_s_status_change_hides_the_state_from_strangers(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from services import security_check_project_errors as errors
+    from services import security_finding_write_service as writes
+
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    project_id, actors, ids = await _secondary_sca(db_session)
+
+    async def attempt(actor: CurrentUser) -> Any:
+        return await writes.transition_finding(
+            db_session,
+            actor,
+            project_id,
+            ids["finding"],
+            target="exploitable",
+            justification="the reason a reviewer can judge",
+            expected_status=None,
+            revocation_confirmed=False,
+        )
+
+    with pytest.raises(errors.ProjectNotVisible):
+        await attempt(actors["stranger"])
+    with pytest.raises(errors.RoleInsufficient):
+        await attempt(actors["viewer"])
+    with pytest.raises(errors.FindingSecondarySource):
+        await attempt(actors["developer"])
+
+
+@pytest.mark.parametrize("kind", ["security_finding", "hold"])
+async def test_a_secondary_gate_s_request_hides_the_state_from_strangers(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    from services.finding_approval_service import ApprovalSecondarySource, request_approval
+    from services.transition_approval_service import ApprovalForbidden, ApprovalNotFound
+
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    _project_id, actors, ids = await _secondary_sca(db_session)
+    subject = ids["finding"] if kind == "security_finding" else ids["hold"]
+    target = "false_positive" if kind == "security_finding" else "fixed"
+
+    async def attempt(actor: CurrentUser) -> Any:
+        return await request_approval(
+            db_session,
+            actor,
+            kind=kind,  # type: ignore[arg-type]
+            subject_id=subject,
+            target_status=target,
+            justification="the reason a reviewer can judge",
+        )
+
+    with pytest.raises(ApprovalNotFound):
+        await attempt(actors["stranger"])
+    with pytest.raises(ApprovalForbidden):
+        await attempt(actors["viewer"])
+    with pytest.raises(ApprovalSecondarySource):
+        await attempt(actors["admin"])
+
+
+async def test_a_secondary_gate_s_hold_release_hides_the_state_from_strangers(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from services import security_check_project_errors as errors
+    from services import security_finding_hold_service as hold_service
+
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    project_id, actors, ids = await _secondary_sca(db_session)
+
+    async def attempt(actor: CurrentUser) -> Any:
+        return await hold_service.decide_holds(
+            db_session,
+            actor,
+            project_id,
+            "sca",
+            action="release",
+            hold_ids=[ids["hold"]],
+            justification="the reason a reviewer can judge",
+        )
+
+    with pytest.raises(errors.ProjectNotVisible):
+        await attempt(actors["stranger"])
+    with pytest.raises(errors.RoleInsufficient):
+        await attempt(actors["developer"])
+    # Its run names no designation, so a Group Admin hears the designator
+    # first (403); a super admin reaches the state.
+    [row] = await attempt(actors["admin"])
+    assert (row.status_code, row.error) == (403, "designator_unknown")
+    root = await make_user(db_session, is_superuser=True)
+    [row] = await attempt(await principal_loaded_from_db(db_session, user=root))
+    assert (row.status_code, row.error) == (409, "secondary_source")
+
+
+async def test_a_retirer_s_release_refusal_stays_behind_the_permission_gate(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A super admin retires the target, so the designator rule lets them
+    reach the hold; the retirer rule then refuses (403 row). Strangers and
+    developers hear the project's 404 and the role's 403 first."""
+    from sqlalchemy import select
+
+    from models import SecurityFindingHold, SecurityFindingTarget
+    from services import security_check_project_errors as errors
+    from services import security_finding_hold_service as hold_service
+
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    _team, actors, ids = await _subjects(db_session, closed=False)
+    hold = await db_session.get(SecurityFindingHold, ids["hold"])
+    assert hold is not None
+    project_id, unit_id = hold.project_id, hold.unit_id
+    # Give the unit a present target and a current run so retiring holds it.
+    from sqlalchemy import update
+
+    from models import SecurityCheckUnit
+
+    await db_session.execute(
+        update(SecurityCheckUnit)
+        .where(SecurityCheckUnit.id == unit_id)
+        .values(current_run_id=hold.run_id)
+    )
+    db_session.add(
+        SecurityFindingTarget(
+            finding_id=ids["security_finding"],
+            unit_id=unit_id,
+            project_id=project_id,
+            check_type="sast",
+            state="present",
+        )
+    )
+    await db_session.commit()
+    root = await principal_loaded_from_db(
+        db_session, user=await make_user(db_session, is_superuser=True)
+    )
+    await hold_service.retire_targets(
+        db_session, root, project_id, "sast", unit_ids=[unit_id], reason="the stack was removed"
+    )
+    retirement = (
+        await db_session.execute(
+            select(SecurityFindingHold.id).where(
+                SecurityFindingHold.unit_id == unit_id,
+                SecurityFindingHold.reason == "unit_retired",
+            )
+        )
+    ).scalar_one()
+
+    async def attempt(actor: CurrentUser) -> Any:
+        return await hold_service.decide_holds(
+            db_session,
+            actor,
+            project_id,
+            "sast",
+            action="release",
+            hold_ids=[retirement],
+            justification="the reason a reviewer can judge",
+        )
+
+    with pytest.raises(errors.ProjectNotVisible):
+        await attempt(actors["stranger"])
+    with pytest.raises(errors.RoleInsufficient):
+        await attempt(actors["developer"])
+    [row] = await attempt(root)
+    assert (row.status_code, row.error) == (403, "target_retirer")
