@@ -83,7 +83,7 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from core.audit import bind_audit_team, get_audit_context
+from core.audit import bind_audit_team
 from core.authz import assert_team_access, is_super_admin, super_admin_group_filter
 from core.config import (
     security_finding_api_lock_timeout_seconds,
@@ -509,18 +509,12 @@ class _HoldSubject(_Subject):
         from services.security_finding_holds import release_hold
         from services.security_finding_ingest import AuditBatch
 
-        ctx = get_audit_context()
-        audit = AuditBatch(
-            scope.group_id,
-            actor_user_id=actor.id,
-            request_id=ctx.get("request_id"),
-            ip=ctx.get("ip"),
-            user_agent=ctx.get("user_agent"),
-        )
+        audit = AuditBatch.for_request(scope.group_id, actor.id)
 
         def release(sync: Any) -> Any:
             # The judgment lock and the hold row are held (``_lock``). The
-            # request is the one being approved: its own decision closes it.
+            # request being approved is flushed as approved by the first ORM
+            # statement, so closing the hold does not close it as well.
             outcome = release_hold(
                 sync,
                 cast(uuid.UUID, row.hold_id),

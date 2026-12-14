@@ -39,7 +39,7 @@ from sqlalchemy import and_, exists, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
-from core.audit import get_audit_context
+from core.authz import is_super_admin
 from core.config import security_finding_states_enabled
 from core.security import CurrentUser
 from models import (
@@ -105,14 +105,7 @@ async def _authorize(
 
 
 def _audit(group_id: uuid.UUID, actor: CurrentUser) -> AuditBatch:
-    ctx = get_audit_context()
-    return AuditBatch(
-        group_id,
-        actor_user_id=actor.id,
-        request_id=ctx.get("request_id"),
-        ip=ctx.get("ip"),
-        user_agent=ctx.get("user_agent"),
-    )
+    return AuditBatch.for_request(group_id, actor.id)
 
 
 async def _lock_as_admin(
@@ -271,7 +264,8 @@ async def decide_holds(
     reason = justification.strip()
     async with _writing(session):
         access = await _lock_as_admin(session, actor, access, check_type)
-        super_admin = access.role == "super_admin"
+        # Identity after the access check (the project's role already reached).
+        super_admin = is_super_admin(actor)
         needs_two = action == "release" and RESOLVED_STATUS in await statuses_requiring_approval(
             session, project_id
         )
