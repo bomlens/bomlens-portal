@@ -47,9 +47,13 @@ What an approval changes, per kind:
 
 * SCA finding: the status transition, in the same transaction (unchanged).
 * Exception: the exception row becomes ``approved`` (approver and time) or
-  ``rejected`` (reason required). Writing ``active_exception_id`` onto the
-  findings it covers and pausing the SLA belong to the exception unit
-  (2a-11).
+  ``rejected`` (reason required). An approval also records the exception on
+  every finding it covers (``active_exception_id``, unit 2a-11) under the
+  judgment lock of each pair it reaches
+  (:func:`services.finding_exception_service.apply_approval`); an exception
+  of an archived project is not approved (409), and one whose expiry date no
+  longer fits ``SECURITY_FINDING_EXCEPTION_MAX_DAYS``, counted from the day it
+  was asked for, is refused (409).
 * Security finding: the transition, in the same transaction and under the
   same rules as a direct one (:mod:`services.security_finding_transition`:
   the SCA matrix, the gate's ban list, a secret's revocation), written by
@@ -581,6 +585,8 @@ class _HoldSubject(_Subject):
 class _ExceptionSubject(_Subject):
     kind: ApprovalSubjectKind = "exception"
     model = FindingException
+    #: A group rule has no project, so it is never archived.
+    refuses_archived = True
 
     async def scope(self, session: AsyncSession, subject_id: uuid.UUID) -> SubjectScope | None:
         found = (
@@ -651,6 +657,11 @@ class _ExceptionSubject(_Subject):
             raise ApprovalForbidden(
                 "this exception no longer names who asked for it; open a new one"
             )
+        from services.finding_exception_service import approval_expiry_problem
+
+        problem = approval_expiry_problem(exception)
+        if problem is not None:
+            raise ApprovalSubjectState(problem)
 
     async def apply(
         self,
@@ -669,6 +680,12 @@ class _ExceptionSubject(_Subject):
             exception.status = EXCEPTION_ACTIVE_STATUS
             exception.approver_user_id = actor.id
             exception.approved_at = now
+            from services.finding_exception_service import LockBudgetSpent, apply_approval
+
+            try:
+                await apply_approval(session, exception, actor_id=actor.id)
+            except LockBudgetSpent as exc:
+                raise ApprovalSubjectBusy("an upload is being judged; try again shortly") from exc
             return
         reason = (note or "").strip()
         if not reason:

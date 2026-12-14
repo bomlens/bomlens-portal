@@ -50,7 +50,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import Table, cast, column, exists, func, insert, or_, select, update
@@ -73,6 +73,7 @@ from models import (
     TransitionApproval,
 )
 from services import security_check_baseline_source as baseline_source
+from services import finding_exception_apply as exception_apply
 from services import security_finding_judgment as judgment
 from services.security_check_units import BaselineRun, select_current
 
@@ -124,6 +125,8 @@ class Outcome:
     transitions: int = 0
     holds_opened: int = 0
     holds_closed: int = 0
+    #: Findings whose recorded exception changed (unit 2a-11).
+    exception_changes: int = 0
     audit_rows: int = 0
     counts: dict[str, int] = field(default_factory=dict)
     #: The source the start of judging recorded (``set_flag``), if any.
@@ -139,6 +142,7 @@ class Outcome:
             "transitions": self.transitions,
             "holds_opened": self.holds_opened,
             "holds_closed": self.holds_closed,
+            "exception_changes": self.exception_changes,
             "audit_rows": self.audit_rows,
             **self.counts,
         }
@@ -1119,8 +1123,34 @@ def apply_run(session: Session, run: SecurityCheckRun, plan: UnitPlan) -> Outcom
                 },
             )
     _judge_secrets(session, run, plan, unit, observed, audit, outcome)
+    outcome.exception_changes = apply_exceptions(session, run, audit)
     outcome.audit_rows = audit.flush(session)
     return outcome
+
+
+def apply_exceptions(session: Session, run: SecurityCheckRun, audit: AuditBatch) -> int:
+    """Record approved exceptions on the pair's findings (unit 2a-11, R11).
+
+    A finding this run created, or one a run brought back, gets the exception
+    that covers it now; an exception past its last day is not applied anew.
+    The whole pair is recomputed because that is what the approval, the
+    revocation and the expiry do, so every path gives the same answer. The
+    caller holds the pair's judgment lock.
+    """
+    changes = exception_apply.recompute_pair(
+        session, run.project_id, run.check_type, today=datetime.now(tz=UTC).date()
+    )
+    for row in exception_apply.audit_rows(
+        changes,
+        groups={run.project_id: audit.team_id} if audit.team_id else {},
+        actor_id=None,
+        request_id=AUDIT_REQUEST_ID,
+        cause="ingest",
+        exception_id=None,
+    ):
+        # The batch's rows carry no request columns; one key set per insert.
+        audit.rows.append({k: v for k, v in row.items() if k not in ("ip", "user_agent")})
+    return len(changes)
 
 
 def _judge_unit(

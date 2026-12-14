@@ -1234,6 +1234,46 @@
       "gate": "role>=developer"
     },
     {
+      "method": "POST",
+      "path": "/v1/projects/{project_id}/finding-exceptions",
+      "gate": "role>=developer"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/{project_id}/finding-exceptions",
+      "gate": "role>=viewer"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/{project_id}/finding-exceptions/{exception_id}",
+      "gate": "role>=viewer"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{project_id}/finding-exceptions/{exception_id}/revoke",
+      "gate": "role>=developer"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/groups/{group_id}/finding-exceptions",
+      "gate": "role>=group_admin"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/groups/{group_id}/finding-exceptions",
+      "gate": "role>=viewer"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/groups/{group_id}/finding-exceptions/{exception_id}",
+      "gate": "role>=viewer"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/groups/{group_id}/finding-exceptions/{exception_id}/revoke",
+      "gate": "role>=developer"
+    },
+    {
       "method": "GET",
       "path": "/v1/projects/{project_id}/security-checks/{check_type}/holds",
       "gate": "role>=viewer"

@@ -64,7 +64,16 @@ KEY_INVALID = "security_check_baseline_key_invalid"
 ACCOUNT_UNOWNED = "security_check_baseline_account_unowned"
 MANY_TARGETS = "security_check_many_targets"
 FINDINGS_HELD = "security_check_findings_held"
-MESSAGE_KEYS = (KEY_EXPIRING, KEY_INVALID, ACCOUNT_UNOWNED, MANY_TARGETS, FINDINGS_HELD)
+#: Sent by the exception expiry sweep (unit 2a-11), not by the daily alerts.
+EXCEPTION_EXPIRED = "security_finding_exception_expired"
+MESSAGE_KEYS = (
+    KEY_EXPIRING,
+    KEY_INVALID,
+    ACCOUNT_UNOWNED,
+    MANY_TARGETS,
+    FINDINGS_HELD,
+    EXCEPTION_EXPIRED,
+)
 
 EXPIRY_WARN_DAYS = 14
 #: An open hold is reported again after this many days (R15).
@@ -401,6 +410,7 @@ async def due_alerts(session: AsyncSession, now: datetime) -> list[Alert]:
 
 __all__ = [
     "ACCOUNT_UNOWNED",
+    "EXCEPTION_EXPIRED",
     "EXPIRY_WARN_DAYS",
     "FINDINGS_HELD",
     "HOLD_REALERT_DAYS",

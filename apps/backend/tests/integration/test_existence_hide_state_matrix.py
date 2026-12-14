@@ -93,6 +93,20 @@ reach a state-derived 409:
                                           (not FindingsProjectArchived, the
                                           per-hold ``hold_closed`` row or
                                           UnitAlreadyRetired)
+  - finding exception request (project, group rule)
+                      × archived project, same scope already open
+                                       → ProjectNotVisible / GroupNotVisible
+                                          (stranger) / RoleInsufficient /
+                                          GroupRoleInsufficient (viewer)
+                                          (not FindingsProjectArchived /
+                                          ExceptionAlreadyOpen)
+  - finding exception revoke × archived project, not approved
+                                       → ProjectNotVisible / GroupNotVisible /
+                                          RoleInsufficient /
+                                          ExceptionRevokeForbidden (a developer
+                                          who did not ask) (not
+                                          FindingsProjectArchived /
+                                          ExceptionNotApproved)
 
 The two sbom-ingest rows pin the NEW 409 surfaces this feature introduces
 (``POST /v1/projects/{id}/sbom-ingest``): the endpoint reuses
@@ -2031,3 +2045,222 @@ async def test_a_retirer_s_release_refusal_stays_behind_the_permission_gate(
         await attempt(actors["developer"])
     [row] = await attempt(root)
     assert (row.status_code, row.error) == (403, "target_retirer")
+
+
+# ---------------------------------------------------------------------------
+# Finding exceptions (stage 2a, unit 2a-11)
+# ---------------------------------------------------------------------------
+
+
+async def _exception_scene(db_session: AsyncSession):
+    """A project with one finding, an approved and a rejected exception, and people."""
+    from datetime import UTC, datetime, timedelta
+
+    from models import FindingException, SecurityFinding
+
+    org = await make_organization(db_session)
+    team = await make_team(db_session, organization=org)
+    elsewhere = await make_team(db_session, organization=org)
+    project = await make_project(db_session, team=team)
+    people = {}
+    for name, where, role in (
+        ("admin", team, "group_admin"),
+        ("other_admin", team, "group_admin"),
+        ("developer", team, "developer"),
+        ("viewer", team, "viewer"),
+        ("stranger", elsewhere, "group_admin"),
+    ):
+        user = await make_user(db_session)
+        await make_membership(db_session, user=user, team=where, role=role)
+        people[name] = user
+    now = datetime.now(tz=UTC)
+    finding = SecurityFinding(
+        project_id=project.id,
+        check_type="sast",
+        fingerprint=uuid.uuid4().hex * 2,
+        fingerprint_version=1,
+        tool_family="t",
+        rule_id="r",
+        fingerprint_basis="line",
+        severity="high",
+        first_seen_at=now,
+        last_seen_at=now,
+        first_seen_baseline_at=now,
+        last_seen_baseline_at=now,
+        status="new",
+    )
+    db_session.add(finding)
+    await db_session.flush()
+    common = {
+        "project_id": project.id,
+        "justification": "the reason a reviewer can judge",
+        "decision_kind": "accept",
+        "requested_by_user_id": people["other_admin"].id,
+        "expires_on": now.date() + timedelta(days=9),
+    }
+    approved = FindingException(
+        scope_kind="project_rule",
+        check_type="sast",
+        rule_id="r",
+        status="approved",
+        approver_user_id=people["admin"].id,
+        approved_at=now,
+        **common,
+    )
+    rejected = FindingException(
+        scope_kind="finding",
+        check_type="sast",
+        security_finding_id=finding.id,
+        status="rejected",
+        reject_reason="no",
+        closed_at=now,
+        **common,
+    )
+    group_rule = FindingException(
+        group_id=team.id,
+        scope_kind="group_rule",
+        check_type="sast",
+        rule_id="r",
+        justification="the reason a reviewer can judge",
+        decision_kind="accept",
+        requested_by_user_id=people["other_admin"].id,
+        expires_on=now.date() + timedelta(days=9),
+    )
+    db_session.add_all([approved, rejected, group_rule])
+    await db_session.commit()
+    actors = {
+        name: await principal_loaded_from_db(db_session, user=user) for name, user in people.items()
+    }
+    return project, team, finding, actors, {
+        "approved": approved.id,
+        "rejected": rejected.id,
+        "group_rule": group_rule.id,
+    }
+
+
+@pytest.mark.parametrize("state", ["archived", "already_open"])
+async def test_asking_for_an_exception_hides_the_state_from_strangers(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    """A member hears the 409; a stranger the hidden project's 404, a viewer 403."""
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import update
+
+    from models import Project
+    from schemas.finding_exception import ProjectExceptionCreate
+    from services import finding_exception_errors as exc_errors
+    from services import finding_exception_service as svc
+    from services import security_check_project_errors as errors
+
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    project, _team, finding, actors, _ids = await _exception_scene(db_session)
+    if state == "archived":
+        await db_session.execute(
+            update(Project).where(Project.id == project.id).values(archived_at=datetime.now(tz=UTC))
+        )
+        await db_session.commit()
+    body = ProjectExceptionCreate(
+        scope_kind="project_rule" if state == "already_open" else "finding",
+        security_finding_id=None if state == "already_open" else finding.id,
+        check_type="sast" if state == "already_open" else None,
+        rule_id="r" if state == "already_open" else None,
+        justification="the reason a reviewer can judge",
+        decision_kind="accept",
+        expires_on=datetime.now(tz=UTC).date() + timedelta(days=5),
+    )
+
+    async def attempt(name: str) -> None:
+        await svc.create_project_exception(db_session, actors[name], project.id, body)
+
+    with pytest.raises(errors.ProjectNotVisible):
+        await attempt("stranger")
+    with pytest.raises(errors.RoleInsufficient):
+        await attempt("viewer")
+    member_error = (
+        errors.FindingsProjectArchived if state == "archived" else exc_errors.ExceptionAlreadyOpen
+    )
+    with pytest.raises(member_error):
+        await attempt("admin")
+
+
+@pytest.mark.parametrize("state", ["archived", "not_approved"])
+async def test_revoking_an_exception_hides_the_state_from_strangers(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    """Stranger 404, viewer 403, a developer who did not ask 403, then the 409."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy import update
+
+    from models import Project
+    from services import finding_exception_errors as exc_errors
+    from services import finding_exception_service as svc
+    from services import security_check_project_errors as errors
+
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    project, _team, _finding, actors, ids = await _exception_scene(db_session)
+    if state == "archived":
+        await db_session.execute(
+            update(Project).where(Project.id == project.id).values(archived_at=datetime.now(tz=UTC))
+        )
+        await db_session.commit()
+    target = ids["approved"] if state == "archived" else ids["rejected"]
+
+    async def attempt(name: str) -> None:
+        await svc.revoke_project_exception(
+            db_session, actors[name], project.id, target, reason="no longer needed"
+        )
+
+    with pytest.raises(errors.ProjectNotVisible):
+        await attempt("stranger")
+    with pytest.raises(errors.RoleInsufficient):
+        await attempt("viewer")
+    with pytest.raises(exc_errors.ExceptionRevokeForbidden):
+        await attempt("developer")
+    member_error = (
+        errors.FindingsProjectArchived if state == "archived" else exc_errors.ExceptionNotApproved
+    )
+    with pytest.raises(member_error):
+        await attempt("admin")
+
+
+async def test_a_group_rule_hides_its_state_from_strangers(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from schemas.finding_exception import GroupExceptionCreate
+    from services import finding_exception_errors as exc_errors
+    from services import finding_exception_service as svc
+
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    _project, team, _finding, actors, ids = await _exception_scene(db_session)
+    body = GroupExceptionCreate(
+        check_type="sast",
+        rule_id="r",
+        justification="the reason a reviewer can judge",
+        decision_kind="accept",
+        expires_on=datetime.now(tz=UTC).date() + timedelta(days=5),
+    )
+
+    async def ask(name: str) -> None:
+        await svc.create_group_exception(db_session, actors[name], team.id, body)
+
+    async def revoke(name: str) -> None:
+        await svc.revoke_group_exception(
+            db_session, actors[name], team.id, ids["group_rule"], reason="no longer needed"
+        )
+
+    for attempt, member_error in ((ask, exc_errors.ExceptionAlreadyOpen),
+                                  (revoke, exc_errors.ExceptionNotApproved)):
+        with pytest.raises(exc_errors.GroupNotVisible):
+            await attempt("stranger")
+        with pytest.raises(exc_errors.GroupRoleInsufficient):
+            await attempt("viewer")
+        with pytest.raises(member_error):
+            await attempt("admin")
+    with pytest.raises(exc_errors.GroupRoleInsufficient):
+        await ask("developer")
+    with pytest.raises(exc_errors.ExceptionRevokeForbidden):
+        await revoke("developer")

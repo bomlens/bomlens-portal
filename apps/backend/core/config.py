@@ -2709,6 +2709,18 @@ def security_finding_api_lock_timeout_seconds() -> int:
     return 10
 
 
+def security_finding_exception_max_days() -> int:
+    """``SECURITY_FINDING_EXCEPTION_MAX_DAYS``: the latest expiry date a finding
+    exception may ask for, in days after the day it is asked for (plan D2-5).
+
+    The organization's cap: every exception, of a finding, a project rule, a
+    path pattern or a group rule, ends on or before it. 180 days by default;
+    1 .. 1095, a lower value is raised to 1 and a higher one capped, so a
+    typo cannot make exceptions open-ended. Read at call time (rule #11).
+    """
+    return _int_env("SECURITY_FINDING_EXCEPTION_MAX_DAYS", 180, minimum=1, maximum=1095)
+
+
 def security_finding_mutation_rate_limit() -> str:
     """``SECURITY_FINDING_MUTATION_RATE_LIMIT``: slowapi limit per person on the
     routes that change findings (status, bulk status, assignment), the

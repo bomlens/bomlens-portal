@@ -205,6 +205,8 @@ _TASK_INCLUDES = [
     "tasks.security_check_unit_retire_sweep",
     # Stage 2a: first state calculation of pairs with history (R1).
     "tasks.security_finding_initial_calc",
+    # Stage 2a: end finding exceptions past their last day (2a-11).
+    "tasks.security_finding_exception_expiry",
 ]
 
 # S3 (concurrency-scaling-plan-2026-08-22.md §3.2/§4, S3 row): the two queue
@@ -260,6 +262,7 @@ _SECURITY_CHECK_TASK_NAMES = (
     "trustedoss.security_check_retention",
     "trustedoss.security_check_unit_retire_sweep",
     "trustedoss.security_finding_initial_calc",
+    "trustedoss.security_finding_exception_expiry",
     "trustedoss.backup.run",
     "trustedoss.backup.restore",
 )
@@ -419,6 +422,7 @@ def _build_beat_schedule() -> dict[str, dict[str, object]]:
       - ``trustedoss.security_check_alerts``        : daily at 03:10 UTC
       - ``trustedoss.security_check_unit_retire_sweep`` : daily at 02:50 UTC
       - ``trustedoss.security_finding_initial_calc`` : every 15 minutes
+      - ``trustedoss.security_finding_exception_expiry`` : daily at 02:55 UTC
       - ``trustedoss.backup.run``                   — daily at 00:00 UTC
       - ``trustedoss.vulnerability_rematch_enqueue`` — every 6h at :15
       - ``trustedoss.kev_catalog_refresh``          — daily at 01:45 UTC
@@ -543,6 +547,15 @@ def _base_beat_schedule() -> dict[str, dict[str, object]]:
         "security-check-unit-retire-sweep-daily": {
             "task": "trustedoss.security_check_unit_retire_sweep",
             "schedule": crontab(hour=2, minute=50),
+            "options": {"expires": 24 * 3600},
+        },
+        # security_check (stage 2a, 2a-11): end finding exceptions whose last
+        # day has passed and tell the people who asked, agreed and decide.
+        # After the unit retirement, before the alerts. A no-op while
+        # SECURITY_FINDING_STATES_ENABLED is off.
+        "security-finding-exception-expiry-daily": {
+            "task": "trustedoss.security_finding_exception_expiry",
+            "schedule": crontab(hour=2, minute=55),
             "options": {"expires": 24 * 3600},
         },
         # security_check (stage 2a, R1): the first state calculation of pairs

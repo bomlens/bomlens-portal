@@ -363,6 +363,38 @@ A daily task sends in-app notifications to the Group Admins of a project:
 The CI integration view of the project shows the scan target warning too. It
 usually means `scan_target` contains a value that changes from run to run.
 
+## Finding exceptions {#finding-exceptions}
+
+:::caution Not enabled yet
+Exceptions are part of the findings workflow and work only with
+`SECURITY_FINDING_STATES_ENABLED`, which this release does not support turning
+on.
+:::
+
+An exception accepts the risk of security check findings until a date: one
+finding, a rule in a project, a path pattern in a project, or a rule in a group
+and the groups below it. Every exception needs a second person, a Group Admin
+of the group other than the requester, who decides it in the approval queue. A
+scope wider than one finding is asked for by a Group Admin, so two Group Admins
+agree to it. The fields and answers are in the
+[Security findings API](../reference/security-findings-api.md#exceptions).
+
+`SECURITY_FINDING_EXCEPTION_MAX_DAYS` (default 180, at most 1095) caps how long
+an exception may last, counted from the day it is asked for, for every scope.
+Lowering it does not shorten approved exceptions; requests still waiting that
+no longer fit cannot be approved.
+
+A daily task at 02:55 UTC on the security check worker ends approved
+exceptions whose last day has passed, takes them off the findings, and sends
+an in-app notification to the requester, the approver and the group's Group
+Admins. The findings read as their own status again unless another exception
+covers them. The task does nothing while `SECURITY_FINDING_STATES_ENABLED` is
+off. A failed exception is retried the next day, and the task's failure shows
+in the worker log as `security_finding.exception_expiry.failed`.
+
+Exceptions are not deleted by retention. A finding that an exception names is
+kept too, so the record of an accepted risk stays readable.
+
 ## Monitoring
 
 With `QUEUE_BACKLOG_METRICS_ENABLED`, `/metrics` reports the queue as

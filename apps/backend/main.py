@@ -72,6 +72,8 @@ from api.v1 import (
     webhooks_gitlab_router,
     ws_router,
 )
+from api.v1.finding_exceptions import group_router as finding_exceptions_group_router
+from api.v1.finding_exceptions import project_router as finding_exceptions_project_router
 from api.v1.project_evidence import router as project_evidence_router
 from api.v1.security_check_projects import router as security_check_projects_router
 from api.v1.security_checks import router as security_checks_router
@@ -470,6 +472,9 @@ app.include_router(security_check_projects_router)
 # Stage 2a findings of those checks. Off with SECURITY_FINDING_STATES_ENABLED,
 # when every route answers 404.
 app.include_router(security_findings_router)
+# Their exceptions (unit 2a-11), off with the same flag.
+app.include_router(finding_exceptions_project_router)
+app.include_router(finding_exceptions_group_router)
 # ISO/IEC 18974 evidence of one project, read from the same records.
 app.include_router(project_evidence_router)
 # v2.1 Track A (A1): VEX document export (OpenVEX / CycloneDX-VEX) derived from

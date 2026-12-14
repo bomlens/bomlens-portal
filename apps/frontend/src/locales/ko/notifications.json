@@ -132,6 +132,10 @@
     "security_check_baseline_source_recorded_self_scan": {
       "title": "SARIF 업로드가 보조 출처가 됨: {{project_name}}",
       "body": "포털이 이 프로젝트를 스캔하므로 {{project_name}}의 {{check}} SARIF 업로드는 이제 보조 출처입니다. 그 결과에는 상태와 경고가 붙지 않습니다. 그룹 관리자는 업로드를 기준 출처로 바꿀 수 있습니다."
+    },
+    "security_finding_exception_expired": {
+      "title": "결과 예외 만료: {{name}}",
+      "body": "{{name}}의 예외가 {{expires_on}}에 끝났습니다. 이 예외가 적용되던 결과 {{finding_count}}개는 다른 예외가 적용되지 않으면 원래 상태로 표시됩니다."
     }
   },
   "prefs": {

@@ -9,6 +9,10 @@
     ["GET", "/v1/projects/{project_id}/findings/{finding_id}"],
     ["GET", "/v1/projects/{project_id}/security-checks/{check_type}/baseline-source"],
     ["GET", "/v1/projects/{project_id}/security-checks/{check_type}/holds"],
+    ["GET", "/v1/projects/{project_id}/finding-exceptions"],
+    ["GET", "/v1/projects/{project_id}/finding-exceptions/{exception_id}"],
+    ["GET", "/v1/groups/{group_id}/finding-exceptions"],
+    ["GET", "/v1/groups/{group_id}/finding-exceptions/{exception_id}"],
     ["GET", "/v1/projects/{project_id}/evidence/iso-18974"],
     ["GET", "/v1/security-check-runs/{run_id}"],
     [
@@ -553,6 +557,22 @@
     [
       "POST",
       "/v1/projects/{project_id}/security-checks/{check_type}/targets/retire"
+    ],
+    [
+      "POST",
+      "/v1/projects/{project_id}/finding-exceptions"
+    ],
+    [
+      "POST",
+      "/v1/projects/{project_id}/finding-exceptions/{exception_id}/revoke"
+    ],
+    [
+      "POST",
+      "/v1/groups/{group_id}/finding-exceptions"
+    ],
+    [
+      "POST",
+      "/v1/groups/{group_id}/finding-exceptions/{exception_id}/revoke"
     ],
     [
       "POST",

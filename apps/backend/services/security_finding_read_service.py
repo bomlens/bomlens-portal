@@ -30,7 +30,7 @@ import json
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from sqlalchemy import (
@@ -56,6 +56,7 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from core.security import CurrentUser
 from models import (
+    FindingException,
     ProjectSecurityCheckBaselineKey,
     SecurityCheckResult,
     SecurityCheckRule,
@@ -77,6 +78,7 @@ from schemas.security_finding_read import (
     SecurityFindingItem,
     SecurityFindingPage,
 )
+from services.finding_exception_rules import effective_status
 from services.scan_service import normalize_ref
 from services.security_check_baseline_source import GateSource, gate_sources
 from services.security_check_project_errors import (
@@ -215,6 +217,9 @@ class _Extras:
     absent_count: int
     held_count: int
     hold_reasons: Sequence[str] | None
+    #: The recorded exception's SLA pause and last day (unit 2a-11).
+    exception_pauses_sla: bool | None = None
+    exception_expires_on: date | None = None
 
 
 def _item_fields(
@@ -236,6 +241,9 @@ def _item_fields(
         "package_ref": row.package_ref,
         "vulnerability_ref": row.vulnerability_ref,
         "status": row.status,
+        "effective_status": effective_status(
+            row.status, excepted=row.active_exception_id is not None
+        ),
         "pr_only": row.first_seen_baseline_at is None,
         "assignee_user_id": row.assignee_user_id,
         "assignee_display_name": extras.assignee_name if row.assignee_user_id else None,
@@ -260,6 +268,10 @@ def _item_fields(
             else None
         ),
         "active_exception_id": row.active_exception_id,
+        "exception_expires_on": (
+            extras.exception_expires_on if row.active_exception_id is not None else None
+        ),
+        "sla_paused": row.active_exception_id is not None and bool(extras.exception_pauses_sla),
         "revocation_confirmed_at": row.revocation_confirmed_at,
         "secondary_source": row.check_type in secondary_gates and not secret,
         "source_switched_at": row.source_switched_at,
@@ -281,8 +293,11 @@ def _finding_select() -> tuple[Any, Any]:
             targets.c.absent_count,
             targets.c.held_count,
             targets.c.hold_reasons,
+            FindingException.pauses_sla,
+            FindingException.expires_on,
         )
         .outerjoin(assignee, assignee.id == F.assignee_user_id)
+        .outerjoin(FindingException, FindingException.id == F.active_exception_id)
         .join(targets, true())
     )
     return query, targets
@@ -295,6 +310,8 @@ def _extras(row: Any) -> _Extras:
         absent_count=int(row[3] or 0),
         held_count=int(row[4] or 0),
         hold_reasons=row[5],
+        exception_pauses_sla=row[6],
+        exception_expires_on=row[7],
     )
 
 
@@ -317,6 +334,8 @@ class FindingFilters:
     hold_reasons: Sequence[str] = ()
     #: List the findings of a check whose uploads are the secondary source.
     include_secondary: bool = False
+    #: ``true``: an approved exception covers it (unit 2a-11).
+    excepted: bool | None = None
 
 
 def _held_in(project_id: uuid.UUID, reasons: Sequence[str] = ()) -> ColumnElement[bool]:
@@ -386,6 +405,12 @@ def _conditions(
         where.append(held if filters.held else ~held)
     if filters.hold_reasons:
         where.append(_held_in(project_id, filters.hold_reasons))
+    if filters.excepted is not None:
+        where.append(
+            F.active_exception_id.is_not(None)
+            if filters.excepted
+            else F.active_exception_id.is_(None)
+        )
     return where
 
 

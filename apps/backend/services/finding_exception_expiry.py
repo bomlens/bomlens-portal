@@ -1,0 +1,173 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+"""Ending approved exceptions whose last day has passed (stage 2a, unit 2a-11).
+
+An exception applies through its ``expires_on`` (UTC). The daily sweep
+(:mod:`tasks.security_finding_exception_expiry`) moves each approved one whose
+day has passed to ``expired`` and takes it off the findings that recorded it;
+a finding another exception still covers records that one instead
+(:func:`services.finding_exception_apply.recompute_pair`). The finding's own
+status was never changed by the exception, so it reads as that status again
+(N5), and the requester, the approver and the Group Admins are told.
+
+One transaction per exception, in the approval's lock order: the exception's
+judgment lock when it has one key, its row ``FOR UPDATE``, then every pair it
+reaches. A row that changed meanwhile (revoked, or no longer due) is left
+alone. Audit (R13): the worker has no audit listener, so the exception's own
+change and each finding's change get one explicit row each.
+"""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from typing import Any
+
+from sqlalchemy import insert, select
+from sqlalchemy.orm import Session
+
+from models import AuditLog, FindingException, Project, User
+from models.auth import Group
+from models.security_finding_vocab import EXCEPTION_ACTIVE_STATUS
+from services import finding_exception_apply as apply_mod
+from services.security_check_ingest_service import acquire_judgment_lock
+
+X = FindingException
+
+#: ``request_id`` of the audit rows written here.
+AUDIT_REQUEST_ID = "security_finding_exception_expiry"
+
+EXPIRED_STATUS = "expired"
+
+
+@dataclass(frozen=True)
+class Expired:
+    """One exception the sweep ended, with what its notification needs."""
+
+    exception_id: uuid.UUID
+    group_id: uuid.UUID
+    project_id: uuid.UUID | None
+    name: str
+    expires_on: date
+    findings_changed: int
+    recipients: tuple[uuid.UUID, ...] = field(default=())
+
+
+def due_exception_ids(session: Session, today: date) -> list[uuid.UUID]:
+    """Approved exceptions whose last day is before ``today``, oldest first."""
+    rows = session.execute(
+        select(X.id)
+        .where(X.status == EXCEPTION_ACTIVE_STATUS, X.expires_on < today)
+        .order_by(X.expires_on, X.id)
+    ).scalars()
+    return list(rows)
+
+
+def _worker_lock(session: Session, project_id: uuid.UUID, check_type: str) -> None:
+    acquire_judgment_lock(session, project_id, check_type)
+
+
+def _owner(session: Session, row: FindingException) -> tuple[uuid.UUID, str]:
+    """The deciding group and a name for the notification."""
+    if row.project_id is not None:
+        group_id, name = session.execute(
+            select(Project.group_id, Project.name).where(Project.id == row.project_id)
+        ).one()
+        return group_id, name
+    assert row.group_id is not None
+    name = session.execute(select(Group.name).where(Group.id == row.group_id)).scalar_one()
+    return row.group_id, name
+
+
+def _exception_audit(row: FindingException, group_id: uuid.UUID) -> dict[str, Any]:
+    return {
+        "id": uuid.uuid4(),
+        "actor_user_id": None,
+        "group_id": group_id,
+        "action": "update",
+        "target_table": "finding_exceptions",
+        "target_id": str(row.id),
+        "request_id": AUDIT_REQUEST_ID,
+        "diff": {
+            "reason": "security_finding_exception_expired",
+            "status": EXPIRED_STATUS,
+            "expires_on": row.expires_on.isoformat(),
+            "closed_at": row.closed_at.isoformat() if row.closed_at else None,
+            "previous": {"status": EXCEPTION_ACTIVE_STATUS},
+        },
+    }
+
+
+def expire_one(
+    session: Session, exception_id: uuid.UUID, *, today: date, now: datetime
+) -> Expired | None:
+    """End one exception if it is still approved and due. The caller commits."""
+    head = session.execute(
+        select(X.project_id, X.check_type).where(X.id == exception_id)
+    ).one_or_none()
+    if head is None:
+        return None
+    if head[0] is not None and head[1] is not None:
+        _worker_lock(session, head[0], head[1])
+    row = session.execute(
+        select(X)
+        .where(X.id == exception_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one()
+    if row.status != EXCEPTION_ACTIVE_STATUS or row.expires_on >= today:
+        return None
+    row.status = EXPIRED_STATUS
+    row.closed_at = now
+    row.closed_by_user_id = None
+    session.flush()
+    group_id, name = _owner(session, row)
+    changes = apply_mod.refresh_exception(session, row, today=today, lock=_worker_lock)
+    audit = [
+        _exception_audit(row, group_id),
+        *(
+            {k: v for k, v in r.items() if k not in ("ip", "user_agent")}
+            for r in apply_mod.audit_rows(
+                changes,
+                groups=apply_mod.groups_of(session, {c.project_id for c in changes}),
+                actor_id=None,
+                request_id=AUDIT_REQUEST_ID,
+                cause="exception_expired",
+                exception_id=row.id,
+            )
+        ),
+    ]
+    session.execute(insert(AuditLog), audit)
+    from services.security_check_alerts import admins_sync
+
+    named = [p for p in (row.requested_by_user_id, row.approver_user_id) if p is not None]
+    active = set(
+        session.execute(
+            select(User.id).where(
+                User.id.in_(named),
+                User.is_active.is_(True),
+                User.is_service_account.is_(False),
+            )
+        ).scalars()
+    )
+    people = [*(p for p in named if p in active), *admins_sync(session, group_id)]
+    recipients = tuple(dict.fromkeys(people))
+    return Expired(
+        exception_id=row.id,
+        group_id=group_id,
+        project_id=row.project_id,
+        name=name,
+        expires_on=row.expires_on,
+        findings_changed=sum(1 for c in changes if c.previous == row.id),
+        recipients=recipients,
+    )
+
+
+__all__ = [
+    "AUDIT_REQUEST_ID",
+    "EXPIRED_STATUS",
+    "Expired",
+    "due_exception_ids",
+    "expire_one",
+]
