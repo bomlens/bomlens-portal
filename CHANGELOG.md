@@ -48,7 +48,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   the source in effect is recorded and only a Group Admin changes it; later
   scans, SBOM uploads or deleted scans no longer move it. `self_scan` needs a
   portal scan of the check (422 otherwise). The Group Admins get an in-app
-  notification of each change, and changes are limited per person by the new
+  notification of each change, and also when the first judgment records the
+  portal's own scan and so makes the uploads secondary. Changes are limited per person by the new
   `SECURITY_FINDING_MUTATION_RATE_LIMIT` (default `30/minute`).
 - A read API for security check findings, behind
   `SECURITY_FINDING_STATES_ENABLED` (404 while it is off):

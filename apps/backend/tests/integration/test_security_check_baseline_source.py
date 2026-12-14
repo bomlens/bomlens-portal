@@ -688,6 +688,8 @@ async def test_before_judging_the_automatic_rule_decides_on_every_read(
         row.baseline_source_reason,
         row.baseline_source_changed_by_user_id,
     ) == ("self_scan", "automatic", None, None)
+    # The admin guide: the cleared reason stays in the audit log.
+    assert any("back to the rule" in str(diff(r)) for r in listener_rows(project.id))
 
 
 # ---------------------------------------------------------------------------

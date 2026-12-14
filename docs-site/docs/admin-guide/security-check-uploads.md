@@ -268,6 +268,13 @@ from then on only a Group Admin changes it. A later scan, SBOM upload,
 deleted scan or retention cleanup leaves it as it is, so someone who can
 only run scans cannot make a check's uploads secondary.
 
+The recorded source reads `origin: automatic`, with the time of that first
+judgment as `changed_at` and no person or reason: a reason sent earlier with
+`null`, before the check was judged, is cleared then, and the audit log
+keeps it. When the recorded source is the portal's own scan, the uploads
+became secondary without anyone choosing it, so the Group Admins of the
+project get an in-app notification saying so.
+
 A Group Admin can pin the source of a check, or go back to the default:
 
 ```
