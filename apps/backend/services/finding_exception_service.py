@@ -361,6 +361,46 @@ async def apply_approval(
     )
 
 
+async def refresh_restored_project(
+    session: AsyncSession, project_id: uuid.UUID, *, actor_id: uuid.UUID | None
+) -> int:
+    """Record the exceptions that cover a restored project's findings now.
+
+    For the path that brings a project back from the archive, inside its
+    transaction and before it commits: archived findings record nothing
+    (N6), so without this they would stay uncovered until the next upload or
+    exception change. Takes each gate's judgment lock in sorted order inside
+    one deadline; a lock that does not come in time raises
+    :class:`LockBudgetSpent` or a lock timeout for the caller to answer 503.
+    Writes one audit row per changed finding. Nothing while
+    ``SECURITY_FINDING_STATES_ENABLED`` is off.
+    """
+    if not security_finding_states_enabled():
+        return 0
+    deadline = _deadline()
+    ctx = get_audit_context()
+
+    def run(sync: Session) -> int:
+        changes = apply_mod.refresh_project(
+            sync, project_id, today=utc_today(), lock=deadline_locker(deadline)
+        )
+        rows = apply_mod.audit_rows(
+            changes,
+            groups=apply_mod.groups_of(sync, {project_id}),
+            actor_id=actor_id,
+            request_id=ctx.get("request_id"),
+            ip=ctx.get("ip"),
+            user_agent=ctx.get("user_agent"),
+            cause="project_restored",
+            exception_id=None,
+        )
+        if rows:
+            sync.execute(insert(AuditLog), rows)
+        return len(changes)
+
+    return await session.run_sync(run)
+
+
 def approval_expiry_problem(exception: FindingException) -> str | None:
     """Why an exception may not be approved under today's cap, or None.
 
@@ -1047,6 +1087,7 @@ __all__ = [
     "get_project_exception",
     "list_group_exceptions",
     "list_project_exceptions",
+    "refresh_restored_project",
     "revoke_group_exception",
     "revoke_project_exception",
     "utc_today",

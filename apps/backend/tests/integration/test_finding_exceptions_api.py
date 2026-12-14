@@ -1576,3 +1576,46 @@ async def test_a_raced_request_whose_winner_is_gone_still_answers_409(
     assert raced.json()["reason"] == "exception_exists"
     assert "exception_id" not in raced.json()
 
+
+async def test_a_restored_project_records_the_exceptions_that_cover_it(client, states_on) -> None:
+    """Note-3: archived, a group rule skipped it; restored, the restore hook
+    records the rule at once, with one audit row per finding."""
+    from models import Project
+    from services.finding_exception_service import refresh_restored_project
+
+    scene = await _seed(client)
+    await _set(client, Project, scene.child_project_id, archived_at=datetime.now(tz=UTC))
+    opened = await client.post(
+        _group_route(scene.group_id),
+        headers=_auth(scene.admin),
+        json=_body(check_type="sast", rule_id="r1"),
+    )
+    rule = opened.json()
+    assert (await _decide(client, scene.admin2, rule["approval_id"])).status_code == 200
+    assert (await _recorded(client, scene))["child_r1"] is None
+
+    async with _factory(client)() as s:
+        await s.execute(
+            sa.update(Project).where(Project.id == scene.child_project_id).values(archived_at=None)
+        )
+        changed = await refresh_restored_project(s, scene.child_project_id, actor_id=scene.admin.id)
+        await s.commit()
+    assert changed == 1
+    assert (await _recorded(client, scene))["child_r1"] == uuid.UUID(rule["id"])
+    from models import AuditLog
+
+    async with _factory(client)() as s:
+        rows = (
+            (
+                await s.execute(
+                    sa.select(AuditLog).where(
+                        AuditLog.target_table == "security_findings",
+                        AuditLog.target_id == str(scene.findings["child_r1"]),
+                        AuditLog.diff["cause"].astext == "project_restored",
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert [r.actor_user_id for r in rows] == [scene.admin.id]

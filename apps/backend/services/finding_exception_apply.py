@@ -293,6 +293,27 @@ def pairs_reached(session: Session, exception: FindingException) -> list[tuple[u
     )
 
 
+def project_pairs(session: Session, project_id: uuid.UUID) -> list[tuple[uuid.UUID, str]]:
+    """Every gate of one project, in lock order: what a restore recomputes."""
+    return [(project_id, check_type) for check_type in sorted(CHECK_TYPE_VALUES)]
+
+
+def refresh_project(
+    session: Session, project_id: uuid.UUID, *, today: date, lock: PairLocker
+) -> list[ExceptionChange]:
+    """Recompute every gate of a project, each under its lock, in sorted order.
+
+    For a project restored from the archive: its findings recorded nothing
+    while it was archived, and the exceptions that cover them now are
+    recorded at once rather than at the next upload or exception change.
+    """
+    changes: list[ExceptionChange] = []
+    for pair_project, check_type in project_pairs(session, project_id):
+        lock(session, pair_project, check_type)
+        changes.extend(recompute_pair(session, pair_project, check_type, today=today))
+    return changes
+
+
 def refresh_exception(
     session: Session,
     exception: FindingException,
@@ -397,6 +418,8 @@ __all__ = [
     "pairs_in_scope",
     "pairs_reached",
     "pairs_recording",
+    "project_pairs",
     "recompute_pair",
     "refresh_exception",
+    "refresh_project",
 ]

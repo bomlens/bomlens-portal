@@ -109,8 +109,8 @@ its last day, and `sla_paused` whether it stops the remediation clock. Once
 the exception's last day has passed, all of these read as if no exception
 covered the finding, also before the daily task ends it, and `excepted`
 filters the same way. The findings of an archived project record no
-exception; they record them again after the next change of an exception or
-the next upload once the project is restored.
+exception. When the project is restored, the exceptions that cover its
+findings then are recorded as part of the restore.
 
 A finding's `status` is null when it is outside the workflow: no baseline run
 has seen it (`pr_only` is `true`), it is an SCA or container upload of the
