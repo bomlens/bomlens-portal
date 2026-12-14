@@ -76,6 +76,7 @@ None of the three new kinds is reachable while
 
 from __future__ import annotations
 
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -134,6 +135,8 @@ log = structlog.get_logger("services.finding_approval")
 
 #: Postgres SQLSTATE for ``lock_timeout`` expiring.
 _LOCK_NOT_AVAILABLE = "55P03"
+#: ``lock_not_available`` and ``deadlock_detected``.
+_BUSY_SQLSTATES = frozenset({_LOCK_NOT_AVAILABLE, "40P01"})
 
 #: ``finding_exceptions.reject_reason`` is ``varchar(2000)``. The whole note
 #: stays on the approval row's ``decision_note``.
@@ -789,12 +792,22 @@ async def _lock(session: AsyncSession, scope: SubjectScope, model: type[Any]) ->
     ``lock_timeout`` is set first and bounds every lock taken after it in the
     transaction, the row locks included. A path-pattern exception may span
     gates and a group rule spans projects, so they have no single key; only
-    their own row is locked. Applying them to findings (2a-11) takes the lock
-    of each pair it writes.
+    their own row would be locked; since 2a-11 an exception takes the
+    judgment lock of every pair it reaches first, in sorted order, so the row
+    and the project row are never held while waiting for a judgment lock.
     """
     timeout = security_finding_api_lock_timeout_seconds()
     await session.execute(select(func.set_config("lock_timeout", f"{timeout * 1000}ms", True)))
-    if scope.project_id is not None and scope.check_type is not None:
+    if model is FindingException:
+        # Every pair the exception reaches, sorted, before any row: the order
+        # of the ingest and of a baseline source change (2a-11, S2).
+        from services.finding_exception_service import LockBudgetSpent, lock_pairs_first
+
+        try:
+            await lock_pairs_first(session, scope.subject_id, time.monotonic() + timeout)
+        except LockBudgetSpent as exc:
+            raise ApprovalSubjectBusy("an upload is being judged; try again shortly") from exc
+    elif scope.project_id is not None and scope.check_type is not None:
         await acquire_judgment_lock_async(
             session, scope.project_id, scope.check_type, timeout_seconds=timeout
         )
@@ -859,8 +872,10 @@ _ARCHIVED = "the project is archived; its findings and holds do not change"
 
 
 def _is_lock_timeout(exc: DBAPIError) -> bool:
+    """A lock wait that ran out, or a deadlock PostgreSQL broke by failing
+    this transaction: both answer 503 ``subject_busy``."""
     orig = getattr(exc, "orig", None)
-    return getattr(orig, "sqlstate", None) == _LOCK_NOT_AVAILABLE
+    return getattr(orig, "sqlstate", None) in _BUSY_SQLSTATES
 
 
 async def request_approval(
