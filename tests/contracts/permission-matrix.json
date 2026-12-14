@@ -1265,6 +1265,16 @@
     },
     {
       "method": "GET",
+      "path": "/v1/projects/{project_id}/security-checks/{check_type}/baseline-source",
+      "gate": "role>=viewer"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/projects/{project_id}/security-checks/{check_type}/baseline-source",
+      "gate": "role>=group_admin"
+    },
+    {
+      "method": "GET",
       "path": "/v1/api-keys/{api_key_id}/upload-rejections",
       "gate": "role>=developer"
     }

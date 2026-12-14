@@ -19,6 +19,8 @@ Three entry points:
 * :func:`judge_secret_run`: secret findings, for any completed run (R4).
 * :func:`sweep_retired_units`: the daily or manual retirement (R2), with
   :func:`units_due_for_retirement` to pick the units.
+* :func:`judge_source_switch`: the SARIF findings of an SCA or container gate
+  becoming its baseline source again (D1-3, unit 2a-13).
 
 What the model leaves open and this module decides is written next to the
 code that decides it, and summarized in the PR.
@@ -73,6 +75,9 @@ TRANSITION_REOPEN = "reopen"
 TRANSITION_CLOSED_RESOLVED = "closed_resolved"
 #: A person closed it, it had resolved, and it is back: count only.
 TRANSITION_CLOSED_REOPEN = "closed_reopen"
+#: A change of the gate's baseline source made it the baseline (D1-3): status
+#: ``new``, the SLA from the switch.
+TRANSITION_SOURCE_SWITCH = "source_switch"
 #: Kinds that record a resolution: fresh ``resolved_at`` and context.
 RESOLVING_KINDS: tuple[str, ...] = (TRANSITION_FIXED, TRANSITION_CLOSED_RESOLVED)
 #: Kinds that undo a resolution: ``resolved_at`` and context become NULL.
@@ -137,6 +142,9 @@ class TargetState:
     #: ``received_at`` of the run that opened the hold (``hold_id``'s run).
     #: A tool-version hold that later resolves records this time.
     hold_run_received_at: datetime | None = None
+    #: ``received_at`` of the run that set the state (``evidence_run_id``),
+    #: None once retention removed it. Only :func:`judge_source_switch` reads it.
+    evidence_received_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -149,6 +157,8 @@ class FindingRow:
     status: str | None
     first_seen_at: datetime
     first_detected_at: datetime | None = None
+    #: First receipt of a current baseline run that showed it (R3).
+    first_seen_baseline_at: datetime | None = None
     sla_started_at: datetime | None = None
     resolved_at: datetime | None = None
     resolution_context: str | None = None
@@ -211,7 +221,7 @@ class FindingTransition:
 
     * :data:`RESOLVING_KINDS` set ``resolved_at`` to the resolving run's time
       and a ``resolution_context``, both fresh, never the earlier values.
-    * :data:`REOPENING_KINDS` and ``new`` clear both.
+    * :data:`REOPENING_KINDS`, ``new`` and ``source_switch`` clear both.
     """
 
     finding_id: uuid.UUID
@@ -227,7 +237,7 @@ class FindingTransition:
         if self.kind in RESOLVING_KINDS:
             if self.resolved_at is None or self.resolution_context is None:
                 raise ValueError(f"{self.kind} needs resolved_at and resolution_context")
-        elif self.kind in (*REOPENING_KINDS, TRANSITION_NEW):
+        elif self.kind in (*REOPENING_KINDS, TRANSITION_NEW, TRANSITION_SOURCE_SWITCH):
             if self.resolved_at is not None or self.resolution_context is not None:
                 raise ValueError(f"{self.kind} must clear resolved_at and resolution_context")
         else:
@@ -616,6 +626,10 @@ def _unit_transitions(
     return _supersede(transitions, findings)
 
 
+#: Transitions that open a finding without a status, for D2-8.
+_OPENING_KINDS = frozenset({TRANSITION_NEW, TRANSITION_SOURCE_SWITCH})
+
+
 def _supersede(
     transitions: list[FindingTransition], findings: Mapping[uuid.UUID, FindingRow]
 ) -> list[FindingTransition]:
@@ -624,7 +638,8 @@ def _supersede(
     A new SCA or container finding with the same version-less package and
     vulnerability id as one this run moved to ``fixed`` starts its SLA where
     the old one did, and the old resolution is ``superseded`` (left out of
-    mean time to remediate).
+    mean time to remediate). A baseline source switch applies it the same
+    way to the findings it opens and resolves.
     """
     resolved_by_key: dict[tuple[str, str, str], list[FindingRow]] = defaultdict(list)
     for item in transitions:
@@ -639,7 +654,7 @@ def _supersede(
     superseded: set[uuid.UUID] = set()
     inherited: dict[uuid.UUID, datetime] = {}
     for item in transitions:
-        if item.kind != TRANSITION_NEW:
+        if item.kind not in _OPENING_KINDS:
             continue
         key = _supersede_key(findings[item.finding_id])
         olds = resolved_by_key.get(key) if key is not None else None
@@ -793,6 +808,106 @@ def sweep_retired_units(
     return RetirementSweep(tuple(changes), tuple(holds))
 
 
+# ---------------------------------------------------------------------------
+# Baseline source switch (D1-3, unit 2a-13)
+# ---------------------------------------------------------------------------
+
+
+def judge_source_switch(
+    *,
+    findings: Mapping[uuid.UUID, FindingRow],
+    targets: Sequence[TargetState],
+    switched_at: datetime,
+) -> list[FindingTransition]:
+    """The gate's SARIF findings, secondary until now, become its baseline.
+
+    While they were secondary the runs kept their targets (R14) but wrote no
+    status, so the targets say where each finding stands now:
+
+    * A finding without a status that some unit shows (``present``) or holds
+      opens ``new``. ``first_detected_at`` is its first baseline observation;
+      the SLA starts at the switch (D1-3), not earlier.
+    * A finding without a status whose targets are all ``absent``, or that
+      has no target (pull request observation), stays without one: it went
+      away while it was secondary, and nothing is left to track.
+    * A finding that kept the status of an earlier period as the baseline
+      (the status is never cleared, R14 only stops writing it) catches up:
+      open and absent everywhere is ``fixed``, ``fixed`` and shown again
+      reopens, and a person's verdict records only the resolution or the
+      count, as in a run (R10). A resolution takes the latest receipt among
+      the runs that made its targets absent, or the switch when retention
+      removed them all, with the ``general`` context: the units only turn
+      ``absent`` past the rules listing and drop checks. The SLA start is
+      kept.
+
+    D2-8 applies as in a run (:func:`_supersede`): a finding this switch
+    opens takes the SLA start of one of the same version-less package and
+    vulnerability that it resolves, and that resolution is ``superseded``.
+
+    Secrets are never secondary and are left out.
+    """
+    by_finding: dict[uuid.UUID, list[TargetState]] = defaultdict(list)
+    for target in targets:
+        by_finding[target.finding_id].append(target)
+
+    transitions: list[FindingTransition] = []
+    for finding_id in sorted(findings):
+        row = findings[finding_id]
+        if row.is_secret:
+            continue
+        states = by_finding.get(finding_id, [])
+        shown = any(t.state == STATE_PRESENT for t in states)
+        held = any(t.state == STATE_HELD for t in states)
+        gone = bool(states) and all(t.state == STATE_ABSENT for t in states)
+        if row.status is None:
+            if not (shown or held):
+                continue
+            detected = row.first_seen_baseline_at or row.first_seen_at
+            transitions.append(
+                FindingTransition(
+                    finding_id=row.id,
+                    kind=TRANSITION_SOURCE_SWITCH,
+                    status=INITIAL_STATUS,
+                    first_detected_at=detected,
+                    sla_started_at=max(detected, switched_at),
+                    resolved_at=None,
+                    resolution_context=None,
+                    reopened_count=row.reopened_count,
+                )
+            )
+            continue
+        resolved_at = max(
+            (t.evidence_received_at for t in states if t.evidence_received_at is not None),
+            default=switched_at,
+        )
+        kind: str | None = None
+        status: str | None = None
+        if gone and row.status in AUTO_RESOLVABLE_STATUSES:
+            kind, status = TRANSITION_FIXED, RESOLVED_STATUS
+        elif gone and row.status in HUMAN_CLOSED_STATUSES and row.resolved_at is None:
+            kind = TRANSITION_CLOSED_RESOLVED
+        elif shown and row.status == RESOLVED_STATUS:
+            kind, status = TRANSITION_REOPEN, INITIAL_STATUS
+        elif shown and row.status in HUMAN_CLOSED_STATUSES and row.resolved_at is not None:
+            kind = TRANSITION_CLOSED_REOPEN
+        if kind is None:
+            continue
+        resolving = kind in RESOLVING_KINDS
+        transitions.append(
+            FindingTransition(
+                finding_id=row.id,
+                kind=kind,
+                status=status,
+                first_detected_at=row.first_detected_at,
+                sla_started_at=row.sla_started_at,
+                resolved_at=resolved_at if resolving else None,
+                resolution_context=CONTEXT_GENERAL if resolving else None,
+                reopened_count=row.reopened_count + (0 if resolving else 1),
+            )
+        )
+    return _supersede(transitions, findings)
+
+
 __all__ = [
     "CONTEXT_GENERAL",
     "CONTEXT_SUPERSEDED",
@@ -814,6 +929,7 @@ __all__ = [
     "TRANSITION_FIXED",
     "TRANSITION_NEW",
     "TRANSITION_REOPEN",
+    "TRANSITION_SOURCE_SWITCH",
     "DropHoldThresholds",
     "FindingRow",
     "FindingTransition",
@@ -830,6 +946,7 @@ __all__ = [
     "becomes_current",
     "judge_unit_run",
     "judge_secret_run",
+    "judge_source_switch",
     "rules_listing_hold",
     "sweep_retired_units",
     "units_due_for_retirement",

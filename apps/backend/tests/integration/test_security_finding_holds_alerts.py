@@ -456,6 +456,59 @@ def test_a_hold_of_secondary_source_findings_is_not_reported(world, monkeypatch)
     assert held_alerts(admin) == []
 
 
+@pytest.mark.parametrize("pinned", [None, "self_scan", "sarif_upload"])
+def test_a_gate_that_became_secondary_keeps_its_holds_unreported(
+    world, monkeypatch, pinned
+) -> None:
+    """R14 after a source switch (2a-13): the findings kept the state they
+    had as the baseline, so the status no longer tells them apart. A pinned
+    portal source silences the gate. A record of the portal's own scan
+    arriving after judging started does not: the source in effect was
+    recorded then (``None``), and SARIF pinned keeps it too."""
+    from models import ProjectSecurityCheckSetting
+
+    project, admin, _ = world
+    grype = read(fx.GRYPE_CVE)
+    upload(project.id, grype, gate="sca", hours=0)
+    monkeypatch.setenv("SECURITY_CHECK_DROP_HOLD_MIN", "3")
+    monkeypatch.setenv("SECURITY_CHECK_DROP_HOLD_RATIO", "0.1")
+    upload(project.id, variant(fx.GRYPE_CVE, drop_results(lambda r: False)), gate="sca", hours=1)
+    [hold] = holds_of(project.id)
+    assert hold.reason == "drop"
+    assert {f.status for f in findings_of(project.id)} == {"new"}
+    with sync_session_scope() as session:
+        session.add(
+            SecurityCheckRun(
+                project_id=project.id,
+                check_type="sca",
+                source="self_scan",
+                processing_status="completed",
+                baseline_eligible=False,
+                baseline_ineligible_reasons=["self_scan"],
+            )
+        )
+        if pinned is not None:
+            # The row the first upload recorded when judging started.
+            pinning = session.execute(
+                update(ProjectSecurityCheckSetting)
+                .where(
+                    ProjectSecurityCheckSetting.project_id == project.id,
+                    ProjectSecurityCheckSetting.check_type == "sca",
+                )
+                .values(
+                    baseline_source=pinned,
+                    baseline_source_origin="pinned",
+                    baseline_source_reason="test",
+                    baseline_source_changed_at=datetime.now(tz=UTC),
+                )
+            )
+            assert pinning.rowcount == 1
+        session.commit()
+
+    run_alerts()
+    assert len(held_alerts(admin)) == (0 if pinned == "self_scan" else 1)
+
+
 def test_every_held_target_kind_is_reported(world, monkeypatch) -> None:
     """The four automatic hold reasons each reach the admin."""
     project, admin, _ = world

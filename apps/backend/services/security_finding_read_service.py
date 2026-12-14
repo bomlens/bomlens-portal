@@ -9,7 +9,12 @@ finds nothing.
 
 Each read runs a fixed number of statements whatever the page size or the
 number of findings, targets and occurrences: the list is one statement plus one
-for the baseline key signal, the detail three, the run changes at most four.
+for the baseline key signal and one for the baseline source of the SCA and
+container checks, the detail four, the run changes at most four.
+
+The SCA and container checks have two sources (contract 10, D1-3): only the
+baseline source is listed unless the caller asks for the secondary one
+(``include_secondary``), and every finding says which of the two it is.
 ``tests/integration/test_security_findings_read_api.py`` counts them.
 
 Nothing here returns a stored value a secret could hide in: ``raw_inputs`` and
@@ -63,6 +68,7 @@ from models import (
 from models.scan import VULN_SEVERITY_VALUES
 from models.security_check_vocab import CHECK_TYPE_VALUES
 from schemas.security_finding_read import (
+    BaselineSourceSummary,
     FindingChangeItem,
     FindingOccurrence,
     FindingUnitState,
@@ -72,6 +78,7 @@ from schemas.security_finding_read import (
     SecurityFindingPage,
 )
 from services.scan_service import normalize_ref
+from services.security_check_baseline_source import GateSource, gate_sources
 from services.security_check_project_errors import (
     FindingNotInProject,
     InvalidCursor,
@@ -210,7 +217,9 @@ class _Extras:
     hold_reasons: Sequence[str] | None
 
 
-def _item_fields(row: SecurityFinding, extras: _Extras) -> dict[str, Any]:
+def _item_fields(
+    row: SecurityFinding, extras: _Extras, secondary_gates: frozenset[str]
+) -> dict[str, Any]:
     secret = is_secret(row)
     return {
         "id": row.id,
@@ -252,7 +261,13 @@ def _item_fields(row: SecurityFinding, extras: _Extras) -> dict[str, Any]:
         ),
         "active_exception_id": row.active_exception_id,
         "revocation_confirmed_at": row.revocation_confirmed_at,
+        "secondary_source": row.check_type in secondary_gates and not secret,
+        "source_switched_at": row.source_switched_at,
     }
+
+
+def _secondary(sources: list[GateSource]) -> frozenset[str]:
+    return frozenset(g.check_type for g in sources if g.secondary)
 
 
 def _finding_select() -> tuple[Any, Any]:
@@ -300,6 +315,8 @@ class FindingFilters:
     ref: str | None = None
     held: bool | None = None
     hold_reasons: Sequence[str] = ()
+    #: List the findings of a check whose uploads are the secondary source.
+    include_secondary: bool = False
 
 
 def _held_in(project_id: uuid.UUID, reasons: Sequence[str] = ()) -> ColumnElement[bool]:
@@ -310,9 +327,16 @@ def _held_in(project_id: uuid.UUID, reasons: Sequence[str] = ()) -> ColumnElemen
 
 
 def _conditions(
-    project_id: uuid.UUID, actor: CurrentUser, filters: FindingFilters
+    project_id: uuid.UUID,
+    actor: CurrentUser,
+    filters: FindingFilters,
+    secondary_gates: frozenset[str] = frozenset(),
 ) -> list[ColumnElement[bool]]:
     where: list[ColumnElement[bool]] = [F.project_id == project_id]
+    if secondary_gates and not filters.include_secondary:
+        # Folded away (contract 10). A secret is never secondary; the SCA and
+        # container checks classify none as one today, but the rule says so.
+        where.append(or_(F.check_type.notin_(sorted(secondary_gates)), F.secret_category.is_(True)))
     if filters.check_types:
         where.append(F.check_type.in_(list(filters.check_types)))
     if filters.statuses:
@@ -401,7 +425,9 @@ async def list_findings(
     limit: int = LIST_LIMIT_DEFAULT,
     cursor: str | None = None,
 ) -> SecurityFindingPage:
-    where = _conditions(project_id, actor, filters)
+    sources = await gate_sources(session, project_id)
+    secondary = _secondary(sources)
+    where = _conditions(project_id, actor, filters, secondary)
     keys = _sort_keys(sort)
     if cursor is not None:
         bound = decode_cursor(sort, cursor)
@@ -417,9 +443,18 @@ async def list_findings(
     page = rows[:limit]
     next_cursor = encode_cursor(sort, page[-1][0]) if len(rows) > limit else None
     return SecurityFindingPage(
-        items=[SecurityFindingItem(**_item_fields(r[0], _extras(r))) for r in page],
+        items=[SecurityFindingItem(**_item_fields(r[0], _extras(r), secondary)) for r in page],
         next_cursor=next_cursor,
         baseline_key_missing_check_types=await _baseline_key_missing(session, project_id),
+        baseline_sources=[
+            BaselineSourceSummary(
+                check_type=g.check_type,
+                baseline_source=g.baseline_source,
+                configured_source=g.configured_source,
+                secondary_total=g.secondary_total,
+            )
+            for g in sources
+        ],
     )
 
 
@@ -526,12 +561,17 @@ async def finding_detail(
     if found is None:
         raise FindingNotInProject()
     row: SecurityFinding = found[0]
+    sources: dict[str, GateSource] = {
+        g.check_type: g for g in await gate_sources(session, project_id)
+    }
     units = await _units_of(session, project_id, finding_id)
     occurrences, total = await _occurrences_of(
         session, project_id, finding_id, secret=is_secret(row)
     )
+    gate = sources.get(row.check_type)
     return SecurityFindingDetail(
-        **_item_fields(row, _extras(found)),
+        **_item_fields(row, _extras(found), _secondary(list(sources.values()))),
+        gate_baseline_source=gate.baseline_source if gate is not None else None,
         first_seen_run_id=row.first_seen_run_id,
         last_seen_run_id=row.last_seen_run_id,
         first_seen_baseline_at=row.first_seen_baseline_at,

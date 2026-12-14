@@ -14,8 +14,9 @@
   again every seven days while any stays open, counted on the holds
   (``last_alerted_at``, which the task sets once the alerts are queued).
   Only while ``SECURITY_FINDING_STATES_ENABLED`` is on, and only for held
-  findings that have a state: a hold of secondary-source findings alone is
-  not reported (R14).
+  findings that have a state, of a gate whose uploads are not the secondary
+  source: a hold of secondary-source findings alone is not reported (R14),
+  also when they kept a state from before a baseline source switch.
 
 Except for holds, whether a person has been told is read from their inbox, so
 a person who becomes an admin later is told too. Archived projects are
@@ -49,6 +50,7 @@ from models import (
 from models.auth import Group
 from services.group_service import effective_role_at
 from services.security_check_access import key_meets_baseline_conditions
+from services.security_check_baseline_source import secondary_condition
 from services.security_check_units import (
     NEW_UNITS_WINDOW_DAYS,
     unit_counts_statement,
@@ -81,6 +83,31 @@ class Alert:
     params: dict[str, Any]
 
 
+def _memberships_statement(team_id: uuid.UUID, path: list[uuid.UUID]) -> Any:
+    return (
+        select(Membership.user_id, Membership.team_id, Membership.role)
+        .join(User, User.id == Membership.user_id)
+        .where(
+            Membership.team_id.in_([team_id, *path]),
+            User.is_active.is_(True),
+            User.is_service_account.is_(False),
+        )
+    )
+
+
+def _group_admins(
+    rows: Any, path: list[uuid.UUID], team_id: uuid.UUID
+) -> list[uuid.UUID]:
+    roles: dict[uuid.UUID, dict[uuid.UUID, str]] = {}
+    for user_id, group_id, role in rows:
+        roles.setdefault(user_id, {})[group_id] = role
+    return [
+        user_id
+        for user_id, direct in roles.items()
+        if effective_role_at(direct, path, team_id) == "group_admin"
+    ]
+
+
 async def _admins(session: AsyncSession, team_id: uuid.UUID) -> list[uuid.UUID]:
     """People whose role at the project's group is group admin. The nearest
     membership decides, so a demotion in the group overrides a parent's role."""
@@ -90,23 +117,20 @@ async def _admins(session: AsyncSession, team_id: uuid.UUID) -> list[uuid.UUID]:
             await session.execute(select(Group.path).where(Group.id == team_id))
         ).scalar_one_or_none()
         path = list(found or [])
-    rows = await session.execute(
-        select(Membership.user_id, Membership.team_id, Membership.role)
-        .join(User, User.id == Membership.user_id)
-        .where(
-            Membership.team_id.in_([team_id, *path]),
-            User.is_active.is_(True),
-            User.is_service_account.is_(False),
-        )
-    )
-    roles: dict[uuid.UUID, dict[uuid.UUID, str]] = {}
-    for user_id, group_id, role in rows:
-        roles.setdefault(user_id, {})[group_id] = role
-    return [
-        user_id
-        for user_id, direct in roles.items()
-        if effective_role_at(direct, path, team_id) == "group_admin"
-    ]
+    rows = await session.execute(_memberships_statement(team_id, path))
+    return _group_admins(rows, path, team_id)
+
+
+def admins_sync(session: Session, team_id: uuid.UUID) -> list[uuid.UUID]:
+    """:func:`_admins` on a sync session, for the workers."""
+    path: list[uuid.UUID] = []
+    if group_cascade_enabled():
+        found = session.execute(
+            select(Group.path).where(Group.id == team_id)
+        ).scalar_one_or_none()
+        path = list(found or [])
+    rows = session.execute(_memberships_statement(team_id, path))
+    return _group_admins(rows, path, team_id)
 
 
 async def _told(
@@ -296,7 +320,15 @@ async def _hold_alerts(session: AsyncSession, now: datetime) -> list[Alert]:
             .join(target, and_(target.hold_id == hold.id, target.state == "held"))
             .join(finding, and_(finding.id == target.finding_id, finding.status.is_not(None)))
             .join(Project, Project.id == hold.project_id)
-            .where(hold.status == "open", Project.archived_at.is_(None), ~_alerted_recently(now))
+            .where(
+                hold.status == "open",
+                Project.archived_at.is_(None),
+                ~_alerted_recently(now),
+                # R14: a finding of a gate whose uploads are the secondary
+                # source keeps the state it had before the switch (2a-13),
+                # so the status alone does not leave it out.
+                ~secondary_condition(hold.project_id, hold.check_type),
+            )
             .group_by(hold.project_id, hold.check_type)
             .order_by(hold.project_id, hold.check_type)
         )
@@ -378,6 +410,7 @@ __all__ = [
     "MANY_TARGETS",
     "MESSAGE_KEYS",
     "Alert",
+    "admins_sync",
     "due_alerts",
     "mark_holds_alerted",
 ]

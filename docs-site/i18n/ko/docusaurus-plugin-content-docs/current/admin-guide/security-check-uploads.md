@@ -249,6 +249,81 @@ docker-compose exec backend python -m scripts.backfill_self_scan_runs
 kubectl exec deploy/<release>-backend -- python -m scripts.backfill_self_scan_runs
 ```
 
+## SCA와 컨테이너의 기준 출처 {#baseline-source}
+
+`sca`와 `container` 검사는 출처가 둘일 수 있습니다. 포털 자체 스캔과 SARIF
+업로드입니다. 같은 CVE가 두 번 보이지 않도록 둘 중 하나를 기준 출처로, 다른
+하나를 보조 출처로 둡니다. 결과 목록에 결과를 더하는 쪽은 SARIF 업로드뿐이라
+이 설정은 SARIF 결과를 어떻게 다룰지를 정합니다. 포털 자체 스캔이 기준 출처인
+동안 SARIF 결과에는 상태가 붙지 않고, 목록은 요청하지 않으면 이 결과를 보여
+주지 않습니다([보안 결과 API](../reference/security-findings-api.md#baseline-source)
+참고).
+
+기본값으로는 프로젝트에 그 검사의 포털 자체 스캔(성공한 스캔이나 스캔이 남긴
+기록)이 하나라도 있으면 오래된 것이라도 포털 자체 스캔이 기준 출처입니다. 그
+전에는 SARIF 업로드가 기준 출처입니다. 시간이 지났다는 이유만으로 바뀌지는
+않습니다.
+
+기본값은 검사 결과를 처음 판정하기 전까지만 따릅니다. 새 검사의 첫 업로드나,
+업로드가 이미 있던 검사의 첫 상태 계산이 그 시점입니다. 그때 적용 중인 출처를
+기록하고, 그 뒤로는 그룹 관리자만 바꿀 수 있습니다. 나중에 스캔을 실행하거나
+SBOM을 올리거나 스캔을 지우거나 보존 기간 정리가 돌아도 그대로이므로, 스캔만
+실행할 수 있는 사람이 검사의 업로드를 보조 출처로 만들 수 없습니다.
+
+이렇게 기록한 출처는 `origin`이 `automatic`이고, `changed_at`은 첫 판정 시각이며,
+바꾼 사람과 사유는 비어 있습니다. 검사를 판정하기 전에 `null`과 함께 보낸
+사유가 있었다면 이때 지워지고, 그 사유는 감사 로그에 남습니다. 기록한 출처가
+포털 자체 스캔이면 누구도 고르지 않았는데 업로드가 보조 출처가 된 것이므로,
+프로젝트의 그룹 관리자에게 그 사실을 앱 내 알림으로 알립니다.
+
+그룹 관리자는 검사의 기준 출처를 고정하거나 기본값으로 되돌릴 수 있습니다.
+
+```
+GET /v1/projects/{project_id}/security-checks/{check_type}/baseline-source
+PUT /v1/projects/{project_id}/security-checks/{check_type}/baseline-source
+{"baseline_source": "sarif_upload", "reason": "the team triages grype results in CI"}
+```
+
+`baseline_source`는 `sarif_upload`, `self_scan`, 기본값을 뜻하는 `null` 중
+하나입니다. 사유는 필수입니다. 조회에는 Viewer 역할이, 변경에는 Group Admin
+역할이 필요합니다. 변경은 누가 왜 바꿨는지와 함께 감사 로그에 남습니다.
+`self_scan`은 포털이 그 검사를 스캔한 적이 있어야 합니다. 스캔한 적이 없으면
+그 검사에 보이는 결과가 하나도 없게 되므로 문제 유형
+`security-check-baseline-source-no-self-scan`과 함께 422로 응답합니다. 이미 판정 중인 검사에 `null`을 보내면 그 순간 기본값이 정하는
+출처를 기록하고, 다음 변경 전까지 유지합니다. 조회 결과의 `origin`은 그룹
+관리자가 고른 출처면 `pinned`, 기록된 기본값이면 `automatic`, 아직 기본값이
+정하는 중이면 `null`입니다. 같은 출처를 다른 사유로 보내면 사유만 바뀝니다.
+
+적용 중인 출처가 바뀌면 프로젝트의 그룹 관리자에게 앱 내 알림이 갑니다. 변경은
+사람마다 `SECURITY_FINDING_MUTATION_RATE_LIMIT`(기본값 분당 30회)까지
+허용합니다. 이 한도는 모든 프로젝트와 검사에 걸쳐 결과의 상태·담당자 변경, 그
+승인과 함께 쓰며, 넘으면 `Retry-After`와 함께 429로 응답합니다.
+
+SARIF 업로드를 기준 출처로 바꾸면 그 결과가 바로 워크플로에 들어옵니다. 검사
+대상이 아직 보여 주는 결과는 `new`가 되고 `source_switched_at`이 표시되며,
+SLA는 처음 탐지한 때가 아니라 전환한 때부터 셉니다. 같은 패키지의 새 버전에서
+나온 결과이고 같은 취약점의 이전 버전 결과가 이번 전환으로 해결되면, 실행할 때와
+마찬가지로 이전 결과의 SLA 시작 시각을 이어받고 이전 결과는 대체됨으로
+표시합니다. 예전에 기준 출처였던
+기간의 상태가 남아 있는 결과는 그 상태를 유지하고, 그사이 실행이 본 내용에
+맞춰 갱신됩니다. 모든 검사 대상에서 사라졌으면 해결로, 해결된 결과가 다시
+나타났으면 재발로 기록합니다.
+포털 자체 스캔을 기준 출처로 바꾸면 아무것도 다시 쓰지 않습니다. SARIF 결과는
+상태를 그대로 유지하고, 그 뒤로는 실행이 상태를 바꾸지 않으며 보류 경고에서도
+빠집니다. 포털 자체 스캔의 취약점 결과는 어느 방향으로 바꿔도 달라지지 않습니다.
+`SECURITY_FINDING_STATES_ENABLED`가 꺼져 있으면 설정만 저장합니다.
+
+같은 검사의 업로드를 처리하는 중이면 변경은 처리가 끝나기를 기다립니다. 10초가
+넘으면 `Retry-After`와 함께 503으로 응답합니다. 보관 처리된 프로젝트는 409로
+거절합니다. 이 설정은 `sca`와 `container`에만 있고 다른 검사는 문제 유형
+`security-check-baseline-source-not-applicable`과 함께 422로 응답합니다.
+
+<!-- docs-uat: id=security-check-baseline-source-422 kind=api auth=admin url=/v1/projects/${PROJECT_ID}/security-checks/sast/baseline-source expect=status:422 tier=nightly -->
+- `sast`처럼 출처가 하나인 검사의 설정을 조회하면 422로 응답합니다.
+
+<!-- docs-uat: id=security-check-baseline-source-body-422 kind=api method=PUT auth=admin url=/v1/projects/${PROJECT_ID}/security-checks/sca/baseline-source expect=status:422 tier=nightly -->
+- 본문 없이 변경을 요청하면 422로 거절합니다.
+
 ## 보존 기간 {#retention}
 
 정리 작업은 `worker-security-check`에서 6시간마다 실행합니다.

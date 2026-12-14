@@ -79,7 +79,9 @@ from models import (
 )
 from models.security_finding_vocab import INITIAL_STATUS, RESOLVED_STATUS
 from services import security_finding_judgment as judgment
+from services.security_check_baseline_source import freeze_automatic, notify_recorded_self_scan
 from services.security_check_ingest_service import acquire_judgment_lock
+from services.security_check_self_scan import SELF_SCAN
 from services.security_check_units import (
     BaselineRun,
     current_making,
@@ -132,6 +134,8 @@ class PairResult:
     without_state: int = 0
     without_unit: int = 0
     audit_rows: int = 0
+    #: The source the calculation recorded (``freeze_automatic``), if any.
+    baseline_source_recorded: str | None = None
 
     def counts(self) -> dict[str, int]:
         return {
@@ -418,11 +422,15 @@ def calculate_pair(
         return PairResult(skipped=True)
 
     now: datetime = session.execute(select(func.now())).scalar_one()
+    # The source in effect is recorded before the plan reads it: a portal
+    # scan finishing while the plan is built must not leave the findings
+    # judged as the baseline and the gate recorded as secondary.
+    recorded = freeze_automatic(session, project_id, check_type, now)
+    secondary = is_secondary_source(session, project_id, check_type)
     units = _load_units(session, project_id, check_type)
-    result = PairResult()
+    result = PairResult(baseline_source_recorded=recorded)
     result.units_created = _keep_unit_rows(session, project_id, check_type, units, now)
     seen = _observations(session, project_id, check_type)
-    secondary = is_secondary_source(session, project_id, check_type)
 
     run_by_id = {run.id: run for item in units.values() for run in item.runs}
     unit_of_run = {run.id: key for key, item in units.items() for run in item.runs}
@@ -535,6 +543,7 @@ def calculate_pair(
         reason=AUDIT_REASON_TRANSITION,
         context=lambda item: plan.context[item.finding_id],
     )
+    # The source was recorded above; this records nothing more.
     set_flag(session, project_id, check_type, now)
     audit.add(
         "create",
@@ -546,6 +555,7 @@ def calculate_pair(
             "check_type": check_type,
             "initial_calc_completed_at": now,
             "secondary_source": secondary,
+            "baseline_source_recorded": recorded,
             "recomputed_without_transition": plan.recomputed_only,
             "task_id": task_id,
             **result.counts(),
@@ -907,6 +917,10 @@ def run_initial_calc(*, budget_seconds: float, task_id: str | None = None) -> Ru
         if result.skipped:
             summary.pairs_skipped += 1
             continue
+        if result.baseline_source_recorded == SELF_SCAN:
+            # After the commit: the uploads became secondary without anyone
+            # choosing it. Best effort.
+            notify_recorded_self_scan(project_id, check_type)
         summary.pairs_calculated += 1
         for name, value in result.counts().items():
             summary.totals[name] = summary.totals.get(name, 0) + value

@@ -9,6 +9,13 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Upgrade notes
 
+- **Database migration 0107 is applied.** It is forward-only and only adds
+  nullable columns and check constraints: the baseline source setting of the
+  `sca` and `container` checks on `project_security_check_settings` (the
+  source, who decided it, and the reason), and `source_switched_at` on
+  `security_findings`. The `reason` column of
+  `project_security_check_settings` becomes nullable; a not applicable
+  declaration still needs one.
 - **Database migration 0106 is applied.** It is forward-only and adds one
   check constraint to `transition_approvals`: what a request may ask for
   depends on what it names (a finding status for a finding, `fixed` for a
@@ -29,6 +36,21 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Added
 
+- A baseline source setting for the `sca` and `container` checks, where the
+  portal's own scan and SARIF uploads can report the same CVE.
+  `GET`/`PUT /v1/projects/{project_id}/security-checks/{check_type}/baseline-source`
+  reads it (Viewer) and pins `sarif_upload` or `self_scan`, or goes back to
+  the default rule with `null` (Group Admin, reason required, audited).
+  Behind `SECURITY_FINDING_STATES_ENABLED`, a switch to SARIF brings its
+  findings into the workflow with the SLA starting at the switch, and the
+  findings list leaves out the secondary source unless `include_secondary` is
+  `true`; each finding says whether it is secondary. Once a check is judged,
+  the source in effect is recorded and only a Group Admin changes it; later
+  scans, SBOM uploads or deleted scans no longer move it. `self_scan` needs a
+  portal scan of the check (422 otherwise). The Group Admins get an in-app
+  notification of each change, and also when the first judgment records the
+  portal's own scan and so makes the uploads secondary. Changes are limited per person by the new
+  `SECURITY_FINDING_MUTATION_RATE_LIMIT` (default `30/minute`).
 - A read API for security check findings, behind
   `SECURITY_FINDING_STATES_ENABLED` (404 while it is off):
   `GET /v1/projects/{project_id}/findings` lists a project's findings with

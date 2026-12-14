@@ -352,8 +352,64 @@ class FindingTicketChanged(SecurityCheckProblem):
         )
 
 
+class BaselineSourceNotApplicable(SecurityCheckProblem):
+    """Only the SCA and container checks have two sources (contract 10)."""
+
+    status_code = 422
+    title = "Check Has One Source"
+    type_uri = PROBLEM_BASE + "security-check-baseline-source-not-applicable"
+
+    def __init__(self, check_type: str) -> None:
+        super().__init__(
+            "only the sca and container checks have a baseline source",
+            extensions={"check_type": check_type},
+        )
+
+
+class BaselineSourceNoSelfScan(SecurityCheckProblem):
+    """The portal has never scanned this check of the project, so its own
+    scan cannot be the baseline: the gate would have no findings at all."""
+
+    status_code = 422
+    title = "No Portal Scan"
+    type_uri = PROBLEM_BASE + "security-check-baseline-source-no-self-scan"
+
+    def __init__(self, check_type: str) -> None:
+        super().__init__(
+            "the portal has not scanned this check of the project; run a scan before "
+            "making the portal's own scan the baseline",
+            extensions={"check_type": check_type},
+        )
+
+
+class BaselineSourceProjectArchived(SecurityCheckProblem):
+    status_code = 409
+    title = "Project Archived"
+    type_uri = PROBLEM_BASE + "security-check-project-archived"
+
+    def __init__(self) -> None:
+        super().__init__("the project is archived; change the baseline source after restoring it")
+
+
+class BaselineSourceBusy(SecurityCheckProblem):
+    """The judgment lock of the check was not free in time: an upload of it is
+    being judged. Sent with ``Retry-After``."""
+
+    status_code = 503
+    title = "Check Busy"
+    type_uri = PROBLEM_BASE + "security-check-busy"
+    retry_after_seconds = 5
+
+    def __init__(self) -> None:
+        super().__init__("an upload of this check is being judged; try again shortly")
+
+
 __all__ = [
     "ApiKeyNotFound",
+    "BaselineSourceBusy",
+    "BaselineSourceNoSelfScan",
+    "BaselineSourceNotApplicable",
+    "BaselineSourceProjectArchived",
     "BaselineKeyAlreadyDesignated",
     "BaselineKeyIneligible",
     "DeclarationIncomplete",

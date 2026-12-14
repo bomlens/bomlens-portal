@@ -47,6 +47,25 @@ NOT_APPLICABLE_FORBIDDEN_CHECK_TYPES: tuple[str, ...] = ("secret_detection", "sc
 #: Where a run row came from: a SARIF upload, or the portal's own scan (P1-4).
 RUN_SOURCE_VALUES: tuple[str, ...] = ("sarif_upload", "self_scan")
 
+#: Gates where the portal's own scan and a SARIF upload can report the same
+#: findings, so one of the two is the baseline source and the other is folded
+#: away (upload contract 10, decision D1-3). The same pair as
+#: ``integrations.sarif.catalog.PACKAGE_CHECK_TYPES``; a contract test holds
+#: them together.
+BASELINE_SOURCE_CHECK_TYPES: tuple[str, ...] = ("sca", "container")
+
+#: What ``project_security_check_settings.baseline_source`` may name (migration
+#: 0107): the run sources. NULL means the automatic rule of contract 10.
+BASELINE_SOURCE_VALUES: tuple[str, ...] = RUN_SOURCE_VALUES
+#: Who decided a recorded baseline source: the automatic rule when the gate's
+#: judging started, or a Group Admin.
+BASELINE_SOURCE_ORIGIN_AUTOMATIC = "automatic"
+BASELINE_SOURCE_ORIGIN_PINNED = "pinned"
+BASELINE_SOURCE_ORIGIN_VALUES: tuple[str, ...] = (
+    BASELINE_SOURCE_ORIGIN_AUTOMATIC,
+    BASELINE_SOURCE_ORIGIN_PINNED,
+)
+
 #: CI-reported trigger (spec 2.2). Merge request and change request builds
 #: are reported as ``pull_request``.
 TRIGGER_VALUES: tuple[str, ...] = ("pull_request", "push", "schedule", "manual", "other")
@@ -176,6 +195,11 @@ __all__ = [
     "BASELINE_INELIGIBLE_REASON_VALUES",
     "BASELINE_KEY_KIND_VALUES",
     "BASELINE_KEY_REVOKE_REASON_VALUES",
+    "BASELINE_SOURCE_CHECK_TYPES",
+    "BASELINE_SOURCE_ORIGIN_AUTOMATIC",
+    "BASELINE_SOURCE_ORIGIN_PINNED",
+    "BASELINE_SOURCE_ORIGIN_VALUES",
+    "BASELINE_SOURCE_VALUES",
     "BASELINE_STATE_VALUES",
     "CHECK_TYPE_VALUES",
     "DEFAULT_PROCESSING_STATUS",

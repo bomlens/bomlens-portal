@@ -247,6 +247,85 @@ docker-compose exec backend python -m scripts.backfill_self_scan_runs
 kubectl exec deploy/<release>-backend -- python -m scripts.backfill_self_scan_runs
 ```
 
+## Baseline source of SCA and container {#baseline-source}
+
+The `sca` and `container` checks can have two sources: the portal's own scans
+and SARIF uploads. To keep the same CVE from showing twice, one of them is the
+baseline source and the other is the secondary source. Only SARIF uploads add
+findings to the findings list, so the setting decides what happens to them:
+while the portal's own scan is the baseline, they get no state and the list
+leaves them out unless asked (see
+[Security findings API](../reference/security-findings-api.md#baseline-source)).
+
+By default the portal's own scan is the baseline once the project has one for
+that check (a succeeded scan, or the record it leaves), however old. Before
+that, SARIF uploads are the baseline. Time alone never changes it.
+
+The default is followed only until the check's findings are first judged:
+the first upload of a new check, or the first state calculation of a check
+with earlier uploads. At that moment the source in effect is recorded, and
+from then on only a Group Admin changes it. A later scan, SBOM upload,
+deleted scan or retention cleanup leaves it as it is, so someone who can
+only run scans cannot make a check's uploads secondary.
+
+The recorded source reads `origin: automatic`, with the time of that first
+judgment as `changed_at` and no person or reason: a reason sent earlier with
+`null`, before the check was judged, is cleared then, and the audit log
+keeps it. When the recorded source is the portal's own scan, the uploads
+became secondary without anyone choosing it, so the Group Admins of the
+project get an in-app notification saying so.
+
+A Group Admin can pin the source of a check, or go back to the default:
+
+```
+GET /v1/projects/{project_id}/security-checks/{check_type}/baseline-source
+PUT /v1/projects/{project_id}/security-checks/{check_type}/baseline-source
+{"baseline_source": "sarif_upload", "reason": "the team triages grype results in CI"}
+```
+
+`baseline_source` is `sarif_upload`, `self_scan`, or `null` for the default.
+The reason is required. Reading needs the Viewer role, changing it the Group
+Admin role. The change is recorded in the audit log with who made it and why.
+`self_scan` needs a scan of that check by the portal; without one the answer
+is 422 with the problem type `security-check-baseline-source-no-self-scan`,
+since the check would then show no findings at all. `null` on a check that is already judged records what the default
+gives at that moment, and that stays until the next change. The read answers
+`origin`: `pinned` for a Group Admin's choice, `automatic` for a recorded
+default, and `null` while the default still decides. Sending the same source
+with another reason replaces the reason.
+
+The Group Admins of the project get an in-app notification whenever the source
+in effect changes. Changes are limited to `SECURITY_FINDING_MUTATION_RATE_LIMIT`
+per person (30 a minute by default), one budget shared with the finding status
+and assignment changes and the approvals on them, across every project and
+check; past it the answer is 429 with `Retry-After`.
+
+When the change makes SARIF uploads the baseline, their findings enter the
+workflow at once. A finding a scan target still shows becomes `new`, marked
+with `source_switched_at`, and its SLA starts at the switch, not at its first
+detection. When it is a newer version of a package whose finding for the same
+vulnerability the switch fixes, it takes over that finding's SLA start and
+the old one is marked superseded, as in a run. A finding that already had a state from an earlier period as the
+baseline keeps it and catches up with what the runs saw in between: it is
+fixed if it left every scan target, and reopened if a fixed one came back.
+When the change makes the portal's own scan the baseline, nothing is
+rewritten. The SARIF findings keep their state, and from then on runs no
+longer change it and the hold warnings leave them out. The portal's own
+vulnerability findings are not changed by either direction. With
+`SECURITY_FINDING_STATES_ENABLED` off, only the setting is stored.
+
+The change waits for an upload of the same check that is being processed. If
+that takes longer than 10 seconds, the answer is 503 with `Retry-After`. An
+archived project refuses the change with 409. Only `sca` and `container` have
+the setting; the other checks answer 422 with the problem type
+`security-check-baseline-source-not-applicable`.
+
+<!-- docs-uat: id=security-check-baseline-source-422 kind=api auth=admin url=/v1/projects/${PROJECT_ID}/security-checks/sast/baseline-source expect=status:422 tier=nightly -->
+- Reading the setting of a check with one source, such as `sast`, gets 422.
+
+<!-- docs-uat: id=security-check-baseline-source-body-422 kind=api method=PUT auth=admin url=/v1/projects/${PROJECT_ID}/security-checks/sca/baseline-source expect=status:422 tier=nightly -->
+- A change without a body is refused with 422.
+
 ## Retention {#retention}
 
 A cleanup task runs every six hours on `worker-security-check`.

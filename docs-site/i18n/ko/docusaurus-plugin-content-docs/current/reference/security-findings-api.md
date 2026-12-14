@@ -65,6 +65,7 @@ API는 다음 중 처음 해당하는 것으로 응답합니다. 인증(401), �
 | `ref` | `main`, `refs/pull/7/merge` 같은 브랜치나 ref | 보관 기간이 남은 실행 가운데 이 ref의 실행이 보고한 결과 |
 | `held` | `true`, `false` | `true`이면 해결 처리가 Group Admin을 기다리는 결과 |
 | `hold_reason` | `rules_listing`, `tool_version_changed`, `drop`, `unit_retired`, `initial_calc` | 이 이유로 보류된 결과 |
+| `include_secondary` | `true`, `false`(기본값) | `true`이면 아래에서 설명하는 보조 출처의 SCA·컨테이너 결과도 포함 |
 | `sort` | `severity`(기본값), `last_seen`, `first_seen` | 정렬 순서. 아래에서 설명합니다 |
 | `limit` | 1~100, 기본값 50 | 한 페이지의 결과 수 |
 | `cursor` | 직전 페이지의 `next_cursor` | 다음 페이지 |
@@ -80,8 +81,26 @@ API 스키마에서 반복 가능으로 표시된 매개변수(`check_type`, `st
 다른 정렬의 커서는 422입니다.
 
 결과의 `status`가 null이면 관리 흐름 밖의 결과입니다. 근거 실행이 한 번도 보지
-않았거나(`pr_only`가 `true`), 포털이 직접 스캔하는 프로젝트에 올린 SCA·컨테이너
-업로드의 결과이거나, 그 검사의 첫 상태 계산이 아직 돌지 않은 경우입니다.
+않았거나(`pr_only`가 `true`), 보조 출처의 SCA·컨테이너 업로드 결과이거나, 그
+검사의 첫 상태 계산이 아직 돌지 않은 경우입니다.
+
+### SCA와 컨테이너의 기준 출처 {#baseline-source}
+
+`sca`와 `container` 검사는 포털 자체 스캔과 SARIF 업로드라는 두 출처를 가질 수
+있고, 그중 하나가 기준 출처입니다. 포털 자체 스캔이 기준 출처인 동안 그 검사의
+SARIF 결과는 보조 출처입니다. 실행이 상태를 붙이지 않고, 목록은
+`include_secondary`가 `true`일 때만 이 결과를 보여 줍니다. 이런 결과는
+`secondary_source`가 `true`입니다. 출처가 바뀌기 전의 상태가 남아 있을 수
+있지만, 실행이 그 상태를 더 바꾸지는 않습니다. 그 검사에 대한 포털 자체 스캔의
+결과는 프로젝트의 취약점 탭에 있습니다.
+
+`baseline_sources`는 두 검사를 항상 `sca`, `container` 순서로 보여 줍니다. 지금
+적용되는 출처(`baseline_source`), Group Admin이 고정한 출처(`configured_source`,
+기본 규칙이면 null), 다른 필터와 관계없이 접어 둔 결과 수(`secondary_total`)를
+담습니다. 출처를 정하고 바꾸는 방법은
+[SCA와 컨테이너의 기준 출처](../admin-guide/security-check-uploads.md#baseline-source)에
+있습니다. 출처 변경으로 관리 흐름에 들어온 결과에는 `source_switched_at`이 있고,
+SLA는 그때부터 셉니다.
 
 ### 결과를 해결할 수 없는 검사 {#baseline-key-missing}
 
@@ -101,6 +120,9 @@ API 스키마에서 반복 가능으로 표시된 매개변수(`check_type`, `st
 - 처음·마지막 관측(`first_seen_at`, `last_seen_at`), 관리 흐름에 들어온
   시각(`first_detected_at`), 해결 시각(`resolved_at`과 `resolution_context`),
   다시 나타난 횟수(`reopened_count`).
+- `gate_baseline_source`: `sca`와 `container`에서는 결과가 속한 검사의 기준
+  출처이고, 다른 검사에서는 null입니다. `secondary_source`와 함께 보면 결과가 두
+  출처 중 어디에 속하는지 알 수 있습니다.
 
 다른 프로젝트의 결과는 없는 결과와 같은 404입니다.
 
@@ -222,8 +244,9 @@ null)는 `reason`이 `no_status`인 409를 받습니다. 흐름이 허용하지 
 
 ### 요청 수 제한 {#rate-limits}
 
-상태 변경, 일괄 변경, 담당자 변경과 `/v1/transition-approvals`의 요청·결정은
-어떤 결과를 다루든 사용자마다 하나의 한도를 함께 씁니다. 한도는
+상태 변경, 일괄 변경, 담당자 변경과 `/v1/transition-approvals`의 요청·결정,
+[기준 출처](../admin-guide/security-check-uploads.md#baseline-source) 변경은 어떤
+결과나 프로젝트, 검사를 다루든 사용자마다 하나의 한도를 함께 씁니다. 한도는
 `SECURITY_FINDING_MUTATION_RATE_LIMIT`(기본값 `30/minute`)입니다. 보안 결과와 SCA
 결과의 티켓 확인은 `TICKET_STATUS_REFRESH_RATE_LIMIT` 한도 하나를 함께 씁니다. 한도를
 넘으면 429를 받습니다.
