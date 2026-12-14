@@ -85,8 +85,9 @@ function wrappings(): Map<string, Wrapping> {
   for (const m of config.matchAll(/color-mix\([^)]*var\((--[a-z0-9-]+)\)/g)) {
     out.set(m[1].replace(/^--/, ""), "raw");
   }
-  // The risk family is wrapped by a helper that takes bare token names.
-  for (const m of config.matchAll(/"(--risk-[a-z-]+)"/g)) {
+  // The risk and brand families are wrapped by a helper that takes bare
+  // token names; a quoted bare name appears nowhere else in the block.
+  for (const m of config.matchAll(/"(--[a-z0-9-]+)"/g)) {
     out.set(m[1].replace(/^--/, ""), "raw");
   }
   return out;

@@ -336,6 +336,37 @@ describe("ComplianceTab unified grid", () => {
     ).toHaveTextContent("+4 more");
   });
 
+  it("shows one affected component with a minimum width and counts the rest", async () => {
+    // Three badges in the one flexible column shrank to zero width on a
+    // laptop screen (empty pills). One badge that cannot collapse, then +N.
+    mockedList.mockResolvedValue(
+      response([
+        row("LGPL-2.1-only", {
+          category: "conditional",
+          affected_component_count: 3,
+          affected_components: ["a", "b", "c"].map((name) => ({
+            component_version_id: `cv-${name}`,
+            name,
+            version: "1.0.0",
+            purl: null,
+          })),
+        }),
+      ]),
+    );
+    renderTab();
+
+    await screen.findByTestId("compliance-row");
+    const badges = screen.getAllByTestId("compliance-row-affected-badge");
+    expect(badges).toHaveLength(1);
+    expect(badges[0]).toHaveTextContent("a@1.0.0");
+    expect(badges[0]).toHaveClass("min-w-16");
+    expect(screen.queryByText("b@1.0.0")).not.toBeInTheDocument();
+    expect(screen.getByTestId("compliance-row-affected-more")).toHaveTextContent("+2 more");
+    // Header and cell share the column's minimum width, so they stay aligned.
+    expect(screen.getByTestId("compliance-row-affected")).toHaveClass("min-w-40");
+    expect(screen.getByRole("columnheader", { name: "Affected" })).toHaveClass("min-w-40");
+  });
+
   it("filters by category when the user picks one in the toolbar", async () => {
     mockedList.mockResolvedValue(response([]));
     renderTab();
