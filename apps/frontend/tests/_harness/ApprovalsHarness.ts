@@ -15,7 +15,7 @@
  * approve / reject mutations stays the responsibility of a dedicated
  * spec the next time the approvals flow lands an automated suite.
  */
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page, type Route } from "@playwright/test";
 
 const DEFAULT_BASE_URL = "http://localhost:5173";
 const DEFAULT_TIMEOUT_MS = 10_000;
@@ -46,6 +46,23 @@ export interface TransitionQueueStub {
   decisions?: Array<{ id: string; approve: boolean; note: string | null }>;
   /** Exception details by id, answered on the project or group route. */
   exceptions?: Record<string, Record<string, unknown>>;
+}
+
+/**
+ * Answer a stubbed route with the server's own answer, changed by `edit`.
+ * A refetch the screen starts as the test ends (a write that refreshes a
+ * list) finds the page closed; that is not a failure of the scenario, so it
+ * is dropped here instead of failing the test from inside the handler.
+ */
+async function patchJson<T>(route: Route, edit: (body: T) => unknown): Promise<void> {
+  try {
+    const response = await route.fetch();
+    const body = (await response.json()) as T;
+    await route.fulfill({ response, json: edit(body) });
+  } catch (error) {
+    if (/has been closed|Target closed/.test(String(error))) return;
+    throw error;
+  }
 }
 
 const PROBLEM_BASE = "https://trustedoss.dev/problems/";
@@ -364,10 +381,10 @@ export class ApprovalsHarness {
       (url) => url.pathname.endsWith("/v1/transition-approvals"),
       async (route) => {
         if (route.request().method() !== "GET") return route.continue();
-        const response = await route.fetch();
-        const body = (await response.json()) as { items: unknown[]; total: number };
-        const items = [...body.items, ...stub.items];
-        await route.fulfill({ response, json: { items, total: items.length } });
+        return patchJson<{ items: unknown[]; total: number }>(route, (body) => {
+          const items = [...body.items, ...stub.items];
+          return { items, total: items.length };
+        });
       },
     );
     await this.page.route(

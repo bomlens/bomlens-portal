@@ -39,6 +39,23 @@ export interface FindingsStub {
   bulkRefuses?: string[];
 }
 
+/**
+ * Answer a stubbed route with the server's own answer, changed by `edit`.
+ * A refetch the screen starts as the test ends (a write that refreshes a
+ * list) finds the page closed; that is not a failure of the scenario, so it
+ * is dropped here instead of failing the test from inside the handler.
+ */
+async function patchJson<T>(route: Route, edit: (body: T) => unknown): Promise<void> {
+  try {
+    const response = await route.fetch();
+    const body = (await response.json()) as T;
+    await route.fulfill({ response, json: edit(body) });
+  } catch (error) {
+    if (/has been closed|Target closed/.test(String(error))) return;
+    throw error;
+  }
+}
+
 const PROBLEM_BASE = "https://trustedoss.dev/problems/";
 
 /**
@@ -144,14 +161,11 @@ export class ProjectDevSecOpsHarness extends PortalPage {
   async stubFindingsApi(projectId: string, stub: FindingsStub): Promise<void> {
     await this.page.route(
       (url) => url.pathname.endsWith("/v1/about"),
-      async (route) => {
-        const response = await route.fetch();
-        const body = (await response.json()) as { features?: Record<string, boolean> };
-        await route.fulfill({
-          response,
-          json: { ...body, features: { ...body.features, security_finding_states: true } },
-        });
-      },
+      (route) =>
+        patchJson<{ features?: Record<string, boolean> }>(route, (body) => ({
+          ...body,
+          features: { ...body.features, security_finding_states: true },
+        })),
     );
     let busy = stub.busyOnce === true;
     const root = `/v1/projects/${projectId}/findings`;
@@ -903,8 +917,13 @@ export class ProjectDevSecOpsHarness extends PortalPage {
   async expectPathPatternRefused(reason: string | null): Promise<void> {
     const error = this.page.getByTestId("exception-path-error");
     if (reason === null) {
+      // The submit button also waits for the reason and the date, which the
+      // scenario may not have filled yet: the pattern itself is what is checked.
       await expect(error).toHaveCount(0);
-      await expect(this.page.getByTestId("exception-submit")).toBeEnabled();
+      await expect(this.page.getByTestId("exception-path")).not.toHaveAttribute(
+        "aria-invalid",
+        "true",
+      );
       return;
     }
     await expect(error).toHaveAttribute("data-error", reason);
@@ -991,28 +1010,25 @@ export class ProjectDevSecOpsHarness extends PortalPage {
   ): Promise<void> {
     await this.page.route(
       (url) => url.pathname.endsWith("/v1/about"),
-      async (route) => {
-        const response = await route.fetch();
-        const body = (await response.json()) as { features?: Record<string, boolean> };
-        await route.fulfill({
-          response,
-          json: { ...body, features: { ...body.features, security_finding_states: true } },
-        });
-      },
+      (route) =>
+        patchJson<{ features?: Record<string, boolean> }>(route, (body) => ({
+          ...body,
+          features: { ...body.features, security_finding_states: true },
+        })),
     );
     await this.page.route(
       (url) => url.pathname.endsWith(`/v1/projects/${projectId}/security-checks`),
       async (route) => {
         if (route.request().method() !== "GET") return route.continue();
-        const response = await route.fetch();
-        const body = (await response.json()) as { gates: Array<Record<string, unknown>> };
-        for (const gate of body.gates) {
-          if (gate.check_type === check) {
-            gate.baseline_units = units;
-            gate.baseline_unit_count = units.length;
+        return patchJson<{ gates: Array<Record<string, unknown>> }>(route, (body) => {
+          for (const gate of body.gates) {
+            if (gate.check_type === check) {
+              gate.baseline_units = units;
+              gate.baseline_unit_count = units.length;
+            }
           }
-        }
-        await route.fulfill({ response, json: body });
+          return body;
+        });
       },
     );
   }
