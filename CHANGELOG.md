@@ -7,6 +7,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-15
+
 ### Upgrade notes
 
 - **Database migration 0109 is applied.** It is forward-only and adds two
@@ -241,6 +243,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   change gets one audit row, and running it again changes nothing.
   `python -m scripts.security_finding_initial_calc` runs the same calculation
   at once.
+- The commit-pinned scan action example in the GitHub Actions guide and the
+  action README names the 0.28.0 release commit.
 
 ## [0.28.0] - 2026-12-12
 
