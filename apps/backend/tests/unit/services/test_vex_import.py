@@ -960,3 +960,18 @@ def test_an_author_without_an_email_passes_through(author: object) -> None:
 
     origin = {"author": author}
     assert mask_sensitive_columns({"vex_origin": origin})["vex_origin"] == origin
+
+
+def test_the_author_email_pattern_reads_a_long_run_once() -> None:
+    """A long run of address characters with no "@" must not be rescanned
+    from every start position (polynomial backtracking on user input)."""
+    import time
+
+    from core.audit import mask_vex_origin
+
+    author = "%" * 40000 + " <psirt@example.com>"
+    started = time.perf_counter()
+    masked = mask_vex_origin({"author": author})
+    assert time.perf_counter() - started < 0.5
+    assert masked["author"]["text"].endswith("<***>")
+    assert len(masked["author"]["emails"]) == 1

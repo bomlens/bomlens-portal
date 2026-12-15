@@ -200,7 +200,12 @@ _SCAN_TARGET_COLUMNS = frozenset({"scan_target", "scan_target_raw"})
 # keeps it: it is document metadata the user imported. The audit row, which
 # cannot be edited or erased by the application, gets each address hashed.
 _VEX_ORIGIN_COLUMNS = frozenset({"vex_origin"})
-_EMAIL_ADDRESS = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+")
+# A match may start only where a run of address characters starts (the
+# lookbehind) and its runs never give characters back (possessive), so a long
+# run with no "@" is read once instead of once per starting position.
+_EMAIL_ADDRESS = re.compile(
+    r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]++@[A-Za-z0-9\-]++(?:\.[A-Za-z0-9\-]++)+"
+)
 
 
 # Tables we never audit. `audit_logs` itself would otherwise recurse, and
