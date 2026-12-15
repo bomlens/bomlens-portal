@@ -1098,3 +1098,77 @@ async def test_nothing_in_an_archived_project_is_overdue(client: AsyncClient) ->
         assert filtered.status_code == 200, filtered.text
         assert filtered.json()["items"] == [], value
     assert str(soon) in items
+
+
+# ---------------------------------------------------------------------------
+# Stage 2b open set on package findings (unit 2b-01, D2b-5, plan 12 M2)
+# ---------------------------------------------------------------------------
+
+
+async def test_a_package_gates_suppressed_counts_as_open_only_while_unresolved(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    """Findings of a recorded grype upload (several CVEs per package): an
+    unresolved ``suppressed`` is overdue like ``new``, as the SCA gate and its
+    sweep always counted it; a ``suppressed`` with a resolution time (a closed
+    finding that recurred, R10) and ``not_affected`` are not. The list filter,
+    the list's ``overdue`` field and the sweep all agree."""
+    from tasks.security_finding_sla import crossed_counts
+    from tests._security_check_ingest import ingest_async, seed_upload
+    from tests.unit.integrations.sarif import _fixtures as fx
+
+    scene = await _scene(client)
+    monkeypatch.setenv("SECURITY_CHECK_STORAGE_PATH", str(tmp_path))
+    # Ingest only: the findings get no state from a judgment, the test sets it.
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "false")
+    run_id = seed_upload(
+        scene.project_id, (fx.FIXTURES / fx.GRYPE_CVE).read_bytes(), check_type="sca"
+    )
+    await ingest_async(run_id)
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    async with _factory(client)() as s:
+        ids = list(
+            (
+                await s.execute(
+                    sa.select(SecurityFinding.id)
+                    .where(
+                        SecurityFinding.project_id == scene.project_id,
+                        SecurityFinding.check_type == "sca",
+                    )
+                    .order_by(SecurityFinding.fingerprint)
+                )
+            ).scalars()
+        )
+    assert len(ids) >= 4, "the recorded upload carries several package findings"
+    yesterday = _today() - timedelta(days=1)
+    now = datetime.now(tz=UTC)
+    states = {
+        "suppressed_open": {"status": "suppressed", "resolved_at": None},
+        "suppressed_resolved": {"status": "suppressed", "resolved_at": now - timedelta(days=3)},
+        "not_affected": {"status": "not_affected", "resolved_at": None},
+        "new": {"status": "new", "resolved_at": None},
+    }
+    named = dict(zip(states, ids, strict=False))
+    for name, values in states.items():
+        await _set(client, SecurityFinding, named[name], due_on=yesterday, **values)
+
+    overdue = await _listed(client, scene, scene.viewer, sla="overdue")
+    assert {named["suppressed_open"], named["new"]} == {
+        uuid.UUID(i) for i in overdue if uuid.UUID(i) in named.values()
+    }
+    listed = await _listed(client, scene, scene.viewer)
+    flags = {name: listed[str(named[name])]["overdue"] for name in states}
+    assert flags == {
+        "suppressed_open": True,
+        "suppressed_resolved": False,
+        "not_affected": False,
+        "new": True,
+    }
+    with sync_session_scope() as session:
+        counts = {
+            project_id: count
+            for project_id, _name, _group, count in crossed_counts(
+                session, start=now - timedelta(hours=24), now=now, today=_today()
+            )
+        }
+    assert counts.get(scene.project_id) == 2

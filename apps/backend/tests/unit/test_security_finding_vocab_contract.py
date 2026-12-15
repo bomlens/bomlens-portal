@@ -71,14 +71,45 @@ def test_every_vocab_check_is_paired(migration: ModuleType) -> None:
     assert set(migration._VOCAB_CHECKS) == set(EXPECTED)
 
 
+#: CHECKs of 0105 that a later revision replaced, with the revision's frozen
+#: tuple. The module must equal the latest one.
+_REPLACED_BY_0110 = ("ck_security_findings_resolution_context",)
+
+
+@pytest.fixture(scope="module")
+def migration_0110() -> ModuleType:
+    path = _MIGRATION_PATH.with_name("0110_sca_verdict_finding_layer.py")
+    spec = importlib.util.spec_from_file_location("sca_verdict_finding_layer_0110", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _latest(migration: ModuleType, migration_0110: ModuleType, name: str) -> tuple[str, ...]:
+    if name in _REPLACED_BY_0110:
+        return migration_0110._RESOLUTION_CONTEXTS  # type: ignore[no-any-return]
+    return migration._VOCAB_CHECKS[name]  # type: ignore[no-any-return]
+
+
 @pytest.mark.parametrize("name", sorted(EXPECTED))
-def test_migration_vocab_equals_module_vocab(migration: ModuleType, name: str) -> None:
-    frozen = migration._VOCAB_CHECKS[name]
+def test_migration_vocab_equals_module_vocab(
+    migration: ModuleType, migration_0110: ModuleType, name: str
+) -> None:
+    frozen = _latest(migration, migration_0110, name)
     assert len(frozen) == len(set(frozen)), f"{name} lists a value twice"
     assert set(frozen) == set(EXPECTED[name]), (
-        f"{name}: migration 0105 has {sorted(frozen)}, the vocabulary module has "
+        f"{name}: the latest migration has {sorted(frozen)}, the vocabulary module has "
         f"{sorted(EXPECTED[name])}. A change needs a new revision that replaces the CHECK."
     )
+
+
+def test_0110_only_widened_the_resolution_contexts(
+    migration: ModuleType, migration_0110: ModuleType
+) -> None:
+    """A widened CHECK keeps every value existing rows may hold."""
+    old = set(migration._VOCAB_CHECKS["ck_security_findings_resolution_context"])
+    assert old < set(migration_0110._RESOLUTION_CONTEXTS)
 
 
 @pytest.mark.parametrize("name", sorted(EXPECTED))
@@ -114,15 +145,10 @@ def test_status_sets_as_decided() -> None:
     assert set(vocab.HUMAN_CLOSED_STATUSES) == {"not_affected", "false_positive", "suppressed"}
 
 
-def test_open_due_index_lists_the_auto_resolvable_statuses(migration: ModuleType) -> None:
+def test_0105_open_due_index_listed_the_auto_resolvable_statuses(migration: ModuleType) -> None:
+    """0105 is frozen. The index it built is rebuilt by 0110, whose predicate
+    ``tests/unit/test_sca_verdict_schema_contract.py`` pins."""
     assert set(migration._AUTO_RESOLVABLE_STATUSES) == set(vocab.AUTO_RESOLVABLE_STATUSES)
-    [index] = [
-        i
-        for i in Base.metadata.tables["security_findings"].indexes
-        if i.name == "ix_security_findings_open_due"
-    ]
-    predicate = str(index.dialect_options["postgresql"]["where"])
-    assert set(re.findall(r"'([^']*)'", predicate)) == set(vocab.AUTO_RESOLVABLE_STATUSES)
 
 
 def test_every_hold_reason_resolves_under_one_context() -> None:

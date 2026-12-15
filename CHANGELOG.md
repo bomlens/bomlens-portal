@@ -7,6 +7,19 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **Database migration 0110 is applied.** It is forward-only and prepares the
+  security findings layer to hold the SCA and container verdicts:
+  new nullable columns on `security_findings`, a nullable link from
+  `vulnerability_findings` to `security_findings`, a cutover time on
+  `security_check_judgment_states`, and constraint triggers that keep a link
+  inside one project. Nothing writes the new columns yet. The migration
+  takes table locks on `security_findings`, `vulnerability_findings` and
+  `scans` for its whole run, so writes to them (scans finishing, SARIF
+  uploads) wait until it ends. It gives up after waiting 10 seconds for a
+  lock; if that happens, stop the workers and run the upgrade again.
+
 ### Added
 
 - `GET /v1/projects` filters `gate=blocked`, `kev_due` and `stale`, applied on the server before paging, so the dashboard's attention counts open exactly the projects they count.

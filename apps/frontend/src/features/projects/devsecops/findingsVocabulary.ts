@@ -70,6 +70,7 @@ export const RESOLUTION_CONTEXTS = [
   "unit_retired_hold",
   "initial_calc",
   "superseded",
+  "advisory_withdrawn",
 ] as const;
 export type ResolutionContext = (typeof RESOLUTION_CONTEXTS)[number];
 

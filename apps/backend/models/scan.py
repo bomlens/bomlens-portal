@@ -1181,6 +1181,24 @@ class VulnerabilityFinding(Base):
     first_detected_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # Stage 2b (migration 0110): the finding layer identity row this snapshot
+    # row belongs to, ``(project, gate, package fingerprint)``. NULL until the
+    # ingest path or the backfill links it; an unlinked row reads as open.
+    # A linked identity row cannot be deleted; the FK is checked at commit so
+    # a project's cascade delete does not depend on trigger order, and
+    # retention skips a linked identity row (D2b-24). Triggers keep the link
+    # inside the scan's project and the gate of the scan's kind.
+    security_finding_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID_PK,
+        ForeignKey(
+            "security_findings.id",
+            ondelete="NO ACTION",
+            deferrable=True,
+            initially="DEFERRED",
+            name="fk_vulnerability_findings_security_finding",
+        ),
+        nullable=True,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=NOW
     )
@@ -1203,6 +1221,11 @@ class VulnerabilityFinding(Base):
         Index("ix_vuln_findings_component_version_id", "component_version_id"),
         Index("ix_vuln_findings_vulnerability_id", "vulnerability_id"),
         Index("ix_vuln_findings_analyst_user_id", "analyst_user_id"),
+        Index(
+            "ix_vuln_findings_security_finding_id",
+            "security_finding_id",
+            postgresql_where=text("security_finding_id IS NOT NULL"),
+        ),
         # ER28a. Partial like the reachable index below and like
         # ``ix_obligation_fulfilments_assignee``: most findings are unassigned,
         # so indexing only the assigned ones keeps the structure small while

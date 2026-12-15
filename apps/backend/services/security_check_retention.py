@@ -77,6 +77,7 @@ from models import (
     SecurityFindingHold,
     SecurityFindingTarget,
     TransitionApproval,
+    VulnerabilityFinding,
 )
 from models.security_finding_vocab import (
     HUMAN_CLOSED_STATUSES,
@@ -111,9 +112,11 @@ OPEN_HOLD_STATUS = "open"
 #: ``pg_constraint``: a new one fails that test until it is handled.
 RESTRICT_FOREIGN_KEYS: frozenset[str] = frozenset(
     {
-        # delete_old_findings: named_by_exception, named_by_approval
+        # delete_old_findings: named_by_exception, named_by_approval,
+        # linked_by_scan
         "fk_finding_exceptions_security_finding",
         "transition_approvals_security_finding_id_fkey",
+        "fk_vulnerability_findings_security_finding",
         # _referenced_run_ids
         "fk_security_finding_holds_run",
         "fk_security_check_units_current_run",
@@ -370,7 +373,8 @@ def delete_old_findings(
     session: Session, project_id: uuid.UUID, check_type: str, now: datetime
 ) -> int:
     """Step 3, one batch. A finding with an occurrence left is never removed,
-    nor one a decision record or a held target stands on."""
+    nor one a decision record, a held target or a scan's snapshot row stands
+    on."""
     finding = SecurityFinding
     referenced = exists(
         select(SecurityCheckResult.id).where(SecurityCheckResult.finding_id == finding.id)
@@ -390,6 +394,15 @@ def delete_old_findings(
         select(SecurityFindingTarget.id).where(
             SecurityFindingTarget.finding_id == finding.id,
             SecurityFindingTarget.state == TARGET_STATE_HELD,
+        )
+    )
+    # A portal scan's snapshot row links its identity row (stage 2b, D2b-24).
+    # The FK refuses the delete at commit, and such a row has no observation
+    # here and often no status, so without this the batch would fail. It
+    # goes once its scans do.
+    linked_by_scan = exists(
+        select(VulnerabilityFinding.id).where(
+            VulnerabilityFinding.security_finding_id == finding.id
         )
     )
     # A finding with a status goes only once it is closed and has been
@@ -426,6 +439,7 @@ def delete_old_findings(
             not_(named_by_approval),
             not_(covered_by_exception),
             not_(held),
+            not_(linked_by_scan),
         )
         .limit(ROW_BATCH)
     )

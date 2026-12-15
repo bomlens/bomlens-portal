@@ -12,10 +12,15 @@ migration 0105, which stays frozen; the two copies are held together by
 and ``tests/integration/test_security_finding_state_schema.py`` (the live
 ``pg_constraint`` definitions).
 
-Nothing here imports SQLAlchemy.
+Nothing here imports SQLAlchemy. Migration 0110 (stage 2b) adds the
+resolution context ``advisory_withdrawn``, the observation sources and the
+per-gate SLA open set; its literals are held to these tuples by
+``tests/unit/test_sca_verdict_schema_contract.py``.
 """
 
 from __future__ import annotations
+
+from .security_check_vocab import BASELINE_SOURCE_CHECK_TYPES, CHECK_TYPE_VALUES
 
 #: The stored status vocabulary. It is the ``vuln_finding_status`` enum the
 #: SCA findings already use (decision D2-2: one stored vocabulary, labels per
@@ -49,7 +54,9 @@ INITIAL_STATUS = "new"
 
 #: Why a resolution happened (``security_findings.resolution_context``). The
 #: plan's resolution model names the first six; ``superseded`` is D2-8 (a
-#: version bump that replaces one package finding with another).
+#: version bump that replaces one package finding with another);
+#: ``advisory_withdrawn`` is stage 2b D2b-8 (a rematch no longer matches the
+#: package, because the advisory was withdrawn or narrowed, migration 0110).
 RESOLUTION_CONTEXT_VALUES: tuple[str, ...] = (
     "general",
     "tool_version_changed",
@@ -58,17 +65,52 @@ RESOLUTION_CONTEXT_VALUES: tuple[str, ...] = (
     "unit_retired_hold",
     "initial_calc",
     "superseded",
+    "advisory_withdrawn",
 )
 
 #: Resolution contexts excluded from mean time to remediate: the time is not
 #: when the fix happened (``initial_calc``; ``unit_retired_hold``, recorded
 #: when a person released a retired scan target's hold, unit 2a-10) or nothing
-#: was fixed (``superseded``).
+#: was fixed (``superseded``, ``advisory_withdrawn``).
 RESOLUTION_CONTEXTS_EXCLUDED_FROM_MTTR: tuple[str, ...] = (
     "initial_calc",
     "unit_retired_hold",
     "superseded",
+    "advisory_withdrawn",
 )
+
+#: Statuses that count as open only while the finding has no resolution time
+#: (stage 2b D2b-5, D2b-19). A person's ``suppressed`` on a package finding
+#: keeps the remediation clock running, but a recurrence of a closed finding
+#: records ``resolved_at`` (R10) and such a row is not open.
+OPEN_WHILE_UNRESOLVED_STATUSES: tuple[str, ...] = ("suppressed",)
+
+#: Gates whose findings are packages (``sca``, ``container``). Stage 2b moves
+#: the SCA verdict onto their identity rows, so the person's verdict columns,
+#: the portal observation columns and ``suppressed`` as an open status exist
+#: for these gates only.
+PACKAGE_CHECK_TYPES: tuple[str, ...] = BASELINE_SOURCE_CHECK_TYPES
+
+#: The open set for the SLA, per gate (``services.security_finding_sla.
+#: open_condition`` and the partial index ``ix_security_findings_open_due``).
+#: Every gate counts the auto-resolvable statuses; the package gates also
+#: count :data:`OPEN_WHILE_UNRESOLVED_STATUSES` (while unresolved), as the SCA
+#: gate and SLA sweep always have.
+SLA_OPEN_STATUSES_BY_GATE: dict[str, tuple[str, ...]] = {
+    gate: (
+        (*AUTO_RESOLVABLE_STATUSES, *OPEN_WHILE_UNRESOLVED_STATUSES)
+        if gate in PACKAGE_CHECK_TYPES
+        else AUTO_RESOLVABLE_STATUSES
+    )
+    for gate in CHECK_TYPE_VALUES
+}
+
+#: Which paths have observed a finding (``security_findings.observed_by``,
+#: migration 0110): SARIF uploads, the portal's own scans, or both. Every row
+#: written before 0110 came from a SARIF upload.
+OBSERVED_BY_VALUES: tuple[str, ...] = ("sarif", "portal")
+OBSERVED_BY_SARIF = "sarif"
+OBSERVED_BY_PORTAL = "portal"
 
 #: A finding's state in one verdict unit (``security_finding_targets.state``).
 TARGET_STATE_VALUES: tuple[str, ...] = ("present", "absent", "held")
@@ -169,9 +211,15 @@ __all__ = [
     "HOLD_STATUS_VALUES",
     "HUMAN_CLOSED_STATUSES",
     "INITIAL_STATUS",
+    "OBSERVED_BY_PORTAL",
+    "OBSERVED_BY_SARIF",
+    "OBSERVED_BY_VALUES",
+    "OPEN_WHILE_UNRESOLVED_STATUSES",
+    "PACKAGE_CHECK_TYPES",
     "RESOLUTION_CONTEXTS_EXCLUDED_FROM_MTTR",
     "RESOLUTION_CONTEXT_VALUES",
     "RESOLVED_STATUS",
+    "SLA_OPEN_STATUSES_BY_GATE",
     "TARGET_STATE_HELD",
     "TARGET_STATE_VALUES",
     "UNIT_RETIRED_KIND_VALUES",

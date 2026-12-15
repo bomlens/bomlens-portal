@@ -76,6 +76,7 @@ from .security_finding_vocab import (
     EXCEPTION_STATUS_VALUES,
     HOLD_REASON_VALUES,
     HOLD_STATUS_VALUES,
+    PACKAGE_CHECK_TYPES,
     TARGET_STATE_VALUES,
     UNIT_RETIRED_KIND_VALUES,
 )
@@ -235,6 +236,12 @@ class SecurityCheckJudgmentState(Base):
     initial_calc_completed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    #: When the pair's SCA verdict moved from the scan snapshot rows to the
+    #: finding layer (stage 2b, migration 0110). NULL: the snapshot rows are
+    #: the truth. Package gates only.
+    sca_verdict_cutover_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=NOW
     )
@@ -248,6 +255,10 @@ class SecurityCheckJudgmentState(Base):
         CheckConstraint(
             _in("check_type", CHECK_TYPE_VALUES),
             name="ck_security_check_judgment_states_check_type",
+        ),
+        CheckConstraint(
+            f"sca_verdict_cutover_at IS NULL OR {_in('check_type', PACKAGE_CHECK_TYPES)}",
+            name="ck_security_check_judgment_states_cutover_package_only",
         ),
     )
 

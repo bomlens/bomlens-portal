@@ -463,7 +463,8 @@
       "drop_hold": "그룹 관리자가 해제(급감)",
       "unit_retired_hold": "그룹 관리자가 해제(검사 대상 폐기)",
       "initial_calc": "첫 상태 계산에서 해결",
-      "superseded": "새 결과로 대체됨"
+      "superseded": "새 결과로 대체됨",
+      "advisory_withdrawn": "보안 권고가 더 이상 이 패키지에 해당하지 않음"
     },
     "unit_state": {
       "present": "보고됨",
