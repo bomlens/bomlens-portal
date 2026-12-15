@@ -68,6 +68,20 @@ _URL_USERINFO = re.compile(
 _URL_USERINFO_ANYWHERE = re.compile(
     r"(?<![A-Za-z0-9+.-])([A-Za-z][A-Za-z0-9+.-]{0,31}:/{2,}+)[^/?#\s]*@"
 )
+# The one-slash form anywhere: a path whose empty segments were dropped
+# (``https:/u:p@host``). The same limits as the one-slash branch above. In a
+# purl path ``x:/name@1`` is also a namespace, a name and a version, so a match
+# is userinfo only with URL evidence (:func:`_collapsed_userinfo`).
+_COLLAPSED_URL_USERINFO_ANYWHERE = re.compile(
+    r"(?<![A-Za-z0-9+.-])(?P<scheme>[A-Za-z][A-Za-z0-9+.-]{1,31}):/(?!/)[^/?#\s]+@"
+)
+#: Schemes whose one-slash form is a URL: the ``@`` after them is userinfo.
+#: ``file`` has no userinfo, ``cpe`` and registry names are not URLs.
+_URL_SCHEMES = frozenset(
+    {"http", "https", "git", "ssh", "ftp", "ftps", "sftp", "svn", "hg", "bzr", "ws", "wss"}
+)
+# After the ``@``: a host and then a path, the shape of a URL authority.
+_HOST_THEN_PATH = re.compile(r"[A-Za-z0-9.-]+(?::[0-9]+)?/")
 _FIRST_SEGMENT = re.compile(r"[^/?#]*+")
 #: ``name:tag@sha256:...`` is an image reference, not a credential.
 _DIGEST_PREFIXES = ("sha256:", "sha512:")
@@ -150,6 +164,32 @@ def scrub_urls(value: str) -> str:
     return _URL_USERINFO_ANYWHERE.sub(r"\1", value) if "@" in value else value
 
 
+def scrub_path_urls(value: str) -> str:
+    """:func:`scrub_urls`, and the userinfo of a URL whose ``//`` a path
+    split collapsed to ``/`` (a decoded purl path, unit 2b-03)."""
+    if "@" not in value:
+        return value
+    return _COLLAPSED_URL_USERINFO_ANYWHERE.sub(_collapsed_userinfo, scrub_urls(value))
+
+
+def _collapsed_userinfo(match: re.Match[str]) -> str:
+    """The match without its userinfo when there is URL evidence: a known URL
+    scheme (``git+https`` counts), a ``user:pass`` userinfo, or a host and a
+    path after the ``@``.
+    Otherwise the ``@`` is a purl's version separator or part of a name, and
+    the match stays as it is (security re-review of 2b-03)."""
+    scheme = match.group("scheme")
+    url_scheme = any(part.lower() in _URL_SCHEMES for part in scheme.split("+"))
+    after = match.string[match.end() :]
+    # ``user:pass@`` right after ``scheme:/``: one ``:`` before the ``@``. A
+    # CPE (``cpe:/a:vendor:product@1``) has more, and ``cpe`` is never a URL.
+    userinfo = match.group(0)[len(scheme) + 2 : -1]
+    user_pass = userinfo.count(":") == 1 and scheme.lower() != "cpe"
+    if url_scheme or user_pass or _HOST_THEN_PATH.match(after):
+        return f"{scheme}:/"
+    return match.group(0)
+
+
 def strip_leading_userinfo(value: str, *, authority: bool) -> str:
     """Drop userinfo from the start of a URI or path.
 
@@ -177,6 +217,7 @@ __all__ = [
     "bound_identity",
     "clean_display",
     "clean_identity",
+    "scrub_path_urls",
     "scrub_urls",
     "strip_leading_userinfo",
     "strip_unsafe",

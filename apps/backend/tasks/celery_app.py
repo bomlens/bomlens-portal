@@ -212,6 +212,8 @@ _TASK_INCLUDES = [
     # Stage 2b-02: a scan's findings linked to their identities after a save
     # that found the judgment lock busy. Default queue, not a beat entry.
     "tasks.sca_identity_link",
+    # Stage 2b-03: package fingerprints to rule 2 and the links left behind.
+    "tasks.sca_identity_backfill",
 ]
 
 # S3 (concurrency-scaling-plan-2026-08-22.md §3.2/§4, S3 row): the two queue
@@ -270,6 +272,7 @@ _SECURITY_CHECK_TASK_NAMES = (
     "trustedoss.security_finding_exception_expiry",
     "trustedoss.security_finding_sla_refresh",
     "trustedoss.security_finding_sla_sweep",
+    "trustedoss.sca_identity_backfill",
     "trustedoss.backup.run",
     "trustedoss.backup.restore",
 )
@@ -429,6 +432,7 @@ def _build_beat_schedule() -> dict[str, dict[str, object]]:
       - ``trustedoss.security_check_alerts``        : daily at 03:10 UTC
       - ``trustedoss.security_check_unit_retire_sweep`` : daily at 02:50 UTC
       - ``trustedoss.security_finding_initial_calc`` : every 15 minutes
+      - ``trustedoss.sca_identity_backfill``        : every 15 minutes
       - ``trustedoss.security_finding_exception_expiry`` : daily at 02:55 UTC
       - ``trustedoss.security_finding_sla_refresh`` : hourly at :05
       - ``trustedoss.security_finding_sla_sweep``  : daily at 03:05 UTC
@@ -574,6 +578,14 @@ def _base_beat_schedule() -> dict[str, dict[str, object]]:
         # SECURITY_FINDING_STATES_ENABLED is off.
         "security-finding-initial-calc-quarter-hourly": {
             "task": "trustedoss.security_finding_initial_calc",
+            "schedule": _schedule(timedelta(minutes=15)),
+            "options": {"expires": 15 * 60},
+        },
+        # Stage 2b-03: stored package fingerprints to package rule 2, then the
+        # scan findings a save left unlinked. Two short SELECTs once nothing
+        # is left; time-boxed like the first state calculation.
+        "sca-identity-backfill-quarter-hourly": {
+            "task": "trustedoss.sca_identity_backfill",
             "schedule": _schedule(timedelta(minutes=15)),
             "options": {"expires": 15 * 60},
         },

@@ -43,10 +43,15 @@ after the commit; one left behind by a crash is removed by the reclaim task,
 because no run points at it any more.
 
 Upload rejection buckets older than two days are removed as well.
+
+A pass visits only the pairs one of the steps could change
+(:func:`_checks_with_work`, stage 2b-03): the portal's own scans give most
+projects sca and container pairs that hold only linked identity rows.
 """
 
 from __future__ import annotations
 
+import math
 import time
 import uuid
 from collections.abc import Callable
@@ -141,6 +146,11 @@ class Summary:
     #: True when the time budget ran out; the next pass continues.
     unfinished: bool = False
     failed_checks: int = 0
+    #: Pairs visited, and pairs left alone because no step could change them.
+    checks_visited: int = 0
+    checks_skipped: int = 0
+    #: True when the selection failed and every pair was visited.
+    selection_failed: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         return dict(self.__dict__)
@@ -369,12 +379,8 @@ def delete_old_runs(
     return ids
 
 
-def delete_old_findings(
-    session: Session, project_id: uuid.UUID, check_type: str, now: datetime
-) -> int:
-    """Step 3, one batch. A finding with an occurrence left is never removed,
-    nor one a decision record, a held target or a scan's snapshot row stands
-    on."""
+def _removable_finding_condition(now: datetime) -> Any:
+    """Step 3's condition on a ``security_findings`` row, without its pair."""
     finding = SecurityFinding
     referenced = exists(
         select(SecurityCheckResult.id).where(SecurityCheckResult.finding_id == finding.id)
@@ -427,19 +433,31 @@ def delete_old_findings(
         finding.first_seen_baseline_at.is_not(None),
         finding.last_seen_at < now - timedelta(days=security_check_run_retention_days()),
     )
+    return and_(
+        or_(never_baseline, long_gone),
+        not_(referenced),
+        stateless_or_long_resolved,
+        not_(named_by_exception),
+        not_(named_by_approval),
+        not_(covered_by_exception),
+        not_(held),
+        not_(linked_by_scan),
+    )
+
+
+def delete_old_findings(
+    session: Session, project_id: uuid.UUID, check_type: str, now: datetime
+) -> int:
+    """Step 3, one batch. A finding with an occurrence left is never removed,
+    nor one a decision record, a held target or a scan's snapshot row stands
+    on."""
+    finding = SecurityFinding
     batch = (
         select(finding.id)
         .where(
             finding.project_id == project_id,
             finding.check_type == check_type,
-            or_(never_baseline, long_gone),
-            not_(referenced),
-            stateless_or_long_resolved,
-            not_(named_by_exception),
-            not_(named_by_approval),
-            not_(covered_by_exception),
-            not_(held),
-            not_(linked_by_scan),
+            _removable_finding_condition(now),
         )
         .limit(ROW_BATCH)
     )
@@ -450,17 +468,24 @@ def delete_old_findings(
     return len(removed.all())
 
 
+def _unused_rule_condition() -> Any:
+    rule = SecurityCheckRule
+    result = SecurityCheckResult
+    return and_(
+        not_(exists(select(result.id).where(result.rule_info_id == rule.id))),
+        not_(exists(select(result.id).where(result.message_rule_id == rule.id))),
+    )
+
+
 def delete_unused_rules(session: Session, project_id: uuid.UUID, check_type: str) -> int:
     """Step 4, one batch. The caller holds the lock ingestion writes rules under."""
     rule = SecurityCheckRule
-    result = SecurityCheckResult
     batch = (
         select(rule.id)
         .where(
             rule.project_id == project_id,
             rule.check_type == check_type,
-            not_(exists(select(result.id).where(result.rule_info_id == rule.id))),
-            not_(exists(select(result.id).where(result.message_rule_id == rule.id))),
+            _unused_rule_condition(),
         )
         .limit(ROW_BATCH)
     )
@@ -552,6 +577,60 @@ def _checks() -> list[tuple[uuid.UUID, str]]:
         return sorted((row[0], row[1]) for row in session.execute(statement))
 
 
+#: How far past the start of a pass the selection looks (stage 2b-03): a pair
+#: is selected when a row would be old enough at any time the pass can still
+#: reach, so selecting never removes less than visiting every pair.
+SELECTION_SLACK_CAP = timedelta(days=1)
+
+
+def _checks_with_work(budget_seconds: float) -> list[tuple[uuid.UUID, str]]:
+    """The pairs one of the five steps could change, a superset of the pairs
+    :func:`_prune_check` changes when it visits every pair (stage 2b-03).
+
+    Every portal scan now creates the finding layer rows of its sca or
+    container pair, so most pairs hold nothing but linked identity rows, and
+    the locked transactions of a visit cost about 20 ms each. Each step's
+    candidate condition is taken without the parts computed per pair (the
+    newest runs a verdict unit keeps, the runs a ``RESTRICT`` FK keeps), and
+    its time limits are taken at the latest moment the pass can reach, so
+    every pair a visit would change is selected.
+    """
+    run = SecurityCheckRun
+    slack = (
+        SELECTION_SLACK_CAP
+        if math.isinf(budget_seconds)
+        else min(SELECTION_SLACK_CAP, timedelta(seconds=budget_seconds + 60))
+    )
+    with sync_session_scope() as session:
+        now = session.execute(select(func.now())).scalar_one() + slack
+        has_results = exists(
+            select(SecurityCheckResult.id).where(SecurityCheckResult.run_id == run.id)
+        )
+        content = select(run.project_id, run.check_type).where(
+            run.source == "sarif_upload",
+            run.processing_status == "completed",
+            run.received_at < now - timedelta(days=security_check_result_retention_days()),
+            or_(run.document_path.is_not(None), has_results),
+        )
+        runs = select(run.project_id, run.check_type).where(
+            run.processing_status.in_(TERMINAL_STATUSES),
+            run.received_at < now - timedelta(days=security_check_run_retention_days()),
+        )
+        findings = select(SecurityFinding.project_id, SecurityFinding.check_type).where(
+            _removable_finding_condition(now)
+        )
+        rules = select(SecurityCheckRule.project_id, SecurityCheckRule.check_type).where(
+            _unused_rule_condition()
+        )
+        parts: list[Any] = [content, runs, findings, rules]
+        if security_finding_states_enabled():
+            hold = SecurityFindingHold
+            parts.append(
+                select(hold.project_id, hold.check_type).where(hold.status == OPEN_HOLD_STATUS)
+            )
+        return sorted((row[0], row[1]) for row in session.execute(union(*parts)))
+
+
 def delete_old_rejections() -> int:
     table = SecurityCheckUploadRejection
     with sync_session_scope() as session:
@@ -580,10 +659,21 @@ def run_retention(
         return time.monotonic() >= deadline
 
     summary.rejections_deleted = delete_old_rejections()
-    for project_id, check_type in _checks():
+    try:
+        selected = _checks_with_work(budget_seconds)
+    except reraise:
+        raise
+    except Exception as exc:  # noqa: BLE001 - the selection only saves time
+        # Visiting every pair removes the same rows, only slower.
+        log.warning("security_check.retention.selection_failed", error_type=type(exc).__name__)
+        summary.selection_failed = True
+        selected = _checks()
+    summary.checks_skipped = len(set(_checks()) - set(selected))
+    for project_id, check_type in selected:
         if out_of_time():
             summary.unfinished = True
             break
+        summary.checks_visited += 1
         try:
             _prune_check(project_id, check_type, summary, out_of_time)
         except reraise:

@@ -11,6 +11,7 @@ documents (testing guide, hardening rule 3).
 | `checkov-3.4.11_*` | Checkov 3.4.11 |
 | `trivy-0.76.1_*` | Trivy 0.76.1 (`fs` and `image`) |
 | `grype-0.121.0_*` | grype 0.121.0 (`dir` and image archive). A run with no results has no `tool.driver.rules` key |
+| `grype-0.121.0_sbom_rocky-epoch.trimmed.sarif` | grype 0.121.0 on 2026-12-15 (database built 2026-12-14), run as `grype sbom:<file> -o sarif` on a CycloneDX document listing three Rocky Linux 9.3 rpm packages with the purls of `tests/fixtures/trivy/rocky-9-image-report.json`; `openssl` carries `epoch=1` |
 | `zap-2.17.0_*` | ZAP 2.17.0, Automation Framework `sarif-json` report |
 
 Scenario pairs used by the fingerprint tests:
@@ -31,7 +32,7 @@ The repository is public, so these were edited before being committed:
   placeholders. `date` is unchanged. Each commit id (in `commitSha` and in the
   message) is padded with 24 zeros to the 64-digit SHA-256 object id form:
   secret scanners report a bare 40-digit hex string in these files as a token.
-- The two image outputs are trimmed to a subset of whole results, with several
+- The two image outputs and the Rocky SBOM output are trimmed to a subset of whole results, with several
   vulnerabilities per package, every secret result and every `UNKNOWN`
   severity kept. Rules that no kept result refers to are removed, and Trivy's
   `ruleIndex` values are renumbered to match.

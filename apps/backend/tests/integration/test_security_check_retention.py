@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from core.db import sync_session_scope
 from models import (
+    SecurityCheckResult,
     SecurityCheckRule,
     SecurityCheckRun,
     SecurityCheckUploadRejection,
@@ -445,3 +446,205 @@ async def test_rejection_counters_older_than_two_days_go(project, db_factory) ->
             )
         )
         session.commit()
+
+
+# ---------------------------------------------------------------------------
+# Stage 2b-03: a pass visits only the pairs a step could change
+# ---------------------------------------------------------------------------
+
+ROCKY = Path(__file__).resolve().parents[1] / "fixtures" / "trivy" / "rocky-9-image-report.json"
+
+
+def _sync_project(session: Any, label: str) -> uuid.UUID:
+    from models import Organization, Project, Team
+
+    suffix = uuid.uuid4().hex[:10]
+    org = Organization(name=f"Org {suffix}", slug=f"org-{suffix}")
+    session.add(org)
+    session.flush()
+    team = Team(organization_id=org.id, name=f"G {suffix}", slug=f"g-{suffix}")
+    session.add(team)
+    session.flush()
+    project = Project(team_id=team.id, name=f"{label} {suffix}", slug=f"{label}-{suffix}")
+    session.add(project)
+    session.commit()
+    return project.id
+
+
+def _portal_scan(session: Any, project_id: uuid.UUID) -> uuid.UUID:
+    """A recorded Rocky image scan: linked sca-layer identity rows and nothing
+    else, the pair every portal scan now leaves behind."""
+    import json
+
+    import sqlalchemy as sa
+
+    from tasks.scan_container import _persist_trivy_report
+
+    scan_id: uuid.UUID = session.execute(
+        sa.text(
+            "INSERT INTO scans (project_id, kind, status) "
+            "VALUES (:p, 'container', 'succeeded') RETURNING id"
+        ),
+        {"p": project_id},
+    ).scalar_one()
+    session.commit()
+    report = json.loads(ROCKY.read_text(encoding="utf-8"))
+    _persist_trivy_report(session, scan_uuid=scan_id, report=report)
+    session.commit()
+    return scan_id
+
+
+def _retention_world(session: Any) -> dict[str, uuid.UUID]:
+    """One project per situation; the roles name what a pass should do."""
+    import sqlalchemy as sa
+
+    from models import VulnerabilityFinding
+
+    world = {
+        role: _sync_project(session, role)
+        for role in (
+            "portal",
+            "portal_gone",
+            "old_upload",
+            "young_upload",
+            "rules_only",
+            "old_failures",
+        )
+    }
+    _portal_scan(session, world["portal"])
+    # Identity rows whose scan rows no longer point at them, seen long ago.
+    gone = _portal_scan(session, world["portal_gone"])
+    session.execute(
+        update(VulnerabilityFinding)
+        .where(VulnerabilityFinding.scan_id == gone)
+        .values(security_finding_id=None)
+    )
+    session.execute(
+        update(SecurityFinding)
+        .where(SecurityFinding.project_id == world["portal_gone"])
+        .values(last_seen_at=ago(40), first_seen_at=ago(40))
+    )
+    session.commit()
+    # The older of two old runs goes (the newest success is what the state of
+    # the check is read from).
+    upload(world["old_upload"], days=40)
+    upload(world["old_upload"], days=38)
+    upload(world["young_upload"], days=2)
+    # Uploads that failed: no results and no copy, only old run rows (the
+    # newest finished run stays).
+    for days in (40, 39):
+        failed = seed_upload(world["old_failures"], DOCUMENT, received_at=ago(days))
+        set_run(
+            failed,
+            processing_status="failed",
+            processing_failure_code="document_invalid",
+            baseline_eligible=False,
+            baseline_ineligible_reasons=["processing_failed"],
+        )
+    upload(world["rules_only"], days=2)
+    session.execute(
+        sa.delete(SecurityCheckResult).where(SecurityCheckResult.project_id == world["rules_only"])
+    )
+    session.commit()
+    return world
+
+
+def _state(world: dict[str, uuid.UUID]) -> dict[str, tuple[int, int, int, int]]:
+    from models import SecurityCheckResult as Result
+
+    def count(model: Any, project_id: uuid.UUID) -> int:
+        with sync_session_scope() as session:
+            return int(
+                session.execute(
+                    select(func.count()).select_from(model).where(model.project_id == project_id)
+                ).scalar_one()
+            )
+
+    return {
+        role: (
+            count(SecurityCheckRun, project_id),
+            count(Result, project_id),
+            count(SecurityFinding, project_id),
+            count(SecurityCheckRule, project_id),
+        )
+        for role, project_id in world.items()
+    }
+
+
+def test_a_pass_skips_pairs_no_step_could_change_and_removes_the_same(
+    sync_session: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same world twice: once with the selection, once visiting every
+    pair. The rows left are the same, and the selection visits only the pairs
+    with something to remove."""
+    visited: list[tuple[uuid.UUID, str]] = []
+    real = retention._prune_check
+
+    def counting(project_id: uuid.UUID, check_type: str, *args: Any) -> None:
+        visited.append((project_id, check_type))
+        real(project_id, check_type, *args)
+
+    monkeypatch.setattr(retention, "_prune_check", counting)
+
+    selected = _retention_world(sync_session)
+    before = _state(selected)
+    summary = retention.run_retention(budget_seconds=300)
+    after_selected = _state(selected)
+    of_world = {pair for pair in visited if pair[0] in set(selected.values())}
+    assert of_world == {
+        (selected["portal_gone"], "container"),
+        (selected["old_upload"], "sast"),
+        (selected["rules_only"], "sast"),
+        (selected["old_failures"], "sast"),
+    }
+    assert summary.checks_visited == len(visited)
+    assert summary.checks_skipped >= 2
+
+    visited.clear()
+    monkeypatch.setattr(retention, "_checks_with_work", lambda _budget: retention._checks())
+    every = _retention_world(sync_session)
+    retention.run_retention(budget_seconds=300)
+    assert {pair for pair in visited if pair[0] in set(every.values())} == {
+        (every["portal"], "container"),
+        (every["portal_gone"], "container"),
+        (every["old_upload"], "sast"),
+        (every["young_upload"], "sast"),
+        (every["rules_only"], "sast"),
+        (every["old_failures"], "sast"),
+    }
+
+    assert after_selected == _state(every)
+    # And the pass did remove something in each pair it chose to visit.
+    for role in ("portal_gone", "old_upload", "rules_only", "old_failures"):
+        assert after_selected[role] != before[role], role
+    for role in ("portal", "young_upload"):
+        assert after_selected[role] == before[role], role
+
+
+def test_a_failed_selection_visits_every_pair(
+    sync_session: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The selection only saves time: when its query fails the pass falls
+    back to every pair and still removes what it should."""
+    visited: list[tuple[uuid.UUID, str]] = []
+    real = retention._prune_check
+
+    def counting(project_id: uuid.UUID, check_type: str, *args: Any) -> None:
+        visited.append((project_id, check_type))
+        real(project_id, check_type, *args)
+
+    def broken(_budget: float) -> list[tuple[uuid.UUID, str]]:
+        raise RuntimeError("selection query failed")
+
+    monkeypatch.setattr(retention, "_prune_check", counting)
+    monkeypatch.setattr(retention, "_checks_with_work", broken)
+    world = _retention_world(sync_session)
+    before = _state(world)
+
+    summary = retention.run_retention(budget_seconds=300)
+
+    assert summary.selection_failed and summary.checks_skipped == 0
+    # The portal pair, which a selection skips, is visited.
+    assert (world["portal"], "container") in visited
+    assert _state(world)["old_failures"] != before["old_failures"]
+    assert _state(world)["portal"] == before["portal"]

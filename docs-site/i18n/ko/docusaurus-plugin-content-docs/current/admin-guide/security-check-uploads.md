@@ -249,6 +249,65 @@ docker-compose exec backend python -m scripts.backfill_self_scan_runs
 kubectl exec deploy/<release>-backend -- python -m scripts.backfill_self_scan_runs
 ```
 
+## 업그레이드 뒤 패키지 식별 {#package-identity-backfill}
+
+`sca`와 `container` 결과는 패키지와 취약점으로 식별합니다. 이번 릴리스부터는
+SARIF 업로드와 포털 자체 스캔이 패키지를 같은 방식으로 읽습니다. rpm의 `epoch`
+한정자는 버전에 남기고(`pkg:rpm/rocky/openssl@1:3.0.7-24.el9`), 이름, 네임스페이스,
+버전 안에 있는 `/`, `@`, `%`는 퍼센트 인코딩합니다. 그래서 서로 다른 두 패키지가
+같은 식별을 갖는 일이 없습니다. 사용자 이름이나 토큰이 든 URL
+(`git+https://user:token@host/...`)이 들어 있는 purl은 그 부분을 빼고 읽습니다.
+이때 경로를 디코딩한 뒤 사용자 이름과 토큰을 빼고 다시 읽으므로, 인코딩 방식만 다른
+두 purl이 같은 식별을 가질 수 있습니다. 자격 정보를 결과에 남기지 않으려고 이 점을
+감수합니다.
+업그레이드 전에 저장한 결과도 새 방식으로 옮기므로,
+업로드와 스캔이 함께 보고한 패키지는 결과 하나로 남고, 이 변경 때문에 결과가 새로
+생기거나 해결된 것으로 보이지 않습니다. 바뀌는 결과는 epoch가 있는 rpm 패키지와,
+이름에 그런 문자가 든 드문 패키지의 결과뿐입니다.
+
+이 일은 `worker-security-check`에서 15분마다 실행하는 작업
+`trustedoss.sca_identity_backfill`이 맡으므로 따로 할 일은 없습니다. 이 작업은 스캔
+당시 연결하지 못한 스캔 결과도 연결합니다(같은 프로젝트와 검사의 업로드가 판정
+잠금을 오래 잡고 있었던 경우). 남은 일이 없으면 한 번 실행할 때 데이터베이스를 짧게
+두 번 읽을 뿐입니다. 프로젝트와 검사마다 [판정 잠금](#findings-workflow-lock)을
+잡은 트랜잭션 하나로 옮깁니다. 작업이 아직 옮기지 않은 검사에 업로드가 들어오면
+업로드 처리가 먼저 옮깁니다. 아직 없는 결과에 연결해야 하는 스캔은 그 트랜잭션이
+끝난 뒤 연결 작업이 다시 연결합니다. 그래서 업로드가 잠금을 잡은 채 스캔 전체를 다시
+연결하는 일은 없습니다.
+
+업로드한 결과는 마지막 업로드가 보낸 purl로 옮기며, 포털은 이 purl을 결과와 함께
+보관합니다. 그 purl이 너무 커서 보관하지 못했다면 결과는 예전 식별을 그대로
+유지합니다(작업 로그의 `no_raw_input`). 그 결과가 epoch가 있는 rpm 패키지라면 다음
+업로드가 새 결과를 만들고, 예전 결과는 더 이상 보이지 않아 해결된 것으로 처리됩니다.
+새 결과에 연결해야 하는 스캔 결과는 연결 작업이 연결할 때까지(그 작업이 실행되지
+않으면 이 작업의 다음 실행 때까지) 연결을 풀어 둡니다.
+
+업로드의 결과와 스캔의 결과가 같은 패키지로 밝혀지면 결과 하나로 합칩니다.
+업로드의 결과가 id, 상태, 담당자, 예외, 승인, 감사 이력을 그대로 지니고, 스캔
+결과는 그 결과에 연결하며, 다른 행은 지웁니다. 바뀌거나 합친 결과는 모두 감사
+로그에 사유 `fingerprint_recompute`로 남습니다(프로젝트와 검사마다 500행까지 남기고,
+넘는 수는 요약 행에 건수로 남깁니다). 두 결과가 모두 상태나 결정을 이미 갖고 있으면(예를 들어 두 업로드가 같은 rpm
+패키지를 `bash@5.1?epoch=1`과 `bash@1:5.1`로 적은 경우) 어느 쪽도 지우지 않습니다.
+두 결과는 각자의 식별을 유지하고, 그 프로젝트와 검사의 나머지는 옮기며, 충돌은 감사
+로그와 로그(`sca_identity_backfill.merge_conflict`)에 한 번만 남습니다. 그 패키지의
+다음 업로드는 이미 새 방식으로 저장된 결과와 만나고, 업로드가 이전에 판정한 예전 결과는
+더 이상 보이지 않아 자동으로 해결 처리됩니다. 예전 결과의 상태와 이력은 그대로
+남습니다. 아래 점검 명령은 두 결과가 모두 남아 있는 동안 충돌을 열린 것으로 셉니다. 이런
+경우가 생기면 BomLens Portal 프로젝트에 이슈로 알려 주십시오.
+
+지금 바로 실행하거나 남은 일이 있는지 보려면 아래 명령을 씁니다. 옮기지 않은
+프로젝트와 검사, 연결하지 않은 스캔 결과, 열린 충돌 중 하나라도 남아 있으면 종료
+코드 1로 끝납니다.
+
+<!-- docs-uat: id=sca-identity-backfill-script kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
+```bash
+# Docker Compose
+docker-compose exec backend python -m scripts.sca_identity_backfill
+docker-compose exec backend python -m scripts.sca_identity_backfill --check
+# Helm
+kubectl exec deploy/<release>-backend -- python -m scripts.sca_identity_backfill --check
+```
+
 ## SCA와 컨테이너의 기준 출처 {#baseline-source}
 
 `sca`와 `container` 검사는 출처가 둘일 수 있습니다. 포털 자체 스캔과 SARIF
@@ -341,6 +400,10 @@ SLA는 처음 탐지한 때가 아니라 전환한 때부터 셉니다. 같은 �
 `SECURITY_CHECK_TARGET_RETIRE_DAYS`(90일) 안에 근거 실행이 들어왔다는
 뜻입니다. 결과 행을 지운 실행은 기록과 심각도별 건수는 남지만 규칙별 집계가
 비고 내려받을 정리본이 없습니다.
+
+정리 작업은 위 규칙으로 지울 것이 있는 프로젝트와 검사만 살펴봅니다. 포털 자체
+스캔 때문에 대부분의 프로젝트에는 스캔이 아직 가리키는 결과만 담은 `sca`와
+`container` 검사가 생기는데, 정리 작업은 이런 검사를 건너뜁니다.
 
 실행 보존 기간이 결과 보존 기간보다 짧으면 실행 기록과 결과 행 모두 실행 보존
 기간에 지웁니다. 설정값이 0이거나 최솟값보다 작아도 무기한 보존이 되지
@@ -481,6 +544,8 @@ Admin 두 사람이 합의하게 됩니다. 필드와 응답은
   잡습니다. 그동안 그 검사의 업로드는 기다립니다. 보류 결정에서 503이 자주 나오거나
   업로드가 밀리면 보류를 더 작게 나눠 해제하십시오.
 - 상태가 한꺼번에 많이 바뀌는 업로드.
+- 업그레이드 뒤 한 번, 패키지 결과가 많은 프로젝트와 검사에서
+  [패키지 식별 작업](#package-identity-backfill)이 처음 실행될 때.
 
 ### 그룹 규칙 예외와 PostgreSQL 잠금 {#findings-workflow-group-locks}
 
