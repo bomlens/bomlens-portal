@@ -408,6 +408,8 @@ def _snapshot_view(mode: str, *, name: str | None = None) -> Subquery:
     return select(
         VF.id.label("vulnerability_finding_id"),
         VF.status.label("status"),
+        # The snapshot has no resolution time; the open condition asks.
+        sa.cast(sa.null(), sa.DateTime(timezone=True)).label("resolved_at"),
     ).subquery(name or "snapshot")
 
 

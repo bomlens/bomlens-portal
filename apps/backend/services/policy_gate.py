@@ -160,7 +160,14 @@ def _gate_verdict() -> Subquery:
 
 def _open(verdict: Subquery) -> ColumnElement[bool]:
     """The gate's open condition on :func:`_gate_verdict`. The view's status
-    is never NULL, so ``NOT IN`` cannot drop a row."""
+    is never NULL, so ``NOT IN`` cannot drop a row.
+
+    In ``scan_pinned`` mode this is ``sca_verdict.package_open_condition``,
+    whose open set is the complement of :data:`_CLOSED_FINDING_STATUSES`
+    (``tests/unit/test_sca_verdict_contract.py``) and whose ``suppressed``
+    test on ``resolved_at`` is always true here. The single ``NOT IN`` is
+    kept because the two-branch condition evaluates the view's status twice
+    and doubled the gate's query time on a 10,000-finding scan."""
     return cast(verdict.c.status, String).notin_(_CLOSED_FINDING_STATUSES)
 
 
