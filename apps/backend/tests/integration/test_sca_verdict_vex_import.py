@@ -225,6 +225,7 @@ class World:
                 purl = (vuln.get("PkgIdentifier") or {}).get("PURL") or _build_purl(
                     result.get("Type"), vuln["PkgName"], vuln["InstalledVersion"]
                 )
+                assert purl, vuln
                 base = (_purl_from_identifier(vuln) or purl).rpartition("@")[0]
                 component = _get_or_create_component(
                     self.s, purl=base, name=vuln["PkgName"], package_type=base[4:].split("/")[0]

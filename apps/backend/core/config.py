@@ -2725,8 +2725,9 @@ def security_finding_exception_max_days() -> int:
 def security_finding_mutation_rate_limit() -> str:
     """``SECURITY_FINDING_MUTATION_RATE_LIMIT``: slowapi limit per person on the
     routes that change findings (status, bulk status, assignment), the
-    transition approval requests and decisions, and the baseline source change
-    of the SCA and container checks: one budget per person across all of them.
+    transition approval requests and decisions, the baseline source change
+    of the SCA and container checks, and the VEX import: one budget per person
+    across all of them.
 
     Each such request waits for the judgment lock for up to
     :func:`security_finding_api_lock_timeout_seconds` while an upload is
