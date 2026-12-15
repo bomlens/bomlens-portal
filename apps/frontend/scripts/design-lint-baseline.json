@@ -89,16 +89,7 @@
   "src/features/profile/UserProfilePage.tsx": {
     "font weight other than 400 and 600": 3
   },
-  "src/features/projects/components/ComplianceTab.tsx": {
-    "font weight other than 400 and 600": 9
-  },
   "src/features/projects/components/ComponentDetailBody.tsx": {
-    "font weight other than 400 and 600": 1
-  },
-  "src/features/projects/components/ComponentsTab.tsx": {
-    "font weight other than 400 and 600": 3
-  },
-  "src/features/projects/components/ComponentsToolbar.tsx": {
     "font weight other than 400 and 600": 1
   },
   "src/features/projects/components/DependencyGraph.tsx": {

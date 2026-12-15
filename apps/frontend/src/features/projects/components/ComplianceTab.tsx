@@ -73,7 +73,9 @@ import { EmptyState } from "@/components/EmptyState";
 import { Alert, AlertDescription } from "@/components/primer/alert";
 import { Badge } from "@/components/primer/badge";
 import { Button } from "@/components/primer/Button";
-import { Input } from "@/components/primer/Input";
+import type { AppliedFilter } from "@/components/primer/AppliedFilterChips";
+import { FilterBar } from "@/components/primer/FilterBar";
+import { FilterField } from "@/components/primer/FilterField";
 import { MultiSelect } from "@/components/primer/multi-select";
 import { Skeleton } from "@/components/primer/Skeleton";
 import { VIRTUOSO_TABLE_BODY } from "@/components/primer/virtuoso-table-body";
@@ -487,6 +489,7 @@ export function ComplianceTab({
         onOrderChange={(next) => {
           setOrder(next);
         }}
+        onClearAll={clearAllFilters}
       />
 
       <div
@@ -514,7 +517,7 @@ export function ComplianceTab({
             </span>
             {conflictSummary && conflictSummary.incompatible > 0 ? (
               <span
-                className="font-medium text-risk-critical-foreground"
+                className="font-semibold text-risk-critical-foreground"
                 data-testid="compliance-conflict-count-incompatible"
               >
                 {t("licenses.conflict.count.incompatible", {
@@ -524,7 +527,7 @@ export function ComplianceTab({
             ) : null}
             {conflictSummary && conflictSummary.conditional > 0 ? (
               <span
-                className="font-medium text-status-warning-foreground"
+                className="font-semibold text-status-warning-foreground"
                 data-testid="compliance-conflict-count-conditional"
               >
                 {t("licenses.conflict.count.conditional", {
@@ -722,6 +725,8 @@ interface ComplianceToolbarProps {
   onSortChange: (value: ComplianceSortKey) => void;
   order: SortOrder;
   onOrderChange: (value: SortOrder) => void;
+  /** Clears every filter at once ("Clear all" under the bar). */
+  onClearAll: () => void;
 }
 
 function ComplianceToolbar({
@@ -741,147 +746,165 @@ function ComplianceToolbar({
   onSortChange,
   order,
   onOrderChange,
+  onClearAll,
 }: ComplianceToolbarProps) {
   const { t } = useTranslation("project_detail");
+  // The filters in force, in words, each removable on its own (design
+  // alignment DA-3).
+  const applied: AppliedFilter[] = [
+    ...categories.map((category) => ({
+      id: `category-${category}`,
+      label: t("compliance.filter.applied_category", {
+        value: t(`license_category.${category}`),
+      }),
+      onRemove: () =>
+        onCategoriesChange(categories.filter((c) => c !== category)),
+    })),
+    ...(hasObligations === true
+      ? [
+          {
+            id: "has_obligations",
+            label: t("compliance.filter.has_obligations"),
+            onRemove: () => onHasObligationsChange(null),
+          },
+        ]
+      : []),
+    ...(conflict !== undefined
+      ? [
+          {
+            id: "conflict",
+            label: t("compliance.filter.applied_conflict", {
+              value: t(`licenses.conflict.verdict.${conflict}`),
+            }),
+            onRemove: () => onConflictChange(undefined),
+          },
+        ]
+      : []),
+  ];
   return (
-    // px-6 is the gutter every other tab's toolbar starts on. The filters sit
-    // in one group and the NOTICE export in another at the right end, so the
-    // export is not read as one more filter and the filters keep to one line.
+    // The filters sit in one row and the NOTICE export at its right end, so
+    // the export is not read as one more filter.
     <div
-      className="flex flex-col gap-3 border-b bg-background px-6 py-3 lg:flex-row lg:flex-wrap lg:items-end lg:gap-x-4 lg:gap-y-3"
+      className="border-b bg-background px-6 py-3"
       data-testid="compliance-toolbar"
     >
-      <div
-        className="flex min-w-0 flex-1 flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-end lg:gap-x-4 lg:gap-y-3"
+      <FilterBar
+        label={t("compliance.filter.label")}
         data-testid="compliance-filters"
-      >
-      <div className="min-w-[10rem] flex-1">
-        <label
-          htmlFor="compliance-search"
-          className="block whitespace-nowrap text-xs font-medium text-muted-foreground"
-        >
-          {t("compliance.filter.search")}
-        </label>
-        <Input
-          id="compliance-search"
-          type="search"
-          value={search}
-          onChange={(event) => onSearchChange(event.target.value)}
-          placeholder={t("compliance.filter.search_placeholder")}
-          data-testid="compliance-search"
-          className="mt-1 h-8"
-        />
-      </div>
+        search={{
+          value: search,
+          onChange: onSearchChange,
+          label: t("compliance.filter.search"),
+          placeholder: t("compliance.filter.search_placeholder"),
+          "data-testid": "compliance-search",
+        }}
+        filters={
+          <>
+            <FilterField
+              label={t("compliance.filter.category")}
+              htmlFor="compliance-category-filter"
+            >
+              <MultiSelect
+                id="compliance-category-filter"
+                testId="compliance-category-filter"
+                size="small"
+                className="w-32"
+                label={t("compliance.filter.category")}
+                options={CATEGORY_OPTIONS.map((opt) => ({
+                  value: opt,
+                  label: t(`license_category.${opt}`),
+                }))}
+                selected={categories}
+                onChange={(next) =>
+                  onCategoriesChange(next as LicenseCategoryName[])
+                }
+              />
+            </FilterField>
 
-      <div className="flex shrink-0 flex-col">
-        <label
-          htmlFor="compliance-category-filter"
-          className="whitespace-nowrap text-xs font-medium text-muted-foreground"
-        >
-          {t("compliance.filter.category")}
-        </label>
-        <MultiSelect
-          id="compliance-category-filter"
-          testId="compliance-category-filter"
-          className="w-40"
-          label={t("compliance.filter.category")}
-          options={CATEGORY_OPTIONS.map((opt) => ({
-            value: opt,
-            label: t(`license_category.${opt}`),
-          }))}
-          selected={categories}
-          onChange={(next) =>
-            onCategoriesChange(next as LicenseCategoryName[])
-          }
-        />
-      </div>
+            <FilterField
+              label={t("compliance.filter.has_obligations")}
+              htmlFor="compliance-has-obligations"
+            >
+              <Switch
+                id="compliance-has-obligations"
+                checked={hasObligations === true}
+                onCheckedChange={(checked) =>
+                  onHasObligationsChange(checked ? true : null)
+                }
+                aria-label={t("compliance.filter.has_obligations")}
+                data-testid="compliance-has-obligations"
+              />
+            </FilterField>
 
-      <div className="flex shrink-0 flex-col">
-        <span className="whitespace-nowrap text-xs font-medium text-muted-foreground">
-          {t("compliance.filter.has_obligations")}
-        </span>
-        <div className="mt-1 flex h-8 items-center">
-          <Switch
-            checked={hasObligations === true}
-            onCheckedChange={(checked) =>
-              onHasObligationsChange(checked ? true : null)
-            }
-            aria-label={t("compliance.filter.has_obligations")}
-            data-testid="compliance-has-obligations"
+            {conflictEnabled ? (
+              <FilterField
+                label={t("licenses.toolbar.filter_conflict")}
+                htmlFor="compliance-conflict"
+              >
+                <Select
+                  id="compliance-conflict"
+                  size="small"
+                  value={conflict ?? ""}
+                  onChange={(event) =>
+                    onConflictChange(
+                      event.target.value
+                        ? (event.target.value as ConflictVerdictName)
+                        : undefined,
+                    )
+                  }
+                  data-testid="compliance-conflict-filter"
+                >
+                  <option value="">{t("licenses.toolbar.conflict.all")}</option>
+                  {CONFLICT_VERDICT_VALUES.map((verdict) => (
+                    <option key={verdict} value={verdict}>
+                      {t(`licenses.conflict.verdict.${verdict}`)}
+                    </option>
+                  ))}
+                </Select>
+              </FilterField>
+            ) : null}
+
+            {/* One select for key and direction: two selects side by side
+                took a line of their own at 1024 px. The value is
+                "key:order". */}
+            <FilterField
+              label={t("compliance.filter.sort_label")}
+              htmlFor="compliance-sort"
+            >
+              <Select
+                id="compliance-sort"
+                size="small"
+                value={`${sort}:${order}`}
+                onChange={(event) => {
+                  const [nextSort, nextOrder] = event.target.value.split(":");
+                  onSortChange(nextSort as ComplianceSortKey);
+                  onOrderChange(nextOrder as SortOrder);
+                }}
+                data-testid="compliance-sort"
+              >
+                {SORT_OPTIONS.flatMap((key) =>
+                  (["asc", "desc"] as const).map((dir) => (
+                    <option key={`${key}:${dir}`} value={`${key}:${dir}`}>
+                      {t("compliance.filter.sort_option", {
+                        sort: t(`compliance.filter.sort.${key}`),
+                        order: t(`compliance.filter.order_${dir}`),
+                      })}
+                    </option>
+                  )),
+                )}
+              </Select>
+            </FilterField>
+          </>
+        }
+        exportAction={
+          <ComplianceNoticeDownload
+            projectId={projectId}
+            projectName={projectName}
+            scanId={scanId}
           />
-        </div>
-      </div>
-
-      {conflictEnabled ? (
-        <div className="flex shrink-0 flex-col">
-          <label
-            htmlFor="compliance-conflict"
-            className="whitespace-nowrap text-xs font-medium text-muted-foreground"
-          >
-            {t("licenses.toolbar.filter_conflict")}
-          </label>
-          <Select block
-            id="compliance-conflict"
-            value={conflict ?? ""}
-            onChange={(event) =>
-              onConflictChange(
-                event.target.value
-                  ? (event.target.value as ConflictVerdictName)
-                  : undefined,
-              )
-            }
-            className="mt-1 w-40"
-            data-testid="compliance-conflict-filter"
-          >
-            <option value="">{t("licenses.toolbar.conflict.all")}</option>
-            {CONFLICT_VERDICT_VALUES.map((verdict) => (
-              <option key={verdict} value={verdict}>
-                {t(`licenses.conflict.verdict.${verdict}`)}
-              </option>
-            ))}
-          </Select>
-        </div>
-      ) : null}
-
-      {/* One select for key and direction: two selects side by side took a
-          line of their own at 1024 px. The value is "key:order". */}
-      <div className="flex shrink-0 flex-col">
-        <label
-          htmlFor="compliance-sort"
-          className="whitespace-nowrap text-xs font-medium text-muted-foreground"
-        >
-          {t("compliance.filter.sort_label")}
-        </label>
-        <Select block
-          id="compliance-sort"
-          value={`${sort}:${order}`}
-          onChange={(event) => {
-            const [nextSort, nextOrder] = event.target.value.split(":");
-            onSortChange(nextSort as ComplianceSortKey);
-            onOrderChange(nextOrder as SortOrder);
-          }}
-          className="mt-1 min-w-[12rem]"
-          data-testid="compliance-sort"
-        >
-          {SORT_OPTIONS.flatMap((key) =>
-            (["asc", "desc"] as const).map((dir) => (
-              <option key={`${key}:${dir}`} value={`${key}:${dir}`}>
-                {t("compliance.filter.sort_option", {
-                  sort: t(`compliance.filter.sort.${key}`),
-                  order: t(`compliance.filter.order_${dir}`),
-                })}
-              </option>
-            )),
-          )}
-        </Select>
-      </div>
-
-      </div>
-
-      <ComplianceNoticeDownload
-        projectId={projectId}
-        projectName={projectName}
-        scanId={scanId}
+        }
+        applied={applied}
+        onClearAll={onClearAll}
       />
     </div>
   );
@@ -913,18 +936,16 @@ function ComplianceNoticeDownload({
   const [format, setFormat] = useState<NoticeFormat>("text");
   return (
     <div
-      className="flex shrink-0 flex-col lg:pl-1"
+      className="flex shrink-0 flex-col gap-1"
       data-testid="compliance-notice-download"
     >
-      <label
+      <FilterField
+        label={t("compliance.notice_download.format_label")}
         htmlFor="compliance-notice-format"
-        className="text-xs font-medium text-muted-foreground"
       >
-        {t("compliance.notice_download.format_label")}
-      </label>
-      <div className="mt-1 flex h-8 items-center gap-2">
         <Select
           id="compliance-notice-format"
+          size="small"
           value={format}
           onChange={(event) => setFormat(event.target.value as NoticeFormat)}
           disabled={notice.isLoading}
@@ -952,10 +973,10 @@ function ComplianceNoticeDownload({
             ? t("compliance.notice_download.action_generating")
             : t("compliance.notice_download.action")}
         </Button>
-      </div>
+      </FilterField>
       {notice.error ? (
         <p
-          className="mt-1 text-xs text-destructive"
+          className="text-xs text-destructive"
           data-testid="compliance-notice-error"
         >
           {problemMessage(notice.error, t, {
@@ -981,7 +1002,7 @@ function ComplianceTableHeader({
   const { t } = useTranslation("project_detail");
   return (
     <div
-      className="flex items-center gap-3 border-b bg-muted/30 px-6 text-xs font-medium text-muted-foreground"
+      className="flex items-center gap-3 border-b bg-muted px-6 text-xs font-semibold text-muted-foreground"
       style={{ height: "32px" }}
       data-testid="compliance-header"
       role="row"

@@ -223,10 +223,10 @@ describe("ComplianceTab unified grid", () => {
     });
     const group = screen.getByTestId("compliance-notice-download");
     expect(group).toBeInTheDocument();
-    // Its own group at the toolbar's end, not one more control among the
-    // filters, and labelled by the file it produces.
-    expect(screen.getByTestId("compliance-filters")).not.toContainElement(group);
-    expect(screen.getByTestId("compliance-toolbar").lastElementChild).toBe(group);
+    // At the filter bar's right end with the export controls, not one more
+    // control among the filters, and labelled by the file it produces.
+    expect(screen.getByTestId("compliance-filters-end")).toContainElement(group);
+    expect(screen.getByTestId("compliance-filters-row").firstElementChild).not.toContainElement(group);
     expect(group).toHaveTextContent("NOTICE file");
     // Format select defaults to text; both formats are offered.
     const select = screen.getByTestId(
@@ -239,6 +239,38 @@ describe("ComplianceTab unified grid", () => {
     expect(
       screen.getByTestId("compliance-notice-action"),
     ).toBeInTheDocument();
+  });
+
+  it("labels every filter on one line and shows the filters in force as chips", async () => {
+    mockedList.mockResolvedValue(response([]));
+    const { container } = renderTab([
+      "/projects/proj-1?tab=compliance&compliance_category=forbidden&compliance_has_obligations=true",
+    ]);
+    await screen.findByTestId("compliance-filters");
+    for (const id of [
+      "compliance-category-filter",
+      "compliance-has-obligations",
+      "compliance-sort",
+      "compliance-notice-format",
+    ]) {
+      expect(
+        container.querySelector(`label[for="${id}"]`),
+        `${id} has no visible label`,
+      ).not.toBeNull();
+    }
+    const chip = await screen.findByTestId(
+      "compliance-filters-applied-chip-category-forbidden",
+    );
+    expect(chip).toHaveTextContent("Category: Forbidden");
+    mockedList.mockClear();
+    await userEvent.click(
+      screen.getByTestId("compliance-filters-applied-remove-has_obligations"),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("compliance-filters-applied-chip-has_obligations"),
+      ).toBeNull(),
+    );
   });
 
   it("shows a NOTICE download failure translated, not as the server's English", async () => {

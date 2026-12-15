@@ -65,7 +65,10 @@
       "order_label": "Order",
       "order_asc": "Ascending",
       "order_desc": "Descending",
-      "sort_option": "{{sort}} ({{order}})"
+      "sort_option": "{{sort}} ({{order}})",
+      "label": "Filter licenses",
+      "applied_category": "Category: {{value}}",
+      "applied_conflict": "Outbound conflict: {{value}}"
     },
     "row": {
       "no_spdx_id": "—"
@@ -409,10 +412,16 @@
       "malicious_label": "Malicious",
       "show_only": {
         "label": "Show only",
-        "label_active": "Show only ({{active}})",
         "malicious": "Known-malicious",
         "eol": "Past end of life",
         "outdated": "Behind latest patch"
+      },
+      "label": "Filter components",
+      "applied": {
+        "dependency": "Dependency type: {{value}}",
+        "usage": "Usage: {{value}}",
+        "severity": "Severity: {{value}}",
+        "license": "License: {{value}}"
       }
     },
     "empty": {

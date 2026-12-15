@@ -65,7 +65,10 @@
       "order_label": "순서",
       "order_asc": "오름차순",
       "order_desc": "내림차순",
-      "sort_option": "{{sort}} ({{order}})"
+      "sort_option": "{{sort}} ({{order}})",
+      "label": "라이선스 필터",
+      "applied_category": "분류: {{value}}",
+      "applied_conflict": "배포 라이선스 충돌: {{value}}"
     },
     "row": {
       "no_spdx_id": "—"
@@ -409,10 +412,16 @@
       "malicious_label": "악성",
       "show_only": {
         "label": "조건별 보기",
-        "label_active": "조건별 보기 ({{active}})",
         "malicious": "알려진 악성 패키지",
         "eol": "지원 종료",
         "outdated": "최신 패치보다 뒤처짐"
+      },
+      "label": "컴포넌트 필터",
+      "applied": {
+        "dependency": "의존성 유형: {{value}}",
+        "usage": "용도: {{value}}",
+        "severity": "심각도: {{value}}",
+        "license": "라이선스: {{value}}"
       }
     },
     "empty": {

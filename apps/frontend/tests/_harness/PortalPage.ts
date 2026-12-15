@@ -514,16 +514,13 @@ export class PortalPage {
   }
 
   /**
-   * Set the multi-select severity filter to exactly the given severities.
-   * An empty array clears the filter. Backed by a native `<select multiple>`
-   * — Playwright's `selectOption` semantics handle the multi-select cleanly.
+   * Set the Severity dropdown of the Components filter bar to exactly the
+   * given severities. An empty array clears the filter.
    */
   async filterComponentsBySeverity(
     severities: ("critical" | "high" | "medium" | "low" | "info" | "none")[],
   ): Promise<void> {
-    await this.page
-      .getByTestId("components-severity-filter")
-      .selectOption(severities);
+    await this.setFilterMultiSelect("components-severity-filter", severities);
     await this.expectComponentsTabReady();
   }
 
@@ -990,11 +987,12 @@ export class PortalPage {
   }
 
   /**
-   * Make a checkbox-list dropdown in the findings filter bar hold exactly
-   * `values`: open it, toggle each option whose state differs, close it.
+   * Make a checkbox-list dropdown in a filter bar (findings, components)
+   * hold exactly `values`: open it, toggle each option whose state differs,
+   * close it.
    * Anchors on each option's `data-value`, so it is locale-agnostic.
    */
-  private async setVulnerabilitiesMultiSelect(
+  private async setFilterMultiSelect(
     testId: string,
     values: readonly string[],
   ): Promise<void> {
@@ -1016,7 +1014,7 @@ export class PortalPage {
   async filterVulnerabilitiesBySeverity(
     severities: ("critical" | "high" | "medium" | "low" | "info" | "unknown")[],
   ): Promise<void> {
-    await this.setVulnerabilitiesMultiSelect(
+    await this.setFilterMultiSelect(
       "vulnerabilities-severity-filter",
       severities,
     );
@@ -1027,7 +1025,7 @@ export class PortalPage {
   async filterVulnerabilitiesByStatus(
     statuses: VulnFindingStatus[],
   ): Promise<void> {
-    await this.setVulnerabilitiesMultiSelect(
+    await this.setFilterMultiSelect(
       "vulnerabilities-status-filter",
       statuses,
     );

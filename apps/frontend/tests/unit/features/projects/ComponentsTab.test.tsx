@@ -208,10 +208,7 @@ describe("ComponentsTab", () => {
     });
   });
 
-  // W4-B #17 — the severity / license MultiSelect drops are gone from the
-  // toolbar. The URL params still drive the wire (deep-links from the
-  // Overview chart populate them); the user removes a filter via a chip in
-  // the new ActiveFilterChips row.
+  // DA-3: a deep-linked filter shows as a removable chip under the bar.
   it("hydrating ?severity=critical surfaces a removable chip", async () => {
     mockedList.mockResolvedValue(listResponse([comp("Alpha")]));
     renderTab(["/projects/proj-1?severity=critical"]);
@@ -225,14 +222,15 @@ describe("ComponentsTab", () => {
     );
     // A chip surfaces the active filter so the user can see + clear it
     // without an extra dropdown.
-    const chip = await screen.findByTestId("active-filter-chip");
-    expect(chip.getAttribute("data-facet")).toBe("severity");
-    expect(chip.getAttribute("data-value")).toBe("critical");
+    const chip = await screen.findByTestId(
+      "components-filter-bar-applied-chip-severity-critical",
+    );
+    expect(chip).toHaveTextContent("Severity: Critical");
 
     // Clearing the chip drops the filter from the wire on the next call.
     mockedList.mockClear();
     await userEvent.click(
-      screen.getByTestId("active-filter-chip-clear"),
+      screen.getByTestId("components-filter-bar-applied-remove-severity-critical"),
     );
     await waitFor(() => {
       // `useComponents` translates an empty array to `severity: undefined`
@@ -615,12 +613,12 @@ describe("ComponentsTab", () => {
       screen.getByTestId("component-row-cell-policy"),
     ).toBeInTheDocument();
 
-    // Open the columns picker, toggle "policy" off.
+    // Open the View menu, toggle the "policy" column off.
     await userEvent.click(
-      screen.getByTestId("components-columns-picker-trigger"),
+      screen.getByTestId("components-filter-bar-view-trigger"),
     );
     const policyOption = await waitFor(() =>
-      screen.getByTestId("components-columns-picker-option-policy"),
+      screen.getByTestId("components-filter-bar-view-column-policy"),
     );
     await userEvent.click(policyOption);
 
@@ -663,7 +661,9 @@ describe("ComponentsTab", () => {
     renderTab();
     const trigger = await screen.findByTestId("components-show-only-trigger");
     expect(trigger).toHaveAttribute("data-active-count", "0");
-    expect(trigger.textContent).toBe("Show only");
+    // Named by the visible label beside it, and saying what is on.
+    expect(trigger.textContent).toBe("All");
+    expect(screen.getByLabelText("Show only")).toBe(trigger);
     await userEvent.click(trigger);
     await userEvent.click(await screen.findByTestId("components-eol-filter"));
     // The EOL option sets the EOL flag, and only that one.
@@ -693,7 +693,7 @@ describe("ComponentsTab", () => {
       "false",
     );
     expect(trigger).toHaveAttribute("data-active-keys", "eol,outdated");
-    expect(trigger.textContent).toContain("Show only (2)");
+    expect(trigger.textContent).toContain("2 selected");
   });
 
   it("hydrates ?malicious=true into the Flagged-only toggle on first render", async () => {
@@ -707,7 +707,11 @@ describe("ComponentsTab", () => {
     });
     const trigger = screen.getByTestId("components-show-only-trigger");
     expect(trigger).toHaveAttribute("data-active-keys", "malicious");
-    expect(trigger.textContent).toContain("Show only (1)");
+    expect(trigger.textContent).toContain("1 selected");
+    // Each flag in force is a chip too.
+    expect(
+      screen.getByTestId("components-filter-bar-applied-chip-malicious"),
+    ).toHaveTextContent("Known-malicious");
     await userEvent.click(trigger);
     expect(await screen.findByTestId("components-malicious-filter")).toHaveAttribute(
       "aria-checked",

@@ -1146,7 +1146,7 @@ describe("VulnerabilitiesTab", () => {
 
   // (License-cell tests removed — the column was dropped from the row in the
   // user-test follow-up. The drawer still surfaces SPDX + category; the
-  // `?license_category=` filter + ActiveFilterChips flow is covered below.)
+  // `?license_category=` filter and its applied chip are covered below.)
 
   // A deep-linked licence filter mounts its dropdown and shows as a chip.
   it("hydrating ?license_category=forbidden surfaces a removable chip", async () => {
@@ -1320,14 +1320,16 @@ describe("VulnerabilitiesTab", () => {
   // (License-column row test removed — the column was dropped from the row
   // in the user-test follow-up.)
 
-  it("does not render an ActiveFilterChips row when neither facet is active", async () => {
+  it("does not render an applied filter row when no filter is active", async () => {
     mockedList.mockResolvedValueOnce(listResponse([vuln("CVE-2024-1111")]));
     renderTab();
     await waitFor(() => {
       expect(screen.getAllByTestId("vulnerability-row")).toHaveLength(1);
     });
+    // The bar itself is there, so the absence below is the chip row's.
+    expect(screen.getByTestId("vulnerabilities-filter-bar")).toBeInTheDocument();
     expect(
-      screen.queryByTestId("active-filter-chips"),
+      screen.queryByTestId("vulnerabilities-filter-bar-applied"),
     ).not.toBeInTheDocument();
   });
 
