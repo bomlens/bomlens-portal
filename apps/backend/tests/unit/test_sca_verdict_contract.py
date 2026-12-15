@@ -221,7 +221,8 @@ def test_importing_the_accessor_pulls_in_none_of_its_future_importers() -> None:
         "import sys; import services.sca_verdict; "
         "print(','.join(sorted(m for m in ("
         "'services.vulnerability_service', 'services.policy_gate', "
-        "'services.security_check_ingest_service', 'services.security_finding_transition'"
+        "'services.security_check_ingest_service', 'services.security_finding_transition', "
+        "'services.security_finding_ingest', 'services.security_finding_write_service'"
         ") if m in sys.modules)))"
     )
     out = subprocess.run(

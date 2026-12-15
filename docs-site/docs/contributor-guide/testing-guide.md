@@ -671,11 +671,29 @@ is checked against the code, because the PR gate starting to read it changes
 the threat model. The read modes must equal the accessor's
 `SITE_READ_MODES` table, and a PR gate path module must read `scan_pinned`.
 
+The read scan also follows `__table__.c["column"]`, `getattr` with a literal
+column name, and SQL given to `literal_column()` or `exec_driver_sql()`.
+
 The same file lists, under `status_write_sites`, every module that writes
 `security_findings.status` or `verdict_status`. On a package finding the two
 are a person's verdict and the lifecycle, so a writer that sets one without
 the other fails the test until it is listed with a reason or goes through the
-accessor.
+accessor. The write scan counts `update()` and `insert()` under any imported
+name, the table's own `update()` and `insert()`, bulk mappings, new rows,
+`setattr` and attribute stores on rows, keyword arguments and dict keys (a
+string, `F.status`, `table.c.status`, or a comprehension key resolved through
+a module-level map; an unresolved one counts as `?`), and SQL with `ONLY`, a
+schema or an alias.
+
+Calls of the accessor's `verdict_view` and `verdict_select` are checked as
+well. The read mode must be a literal or a `VERDICT_READ_*` name, the module
+must be in `SITE_READ_MODES` with that mode, and a module on the PR gate path
+reads `scan_pinned` only. The PR gate path list lives in the test, so a module
+that stops reading the snapshot directly stays held to it.
+
+Known limits: a column name computed at run time (`getattr(VF, name)`, SQL
+built from variables), a row reached through an unannotated name, and a write
+made by a helper in another module are not seen.
 
 When the test fails on your change, add the module with its reason, flags,
 unit and read modes, or route the read through a module already listed. When

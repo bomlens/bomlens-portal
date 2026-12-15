@@ -31,6 +31,12 @@ current value of a cut-over row is ``coalesce(verdict_status, 'new')``, the
 lifecycle of an automatically resolved row is kept, a refusal writes
 nothing, every change writes one audit row, a held lock answers busy, and the
 statement count does not grow with the rows.
+
+Isolation alone (hardening rule 8): with the link triggers off for one
+statement, a snapshot row pointed at another project's or another gate's
+identity row reads none of it in either mode, and a write through it is
+refused with nothing written and no audit row. Audit rows carry the request
+context the listener records, and the approval path's actor and approval.
 """
 
 from __future__ import annotations
@@ -473,50 +479,6 @@ def test_an_unlinked_row_of_a_cut_over_pair_reads_new_and_open(world: World) -> 
         .where(VF.scan_id == pr, view.c.status.not_in(list(_CLOSED_FINDING_STATUSES)))
     ).scalar_one()
     assert counted == 2
-
-
-def test_a_link_into_another_project_reads_nothing_of_it(world: World) -> None:
-    """The view's own project condition, alone (hardening rule 8): with the
-    link trigger switched off for one transaction, a snapshot row pointed at
-    another project's identity row still reads none of its verdict."""
-    pr = world.scan(ref="feature/t")
-    rows = world.persist(pr, _report())
-    world.cut_over()
-    key = sorted(rows)[0]
-    now = datetime.now(tz=UTC)
-    table = F.__table__
-    try:
-        foreign = world.s.execute(
-            sa.insert(table)
-            .values(
-                project_id=world.other.id,
-                check_type="sca",
-                fingerprint=uuid.uuid4().hex * 2,
-                fingerprint_version=FINGERPRINT_VERSION,
-                rule_id=key[0],
-                fingerprint_basis="package",
-                severity="high",
-                first_seen_at=now,
-                last_seen_at=now,
-                verdict_status="not_affected",
-                analysis_justification="Another project's decision.",
-            )
-            .returning(table.c.id)
-        ).scalar_one()
-        world.s.execute(
-            sa.text(
-                "ALTER TABLE vulnerability_findings DISABLE TRIGGER "
-                "trg_vulnerability_findings_security_finding_scope_update"
-            )
-        )
-        world.s.execute(sa.update(VF).where(VF.id == rows[key]).values(security_finding_id=foreign))
-        for mode in ("scan_pinned", "current"):
-            row = world.read(pr, mode)[rows[key]]
-            assert row.status == "new", mode
-            assert row.security_finding_id is None
-            assert row.analysis_justification is None
-    finally:
-        world.s.rollback()
 
 
 def test_status_not_in_counts_a_null_status_as_open(world: World) -> None:
@@ -1068,3 +1030,214 @@ async def test_the_write_statement_count_does_not_grow(
                 event.remove(engine, "before_cursor_execute", _record)
         counts[size] = len([s for s in statements if not s.startswith(("BEGIN", "COMMIT"))])
     assert counts[1] == counts[20], counts
+
+
+# ---------------------------------------------------------------------------
+# Isolation without the link triggers (hardening rule 8)
+# ---------------------------------------------------------------------------
+
+# Written out: no SQL is formatted in this file.
+_DISABLE_LINK_TRIGGERS = (
+    "ALTER TABLE vulnerability_findings DISABLE TRIGGER "
+    "trg_vulnerability_findings_security_finding_scope_insert",
+    "ALTER TABLE vulnerability_findings DISABLE TRIGGER "
+    "trg_vulnerability_findings_security_finding_scope_update",
+)
+_ENABLE_LINK_TRIGGERS = tuple(
+    statement.replace(" DISABLE ", " ENABLE ") for statement in _DISABLE_LINK_TRIGGERS
+)
+
+
+def _foreign_link(world: World, vid: uuid.UUID, *, cross: str) -> uuid.UUID:
+    """Point ``vid`` at an identity row outside its pair, with the link
+    triggers off for that one statement, and commit: the triggers are back on
+    before the commit, so nothing else runs without them. Returns the foreign
+    identity row, which carries a decided, resolved verdict."""
+    now = datetime.now(tz=UTC)
+    table = F.__table__
+    project = world.other if cross == "project" else world.project
+    check_type = "sca" if cross == "project" else "container"
+    foreign = world.s.execute(
+        sa.insert(table)
+        .values(
+            project_id=project.id,
+            check_type=check_type,
+            fingerprint=uuid.uuid4().hex * 2,
+            fingerprint_version=FINGERPRINT_VERSION,
+            rule_id="CVE-2021-3749",
+            fingerprint_basis="package",
+            severity="high",
+            first_seen_at=now,
+            last_seen_at=now,
+            status="fixed",
+            resolved_at=now,
+            verdict_status="not_affected",
+            analysis_justification="Another pair's decision.",
+            ticket_key="OTHER-1",
+        )
+        .returning(table.c.id)
+    ).scalar_one()
+    for statement in _DISABLE_LINK_TRIGGERS:
+        world.s.execute(sa.text(statement))
+    world.s.execute(sa.update(VF).where(VF.id == vid).values(security_finding_id=foreign))
+    # Run the deferred FK check now: ALTER TABLE refuses pending trigger events.
+    world.s.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+    for statement in _ENABLE_LINK_TRIGGERS:
+        world.s.execute(sa.text(statement))
+    world.s.commit()
+    assert isinstance(foreign, uuid.UUID)
+    return foreign
+
+
+def _unlink(world: World, vid: uuid.UUID) -> None:
+    world.s.rollback()
+    world.s.execute(sa.update(VF).where(VF.id == vid).values(security_finding_id=None))
+    world.s.commit()
+
+
+def _foreign_state(world: World, fid: uuid.UUID) -> tuple[Any, ...]:
+    world.s.expire_all()
+    return tuple(
+        world.s.execute(
+            select(F.status, F.verdict_status, F.analysis_justification, F.updated_at).where(
+                F.id == fid
+            )
+        ).one()
+    )
+
+
+@pytest.mark.parametrize("cross", ["project", "gate"])
+@pytest.mark.parametrize("mode", ["scan_pinned", "current"])
+def test_a_link_outside_the_pair_reads_nothing_of_it(world: World, cross: str, mode: str) -> None:
+    """The view's own project and gate conditions, alone: a snapshot row
+    pointed at another project's, or another gate's, identity row reads none
+    of its verdict or lifecycle."""
+    pr = world.scan(ref="feature/t")
+    rows = world.persist(pr, _report())
+    world.cut_over()
+    vid = rows[sorted(rows)[0]]
+    _foreign_link(world, vid, cross=cross)
+    try:
+        row = world.read(pr, mode)[vid]
+        assert row.cut_over is True
+        assert row.status == "new"
+        assert row.security_finding_id is None
+        assert row.resolved_at is None
+        assert row.analysis_justification is None
+        assert row.ticket_key is None
+        assert world.open_count(pr, mode) == 34
+    finally:
+        _unlink(world, vid)
+
+
+@pytest.mark.parametrize("cross", ["project", "gate"])
+async def test_a_write_through_a_link_outside_the_pair_is_refused(
+    world: World, db_factory: async_sessionmaker[Any], cross: str
+) -> None:
+    pr = world.scan(ref="feature/v")
+    rows = world.persist(pr, _report())
+    world.cut_over()
+    vid = rows[sorted(rows)[0]]
+    foreign = _foreign_link(world, vid, cross=cross)
+    before = _foreign_state(world, foreign)
+    try:
+        with pytest.raises(sca_verdict.VerdictUnlinked):
+            await _write(db_factory, world, [vid], "analyzing")
+        assert _foreign_state(world, foreign) == before
+        assert _audit(world.s, "security_findings", [foreign]) == []
+        assert _audit(world.s, "vulnerability_findings", [vid]) == []
+        world.s.expire_all()
+        assert world.s.execute(select(VF.status).where(VF.id == vid)).scalar_one() == "new"
+    finally:
+        _unlink(world, vid)
+
+
+# ---------------------------------------------------------------------------
+# Audit rows: request context and the approval path
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("cut", [False, True])
+async def test_audit_rows_carry_the_request_context_as_the_listener_does(
+    world: World, db_factory: async_sessionmaker[Any], cut: bool
+) -> None:
+    from core.audit import audit_context, install_audit_listeners
+
+    # As the app does at startup; idempotent.
+    install_audit_listeners(db_factory)
+    pr = world.scan(ref="feature/a")
+    rows = world.persist(pr, _report())
+    identities = world.link(rows)
+    if cut:
+        world.cut_over()
+    a, b = sorted(k for k in rows if k[1] == MINIMIST)
+    request_id = f"req-{uuid.uuid4().hex[:12]}"
+    token = audit_context.set(
+        {"request_id": request_id, "ip": "203.0.113.7", "user_agent": "verdict-test/1.0"}
+    )
+    try:
+        await _write(db_factory, world, [rows[a]], "analyzing")
+        # The listener's row for an ORM change in the same context.
+        async with db_factory() as session:
+            snapshot = await session.get(VF, rows[b])
+            assert snapshot is not None
+            snapshot.reachable = True
+            await session.commit()
+    finally:
+        audit_context.reset(token)
+    table = "security_findings" if cut else "vulnerability_findings"
+    target = identities[a] if cut else rows[a]
+    [ours] = _audit(world.s, table, [target])
+    [listener] = world.s.execute(
+        select(AuditLog).where(
+            AuditLog.target_table == "vulnerability_findings",
+            AuditLog.target_id == str(rows[b]),
+            AuditLog.request_id == request_id,
+        )
+    ).scalars()
+    expected = (request_id, "203.0.113.7", "verdict-test/1.0")
+    assert (ours.request_id, ours.ip, ours.user_agent) == expected
+    assert (listener.request_id, listener.ip, listener.user_agent) == expected
+
+
+@pytest.mark.parametrize("cut", [False, True])
+async def test_the_approval_path_records_actor_and_approval(
+    world: World, db_factory: async_sessionmaker[Any], cut: bool
+) -> None:
+    """Unit 2b-08c applies an asker's verdict on a decider's request: the
+    audit actor is the decider, the analyst stays the asker."""
+    decider = User(
+        email=f"decider-{uuid.uuid4().hex[:8]}@example.com", hashed_password="x", full_name="D"
+    )
+    world.s.add(decider)
+    world.s.commit()
+    pr = world.scan(ref="feature/p")
+    rows = world.persist(pr, _report())
+    identities = world.link(rows)
+    if cut:
+        world.cut_over()
+    key = sorted(rows)[0]
+    approval_id = uuid.uuid4()
+    async with db_factory() as session:
+        await sca_verdict.write_verdicts(
+            session,
+            project_id=world.project.id,
+            check_type="sca",
+            snapshot_ids=[rows[key]],
+            change=sca_verdict.VerdictChange(
+                target="analyzing",
+                analyst_id=world.user.id,
+                actor_id=decider.id,
+                approval_id=approval_id,
+                confirmed_by=decider.id,
+            ),
+        )
+        await session.commit()
+    table = "security_findings" if cut else "vulnerability_findings"
+    [row] = _audit(world.s, table, [identities[key] if cut else rows[key]])
+    assert row.actor_user_id == decider.id
+    assert row.diff is not None
+    assert row.diff["approval_id"] == str(approval_id)
+    assert row.diff["confirmed_by"] == str(decider.id)
+    analyst = "analyst_user_id"
+    assert row.diff[analyst] == str(world.user.id)

@@ -345,7 +345,13 @@ SCA 판정(`status`, `analysis_*` 열, `vex_origin`, `analyst_user_id`, `analyze
 
 `tests/unit/test_judgment_read_sites.py`가 이 목록을 코드와 정확히 맞춥니다. 각 모듈을 `ast`로 파싱하고, 읽는 대상이 `VulnerabilityFinding`으로 확인될 때만 읽기로 셉니다. 클래스 속성, `__table__.c`나 테이블에 묶인 이름, 타입을 따라갈 수 있는 인스턴스, `filter_by`, 테이블 이름이 들어 있는 `text()` SQL이 여기에 해당합니다. 그래서 `Scan.status`나 `SecurityFinding.status`는 걸리지 않습니다. 목록에 없는 모듈에서 읽으면 모듈, 줄, 열 이름을 담아 실패합니다. 목록에 있는데 더 이상 읽지 않는 모듈은 오래된 항목으로 실패합니다. `active_exception_id` 표시도 코드와 대조합니다. PR 게이트가 이 열을 읽기 시작하면 위협 모델을 다시 봐야 하기 때문입니다. 읽기 방식은 접근 모듈의 `SITE_READ_MODES` 표와 같아야 하고, PR 게이트 경로의 모듈은 `scan_pinned`로 읽어야 합니다.
 
-같은 파일의 `status_write_sites`에는 `security_findings.status`나 `verdict_status`를 쓰는 모듈을 모두 적습니다. 패키지 결과에서 두 열은 사람의 판정과 생명주기이므로, 둘 중 하나만 쓰는 모듈이 새로 생기면 이유와 함께 목록에 넣거나 접근 모듈을 거칠 때까지 시험이 실패합니다.
+읽기 검사는 `__table__.c["열"]`, 열 이름을 문자열로 준 `getattr`, `literal_column()`과 `exec_driver_sql()`에 넘긴 SQL도 셉니다.
+
+같은 파일의 `status_write_sites`에는 `security_findings.status`나 `verdict_status`를 쓰는 모듈을 모두 적습니다. 패키지 결과에서 두 열은 사람의 판정과 생명주기이므로, 둘 중 하나만 쓰는 모듈이 새로 생기면 이유와 함께 목록에 넣거나 접근 모듈을 거칠 때까지 시험이 실패합니다. 쓰기 검사는 다른 이름으로 가져온 `update()`와 `insert()`, 테이블 자체의 `update()`와 `insert()`, 일괄 매핑, 새 행, 행에 대한 `setattr`와 속성 대입, 키워드 인자와 사전 키(문자열, `F.status`, `table.c.status`, 모듈 수준 매핑으로 풀리는 컴프리헨션 키)를 셉니다. 풀리지 않는 컴프리헨션 키는 `?`로 셉니다. `ONLY`, 스키마, 별칭이 붙은 SQL도 셉니다.
+
+접근 모듈의 `verdict_view`와 `verdict_select`를 부르는 곳도 검사합니다. 읽기 방식은 문자열이거나 `VERDICT_READ_*` 이름이어야 하고, 부르는 모듈이 `SITE_READ_MODES`에 그 방식으로 적혀 있어야 하며, PR 게이트 경로의 모듈은 `scan_pinned`만 쓸 수 있습니다. PR 게이트 경로 목록은 시험 안에 따로 두므로, 스냅샷을 직접 읽지 않게 된 모듈도 계속 이 규칙을 따릅니다.
+
+검사가 보지 못하는 것도 있습니다. 실행 중에 만든 열 이름(`getattr(VF, name)`, 변수로 조립한 SQL), 타입 표시 없는 이름으로 받은 행, 다른 모듈의 도우미 함수가 하는 쓰기입니다.
 
 변경 때문에 이 시험이 실패하면 모듈을 이유, 표시, 단위, 읽기 방식과 함께 추가하거나, 이미 목록에 있는 모듈을 거쳐 읽도록 바꿉니다. 오래된 항목이라고 나오면 그 항목을 지웁니다. 시험이 감시하는 열 집합은 `_TRIAGE_FIELDS`에서 `analysis_response`를 뺀 것에 `_ASSIGNMENT_FIELDS`, 티켓 확인 열 네 개, `first_detected_at`을 더한 것과 같아야 합니다. 그래서 판정이나 담당 열이 새로 생기면 접근 모듈도 그 열을 옮길 때까지 실패합니다.
 

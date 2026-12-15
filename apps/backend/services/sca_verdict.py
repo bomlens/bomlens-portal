@@ -255,7 +255,7 @@ def scan_gate(scan_kind: Any) -> ColumnElement[Any]:
     (``security_check_type_of_scan_kind``, migration 0110), which the link
     triggers use and a contract test holds to
     ``services.security_check_self_scan.CHECK_TYPE_BY_SCAN_KIND``."""
-    return func.security_check_type_of_scan_kind(cast(scan_kind, Text))
+    return func.public.security_check_type_of_scan_kind(cast(scan_kind, Text))
 
 
 def verdict_select(mode: ReadMode) -> Select[Any]:
@@ -351,6 +351,10 @@ def status_not_in(status: ColumnElement[Any], statuses: Sequence[str]) -> Column
     :func:`verdict_view` (whose status is never NULL): a plain ``NOT IN``
     drops a NULL row, which is how an unlinked row would silently leave a
     gate count.
+
+    For a ``vuln_finding_status`` enum column only (the snapshot's ``status``,
+    the identity row's ``status`` and ``verdict_status``): the NULL is
+    replaced by ``'new'`` cast to that enum.
     """
     return func.coalesce(status, _new_status()).not_in(list(statuses))
 
@@ -450,6 +454,27 @@ class VerdictChange:
     #: (:class:`VerdictChanged`). Compared with the current value of the layer
     #: being written (``coalesce(verdict_status, 'new')`` on a cut-over pair).
     expected: str | None = None
+    #: Who made the request, when it is not the analyst: the decider of a
+    #: two-person approval applies the asker's verdict (unit 2b-08c). The
+    #: audit row's ``actor_user_id``; defaults to ``analyst_id``.
+    actor_id: uuid.UUID | None = None
+    #: The approval the change carries out, recorded in the audit row.
+    approval_id: uuid.UUID | None = None
+    #: Who confirmed the change on the approval path, recorded in the audit row.
+    confirmed_by: uuid.UUID | None = None
+
+    @property
+    def actor(self) -> uuid.UUID:
+        return self.actor_id if self.actor_id is not None else self.analyst_id
+
+    def audit_context(self) -> dict[str, Any]:
+        """The approval fields of the audit row, when there are any."""
+        context: dict[str, Any] = {}
+        if self.approval_id is not None:
+            context["approval_id"] = self.approval_id
+        if self.confirmed_by is not None:
+            context["confirmed_by"] = self.confirmed_by
+        return context
 
 
 @dataclass(frozen=True)
@@ -570,6 +595,23 @@ async def write_verdicts(
     is not free in time, after rolling the transaction back. The caller
     commits.
 
+    Transaction effects the caller owns:
+
+    * ``lock_timeout`` is set with ``set_config(..., is_local => true)``: it
+      lasts until the caller's transaction ends and also bounds every lock
+      the caller takes after this returns.
+    * The judgment lock is transaction-scoped and is held until the caller
+      commits or rolls back, also after a refusal.
+    * :class:`FindingBusy` has already rolled the caller's session back:
+      anything the caller did before the call in the same transaction is
+      gone, and the session is ready for a new transaction.
+    * A :class:`RuntimeError` (a locked row changed under the lock, an
+      invariant broken) may follow a partial batch: the caller must roll back
+      and must not commit.
+    * Exception messages name internal state (statuses, row ids). Routes map
+      the refusals to fixed problem details (unit 2b-08a) and do not pass
+      ``str(exc)`` to a client.
+
     Statement count does not grow with the rows: the lock (two statements),
     the pair state, the snapshot rows, the identity rows (cut-over pairs), at
     most two updates and one audit insert.
@@ -689,11 +731,11 @@ async def _write_snapshots(
             _audit_row(
                 table=VF.__tablename__,
                 row_id=row.id,
-                actor_id=change.analyst_id,
+                actor_id=change.actor,
                 group_id=group_id,
                 changed=values,
                 previous={"status": row.status},
-                context={"layer": LAYER_SNAPSHOT},
+                context={"layer": LAYER_SNAPSHOT, **change.audit_context()},
             )
             for row in moving
         ]
@@ -783,7 +825,7 @@ async def _write_findings(
         _audit_row(
             table=F.__tablename__,
             row_id=row.id,
-            actor_id=change.analyst_id,
+            actor_id=change.actor,
             group_id=group_id,
             changed={**values, **(lifecycle if row.id in with_lifecycle else {})},
             previous={"verdict_status": row.verdict_status, "status": row.status},
@@ -791,6 +833,7 @@ async def _write_findings(
                 "layer": LAYER_FINDING,
                 "snapshot_ids": [str(i) for i in snapshot_ids_of[row.id]],
                 "lifecycle_written": row.id in with_lifecycle,
+                **change.audit_context(),
             },
         )
         for row in moving

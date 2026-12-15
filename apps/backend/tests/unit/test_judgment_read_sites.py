@@ -26,13 +26,14 @@ access whose owner resolves to ``VulnerabilityFinding``:
 * ``VulnerabilityFinding.status`` and friends, including through a local
   import, an alias (``VF = VulnerabilityFinding``), ``aliased(...)``, or
   ``models.VulnerabilityFinding``;
-* ``VulnerabilityFinding.__table__.c.status``, also through a name bound to
-  the table;
+* ``VulnerabilityFinding.__table__.c.status`` and ``.c["status"]``, also
+  through a name bound to the table;
+* ``getattr(VulnerabilityFinding, "status")`` with a literal name;
 * ``.filter_by(status=...)`` on a statement built from the class;
 * ``x.status`` where ``x`` is annotated as, or constructed as, a
   ``VulnerabilityFinding``;
-* SQL handed to ``text()`` that names the ``vulnerability_findings`` table and
-  one of the columns.
+* SQL handed to ``text()``, ``literal_column()`` or ``exec_driver_sql()``
+  that names the ``vulnerability_findings`` table and one of the columns.
 
 A ``status`` attribute on any other model is not a hit, which is the point:
 ``Scan.status`` and ``SecurityFinding.status`` are everywhere. The cost of
@@ -53,12 +54,33 @@ a person's verdict and the lifecycle (plan 4.0, D2b-23); a new writer that
 does not go through the accessor would write one and not the other. The scan
 counts, with the owner resolved the same way:
 
-* ``update()``, ``insert()`` or a PostgreSQL ``insert()`` of
-  ``SecurityFinding`` or its table, or a ``SecurityFinding(...)`` row, in a
-  function that also names one of the two columns as a keyword argument or a
-  dict key (``.values(status=...)``, ``{"status": ...}``, ``set_=``);
-* ``x.status = ...`` where ``x`` is a ``SecurityFinding`` row;
-* SQL that updates or inserts into ``security_findings`` and sets one of them.
+* ``update()``, ``insert()`` or a PostgreSQL ``insert()`` (under any imported
+  name) of ``SecurityFinding`` or its table, the table's own ``update()`` and
+  ``insert()``, ``bulk_update_mappings``/``bulk_insert_mappings`` of the
+  class, or a ``SecurityFinding(...)`` row, in a function that also names one
+  of the two columns as a keyword argument, a dict key (a string,
+  ``F.status``, ``table.c.status``) or a dict comprehension key (resolved
+  through a module-level map or tuple of names; an unresolved name or lookup
+  counts as ``?``);
+* ``x.status = ...`` or ``setattr(x, "status", ...)`` where ``x`` is a
+  ``SecurityFinding`` row (annotated, constructed, or loaded with
+  ``scalar_one()`` and friends);
+* SQL (``text()``, ``exec_driver_sql()``) that updates or inserts into
+  ``security_findings`` (``ONLY``, a schema and an alias included) and sets
+  one of them.
+
+Calls of the accessor's view (``verdict_view``, ``verdict_select``) are
+checked too: the read mode must be a literal or a ``VERDICT_READ_*`` name,
+the module must be in ``services.sca_verdict.SITE_READ_MODES`` with that
+mode, and a module on the PR gate path (:data:`PR_GATE_PATH_MODULES`, a list
+kept here so it outlives the direct-read list) reads ``scan_pinned`` only.
+
+Known limits: a column name computed at run time (``getattr(VF, name)``,
+SQL assembled from variables), a row object reached through an unannotated
+name, and a write through a helper defined in another module are not seen.
+The module-level lists cover the first two in practice (those modules also
+query the columns directly); the third is why the writers are listed by
+module and the accessor's own writes are pinned by line.
 """
 
 from __future__ import annotations
@@ -455,13 +477,38 @@ def sql_judgment_columns(sql: str) -> set[str]:
     return found
 
 
+#: Calls that take SQL as their first argument.
+_SQL_CALLS = frozenset({"text", "literal_column", "exec_driver_sql"})
+
+
+def _table_column(node: ast.AST, scope: _Scope, columns: frozenset[str]) -> str | None:
+    """``table.c.col``, ``table.c["col"]`` (or ``.columns``) of the scope's
+    model, when ``col`` is one of ``columns``."""
+    if isinstance(node, ast.Attribute):
+        owner, name = node.value, node.attr
+    elif isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant):
+        owner, name = node.value, node.slice.value
+    else:
+        return None
+    if (
+        name in columns
+        and isinstance(owner, ast.Attribute)
+        and owner.attr in {"c", "columns"}
+        and _kind_of(owner.value, scope) == TABLE
+    ):
+        return str(name)
+    return None
+
+
 class _Visitor(ast.NodeVisitor):
     def __init__(self, module: str, model: str = MODEL) -> None:
         self.module = module
         self.hits: list[Hit] = []
         self.functions: dict[str, ast.expr | None] = {}
-        #: Local names of ``sqlalchemy.text`` (``from sqlalchemy import text as t``).
-        self.text_names: set[str] = {"text"}
+        #: Calls whose first argument is SQL: ``sqlalchemy.text`` and
+        #: ``literal_column`` under any local name, and a connection's
+        #: ``exec_driver_sql``.
+        self.text_names: set[str] = set(_SQL_CALLS)
         self.scope = _Scope(None, self.functions, model)
 
     def _hit(self, node: ast.AST, column: str, kind: str) -> None:
@@ -476,7 +523,7 @@ class _Visitor(ast.NodeVisitor):
                 seen.setdefault(fn.name, []).append(fn.returns)
         for imp in ast.walk(node):
             if isinstance(imp, ast.ImportFrom) and (imp.module or "").startswith("sqlalchemy"):
-                self.text_names |= {a.asname or a.name for a in imp.names if a.name == "text"}
+                self.text_names |= {a.asname or a.name for a in imp.names if a.name in _SQL_CALLS}
         for name, returns in seen.items():
             dumped = {ast.dump(r) if r is not None else "" for r in returns}
             self.functions[name] = returns[0] if len(dumped) == 1 else None
@@ -511,12 +558,14 @@ class _Visitor(ast.NodeVisitor):
                 self._hit(node, node.attr, "orm")
             elif owner_kind == INSTANCE:
                 self._hit(node, node.attr, "instance")
-            elif (
-                isinstance(owner, ast.Attribute)
-                and owner.attr in {"c", "columns"}
-                and _kind_of(owner.value, self.scope) == TABLE
-            ):
+            elif _table_column(node, self.scope, JUDGMENT_COLUMNS) is not None:
                 self._hit(node, node.attr, "table")
+        self.generic_visit(node)
+
+    def visit_Subscript(self, node: ast.Subscript) -> None:
+        column = _table_column(node, self.scope, JUDGMENT_COLUMNS)
+        if column is not None and isinstance(node.ctx, ast.Load):
+            self._hit(node, column, "table")
         self.generic_visit(node)
 
     def visit_Call(self, node: ast.Call) -> None:
@@ -594,17 +643,24 @@ FINDING_MODEL = "SecurityFinding"
 FINDING_TABLE_NAME = "security_findings"
 #: The two status columns of an identity row (plan 4.0).
 WRITTEN_COLUMNS: frozenset[str] = frozenset({"status", "verdict_status"})
-#: Calls that build a write statement from their first argument.
+#: Calls that build a write statement from their first argument, under the
+#: names SQLAlchemy and its PostgreSQL dialect export them; an aliased import
+#: of either adds its local name.
 _WRITE_CALLS = frozenset({"update", "insert", "pg_insert"})
+#: Session calls that write rows of the class they are given.
+_BULK_CALLS = frozenset({"bulk_update_mappings", "bulk_insert_mappings"})
+#: A token for a dict key the scan cannot resolve, in a function that writes
+#: the model: the module is listed as a writer of an unknown column.
+DYNAMIC = "?"
 
+_TABLE_REF = rf"(?:ONLY\s+)?(?:public\.)?{FINDING_TABLE_NAME}\b(?:\s+(?:AS\s+)?(?!SET\b)\w+)?"
 _SQL_WRITES = (
     re.compile(
-        rf"\bUPDATE\s+(?:public\.)?{FINDING_TABLE_NAME}\b(?:\s+\w+)?\s+SET\b(?P<set>.*?)"
-        r"(?:\bWHERE\b|\bFROM\b|\bRETURNING\b|$)",
+        rf"\bUPDATE\s+{_TABLE_REF}\s+SET\b(?P<set>.*?)(?:\bWHERE\b|\bFROM\b|\bRETURNING\b|$)",
         re.IGNORECASE | re.DOTALL,
     ),
     re.compile(
-        rf"\bINSERT\s+INTO\s+(?:public\.)?{FINDING_TABLE_NAME}\s*\((?P<set>[^)]*)\)",
+        rf"\bINSERT\s+INTO\s+{_TABLE_REF}\s*\((?P<set>[^)]*)\)",
         re.IGNORECASE,
     ),
 )
@@ -621,20 +677,57 @@ def sql_written_columns(sql: str) -> set[str]:
     return found
 
 
+def _module_strings(tree: ast.Module) -> dict[str, set[str]]:
+    """Module-level names and the strings they can produce: the values of a
+    dict (what a subscript returns), the elements of anything else (what an
+    iteration yields)."""
+    found: dict[str, set[str]] = {}
+    for node in tree.body:
+        targets: list[ast.expr] = []
+        value: ast.expr | None = None
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, ast.AnnAssign):
+            targets, value = [node.target], node.value
+        if value is None:
+            continue
+        parts: list[ast.AST] = list(value.values) if isinstance(value, ast.Dict) else [value]
+        strings = {
+            n.value
+            for part in parts
+            for n in ast.walk(part)
+            if isinstance(n, ast.Constant) and isinstance(n.value, str)
+        }
+        for target in targets:
+            if isinstance(target, ast.Name):
+                found[target.id] = strings
+    return found
+
+
 class _WriteVisitor(_Visitor):
     """Finds writes of :data:`WRITTEN_COLUMNS` on ``SecurityFinding``.
 
     A statement and its values are often built apart (``values = {...}`` then
     ``update(F).values(**values)``), so the unit is the function: one that
-    builds a write of the model and names a column as a keyword or a dict key
-    writes it. Reads (``F.status == x``) are neither.
+    builds a write of the model and names a column as a keyword argument, a
+    dict key (a string, ``F.status`` or ``table.c.status``) or the key of a
+    dict comprehension writes it. A comprehension key that is a name or a
+    lookup the scan cannot resolve counts as :data:`DYNAMIC`. Reads (``F.status == x``) are neither.
     """
 
     def __init__(self, module: str) -> None:
         super().__init__(module, FINDING_MODEL)
         self._frames: list[tuple[list[bool], list[tuple[ast.AST, str]]]] = []
+        self.write_names: set[str] = set(_WRITE_CALLS)
+        self.module_strings: dict[str, set[str]] = {}
 
     def visit_Module(self, node: ast.Module) -> None:
+        for imp in ast.walk(node):
+            if isinstance(imp, ast.ImportFrom) and (imp.module or "").startswith("sqlalchemy"):
+                self.write_names |= {
+                    a.asname or a.name for a in imp.names if a.name in {"insert", "update"}
+                }
+        self.module_strings = _module_strings(node)
         self._frames.append(([False], []))
         super().visit_Module(node)
         self._close_frame()
@@ -654,6 +747,23 @@ class _WriteVisitor(_Visitor):
             for node, column in tokens:
                 self._hit(node, column, "write")
 
+    def _token(self, node: ast.AST, column: str) -> None:
+        self._frames[-1][1].append((node, column))
+
+    def _key_columns(self, key: ast.AST) -> set[str] | None:
+        """The columns a dict key names; None when it cannot be resolved."""
+        if isinstance(key, ast.Constant):
+            return {key.value} & WRITTEN_COLUMNS if isinstance(key.value, str) else set()
+        if isinstance(key, ast.Attribute) and _kind_of(key.value, self.scope) == CLASS:
+            return {key.attr} & WRITTEN_COLUMNS
+        column = _table_column(key, self.scope, WRITTEN_COLUMNS)
+        if column is not None:
+            return {column}
+        if isinstance(key, ast.Subscript) and isinstance(key.value, ast.Name):
+            strings = self.module_strings.get(key.value.id)
+            return strings & WRITTEN_COLUMNS if strings is not None else None
+        return None
+
     def visit_Attribute(self, node: ast.Attribute) -> None:
         if (
             node.attr in WRITTEN_COLUMNS
@@ -663,25 +773,71 @@ class _WriteVisitor(_Visitor):
             self._hit(node, node.attr, "assign")
         self.generic_visit(node)
 
-    def visit_Dict(self, node: ast.Dict) -> None:
-        for key in node.keys:
-            if isinstance(key, ast.Constant) and key.value in WRITTEN_COLUMNS:
-                self._frames[-1][1].append((key, str(key.value)))
+    def visit_Subscript(self, node: ast.Subscript) -> None:
         self.generic_visit(node)
 
-    def visit_Call(self, node: ast.Call) -> None:
+    def visit_Dict(self, node: ast.Dict) -> None:
+        for key in node.keys:
+            if key is None:
+                continue
+            for column in sorted(self._key_columns(key) or set()):
+                self._token(key, column)
+        self.generic_visit(node)
+
+    def visit_DictComp(self, node: ast.DictComp) -> None:
+        columns = self._key_columns(node.key)
+        if columns is None and isinstance(node.key, ast.Name):
+            # ``{column: ... for column in NAMES}``: what NAMES yields.
+            for gen in node.generators:
+                if (
+                    isinstance(gen.target, ast.Name)
+                    and gen.target.id == node.key.id
+                    and isinstance(gen.iter, ast.Name)
+                    and gen.iter.id in self.module_strings
+                ):
+                    columns = self.module_strings[gen.iter.id] & WRITTEN_COLUMNS
+        if columns is None and isinstance(node.key, ast.Name | ast.Subscript):
+            # A name or a lookup can be a column name. A key built from a
+            # row (``row.id``) or a call is not taken for one.
+            self._token(node, DYNAMIC)
+        elif columns is None:
+            pass
+        else:
+            for column in sorted(columns):
+                self._token(node, column)
+        self.generic_visit(node)
+
+    def _is_write(self, node: ast.Call, name: str | None) -> bool:
         func = node.func
-        name = _call_name(node)
-        writes = _kind_of(func, self.scope) == CLASS or (
-            name in _WRITE_CALLS
-            and bool(node.args)
-            and _kind_of(node.args[0], self.scope) in {CLASS, TABLE}
+        first = node.args[0] if node.args else None
+        if _kind_of(func, self.scope) == CLASS:
+            return True  # SecurityFinding(...)
+        if name in self.write_names and first is not None:
+            return _kind_of(first, self.scope) in {CLASS, TABLE}
+        if name in _BULK_CALLS and first is not None:
+            return _kind_of(first, self.scope) == CLASS
+        # ``SecurityFinding.__table__.update()``
+        return (
+            name in {"update", "insert"}
+            and isinstance(func, ast.Attribute)
+            and _kind_of(func.value, self.scope) == TABLE
         )
-        if writes:
+
+    def visit_Call(self, node: ast.Call) -> None:
+        name = _call_name(node)
+        if self._is_write(node, name):
             self._frames[-1][0][0] = True
         for kw in node.keywords:
             if kw.arg in WRITTEN_COLUMNS:
-                self._frames[-1][1].append((kw, kw.arg))
+                self._token(kw, kw.arg)
+        if (
+            name == "setattr"
+            and len(node.args) >= 2
+            and isinstance(node.args[1], ast.Constant)
+            and node.args[1].value in WRITTEN_COLUMNS
+            and _kind_of(node.args[0], self.scope) == INSTANCE
+        ):
+            self._hit(node, str(node.args[1].value), "assign")
         if name in self.text_names and node.args:
             sql = _string_value(node.args[0], self.scope)
             if sql is not None:
@@ -859,6 +1015,26 @@ def test_active_exception_id_flag_matches_the_code() -> None:
             "    table = VulnerabilityFinding.__table__\n"
             "    return table.c.ticket_resolved\n",
             [("ticket_resolved", "table", 4)],
+        ),
+        # A subscript of the table's columns.
+        (
+            "from models import VulnerabilityFinding as VF\nx = VF.__table__.c['status']\n",
+            [("status", "table", 2)],
+        ),
+        # getattr with a literal name.
+        (
+            "from models import VulnerabilityFinding as VF\nx = getattr(VF, 'due_on')\n",
+            [("due_on", "getattr", 2)],
+        ),
+        # literal_column and exec_driver_sql take SQL too.
+        (
+            "x = literal_column('vulnerability_findings.ticket_status')\n",
+            [("ticket_status", "sql", 1)],
+        ),
+        (
+            "def f(conn):\n"
+            "    conn.exec_driver_sql('SELECT due_on FROM vulnerability_findings')\n",
+            [("due_on", "sql", 2)],
         ),
         (
             "q = sa.text('UPDATE vulnerability_findings SET x = 1 WHERE status = :s')\n",
@@ -1046,8 +1222,20 @@ def test_each_write_site_carries_the_recorded_fields() -> None:
 
 
 def test_the_accessor_writes_both_columns() -> None:
-    columns = {h.column for h in scan_backend_writes() if h.module == "services/sca_verdict.py"}
-    assert columns == {"status", "verdict_status"}
+    """Found at the writes themselves, not at the audit row's ``previous``:
+    ``verdict_status`` through the comprehension that renames the snapshot
+    columns, ``status`` through the lifecycle values."""
+    module = "services/sca_verdict.py"
+    source = (BACKEND / module).read_text(encoding="utf-8").splitlines()
+    hits = {(h.column, h.line) for h in scan_backend_writes() if h.module == module}
+    assert {column for column, _ in hits} == {"status", "verdict_status"}
+
+    def line_of(prefix: str) -> int:
+        [line] = [i for i, text in enumerate(source, 1) if text.strip().startswith(prefix)]
+        return line
+
+    assert ("verdict_status", line_of("values = {FINDING_COLUMN_OF[k]: v")) in hits
+    assert ("status", line_of('lifecycle = {"status": change.target')) in hits
 
 
 @pytest.mark.parametrize(
@@ -1097,10 +1285,100 @@ def test_the_accessor_writes_both_columns() -> None:
             "def f(row: SecurityFinding):\n    row.verdict_status = 'fixed'\n",
             [("verdict_status", "assign", 3)],
         ),
+        # A key that is the column attribute, or the table's column.
+        (
+            "from models import SecurityFinding as F\n"
+            "def f(s):\n"
+            "    s.execute(update(F).values({F.status: 'fixed'}))\n",
+            [("status", "write", 3)],
+        ),
+        (
+            "from models import SecurityFinding as F\n"
+            "def f(s):\n"
+            "    t = F.__table__\n"
+            "    s.execute(update(t).values({t.c.verdict_status: 'new'}))\n",
+            [("verdict_status", "write", 4)],
+        ),
+        # A comprehension renaming through a module-level map.
+        (
+            "from models import SecurityFinding as F\n"
+            "NAMES = {'status': 'verdict_status'}\n"
+            "def f(s, v):\n"
+            "    values = {NAMES[k]: x for k, x in v.items()}\n"
+            "    s.execute(update(F).values(**values))\n",
+            [("verdict_status", "write", 4)],
+        ),
+        # A comprehension over a module-level tuple of names.
+        (
+            "from models import SecurityFinding as F\n"
+            "COLS = ('status', 'due_on')\n"
+            "def f(s):\n"
+            "    s.execute(update(F).values(**{c: None for c in COLS}))\n",
+            [("status", "write", 4)],
+        ),
+        # A comprehension key the scan cannot resolve.
+        (
+            "from models import SecurityFinding as F\n"
+            "def f(s, changes):\n"
+            "    s.execute(update(F).values(**{k: v for k, v in changes.items()}))\n",
+            [("?", "write", 3)],
+        ),
+        # The table's own update().
+        (
+            "from models import SecurityFinding\n"
+            "def f(s):\n"
+            "    s.execute(SecurityFinding.__table__.update().values(status='fixed'))\n",
+            [("status", "write", 3)],
+        ),
+        # update imported under another name.
+        (
+            "from sqlalchemy import update as change\n"
+            "from models import SecurityFinding as F\n"
+            "def f(s):\n"
+            "    s.execute(change(F).values(verdict_status='new'))\n",
+            [("verdict_status", "write", 4)],
+        ),
+        (
+            "from sqlalchemy.dialects.postgresql import insert as upsert\n"
+            "from models import SecurityFinding as F\n"
+            "def f(s):\n"
+            "    s.execute(upsert(F).values(status='new'))\n",
+            [("status", "write", 4)],
+        ),
+        # Bulk mappings.
+        (
+            "from models import SecurityFinding as F\n"
+            "def f(s, i):\n"
+            "    s.bulk_update_mappings(F, [{'id': i, 'status': 'fixed'}])\n",
+            [("status", "write", 3)],
+        ),
+        # setattr with a literal name.
+        (
+            "from models import SecurityFinding\n"
+            "def f(row: SecurityFinding):\n    setattr(row, 'verdict_status', 'fixed')\n",
+            [("verdict_status", "assign", 3)],
+        ),
+        # A row loaded with scalar_one().
+        (
+            "from models import SecurityFinding as F\n"
+            "async def f(s, i):\n"
+            "    row = (await s.execute(select(F).where(F.id == i))).scalar_one()\n"
+            "    row.status = 'fixed'\n",
+            [("status", "assign", 4)],
+        ),
         # SQL.
         (
             "q = text('UPDATE security_findings SET status = :s WHERE id = :i')\n",
             [("status", "sql", 1)],
+        ),
+        (
+            "q = text('UPDATE ONLY public.security_findings AS f SET verdict_status = :s')\n",
+            [("verdict_status", "sql", 1)],
+        ),
+        (
+            "def f(conn):\n"
+            "    conn.exec_driver_sql('UPDATE security_findings f SET status = %s')\n",
+            [("status", "sql", 2)],
         ),
         (
             "q = text('INSERT INTO security_findings (id, verdict_status) VALUES (:i, :v)')\n",
@@ -1137,7 +1415,231 @@ def test_write_scanner_finds_each_kind_of_write(
         "from models import Scan\ndef f(row: Scan):\n    row.status = 'done'\n",
         # SQL that only compares the status.
         "q = text('UPDATE security_findings SET due_on = NULL WHERE status = :s')\n",
+        # A comprehension keyed by a row attribute is a lookup table, not values.
+        "from models import SecurityFinding as F\n"
+        "def f(s, rows):\n"
+        "    s.execute(update(F).values(due_on=None))\n"
+        "    return {r.id: r for r in rows}\n",
+        # A dict's own update() is not a statement.
+        "def f(values):\n    values.update(status='x')\n",
     ],
 )
 def test_write_scanner_ignores_reads_and_other_tables(source: str) -> None:
     assert scan_writes_source(source, "m.py") == []
+
+
+# ---------------------------------------------------------------------------
+# Calls of the accessor's view: the read mode each module uses
+# ---------------------------------------------------------------------------
+
+ACCESSOR = "services/sca_verdict.py"
+ACCESSOR_MODULE = "services.sca_verdict"
+VIEW_FUNCTIONS = frozenset({"verdict_view", "verdict_select"})
+
+#: Modules on the PR gate path (build gate, PR comment, SARIF filter). Kept
+#: here rather than read from the direct-read list, so a module that stops
+#: reading the snapshot columns directly (unit 2b-06) is still held to
+#: ``scan_pinned`` when it calls the view (D2b-18).
+PR_GATE_PATH_MODULES = frozenset(
+    {"api/v1/policy_gate.py", "services/policy_gate.py", "services/sca_comment.py"}
+)
+
+
+@dataclass(frozen=True)
+class ViewUse:
+    module: str
+    line: int
+    #: The resolved read mode; None when the argument is not a literal mode
+    #: or a ``VERDICT_READ_*`` name, or the function is not called.
+    mode: str | None
+
+
+def _mode_names() -> dict[str, str]:
+    from models import security_finding_vocab as vocab
+
+    return {
+        "VERDICT_READ_SCAN_PINNED": vocab.VERDICT_READ_SCAN_PINNED,
+        "VERDICT_READ_CURRENT": vocab.VERDICT_READ_CURRENT,
+    }
+
+
+def _resolve_mode(node: ast.Call) -> str | None:
+    from models.security_finding_vocab import VERDICT_READ_MODES
+
+    arg: ast.expr | None = node.args[0] if node.args else None
+    for kw in node.keywords:
+        if kw.arg == "mode":
+            arg = kw.value
+    if isinstance(arg, ast.Constant) and arg.value in VERDICT_READ_MODES:
+        return str(arg.value)
+    name = arg.id if isinstance(arg, ast.Name) else getattr(arg, "attr", None)
+    return _mode_names().get(name) if isinstance(name, str) else None
+
+
+def _dotted(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        inner = _dotted(node.value)
+        return f"{inner}.{node.attr}" if inner is not None else None
+    return None
+
+
+def view_uses(source: str, module: str) -> list[ViewUse]:
+    """Every use of ``verdict_view``/``verdict_select`` in ``source``: a call
+    with its resolved mode, or any other reference (passing the function
+    around), which has no mode."""
+    tree = ast.parse(source, filename=module)
+    functions: set[str] = set()  # local names of the functions
+    modules: set[str] = {ACCESSOR_MODULE}  # dotted names of the accessor module
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == ACCESSOR_MODULE:
+            functions |= {a.asname or a.name for a in node.names if a.name in VIEW_FUNCTIONS}
+        elif isinstance(node, ast.ImportFrom) and node.module == "services":
+            modules |= {a.asname or a.name for a in node.names if a.name == "sca_verdict"}
+        elif isinstance(node, ast.Import):
+            modules |= {a.asname for a in node.names if a.name == ACCESSOR_MODULE and a.asname}
+
+    def is_view(node: ast.AST) -> bool:
+        if isinstance(node, ast.Name):
+            return node.id in functions
+        if isinstance(node, ast.Attribute) and node.attr in VIEW_FUNCTIONS:
+            return _dotted(node.value) in modules
+        return False
+
+    calls = {
+        id(node.func): node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and is_view(node.func)
+    }
+    uses: list[ViewUse] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name | ast.Attribute) and is_view(node):
+            call = calls.get(id(node))
+            mode = _resolve_mode(call) if call is not None else None
+            uses.append(ViewUse(module, getattr(node, "lineno", 0), mode))
+    return sorted(uses, key=lambda u: u.line)
+
+
+def view_use_problems(
+    uses: Iterable[ViewUse],
+    table: dict[str, frozenset[str]],
+    gate_modules: frozenset[str],
+) -> list[str]:
+    problems: list[str] = []
+    for use in uses:
+        where = f"{use.module}:{use.line}"
+        if use.mode is None:
+            problems.append(f"{where}: read mode not a literal or VERDICT_READ_* name")
+            continue
+        if use.module not in table:
+            problems.append(f"{where}: module not in services.sca_verdict.SITE_READ_MODES")
+        elif use.mode not in table[use.module]:
+            problems.append(f"{where}: {use.mode} is not a read mode recorded for it")
+        if use.module in gate_modules and use.mode != "scan_pinned":
+            problems.append(f"{where}: the PR gate path reads scan_pinned only, not {use.mode}")
+    return problems
+
+
+def scan_view_uses() -> list[ViewUse]:
+    uses: list[ViewUse] = []
+    for path in backend_modules():
+        rel = path.relative_to(BACKEND).as_posix()
+        if rel == ACCESSOR:
+            continue
+        uses.extend(view_uses(path.read_text(encoding="utf-8"), rel))
+    return uses
+
+
+def test_every_view_call_uses_a_recorded_mode() -> None:
+    """Plan 4.0, D2b-18: the mode a module reads in is the one the accessor's
+    table records for it, and the PR gate path never reads ``current``."""
+    problems = view_use_problems(scan_view_uses(), SITE_READ_MODES, PR_GATE_PATH_MODULES)
+    assert not problems, "\n".join(problems)
+
+
+def test_the_gate_list_covers_the_recorded_gate_path() -> None:
+    recorded = {m for m, entry in load_sites().items() if entry["pr_gate_path"]}
+    assert recorded <= PR_GATE_PATH_MODULES
+    for module in PR_GATE_PATH_MODULES:
+        assert (BACKEND / module).is_file(), module
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (
+            "from services.sca_verdict import verdict_view\nv = verdict_view('scan_pinned')\n",
+            [(2, "scan_pinned")],
+        ),
+        (
+            "from services.sca_verdict import verdict_select as vs\n"
+            "from models.security_finding_vocab import VERDICT_READ_CURRENT\n"
+            "v = vs(mode=VERDICT_READ_CURRENT)\n",
+            [(3, "current")],
+        ),
+        (
+            "from services import sca_verdict\n"
+            "from models import security_finding_vocab as vocab\n"
+            "v = sca_verdict.verdict_view(vocab.VERDICT_READ_SCAN_PINNED)\n",
+            [(3, "scan_pinned")],
+        ),
+        (
+            "from services import sca_verdict as sv\nv = sv.verdict_view('current', name='x')\n",
+            [(2, "current")],
+        ),
+        (
+            "import services.sca_verdict\nv = services.sca_verdict.verdict_view('current')\n",
+            [(2, "current")],
+        ),
+        # A mode from a variable cannot be checked.
+        (
+            "from services.sca_verdict import verdict_view\n"
+            "def f(m):\n    return verdict_view(m)\n",
+            [(3, None)],
+        ),
+        # Nor a function passed around.
+        (
+            "from services.sca_verdict import verdict_view\nviews = [verdict_view]\n",
+            [(2, None)],
+        ),
+        # Another module's function of the same name is not the accessor.
+        ("from other import verdict_view\nv = verdict_view('current')\n", []),
+    ],
+)
+def test_view_uses_resolve_each_form(source: str, expected: list[tuple[int, str | None]]) -> None:
+    assert [(u.line, u.mode) for u in view_uses(source, "m.py")] == expected
+
+
+def test_a_gate_module_reading_current_fails_even_if_recorded() -> None:
+    """The mutation the guard exists for: a gate module calling
+    ``verdict_view("current")``. Recording ``current`` for it in the table
+    does not make it pass."""
+    module = "services/policy_gate.py"
+    uses = view_uses(
+        "from services.sca_verdict import verdict_view\nv = verdict_view('current')\n", module
+    )
+    table = {**SITE_READ_MODES, module: frozenset({"scan_pinned", "current"})}
+    assert view_use_problems(uses, table, PR_GATE_PATH_MODULES) == [
+        f"{module}:2: the PR gate path reads scan_pinned only, not current"
+    ]
+    # With the real table it fails twice: not recorded, and not allowed.
+    assert len(view_use_problems(uses, SITE_READ_MODES, PR_GATE_PATH_MODULES)) == 2
+
+
+def test_view_use_problems_name_each_failure() -> None:
+    def uses(module: str, mode: str | None) -> list[ViewUse]:
+        return [ViewUse(module, 1, mode)]
+
+    table = {"services/a.py": frozenset({"current"})}
+    gates = frozenset({"services/g.py"})
+    assert view_use_problems(uses("services/a.py", "current"), table, gates) == []
+    assert (
+        "not a read mode recorded"
+        in view_use_problems(uses("services/a.py", "scan_pinned"), table, gates)[0]
+    )
+    assert (
+        "not in services.sca_verdict.SITE_READ_MODES"
+        in view_use_problems(uses("services/b.py", "current"), table, gates)[0]
+    )
+    assert "not a literal" in view_use_problems(uses("services/a.py", None), table, gates)[0]

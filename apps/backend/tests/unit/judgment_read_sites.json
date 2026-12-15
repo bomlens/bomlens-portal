@@ -249,6 +249,11 @@
       "unit": "2b-04"
     },
     {
+      "module": "services/security_check_ingest_service.py",
+      "reason": "SARIF upsert: the set_ of the conflict update and the id map are dict comprehensions over observation column names and fingerprints, which the scan cannot resolve (DYNAMIC); no status column is among them.",
+      "unit": "2b-04"
+    },
+    {
       "module": "services/security_finding_ingest.py",
       "reason": "The lifecycle writer of the judgment, the first state calculation and a baseline source switch (write_finding_transitions).",
       "unit": "2b-09a"
