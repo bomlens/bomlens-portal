@@ -25,6 +25,7 @@ What this pins:
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import json
 import threading
@@ -923,3 +924,138 @@ def test_the_link_spends_the_same_statements_for_few_rows_and_many(world: World)
     # one link, the timeout restored, RELEASE. The reconciler passes its rows
     # and spends one fewer.
     assert budget == 13
+
+
+# ---------------------------------------------------------------------------
+# The verdict accessor of the same pair (unit 2b-04)
+# ---------------------------------------------------------------------------
+
+
+async def _analyst(db_factory: Any) -> uuid.UUID:
+    from tests._helpers import make_user
+
+    async with db_factory() as s:
+        user = await make_user(s)
+        return user.id
+
+
+def _scan_with_rows(world: World) -> tuple[uuid.UUID, dict[str, Any], list[uuid.UUID]]:
+    report = load(NPM)
+    scan_id = world.scan("source")
+    world.components(scan_id, report)
+    world.persist(scan_id, report, "source")
+    return scan_id, report, [r.id for r in snapshot(world.s, scan_id)]
+
+
+def _statuses(world: World, scan_id: uuid.UUID) -> set[str]:
+    world.s.expire_all()
+    return set(
+        world.s.execute(
+            select(VulnerabilityFinding.status).where(VulnerabilityFinding.scan_id == scan_id)
+        ).scalars()
+    )
+
+
+def _start_save(
+    scan_id: uuid.UUID, report: dict[str, Any], errors: list[BaseException], pids: set[int]
+) -> threading.Thread:
+    def save() -> None:
+        try:
+            with sync_session_scope() as session:
+                pids.add(session.execute(sa.text("SELECT pg_backend_pid()")).scalar_one())
+                persist_trivy_findings(
+                    session, scan_uuid=scan_id, trivy_report=_with_new_responses(report)
+                )
+                session.commit()
+        except BaseException as exc:  # noqa: BLE001 - reported by the caller
+            errors.append(exc)
+
+    worker = threading.Thread(target=save)
+    worker.start()
+    return worker
+
+
+async def test_a_verdict_write_then_a_scan_save_on_the_same_pair(
+    world: World, db_factory: Any
+) -> None:
+    """The verdict accessor holds the judgment lock and the snapshot rows
+    ``FOR UPDATE``; a rematch of the scan waits for the lock (not for a row)
+    and completes once the verdict commits. No deadlock, nothing lost."""
+    from services import sca_verdict
+
+    analyst = await _analyst(db_factory)
+    scan_id, report, ids = _scan_with_rows(world)
+    errors: list[BaseException] = []
+    pids: set[int] = set()
+    async with db_factory() as verdict_session:
+        await sca_verdict.write_verdicts(
+            verdict_session,
+            project_id=world.project.id,
+            check_type="sca",
+            snapshot_ids=ids,
+            change=sca_verdict.VerdictChange(target="analyzing", analyst_id=analyst),
+        )
+        worker = _start_save(scan_id, report, errors, pids)
+        deadline = time.monotonic() + 20
+        while not (pids and _waiting_on_advisory_lock(pids)):
+            assert time.monotonic() < deadline, "the save never waited for the judgment lock"
+            await asyncio.sleep(0.05)
+        await verdict_session.commit()
+    worker.join(timeout=30)
+    assert not worker.is_alive() and errors == []
+    assert _statuses(world, scan_id) == {"analyzing"}
+    rows = snapshot(world.s, scan_id)
+    assert all(r.security_finding_id is not None for r in rows)
+    assert all("(rematched)" in str(r.analysis_response.get("Title")) for r in rows)
+
+
+async def test_a_scan_save_then_a_verdict_write_on_the_same_pair(
+    world: World, db_factory: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The other order: a save inside its locked span (paused before the
+    link) makes the verdict write wait for the lock; once the save commits,
+    the write locks the rows and lands. No deadlock, nothing lost."""
+    from services import sca_verdict
+
+    analyst = await _analyst(db_factory)
+    scan_id, report, ids = _scan_with_rows(world)
+    entered, release = threading.Event(), threading.Event()
+    original = link_mod._write
+
+    def paused(*args: Any, **kwargs: Any) -> None:
+        entered.set()
+        assert release.wait(30)
+        original(*args, **kwargs)
+
+    monkeypatch.setattr(link_mod, "_write", paused)
+    errors: list[BaseException] = []
+    worker = _start_save(scan_id, report, errors, set())
+    assert await asyncio.to_thread(entered.wait, 20), "the save never reached the link"
+
+    async def verdict() -> list[Any]:
+        async with db_factory() as session:
+            pid = (await session.execute(sa.text("SELECT pg_backend_pid()"))).scalar_one()
+            writer_pids.add(pid)
+            written = await sca_verdict.write_verdicts(
+                session,
+                project_id=world.project.id,
+                check_type="sca",
+                snapshot_ids=ids,
+                change=sca_verdict.VerdictChange(target="analyzing", analyst_id=analyst),
+            )
+            await session.commit()
+            return written
+
+    writer_pids: set[int] = set()
+    task = asyncio.create_task(verdict())
+    deadline = time.monotonic() + 20
+    while not (writer_pids and _waiting_on_advisory_lock(writer_pids)):
+        assert time.monotonic() < deadline, "the verdict write never waited for the lock"
+        await asyncio.sleep(0.05)
+    release.set()
+    written = await task
+    worker.join(timeout=30)
+    assert not worker.is_alive() and errors == []
+    assert len(written) == len(ids) and all(w.changed for w in written)
+    assert _statuses(world, scan_id) == {"analyzing"}
+    assert all(r.security_finding_id is not None for r in snapshot(world.s, scan_id))
