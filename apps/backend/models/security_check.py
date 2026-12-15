@@ -592,7 +592,12 @@ class SecurityFinding(Base):
     analysis_source: Mapped[str | None] = mapped_column(Text, nullable=True)
     #: Provenance of the VEX document behind the verdict, at most
     #: :data:`VEX_ORIGIN_MAX_BYTES`.
-    vex_origin: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    #: none_as_null: a Python None must store SQL NULL, not JSON null, or the
+    #: package-only CHECK refuses an ORM insert on a stage 2a gate.
+    vex_origin: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True),  # type: ignore[no-untyped-call]
+        nullable=True,
+    )
     #: The deadline a person committed to; the SLA deadline is the earlier of
     #: this and the policy window (D2b-4, D2b-19).
     committed_due_on: Mapped[date | None] = mapped_column(Date, nullable=True)
@@ -601,6 +606,7 @@ class SecurityFinding(Base):
     observed_by: Mapped[list[str]] = mapped_column(
         ARRAY(String(16)),
         nullable=False,
+        # nosemgrep: avoid-sqlalchemy-text
         server_default=text(f"'{{{OBSERVED_BY_SARIF}}}'::character varying[]"),
     )
     #: The portal's own last observation (D2b-22). ``last_seen_*`` stay with
