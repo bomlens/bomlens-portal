@@ -1117,11 +1117,17 @@ async def test_a_pair_not_cut_over_locks_the_matched_snapshot_rows(
 
     with sync_session_scope() as holder:
         holder.execute(select(VF.id).where(VF.id == held).with_for_update())
+        started = time.monotonic()
         response = await post(client, world.admin, project, document(NPM_OPENVEX))
+        waited = time.monotonic() - started
         holder.rollback()
 
     assert response.status_code == 503, response.text
     assert response.headers["Retry-After"] == "5"
+    # The plan's own row lock answered, within the import's one-second wait:
+    # the accessor's write locks the rows again, but only after the plan, and
+    # with the API's ten seconds.
+    assert waited < 5, waited
     assert snapshot_state(world.rows(scan_id)) == before
 
 
