@@ -571,4 +571,6 @@ async def test_an_export_runs_the_same_statements_for_any_size_and_either_layer(
     finally:
         event.remove(engine, "before_cursor_execute", record)
 
+    # The listener saw the exports' statements (equal zeros would pass too).
+    assert all(n > 0 for n in before["small"].values()), before
     assert before["small"] == before["big"] == after["small"] == after["big"], (before, after)
