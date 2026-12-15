@@ -224,7 +224,7 @@
       "axis_findings": "by finding"
     },
     "severity_chart": {
-      "aria": "Severity distribution across {{total}} components"
+      "aria": "Severity distribution of components ({{total}})"
     },
     "license_card": {
       "title": "License classification",
@@ -232,7 +232,7 @@
       "axis_components": "by component"
     },
     "license_chart": {
-      "aria": "License distribution across {{total}} components"
+      "aria": "License distribution of components ({{total}})"
     },
     "recent_scans": {
       "title": "Recent scans",
@@ -521,12 +521,12 @@
       "unparseable_reason": "Fix version could not be parsed",
       "direct": "Direct",
       "finding_fixed_version": "Fixed in {{version}}",
-      "summary_count": "{{clusters}} upgrades resolve {{findings}} findings",
+      "summary_count": "Upgrades: {{clusters}} · Findings they resolve: {{findings}}",
       "empty": {
         "title": "No upgrades to show",
         "subtitle": "There are no open findings, or no scan has succeeded yet."
       },
-      "summary_truncated": "Showing the {{shown}} most actionable of {{clusters}} upgrades, resolving {{findings}} findings"
+      "summary_truncated": "Showing the {{shown}} most actionable of {{clusters}} upgrades · Findings they resolve: {{findings}}"
     },
     "remediation": {
       "heading": "Remediation",
@@ -579,8 +579,10 @@
       "tooltip": "Listed in the CISA Known Exploited Vulnerabilities (KEV) catalog — exploitation in the wild has been confirmed.",
       "tooltip_with_due": "Listed in the CISA Known Exploited Vulnerabilities (KEV) catalog — exploitation in the wild has been confirmed. CISA remediation due date: {{date}}.",
       "due": "Due {{date}}",
-      "due_overdue": "Overdue by {{days}} days",
-      "due_imminent": "Due in {{days}} days",
+      "due_overdue": "Overdue by {{count}} day",
+      "due_overdue_other": "Overdue by {{count}} days",
+      "due_imminent": "Due in {{count}} day",
+      "due_imminent_other": "Due in {{count}} days",
       "due_today": "Due today"
     },
     "sla": {
@@ -898,7 +900,7 @@
     "distribution": {
       "title": "License distribution",
       "subtitle": "Components grouped by the licenses they carry in the latest scan.",
-      "aria": "License distribution across {{total}} findings",
+      "aria": "License distribution of findings ({{total}})",
       "empty": "No license findings to chart yet."
     },
     "toolbar": {

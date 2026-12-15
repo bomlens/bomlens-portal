@@ -438,11 +438,12 @@
         "skipped": "건너뜀",
         "disabled": "비활성"
       },
-      "stale_note": "스냅샷이 {{days}}일 지났습니다 — 릴리스를 업그레이드하거나 scripts/refresh_eol_snapshot.py로 갱신하십시오.",
+      "stale_note": "스냅샷을 만든 지 {{days}}일 지났습니다. 릴리스를 업그레이드하거나 scripts/refresh_eol_snapshot.py로 갱신하세요.",
       "skipped_reason": "마지막 갱신 건너뜀: {{reason}}",
       "kpi": {
         "snapshot_date": "스냅샷 날짜",
-        "snapshot_age": "{{days}}일 경과",
+        "snapshot_age": "{{count}}일 경과",
+        "snapshot_age_other": "{{count}}일 경과",
         "flagged_total": "지원 종료 컴포넌트",
         "stamped_cleared": "최근 기록 / 해제",
         "next_refresh": "다음 실행"

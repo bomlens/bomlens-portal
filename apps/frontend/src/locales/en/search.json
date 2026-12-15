@@ -16,7 +16,8 @@
     "search_placeholder": "Search across every project you can see"
   },
   "summary": {
-    "count": "{{total}} results",
+    "count": "{{count}} result",
+    "count_other": "{{count}} results",
     "count_at_least": "{{total}}+ results",
     "type_more": "Type at least {{min}} characters to search."
   },

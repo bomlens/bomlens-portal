@@ -526,7 +526,7 @@
         "title": "표시할 업그레이드가 없습니다",
         "subtitle": "미해결 취약점이 없거나 완료된 스캔이 아직 없습니다."
       },
-      "summary_truncated": "업그레이드 {{clusters}}건 중 조치 우선순위가 높은 {{shown}}건을 보여 줍니다. 전체는 finding {{findings}}건을 해소합니다"
+      "summary_truncated": "업그레이드 {{clusters}}건 중 조치 우선순위가 높은 {{shown}}건을 보여 줍니다. 전체는 취약점 {{findings}}건을 해소합니다"
     },
     "remediation": {
       "heading": "보안 조치",
@@ -579,8 +579,10 @@
       "tooltip": "CISA KEV(Known Exploited Vulnerabilities, 알려진 악용 취약점) 카탈로그에 등재 — 실제 악용이 확인되었습니다.",
       "tooltip_with_due": "CISA KEV(Known Exploited Vulnerabilities, 알려진 악용 취약점) 카탈로그에 등재 — 실제 악용이 확인되었습니다. CISA 조치 기한: {{date}}.",
       "due": "기한 {{date}}",
-      "due_overdue": "기한 {{days}}일 초과",
-      "due_imminent": "기한 {{days}}일 남음",
+      "due_overdue": "기한 {{count}}일 초과",
+      "due_overdue_other": "기한 {{count}}일 초과",
+      "due_imminent": "기한 {{count}}일 남음",
+      "due_imminent_other": "기한 {{count}}일 남음",
       "due_today": "오늘 기한"
     },
     "sla": {

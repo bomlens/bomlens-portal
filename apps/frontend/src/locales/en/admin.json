@@ -438,11 +438,12 @@
         "skipped": "Skipped",
         "disabled": "Disabled"
       },
-      "stale_note": "The snapshot is {{days}} days old — upgrade the release or refresh it with scripts/refresh_eol_snapshot.py.",
+      "stale_note": "The snapshot is {{days}} days old. Upgrade the release or refresh it with scripts/refresh_eol_snapshot.py.",
       "skipped_reason": "Last fetch skipped: {{reason}}",
       "kpi": {
         "snapshot_date": "Snapshot date",
-        "snapshot_age": "{{days}} days old",
+        "snapshot_age": "{{count}} day old",
+        "snapshot_age_other": "{{count}} days old",
         "flagged_total": "EOL-flagged components",
         "stamped_cleared": "Recently stamped / cleared",
         "next_refresh": "Next tick"
@@ -555,7 +556,7 @@
         "refresh_on": "Rebuild enabled",
         "refresh_off": "Re-check only, no rebuild"
       },
-      "footer": "{{ecosystems}} ecosystems · {{stamped}} verdicts changed · last run {{last}}"
+      "footer": "Ecosystems: {{ecosystems}} · Verdicts changed: {{stamped}} · Last run {{last}}"
     },
     "anonymisation": {
       "title": "Anonymization awaiting execution",

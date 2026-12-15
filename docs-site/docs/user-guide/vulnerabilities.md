@@ -738,7 +738,7 @@ Components whose open findings have **no published fix** are grouped under **No 
 
 ### In lock-step with the build gate
 
-Only **open** findings are clustered, which is exactly the set the [build gate](#severity-model) counts. Findings you have closed as `Not affected`, `False positive` or `Fixed` are excluded; `Suppressed` findings stay in because the gate still counts them. The summary line above the cards ("N upgrades resolve M findings") describes precisely the work that stands between the project and a clean gate.
+Only **open** findings are clustered, which is exactly the set the [build gate](#severity-model) counts. Findings you have closed as `Not affected`, `False positive` or `Fixed` are excluded; `Suppressed` findings stay in because the gate still counts them. The summary line above the cards ("Upgrades: N · Findings they resolve: M") describes precisely the work that stands between the project and a clean gate.
 
 ### Read it from the API
 

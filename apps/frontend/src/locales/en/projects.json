@@ -60,7 +60,7 @@
     "releases_abbrev": "Rel",
     "scans_abbrev": "Scn",
     "never_scanned": "Never scanned",
-    "scan_meta_aria": "Releases {{releases}} of {{scans}} scans, last {{when}}",
+    "scan_meta_aria": "Releases: {{releases}}, scans: {{scans}}, last {{when}}",
     "trigger_scan_aria": "Scan {{name}}"
   },
   "status": {

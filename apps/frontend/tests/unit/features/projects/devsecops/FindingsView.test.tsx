@@ -322,7 +322,7 @@ describe("the list", () => {
     renderTab();
     const banner = await screen.findByTestId("findings-secondary-banner");
     expect(banner).toHaveAttribute("data-total", "4");
-    expect(banner).toHaveTextContent("4 findings of SCA uploads");
+    expect(banner).toHaveTextContent("Findings of SCA uploads folded away: 4.");
     await userEvent.click(screen.getByTestId("findings-secondary-toggle"));
     await waitFor(() =>
       expect(listCalls.some((p) => p.include_secondary === "true")).toBe(true),

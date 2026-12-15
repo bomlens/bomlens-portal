@@ -85,7 +85,7 @@
     "clean": "Clean",
     "breakdown": "Critical {{critical}} · High {{high}} · Medium {{medium}} · Low {{low}} — last scan {{scanned}}",
     "team_truncated": "Showing the worst {{shown}} of {{total}}.",
-    "truncated": "Showing {{shown}} of {{total}} projects across {{shownTeams}} of {{teams}} teams — worst first. Open the project list for the rest.",
+    "truncated": "Showing {{shown}} of {{total}} projects, worst first (teams shown: {{shownTeams}} of {{teams}}). Open the project list for the rest.",
     "never_scanned_hint": "No scan has ever succeeded for this project, so there is nothing measured to show."
   },
   "onboarding": {

@@ -157,7 +157,7 @@ describe("DevSecOps page", () => {
     renderPage();
     const coverage = await screen.findByTestId("devsecops-matrix-coverage");
     expect(coverage).toHaveTextContent(
-      "8 of 16 applicable cells applied (50%). 2 not applicable cells are left out.",
+      "Applicable cells applied: 8 of 16 (50%). Not applicable cells left out: 2.",
     );
     for (const node of coverage.querySelectorAll("span")) {
       expect(node.className).toContain("tabular-nums");
@@ -231,7 +231,7 @@ describe("DevSecOps page", () => {
     response = value;
     renderPage();
     expect(await screen.findByTestId("devsecops-page-truncated")).toHaveTextContent(
-      "Showing 3 of 900 projects across 2 of 60 teams",
+      "Showing 3 of 900 projects, lowest maturity first (teams shown: 2 of 60)",
     );
     expect(screen.getByTestId("devsecops-team-truncated-t2")).toHaveTextContent("Showing 1 of 40");
     expect(screen.queryByTestId("devsecops-team-truncated-t1")).toBeNull();

@@ -88,7 +88,7 @@ describe("project evidence view", () => {
     renderTab("?tab=devsecops&view=evidence");
     const records = await screen.findByTestId("devsecops-evidence-records");
     expect(records).toHaveTextContent("Active");
-    expect(records).toHaveTextContent("1 release labels");
+    expect(records).toHaveTextContent(/1 release label(?!s)/);
     expect(records).toHaveTextContent("Last finding status changeNone yet");
   });
 

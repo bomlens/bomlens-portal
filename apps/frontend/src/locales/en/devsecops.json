@@ -236,7 +236,7 @@
       "action": "Register a project"
     },
     "no_runs": "No project has reported a check run yet. Every cell reads No runs, which means the state is unknown, not that there are zero results. Set up CI integration on a project's DevSecOps tab.",
-    "truncated": "Showing {{shown}} of {{total}} projects across {{shownTeams}} of {{teams}} teams, lowest maturity first. The maturity distribution and the boxes below count every project.",
+    "truncated": "Showing {{shown}} of {{total}} projects, lowest maturity first (teams shown: {{shownTeams}} of {{teams}}). The maturity distribution and the boxes below count every project.",
     "matrix": {
       "title": "Checks by project",
       "basis": "Applied means a completed run within the last {{days}} days.",
@@ -249,7 +249,7 @@
       "team_projects": "{{count}} project",
       "team_projects_other": "{{count}} projects",
       "team_truncated": "Showing {{shown}} of {{total}}",
-      "coverage": "<n>{{applied}}</n> of <n>{{applicable}}</n> applicable cells applied (<n>{{rate}}</n>). <n>{{excluded}}</n> not applicable cells are left out.",
+      "coverage": "Applicable cells applied: <n>{{applied}}</n> of <n>{{applicable}}</n> (<n>{{rate}}</n>). Not applicable cells left out: <n>{{excluded}}</n>.",
       "coverage_none": "No applicable cells yet."
     },
     "filter": {
@@ -291,14 +291,14 @@
     },
     "evidence": {
       "title": "ISO/IEC 18974 evidence",
-      "note": "Record state of the {{count}} items across the organization.",
+      "note": "Record state of items across the organization ({{count}}).",
       "open": "View evidence by item"
     }
   },
   "evidence": {
     "title": "ISO/IEC 18974 evidence",
     "load_failed": "Could not load the ISO/IEC 18974 evidence.",
-    "scope": "Counted over the {{count}} projects you can see that are not archived. Catalog version {{version}}.",
+    "scope": "Counted over the projects you can see that are not archived ({{count}}). Catalog version {{version}}.",
     "state": {
       "recorded": "Recorded",
       "partial": "Partly recorded",
@@ -357,7 +357,8 @@
       "schedule_on": "Active",
       "schedule_off": "None",
       "releases": "Release snapshots",
-      "release_count": "{{count}} release labels",
+      "release_count": "{{count}} release label",
+      "release_count_other": "{{count}} release labels",
       "rematched": "Last matched again",
       "analyzed": "Last finding status change",
       "never": "None yet"
@@ -377,7 +378,7 @@
       "text": "Finding statuses are turned off on this server (SECURITY_FINDING_STATES_ENABLED). The status view and the CI integration still show every upload."
     },
     "secondary": {
-      "text": "{{count}} findings of {{checks}} uploads are folded away: the portal's own scan is the baseline source of these checks, so their uploaded findings get no status here. The portal's own findings are on the Vulnerabilities tab.",
+      "text": "Findings of {{checks}} uploads folded away: {{count}}. The portal's own scan is the baseline source of these checks, so their uploaded findings get no status here. The portal's own findings are on the Vulnerabilities tab.",
       "show": "Show them",
       "hide": "Fold them again"
     },
@@ -441,7 +442,8 @@
       "first_detected": "Entered the workflow",
       "resolved": "Resolved",
       "reopened": "Reopened",
-      "reopened_count": "{{count}} times",
+      "reopened_count": "{{count}} time",
+      "reopened_count_other": "{{count}} times",
       "revoked": "Revocation confirmed",
       "justification": "Reason",
       "units": "State in each scan target",
@@ -541,9 +543,11 @@
     "errors": {
       "disabled": "Finding statuses are turned off on this server.",
       "busy": "An upload of this check is being processed. Try again in a few seconds.",
-      "busy_after": "An upload of this check is being processed. Try again in {{count}} seconds.",
+      "busy_after": "An upload of this check is being processed. Try again in {{count}} second.",
+      "busy_after_other": "An upload of this check is being processed. Try again in {{count}} seconds.",
       "rate_limited": "Too many changes in a short time. Wait a minute and try again.",
-      "rate_limited_after": "Too many changes in a short time. Try again in {{count}} seconds.",
+      "rate_limited_after": "Too many changes in a short time. Try again in {{count}} second.",
+      "rate_limited_after_other": "Too many changes in a short time. Try again in {{count}} seconds.",
       "secondary_source": "This check takes its baseline from the portal's own scan, so the status of its uploaded findings is not changed here.",
       "status_changed": "Someone or an upload changed this finding meanwhile. Load it again and decide on the current status.",
       "no_status": "This finding has no status, so it cannot be changed.",
@@ -761,7 +765,8 @@
         "reject_reason": "Why it was rejected",
         "revoke_reason": "Why it was revoked",
         "covered": "Findings it covers now",
-        "covered_count": "{{count}} findings",
+        "covered_count": "{{count}} finding",
+        "covered_count_other": "{{count}} findings",
         "sla_paused": "The remediation deadline of the findings it covers is paused while it applies.",
         "sla_runs": "The remediation deadline keeps running.",
         "waiting": "Waiting for a Group Admin in Approvals.",

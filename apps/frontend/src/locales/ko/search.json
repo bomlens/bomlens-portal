@@ -16,7 +16,8 @@
     "search_placeholder": "볼 수 있는 모든 프로젝트에서 검색"
   },
   "summary": {
-    "count": "결과 {{total}}건",
+    "count": "결과 {{count}}건",
+    "count_other": "결과 {{count}}건",
     "count_at_least": "결과 {{total}}건 이상",
     "type_more": "{{min}}자 이상 입력하면 검색합니다."
   },

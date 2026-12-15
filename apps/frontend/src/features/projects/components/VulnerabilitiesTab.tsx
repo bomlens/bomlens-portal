@@ -1258,7 +1258,7 @@ interface UpgradeClustersSectionProps {
 /**
  * W9-#53 — grouped ("By upgrade") view. Owns the same loading / error / empty
  * chrome the flat list uses (skeletons, destructive alert, EmptyState) plus a
- * summary band reading "N upgrades resolve M findings", then hands the sorted
+ * summary band reading "Upgrades: N · Findings they resolve: M", then hands the sorted
  * clusters to {@link UpgradeClusterList}. Clicking a finding inside a cluster
  * opens the SAME shared drawer via `onOpenFinding`.
  */

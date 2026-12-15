@@ -218,7 +218,7 @@ export function EolPanel({ now }: EolPanelProps = {}) {
           label: t("admin.eol.kpi.snapshot_date"),
           // B3: was the raw `2026-08-14` the backend sends.
           value: formatAbsoluteDate(data.snapshot_date, locale),
-          tooltip: ageDays != null ? t("admin.eol.kpi.snapshot_age", { days: ageDays }) : undefined,
+          tooltip: ageDays != null ? t("admin.eol.kpi.snapshot_age", { count: ageDays }) : undefined,
           testId: "eol-kpi-snapshot-date",
           dataValue: data.snapshot_date,
         },
