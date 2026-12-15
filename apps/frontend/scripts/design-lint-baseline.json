@@ -177,9 +177,6 @@
   "src/features/projects/devsecops/HoldsPanel.tsx": {
     "font weight other than 400 and 600": 4
   },
-  "src/features/projects/devsecops/MaturityBand.tsx": {
-    "brand accent outside primary button, link, focus, logo, tab and checked control": 1
-  },
   "src/features/projects/devsecops/PostureView.tsx": {
     "font weight other than 400 and 600": 3
   },

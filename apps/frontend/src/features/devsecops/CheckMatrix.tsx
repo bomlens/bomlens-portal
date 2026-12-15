@@ -17,9 +17,9 @@ import { Input } from "@/components/primer/Input";
 import { Label } from "@/components/primer/Label";
 import { GateStateLabel } from "@/features/projects/devsecops/labels";
 import { CHECK_TYPES } from "@/features/projects/devsecops/vocabulary";
-import { cn } from "@/lib/utils";
 
 import type { DashboardProject, DashboardTeam, DashboardTotals } from "./api";
+import { MaturityMeter } from "./MaturityMeter";
 import {
   APPLICABILITY_STATES,
   MATURITY_BUCKETS,
@@ -28,7 +28,6 @@ import {
   type MaturityFilter,
 } from "./vocabulary";
 
-const SEGMENTS = [1, 2, 3, 4] as const;
 const COLUMN_COUNT = 3 + CHECK_TYPES.length;
 
 /** A four segment meter and the level name; the meter is decoration. */
@@ -37,17 +36,7 @@ export function MaturityCell({ maturity }: { maturity: DashboardProject["maturit
   const na = maturity.not_applicable_in_level.length;
   return (
     <span className="flex flex-col gap-1">
-      <span aria-hidden className="flex gap-0.5">
-        {SEGMENTS.map((segment) => (
-          <span
-            key={segment}
-            className={cn(
-              "h-1.5 w-4 rounded-sm",
-              segment <= maturity.level ? "bg-muted-foreground" : "bg-muted",
-            )}
-          />
-        ))}
-      </span>
+      <MaturityMeter maturity={maturity} size="cell" />
       <span className="text-xs" data-testid="devsecops-matrix-level">
         {t(`maturity.level_${maturity.level}`)}
         {na > 0 ? (
