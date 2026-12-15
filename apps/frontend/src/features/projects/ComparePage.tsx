@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 BomLens Portal contributors
 import {
+  ArrowDownIcon,
   ArrowLeftIcon,
   ArrowRightIcon,
+  ArrowUpIcon,
   ArrowSwitchIcon,
   CheckIcon,
   ChevronDownIcon,
   DashIcon,
-  GraphIcon,
   ShieldCheckIcon,
   ShieldXIcon,
 } from "@primer/octicons-react";
@@ -25,7 +26,9 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/primer/card";
+import { SeverityLabel } from "@/components/primer/SeverityLabel";
 import { Skeleton } from "@/components/primer/Skeleton";
+import { SummaryBox } from "@/components/primer/SummaryBox";
 import type {
   DiffComponent,
   DiffComponentChange,
@@ -76,13 +79,6 @@ const LICENSE_ORDER: DiffLicenseCategory[] = [
   "unknown",
 ];
 
-/** A higher value is "worse" for risk/severity/vuln counts — increase = red. */
-const SEVERITY_TOKEN: Record<DiffSeverityBucket, string> = {
-  critical: "text-risk-critical-foreground",
-  high: "text-risk-high-foreground",
-  medium: "text-risk-medium-foreground",
-  low: "text-risk-low-foreground",
-};
 
 export function ComparePage() {
   const { t, i18n } = useTranslation("project_detail");
@@ -235,7 +231,7 @@ export function ComparePage() {
             className="rounded-md border border-dashed p-8 text-center"
             data-testid="compare-missing-params"
           >
-            <p className="text-sm font-medium">
+            <p className="text-sm font-semibold">
               {t("compare.missing_params.title")}
             </p>
             <p className="mt-1 text-xs text-muted-foreground">
@@ -339,7 +335,7 @@ function ReleaseSelector({
             aria-label={t(ariaKey)}
             data-testid={`compare-selector-${kind}`}
             data-scan-id={selectedScanId ?? ""}
-            className="h-8 w-full justify-between gap-2 px-3 text-sm font-medium"
+            className="h-8 w-full justify-between gap-2 px-3 text-sm"
           >
             <span
               className="truncate"
@@ -415,7 +411,7 @@ function CompareBody({ diff }: { diff: ProjectDiff }) {
           className="rounded-md border border-dashed p-8 text-center"
           data-testid="compare-empty"
         >
-          <p className="text-sm font-medium">{t("compare.empty.title")}</p>
+          <p className="text-sm font-semibold">{t("compare.empty.title")}</p>
           <p className="mt-1 text-xs text-muted-foreground">
             {t("compare.empty.description")}
           </p>
@@ -441,107 +437,90 @@ function SummaryStrip({ diff }: { diff: ProjectDiff }) {
   const { summary } = diff;
 
   return (
-    <div
-      className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
+    <SummaryBox
+      title={t("compare.summary.title")}
+      subtitle={t("compare.summary.subtitle")}
       data-testid="compare-summary"
     >
-      <Card data-testid="compare-summary-risk">
-        <CardHeader className="p-4 pb-2">
-          <CardTitle className="text-xs font-semibold text-muted-foreground">
-            {t("compare.summary.risk_score")}
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="p-4 pt-0">
-          <NumberDelta
-            pair={summary.risk_score}
-            higherIsWorse
-            testid="compare-risk-delta"
-            format={(n) => n.toFixed(0)}
-          />
-        </CardContent>
-      </Card>
-
-      <Card data-testid="compare-summary-severity">
-        <CardHeader className="p-4 pb-2">
-          <CardTitle className="text-xs font-semibold text-muted-foreground">
-            {t("compare.summary.severity")}
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-1.5 p-4 pt-0">
+      <DeltaRow label={t("compare.summary.risk_score")} testid="compare-summary-risk">
+        <NumberDelta
+          pair={summary.risk_score}
+          higherIsWorse
+          testid="compare-risk-delta"
+          format={(n) => n.toFixed(0)}
+        />
+      </DeltaRow>
+      <DeltaRow label={t("compare.summary.severity")} testid="compare-summary-severity">
+        <span className="flex flex-wrap items-center justify-end gap-x-4 gap-y-1">
           {SEVERITY_ORDER.map((bucket) => (
-            <div
+            <span
               key={bucket}
-              className="flex items-center justify-between gap-2"
+              className="inline-flex items-center gap-2"
               data-testid={`compare-severity-${bucket}`}
             >
-              <span
-                className={cn("text-xs font-medium", SEVERITY_TOKEN[bucket])}
-              >
-                {t(`severity.${bucket}`)}
-              </span>
+              <SeverityLabel severity={bucket} quiet />
               <NumberDelta
                 pair={summary.severity[bucket]}
                 higherIsWorse
-                compact
                 testid={`compare-severity-${bucket}-delta`}
                 format={(n) => String(n)}
               />
-            </div>
+            </span>
           ))}
-        </CardContent>
-      </Card>
+        </span>
+      </DeltaRow>
+      <DeltaRow label={t("compare.summary.gate")} testid="compare-summary-gate">
+        <GateDelta pair={summary.gate} />
+      </DeltaRow>
+      <DeltaRow label={t("compare.summary.component_count")} testid="compare-summary-components">
+        {/* More components is neutral, not "worse": no tint. */}
+        <NumberDelta
+          pair={summary.component_count}
+          testid="compare-components-delta"
+          format={(n) => String(n)}
+        />
+      </DeltaRow>
+    </SummaryBox>
+  );
+}
 
-      <Card data-testid="compare-summary-gate">
-        <CardHeader className="p-4 pb-2">
-          <CardTitle className="text-xs font-semibold text-muted-foreground">
-            {t("compare.summary.gate")}
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="p-4 pt-0">
-          <GateDelta pair={summary.gate} />
-        </CardContent>
-      </Card>
-
-      <Card data-testid="compare-summary-components">
-        <CardHeader className="p-4 pb-2">
-          <CardTitle className="text-xs font-semibold text-muted-foreground">
-            {t("compare.summary.component_count")}
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="p-4 pt-0">
-          {/* More components is neutral, not "worse" — no red/green tint. */}
-          <NumberDelta
-            pair={summary.component_count}
-            testid="compare-components-delta"
-            format={(n) => String(n)}
-          />
-        </CardContent>
-      </Card>
-    </div>
+/** One line of the summary box: what changed on the left, base to target on the right. */
+function DeltaRow({
+  label,
+  testid,
+  children,
+}: {
+  label: string;
+  testid: string;
+  children: ReactNode;
+}) {
+  return (
+    <li
+      className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2 text-sm"
+      style={{ minHeight: "var(--table-row)" }}
+      data-testid={testid}
+    >
+      <span className="min-w-32 flex-1">{label}</span>
+      {children}
+    </li>
   );
 }
 
 interface NumberDeltaProps {
   pair: DiffValuePair<number | null>;
-  /** When set, an increase tints red (worse) and a decrease green (better). */
+  /** When set, an increase reads as worse and a decrease as better. */
   higherIsWorse?: boolean;
-  compact?: boolean;
   testid: string;
   format: (n: number) => string;
 }
 
 /**
- * Renders `base → target` with a signed delta. Color tints the delta only when
- * `higherIsWorse` is set, and is always paired with an arrow + sign so color is
- * never the only signal. A null endpoint renders the em-dash placeholder.
+ * Renders `base → target` with a signed delta. The delta is tinted only when
+ * `higherIsWorse` is set, with the same warning and success tones as a
+ * metric row, and always carries an arrow and a sign, so colour is never the
+ * only signal. A null endpoint renders the placeholder.
  */
-function NumberDelta({
-  pair,
-  higherIsWorse,
-  compact,
-  testid,
-  format,
-}: NumberDeltaProps) {
+function NumberDelta({ pair, higherIsWorse, testid, format }: NumberDeltaProps) {
   const { t } = useTranslation("project_detail");
   const baseText =
     pair.base != null ? format(pair.base) : t("compare.summary.no_value");
@@ -556,7 +535,7 @@ function NumberDelta({
   let aria: string | undefined;
   if (delta != null && delta !== 0 && higherIsWorse) {
     if (delta > 0) {
-      tone = "text-risk-critical-foreground";
+      tone = "text-status-warning-foreground";
       aria = t("compare.summary.delta_increase_aria", {
         delta: Math.abs(delta),
       });
@@ -567,44 +546,36 @@ function NumberDelta({
       });
     }
   }
+  const DeltaIcon = delta != null && delta > 0 ? ArrowUpIcon : ArrowDownIcon;
 
   return (
-    <div
-      className="flex items-baseline gap-2 font-mono tabular-nums"
+    <span
+      className="inline-flex items-center gap-1.5 tabular-nums"
       data-testid={testid}
       data-delta={delta ?? ""}
     >
-      <span
-        className={cn("text-muted-foreground", compact ? "text-sm" : "text-lg")}
-      >
-        {baseText}
-      </span>
-      <ArrowRightIcon
-        size={16}
-        className="shrink-0 self-center text-muted-foreground"
-      />
-      <span className={cn("font-semibold", compact ? "text-sm" : "text-lg")}>
-        {targetText}
-      </span>
+      <span className="text-muted-foreground">{baseText}</span>
+      <ArrowRightIcon size={12} className="shrink-0 text-muted-foreground" />
+      <span className="font-semibold">{targetText}</span>
       {delta != null && delta !== 0 ? (
         <span
-          className={cn("flex items-center gap-0.5 text-xs font-medium", tone)}
+          className={cn("inline-flex items-center gap-0.5 text-xs", tone)}
           data-testid={`${testid}-direction`}
           aria-label={aria}
         >
-          {delta > 0 ? <GraphIcon size={12} /> : <GraphIcon size={12} />}
+          <DeltaIcon size={12} />
           {delta > 0 ? "+" : "−"}
           {Math.abs(delta)}
         </span>
       ) : (
         <span
-          className="flex items-center gap-0.5 text-xs text-muted-foreground"
+          className="inline-flex items-center gap-0.5 text-xs text-muted-foreground"
           data-testid={`${testid}-direction`}
         >
           <DashIcon size={12} />
         </span>
       )}
-    </div>
+    </span>
   );
 }
 
@@ -628,7 +599,7 @@ function GateDelta({ pair }: { pair: DiffValuePair<DiffGateStatus | null> }) {
         className={cn(
           "shrink-0",
           worsened
-            ? "text-risk-critical"
+            ? "text-status-danger-foreground"
             : improved
               ? "text-status-success-foreground"
               : "text-muted-foreground",
@@ -820,13 +791,13 @@ function RemovedAddedRow({
       <span
         aria-hidden
         className={cn(
-          "shrink-0 font-mono text-sm font-bold",
-          sign === "+" ? "text-status-success-foreground" : "text-risk-critical",
+          "shrink-0 font-mono text-sm font-semibold",
+          sign === "+" ? "text-status-success-foreground" : "text-risk-critical-foreground",
         )}
       >
         {sign}
       </span>
-      <span className="min-w-0 flex-1 truncate text-sm font-medium">
+      <span className="min-w-0 flex-1 truncate text-sm">
         {componentDisplayName(component)}
       </span>
       <span className="shrink-0 font-mono text-xs text-muted-foreground">
@@ -842,11 +813,11 @@ function ChangedRow({ change }: { change: DiffComponentChange }) {
     <>
       <span
         aria-hidden
-        className="shrink-0 font-mono text-sm font-bold text-risk-medium"
+        className="shrink-0 font-mono text-sm font-semibold text-risk-medium-foreground"
       >
         ~
       </span>
-      <span className="min-w-0 flex-1 truncate text-sm font-medium">
+      <span className="min-w-0 flex-1 truncate text-sm">
         {componentDisplayName(change)}
       </span>
       <span className="shrink-0 font-mono text-xs">
@@ -949,13 +920,13 @@ function VulnGroup({
               <span
                 aria-hidden
                 className={cn(
-                  "shrink-0 font-mono text-sm font-bold",
-                  sign === "+" ? "text-risk-critical" : "text-status-success-foreground",
+                  "shrink-0 font-mono text-sm font-semibold",
+                  sign === "+" ? "text-risk-critical-foreground" : "text-status-success-foreground",
                 )}
               >
                 {sign}
               </span>
-              <span className="shrink-0 font-mono text-sm font-medium">
+              <span className="shrink-0 font-mono text-xs">
                 {v.cve_id}
               </span>
               <SeverityBadge severity={normalizeSeverity(v.severity)} />
@@ -1009,13 +980,13 @@ function LicensesSection({ diff }: { diff: ProjectDiff }) {
         <table className="w-full text-sm" data-testid="compare-licenses-table">
           <thead className="border-b text-left text-xs font-semibold text-muted-foreground">
             <tr>
-              <th className="px-3 py-2 font-medium">
+              <th className="px-3 py-2">
                 {t("compare.licenses.col_category")}
               </th>
-              <th className="px-3 py-2 text-right font-medium">
+              <th className="px-3 py-2 text-right">
                 {t("compare.licenses.col_base")}
               </th>
-              <th className="px-3 py-2 text-right font-medium">
+              <th className="px-3 py-2 text-right">
                 {t("compare.licenses.col_target")}
               </th>
             </tr>
@@ -1039,7 +1010,7 @@ function LicensesSection({ diff }: { diff: ProjectDiff }) {
                 >
                   <td className="px-3 py-2">
                     <span className="flex items-center gap-2">
-                      <span className="font-medium">
+                      <span>
                         {t(`compare.licenses.category.${category}`)}
                       </span>
                       {introduced ? (

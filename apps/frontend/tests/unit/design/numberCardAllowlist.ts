@@ -47,11 +47,6 @@ export const NUMBER_CARD_ALLOWLIST: AllowlistEntry[] = [
     reason: "Gate result counts on Overview; become a summary sentence with Counters (DA-2.5).",
   },
   {
-    file: "src/features/projects/ComparePage.tsx",
-    component: "SummaryStrip",
-    reason: "Compare summary cards; become a summary box with delta rows (DA-2.5).",
-  },
-  {
     file: "src/features/projects/components/VexImportDialog.tsx",
     component: "SummaryStat",
     reason: "VEX import result counts; become a summary sentence with Counters (DA-2.5).",
