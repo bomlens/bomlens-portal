@@ -304,7 +304,7 @@ def _breached_counts(
         .subquery()
     )
     (_first_detected, _sla_due, _status, effective_due, _source) = _sla_expressions(
-        Organization.timezone
+        Organization.timezone, VulnerabilityFinding
     )
     severity = cast(Vulnerability.severity, String)
     rows = session.execute(

@@ -1246,6 +1246,25 @@ def test_the_2b_05_sites_are_held_by_their_view_calls() -> None:
         assert moved.get(module) == modes, module
 
 
+#: The sites unit 2b-08a moved: the triage API reads the current scan in
+#: ``current`` and a pinned past scan in ``scan_pinned``; the ticket check
+#: reads the finding's ticket as it is now.
+MOVED_IN_2B_08A: dict[str, frozenset[str]] = {
+    "services/vulnerability_service.py": frozenset({"current", "scan_pinned"}),
+    "services/ticket_status_service.py": frozenset({"current"}),
+}
+
+
+def test_the_2b_08a_sites_are_held_by_their_view_calls() -> None:
+    """The sites 2b-08a moved are off the direct-read list and call the view
+    in exactly the recorded modes."""
+    listed = set(load_sites())
+    moved = moved_site_modes()
+    for module, modes in MOVED_IN_2B_08A.items():
+        assert module not in listed, module
+        assert moved.get(module) == modes, module
+
+
 def test_the_gate_path_does_not_read_the_applied_exception() -> None:
     """D2b-13: the build gate, PR comment and SARIF filter do not read
     ``security_findings.active_exception_id`` (an exception does not release

@@ -23,6 +23,14 @@ because the most recent check failed, matching the changed-value-guarded
 stamp_component_version` already uses for the same reason: losing the
 tracker for one check must not silently un-know an answer that was
 already there.
+
+Where the answer is written (unit 2b-08a): the ticket and its last check
+move with the verdict, so the finding's ticket is read and the answer
+written through the verdict accessor (``services.sca_verdict``): on the scan
+snapshot row of a pair not cut over, on the identity row of one that is. The
+outbound call holds no lock; the answer is written under the pair's judgment
+lock, and only if the ticket is still the one that was asked about (409
+otherwise, as the findings layer's own ticket check answers).
 """
 
 from __future__ import annotations
@@ -41,7 +49,17 @@ from core.authz import assert_team_access
 from core.security import CurrentUser
 from core.url_guard import TicketUrlValidationError, validate_http_url
 from integrations.ticket_status import TicketStatusError, fetch_ticket_status
-from models import Project, Scan, Team, VulnerabilityFinding
+from models import Project, Scan, SecurityCheckJudgmentState, Team, VulnerabilityFinding
+from models.security_check_vocab import CHECK_TYPE_BY_SCAN_KIND
+from models.security_finding_vocab import VERDICT_READ_CURRENT
+from services.sca_verdict import (
+    VerdictSubjectNotFound,
+    VerdictUnlinked,
+    locked_pair,
+    scan_gate,
+    verdict_select,
+)
+from services.security_check_project_errors import FindingBusy
 from services.ticket_credential_service import credential_for_host
 
 log = structlog.get_logger("services.ticket_status")
@@ -78,6 +96,37 @@ class NoTicketConfigured(TicketStatusServiceError):
     title = "No Ticket Configured"
 
 
+class TicketProjectArchived(TicketStatusServiceError):
+    """The project is archived; on a pair cut over to the findings layer its
+    findings take no change (the stage 2a rule)."""
+
+    status_code = 409
+    title = "Project Archived"
+
+
+class TicketChanged(TicketStatusServiceError):
+    """The finding's ticket changed while the tracker was asked about the
+    old one; the answer is not recorded."""
+
+    status_code = 409
+    title = "Ticket Changed"
+
+
+class TicketCheckBusy(TicketStatusServiceError):
+    """The judgment lock of the finding's pair was not free in time."""
+
+    status_code = 503
+    title = "Service Unavailable"
+    retry_after_seconds = 5
+
+
+class TicketCheckFailed(TicketStatusServiceError):
+    """The answer could not be recorded; nothing was changed."""
+
+    status_code = 500
+    title = "Internal Server Error"
+
+
 @dataclass(frozen=True)
 class TicketStatusRefreshResult:
     """The finding's ticket-check state after one refresh attempt."""
@@ -89,21 +138,65 @@ class TicketStatusRefreshResult:
     ticket_check_error: str | None
 
 
-async def _load_finding_with_team(
-    session: AsyncSession, finding_id: uuid.UUID
-) -> tuple[VulnerabilityFinding, uuid.UUID, uuid.UUID] | None:
-    """``(finding, team_id, organization_id)``, or ``None`` if not found."""
-    stmt = (
-        select(VulnerabilityFinding, Project.team_id, Team.organization_id)
-        .join(Scan, Scan.id == VulnerabilityFinding.scan_id)
-        .join(Project, Project.id == Scan.project_id)
-        .join(Team, Team.id == Project.team_id)
+@dataclass(frozen=True)
+class _Subject:
+    """What a refresh needs of a finding, read without a lock."""
+
+    project_id: uuid.UUID
+    team_id: uuid.UUID
+    organization_id: uuid.UUID
+    archived: bool
+    check_type: str | None
+    cut_over: bool
+    ticket_url: str | None
+    ticket_key: str | None
+
+
+async def _load_subject(session: AsyncSession, finding_id: uuid.UUID) -> _Subject | None:
+    """The finding's project, pair and ticket, or ``None`` if not found. The
+    ticket is the accessor's ``current`` reading: the snapshot row's of a
+    pair not cut over, the identity row's of one that is."""
+    J = SecurityCheckJudgmentState
+    verdict = (
+        verdict_select(VERDICT_READ_CURRENT)
         .where(VulnerabilityFinding.id == finding_id)
+        .subquery("ticket_verdict")
     )
-    row = (await session.execute(stmt)).first()
+    row = (
+        await session.execute(
+            select(
+                Project.id,
+                Project.team_id,
+                Team.organization_id,
+                Project.archived_at,
+                Scan.kind,
+                J.sca_verdict_cutover_at,
+                verdict.c.ticket_url,
+                verdict.c.ticket_key,
+            )
+            .select_from(VulnerabilityFinding)
+            .join(verdict, verdict.c.vulnerability_finding_id == VulnerabilityFinding.id)
+            .join(Scan, Scan.id == VulnerabilityFinding.scan_id)
+            .join(Project, Project.id == Scan.project_id)
+            .join(Team, Team.id == Project.team_id)
+            .outerjoin(
+                J, (J.project_id == Project.id) & (J.check_type == scan_gate(Scan.kind))
+            )
+            .where(VulnerabilityFinding.id == finding_id)
+        )
+    ).first()
     if row is None:
         return None
-    return row[0], row[1], row[2]
+    return _Subject(
+        project_id=row[0],
+        team_id=row[1],
+        organization_id=row[2],
+        archived=row[3] is not None,
+        check_type=CHECK_TYPE_BY_SCAN_KIND.get(str(row[4])),
+        cut_over=row[5] is not None,
+        ticket_url=row[6],
+        ticket_key=row[7],
+    )
 
 
 def _ticket_key_from(stored_key: str | None, url_path: str) -> str | None:
@@ -204,44 +297,104 @@ async def refresh_ticket_status(
     Every OTHER failure (no credential, SSRF-rejected URL, tracker auth
     rejected, issue not found, network error) is recorded on the finding
     and returned as data (see the module docstring).
+
+    Through the verdict accessor (unit 2b-08a): :class:`TicketChanged` (409)
+    when the ticket changed during the call, :class:`TicketCheckBusy` (503)
+    when the pair's judgment lock is not free in time, and on a pair cut over
+    to the findings layer :class:`TicketProjectArchived` (409) for an
+    archived project, after the team check.
     """
-    loaded = await _load_finding_with_team(session, finding_id)
-    if loaded is None:
+    subject = await _load_subject(session, finding_id)
+    if subject is None:
         raise FindingNotFound(f"vulnerability finding {finding_id} not found")
-    finding, team_id, organization_id = loaded
+
+    def hidden() -> Exception:
+        return FindingNotFound(f"vulnerability finding {finding_id} not found")
 
     await assert_team_access(
         session,
         actor,
-        team_id,
+        subject.team_id,
         log=log,
         resource="vulnerability_finding_ticket_status",
         resource_id=str(finding_id),
-        deny=lambda: FindingNotFound(f"vulnerability finding {finding_id} not found"),
+        deny=hidden,
     )
+    if subject.check_type is None:  # pragma: no cover - only portal scans have findings
+        raise hidden()
+    if subject.cut_over and subject.archived:
+        raise TicketProjectArchived("the project is archived; its findings cannot be changed")
 
-    ticket_url = (finding.ticket_url or "").strip()
+    ticket_url = (subject.ticket_url or "").strip()
     if not ticket_url:
         raise NoTicketConfigured(f"finding {finding_id} has no ticket_url set")
+    # End the read transaction: nothing is held while the tracker answers.
+    await session.commit()
 
     now = datetime.now(tz=UTC)
     answer = await check_ticket(
         session,
-        organization_id=organization_id,
+        organization_id=subject.organization_id,
         ticket_url=ticket_url,
-        ticket_key=finding.ticket_key,
+        ticket_key=subject.ticket_key,
         log_id=str(finding_id),
     )
-    finding.ticket_checked_at = now
-    finding.ticket_check_error = answer.error
-    if answer.error is None:
-        finding.ticket_status = answer.status_name
-        finding.ticket_resolved = answer.resolved
-    await session.commit()
+    try:
+        async with locked_pair(
+            session, project_id=subject.project_id, check_type=subject.check_type
+        ) as pair:
+            if pair.group_id != subject.team_id:
+                await assert_team_access(
+                    session,
+                    actor,
+                    pair.group_id,
+                    log=log,
+                    resource="vulnerability_finding_ticket_status",
+                    resource_id=str(finding_id),
+                    deny=hidden,
+                )
+            if pair.cut_over and pair.archived_at is not None:
+                raise TicketProjectArchived(
+                    "the project is archived; its findings cannot be changed"
+                )
+            row = (await pair.load([finding_id])).get(finding_id)
+            if row is None:
+                raise hidden()
+            if (row.ownership["ticket_url"] or "").strip() != ticket_url or (
+                row.ownership["ticket_key"] != subject.ticket_key
+            ):
+                raise TicketChanged(
+                    "the finding's ticket changed while it was being checked; check again"
+                )
+            values: dict[str, object] = {
+                "ticket_checked_at": now,
+                "ticket_check_error": answer.error,
+            }
+            if answer.error is None:
+                values["ticket_status"] = answer.status_name
+                values["ticket_resolved"] = answer.resolved
+            await pair.write_ownership(
+                [row], values, actor_id=actor.id, reason="ticket_check", touch=False
+            )
+            await session.commit()
+    except FindingBusy as exc:
+        raise TicketCheckBusy("a scan of the same check is being saved; try again shortly") from exc
+    except VerdictUnlinked as exc:
+        log.error("ticket_status_unlinked", finding_id=str(finding_id), error=str(exc))
+        await session.rollback()
+        raise TicketCheckBusy("a scan of the same check is being saved; try again shortly") from exc
+    except VerdictSubjectNotFound as exc:
+        raise hidden() from exc
+    except RuntimeError as exc:
+        log.error("ticket_status_write_failed", finding_id=str(finding_id), error=str(exc))
+        await session.rollback()
+        raise TicketCheckFailed("the answer could not be recorded; nothing was changed") from exc
+    # A failed check leaves a known status in place.
+    known = answer.error is None
     return TicketStatusRefreshResult(
         finding_id=finding_id,
-        ticket_status=finding.ticket_status,
-        ticket_resolved=finding.ticket_resolved,
+        ticket_status=answer.status_name if known else row.ownership["ticket_status"],
+        ticket_resolved=answer.resolved if known else row.ownership["ticket_resolved"],
         ticket_checked_at=now,
         ticket_check_error=answer.error,
     )
@@ -250,6 +403,10 @@ async def refresh_ticket_status(
 __all__ = [
     "FindingNotFound",
     "NoTicketConfigured",
+    "TicketChanged",
+    "TicketCheckBusy",
+    "TicketCheckFailed",
+    "TicketProjectArchived",
     "TicketStatusRefreshResult",
     "TicketCheck",
     "TicketStatusServiceError",

@@ -437,6 +437,7 @@ async def test_the_imminent_boundary_does_not_move_across_dst(
         await session.execute(text(f"SET LOCAL TIME ZONE '{session_timezone}'"))
         (_fd, _sla_due, sla_status, effective, _src) = _sla_expressions(
             Organization.timezone,
+            VulnerabilityFinding,
             now_expr=literal(now, DateTime(timezone=True)),
         )
         row = (
