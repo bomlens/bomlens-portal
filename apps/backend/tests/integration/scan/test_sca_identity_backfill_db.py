@@ -43,6 +43,7 @@ from integrations.sarif.fingerprint import (
     PACKAGE_FINGERPRINT_VERSION,
     normalize_purl_v1,
     package_fingerprint,
+    scrub_purl_input,
 )
 from models import (
     AuditLog,
@@ -881,3 +882,80 @@ def test_counted_rows_are_the_pairs_rows(world: World) -> None:
     outcome = recompute(world.s, world.project.id)
     assert outcome.rows == total
     assert outcome.changed == 2 and outcome.merged == 0
+
+
+# ---------------------------------------------------------------------------
+# Security re-review of 2b-03
+# ---------------------------------------------------------------------------
+
+
+def test_no_audit_row_keeps_a_credential_rule_1_stored(world: World) -> None:
+    """Rule 1 stored a one-slash URL's userinfo in ``package_purl``
+    (``https://`` collapsed by the path split). The recompute moves the row
+    and writes the old and new purl into an audit row, which is kept and
+    exported: neither may carry the token."""
+    received = "pkg:generic/https://user:tok@host.example/x@1"
+    stored = normalize_purl_v1(received)
+    assert stored is not None and "tok" in stored[0]  # the case is real
+    cve = "CVE-2026-0310"
+    finding = SecurityFinding(
+        project_id=world.project.id,
+        check_type="sca",
+        fingerprint=package_fingerprint("sca", "purl", stored[0], cve),
+        fingerprint_version=1,
+        rule_id=f"{cve}-x",
+        package_purl=stored[0],
+        vulnerability_ref=cve,
+        raw_inputs={"purl": scrub_purl_input(received)},
+        fingerprint_basis="package",
+        severity="high",
+        first_seen_at=sa.func.now(),
+        last_seen_at=sa.func.now(),
+    )
+    world.s.add(finding)
+    world.s.commit()
+
+    outcome = recompute(world.s, world.project.id, "sca")
+
+    assert outcome.changed == 1
+    world.s.expire_all()
+    moved = world.s.get(SecurityFinding, finding.id)
+    assert moved is not None and moved.package_purl is not None
+    assert "tok" not in moved.package_purl
+    written = audits(world.s, [finding.id])
+    changed = [r for r in written if (r.diff or {}).get("event") == "fingerprint_changed"]
+    assert len(changed) == 1
+    assert (changed[0].diff or {}).get("previous_package_purl")
+    for row in written:
+        assert "tok" not in json.dumps(row.diff), row.diff
+
+
+def test_rows_left_to_a_link_task_that_never_runs_are_linked_by_the_next_pass(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tasks import sca_identity_link as task_mod
+
+    scan_id, case = _rule_1_merged(world, keep_other=False)
+
+    def broker_down(_scan_id: uuid.UUID) -> None:
+        raise ConnectionError("broker down")
+
+    monkeypatch.setattr(task_mod, "enqueue_link", broker_down)
+    acquire_judgment_lock(world.s, world.project.id, "sca")
+    audit = AuditBatch(None)
+    outcome = backfill.recompute_pair(
+        world.s, world.project.id, "sca", audit, link_scans_here=False
+    )
+    audit.flush(world.s)
+    world.s.commit()
+    assert outcome.deferred_scans == 1
+    assert not backfill.pair_pending(world.s, world.project.id, "sca")
+    # Handed to the task: unlinked, not left on the old identity.
+    linked = links(world.s, scan_id)
+    assert linked[case["rows"]["pkg:npm/a%2Fb@1.0.0"]] is None
+    assert linked[case["rows"]["pkg:npm/a/b@1.0.0"]] == case["keep"]
+
+    summary = backfill.run_backfill()
+
+    assert summary.failed == 0
+    _assert_split(world, scan_id, case)

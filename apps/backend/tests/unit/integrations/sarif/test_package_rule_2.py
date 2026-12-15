@@ -271,6 +271,11 @@ CREDENTIAL_PURLS = [
     "pkg:golang/https:/%2Fuser:tok@host/x@1",
     "pkg:generic/https://user:tok@host/x@1",
     "pkg:npm/a@git+https:%2F%2Fu:tok%40ss@h%2Fr.git?epoch=2",
+    # The scheme in the type segment.
+    "pkg:https://u:tok@h/x@1",
+    "pkg:generic/https:/user:tok@host.example/x@1",
+    # No known scheme: the host and path after the "@" are the evidence.
+    "pkg:generic/s3:/user:tok@bucket.example/x@1",
 ]
 
 
@@ -352,3 +357,32 @@ def test_the_kept_raw_purl_needs_the_tolerant_match() -> None:
     stored = normalize_purl_v1(purl)
     kept = normalize_purl_v1(scrub_purl_input(purl))
     assert stored is not None and kept is not None and stored[0] != kept[0]
+
+
+#: One-slash ``x:/...@...`` shapes that are a namespace, a name and a version,
+#: not a URL with userinfo: no URL scheme and no host and path after the
+#: ``@`` (security re-review of 2b-03).
+NOT_USERINFO = [
+    ("pkg:generic/ab:/b@1", "b", "1"),
+    ("pkg:generic/ab:/c@1", "c", "1"),
+    ("pkg:generic/ab:/1", "1", ""),
+    ("pkg:generic/ns:/name@v", "name", "v"),
+    ("pkg:generic/file:/name@1.0", "name", "1.0"),
+    ("pkg:docker/registry:/img@1.0", "img", "1.0"),
+    ("pkg:generic/cpe:/a:vendor:product@1", "a:vendor:product", "1"),
+]
+
+
+@pytest.mark.parametrize(("purl", "name", "version"), NOT_USERINFO)
+def test_a_version_separator_is_not_userinfo(purl: str, name: str, version: str) -> None:
+    parsed = normalize_purl(purl)
+    assert parsed is not None
+    assert (parsed[2], parsed[3]) == (name, version)
+    assert parsed == normalize_purl_v1(purl)
+
+
+def test_those_packages_keep_distinct_fingerprints() -> None:
+    fingerprints = {
+        portal_package_fingerprint("sca", purl, "CVE-1") for purl, _, _ in NOT_USERINFO
+    }
+    assert len(fingerprints) == len(NOT_USERINFO)

@@ -196,12 +196,13 @@ def _normalize(purl: str, *, rule: int, passes: int = 0) -> tuple[str, str, str,
         # before anything is split (security review of 2b-03). When one is
         # found, the path without it is read again as written, decoded: the
         # same value ``scrub_purl_input`` keeps as the raw purl.
-        decoded = "/".join(unquote(segment) for segment in segments[1:])
+        # The type too: ``pkg:https://u:t@h/x@1`` puts the scheme there.
+        decoded = "/".join(unquote(segment) for segment in segments)
         scrubbed = scrub_path_urls(decoded)
         if scrubbed != decoded:
             if passes >= _MAX_SCRUB_PASSES:
                 return None
-            again = f"pkg:{segments[0]}/{scrubbed}" + (f"?{rest}" if mark else "")
+            again = f"pkg:{scrubbed}" + (f"?{rest}" if mark else "")
             return _normalize(again, rule=rule, passes=passes + 1)
     package_type = unquote(segments[0]).lower()
     # In an encoded purl the only literal "@" in the last segment separates the

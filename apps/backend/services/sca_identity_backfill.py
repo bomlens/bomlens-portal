@@ -119,6 +119,7 @@ from services.sca_identity_link import (
     link_scan_findings,
 )
 from services.sca_verdict import carries_judgment
+from services.security_check_baseline_source import cut_over_condition
 
 log = structlog.get_logger("services.sca_identity_backfill")
 
@@ -225,6 +226,10 @@ class BackfillSummary:
 
 def _bounded(value: str) -> str:
     return bound_identity(value, PACKAGE_VALUE_MAX)
+
+
+def _audit_purl(value: str | None) -> str | None:
+    return None if value is None else scrub_path_urls(value)
 
 
 def _collapsed(value: str) -> str:
@@ -680,8 +685,10 @@ def _move(session: Session, rows: list[_Row], check_type: str, audit: _Audit) ->
                 "event": "fingerprint_changed",
                 "previous_fingerprint": row.fingerprint,
                 "fingerprint": row.target,
-                "previous_package_purl": row.package_purl,
-                "package_purl": row.target_purl,
+                # Rule 1 stored a one-slash URL's userinfo; audit rows are
+                # kept and exported, so no purl enters one unscrubbed.
+                "previous_package_purl": _audit_purl(row.package_purl),
+                "package_purl": _audit_purl(row.target_purl),
             },
         )
 
@@ -778,7 +785,9 @@ def _relink(
     vulnerability, never a whole scan under the lock. A row whose identity
     has no row yet (an identity rule 1 merged splits) needs the link's
     upsert: its scan is linked again by the link task after the commit, or
-    from the beat here, up to :data:`RELINK_SCAN_CAP` scans.
+    from the beat here, up to :data:`RELINK_SCAN_CAP` scans. The rows handed
+    to the task are unlinked here, so the beat's link backfill finds them if
+    the task never runs.
     """
     final = {row.id: (merged_into.get(row.id) or row).target for row in rows}
     wanted: list[tuple[uuid.UUID, uuid.UUID, uuid.UUID, str]] = []
@@ -836,8 +845,12 @@ def _relink(
             execution_options={"synchronize_session": False},
         )
         result.relinked_rows += moved.rowcount or 0
+    # A cut-over pair must not commit unlinked rows (plan 4.3, L3): its scans
+    # are linked here whatever the cap. No pair is cut over before 2b-10a.
+    cut_over = bool(session.execute(select(cut_over_condition(project_id, check_type))).scalar())
+    deferred: set[uuid.UUID] = set()
     for scan_id in sorted(later):
-        here = link_scans_here and result.relinked_scans < RELINK_SCAN_CAP
+        here = cut_over or (link_scans_here and result.relinked_scans < RELINK_SCAN_CAP)
         if here and _scan_scope(session, scan_id) == (project_id, check_type):
             lock = PairLock(scan_id, project_id, check_type, "held")
             link_scan_findings(
@@ -845,8 +858,34 @@ def _relink(
             )
             result.relinked_scans += 1
         else:
-            _link_after_commit(session, scan_id)
-            result.deferred_scans += 1
+            deferred.add(scan_id)
+    # The rows handed to the link task are unlinked in this transaction: if
+    # the task is never sent or gives up, the beat's link backfill (which
+    # looks for unlinked rows) links them, instead of their staying on the
+    # old identity in a pair no longer pending (security re-review of 2b-03).
+    # An unlinked row reads as ``new`` until then, as before any link.
+    handed = [item[:3] for item in wanted if item[0] in deferred]
+    for start in range(0, len(handed), BATCH_SIZE):
+        rows_of = sql_values(
+            column("scan_id", PG_UUID(as_uuid=True)),
+            column("version_id", PG_UUID(as_uuid=True)),
+            column("vulnerability_id", PG_UUID(as_uuid=True)),
+            name="handed",
+        ).data(handed[start : start + BATCH_SIZE])
+        session.execute(
+            update(VF)
+            .where(
+                VF.scan_id == rows_of.c.scan_id,
+                VF.component_version_id == rows_of.c.version_id,
+                VF.vulnerability_id == rows_of.c.vulnerability_id,
+                VF.scan_id.in_(of_project),
+            )
+            .values(security_finding_id=None),
+            execution_options={"synchronize_session": False},
+        )
+    for scan_id in sorted(deferred):
+        _link_after_commit(session, scan_id)
+        result.deferred_scans += 1
 
 
 def recompute_pair_if_pending(session: Session, project_id: uuid.UUID, check_type: str) -> None:
@@ -878,7 +917,7 @@ def _link_after_commit(session: Session, scan_id: uuid.UUID) -> None:
             from tasks.sca_identity_link import enqueue_link
 
             enqueue_link(scan_id)
-        except Exception:  # pragma: no cover - broker down
+        except Exception:  # noqa: BLE001 - broker down; the beat links the rows
             log.warning("sca_identity_backfill.enqueue_failed", scan_id=str(scan_id), exc_info=True)
 
     event.listen(session, "after_commit", send, once=True)

@@ -255,7 +255,10 @@ uploads and for the portal's own scans: an rpm `epoch` qualifier stays in the
 version (`pkg:rpm/rocky/openssl@1:3.0.7-24.el9`), and a `/`, `@` or `%`
 inside a name, namespace or version is percent-encoded, so two different
 packages never share an identity. A purl that holds a URL with a user name
-or token (`git+https://user:token@host/...`) is read without that part.
+or token (`git+https://user:token@host/...`) is read without that part: its
+path is read again, decoded, without the user name and token. Two such purls
+that differ only in how their parts were encoded can then share one
+identity, which is accepted to keep credentials out of the findings.
 Findings stored before the upgrade are moved to the new form, so a package
 that an upload and a scan both report stays one finding, and no finding
 reappears as new or fixed because of the change. Only findings of rpm packages with an epoch, and of the rare packages
@@ -277,6 +280,8 @@ portal keeps with the finding. When that purl was too large to keep, the
 finding keeps its old identity (`no_raw_input` in the task's log). If it is
 an rpm package with an epoch, the next upload of it then creates a new
 finding and the old one is resolved as no longer seen.
+Snapshot findings that a scan has to link to a new finding are unlinked until
+the link task (or, if it never runs, the next pass of this task) links them.
 
 When an upload's finding and a scan's finding turn out to be the same
 package, they become one finding. The upload's finding keeps its id, status,
@@ -289,7 +294,9 @@ as `bash@5.1?epoch=1` and as `bash@1:5.1`, for example), neither is removed:
 both keep their identity, the rest of the project and check moves, and the
 conflict is recorded once in the audit log and the log
 (`sca_identity_backfill.merge_conflict`). The next upload of that package
-meets one of the two findings, and the other is resolved as no longer seen.
+meets the finding already in the new form, and the older finding (the one the
+upload had judged before) is resolved automatically as no longer seen, with
+its status and history kept.
 The check below counts a conflict as open while both findings exist. If
 this happens, report it as an issue to the BomLens Portal project.
 
