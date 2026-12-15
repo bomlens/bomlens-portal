@@ -16,9 +16,9 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { EmptyState } from "@/components/EmptyState";
 import { Alert, AlertDescription } from "@/components/primer/alert";
 import { Checkbox } from "@/components/primer/Checkbox";
+import { Counter } from "@/components/primer/Counter";
 import { Badge } from "@/components/primer/badge";
 import { Button } from "@/components/primer/Button";
-import { Card, CardContent } from "@/components/primer/card";
 import { Skeleton } from "@/components/primer/Skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/primer/tabs";
 import { useGroupDetail } from "@/features/groups/api/useGroupDetail";
@@ -186,26 +186,29 @@ export function GroupDetailPage() {
               </Button>
             </div>
 
-            <GroupStatsPanel windowDays={group.stats.window_days}>
-              <StatTile
-                testId="group-detail-stat-subtree-scan-count"
-                icon={<WorkflowIcon size={16} />}
-                label={t("detail.stats.scans")}
-                value={group.stats.subtree_scan_count}
-              />
-              <StatTile
-                testId="group-detail-stat-subtree-approvals-processed"
-                icon={<ChecklistIcon size={16} />}
-                label={t("detail.stats.approvals")}
-                value={group.stats.subtree_approvals_processed_count}
-              />
-              <StatTile
-                testId="group-detail-stat-subtree-new-members"
-                icon={<PersonAddIcon size={16} />}
-                label={t("detail.stats.new_members")}
-                value={group.stats.subtree_new_member_count}
-              />
-            </GroupStatsPanel>
+            <GroupStatsLine
+              windowDays={group.stats.window_days}
+              items={[
+                {
+                  testId: "group-detail-stat-subtree-scan-count",
+                  icon: <WorkflowIcon size={16} />,
+                  label: t("detail.stats.scans"),
+                  value: group.stats.subtree_scan_count,
+                },
+                {
+                  testId: "group-detail-stat-subtree-approvals-processed",
+                  icon: <ChecklistIcon size={16} />,
+                  label: t("detail.stats.approvals"),
+                  value: group.stats.subtree_approvals_processed_count,
+                },
+                {
+                  testId: "group-detail-stat-subtree-new-members",
+                  icon: <PersonAddIcon size={16} />,
+                  label: t("detail.stats.new_members"),
+                  value: group.stats.subtree_new_member_count,
+                },
+              ]}
+            />
           </header>
 
           <Tabs value={tab} onValueChange={(v) => setTab(v as DetailTab)}>
@@ -247,55 +250,38 @@ export function GroupDetailPage() {
   );
 }
 
-function GroupStatsPanel({
-  windowDays,
-  children,
-}: {
-  windowDays: number;
-  children: ReactNode;
-}) {
-  const { t } = useTranslation("groups");
-  return (
-    <div
-      className="mt-4 grid gap-3 sm:grid-cols-3"
-      data-testid="group-detail-stats-panel"
-      data-window-days={windowDays}
-    >
-      <p className="col-span-full -mb-1 text-xs text-muted-foreground">
-        {t("detail.stats.heading", { days: windowDays })}
-      </p>
-      {children}
-    </div>
-  );
-}
-
-function StatTile({
-  testId,
-  icon,
-  label,
-  value,
-}: {
+interface GroupStat {
   testId: string;
   icon: ReactNode;
   label: string;
   value: number;
-}) {
+}
+
+/**
+ * The group's activity over the window as one line under the title: the
+ * period, then each figure as a label and a Counter, separated by middle
+ * dots (design-system principles 1 and 11). No tile per figure.
+ */
+function GroupStatsLine({ windowDays, items }: { windowDays: number; items: GroupStat[] }) {
+  const { t } = useTranslation("groups");
   return (
-    <Card>
-      <CardContent className="flex items-center gap-3 py-3">
-        <span className="text-muted-foreground">{icon}</span>
-        <div className="min-w-0">
-          <p className="text-xs text-muted-foreground">{label}</p>
-          <p
-            className="text-lg font-semibold tabular-nums"
-            data-testid={testId}
-            data-value={value}
-          >
-            {value}
-          </p>
-        </div>
-      </CardContent>
-    </Card>
+    <p
+      className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground"
+      data-testid="group-detail-stats-panel"
+      data-window-days={windowDays}
+    >
+      <span>{t("detail.stats.heading", { days: windowDays })}</span>
+      {items.map((item) => (
+        <span key={item.testId} className="inline-flex items-center gap-1.5">
+          <span aria-hidden="true">·</span>
+          <span className="inline-flex" aria-hidden="true">
+            {item.icon}
+          </span>
+          <span>{item.label}</span>
+          <Counter count={item.value} data-testid={item.testId} />
+        </span>
+      ))}
+    </p>
   );
 }
 
@@ -334,7 +320,7 @@ function GroupSubgroupsPanel({ parentId }: { parentId: string }) {
                 className="flex items-center justify-between gap-3 px-3 py-2 text-sm transition-colors duration-fast ease-out-soft hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:ring-ring"
               >
                 <div className="min-w-0 truncate">
-                  <span className="font-medium">{sub.name}</span>
+                  <span className="font-semibold">{sub.name}</span>
                   <span className="ml-2 font-mono text-xs text-muted-foreground">
                     {sub.slug}
                   </span>

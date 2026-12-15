@@ -65,9 +65,6 @@
   "src/features/groups/components/GroupMembersPanel.tsx": {
     "font weight other than 400 and 600": 2
   },
-  "src/features/groups/GroupDetailPage.tsx": {
-    "font weight other than 400 and 600": 1
-  },
   "src/features/groups/GroupListPage.tsx": {
     "font weight other than 400 and 600": 4
   },
