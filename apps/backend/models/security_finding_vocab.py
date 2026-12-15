@@ -95,7 +95,11 @@ PACKAGE_CHECK_TYPES: tuple[str, ...] = BASELINE_SOURCE_CHECK_TYPES
 #: open_condition`` and the partial index ``ix_security_findings_open_due``).
 #: Every gate counts the auto-resolvable statuses; the package gates also
 #: count :data:`OPEN_WHILE_UNRESOLVED_STATUSES` (while unresolved), as the SCA
-#: gate and SLA sweep always have.
+#: gate and SLA sweep always have. The verdict accessor
+#: (:func:`services.sca_verdict.open_condition`) reads the package gates' open
+#: set from here in both read modes; its complement is the build gate's closed
+#: set (``services.policy_gate._CLOSED_FINDING_STATUSES``), which
+#: ``tests/unit/test_sca_verdict_contract.py`` holds equal.
 SLA_OPEN_STATUSES_BY_GATE: dict[str, tuple[str, ...]] = {
     gate: (
         (*AUTO_RESOLVABLE_STATUSES, *OPEN_WHILE_UNRESOLVED_STATUSES)
@@ -104,6 +108,21 @@ SLA_OPEN_STATUSES_BY_GATE: dict[str, tuple[str, ...]] = {
     )
     for gate in CHECK_TYPE_VALUES
 }
+
+#: How a reader of a package finding's verdict reads it (stage 2b, plan 4.0,
+#: D2b-18), the required argument of :mod:`services.sca_verdict`:
+#:
+#: * ``scan_pinned``: what a person decided about the finding, as of now, for a
+#:   question asked about one scan (build gate, PR comment, SARIF filter, scan
+#:   diff, trends, an export of a named scan, a past scan's list). The
+#:   automatic resolution is never seen: a version bump on the default branch
+#:   does not close the old version's finding in a pull request's scan.
+#: * ``current``: the lifecycle state, automatic resolution and recurrence
+#:   included, for questions about the project now (current list, findings
+#:   view, action queue, metrics, SLA, evidence).
+VERDICT_READ_MODES: tuple[str, ...] = ("scan_pinned", "current")
+VERDICT_READ_SCAN_PINNED = "scan_pinned"
+VERDICT_READ_CURRENT = "current"
 
 #: Which paths have observed a finding (``security_findings.observed_by``,
 #: migration 0110): SARIF uploads, the portal's own scans, or both. Every row
@@ -223,4 +242,7 @@ __all__ = [
     "TARGET_STATE_HELD",
     "TARGET_STATE_VALUES",
     "UNIT_RETIRED_KIND_VALUES",
+    "VERDICT_READ_CURRENT",
+    "VERDICT_READ_MODES",
+    "VERDICT_READ_SCAN_PINNED",
 ]

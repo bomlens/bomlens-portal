@@ -1,0 +1,847 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+"""The one place that reads and writes an SCA or container finding's verdict.
+
+Stage 2b, unit 2b-04 (units plan revision 2, section 4.0, 4.3, D2b-5,
+D2b-18, D2b-23). The verdict of a package finding (a person's status, the
+analysis columns, the analyst, the assignment, the ticket and its last
+check, the first detection) lives on the scan snapshot rows
+(``vulnerability_findings``) until the pair ``(project, gate)`` is cut over,
+and on the finding layer's identity row (``security_findings``) after. The
+pair's ``security_check_judgment_states.sca_verdict_cutover_at`` decides,
+and nothing else: a reader never guesses from which columns are filled.
+
+Read side
+---------
+:func:`verdict_view` is a SQL selectable with one row per snapshot row and
+the effective verdict columns, named as on the snapshot row. A caller keeps
+choosing its rows from ``vulnerability_findings`` (the scan defines the
+scope) and joins the view on ``vulnerability_finding_id`` for the verdict.
+It is one flat ``SELECT`` with outer joins, which PostgreSQL pulls up into
+the caller's query, so it adds no statement per row.
+
+The read mode is a required argument (:data:`VERDICT_READ_MODES`):
+
+* ``scan_pinned``: a person's verdict. On a cut-over pair the status is
+  ``coalesce(verdict_status, 'new')`` of the linked identity row, so a
+  finding nobody decided on is open, and so is a snapshot row not linked
+  (yet): it reads ``new``, never NULL, so ``status NOT IN (...)`` keeps it.
+  The lifecycle (automatic ``fixed``, recurrence) is never seen, and
+  ``resolved_at`` is NULL: a version bump on the default branch must not
+  close the old version's finding in a pull request's scan. This is what the
+  rescan inheritance gives today.
+* ``current``: the lifecycle ``status`` of the identity row, automatic
+  resolution included; for a row outside the workflow (status NULL, a
+  pull-request-only finding) the person's verdict, else ``new``.
+
+On a pair that is not cut over both modes return the snapshot row's own
+columns unchanged, and ``resolved_at`` is NULL, so every reader behaves as
+it does today until the cutover (the two-mode parity tests rely on this).
+
+The snapshot's ``due_on`` is the date a person committed to; on a cut-over
+pair it reads the identity row's ``committed_due_on``, not the SLA deadline
+``due_on`` (which :func:`services.security_finding_sla.refresh_pair` derives).
+
+:func:`open_condition` and :func:`closed_condition` answer "open" per gate
+from :data:`models.security_finding_vocab.SLA_OPEN_STATUSES_BY_GATE`: for the
+package gates ``suppressed`` counts as open while ``resolved_at`` is NULL,
+which in ``scan_pinned`` mode is always. Neither ever evaluates to NULL.
+
+Write side
+----------
+:func:`write_verdicts` takes the pair's judgment lock (bounded by
+``lock_timeout``; a wait that runs out, or a deadlock, raises
+:class:`~services.security_check_project_errors.FindingBusy`, which the
+routes answer 503 with ``Retry-After``), reads the pair's cutover state again
+under it, and writes one layer: the snapshot rows of a pair not cut over, the
+identity rows of one that is. The cutover takes the same lock, so the two
+never interleave and there is no time when both layers take writes.
+
+On the identity row (D2b-23) the current value a transition is checked from
+is ``coalesce(verdict_status, 'new')``, so a pull-request-only finding and an
+automatically resolved one take a person's verdict too. ``verdict_status`` is
+always written; the lifecycle ``status`` (with ``resolved_at`` and
+``resolution_context``) only while the row is tracked (``status`` NOT NULL)
+and not automatically resolved (``status = 'fixed'`` without a person's
+``fixed``). An automatically resolved row keeps its status and resolution
+time.
+
+Every change writes one explicit audit row. The snapshot rows' rows have the
+listener's shape (the new ``status`` at the top of ``diff``), which the
+status history panel reads; ``security_findings`` is outside the listener,
+so its rows follow the stage 2a write service's shape (R13).
+
+Nothing calls the write side yet; unit 2b-08a moves the SCA API onto it.
+Authorization, an archived project, the grade a target needs and the
+justification a target needs are the caller's; the transition matrix is
+checked here, from the value read under the lock, through ``check``.
+
+Import order: this module imports no service that will import it. The
+modules that will (``vulnerability_service``, ``policy_gate`` and the ingest
+service that imports it) are imported inside the functions that need them.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any, Literal
+
+import structlog
+from sqlalchemy import (
+    DateTime,
+    Text,
+    and_,
+    case,
+    cast,
+    func,
+    insert,
+    literal,
+    not_,
+    null,
+    or_,
+    select,
+    update,
+)
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql import Select
+from sqlalchemy.sql.elements import ColumnElement
+from sqlalchemy.sql.selectable import Subquery
+
+from core.audit import get_audit_context, mask_sensitive_columns
+from core.config import security_finding_api_lock_timeout_seconds
+from models import (
+    AuditLog,
+    Project,
+    Scan,
+    SecurityCheckJudgmentState,
+    SecurityFinding,
+    VulnerabilityFinding,
+)
+from models.security_finding_vocab import (
+    AUTO_RESOLVABLE_STATUSES,
+    FINDING_STATUS_VALUES,
+    INITIAL_STATUS,
+    OPEN_WHILE_UNRESOLVED_STATUSES,
+    PACKAGE_CHECK_TYPES,
+    RESOLVED_STATUS,
+    SLA_OPEN_STATUSES_BY_GATE,
+    VERDICT_READ_CURRENT,
+    VERDICT_READ_MODES,
+    VERDICT_READ_SCAN_PINNED,
+)
+from services.security_check_project_errors import FindingBusy
+
+log = structlog.get_logger("services.sca_verdict")
+
+VF = VulnerabilityFinding
+F = SecurityFinding
+J = SecurityCheckJudgmentState
+
+ReadMode = Literal["scan_pinned", "current"]
+
+# ---------------------------------------------------------------------------
+# The moving columns
+# ---------------------------------------------------------------------------
+
+#: A person's verdict on the snapshot row. ``analysis_response`` is not one:
+#: it is Trivy's own entry for the match, a scan observation the rematch
+#: refreshes, and it stays on the snapshot.
+VERDICT_COLUMNS: tuple[str, ...] = (
+    "status",
+    "analysis_state",
+    "analysis_justification",
+    "analysis_source",
+    "vex_origin",
+    "analyst_user_id",
+    "analyzed_at",
+)
+#: Who fixes it, by when, where the work is tracked.
+ASSIGNMENT_COLUMNS: tuple[str, ...] = ("assignee_user_id", "due_on", "ticket_url", "ticket_key")
+#: The last ticket status check (``services.ticket_status_service``).
+TICKET_CHECK_COLUMNS: tuple[str, ...] = (
+    "ticket_status",
+    "ticket_resolved",
+    "ticket_checked_at",
+    "ticket_check_error",
+)
+#: Every snapshot column that moves to the identity row at the cutover. The
+#: same set as migration 0110's ``_MOVED_SNAPSHOT_COLUMNS`` (the write ban
+#: function) and the set ``tests/unit/test_judgment_read_sites.py`` guards.
+MOVED_SNAPSHOT_COLUMNS: tuple[str, ...] = (
+    *VERDICT_COLUMNS,
+    *ASSIGNMENT_COLUMNS,
+    *TICKET_CHECK_COLUMNS,
+    "first_detected_at",
+)
+#: The identity row column a moved snapshot column reads on a cut-over pair.
+#: The person's status is ``verdict_status`` (``status`` is the lifecycle),
+#: the person's date is ``committed_due_on`` (``due_on`` is the SLA's).
+FINDING_COLUMN_OF: dict[str, str] = {
+    **{name: name for name in MOVED_SNAPSHOT_COLUMNS},
+    "status": "verdict_status",
+    "due_on": "committed_due_on",
+}
+
+# ---------------------------------------------------------------------------
+# Which call site reads in which mode (plan 4.0)
+# ---------------------------------------------------------------------------
+
+#: The read modes each recorded call site will use once it reads through
+#: this module (units 2b-05a to 2b-09b). A site that only writes, or whose
+#: read goes away instead (the rescan inheritance, the E2E seed copy), has
+#: none. ``tests/unit/test_judgment_read_sites.py`` holds this table and the
+#: ``read_modes`` of ``judgment_read_sites.json`` equal.
+SITE_READ_MODES: dict[str, frozenset[str]] = {
+    # The build gate, PR comment and SARIF filter answer for one scan.
+    "api/v1/policy_gate.py": frozenset({VERDICT_READ_SCAN_PINNED}),
+    "services/policy_gate.py": frozenset({VERDICT_READ_SCAN_PINNED}),
+    # Scan to scan comparison and trends treat a scan as a fixed snapshot.
+    "services/project_diff_service.py": frozenset({VERDICT_READ_SCAN_PINNED}),
+    "services/dashboard_trends_service.py": frozenset({VERDICT_READ_SCAN_PINNED}),
+    # Exports of a named scan.
+    "services/sbom_export.py": frozenset({VERDICT_READ_SCAN_PINNED}),
+    "services/vex_export.py": frozenset({VERDICT_READ_SCAN_PINNED}),
+    # The self-scan run record keeps the counts of that scan.
+    "services/security_check_self_scan.py": frozenset({VERDICT_READ_SCAN_PINNED}),
+    # Questions about the project now.
+    "services/action_queue_service.py": frozenset({VERDICT_READ_CURRENT}),
+    "services/inventory_service.py": frozenset({VERDICT_READ_CURRENT}),
+    "services/iso18974_evidence_service.py": frozenset({VERDICT_READ_CURRENT}),
+    "services/metrics_service.py": frozenset({VERDICT_READ_CURRENT}),
+    "services/remediation_service.py": frozenset({VERDICT_READ_CURRENT}),
+    "services/search_results_service.py": frozenset({VERDICT_READ_CURRENT}),
+    "services/upgrade_cluster_service.py": frozenset({VERDICT_READ_CURRENT}),
+    "tasks/vuln_sla_sweep.py": frozenset({VERDICT_READ_CURRENT}),
+    # The triage API: the current scan's list and detail read the lifecycle,
+    # a past scan's list and CSV the person's verdict.
+    "services/vulnerability_service.py": frozenset(
+        {VERDICT_READ_SCAN_PINNED, VERDICT_READ_CURRENT}
+    ),
+    # This module.
+    "services/sca_verdict.py": frozenset(VERDICT_READ_MODES),
+}
+
+
+def _check_mode(mode: str) -> None:
+    if mode not in VERDICT_READ_MODES:
+        raise ValueError(f"read mode must be one of {VERDICT_READ_MODES}, not {mode!r}")
+
+
+def _check_gate(check_type: str) -> None:
+    if check_type not in PACKAGE_CHECK_TYPES:
+        raise ValueError(
+            f"the SCA verdict exists for the package gates {PACKAGE_CHECK_TYPES}, "
+            f"not {check_type!r}"
+        )
+
+
+# ---------------------------------------------------------------------------
+# Read side
+# ---------------------------------------------------------------------------
+
+_STATUS_TYPE = VF.__table__.c.status.type
+
+
+def _new_status() -> ColumnElement[Any]:
+    return cast(literal(INITIAL_STATUS), _STATUS_TYPE)
+
+
+def scan_gate(scan_kind: Any) -> ColumnElement[Any]:
+    """The gate of a scan kind, by the database's own mapping
+    (``security_check_type_of_scan_kind``, migration 0110), which the link
+    triggers use and a contract test holds to
+    ``services.security_check_self_scan.CHECK_TYPE_BY_SCAN_KIND``."""
+    return func.security_check_type_of_scan_kind(cast(scan_kind, Text))
+
+
+def verdict_select(mode: ReadMode) -> Select[Any]:
+    """The statement behind :func:`verdict_view`, for a caller that wants to
+    add its own ``WHERE`` before making it a subquery."""
+    _check_mode(mode)
+    gate = scan_gate(Scan.kind)
+    cut: ColumnElement[bool] = J.sca_verdict_cutover_at.is_not(None)
+
+    def pick(name: str) -> ColumnElement[Any]:
+        return case((cut, getattr(F, FINDING_COLUMN_OF[name])), else_=getattr(VF, name))
+
+    new = _new_status()
+    if mode == VERDICT_READ_SCAN_PINNED:
+        on_finding: ColumnElement[Any] = func.coalesce(F.verdict_status, new)
+        resolved_at: ColumnElement[Any] = cast(null(), DateTime(timezone=True))
+    else:
+        on_finding = func.coalesce(F.status, F.verdict_status, new)
+        resolved_at = case((cut, F.resolved_at), else_=cast(null(), DateTime(timezone=True)))
+    status = case((cut, on_finding), else_=VF.status)
+
+    return (
+        select(
+            VF.id.label("vulnerability_finding_id"),
+            VF.scan_id.label("scan_id"),
+            cut.label("cut_over"),
+            case((cut, F.id)).label("security_finding_id"),
+            status.label("status"),
+            resolved_at.label("resolved_at"),
+            *(pick(name).label(name) for name in MOVED_SNAPSHOT_COLUMNS if name != "status"),
+        )
+        .select_from(VF)
+        .join(Scan, Scan.id == VF.scan_id)
+        .outerjoin(J, and_(J.project_id == Scan.project_id, J.check_type == gate))
+        # The project and gate conditions repeat what the link triggers hold,
+        # so a link that broke them could still not read another project.
+        .outerjoin(
+            F,
+            and_(
+                F.id == VF.security_finding_id,
+                F.project_id == Scan.project_id,
+                F.check_type == gate,
+            ),
+        )
+    )
+
+
+def verdict_view(mode: ReadMode, *, name: str | None = None) -> Subquery:
+    """One row per snapshot row: ``vulnerability_finding_id``, ``scan_id``,
+    ``cut_over``, ``security_finding_id`` (the identity row, cut-over pairs
+    only), ``status`` (never NULL), ``resolved_at`` (NULL in ``scan_pinned``
+    mode and on pairs not cut over) and every other column of
+    :data:`MOVED_SNAPSHOT_COLUMNS` under its snapshot name.
+
+    Join it on ``view.c.vulnerability_finding_id == VulnerabilityFinding.id``.
+    """
+    return verdict_select(mode).subquery(name or f"sca_verdict_{mode}")
+
+
+def open_statuses(check_type: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The gate's open set split in two: statuses open as such, and statuses
+    open only while the finding has no resolution time."""
+    _check_gate(check_type)
+    statuses = SLA_OPEN_STATUSES_BY_GATE[check_type]
+    always = tuple(s for s in statuses if s not in OPEN_WHILE_UNRESOLVED_STATUSES)
+    while_unresolved = tuple(s for s in statuses if s in OPEN_WHILE_UNRESOLVED_STATUSES)
+    return always, while_unresolved
+
+
+def open_condition(view: Subquery, check_type: str) -> ColumnElement[bool]:
+    """The row of ``view`` is open for ``check_type``. Never NULL: the view's
+    ``status`` never is, and ``resolved_at`` is only tested with ``IS NULL``."""
+    always, while_unresolved = open_statuses(check_type)
+    condition: ColumnElement[bool] = view.c.status.in_(always)
+    if while_unresolved:
+        condition = or_(
+            condition,
+            and_(view.c.status.in_(while_unresolved), view.c.resolved_at.is_(None)),
+        )
+    return condition
+
+
+def closed_condition(view: Subquery, check_type: str) -> ColumnElement[bool]:
+    """The negation of :func:`open_condition`. Safe as a plain ``NOT``
+    because the open condition is never NULL."""
+    return not_(open_condition(view, check_type))
+
+
+def status_not_in(status: ColumnElement[Any], statuses: Sequence[str]) -> ColumnElement[bool]:
+    """``status NOT IN (statuses)`` that keeps a NULL status, read as ``new``.
+
+    For a caller that compares a status column it did not get from
+    :func:`verdict_view` (whose status is never NULL): a plain ``NOT IN``
+    drops a NULL row, which is how an unlinked row would silently leave a
+    gate count.
+    """
+    return func.coalesce(status, _new_status()).not_in(list(statuses))
+
+
+def is_open(check_type: str, status: str | None, resolved_at: object) -> bool:
+    """:func:`open_condition` for one loaded row. A NULL status reads ``new``."""
+    always, while_unresolved = open_statuses(check_type)
+    effective = INITIAL_STATUS if status is None else status
+    return effective in always or (effective in while_unresolved and resolved_at is None)
+
+
+# ---------------------------------------------------------------------------
+# Write side
+# ---------------------------------------------------------------------------
+
+Layer = Literal["snapshot", "finding"]
+LAYER_SNAPSHOT: Layer = "snapshot"
+LAYER_FINDING: Layer = "finding"
+
+#: ``diff.reason`` of the audit rows this module writes.
+AUDIT_REASON = "sca_verdict"
+
+#: ``lock_not_available`` and ``deadlock_detected``: both answer 503.
+_BUSY_SQLSTATES = frozenset({"55P03", "40P01"})
+
+
+class VerdictWriteRefused(Exception):
+    """Base class of the refusals. Nothing was written; the caller ends the
+    transaction (the judgment lock is held until then)."""
+
+
+class VerdictSubjectNotFound(VerdictWriteRefused):
+    """A snapshot row is not in the pair (another project, another gate, or
+    gone). Callers answer 404, as for a row that does not exist."""
+
+
+class VerdictUnlinked(VerdictWriteRefused):
+    """A snapshot row of a cut-over pair has no identity row. The cutover and
+    the ingest link every row of a cut-over pair, so this is a broken
+    invariant, refused rather than written to the snapshot."""
+
+
+class VerdictChanged(VerdictWriteRefused):
+    """The verdict is not the one the caller read (``expected``)."""
+
+    def __init__(self, snapshot_id: uuid.UUID, current: str, expected: str) -> None:
+        super().__init__(f"the verdict is {current!r}, not {expected!r}")
+        self.snapshot_id = snapshot_id
+        self.current = current
+        self.expected = expected
+
+
+class VerdictTransitionInvalid(VerdictWriteRefused):
+    """The SCA transition matrix does not allow the move."""
+
+    def __init__(self, current: str, target: str, allowed_to: Iterable[str]) -> None:
+        super().__init__(f"cannot transition {current!r} to {target!r}")
+        self.current = current
+        self.target = target
+        self.allowed_to = sorted(allowed_to)
+
+
+#: ``check(current, target)`` raises to refuse a move. Called under the lock
+#: with the current value of the layer being written, once per distinct row,
+#: only when ``current != target``.
+TransitionCheck = Callable[[str, str], None]
+
+
+def assert_matrix(current: str, target: str) -> None:
+    """The SCA status workflow (``services.vulnerability_service.
+    STATUS_TRANSITIONS``), imported here so that module can import this one."""
+    from services.vulnerability_service import STATUS_TRANSITIONS
+
+    allowed = STATUS_TRANSITIONS.get(current, frozenset())
+    if target not in allowed:
+        raise VerdictTransitionInvalid(current, target, allowed)
+
+
+@dataclass(frozen=True)
+class VexProvenance:
+    """Where a VEX-imported verdict came from. Written with the verdict when
+    given; a person's own transition leaves both columns as they are."""
+
+    analysis_source: str | None
+    vex_origin: dict[str, Any] | None
+
+
+@dataclass(frozen=True)
+class VerdictChange:
+    """One verdict, applied to every snapshot row of a write."""
+
+    target: str
+    analyst_id: uuid.UUID
+    justification: str | None = None
+    vex: VexProvenance | None = None
+    #: The verdict the caller read; a row whose verdict is another is refused
+    #: (:class:`VerdictChanged`). Compared with the current value of the layer
+    #: being written (``coalesce(verdict_status, 'new')`` on a cut-over pair).
+    expected: str | None = None
+
+
+@dataclass(frozen=True)
+class VerdictWritten:
+    """What happened to one snapshot row of a write."""
+
+    snapshot_id: uuid.UUID
+    layer: Layer
+    #: The row written: the snapshot row, or its identity row.
+    row_id: uuid.UUID
+    previous: str
+    current: str
+    #: False when the row already had the target (no write, no audit row).
+    changed: bool
+    #: The lifecycle ``status`` moved too (identity rows only).
+    lifecycle_written: bool
+
+
+def _is_busy(exc: DBAPIError) -> bool:
+    return getattr(getattr(exc, "orig", None), "sqlstate", None) in _BUSY_SQLSTATES
+
+
+def _json(value: Any) -> Any:
+    if isinstance(value, uuid.UUID):
+        return str(value)
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, dict):
+        return {k: _json(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_json(v) for v in value]
+    return value
+
+
+def _audit_row(
+    *,
+    table: str,
+    row_id: uuid.UUID,
+    actor_id: uuid.UUID,
+    group_id: uuid.UUID,
+    changed: dict[str, Any],
+    previous: dict[str, Any],
+    context: dict[str, Any],
+) -> dict[str, Any]:
+    ctx = get_audit_context()
+    diff = {
+        **mask_sensitive_columns(changed),
+        "reason": AUDIT_REASON,
+        **context,
+        "previous": mask_sensitive_columns(previous),
+    }
+    return {
+        "id": uuid.uuid4(),
+        "actor_user_id": actor_id,
+        "group_id": group_id,
+        "action": "update",
+        "target_table": table,
+        "target_id": str(row_id),
+        "request_id": ctx.get("request_id"),
+        "ip": ctx.get("ip"),
+        "user_agent": ctx.get("user_agent"),
+        "diff": _json(diff),
+    }
+
+
+def _verdict_values(change: VerdictChange, now: datetime) -> dict[str, Any]:
+    """The verdict columns a change writes, by snapshot name. ``status`` and
+    ``analysis_state`` move together, as the SCA API has always written them
+    (the CycloneDX ``analysis.state`` mirrors the status)."""
+    values: dict[str, Any] = {
+        "status": change.target,
+        "analysis_state": change.target,
+        "analyst_user_id": change.analyst_id,
+        "analyzed_at": now,
+    }
+    if change.justification is not None:
+        values["analysis_justification"] = change.justification
+    if change.vex is not None:
+        values["analysis_source"] = change.vex.analysis_source
+        values["vex_origin"] = change.vex.vex_origin
+    return values
+
+
+def lifecycle_resolution(target: str, now: datetime) -> dict[str, Any]:
+    """The resolution columns a person's move of a tracked identity row
+    writes with its lifecycle status: resolved now for ``fixed``, cleared for
+    an open status, untouched for a status a person closed. The non-secret
+    case of :func:`services.security_finding_transition.resolution_after`,
+    which a test holds this to; written per batch, not per row."""
+    if target == RESOLVED_STATUS:
+        return {"resolved_at": now, "resolution_context": None}
+    if target in AUTO_RESOLVABLE_STATUSES:
+        return {"resolved_at": None, "resolution_context": None}
+    return {}
+
+
+def is_auto_resolved(status: str | None, verdict_status: str | None) -> bool:
+    """The lifecycle resolved the row and no person chose ``fixed``."""
+    return status == RESOLVED_STATUS and verdict_status != RESOLVED_STATUS
+
+
+async def write_verdicts(
+    session: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    check_type: str,
+    snapshot_ids: Sequence[uuid.UUID],
+    change: VerdictChange,
+    check: TransitionCheck = assert_matrix,
+    now: datetime | None = None,
+) -> list[VerdictWritten]:
+    """Write ``change`` to the verdict of each snapshot row, on the layer the
+    pair's cutover state names, under the pair's judgment lock.
+
+    All or nothing: a refusal for one row (:class:`VerdictSubjectNotFound`,
+    :class:`VerdictUnlinked`, :class:`VerdictChanged`, whatever ``check``
+    raises) writes nothing. :class:`FindingBusy` when the lock or a row lock
+    is not free in time, after rolling the transaction back. The caller
+    commits.
+
+    Statement count does not grow with the rows: the lock (two statements),
+    the pair state, the snapshot rows, the identity rows (cut-over pairs), at
+    most two updates and one audit insert.
+    """
+    _check_gate(check_type)
+    if change.target not in FINDING_STATUS_VALUES:
+        raise ValueError(f"unknown status {change.target!r}")
+    ids = sorted(set(snapshot_ids))
+    if not ids:
+        return []
+    when = now or datetime.now(tz=UTC)
+
+    from services.security_check_ingest_service import acquire_judgment_lock_async
+
+    try:
+        await acquire_judgment_lock_async(
+            session,
+            project_id,
+            check_type,
+            timeout_seconds=security_finding_api_lock_timeout_seconds(),
+        )
+        state = (
+            await session.execute(
+                select(Project.group_id, J.sca_verdict_cutover_at)
+                .select_from(Project)
+                .outerjoin(J, and_(J.project_id == Project.id, J.check_type == check_type))
+                .where(Project.id == project_id)
+            )
+        ).one_or_none()
+        if state is None:
+            raise VerdictSubjectNotFound("project not found")
+        group_id, cutover_at = state
+        if cutover_at is None:
+            written = await _write_snapshots(
+                session, project_id, check_type, ids, change, check, when, group_id
+            )
+        else:
+            written = await _write_findings(
+                session, project_id, check_type, ids, change, check, when, group_id
+            )
+    except DBAPIError as exc:
+        if _is_busy(exc):
+            await session.rollback()
+            raise FindingBusy() from exc
+        raise
+    log.info(
+        "sca_verdict.written",
+        project_id=str(project_id),
+        check_type=check_type,
+        layer=LAYER_FINDING if cutover_at is not None else LAYER_SNAPSHOT,
+        rows=len(written),
+        changed=sum(1 for w in written if w.changed),
+        target=change.target,
+    )
+    return written
+
+
+def _snapshot_rows(project_id: uuid.UUID, check_type: str, ids: Sequence[uuid.UUID]) -> Any:
+    return (
+        select(VF.id, VF.status, VF.security_finding_id)
+        .join(Scan, Scan.id == VF.scan_id)
+        .where(
+            VF.id.in_(list(ids)),
+            Scan.project_id == project_id,
+            scan_gate(Scan.kind) == check_type,
+        )
+        .order_by(VF.id)
+    )
+
+
+def _assert_all_found(ids: Sequence[uuid.UUID], found: Sequence[uuid.UUID]) -> None:
+    if set(found) != set(ids):
+        raise VerdictSubjectNotFound("scan finding not found in this project and gate")
+
+
+def _assert_may_move(
+    subject: uuid.UUID, current: str, change: VerdictChange, check: TransitionCheck
+) -> None:
+    if change.expected is not None and current != change.expected:
+        raise VerdictChanged(subject, current, change.expected)
+    if current != change.target:
+        check(current, change.target)
+
+
+async def _write_snapshots(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    check_type: str,
+    ids: Sequence[uuid.UUID],
+    change: VerdictChange,
+    check: TransitionCheck,
+    now: datetime,
+    group_id: uuid.UUID,
+) -> list[VerdictWritten]:
+    rows = (
+        await session.execute(_snapshot_rows(project_id, check_type, ids).with_for_update(of=VF))
+    ).all()
+    _assert_all_found(ids, [r.id for r in rows])
+    for row in rows:
+        _assert_may_move(row.id, row.status, change, check)
+    moving = [row for row in rows if row.status != change.target]
+    values = _verdict_values(change, now)
+    audit: list[dict[str, Any]] = []
+    if moving:
+        result = await session.execute(
+            update(VF)
+            .where(
+                VF.id.in_([row.id for row in moving]),
+                VF.status.in_(sorted({row.status for row in moving})),
+            )
+            .values(**values, updated_at=now)
+            .execution_options(synchronize_session=False)
+        )
+        if result.rowcount != len(moving):
+            raise RuntimeError("a locked snapshot row changed under the judgment lock")
+        audit = [
+            _audit_row(
+                table=VF.__tablename__,
+                row_id=row.id,
+                actor_id=change.analyst_id,
+                group_id=group_id,
+                changed=values,
+                previous={"status": row.status},
+                context={"layer": LAYER_SNAPSHOT},
+            )
+            for row in moving
+        ]
+        await session.execute(insert(AuditLog), audit)
+    return [
+        VerdictWritten(
+            snapshot_id=row.id,
+            layer=LAYER_SNAPSHOT,
+            row_id=row.id,
+            previous=row.status,
+            current=change.target,
+            changed=row.status != change.target,
+            lifecycle_written=False,
+        )
+        for row in rows
+    ]
+
+
+async def _write_findings(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    check_type: str,
+    ids: Sequence[uuid.UUID],
+    change: VerdictChange,
+    check: TransitionCheck,
+    now: datetime,
+    group_id: uuid.UUID,
+) -> list[VerdictWritten]:
+    snapshots = (await session.execute(_snapshot_rows(project_id, check_type, ids))).all()
+    _assert_all_found(ids, [r.id for r in snapshots])
+    for snap in snapshots:
+        if snap.security_finding_id is None:
+            raise VerdictUnlinked(f"scan finding {snap.id} has no finding of its pair")
+    finding_ids = sorted({snap.security_finding_id for snap in snapshots})
+    findings = {
+        row.id: row
+        for row in (
+            await session.execute(
+                select(F.id, F.status, F.verdict_status)
+                .where(
+                    F.id.in_(finding_ids),
+                    F.project_id == project_id,
+                    F.check_type == check_type,
+                )
+                .order_by(F.id)
+                .with_for_update()
+            )
+        ).all()
+    }
+    if set(findings) != set(finding_ids):
+        raise VerdictUnlinked("a scan finding links to a finding outside its pair")
+
+    def current_of(row: Any) -> str:
+        return row.verdict_status or INITIAL_STATUS
+
+    for snap in snapshots:
+        _assert_may_move(snap.id, current_of(findings[snap.security_finding_id]), change, check)
+
+    moving = [row for row in findings.values() if current_of(row) != change.target]
+    with_lifecycle = {
+        row.id
+        for row in moving
+        if row.status is not None and not is_auto_resolved(row.status, row.verdict_status)
+    }
+    values = {FINDING_COLUMN_OF[k]: v for k, v in _verdict_values(change, now).items()}
+    lifecycle = {"status": change.target, **lifecycle_resolution(change.target, now)}
+    snapshot_ids_of: dict[uuid.UUID, list[uuid.UUID]] = {}
+    for snap in snapshots:
+        snapshot_ids_of.setdefault(snap.security_finding_id, []).append(snap.id)
+
+    for group, extra in (
+        ([r.id for r in moving if r.id in with_lifecycle], lifecycle),
+        ([r.id for r in moving if r.id not in with_lifecycle], {}),
+    ):
+        if not group:
+            continue
+        result = await session.execute(
+            update(F)
+            .where(F.id.in_(group), F.project_id == project_id, F.check_type == check_type)
+            .values(**values, **extra, updated_at=now)
+            .execution_options(synchronize_session=False)
+        )
+        if result.rowcount != len(group):
+            raise RuntimeError("a locked finding changed under the judgment lock")
+
+    audit = [
+        _audit_row(
+            table=F.__tablename__,
+            row_id=row.id,
+            actor_id=change.analyst_id,
+            group_id=group_id,
+            changed={**values, **(lifecycle if row.id in with_lifecycle else {})},
+            previous={"verdict_status": row.verdict_status, "status": row.status},
+            context={
+                "layer": LAYER_FINDING,
+                "snapshot_ids": [str(i) for i in snapshot_ids_of[row.id]],
+                "lifecycle_written": row.id in with_lifecycle,
+            },
+        )
+        for row in moving
+    ]
+    if audit:
+        await session.execute(insert(AuditLog), audit)
+    return [
+        VerdictWritten(
+            snapshot_id=snap.id,
+            layer=LAYER_FINDING,
+            row_id=snap.security_finding_id,
+            previous=current_of(findings[snap.security_finding_id]),
+            current=change.target,
+            changed=current_of(findings[snap.security_finding_id]) != change.target,
+            lifecycle_written=snap.security_finding_id in with_lifecycle,
+        )
+        for snap in snapshots
+    ]
+
+
+__all__ = [
+    "ASSIGNMENT_COLUMNS",
+    "AUDIT_REASON",
+    "FINDING_COLUMN_OF",
+    "LAYER_FINDING",
+    "LAYER_SNAPSHOT",
+    "MOVED_SNAPSHOT_COLUMNS",
+    "SITE_READ_MODES",
+    "TICKET_CHECK_COLUMNS",
+    "VERDICT_COLUMNS",
+    "Layer",
+    "ReadMode",
+    "TransitionCheck",
+    "VerdictChange",
+    "VerdictChanged",
+    "VerdictSubjectNotFound",
+    "VerdictTransitionInvalid",
+    "VerdictUnlinked",
+    "VerdictWriteRefused",
+    "VerdictWritten",
+    "VexProvenance",
+    "assert_matrix",
+    "closed_condition",
+    "is_auto_resolved",
+    "is_open",
+    "lifecycle_resolution",
+    "open_condition",
+    "open_statuses",
+    "scan_gate",
+    "status_not_in",
+    "verdict_select",
+    "verdict_view",
+    "write_verdicts",
+]

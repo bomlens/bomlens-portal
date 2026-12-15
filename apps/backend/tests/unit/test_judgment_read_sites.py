@@ -5,9 +5,11 @@
 Why this file exists
 --------------------
 Stage 2b moves the SCA verdict (``status``, the ``analysis_*`` columns and
-the analyst stamp) from the per-scan ``vulnerability_findings`` rows into the
-findings layer (``security_findings``). Every query that reads those columns
-has to be rewritten or deliberately left on the snapshot. A list in a planning
+the analyst stamp), the assignment and deadline, the ticket and its last
+check, and ``first_detected_at`` from the per-scan ``vulnerability_findings``
+rows into the findings layer (``security_findings``). Every query that reads
+those columns has to be rewritten or deliberately left on the snapshot; the
+verdict accessor (``services/sca_verdict.py``) is the reader they move to. A list in a planning
 document goes stale the day a new query lands, so the list lives in
 ``judgment_read_sites.json`` next to this file and this test keeps it exact:
 
@@ -24,7 +26,8 @@ access whose owner resolves to ``VulnerabilityFinding``:
 * ``VulnerabilityFinding.status`` and friends, including through a local
   import, an alias (``VF = VulnerabilityFinding``), ``aliased(...)``, or
   ``models.VulnerabilityFinding``;
-* ``VulnerabilityFinding.__table__.c.status``;
+* ``VulnerabilityFinding.__table__.c.status``, also through a name bound to
+  the table;
 * ``.filter_by(status=...)`` on a statement built from the class;
 * ``x.status`` where ``x`` is annotated as, or constructed as, a
   ``VulnerabilityFinding``;
@@ -37,6 +40,25 @@ resolving the owner is that an instance loaded with ``select(VulnerabilityFindin
 and read later through an unannotated name is not seen. Those reads sit in
 modules that also query the columns, so the module-level list still holds
 them; the scan does not claim line-level completeness.
+
+Each entry also records the read modes the site will use once it reads
+through the accessor (``read_modes``, held equal to
+``services.sca_verdict.SITE_READ_MODES``) and the 2b unit that moves it.
+
+Who writes the lifecycle and the verdict of a finding
+-----------------------------------------------------
+The same file lists the modules that write ``security_findings.status`` or
+``verdict_status`` (``status_write_sites``). On a package finding the two are
+a person's verdict and the lifecycle (plan 4.0, D2b-23); a new writer that
+does not go through the accessor would write one and not the other. The scan
+counts, with the owner resolved the same way:
+
+* ``update()``, ``insert()`` or a PostgreSQL ``insert()`` of
+  ``SecurityFinding`` or its table, or a ``SecurityFinding(...)`` row, in a
+  function that also names one of the two columns as a keyword argument or a
+  dict key (``.values(status=...)``, ``{"status": ...}``, ``set_=``);
+* ``x.status = ...`` where ``x`` is a ``SecurityFinding`` row;
+* SQL that updates or inserts into ``security_findings`` and sets one of them.
 """
 
 from __future__ import annotations
@@ -45,35 +67,38 @@ import ast
 import json
 import pathlib
 import re
+import typing
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
 import pytest
 
-from services.vulnerability_matching import _TRIAGE_FIELDS
+from services.sca_verdict import MOVED_SNAPSHOT_COLUMNS, SITE_READ_MODES
+from services.vulnerability_matching import _ASSIGNMENT_FIELDS, _TRIAGE_FIELDS
 
 BACKEND = pathlib.Path(__file__).resolve().parents[2]
 SITES_FILE = pathlib.Path(__file__).with_name("judgment_read_sites.json")
 
-#: The judgment columns 2b moves. The same tuple the rescan inheritance
-#: carries forward (``_TRIAGE_FIELDS``); the test below pins the two together.
-JUDGMENT_COLUMNS: frozenset[str] = frozenset(
-    {
-        "status",
-        "analysis_state",
-        "analysis_justification",
-        "analysis_response",
-        "analysis_source",
-        "vex_origin",
-        "analyst_user_id",
-        "analyzed_at",
-    }
+#: The snapshot columns 2b moves (plan 4.3): the verdict, the assignment and
+#: deadline, the ticket and its last check, and ``first_detected_at``. The
+#: accessor's tuple; the test below pins it to the rescan inheritance's
+#: ``_TRIAGE_FIELDS`` and ``_ASSIGNMENT_FIELDS``. ``analysis_response`` is not
+#: here: it is Trivy's own entry for the match, which the rematch refreshes.
+JUDGMENT_COLUMNS: frozenset[str] = frozenset(MOVED_SNAPSHOT_COLUMNS)
+
+#: The ticket check columns ``services.ticket_status_service`` writes.
+TICKET_CHECK_COLUMNS: frozenset[str] = frozenset(
+    {"ticket_status", "ticket_resolved", "ticket_checked_at", "ticket_check_error"}
 )
 
 MODEL = "VulnerabilityFinding"
-TABLE = "vulnerability_findings"
-_MODEL_MODULES = frozenset({"models", "models.scan"})
+TABLE_NAME = "vulnerability_findings"
+#: Where each scanned model can be imported from.
+MODEL_MODULES: dict[str, frozenset[str]] = {
+    "VulnerabilityFinding": frozenset({"models", "models.scan"}),
+    "SecurityFinding": frozenset({"models", "models.security_check"}),
+}
 _SKIPPED_TOP_DIRS = frozenset({"tests", "alembic", ".venv", "venv", "node_modules"})
 
 
@@ -100,6 +125,8 @@ class Hit:
 # entities, ("result", (k, ...)) for its executed result, ("scalars", k).
 CLASS = "class"
 INSTANCE = "instance"
+#: ``Model.__table__``, or a name bound to it.
+TABLE = "table"
 PLAIN = "plain"
 #: Kinds nest as plain tuples; ``Any`` keeps the matching code readable.
 Kind = Any
@@ -152,9 +179,16 @@ def _call_name(node: ast.Call) -> str | None:
 
 
 class _Scope:
-    def __init__(self, parent: _Scope | None, functions: dict[str, ast.expr | None]) -> None:
+    def __init__(
+        self,
+        parent: _Scope | None,
+        functions: dict[str, ast.expr | None],
+        model: str | None = None,
+    ) -> None:
         self.parent = parent
         self.functions = functions
+        #: The model class whose columns this scan looks for.
+        self.model: str = model or (parent.model if parent is not None else MODEL)
         self.bindings: dict[str, Kind] = {}
         self.strings: dict[str, str] = {}
 
@@ -238,7 +272,11 @@ def _kind_of(node: ast.AST, scope: _Scope) -> Kind | None:  # noqa: C901, PLR091
     if isinstance(node, ast.Name):
         return scope.lookup(node.id)
     if isinstance(node, ast.Attribute):
-        return CLASS if node.attr == MODEL else None
+        if node.attr == scope.model:
+            return CLASS
+        if node.attr == "__table__" and _kind_of(node.value, scope) == CLASS:
+            return TABLE
+        return None
     if isinstance(node, ast.Subscript):
         base = _kind_of(node.value, scope)
         if isinstance(base, tuple):
@@ -353,9 +391,9 @@ def _string_value(node: ast.AST, scope: _Scope) -> str | None:
 def _collect_bindings(nodes: Iterable[ast.AST], scope: _Scope) -> None:  # noqa: C901
     nodes = list(nodes)
     for node in nodes:
-        if isinstance(node, ast.ImportFrom) and node.module in _MODEL_MODULES:
+        if isinstance(node, ast.ImportFrom) and node.module in MODEL_MODULES[scope.model]:
             for alias in node.names:
-                if alias.name == MODEL:
+                if alias.name == scope.model:
                     scope.bindings[alias.asname or alias.name] = CLASS
     # Bindings feed each other (``stmt`` -> ``result`` -> ``row``) in any
     # textual order, so iterate until nothing new resolves. Each pass can only
@@ -388,7 +426,7 @@ _SQL_COLUMN_PATTERNS = {
     for col in JUDGMENT_COLUMNS
 }
 _TABLE_ALIAS = re.compile(
-    rf"\b{TABLE}\b(?:\s+(?:AS\s+)?(?!(?:WHERE|JOIN|ON|SET|LEFT|RIGHT|INNER|OUTER|"
+    rf"\b{TABLE_NAME}\b(?:\s+(?:AS\s+)?(?!(?:WHERE|JOIN|ON|SET|LEFT|RIGHT|INNER|OUTER|"
     rf"GROUP|ORDER|USING|LIMIT|RETURNING|FOR|AND|OR|UNION)\b)(\w+))?",
     re.IGNORECASE,
 )
@@ -401,9 +439,9 @@ def sql_judgment_columns(sql: str) -> set[str]:
     of its aliases in the same statement; an unqualified one counts when the
     statement names the table at all.
     """
-    if not re.search(rf"\b{TABLE}\b", sql):
+    if not re.search(rf"\b{TABLE_NAME}\b", sql):
         return set()
-    owners = {TABLE}
+    owners = {TABLE_NAME}
     for m in _TABLE_ALIAS.finditer(sql):
         if m.group(1):
             owners.add(m.group(1))
@@ -418,13 +456,13 @@ def sql_judgment_columns(sql: str) -> set[str]:
 
 
 class _Visitor(ast.NodeVisitor):
-    def __init__(self, module: str) -> None:
+    def __init__(self, module: str, model: str = MODEL) -> None:
         self.module = module
         self.hits: list[Hit] = []
         self.functions: dict[str, ast.expr | None] = {}
         #: Local names of ``sqlalchemy.text`` (``from sqlalchemy import text as t``).
         self.text_names: set[str] = {"text"}
-        self.scope = _Scope(None, self.functions)
+        self.scope = _Scope(None, self.functions, model)
 
     def _hit(self, node: ast.AST, column: str, kind: str) -> None:
         self.hits.append(Hit(self.module, getattr(node, "lineno", 0), column, kind))
@@ -476,9 +514,7 @@ class _Visitor(ast.NodeVisitor):
             elif (
                 isinstance(owner, ast.Attribute)
                 and owner.attr in {"c", "columns"}
-                and isinstance(owner.value, ast.Attribute)
-                and owner.value.attr == "__table__"
-                and _is_class_expr(owner.value.value, self.scope)
+                and _kind_of(owner.value, self.scope) == TABLE
             ):
                 self._hit(node, node.attr, "table")
         self.generic_visit(node)
@@ -545,18 +581,153 @@ def load_sites() -> dict[str, dict[str, object]]:
     return {entry["module"]: entry for entry in data["sites"]}
 
 
+def load_write_sites() -> dict[str, dict[str, object]]:
+    data = json.loads(SITES_FILE.read_text(encoding="utf-8"))
+    return {entry["module"]: entry for entry in data["status_write_sites"]}
+
+
+# ---------------------------------------------------------------------------
+# Write scanner: security_findings.status and verdict_status
+# ---------------------------------------------------------------------------
+
+FINDING_MODEL = "SecurityFinding"
+FINDING_TABLE_NAME = "security_findings"
+#: The two status columns of an identity row (plan 4.0).
+WRITTEN_COLUMNS: frozenset[str] = frozenset({"status", "verdict_status"})
+#: Calls that build a write statement from their first argument.
+_WRITE_CALLS = frozenset({"update", "insert", "pg_insert"})
+
+_SQL_WRITES = (
+    re.compile(
+        rf"\bUPDATE\s+(?:public\.)?{FINDING_TABLE_NAME}\b(?:\s+\w+)?\s+SET\b(?P<set>.*?)"
+        r"(?:\bWHERE\b|\bFROM\b|\bRETURNING\b|$)",
+        re.IGNORECASE | re.DOTALL,
+    ),
+    re.compile(
+        rf"\bINSERT\s+INTO\s+(?:public\.)?{FINDING_TABLE_NAME}\s*\((?P<set>[^)]*)\)",
+        re.IGNORECASE,
+    ),
+)
+
+
+def sql_written_columns(sql: str) -> set[str]:
+    """The status columns ``sql`` sets on ``security_findings``."""
+    found: set[str] = set()
+    for pattern in _SQL_WRITES:
+        for m in pattern.finditer(sql):
+            for col in WRITTEN_COLUMNS:
+                if re.search(rf"(?<![\w.]){col}\b(?!\s*(?:IS|<>|!=))", m.group("set")):
+                    found.add(col)
+    return found
+
+
+class _WriteVisitor(_Visitor):
+    """Finds writes of :data:`WRITTEN_COLUMNS` on ``SecurityFinding``.
+
+    A statement and its values are often built apart (``values = {...}`` then
+    ``update(F).values(**values)``), so the unit is the function: one that
+    builds a write of the model and names a column as a keyword or a dict key
+    writes it. Reads (``F.status == x``) are neither.
+    """
+
+    def __init__(self, module: str) -> None:
+        super().__init__(module, FINDING_MODEL)
+        self._frames: list[tuple[list[bool], list[tuple[ast.AST, str]]]] = []
+
+    def visit_Module(self, node: ast.Module) -> None:
+        self._frames.append(([False], []))
+        super().visit_Module(node)
+        self._close_frame()
+
+    def _visit_scope(self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda) -> None:
+        self._frames.append(([False], []))
+        super()._visit_scope(node)
+        self._close_frame()
+
+    visit_FunctionDef = _visit_scope
+    visit_AsyncFunctionDef = _visit_scope
+    visit_Lambda = _visit_scope
+
+    def _close_frame(self) -> None:
+        writes, tokens = self._frames.pop()
+        if writes[0]:
+            for node, column in tokens:
+                self._hit(node, column, "write")
+
+    def visit_Attribute(self, node: ast.Attribute) -> None:
+        if (
+            node.attr in WRITTEN_COLUMNS
+            and isinstance(node.ctx, ast.Store)
+            and _kind_of(node.value, self.scope) == INSTANCE
+        ):
+            self._hit(node, node.attr, "assign")
+        self.generic_visit(node)
+
+    def visit_Dict(self, node: ast.Dict) -> None:
+        for key in node.keys:
+            if isinstance(key, ast.Constant) and key.value in WRITTEN_COLUMNS:
+                self._frames[-1][1].append((key, str(key.value)))
+        self.generic_visit(node)
+
+    def visit_Call(self, node: ast.Call) -> None:
+        func = node.func
+        name = _call_name(node)
+        writes = _kind_of(func, self.scope) == CLASS or (
+            name in _WRITE_CALLS
+            and bool(node.args)
+            and _kind_of(node.args[0], self.scope) in {CLASS, TABLE}
+        )
+        if writes:
+            self._frames[-1][0][0] = True
+        for kw in node.keywords:
+            if kw.arg in WRITTEN_COLUMNS:
+                self._frames[-1][1].append((kw, kw.arg))
+        if name in self.text_names and node.args:
+            sql = _string_value(node.args[0], self.scope)
+            if sql is not None:
+                for col in sorted(sql_written_columns(sql)):
+                    self._hit(node, col, "sql")
+        ast.NodeVisitor.generic_visit(self, node)
+
+
+def scan_writes_source(source: str, module: str) -> list[Hit]:
+    visitor = _WriteVisitor(module)
+    visitor.visit(ast.parse(source, filename=module))
+    return visitor.hits
+
+
+def scan_backend_writes() -> list[Hit]:
+    hits: list[Hit] = []
+    for path in backend_modules():
+        rel = path.relative_to(BACKEND).as_posix()
+        hits.extend(scan_writes_source(path.read_text(encoding="utf-8"), rel))
+    return hits
+
+
 # ---------------------------------------------------------------------------
 # The guard
 # ---------------------------------------------------------------------------
 
 
-def test_the_column_set_is_the_one_rescans_carry_forward() -> None:
-    """The guarded set and the inherited verdict set are one vocabulary.
+def test_the_column_set_is_every_column_that_moves() -> None:
+    """The guarded set is what the rescan inheritance carries, without
+    ``analysis_response``, plus the ticket check and the first detection.
 
-    A column added to the verdict (and so to ``_TRIAGE_FIELDS``) is a column
-    2b has to move; leaving it out here would let its readers grow unseen.
+    A column added to the verdict (and so to ``_TRIAGE_FIELDS``) or to the
+    assignment is a column 2b has to move; leaving it out here would let its
+    readers grow unseen. Migration 0110's write ban names the same set
+    (``tests/unit/test_sca_verdict_schema_contract.py``).
     """
-    assert set(_TRIAGE_FIELDS) == JUDGMENT_COLUMNS
+    expected = (
+        (set(_TRIAGE_FIELDS) - {"analysis_response"})
+        | set(_ASSIGNMENT_FIELDS)
+        | TICKET_CHECK_COLUMNS
+        | {"first_detected_at"}
+    )
+    assert expected == JUDGMENT_COLUMNS
+    assert len(MOVED_SNAPSHOT_COLUMNS) == len(JUDGMENT_COLUMNS)
+    assert "analysis_response" in _TRIAGE_FIELDS
+    assert "analysis_response" not in JUDGMENT_COLUMNS
 
 
 def test_every_module_reading_judgment_columns_is_listed() -> None:
@@ -666,8 +837,28 @@ def test_active_exception_id_flag_matches_the_code() -> None:
             [("status", "filter_by", 2)],
         ),
         (
-            "SQL = 'SELECT vf.analysis_response FROM vulnerability_findings vf'\nq = text(SQL)\n",
-            [("analysis_response", "sql", 2)],
+            "SQL = 'SELECT vf.ticket_key FROM vulnerability_findings vf'\nq = text(SQL)\n",
+            [("ticket_key", "sql", 2)],
+        ),
+        # The widened set: assignment, deadline, ticket check, first detection.
+        (
+            "from models import VulnerabilityFinding as VF\n"
+            "q = select(VF.assignee_user_id, VF.due_on, VF.ticket_checked_at, "
+            "VF.first_detected_at)\n",
+            [
+                ("assignee_user_id", "orm", 2),
+                ("due_on", "orm", 2),
+                ("ticket_checked_at", "orm", 2),
+                ("first_detected_at", "orm", 2),
+            ],
+        ),
+        # A name bound to the table.
+        (
+            "from models import VulnerabilityFinding\n"
+            "def f():\n"
+            "    table = VulnerabilityFinding.__table__\n"
+            "    return table.c.ticket_resolved\n",
+            [("ticket_resolved", "table", 4)],
         ),
         (
             "q = sa.text('UPDATE vulnerability_findings SET x = 1 WHERE status = :s')\n",
@@ -754,7 +945,199 @@ def test_scanner_finds_each_kind_of_read(source: str, expected: list[tuple[str, 
         "def g(row):\n    return row.status\n",
         # filter_by on a statement over another model.
         "from models import Scan\nq = select(Scan).filter_by(status='done')\n",
+        # Trivy's own entry for the match is an observation, not a verdict.
+        "from models import VulnerabilityFinding\nx = VulnerabilityFinding.analysis_response\n",
+        "q = text('SELECT analysis_response FROM vulnerability_findings')\n",
     ],
 )
 def test_scanner_ignores_other_owners(source: str) -> None:
     assert scan_source(source, "m.py") == []
+
+
+# ---------------------------------------------------------------------------
+# Read modes and units
+# ---------------------------------------------------------------------------
+
+#: The 2b units that move a site (units plan section 5). ``2b-17`` is the
+#: contract, which removes the accessor's snapshot branch.
+UNITS = frozenset(
+    {
+        "2b-04",
+        "2b-05a",
+        "2b-05b",
+        "2b-06",
+        "2b-07",
+        "2b-08a",
+        "2b-08b",
+        "2b-08c",
+        "2b-09a",
+        "2b-09b",
+        "2b-10a",
+        "2b-17",
+    }
+)
+
+
+def test_each_site_names_its_unit_and_read_modes() -> None:
+    from models.security_finding_vocab import VERDICT_READ_MODES
+
+    for module, entry in load_sites().items():
+        assert entry.get("unit") in UNITS, f"{module}: unit {entry.get('unit')!r}"
+        modes = entry.get("read_modes")
+        assert isinstance(modes, list), f"{module}: read_modes must be a list"
+        assert set(modes) <= set(VERDICT_READ_MODES), f"{module}: {modes}"
+        assert len(modes) == len(set(modes)), module
+
+
+def test_read_modes_match_the_accessor_table() -> None:
+    """Plan 4.0: which site reads in which mode is fixed in the accessor and
+    checked here, so a site cannot move to the other mode in one place only."""
+    recorded = {
+        module: frozenset(typing.cast(list[str], entry["read_modes"]))
+        for module, entry in load_sites().items()
+        if entry["read_modes"]
+    }
+    assert recorded == SITE_READ_MODES
+
+
+def test_the_accessor_is_a_listed_reader() -> None:
+    sites = load_sites()
+    assert "services/sca_verdict.py" in sites
+    assert {h.module for h in scan_backend()} >= {"services/sca_verdict.py"}
+
+
+def test_the_gate_path_reads_scan_pinned() -> None:
+    """D2b-18: the PR gate path never sees the automatic resolution."""
+    for module, entry in load_sites().items():
+        if entry["pr_gate_path"]:
+            assert entry["read_modes"] == ["scan_pinned"], module
+
+
+# ---------------------------------------------------------------------------
+# Writes of security_findings.status and verdict_status
+# ---------------------------------------------------------------------------
+
+
+def test_every_module_writing_a_finding_status_is_listed() -> None:
+    listed = set(load_write_sites())
+    unlisted = [h for h in scan_backend_writes() if h.module not in listed]
+    assert not unlisted, (
+        "These modules write security_findings.status or verdict_status but are "
+        "not in status_write_sites of tests/unit/judgment_read_sites.json:\n  "
+        + "\n  ".join(str(h) for h in unlisted)
+        + "\nOn a package finding the two are a person's verdict and the lifecycle "
+        "(plan 4.0, D2b-23); write the verdict through services/sca_verdict.py, "
+        "or add the module with a one-line reason."
+    )
+
+
+def test_no_listed_write_site_is_stale() -> None:
+    writing = {h.module for h in scan_backend_writes()}
+    stale = sorted(set(load_write_sites()) - writing)
+    assert not stale, f"status_write_sites lists {stale}, which write no status any more"
+
+
+def test_each_write_site_carries_the_recorded_fields() -> None:
+    for module, entry in load_write_sites().items():
+        assert (BACKEND / module).is_file(), f"{module} does not exist"
+        reason = entry.get("reason")
+        assert isinstance(reason, str) and reason.strip() and "\n" not in reason, module
+        assert entry.get("unit") in UNITS, module
+
+
+def test_the_accessor_writes_both_columns() -> None:
+    columns = {h.column for h in scan_backend_writes() if h.module == "services/sca_verdict.py"}
+    assert columns == {"status", "verdict_status"}
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        # update() with keyword values.
+        (
+            "from models import SecurityFinding as F\n"
+            "def f(s):\n"
+            "    s.execute(update(F).values(status='fixed'))\n",
+            [("status", "write", 3)],
+        ),
+        # The values built apart from the statement, in the same function.
+        (
+            "from models import SecurityFinding\n"
+            "def f(s, ids):\n"
+            "    values = {'verdict_status': 'analyzing'}\n"
+            "    s.execute(update(SecurityFinding).where(SecurityFinding.id.in_(ids))"
+            ".values(**values))\n",
+            [("verdict_status", "write", 3)],
+        ),
+        # A name bound to the table, as the ingest writes it.
+        (
+            "from models import SecurityFinding\n"
+            "def f(s):\n"
+            "    table = SecurityFinding.__table__\n"
+            "    return update(table).values(status=None)\n",
+            [("status", "write", 4)],
+        ),
+        # An upsert's set_.
+        (
+            "from models.security_check import SecurityFinding\n"
+            "def f():\n"
+            "    stmt = pg_insert(SecurityFinding)\n"
+            "    return stmt.on_conflict_do_update(set_={'status': stmt.excluded.status})\n",
+            [("status", "write", 4)],
+        ),
+        # A new row.
+        (
+            "from models import SecurityFinding\n"
+            "def f():\n    return SecurityFinding(status='new')\n",
+            [("status", "write", 3)],
+        ),
+        # An ORM attribute set on a loaded row.
+        (
+            "from models import SecurityFinding\n"
+            "def f(row: SecurityFinding):\n    row.verdict_status = 'fixed'\n",
+            [("verdict_status", "assign", 3)],
+        ),
+        # SQL.
+        (
+            "q = text('UPDATE security_findings SET status = :s WHERE id = :i')\n",
+            [("status", "sql", 1)],
+        ),
+        (
+            "q = text('INSERT INTO security_findings (id, verdict_status) VALUES (:i, :v)')\n",
+            [("verdict_status", "sql", 1)],
+        ),
+    ],
+)
+def test_write_scanner_finds_each_kind_of_write(
+    source: str, expected: list[tuple[str, str, int]]
+) -> None:
+    hits = scan_writes_source(source, "m.py")
+    assert [(h.column, h.kind, h.line) for h in hits] == expected
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        # A read is not a write.
+        "from models import SecurityFinding as F\n"
+        "def f(s):\n    return s.execute(select(F).where(F.status == 'new'))\n",
+        # A status key in a function that writes another model.
+        "from models import SecurityFinding, SecurityFindingHold\n"
+        "def f(s):\n"
+        "    s.execute(update(SecurityFindingHold).values(status='released'))\n"
+        "    return {'status': 'x'}\n",
+        # A function that writes the model but not a status column.
+        "from models import SecurityFinding as F\n"
+        "def f(s):\n    s.execute(update(F).values(due_on=None))\n"
+        "def g():\n    return {'status': 'unrelated'}\n",
+        # The snapshot model is a different table.
+        "from models import VulnerabilityFinding as VF\n"
+        "def f(s):\n    s.execute(update(VF).values(status='fixed'))\n",
+        # An attribute set on a row of another model.
+        "from models import Scan\ndef f(row: Scan):\n    row.status = 'done'\n",
+        # SQL that only compares the status.
+        "q = text('UPDATE security_findings SET due_on = NULL WHERE status = :s')\n",
+    ],
+)
+def test_write_scanner_ignores_reads_and_other_tables(source: str) -> None:
+    assert scan_writes_source(source, "m.py") == []

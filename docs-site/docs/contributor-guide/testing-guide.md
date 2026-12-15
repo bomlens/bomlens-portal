@@ -644,26 +644,45 @@ that each layer is reached and that it works alone.
 ### Which modules read the SCA verdict {#judgment-read-sites}
 
 The SCA verdict (`status`, the `analysis_*` columns, `vex_origin`,
-`analyst_user_id`, `analyzed_at`) lives on the per-scan
-`vulnerability_findings` rows today and will move to `security_findings`.
+`analyst_user_id`, `analyzed_at`), the assignment and deadline (`assignee_user_id`,
+`due_on`, `ticket_url`, `ticket_key`), the last ticket check (`ticket_status`,
+`ticket_resolved`, `ticket_checked_at`, `ticket_check_error`) and
+`first_detected_at` live on the per-scan `vulnerability_findings` rows today
+and will move to `security_findings`. `analysis_response` is not among them:
+it is Trivy's own entry for the match and stays on the scan.
+`apps/backend/services/sca_verdict.py` is where they move to: one SQL view
+that reads either layer, with a required read mode (`scan_pinned` or
+`current`), and one write entry point.
+
 `apps/backend/tests/unit/judgment_read_sites.json` lists every backend module
-that reads those columns, with a one-line reason and three flags: whether the
+that reads those columns, with a one-line reason, three flags (whether the
 module will read `security_findings` after the move, whether it is on the PR
-gate path, and whether it reads `security_findings.active_exception_id`.
+gate path, whether it reads `security_findings.active_exception_id`), the 2b
+unit that moves it, and the read modes it will use. The accessor itself is on
+the list.
 `tests/unit/test_judgment_read_sites.py` keeps the list exact. It parses each
 module with `ast` and reports a read only when the owner resolves to
-`VulnerabilityFinding` (class attribute, `__table__.c`, an instance whose type
-it can follow, `filter_by`, or SQL in `text()` that names the table), so
-`Scan.status` and `SecurityFinding.status` are not hits. A read in an unlisted
-module fails with the module, line and column. A listed module with no read
-left fails as stale. The `active_exception_id` flag is checked against the
-code, because the PR gate starting to read it changes the threat model.
+`VulnerabilityFinding` (class attribute, `__table__.c` or a name bound to the
+table, an instance whose type it can follow, `filter_by`, or SQL in `text()`
+that names the table), so `Scan.status` and `SecurityFinding.status` are not
+hits. A read in an unlisted module fails with the module, line and column. A
+listed module with no read left fails as stale. The `active_exception_id` flag
+is checked against the code, because the PR gate starting to read it changes
+the threat model. The read modes must equal the accessor's
+`SITE_READ_MODES` table, and a PR gate path module must read `scan_pinned`.
 
-When the test fails on your change, add the module with its reason and flags,
-or route the read through a module already listed. When it reports a stale
-entry, delete the entry. The test's column set must equal `_TRIAGE_FIELDS` in
-`services/vulnerability_matching.py`, so a new verdict column fails the test
-until it is added to the guard as well.
+The same file lists, under `status_write_sites`, every module that writes
+`security_findings.status` or `verdict_status`. On a package finding the two
+are a person's verdict and the lifecycle, so a writer that sets one without
+the other fails the test until it is listed with a reason or goes through the
+accessor.
+
+When the test fails on your change, add the module with its reason, flags,
+unit and read modes, or route the read through a module already listed. When
+it reports a stale entry, delete the entry. The guarded column set must equal
+`_TRIAGE_FIELDS` without `analysis_response`, plus `_ASSIGNMENT_FIELDS`, the
+four ticket check columns and `first_detected_at`, so a new verdict or
+assignment column fails the test until the accessor moves it as well.
 
 ### Two regression nets, on purpose
 
