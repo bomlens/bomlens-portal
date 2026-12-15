@@ -41,9 +41,4 @@ export const NUMBER_CARD_ALLOWLIST: AllowlistEntry[] = [
     component: "GovernanceBand",
     reason: "Critical trend box in the same band; becomes a metric row on Overview (DA-2.2).",
   },
-  {
-    file: "src/features/projects/components/VexImportDialog.tsx",
-    component: "SummaryStat",
-    reason: "VEX import result counts; become a summary sentence with Counters (DA-2.5).",
-  },
 ];

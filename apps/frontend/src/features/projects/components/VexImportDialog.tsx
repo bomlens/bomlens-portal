@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import { Alert, AlertDescription } from "@/components/primer/alert";
 import { Button } from "@/components/primer/Button";
+import { Counter } from "@/components/primer/Counter";
 import { PrimerDialog } from "@/components/primer/PrimerDialog";
 import { useVexImport } from "@/features/projects/api/useVexImport";
 import type {
@@ -128,7 +129,7 @@ export function VexImportDialog({
     <div className={cn("flex flex-col", className)}>
       {hideTrigger ? null : (
         <>
-      <span className="text-xs font-medium text-muted-foreground">
+      <span className="text-xs text-muted-foreground">
         {t("vulnerabilities.vex.import_label")}
       </span>
       <Button
@@ -190,7 +191,7 @@ export function VexImportDialog({
           <div className="flex flex-col gap-2">
             <label
               htmlFor={fileInputId}
-              className="text-xs font-medium text-muted-foreground"
+              className="text-xs text-muted-foreground"
             >
               {t("vulnerabilities.vex.import_file_label")}
             </label>
@@ -300,22 +301,28 @@ function VexImportSummaryPanel({ summary }: SummaryPanelProps) {
           {t(`vulnerabilities.vex.format_${summary.format}`)}
         </span>
       </div>
-      <dl className="grid grid-cols-3 gap-2 text-center text-sm">
-        <SummaryStat
-          testId="vex-import-summary-matched"
-          label={t("vulnerabilities.vex.summary_matched")}
-          value={summary.matched}
-        />
-        <SummaryStat
-          testId="vex-import-summary-applied"
-          label={t("vulnerabilities.vex.summary_applied")}
-          value={summary.applied}
-        />
-        <SummaryStat
-          testId="vex-import-summary-skipped"
-          label={t("vulnerabilities.vex.summary_skipped")}
-          value={summary.skipped}
-        />
+      {/* The three counts as labels with Counters on one line, joined by
+          middle dots, instead of three number tiles. */}
+      <dl className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+        {(
+          [
+            ["matched", summary.matched],
+            ["applied", summary.applied],
+            ["skipped", summary.skipped],
+          ] as const
+        ).map(([key, value], index) => (
+          <div key={key} className="inline-flex items-center gap-1.5">
+            {index > 0 ? (
+              <span aria-hidden="true" className="text-muted-foreground">
+                ·
+              </span>
+            ) : null}
+            <dt>{t(`vulnerabilities.vex.summary_${key}`)}</dt>
+            <dd>
+              <Counter count={value} data-testid={`vex-import-summary-${key}`} />
+            </dd>
+          </div>
+        ))}
       </dl>
 
       {summary.errors.length > 0 ? (
@@ -364,21 +371,3 @@ function VexImportSummaryPanel({ summary }: SummaryPanelProps) {
   );
 }
 
-interface SummaryStatProps {
-  testId: string;
-  label: string;
-  value: number;
-}
-
-function SummaryStat({ testId, label, value }: SummaryStatProps) {
-  return (
-    <div className="rounded-md border bg-muted/30 p-2">
-      <div className="font-mono text-lg tabular-nums" data-testid={testId}>
-        {value}
-      </div>
-      <div className="text-xs font-semibold text-muted-foreground">
-        {label}
-      </div>
-    </div>
-  );
-}

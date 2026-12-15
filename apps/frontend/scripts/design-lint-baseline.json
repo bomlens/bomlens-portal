@@ -189,9 +189,6 @@
   "src/features/projects/components/UpgradeClusterList.tsx": {
     "font weight other than 400 and 600": 2
   },
-  "src/features/projects/components/VexImportDialog.tsx": {
-    "font weight other than 400 and 600": 2
-  },
   "src/features/projects/components/VulnerabilitiesTab.tsx": {
     "brand accent outside primary button, link, focus, logo, tab and checked control": 1,
     "font weight other than 400 and 600": 2

@@ -98,6 +98,19 @@ describe("VexImportDialog", () => {
     expect(screen.getByTestId("vex-import-summary-applied").textContent).toBe("4");
   });
 
+  it("states the counts as labels with Counters, not number tiles", async () => {
+    const user = userEvent.setup();
+    mockedImport.mockResolvedValueOnce(summary({ matched: 7, applied: 4, skipped: 0 }));
+    renderDialog("group_admin");
+    await attachAndSubmit(user);
+    const panel = await screen.findByTestId("vex-import-summary");
+    expect(panel).toHaveTextContent("Matched7·Applied4·Skipped0");
+    const skipped = screen.getByTestId("vex-import-summary-skipped");
+    expect(skipped.className).toContain("tabular-nums");
+    expect(skipped.className).toContain("text-muted-foreground");
+    expect(skipped.closest(".rounded-md.border")).toBe(panel);
+  });
+
   it("renders per-statement skip reasons", async () => {
     const user = userEvent.setup();
     mockedImport.mockResolvedValueOnce(
