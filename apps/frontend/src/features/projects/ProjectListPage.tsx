@@ -5,6 +5,7 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   FileDirectoryIcon,
+  PlayIcon,
 } from "@primer/octicons-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -13,8 +14,9 @@ import { Virtuoso } from "react-virtuoso";
 
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
-import { AppliedFilterChips } from "@/components/primer/AppliedFilterChips";
+import type { AppliedFilter } from "@/components/primer/AppliedFilterChips";
 import { Button } from "@/components/primer/Button";
+import { IconButton } from "@/components/primer/IconButton";
 import { Notice } from "@/components/primer/Notice";
 import { PrimerDialog } from "@/components/primer/PrimerDialog";
 import {
@@ -24,6 +26,10 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/primer/card";
+import {
+  ROW_ACTIONS_ROW_CLASS,
+  RowActions,
+} from "@/components/primer/RowActions";
 import { Skeleton } from "@/components/primer/Skeleton";
 import { AxisPill } from "@/features/projects/components/AxisPill";
 import { LicenseDistributionChart } from "@/features/projects/components/LicenseDistributionChart";
@@ -620,6 +626,95 @@ export function ProjectListPage() {
     setSourceDialog({ open: true, project });
   }
 
+  // Every filter in force, as chips under the filter bar: the dashboard's
+  // queue filters, the distribution segments, and the dropdowns. Before
+  // DA-3 these were three strips in three styles.
+  const appliedFilters: AppliedFilter[] = [
+    ...QUEUE_FILTER_KEYS.filter((key) => queueFilters.has(key)).map((key) => ({
+      id: key,
+      label: queueFilterLabels[key],
+      onRemove: () => clearQueueFilters([key]),
+    })),
+    ...(severityFilter !== null
+      ? [
+          {
+            id: "severity",
+            label: t("summary.filter_chip.severity", {
+              severity: severityFilter,
+            }),
+            onRemove: clearSeverityFilter,
+          },
+        ]
+      : []),
+    ...(licenseFilter !== null
+      ? [
+          {
+            id: "license",
+            label: t("summary.filter_chip.license", { license: licenseFilter }),
+            onRemove: clearLicenseFilter,
+          },
+        ]
+      : []),
+    ...(statusFilter !== "all"
+      ? [
+          {
+            id: "status",
+            label: t("toolbar.applied.status", {
+              value: t(`status.${statusFilter}`),
+            }),
+            onRemove: () => setStatusFilter("all"),
+          },
+        ]
+      : []),
+    ...(distributionFilter !== null
+      ? [
+          {
+            id: "distribution",
+            label: t("toolbar.applied.distribution", {
+              value:
+                distributionFilter === UNSET_DISTRIBUTION_MODEL
+                  ? t("toolbar.filter_distribution_unset")
+                  : t(`toolbar.filter_distribution_option.${distributionFilter}`),
+            }),
+            onRemove: () => setDistributionFilter(null),
+          },
+        ]
+      : []),
+    ...(teamFilter !== null
+      ? [
+          {
+            id: "team",
+            label: t("toolbar.applied.team", {
+              value:
+                teamOptions.find((opt) => opt.id === teamFilter)?.name ??
+                t("toolbar.applied.team_unnamed"),
+            }),
+            onRemove: () => setTeamFilter(null),
+          },
+        ]
+      : []),
+  ];
+
+  function clearAllFilters() {
+    setSearchParams(
+      (prev) => {
+        const out = new URLSearchParams(prev);
+        for (const key of [
+          ...QUEUE_FILTER_KEYS,
+          "severity",
+          "license_category",
+          "status",
+          "distribution",
+          "team",
+        ]) {
+          out.delete(key);
+        }
+        return out;
+      },
+      { replace: false },
+    );
+  }
+
   const isLoading = projectsQuery.isLoading;
   const isError = projectsQuery.isError;
   const isEmpty = !isLoading && !isError && filteredItems.length === 0;
@@ -662,7 +757,7 @@ export function ProjectListPage() {
             onClick={toggleDistribution}
             aria-expanded={distributionOpen}
             data-testid="project-list-distribution-toggle"
-            className="inline-flex h-8 items-center gap-1 rounded-md text-sm font-medium text-muted-foreground hover:text-foreground"
+            className="inline-flex h-7 items-center gap-1 rounded-md text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {distributionOpen ? (
               <ChevronDownIcon size={16} />
@@ -739,67 +834,6 @@ export function ProjectListPage() {
         </div>
       ) : null}
 
-      {severityFilter !== null || licenseFilter !== null ? (
-        // W11-B polish — chip pills land on the muted token (no /30 opacity
-        // hack), hover transition follows the 150 ms ease-out-soft curve, and
-        // the inner pill carries a subtle shadow so it reads as raised.
-        <div
-          className="flex items-center gap-2 border-b bg-muted px-6 py-2 text-xs"
-          data-testid="project-list-active-filters"
-        >
-          <span className="font-medium text-muted-foreground">
-            {t("summary.filter_chip.label")}
-          </span>
-          {severityFilter !== null ? (
-            <button
-              type="button"
-              onClick={clearSeverityFilter}
-              className="inline-flex items-center gap-1 rounded-full border border-border bg-background px-2 py-0.5 shadow-sm transition-colors duration-fast ease-out-soft hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-              data-testid="project-list-active-filter-clear-severity"
-            >
-              <span>
-                {t("summary.filter_chip.severity", {
-                  severity: severityFilter,
-                })}
-              </span>
-              <span aria-hidden>×</span>
-            </button>
-          ) : null}
-          {licenseFilter !== null ? (
-            <button
-              type="button"
-              onClick={clearLicenseFilter}
-              className="inline-flex items-center gap-1 rounded-full border border-border bg-background px-2 py-0.5 shadow-sm transition-colors duration-fast ease-out-soft hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-              data-testid="project-list-active-filter-clear-license"
-            >
-              <span>
-                {t("summary.filter_chip.license", { license: licenseFilter })}
-              </span>
-              <span aria-hidden>×</span>
-            </button>
-          ) : null}
-        </div>
-      ) : null}
-
-      {queueFilters.size > 0 ? (
-        <div
-          className="border-b bg-background px-6 py-2"
-          data-testid="project-list-queue-filters"
-        >
-          <AppliedFilterChips
-            data-testid="project-list-queue-filter"
-            filters={QUEUE_FILTER_KEYS.filter((key) =>
-              queueFilters.has(key),
-            ).map((key) => ({
-              id: key,
-              label: queueFilterLabels[key],
-              onRemove: () => clearQueueFilters([key]),
-            }))}
-            onClearAll={() => clearQueueFilters(QUEUE_FILTER_KEYS)}
-          />
-        </div>
-      ) : null}
-
       <div className="flex flex-col">
         <ProjectListToolbar
           query={query}
@@ -813,6 +847,8 @@ export function ProjectListPage() {
           teamOptions={teamOptions}
           team={teamFilter}
           onTeamChange={setTeamFilter}
+          applied={appliedFilters}
+          onClearAll={clearAllFilters}
         />
       </div>
 
@@ -888,7 +924,7 @@ export function ProjectListPage() {
             data-total={filteredItems.length}
           >
             <div
-              className="hidden items-center gap-3 border-b bg-muted/40 px-6 text-xs font-medium text-muted-foreground lg:flex"
+              className="hidden items-center gap-3 border-b bg-muted px-6 text-xs font-semibold text-muted-foreground lg:flex"
               style={{ height: "var(--table-row)" }}
               data-testid="project-list-header"
             >
@@ -996,7 +1032,7 @@ const CREATED_COL = "w-36 shrink-0";
 const META_COL = "w-24 shrink-0 xl:w-[15.5rem]";
 const NAME_MIN = "min-w-[8rem]";
 const STATUS_COL = "w-24 shrink-0";
-const ACTION_COL = "w-20 shrink-0 whitespace-nowrap";
+const ACTION_COL = "w-10 shrink-0 whitespace-nowrap";
 
 export interface ProjectRowProps {
   project: ProjectPublic;
@@ -1034,6 +1070,7 @@ export function ProjectRow({
       data-project-id={project.id}
       data-row-index={rowIndex}
       className={cn(
+        ROW_ACTIONS_ROW_CLASS,
         "flex items-center gap-3 border-b bg-card px-6 text-sm transition-colors duration-fast ease-out-soft hover:bg-accent",
       )}
       style={{ height: "var(--table-row)" }}
@@ -1046,7 +1083,7 @@ export function ProjectRow({
         <div className="flex min-w-0 flex-col justify-center leading-tight">
           <Link
             to={`/projects/${project.id}`}
-            className="min-w-[6rem] max-w-[24rem] truncate font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+            className="min-w-[6rem] max-w-[24rem] truncate font-semibold hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
             title={project.name}
             data-testid="project-row-link"
             data-project-id={project.id}
@@ -1095,18 +1132,26 @@ export function ProjectRow({
       <div className={cn(STATUS_COL, "whitespace-nowrap")} data-testid="project-row-status">
         <ProjectStatusBadge status={project.latest_scan_status ?? "idle"} />
       </div>
-      <Button
-        variant="outline"
-        size="sm"
-        className={ACTION_COL}
-        onClick={onScan}
-        disabled={writeDisabled}
-        title={writeDisabled ? t("demo.write_disabled") : undefined}
-        data-testid="project-row-scan"
-        data-project-name={project.name}
-      >
-        {t("row.trigger_scan")}
-      </Button>
+      {/* A light action (design-system principle 12): an icon button shown
+          when the row is hovered or has focus, not an outlined button in
+          every row. It stays in the tab order, and in the read-only demo
+          its name says why it does nothing. */}
+      <RowActions className={cn(ACTION_COL, "justify-end")}>
+        <IconButton
+          icon={PlayIcon}
+          variant="invisible"
+          size="small"
+          onClick={onScan}
+          disabled={writeDisabled}
+          aria-label={
+            writeDisabled
+              ? t("demo.write_disabled")
+              : t("row.trigger_scan_aria", { name: project.name })
+          }
+          data-testid="project-row-scan"
+          data-project-name={project.name}
+        />
+      </RowActions>
     </div>
   );
 }
@@ -1201,7 +1246,7 @@ function SeveritySummary({
               ·
             </span>
           ) : null}
-          <span className={cn("font-medium", bucket.colorClass)}>
+          <span className={cn("font-semibold tabular-nums", bucket.colorClass)}>
             <span aria-hidden>{t(bucket.abbrevKey)}</span> {bucket.count}
           </span>
         </span>

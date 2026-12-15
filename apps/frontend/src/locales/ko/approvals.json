@@ -9,7 +9,13 @@
       "to_label": "종료일",
       "clear": "필터 해제",
       "clear_project": "해제",
-      "project_unnamed": "선택한 프로젝트"
+      "project_unnamed": "선택한 프로젝트",
+      "label": "컴포넌트 요청 필터",
+      "requested_label": "요청일",
+      "applied_status": "상태: {{value}}",
+      "applied_from": "시작일: {{date}}",
+      "applied_to": "종료일: {{date}}",
+      "applied_project": "프로젝트: {{name}}"
     },
     "column": {
       "component": "컴포넌트",
@@ -20,7 +26,8 @@
       "actions": "작업"
     },
     "row": {
-      "open": "검토"
+      "open": "검토",
+      "open_aria": "{{name}} 요청 열기"
     },
     "status": {
       "pending": "대기 중",
@@ -70,7 +77,8 @@
     "empty_none_help": "컴포넌트의 라이선스에 판단이 필요해지면 여기에 요청이 나타납니다. 스캔이 올릴 수도 있고 사람이 직접 올릴 수도 있습니다.",
     "empty_filtered": "조건에 맞는 승인 요청이 없습니다.",
     "empty_filtered_help": "상태나 기간, 프로젝트 조건을 넓혀 보세요.",
-    "total": "요청 {{count}}건"
+    "total": "요청 {{count}}건",
+    "components_title": "컴포넌트 요청"
   },
   "transitions": {
     "title": "동의를 기다리는 상태 변경",

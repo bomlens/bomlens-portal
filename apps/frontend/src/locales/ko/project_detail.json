@@ -65,7 +65,10 @@
       "order_label": "순서",
       "order_asc": "오름차순",
       "order_desc": "내림차순",
-      "sort_option": "{{sort}} ({{order}})"
+      "sort_option": "{{sort}} ({{order}})",
+      "label": "라이선스 필터",
+      "applied_category": "분류: {{value}}",
+      "applied_conflict": "배포 라이선스 충돌: {{value}}"
     },
     "row": {
       "no_spdx_id": "—"
@@ -409,10 +412,16 @@
       "malicious_label": "악성",
       "show_only": {
         "label": "조건별 보기",
-        "label_active": "조건별 보기 ({{active}})",
         "malicious": "알려진 악성 패키지",
         "eol": "지원 종료",
         "outdated": "최신 패치보다 뒤처짐"
+      },
+      "label": "컴포넌트 필터",
+      "applied": {
+        "dependency": "의존성 유형: {{value}}",
+        "usage": "용도: {{value}}",
+        "severity": "심각도: {{value}}",
+        "license": "라이선스: {{value}}"
       }
     },
     "empty": {
@@ -714,7 +723,8 @@
       "download_pdf": "PDF 보고서 다운로드",
       "download_pdf_generating": "생성 중…",
       "download_xlsx": "Excel 다운로드",
-      "download_xlsx_generating": "생성 중…"
+      "download_xlsx_generating": "생성 중…",
+      "label": "취약점 필터"
     },
     "empty": {
       "title": "취약점이 없습니다",
@@ -864,6 +874,24 @@
       "ticket_status_refreshing": "확인 중",
       "unassign": "배정 해제",
       "unassigned": "미배정"
+    },
+    "segment": {
+      "label": "표시할 취약점",
+      "all": "전체",
+      "fix_available": "수정 버전 있음",
+      "no_fix": "수정 버전 없음",
+      "kev": "악용 확인됨",
+      "critical_high": "치명과 높음"
+    },
+    "applied": {
+      "kev_due": "KEV 기한: 지났거나 일주일 안",
+      "status": "상태: {{value}}",
+      "severity": "심각도: {{value}}",
+      "license_category": "라이선스: {{value}}",
+      "reachable": "도달 가능성: {{value}}",
+      "sla": "SLA: {{value}}",
+      "assignee": "담당: {{value}}",
+      "min_epss": "EPSS ≥ {{value}}"
     }
   },
   "licenses": {

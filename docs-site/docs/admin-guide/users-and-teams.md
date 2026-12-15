@@ -46,7 +46,7 @@ Roles are **additive across teams**: a user can be `team_admin` in one team and 
 ## The Users page
 
 <!-- docs-uat: id=users-list-api kind=api auth=admin url=/v1/admin/users expect=status:200 tier=nightly -->
-The `/admin/users` page lists every account in the deployment with role badges, activation status, last-sign-in timestamp, and team membership counts. Search by email or name; filter by role and status.
+The `/admin/users` page lists every account in the deployment with role badges, activation status, last-sign-in timestamp, and team membership counts. Search by email or name; filter by role and status. Filters in force show as chips under the bar. **Export** sits at the right end of the bar, and the page size and paging sit under the table.
 
 ![Admin Users page — search/filter toolbar and the user table with role + status columns](/img/screenshots/admin-users-list.png)
 

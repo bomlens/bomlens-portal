@@ -77,7 +77,7 @@ export function FilterBar({
         ) : null}
         {filters}
         {view !== false || exportAction ? (
-          <div className="ml-auto flex items-center gap-2" data-testid={`${testId}-end`}>
+          <div className="ml-auto flex flex-wrap items-center gap-2" data-testid={`${testId}-end`}>
             {view !== false ? <ViewMenu data-testid={`${testId}-view`} {...view} /> : null}
             {exportAction}
           </div>

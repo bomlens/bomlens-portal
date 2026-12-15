@@ -11,7 +11,8 @@
         "offset": "offset",
         "max": 500
       },
-      "fixed": "order=desc&sort=priority"
+      "fixed": "order=desc&sort=priority",
+      "derived": ["kev_due=1"]
     },
     {
       "name": "project-components",

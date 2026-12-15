@@ -22,7 +22,10 @@ import { PageHeader } from "@/components/PageHeader";
 import { Alert, AlertDescription } from "@/components/primer/alert";
 import { StatusPill } from "@/components/primer/status-pill";
 import { Button } from "@/components/primer/Button";
+import { FilterField } from "@/components/primer/FilterField";
+import { ListPagination } from "@/components/primer/ListPagination";
 import { TableRowsSkeleton } from "@/components/primer/skeletons";
+import { TableFrame } from "@/components/primer/TableFrame";
 import { useAdminUsers } from "@/features/admin/api/useAdminUsers";
 import type { UserRole } from "@/features/admin/api/adminUsersApi";
 import { useToast } from "@/components/primer/toast";
@@ -240,15 +243,6 @@ export function AdminUsersPage() {
           <div className="flex items-center gap-2">
             <Button
               type="button"
-              variant="outline"
-              size="sm"
-              onClick={handleExport}
-              data-testid="admin-users-export"
-            >
-              {t("admin.users.export.action")}
-            </Button>
-            <Button
-              type="button"
               size="sm"
               onClick={() => setImportOpen(true)}
               data-testid="admin-users-import-open"
@@ -268,6 +262,29 @@ export function AdminUsersPage() {
         onRoleChange={setRoleFilter}
         active={activeFilter}
         onActiveChange={setActiveFilter}
+        onClearAll={() =>
+          setSearchParams(
+            (prev) => {
+              const out = new URLSearchParams(prev);
+              out.delete("role");
+              out.delete("active");
+              out.delete("page");
+              return out;
+            },
+            { replace: false },
+          )
+        }
+        exportAction={
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleExport}
+            data-testid="admin-users-export"
+          >
+            {t("admin.users.export.action")}
+          </Button>
+        }
       />
 
       {/*
@@ -276,12 +293,12 @@ export function AdminUsersPage() {
         harnesses wait on this attribute either way.
       */}
       <div
-        className="flex-1 overflow-y-auto"
+        className="flex-1 px-6 py-4"
         data-testid="admin-users-table"
         aria-busy={usersQuery.isLoading}
       >
         {usersQuery.isError ? (
-          <div className="px-6 py-4">
+          <div className="pb-4">
             <Alert variant="destructive" data-testid="admin-users-error">
               <AlertDescription>{t("admin.errors.unknown")}</AlertDescription>
             </Alert>
@@ -296,17 +313,18 @@ export function AdminUsersPage() {
             data-testid="admin-users-empty"
           />
         ) : (
+        <TableFrame maxHeight="70vh">
         <table className="w-full text-sm">
-          <thead className="sticky top-0 bg-card">
+          <thead>
             <tr className="border-b text-left text-xs font-semibold text-muted-foreground">
-              <th className="px-6 py-2">{t("admin.users.column.email")}</th>
+              <th className="px-4 py-2">{t("admin.users.column.email")}</th>
               <th className="px-3 py-2">{t("admin.users.column.full_name")}</th>
               <th className="px-3 py-2">{t("admin.users.column.role")}</th>
               <th className="px-3 py-2">{t("admin.users.column.active")}</th>
               <th className="px-3 py-2">
                 {t("admin.users.column.last_login_at")}
               </th>
-              <th className="py-2 pl-3 pr-6 text-right">
+              <th className="py-2 pl-3 pr-4 text-right">
                 {t("admin.users.column.team_count")}
               </th>
             </tr>
@@ -328,7 +346,7 @@ export function AdminUsersPage() {
                     data-role={deriveRole(u)}
                     data-active={u.is_active}
                     className={cn(
-                      "cursor-pointer border-b transition-colors duration-fast ease-out-soft hover:bg-accent/40 focus-within:bg-accent/40",
+                      "cursor-pointer border-b transition-colors duration-fast ease-out-soft last:border-b-0 hover:bg-muted/50 focus-within:bg-muted/50",
                     )}
                     style={{ height: "var(--table-row)" }}
                     tabIndex={0}
@@ -340,7 +358,7 @@ export function AdminUsersPage() {
                       }
                     }}
                   >
-                    <td className="truncate px-6 font-mono text-xs" title={u.email}>
+                    <td className="truncate px-4 font-mono text-xs" title={u.email}>
                       {u.email}
                     </td>
                     <td className="truncate px-3" title={u.full_name ?? undefined}>
@@ -367,7 +385,7 @@ export function AdminUsersPage() {
                       )}
                     </td>
                     <td
-                      className="pl-3 pr-6 text-right text-xs text-muted-foreground"
+                      className="pl-3 pr-4 text-right text-xs tabular-nums text-muted-foreground"
                       data-testid="admin-users-team-count"
                     >
                       {/* H-2: membership rollup from the list payload. */}
@@ -377,63 +395,49 @@ export function AdminUsersPage() {
                 ))}
           </tbody>
         </table>
+        </TableFrame>
         )}
+
+        {/* Paging directly under the table, as on every paged list; the
+            page size sits at its left. */}
+        <ListPagination
+          page={page}
+          totalPages={totalPages}
+          summary={t("admin.users.pagination.page_label", {
+            page,
+            total: totalPages,
+          })}
+          onPrevious={() => setPage(Math.max(1, page - 1))}
+          onNext={() => setPage(Math.min(totalPages, page + 1))}
+          previousLabel={t("admin.users.pagination.previous")}
+          nextLabel={t("admin.users.pagination.next")}
+          data-testid="admin-users-pagination"
+          previousTestId="admin-users-page-prev"
+          nextTestId="admin-users-page-next"
+          start={
+            <FilterField
+              label={t("admin.users.pagination.page_size_label")}
+              htmlFor="admin-users-page-size"
+            >
+              <Select
+                id="admin-users-page-size"
+                size="small"
+                data-testid="admin-users-page-size"
+                value={pageSize}
+                onChange={(e) => {
+                  setPageSize(Number(e.target.value) as PageSize);
+                }}
+              >
+                {PAGE_SIZE_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+              </Select>
+            </FilterField>
+          }
+        />
       </div>
-
-      <footer
-        className="flex shrink-0 items-center justify-between border-t bg-card px-6 py-2 text-xs"
-        data-testid="admin-users-pagination"
-      >
-        <div className="flex items-center gap-2">
-          <label
-            htmlFor="admin-users-page-size"
-            className="text-muted-foreground"
-          >
-            {t("admin.users.pagination.page_size_label")}
-          </label>
-          <Select
-            id="admin-users-page-size"
-            data-testid="admin-users-page-size"
-            value={pageSize}
-            onChange={(e) => {
-              setPageSize(Number(e.target.value) as PageSize);
-            }}
-          >
-            {PAGE_SIZE_OPTIONS.map((opt) => (
-              <option key={opt} value={opt}>
-                {opt}
-              </option>
-            ))}
-          </Select>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <span className="text-muted-foreground">
-            {t("admin.users.pagination.page_label", {
-              page,
-              total: totalPages,
-            })}
-          </span>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={page <= 1}
-            onClick={() => setPage(Math.max(1, page - 1))}
-            data-testid="admin-users-page-prev"
-          >
-            {t("admin.users.pagination.previous")}
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={page >= totalPages}
-            onClick={() => setPage(Math.min(totalPages, page + 1))}
-            data-testid="admin-users-page-next"
-          >
-            {t("admin.users.pagination.next")}
-          </Button>
-        </div>
-      </footer>
 
       <AdminUserDrawer
         open={openUserId !== null}

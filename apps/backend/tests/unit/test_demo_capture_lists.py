@@ -404,10 +404,18 @@ def test_every_list_pages_at_the_apis_own_maximum(openapi: dict[str, Any]) -> No
     assert wrong == []
 
 
-def test_the_project_list_derives_the_action_queue_filters() -> None:
-    """The three buckets the dashboard links to, and only on the project list."""
+def test_the_lists_derive_the_action_queue_filters() -> None:
+    """The buckets the dashboard and the Overview tab link to, and only those.
+
+    The project list holds the three dashboard buckets; a project's findings
+    list holds the KEV deadline set its Overview count opens. Both depend on
+    the clock, which no row carries.
+    """
     derived = {e.name: e.derived for e in ENTRIES if e.derived}
-    assert derived == {"projects": ("gate=blocked", "kev_due=1", "stale=1")}
+    assert derived == {
+        "projects": ("gate=blocked", "kev_due=1", "stale=1"),
+        "project-vulnerabilities": ("kev_due=1",),
+    }
 
 
 # ---------------------------------------------------------------------------

@@ -46,7 +46,7 @@ Organization (배포당 하나)
 ## Users 페이지
 
 <!-- docs-uat: id=users-list-api kind=api auth=admin url=/v1/admin/users expect=status:200 tier=nightly -->
-`/admin/users` 페이지는 배포 내 모든 계정을 역할 배지, 활성화 상태, 마지막 로그인 시간, 팀 멤버십 카운트와 함께 보여줍니다. 이메일·이름으로 검색하고 역할·상태로 필터링할 수 있습니다.
+`/admin/users` 페이지는 배포 내 모든 계정을 역할 배지, 활성화 상태, 마지막 로그인 시간, 팀 멤버십 카운트와 함께 보여줍니다. 이메일·이름으로 검색하고 역할·상태로 필터링할 수 있습니다. 적용된 필터는 바 아래에 칩으로 표시됩니다. **내보내기**는 필터 바 오른쪽 끝에 있고, 페이지 크기와 페이지 이동은 표 아래에 있습니다.
 
 ![Admin Users 페이지 — 검색·필터 툴바와 역할·상태 컬럼이 있는 사용자 표](/img/screenshots/admin-users-list.png)
 

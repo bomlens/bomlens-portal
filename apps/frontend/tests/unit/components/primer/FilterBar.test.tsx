@@ -166,4 +166,9 @@ describe("RowActions", () => {
     // Faded, not removed: the button is still in the tab order.
     expect(screen.getByRole("button", { name: "Open" })).not.toHaveAttribute("tabindex", "-1");
   });
+  it("wraps its row and its end group instead of overflowing a phone", () => {
+    render(<FilterBar search={{ value: "", onChange: () => {}, label: "Search" }} />);
+    expect(screen.getByTestId("filter-bar-row").className).toContain("flex-wrap");
+    expect(screen.getByTestId("filter-bar-end").className).toContain("flex-wrap");
+  });
 });

@@ -323,13 +323,13 @@ describe("ProjectListPage", () => {
     );
     for (const key of ["gate", "kev_due", "stale"]) {
       expect(
-        screen.getByTestId(`project-list-queue-filter-chip-${key}`),
+        screen.getByTestId(`project-list-filter-bar-applied-chip-${key}`),
       ).toBeInTheDocument();
     }
 
     // Removing a chip drops that filter from the next request only.
     await userEvent.click(
-      screen.getByTestId("project-list-queue-filter-remove-gate"),
+      screen.getByTestId("project-list-filter-bar-applied-remove-gate"),
     );
     await waitFor(() => {
       expect(mockedListProjects).toHaveBeenLastCalledWith(
@@ -341,11 +341,11 @@ describe("ProjectListPage", () => {
       );
     });
     expect(
-      screen.queryByTestId("project-list-queue-filter-chip-gate"),
+      screen.queryByTestId("project-list-filter-bar-applied-chip-gate"),
     ).toBeNull();
 
     await userEvent.click(
-      screen.getByTestId("project-list-queue-filter-clear"),
+      screen.getByTestId("project-list-filter-bar-applied-clear"),
     );
     await waitFor(() => {
       expect(mockedListProjects).toHaveBeenLastCalledWith(
@@ -356,7 +356,7 @@ describe("ProjectListPage", () => {
         }),
       );
     });
-    expect(screen.queryByTestId("project-list-queue-filters")).toBeNull();
+    expect(screen.queryByTestId("project-list-filter-bar-applied")).toBeNull();
   });
 
   it("ignores a queue filter value it does not know", async () => {
@@ -368,7 +368,9 @@ describe("ProjectListPage", () => {
     expect(mockedListProjects).toHaveBeenLastCalledWith(
       expect.objectContaining({ gate: undefined, stale: undefined }),
     );
-    expect(screen.queryByTestId("project-list-queue-filters")).toBeNull();
+    // The bar is there, so the absence is the chip row's.
+    expect(screen.getByTestId("project-list-filter-bar")).toBeInTheDocument();
+    expect(screen.queryByTestId("project-list-filter-bar-applied")).toBeNull();
   });
 
   it("says a queue filter matched nothing instead of inviting a first project", async () => {
@@ -418,7 +420,12 @@ describe("ProjectListPage", () => {
     await waitFor(() => {
       expect(screen.getByTestId("project-row-scan")).toBeInTheDocument();
     });
-    await userEvent.click(screen.getByTestId("project-row-scan"));
+    // A light action: an icon button named for its project, inside the
+    // row's hover-and-focus slot rather than an outlined button.
+    const scan = screen.getByTestId("project-row-scan");
+    expect(scan).toHaveAccessibleName(`Scan ${project("Alpha").name}`);
+    expect(scan.closest("[data-row-actions]")).not.toBeNull();
+    await userEvent.click(scan);
     await waitFor(() => {
       expect(screen.getByTestId("source-dialog-mock")).toBeInTheDocument();
     });
@@ -669,13 +676,13 @@ describe("ProjectListPage", () => {
     await userEvent.click(seg);
     await waitFor(() => {
       expect(
-        screen.getByTestId("project-list-active-filters"),
+        screen.getByTestId("project-list-filter-bar-applied-chip-severity"),
       ).toBeInTheDocument();
     });
     await userEvent.click(seg);
     await waitFor(() => {
       expect(
-        screen.queryByTestId("project-list-active-filters"),
+        screen.queryByTestId("project-list-filter-bar-applied-chip-severity"),
       ).not.toBeInTheDocument();
     });
   });
@@ -699,7 +706,7 @@ describe("ProjectListPage", () => {
     renderPage({ initialUrl: "/projects?severity=critical" });
     await waitFor(() => {
       expect(
-        screen.getByTestId("project-list-active-filters"),
+        screen.getByTestId("project-list-filter-bar-applied-chip-severity"),
       ).toBeInTheDocument();
     });
     // Only the project whose worst severity bucket is `critical` survives.
@@ -740,13 +747,13 @@ describe("ProjectListPage", () => {
     await userEvent.click(seg);
     await waitFor(() => {
       expect(
-        screen.getByTestId("project-list-active-filters"),
+        screen.getByTestId("project-list-filter-bar-applied-chip-license"),
       ).toBeInTheDocument();
     });
     await userEvent.click(seg);
     await waitFor(() => {
       expect(
-        screen.queryByTestId("project-list-active-filters"),
+        screen.queryByTestId("project-list-filter-bar-applied-chip-license"),
       ).not.toBeInTheDocument();
     });
   });

@@ -25,7 +25,14 @@
       "embedded": "Embedded"
     },
     "filter_team_label": "Team",
-    "filter_team_all": "All teams"
+    "filter_team_all": "All teams",
+    "label": "Filter projects",
+    "applied": {
+      "status": "Status: {{value}}",
+      "distribution": "Distribution: {{value}}",
+      "team": "Team: {{value}}",
+      "team_unnamed": "Selected team"
+    }
   },
   "list": {
     "distribution_toggle": "Distribution charts",
@@ -53,7 +60,8 @@
     "releases_abbrev": "Rel",
     "scans_abbrev": "Scn",
     "never_scanned": "Never scanned",
-    "scan_meta_aria": "Releases {{releases}} of {{scans}} scans, last {{when}}"
+    "scan_meta_aria": "Releases {{releases}} of {{scans}} scans, last {{when}}",
+    "trigger_scan_aria": "Scan {{name}}"
   },
   "status": {
     "queued": "Queued",

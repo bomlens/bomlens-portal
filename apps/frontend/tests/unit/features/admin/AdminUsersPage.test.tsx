@@ -198,6 +198,30 @@ describe("AdminUsersPage", () => {
     ).toBe("inactive");
   });
 
+  it("shows the filters in force as chips and clears them together", async () => {
+    mockedList.mockResolvedValue(listResponse([user("alice@example.com")]));
+    renderPage({ initialUrl: "/admin/users?active=inactive&role=developer" });
+    expect(
+      await screen.findByTestId("admin-users-filter-bar-applied-chip-role"),
+    ).toHaveTextContent("Role: Developer");
+    expect(
+      screen.getByTestId("admin-users-filter-bar-applied-chip-active"),
+    ).toHaveTextContent("Status: Inactive only");
+    // The export sits at the bar's right end, with View.
+    expect(screen.getByTestId("admin-users-filter-bar-end")).toContainElement(
+      screen.getByTestId("admin-users-export"),
+    );
+    await userEvent.click(
+      screen.getByTestId("admin-users-filter-bar-applied-clear"),
+    );
+    await waitFor(() => {
+      expect(mockedList.mock.calls.at(-1)?.[0]).toMatchObject({
+        role: null,
+        active: null,
+      });
+    });
+  });
+
   it("toggles the active filter and re-issues the list with active=true|false", async () => {
     mockedList.mockResolvedValue(listResponse([user("alice@example.com")]));
     renderPage();
@@ -244,5 +268,17 @@ describe("AdminUsersPage", () => {
     });
     expect(screen.getByTestId("admin-users-page-prev")).toBeDisabled();
     expect(screen.getByTestId("admin-users-page-next")).toBeDisabled();
+  });
+
+  it("keeps a wide table inside a sideways-scrolling frame (390 px gate)", async () => {
+    mockedList.mockResolvedValue(listResponse([user("alice@example.com")]));
+    renderPage();
+    const row = await screen.findByTestId("admin-users-row");
+    const frame = row.closest("table")?.parentElement;
+    expect(frame?.className).toContain("overflow-auto");
+    expect(frame?.className).not.toContain("overflow-x-clip");
+    expect(screen.getByTestId("admin-users-pagination").className).toContain(
+      "flex-wrap",
+    );
   });
 });

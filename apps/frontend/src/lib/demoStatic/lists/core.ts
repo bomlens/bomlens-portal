@@ -204,3 +204,19 @@ export function onlyParams(query: Query, known: readonly string[]): void {
       throw new Unsupported(`unsupported parameter ${key}`);
   }
 }
+
+/**
+ * The ids the server returned for one derived filter, as the capture stored
+ * them next to the full list (`static_demo_derived`, FORMAT.md). Such a
+ * filter is decided from things no row carries (the latest succeeded scan,
+ * the team's licence policy, the clock), so the browser reads the server's
+ * answer instead of recomputing it. A bundle without it cannot answer the
+ * filter.
+ */
+export function derivedIds(full: Row, filter: string): Set<string> {
+  const derived = full.static_demo_derived as
+    Record<string, unknown> | undefined;
+  const ids = derived?.[filter];
+  if (!Array.isArray(ids)) throw new Unsupported(filter);
+  return new Set(ids as string[]);
+}

@@ -8,7 +8,9 @@ import {
   Unsupported,
   byInstant,
   byNumber,
+  boolParam,
   byText,
+  derivedIds,
   enumParam,
   ilikeContains,
   intParam,
@@ -31,6 +33,23 @@ const STATUSES = [
   "suppressed",
 ];
 const LICENSE_CATEGORIES = ["unknown", "allowed", "conditional", "forbidden"];
+const SEGMENTS = ["fix_available", "no_fix", "kev", "critical_high"] as const;
+type Segment = (typeof SEGMENTS)[number];
+
+/** `_segment_where`: the predicate one segment adds. */
+function inSegment(row: Row, segment: Segment): boolean {
+  switch (segment) {
+    case "fix_available":
+      return row.fixed_version != null;
+    case "no_fix":
+      return row.fixed_version == null;
+    case "kev":
+      return row.kev === true;
+    case "critical_high":
+      return row.severity === "critical" || row.severity === "high";
+  }
+}
+
 const SORTS = [
   "severity",
   "cvss",
@@ -135,6 +154,11 @@ function sortKeys(sort: (typeof SORTS)[number], desc: boolean): SortKey[] {
 }
 
 function answer(full: Row, query: Query, ctx: ListContext): Row {
+  // A bundle captured before the list counted its segments holds no
+  // `segment_counts`; the server it was captured from sent none, so neither
+  // does this.
+  const counted = (counts: Row | undefined): Row =>
+    full.segment_counts === undefined ? {} : { segment_counts: counts };
   onlyParams(query, [
     "limit",
     "offset",
@@ -146,6 +170,8 @@ function answer(full: Row, query: Query, ctx: ListContext): Row {
     "reachable",
     "sla",
     "assignee",
+    "segment",
+    "kev_due",
     "sort",
     "order",
   ]);
@@ -166,6 +192,8 @@ function answer(full: Row, query: Query, ctx: ListContext): Row {
     "unassigned",
     "inactive",
   ]);
+  const segment = enumParam(query, "segment", SEGMENTS);
+  const kevDue = boolParam(query, "kev_due") ?? false;
   const sort = enumParam(query, "sort", SORTS) ?? "severity";
   const order = enumParam(query, "order", ["asc", "desc"]) ?? "desc";
 
@@ -175,10 +203,14 @@ function answer(full: Row, query: Query, ctx: ListContext): Row {
     limit,
     offset,
     severity_distribution: {},
+    ...counted({ all: 0, ...Object.fromEntries(SEGMENTS.map((s) => [s, 0])) }),
   };
   const all = (full.items as Row[]) ?? [];
   // No succeeded scan: the server returns before reading any filter.
-  if (all.length === 0) return empty;
+  // Its counts are the full list's own: empty without a scan, zeros for a
+  // scan that found nothing.
+  if (all.length === 0)
+    return { ...empty, ...counted(full.segment_counts as Row | undefined) };
   const severity = cleaned(query, "severity", SEVERITIES);
   if (severity?.length === 0) return empty;
   const status = cleaned(query, "status", STATUSES);
@@ -222,6 +254,18 @@ function answer(full: Row, query: Query, ctx: ListContext): Row {
   if (assignee === "inactive")
     rows = rows.filter((r) => r.assignee_is_active === false);
   if (sla) rows = rows.filter((r) => r.sla_status === sla);
+  if (kevDue) {
+    // Open KEV findings due by the end of the window: decided by the clock,
+    // so the capture stored the server's ids (`derived` in lists.json).
+    const ids = derivedIds(full, "kev_due=1");
+    rows = rows.filter((r) => ids.has(r.id as string));
+  }
+  // Counted over every filter above, the segment itself excepted.
+  const segmentCounts: Record<string, number> = { all: rows.length };
+  for (const s of SEGMENTS) {
+    segmentCounts[s] = rows.filter((r) => inSegment(r, s)).length;
+  }
+  if (segment) rows = rows.filter((r) => inSegment(r, segment));
 
   const sorted = sortRows(rows, [
     ...sortKeys(sort, order === "desc"),
@@ -235,6 +279,7 @@ function answer(full: Row, query: Query, ctx: ListContext): Row {
     offset,
     // Over the whole snapshot, whatever the filters (the service's own note).
     severity_distribution: full.severity_distribution,
+    ...counted(segmentCounts),
   };
 }
 

@@ -230,6 +230,9 @@ export function TrendsPanel() {
         sparkline={trends.points.map((point) => point.kev_open)}
         source={source}
         timeWindow={timeWindow}
+        // No list holds the portfolio's open KEV findings; the projects with
+        // KEV work due are where it is read and acted on.
+        to="/projects?kev_due=1"
         data-testid="trend-kev"
       />
       <SummaryMetricRow

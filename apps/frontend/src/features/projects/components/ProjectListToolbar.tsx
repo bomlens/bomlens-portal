@@ -3,7 +3,9 @@
 import { Select } from "@primer/react";
 import { useTranslation } from "react-i18next";
 
-import { Input } from "@/components/primer/Input";
+import type { AppliedFilter } from "@/components/primer/AppliedFilterChips";
+import { FilterBar } from "@/components/primer/FilterBar";
+import { FilterField } from "@/components/primer/FilterField";
 import {
   DISTRIBUTION_MODELS,
   UNSET_DISTRIBUTION_MODEL,
@@ -11,20 +13,14 @@ import {
 import { cn } from "@/lib/utils";
 
 /**
- * ProjectListToolbar — Phase 2 PR #9 task 2.11.
- *
- * Inline filter row above the virtualized list (CLAUDE.md "디자인 시스템" —
- * filters appear inline at the top of lists, no modal filter dialogs). The
- * toolbar is purely controlled: it exposes the current filter values and
- * dispatches change events upward; the parent owns all filter state.
+ * ProjectListToolbar: the filter bar above the project list (design-system
+ * principle 12): the search, then Sort, Status, Distribution and, when the
+ * page spans several teams, Group, each with a visible label on one
+ * baseline; the View menu at the right; and under the row every filter in
+ * force as a removable chip, the dashboard's queue filters included. The
+ * toolbar is controlled: the parent owns the filter state and builds the
+ * chips.
  */
-
-/**
- * The field labels are visible from `xl`. Below it they stay as the accessible
- * name only, and each "all" option names its field ("All statuses"), so the
- * row is one line at 1024 px instead of three.
- */
-const LABEL = "sr-only whitespace-nowrap text-xs font-medium text-muted-foreground xl:not-sr-only";
 
 export type ProjectStatusFilter =
   | "all"
@@ -68,6 +64,9 @@ export interface ProjectListToolbarProps {
   /** Null means no filter, which keeps every team's projects in. */
   team: string | null;
   onTeamChange: (value: string | null) => void;
+  /** The filters in force, as chips under the bar. */
+  applied: readonly AppliedFilter[];
+  onClearAll: () => void;
   className?: string;
 }
 
@@ -83,139 +82,125 @@ export function ProjectListToolbar({
   teamOptions,
   team,
   onTeamChange,
+  applied,
+  onClearAll,
   className,
 }: ProjectListToolbarProps) {
   const { t } = useTranslation("projects");
   return (
     <div
-      className={cn(
-        // W11-B polish — Vercel-style horizontal toolbar: bg shifts to the
-        // off-white canvas so the surrounding white cards visually pop, and
-        // the inner spacing standardises on the 12 / 16 / 24 px scale (gap-3,
-        // px-6, py-3). Inputs get `shadow-sm` so the row reads as raised.
-        "flex flex-col gap-3 border-b bg-background px-6 py-3 md:flex-row md:flex-wrap md:items-center md:gap-x-3 md:gap-y-2",
-        className,
-      )}
+      className={cn("border-b bg-background px-6 py-3", className)}
       data-testid="project-list-toolbar"
     >
-      <div className="min-w-[14rem] flex-1">
-        <label htmlFor="project-search" className="sr-only">
-          {t("toolbar.search_placeholder")}
-        </label>
-        <Input
-          id="project-search"
-          type="search"
-          value={query}
-          onChange={(event) => onQueryChange(event.target.value)}
-          placeholder={t("toolbar.search_placeholder")}
-          data-testid="project-search"
-          className="h-8 shadow-sm"
-        />
-      </div>
+      <FilterBar
+        label={t("toolbar.label")}
+        data-testid="project-list-filter-bar"
+        search={{
+          value: query,
+          onChange: onQueryChange,
+          label: t("toolbar.search_placeholder"),
+          "data-testid": "project-search",
+        }}
+        filters={
+          <>
+            <FilterField label={t("toolbar.sort_label")} htmlFor="project-sort">
+              <Select
+                id="project-sort"
+                size="small"
+                value={sort}
+                onChange={(event) =>
+                  onSortChange(event.target.value as ProjectSortKey)
+                }
+                data-testid="project-sort"
+              >
+                {SORT_OPTIONS.map((key) => (
+                  <option key={key} value={key}>
+                    {t(`toolbar.sort_by_${key}`)}
+                  </option>
+                ))}
+              </Select>
+            </FilterField>
 
-      <div className="flex shrink-0 items-center gap-2">
-        <label
-          htmlFor="project-sort"
-          className={LABEL}
-        >
-          {t("toolbar.sort_label")}
-        </label>
-        <Select
-          id="project-sort"
-          value={sort}
-          onChange={(event) =>
-            onSortChange(event.target.value as ProjectSortKey)
-          }
-          data-testid="project-sort"
-        >
-          {SORT_OPTIONS.map((key) => (
-            <option key={key} value={key}>
-              {t(`toolbar.sort_by_${key}`)}
-            </option>
-          ))}
-        </Select>
-      </div>
+            <FilterField
+              label={t("toolbar.filter_status_label")}
+              htmlFor="project-status-filter"
+            >
+              <Select
+                id="project-status-filter"
+                size="small"
+                value={status}
+                onChange={(event) =>
+                  onStatusChange(event.target.value as ProjectStatusFilter)
+                }
+                data-testid="project-status-filter"
+              >
+                {STATUS_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt === "all"
+                      ? t("toolbar.filter_status_all_option")
+                      : t(`status.${opt}`)}
+                  </option>
+                ))}
+              </Select>
+            </FilterField>
 
-      <div className="flex shrink-0 items-center gap-2">
-        <label
-          htmlFor="project-status-filter"
-          className={LABEL}
-        >
-          {t("toolbar.filter_status_label")}
-        </label>
-        <Select
-          id="project-status-filter"
-          value={status}
-          onChange={(event) =>
-            onStatusChange(event.target.value as ProjectStatusFilter)
-          }
-          data-testid="project-status-filter"
-        >
-          {STATUS_OPTIONS.map((opt) => (
-            <option key={opt} value={opt}>
-              {opt === "all"
-                ? t("toolbar.filter_status_all_option")
-                : t(`status.${opt}`)}
-            </option>
-          ))}
-        </Select>
-      </div>
+            <FilterField
+              label={t("toolbar.filter_distribution_label")}
+              htmlFor="project-distribution-filter"
+            >
+              <Select
+                id="project-distribution-filter"
+                size="small"
+                value={distribution ?? ""}
+                onChange={(event) =>
+                  // Empty back to null rather than an empty string: the two
+                  // mean the same thing to the server, but null is what the
+                  // URL and the query key read as "no filter", and mixing them
+                  // would make two cache entries for one view.
+                  onDistributionChange(event.target.value || null)
+                }
+                data-testid="project-distribution-filter"
+              >
+                <option value="">
+                  {t("toolbar.filter_distribution_all_option")}
+                </option>
+                {DISTRIBUTION_MODELS.map((model) => (
+                  <option key={model} value={model}>
+                    {t(`toolbar.filter_distribution_option.${model}`)}
+                  </option>
+                ))}
+                <option value={UNSET_DISTRIBUTION_MODEL}>
+                  {t("toolbar.filter_distribution_unset")}
+                </option>
+              </Select>
+            </FilterField>
 
-      <div className="flex shrink-0 items-center gap-2">
-        <label
-          htmlFor="project-distribution-filter"
-          className={LABEL}
-        >
-          {t("toolbar.filter_distribution_label")}
-        </label>
-        <Select
-          id="project-distribution-filter"
-          value={distribution ?? ""}
-          onChange={(event) =>
-            // Empty back to null rather than an empty string: the two mean the
-            // same thing to the server, but null is what the URL and the query
-            // key read as "no filter", and mixing them would make two cache
-            // entries for one view.
-            onDistributionChange(event.target.value || null)
-          }
-          data-testid="project-distribution-filter"
-        >
-          <option value="">{t("toolbar.filter_distribution_all_option")}</option>
-          {DISTRIBUTION_MODELS.map((model) => (
-            <option key={model} value={model}>
-              {t(`toolbar.filter_distribution_option.${model}`)}
-            </option>
-          ))}
-          <option value={UNSET_DISTRIBUTION_MODEL}>
-            {t("toolbar.filter_distribution_unset")}
-          </option>
-        </Select>
-      </div>
-
-      {teamOptions.length > 1 ? (
-        <div className="flex shrink-0 items-center gap-2">
-          <label
-            htmlFor="project-team-filter"
-            className={LABEL}
-          >
-            {t("toolbar.filter_team_label")}
-          </label>
-          <Select
-            id="project-team-filter"
-            value={team ?? ""}
-            onChange={(event) => onTeamChange(event.target.value || null)}
-            data-testid="project-team-filter"
-          >
-            <option value="">{t("toolbar.filter_team_all")}</option>
-            {teamOptions.map((opt) => (
-              <option key={opt.id} value={opt.id}>
-                {opt.name}
-              </option>
-            ))}
-          </Select>
-        </div>
-      ) : null}
-
+            {teamOptions.length > 1 ? (
+              <FilterField
+                label={t("toolbar.filter_team_label")}
+                htmlFor="project-team-filter"
+              >
+                <Select
+                  id="project-team-filter"
+                  size="small"
+                  value={team ?? ""}
+                  onChange={(event) => onTeamChange(event.target.value || null)}
+                  data-testid="project-team-filter"
+                >
+                  <option value="">{t("toolbar.filter_team_all")}</option>
+                  {teamOptions.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.name}
+                    </option>
+                  ))}
+                </Select>
+              </FilterField>
+            ) : null}
+          </>
+        }
+        applied={applied}
+        onClearAll={onClearAll}
+      />
     </div>
   );
 }

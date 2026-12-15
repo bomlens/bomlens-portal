@@ -43,6 +43,7 @@ vi.mock("@/features/projects/api/vulnerabilitiesApi", async () => {
     // the vocabulary mirror; the mock must re-export it (contract-tested
     // against the backend in tests/unit/contracts/catalogMirrors.test.ts).
     SLA_STATUS_VALUES: ["overdue", "imminent", "ok"],
+    VULN_SEGMENT_VALUES: ["fix_available", "no_fix", "kev", "critical_high"],
   };
 });
 
@@ -291,10 +292,8 @@ describe("VulnerabilitiesTab", () => {
     });
   });
 
-  // W4-B #19 — the severity / license MultiSelect drops are gone from the
-  // toolbar. Severity now arrives via the Overview chart deep-link
-  // (`?severity=critical`) and is surfaced as an ActiveFilterChips chip; the
-  // user clears it from there.
+  // DA-3: every filter in force shows as a removable chip under the bar,
+  // a deep-linked one included.
   it("hydrating ?severity=critical surfaces a removable chip and forwards the wire filter", async () => {
     mockedList.mockResolvedValue(listResponse([vuln("CVE-2024-1111")]));
     renderTab(["/projects/proj-1?severity=critical"]);
@@ -305,12 +304,17 @@ describe("VulnerabilitiesTab", () => {
       "proj-1",
       expect.objectContaining({ severity: ["critical"], offset: 0 }),
     );
-    const chip = await screen.findByTestId("active-filter-chip");
-    expect(chip.getAttribute("data-facet")).toBe("severity");
-    expect(chip.getAttribute("data-value")).toBe("critical");
+    const chip = await screen.findByTestId(
+      "vulnerabilities-filter-bar-applied-chip-severity-critical",
+    );
+    expect(chip).toHaveTextContent("Severity: Critical");
 
     mockedList.mockClear();
-    await userEvent.click(screen.getByTestId("active-filter-chip-clear"));
+    await userEvent.click(
+      screen.getByTestId(
+        "vulnerabilities-filter-bar-applied-remove-severity-critical",
+      ),
+    );
     await waitFor(() => {
       expect(mockedList).toHaveBeenCalledWith(
         "proj-1",
@@ -1142,10 +1146,9 @@ describe("VulnerabilitiesTab", () => {
 
   // (License-cell tests removed — the column was dropped from the row in the
   // user-test follow-up. The drawer still surfaces SPDX + category; the
-  // `?license_category=` filter + ActiveFilterChips flow is covered below.)
+  // `?license_category=` filter and its applied chip are covered below.)
 
-  // W4-B #19 — license MultiSelect dropped from toolbar; arrives via the
-  // Overview chart deep-link and is surfaced via ActiveFilterChips.
+  // A deep-linked licence filter mounts its dropdown and shows as a chip.
   it("hydrating ?license_category=forbidden surfaces a removable chip", async () => {
     mockedList.mockResolvedValue(listResponse([vuln("CVE-2024-1111")]));
     renderTab(["/projects/proj-1?license_category=forbidden"]);
@@ -1159,9 +1162,14 @@ describe("VulnerabilitiesTab", () => {
         offset: 0,
       }),
     );
-    const chip = await screen.findByTestId("active-filter-chip");
-    expect(chip.getAttribute("data-facet")).toBe("license_category");
-    expect(chip.getAttribute("data-value")).toBe("forbidden");
+    expect(
+      await screen.findByTestId(
+        "vulnerabilities-filter-bar-applied-chip-license_category-forbidden",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId("vulnerabilities-license-category-facet"),
+    ).toBeInTheDocument();
   });
 
   it("hydrates the license filter from ?license_category=forbidden,allowed", async () => {
@@ -1312,14 +1320,16 @@ describe("VulnerabilitiesTab", () => {
   // (License-column row test removed — the column was dropped from the row
   // in the user-test follow-up.)
 
-  it("does not render an ActiveFilterChips row when neither facet is active", async () => {
+  it("does not render an applied filter row when no filter is active", async () => {
     mockedList.mockResolvedValueOnce(listResponse([vuln("CVE-2024-1111")]));
     renderTab();
     await waitFor(() => {
       expect(screen.getAllByTestId("vulnerability-row")).toHaveLength(1);
     });
+    // The bar itself is there, so the absence below is the chip row's.
+    expect(screen.getByTestId("vulnerabilities-filter-bar")).toBeInTheDocument();
     expect(
-      screen.queryByTestId("active-filter-chips"),
+      screen.queryByTestId("vulnerabilities-filter-bar-applied"),
     ).not.toBeInTheDocument();
   });
 
@@ -1339,9 +1349,11 @@ describe("VulnerabilitiesTab", () => {
       screen.getByTestId("vulnerabilities-bulk-action-bar"),
     ).toBeInTheDocument();
 
-    // W4-B #19 — removing a severity filter via the chips row mutates the
-    // severity state which (per the filter-change effect) drops the selection.
-    await userEvent.click(screen.getByTestId("active-filter-chip-clear"));
+    // Removing a filter from the applied chips changes the row set, which
+    // drops the selection.
+    await userEvent.click(
+      screen.getByTestId("vulnerabilities-filter-bar-applied-remove-severity-high"),
+    );
     await waitFor(() => {
       expect(
         screen.queryByTestId("vulnerabilities-bulk-action-bar"),
@@ -1355,37 +1367,189 @@ describe("VulnerabilitiesTab", () => {
   // the columns picker toggles per-column visibility on the table.
   // -------------------------------------------------------------------------
 
-  it("opening the +Add filter dropdown mounts the severity inline facet", async () => {
+  it("the Severity dropdown is always in the bar and filters the list", async () => {
     window.localStorage.clear();
     mockedList.mockResolvedValue(listResponse([vuln("CVE-2024-9999")]));
     renderTab();
     await waitFor(() => {
       expect(screen.getByTestId("vulnerability-row")).toBeInTheDocument();
     });
-    // Facet is not visible by default — severity has no URL value.
-    expect(
-      screen.queryByTestId("vulnerabilities-severity-facet"),
-    ).not.toBeInTheDocument();
-
-    await userEvent.click(
-      screen.getByTestId("vulnerabilities-more-filters-trigger"),
-    );
-    const severityOption = await waitFor(() =>
-      screen.getByTestId(
-        "vulnerabilities-more-filters-trigger-option-severity",
-      ),
-    );
-    await userEvent.click(severityOption);
-
-    await waitFor(() => {
-      expect(
-        screen.getByTestId("vulnerabilities-severity-facet"),
-      ).toBeInTheDocument();
-    });
-    // The MultiSelect itself is present so the user can pick severities.
-    expect(
+    // Labelled by a visible label, not only an aria-label.
+    expect(screen.getByLabelText("Severity")).toBe(
       screen.getByTestId("vulnerabilities-severity-filter"),
-    ).toBeInTheDocument();
+    );
+    mockedList.mockClear();
+    await userEvent.click(screen.getByTestId("vulnerabilities-severity-filter"));
+    const options = await screen.findAllByTestId(
+      "vulnerabilities-severity-filter-option",
+    );
+    const critical = options.find(
+      (o) => o.getAttribute("data-value") === "critical",
+    );
+    await userEvent.click(critical!);
+    await waitFor(() => {
+      expect(mockedList).toHaveBeenCalledWith(
+        "proj-1",
+        expect.objectContaining({ severity: ["critical"], offset: 0 }),
+      );
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // DA-3: segment strip, KEV deadline filter, labelled dropdowns, row actions
+  // -------------------------------------------------------------------------
+
+  it("draws the segment strip with the counts the list returns", async () => {
+    mockedList.mockResolvedValue({
+      ...listResponse([vuln("CVE-2024-1111")]),
+      segment_counts: {
+        all: 4,
+        fix_available: 2,
+        no_fix: 2,
+        kev: 0,
+        critical_high: 3,
+      },
+    });
+    renderTab();
+    const fix = await screen.findByTestId("vulnerabilities-segment-fix_available");
+    await waitFor(() => expect(fix).toHaveAttribute("data-count", "2"));
+    expect(screen.getByTestId("vulnerabilities-segment-all")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    // A zero opens nothing, so it cannot be chosen.
+    expect(screen.getByTestId("vulnerabilities-segment-kev")).toBeDisabled();
+
+    mockedList.mockClear();
+    await userEvent.click(fix);
+    await waitFor(() => {
+      expect(mockedList).toHaveBeenCalledWith(
+        "proj-1",
+        expect.objectContaining({ segment: "fix_available", offset: 0 }),
+      );
+    });
+    expect(fix).toHaveAttribute("aria-pressed", "true");
+
+    mockedList.mockClear();
+    await userEvent.click(screen.getByTestId("vulnerabilities-segment-all"));
+    await waitFor(() => {
+      expect(mockedList).toHaveBeenCalledWith(
+        "proj-1",
+        expect.objectContaining({ segment: undefined }),
+      );
+    });
+  });
+
+  it("hydrates ?segment= and drops a token the server does not know", async () => {
+    mockedList.mockResolvedValue(listResponse([vuln("CVE-2024-1111")]));
+    renderTab(["/projects/proj-1?segment=critical_high"]);
+    await waitFor(() => {
+      expect(mockedList).toHaveBeenCalledWith(
+        "proj-1",
+        expect.objectContaining({ segment: "critical_high" }),
+      );
+    });
+
+    mockedList.mockClear();
+    renderTab(["/projects/proj-1?segment=everything"]);
+    await waitFor(() => {
+      expect(mockedList).toHaveBeenCalledWith(
+        "proj-1",
+        expect.objectContaining({ segment: undefined }),
+      );
+    });
+  });
+
+  it("opens the KEV deadline rows from ?kev_due=1 and lets the chip clear them", async () => {
+    mockedList.mockResolvedValue(listResponse([vuln("CVE-2024-1111")]));
+    renderTab(["/projects/proj-1?kev_due=1"]);
+    await waitFor(() => {
+      expect(mockedList).toHaveBeenCalledWith(
+        "proj-1",
+        expect.objectContaining({ kev_due: true, offset: 0 }),
+      );
+    });
+    const chip = await screen.findByTestId(
+      "vulnerabilities-filter-bar-applied-chip-kev_due",
+    );
+    expect(chip).toHaveTextContent("KEV deadline");
+
+    mockedList.mockClear();
+    await userEvent.click(
+      screen.getByTestId("vulnerabilities-filter-bar-applied-remove-kev_due"),
+    );
+    await waitFor(() => {
+      expect(mockedList).toHaveBeenCalledWith(
+        "proj-1",
+        expect.objectContaining({ kev_due: undefined }),
+      );
+    });
+    expect(
+      screen.queryByTestId("vulnerabilities-filter-bar-applied-chip-kev_due"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("leaves the segment counts out while the VEX filter narrows in the browser", async () => {
+    mockedList.mockResolvedValue({
+      ...listResponse([vuln("CVE-2024-1111")]),
+      segment_counts: { all: 1, fix_available: 1, no_fix: 0, kev: 0, critical_high: 1 },
+    });
+    renderTab(["/projects/proj-1?vex_suppressed=1"]);
+    const all = await screen.findByTestId("vulnerabilities-segment-all");
+    expect(all).not.toHaveAttribute("data-count");
+  });
+
+  it("gives every dropdown in the bar a visible label", async () => {
+    mockedList.mockResolvedValue(listResponse([vuln("CVE-2024-1111")]));
+    const { container } = renderTab([
+      "/projects/proj-1?reachable=true&sla=ok&assignee=me&license_category=allowed",
+    ]);
+    await screen.findByTestId("vulnerability-row");
+    for (const id of [
+      "vulnerabilities-status-filter",
+      "vulnerabilities-severity-filter",
+      "vulnerabilities-sort-select",
+      "vulnerabilities-reachable-filter",
+      "vulnerabilities-sla-filter",
+      "vulnerabilities-assignee-filter",
+      "vulnerabilities-license-category-filter",
+    ]) {
+      const label = container.querySelector(`label[for="${id}"]`);
+      expect(label, `${id} has no <label for>`).not.toBeNull();
+      expect(label?.textContent?.trim().length).toBeGreaterThan(0);
+    }
+  });
+
+  it("clear all removes every applied filter at once", async () => {
+    mockedList.mockResolvedValue(listResponse([vuln("CVE-2024-1111")]));
+    renderTab(["/projects/proj-1?severity=high&status=new&kev_due=1"]);
+    await screen.findByTestId("vulnerabilities-filter-bar-applied");
+    mockedList.mockClear();
+    await userEvent.click(
+      screen.getByTestId("vulnerabilities-filter-bar-applied-clear"),
+    );
+    await waitFor(() => {
+      expect(mockedList).toHaveBeenCalledWith(
+        "proj-1",
+        expect.objectContaining({
+          severity: undefined,
+          status: undefined,
+          kev_due: undefined,
+        }),
+      );
+    });
+    expect(
+      screen.queryByTestId("vulnerabilities-filter-bar-applied"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("puts a light copy action in each row that does not open the drawer", async () => {
+    mockedList.mockResolvedValue(listResponse([vuln("CVE-2024-1111")]));
+    renderTab();
+    const copy = await screen.findByTestId("vulnerability-row-copy-cve");
+    expect(copy.closest("[data-row-actions]")).not.toBeNull();
+    await userEvent.click(copy);
+    expect(mockedGet).not.toHaveBeenCalled();
   });
 
   it("hiding the EPSS column via the ColumnsPicker drops the EPSS cell", async () => {
@@ -1401,10 +1565,10 @@ describe("VulnerabilitiesTab", () => {
     ).toBeInTheDocument();
 
     await userEvent.click(
-      screen.getByTestId("vulnerabilities-columns-picker-trigger"),
+      screen.getByTestId("vulnerabilities-filter-bar-view-trigger"),
     );
     const epssOption = await waitFor(() =>
-      screen.getByTestId("vulnerabilities-columns-picker-option-epss"),
+      screen.getByTestId("vulnerabilities-filter-bar-view-column-epss"),
     );
     await userEvent.click(epssOption);
 
@@ -1492,10 +1656,10 @@ describe("VulnerabilitiesTab", () => {
     });
 
     await userEvent.click(
-      screen.getByTestId("vulnerabilities-columns-picker-trigger"),
+      screen.getByTestId("vulnerabilities-filter-bar-view-trigger"),
     );
     const titleOption = await waitFor(() =>
-      screen.getByTestId("vulnerabilities-columns-picker-option-title"),
+      screen.getByTestId("vulnerabilities-filter-bar-view-column-title"),
     );
     await userEvent.click(titleOption);
 

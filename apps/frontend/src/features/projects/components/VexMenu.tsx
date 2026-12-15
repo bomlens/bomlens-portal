@@ -64,6 +64,7 @@ export function VexMenu({
         ) : (
           <ActionMenu.Button
             trailingAction={ChevronDownIcon}
+            size="small"
             data-testid="vex-menu-trigger"
           >
             {t("vulnerabilities.vex.filter_label")}

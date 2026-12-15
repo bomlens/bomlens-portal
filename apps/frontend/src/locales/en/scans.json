@@ -39,7 +39,8 @@
     },
     "empty_all": "No scans yet",
     "empty_all_hint": "A scan starts from a project. Open one and press Scan.",
-    "empty_all_cta": "Open projects"
+    "empty_all_cta": "Open projects",
+    "filter_label": "Filter scans"
   },
   "progress": {
     "title": "Scan in progress",

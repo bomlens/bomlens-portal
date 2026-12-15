@@ -124,6 +124,7 @@ async def _seed_finding(
     reachability_source: str | None = None,
     reachability_analyzed_at: datetime | None = None,
     first_detected_at: datetime | None = None,
+    fixed_version: str | None = None,
 ) -> uuid.UUID:
     """Insert one component_version + vulnerability + finding tied to scan_id.
 
@@ -189,6 +190,7 @@ async def _seed_finding(
             # X1 SLA — None simulates a pre-0041 legacy row (API falls back to
             # created_at); an explicit value backdates the SLA clock.
             first_detected_at=first_detected_at,
+            fixed_version=fixed_version,
         )
         session.add(finding)
         await session.commit()
@@ -1612,3 +1614,191 @@ async def test_export_csv_ignores_paging_parameters(client) -> None:
     )
     assert paged.status_code == 200
     assert "critical" in paged.content.decode("utf-8-sig")
+
+
+# ---------------------------------------------------------------------------
+# Segment strip and the KEV deadline filter (design alignment DA-3)
+# ---------------------------------------------------------------------------
+
+
+async def _seed_segment_mix(client: AsyncClient, scan_id: uuid.UUID) -> dict[str, uuid.UUID]:
+    """Four findings that each land in a different set of segments."""
+    return {
+        "crit_kev_fix": await _seed_finding(
+            client,
+            scan_id=scan_id,
+            severity="critical",
+            kev=True,
+            kev_due_date=date(2026, 1, 1),
+            fixed_version="2.0.0",
+        ),
+        "high_nofix": await _seed_finding(client, scan_id=scan_id, severity="high"),
+        "medium_fix": await _seed_finding(
+            client, scan_id=scan_id, severity="medium", fixed_version="1.2.3"
+        ),
+        "low_kev_nofix": await _seed_finding(
+            client, scan_id=scan_id, severity="low", kev=True, kev_due_date=date(2099, 1, 1)
+        ),
+    }
+
+
+async def test_list_segment_counts_count_each_segment(client) -> None:
+    _, team, user = await _seed_team_with_user(client)
+    project_id, scan_id = await _seed_scanned_project(client, team_id=team.id)
+    await _seed_segment_mix(client, scan_id)
+
+    response = await client.get(
+        f"/v1/projects/{project_id}/vulnerabilities", headers=_bearer_for(user)
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["segment_counts"] == {
+        "all": 4,
+        "fix_available": 2,
+        "no_fix": 2,
+        "kev": 2,
+        "critical_high": 2,
+    }
+    assert body["total"] == 4
+
+
+@pytest.mark.parametrize(
+    ("segment", "expected"),
+    [
+        ("fix_available", {"crit_kev_fix", "medium_fix"}),
+        ("no_fix", {"high_nofix", "low_kev_nofix"}),
+        ("kev", {"crit_kev_fix", "low_kev_nofix"}),
+        ("critical_high", {"crit_kev_fix", "high_nofix"}),
+    ],
+)
+async def test_list_segment_keeps_the_rows_its_count_counts(
+    client, segment: str, expected: set[str]
+) -> None:
+    _, team, user = await _seed_team_with_user(client)
+    project_id, scan_id = await _seed_scanned_project(client, team_id=team.id)
+    ids = await _seed_segment_mix(client, scan_id)
+
+    response = await client.get(
+        f"/v1/projects/{project_id}/vulnerabilities",
+        headers=_bearer_for(user),
+        params={"segment": segment},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    returned = {item["id"] for item in body["items"]}
+    assert returned == {str(ids[name]) for name in expected}
+    # The chip's number is the size of the set it opens, and the counts do
+    # not move when a segment is chosen.
+    assert body["total"] == body["segment_counts"][segment] == len(expected)
+    assert body["segment_counts"]["all"] == 4
+
+
+async def test_list_segment_counts_follow_the_other_filters(client) -> None:
+    _, team, user = await _seed_team_with_user(client)
+    project_id, scan_id = await _seed_scanned_project(client, team_id=team.id)
+    await _seed_segment_mix(client, scan_id)
+
+    response = await client.get(
+        f"/v1/projects/{project_id}/vulnerabilities",
+        headers=_bearer_for(user),
+        params={"severity": ["critical", "medium"]},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["segment_counts"] == {
+        "all": 2,
+        "fix_available": 2,
+        "no_fix": 0,
+        "kev": 1,
+        "critical_high": 1,
+    }
+
+
+async def test_list_item_carries_fixed_version(client) -> None:
+    _, team, user = await _seed_team_with_user(client)
+    project_id, scan_id = await _seed_scanned_project(client, team_id=team.id)
+    await _seed_finding(client, scan_id=scan_id, fixed_version="4.17.21")
+
+    response = await client.get(
+        f"/v1/projects/{project_id}/vulnerabilities", headers=_bearer_for(user)
+    )
+    assert response.json()["items"][0]["fixed_version"] == "4.17.21"
+
+
+async def test_list_segment_bad_token_returns_422(client) -> None:
+    _, team, user = await _seed_team_with_user(client)
+    project_id, _ = await _seed_scanned_project(client, team_id=team.id)
+
+    response = await client.get(
+        f"/v1/projects/{project_id}/vulnerabilities",
+        headers=_bearer_for(user),
+        params={"segment": "all"},
+    )
+    assert response.status_code == 422
+    assert response.headers["content-type"].startswith(PROBLEM_JSON)
+
+
+async def test_list_kev_due_opens_the_governance_kev_count(client) -> None:
+    """The Overview tab's KEV deadline count and the rows it opens agree."""
+    _, team, user = await _seed_team_with_user(client)
+    project_id, scan_id = await _seed_scanned_project(client, team_id=team.id)
+    today = datetime.now(tz=UTC).date()
+    overdue = await _seed_finding(
+        client, scan_id=scan_id, kev=True, kev_due_date=today - timedelta(days=3)
+    )
+    due_soon = await _seed_finding(
+        client, scan_id=scan_id, kev=True, kev_due_date=today + timedelta(days=5)
+    )
+    # Outside the window, closed, and not in the catalog: none of them count.
+    await _seed_finding(client, scan_id=scan_id, kev=True, kev_due_date=today + timedelta(days=60))
+    await _seed_finding(
+        client,
+        scan_id=scan_id,
+        kev=True,
+        kev_due_date=today - timedelta(days=3),
+        initial_status="fixed",
+    )
+    await _seed_finding(client, scan_id=scan_id, kev=False)
+    headers = _bearer_for(user)
+
+    listed = await client.get(
+        f"/v1/projects/{project_id}/vulnerabilities",
+        headers=headers,
+        params={"kev_due": "true"},
+    )
+    assert listed.status_code == 200, listed.text
+    body = listed.json()
+    assert {item["id"] for item in body["items"]} == {str(overdue), str(due_soon)}
+
+    band = await client.get(f"/v1/projects/{project_id}/governance", headers=headers)
+    assert band.status_code == 200, band.text
+    kev = band.json()["kev_sla"]
+    assert body["total"] == kev["overdue"] + kev["due_soon"] == 2
+
+
+async def test_export_csv_applies_segment_and_kev_due(client) -> None:
+    _, team, user = await _seed_team_with_user(client)
+    project_id, scan_id = await _seed_scanned_project(client, team_id=team.id)
+    suffix = uuid.uuid4().hex[:8].upper()
+    fixed_cve = f"CVE-2099-FIX-{suffix}"
+    open_cve = f"CVE-2099-OPEN-{suffix}"
+    await _seed_finding(client, scan_id=scan_id, cve_id=fixed_cve, fixed_version="1.0.1")
+    await _seed_finding(client, scan_id=scan_id, cve_id=open_cve)
+    headers = _bearer_for(user)
+
+    response = await client.get(
+        f"/v1/projects/{project_id}/vulnerabilities/export.csv",
+        headers=headers,
+        params={"segment": "no_fix"},
+    )
+    assert response.status_code == 200
+    text = response.content.decode("utf-8-sig")
+    assert open_cve in text
+    assert fixed_cve not in text
+
+    kev_due = await client.get(
+        f"/v1/projects/{project_id}/vulnerabilities/export.csv",
+        headers=headers,
+        params={"kev_due": "true"},
+    )
+    assert kev_due.status_code == 200
+    assert kev_due.content.decode("utf-8-sig").strip().endswith("# rows: 0")

@@ -55,7 +55,7 @@ The project list has a **Distribution** filter with one option that is not a sto
 
 ## Adding a project — UI
 
-The **Projects** sidebar entry lands on the project list — every project your team memberships reach, with status badges, severity counts, an inline **Scan** action, and a compact per-project meta row showing `n scans · m releases · last scan <relative time>`:
+The **Projects** sidebar entry lands on the project list: every project your team memberships reach, with status badges, severity counts, a **Scan** action (a play icon shown when you hover the row or move focus into it), and a compact per-project meta row showing `n scans · m releases · last scan <relative time>`:
 
 ![/projects list — team-scoped table with name, last-scan status badge, severity counts, and an inline Scan action per row](/img/screenshots/user-projects-list.png)
 
@@ -85,7 +85,7 @@ The rows of the dashboard's **Needs attention** box open this list with a filter
 | `?kev_due=1` | have an open KEV finding on their latest succeeded scan that is past its CISA due date or due within 7 days |
 | `?stale=1` | have had no successful scan in 14 days (counted from creation when none ever succeeded) |
 
-An active filter shows as a chip above the toolbar; remove it there. The filters combine with each other and with the search box. Archived projects are left out unless the list includes them.
+An active filter shows as a chip under the filter bar, together with the bar's own filters (Status, Distribution, Team) and a segment chosen in the distribution charts; remove it there, or use **Clear all**. The filters combine with each other and with the search box. Archived projects are left out unless the list includes them.
 
 1. Sign in.
 2. Click **Projects** in the sidebar.

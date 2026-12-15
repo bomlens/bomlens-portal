@@ -1,22 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 BomLens Portal contributors
-import {
-  XIcon,
-} from "@primer/octicons-react";
 import { ActionList, ActionMenu } from "@primer/react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import {
-  ColumnsPicker,
-  type ColumnsPickerColumn,
-} from "@/components/filters/ColumnsPicker";
-import {
-  MoreFiltersMenu,
-  type MoreFiltersMenuOption,
-} from "@/components/filters/MoreFiltersMenu";
+import type { ColumnsPickerColumn } from "@/components/filters/ColumnsPicker";
 import { ExportCsvButton } from "@/components/ExportCsvButton";
-import { Input } from "@/components/primer/Input";
+import type { AppliedFilter } from "@/components/primer/AppliedFilterChips";
+import { FilterBar } from "@/components/primer/FilterBar";
+import { FilterField } from "@/components/primer/FilterField";
 import { MultiSelect } from "@/components/primer/multi-select";
 import { SegmentedControl } from "@/components/primer/SegmentedControl";
 import type {
@@ -27,16 +19,7 @@ import type {
 import { cn } from "@/lib/utils";
 
 /**
- * W9 #52 — facet ids the "+ Add filter" dropdown exposes on the Components
- * tab. Severity + license category are populated today via the Overview
- * chart deep-links (#16) but the toolbar exposed no inline UI for either —
- * a triager who didn't click the chart would not know they could filter by
- * these. The dropdown surfaces both as opt-in MultiSelects.
- */
-export type ComponentsExtraFilter = "severity" | "license_category";
-
-/**
- * W9 #52 — severity option set for the Components tab. Mirrors the parent's
+ * Severity option set for the Components tab. Mirrors the parent's
  * `VALID_SEVERITY` tuple so URL-driven values stay round-trip stable.
  */
 const COMPONENT_SEVERITY_OPTIONS: ComponentSeverity[] = [
@@ -59,23 +42,12 @@ const COMPONENT_LICENSE_CATEGORY_OPTIONS: LicenseCategoryName[] = [
 ];
 
 /**
- * ComponentsToolbar — Phase 3 PR #10, updated in W4-B #17.
- *
- * Inline filter row above the virtualized component list. CLAUDE.md
- * "디자인 시스템" — filters appear inline at the top of lists, no modal
- * filter dialogs.
- *
- * W4-B #17 removed two control families:
- *   - Severity + License MultiSelect drops: replaced by the Overview chart
- *     deep-links (#16) + the standalone `ActiveFilterChips` row above the
- *     table. The URL params (`?severity=`, `?license_category=`) are still
- *     honoured by the parent `ComponentsTab`; the toolbar simply no longer
- *     hosts a "type into a dropdown" UI for them.
- *   - Sort + Order <select> drops: replaced by inline `SortableColumnHeader`
- *     primitives on the column heads in the table itself.
- *
- * What stays here: Search, Dependency-type segmented control, Usage multi
- * select. They have no equivalent affordance elsewhere on the page.
+ * ComponentsToolbar: the controls above the component list, in the design
+ * system's filter bar pattern (principle 12, BomLens Components): the search;
+ * Dependency, Usage, Severity, License and Show only as labelled controls on
+ * one baseline; the View menu (row height and columns), Export and the
+ * Table / Graph switch at the right; the filters in force as removable chips
+ * under the row. Sorting stays on the column headers.
  */
 
 /**
@@ -100,15 +72,6 @@ const DEPENDENCY_TYPE_OPTIONS: { value: boolean | null; key: string }[] = [
   { value: false, key: "transitive" },
 ];
 
-/**
- * Every control in the row is a label over a 32 px control. The labels used
- * to sit at three different heights: some had `mt-1` on the control, some
- * had none, and the pills had no label line at all, so with the row aligned
- * to the bottom each label landed wherever its control's margin put it. One
- * group shape and one label line box keep them on a single baseline.
- */
-const FILTER_GROUP = "flex flex-col gap-1";
-const FILTER_LABEL = "h-4 text-xs font-medium leading-4 text-muted-foreground";
 
 export interface ComponentsToolbarProps {
   search: string;
@@ -136,24 +99,10 @@ export interface ComponentsToolbarProps {
    */
   maliciousOnly: boolean;
   onMaliciousOnlyChange: (value: boolean) => void;
-  /**
-   * W9 #52 — current severity selection (mirrors parent state). When the
-   * user mounts the severity facet via "+ Add filter", the toolbar renders
-   * a MultiSelect bound to this prop.
-   */
   severity: ComponentSeverity[];
   onSeverityChange: (value: ComponentSeverity[]) => void;
-  /**
-   * W9 #52 — current license-category selection (mirrors parent state).
-   */
   licenseCategory: LicenseCategoryName[];
   onLicenseCategoryChange: (value: LicenseCategoryName[]) => void;
-  /**
-   * W9 #52 — facets the user has opted into via "+ Add filter".
-   */
-  mountedExtraFilters: Set<ComponentsExtraFilter>;
-  onMountExtraFilter: (filter: ComponentsExtraFilter) => void;
-  onUnmountExtraFilter: (filter: ComponentsExtraFilter) => void;
   /**
    * W9 #52 — column-picker catalog + visibility. Parents own the state so
    * row code can gate cell rendering on it.
@@ -161,7 +110,8 @@ export interface ComponentsToolbarProps {
   columnsCatalog: ColumnsPickerColumn[];
   visibleColumns: Set<string>;
   onVisibleColumnsChange: (next: Set<string>) => void;
-  columnsStorageKey: string;
+  /** Clears every filter at once ("Clear all" under the bar). */
+  onClearAll: () => void;
   /**
    * B5: download the currently filtered components as CSV. The parent owns
    * this because the parent owns the filter state the export has to match.
@@ -193,272 +143,213 @@ export function ComponentsToolbar({
   onSeverityChange,
   licenseCategory,
   onLicenseCategoryChange,
-  mountedExtraFilters,
-  onMountExtraFilter,
-  onUnmountExtraFilter,
   columnsCatalog,
   visibleColumns,
   onVisibleColumnsChange,
-  columnsStorageKey,
+  onClearAll,
   onExportCsv,
   viewToggle,
   className,
 }: ComponentsToolbarProps) {
   const { t } = useTranslation("project_detail");
 
-  // W9 #52 — see VulnerabilitiesToolbar for the active-id detection rationale.
-  const availableExtraFilters: MoreFiltersMenuOption[] = [
-    { id: "severity", label: t("extra_filters.severity_label") },
+  const showOnly: ShowOnlyOption[] = [
     {
-      id: "license_category",
-      label: t("extra_filters.license_category_label"),
+      key: "malicious",
+      active: maliciousOnly,
+      onChange: onMaliciousOnlyChange,
+      testId: "components-malicious-filter",
+    },
+    {
+      key: "eol",
+      active: eolOnly,
+      onChange: onEolOnlyChange,
+      testId: "components-eol-filter",
+    },
+    {
+      key: "outdated",
+      active: outdatedOnly,
+      onChange: onOutdatedOnlyChange,
+      testId: "components-outdated-filter",
     },
   ];
-  const activeFilterIds = new Set<string>();
-  if (mountedExtraFilters.has("severity") || severity.length > 0) {
-    activeFilterIds.add("severity");
-  }
-  if (
-    mountedExtraFilters.has("license_category") ||
-    licenseCategory.length > 0
-  ) {
-    activeFilterIds.add("license_category");
-  }
 
-  function handleMoreFiltersSelect(filterId: string) {
-    if (filterId === "severity" || filterId === "license_category") {
-      const isMounted = mountedExtraFilters.has(filterId);
-      const hasValue =
-        filterId === "severity"
-          ? severity.length > 0
-          : licenseCategory.length > 0;
-      if (isMounted && !hasValue) {
-        onUnmountExtraFilter(filterId);
-      } else {
-        onMountExtraFilter(filterId);
-      }
-    }
-  }
+  // The filters in force, in words, each removable on its own.
+  const applied: AppliedFilter[] = [
+    ...(direct !== null
+      ? [
+          {
+            id: "direct",
+            label: t("components.toolbar.applied.dependency", {
+              value: t(
+                `components.toolbar.dependency_type.${direct ? "direct" : "transitive"}`,
+              ),
+            }),
+            onRemove: () => onDirectChange(null),
+          },
+        ]
+      : []),
+    ...dependencyScope.map((value) => ({
+      id: `usage-${value}`,
+      label: t("components.toolbar.applied.usage", {
+        value: t(`components.toolbar.usage.${value}`),
+      }),
+      onRemove: () =>
+        onDependencyScopeChange(dependencyScope.filter((v) => v !== value)),
+    })),
+    ...severity.map((value) => ({
+      id: `severity-${value}`,
+      label: t("components.toolbar.applied.severity", {
+        value: t(`severity.${value}`),
+      }),
+      onRemove: () => onSeverityChange(severity.filter((v) => v !== value)),
+    })),
+    ...licenseCategory.map((value) => ({
+      id: `license_category-${value}`,
+      label: t("components.toolbar.applied.license", {
+        value: t(`license_category.${value}`),
+      }),
+      onRemove: () =>
+        onLicenseCategoryChange(licenseCategory.filter((v) => v !== value)),
+    })),
+    ...showOnly
+      .filter((option) => option.active)
+      .map((option) => ({
+        id: option.key,
+        label: t(`components.toolbar.show_only.${option.key}`),
+        onRemove: () => option.onChange(false),
+      })),
+  ];
 
-  const showSeverityFacet =
-    mountedExtraFilters.has("severity") || severity.length > 0;
-  const showLicenseFacet =
-    mountedExtraFilters.has("license_category") || licenseCategory.length > 0;
   return (
     <div
-      className={cn(
-        // G0-5: `lg:flex-wrap`, same reasoning as VulnerabilitiesToolbar:
-        // the row has grown controls since it was written, and the next one,
-        // or a longer translation, needs somewhere to go.
-        "flex flex-col gap-3 border-b bg-background px-6 py-3 lg:flex-row lg:flex-wrap lg:items-end lg:gap-2",
-        className,
-      )}
+      className={cn("border-b bg-background px-6 py-3", className)}
       data-testid="components-toolbar"
     >
-      <div className={cn(FILTER_GROUP, "min-w-[6rem] flex-1")}>
-        <label htmlFor="components-search" className={FILTER_LABEL}>
-          {t("components.toolbar.search_label")}
-        </label>
-        <Input
-          id="components-search"
-          type="search"
-          value={search}
-          onChange={(event) => onSearchChange(event.target.value)}
-          placeholder={t("components.toolbar.search_placeholder")}
-          data-testid="components-search"
-          className="h-8"
-        />
-      </div>
+      <FilterBar
+        label={t("components.toolbar.label")}
+        data-testid="components-filter-bar"
+        search={{
+          value: search,
+          onChange: onSearchChange,
+          label: t("components.toolbar.search_label"),
+          placeholder: t("components.toolbar.search_placeholder"),
+          "data-testid": "components-search",
+        }}
+        filters={
+          <>
+            <div
+              className="flex items-center gap-1.5"
+              data-testid="components-dependency-type-filter"
+            >
+              <span
+                id="components-dependency-type-label"
+                className="whitespace-nowrap text-xs text-muted-foreground"
+              >
+                {t("components.toolbar.dependency_type_label")}
+              </span>
+              <SegmentedControl
+                size="small"
+                aria-labelledby="components-dependency-type-label"
+                value={direct}
+                onChange={onDirectChange}
+                options={DEPENDENCY_TYPE_OPTIONS.map((opt) => ({
+                  value: opt.value,
+                  label: t(`components.toolbar.dependency_type.${opt.key}`),
+                  testId: `components-dependency-type-${opt.key}`,
+                }))}
+              />
+            </div>
 
-      <div
-        className={FILTER_GROUP}
-        data-testid="components-dependency-type-filter"
-      >
-        <span className={FILTER_LABEL}>
-          {t("components.toolbar.dependency_type_label")}
-        </span>
-        <SegmentedControl
-          aria-label={t("components.toolbar.dependency_type_label")}
-          value={direct}
-          onChange={onDirectChange}
-          options={DEPENDENCY_TYPE_OPTIONS.map((opt) => ({
-            value: opt.value,
-            label: t(`components.toolbar.dependency_type.${opt.key}`),
-            testId: `components-dependency-type-${opt.key}`,
-          }))}
-        />
-      </div>
+            <FilterField
+              label={t("components.toolbar.usage_label")}
+              htmlFor="components-usage-filter"
+            >
+              <MultiSelect
+                id="components-usage-filter"
+                testId="components-usage-filter"
+                size="small"
+                className="w-28"
+                label={t("components.toolbar.usage_label")}
+                options={USAGE_OPTIONS.map((opt) => ({
+                  value: opt,
+                  label: t(`components.toolbar.usage.${opt}`),
+                }))}
+                selected={dependencyScope}
+                onChange={(next) =>
+                  onDependencyScopeChange(next as DependencyScopeFilter[])
+                }
+              />
+            </FilterField>
 
-      <div className={FILTER_GROUP}>
-        <label htmlFor="components-usage-filter" className={FILTER_LABEL}>
-          {t("components.toolbar.usage_label")}
-        </label>
-        <MultiSelect
-          id="components-usage-filter"
-          testId="components-usage-filter"
-          className="w-28"
-          label={t("components.toolbar.usage_label")}
-          options={USAGE_OPTIONS.map((opt) => ({
-            value: opt,
-            label: t(`components.toolbar.usage.${opt}`),
-          }))}
-          selected={dependencyScope}
-          onChange={(next) =>
-            onDependencyScopeChange(next as DependencyScopeFilter[])
-          }
-        />
-      </div>
-
-      {/* #26, Phase M and the currency axis: three "only" filters in one
-          menu. Each stays its own URL flag (`?malicious=true`, `?eol=true`,
-          `?outdated=true`), so links from the Overview banners still land
-          filtered; "off" is no opinion and never emits `=false`. */}
-      <ShowOnlyMenu
-        options={[
-          {
-            key: "malicious",
-            active: maliciousOnly,
-            onChange: onMaliciousOnlyChange,
-            testId: "components-malicious-filter",
-          },
-          {
-            key: "eol",
-            active: eolOnly,
-            onChange: onEolOnlyChange,
-            testId: "components-eol-filter",
-          },
-          {
-            key: "outdated",
-            active: outdatedOnly,
-            onChange: onOutdatedOnlyChange,
-            testId: "components-outdated-filter",
-          },
-        ]}
-      />
-
-      {/* W9 #52 — optional severity facet, mount-on-demand. */}
-      {showSeverityFacet ? (
-        <div
-          className={FILTER_GROUP}
-          data-testid="components-severity-facet"
-        >
-          <div className="flex h-4 items-center gap-1">
-            <label
+            <FilterField
+              label={t("extra_filters.severity_label")}
               htmlFor="components-severity-filter"
-              className={FILTER_LABEL}
             >
-              {t("extra_filters.severity_label")}
-            </label>
-            <button
-              type="button"
-              data-testid="components-severity-facet-remove"
-              aria-label={t("extra_filters.remove_aria", {
-                label: t("extra_filters.severity_label"),
-              })}
-              onClick={() => {
-                onSeverityChange([]);
-                onUnmountExtraFilter("severity");
-              }}
-              className="ml-auto inline-flex h-4 w-4 items-center justify-center rounded-full text-muted-foreground transition-colors duration-fast ease-out-soft hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-            >
-              <XIcon size={12} />
-            </button>
-          </div>
-          <MultiSelect
-            id="components-severity-filter"
-            testId="components-severity-filter"
-            className="w-44"
-            label={t("extra_filters.severity_label")}
-            options={COMPONENT_SEVERITY_OPTIONS.map((opt) => ({
-              value: opt,
-              label: t(`severity.${opt}`),
-            }))}
-            selected={severity}
-            onChange={(next) => onSeverityChange(next as ComponentSeverity[])}
-          />
-        </div>
-      ) : null}
+              <MultiSelect
+                id="components-severity-filter"
+                testId="components-severity-filter"
+                size="small"
+                className="w-28"
+                label={t("extra_filters.severity_label")}
+                options={COMPONENT_SEVERITY_OPTIONS.map((opt) => ({
+                  value: opt,
+                  label: t(`severity.${opt}`),
+                }))}
+                selected={severity}
+                onChange={(next) => onSeverityChange(next as ComponentSeverity[])}
+              />
+            </FilterField>
 
-      {/* W9 #52 — optional license category facet, mount-on-demand. */}
-      {showLicenseFacet ? (
-        <div
-          className={FILTER_GROUP}
-          data-testid="components-license-category-facet"
-        >
-          <div className="flex h-4 items-center gap-1">
-            <label
+            <FilterField
+              label={t("extra_filters.license_category_label")}
               htmlFor="components-license-category-filter"
-              className={FILTER_LABEL}
             >
-              {t("extra_filters.license_category_label")}
-            </label>
-            <button
-              type="button"
-              data-testid="components-license-category-facet-remove"
-              aria-label={t("extra_filters.remove_aria", {
-                label: t("extra_filters.license_category_label"),
-              })}
-              onClick={() => {
-                onLicenseCategoryChange([]);
-                onUnmountExtraFilter("license_category");
-              }}
-              className="ml-auto inline-flex h-4 w-4 items-center justify-center rounded-full text-muted-foreground transition-colors duration-fast ease-out-soft hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-            >
-              <XIcon size={12} />
-            </button>
-          </div>
-          <MultiSelect
-            id="components-license-category-filter"
-            testId="components-license-category-filter"
-            className="w-44"
-            label={t("extra_filters.license_category_label")}
-            options={COMPONENT_LICENSE_CATEGORY_OPTIONS.map((opt) => ({
-              value: opt,
-              label: t(`license_category.${opt}`),
-            }))}
-            selected={licenseCategory}
-            onChange={(next) =>
-              onLicenseCategoryChange(next as LicenseCategoryName[])
-            }
-          />
-        </div>
-      ) : null}
+              <MultiSelect
+                id="components-license-category-filter"
+                testId="components-license-category-filter"
+                size="small"
+                className="w-28"
+                label={t("extra_filters.license_category_label")}
+                options={COMPONENT_LICENSE_CATEGORY_OPTIONS.map((opt) => ({
+                  value: opt,
+                  label: t(`license_category.${opt}`),
+                }))}
+                selected={licenseCategory}
+                onChange={(next) =>
+                  onLicenseCategoryChange(next as LicenseCategoryName[])
+                }
+              />
+            </FilterField>
 
-      {/* What leaves this screen and how it is drawn: the column picker, the
-          CSV of the rows as they are filtered right now (B5), and the Table /
-          Graph switch. Icon-only, each named by its tooltip and accessible
-          name, so the whole filter area fits one line at 1440 px with the
-          sidebar open. One right-aligned cluster, so when the row wraps at a
-          narrower width the three move together and stay on the right. */}
-      <div
-        className="flex items-end gap-2 lg:ml-auto"
-        data-testid="components-toolbar-actions"
-      >
-        <MoreFiltersMenu
-          availableFilters={availableExtraFilters}
-          activeFilterIds={activeFilterIds}
-          onSelect={handleMoreFiltersSelect}
-          testId="components-more-filters-trigger"
-          compact
-        />
-        <ColumnsPicker
-          columns={columnsCatalog}
-          visibleColumns={visibleColumns}
-          onChange={onVisibleColumnsChange}
-          storageKey={columnsStorageKey}
-          testId="components-columns-picker-trigger"
-          compact
-        />
-        <ExportCsvButton
-          onExport={() => onExportCsv()}
-          namespace="project_detail"
-          tooLargeExtension="components_export_too_large"
-          tooLargeMessageKey="export.too_large.components"
-          data-testid="components-export-csv"
-          compact
-        />
-        {viewToggle}
-      </div>
+            {/* #26, Phase M and the currency axis: three "only" filters in
+                one menu. Each stays its own URL flag (`?malicious=true`,
+                `?eol=true`, `?outdated=true`), so links from the Overview
+                banners still land filtered; "off" is no opinion and never
+                emits `=false`. */}
+            <ShowOnlyMenu options={showOnly} />
+          </>
+        }
+        view={{
+          columns: columnsCatalog,
+          visibleColumns,
+          onColumnsChange: onVisibleColumnsChange,
+        }}
+        exportAction={
+          <>
+            <ExportCsvButton
+              onExport={() => onExportCsv()}
+              namespace="project_detail"
+              tooLargeExtension="components_export_too_large"
+              tooLargeMessageKey="export.too_large.components"
+              data-testid="components-export-csv"
+            />
+            {viewToggle}
+          </>
+        }
+        applied={applied}
+        onClearAll={onClearAll}
+      />
     </div>
   );
 }
@@ -475,26 +366,30 @@ interface ShowOnlyOption {
  * trigger. They used to be three pills, which with the rest of the row did
  * not fit one line at 1440 px. Each option keeps the test id its pill had
  * and reports its state as `aria-checked` (Primer drops other data
- * attributes on menu items). The trigger says how many are on, in its text
- * and in `data-active-count` / `data-active-keys`, so the state is visible
- * while the menu is closed.
+ * attributes on menu items). Like every other control in the bar it has a
+ * visible label to its left; the trigger says what is on ("All" or "2
+ * selected"), in its text and in `data-active-count` / `data-active-keys`,
+ * so the state is visible while the menu is closed.
  */
 function ShowOnlyMenu({ options }: { options: ShowOnlyOption[] }) {
   const { t } = useTranslation("project_detail");
   const active = options.filter((option) => option.active);
   return (
-    <div className="flex items-end">
+    <FilterField
+      label={t("components.toolbar.show_only.label")}
+      htmlFor="components-show-only-trigger"
+    >
       <ActionMenu>
         <ActionMenu.Button
+          id="components-show-only-trigger"
+          size="small"
           data-testid="components-show-only-trigger"
           data-active-count={active.length}
           data-active-keys={active.map((option) => option.key).join(",")}
         >
           {active.length > 0
-            ? t("components.toolbar.show_only.label_active", {
-                active: active.length,
-              })
-            : t("components.toolbar.show_only.label")}
+            ? t("common:multiselect.count_selected", { count: active.length })
+            : t("common:multiselect.all")}
         </ActionMenu.Button>
         <ActionMenu.Overlay width="small">
           <ActionList selectionVariant="multiple">
@@ -515,6 +410,6 @@ function ShowOnlyMenu({ options }: { options: ShowOnlyOption[] }) {
           </ActionList>
         </ActionMenu.Overlay>
       </ActionMenu>
-    </div>
+    </FilterField>
   );
 }

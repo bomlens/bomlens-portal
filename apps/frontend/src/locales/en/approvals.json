@@ -9,7 +9,13 @@
       "to_label": "To",
       "clear": "Clear filters",
       "clear_project": "Clear",
-      "project_unnamed": "Selected project"
+      "project_unnamed": "Selected project",
+      "label": "Filter component requests",
+      "requested_label": "Requested",
+      "applied_status": "Status: {{value}}",
+      "applied_from": "From: {{date}}",
+      "applied_to": "To: {{date}}",
+      "applied_project": "Project: {{name}}"
     },
     "column": {
       "component": "Component",
@@ -20,7 +26,8 @@
       "actions": "Actions"
     },
     "row": {
-      "open": "Review"
+      "open": "Review",
+      "open_aria": "Open the request for {{name}}"
     },
     "status": {
       "pending": "Pending",
@@ -70,7 +77,8 @@
     "empty_none_help": "A request appears here when a component's license needs a decision, whether a scan raises it or someone files it.",
     "empty_filtered": "No approvals match these filters.",
     "empty_filtered_help": "Widen the status, the dates, or the project to see more.",
-    "total": "{{count}} request"
+    "total": "{{count}} request",
+    "components_title": "Component requests"
   },
   "transitions": {
     "title": "Status changes waiting on you",

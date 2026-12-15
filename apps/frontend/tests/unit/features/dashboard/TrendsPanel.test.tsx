@@ -349,7 +349,7 @@ describe("TrendsPanel", () => {
     expect(screen.getByTestId("trend-table")).toBeInTheDocument();
   });
 
-  it("links the critical level to the projects carrying it and leaves KEV unlinked", async () => {
+  it("links the critical and KEV levels to the projects carrying that work", async () => {
     apiGet.mockResolvedValue({ data: trends() });
 
     renderPanel();
@@ -359,7 +359,11 @@ describe("TrendsPanel", () => {
       "href",
       "/projects?severity=critical",
     );
-    // No list holds exactly the open KEV findings, so the row opens nothing.
-    expect(screen.getByTestId("trend-kev-link").tagName).not.toBe("A");
+    // No list holds the portfolio's open KEV findings; the metric row opens
+    // the projects with KEV work due, where they are read and acted on.
+    expect(screen.getByTestId("trend-kev-link")).toHaveAttribute(
+      "href",
+      "/projects?kev_due=1",
+    );
   });
 });

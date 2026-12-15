@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import { TableFrame } from "@/components/primer/TableFrame";
 
 describe("TableFrame", () => {
-  it("fixes the header by default and clips sideways", () => {
+  it("fixes the header by default and scrolls sideways rather than clipping", () => {
     render(
       <TableFrame data-testid="frame">
         <table />
@@ -19,7 +19,10 @@ describe("TableFrame", () => {
     const frame = screen.getByTestId("frame");
     expect(frame.className).toContain("table-sticky-head");
     expect(frame.className).not.toContain("table-sticky-first");
-    expect(frame.className).toContain("overflow-x-clip");
+    // A table wider than a phone must stay reachable: clipping it hid the
+    // right-hand columns of the scans and users lists at 390 px.
+    expect(frame.className).toContain("overflow-auto");
+    expect(frame.className).not.toContain("overflow-x-clip");
     expect(frame.className).toContain("rounded-md");
   });
 

@@ -109,8 +109,12 @@ describe("ScansPage", () => {
     // panels; the selected option reads as pressed.
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
     expect(screen.queryByRole("tab")).not.toBeInTheDocument();
-    const group = screen.getByTestId("scans-tabs");
+    const group = screen.getByTestId("scans-tab");
+    expect(group).toHaveAttribute("role", "group");
     expect(group).toHaveAttribute("aria-label", "Filter by status");
+    // The chips sit in the shared filter bar, All first.
+    expect(screen.getByTestId("scans-filter-bar")).toContainElement(group);
+    expect(group.firstElementChild).toBe(screen.getByTestId("scans-tab-all"));
     expect(screen.getByTestId("scans-tab-all")).toHaveAttribute(
       "aria-pressed",
       "true",
@@ -243,6 +247,16 @@ describe("ScansPage", () => {
     await waitFor(() => {
       expect(screen.getByTestId("scans-row")).toBeInTheDocument();
     });
+    // Directly under the table, not pinned to the window's bottom edge.
+    const table = screen.getByTestId("scans-table");
+    const paging = screen.getByTestId("scans-pagination");
+    expect(
+      table.compareDocumentPosition(paging) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(paging.tagName).not.toBe("FOOTER");
+    // On a 390 px phone the table is wider than the screen; its frame scrolls
+    // sideways instead of clipping the right-hand columns (narrow gate).
+    expect(table.parentElement?.className).toContain("overflow-auto");
     expect(screen.getByTestId("scans-page-prev")).toBeDisabled();
     expect(screen.getByTestId("scans-page-next")).toBeDisabled();
   });

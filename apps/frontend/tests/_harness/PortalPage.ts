@@ -514,16 +514,13 @@ export class PortalPage {
   }
 
   /**
-   * Set the multi-select severity filter to exactly the given severities.
-   * An empty array clears the filter. Backed by a native `<select multiple>`
-   * — Playwright's `selectOption` semantics handle the multi-select cleanly.
+   * Set the Severity dropdown of the Components filter bar to exactly the
+   * given severities. An empty array clears the filter.
    */
   async filterComponentsBySeverity(
     severities: ("critical" | "high" | "medium" | "low" | "info" | "none")[],
   ): Promise<void> {
-    await this.page
-      .getByTestId("components-severity-filter")
-      .selectOption(severities);
+    await this.setFilterMultiSelect("components-severity-filter", severities);
     await this.expectComponentsTabReady();
   }
 
@@ -930,13 +927,13 @@ export class PortalPage {
    * to grow, which is how the next page is requested. Returns the new count.
    *
    * Virtuoso fires `endReached` from a real scroll on a measured viewport, so
-   * this drives the scroller itself rather than calling the handler.
+   * this drives the scroller itself rather than calling the handler. The
+   * table scrolls in `vulnerabilities-scroll` (DA-3: one area for both axes,
+   * so the header and the first column can stay fixed), which Virtuoso
+   * watches in place of a scroller of its own.
    */
   async scrollVulnerabilitiesToEnd(previousLoaded: number): Promise<number> {
-    const scroller = this.page
-      .getByTestId("vulnerabilities-virtual")
-      .locator('[role="rowgroup"]')
-      .first();
+    const scroller = this.page.getByTestId("vulnerabilities-scroll");
     await scroller.evaluate((el) => {
       el.scrollTop = el.scrollHeight;
     });
@@ -989,23 +986,89 @@ export class PortalPage {
     return raw == null ? 0 : Number(raw);
   }
 
-  /** Set the multi-select severity filter. Empty array clears it. */
+  /**
+   * Make a checkbox-list dropdown in a filter bar (findings, components)
+   * hold exactly `values`: open it, toggle each option whose state differs,
+   * close it.
+   * Anchors on each option's `data-value`, so it is locale-agnostic.
+   */
+  private async setFilterMultiSelect(
+    testId: string,
+    values: readonly string[],
+  ): Promise<void> {
+    const want = new Set(values);
+    await this.page.getByTestId(testId).click();
+    const options = this.page.getByTestId(`${testId}-option`);
+    await expect(options.first()).toBeVisible();
+    const count = await options.count();
+    for (let i = 0; i < count; i += 1) {
+      const option = options.nth(i);
+      const value = (await option.getAttribute("data-value")) ?? "";
+      const checked = (await option.getAttribute("aria-checked")) === "true";
+      if (checked !== want.has(value)) await option.click();
+    }
+    await this.page.keyboard.press("Escape");
+  }
+
+  /** Set the Severity dropdown. Empty array clears it. */
   async filterVulnerabilitiesBySeverity(
     severities: ("critical" | "high" | "medium" | "low" | "info" | "unknown")[],
   ): Promise<void> {
-    await this.page
-      .getByTestId("vulnerabilities-severity-filter")
-      .selectOption(severities);
+    await this.setFilterMultiSelect(
+      "vulnerabilities-severity-filter",
+      severities,
+    );
     await this.expectVulnerabilitiesTabReady();
   }
 
-  /** Set the multi-select status filter. */
+  /** Set the Status dropdown. Empty array clears it. */
   async filterVulnerabilitiesByStatus(
     statuses: VulnFindingStatus[],
   ): Promise<void> {
+    await this.setFilterMultiSelect(
+      "vulnerabilities-status-filter",
+      statuses,
+    );
+    await this.expectVulnerabilitiesTabReady();
+  }
+
+  /**
+   * Choose a chip of the segment strip above the findings ("all",
+   * "fix_available", "no_fix", "kev", "critical_high") and wait for the list
+   * and the URL to follow.
+   */
+  async chooseVulnerabilitiesSegment(
+    segment: "all" | "fix_available" | "no_fix" | "kev" | "critical_high",
+  ): Promise<void> {
+    await this.page.getByTestId(`vulnerabilities-segment-${segment}`).click();
+    await expect
+      .poll(() => new URL(this.page.url()).searchParams.get("segment"))
+      .toBe(segment === "all" ? null : segment);
+    await this.expectVulnerabilitiesTabReady();
+  }
+
+  /**
+   * The count a segment chip shows, which is the number of rows choosing it
+   * opens. `null` when the chip shows no count (still loading, or the VEX
+   * filter narrows the rows in the browser).
+   */
+  async getVulnerabilitiesSegmentCount(
+    segment: "all" | "fix_available" | "no_fix" | "kev" | "critical_high",
+  ): Promise<number | null> {
+    const raw = await this.page
+      .getByTestId(`vulnerabilities-segment-${segment}`)
+      .getAttribute("data-count");
+    return raw == null ? null : Number(raw);
+  }
+
+  /**
+   * Remove one applied filter by its chip id (`severity-critical`,
+   * `kev_due`, `status-new`, ...) and wait for the list to settle.
+   */
+  async removeVulnerabilitiesAppliedFilter(id: string): Promise<void> {
     await this.page
-      .getByTestId("vulnerabilities-status-filter")
-      .selectOption(statuses);
+      .getByTestId(`vulnerabilities-filter-bar-applied-remove-${id}`)
+      .click();
     await this.expectVulnerabilitiesTabReady();
   }
 

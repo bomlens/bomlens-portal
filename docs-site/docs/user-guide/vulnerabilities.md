@@ -152,13 +152,24 @@ Columns:
 - **SLA due** — the remediation-SLA due date, graded **Overdue** / **Due soon** / **On track**; `—` when the severity carries no SLA. See [Remediation SLA and aging](#sla).
 - **Discovered** — when *this* scan recorded the finding. A re-scan resets it; the SLA clock uses **First detected** instead — see [First detected vs. Discovered](#first-detected-vs-discovered).
 
-Title, Owner and Discovered start hidden so the default columns fit a 1440 px screen with the sidebar open. Turn them on from the **Columns** menu; the table widens and scrolls sideways when they do not fit, and your choice is remembered in this browser.
+Title, Owner and Discovered start hidden so the default columns fit a 1440 px screen with the sidebar open. Turn them on from the **View** menu's **Columns** list; the table widens and scrolls sideways when they do not fit, and your choice is remembered in this browser. The header row stays at the top while you scroll down, and the select box and CVE column stay at the left while you scroll sideways. The same menu sets the row height (compact 32 px or comfortable 40 px) for every table. Hovering a row, or moving focus into it, shows a button that copies its CVE id.
 
 The **Reachability** column is hidden while no loaded finding has a reachability verdict. It appears as soon as one does, and a column you switch on in the menu always stays.
 
-Filters on the inline bar: severity, status, an **EPSS threshold** filter (`min_epss`), an **SLA** state filter (`sla`), plus a **search** box (free text against CVE ID / title / component) and sort + order controls. The default sort is **Priority** — KEV-listed findings first, then severity, then EPSS; see [Priority sort](#priority-sort). The sort control also includes **EPSS** (`sort=epss`) and **SLA due** (`sort=sla_due`); rows without a value for the chosen key sort last.
+### Filtering the table {#filter-bar}
 
-The toolbar also carries a **Group by** control that swaps the flat findings table for the upgrade-centric remediation worklist — see [Group by upgrade](#group-by-upgrade).
+Above the table, a row of chips splits the findings into **All**, **Fix available** (a fixed version is known), **No fix yet**, **Known exploited** (listed in CISA KEV) and **Critical and High**. Each chip shows how many findings choosing it keeps, with the other filters applied, and choosing it shows exactly those rows (`?segment=fix_available`, `no_fix`, `kev` or `critical_high`). A chip with no findings cannot be chosen. While the **VEX-suppressed only** filter is on, the chips show no counts, because that filter narrows the rows in the browser.
+
+Under the chips is the filter bar: a **search** box (free text against CVE ID / title / component), then **Status**, **Severity** and **Sort**. **Add filter** adds **Reachability**, **Owner**, **SLA** (`sla`), an **EPSS threshold** (`min_epss`), **VEX-suppressed only** and **License category**. At the right end are **View**, **Export CSV** and **VEX**. Every filter in force shows as a chip under the bar; select a chip's **×** to remove that filter, or **Clear all** to remove them together.
+
+The default sort is **Priority**: KEV-listed findings first, then severity, then EPSS; see [Priority sort](#priority-sort). The sort control also includes **EPSS** (`sort=epss`) and **SLA due** (`sort=sla_due`); rows without a value for the chosen key sort last.
+
+The **KEV deadlines** count on the Overview tab opens this table filtered to the same findings: open KEV findings past CISA's due date or due within a week (`?kev_due=1`). The filter shows as the **KEV deadline** chip.
+
+<!-- docs-uat: id=vulns-list-segment-api kind=api auth=admin url=/v1/projects/${PROJECT_ID}/vulnerabilities?segment=critical_high expect=status:200 tier=nightly -->
+<!-- docs-uat: id=vulns-list-kev-due-api kind=api auth=admin url=/v1/projects/${PROJECT_ID}/vulnerabilities?kev_due=true expect=status:200 tier=nightly -->
+
+The **Group by** control at the right of the chips swaps the flat findings table for the upgrade-centric remediation worklist; see [Group by upgrade](#group-by-upgrade).
 
 ## The drawer — finding detail
 

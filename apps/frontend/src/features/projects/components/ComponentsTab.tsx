@@ -15,12 +15,12 @@ import { Virtuoso } from "react-virtuoso";
 import { EmptyState } from "@/components/EmptyState";
 import { Alert, AlertDescription } from "@/components/primer/alert";
 import { Button } from "@/components/primer/Button";
+import { DistributionBar } from "@/components/primer/DistributionBar";
 import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/components/primer/card";
+  licenseClassSegments,
+  severitySegments,
+} from "@/components/primer/distributionSegments";
+import type { SeverityKey } from "@/components/primer/Marker";
 import { SegmentedControl } from "@/components/primer/SegmentedControl";
 import { Skeleton } from "@/components/primer/Skeleton";
 import { VIRTUOSO_TABLE_BODY } from "@/components/primer/virtuoso-table-body";
@@ -32,6 +32,7 @@ import {
 import {
   type ColumnsPickerColumn,
   loadInitialVisibility,
+  saveVisibility,
 } from "@/components/filters/ColumnsPicker";
 import type {
   ComponentSeverity,
@@ -44,22 +45,17 @@ import type {
 import { exportProjectComponentsCsv } from "@/features/projects/api/projectDetailApi";
 import { useComponents } from "@/features/projects/api/useComponents";
 import { useScanScopeFilter } from "@/features/projects/api/useScanScopeFilter";
-import { ActiveFilterChips } from "@/features/projects/components/ActiveFilterChips";
 import { ComponentDrawer } from "@/features/projects/components/ComponentDrawer";
 import { DependencyGraph } from "@/features/projects/components/DependencyGraph";
 import {
   ComponentsToolbar,
-  type ComponentsExtraFilter,
 } from "@/features/projects/components/ComponentsToolbar";
 import { DependencyScopeBadge } from "@/features/projects/components/DependencyScopeBadge";
 import { EolBadge } from "@/features/projects/components/EolBadge";
 import { MaliciousBadge } from "@/features/projects/components/MaliciousBadge";
 import { CurrencyBadge } from "@/features/projects/components/CurrencyBadge";
-import { AxisPill } from "@/features/projects/components/AxisPill";
 import { DependencyTypeBadge } from "@/features/projects/components/DependencyTypeBadge";
 import { LicenseCategoryBadge } from "@/features/projects/components/LicenseCategoryBadge";
-import { LicenseDistributionChart } from "@/features/projects/components/LicenseDistributionChart";
-import { SeverityDistributionChart } from "@/features/projects/components/SeverityDistributionChart";
 import { useProjectOverview } from "@/features/projects/api/useProjectOverview";
 import { SeverityBadge } from "@/features/projects/components/SeverityBadge";
 import {
@@ -132,6 +128,16 @@ function getComponentColumnsCatalog(
     { id: "vulns", label: t("components.col.vulns") },
   ];
 }
+
+/** A component's worst severity, "none" for a component with no finding. */
+const COMPONENT_SEVERITY_BAR_ORDER: readonly SeverityKey[] = [
+  "critical",
+  "high",
+  "medium",
+  "low",
+  "info",
+  "none",
+];
 
 const VALID_SEVERITY = new Set<ComponentSeverity>([
   "critical",
@@ -265,35 +271,6 @@ export function ComponentsTab({
   const [order, setOrder] = useState<SortOrder>(() =>
     parseOrder(searchParams.get("order")),
   );
-
-  // W9 #52 — "+ Add filter" mount-on-demand facets. Same shape as the
-  // Vulnerabilities tab: seed from URL state so a deep-link auto-mounts.
-  const [mountedExtraFilters, setMountedExtraFilters] = useState<
-    Set<ComponentsExtraFilter>
-  >(() => {
-    const next = new Set<ComponentsExtraFilter>();
-    const sevParam = searchParams.get("severity");
-    if (sevParam && sevParam.length > 0) next.add("severity");
-    const licParam = searchParams.get("license_category");
-    if (licParam && licParam.length > 0) next.add("license_category");
-    return next;
-  });
-  const mountExtraFilter = (filter: ComponentsExtraFilter) => {
-    setMountedExtraFilters((prev) => {
-      if (prev.has(filter)) return prev;
-      const next = new Set(prev);
-      next.add(filter);
-      return next;
-    });
-  };
-  const unmountExtraFilter = (filter: ComponentsExtraFilter) => {
-    setMountedExtraFilters((prev) => {
-      if (!prev.has(filter)) return prev;
-      const next = new Set(prev);
-      next.delete(filter);
-      return next;
-    });
-  };
 
   // The two distribution cards are tall and the toolbar already filters by
   // severity and license, so they start collapsed; the choice is remembered.
@@ -449,6 +426,17 @@ export function ComponentsTab({
     outdatedOnly ||
     maliciousOnly;
 
+  function clearAllFilters() {
+    setSearch("");
+    setSeverity([]);
+    setLicenseCategory([]);
+    setDirect(null);
+    setDependencyScope([]);
+    setEolOnly(false);
+    setOutdatedOnly(false);
+    setMaliciousOnly(false);
+  }
+
   const filters = useMemo(
     () => ({
       search: debouncedSearch,
@@ -595,7 +583,7 @@ export function ComponentsTab({
             onClick={toggleDistribution}
             aria-expanded={distributionOpen}
             data-testid="components-distribution-toggle"
-            className="inline-flex h-8 items-center gap-1 rounded-md text-sm font-medium text-muted-foreground hover:text-foreground"
+            className="inline-flex h-7 items-center gap-1 rounded-md text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {distributionOpen ? (
               <ChevronDownIcon size={16} />
@@ -616,46 +604,52 @@ export function ComponentsTab({
           data-testid="components-distribution-cards"
         >
           {severityDistribution ? (
-            <Card data-testid="components-severity-card">
-              <CardHeader>
-                <CardTitle className="flex items-baseline gap-2 text-base">
-                  <span>{t("overview.severity_card.title")}</span>
-                  <AxisPill>
-                    {t("overview.severity_card.axis_components")}
-                  </AxisPill>
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <SeverityDistributionChart
-                  distribution={severityDistribution}
-                  onSegmentClick={(key) => {
-                    // W9-#57 — same-segment re-click toggles the filter off.
-                    setSeverity((prev) => toggleSingleValue(prev, key));
-                  }}
-                />
-              </CardContent>
-            </Card>
+            <DistributionBar
+              label={t("overview.severity_card.title")}
+              segments={severitySegments(
+                severityDistribution,
+                (key) => t(`severity.${key}`),
+                {
+                  // W9-#57: choosing the filtered severity again clears it.
+                  onSelect: (key) =>
+                    setSeverity((prev) =>
+                      toggleSingleValue(prev, key as ComponentSeverity),
+                    ),
+                  selected: severity.length === 1 ? severity[0] : null,
+                },
+                COMPONENT_SEVERITY_BAR_ORDER,
+              )}
+              footer={
+                <p className="text-xs text-muted-foreground">
+                  {t("overview.severity_card.axis_components")}
+                </p>
+              }
+              data-testid="components-severity-card"
+            />
           ) : null}
           {licenseDistribution ? (
-            <Card data-testid="components-license-card">
-              <CardHeader>
-                <CardTitle className="flex items-baseline gap-2 text-base">
-                  <span>{t("overview.license_card.title")}</span>
-                  <AxisPill>
-                    {t("overview.license_card.axis_components")}
-                  </AxisPill>
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <LicenseDistributionChart
-                  distribution={licenseDistribution}
-                  onSegmentClick={(key) => {
-                    // W9-#57 — same-segment re-click toggles the filter off.
-                    setLicenseCategory((prev) => toggleSingleValue(prev, key));
-                  }}
-                />
-              </CardContent>
-            </Card>
+            <DistributionBar
+              legend="chips"
+              label={t("overview.license_card.title")}
+              segments={licenseClassSegments(
+                licenseDistribution,
+                (key) => t(`license_category.${key}`),
+                {
+                  onSelect: (key) =>
+                    setLicenseCategory((prev) =>
+                      toggleSingleValue(prev, key as LicenseCategoryName),
+                    ),
+                  selected:
+                    licenseCategory.length === 1 ? licenseCategory[0] : null,
+                },
+              )}
+              footer={
+                <p className="text-xs text-muted-foreground">
+                  {t("overview.license_card.axis_components")}
+                </p>
+              }
+              data-testid="components-license-card"
+            />
           ) : null}
         </div>
       ) : null}
@@ -680,24 +674,15 @@ export function ComponentsTab({
         onSeverityChange={setSeverity}
         licenseCategory={licenseCategory}
         onLicenseCategoryChange={setLicenseCategory}
-        mountedExtraFilters={mountedExtraFilters}
-        onMountExtraFilter={mountExtraFilter}
-        onUnmountExtraFilter={unmountExtraFilter}
         columnsCatalog={columnsCatalog}
         visibleColumns={chosenColumns}
         onVisibleColumnsChange={(next) => {
           notePicked(chosenColumns, next);
+          saveVisibility(COMPONENT_COLUMNS_STORAGE_KEY, next);
           setChosenColumns(next);
         }}
-        columnsStorageKey={COMPONENT_COLUMNS_STORAGE_KEY}
+        onClearAll={clearAllFilters}
         viewToggle={viewToggle}
-      />
-
-      <ActiveFilterChips
-        severity={severity}
-        onSeverityChange={setSeverity}
-        licenseCategory={licenseCategory}
-        onLicenseCategoryChange={setLicenseCategory}
       />
 
       <div
@@ -907,7 +892,7 @@ function ComponentsTableHeader({
       // Sentence-case 12 px labels, no uppercase tracking; the sortable
       // heads get the same through HEADER_LABEL_CASE.
       // Height stays 32 px (compact identity).
-      className="flex items-center gap-3 border-b border-border/60 bg-muted px-6 text-xs font-medium text-muted-foreground"
+      className="flex items-center gap-3 border-b border-border/60 bg-muted px-6 text-xs font-semibold text-muted-foreground"
       style={{ height: "32px" }}
       data-testid="components-header"
       role="row"
@@ -1097,7 +1082,7 @@ function ComponentRow({
             onSelect();
           }}
           title={component.name}
-          className="max-w-[28rem] shrink-0 truncate rounded-sm font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
+          className="max-w-[28rem] shrink-0 truncate rounded-sm font-semibold hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
         >
           {component.name}
         </button>

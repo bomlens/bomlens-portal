@@ -15,13 +15,13 @@ import { EmptyState } from "@/components/EmptyState";
 import { Alert, AlertDescription } from "@/components/primer/alert";
 import { Button } from "@/components/primer/Button";
 import { Checkbox } from "@/components/primer/Checkbox";
+import { CopyButton } from "@/components/primer/copy-button";
+import { DistributionBar } from "@/components/primer/DistributionBar";
+import { severitySegments } from "@/components/primer/distributionSegments";
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/primer/card";
+  ROW_ACTIONS_ROW_CLASS,
+  RowActions,
+} from "@/components/primer/RowActions";
 import { Skeleton } from "@/components/primer/Skeleton";
 import { VIRTUOSO_TABLE_BODY } from "@/components/primer/virtuoso-table-body";
 import {
@@ -32,6 +32,7 @@ import {
 import {
   type ColumnsPickerColumn,
   loadInitialVisibility,
+  saveVisibility,
 } from "@/components/filters/ColumnsPicker";
 import type { LicenseCategoryName } from "@/features/projects/api/projectDetailApi";
 import { useProjectOverview } from "@/features/projects/api/useProjectOverview";
@@ -45,21 +46,22 @@ import type {
   SortOrder,
   UpgradeCluster,
   VulnFindingStatus,
+  VulnSegment,
   VulnSeverity,
   VulnerabilityListItem,
   VulnerabilitySortKey,
 } from "@/features/projects/api/vulnerabilitiesApi";
-import { SLA_STATUS_VALUES } from "@/features/projects/api/vulnerabilitiesApi";
+import {
+  SLA_STATUS_VALUES,
+  VULN_SEGMENT_VALUES,
+} from "@/features/projects/api/vulnerabilitiesApi";
 import { exportProjectVulnerabilitiesCsv } from "@/features/projects/api/vulnerabilitiesApi";
 import { BULK_TRANSITION_MAX } from "@/features/projects/api/vulnerabilitiesApi";
-import { ActiveFilterChips } from "@/features/projects/components/ActiveFilterChips";
-import { AxisPill } from "@/features/projects/components/AxisPill";
 import { KevBadge } from "@/features/projects/components/KevBadge";
 import { ReachabilityBadge } from "@/features/projects/components/ReachabilityBadge";
 import { AssigneeBadge } from "@/features/projects/components/AssigneeBadge";
 import { SlaBadge } from "@/features/projects/components/SlaBadge";
 import { SeverityBadge } from "@/features/projects/components/SeverityBadge";
-import { SeverityDistributionChart } from "@/features/projects/components/SeverityDistributionChart";
 import { VulnerabilitiesRemediationPanel } from "@/features/projects/components/VulnerabilitiesRemediationPanel";
 import { UpgradeClusterList } from "@/features/projects/components/UpgradeClusterList";
 import {
@@ -287,6 +289,16 @@ function parseAssignee(raw: string | null): AssigneeFilter | null {
   return null;
 }
 
+const VALID_SEGMENT = new Set<VulnSegment>(VULN_SEGMENT_VALUES);
+
+/** `?segment=`, one of the strip's tokens; anything else is "All". */
+function parseSegment(raw: string | null): VulnSegment | null {
+  if (raw && VALID_SEGMENT.has(raw as VulnSegment)) {
+    return raw as VulnSegment;
+  }
+  return null;
+}
+
 function parseSla(raw: string | null): SlaFilter | null {
   if (raw && VALID_SLA.has(raw as SlaFilter)) {
     return raw as SlaFilter;
@@ -332,7 +344,7 @@ export function VulnerabilitiesTab({
   // tabs unmounts the tab and resets this to the default flat list. "upgrade"
   // swaps the paginated findings table for whole-project upgrade clusters.
   const [groupBy, setGroupBy] = useState<VulnerabilitiesGroupByMode>("flat");
-  // The severity card is tall and the toolbar filters by severity too, so it
+  // The distribution is tall and the toolbar filters by severity too, so it
   // starts collapsed; the choice is remembered per browser.
   const [distributionOpen, setDistributionOpen] = useState<boolean>(() => {
     try {
@@ -407,17 +419,23 @@ export function VulnerabilitiesTab({
   const [vexSuppressedOnly, setVexSuppressedOnly] = useState<boolean>(
     () => searchParams.get("vex_suppressed") === "1",
   );
+  // The segment strip ("All | Fix available | ...") and the KEV deadline
+  // filter the Overview tab's count opens (`?kev_due=1`).
+  const [segment, setSegment] = useState<VulnSegment | null>(() =>
+    parseSegment(searchParams.get("segment")),
+  );
+  const [kevDue, setKevDue] = useState<boolean>(
+    () => searchParams.get("kev_due") === "1",
+  );
 
   // W9 #52 — "+ Add filter" mount-on-demand facets. We seed the set from the
-  // current URL state so a deep-linked `?severity=` / `?license_category=`
-  // auto-mounts the matching MultiSelect (the user already has a non-empty
-  // selection — the facet should be visible, not hidden).
+  // current URL state so a deep-linked `?license_category=` auto-mounts the
+  // matching MultiSelect (the user already has a non-empty selection, so the
+  // facet should be visible, not hidden).
   const [mountedExtraFilters, setMountedExtraFilters] = useState<
     Set<VulnerabilitiesExtraFilter>
   >(() => {
     const next = new Set<VulnerabilitiesExtraFilter>();
-    const sevParam = searchParams.get("severity");
-    if (sevParam && sevParam.length > 0) next.add("severity");
     const licParam = searchParams.get("license_category");
     if (licParam && licParam.length > 0) next.add("license_category");
     return next;
@@ -491,6 +509,9 @@ export function VulnerabilitiesTab({
     reachable != null ||
     sla != null ||
     licenseCategory.length > 0 ||
+    assignee != null ||
+    segment != null ||
+    kevDue ||
     vexSuppressedOnly;
 
   function clearAllFilters() {
@@ -504,7 +525,15 @@ export function VulnerabilitiesTab({
     setAssignee(null);
     setLicenseCategory([]);
     setVexSuppressedOnly(false);
+    setSegment(null);
+    setKevDue(false);
+    setMountedExtraFilters(new Set());
   }
+
+  // The element the table scrolls in; Virtuoso pages against it.
+  const [scrollParent, setScrollParent] = useState<HTMLDivElement | null>(
+    null,
+  );
 
   // Drawer state — `?vuln=<finding_id>` so reload restores the selection.
   const drawerId = searchParams.get("vuln");
@@ -574,6 +603,10 @@ export function VulnerabilitiesTab({
         else next.delete("license_category");
         if (vexSuppressedOnly) next.set("vex_suppressed", "1");
         else next.delete("vex_suppressed");
+        if (segment) next.set("segment", segment);
+        else next.delete("segment");
+        if (kevDue) next.set("kev_due", "1");
+        else next.delete("kev_due");
         // No `page`: the table is infinite now, and the parameter it used to
         // write was never incremented by anything, so it only ever described
         // a position the user could not reach.
@@ -594,6 +627,8 @@ export function VulnerabilitiesTab({
     assignee,
     licenseCategory,
     vexSuppressedOnly,
+    segment,
+    kevDue,
     setSearchParams,
   ]);
 
@@ -608,6 +643,8 @@ export function VulnerabilitiesTab({
       reachable,
       sla,
       assignee,
+      segment,
+      kev_due: kevDue,
       license_category: licenseCategory,
       limit: PAGE_SIZE,
       scanId,
@@ -622,6 +659,8 @@ export function VulnerabilitiesTab({
       reachable,
       sla,
       assignee,
+      segment,
+      kevDue,
       licenseCategory,
       scanId,
     ],
@@ -656,6 +695,9 @@ export function VulnerabilitiesTab({
     minEpss,
     reachable,
     sla,
+    assignee,
+    segment,
+    kevDue,
     licenseKey,
     scanId,
   ]);
@@ -776,79 +818,20 @@ export function VulnerabilitiesTab({
   // Every page repeats the same whole-project distribution, so the first one
   // is as good as any and does not shift as more pages load.
   const rawDistribution = pages?.[0]?.severity_distribution ?? {};
-  const severityDistribution = {
-    critical: rawDistribution.critical ?? 0,
-    high: rawDistribution.high ?? 0,
-    medium: rawDistribution.medium ?? 0,
-    low: rawDistribution.low ?? 0,
-    info: rawDistribution.info ?? 0,
-    none: rawDistribution.unknown ?? 0,
-  };
-  const distributionHasAny = Object.values(severityDistribution).some(
-    (v) => v > 0,
+  const distributionHasAny = Object.values(rawDistribution).some(
+    (v) => (v ?? 0) > 0,
   );
+  // The segment strip's counts describe server rows. The VEX filter narrows
+  // in the browser, so with it on they would count rows the screen hides.
+  const segmentCounts = vexSuppressedOnly
+    ? undefined
+    : pages?.[0]?.segment_counts;
+  // The single severity the screen is filtered to, which the distribution
+  // legend shows as pressed.
+  const selectedSeverity = severity.length === 1 ? severity[0] : null;
 
   return (
     <div data-testid="vulnerabilities-tab" className="flex flex-1 flex-col">
-      {groupBy === "flat" && distributionHasAny ? (
-        <div className="border-b border-border/60 px-6 py-2">
-          <button
-            type="button"
-            onClick={toggleDistribution}
-            aria-expanded={distributionOpen}
-            data-testid="vulnerabilities-distribution-toggle"
-            className="inline-flex h-8 items-center gap-1 rounded-md text-sm font-medium text-muted-foreground hover:text-foreground"
-          >
-            {distributionOpen ? (
-              <ChevronDownIcon size={16} />
-            ) : (
-              <ChevronRightIcon size={16} />
-            )}
-            {t("components.distribution_toggle")}
-          </button>
-        </div>
-      ) : null}
-      {groupBy === "flat" && distributionHasAny && distributionOpen ? (
-        <div
-          // W11-C polish — distribution card lands on the canonical px-6 +
-          // py-4 gutter shared by toolbar / rows below (Vercel deployments-1
-          // axis). Border-bottom softened to /60.
-          className="border-b border-border/60 px-6 py-4"
-          data-testid="vulnerabilities-distribution-card"
-        >
-          <Card data-testid="vulnerabilities-severity-card">
-            <CardHeader>
-              <CardTitle className="flex items-baseline gap-2 text-base">
-                <span>{t("overview.severity_card.title")}</span>
-                <AxisPill>
-                  {t("overview.severity_card.axis_findings")}
-                </AxisPill>
-              </CardTitle>
-              <CardDescription>
-                {t("overview.severity_card.subtitle_findings")}
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <SeverityDistributionChart
-                distribution={severityDistribution}
-                noneLabel={t("severity.unknown")}
-                onSegmentClick={(key) => {
-                  // The chart's `none` slot actually carries `unknown` finding
-                  // counts (see the mapping above), so translate before
-                  // feeding the filter token to the API.
-                  // W9-#57 — re-clicking the only-active severity clears the
-                  // filter (`toggleSingleValue` returns `[]`). Any other click
-                  // collapses multi-selection down to the clicked bucket.
-                  const vulnKey: VulnSeverity =
-                    key === "none" ? "unknown" : (key as VulnSeverity);
-                  setSeverity((prev) => toggleSingleValue(prev, vulnKey));
-                }}
-              />
-            </CardContent>
-          </Card>
-        </div>
-      ) : null}
-
       <VulnerabilitiesToolbar
         // B5: the same object the list query is keyed on, so the file and
         // the screen cannot be filtered differently.
@@ -862,6 +845,7 @@ export function VulnerabilitiesTab({
             reachable: filters.reachable ?? undefined,
             sla: filters.sla ?? undefined,
             assignee: filters.assignee ?? undefined,
+            segment: filters.segment ?? undefined,
           })
         }
         groupBy={groupBy}
@@ -913,23 +897,66 @@ export function VulnerabilitiesTab({
         visibleColumns={chosenColumns}
         onVisibleColumnsChange={(next) => {
           notePicked(chosenColumns, next);
+          saveVisibility(VULN_COLUMNS_STORAGE_KEY, next);
           setChosenColumns(next);
         }}
-        columnsStorageKey={VULN_COLUMNS_STORAGE_KEY}
+        segment={segment}
+        onSegmentChange={setSegment}
+        segmentCounts={segmentCounts}
+        kevDue={kevDue}
+        onKevDueChange={setKevDue}
+        onClearAll={clearAllFilters}
       />
 
       {groupBy === "flat" ? (
         <>
-      <ActiveFilterChips<VulnSeverity>
-        severity={severity}
-        onSeverityChange={(next) => {
-          setSeverity(next);
-        }}
-        licenseCategory={licenseCategory}
-        onLicenseCategoryChange={(next) => {
-          setLicenseCategory(next);
-        }}
-      />
+      {distributionHasAny ? (
+        <div
+          className="border-b border-border/60 px-6 py-2"
+          data-testid="vulnerabilities-distribution"
+        >
+          <button
+            type="button"
+            onClick={toggleDistribution}
+            aria-expanded={distributionOpen}
+            data-testid="vulnerabilities-distribution-toggle"
+            className="inline-flex h-7 items-center gap-1 rounded-md text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {distributionOpen ? (
+              <ChevronDownIcon size={16} />
+            ) : (
+              <ChevronRightIcon size={16} />
+            )}
+            {t("components.distribution_toggle")}
+          </button>
+          {distributionOpen ? (
+            // Every scanned finding by severity, whatever the filters, so the
+            // reader can see what a filter leaves out. A legend entry filters
+            // the table to that severity; choosing it again clears it.
+            <DistributionBar
+              className="max-w-3xl pb-2 pt-1"
+              label={t("overview.severity_card.title")}
+              segments={severitySegments(
+                rawDistribution,
+                (key) => t(`severity.${key}`),
+                {
+                  onSelect: (key) =>
+                    setSeverity((prev) =>
+                      toggleSingleValue(prev, key as VulnSeverity),
+                    ),
+                  selected: selectedSeverity,
+                },
+              )}
+              footer={
+                <p className="text-xs text-muted-foreground">
+                  {t("overview.severity_card.subtitle_findings")}
+                </p>
+              }
+              data-testid="vulnerabilities-severity-distribution"
+            />
+          ) : null}
+        </div>
+      ) : null}
 
       <div
         // W11-C polish — summary band lands on the same px-6 gutter the table
@@ -1076,9 +1103,21 @@ export function VulnerabilitiesTab({
         // `tests/e2e/tableColumnAlignment.spec.ts` fails if a column's class
         // and its entry in VULN_COLUMN_WIDTH_PX (lib/vulnColumnLayout) drift; that check is
         // the reason a stale floor cannot silently return.
-        <div className="flex flex-1 flex-col overflow-x-auto">
+        //
+        // DA-3: one scroll area for both axes, so the header row stays at
+        // the top and the select and CVE cells stay at the left while the
+        // rest scrolls under them (BomLens components-table.css). Virtuoso
+        // scrolls this element instead of one of its own; a scroller of its
+        // own would sit between the cells and this area, and a sticky cell
+        // sticks to its nearest scroller.
+        <div
+          ref={setScrollParent}
+          className="overflow-auto"
+          style={{ height: "calc(100vh - var(--layout-header) - 280px)" }}
+          data-testid="vulnerabilities-scroll"
+        >
           <div
-            className="flex flex-1 flex-col"
+            className="flex flex-col"
             style={{ minWidth: vulnTrackMinWidth(visibleColumns) }}
             data-testid="vulnerabilities-track"
             // G0-5 backlog — this is the table. Before it, the header and the
@@ -1124,13 +1163,13 @@ export function VulnerabilitiesTab({
               }}
             />
             <div
-              className="flex-1"
               data-testid="vulnerabilities-virtual"
               data-total={shownTotal}
               data-loaded={items.length}
             >
               <Virtuoso
                 components={VIRTUOSO_TABLE_BODY}
+                customScrollParent={scrollParent ?? undefined}
                 data={items}
                 endReached={() => {
                   if (
@@ -1139,9 +1178,6 @@ export function VulnerabilitiesTab({
                   ) {
                     void vulnerabilities.fetchNextPage();
                   }
-                }}
-                style={{
-                  height: "calc(100vh - var(--layout-header) - 240px)",
                 }}
                 itemContent={(index, item) => (
                   <VulnerabilityRow
@@ -1196,6 +1232,15 @@ export function VulnerabilitiesTab({
     </div>
   );
 }
+
+/**
+ * The left part of a row that stays in view when the table scrolls sideways:
+ * the select box and the CVE id. It reaches over the row's 24 px left padding
+ * with an opaque background, so the scrolled cells pass under it. Callers add
+ * the background, which follows the row's hover and selection.
+ */
+const STICKY_LEAD_CLASS =
+  "sticky left-0 z-[1] -ml-6 flex shrink-0 items-center gap-3 self-stretch pl-6";
 
 interface UpgradeClustersSectionProps {
   query: { isLoading: boolean; isError: boolean; error: unknown };
@@ -1333,7 +1378,7 @@ function VulnerabilitiesTableHeader({
       // further 4 px from its data — 36 px of the total misalignment came from
       // this one character. The gutter is now the same value in all three
       // places that use it (here, the row container, the row's inner button).
-      className="flex items-center gap-3 border-b border-border/60 bg-muted px-6 text-xs font-semibold text-muted-foreground"
+      className="sticky top-0 z-[2] flex items-center gap-3 border-b border-border/60 bg-muted px-6 text-xs font-semibold text-muted-foreground"
       style={{ height: "32px" }}
       data-testid="vulnerabilities-header"
       // The header row of the table declared on the track above. `table` may
@@ -1342,6 +1387,13 @@ function VulnerabilitiesTableHeader({
       role="row"
       aria-rowindex={1}
     >
+      {/* The fixed part: the select box and the CVE id stay at the left
+          edge while the other columns scroll. It covers the row's left
+          padding too, so nothing shows through beside it. */}
+      <div
+        className={cn(STICKY_LEAD_CLASS, "bg-muted")}
+        data-testid="vulnerabilities-header-fixed"
+      >
       <span className="w-4" role="columnheader">
         <Checkbox
           data-testid="vulnerabilities-select-all"
@@ -1363,6 +1415,7 @@ function VulnerabilitiesTableHeader({
       <span className="w-44" role="columnheader">
         {t("vulnerabilities.column.cve_id")}
       </span>
+      </div>
       {/* M-27 — Title column (source: list `summary`). Not sortable: the
           backend exposes no summary sort key, so the header is a plain label
           like CVE. */}
@@ -1557,6 +1610,7 @@ function VulnerabilityRow({
   onToggleSelected,
   onSelect,
 }: VulnerabilityRowProps) {
+  const { t } = useTranslation("project_detail");
   return (
     <div
       data-testid="vulnerability-row"
@@ -1587,11 +1641,19 @@ function VulnerabilityRow({
         // opacity hack) so the visual carries on to dark mode forward-compat.
         // G0-5 — `gap-3` here too, so the checkbox-to-CVE gutter matches the
         // header's. See the header's note on the 4 px-per-column drift.
+        ROW_ACTIONS_ROW_CLASS,
         "flex w-full items-center gap-3 border-b border-border/60 bg-card px-6 text-left text-sm transition-colors duration-fast ease-out-soft hover:bg-accent",
         selected ? "bg-accent" : undefined,
       )}
       style={{ height: "var(--table-row)" }}
     >
+      <div
+        className={cn(
+          STICKY_LEAD_CLASS,
+          "bg-card group-hover/row:bg-accent",
+          selected ? "bg-accent" : undefined,
+        )}
+      >
       <span
         className="w-4"
         role="cell"
@@ -1647,7 +1709,15 @@ function VulnerabilityRow({
           dueDate={vulnerability.kev_due_date}
           className="shrink-0 px-1.5 py-0 text-xs"
         />
+        <RowActions className="ml-auto shrink-0">
+          <CopyButton
+            value={vulnerability.cve_id}
+            label={t("vulnerabilities.column.cve_id")}
+            data-testid="vulnerability-row-copy-cve"
+          />
+        </RowActions>
       </span>
+      </div>
       {visibleColumns.has("title") ? (
         <TitleCell summary={vulnerability.summary} />
       ) : null}
@@ -1939,7 +2009,7 @@ function ComponentColumnCell({ name, version, count }: ComponentColumnCellProps)
       </span>
       {remainder > 0 ? (
         <span
-          className="shrink-0 rounded bg-muted px-1 text-xs font-medium tabular-nums text-muted-foreground"
+          className="shrink-0 rounded bg-muted px-1 text-xs tabular-nums text-muted-foreground"
           data-testid="vulnerability-row-component-more"
           title={t("vulnerabilities.column.affected_more_count_tooltip", {
             count: remainder,
@@ -1959,15 +2029,15 @@ function ComponentColumnCell({ name, version, count }: ComponentColumnCellProps)
 
 /**
  * Small "VEX" marker shown beside a finding's status badge when the status was
- * driven by a VEX import (`analysis_source === "vex_import"`). Pairs the color
- * with the literal "VEX" label so the signal is not color-only (a11y).
+ * driven by a VEX import (`analysis_source === "vex_import"`). An outlined
+ * label with the literal word "VEX", neutral like other data labels.
  */
 function VexProvenanceMarker() {
   const { t } = useTranslation("project_detail");
   return (
     <span
       data-testid="vulnerability-row-vex-marker"
-      className="rounded border border-primary/40 bg-primary/10 px-1 text-xs font-semibold text-brand"
+      className="rounded-sm border px-1 text-xs font-semibold text-foreground"
       title={t("vulnerabilities.vex.marker_tooltip")}
     >
       {t("vulnerabilities.vex.marker")}

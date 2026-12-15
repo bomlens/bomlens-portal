@@ -152,7 +152,7 @@ describe("GovernanceSummary", () => {
     );
   });
 
-  it("separates overdue KEV deadlines from ones still in hand, and opens nothing it cannot match", async () => {
+  it("separates overdue KEV deadlines from ones still in hand, and opens exactly those findings", async () => {
     apiGet.mockResolvedValue({
       data: band({ kev_sla: { overdue: 2, due_soon: 1 } }),
     });
@@ -162,13 +162,23 @@ describe("GovernanceSummary", () => {
     const kev = await screen.findByTestId("governance-kev");
     expect(kev).toHaveAttribute("data-count", "3");
     expect(kev).toHaveTextContent("Findings: 2 overdue, 1 due within a week");
-    // No list holds exactly these findings, so the row is not a link, and it
-    // shows no chevron that would promise one.
-    const link = screen.getByTestId("governance-kev-link");
-    expect(link.tagName).not.toBe("A");
-    expect(link.querySelector(".octicon-chevron-right")?.parentElement?.className).toContain(
-      "invisible",
+    // The findings list's KEV deadline filter applies the predicate this
+    // count uses (backend `open_kev_due_predicates`), so the row opens it.
+    expect(screen.getByTestId("governance-kev-link")).toHaveAttribute(
+      "href",
+      "/projects/p-1?tab=vulnerabilities&kev_due=1",
     );
+  });
+
+  it("leaves a zero KEV deadline count unlinked", async () => {
+    apiGet.mockResolvedValue({
+      data: band({ kev_sla: { overdue: 0, due_soon: 0 } }),
+    });
+
+    renderWith(<GovernanceSummary projectId="p-1" />);
+
+    await screen.findByTestId("governance-kev");
+    expect(screen.getByTestId("governance-kev-link").tagName).not.toBe("A");
   });
 
   it("shows the risk score as a metric row with its source, linked to the findings", async () => {

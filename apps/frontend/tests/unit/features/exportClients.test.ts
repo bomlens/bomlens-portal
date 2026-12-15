@@ -59,6 +59,9 @@ describe("vulnerabilities export", () => {
       min_epss: 0.5,
       reachable: "true" as const,
       sla: "overdue" as const,
+      assignee: "me" as const,
+      segment: "kev" as const,
+      kev_due: true,
       license_category: ["forbidden" as const],
       scanId: "scan-1",
     };
@@ -75,6 +78,13 @@ describe("vulnerabilities export", () => {
     // Everything except the page window, which an export has no use for.
     const { limit: _l, offset: _o, ...listFilters } = listParams;
     expect(exportParams).toEqual(listFilters);
+    // Every filter reached the wire; one the builder drops would agree with
+    // itself in both requests and still be missing from both.
+    expect(listParams).toMatchObject({
+      assignee: "me",
+      segment: "kev",
+      kev_due: true,
+    });
   });
 
   it("drops the page window rather than exporting one page", async () => {

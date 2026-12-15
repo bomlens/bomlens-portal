@@ -92,6 +92,7 @@ export function MoreFiltersMenu({
       ) : (
         <ActionMenu.Button
           leadingVisual={PlusIcon}
+          size="small"
           disabled={disabled}
           aria-label={t("filters.more_filters.aria")}
           data-testid={testId}

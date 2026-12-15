@@ -33,18 +33,18 @@ Columns:
 
 The table is virtualized — projects with thousands of components scroll smoothly.
 
-**Type** and **Usage** are hidden while no loaded row has a value for them (for example, a scan that captured no dependency graph). They appear as soon as a row has one. A column you switch on in the **Columns** menu always stays.
+**Type** and **Usage** are hidden while no loaded row has a value for them (for example, a scan that captured no dependency graph). They appear as soon as a row has one. A column you switch on in the **View** menu's **Columns** list always stays.
 
 ### Filters
 
-The inline filter bar at the top supports:
+The filter bar above the table has a label to the left of every control, **View** (row height and columns), **Export CSV** and the Table / Graph switch at the right, and the filters in force as chips under it; remove a chip to drop that filter, or **Clear all** to drop them together. It supports:
 
 - **Search** — substring match against `name@version`.
 - **Dependency type** — a three-state segmented control (`Any` / `Direct only` / `Transitive only`). The Direct-only segment maps to `?direct=true` on the API; Transitive-only maps to `?direct=false`.
 - **Usage** — multi-select (`Required` / `Optional`). Selecting both is equivalent to no filter; selecting only an unknown value drops to an empty page rather than 422-rejecting (consistent with severity / license-category filter semantics).
 - **Severity** — multi-select badges (Critical / High / Medium / Low / Info).
 - **License category** — multi-select (`Allowed` / `Conditional` / `Forbidden` / `Unknown`).
-- **Show only**: a menu of three on/off filters. The trigger shows how many are on, for example **Show only (2)**, and the menu stays open while you tick several. Each keeps its own URL parameter, so links from the Overview banners land already filtered.
+- **Show only**: a menu of three on/off filters. The button says **All** or how many are on, for example **2 selected**, and the menu stays open while you tick several. Each keeps its own URL parameter, so links from the Overview banners land already filtered.
   - **Known-malicious** narrows the table to known-malicious packages (`?malicious=true`). See [Known-malicious packages](#known-malicious-packages).
   - **Past end of life** narrows it to components past their end-of-life (`?eol=true`).
   - **Behind latest patch** narrows it to components behind the latest patch of their release line (`?outdated=true`). See [Version currency](#version-currency).

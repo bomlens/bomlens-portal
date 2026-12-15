@@ -383,7 +383,10 @@ def test_export_columns_resolve_against_their_list_payloads() -> None:
                 "finding_id": "id",
             },
             dict_keys_in(
-                "services/vulnerability_service.py", "list_project_vulnerabilities"
+                # The export calls the thin wrapper; the rows are built in the
+                # function it delegates to.
+                "services/vulnerability_service.py",
+                "list_project_vulnerabilities_with_segments",
             ),
         ),
         (

@@ -6,10 +6,18 @@ import { cn } from "@/lib/utils";
 
 /**
  * The frame around a plain table: a 1 px border, a 6 px radius, and the
- * fixed parts of BomLens components-table.css. `stickyHeader` keeps the
- * header row in view while the rows scroll (the page's main area, or this
- * frame when it has a `maxHeight`); `stickyFirstColumn` keeps the first
- * column in view when the table is wider than the frame.
+ * fixed parts of BomLens components-table.css. The frame is always its own
+ * sideways scroll area: a table wider than the screen (any list on a 390 px
+ * phone) scrolls inside the frame instead of being cut off at its edge or
+ * pushing the page wider. `stickyHeader` keeps the header row in view while
+ * the rows scroll inside the frame, which needs a `maxHeight` to scroll down
+ * as well; `stickyFirstColumn` keeps the first column in view when the table
+ * is wider than the frame.
+ *
+ * It used to clip sideways unless a column was fixed, so that the header
+ * could stick to the page instead. On the scans and users lists that hid the
+ * right-hand columns on a phone with no way to reach them, which the
+ * narrow-screen gate counted as a spill.
  */
 export interface TableFrameProps {
   stickyHeader?: boolean;
@@ -29,15 +37,10 @@ export function TableFrame({
   children,
   "data-testid": testId,
 }: TableFrameProps) {
-  // A frame that scrolls sideways is a scroll container, so a header fixed
-  // to the page would stop at its edge; clip instead unless the first
-  // column has to stay in view.
-  const scrollsX = stickyFirstColumn || maxHeight !== undefined;
   return (
     <div
       className={cn(
-        "relative rounded-md border",
-        scrollsX ? "overflow-auto" : "overflow-x-clip",
+        "relative overflow-auto rounded-md border",
         stickyHeader && "table-sticky-head",
         stickyFirstColumn && "table-sticky-first",
         className,
