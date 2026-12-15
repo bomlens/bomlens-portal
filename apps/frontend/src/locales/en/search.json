@@ -16,7 +16,8 @@
     "search_placeholder": "Search across every project you can see"
   },
   "summary": {
-    "count": "{{total}} results",
+    "count": "{{count}} result",
+    "count_other": "{{count}} results",
     "count_at_least": "{{total}}+ results",
     "type_more": "Type at least {{min}} characters to search."
   },
@@ -58,7 +59,7 @@
     "name_placeholder": "e.g. Critical CVEs in payments",
     "confirm": "Save",
     "cancel": "Cancel",
-    "failed": "Couldn't save the search. Please try again.",
+    "failed": "Could not save the search. Try again.",
     "at_limit": "You've reached the limit of {{limit}} saved searches. Remove one to save another."
   },
   "saved": {

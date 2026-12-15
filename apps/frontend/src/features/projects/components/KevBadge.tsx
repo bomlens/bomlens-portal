@@ -105,13 +105,13 @@ export function KevBadge({
   if (showDueDate && dueDate) {
     if (dueState === "overdue" && due) {
       dueText = t("vulnerabilities.kev.due_overdue", {
-        days: Math.abs(due.days),
+        count: Math.abs(due.days),
       });
     } else if (dueState === "imminent" && due) {
       dueText =
         due.days === 0
           ? t("vulnerabilities.kev.due_today")
-          : t("vulnerabilities.kev.due_imminent", { days: due.days });
+          : t("vulnerabilities.kev.due_imminent", { count: due.days });
     } else {
       dueText = t("vulnerabilities.kev.due", { date: dueDate });
     }

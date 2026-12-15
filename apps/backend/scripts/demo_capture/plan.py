@@ -642,7 +642,7 @@ CAPTURES: tuple[Capture, ...] = (
         {"explore": 200, "dev": 404},
         source="group",
         queries=("team_id={group_id}",),
-        note="Service accounts are for group admins; a developer gets the hiding 404.",
+        note="Service accounts are for team admins; a developer gets the hiding 404.",
     ),
     Capture("/v1/api-keys", both(), queries=("page=1&page_size=1", "page=1&page_size=20")),
     Capture("/v1/api-keys/{api_key_id}/upload-rejections", both(), source="api_key"),

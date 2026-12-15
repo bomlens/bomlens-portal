@@ -281,7 +281,7 @@ async function choose(ids: string[]) {
 }
 
 describe("the baseline key banner", () => {
-  it("names the checks no key can resolve and sends a Group Admin to the CI view", async () => {
+  it("names the checks no key can resolve and sends a Team Admin to the CI view", async () => {
     findingsPage.baseline_key_missing_check_types = ["iac", "sast"];
     renderTab("group_admin");
     const banner = await screen.findByTestId("findings-baseline-key-banner");
@@ -292,11 +292,11 @@ describe("the baseline key banner", () => {
     expect(where()).not.toContain("holds=");
   });
 
-  it("asks anyone else to find a Group Admin", async () => {
+  it("asks anyone else to find a Team Admin", async () => {
     findingsPage.baseline_key_missing_check_types = ["iac"];
     renderTab("developer");
     const banner = await screen.findByTestId("findings-baseline-key-banner");
-    expect(banner).toHaveTextContent("Ask a Group Admin");
+    expect(banner).toHaveTextContent("Ask a Team Admin");
     expect(screen.queryByTestId("findings-baseline-key-open-ci")).toBeNull();
   });
 
@@ -559,7 +559,7 @@ describe("deciding holds", () => {
     expect(outcome).toHaveTextContent("Findings open again in their scan target: 7.");
   });
 
-  it("asks a second Group Admin for the holds the policy gives to two people", async () => {
+  it("asks a second Team Admin for the holds the policy gives to two people", async () => {
     const post = vi.spyOn(api, "post").mockImplementation(async (url: string, body?: unknown) => {
       if (url === `${HOLDS}:release`) {
         return {
@@ -581,7 +581,7 @@ describe("deciding holds", () => {
     await userEvent.type(screen.getByTestId("holds-justification"), REASON);
     await userEvent.click(screen.getByTestId("holds-release"));
     const outcome = await screen.findByTestId("holds-result");
-    expect(outcome).toHaveTextContent("needs a second Group Admin to release it");
+    expect(outcome).toHaveTextContent("needs a second Team Admin to release it");
     await userEvent.click(screen.getByTestId("holds-request-releases"));
     const sent = await screen.findByTestId("holds-requests-result");
     expect(sent).toHaveAttribute("data-sent", "1");
@@ -621,7 +621,7 @@ describe("retiring a scan target", () => {
     return screen.findByTestId("finding-units");
   }
 
-  it("is offered to a Group Admin for an active target only", async () => {
+  it("is offered to a Team Admin for an active target only", async () => {
     const units = await openDrawer("group_admin");
     const buttons = within(units).getAllByTestId("unit-retire");
     expect(buttons).toHaveLength(1);
@@ -717,7 +717,7 @@ describe("retiring a scan target", () => {
 describe("refusals of a release request", () => {
   const t = i18n.getFixedT("en", "devsecops");
   it.each([
-    [problem(403, "conflict", { reason: "not_team_admin" }), "not_team_admin", "Only a Group Admin"],
+    [problem(403, "conflict", { reason: "not_team_admin" }), "not_team_admin", "Only a Team Admin"],
     [problem(409, "conflict", { reason: "approval_not_required" }), "approval_not_required", "Release the hold directly"],
     [problem(409, "conflict", { reason: "already_open" }), "request_already_open", "already waiting"],
     [problem(409, "conflict", { reason: "subject_state" }), "hold_closed", "released or dismissed meanwhile"],

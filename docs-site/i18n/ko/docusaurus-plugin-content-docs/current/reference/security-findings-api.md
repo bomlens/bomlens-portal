@@ -45,7 +45,7 @@ Authorization: Bearer <액세스 토큰>
 
 모든 엔드포인트는 로그인한 사용자의 액세스 토큰을 받습니다. 읽으려면 프로젝트 팀에서
 Viewer 이상, 바꾸려면 Developer 이상의 역할이 필요하고, 보류를 결정하거나 검사 대상을
-폐기하려면 Group Admin 역할이 필요합니다([보류와 검사 대상](#holds) 참고). API 키로
+폐기하려면 Team Admin 역할이 필요합니다([보류와 검사 대상](#holds) 참고). API 키로
 호출하면 401을 받습니다.
 
 ## 응답 순서 {#answer-order}
@@ -78,7 +78,7 @@ API는 다음 중 처음 해당하는 것으로 응답합니다. 인증(401), �
 | `fingerprint_basis` | `tool`, `resource`, `line`, `package` | 지문을 이것으로 계산한 결과 |
 | `pr_only` | `true`, `false` | `true`이면 근거 실행이 한 번도 보지 않은 결과 |
 | `ref` | `main`, `refs/pull/7/merge` 같은 브랜치나 ref | 보관 기간이 남은 실행 가운데 이 ref의 실행이 보고한 결과 |
-| `held` | `true`, `false` | `true`이면 해결 처리가 Group Admin을 기다리는 결과 |
+| `held` | `true`, `false` | `true`이면 해결 처리가 Team Admin을 기다리는 결과 |
 | `hold_reason` | `rules_listing`, `tool_version_changed`, `drop`, `unit_retired`, `initial_calc` | 이 이유로 보류된 결과 |
 | `include_secondary` | `true`, `false`(기본값) | `true`이면 아래에서 설명하는 보조 출처의 SCA·컨테이너 결과도 포함 |
 | `excepted` | `true`, `false` | `true`이면 승인된 예외가 적용되는 결과 |
@@ -166,7 +166,7 @@ SARIF 결과는 보조 출처입니다. 실행이 상태를 붙이지 않고, �
 결과는 프로젝트의 취약점 탭에 있습니다.
 
 `baseline_sources`는 두 검사를 항상 `sca`, `container` 순서로 보여 줍니다. 지금
-적용되는 출처(`baseline_source`), Group Admin이 고정한 출처(`configured_source`,
+적용되는 출처(`baseline_source`), Team Admin이 고정한 출처(`configured_source`,
 기본 규칙이면 null), 다른 필터와 관계없이 접어 둔 결과 수(`secondary_total`)를
 담습니다. 출처를 정하고 바꾸는 방법은
 [SCA와 컨테이너의 기준 출처](../admin-guide/security-check-uploads.md#baseline-source)에
@@ -176,7 +176,7 @@ SLA는 그때부터 셉니다.
 ### 결과를 해결할 수 없는 검사 {#baseline-key-missing}
 
 `baseline_key_missing_check_types`는 업로드는 받았지만 활성 근거 업로드 키가 없는
-검사의 목록입니다. 결과는 근거 실행만 해결할 수 있으므로, Group Admin이 키를
+검사의 목록입니다. 결과는 근거 실행만 해결할 수 있으므로, Team Admin이 키를
 지정하기 전까지 이 검사의 결과는 열린 채로 남습니다.
 [근거 업로드 키](../admin-guide/security-check-uploads.md#baseline-keys)를 봅니다.
 
@@ -275,7 +275,7 @@ null)는 `reason`이 `no_status`인 409를 받습니다. 흐름이 허용하지 
 `fixed`로 남습니다.
 
 조직의 게이트 정책이 `approval_required_statuses`에 넣은 상태는 바로 적용되지
-않습니다. 응답은 두 사람 승인 요청과 함께 202이고, 요청한 사람이 아닌 Group Admin이
+않습니다. 응답은 두 사람 승인 요청과 함께 202이고, 요청한 사람이 아닌 Team Admin이
 [승인 대기 목록](../user-guide/approvals.md)에서 요청을 승인할 때 적용됩니다. 승인할
 때 그 시점의 결과 상태를 기준으로 흐름 규칙을 다시 확인합니다. 여기서든
 `POST /v1/transition-approvals`에서든 요청하려면 프로젝트가 속한 그룹에서 Developer
@@ -366,7 +366,7 @@ null)는 `reason`이 `no_status`인 409를 받습니다. 흐름이 허용하지 
 
 `POST .../holds:release`는 보류된 해결을 기록하고, `POST .../holds:dismiss`는 결과를
 열린 채로 둡니다. 둘 다 `hold_ids`를 최대 50개, 앞뒤 공백을 빼고 10자 이상인 `justification`을 받고,
-Group Admin 역할이 필요합니다. 응답은 일괄 상태 변경처럼 요청 순서대로 보류마다
+Team Admin 역할이 필요합니다. 응답은 일괄 상태 변경처럼 요청 순서대로 보류마다
 `status_code`, `error`, `hold_status`를 담습니다.
 
 해제는 보류를 만든 실행이 해결했을 방식 그대로 결과를 해결합니다. 해결 시각은 해제한
@@ -421,8 +421,8 @@ Group Admin 역할이 필요합니다. 응답은 일괄 상태 변경처럼 요�
 `POST .../targets/retire`는 근거 실행 없이 `SECURITY_CHECK_TARGET_RETIRE_DAYS`가
 지나기를 기다리지 않고 그 검사의 검사 대상을 바로 폐기합니다. `unit_ids`를 최대
 50개(결과의 `units`에 있는 `unit_id`나 보류의 `unit`)와 10~500자의 `reason`을 받고,
-Group Admin 역할이 필요합니다. 폐기는 아무것도 해결하지 않습니다. 폐기한 대상만 아직
-보고하던 결과는 `unit_retired` 이유로 보류되어 폐기한 사람이 아닌 Group Admin이
+Team Admin 역할이 필요합니다. 폐기는 아무것도 해결하지 않습니다. 폐기한 대상만 아직
+보고하던 결과는 `unit_retired` 이유로 보류되어 폐기한 사람이 아닌 Team Admin이
 해제하거나 기각합니다.
 이후 그 대상의 근거 실행이 오면 대상은 다시 활성이 됩니다. 이 검사에 없는 대상은
 404, 이미 폐기된 대상은 `reason`이 `unit_retired`인 409를 받고, 어느 경우든 아무
@@ -484,17 +484,17 @@ Group Admin 역할이 필요합니다. 폐기는 아무것도 해결하지 않�
 | `decision_kind` | `accept`, 또는 다른 통제가 위험을 줄이면 `compensating_control` |
 | `expires_on` | 예외가 적용되는 마지막 날(UTC). 오늘 이후이고 `SECURITY_FINDING_EXCEPTION_MAX_DAYS`일(기본값 180) 이내여야 합니다 |
 | `pauses_sla` | 선택. 기본값 `false`. `true`이면 승인된 동안 적용 대상 결과의 조치 기한 계산을 멈춥니다. 기한을 멈출지는 요청자가 직접 정하고 승인자가 그 선택을 봅니다 |
-| `approval_target_user_id` | 선택. 승인을 부탁할 Group Admin |
+| `approval_target_user_id` | 선택. 승인을 부탁할 Team Admin |
 
 응답은 201이며, `requested` 상태의 예외와 같은 호출이 연 두 사람 승인 요청의
-`approval_id`를 돌려줍니다. 요청자가 아닌 그룹의 Group Admin이
+`approval_id`를 돌려줍니다. 요청자가 아닌 그룹의 Team Admin이
 [승인 대기 목록](../user-guide/approvals.md)에서 승인하거나 거절하며, 거절하려면
 사유가 필요합니다. 승인하면 예외가 적용되는 모든 결과에 바로 기록되고, 나중에 업로드로
 들어오는 결과에도 기록됩니다.
 
 요청할 수 있는 사람은 다음과 같습니다. 결과 하나의 예외는 프로젝트 그룹의
 Developer가 요청할 수 있습니다. 더 넓은 범위(`project_rule`, `path_pattern`,
-`group_rule`)는 Group Admin이 요청하므로 Group Admin 두 사람이 합의하게 됩니다.
+`group_rule`)는 Team Admin이 요청하므로 Team Admin 두 사람이 합의하게 됩니다.
 Developer가 요청하면 `reason`이 `wide_scope_needs_group_admin`인 403을 받습니다.
 승인을 부탁할 사람은 결정할 수 있는 사람이어야 하고(422
 `approval_target_ineligible`), 요청자 본인일 수 없습니다(422
@@ -539,7 +539,7 @@ Developer가 요청하면 `reason`이 `wide_scope_needs_group_admin`인 403을 �
 ### 예외 철회 {#exceptions-revoke}
 
 `POST .../finding-exceptions/{exception_id}/revoke`에 `reason`을 보내면 승인된
-예외를 마지막 날 전에 끝냅니다. 그룹의 Group Admin이나 예외를 요청한 사람이 철회할
+예외를 마지막 날 전에 끝냅니다. 그룹의 Team Admin이나 예외를 요청한 사람이 철회할
 수 있고, 그 밖의 사람은 403을 받습니다. 승인되지 않은 예외와 보관된 프로젝트의
 예외는 `reason`이 `not_approved`인 409를 받습니다. 그룹 규칙은 그룹에서
 철회합니다. 철회된 예외가 적용되던 결과는 다음으로 적용되는 예외로 넘어가거나, 적용되는
@@ -555,7 +555,7 @@ Developer가 요청하면 `reason`이 `wide_scope_needs_group_admin`인 403을 �
 
 예외는 `expires_on`까지 적용됩니다. 매일 도는 작업(02:55 UTC, 보안 검사 작업자)이
 마지막 날이 지난 승인된 예외를 `expired`로 바꾸고, 그 예외를 기록한 결과에서 지우며,
-그룹의 Group Admin에게, 그리고 아직 그 프로젝트나 그룹을 볼 수 있는 요청자와 승인자에게
+그룹의 Team Admin에게, 그리고 아직 그 프로젝트나 그룹을 볼 수 있는 요청자와 승인자에게
 앱 알림을 보냅니다. 마지막 날이 끝난 뒤
 작업이 돌기 전까지는 업로드가 새 결과에 그 예외를 기록하지 않습니다.
 

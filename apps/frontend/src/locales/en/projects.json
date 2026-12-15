@@ -50,7 +50,7 @@
       "gate": "Build blocked by the gate",
       "kev_due": "KEV deadline passed or within a week",
       "stale": "No successful scan in 14 days",
-      "empty": "No projects match these filters."
+      "empty": "No projects match these filters. Change or clear them to see more."
     }
   },
   "row": {
@@ -60,7 +60,7 @@
     "releases_abbrev": "Rel",
     "scans_abbrev": "Scn",
     "never_scanned": "Never scanned",
-    "scan_meta_aria": "Releases {{releases}} of {{scans}} scans, last {{when}}",
+    "scan_meta_aria": "Releases: {{releases}}, scans: {{scans}}, last {{when}}",
     "trigger_scan_aria": "Scan {{name}}"
   },
   "status": {

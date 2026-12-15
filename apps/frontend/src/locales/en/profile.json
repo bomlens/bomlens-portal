@@ -11,7 +11,7 @@
     "section_title": "Connected accounts",
     "section_description": "OAuth providers linked to your account.",
     "loading": "Loading connected accounts…",
-    "error": "Failed to load connected accounts.",
+    "error": "Could not load connected accounts.",
     "empty": "No OAuth providers linked yet. Use the buttons on the login page to link one.",
     "no_email": "—",
     "linked_since": "Linked {{relative}}",
@@ -35,7 +35,7 @@
     },
     "toast": {
       "unlinked": "Provider unlinked.",
-      "unlink_failed": "Failed to unlink provider."
+      "unlink_failed": "Could not unlink provider."
     }
   },
   "unlink": {

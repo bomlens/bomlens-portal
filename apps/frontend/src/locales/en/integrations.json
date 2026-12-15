@@ -15,7 +15,7 @@
     "create_button": "Create API key",
     "empty": "No API keys yet",
     "loading": "Loading API keys…",
-    "error": "Failed to load API keys.",
+    "error": "Could not load API keys.",
     "table": {
       "name": "Name",
       "scope": "Scope",
@@ -86,8 +86,8 @@
       "name_required": "Name is required.",
       "team_id_required": "Team ID is required for team-scoped keys.",
       "project_id_required": "Project ID is required for project-scoped keys.",
-      "create_failed": "Failed to create the API key.",
-      "revoke_failed": "Failed to revoke the API key.",
+      "create_failed": "Could not create the API key.",
+      "revoke_failed": "Could not revoke the API key.",
       "copy_failed": "Could not copy to clipboard. Select the text and copy manually.",
       "narrow_failed": "The key could not be changed."
     },

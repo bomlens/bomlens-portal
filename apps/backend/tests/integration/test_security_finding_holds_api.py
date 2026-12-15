@@ -7,7 +7,7 @@ Every hold is made by the real ingest path (``run_ingest``) from the recorded
 Checkov output (hardening rule 3): a baseline of 21 findings, then a run of
 the same tool with every result gone, which the default drop limits hold.
 Each baseline run names a baseline key designation whose designator and key
-maker are two Group Admins of the group (contract 4.5). Every change goes
+maker are two Team Admins of the group (contract 4.5). Every change goes
 through the routes of the full application (rule 6), and the retention task
 and the transition approval route are executed, not imported.
 
@@ -1233,7 +1233,7 @@ async def _sca_scene(client: AsyncClient, *, policy: list[str] | None = None) ->
 
 
 async def _make_secondary(client: AsyncClient, scene: Scene) -> None:
-    """Pin the SCA gate to the portal's own scan, as a Group Admin would. The
+    """Pin the SCA gate to the portal's own scan, as a Team Admin would. The
     row exists: judging the gate recorded its automatic source."""
     from models import ProjectSecurityCheckSetting as S
 

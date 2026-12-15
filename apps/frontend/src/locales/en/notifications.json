@@ -9,7 +9,7 @@
     "unread_only": "Show unread only",
     "mark_all": "Mark all as read ({{count}})",
     "marking_all": "Marking…",
-    "empty": "You're all caught up.",
+    "empty": "No notifications.",
     "empty_unread": "No unread notifications.",
     "page_label": "Page {{page}} of {{total}}",
     "previous": "Previous",
@@ -79,7 +79,7 @@
     },
     "scan_completed": {
       "title": "Scan completed for {{project_name}}",
-      "body": "{{components}} components found, {{critical}} critical vulnerabilities."
+      "body": "Components found: {{components}}. Critical vulnerabilities: {{critical}}."
     },
     "scan_failed": {
       "title": "Scan failed for {{project_name}}",
@@ -119,7 +119,7 @@
     },
     "security_check_findings_held": {
       "title": "Findings held for review: {{project_name}}",
-      "body": "{{check}} of {{project_name}}: {{hold_count}} open holds, {{finding_count}} findings that runs would have resolved. A Group Admin decides whether they are fixed."
+      "body": "{{check}} of {{project_name}} has open holds: {{hold_count}}. Findings that runs would have resolved: {{finding_count}}. A Team Admin decides whether they are fixed."
     },
     "security_check_baseline_source_upload": {
       "title": "SARIF uploads are now the baseline: {{project_name}}",
@@ -131,15 +131,15 @@
     },
     "security_check_baseline_source_recorded_self_scan": {
       "title": "SARIF uploads are the secondary source: {{project_name}}",
-      "body": "SARIF uploads of {{check}} in {{project_name}} are now the secondary source because the portal scans this project. Their findings get no state and no alerts. A Group Admin can make the uploads the baseline."
+      "body": "SARIF uploads of {{check}} in {{project_name}} are now the secondary source because the portal scans this project. Their findings get no state and no alerts. A Team Admin can make the uploads the baseline."
     },
     "security_finding_exception_expired": {
       "title": "Finding exception expired: {{name}}",
-      "body": "An exception of {{name}} ended on {{expires_on}}. The {{finding_count}} findings it covered read as their own status again unless another exception covers them."
+      "body": "An exception of {{name}} ended on {{expires_on}}. The findings it covered ({{finding_count}}) read as their own status again unless another exception covers them."
     },
     "security_finding_sla_breach": {
       "title": "Security findings past their deadline: {{project_name}}",
-      "body": "{{count}} open findings of {{project_name}} passed their remediation deadline since {{since}}. Fix them, or record an exception or a verdict."
+      "body": "Open findings of {{project_name}} that passed their remediation deadline since {{since}}: {{count}}. Fix them, or record an exception or a verdict."
     }
   },
   "prefs": {
@@ -168,10 +168,10 @@
     "mark_all_done": "All notifications marked as read."
   },
   "errors": {
-    "list_failed": "Failed to load notifications.",
-    "mark_read_failed": "Failed to mark this notification as read.",
-    "mark_all_failed": "Failed to mark all as read.",
-    "prefs_load_failed": "Failed to load notification preferences.",
-    "prefs_save_failed": "Failed to save notification preferences."
+    "list_failed": "Could not load notifications.",
+    "mark_read_failed": "Could not mark this notification as read.",
+    "mark_all_failed": "Could not mark all as read.",
+    "prefs_load_failed": "Could not load notification preferences.",
+    "prefs_save_failed": "Could not save notification preferences."
   }
 }

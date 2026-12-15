@@ -34,7 +34,11 @@ export function ActionQueuePanel() {
 
   if (query.isPending) {
     return (
-      <SummaryBox title={title} data-testid="action-queue-loading">
+      <SummaryBox
+        title={title}
+        source={t("action_queue.box_source")}
+        data-testid="action-queue-loading"
+      >
         {[0, 1, 2, 3].map((i) => (
           <li key={i} className="px-4 py-2">
             <Skeleton className="h-9" />
@@ -49,7 +53,12 @@ export function ActionQueuePanel() {
   // two mistakes this box can make.
   if (query.isError) {
     return (
-      <SummaryBox title={title} layout="body" data-testid="action-queue-error">
+      <SummaryBox
+        title={title}
+        layout="body"
+        source={t("action_queue.box_source")}
+        data-testid="action-queue-error"
+      >
         <p className="text-muted-foreground">{t("action_queue.error")}</p>
       </SummaryBox>
     );
@@ -67,6 +76,8 @@ export function ActionQueuePanel() {
     <SummaryBox
       title={title}
       subtitle={nothingWaiting ? t("action_queue.all_clear") : undefined}
+      source={t("action_queue.box_source")}
+      limit={t("common:summary.archived_left_out")}
       data-testid="action-queue"
     >
       <SummaryCountRow

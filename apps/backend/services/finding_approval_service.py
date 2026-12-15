@@ -470,7 +470,7 @@ class _HoldSubject(_Subject):
     def check_request_grade(
         self, actor: CurrentUser, scope: SubjectScope, target_status: str
     ) -> None:
-        # Releasing a hold is a Group Admin's act (D2-11); asking for the
+        # Releasing a hold is a Team Admin's act (D2-11); asking for the
         # release to be agreed is held to the same bar.
         if not _has_team_admin(actor, scope.group_id):
             raise ApprovalForbidden("releasing a hold requires role >= team_admin")
@@ -663,7 +663,7 @@ class _ExceptionSubject(_Subject):
         ).scalar_one_or_none()
         if requester is not None and requester == actor.id:
             raise ApprovalSelfDecision(
-                "the person who asked for this exception cannot be the one who agrees to it"
+                "the person who asked for this exception cannot be the one who approves it"
             )
 
     def check_rejectable(self, subject: Any) -> None:
@@ -1009,7 +1009,7 @@ async def decide_approval(
         )
     if row.requested_by_user_id is not None and row.requested_by_user_id == actor.id:
         raise ApprovalSelfDecision(
-            "the person who asked for this change cannot be the one who agrees to it"
+            "the person who asked for this change cannot be the one who approves it"
         )
     await subject_rules.check_decider(session, actor, scope)
 

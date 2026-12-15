@@ -1099,7 +1099,7 @@ async def _seed_demo_security_checks(session: Any) -> dict[str, Any]:
     Runs on both the fresh and the already-seeded path (idempotent through run
     keys, see ``scripts.security_check_seed``), so an existing demo stack gains
     the history on upgrade. The uploads, declarations and evidence key are made
-    as each project's group admin. Needs the recorded tool outputs under
+    as each project's team admin. Needs the recorded tool outputs under
     ``tests/fixtures/sarif`` and a writable ``SECURITY_CHECK_STORAGE_PATH``;
     without either this part is skipped, on stderr and in the summary (a test
     runner has no storage volume, so the suites that reseed the demo stay

@@ -103,7 +103,7 @@ class TransitionApprovalRequestIn(BaseModel):
 
 
 class TransitionApprovalDecisionIn(BaseModel):
-    """Agree or refuse, as somebody other than the requester."""
+    """Approve or reject, as someone other than the requester."""
 
     approve: bool
     note: str | None = Field(

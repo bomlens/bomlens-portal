@@ -74,7 +74,7 @@ _GROUP_READ: dict[int | str, dict[str, Any]] = {
 }
 _CREATE: dict[int | str, dict[str, Any]] = {
     403: _described(
-        "Your role is below developer, or a scope wider than one finding needs a Group Admin."
+        "Your role is below developer, or a scope wider than one finding needs a Team Admin."
     ),
     409: _described(
         "The project is archived, or an exception with the same scope is requested "
@@ -90,7 +90,7 @@ _CREATE: dict[int | str, dict[str, Any]] = {
 }
 _REVOKE: dict[int | str, dict[str, Any]] = {
     403: _described(
-        "Your role is below developer, or you are neither a Group Admin nor the requester."
+        "Your role is below developer, or you are neither a Team Admin nor the requester."
     ),
     409: _described("The project is archived, or the exception is not approved."),
     429: _described("Too many changes; retry after `Retry-After`."),

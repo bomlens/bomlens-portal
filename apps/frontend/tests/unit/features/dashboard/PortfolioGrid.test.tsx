@@ -203,7 +203,7 @@ describe("PortfolioGrid", () => {
     // A dropped TEAM leaves no row to carry its own caption, so the grid-level
     // one has to name both numbers. Saying "across 15 teams" beside a single
     // rendered row reads as "these projects span all fifteen".
-    expect(caption.textContent).toContain("1 of 15 teams");
+    expect(caption.textContent).toContain("teams shown: 1 of 15");
   });
 
   it("stays quiet when nothing was cut", async () => {

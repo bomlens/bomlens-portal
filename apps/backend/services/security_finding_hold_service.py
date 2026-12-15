@@ -2,7 +2,7 @@
 # Copyright 2026 BomLens Portal contributors
 """Holds and scan target retirement over the API (stage 2a, unit 2a-10).
 
-The list of a check's holds, a Group Admin's release or dismissal of a batch
+The list of a check's holds, a Team Admin's release or dismissal of a batch
 of them, and the direct retirement of scan targets (verdict units). What a
 release or a dismissal writes is :mod:`services.security_finding_holds`; what
 a retirement writes is :mod:`services.security_check_unit_retirement`. This
@@ -23,7 +23,7 @@ policy gives ``fixed`` to two people (409, ask through
 open request of its own (409). A retirement names its units all or nothing:
 one not in the check (404) or already retired (409) refuses the call.
 
-Releasing and dismissing a hold and retiring a target are a Group Admin's
+Releasing and dismissing a hold and retiring a target are a Team Admin's
 acts (D2-11). Every change writes explicit audit rows under the caller's id.
 """
 
@@ -114,7 +114,7 @@ async def _lock_as_admin(
     session: AsyncSession, actor: CurrentUser, access: ProjectAccess, check_type: str
 ) -> ProjectAccess:
     """The judgment lock and the project row; a project that moved while the
-    request waited is authorized again, as a Group Admin."""
+    request waited is authorized again, as a Team Admin."""
     access = await _lock(session, actor, access, [check_type])
     if not _is_group_admin(access):
         raise RoleInsufficient(DECIDE_MIN_ROLE)
@@ -428,7 +428,7 @@ async def retire_targets(
 ) -> ScanTargetRetirementResult:
     """Retire scan targets of one check now (``retired_kind = 'manual'``).
 
-    What only they show is held for a Group Admin (``unit_retired``), as the
+    What only they show is held for a Team Admin (``unit_retired``), as the
     daily sweep does; nothing is resolved. A new baseline run of a target
     brings it back.
     """

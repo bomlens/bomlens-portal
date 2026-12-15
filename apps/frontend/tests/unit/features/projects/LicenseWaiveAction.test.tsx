@@ -122,7 +122,7 @@ describe("LicenseWaiveAction", () => {
 
     const trigger = screen.getByTestId("license-waive-open");
     expect(trigger).toBeEnabled();
-    expect(trigger).toHaveTextContent("Waive…");
+    expect(trigger).toHaveTextContent("Add exception…");
     // The accessible name carries the license, since the row has one button
     // and a screen reader in table mode hears it out of the row's context.
     expect(trigger).toHaveAccessibleName(/GPL-2\.0-only/);
@@ -204,7 +204,7 @@ describe("LicenseWaiveAction", () => {
     expect(mockedAdd.mock.calls[0][1].component_purl).toBe(PURL_B);
   });
 
-  it("shows a waived target with its badge, reason and Un-waive", async () => {
+  it("shows a target with an exception: its badge, reason and Remove exception", async () => {
     const user = userEvent.setup();
     mockedDelete.mockResolvedValue(policy([]));
     const existing: LicenseException = {
@@ -223,7 +223,7 @@ describe("LicenseWaiveAction", () => {
     // The row tells the reader something is already overridden, with the
     // reason on hover, before the dialog is opened.
     const count = screen.getByTestId("license-waived-count");
-    expect(count).toHaveTextContent("1 waived");
+    expect(count).toHaveTextContent("Exceptions: 1");
     expect(count).toHaveAttribute(
       "title",
       "pyphen@0.14.0: Dual-licensed, MPL applies",
@@ -233,7 +233,7 @@ describe("LicenseWaiveAction", () => {
     const waived = stateFor(PURL);
     expect(waived).toHaveAttribute("data-waived", "true");
     const badge = within(waived).getByTestId("license-waived-badge");
-    expect(badge).toHaveTextContent("Waived");
+    expect(badge).toHaveTextContent("Exception");
     expect(badge).toHaveAttribute(
       "title",
       expect.stringContaining("Dual-licensed, MPL applies"),
@@ -281,7 +281,7 @@ describe("LicenseWaiveAction", () => {
     expect(trigger).toHaveAttribute("data-role-gated", "true");
     expect(trigger).toHaveAttribute(
       "title",
-      "Only team admins can waive a license.",
+      "Only team admins can add a license exception.",
     );
   });
 
@@ -353,7 +353,7 @@ describe("LicenseWaiveAction", () => {
     await user.click(screen.getByTestId("license-waive-submit"));
     await waitFor(() =>
       expect(screen.getByTestId("license-waive-error")).toHaveTextContent(
-        /reason|rejected|거부|사유/,
+        /reason|not saved|저장하지|사유/,
       ),
     );
   });
@@ -376,7 +376,7 @@ describe("LicenseWaiveAction", () => {
 
     await waitFor(() =>
       expect(screen.getByTestId("license-waive-error")).toHaveTextContent(
-        "You do not have permission to waive licenses for this team.",
+        "You do not have permission to add license exceptions for this team.",
       ),
     );
   });

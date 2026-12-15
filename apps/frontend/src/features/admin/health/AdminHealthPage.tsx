@@ -201,6 +201,7 @@ export function AdminHealthPage() {
         <SummaryBox
           title={t("admin.health.feeds.title")}
           subtitle={t("admin.health.feeds.subtitle")}
+          source={t("admin.health.feeds.source")}
           data-testid="admin-health-feeds"
         >
           <TrivyDBPanel />

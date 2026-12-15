@@ -99,6 +99,22 @@ describe("KevBadge", () => {
     ).toBe("Due in 5 days");
   });
 
+  it("uses the singular for one day either side of the deadline", () => {
+    const { unmount } = render(
+      <KevBadge kev={true} dueDate="2026-07-02" showDueDate now={NOW} />,
+    );
+    expect(
+      screen.getByTestId("kev-badge-due-date").textContent,
+    ).toBe("Overdue by 1 day");
+    unmount();
+    render(
+      <KevBadge kev={true} dueDate="2026-07-04" showDueDate now={NOW} />,
+    );
+    expect(
+      screen.getByTestId("kev-badge-due-date").textContent,
+    ).toBe("Due in 1 day");
+  });
+
   it("renders 'Due today' when the deadline is today (imminent, days=0)", () => {
     render(
       <KevBadge kev={true} dueDate="2026-07-03" showDueDate now={NOW} />,

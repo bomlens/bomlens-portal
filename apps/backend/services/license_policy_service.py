@@ -249,12 +249,12 @@ def _enforce_malicious_ttl(exceptions: list[Any]) -> None:
             # Naive input is read as UTC everywhere downstream; say so rather
             # than letting an operator's local midnight drift by their offset.
             raise LicensePolicyValidationError(
-                f"the waiver for '{exc.component_purl}' must give expires_at "
+                f"the exception for '{exc.component_purl}' must give expires_at "
                 "with a timezone (e.g. 2026-08-20T00:00:00Z)"
             )
         if expires_at > cap:
             raise LicensePolicyValidationError(
-                f"the waiver for '{exc.component_purl}' exceeds the maximum of "
+                f"the exception for '{exc.component_purl}' exceeds the maximum of "
                 f"{max_days} days"
             )
 
@@ -280,7 +280,7 @@ def _enforce_forbidden_ttl(
             continue
         if exc.expires_at is None:
             raise LicensePolicyValidationError(
-                f"a waiver for the forbidden license '{exc.spdx_id}' must set an "
+                f"an exception for the forbidden license '{exc.spdx_id}' must set an "
                 f"expiry of at most {max_days} days"
             )
         expires_at = exc.expires_at
@@ -288,7 +288,7 @@ def _enforce_forbidden_ttl(
             expires_at = expires_at.replace(tzinfo=UTC)
         if expires_at > cap:
             raise LicensePolicyValidationError(
-                f"the waiver expiry for the forbidden license '{exc.spdx_id}' "
+                f"the exception expiry for the forbidden license '{exc.spdx_id}' "
                 f"exceeds the maximum of {max_days} days"
             )
 

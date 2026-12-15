@@ -210,8 +210,8 @@ def _json(model: TransitionApprovalOut | TransitionApprovalListOut, code: int) -
         201: {"description": "Request recorded. The subject has not changed."},
         403: {
             "description": (
-                "Caller may not make this change even with agreement (a hold "
-                "release needs a Group Admin)."
+                "Caller may not make this change even with approval (a hold "
+                "release needs a Team Admin)."
             )
         },
         404: {
@@ -266,7 +266,7 @@ async def request_transition_endpoint(
 @router.post(
     "/{approval_id}/decision",
     response_model=TransitionApprovalOut,
-    summary="Agree to or refuse a request somebody else opened",
+    summary="Approve or reject a request someone else opened",
     responses={
         200: {
             "description": (

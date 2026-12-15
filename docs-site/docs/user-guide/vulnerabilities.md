@@ -80,8 +80,8 @@ Every transition out of `New` / `Analyzing` requires a free-text justification (
 By default any analyst with the right role closes a finding on their own. An
 organization can decide that some outcomes are not one person's to reach:
 closing a finding as **Suppressed** or **Not affected** ends the obligation
-without the vulnerability being fixed, and some teams want that agreed by
-somebody else before it takes effect.
+without the vulnerability being fixed, and some teams want someone else to
+approve that before it takes effect.
 
 An administrator turns this on per status in **Policies → Build gate →
 "Statuses that need a second person"**. Nothing is selected by default, and
@@ -101,14 +101,15 @@ Once a status is listed:
    neither a batch nor an uploaded document is a way around it. An import
    reports those statements as skipped with reason `approval_required` and
    applies the rest of the document normally.
-2. Write the justification and choose **Send for agreement**. This records a
+2. Write the justification and choose **Request approval**. This records a
    request and leaves the finding where it is.
 3. The request appears on the **Approvals** page for everyone in the team who
    administers it. The person who asked sees their own request listed as
    waiting, without buttons.
-4. Another team administrator agrees or refuses. On agreement the finding moves
-   and the change is audited exactly like a direct transition; on a refusal the
-   finding stays where it was and the refusal is kept as part of the record.
+4. Another team administrator approves or rejects it. On approval the finding
+   moves and the change is audited exactly like a direct transition; on a
+   rejection the finding stays where it was and the rejection is kept as part of
+   the record.
 
 Two constraints are worth knowing before turning this on:
 
@@ -119,8 +120,8 @@ Two constraints are worth knowing before turning this on:
   refused, so an approver is never deciding one of two conflicting proposals.
 
 If the finding moves while a request is waiting (someone reopens it, say),
-agreeing to the stale request fails with `422` and the request stays open
-rather than recording an agreement to something that never happened.
+approving the stale request fails with `422` and the request stays open
+rather than recording an approval of something that never happened.
 
 A request, waiting or decided, belongs to its finding and stays with it through
 the automatic re-match and through a retried run of the same scan: a finding
@@ -738,7 +739,7 @@ Components whose open findings have **no published fix** are grouped under **No 
 
 ### In lock-step with the build gate
 
-Only **open** findings are clustered, which is exactly the set the [build gate](#severity-model) counts. Findings you have closed as `Not affected`, `False positive` or `Fixed` are excluded; `Suppressed` findings stay in because the gate still counts them. The summary line above the cards ("N upgrades resolve M findings") describes precisely the work that stands between the project and a clean gate.
+Only **open** findings are clustered, which is exactly the set the [build gate](#severity-model) counts. Findings you have closed as `Not affected`, `False positive` or `Fixed` are excluded; `Suppressed` findings stay in because the gate still counts them. The summary line above the cards ("Upgrades: N · Findings they resolve: M") describes precisely the work that stands between the project and a clean gate.
 
 ### Read it from the API
 

@@ -4,7 +4,8 @@
  * RemediationTab — v2.2 Track B (b3 frontend): UI for the npm remediation
  * dry-run (b2) + opt-in automated PR (b3).
  *
- * Two stacked cards:
+ * Two sections, laid out like the Settings tab (title and help on the left,
+ * content on the right, full width):
  *   1. Preview — runs the dry-run (POST, on-demand) and renders the proposed
  *      package bumps (current → recommended), the `manifest_source` indicator,
  *      the warnings (esp. lockfile-regeneration-required), and the no-change /
@@ -31,13 +32,6 @@ import { useTranslation } from "react-i18next";
 import { Alert, AlertDescription } from "@/components/primer/alert";
 import { Badge } from "@/components/primer/badge";
 import { Button } from "@/components/primer/Button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/primer/card";
 import { Skeleton } from "@/components/primer/Skeleton";
 import { useProjectOverview } from "@/features/projects/api/useProjectOverview";
 import {
@@ -46,6 +40,7 @@ import {
   useRemediationPullRequests,
 } from "@/features/projects/api/useRemediation";
 import { RemediationPrStatusBadge } from "@/features/projects/components/RemediationPrStatusBadge";
+import { TabSection } from "@/features/projects/components/TabSection";
 import { formatAbsoluteTime } from "@/lib/absoluteTime";
 import { ProblemError } from "@/lib/problem";
 import { problemMessage } from "@/lib/problemMessage";
@@ -58,7 +53,6 @@ import type {
 interface RemediationTabProps {
   projectId: string;
 }
-
 
 export function RemediationTab({ projectId }: RemediationTabProps) {
   const { t } = useTranslation("remediation");
@@ -95,126 +89,121 @@ export function RemediationTab({ projectId }: RemediationTabProps) {
   const createdPr: RemediationPullRequest | null | undefined = createPr.data;
 
   return (
-    <div
-      className="mx-auto max-w-4xl space-y-6 p-6"
-      data-testid="remediation-tab"
-    >
+    <div className="space-y-6 p-6" data-testid="remediation-tab">
       {/* ---------------------------------------------------------------- */}
-      {/* Card 1 — Preview (dry-run)                                       */}
+      {/* Section 1: preview (dry-run)                                    */}
       {/* ---------------------------------------------------------------- */}
-      <Card data-testid="remediation-preview-card">
-        <CardHeader>
-          <CardTitle>{t("preview.title")}</CardTitle>
-          <CardDescription>{t("preview.subtitle")}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex items-center gap-3">
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => dryRun.mutate()}
-              disabled={dryRun.isPending}
-              data-testid="remediation-preview-button"
-            >
-              {dryRun.isPending
-                ? t("preview.action.running")
-                : t("preview.action.run")}
-            </Button>
-            {preview ? (
-              <ManifestSourceBadge source={preview.manifest_source} />
-            ) : null}
+      <TabSection
+        title={t("preview.title")}
+        description={t("preview.subtitle")}
+        width="full"
+        testId="remediation-preview-card"
+      >
+        <div className="flex items-center gap-3">
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => dryRun.mutate()}
+            disabled={dryRun.isPending}
+            data-testid="remediation-preview-button"
+          >
+            {dryRun.isPending
+              ? t("preview.action.running")
+              : t("preview.action.run")}
+          </Button>
+          {preview ? (
+            <ManifestSourceBadge source={preview.manifest_source} />
+          ) : null}
+        </div>
+
+        {dryRun.isPending ? (
+          <div className="space-y-2" data-testid="remediation-preview-loading">
+            <Skeleton className="h-9 w-full" />
+            <Skeleton className="h-9 w-full" />
+            <Skeleton className="h-9 w-2/3" />
           </div>
+        ) : null}
 
-          {dryRun.isPending ? (
-            <div className="space-y-2" data-testid="remediation-preview-loading">
-              <Skeleton className="h-9 w-full" />
-              <Skeleton className="h-9 w-full" />
-              <Skeleton className="h-9 w-2/3" />
-            </div>
-          ) : null}
+        {dryRun.isError ? (
+          <Alert variant="destructive" data-testid="remediation-preview-error">
+            <AlertDescription>
+              {problemMessage(dryRun.error, t, {
+                action: "errors.preview_failed",
+              })}
+            </AlertDescription>
+          </Alert>
+        ) : null}
 
-          {dryRun.isError ? (
-            <Alert variant="destructive" data-testid="remediation-preview-error">
-              <AlertDescription>
-                {problemMessage(dryRun.error, t, {
-                  action: "errors.preview_failed",
-                })}
-              </AlertDescription>
-            </Alert>
-          ) : null}
-
-          {preview && !dryRun.isPending ? (
-            <PreviewResult preview={preview} />
-          ) : null}
-        </CardContent>
-      </Card>
+        {preview && !dryRun.isPending ? (
+          <PreviewResult preview={preview} />
+        ) : null}
+      </TabSection>
 
       {/* ---------------------------------------------------------------- */}
-      {/* Card 2 — Create PR + existing PR list                            */}
+      {/* Section 2: create PR and the existing PR list                   */}
       {/* ---------------------------------------------------------------- */}
-      <Card data-testid="remediation-pr-card">
-        <CardHeader>
-          <CardTitle>{t("pr.title")}</CardTitle>
-          <CardDescription>{t("pr.subtitle")}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {!canCreatePr ? (
-            <Alert data-testid="remediation-pr-role-gated">
-              <AlertDescription>{t("pr.role_gated")}</AlertDescription>
-            </Alert>
-          ) : notOptedIn ? (
-            <Alert data-testid="remediation-pr-not-opted-in">
-              <AlertDescription>{t("pr.not_opted_in")}</AlertDescription>
-            </Alert>
-          ) : forbidden ? (
-            // Defensive: the UI gate said yes but the backend said no (e.g. the
-            // role changed mid-session). Surface the guidance, not a crash.
-            <Alert data-testid="remediation-pr-forbidden">
-              <AlertDescription>{t("pr.forbidden")}</AlertDescription>
-            </Alert>
-          ) : (
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => createPr.mutate()}
-              disabled={createPr.isPending}
-              data-testid="remediation-create-pr-button"
-            >
-              {createPr.isPending
-                ? t("pr.action.creating")
-                : t("pr.action.create")}
-            </Button>
-          )}
+      <TabSection
+        title={t("pr.title")}
+        description={t("pr.subtitle")}
+        width="full"
+        testId="remediation-pr-card"
+      >
+        {!canCreatePr ? (
+          <Alert data-testid="remediation-pr-role-gated">
+            <AlertDescription>{t("pr.role_gated")}</AlertDescription>
+          </Alert>
+        ) : notOptedIn ? (
+          <Alert data-testid="remediation-pr-not-opted-in">
+            <AlertDescription>{t("pr.not_opted_in")}</AlertDescription>
+          </Alert>
+        ) : forbidden ? (
+          // Defensive: the UI gate said yes but the backend said no (e.g. the
+          // role changed mid-session). Surface the guidance, not a crash.
+          <Alert data-testid="remediation-pr-forbidden">
+            <AlertDescription>{t("pr.forbidden")}</AlertDescription>
+          </Alert>
+        ) : (
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => createPr.mutate()}
+            disabled={createPr.isPending}
+            data-testid="remediation-create-pr-button"
+          >
+            {createPr.isPending
+              ? t("pr.action.creating")
+              : t("pr.action.create")}
+          </Button>
+        )}
 
-          {otherCreateError ? (
-            <Alert variant="destructive" data-testid="remediation-create-error">
-              <AlertDescription>{otherCreateError}</AlertDescription>
-            </Alert>
-          ) : null}
+        {otherCreateError ? (
+          <Alert variant="destructive" data-testid="remediation-create-error">
+            <AlertDescription>{otherCreateError}</AlertDescription>
+          </Alert>
+        ) : null}
 
-          {createPr.isSuccess && createdPr === null ? (
-            <Alert data-testid="remediation-create-noop">
-              <AlertDescription>{t("pr.noop")}</AlertDescription>
-            </Alert>
-          ) : null}
+        {createPr.isSuccess && createdPr === null ? (
+          <Alert data-testid="remediation-create-noop">
+            <AlertDescription>{t("pr.noop")}</AlertDescription>
+          </Alert>
+        ) : null}
 
-          {createdPr ? (
-            <Alert data-testid="remediation-create-success">
-              <AlertDescription>
-                {t("pr.created")}{" "}
-                <PrLink pr={createdPr} testId="remediation-created-pr-link" />
-              </AlertDescription>
-            </Alert>
-          ) : null}
+        {createdPr ? (
+          <Alert data-testid="remediation-create-success">
+            <AlertDescription>
+              {t("pr.created")}{" "}
+              <PrLink pr={createdPr} testId="remediation-created-pr-link" />
+            </AlertDescription>
+          </Alert>
+        ) : null}
 
-          <PullRequestList
-            isLoading={prList.isLoading}
-            isError={prList.isError}
-            error={prList.error}
-            items={prList.data?.items ?? []}
-          />
-        </CardContent>
-      </Card>
+        <PullRequestList
+          isLoading={prList.isLoading}
+          isError={prList.isError}
+          error={prList.error}
+          items={prList.data?.items ?? []}
+        />
+      </TabSection>
     </div>
   );
 }
@@ -442,4 +431,3 @@ function PrLink({
     </a>
   );
 }
-

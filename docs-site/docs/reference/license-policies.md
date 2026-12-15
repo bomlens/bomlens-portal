@@ -66,8 +66,8 @@ simply continues to whichever ancestor (or the org default) is next.
 | --- | --- | --- |
 | `name` | string \| null | Display label for the UI. |
 | `category_overrides` | object | SPDX id → `allowed` \| `conditional` \| `forbidden`. Replaces the catalog verdict for that exact id. |
-| `license_exceptions` | array | Explicit waivers — each forces the matched license to `allowed`. |
-| `malicious_exceptions` | array | Time-boxed waivers for packages the malicious snapshot flags — gate count only. |
+| `license_exceptions` | array | Explicit exceptions. Each forces the matched license to `allowed`. |
+| `malicious_exceptions` | array | Time-boxed exceptions for packages the malicious snapshot flags. Gate count only. |
 | `unknown_license_category` | enum | Posture for licenses absent from the catalog and the override map. Default `conditional`. |
 | `compound_operator_strategy` | object | How a compound SPDX expression (`A AND B`, `A OR B`, `A WITH exc`) is resolved. |
 | `enabled` | bool | Master toggle. `false` → policy ignored during resolution. |
@@ -85,7 +85,7 @@ simply continues to whichever ancestor (or the org default) is next.
 ### `license_exceptions`
 
 Each entry needs `spdx_id` and `reason`. `expires_at` (RFC 3339, optional) lets
-the gate treat a waiver as expired; `component_purl` (optional) scopes the waiver
+the gate treat an exception as expired; `component_purl` (optional) scopes the exception
 to a single component instead of every component carrying the license.
 
 ```json
@@ -102,12 +102,12 @@ to a single component instead of every component carrying the license.
 ### `malicious_exceptions`
 
 Each entry needs `component_purl`, `reason` and `expires_at` — the expiry is
-**required** here, unlike a licence waiver. A licence waiver can reasonably be
+**required** here, unlike a license exception. A license exception can reasonably be
 permanent: counsel cleared the dependency and the answer will not change. A
 [malicious flag](../user-guide/components-and-licenses.md#known-malicious-packages)
 always resolves — either the advisory is wrong, in which case challenging it
 upstream drops the package from the next snapshot, or it is right, in which case
-the package has to go. An open-ended waiver would only park that decision out of
+the package has to go. An open-ended exception would only park that decision out of
 sight.
 
 ```json
@@ -120,7 +120,7 @@ sight.
 ]
 ```
 
-The waiver removes the component from the **build gate count only**. Its badge,
+The exception removes the component from the **build gate count only**. Its badge,
 its place in the `?malicious=true` filter and its drawer row are unchanged — this
 defers a block while you sort the advisory out, it does not retract the finding.
 Matching is on the base purl, so an entry pasted with a version still applies.
@@ -170,7 +170,7 @@ longer.
    - **Compound expression strategy** — the `AND` / `OR` / `WITH` resolution.
    - **Category overrides** — add / edit / remove rows mapping an SPDX id to a
      category.
-   - **License exceptions** — add / remove waivers (SPDX id + reason required;
+   - **License exceptions**: add / remove exceptions (SPDX id + reason required;
      optional expiry date and component PURL).
 3. **Save or reset.** **Save policy** issues the upsert `PUT`; **Reset to default**
    (team scope only) deletes the team policy via `DELETE`, reverting to the org
@@ -213,7 +213,7 @@ counting:
 4. A component whose expression resolves to `forbidden` is counted; a positive
    count fails the gate.
 
-So a team can, for example, **forbid** a normally-allowed license, **waive** a
+So a team can, for example, **forbid** a normally-allowed license, **add an exception** for a
 normally-forbidden one for a single dependency, or read a dual-license `A OR B`
 permissively — all without a redeploy. Disabling the policy (`enabled: false`)
 or deleting it reverts the gate to the static catalog.

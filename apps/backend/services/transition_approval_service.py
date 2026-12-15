@@ -190,7 +190,7 @@ async def decide(
     # the requester is the wrong person whatever the row says, and stays so.
     if row.requested_by_user_id is not None and row.requested_by_user_id == actor.id:
         raise ApprovalSelfDecision(
-            "the person who asked for this change cannot be the one who agrees to it"
+            "the person who asked for this change cannot be the one who approves it"
         )
 
     if row.state != "pending":
@@ -381,7 +381,7 @@ async def decide_and_apply(
     # are the wrong person before anything about the finding's state.
     if row.requested_by_user_id is not None and row.requested_by_user_id == actor.id:
         raise ApprovalSelfDecision(
-            "the person who asked for this change cannot be the one who agrees to it"
+            "the person who asked for this change cannot be the one who approves it"
         )
 
     if approve and finding.status != row.target_status:

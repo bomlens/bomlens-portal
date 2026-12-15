@@ -3,7 +3,7 @@
     "title": "Components"
   },
   "summary": {
-    "count": "{{total}} packages in use across your projects — showing {{loaded}}."
+    "count": "Packages in use across your projects: {{total}}. Showing {{loaded}}."
   },
   "col": {
     "name": "Package",

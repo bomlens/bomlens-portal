@@ -176,8 +176,8 @@ def message_text(project_name: str, count: int, since: datetime) -> tuple[str, s
     since_text = since.astimezone(UTC).isoformat()
     return (
         f"Security findings past their deadline: {project_name}",
-        f"{count} open findings of {project_name} passed their remediation deadline "
-        f"since {since_text}. Fix them, or record an exception or a verdict.",
+        f"Open findings of {project_name} that passed their remediation deadline "
+        f"since {since_text}: {count}. Fix them, or record an exception or a verdict.",
     )
 
 

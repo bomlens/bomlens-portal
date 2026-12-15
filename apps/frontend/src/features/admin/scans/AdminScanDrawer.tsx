@@ -235,7 +235,7 @@ export function AdminScanDrawer({
                         onClick={() => setConfirming(false)}
                         data-testid="admin-scan-confirm-cancel-btn"
                       >
-                        {t("admin.actions.cancel")}
+                        {t("admin.scans.confirm.keep")}
                       </Button>
                       <Button
                         size="sm"
@@ -244,7 +244,7 @@ export function AdminScanDrawer({
                         data-testid="admin-scan-confirm-ok"
                       >
                         {cancel.isPending ? <Spinner size="small" /> : null}
-                        {t("admin.actions.confirm")}
+                        {t("admin.scans.actions.cancel")}
                       </Button>
                     </div>
                   </div>

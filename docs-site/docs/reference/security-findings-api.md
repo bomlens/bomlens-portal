@@ -47,7 +47,7 @@ Authorization: Bearer <access token>
 
 Every endpoint takes a signed-in user's access token. Reading needs the Viewer
 role or higher on the project's team, changing needs Developer or higher, and
-deciding a hold or retiring a scan target needs Group Admin (see
+deciding a hold or retiring a scan target needs Team Admin (see
 [Holds and scan targets](#holds)). An API key gets 401.
 
 ## Answer order {#answer-order}
@@ -81,7 +81,7 @@ cursor of the next page.
 | `fingerprint_basis` | `tool`, `resource`, `line`, `package` | Findings whose fingerprint was computed from this |
 | `pr_only` | `true`, `false` | `true`: findings no baseline run has seen |
 | `ref` | A branch or ref, such as `main` or `refs/pull/7/merge` | Findings a run on this ref reported, among the runs retention still keeps |
-| `held` | `true`, `false` | `true`: findings whose resolution waits for a Group Admin |
+| `held` | `true`, `false` | `true`: findings whose resolution waits for a Team Admin |
 | `hold_reason` | `rules_listing`, `tool_version_changed`, `drop`, `unit_retired`, `initial_calc` | Findings held for one of these reasons |
 | `include_secondary` | `true`, `false` (default) | `true`: also the SCA and container findings of the secondary source, described below |
 | `excepted` | `true`, `false` | `true`: findings an approved exception covers |
@@ -179,7 +179,7 @@ state it had before the source changed; runs no longer move it. The portal's
 own findings of the check are on the project's Vulnerabilities tab.
 
 `baseline_sources` lists both checks, always in the order `sca`, `container`:
-the source in effect (`baseline_source`), the one a Group Admin pinned
+the source in effect (`baseline_source`), the one a Team Admin pinned
 (`configured_source`, null for the default rule), and `secondary_total`, the
 number of findings folded away whatever the other filters. How the source is
 chosen and changed is in
@@ -191,7 +191,7 @@ A finding that a change of the source brought into the workflow has
 
 `baseline_key_missing_check_types` lists the checks that received uploads but
 have no active baseline upload key. Only a baseline run can resolve a finding,
-so the findings of these checks stay open until a Group Admin designates a key.
+so the findings of these checks stay open until a Team Admin designates a key.
 See [Baseline upload keys](../admin-guide/security-check-uploads.md#baseline-keys).
 
 ## One finding {#detail}
@@ -299,7 +299,7 @@ goes up; a secret whose revocation was confirmed stays `fixed`.
 
 A status the organization's gate policy lists in `approval_required_statuses`
 is not applied at once. The answer is 202 with a two-person approval request,
-and a Group Admin other than the requester applies it by approving the request
+and a Team Admin other than the requester applies it by approving the request
 in the [approval queue](../user-guide/approvals.md). The approval checks the
 workflow rules again against the finding's status at that time. Asking for a
 request, here or on `POST /v1/transition-approvals`, needs the Developer role
@@ -461,9 +461,9 @@ waiting on it is closed as rejected, with no decider and a note that says why.
 `POST .../targets/retire` retires scan targets of the check now, instead of
 waiting `SECURITY_CHECK_TARGET_RETIRE_DAYS` without a baseline run. It takes
 up to 50 `unit_ids` (`unit_id` in a finding's `units`, or a hold's `unit`) and
-a `reason` of 10 to 500 characters, and needs the Group Admin role. Retiring
+a `reason` of 10 to 500 characters, and needs the Team Admin role. Retiring
 resolves nothing: findings that only the retired targets still report are
-held with reason `unit_retired`, for another Group Admin to release or
+held with reason `unit_retired`, for another Team Admin to release or
 dismiss. A
 later baseline run of a target brings it back. A target that is not in this
 check gets 404, and one that is already retired gets 409 with `reason`
@@ -530,10 +530,10 @@ Both take:
 | `decision_kind` | `accept`, or `compensating_control` when another control mitigates it |
 | `expires_on` | The last day it applies (UTC). After today and at most `SECURITY_FINDING_EXCEPTION_MAX_DAYS` days ahead (default 180) |
 | `pauses_sla` | Optional, default `false`. `true`: while approved, the covered findings' remediation clock stands still. Pausing the SLA is an explicit choice of the requester, visible to the approver |
-| `approval_target_user_id` | Optional. A Group Admin you ask to approve it |
+| `approval_target_user_id` | Optional. A Team Admin you ask to approve it |
 
 The answer is 201 with the exception in `requested` and `approval_id`, the
-two-person approval request the same call opened. A Group Admin of the group
+two-person approval request the same call opened. A Team Admin of the group
 other than the requester approves or rejects it in the
 [approval queue](../user-guide/approvals.md); a rejection needs a reason.
 Approving records the exception on every finding it covers at once, and an
@@ -541,7 +541,7 @@ upload records it on the findings it brings later.
 
 Who may ask: a Developer of the project's group for one finding. A wider
 scope (`project_rule`, `path_pattern`, `group_rule`) is asked for by a Group
-Admin, so two Group Admins agree to it; a Developer gets 403 with `reason`
+Admin, so two Team Admins agree to it; a Developer gets 403 with `reason`
 `wide_scope_needs_group_admin`. The named approver has to be someone who can
 decide (422 `approval_target_ineligible`), and not you (422
 `approval_target_is_requester`).
@@ -590,7 +590,7 @@ Reading needs the Viewer role.
 ### Revoking one {#exceptions-revoke}
 
 `POST .../finding-exceptions/{exception_id}/revoke` with a `reason` ends an
-approved exception before its day. A Group Admin of the group or the person
+approved exception before its day. A Team Admin of the group or the person
 who asked for it may revoke it; anyone else gets 403. An exception that is not
 approved gets 409 with `reason` `not_approved`, and so does an archived
 project's. A group rule is revoked through its group. The findings it covered
@@ -608,7 +608,7 @@ in a fixed order, before it touches the project.
 An exception applies through its `expires_on`. A daily task (02:55 UTC, on the
 security check worker) moves every approved exception whose day has passed to
 `expired`, takes it off the findings that recorded it, and sends an in-app
-notification to the group's Group Admins and to the requester and the
+notification to the group's Team Admins and to the requester and the
 approver while they can still see the project or group.
 Between the end of the day and the task, an upload no longer records it on new
 findings.

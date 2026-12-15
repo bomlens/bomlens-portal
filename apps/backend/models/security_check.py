@@ -1090,7 +1090,7 @@ class ProjectSecurityCheckSetting(Base):
     source of the gate that is the baseline (upload contract 10, D1-3).
     ``baseline_source_origin`` says who decided it: ``pinned``, a Group
     Admin; ``automatic``, the automatic rule, recorded when the gate's
-    judging started (R1 flag) or when a Group Admin went back to the rule
+    judging started (R1 flag) or when a Team Admin went back to the rule
     after that. NULL in both: the automatic rule decides live (the portal's
     own scan once the project has one, otherwise SARIF uploads), which only
     happens before the gate is judged.

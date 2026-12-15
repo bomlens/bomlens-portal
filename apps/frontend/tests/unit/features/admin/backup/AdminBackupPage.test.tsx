@@ -169,6 +169,7 @@ describe("AdminBackupPage", () => {
     expect(screen.getByTestId("admin-backup-confirm-strip")).toBeInTheDocument();
     expect(mockedDelete).not.toHaveBeenCalled();
     // Second click on the confirm OK — the destructive call fires.
+    expect(screen.getByTestId("admin-backup-confirm-ok")).toHaveTextContent(/^Delete backup$/);
     await userEvent.click(screen.getByTestId("admin-backup-confirm-ok"));
     await waitFor(() => {
       expect(mockedDelete).toHaveBeenCalledWith("manual-keep");

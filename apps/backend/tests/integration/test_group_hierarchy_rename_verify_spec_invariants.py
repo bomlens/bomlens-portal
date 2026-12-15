@@ -73,7 +73,7 @@ async def test_audit_logs_has_a_null_group_id_row(
     assert count > 0
 
 
-# TC-DASH-07-001 / TC-DASH-07-002: a group admin's dashboard sees exactly the
+# TC-DASH-07-001 / TC-DASH-07-002: a team admin's dashboard sees exactly the
 # non-archived projects their membership's group_id reaches.
 @pytest.mark.parametrize(
     "email",

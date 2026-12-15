@@ -206,6 +206,7 @@ describe("AdminTeamDrawer", () => {
     await userEvent.click(screen.getByTestId("admin-team-action-delete"));
     expect(screen.getByTestId("admin-team-delete-confirm")).toBeInTheDocument();
     expect(mockedDelete).not.toHaveBeenCalled();
+    expect(screen.getByTestId("admin-team-delete-confirm-ok")).toHaveTextContent(/^Delete team$/);
     await userEvent.click(screen.getByTestId("admin-team-delete-confirm-ok"));
     await waitFor(() => {
       // The wire wrapper takes the teamId positionally; the mutation hook

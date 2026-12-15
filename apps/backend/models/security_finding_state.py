@@ -12,7 +12,7 @@ behind:
   unit comes into being with its first baseline run; until now it was only
   ever computed. The row stores what cannot be recomputed: the previous
   current baseline run (the tool version comparison of spec 6.9 reads it) and
-  a retirement, automatic or by a Group Admin.
+  a retirement, automatic or by a Team Admin.
 * ``security_check_judgment_states``: per ``(project_id, check_type)``, the
   key of the judgment lock, whether the first state calculation ran (R1).
 * ``security_finding_targets``: a finding's state in one unit. A finding is

@@ -566,7 +566,7 @@ function BackupRow({
                   {isDeletePending ? (
                     <Spinner size="small" />
                   ) : null}
-                  {t("admin.actions.confirm")}
+                  {t("admin.backup.actions.delete_confirm")}
                 </Button>
               </div>
             </div>

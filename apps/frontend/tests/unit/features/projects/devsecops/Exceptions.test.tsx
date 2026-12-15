@@ -588,13 +588,13 @@ describe("the finding drawer", () => {
 });
 
 describe("the request form", () => {
-  it("offers a developer one finding and a Group Admin the wider scopes", async () => {
+  it("offers a developer one finding and a Team Admin the wider scopes", async () => {
     await openForm("developer");
     expect(optionValues("exception-scope")).toEqual(["finding"]);
     expect(screen.getByTestId("exception-scope")).toBeDisabled();
   });
 
-  it("offers a Group Admin the finding, its rule and a path pattern", async () => {
+  it("offers a Team Admin the finding, its rule and a path pattern", async () => {
     await openForm("group_admin");
     expect(optionValues("exception-scope")).toEqual(["finding", "project_rule", "path_pattern"]);
   });
@@ -605,7 +605,7 @@ describe("the request form", () => {
     expect(screen.getByLabelText("Pause the SLA while this exception applies")).toBeInTheDocument();
   });
 
-  it("names only the group's own Group Admins other than the requester", async () => {
+  it("names only the group's own Team Admins other than the requester", async () => {
     await openForm("developer");
     await waitFor(() => expect(optionValues("exception-approver")).toEqual(["", "a1"]));
   });
@@ -768,14 +768,14 @@ describe("the exception panel", () => {
     await waitFor(() => expect(where()).not.toContain("exceptions="));
   });
 
-  it("offers rule requests to a Group Admin only, without the one-finding scope", async () => {
+  it("offers rule requests to a Team Admin only, without the one-finding scope", async () => {
     renderTab("developer", "?tab=devsecops&view=findings&exceptions=1");
     await screen.findByTestId("exceptions-list");
     expect(screen.queryByTestId("exceptions-new")).toBeNull();
     expect(screen.getByTestId("exceptions-read-only")).toBeInTheDocument();
   });
 
-  it("lets a Group Admin ask for a rule from the panel", async () => {
+  it("lets a Team Admin ask for a rule from the panel", async () => {
     renderTab("group_admin", "?tab=devsecops&view=findings&exceptions=1");
     await screen.findByTestId("exceptions-list");
     await userEvent.click(screen.getByTestId("exceptions-new"));
@@ -860,7 +860,7 @@ describe("the exception drawer", () => {
     expect(screen.queryByTestId("exception-revoke")).toBeNull();
   });
 
-  it("lets a Group Admin revoke any approved exception and a developer only their own", async () => {
+  it("lets a Team Admin revoke any approved exception and a developer only their own", async () => {
     await openDrawer("e1", "developer");
     expect(screen.queryByTestId("exception-revoke")).toBeNull();
   });
@@ -870,7 +870,7 @@ describe("the exception drawer", () => {
     expect(screen.queryByTestId("exception-revoke")).toBeNull();
   });
 
-  it("offers a Group Admin the revocation of an exception someone else asked for", async () => {
+  it("offers a Team Admin the revocation of an exception someone else asked for", async () => {
     await openDrawer("e1", "group_admin");
     expect(screen.getByTestId("exception-revoke")).toBeInTheDocument();
   });
@@ -896,7 +896,7 @@ describe("the exception drawer", () => {
   it.each([
     [problem(503, "security-finding-busy", { reason: "subject_busy" }, 5), "busy", "5"],
     [problem(409, "finding-exception-state", { reason: "not_approved", current_status: "expired" }), "not_approved", "Only an approved exception"],
-    [problem(403, "security-check-role-insufficient", { reason: "forbidden" }), "revoke_forbidden", "Only a Group Admin"],
+    [problem(403, "security-check-role-insufficient", { reason: "forbidden" }), "revoke_forbidden", "Only a Team Admin"],
   ])("names a refused revocation (%#)", async (error, token, text) => {
     postAnswer = async () => {
       throw error;

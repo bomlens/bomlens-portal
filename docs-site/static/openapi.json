@@ -13929,7 +13929,7 @@
         "type": "object"
       },
       "TransitionApprovalDecisionIn": {
-        "description": "Agree or refuse, as somebody other than the requester.",
+        "description": "Approve or reject, as someone other than the requester.",
         "properties": {
           "approve": {
             "title": "Approve",
@@ -23725,7 +23725,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Un-waive (remove a license_exceptions entry from the team policy)",
+        "summary": "Remove a license exception (a license_exceptions entry from the team policy)",
         "tags": [
           "license-policies"
         ]
@@ -23797,7 +23797,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Waive a license (add a license_exceptions entry to the team policy)",
+        "summary": "Add a license exception (a license_exceptions entry in the team policy)",
         "tags": [
           "license-policies"
         ]
@@ -33163,7 +33163,7 @@
             "description": "Not authenticated"
           },
           "403": {
-            "description": "Caller may not make this transition even with agreement."
+            "description": "Caller may not make this transition even with approval."
           },
           "404": {
             "description": "Finding does not exist, or the caller is not a member of its team. Returned in lieu of 403 so membership does not leak."
@@ -33264,7 +33264,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Agree to or refuse a request somebody else opened",
+        "summary": "Approve or reject a request someone else opened",
         "tags": [
           "transition-approvals"
         ]

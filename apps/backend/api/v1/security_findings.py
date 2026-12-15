@@ -35,7 +35,7 @@ seconds for the judgment lock while holding a database connection; the ticket
 check keeps the ticket check limit of the SCA route.
 
 Holds and scan target retirement (unit 2a-10) follow the same order with a
-Group Admin floor; their per-hold answers are in
+Team Admin floor; their per-hold answers are in
 :mod:`services.security_finding_hold_service`. They share the per-person
 limit, since each waits for the judgment lock too.
 """
@@ -159,7 +159,7 @@ async def list_security_findings(
         description="Findings a kept run on this ref reported (`main`, `refs/heads/main`).",
     ),
     held: bool | None = Query(
-        default=None, description="`true`: a resolution waits for a Group Admin."
+        default=None, description="`true`: a resolution waits for a Team Admin."
     ),
     hold_reason: list[HoldReason] = Query(
         default=[], description="Repeatable. Held for one of these reasons."
@@ -292,7 +292,7 @@ _BUSY_RETRY_AFTER_SECONDS = 5
 
 _WRITE_RESPONSES: dict[int | str, dict[str, Any]] = {
     403: _described(
-        "Your role on the project is below developer, or the target needs a Group Admin."
+        "Your role on the project is below developer, or the target needs a Team Admin."
     ),
     404: _described(
         "The project is not visible to you, findings are not enabled on this server, "
@@ -541,7 +541,7 @@ async def refresh_security_finding_ticket(
 @router.get(
     "/security-checks/{check_type}/holds",
     response_model=SecurityFindingHoldPage,
-    summary="Resolutions of a check held for a Group Admin",
+    summary="Resolutions of a check held for a Team Admin",
     responses={
         **_COMMON_RESPONSES,
         422: _described("A filter value or the cursor is not valid."),
@@ -577,7 +577,7 @@ async def list_security_finding_holds(
 
 _HOLD_RESPONSES: dict[int | str, dict[str, Any]] = {
     **_WRITE_RESPONSES,
-    403: _described("Your role on the project is below Group Admin."),
+    403: _described("Your role on the project is below Team Admin."),
     404: _described(
         "The project is not visible to you, or findings are not enabled on this server."
     ),
@@ -671,7 +671,7 @@ async def dismiss_security_finding_holds(
     summary="Retire scan targets of a check now, without resolving anything",
     responses={
         **_WRITE_RESPONSES,
-        403: _described("Your role on the project is below Group Admin."),
+        403: _described("Your role on the project is below Team Admin."),
         404: _described(
             "The project is not visible to you, findings are not enabled on this server, "
             "or a scan target you named is not in this check."
@@ -690,7 +690,7 @@ async def retire_security_check_targets(
     actor: CurrentUser = Depends(require_role(hold_service.DECIDE_MIN_ROLE)),
 ) -> ScanTargetRetirementResult | Response:
     """The findings only these targets still show are held (``unit_retired``)
-    for a Group Admin to release or dismiss. A new baseline run of a target
+    for a Team Admin to release or dismiss. A new baseline run of a target
     brings it back."""
     try:
         return await hold_service.retire_targets(

@@ -17,6 +17,12 @@ import { cn } from "@/lib/utils";
  * `DistributionBar`, or content that draws its own edges (`layout="flush"`),
  * such as a table whose rows run to the border. Boxes stack vertically; a box
  * never sits inside a box.
+ *
+ * Below the body, an optional footnote says where the numbers come from
+ * (`source`, "Source: the latest successful scan of each project you can
+ * see") and, when the numbers have a known limit (a time window, a cap on
+ * rows, rows left out), one plain sentence naming it (`limit`). The plan's
+ * principle 13: say the source and the limit next to the number.
  */
 export interface SummaryBoxProps {
   /** Translated title. */
@@ -27,6 +33,10 @@ export interface SummaryBoxProps {
   end?: ReactNode;
   /** `list` wraps the children (row components) in a list; `body` pads free content; `flush` adds no padding. */
   layout?: "list" | "body" | "flush";
+  /** Where the numbers come from, one short sentence starting "Source:". */
+  source?: ReactNode;
+  /** The known limit of the numbers (window, cap, rows left out), one plain sentence. */
+  limit?: ReactNode;
   /** Heading level of the title; 2 by default, 3 under a section heading. */
   headingLevel?: 2 | 3;
   className?: string;
@@ -39,6 +49,8 @@ export function SummaryBox({
   subtitle,
   end,
   layout = "list",
+  source,
+  limit,
   headingLevel = 2,
   className,
   children,
@@ -83,6 +95,15 @@ export function SummaryBox({
           {children}
         </div>
       )}
+      {source || limit ? (
+        <div
+          className="space-y-0.5 rounded-b-md border-t px-4 py-2 text-xs text-muted-foreground"
+          data-testid={`${base}-footnote`}
+        >
+          {source ? <p data-testid={`${base}-source`}>{source}</p> : null}
+          {limit ? <p data-testid={`${base}-limit`}>{limit}</p> : null}
+        </div>
+      ) : null}
     </section>
   );
 }

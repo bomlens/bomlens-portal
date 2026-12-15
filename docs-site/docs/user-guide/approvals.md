@@ -1,7 +1,7 @@
 ---
 id: approvals
 title: Approvals
-description: Component approval workflow for conditional licenses — Pending, Under Review, Approved, Rejected — and how to integrate with legal review.
+description: Component approval workflow for conditional licenses (Pending, Under review, Approved, Rejected) and how to integrate with legal review.
 sidebar_label: Approvals
 sidebar_position: 6
 ---
@@ -17,14 +17,14 @@ Engineers requesting approval; legal / compliance reviewers and `team_admin` rol
 ## State machine
 
 ```
-Pending ──► Under Review ──► Approved
+Pending ──► Under review ──► Approved
                        └──► Rejected
 ```
 
 | State | Set by | Meaning |
 |---|---|---|
 | **Pending** | Auto, when a conditional-license component is first detected. | Awaiting a reviewer to claim it. |
-| **Under Review** | Reviewer (`team_admin` or higher). | A reviewer has claimed the request and is investigating. |
+| **Under review** | Reviewer (`team_admin` or higher). | A reviewer has claimed the request and is investigating. |
 | **Approved** | Reviewer. | Use of the component is approved subject to the noted obligations. |
 | **Rejected** | Reviewer. | Component should be removed; verdict is recorded for audit. See the [Rejected verdict caveat](#rejected-verdict) — the build gate does **not** auto-block on a Rejected verdict in this release. |
 
@@ -38,14 +38,14 @@ Each row shows:
 
 - **Component** — the component's display name with the package URL (`purl`) on a second monospace line; falls back to the first 8 characters of the component UUID when the row's underlying component name could not be resolved.
 - **Project** — the project the request is scoped to, rendered as a click-through link to `/projects/{id}` with the project name (one row per project even when the same component appears in many). Falls back to the project UUID prefix when the name is unavailable. The link stops click propagation so opening the project does not also open the row's drawer.
-- **Status** — Pending / Under Review / Approved / Rejected.
+- **Status**: Pending / Under review / Approved / Rejected.
 - **Requested by** — the user (or system) that created the request.
 - **Requested at** — the request timestamp.
 - **Open**: a button that appears when you hover the row or move focus into it, and opens the request's drawer. Selecting anywhere in the row does the same.
 
 The list endpoint resolves the component and project display fields with two batched `IN(...)` lookups (the `ComponentApproval` model intentionally does not carry cross-domain relationships), so a queue with hundreds of rows still renders in one round-trip.
 
-![/approvals queue — table with Pending / Under Review / Approved / Rejected status badges, component identity, project, requested-by actor, and per-row Actions](/img/screenshots/user-approvals-inbox.png)
+![/approvals queue: table with Pending / Under review / Approved / Rejected status badges, component identity, project, requested-by actor, and per-row Actions](/img/screenshots/user-approvals-inbox.png)
 
 ## Requesting approval
 
@@ -65,7 +65,7 @@ The portal exposes a `POST /v1/approvals` endpoint for clients that need to seed
 ## Disposing a request
 
 1. Open the row to slide in the drawer.
-2. Click **Start review**. The state moves to Under Review and the reviewer field is set to you.
+2. Click **Start review**. The state moves to Under review and the reviewer field is set to you.
 3. Read the license terms and the obligations the portal lists.
 4. Choose **Approve** or **Reject**. Both prompt for an optional **decision note** (`decision_note`, ≤ 2000 chars). The note is stored on the approval row for audit.
 
@@ -120,7 +120,7 @@ A ruling moves through the same four states as a per-project request, carries a 
 2. Otherwise the organization's decided ruling, if there is one.
 3. Otherwise nothing has been decided.
 
-Only *decided* answers fall through. A ruling still Pending or Under Review is a question, not an answer, and does not reach any project.
+Only *decided* answers fall through. A ruling still Pending or Under review is a question, not an answer, and does not reach any project.
 
 The direction is deliberate: a team that reviewed a component in the context of its own use knows something the organization does not, so a local decision wins. Where a team has not decided, the organization is answering a question nobody local answered, which is what a default is for.
 
@@ -157,7 +157,7 @@ request, each labelled with its kind:
   with its scope, decision and last day; a row says when the requester named
   you to decide.
 
-A Group Admin of the subject's group other than the requester decides each
+A Team Admin of the subject's group other than the requester decides each
 one, with an optional note kept on the record. Rejecting an exception needs
 the note as its reason. A refusal is named on the row: you asked for it, you
 retired the scan target or designated the baseline key behind a hold, the
@@ -206,7 +206,7 @@ After disposing a request:
 
 ### Approval queue is empty but conditional-license components exist
 
-The request was already disposed (Approved / Rejected). The default queue view filters to Pending + Under Review. Switch the state filter to **All**.
+The request was already disposed (Approved / Rejected). The default queue view filters to Pending + Under review. Switch the state filter to **All**.
 
 ### Cannot start review on a request
 

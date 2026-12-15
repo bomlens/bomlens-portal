@@ -236,7 +236,7 @@
       "action": "Register a project"
     },
     "no_runs": "No project has reported a check run yet. Every cell reads No runs, which means the state is unknown, not that there are zero results. Set up CI integration on a project's DevSecOps tab.",
-    "truncated": "Showing {{shown}} of {{total}} projects across {{shownTeams}} of {{teams}} teams, lowest maturity first. The maturity distribution and the boxes below count every project.",
+    "truncated": "Showing {{shown}} of {{total}} projects, lowest maturity first (teams shown: {{shownTeams}} of {{teams}}). The maturity distribution and the boxes below count every project.",
     "matrix": {
       "title": "Checks by project",
       "basis": "Applied means a completed run within the last {{days}} days.",
@@ -249,7 +249,7 @@
       "team_projects": "{{count}} project",
       "team_projects_other": "{{count}} projects",
       "team_truncated": "Showing {{shown}} of {{total}}",
-      "coverage": "<n>{{applied}}</n> of <n>{{applicable}}</n> applicable cells applied (<n>{{rate}}</n>). <n>{{excluded}}</n> not applicable cells are left out.",
+      "coverage": "Applicable cells applied: <n>{{applied}}</n> of <n>{{applicable}}</n> (<n>{{rate}}</n>). Not applicable cells left out: <n>{{excluded}}</n>.",
       "coverage_none": "No applicable cells yet."
     },
     "filter": {
@@ -273,7 +273,9 @@
       "level_3_na": "Level 3: systematic, with checks declared not applicable",
       "level3_count": "Level 3 or above: <count>{{count}}</count> of <total>{{total}}</total> projects",
       "hint": "Select a level to filter the table",
-      "level_4_note": "Level 4 has no rule yet."
+      "level_4_note": "Level 4 has no rule yet.",
+      "box_source": "Source: security check runs in each project you can see.",
+      "box_limit": "A check counts as applied when a run completed within the last {{days}} days. Archived projects are left out."
     },
     "failures": {
       "title": "Recent failures",
@@ -287,18 +289,21 @@
         "reported_failed": "Failure reported"
       },
       "count": "<count>{{count}}</count> failed run in the last {{days}} days",
-      "count_other": "<count>{{count}}</count> failed runs in the last {{days}} days"
+      "count_other": "<count>{{count}}</count> failed runs in the last {{days}} days",
+      "box_source": "Source: security check runs that failed in projects you can see.",
+      "box_limit": "Counts the period selected above. The list shows the newest runs first and may stop before the count."
     },
     "evidence": {
       "title": "ISO/IEC 18974 evidence",
-      "note": "Record state of the {{count}} items across the organization.",
-      "open": "View evidence by item"
+      "note": "Record state of items across the organization ({{count}}).",
+      "open": "View evidence by item",
+      "box_source": "Source: ISO/IEC 18974 evidence records of projects you can see."
     }
   },
   "evidence": {
     "title": "ISO/IEC 18974 evidence",
     "load_failed": "Could not load the ISO/IEC 18974 evidence.",
-    "scope": "Counted over the {{count}} projects you can see that are not archived. Catalog version {{version}}.",
+    "scope": "Counted over the projects you can see that are not archived ({{count}}). Catalog version {{version}}.",
     "state": {
       "recorded": "Recorded",
       "partial": "Partly recorded",
@@ -357,7 +362,8 @@
       "schedule_on": "Active",
       "schedule_off": "None",
       "releases": "Release snapshots",
-      "release_count": "{{count}} release labels",
+      "release_count": "{{count}} release label",
+      "release_count_other": "{{count}} release labels",
       "rematched": "Last matched again",
       "analyzed": "Last finding status change",
       "never": "None yet"
@@ -377,7 +383,7 @@
       "text": "Finding statuses are turned off on this server (SECURITY_FINDING_STATES_ENABLED). The status view and the CI integration still show every upload."
     },
     "secondary": {
-      "text": "{{count}} findings of {{checks}} uploads are folded away: the portal's own scan is the baseline source of these checks, so their uploaded findings get no status here. The portal's own findings are on the Vulnerabilities tab.",
+      "text": "Findings of {{checks}} uploads folded away: {{count}}. The portal's own scan is the baseline source of these checks, so their uploaded findings get no status here. The portal's own findings are on the Vulnerabilities tab.",
       "show": "Show them",
       "hide": "Fold them again"
     },
@@ -419,7 +425,7 @@
     },
     "empty": {
       "none": "No findings yet. A finding appears here once a baseline run reports it.",
-      "filtered": "No finding matches these filters."
+      "filtered": "No finding matches these filters. Change or clear them to see more."
     },
     "pr_only": {
       "title": "Findings only pull request runs reported",
@@ -441,7 +447,8 @@
       "first_detected": "Entered the workflow",
       "resolved": "Resolved",
       "reopened": "Reopened",
-      "reopened_count": "{{count}} times",
+      "reopened_count": "{{count}} time",
+      "reopened_count_other": "{{count}} times",
       "revoked": "Revocation confirmed",
       "justification": "Reason",
       "units": "State in each scan target",
@@ -460,9 +467,9 @@
     "resolution": {
       "general": "A baseline run no longer reported it",
       "tool_version_changed": "Resolved after a tool version change",
-      "rules_listing_hold": "Released by a Group Admin (rule list)",
-      "drop_hold": "Released by a Group Admin (sudden drop)",
-      "unit_retired_hold": "Released by a Group Admin (retired scan target)",
+      "rules_listing_hold": "Released by a Team Admin (rule list)",
+      "drop_hold": "Released by a Team Admin (sudden drop)",
+      "unit_retired_hold": "Released by a Team Admin (retired scan target)",
       "initial_calc": "Resolved by the first state calculation",
       "superseded": "Replaced by a newer finding",
       "advisory_withdrawn": "The advisory no longer applies to the package"
@@ -484,7 +491,7 @@
       "secondary": "The check takes its baseline from the portal's own scan, so the status of its uploaded findings is not changed here.",
       "none": "This finding has no status yet: the first state calculation of its check has not run.",
       "none_pr_only": "This finding has no status: no baseline run has reported it.",
-      "approval_requested": "The organization's policy needs a second person for {{status}}. A request was sent to the Group Admins; the finding stays as it is until one of them approves.",
+      "approval_requested": "The organization's policy needs a second person for {{status}}. A request was sent to the Team Admins; the finding stays as it is until one of them approves.",
       "approval_link": "Open the approval queue",
       "read_only": "You can read this finding but not change it.",
       "no_targets": "The workflow allows no change from this status.",
@@ -541,9 +548,11 @@
     "errors": {
       "disabled": "Finding statuses are turned off on this server.",
       "busy": "An upload of this check is being processed. Try again in a few seconds.",
-      "busy_after": "An upload of this check is being processed. Try again in {{count}} seconds.",
+      "busy_after": "An upload of this check is being processed. Try again in {{count}} second.",
+      "busy_after_other": "An upload of this check is being processed. Try again in {{count}} seconds.",
       "rate_limited": "Too many changes in a short time. Wait a minute and try again.",
-      "rate_limited_after": "Too many changes in a short time. Try again in {{count}} seconds.",
+      "rate_limited_after": "Too many changes in a short time. Try again in {{count}} second.",
+      "rate_limited_after_other": "Too many changes in a short time. Try again in {{count}} seconds.",
       "secondary_source": "This check takes its baseline from the portal's own scan, so the status of its uploaded findings is not changed here.",
       "status_changed": "Someone or an upload changed this finding meanwhile. Load it again and decide on the current status.",
       "no_status": "This finding has no status, so it cannot be changed.",
@@ -562,8 +571,8 @@
     },
     "holds": {
       "title": "Held resolutions",
-      "intro": "When a baseline run would resolve many findings at once, the tool version changed, the rule list was unclear, or a scan target was retired, the resolutions are held for a Group Admin. The findings stay open while they are held. Releasing records the resolutions; dismissing keeps the findings open.",
-      "read_only": "Group Admins release and dismiss holds. You can read them here.",
+      "intro": "When a baseline run would resolve many findings at once, the tool version changed, the rule list was unclear, or a scan target was retired, the resolutions are held for a Team Admin. The findings stay open while they are held. Releasing records the resolutions; dismissing keeps the findings open.",
+      "read_only": "Team Admins release and dismiss holds. You can read them here.",
       "check": "Check",
       "filters": "Filter the holds",
       "status_filter": "Status",
@@ -588,7 +597,7 @@
       "held_of": "{{held}} of {{count}}",
       "note": {
         "retired": "The scan target is retired.",
-        "pending": "A release request is waiting for a second Group Admin.",
+        "pending": "A release request is waiting for a second Team Admin.",
         "designator_unknown": "The key designation behind this run is gone: only a super admin can release it.",
         "designator_unknown_super": "The key designation behind this run is gone: a super admin who did not make the key releases it.",
         "decided": "Decided"
@@ -627,17 +636,17 @@
         "target_retirer": "you retired this scan target, so somebody else releases its hold",
         "hold_closed": "the hold was already released or dismissed",
         "secondary_source": "this check takes its baseline from the portal's own scan, so holds of its uploaded findings are not released (dismissing still works)",
-        "approval_required": "the organization's policy needs a second Group Admin to release it",
+        "approval_required": "the organization's policy needs a second Team Admin to release it",
         "findings_have_open_requests": "every finding in it has its own open request; decide those first",
         "other": "refused"
       },
       "requests": {
-        "explain": "Holds that need a second Group Admin: {{count}}. Send a release request for each, with the same justification.",
+        "explain": "Holds that need a second Team Admin: {{count}}. Send a release request for each, with the same justification.",
         "send": "Send the release requests ({{count}})",
-        "sent": "Release requests sent: {{count}}. Each hold is released when another Group Admin approves its request."
+        "sent": "Release requests sent: {{count}}. Each hold is released when another Team Admin approves its request."
       },
       "errors": {
-        "not_team_admin": "Only a Group Admin of the project asks for a hold release.",
+        "not_team_admin": "Only a Team Admin of the project asks for a hold release.",
         "approval_not_required": "The policy no longer needs a second person for this release. Release the hold directly.",
         "request_already_open": "A release request for this hold is already waiting for a decision.",
         "hold_closed": "The hold was released or dismissed meanwhile, or the project is archived.",
@@ -651,30 +660,30 @@
       "open_for": "Retire the scan target {{target}}",
       "dialog_title": "Retire a scan target",
       "title": "Retire {{target}}",
-      "explain": "Do this when nothing scans this target any more. Nothing is resolved: findings that only this target still reports are held for another Group Admin to release or dismiss, and you cannot release that hold yourself. A new baseline run of the target brings it back.",
+      "explain": "Do this when nothing scans this target any more. Nothing is resolved: findings that only this target still reports are held for another Team Admin to release or dismiss, and you cannot release that hold yourself. A new baseline run of the target brings it back.",
       "reason": "Reason",
       "reason_hint": "Write at least {{count}} characters. The reason is kept in the audit log.",
       "submit": "Retire the scan target",
       "cancel": "Cancel",
       "close": "Close",
       "done": "{{target}} is retired. Findings that only it reported and that are now held: {{count}}.",
-      "done_note": "Another Group Admin releases or dismisses that hold."
+      "done_note": "Another Team Admin releases or dismisses that hold."
     },
     "baseline_key": {
-      "text": "{{checks}}: uploads arrived, but no baseline upload key is designated. Only a baseline run resolves findings, so these findings stay open until a Group Admin designates a key.",
+      "text": "{{checks}}: uploads arrived, but no baseline upload key is designated. Only a baseline run resolves findings, so these findings stay open until a Team Admin designates a key.",
       "designate": "Designate a baseline key in CI integration",
-      "ask": "Ask a Group Admin of the project to designate one."
+      "ask": "Ask a Team Admin of the project to designate one."
     },
     "exceptions": {
       "title": "Exceptions",
       "intro": "An exception accepts the risk of findings until a date, with a reason and a second person's approval. While it applies, an open finding reads as suppressed; its own status does not change, so the finding comes back when the exception ends.",
-      "group_intro": "Rule exceptions of this group apply to its projects and, when groups pass access down, to the projects of the groups below it. A Group Admin of this group asks for one and another Group Admin approves it.",
+      "group_intro": "Rule exceptions of this group apply to its projects and, when groups pass access down, to the projects of the groups below it. A Team Admin of this group asks for one and another Team Admin approves it.",
       "filters": "Filter the exceptions",
       "status_filter": "Status",
       "empty": "No exceptions in these statuses.",
       "load_more": "Show more",
       "new": "Ask for a rule exception",
-      "read_only": "Only Group Admins ask for rule exceptions. You can ask for an exception of one finding from its drawer.",
+      "read_only": "Only Team Admins ask for rule exceptions. You can ask for an exception of one finding from its drawer.",
       "table": {
         "caption": "Finding exceptions",
         "scope": "Scope",
@@ -710,7 +719,7 @@
       "not_in_force": "Does not apply today",
       "form": {
         "title": "Ask for an exception",
-        "explain": "The request goes to the approval queue. A Group Admin of the group other than you decides it; until then nothing changes.",
+        "explain": "The request goes to the approval queue. A Team Admin of the group other than you decides it; until then nothing changes.",
         "scope": "Scope",
         "check": "Check",
         "any_check": "Every check",
@@ -727,12 +736,12 @@
         "expires": "Last day (UTC)",
         "expires_hint": "After today and within the limit your organization set.",
         "pauses_sla": "Pause the SLA while this exception applies",
-        "approver": "Ask a Group Admin to decide (optional)",
-        "approver_any": "Any Group Admin of the group",
-        "approver_hint": "Any Group Admin of the group other than you may still decide.",
+        "approver": "Ask a Team Admin to decide (optional)",
+        "approver_any": "Any Team Admin of the group",
+        "approver_hint": "Any Team Admin of the group other than you may still decide.",
         "submit": "Send the request",
         "cancel": "Cancel",
-        "requested": "Requested. A Group Admin decides it in Approvals; until then nothing changes.",
+        "requested": "Requested. A Team Admin decides it in Approvals; until then nothing changes.",
         "open_approvals": "Open Approvals",
         "close": "Close"
       },
@@ -761,10 +770,11 @@
         "reject_reason": "Why it was rejected",
         "revoke_reason": "Why it was revoked",
         "covered": "Findings it covers now",
-        "covered_count": "{{count}} findings",
+        "covered_count": "{{count}} finding",
+        "covered_count_other": "{{count}} findings",
         "sla_paused": "The remediation deadline of the findings it covers is paused while it applies.",
         "sla_runs": "The remediation deadline keeps running.",
-        "waiting": "Waiting for a Group Admin in Approvals.",
+        "waiting": "Waiting for a Team Admin in Approvals.",
         "open_approvals": "Open Approvals",
         "inherited": "This is a rule exception of a group above this project. It is revoked on that group's page.",
         "open_group": "Open the group's exceptions",
@@ -790,12 +800,12 @@
         "request": "Ask for an exception"
       },
       "errors": {
-        "wide_scope_needs_group_admin": "Only a Group Admin asks for an exception wider than one finding.",
+        "wide_scope_needs_group_admin": "Only a Team Admin asks for an exception wider than one finding.",
         "exception_exists": "An exception with the same scope is already requested or approved.",
         "expiry_not_after_today": "Choose a last day after today (UTC).",
         "expiry_beyond_cap": "Your organization allows exceptions up to {{date}}. Choose that day or an earlier one.",
         "approval_target_is_requester": "You cannot ask yourself to decide your own request.",
-        "approval_target_ineligible": "That person is not a Group Admin of this group and cannot decide it.",
+        "approval_target_ineligible": "That person is not a Team Admin of this group and cannot decide it.",
         "scope_fields": "The scope does not match the fields sent. Check the check, rule and path pattern.",
         "path_pattern_empty": "Write a path pattern.",
         "path_pattern_too_long": "The path pattern is longer than 1024 characters.",
@@ -804,7 +814,7 @@
         "path_pattern_too_complex": "Use at most 16 wildcard characters (* and ?).",
         "secondary_source": "This finding comes from uploads the portal's own scan supersedes, so it takes no exception while the check's baseline is the portal's scan.",
         "not_approved": "Only an approved exception can be revoked. It was decided or ended in the meantime.",
-        "revoke_forbidden": "Only a Group Admin or the person who asked for it revokes an exception.",
+        "revoke_forbidden": "Only a Team Admin or the person who asked for it revokes an exception.",
         "not_found": "This exception is no longer here."
       },
       "failed": {

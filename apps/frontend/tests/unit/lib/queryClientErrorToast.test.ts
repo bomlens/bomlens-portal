@@ -101,7 +101,7 @@ describe("global mutation error toast", () => {
     await runFailingMutation(client, { error: new TypeError("Failed to fetch") });
     expect(dispatched).toHaveLength(1);
     // The i18n default language in tests is EN.
-    expect(dispatched[0].text).toBe("The request failed. Please try again.");
+    expect(dispatched[0].text).toBe("The request failed. Try again.");
   });
 
   it("stays quiet when the mutation defines its own onError", async () => {

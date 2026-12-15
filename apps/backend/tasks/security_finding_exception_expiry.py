@@ -4,7 +4,7 @@
 
 Ends approved finding exceptions whose last day has passed
 (:mod:`services.finding_exception_expiry`) and tells the requester, the
-approver and the Group Admins. On the security check queue: it writes the
+approver and the Team Admins. On the security check queue: it writes the
 finding layer under the same judgment lock as ingestion, and that queue's
 one-at-a-time worker never waits on itself for it. Does nothing while
 ``SECURITY_FINDING_STATES_ENABLED`` is off.
@@ -55,7 +55,7 @@ def _notify(expired: Expired) -> int:
                 in_app_title=f"Finding exception expired: {expired.name}",
                 in_app_body=(
                     f"An exception of {expired.name} ended on {expires_on}. The "
-                    f"{expired.findings_changed} findings it covered read as their own "
+                    f"findings it covered ({expired.findings_changed}) read as their own "
                     "status again unless another exception covers them."
                 ),
                 in_app_link=link,

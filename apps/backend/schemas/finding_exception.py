@@ -68,7 +68,7 @@ class _ExceptionRequestBase(BaseModel):
     approval_target_user_id: uuid.UUID | None = Field(
         default=None,
         description=(
-            "A Group Admin you ask to approve it. Any Group Admin of the group other "
+            "A Team Admin you ask to approve it. Any Team Admin of the group other "
             "than you may still decide."
         ),
     )

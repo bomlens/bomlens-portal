@@ -3,7 +3,7 @@
     "title": "Component approvals",
     "subtitle": "Review and approve conditional-license components.",
     "filter": {
-      "status_open": "Open (Pending or Under Review)",
+      "status_open": "Open (pending or under review)",
       "status_all": "All statuses",
       "from_label": "From",
       "to_label": "To",
@@ -31,7 +31,7 @@
     },
     "status": {
       "pending": "Pending",
-      "under_review": "Under Review",
+      "under_review": "Under review",
       "approved": "Approved",
       "rejected": "Rejected"
     },
@@ -41,12 +41,11 @@
       "reject": "Reject",
       "refresh": "Refresh",
       "cancel": "Cancel",
-      "confirm": "Confirm",
       "previous": "Previous",
       "next": "Next"
     },
     "errors": {
-      "unknown": "An unexpected error occurred. Please try again."
+      "unknown": "Something went wrong. Try again."
     },
     "drawer": {
       "component_label": "Component",
@@ -60,7 +59,7 @@
       "decision_note_label": "Decision note"
     },
     "confirm": {
-      "start_review": "Move this approval to Under Review?",
+      "start_review": "Move this approval to under review?",
       "approve": "Approve this component?",
       "reject": "Reject this component?"
     },
@@ -82,9 +81,9 @@
   },
   "transitions": {
     "title": "Status changes waiting on you",
-    "description": "Your organization asked for a second person on these. The person who requested one cannot be the person who agrees to it.",
-    "approve": "Agree",
-    "reject": "Refuse",
+    "description": "Your organization asked for a second person on these. The person who requested one cannot be the person who approves it.",
+    "approve": "Approve",
+    "reject": "Reject",
     "waiting_on_someone_else": "You asked for this. Waiting on someone else.",
     "status": {
       "new": "New",
@@ -96,44 +95,46 @@
       "fixed": "Fixed"
     },
     "toast": {
-      "approved": "Agreed. The finding has moved.",
-      "rejected": "Refused. The finding stays where it was.",
+      "approved": "Approved. The finding has moved.",
+      "rejected": "Rejected. The finding stays where it was.",
       "failed": "The decision could not be recorded.",
-      "failed_self_decision": "You asked for this change, so somebody else has to agree to it.",
-      "failed_not_team_admin": "Agreeing to this needs a team administrator.",
+      "failed_self_decision": "You asked for this change, so someone else has to approve it.",
+      "failed_not_team_admin": "Approving this needs a team admin.",
       "failed_already_decided": "Somebody already decided this request.",
       "failed_not_found": "This request is no longer available.",
       "failed_already_open": "A request for this finding is already waiting.",
       "failed_approval_not_required": "This status no longer needs a second person.",
-      "failed_baseline_key_holder": "You designated or made the baseline key behind this hold, so somebody else has to agree.",
-      "failed_subject_state": "What this request is about has changed, so it can no longer be agreed to.",
+      "failed_baseline_key_holder": "You designated or made the baseline key behind this hold, so someone else has to approve it.",
+      "failed_subject_state": "What this request is about has changed, so it can no longer be approved.",
       "failed_note_required": "Refusing this needs a reason.",
       "failed_subject_busy": "Results are being processed. Try again in a moment.",
-      "failed_apply_unavailable": "This kind of request cannot be agreed to yet. You can refuse it.",
-      "approved_sca_finding": "Agreed. The finding has moved.",
-      "approved_security_finding": "Agreed. The finding has moved.",
-      "approved_hold": "Agreed. The held resolutions are recorded.",
+      "failed_apply_unavailable": "This kind of request cannot be approved yet. You can reject it.",
+      "approved_sca_finding": "Approved. The finding has moved.",
+      "approved_security_finding": "Approved. The finding has moved.",
+      "approved_hold": "Approved. The held resolutions are recorded.",
       "approved_exception": "Approved. The exception applies now.",
-      "rejected_sca_finding": "Refused. The finding stays where it was.",
-      "rejected_security_finding": "Refused. The finding stays where it was.",
-      "rejected_hold": "Refused. The findings stay held.",
+      "rejected_sca_finding": "Rejected. The finding stays where it was.",
+      "rejected_security_finding": "Rejected. The finding stays where it was.",
+      "rejected_hold": "Rejected. The findings stay held.",
       "rejected_exception": "Rejected. The exception does not apply.",
-      "failed_subject_busy_after": "Results are being processed. Try again in {{count}} seconds.",
+      "failed_subject_busy_after": "Results are being processed. Try again in {{count}} second.",
+      "failed_subject_busy_after_other": "Results are being processed. Try again in {{count}} seconds.",
       "failed_rate_limited": "Too many changes in a short time. Wait a minute and try again.",
-      "failed_rate_limited_after": "Too many changes in a short time. Try again in {{count}} seconds.",
+      "failed_rate_limited_after": "Too many changes in a short time. Try again in {{count}} second.",
+      "failed_rate_limited_after_other": "Too many changes in a short time. Try again in {{count}} seconds.",
       "failed_transition_refused": "The finding moved meanwhile, so this change is no longer allowed from its status.",
-      "failed_exception_secondary_source": "This finding comes from uploads the portal's own scan supersedes, so it takes no exception now. You can refuse it.",
-      "failed_secondary_source": "This check takes its baseline from the portal's own scan, so its uploaded findings and holds are not changed here. You can refuse it.",
-      "failed_target_retirer": "You retired the scan target behind this hold, so somebody else has to agree."
+      "failed_exception_secondary_source": "This finding comes from uploads the portal's own scan supersedes, so it takes no exception now. You can reject it.",
+      "failed_secondary_source": "This check takes its baseline from the portal's own scan, so its uploaded findings and holds are not changed here. You can reject it.",
+      "failed_target_retirer": "You retired the scan target behind this hold, so someone else has to approve it."
     },
     "request": {
       "title": "This change needs a second person",
-      "description": "Your organization asked that somebody else agree to this status. Write why, and it goes to the queue.",
+      "description": "Your organization asked that someone else approve this status. Write why, and it goes to the queue.",
       "justification_label": "Why this change",
       "justification_hint": "At least 10 characters. This is all the approver has to judge.",
-      "submit": "Send for agreement",
+      "submit": "Request approval",
       "cancel": "Cancel",
-      "sent": "Sent. The finding moves once somebody agrees.",
+      "sent": "Sent. The finding moves once someone approves it.",
       "failed": "The request could not be sent."
     },
     "errors": {
@@ -152,7 +153,7 @@
     },
     "named": "You were asked to decide",
     "note": "Note (optional)",
-    "note_exception": "Note (needed to refuse: the reason)",
+    "note_exception": "Note (needed to reject: the reason)",
     "exception_summary": "{{scope}}: {{subject}}, last day {{date}} (UTC)",
     "open_finding": "Open the finding",
     "open_findings": "Open the findings view",

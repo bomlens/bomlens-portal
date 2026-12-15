@@ -299,6 +299,8 @@ export function DashboardPage() {
                 title={t("chart.severity_heading")}
                 end={t("chart.hint_severity")}
                 layout="body"
+                source={t("chart.box_source")}
+                limit={t("common:summary.archived_left_out")}
                 data-testid="dashboard-severity"
               >
                 {summaryQuery.isLoading || !severityCounts ? (
@@ -332,6 +334,8 @@ export function DashboardPage() {
                 title={t("chart.license_heading")}
                 end={t("chart.hint_license")}
                 layout="body"
+                source={t("chart.box_source")}
+                limit={t("common:summary.archived_left_out")}
                 data-testid="dashboard-license"
               >
                 {summaryQuery.isLoading || !licenseCounts ? (
@@ -376,6 +380,8 @@ export function DashboardPage() {
               </Link>
             }
             layout="flush"
+            source={t("recent_scans.box_source")}
+            limit={t("recent_scans.box_limit", { count: RECENT_SCANS_LIMIT })}
             data-testid="dashboard-recent-scans"
           >
             {scansQuery.isLoading ? (

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 BomLens Portal contributors
-"""Which security check warnings the group admins of a project are due.
+"""Which security check warnings the team admins of a project are due.
 
 * A baseline upload key that expires within :data:`EXPIRY_WARN_DAYS` days, or
   no longer meets the conditions a baseline key has to meet (revoked, expired,
@@ -121,7 +121,7 @@ def _group_admins(
 
 
 async def _admins(session: AsyncSession, team_id: uuid.UUID) -> list[uuid.UUID]:
-    """People whose role at the project's group is group admin. The nearest
+    """People whose role at the project's group is team admin. The nearest
     membership decides, so a demotion in the group overrides a parent's role."""
     path = await group_inheritance.ancestors(session, team_id)
     rows = await session.execute(_memberships_statement(team_id, path))
@@ -358,7 +358,7 @@ async def _hold_alerts(session: AsyncSession, now: datetime) -> list[Alert]:
                     body=(
                         f"{check_type} of {project.name}: {hold_count} open holds, "
                         f"{finding_count} findings that runs would have resolved. "
-                        "A Group Admin decides whether they are fixed."
+                        "A Team Admin decides whether they are fixed."
                     ),
                     params=params,
                 )

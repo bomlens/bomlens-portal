@@ -122,7 +122,7 @@ selection; change those findings one at a time to send a request for each.
 Only a baseline run resolves a finding. When a check received uploads but no
 [baseline upload key](../admin-guide/security-check-uploads.md#baseline-keys)
 is designated for it, a banner above the list names the check: its findings
-stay open until a Group Admin designates a key. Group Admins get a link to the
+stay open until a Team Admin designates a key. Team Admins get a link to the
 CI integration view, where keys are designated.
 
 ## Held resolutions {#holds}
@@ -130,7 +130,7 @@ CI integration view, where keys are designated.
 Some resolutions are not recorded on their own. When a baseline run would
 resolve many findings at once, when the tool's version changed, when the
 run's rule list does not say whether a rule was checked, or when a scan target
-was retired, the portal holds those resolutions for a Group Admin. A hold is
+was retired, the portal holds those resolutions for a Team Admin. A hold is
 the batch one baseline run would have resolved in one scan target. The
 findings stay open while they are held.
 
@@ -143,7 +143,7 @@ it opened, and the baseline run. Notes say when the scan target is retired,
 when a release request is waiting for a second person, and when only a super
 admin can release the hold. More holds load with **Load more holds**.
 
-Viewers and developers read the panel. Group Admins decide.
+Viewers and developers read the panel. Team Admins decide.
 
 ### Release or dismiss {#holds-decide}
 
@@ -179,7 +179,7 @@ rejected, and the bar says so before you dismiss.
 When your organization's gate policy gives Fixed to two people, a release is
 refused with that reason, and the answer offers **Send the release requests**.
 One request per hold goes to the [approval queue](approvals.md) with the same
-justification, and the hold is released when another Group Admin approves it.
+justification, and the hold is released when another Team Admin approves it.
 A request that cannot be sent says why: a request for the hold is already
 waiting, the hold closed meanwhile, or the policy no longer needs a second
 person.
@@ -192,7 +192,7 @@ time.
 ## Retire a scan target {#retire}
 
 A scan target that nothing scans any more keeps its findings open until the
-daily sweep retires it. A Group Admin can retire it now: choose **Retire**
+daily sweep retires it. A Team Admin can retire it now: choose **Retire**
 next to the target in the finding drawer, or in its row of the hold panel,
 and give a reason of at least 10 characters. A target with no findings and no
 holds is retired from the **Status** view: expand the check's row, where its
@@ -222,15 +222,15 @@ rule of a group.
 | Scope | Who asks | Covers |
 |---|---|---|
 | One finding | developer or above | That finding |
-| A rule in this project | Group Admin | Findings of one rule of one check in the project |
-| A path pattern | Group Admin | Findings whose location matches the pattern, optionally of one check and one rule |
-| A rule in a group | Group Admin of the group | Findings of one rule of one check in the group's projects, and in the projects of the groups below it when groups pass access down |
+| A rule in this project | Team Admin | Findings of one rule of one check in the project |
+| A path pattern | Team Admin | Findings whose location matches the pattern, optionally of one check and one rule |
+| A rule in a group | Team Admin of the group | Findings of one rule of one check in the group's projects, and in the projects of the groups below it when groups pass access down |
 
 ### Ask for an exception {#exceptions-request}
 
 Open a finding and choose **Ask for an exception**. A developer asks for that
-finding; a Group Admin can also choose its rule in the project or a path
-pattern. A Group Admin asks for a rule or a path pattern without a finding
+finding; a Team Admin can also choose its rule in the project or a path
+pattern. A Team Admin asks for a rule or a path pattern without a finding
 with **Ask for a rule exception** in the **Exceptions** panel above the list,
 and for a group rule on the group's page (**Exceptions** tab).
 
@@ -247,8 +247,8 @@ Fill in:
   While the exception applies, the covered findings' remediation deadline
   stands still. The approver sees this choice in Approvals and in the
   exception's drawer.
-- **Ask a Group Admin to decide** (optional): one of the group's own Group
-  Admins other than you. Any Group Admin of the group other than you may
+- **Ask a Team Admin to decide** (optional): one of the group's own Group
+  Admins other than you. Any Team Admin of the group other than you may
   still decide.
 
 The request goes to [Approvals](#exceptions-approvals). Nothing changes until
@@ -281,11 +281,11 @@ closed with the reason for a rejection or revocation.
 
 ### Revoke an exception {#exceptions-revoke}
 
-A Group Admin, or the person who asked for it, revokes an approved exception
+A Team Admin, or the person who asked for it, revokes an approved exception
 before its last day with **Revoke** and a reason. The covered findings read
 as their own status again and their deadline runs again. A group rule shown
 on a project is revoked on its group's page, where the drawer links. A
-requested exception is not withdrawn; a Group Admin rejects it instead.
+requested exception is not withdrawn; a Team Admin rejects it instead.
 
 ### Decide in Approvals {#exceptions-approvals}
 

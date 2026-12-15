@@ -448,7 +448,7 @@ async def test_the_grade_holds_on_its_own_when_a_ban_is_lifted(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Rule 8: the ban hides the grade check. Lifted, ``suppressed`` is still a
-    Group Admin's, and a developer hears 403 before the transition."""
+    Team Admin's, and a developer hears 403 before the transition."""
     from services import security_finding_transition as rules
 
     monkeypatch.setitem(rules.GATE_FORBIDDEN_TARGETS, "sast", frozenset())

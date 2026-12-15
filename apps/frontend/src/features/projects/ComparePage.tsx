@@ -440,6 +440,7 @@ function SummaryStrip({ diff }: { diff: ProjectDiff }) {
     <SummaryBox
       title={t("compare.summary.title")}
       subtitle={t("compare.summary.subtitle")}
+      source={t("compare.summary.source")}
       data-testid="compare-summary"
     >
       <DeltaRow label={t("compare.summary.risk_score")} testid="compare-summary-risk">

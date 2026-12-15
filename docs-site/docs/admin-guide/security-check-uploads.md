@@ -96,7 +96,7 @@ key a CI job holds cannot read the project's results or designate itself.
 | `/runs/{run_id}/rules` | Viewer | Result counts by rule |
 | `/runs/{run_id}/document` | Developer | The cleaned SARIF copy, gzip compressed |
 | `/upload-keys` | Developer | API keys that could upload, whether each can now, and its refusals |
-| `/{check_type}/baseline-keys` | Developer to read, Group Admin to change | Baseline upload keys |
+| `/{check_type}/baseline-keys` | Developer to read, Team Admin to change | Baseline upload keys |
 
 `GET /v1/api-keys/{key_id}/upload-rejections` lists everything refused for one
 key in the last 24 hours, for whoever can see the key.
@@ -206,9 +206,9 @@ in English and Korean, that this is not a certification.
 
 ## Baseline upload keys {#baseline-keys}
 
-A Group Admin designates, per check, the API keys whose uploads count as
+A Team Admin designates, per check, the API keys whose uploads count as
 evidence. The key must be read-write, reach the project, and be issued by a
-Group Admin of the project or by a service account that holds that role. The
+Team Admin of the project or by a service account that holds that role. The
 request also states that the jobs using the key run on the default branch, scan
 everything and do not filter the SARIF.
 
@@ -264,7 +264,7 @@ that, SARIF uploads are the baseline. Time alone never changes it.
 The default is followed only until the check's findings are first judged:
 the first upload of a new check, or the first state calculation of a check
 with earlier uploads. At that moment the source in effect is recorded, and
-from then on only a Group Admin changes it. A later scan, SBOM upload,
+from then on only a Team Admin changes it. A later scan, SBOM upload,
 deleted scan or retention cleanup leaves it as it is, so someone who can
 only run scans cannot make a check's uploads secondary.
 
@@ -272,10 +272,10 @@ The recorded source reads `origin: automatic`, with the time of that first
 judgment as `changed_at` and no person or reason: a reason sent earlier with
 `null`, before the check was judged, is cleared then, and the audit log
 keeps it. When the recorded source is the portal's own scan, the uploads
-became secondary without anyone choosing it, so the Group Admins of the
+became secondary without anyone choosing it, so the Team Admins of the
 project get an in-app notification saying so.
 
-A Group Admin can pin the source of a check, or go back to the default:
+A Team Admin can pin the source of a check, or go back to the default:
 
 ```
 GET /v1/projects/{project_id}/security-checks/{check_type}/baseline-source
@@ -290,11 +290,11 @@ Admin role. The change is recorded in the audit log with who made it and why.
 is 422 with the problem type `security-check-baseline-source-no-self-scan`,
 since the check would then show no findings at all. `null` on a check that is already judged records what the default
 gives at that moment, and that stays until the next change. The read answers
-`origin`: `pinned` for a Group Admin's choice, `automatic` for a recorded
+`origin`: `pinned` for a Team Admin's choice, `automatic` for a recorded
 default, and `null` while the default still decides. Sending the same source
 with another reason replaces the reason.
 
-The Group Admins of the project get an in-app notification whenever the source
+The Team Admins of the project get an in-app notification whenever the source
 in effect changes. Changes are limited to `SECURITY_FINDING_MUTATION_RATE_LIMIT`
 per person (30 a minute by default), one budget shared with the finding status
 and assignment changes and the approvals on them, across every project and
@@ -349,9 +349,9 @@ If the run retention is shorter than the result retention, records and results
 both go at the run retention. A setting of 0, or below its minimum, does not
 mean "keep for ever": the default is used and a warning is logged.
 
-## Warnings to Group Admins {#warnings}
+## Warnings to Team Admins {#warnings}
 
-A daily task sends in-app notifications to the Group Admins of a project:
+A daily task sends in-app notifications to the Team Admins of a project:
 
 - a baseline upload key expires within 14 days, or no longer meets the
   conditions of a baseline key (once per designation)
@@ -377,7 +377,7 @@ What happens after the first start with the workflow on:
   stored their first status, one project and check at a time. A finding the
   current baseline run still shows opens. One that no current run shows is
   fixed only when the portal can prove it is gone; otherwise it stays open and
-  waits in a hold with the reason `initial_calc` for a Group Admin.
+  waits in a hold with the reason `initial_calc` for a Team Admin.
 - **Idle scan targets.** The daily retire task (02:50 UTC) may, on the first
   day, retire every scan target without a baseline run for
   `SECURITY_CHECK_TARGET_RETIRE_DAYS` (90) and hold the findings only those
@@ -413,9 +413,9 @@ are described in [DevSecOps findings](../user-guide/devsecops-findings.md#except
 
 An exception accepts the risk of security check findings until a date: one
 finding, a rule in a project, a path pattern in a project, or a rule in a group
-and the groups below it. Every exception needs a second person, a Group Admin
+and the groups below it. Every exception needs a second person, a Team Admin
 of the group other than the requester, who decides it in the approval queue. A
-scope wider than one finding is asked for by a Group Admin, so two Group Admins
+scope wider than one finding is asked for by a Team Admin, so two Team Admins
 agree to it. The fields and answers are in the
 [Security findings API](../reference/security-findings-api.md#exceptions).
 
@@ -426,7 +426,7 @@ no longer fit cannot be approved.
 
 A daily task at 02:55 UTC on the security check worker ends approved
 exceptions whose last day has passed, takes them off the findings, and sends
-an in-app notification to the group's Group Admins and to the requester and
+an in-app notification to the group's Team Admins and to the requester and
 the approver while they can still see the project or group. The findings read
 as their own status again unless another exception covers them; reads stop
 treating an exception as active at the end of its last day even if the task

@@ -292,7 +292,7 @@ export function SearchPage() {
             ? t("summary.type_more", { min: SEARCH_MIN_CHARS })
             : countsCapped
               ? t("summary.count_at_least", { total })
-              : t("summary.count", { total })}
+              : t("summary.count", { count: total })}
         </span>
         {" · "}
         {/* Shown before a term is typed too, so switching tabs is when the

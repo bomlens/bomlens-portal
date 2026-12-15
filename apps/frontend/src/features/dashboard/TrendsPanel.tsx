@@ -169,7 +169,12 @@ export function TrendsPanel() {
 
   if (query.isPending) {
     return (
-      <SummaryBox title={title} end={picker} data-testid="trends-loading">
+      <SummaryBox
+        title={title}
+        end={picker}
+        source={t("trends.box_source")}
+        data-testid="trends-loading"
+      >
         {[0, 1, 2].map((index) => (
           <li key={index} className="px-4 py-2">
             <Skeleton className="h-9" />
@@ -184,7 +189,13 @@ export function TrendsPanel() {
   // never give.
   if (query.isError) {
     return (
-      <SummaryBox title={title} end={picker} layout="body" data-testid="trends-error">
+      <SummaryBox
+        title={title}
+        end={picker}
+        layout="body"
+        source={t("trends.box_source")}
+        data-testid="trends-error"
+      >
         <p className="text-muted-foreground">{t("trends.error")}</p>
       </SummaryBox>
     );
@@ -211,6 +222,8 @@ export function TrendsPanel() {
         "transition-opacity duration-base ease-out-soft",
         settling && "opacity-60",
       )}
+      source={t("trends.box_source")}
+      limit={t("common:summary.archived_left_out")}
       data-testid="trends-panel"
     >
       <SummaryMetricRow

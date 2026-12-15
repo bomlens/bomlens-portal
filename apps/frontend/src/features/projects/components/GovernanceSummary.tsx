@@ -44,12 +44,19 @@ export function GovernanceSummary({ projectId }: GovernanceSummaryProps) {
   const query = useProjectGovernance(projectId);
   const attentionTitle = t("governance.attention_title");
   const riskTitle = t("governance.risk_title");
+  const attentionSource = t("governance.box_source_attention");
+  const riskSource = t("governance.box_source_risk");
 
   if (query.isPending) {
     return (
       <>
         {[attentionTitle, riskTitle].map((title) => (
-          <SummaryBox key={title} title={title} data-testid="governance-summary-loading">
+          <SummaryBox
+            key={title}
+            title={title}
+            source={title === attentionTitle ? attentionSource : riskSource}
+            data-testid="governance-summary-loading"
+          >
             {[0, 1].map((i) => (
               <li key={i} className="px-4 py-2">
                 <Skeleton className="h-9" />
@@ -69,6 +76,7 @@ export function GovernanceSummary({ projectId }: GovernanceSummaryProps) {
         title={attentionTitle}
         layout="body"
         className="md:col-span-2"
+        source={attentionSource}
         data-testid="governance-summary-error"
       >
         <p className="text-muted-foreground">{t("governance.error")}</p>
@@ -95,6 +103,8 @@ export function GovernanceSummary({ projectId }: GovernanceSummaryProps) {
     <>
       <SummaryBox
         title={attentionTitle}
+        source={attentionSource}
+        limit={t("governance.box_limit_attention")}
         data-testid="governance-attention"
       >
         <SummaryCountRow
@@ -122,7 +132,12 @@ export function GovernanceSummary({ projectId }: GovernanceSummaryProps) {
         />
       </SummaryBox>
 
-      <SummaryBox title={riskTitle} data-testid="governance-risk-box">
+      <SummaryBox
+        title={riskTitle}
+        source={riskSource}
+        limit={band.scanned ? t("governance.box_limit_risk") : undefined}
+        data-testid="governance-risk-box"
+      >
         <SummaryMetricRow
           label={t("governance.risk")}
           value={
