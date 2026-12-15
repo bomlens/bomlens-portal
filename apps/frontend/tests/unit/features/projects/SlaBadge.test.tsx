@@ -3,10 +3,11 @@
  *
  * Validates the render contract:
  *   - status=null/undefined → nothing (no SLA for this severity).
- *   - each of the three server states → dot + literal state label (color is
+ *   - each of the three server states → icon + literal state label (color is
  *     never the only signal) + `data-sla-status` anchor.
- *   - overdue → solid critical fill; imminent → amber tone; ok → neutral
- *     low-emphasis tone.
+ *   - no fill and no outline in any state; colour on the icon only.
+ *     overdue → danger alert icon and body-text word; imminent → warning
+ *     clock icon and muted word; ok → muted check icon and word.
  *   - dueDate → tooltip always; inline only when `showDueDate` (drawer).
  *   - the state is the SERVER value verbatim — no client recomputation, so a
  *     stale-looking date never flips the badge away from what the server's
@@ -32,34 +33,48 @@ describe("SlaBadge", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("renders the overdue state: solid critical fill + literal label + dot", () => {
+  it("renders the overdue state: danger alert icon + literal label in body text", () => {
     render(<SlaBadge status="overdue" dueDate="2026-06-30T00:00:00Z" />);
     const badge = screen.getByTestId("sla-badge");
     expect(badge).toHaveAttribute("data-sla-status", "overdue");
-    // Escalated solid fill (tailwind-merge drops the /10 tint for the solid).
-    expect(badge.className).toContain("bg-risk-critical");
-    expect(badge.className).not.toContain("bg-risk-critical/10");
-    // Color + text pairing — never color-only.
+    // Colour + text pairing, never color-only.
     expect(badge.textContent).toContain("Overdue");
-    expect(badge.querySelector("span[aria-hidden]")).toBeInTheDocument();
+    const icon = badge.querySelector("svg");
+    expect(icon).toHaveAttribute("aria-hidden", "true");
+    expect(icon?.getAttribute("class")).toContain("text-status-danger-foreground");
+    expect(screen.getByText("Overdue").className).toContain("text-foreground");
+    expect(screen.getByText("Overdue").className).toContain("font-semibold");
   });
 
-  it("renders the imminent state with the amber tone", () => {
+  it("renders the imminent state with a warning icon and a muted word", () => {
     render(<SlaBadge status="imminent" dueDate="2026-07-05T00:00:00Z" />);
     const badge = screen.getByTestId("sla-badge");
     expect(badge).toHaveAttribute("data-sla-status", "imminent");
-    expect(badge.className).toMatch(/status-warning/);
-    expect(badge.textContent).toContain("Due soon");
+    expect(badge.querySelector("svg")?.getAttribute("class")).toContain(
+      "text-status-warning-foreground",
+    );
+    expect(screen.getByText("Due soon").className).toContain("text-muted-foreground");
   });
 
-  it("renders the ok state with the neutral low-emphasis tone", () => {
+  it("renders the ok state muted, icon and word alike", () => {
     render(<SlaBadge status="ok" dueDate="2026-12-01T00:00:00Z" />);
     const badge = screen.getByTestId("sla-badge");
     expect(badge).toHaveAttribute("data-sla-status", "ok");
-    expect(badge.className).toMatch(/risk-info|slate/);
-    expect(badge.className).not.toMatch(/risk-critical|status-warning/);
-    expect(badge.textContent).toContain("On track");
+    expect(badge.querySelector("svg")?.getAttribute("class")).toContain("text-muted-foreground");
+    expect(screen.getByText("On track").className).toContain("text-muted-foreground");
   });
+
+  it.each(["overdue", "imminent", "ok"] as const)(
+    "paints no surface for %s: no fill, no outline",
+    (status) => {
+      render(<SlaBadge status={status} dueDate="2026-07-05T00:00:00Z" showDueDate />);
+      const badge = screen.getByTestId("sla-badge");
+      const painted = [badge, ...Array.from(badge.querySelectorAll("*"))]
+        .map((el) => el.getAttribute("class") ?? "")
+        .filter((c) => /(?:^|\s)(?:bg-|border(?:\s|-))/.test(c));
+      expect(painted).toEqual([]);
+    },
+  );
 
   it("folds the due DATE into the tooltip without rendering it inline", () => {
     render(<SlaBadge status="ok" dueDate="2026-12-01T00:00:00Z" />);

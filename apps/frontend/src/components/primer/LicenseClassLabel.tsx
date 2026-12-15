@@ -17,6 +17,10 @@ import { cn } from "@/lib/utils";
  * fails the build gate, so it is the danger status, but it is not a
  * Critical finding and must not read as one. Allowed and unknown need no
  * attention and are neutral; the shape and the word tell them apart.
+ *
+ * `plain` is for a table column: no outline, the word in muted text and the
+ * colour on the shape only. Forbidden keeps its word in body text, as it
+ * fails the build gate.
  */
 export const licenseClassLabelVariants = cva(
   "inline-flex items-center gap-1 whitespace-nowrap rounded-full border bg-transparent px-2 text-xs leading-5",
@@ -28,7 +32,17 @@ export const licenseClassLabelVariants = cva(
         allowed: "border-border text-foreground",
         unknown: "border-border text-muted-foreground",
       },
+      plain: { true: "border-transparent px-0", false: "" },
     },
+    compoundVariants: [
+      {
+        plain: true,
+        licenseClass: ["conditional", "allowed", "unknown"],
+        className: "text-muted-foreground",
+      },
+      { plain: true, licenseClass: "forbidden", className: "text-foreground" },
+    ],
+    defaultVariants: { plain: false },
   },
 );
 
@@ -59,12 +73,15 @@ export function useLicenseClassWord(): (licenseClass: LicenseClassKey) => string
 export interface LicenseClassLabelProps extends HTMLAttributes<HTMLSpanElement> {
   licenseClass: LicenseClassKey;
   count?: number;
+  /** No outline, muted word, colour on the shape only (table columns). */
+  plain?: boolean;
   "data-testid"?: string;
 }
 
 export function LicenseClassLabel({
   licenseClass,
   count,
+  plain = false,
   className,
   ...rest
 }: LicenseClassLabelProps) {
@@ -73,7 +90,7 @@ export function LicenseClassLabel({
   return (
     <span
       data-license-class={licenseClass}
-      className={cn(licenseClassLabelVariants({ licenseClass }), className)}
+      className={cn(licenseClassLabelVariants({ licenseClass, plain }), className)}
       {...rest}
     >
       <Marker

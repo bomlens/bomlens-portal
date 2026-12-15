@@ -1884,7 +1884,6 @@ function SlaDueCell({ status, dueDate }: SlaDueCellProps) {
           dueDate={dueDate}
           showDueDate
           bareDueDate
-          className="px-1.5 py-0 text-xs"
         />
       ) : (
         <span

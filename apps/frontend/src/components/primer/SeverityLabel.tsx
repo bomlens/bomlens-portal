@@ -19,6 +19,10 @@ import { cn } from "@/lib/utils";
  *
  * `quiet` is for dense lists: a neutral outline with the grade's word colour,
  * except Critical, which keeps its outline so it still stands out.
+ *
+ * `plain` is for a table column of grades: no outline, the word in muted
+ * text and the colour on the shape only, so the column does not paint the
+ * table. Critical keeps its word in body text so it still reads first.
  */
 export const severityLabelVariants = cva(
   "inline-flex items-center gap-1 whitespace-nowrap rounded-full border bg-transparent px-2 text-xs leading-5",
@@ -34,11 +38,18 @@ export const severityLabelVariants = cva(
         unknown: "border-border text-risk-info-foreground",
       },
       quiet: { true: "", false: "" },
+      plain: { true: "border-transparent px-0", false: "" },
     },
     compoundVariants: [
       { quiet: true, severity: ["high", "medium", "low"], className: "border-border" },
+      {
+        plain: true,
+        severity: ["high", "medium", "low", "info", "none", "unknown"],
+        className: "text-muted-foreground",
+      },
+      { plain: true, severity: "critical", className: "text-foreground" },
     ],
-    defaultVariants: { quiet: false },
+    defaultVariants: { quiet: false, plain: false },
   },
 );
 
@@ -81,6 +92,8 @@ export interface SeverityLabelProps extends HTMLAttributes<HTMLSpanElement> {
   /** Appended as its own tabular number node ("High 12"). */
   count?: number;
   quiet?: boolean;
+  /** No outline, muted word, colour on the shape only (table columns). */
+  plain?: boolean;
   "data-testid"?: string;
 }
 
@@ -88,6 +101,7 @@ export function SeverityLabel({
   severity,
   count,
   quiet = false,
+  plain = false,
   className,
   ...rest
 }: SeverityLabelProps) {
@@ -96,7 +110,7 @@ export function SeverityLabel({
   return (
     <span
       data-severity={severity}
-      className={cn(severityLabelVariants({ severity, quiet }), className)}
+      className={cn(severityLabelVariants({ severity, quiet, plain }), className)}
       {...rest}
     >
       <Marker shape={SEVERITY_SHAPE[severity]} color={SEVERITY_MARKER_COLOR[severity]} />

@@ -505,7 +505,7 @@ focus-visible:ring-offset-2
 
 `apps/frontend/src/components/primer/SeverityLabel.tsx` · `LicenseClassLabel.tsx` · `Marker.tsx`
 
-10 px 도형, 단어, 선택적 건수(별도 `tabular-nums` 노드)를 담은 테두리 알약 모양입니다. 심각도는 Critical ◆, High ▲, Medium ●, Low ■, Info ○, None과 Unknown –입니다. 테두리는 등급 색, 단어는 그 색의 `-foreground` 음영, 도형은 등급 색 그대로이고 바탕은 칠하지 않습니다. `quiet`는 촘촘한 목록용으로 테두리를 중립색으로 두며, Critical은 예외입니다. 라이선스 분류는 심각도와 겹치지 않는 도형을 씁니다. 금지는 더하기, 조건부는 육각형, 허용은 빈 고리 ○, 미상은 줄표 –이고, 색은 상태 토큰입니다(금지는 위험 상태이지 Critical 등급이 아닙니다). `SeverityBadge`와 `LicenseCategoryBadge`는 이 부품으로 그리며 test id(`severity-badge-<grade>`, `license-category-badge-<class>`)는 그대로입니다.
+10 px 도형, 단어, 선택적 건수(별도 `tabular-nums` 노드)를 담은 테두리 알약 모양입니다. 심각도는 Critical ◆, High ▲, Medium ●, Low ■, Info ○, None과 Unknown –입니다. 테두리는 등급 색, 단어는 그 색의 `-foreground` 음영, 도형은 등급 색 그대로이고 바탕은 칠하지 않습니다. `quiet`는 촘촘한 목록용으로 테두리를 중립색으로 두며, Critical은 예외입니다. `plain`은 등급을 나열하는 표 열에 씁니다. 테두리가 없고 단어는 흐린 글자이며 색은 도형에만 둡니다. Critical과 금지 라이선스는 단어를 본문 글자색으로 둡니다. 컴포넌트 표의 Policy 열과 Severity 열이 이 형태입니다. 라이선스 분류는 심각도와 겹치지 않는 도형을 씁니다. 금지는 더하기, 조건부는 육각형, 허용은 빈 고리 ○, 미상은 줄표 –이고, 색은 상태 토큰입니다(금지는 위험 상태이지 Critical 등급이 아닙니다). `SeverityBadge`와 `LicenseCategoryBadge`는 이 부품으로 그리며 test id(`severity-badge-<grade>`, `license-category-badge-<class>`)는 그대로입니다.
 
 ### 필터 바 {#filter-bar}
 

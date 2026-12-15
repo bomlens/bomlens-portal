@@ -19,13 +19,16 @@ export type SeverityVariant = ComponentSeverity | "unknown";
 
 export interface SeverityBadgeProps {
   severity: SeverityVariant;
+  /** Table column form: no outline, colour on the shape only. */
+  plain?: boolean;
   className?: string;
 }
 
-export function SeverityBadge({ severity, className }: SeverityBadgeProps) {
+export function SeverityBadge({ severity, plain, className }: SeverityBadgeProps) {
   return (
     <SeverityLabel
       severity={severity}
+      plain={plain}
       className={className}
       data-testid={`severity-badge-${severity}`}
     />

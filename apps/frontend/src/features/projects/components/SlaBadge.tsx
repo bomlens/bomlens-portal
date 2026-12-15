@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 BomLens Portal contributors
+import { AlertFillIcon, CheckIcon, ClockIcon } from "@primer/octicons-react";
 import { useTranslation } from "react-i18next";
 
-import { Badge } from "@/components/primer/badge";
 import type { SlaStatus } from "@/features/projects/api/vulnerabilitiesApi";
 import { cn } from "@/lib/utils";
 
 /**
  * SlaBadge — remediation-SLA state of a vulnerability finding (X1 SLA/aging).
  *
- * Modeled on {@link KevBadge}: a colored dot paired with a literal state
- * label so color is never the only signal (CLAUDE.md "디자인 시스템" +
- * accessibility rule). Rendered ONLY when the finding carries an SLA —
- * `status === null` (info / unknown severity) renders nothing; on the dense
- * 40px list the caller shows its own em-dash placeholder for that case.
+ * A small icon and the state word, with no fill and no outline, so a column
+ * of SLA states does not paint the table (design-system principle 7). The
+ * colour is on the icon only, as SeverityLabel colours only its shape.
+ * Rendered ONLY when the finding carries an SLA: `status === null` (info /
+ * unknown severity) renders nothing; on the dense 40px list the caller shows
+ * its own em-dash placeholder for that case.
  *
  * ⚠️ The state is the SERVER-computed `sla_status` verbatim — this component
  * never recomputes it from `sla_due_date` (unlike KevBadge's client-side
@@ -21,17 +22,16 @@ import { cn } from "@/lib/utils";
  * with the backend's `?sla=` filter (clock skew, operator-tuned SLA windows)
  * and show an "ok" badge on a row the "overdue" filter just returned.
  *
- * Visual treatment per state:
+ * Treatment per state:
  *
- *   - "overdue"  — solid critical fill (strongest treatment on the page,
- *                  same escalation KevBadge uses for a breached deadline).
- *   - "imminent" - amber tint (the status-warning tone, AA-audited
- *                  Badge `medium` tone pair).
- *   - "ok"       — neutral low-emphasis tint (Badge `info` tone) so an
- *                  in-window finding stays quiet next to real signals.
+ *   - "overdue"  - the danger alert icon and the word in body text at
+ *                  semibold: a breached deadline is a real alarm and stays
+ *                  the one state that stands out.
+ *   - "imminent" - a clock icon in the warning colour, the word muted.
+ *   - "ok"       - a check icon and the word, both muted.
  *
  * `showDueDate` renders the due DATE inline (drawer / detail surfaces);
- * list rows keep the chip narrow and carry the date on the tooltip only.
+ * list rows keep the cell narrow and carry the date on the tooltip only.
  * The `data-sla-status` anchor backs unit / e2e assertions.
  */
 
@@ -57,26 +57,22 @@ export interface SlaBadgeProps {
   className?: string;
 }
 
-/**
- * State-specific chip treatment. Same layering strategy as KevBadge's
- * `dueVisuals`: state classes ride over the base tone via tailwind-merge,
- * and the dot always stays in the chip's hue family so the two agree.
- */
+/** Icon, icon colour and word colour per state. */
 const SLA_VISUALS: Record<
   SlaStatus,
-  { tone: "critical" | "warning" | "info"; badge?: string; dot: string }
+  { Icon: typeof AlertFillIcon; icon: string; word: string }
 > = {
-  // Solid critical fill — white on `--risk-critical` (#dc2626) measures
-  // 4.53:1, clearing WCAG AA (same audited pair as KevBadge overdue).
   overdue: {
-    tone: "critical",
-    badge: "bg-risk-critical text-white",
-    dot: "bg-white",
+    Icon: AlertFillIcon,
+    icon: "text-status-danger-foreground",
+    word: "font-semibold text-foreground",
   },
-  // Amber, the Badge `warning` tone (status-warning tint).
-  imminent: { tone: "warning", dot: "bg-status-warning-foreground" },
-  // Neutral low-emphasis — Badge `info` tone (risk-info tint + slate-600).
-  ok: { tone: "info", dot: "bg-risk-info" },
+  imminent: {
+    Icon: ClockIcon,
+    icon: "text-status-warning-foreground",
+    word: "text-muted-foreground",
+  },
+  ok: { Icon: CheckIcon, icon: "text-muted-foreground", word: "text-muted-foreground" },
 };
 
 /**
@@ -107,27 +103,23 @@ export function SlaBadge({
     : t("vulnerabilities.sla.tooltip");
 
   return (
-    <Badge
-      tone={visuals.tone}
+    <span
       data-testid="sla-badge"
       data-sla-status={status}
       data-sla-due-date={date ?? undefined}
       title={tooltip}
-      className={cn("gap-1.5 whitespace-nowrap font-semibold", visuals.badge, className)}
+      className={cn("inline-flex items-center gap-1 whitespace-nowrap text-xs", className)}
     >
-      <span
-        aria-hidden
-        className={cn("inline-block h-1.5 w-1.5 rounded-full", visuals.dot)}
-      />
-      <span>{t(`vulnerabilities.sla.state.${status}`)}</span>
+      <visuals.Icon size={12} aria-hidden className={cn("shrink-0", visuals.icon)} />
+      <span className={visuals.word}>{t(`vulnerabilities.sla.state.${status}`)}</span>
       {showDueDate && date != null ? (
         <span
-          className="font-mono text-xs font-normal tabular-nums"
+          className="font-mono text-xs tabular-nums text-muted-foreground"
           data-testid="sla-badge-due-date"
         >
           {bareDueDate ? date : t("vulnerabilities.sla.due", { date })}
         </span>
       ) : null}
-    </Badge>
+    </span>
   );
 }

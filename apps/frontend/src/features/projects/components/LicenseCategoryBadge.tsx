@@ -12,16 +12,20 @@ import type { LicenseCategoryName } from "@/features/projects/api/projectDetailA
  */
 export interface LicenseCategoryBadgeProps {
   category: LicenseCategoryName;
+  /** Table column form: no outline, colour on the shape only. */
+  plain?: boolean;
   className?: string;
 }
 
 export function LicenseCategoryBadge({
   category,
+  plain,
   className,
 }: LicenseCategoryBadgeProps) {
   return (
     <LicenseClassLabel
       licenseClass={category}
+      plain={plain}
       className={className}
       data-testid={`license-category-badge-${category}`}
       data-license-category={category}

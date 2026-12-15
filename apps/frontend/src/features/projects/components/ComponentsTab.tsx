@@ -1131,7 +1131,7 @@ function ComponentRow({
       ) : null}
       {visibleColumns.has("policy") ? (
         <span className="w-24" role="cell" data-testid="component-row-cell-policy">
-          <LicenseCategoryBadge category={component.license_category} />
+          <LicenseCategoryBadge category={component.license_category} plain />
         </span>
       ) : null}
       {visibleColumns.has("usage") ? (
@@ -1170,7 +1170,7 @@ function ComponentRow({
       ) : null}
       {visibleColumns.has("severity") ? (
         <span className="w-24" role="cell" data-testid="component-row-cell-severity">
-          <SeverityBadge severity={component.severity_max} />
+          <SeverityBadge severity={component.severity_max} plain />
         </span>
       ) : null}
       {/* M-22 — the CVEs count deep-links into the Vulnerabilities tab
