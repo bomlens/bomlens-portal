@@ -1199,12 +1199,14 @@ def test_read_modes_match_the_accessor_table() -> None:
 
 #: The sites the 2b units have moved off the direct-read list, each reading
 #: ``scan_pinned`` through the view: 2b-06 the build gate, PR comment and
-#: SARIF filter, 2b-07 the SBOM and VEX exports.
+#: SARIF filter, 2b-07 the SBOM and VEX exports, 2b-08b the VEX import (the
+#: value the accessor's write checks a move from).
 MOVED_SCAN_PINNED_SITES = (
     "api/v1/policy_gate.py",
     "services/policy_gate.py",
     "services/sbom_export.py",
     "services/vex_export.py",
+    "services/vex_import.py",
 )
 
 

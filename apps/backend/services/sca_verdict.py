@@ -225,6 +225,8 @@ SITE_READ_MODES: dict[str, frozenset[str]] = {
         {VERDICT_READ_CURRENT, VERDICT_READ_SCAN_PINNED}
     ),
     "tasks/vuln_sla_sweep.py": frozenset({VERDICT_READ_CURRENT}),
+    # VEX import plans each move from the value the write checks it from.
+    "services/vex_import.py": frozenset({VERDICT_READ_SCAN_PINNED}),
     # The triage API: the current scan's list and detail read the lifecycle,
     # a past scan's list and CSV the person's verdict.
     "services/vulnerability_service.py": frozenset(

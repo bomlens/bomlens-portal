@@ -102,6 +102,11 @@ reach a state-derived 409:
                                           (not FindingsProjectArchived /
                                           ExceptionAlreadyOpen /
                                           ExceptionSecondarySource)
+  - VEX import on a cut-over pair (2b-08b) × archived project, judgment
+    lock held
+                                       → 404 (stranger) / 403 (developer)
+                                          (not the archived 409 or the
+                                          busy 503 a Team Admin gets)
   - finding exception revoke × archived project, not approved
                                        → ProjectNotVisible / GroupNotVisible /
                                           RoleInsufficient /
@@ -138,10 +143,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from sqlalchemy import select as sa_select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from core.security import CurrentUser
-from models import Team, VulnerabilityFinding
+from models import ComponentVersion, Team, Vulnerability, VulnerabilityFinding
 from services.gate_policy_service import WritePrecondition
 from tests._db_required import migrate_to_head
 from tests._helpers import (
@@ -2302,3 +2308,126 @@ async def test_a_group_rule_hides_its_state_from_strangers(
         await ask("developer")
     with pytest.raises(exc_errors.ExceptionRevokeForbidden):
         await revoke("developer")
+
+
+# ---------------------------------------------------------------------------
+# VEX import on a cut-over pair (stage 2b, unit 2b-08b)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("state", ["archived", "lock_held"])
+@pytest.mark.parametrize(
+    ("actor_kind", "status"),
+    [("outsider", 404), ("developer", 403), ("team_admin", None)],
+)
+async def test_vex_import_on_a_cut_over_pair_hides_the_state_from_strangers(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    state: str,
+    actor_kind: str,
+    status: int | None,
+) -> None:
+    """The import's 404 (another team) and 403 (a member below Team Admin)
+    come from the project check, before the judgment lock is awaited and
+    before the archived refusal: a stranger neither waits for the lock nor
+    learns the project is archived. The Team Admin hears the state: 409 for
+    an archived project, 503 with ``Retry-After`` while the lock is held."""
+    import json as _json
+    from datetime import UTC, datetime
+
+    from httpx import ASGITransport, AsyncClient
+    from sqlalchemy import update
+    from sqlalchemy.dialects.postgresql import insert
+
+    from core.db import sync_session_scope
+    from core.security import create_access_token
+    from models import Project, SecurityCheckJudgmentState
+    from services import vex_import
+    from services.security_check_ingest_service import acquire_judgment_lock
+
+    monkeypatch.setattr(vex_import, "security_finding_api_lock_timeout_seconds", lambda: 1)
+    org = await make_organization(db_session)
+    team = await make_team(db_session, organization=org)
+    elsewhere = await make_team(db_session, organization=org)
+    project = await make_project(db_session, team=team)
+    project_id = project.id
+    finding_id = await _sca_finding_in(db_session, project_id)
+    scan_id = (
+        await db_session.execute(
+            sa_select(VulnerabilityFinding.scan_id).where(VulnerabilityFinding.id == finding_id)
+        )
+    ).scalar_one()
+    await db_session.execute(
+        update(Project).where(Project.id == project_id).values(latest_scan_id=scan_id)
+    )
+    cve, purl = (
+        await db_session.execute(
+            sa_select(Vulnerability.external_id, ComponentVersion.purl_with_version)
+            .join(VulnerabilityFinding, VulnerabilityFinding.vulnerability_id == Vulnerability.id)
+            .join(
+                ComponentVersion,
+                ComponentVersion.id == VulnerabilityFinding.component_version_id,
+            )
+            .where(VulnerabilityFinding.id == finding_id)
+        )
+    ).one()
+    await db_session.execute(
+        insert(SecurityCheckJudgmentState)
+        .values(
+            project_id=project_id, check_type="sca", sca_verdict_cutover_at=datetime.now(tz=UTC)
+        )
+        .on_conflict_do_nothing()
+    )
+    if state == "archived":
+        await db_session.execute(
+            update(Project).where(Project.id == project_id).values(archived_at=datetime.now(tz=UTC))
+        )
+    caller = await make_user(db_session)
+    where, role = {
+        "outsider": (elsewhere, "group_admin"),
+        "developer": (team, "developer"),
+        "team_admin": (team, "group_admin"),
+    }[actor_kind]
+    await make_membership(db_session, user=caller, team=where, role=role)
+    await db_session.commit()
+    raw = _json.dumps(
+        {
+            "@context": "https://openvex.dev/ns/v0.2.0",
+            "statements": [
+                {"vulnerability": {"name": cve}, "products": [{"@id": purl}], "status": "fixed"}
+            ],
+        }
+    ).encode()
+
+    from main import app
+
+    transport = ASGITransport(app=app, raise_app_exceptions=False)
+    with sync_session_scope() as holder:
+        if state == "lock_held":
+            acquire_judgment_lock(holder, project_id, "sca")
+        async with AsyncClient(transport=transport, base_url="http://testserver") as client:
+            response = await client.post(
+                f"/v1/projects/{project_id}/vex/import",
+                headers={"Authorization": f"Bearer {create_access_token(subject=str(caller.id))}"},
+                files={"upload": ("vex.json", raw, "application/json")},
+            )
+        holder.rollback()
+
+    expected = status or (409 if state == "archived" else 503)
+    assert response.status_code == expected, response.text
+    assert response.headers["content-type"].startswith("application/problem+json")
+    if expected == 404:
+        assert response.json()["detail"] == "Project not found."
+    if expected in (404, 403):
+        assert "archived" not in response.text
+        assert "Retry-After" not in response.headers
+    if expected == 503:
+        assert response.headers["Retry-After"] == "5"
+    if expected == 409:
+        assert response.json()["type"].endswith("security-check-project-archived")
+    status_now = (
+        await db_session.execute(
+            sa_select(VulnerabilityFinding.status).where(VulnerabilityFinding.id == finding_id)
+        )
+    ).scalar_one()
+    assert status_now == "analyzing"

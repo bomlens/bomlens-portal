@@ -40,8 +40,9 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 # Why a statement was skipped or failed. Closed set so the UI can localize each
-# reason and the test suite can assert on a stable vocabulary. Mirrors the
-# ``VEXSkipReason`` literals in ``services/vex_import.py``.
+# reason and the test suite can assert on a stable vocabulary. Held equal to
+# the reasons ``services/vex_import.py`` records by
+# ``tests/unit/services/test_vex_import.py``.
 VEXImportSkipReason = Literal[
     "unknown_vulnerability",
     "unknown_component",
@@ -50,6 +51,7 @@ VEXImportSkipReason = Literal[
     "illegal_transition",
     "already_at_target",
     "forbidden_transition",
+    "approval_required",
     "malformed_statement",
 ]
 

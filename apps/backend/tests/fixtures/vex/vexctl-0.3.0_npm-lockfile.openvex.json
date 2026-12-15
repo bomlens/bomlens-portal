@@ -1,0 +1,102 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://openvex.dev/docs/public/vex-3c0114c787e930f47478ff58ff9d668edcdb1c06c654409c77f58ecac2faec17",
+  "author": "Product Security <psirt@example.com>",
+  "role": "Document Creator",
+  "timestamp": "2026-12-16T09:00:00Z",
+  "last_updated": "2026-12-16T09:00:00Z",
+  "version": 7,
+  "statements": [
+    {
+      "vulnerability": {
+        "name": "CVE-2021-3749"
+      },
+      "timestamp": "2026-12-16T09:00:00Z",
+      "products": [
+        {
+          "@id": "pkg:npm/axios@0.21.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The proxy code path is never reached in this build."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2020-8203"
+      },
+      "timestamp": "2026-12-16T09:00:00Z",
+      "products": [
+        {
+          "@id": "pkg:npm/lodash@4.17.15"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Upgrade lodash to 4.17.19 or later.",
+      "action_statement_timestamp": "2026-12-16T09:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2020-7598"
+      },
+      "timestamp": "2026-12-16T09:00:00Z",
+      "products": [
+        {
+          "@id": "pkg:npm/minimist@1.2.0"
+        }
+      ],
+      "status": "fixed"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2020-28168"
+      },
+      "timestamp": "2026-12-16T09:00:00Z",
+      "products": [
+        {
+          "@id": "pkg:npm/axios@0.21.0"
+        }
+      ],
+      "status": "under_investigation"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2024-12797"
+      },
+      "timestamp": "2026-12-16T09:00:00Z",
+      "products": [
+        {
+          "@id": "pkg:rpm/rocky/openssl@3.0.7-24.el9"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2021-23337"
+      },
+      "timestamp": "2026-12-16T09:00:00Z",
+      "products": [
+        {
+          "@id": "pkg:npm/lodash@4.17.15?vcs_url=x"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2020-28500"
+      },
+      "timestamp": "2026-12-16T09:00:00Z",
+      "products": [
+        {
+          "@id": "pkg:npm/%2F..%2Flodash@@4.17.15"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present"
+    }
+  ]
+}

@@ -152,6 +152,15 @@ import하면 **합법 2단계 경로** `New → Analyzing → Not affected`가 �
 감사 로그에 **두 단계 모두** 기록됩니다. VEX 문서의 사유(`impact_statement` /
 `analysis.detail`)는 결과에 보존됩니다.
 
+import가 남기는 감사 항목에는 어느 문서에서 왔는지가 함께 기록됩니다. 문서 형식,
+`@id`(OpenVEX)나 `serialNumber`(CycloneDX), 작성자(OpenVEX `author`, CycloneDX는
+처음 나열된 도구 이름), 작성 시각, 그리고 해당 statement의 VEX 상태입니다. 각 값은
+256바이트까지만 남기고, 문서 id가 `http(s)` URL이면 그 안에 든 사용자 이름이나
+토큰을 지웁니다.
+
+조직이 두 사람 승인을 요구한 상태(게이트 정책의 "승인 필요")로 바꾸라는 statement는
+`approval_required`로 건너뜁니다. 그 결과는 승인 요청을 따로 여세요.
+
 ### 멱등성 & 왕복
 
 같은 문서를 두 번 import해도 안전합니다: 이미 목표 상태인 결과는 다시 쓰지 않고
@@ -192,7 +201,8 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 - `skipped` — 의도적으로 적용하지 않은 결과/statement(no-op, 미지 vuln/purl 등).
 - `errors[].reason` — `unknown_vulnerability`, `unknown_component`,
   `ambiguous_match`, `unmapped_status`, `illegal_transition`,
-  `already_at_target`, `forbidden_transition`, `malformed_statement` 중 하나.
+  `already_at_target`, `forbidden_transition`, `approval_required`,
+  `malformed_statement` 중 하나.
 
 | 상태 | 의미 |
 |---|---|
@@ -200,8 +210,11 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 | `401` | 미인증. |
 | `403` | 인증됨, 팀 멤버이나 `team_admin`이 아님. |
 | `404` | 프로젝트 없음 또는 호출자가 팀 멤버 아님(존재 은닉). |
+| `409` | 보관된 프로젝트이고 판정이 결과 층에 있음. 프로젝트를 먼저 복원하세요. 본문은 `application/problem+json`. |
 | `413` | 업로드 문서가 크기 제한(`VEX_IMPORT_MAX_BYTES`, 기본 8 MiB)을 초과. |
 | `422` | 문서가 유효한 JSON이 아니거나 OpenVEX/CycloneDX VEX가 아님. 본문은 `application/problem+json`. |
+| `429` | 짧은 시간에 결과 변경을 너무 많이 함. import는 상태·담당·승인 변경과 한도 하나를 같이 씀(`SECURITY_FINDING_MUTATION_RATE_LIMIT`). `Retry-After` 뒤에 다시 시도. |
+| `503` | 프로젝트의 스캔 결과를 저장하는 중이거나 다른 변경이 결과를 잡고 있음. 아무것도 쓰지 않았으니 `Retry-After` 뒤에 다시 시도. |
 
 ## UI에서의 VEX
 

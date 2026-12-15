@@ -157,6 +157,16 @@ path** `New → Analyzing → Not affected` automatically, and the audit log rec
 **both** steps. The justification from the VEX document (`impact_statement` /
 `analysis.detail`) is preserved on the finding.
 
+Each audit entry of an import names the document: its format, `@id` (OpenVEX)
+or `serialNumber` (CycloneDX), author (OpenVEX `author`, or the first tool
+CycloneDX lists) and timestamp, with the VEX status the statement carried.
+Each of these is kept to 256 bytes, and a document id that is an `http(s)` URL
+loses any user name or token embedded in it.
+
+A statement that names a status your organization gives to two people (gate
+policy "approval required") is skipped with `approval_required`: open a request
+for that finding instead.
+
 ### Idempotency & round-trip
 
 Importing the same document twice is safe: a finding already in the target state
@@ -199,7 +209,8 @@ The response is a JSON summary:
   vuln/purl, …).
 - `errors[].reason` — one of `unknown_vulnerability`, `unknown_component`,
   `ambiguous_match`, `unmapped_status`, `illegal_transition`,
-  `already_at_target`, `forbidden_transition`, `malformed_statement`.
+  `already_at_target`, `forbidden_transition`, `approval_required`,
+  `malformed_statement`.
 
 | Status | Meaning |
 |---|---|
@@ -207,8 +218,11 @@ The response is a JSON summary:
 | `401` | Not authenticated. |
 | `403` | Authenticated, member of the team, but not `team_admin`. |
 | `404` | Project missing or caller not a team member (existence-hidden). |
+| `409` | The project is archived and its verdicts are kept on the finding layer. Restore the project first. Body is `application/problem+json`. |
 | `413` | The uploaded document exceeds the size limit (`VEX_IMPORT_MAX_BYTES`, default 8 MiB). |
 | `422` | The document is not valid JSON, or is neither OpenVEX nor CycloneDX VEX. Body is `application/problem+json`. |
+| `429` | Too many finding changes from you in a short time; the import shares one budget with status, assignment and approval changes (`SECURITY_FINDING_MUTATION_RATE_LIMIT`). Retry after `Retry-After`. |
+| `503` | A scan of the project is being saved, or another change holds its findings. Nothing was written; retry after `Retry-After`. |
 
 ## VEX in the UI
 

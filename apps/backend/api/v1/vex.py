@@ -25,6 +25,14 @@ existence is already known to a team member).
 
 All 4xx / 5xx responses are RFC 7807 problem+json; the export success response
 is a file download, the import success response is a JSON summary.
+
+The import writes verdicts under the pair's judgment lock (unit 2b-08b), so it
+shares the per-person limit of the other finding writes
+(``SECURITY_FINDING_MUTATION_RATE_LIMIT``, 429), answers 503 with
+``Retry-After`` when the lock is not free in time, and on a pair cut over to
+the finding layer refuses an archived project (409). All of these come after
+the 404 and 403 above: the project check runs before the body is read and
+again before the service.
 """
 
 from __future__ import annotations
@@ -36,9 +44,11 @@ import structlog
 from fastapi import APIRouter, Depends, File, Query, Request, Response, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from api.v1.security_check_projects import _problem
 from core.authz import assert_team_access
 from core.db import get_db
 from core.errors import problem_response
+from core.ratelimit import security_finding_mutation_limit
 from core.security import CurrentUser, get_optional_current_user, require_role
 from core.upload_route import UploadRoute, authorize_before_body, path_uuid
 from models import Project
@@ -50,6 +60,7 @@ from services.project_service import (
     get_project,
 )
 from services.report_download_service import record_report_download
+from services.security_check_project_errors import FindingBusy, SecurityCheckProblem
 from services.vex_export import (
     VEXExportError,
     VEXUnsupportedFormat,
@@ -158,6 +169,22 @@ def _problem_for_import_error(request: Request, exc: VEXImportError) -> Response
         detail=str(exc) or exc.title,
         instance=request.url.path,
     )
+
+
+#: Seconds a client waits before retrying an import refused for the lock, the
+#: same as the other finding writes.
+_BUSY_RETRY_AFTER_SECONDS = 5
+
+
+def _problem_for_write_refusal(request: Request, exc: SecurityCheckProblem) -> Response:
+    """The refusals of the write under the judgment lock: the project moved
+    away while the import waited (404), an archived project on a cut-over pair
+    (409), the lock not free in time (503 with ``Retry-After``). Fixed
+    problem details, never the internal state."""
+    response: Response = _problem(request, exc)
+    if isinstance(exc, FindingBusy):
+        response.headers["Retry-After"] = str(_BUSY_RETRY_AFTER_SECONDS)
+    return response
 
 
 # ---------------------------------------------------------------------------
@@ -333,10 +360,22 @@ async def _vex_preflight(request: Request, session: AsyncSession) -> Response | 
         401: {"description": "Authentication required"},
         403: {"description": "Requires team_admin within the project's team"},
         404: {"description": "Project not found or not accessible"},
+        409: {
+            "description": (
+                "The project is archived and its findings' verdicts live on the "
+                "finding layer (the pair is cut over)."
+            )
+        },
         413: {"description": "VEX document too large"},
         422: {"description": "Malformed or unsupported VEX document"},
+        429: {"description": "Too many finding changes; retry after `Retry-After`."},
+        503: {
+            "description": "A scan or another change holds the findings; retry after "
+            "`Retry-After`."
+        },
     },
 )
+@security_finding_mutation_limit
 @authorize_before_body(_vex_preflight, max_bytes=_max_document_bytes)
 async def import_project_vex_endpoint(
     request: Request,
@@ -371,6 +410,8 @@ async def import_project_vex_endpoint(
         )
     except VEXImportError as exc:
         return _problem_for_import_error(request, exc)
+    except SecurityCheckProblem as exc:
+        return _problem_for_write_refusal(request, exc)
 
     body = VEXImportSummary.model_validate(summary)
     return Response(
