@@ -83,6 +83,19 @@ describe("GateResultCard", () => {
     );
   });
 
+  it("shows the gate counts as labels with Counters on one line, not tiles", async () => {
+    mockedGet.mockResolvedValueOnce(gate());
+    renderCard();
+    const line = await screen.findByTestId("gate-metrics");
+    const critical = within(line).getByTestId("gate-metric-critical");
+    expect(critical).toHaveTextContent("Critical CVEs0");
+    expect(critical.className).not.toMatch(/(^|\s)(border|rounded)/);
+    const counter = within(critical).getByText("0");
+    expect(counter.className).toContain("tabular-nums");
+    // A zero is muted rather than drawn as a big number.
+    expect(counter.className).toContain("text-muted-foreground");
+  });
+
   it("composes a localized fail reason from the counts, ignoring the backend reason (BUG-002)", async () => {
     mockedGet.mockResolvedValueOnce(
       gate({

@@ -42,11 +42,6 @@ export const NUMBER_CARD_ALLOWLIST: AllowlistEntry[] = [
     reason: "Critical trend box in the same band; becomes a metric row on Overview (DA-2.2).",
   },
   {
-    file: "src/features/projects/components/GateResultCard.tsx",
-    component: "GateMetric",
-    reason: "Gate result counts on Overview; become a summary sentence with Counters (DA-2.5).",
-  },
-  {
     file: "src/features/projects/components/VexImportDialog.tsx",
     component: "SummaryStat",
     reason: "VEX import result counts; become a summary sentence with Counters (DA-2.5).",
