@@ -24,7 +24,6 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
 import { Alert, AlertDescription } from "@/components/primer/alert";
 import { Badge } from "@/components/primer/badge";
@@ -40,6 +39,7 @@ import { useApiKeyScopes } from "@/features/integrations/useApiKeyScopes";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useClampPage, usePageParam } from "@/hooks/useUrlState";
 import { createApiKey, narrowApiKey, revokeApiKey } from "@/lib/apiKeysApi";
+import { SectionHead } from "@/features/integrations/SectionHead";
 import { ServiceAccountsPanel } from "@/features/integrations/ServiceAccountsPanel";
 import { useUIStore } from "@/stores/uiStore";
 import { displayApiBase } from "@/lib/apiBase";
@@ -309,39 +309,33 @@ export function IntegrationsPage() {
           className="space-y-3"
           data-testid="integrations-api-keys-section"
         >
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h2 className="text-base font-semibold">
-                {t("api_keys.section_title")}
-              </h2>
-              {/* C3 - held back until there is a key. It explains how to use
-                  tokens and warns about revoking an exposed one, which above
-                  an empty table is advice about something that does not
-                  exist. The empty state below carries what a reader with no
-                  keys actually needs. */}
-              {items.length > 0 ? (
-                <p
-                  className="text-xs text-muted-foreground"
-                  data-testid="integrations-keys-description"
+          {/* C3 - the description is held back until there is a key. It
+              explains how to use tokens and warns about revoking an exposed
+              one, which above an empty table is advice about something that
+              does not exist. The empty row below carries what a reader with
+              no keys actually needs. The create button is hidden only for a
+              reader the backend would refuse at every scope, which is
+              someone who belongs to no team at all. */}
+          <SectionHead
+            title={t("api_keys.section_title")}
+            description={
+              items.length > 0 ? t("api_keys.section_description") : undefined
+            }
+            descriptionTestId="integrations-keys-description"
+            action={
+              canIssueAnyKey ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => setCreateOpen(true)}
+                  data-testid="integrations-create-key"
                 >
-                  {t("api_keys.section_description")}
-                </p>
-              ) : null}
-            </div>
-            {/* Hidden only for a reader the backend would refuse at every
-                scope, which is someone who belongs to no team at all. */}
-            {canIssueAnyKey ? (
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => setCreateOpen(true)}
-                data-testid="integrations-create-key"
-              >
-                <PlusIcon size={12} />
-                <span>{t("api_keys.create_button")}</span>
-              </Button>
-            ) : null}
-          </div>
+                  <PlusIcon size={12} />
+                  <span>{t("api_keys.create_button")}</span>
+                </Button>
+              ) : null
+            }
+          />
 
           {keysQuery.isError ? (
             <Alert variant="destructive" data-testid="integrations-keys-error">
@@ -366,16 +360,21 @@ export function IntegrationsPage() {
                 button for. It takes the table's place instead of sitting
                 under its column headers. */}
             {isEmpty ? (
-              <EmptyState
+              /* One compact row in the table's place: the key icon, what is
+                 missing and what follows from it. A full empty-state panel
+                 here pushed the webhook URLs below the fold. */
+              <p
+                className="flex flex-wrap items-baseline gap-x-2 gap-y-1 border-b px-6 py-2.5 text-sm"
                 data-testid="integrations-keys-empty"
-                icon={<KeyIcon />}
-                title={t("api_keys.empty")}
-                description={
-                  canIssueAnyKey
+              >
+                <KeyIcon size={16} className="shrink-0 self-center text-muted-foreground" aria-hidden="true" />
+                <span className="font-semibold">{t("api_keys.empty")}</span>
+                <span className="text-muted-foreground">
+                  {canIssueAnyKey
                     ? t("api_keys.empty_hint_can_create")
-                    : t("api_keys.empty_hint_cannot_create")
-                }
-              />
+                    : t("api_keys.empty_hint_cannot_create")}
+                </span>
+              </p>
             ) : (
               <table
                 className="w-full min-w-[880px] text-sm"
@@ -562,14 +561,10 @@ export function IntegrationsPage() {
           className="space-y-3"
           data-testid="integrations-webhooks-section"
         >
-          <div>
-            <h2 className="text-base font-semibold">
-              {t("webhooks.section_title")}
-            </h2>
-            <p className="text-xs text-muted-foreground">
-              {t("webhooks.section_description")}
-            </p>
-          </div>
+          <SectionHead
+            title={t("webhooks.section_title")}
+            description={t("webhooks.section_description")}
+          />
 
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <WebhookCard

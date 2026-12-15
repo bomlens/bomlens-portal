@@ -18,6 +18,7 @@ import { Badge } from "@/components/primer/badge";
 import { Button } from "@/components/primer/Button";
 import { Input } from "@/components/primer/Input";
 import { Label } from "@/components/primer/Label";
+import { SectionHead } from "@/features/integrations/SectionHead";
 import { problemMessage } from "@/lib/problemMessage";
 import { useAuthStore } from "@/stores/authStore";
 import {
@@ -125,14 +126,10 @@ export function ServiceAccountsPanel({
 
   return (
     <section className="space-y-3" data-testid="service-accounts-panel">
-      <div>
-        <h2 className="text-sm font-semibold tracking-tight">
-          {t("service_accounts.title")}
-        </h2>
-        <p className="text-xs text-muted-foreground">
-          {t("service_accounts.description")}
-        </p>
-      </div>
+      <SectionHead
+        title={t("service_accounts.title")}
+        description={t("service_accounts.description")}
+      />
 
       {query.isError ? (
         // Not "no service accounts yet": the list did not load, and a team
