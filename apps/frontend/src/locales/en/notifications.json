@@ -160,7 +160,7 @@
     },
     "in_app": {
       "label": "In-app",
-      "description": "Show notifications in the bell menu and the inbox below.",
+      "description": "Show notifications in the bell menu and the inbox above.",
       "tooltip": "In-app notifications are always enabled."
     }
   },
