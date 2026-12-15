@@ -7,6 +7,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.29.1] - 2026-12-15
+
 ### Upgrade notes
 
 - **Database migration 0110 is applied.** It is forward-only and prepares the
@@ -14,19 +16,82 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   new nullable columns on `security_findings`, a nullable link from
   `vulnerability_findings` to `security_findings`, a cutover time on
   `security_check_judgment_states`, and constraint triggers that keep a link
-  inside one project. Nothing writes the new columns yet. The migration
+  inside one project. The verdict columns and the cutover time are not
+  written yet. The migration
   takes table locks on `security_findings`, `vulnerability_findings` and
   `scans` for its whole run, so writes to them (scans finishing, SARIF
   uploads) wait until it ends. It gives up after waiting 10 seconds for a
   lock; if that happens, stop the workers and run the upgrade again.
+- **The SCA verdict layer is dormant.** From this release each scan save and
+  each rematch also writes one `security_findings` row per package finding
+  (check `sca` for source and SBOM scans, `container` for container scans)
+  and links the snapshot row to it, so `security_findings` grows with the
+  number of distinct package findings. Nothing reads these rows or links for
+  a verdict yet: the Vulnerabilities tab, the build gate, the approvals and
+  the APIs work as in 0.29.0, and rows only the portal's own scan has seen
+  stay out of the DevSecOps Findings view, deadlines, holds and alerts. The
+  verdicts move to this layer in a later release (the cutover), whose notes
+  will say what changes. When a scan save cannot take a project's judgment
+  lock in time, the new `tasks.sca_identity_link` task on the default queue
+  links the rows afterwards and retries on its own.
 
 ### Added
 
 - `GET /v1/projects` filters `gate=blocked`, `kev_due` and `stale`, applied on the server before paging, so the dashboard's attention counts open exactly the projects they count.
+- `GET /v1/projects/{project_id}/vulnerabilities` and its CSV export take
+  `segment` (`fix_available`, `no_fix`, `kev`, `critical_high`) and
+  `kev_due`, applied on the server before paging, and the list returns
+  `segment_counts`, the rows each segment keeps with the other filters as
+  given. The Overview KEV deadline count and the dashboard KEV trend open the
+  rows they count.
+- Groundwork for moving SCA and container verdicts into the findings layer,
+  unused until the cutover: an accessor that reads and writes a package
+  finding's verdict in one place under the project's judgment lock, and a
+  guard test that lists every place that reads or writes a verdict column.
 
 ### Changed
 
 - `GET /v1/dashboard/action-queue` returns exact counts next to its ten-row previews (`gate_blocked_count`, `stale_project_count`), and `kev_sla` now counts projects (`project_count`, `overdue`, `due_soon`) instead of findings. Clients that read `kev_sla` as finding counts need updating.
+- The screens no longer use number cards. The dashboard is a grid of summary
+  boxes whose count rows open the exact filtered list; the project page shows
+  the build gate, risk score and approvals waiting on one header line and
+  moves the governance figures to the Overview tab; the DevSecOps, evidence,
+  admin health, group activity, release compare, build gate and VEX import
+  counts sit on filter chips, box heads and labelled counters. Severity and
+  licence distributions are drawn as one segmented bar with a legend, and
+  every summary box names the source of its numbers and any known limit.
+- Severity and licence class labels carry a shape next to the word and colour
+  (Critical a diamond, High a triangle, Medium a circle, Low a square, Info an
+  open circle), so colour is never the only signal.
+- The list screens (Projects, Scans, Users, Approvals, and the
+  Vulnerabilities, Components and Compliance tabs) share one filter bar:
+  labelled dropdowns, a View menu for row density and columns, the filters in
+  force as removable chips, a fixed header row and paging under the table.
+- Notices are drawn as one banner pattern, and notices of one kind (scan gaps,
+  maintenance, CI setup warnings) are merged into one banner. Settings and
+  Remediation tabs use the full width with one section layout.
+- The UI wording is settled: approve and reject for second-person approvals,
+  exception for a per-component licence waiver, buttons named after their
+  action, errors starting with "Could not", and filtered empty states that
+  say to change the filters. The DevSecOps screens, notifications, backend
+  messages and API descriptions call the team role Team Admin (KO 팀 관리자),
+  as the rest of the product does; the role value `group_admin` is unchanged.
+- The active sidebar item uses a neutral fill instead of a navy bar, SLA
+  states and the Components table's severity and policy labels are quieter,
+  and a part-done Getting started checklist starts folded so the dashboard
+  summary stays at the top.
+- The commit-pinned scan action example in the GitHub Actions guide and the
+  action README names the 0.29.0 release commit.
+
+### Fixed
+
+- Counts of one no longer read as plurals ("1 release labels").
+- Wide tables scroll sideways inside their frame on narrow screens instead of
+  cutting off their right-hand columns.
+- A button leaving the disabled state no longer shows a low-contrast label
+  for a moment.
+- The level 1 colour of the project maturity line drew nothing.
+- The in-app notification channel said the inbox was below; it is above.
 
 ## [0.29.0] - 2026-12-15
 
