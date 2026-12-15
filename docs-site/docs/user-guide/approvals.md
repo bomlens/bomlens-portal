@@ -157,7 +157,7 @@ request, each labelled with its kind:
   with its scope, decision and last day; a row says when the requester named
   you to decide.
 
-A Group Admin of the subject's group other than the requester decides each
+A Team Admin of the subject's group other than the requester decides each
 one, with an optional note kept on the record. Rejecting an exception needs
 the note as its reason. A refusal is named on the row: you asked for it, you
 retired the scan target or designated the baseline key behind a hold, the

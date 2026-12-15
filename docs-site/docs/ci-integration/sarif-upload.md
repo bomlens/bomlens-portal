@@ -162,7 +162,7 @@ The request itself is described under
 ## Evidence uploads {#evidence}
 
 Only uploads made with a designated key count as evidence that a result was
-resolved. In the project's DevSecOps tab, a Group Admin
+resolved. In the project's DevSecOps tab, a Team Admin
 [designates the baseline key](../user-guide/devsecops.md#baseline-keys) for each
 check. A service account key is recommended. Designate a key only when the jobs
 that use it:
@@ -181,7 +181,7 @@ A finding that a baseline run no longer reports is resolved, except when the run
 would resolve many findings of its scan target at once, the tool's version
 changed, or the run's rule list does not show that the rule was checked. Those
 resolutions wait in a [hold](../user-guide/devsecops-findings.md#holds) until a
-Group Admin releases or dismisses them.
+Team Admin releases or dismisses them.
 
 ## Who can read the keys {#key-access}
 
@@ -206,10 +206,10 @@ build numbers, `?` or `#`.
 
 When you rename a target or stop scanning it, the old target keeps its findings
 open. A daily task retires it after `SECURITY_CHECK_TARGET_RETIRE_DAYS` (90)
-days without a baseline run, and a Group Admin can
+days without a baseline run, and a Team Admin can
 [retire it](../user-guide/devsecops-findings.md#retire) sooner. Retiring
 resolves nothing: the findings only that target reported wait in a hold for a
-Group Admin.
+Team Admin.
 
 ```yaml
 strategy:

@@ -153,15 +153,15 @@ sent only while the findings workflow is on
 
 | Message | When | Who gets it |
 |---|---|---|
-| Baseline upload key expires soon | Daily at 03:10 UTC, when a designated key expires within 14 days. Once per designation. | Group Admins of the project |
-| Baseline upload key no longer valid | Daily at 03:10 UTC, when a designated key was revoked, expired, or its issuer lost the role. Once per designation. | Group Admins of the project |
-| Baseline key's service account has no steward | Daily at 03:10 UTC. Once per designation. | Group Admins of the project |
-| Check the scan targets | Daily at 03:10 UTC, when a check has more than 20 active scan targets or three or more new ones in 7 days. Again every 7 days while it lasts. | Group Admins of the project |
-| Findings held for review | Daily at 03:10 UTC, one per project and check with open [holds](./devsecops-findings.md#holds). Again every 7 days while a hold stays open. Holds of secondary-source findings are left out. | Group Admins of the project. Once one of them has been sent it, the rest of the 7 days counts as told, so a person who becomes a Group Admin meanwhile hears at the next reminder. |
-| Finding exception expired | Daily at 02:55 UTC, when an approved [exception](./devsecops-findings.md#exceptions) passed its last day. | Group Admins of the exception's group, the requester and the approver, each only while they still have a role in that group, or in a group above it when groups pass access down. A super admin who asked or approved without such a membership is not told. |
+| Baseline upload key expires soon | Daily at 03:10 UTC, when a designated key expires within 14 days. Once per designation. | Team Admins of the project |
+| Baseline upload key no longer valid | Daily at 03:10 UTC, when a designated key was revoked, expired, or its issuer lost the role. Once per designation. | Team Admins of the project |
+| Baseline key's service account has no steward | Daily at 03:10 UTC. Once per designation. | Team Admins of the project |
+| Check the scan targets | Daily at 03:10 UTC, when a check has more than 20 active scan targets or three or more new ones in 7 days. Again every 7 days while it lasts. | Team Admins of the project |
+| Findings held for review | Daily at 03:10 UTC, one per project and check with open [holds](./devsecops-findings.md#holds). Again every 7 days while a hold stays open. Holds of secondary-source findings are left out. | Team Admins of the project. Once one of them has been sent it, the rest of the 7 days counts as told, so a person who becomes a Team Admin meanwhile hears at the next reminder. |
+| Finding exception expired | Daily at 02:55 UTC, when an approved [exception](./devsecops-findings.md#exceptions) passed its last day. | Team Admins of the exception's group, the requester and the approver, each only while they still have a role in that group, or in a group above it when groups pass access down. A super admin who asked or approved without such a membership is not told. |
 | Security findings past their deadline | Daily at 03:05 UTC, one per project, when open findings crossed their remediation deadline since the previous run. Paused, secondary-source and archived findings are left out. | Everyone with a role in the project's group, and in the groups above it when groups pass access down |
-| SARIF uploads are now the baseline / The portal's own scan is now the baseline | When a Group Admin changes the [baseline source](../admin-guide/security-check-uploads.md#baseline-source) of the SCA or container check. | Group Admins of the project |
-| SARIF uploads are the secondary source | Once, when a check is first judged and the portal's own scan becomes its baseline without anyone choosing it. | Group Admins of the project |
+| SARIF uploads are now the baseline / The portal's own scan is now the baseline | When a Team Admin changes the [baseline source](../admin-guide/security-check-uploads.md#baseline-source) of the SCA or container check. | Team Admins of the project |
+| SARIF uploads are the secondary source | Once, when a check is first judged and the portal's own scan becomes its baseline without anyone choosing it. | Team Admins of the project |
 
 ## Verify it worked
 

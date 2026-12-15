@@ -242,6 +242,7 @@ guide uses that word for it. The last column lists the words this replaced.
 | One reported problem on a project | Finding | 결과 (security checks), 취약점 or 항목 (the Vulnerabilities tab) | issue |
 | Membership and roles | Team | 팀 | group |
 | Where a team sits in the hierarchy (parent, subgroups) | Group | 그룹 | team |
+| The role that manages a team, its members and its security-check decisions (code value `group_admin`) | Team Admin | 팀 관리자 | Group Admin, 그룹 관리자 |
 | Approval status | Pending, Under review, Approved, Rejected | 대기 중, 검토 중, 승인됨, 거절됨 | Under Review |
 | Severity | Critical, High, Medium, Low, Info | 치명, 높음, 중간, 낮음, 정보 | |
 

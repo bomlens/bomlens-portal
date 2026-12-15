@@ -119,7 +119,7 @@
     },
     "security_check_findings_held": {
       "title": "Findings held for review: {{project_name}}",
-      "body": "{{check}} of {{project_name}} has open holds: {{hold_count}}. Findings that runs would have resolved: {{finding_count}}. A Group Admin decides whether they are fixed."
+      "body": "{{check}} of {{project_name}} has open holds: {{hold_count}}. Findings that runs would have resolved: {{finding_count}}. A Team Admin decides whether they are fixed."
     },
     "security_check_baseline_source_upload": {
       "title": "SARIF uploads are now the baseline: {{project_name}}",
@@ -131,7 +131,7 @@
     },
     "security_check_baseline_source_recorded_self_scan": {
       "title": "SARIF uploads are the secondary source: {{project_name}}",
-      "body": "SARIF uploads of {{check}} in {{project_name}} are now the secondary source because the portal scans this project. Their findings get no state and no alerts. A Group Admin can make the uploads the baseline."
+      "body": "SARIF uploads of {{check}} in {{project_name}} are now the secondary source because the portal scans this project. Their findings get no state and no alerts. A Team Admin can make the uploads the baseline."
     },
     "security_finding_exception_expired": {
       "title": "Finding exception expired: {{name}}",

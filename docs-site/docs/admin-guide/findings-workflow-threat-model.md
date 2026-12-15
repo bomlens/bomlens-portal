@@ -16,7 +16,7 @@ holds, exceptions and deadlines of security check findings. Assumes the
 
 The findings workflow gives each finding of an uploaded security check (SAST,
 IaC, DAST, secret detection, and SARIF uploads for SCA and container) a status.
-A **baseline run**, an upload made with a key a Group Admin designated, can
+A **baseline run**, an upload made with a key a Team Admin designated, can
 open, resolve and reopen findings. People triage them, decide held
 resolutions, retire scan targets and accept risks with exceptions. Every
 finding with a status has a remediation deadline.
@@ -33,8 +33,8 @@ in [Upload security check results](../ci-integration/sarif-upload.md#key-access)
 | A CI job holding a baseline upload key | Opens, resolves and reopens findings of its check, through what its SARIF contains | Drop, tool version and rule list holds; the audit log; the key can be revoked |
 | A CI job holding another key | Adds findings that only pull request or other runs reported. They get no status and resolve nothing | Cannot resolve or reopen anything |
 | Developer | Status of one finding or many (not Suppressed), assignee, ticket, exception requests for one finding | Reasons of at least 10 characters, two-person approval where the gate policy asks for it, the next baseline run reopens a finding marked Fixed that is still there, a rate limit per person |
-| Group Admin | Designates baseline keys, pins the baseline source, releases and dismisses holds, retires scan targets, asks for and approves exceptions | Not their own request; not the holds of a key they designated or made; not the hold of a target they retired; wide exceptions need a second Group Admin |
-| Super admin | What a Group Admin can, and releases holds whose key designation is gone | Not the holds of a key they made |
+| Team Admin | Designates baseline keys, pins the baseline source, releases and dismisses holds, retires scan targets, asks for and approves exceptions | Not their own request; not the holds of a key they designated or made; not the hold of a target they retired; wide exceptions need a second Team Admin |
+| Super admin | What a Team Admin can, and releases holds whose key designation is gone | Not the holds of a key they made |
 | Scheduled tasks and retention | First statuses, daily retirement of idle targets, exception expiry, deadlines, deletion of old data | Take the same lock as uploads and write audit entries for status changes |
 
 The portal identifies an upload only by the key that came with it. Who can run
@@ -51,7 +51,7 @@ omission. A baseline key is, by design, the permission to resolve findings.
 
 Defenses:
 
-- Only a Group Admin designates a key, and states that its jobs run on the
+- Only a Team Admin designates a key, and states that its jobs run on the
   default branch, scan everything and do not filter the SARIF.
 - When one run would resolve at least `SECURITY_CHECK_DROP_HOLD_MIN` (20)
   findings of a scan target, and at least `SECURITY_CHECK_DROP_HOLD_RATIO`
@@ -108,18 +108,18 @@ Accepted: deadlines follow the identities the uploaded files give.
 
 The SCA and container checks have two sources, and only the
 [baseline source](./security-check-uploads.md#baseline-source) gives SARIF
-uploads a status. A Group Admin who pins the portal's own scan and later
+uploads a status. A Team Admin who pins the portal's own scan and later
 switches back makes the findings that arrived in between start their deadline
 at the switch, not at their first detection. While the uploads are the
 secondary source, their findings have no deadline and no overdue notification
 goes out.
 
 Defenses: every change needs a reason, writes an audit log entry, notifies
-every Group Admin of the project, and counts against the per-person rate
+every Team Admin of the project, and counts against the per-person rate
 limit. The automatic choice is recorded when the check is first judged, so
 somebody who can only run scans or upload SBOMs cannot change it.
 
-Accepted: a Group Admin can delay deadlines this way, in plain view.
+Accepted: a Team Admin can delay deadlines this way, in plain view.
 
 ### A person closes a finding that is not fixed {#human-close}
 
@@ -147,18 +147,18 @@ who did not make the key can release it.
 Accepted:
 
 - The portal does not exclude whoever made the upload beyond the key, such as
-  a Group Admin who can read the CI secret or changed the pipeline, because it
+  a Team Admin who can read the CI secret or changed the pipeline, because it
   cannot know who that is. When the key's maker is not recorded, only the
   designator is excluded.
 - Dismissing a hold resolves nothing and has none of these limits. A dismissal
-  closes a release request another Group Admin sent, as rejected and with no
+  closes a release request another Team Admin sent, as rejected and with no
   decider. The screen warns before the dismissal, and the request's note says
   why it closed.
 
 ### Notifications that do not reach everyone {#notice-gaps}
 
-- The held-findings reminder counts as sent once any Group Admin of the
-  project received it. A person who becomes a Group Admin meanwhile hears at
+- The held-findings reminder counts as sent once any Team Admin of the
+  project received it. A person who becomes a Team Admin meanwhile hears at
   the next reminder, up to 7 days later.
 - A super admin who asked for or approved an exception without a membership in
   its group is not told when it expires. This is intended: the notices follow

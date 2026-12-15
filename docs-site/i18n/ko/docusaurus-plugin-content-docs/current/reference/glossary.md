@@ -236,6 +236,7 @@ v0.10.0 에는 액션 단위 허용 목록이 없습니다 — 올바른 scope�
 | 프로젝트에서 보고된 문제 하나 | Finding | 결과(보안 검사), 취약점 또는 항목(취약점 탭) | 이슈 |
 | 구성원과 역할 | Team | 팀 | 그룹 |
 | 계층에서 팀이 놓인 자리(상위, 하위 그룹) | Group | 그룹 | 팀 |
+| 팀과 구성원, 보안 검사 결정을 관리하는 역할(코드 값 `group_admin`) | Team Admin | 팀 관리자 | Group Admin, 그룹 관리자 |
 | 승인 상태 | Pending, Under review, Approved, Rejected | 대기 중, 검토 중, 승인됨, 거절됨 | |
 | 심각도 | Critical, High, Medium, Low, Info | 치명, 높음, 중간, 낮음, 정보 | |
 
