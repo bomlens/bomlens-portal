@@ -10,7 +10,8 @@
     "font weight other than 400 and 600": 1
   },
   "src/components/ErrorBoundary.tsx": {
-    "font weight other than 400 and 600": 1
+    "font weight other than 400 and 600": 1,
+    "surface filled with a risk or danger colour": 1
   },
   "src/components/primer/badge.tsx": {
     "brand accent outside primary button, link, focus, logo, tab and checked control": 1,
@@ -36,6 +37,9 @@
   },
   "src/features/admin/components/RoleBadge.tsx": {
     "brand accent outside primary button, link, focus, logo, tab and checked control": 1
+  },
+  "src/features/admin/teams/AdminTeamDrawer.tsx": {
+    "surface filled with a risk or danger colour": 1
   },
   "src/features/devsecops/DevSecOpsLayout.tsx": {
     "brand accent outside primary button, link, focus, logo, tab and checked control": 1
@@ -76,7 +80,8 @@
     "font weight other than 400 and 600": 3
   },
   "src/features/projects/components/ComponentDetailBody.tsx": {
-    "font weight other than 400 and 600": 1
+    "font weight other than 400 and 600": 1,
+    "surface filled with a risk or danger colour": 1
   },
   "src/features/projects/components/DependencyGraph.tsx": {
     "font weight other than 400 and 600": 1
@@ -126,11 +131,13 @@
   },
   "src/features/projects/components/SnapshotBanner.tsx": {
     "font weight other than 400 and 600": 1,
-    "risk token as text colour (use the -foreground shade)": 1
+    "risk token as text colour (use the -foreground shade)": 1,
+    "surface filled with a risk or danger colour": 1
   },
   "src/features/projects/components/SourceFileViewer.tsx": {
     "brand accent outside primary button, link, focus, logo, tab and checked control": 3,
-    "font weight other than 400 and 600": 2
+    "font weight other than 400 and 600": 2,
+    "surface filled with a risk or danger colour": 1
   },
   "src/features/projects/components/UpgradeClusterList.tsx": {
     "font weight other than 400 and 600": 2
@@ -173,7 +180,8 @@
     "font weight other than 400 and 600": 6
   },
   "src/features/scan/SbomIngestDialog.tsx": {
-    "font weight other than 400 and 600": 3
+    "font weight other than 400 and 600": 3,
+    "surface filled with a risk or danger colour": 1
   },
   "src/features/scan/ScanDetailPage.tsx": {
     "font weight other than 400 and 600": 2
@@ -194,6 +202,9 @@
   },
   "src/features/scan/ToolLogLine.tsx": {
     "brand accent outside primary button, link, focus, logo, tab and checked control": 1
+  },
+  "src/features/scans/ScanCancelButton.tsx": {
+    "surface filled with a risk or danger colour": 1
   },
   "src/features/search/components/SearchResultsTable.tsx": {
     "font weight other than 400 and 600": 4
