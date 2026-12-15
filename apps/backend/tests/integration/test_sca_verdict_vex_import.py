@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import copy
 import json
+import time
 import uuid
 from collections import Counter
 from collections.abc import AsyncIterator, Iterator
@@ -895,10 +896,16 @@ async def test_a_held_judgment_lock_answers_503_with_retry_after(
     before = (snapshot_state(world.rows(scan_id)), finding_state(world.findings(project)))
 
     with Holder(project.id, "sca"):
+        started = time.monotonic()
         response = await post(client, world.admin, project, document(NPM_OPENVEX))
+        waited = time.monotonic() - started
 
     assert response.status_code == 503, response.text
     assert response.headers["Retry-After"] == "5"
+    # The import's own lock answered, within its wait: the accessor's write
+    # takes the same lock again with the API's ten seconds, and would answer
+    # 503 too, but only after that.
+    assert waited < 5, waited
     problem = response.json()
     assert problem["type"].endswith("security-finding-busy")
     assert "detail" in problem and "status" not in problem["detail"]
@@ -1012,3 +1019,32 @@ async def test_the_match_index_reads_only_the_project_s_own_scan(
     assert len(own) == len(world.rows(my_scan))
     assert crossed == {}
     assert cves == set()
+
+
+async def test_the_verdict_read_refuses_an_unlinked_row_of_a_cut_over_pair(
+    world: World, db_factory: Any
+) -> None:
+    """The plan's own check, apart from the accessor's write (which refuses
+    the same row again): an unlinked row of a cut-over pair has no verdict to
+    plan from, and two of them must not share one."""
+    from services.sca_verdict import VerdictUnlinked
+    from services.vex_import import _current_verdicts
+
+    project = world.project()
+    scan_id = world.scan(project, load(NPM), "source")
+    rows = world.rows(scan_id)
+    unlinked = rows[("CVE-2020-7598", "pkg:npm/minimist@1.2.0")].id
+    linked = rows[("CVE-2020-8203", "pkg:npm/lodash@4.17.15")]
+    world.set_snapshot(unlinked, security_finding_id=None)
+    async with db_factory() as session:
+        # Before the cutover the row is its own subject.
+        before = await _current_verdicts(session, [unlinked, linked.id])
+        assert before[unlinked].subject == unlinked
+        assert before[linked.id].subject == linked.id
+    world.cut_over(project, "sca")
+    async with db_factory() as session:
+        after = await _current_verdicts(session, [linked.id])
+        assert after[linked.id].subject == linked.security_finding_id
+        assert after[linked.id].status == "new"
+        with pytest.raises(VerdictUnlinked):
+            await _current_verdicts(session, [unlinked, linked.id])
