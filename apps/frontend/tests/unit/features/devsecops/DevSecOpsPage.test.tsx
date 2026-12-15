@@ -97,28 +97,84 @@ describe("DevSecOps page", () => {
 
   it("splits level 3 by whether a check was declared not applicable", async () => {
     renderPage();
-    await screen.findByTestId("devsecops-distribution");
-    expect(screen.getByTestId("devsecops-bucket-level_3")).toHaveTextContent(
-      "Level 3: systematic, every check runs0",
+    const box = await screen.findByTestId("devsecops-distribution");
+    expect(within(box).getByTestId("devsecops-distribution-subtitle")).toHaveTextContent(
+      "Level 3 or above: 1 of 3 projects",
     );
-    expect(screen.getByTestId("devsecops-bucket-level_3_na")).toHaveTextContent(
+    const level3 = screen.getByTestId("devsecops-bucket-legend-level_3");
+    expect(level3).toHaveTextContent("Level 3: systematic, every check runs0");
+    // A zero opens nothing.
+    expect(level3).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByTestId("devsecops-bucket-legend-level_3_na")).toHaveTextContent(
       "Level 3: systematic, with checks declared not applicable1",
     );
-    expect(screen.getByTestId("devsecops-bucket-level_4")).toHaveTextContent("No rule yet");
+    expect(screen.getByTestId("devsecops-bucket-level_4")).toHaveTextContent("Level 4 has no rule yet.");
     // The row of the project that reached level 3 with declarations says so.
     expect(within(screen.getByTestId("devsecops-row-p2")).getByTestId("devsecops-matrix-level")).toHaveTextContent(
       "Level 3: systematic(including 2 not applicable)",
     );
   });
 
-  it("counts the applied rate over the cells that apply", async () => {
+  it("fills the distribution with status colours, never the accent", async () => {
     renderPage();
-    expect(await screen.findByTestId("devsecops-card-applied-value")).toHaveTextContent("50%");
-    expect(screen.getByTestId("devsecops-card-applied")).toHaveTextContent(
-      "8 of 16 required cells applied. 2 not applicable cells left out.",
+    await screen.findByTestId("devsecops-distribution");
+    const fills = screen
+      .getAllByTestId(/^devsecops-bucket-segment-/)
+      .map((segment) => segment.getAttribute("style") ?? "");
+    expect(fills.length).toBeGreaterThan(0);
+    for (const fill of fills) expect(fill).not.toMatch(/brand/);
+    expect(fills.join(" ")).toMatch(/--status-success|--muted-foreground/);
+  });
+
+  it("filters the matrix to a maturity bucket from the distribution legend", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByTestId("devsecops-matrix");
+    const bucket = screen.getByTestId("devsecops-bucket-legend-level_3_na");
+    await user.click(bucket);
+    expect(bucket).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("devsecops-filter-level")).toHaveValue("level_3_na");
+    expect(screen.getByTestId("devsecops-row-p2")).toBeInTheDocument();
+    expect(screen.queryByTestId("devsecops-row-p1")).toBeNull();
+    expect(screen.queryByTestId("devsecops-row-p3")).toBeNull();
+
+    // Choosing it again clears the filter.
+    await user.click(bucket);
+    expect(screen.getByTestId("devsecops-filter-level")).toHaveValue("all");
+    expect(screen.getByTestId("devsecops-row-p1")).toBeInTheDocument();
+  });
+
+  it("does not let the legend filter a matrix that holds only part of the projects", async () => {
+    response = dashboard({ truncated: true, project_count: 900, shown_project_count: 3 });
+    renderPage();
+    await screen.findByTestId("devsecops-matrix");
+    const bucket = screen.getByTestId("devsecops-bucket-legend-level_3_na");
+    expect(bucket.tagName).toBe("SPAN");
+    expect(screen.queryByTestId("devsecops-distribution-end")).toBeNull();
+  });
+
+  it("states the applied rate in the matrix head, with no summary cards", async () => {
+    renderPage();
+    const coverage = await screen.findByTestId("devsecops-matrix-coverage");
+    expect(coverage).toHaveTextContent(
+      "8 of 16 applicable cells applied (50%). 2 not applicable cells are left out.",
     );
-    expect(screen.getByTestId("devsecops-card-never-value")).toHaveTextContent("7 cells");
-    expect(screen.getByTestId("devsecops-card-level3-value")).toHaveTextContent("1 / 3");
+    for (const node of coverage.querySelectorAll("span")) {
+      expect(node.className).toContain("tabular-nums");
+    }
+    expect(coverage.querySelectorAll("span.tabular-nums")).toHaveLength(4);
+    expect(screen.queryByTestId("devsecops-card-applied")).toBeNull();
+    expect(screen.queryByTestId("devsecops-card-never")).toBeNull();
+  });
+
+  it("says when no cell applies instead of a rate", async () => {
+    const value = dashboard();
+    value.totals = { ...value.totals, applicable_cell_count: 0, applied_cell_count: 0 };
+    response = value;
+    renderPage();
+    expect(await screen.findByTestId("devsecops-matrix-coverage")).toHaveTextContent(
+      "No applicable cells yet.",
+    );
   });
 
   it("links a recent failure to the project's DevSecOps tab", async () => {
@@ -145,9 +201,19 @@ describe("DevSecOps page", () => {
     );
   });
 
+  it("counts the failed runs in the failure box head", async () => {
+    renderPage();
+    const count = await screen.findByTestId("devsecops-failures-count");
+    expect(count).toHaveTextContent("1 failed run in the last 7 days");
+    expect(count.querySelector(".tabular-nums")).toHaveTextContent("1");
+  });
+
   it("says how many failures the list leaves out", async () => {
     response = dashboard({ recent_failure_count: 25 });
     renderPage();
+    expect(await screen.findByTestId("devsecops-failures-count")).toHaveTextContent(
+      "25 failed runs in the last 7 days",
+    );
     expect(await screen.findByTestId("devsecops-failures-truncated")).toHaveTextContent(
       "Showing the newest 1 of 25.",
     );
@@ -183,18 +249,12 @@ describe("DevSecOps page", () => {
     await screen.findByTestId("devsecops-matrix");
     expect(screen.getByTestId("devsecops-matrix-count")).toHaveTextContent("3 projects");
 
-    await user.selectOptions(screen.getByTestId("devsecops-filter-state"), "stale");
-    expect(screen.getByTestId("devsecops-matrix-count")).toHaveTextContent(/^1 project$/);
-    expect(screen.queryByTestId("devsecops-row-p1")).toBeNull();
-    expect(screen.getByTestId("devsecops-row-p2")).toBeInTheDocument();
-
-    await user.selectOptions(screen.getByTestId("devsecops-filter-state"), "all");
     await user.selectOptions(screen.getByTestId("devsecops-filter-team"), "t2");
     expect(screen.queryByTestId("devsecops-team-t1")).toBeNull();
     expect(screen.getByTestId("devsecops-row-p3")).toBeInTheDocument();
 
     await user.selectOptions(screen.getByTestId("devsecops-filter-team"), "all");
-    await user.selectOptions(screen.getByTestId("devsecops-filter-level"), "1");
+    await user.selectOptions(screen.getByTestId("devsecops-filter-level"), "level_1");
     expect(screen.getByTestId("devsecops-row-p1")).toBeInTheDocument();
     expect(screen.queryByTestId("devsecops-row-p3")).toBeNull();
 
@@ -203,10 +263,53 @@ describe("DevSecOps page", () => {
     expect(screen.getByTestId("devsecops-matrix-no-match")).toBeInTheDocument();
   });
 
+  it("counts the projects each check state chip keeps, and filters to them", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByTestId("devsecops-matrix");
+    const count = (state: string) =>
+      screen.getByTestId(`devsecops-state-chip-${state}`).getAttribute("data-count");
+    // Projects with at least one cell in the state, not cells.
+    expect(count("all")).toBe("3");
+    expect(count("covered")).toBe("3");
+    expect(count("stale")).toBe("1");
+    expect(count("failed")).toBe("1");
+    expect(count("never")).toBe("2");
+    expect(count("not_applicable")).toBe("1");
+
+    await user.click(screen.getByTestId("devsecops-state-chip-never"));
+    expect(screen.getByTestId("devsecops-state-chip-never")).toHaveAttribute("aria-pressed", "true");
+    // The count is the rows the chip leaves on screen.
+    expect(screen.getAllByTestId(/^devsecops-row-/)).toHaveLength(2);
+    expect(screen.getByTestId("devsecops-matrix-count")).toHaveTextContent("2 projects");
+    expect(screen.queryByTestId("devsecops-row-p2")).toBeNull();
+
+    await user.click(screen.getByTestId("devsecops-state-chip-all"));
+    expect(screen.getAllByTestId(/^devsecops-row-/)).toHaveLength(3);
+  });
+
+  it("recounts the chips under the other filters and dims a chip with no rows", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByTestId("devsecops-matrix");
+    await user.selectOptions(screen.getByTestId("devsecops-filter-team"), "t2");
+    expect(screen.getByTestId("devsecops-state-chip-all")).toHaveAttribute("data-count", "1");
+    const stale = screen.getByTestId("devsecops-state-chip-stale");
+    expect(stale).toHaveAttribute("data-count", "0");
+    expect(stale).toBeDisabled();
+  });
+
   it("shows the evidence summary with the not-a-certification notice", async () => {
     renderPage();
     const summary = await screen.findByTestId("devsecops-evidence-summary");
-    expect(within(summary).getByTestId("devsecops-evidence-total-out_of_scope")).toHaveTextContent("5");
+    const outOfScope = within(summary).getByTestId("devsecops-evidence-total-out_of_scope");
+    expect(outOfScope).toHaveTextContent("Out of scope");
+    expect(outOfScope).toHaveAttribute("data-count", "5");
+    // Each count opens the evidence view filtered to that state.
+    expect(within(outOfScope).getByRole("link")).toHaveAttribute(
+      "href",
+      "/devsecops/evidence?state=out_of_scope",
+    );
     expect(within(summary).getByTestId("evidence-notice")).toHaveTextContent("It is not a certification.");
     expect(within(summary).getByTestId("devsecops-evidence-open")).toHaveAttribute(
       "href",

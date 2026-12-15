@@ -24,6 +24,7 @@ import type {
 } from "./api";
 import { EvidenceStateLabel } from "./labels";
 import {
+  type EvidenceState,
   EVIDENCE_LINK_TAB,
   OTHER_CHECK_CATEGORIES,
   evidenceItemKey,
@@ -154,9 +155,13 @@ function OrganizationRecords({ item }: { item: OrganizationEvidenceItem }) {
 }
 
 export function EvidenceItemsTable(
-  props:
+  props: (
     | { mode: "organization"; items: OrganizationEvidenceItem[] }
-    | { mode: "project"; items: ProjectEvidenceItem[]; projectId: string },
+    | { mode: "project"; items: ProjectEvidenceItem[]; projectId: string }
+  ) & {
+    /** Keep only items in this state; the empty columns are still judged on every item. */
+    state?: EvidenceState | "all";
+  },
 ) {
   const { t } = useTranslation("devsecops");
   const rows: Row[] =
@@ -168,6 +173,8 @@ export function EvidenceItemsTable(
     RULES,
     props.mode === "project" ? props.projectId : "organization",
   );
+  const state = props.state ?? "all";
+  const visible = state === "all" ? rows : rows.filter((row) => row.item.state === state);
   const showRecords = !empty.has("records");
   const showDocuments = !empty.has("documents");
 
@@ -207,14 +214,25 @@ export function EvidenceItemsTable(
           </tr>
         </thead>
         <tbody>
-          {rows.map((row) => (
+          {visible.length === 0 ? (
+            <tr>
+              <td
+                colSpan={3 + (showRecords ? 1 : 0) + (showDocuments ? 1 : 0)}
+                className="px-3 py-6 text-center text-muted-foreground"
+                data-testid="evidence-items-no-match"
+              >
+                {t("evidence.table.no_match")}
+              </td>
+            </tr>
+          ) : null}
+          {visible.map((row) => (
             <tr
               key={row.item.id}
               className="h-10 border-b align-top last:border-0"
               data-testid={`evidence-item-${evidenceItemKey(row.item.id)}`}
               data-state={row.item.state}
             >
-              <th scope="row" className="px-3 py-2.5 text-left font-mono text-xs font-medium">
+              <th scope="row" className="px-3 py-2.5 text-left font-mono text-xs font-normal">
                 {row.item.id}
               </th>
               <td className="px-3 py-2.5">
@@ -290,7 +308,7 @@ export function OtherChecks(
                         className="flex flex-wrap items-center gap-2 text-sm"
                         data-testid={`evidence-other-check-${check.check_type}`}
                       >
-                        <span className="font-medium">{t(`check.${check.check_type}`)}</span>
+                        <span className="font-semibold">{t(`check.${check.check_type}`)}</span>
                         <span className="text-xs tabular-nums text-muted-foreground">
                           {t("evidence.other.applied_projects", {
                             applied: check.applied_project_count,
@@ -305,7 +323,7 @@ export function OtherChecks(
                         className="flex flex-wrap items-center gap-2 text-sm"
                         data-testid={`evidence-other-check-${check.check_type}`}
                       >
-                        <span className="font-medium">{t(`check.${check.check_type}`)}</span>
+                        <span className="font-semibold">{t(`check.${check.check_type}`)}</span>
                         <GateStateLabel state={check.state} />
                       </li>
                     ))}

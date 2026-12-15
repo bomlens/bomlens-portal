@@ -60,8 +60,7 @@ test.describe("@devsecops company-wide view", () => {
     await dashboard.expectFailurePanel();
     await dashboard.pickFailureWindow(30);
 
-    await dashboard.filterByState("stale");
-    await dashboard.expectRowHidden(projectId);
+    await dashboard.expectStateExcludesRow("stale", projectId);
     await dashboard.filterByState("not_applicable");
     await dashboard.expectProjectRow(projectId);
 

@@ -105,7 +105,10 @@ describe("colour alpha modifiers", () => {
     // Vacuous-pass guard: an extraction that matches nothing passes below.
     expect(colours.has("brand")).toBe(true);
     expect(colours.has("status-success-subtle")).toBe(true);
-    expect(used.has("bg-brand/40")).toBe(true);
+    // The DevSecOps maturity bar that held `bg-brand/40` now draws its
+    // segments through DistributionBar with token fills, so the guard reads
+    // a slashed class that is still in use.
+    expect(used.has("bg-muted/40")).toBe(true);
     expect(used.size).toBeGreaterThan(30);
   });
 

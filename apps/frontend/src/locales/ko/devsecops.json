@@ -235,23 +235,7 @@
       "action": "프로젝트 등록"
     },
     "no_runs": "아직 실행 기록을 보낸 프로젝트가 없습니다. 모든 칸이 기록 없음으로 보이는데, 결과가 0건이라는 뜻이 아니라 상태를 모른다는 뜻입니다. 프로젝트의 DevSecOps 탭에서 CI 연동을 설정하세요.",
-    "truncated": "팀 {{teams}}개 중 {{shownTeams}}개, 프로젝트 {{total}}개 중 {{shown}}개를 성숙도가 낮은 순서로 표시합니다. 요약 카드와 아래 패널은 모든 프로젝트를 셉니다.",
-    "summary": {
-      "applied": "게이트 적용률",
-      "applied_note": "요건 {{applicable}}칸 중 {{applied}}칸이 적용됐습니다. 해당 없음 {{excluded}}칸은 뺐습니다.",
-      "no_value": "없음",
-      "level3": "수준 3 이상 프로젝트",
-      "of": "{{value}} / {{total}}",
-      "level3_note": "수준 3은 시크릿 탐지, SCA, SAST, 컨테이너, IaC가 모두 적용된 상태입니다.",
-      "never": "실행 기록 없는 칸",
-      "cells": "{{count}}칸",
-      "cells_other": "{{count}}칸",
-      "never_note": "결과 0건이 아니라 상태를 모르는 칸입니다.",
-      "failures": "최근 {{days}}일 실패",
-      "runs": "{{count}}건",
-      "runs_other": "{{count}}건",
-      "failures_note": "마지막 실행이 실패한 칸: {{count}}칸"
-    },
+    "truncated": "팀 {{teams}}개 중 {{shownTeams}}개, 프로젝트 {{total}}개 중 {{shown}}개를 성숙도가 낮은 순서로 표시합니다. 성숙도 분포와 아래 상자는 모든 프로젝트를 셉니다.",
     "matrix": {
       "title": "프로젝트별 게이트 적용 현황",
       "basis": "최근 {{days}}일 안에 완료된 실행이 있으면 적용으로 봅니다.",
@@ -263,7 +247,9 @@
       "no_success": "아직 없음",
       "team_projects": "프로젝트 {{count}}개",
       "team_projects_other": "프로젝트 {{count}}개",
-      "team_truncated": "{{total}}개 중 {{shown}}개 표시"
+      "team_truncated": "{{total}}개 중 {{shown}}개 표시",
+      "coverage": "적용 대상 <n>{{applicable}}</n>칸 중 <n>{{applied}}</n>칸이 적용됐습니다(<n>{{rate}}</n>). 해당 없음 <n>{{excluded}}</n>칸은 뺐습니다.",
+      "coverage_none": "적용 대상 칸이 아직 없습니다."
     },
     "filter": {
       "query": "프로젝트",
@@ -272,11 +258,10 @@
       "level": "성숙도",
       "all_levels": "모든 수준",
       "state": "게이트 상태",
-      "all_states": "모든 상태",
-      "has_state": "{{state}} 게이트가 있음",
       "count": "프로젝트 {{count}}개",
       "count_other": "프로젝트 {{count}}개",
-      "no_match": "필터에 맞는 프로젝트가 없습니다."
+      "no_match": "필터에 맞는 프로젝트가 없습니다.",
+      "all_projects": "모든 프로젝트"
     },
     "distribution": {
       "title": "성숙도 분포",
@@ -285,8 +270,9 @@
       "level_2": "수준 2 기본",
       "level_3": "수준 3 체계화, 해당 없음 없음",
       "level_3_na": "수준 3 체계화, 해당 없음 포함",
-      "level_4": "수준 4 최적화",
-      "level_4_pending": "판정 기준 준비 중"
+      "level3_count": "수준 3 이상: 프로젝트 <total>{{total}}</total>개 중 <count>{{count}}</count>개",
+      "hint": "수준을 선택해 표를 거를 수 있습니다",
+      "level_4_note": "수준 4는 판정 기준을 준비하고 있습니다."
     },
     "failures": {
       "title": "최근 실패 게이트",
@@ -298,7 +284,9 @@
         "processing_failed": "처리 실패",
         "tool_execution_failed": "도구 실행 실패",
         "reported_failed": "실패 보고"
-      }
+      },
+      "count": "최근 {{days}}일 실패 <count>{{count}}</count>건",
+      "count_other": "최근 {{days}}일 실패 <count>{{count}}</count>건"
     },
     "evidence": {
       "title": "ISO/IEC 18974 근거 요약",
@@ -310,8 +298,6 @@
     "title": "ISO/IEC 18974 증적",
     "load_failed": "ISO/IEC 18974 증적을 불러오지 못했습니다.",
     "scope": "접근할 수 있고 보관되지 않은 프로젝트 {{count}}개를 기준으로 셉니다. 카탈로그 버전은 {{version}}입니다.",
-    "items_count": "{{count}}개 항목",
-    "items_count_other": "{{count}}개 항목",
     "state": {
       "recorded": "기록 있음",
       "partial": "일부 있음",
@@ -328,7 +314,8 @@
       "documents": "조직 문서",
       "agent": "Trusted OSS 에이전트",
       "projects_recorded": "프로젝트 {{total}}개 중 {{recorded}}개",
-      "projects_partial": "일부 있음 {{count}}개"
+      "projects_partial": "일부 있음 {{count}}개",
+      "no_match": "이 상태인 항목이 없습니다."
     },
     "link": {
       "security_check_runs": "{{check}} 실행 기록",
@@ -373,6 +360,10 @@
       "rematched": "마지막 재매칭",
       "analyzed": "마지막 취약점 상태 변경",
       "never": "아직 없음"
+    },
+    "filter": {
+      "state": "근거 상태로 거르기",
+      "all": "모든 항목"
     }
   },
   "findings": {

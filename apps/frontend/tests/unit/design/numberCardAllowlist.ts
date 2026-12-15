@@ -47,16 +47,6 @@ export const NUMBER_CARD_ALLOWLIST: AllowlistEntry[] = [
     reason: "Gate result counts on Overview; become a summary sentence with Counters (DA-2.5).",
   },
   {
-    file: "src/features/devsecops/PortfolioPanels.tsx",
-    component: "Card",
-    reason: "DevSecOps portfolio summary cards; become counted filter chips and box subtitles (DA-2.3).",
-  },
-  {
-    file: "src/features/devsecops/EvidencePage.tsx",
-    component: "EvidencePage",
-    reason: "Inline evidence state totals; become counted filter chips over the evidence table (DA-2.3).",
-  },
-  {
     file: "src/features/groups/GroupDetailPage.tsx",
     component: "StatTile",
     reason: "Group detail stat tiles; become a summary sentence with Counters (DA-2.5).",

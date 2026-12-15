@@ -7,20 +7,26 @@
  */
 import { useTranslation } from "react-i18next";
 
+import { FilterChips } from "@/components/primer/FilterChips";
 import { Skeleton } from "@/components/primer/Skeleton";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
+import { useUrlEnum } from "@/hooks/useUrlState";
 
 import { useOrganizationEvidence } from "./api";
 import { DevSecOpsLayout } from "./DevSecOpsLayout";
 import { EvidenceItemsTable, EvidenceNoticeBanner, OtherChecks } from "./EvidenceItems";
-import { EvidenceStateLabel } from "./labels";
 import { LoadError } from "./LoadError";
-import { EVIDENCE_STATES } from "./vocabulary";
+import { EVIDENCE_STATES, type EvidenceState } from "./vocabulary";
+
+const STATE_FILTERS = ["all", ...EVIDENCE_STATES] as const;
+type StateFilter = "all" | EvidenceState;
 
 export function EvidencePage() {
   const { t } = useTranslation("devsecops");
   useDocumentTitle(t("evidence.title"));
   const query = useOrganizationEvidence();
+  // In the URL, so the overview's per-state counts open this view filtered.
+  const [state, setState] = useUrlEnum<StateFilter>("state", STATE_FILTERS, "all");
   const evidence = query.data;
 
   let body;
@@ -28,11 +34,7 @@ export function EvidencePage() {
     body = (
       <div className="space-y-4" aria-busy="true" data-testid="evidence-page-loading">
         <Skeleton className="h-12 w-full" />
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          {[0, 1, 2, 3].map((index) => (
-            <Skeleton key={index} className="h-20" />
-          ))}
-        </div>
+        <Skeleton className="h-7 w-96" />
         <Skeleton className="h-96 w-full" />
       </div>
     );
@@ -57,21 +59,21 @@ export function EvidencePage() {
             version: evidence.catalog_version,
           })}
         </p>
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          {EVIDENCE_STATES.map((state) => (
-            <div
-              key={state}
-              className="rounded-md border bg-card px-4 py-3"
-              data-testid={`evidence-total-${state}`}
-            >
-              <EvidenceStateLabel state={state} />
-              <p className="mt-2 text-2xl font-semibold tabular-nums">
-                {t("evidence.items_count", { count: evidence.state_totals[state] })}
-              </p>
-            </div>
-          ))}
-        </div>
-        <EvidenceItemsTable mode="organization" items={evidence.items} />
+        <FilterChips<StateFilter>
+          label={t("evidence.filter.state")}
+          value={state}
+          onChange={setState}
+          options={[
+            { value: "all", label: t("evidence.filter.all"), count: evidence.items.length },
+            ...EVIDENCE_STATES.map((value) => ({
+              value,
+              label: t(`evidence.state.${value}`),
+              count: evidence.state_totals[value],
+            })),
+          ]}
+          data-testid="evidence-state-chip"
+        />
+        <EvidenceItemsTable mode="organization" items={evidence.items} state={state} />
         <OtherChecks mode="organization" checks={evidence.other_checks} />
       </>
     );

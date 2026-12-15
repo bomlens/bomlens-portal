@@ -17,16 +17,21 @@ The state of each check comes from the same records as a project's
 <!-- docs-uat: id=devsecops-overview-in-nav kind=ui harness=devsecopsOverviewInNav tier=nightly -->
 - The sidebar entry opens the overview and is marked as the current page.
 
-## Summary cards {#summary}
+## Where the numbers are {#summary}
 
-| Card | What it counts |
-|------|----------------|
-| Check coverage | Cells that are Applied or Stale, out of the cells not declared not applicable. The note says how many not applicable cells were left out. |
-| Projects at level 3 or above | Projects that reached maturity level 3. Level 4 has no rule yet. |
-| Cells with no runs | Project and check pairs that never received a run. Their state is unknown; they are not zero results. |
-| Failures | Failed runs in the period chosen in the failure list. The note counts the cells whose last run failed. |
+The overview has no summary cards. Each number sits next to the rows it counts,
+and selecting it shows those rows:
 
-The cards always count every project, also when the matrix below is cut short.
+| Number | Where it is |
+|--------|-------------|
+| Check coverage | The head of the **Checks by project** table: applied cells (Applied or Stale) out of the cells not declared not applicable, with the rate and the number of not applicable cells left out. |
+| Projects at level 3 or above | The head of the **Maturity distribution** box. |
+| Projects per check state | The chips above the table. A chip counts the projects with at least one cell in that state, under the other filters, and selecting it keeps only those rows. A chip with no projects is dimmed. |
+| Failed runs | The head of the **Recent failures** box, for the period chosen there. |
+| Items per evidence state | The **ISO/IEC 18974 evidence** box. Each count opens the evidence view filtered to that state. |
+
+The coverage, the distribution and the boxes count every project, also when the
+table below is cut short.
 
 ## Checks by project {#matrix}
 
@@ -45,19 +50,24 @@ The **Maturity** column shows the project's level, and how many checks were
 declared not applicable on the way there. **Last success** is the newest
 successful run of any check. Select a project name to open its DevSecOps tab.
 
-The filters above the table narrow the rows by project name, team, maturity
-level, and a check state that at least one cell of the row has.
+The filters above the table narrow the rows by project name, team and maturity
+level. The check state chips under them keep the projects that have at least one
+cell in the chosen state.
 
 ### When the matrix is cut short {#truncation}
 
 The matrix shows at most 50 teams and 500 projects, lowest maturity first. When
 it leaves some out, a notice above the table says how many teams and projects it
 shows out of how many, and a team row cut short says so beside its name. The
-cards and panels still count every project.
+chips count the projects in the table; the coverage, the distribution and the
+boxes still count every project.
 
 ## Maturity distribution {#maturity}
 
-The panel counts projects per level. Level 3 needs secret detection, SCA, SAST,
+The box above the table counts projects per level, as a bar with a legend.
+Selecting a level in the legend filters the table to it; selecting it again
+clears the filter. When the table is cut short the legend does not filter,
+because its counts include projects the table leaves out. Level 3 needs secret detection, SCA, SAST,
 container and IaC applied; DAST is shown but not required. Level 3 is listed
 twice: projects that run every required check, and projects that reached it
 with a check declared not applicable. A project that declared SAST, container
@@ -74,17 +84,20 @@ listed when processing failed, when the tool reported that it did not finish,
 or when CI reported the job as failed (usually because the tool found
 something). Each entry names the check, the project, the tool, the trigger, the
 branch and the critical and high counts. Select the project to open its
-DevSecOps tab. When more runs failed than the list holds, it says how many.
+DevSecOps tab. The box head counts the failed runs in the period; when more
+runs failed than the list holds, the list says how many it shows.
 
 <!-- docs-uat: id=devsecops-overview-days-30 kind=api auth=admin url=/v1/dashboard/devsecops?days=30 expect=status:200 tier=nightly -->
 - The 30 day period is accepted.
 
 ## ISO/IEC 18974 evidence {#evidence}
 
-The overview's last panel counts the ISO/IEC 18974 items by evidence state.
-**View evidence by item** opens the **ISO/IEC 18974 evidence** view, which lists
-each item with its state, how many projects have the records, and the
-organization documents to prepare outside the portal.
+The overview's last box counts the ISO/IEC 18974 items by evidence state; each
+count opens the evidence view filtered to that state. **View evidence by item**
+opens the **ISO/IEC 18974 evidence** view, which lists each item with its state,
+how many projects have the records, and the organization documents to prepare
+outside the portal. The chips above its table count the items per state and
+filter the table to one state.
 
 A notice at the top says that this is not a certification or conformance
 assessment. The view lists records the portal keeps; it does not judge whether

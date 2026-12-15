@@ -64,8 +64,26 @@ export class DevSecOpsDashboardHarness extends PortalPage {
     }
   }
 
+  /** Chooses a check state chip above the matrix; a chip with no rows cannot be chosen. */
   async filterByState(state: CellState | "all"): Promise<void> {
-    await this.page.getByTestId("devsecops-filter-state").selectOption(state);
+    const chip = this.page.getByTestId(`devsecops-state-chip-${state}`);
+    await chip.click();
+    await expect(chip).toHaveAttribute("aria-pressed", "true");
+  }
+
+  /**
+   * The project has no cell in `state`: either the chip filters it out, or
+   * no project at all has that state and the chip is dimmed and disabled
+   * (its count is zero, so it opens nothing, the project included).
+   */
+  async expectStateExcludesRow(state: CellState, projectId: string): Promise<void> {
+    const chip = this.page.getByTestId(`devsecops-state-chip-${state}`);
+    if ((await chip.getAttribute("data-count")) === "0") {
+      await expect(chip).toBeDisabled();
+      return;
+    }
+    await this.filterByState(state);
+    await this.expectRowHidden(projectId);
   }
 
   async expectRowHidden(projectId: string): Promise<void> {
@@ -80,8 +98,8 @@ export class DevSecOpsDashboardHarness extends PortalPage {
   // ───── panels ──────────────────────────────────────────────────────────
   /** The distribution lists level 3 twice: with and without declarations. */
   async expectLevelThreeSplit(): Promise<void> {
-    await expect(this.page.getByTestId("devsecops-bucket-level_3")).toBeVisible();
-    await expect(this.page.getByTestId("devsecops-bucket-level_3_na")).toBeVisible();
+    await expect(this.page.getByTestId("devsecops-bucket-legend-level_3")).toBeVisible();
+    await expect(this.page.getByTestId("devsecops-bucket-legend-level_3_na")).toBeVisible();
   }
 
   async expectFailurePanel(): Promise<void> {

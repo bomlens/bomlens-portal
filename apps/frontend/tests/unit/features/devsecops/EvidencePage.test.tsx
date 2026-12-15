@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EvidencePage } from "@/features/devsecops/EvidencePage";
@@ -26,12 +27,18 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function renderPage() {
+function Where() {
+  const location = useLocation();
+  return <span data-testid="where">{location.search}</span>;
+}
+
+function renderPage(entry = "/devsecops/evidence") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={["/devsecops/evidence"]}>
+      <MemoryRouter initialEntries={[entry]}>
         <EvidencePage />
+        <Where />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -81,10 +88,41 @@ describe("organization evidence page", () => {
     expect(outside).toHaveTextContent("output/policy/oss-policy.md");
   });
 
-  it("totals the items by state", async () => {
+  it("counts the items per state on the filter chips, with no state cards", async () => {
     renderPage();
-    expect(await screen.findByTestId("evidence-total-out_of_scope")).toHaveTextContent("5 items");
-    expect(screen.getByTestId("evidence-total-recorded")).toHaveTextContent(/1 item$/);
+    const chips = await screen.findByRole("group", { name: "Filter by evidence state" });
+    expect(within(chips).getByTestId("evidence-state-chip-all")).toHaveAttribute("data-count", "2");
+    expect(within(chips).getByTestId("evidence-state-chip-out_of_scope")).toHaveTextContent("Out of scope5");
+    expect(within(chips).getByTestId("evidence-state-chip-recorded")).toHaveAttribute("data-count", "1");
+    expect(screen.queryByTestId("evidence-total-out_of_scope")).toBeNull();
+  });
+
+  it("filters the items to the chosen state and keeps it in the URL", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByTestId("evidence-items");
+    await user.click(screen.getByTestId("evidence-state-chip-partial"));
+    expect(screen.getByTestId("where")).toHaveTextContent("?state=partial");
+    expect(screen.getByTestId("evidence-item-4_3_2_1")).toBeInTheDocument();
+    expect(screen.queryByTestId("evidence-item-4_1_1")).toBeNull();
+
+    await user.click(screen.getByTestId("evidence-state-chip-all"));
+    expect(screen.getByTestId("where")).toHaveTextContent("");
+    expect(screen.getByTestId("evidence-item-4_1_1")).toBeInTheDocument();
+  });
+
+  it("opens filtered from the overview's per-state link", async () => {
+    renderPage("/devsecops/evidence?state=out_of_scope");
+    expect(await screen.findByTestId("evidence-item-4_1_1")).toBeInTheDocument();
+    expect(screen.queryByTestId("evidence-item-4_3_2_1")).toBeNull();
+    expect(screen.getByTestId("evidence-state-chip-out_of_scope")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("says so when no item is in the chosen state", async () => {
+    renderPage("/devsecops/evidence?state=recorded");
+    expect(await screen.findByTestId("evidence-items-no-match")).toHaveTextContent(
+      "No item is in this state.",
+    );
   });
 
   it("keeps secret detection apart from the checks beyond the standard", async () => {
