@@ -43,6 +43,7 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import String, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.selectable import Subquery
 
 from api.v1._snapshot_anchor import snapshot_anchor
 from core.api_key_auth import get_api_key_principal
@@ -86,6 +87,7 @@ from services.sca_comment import (
     SCACommentError,
     post_pr_comment,
 )
+from services.sca_verdict import verdict_view
 from services.scan_resolution import SnapshotScanNotFound, resolve_snapshot_scan_id
 from services.scan_service import normalize_ref
 from services.upgrade_recommendation import (
@@ -328,6 +330,16 @@ _SARIF_EXCLUDED_STATUSES: tuple[str, ...] = (
 )
 
 
+def _scan_verdict() -> Subquery:
+    """Each snapshot row's verdict as the gate reads it: the verdict accessor
+    in ``scan_pinned`` mode (stage 2b, unit 2b-06), the same view
+    ``services.policy_gate`` counts with. The PR comment and the SARIF
+    document describe one scan, so they read a person's verdict and never the
+    automatic resolution of the finding layer; a row nobody decided on, or
+    not linked, reads ``new`` (never NULL, so ``NOT IN`` keeps it)."""
+    return verdict_view("scan_pinned", name="gate_verdict")
+
+
 # ---------------------------------------------------------------------------
 # GET /v1/projects/{project_id}/gate-result/sarif
 # ---------------------------------------------------------------------------
@@ -346,6 +358,7 @@ async def _open_findings_for_sarif(
     see the module docstring of ``services.gate_sarif`` for why the two answers
     differ on purpose.
     """
+    verdict = _scan_verdict()
     rows = (
         await session.execute(
             select(
@@ -358,6 +371,7 @@ async def _open_findings_for_sarif(
                 VulnerabilityFinding.fixed_version.label("fixed_version"),
             )
             .select_from(VulnerabilityFinding)
+            .join(verdict, verdict.c.vulnerability_finding_id == VulnerabilityFinding.id)
             .join(
                 VulnerabilityModel,
                 VulnerabilityModel.id == VulnerabilityFinding.vulnerability_id,
@@ -368,9 +382,7 @@ async def _open_findings_for_sarif(
             )
             .join(Component, Component.id == ComponentVersion.component_id)
             .where(VulnerabilityFinding.scan_id == scan_id)
-            .where(
-                cast(VulnerabilityFinding.status, String).notin_(_SARIF_EXCLUDED_STATUSES)
-            )
+            .where(cast(verdict.c.status, String).notin_(_SARIF_EXCLUDED_STATUSES))
             .order_by(VulnerabilityModel.external_id, Component.name)
         )
     ).all()
@@ -504,6 +516,7 @@ async def _build_recommended_upgrades(
     actionable recommendation, sort by :func:`priority_rank` (direct → severity
     → EPSS), and cap the list. Pure stored-data read — never touches DT.
     """
+    verdict = _scan_verdict()
     rows = (
         await session.execute(
             select(
@@ -518,6 +531,7 @@ async def _build_recommended_upgrades(
                 ScanComponent.depth.label("depth"),
             )
             .select_from(VulnerabilityFinding)
+            .join(verdict, verdict.c.vulnerability_finding_id == VulnerabilityFinding.id)
             .join(
                 VulnerabilityModel,
                 VulnerabilityModel.id == VulnerabilityFinding.vulnerability_id,
@@ -533,7 +547,7 @@ async def _build_recommended_upgrades(
                 & (ScanComponent.component_version_id == VulnerabilityFinding.component_version_id),
             )
             .where(VulnerabilityFinding.scan_id == scan_id)
-            .where(cast(VulnerabilityFinding.status, String).notin_(_CLOSED_FINDING_STATUSES))
+            .where(cast(verdict.c.status, String).notin_(_CLOSED_FINDING_STATUSES))
         )
     ).all()
 
@@ -625,23 +639,22 @@ async def _build_summary_for_scan(
         # Severity buckets — count vulnerability_findings grouped by the
         # joined Vulnerability.severity. Status filtering matches the gate
         # logic so suppressed/open findings are counted but
-        # not_affected/fixed/false_positive are not.
+        # not_affected/fixed/false_positive are not. The status is the
+        # scan's own verdict, read as the gate reads it.
+        verdict = _scan_verdict()
         sev_stmt = (
             select(
                 cast(VulnerabilityModel.severity, String).label("severity"),
                 func.count().label("n"),
             )
             .select_from(VulnerabilityFinding)
+            .join(verdict, verdict.c.vulnerability_finding_id == VulnerabilityFinding.id)
             .join(
                 VulnerabilityModel,
                 VulnerabilityModel.id == VulnerabilityFinding.vulnerability_id,
             )
             .where(VulnerabilityFinding.scan_id == scan_id)
-            .where(
-                cast(VulnerabilityFinding.status, String).notin_(
-                    ("not_affected", "fixed", "false_positive"),
-                ),
-            )
+            .where(cast(verdict.c.status, String).notin_(_CLOSED_FINDING_STATUSES))
             .group_by(cast(VulnerabilityModel.severity, String))
         )
         for row in (await session.execute(sev_stmt)).all():
@@ -696,19 +709,24 @@ async def post_pr_comment_endpoint(
     # Resolve the scan -> project so we authorize against the project's
     # owning team, not against the scan id directly. A scan_id that the
     # caller cannot read is existence-hidden as 404.
+    scan_not_found = problem_response(
+        status_code=status.HTTP_404_NOT_FOUND,
+        title="Scan Not Found",
+        detail=f"scan {scan_id} not found",
+        instance=request.url.path,
+    )
     scan_row = (await session.execute(select(Scan).where(Scan.id == scan_id))).scalar_one_or_none()
     if scan_row is None:
-        return problem_response(
-            status_code=status.HTTP_404_NOT_FOUND,
-            title="Scan Not Found",
-            detail=f"scan {scan_id} not found",
-            instance=request.url.path,
-        )
+        return scan_not_found
 
     try:
         project = await _load_project_for_gate(session, scan_row.project_id, actor)
-    except ProjectError as exc:
-        return _problem_for_project_error(request, exc)
+    except ProjectError:
+        # Any refusal of the project (today only ProjectNotFound) gets the
+        # same answer as a scan that does not exist. The project's own
+        # problem would tell a caller outside the team that the scan exists
+        # and name the project it belongs to.
+        return scan_not_found
 
     # Comment on the scan the caller named, when that scan actually carries a
     # verdict. CI posts this immediately after polling its own scan to

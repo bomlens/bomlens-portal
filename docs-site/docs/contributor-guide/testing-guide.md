@@ -668,7 +668,8 @@ that names the table), so `Scan.status` and `SecurityFinding.status` are not
 hits. A read in an unlisted module fails with the module, line and column. A
 listed module with no read left fails as stale. The `active_exception_id` flag
 is checked against the code, because the PR gate starting to read it changes
-the threat model. The accessor's `SITE_READ_MODES` table must equal the
+the threat model; the PR gate path modules are held to not reading it after
+they leave the list, too. The accessor's `SITE_READ_MODES` table must equal the
 read modes on the list, plus, for each module that has moved (it reads
 through the view and has left the list), the modes of its view calls. A PR
 gate path module must read `scan_pinned`.

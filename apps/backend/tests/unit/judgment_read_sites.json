@@ -2,18 +2,6 @@
   "_comment": "Modules that read the moving SCA columns of vulnerability_findings (verdict, assignment, deadline, ticket, ticket check, first_detected_at), with the read modes each will use through services/sca_verdict.py and the 2b unit that moves it; and the modules that write security_findings.status or verdict_status. Kept exact by tests/unit/test_judgment_read_sites.py; see docs-site contributor-guide testing-guide.",
   "sites": [
     {
-      "module": "api/v1/policy_gate.py",
-      "reason": "Gate endpoint, PR comment and SARIF filter open SCA findings by status.",
-      "reads_security_findings_in_2b": true,
-      "pr_gate_path": true,
-      "reads_active_exception_id": false,
-      "note": "PR gate path. The SCA axis does not read security_findings.active_exception_id today. If 2b makes it read the materialised exception, revisit the 2a-15 threat model note (uploader-controlled location_uri on PR-only rows).",
-      "unit": "2b-06",
-      "read_modes": [
-        "scan_pinned"
-      ]
-    },
-    {
       "module": "scripts/seed_e2e_user.py",
       "reason": "E2E seed copies status and analysis_state onto a cloned scan's findings.",
       "reads_security_findings_in_2b": false,
@@ -22,18 +10,6 @@
       "note": "2b keeps one verdict per identity row, so the copy goes away instead of moving.",
       "unit": "2b-10a",
       "read_modes": []
-    },
-    {
-      "module": "services/policy_gate.py",
-      "reason": "Build gate evaluation counts open findings by status; owner of _CLOSED_FINDING_STATUSES.",
-      "reads_security_findings_in_2b": true,
-      "pr_gate_path": true,
-      "reads_active_exception_id": false,
-      "note": "PR gate path. The SCA axis does not read security_findings.active_exception_id today. If 2b makes it read the materialised exception, revisit the 2a-15 threat model note (uploader-controlled location_uri on PR-only rows).",
-      "unit": "2b-06",
-      "read_modes": [
-        "scan_pinned"
-      ]
     },
     {
       "module": "services/sca_verdict.py",
