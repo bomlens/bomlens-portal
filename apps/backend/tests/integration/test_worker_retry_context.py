@@ -19,6 +19,7 @@ Needs a Redis broker. The worker consumes a queue of its own.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import subprocess
@@ -55,6 +56,49 @@ _RETRYING_TASKS: dict[str, tuple[list[Any], dict[str, Any]]] = {
             "metadata": {},
         },
     ),
+    # Its scan id comes from _BUSY_PAIR_SCAN below: the task retries only when
+    # the pair's judgment lock is busy.
+    "trustedoss.sca_identity_link": ([], {}),
+}
+
+
+@contextlib.contextmanager
+def _busy_pair_scan() -> Iterator[tuple[list[Any], dict[str, Any]]]:
+    """A source scan whose pair (project, ``sca``) has its judgment lock held
+    by another connection, as an upload being judged holds it. The link task
+    gives up on the lock after its short wait (``ScanIdentityLinkBusy``) and
+    publishes a retry."""
+    from core.db import sync_session_scope
+    from models import Organization, Project, Scan, Team
+    from services.security_check_ingest_service import acquire_judgment_lock
+    from tests._db_required import migrate_to_head
+
+    migrate_to_head()
+    suffix = uuid.uuid4().hex[:10]
+    with sync_session_scope() as session:
+        org = Organization(name=f"Org {suffix}", slug=f"org-{suffix}")
+        session.add(org)
+        session.flush()
+        team = Team(organization_id=org.id, name=f"G {suffix}", slug=f"g-{suffix}")
+        session.add(team)
+        session.flush()
+        project = Project(team_id=team.id, name=f"P {suffix}", slug=f"p-{suffix}")
+        session.add(project)
+        session.flush()
+        scan = Scan(project_id=project.id, kind="source", status="succeeded")
+        session.add(scan)
+        session.commit()
+        project_id, scan_id = project.id, scan.id
+    with sync_session_scope() as holder:
+        acquire_judgment_lock(holder, project_id, "sca")
+        try:
+            yield [str(scan_id)], {}
+        finally:
+            holder.rollback()
+
+
+_SETUPS: dict[str, Callable[[], contextlib.AbstractContextManager[Any]]] = {
+    "trustedoss.sca_identity_link": _busy_pair_scan,
 }
 
 
@@ -170,13 +214,15 @@ def test_a_retry_chain_counts_up_and_stops_at_max_retries(worker: _Worker) -> No
 def test_each_retrying_task_sees_its_request_and_publishes_a_retry(
     worker: _Worker, name: str
 ) -> None:
-    args, kwargs = _RETRYING_TASKS[name]
-    task_id = worker.send(name, args, kwargs)
+    setup = _SETUPS.get(name)
+    with setup() if setup is not None else contextlib.nullcontext(_RETRYING_TASKS[name]) as call:
+        args, kwargs = call
+        task_id = worker.send(name, args, kwargs)
 
-    worker.wait_for(
-        f"{name} to publish a retry or fail",
-        lambda: bool(worker.events("published", task_id) or worker.events("failed", task_id)),
-    )
+        worker.wait_for(
+            f"{name} to publish a retry or fail",
+            lambda: bool(worker.events("published", task_id) or worker.events("failed", task_id)),
+        )
 
     first = worker.events("run", task_id)[:1]
     assert [(r["task"], r["retries"], r["called_directly"]) for r in first] == [(name, 0, False)]
