@@ -211,6 +211,13 @@ describe("AdminUsersPage", () => {
     expect(screen.getByTestId("admin-users-filter-bar-end")).toContainElement(
       screen.getByTestId("admin-users-export"),
     );
+    // Import and Export are one pair of secondary actions; the page draws no
+    // primary button beside them (design-system principle 11).
+    const importButton = screen.getByTestId("admin-users-import-open");
+    const exportButton = screen.getByTestId("admin-users-export");
+    expect(importButton).toHaveAttribute("data-variant", "default");
+    expect(exportButton).toHaveAttribute("data-variant", "default");
+    expect(document.querySelectorAll('button[data-variant="primary"]')).toHaveLength(0);
     await userEvent.click(
       screen.getByTestId("admin-users-filter-bar-applied-clear"),
     );

@@ -11,7 +11,7 @@
  * the same query cache so a successful mutation is reflected back into the
  * table without an extra round-trip beyond the invalidation.
  */
-import { PeopleIcon } from "@primer/octicons-react";
+import { DownloadIcon, PeopleIcon, UploadIcon } from "@primer/octicons-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Select } from "@primer/react";
 import { useTranslation } from "react-i18next";
@@ -239,17 +239,21 @@ export function AdminUsersPage() {
       <PageHeader
         title={t("admin.users.title")}
         description={t("admin.users.subtitle")}
+        // Import and Export are a pair of secondary actions: Import in the
+        // header, Export at the end of the filter bar, both outlined with an
+        // icon. The header holds secondary actions only (design-system
+        // principle 11), so this page has no primary button of its own.
         actions={
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => setImportOpen(true)}
-              data-testid="admin-users-import-open"
-            >
-              {t("admin.users.import.action")}
-            </Button>
-          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setImportOpen(true)}
+            data-testid="admin-users-import-open"
+          >
+            <UploadIcon size={16} />
+            {t("admin.users.import.action")}
+          </Button>
         }
       />
 
@@ -282,6 +286,7 @@ export function AdminUsersPage() {
             onClick={handleExport}
             data-testid="admin-users-export"
           >
+            <DownloadIcon size={16} />
             {t("admin.users.export.action")}
           </Button>
         }
