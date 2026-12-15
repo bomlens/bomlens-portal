@@ -83,6 +83,7 @@ import {
 } from "@/features/projects/lib/vulnColumnLayout";
 import {
   ALL_VULNERABILITY_STATUSES,
+  canWriteFindings,
   type TriageRole,
 } from "@/features/projects/lib/vulnerabilityTransitions";
 import {
@@ -710,6 +711,13 @@ export function VulnerabilitiesTab({
   const overview = useProjectOverview(projectId);
   const projectRole: TriageRole =
     overview.data?.current_user_role ?? "developer";
+  // A viewer of the group cannot change findings, so there is nothing to
+  // select rows for: the bulk bar would only offer a change the server
+  // refuses. Same role rule as the drawer's transition buttons.
+  const viewerGated = !canWriteFindings(projectRole);
+  const selectionDisabled = readOnly || viewerGated;
+  const selectionTitle =
+    !readOnly && viewerGated ? t("vulnerabilities.viewer_gated") : undefined;
 
   const pages = vulnerabilities.data?.pages;
   const total = pages?.[0]?.total ?? 0;
@@ -1145,7 +1153,8 @@ export function VulnerabilitiesTab({
                 items.some((it) => selectedIds.has(it.id)) &&
                 !items.every((it) => selectedIds.has(it.id))
               }
-              disabled={readOnly}
+              disabled={selectionDisabled}
+              disabledTitle={selectionTitle}
               currentSort={currentSort}
               onSortChange={handleSortChange}
               visibleColumns={visibleColumns}
@@ -1184,7 +1193,8 @@ export function VulnerabilitiesTab({
                     vulnerability={item}
                     rowIndex={index}
                     selected={selectedIds.has(item.id)}
-                    selectionDisabled={readOnly}
+                    selectionDisabled={selectionDisabled}
+                    selectionTitle={selectionTitle}
                     visibleColumns={visibleColumns}
                     currentUserId={currentUserId}
                     onToggleSelected={(checked) =>
@@ -1343,6 +1353,8 @@ interface VulnerabilitiesTableHeaderProps {
   allSelected: boolean;
   someSelected: boolean;
   disabled?: boolean;
+  /** Why selection is off, when the reason is the role (shown on hover). */
+  disabledTitle?: string;
   currentSort: SortState | null;
   onSortChange: (next: SortState | null) => void;
   /**
@@ -1358,6 +1370,7 @@ function VulnerabilitiesTableHeader({
   allSelected,
   someSelected,
   disabled = false,
+  disabledTitle,
   currentSort,
   onSortChange,
   visibleColumns,
@@ -1394,7 +1407,7 @@ function VulnerabilitiesTableHeader({
         className={cn(STICKY_LEAD_CLASS, "bg-muted")}
         data-testid="vulnerabilities-header-fixed"
       >
-      <span className="w-4" role="columnheader">
+      <span className="w-4" role="columnheader" title={disabledTitle}>
         <Checkbox
           data-testid="vulnerabilities-select-all"
           aria-label={t("vulnerabilities.bulk.select_all_aria")}
@@ -1586,6 +1599,8 @@ interface VulnerabilityRowProps {
   rowIndex: number;
   selected: boolean;
   selectionDisabled?: boolean;
+  /** Why selection is off, when the reason is the role (shown on hover). */
+  selectionTitle?: string;
   /** W9 #52 — controlled by the ColumnsPicker. See `VULN_COLUMNS_STORAGE_KEY`. */
   visibleColumns: Set<string>;
   /**
@@ -1605,6 +1620,7 @@ function VulnerabilityRow({
   rowIndex,
   selected,
   selectionDisabled = false,
+  selectionTitle,
   visibleColumns,
   currentUserId,
   onToggleSelected,
@@ -1658,6 +1674,7 @@ function VulnerabilityRow({
         className="w-4"
         role="cell"
         data-testid="vulnerability-row-checkbox-cell"
+        title={selectionTitle}
       >
         <Checkbox
           data-testid="vulnerability-row-checkbox"

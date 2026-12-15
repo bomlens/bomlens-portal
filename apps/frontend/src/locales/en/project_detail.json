@@ -677,6 +677,7 @@
       "suppressed": "Suppressed",
       "fixed": "Fixed"
     },
+    "viewer_gated": "Your role in this group is viewer, so you cannot change findings here.",
     "bulk": {
       "select_all_aria": "Select all findings on this page",
       "selected": "{{count}} selected",

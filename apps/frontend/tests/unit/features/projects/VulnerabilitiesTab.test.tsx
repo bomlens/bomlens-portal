@@ -27,6 +27,9 @@ import {
   VULN_DEFAULT_HIDDEN_COLUMNS,
   vulnTrackMinWidth,
 } from "@/features/projects/lib/vulnColumnLayout";
+import { projectOverviewKey } from "@/features/projects/api/useProjectOverview";
+import type { TriageRole } from "@/features/projects/lib/vulnerabilityTransitions";
+import enProjectDetail from "@/locales/en/project_detail.json";
 import { ProblemError } from "@/lib/problem";
 
 vi.mock("@/features/projects/api/vulnerabilitiesApi", async () => {
@@ -137,10 +140,21 @@ function listResponse(
 function renderTab(
   initialEntries: string[] = ["/projects/proj-1"],
   projectName: string | null = "My Project",
+  projectRole?: TriageRole,
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
+  if (projectRole !== undefined) {
+    // The tab reads the group-level role from the overview query. Seed it and
+    // keep it fresh so no refetch replaces it.
+    const key = projectOverviewKey("proj-1");
+    client.setQueryDefaults(key, { staleTime: Infinity });
+    client.setQueryData(key, {
+      current_user_role: projectRole,
+      recent_scans: [],
+    });
+  }
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={initialEntries}>
@@ -1797,6 +1811,43 @@ describe("VulnerabilitiesTab", () => {
     expect(
       screen.getByTestId("vulnerabilities-bulk-apply"),
     ).not.toBeDisabled();
+  });
+
+  // The server refuses SCA finding changes from a viewer of the finding's
+  // group (403), so the selection that feeds the bulk bar follows the same
+  // group-level role as the drawer's transition buttons.
+  it("disables row and page selection for a viewer of the group", async () => {
+    mockedList.mockResolvedValueOnce(listResponse([vuln("CVE-2024-1111")]));
+    renderTab(["/projects/proj-1"], "My Project", "viewer");
+    await waitFor(() => {
+      expect(screen.getAllByTestId("vulnerability-row")).toHaveLength(1);
+    });
+    expect(screen.getByTestId("vulnerability-row-checkbox")).toBeDisabled();
+    expect(screen.getByTestId("vulnerabilities-select-all")).toBeDisabled();
+    expect(
+      screen.getByTestId("vulnerability-row-checkbox-cell"),
+    ).toHaveAttribute("title", enProjectDetail.vulnerabilities.viewer_gated);
+    await userEvent.click(screen.getByTestId("vulnerability-row-checkbox"));
+    expect(
+      screen.queryByTestId("vulnerabilities-bulk-action-bar"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps selection enabled for a developer of the group", async () => {
+    mockedList.mockResolvedValueOnce(listResponse([vuln("CVE-2024-1111")]));
+    renderTab(["/projects/proj-1"], "My Project", "developer");
+    await waitFor(() => {
+      expect(screen.getAllByTestId("vulnerability-row")).toHaveLength(1);
+    });
+    const checkbox = screen.getByTestId("vulnerability-row-checkbox");
+    expect(checkbox).not.toBeDisabled();
+    expect(
+      screen.getByTestId("vulnerability-row-checkbox-cell"),
+    ).not.toHaveAttribute("title");
+    await userEvent.click(checkbox);
+    expect(
+      screen.getByTestId("vulnerabilities-bulk-action-bar"),
+    ).toBeInTheDocument();
   });
 
   // ─── W9-#53 "Group by upgrade" ──────────────────────────────────────────
