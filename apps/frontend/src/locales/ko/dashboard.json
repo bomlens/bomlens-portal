@@ -12,8 +12,8 @@
     "license_heading": "라이선스 분류",
     "subtitle_severity": "각 프로젝트를 가장 높은 심각도 버킷으로 집계합니다.",
     "subtitle_license": "각 프로젝트를 가장 위험한 라이선스 버킷으로 집계합니다.",
-    "hint_severity": "심각도를 누르면 해당 프로젝트 목록이 열립니다",
-    "hint_license": "분류를 누르면 해당 프로젝트 목록이 열립니다",
+    "hint_severity": "눌러서 거르기",
+    "hint_license": "눌러서 거르기",
     "no_findings": "발견 없음",
     "box_source": "출처: 볼 수 있는 프로젝트마다 최신 성공 스캔입니다."
   },
