@@ -343,7 +343,7 @@ SCA 판정(`status`, `analysis_*` 열, `vex_origin`, `analyst_user_id`, `analyze
 
 `apps/backend/tests/unit/judgment_read_sites.json`은 이 열을 읽는 백엔드 모듈을 모두 적은 목록입니다. 모듈마다 한 줄 이유와 세 가지 표시를 둡니다. 옮긴 뒤 `security_findings`를 읽어야 하는지, PR 게이트 경로에 있는지, `security_findings.active_exception_id`를 읽는지입니다. 그 모듈을 옮기는 2b 단위와 앞으로 쓸 읽기 방식도 적습니다. 접근 모듈 자신도 목록에 있습니다.
 
-`tests/unit/test_judgment_read_sites.py`가 이 목록을 코드와 정확히 맞춥니다. 각 모듈을 `ast`로 파싱하고, 읽는 대상이 `VulnerabilityFinding`으로 확인될 때만 읽기로 셉니다. 클래스 속성, `__table__.c`나 테이블에 묶인 이름, 타입을 따라갈 수 있는 인스턴스, `filter_by`, 테이블 이름이 들어 있는 `text()` SQL이 여기에 해당합니다. 그래서 `Scan.status`나 `SecurityFinding.status`는 걸리지 않습니다. 목록에 없는 모듈에서 읽으면 모듈, 줄, 열 이름을 담아 실패합니다. 목록에 있는데 더 이상 읽지 않는 모듈은 오래된 항목으로 실패합니다. `active_exception_id` 표시도 코드와 대조합니다. PR 게이트가 이 열을 읽기 시작하면 위협 모델을 다시 봐야 하기 때문입니다. 접근 모듈의 `SITE_READ_MODES` 표는 목록에 적힌 읽기 방식과 같아야 합니다. 이미 옮겨 간 모듈(선택식을 거쳐 읽고 목록에서 빠진 모듈)은 선택식을 부를 때 쓰는 읽기 방식과 같아야 합니다. PR 게이트 경로의 모듈은 `scan_pinned`로 읽어야 합니다.
+`tests/unit/test_judgment_read_sites.py`가 이 목록을 코드와 정확히 맞춥니다. 각 모듈을 `ast`로 파싱하고, 읽는 대상이 `VulnerabilityFinding`으로 확인될 때만 읽기로 셉니다. 클래스 속성, `__table__.c`나 테이블에 묶인 이름, 타입을 따라갈 수 있는 인스턴스, `filter_by`, 테이블 이름이 들어 있는 `text()` SQL이 여기에 해당합니다. 그래서 `Scan.status`나 `SecurityFinding.status`는 걸리지 않습니다. 목록에 없는 모듈에서 읽으면 모듈, 줄, 열 이름을 담아 실패합니다. 목록에 있는데 더 이상 읽지 않는 모듈은 오래된 항목으로 실패합니다. `active_exception_id` 표시도 코드와 대조합니다. PR 게이트가 이 열을 읽기 시작하면 위협 모델을 다시 봐야 하기 때문입니다. PR 게이트 경로의 모듈은 목록에서 빠진 뒤에도 이 열을 읽지 않는지 따로 확인합니다. 접근 모듈의 `SITE_READ_MODES` 표는 목록에 적힌 읽기 방식과 같아야 합니다. 이미 옮겨 간 모듈(선택식을 거쳐 읽고 목록에서 빠진 모듈)은 선택식을 부를 때 쓰는 읽기 방식과 같아야 합니다. PR 게이트 경로의 모듈은 `scan_pinned`로 읽어야 합니다.
 
 읽기 검사는 `__table__.c["열"]`, 열 이름을 문자열로 준 `getattr`, `literal_column()`과 `exec_driver_sql()`에 넘긴 SQL도 셉니다.
 

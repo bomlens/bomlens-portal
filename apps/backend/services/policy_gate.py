@@ -8,7 +8,10 @@ project, the service:
 
   1. Looks up the most recent ``status='succeeded'`` scan.
   2. Counts critical CVEs that are still open (``status NOT IN
-     ('not_affected', 'fixed', 'false_positive')``).
+     ('not_affected', 'fixed', 'false_positive')``). The status is read
+     through the verdict accessor in ``scan_pinned`` mode (``_gate_verdict``):
+     the scan's own verdict, never the automatic resolution of the finding
+     layer.
   3. Counts component_versions that carry at least one license with
      ``category='forbidden'``.
   4. Optionally counts open findings whose CVE carries an EPSS score at or
@@ -80,6 +83,8 @@ from typing import Literal
 import structlog
 from sqlalchemy import String, case, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
+from sqlalchemy.sql.selectable import Subquery
 
 from models import (
     ComponentDependencyEdge,
@@ -119,6 +124,7 @@ from services.gate_policy_service import resolve_for_project
 from services.license_expression import evaluate_expression
 from services.license_policy_service import effective_category, get_effective_policy
 from services.malicious import malicious_catalog
+from services.sca_verdict import verdict_view
 from services.scan_resolution import latest_succeeded_scan_id
 
 log = structlog.get_logger("policy_gate.service")
@@ -129,6 +135,33 @@ GateOutcome = Literal["pass", "fail"]
 # actionable from a release-gating perspective. ``suppressed`` is NOT in
 # this set: a suppressed critical CVE is still open work for the team.
 _CLOSED_FINDING_STATUSES: tuple[str, ...] = ("not_affected", "fixed", "false_positive")
+
+
+def _gate_verdict() -> Subquery:
+    """The verdict of each snapshot row as the gate reads it (stage 2b, unit
+    2b-06): the verdict accessor in ``scan_pinned`` mode.
+
+    A gate answers for one scan. Until the pair is cut over that is the
+    snapshot row's own status, as it has always been. After, it is a
+    person's verdict on the linked finding identity (``new`` when nobody
+    decided, and for a row not linked), never the lifecycle: the default
+    branch moving off a vulnerable version must not let a pull request or
+    release branch that still carries it through (D2b-18). A person's
+    ``not_affected`` on the identity applies to every scan of the package,
+    past ones included (D2b-12). The applied exception
+    (``security_findings.active_exception_id``) is not read: exceptions do
+    not release the build gate before stage 4 (D2b-13).
+
+    Join it on ``verdict.c.vulnerability_finding_id == VulnerabilityFinding.id``
+    and filter with :func:`_open`.
+    """
+    return verdict_view("scan_pinned", name="gate_verdict")
+
+
+def _open(verdict: Subquery) -> ColumnElement[bool]:
+    """The gate's open condition on :func:`_gate_verdict`. The view's status
+    is never NULL, so ``NOT IN`` cannot drop a row."""
+    return cast(verdict.c.status, String).notin_(_CLOSED_FINDING_STATUSES)
 
 
 @dataclass(frozen=True)
@@ -336,6 +369,7 @@ async def _critical_reachability_counts(
       * NULL (not analysed) contributes to ``total`` but to NONE of the others —
         it is never treated as reachable OR unreachable.
     """
+    verdict = _gate_verdict()
     stmt = (
         select(
             func.count(),
@@ -353,15 +387,14 @@ async def _critical_reachability_counts(
             ),
         )
         .select_from(VulnerabilityFinding)
+        .join(verdict, verdict.c.vulnerability_finding_id == VulnerabilityFinding.id)
         .join(
             VulnerabilityModel,
             VulnerabilityModel.id == VulnerabilityFinding.vulnerability_id,
         )
         .where(VulnerabilityFinding.scan_id == scan_id)
         .where(cast(VulnerabilityModel.severity, String) == "critical")
-        .where(
-            cast(VulnerabilityFinding.status, String).notin_(_CLOSED_FINDING_STATUSES),
-        )
+        .where(_open(verdict))
     )
     row = (await session.execute(stmt)).one()
     return _CriticalReachabilityCounts(
@@ -513,18 +546,18 @@ async def _count_open_epss_findings(
     which is the intended semantic: a CVE with no published EPSS cannot trip an
     EPSS-probability gate.
     """
+    verdict = _gate_verdict()
     stmt = (
         select(func.count())
         .select_from(VulnerabilityFinding)
+        .join(verdict, verdict.c.vulnerability_finding_id == VulnerabilityFinding.id)
         .join(
             VulnerabilityModel,
             VulnerabilityModel.id == VulnerabilityFinding.vulnerability_id,
         )
         .where(VulnerabilityFinding.scan_id == scan_id)
         .where(VulnerabilityModel.epss_score >= threshold)
-        .where(
-            cast(VulnerabilityFinding.status, String).notin_(_CLOSED_FINDING_STATUSES),
-        )
+        .where(_open(verdict))
     )
     result = await session.execute(stmt)
     return int(result.scalar_one())
@@ -547,20 +580,20 @@ async def _count_epss_coverage(
     two drift apart, and a coverage figure computed over a different row set
     than the count it qualifies is worse than none.
     """
+    verdict = _gate_verdict()
     stmt = (
         select(
             func.count(),
             func.count(VulnerabilityModel.epss_score),
         )
         .select_from(VulnerabilityFinding)
+        .join(verdict, verdict.c.vulnerability_finding_id == VulnerabilityFinding.id)
         .join(
             VulnerabilityModel,
             VulnerabilityModel.id == VulnerabilityFinding.vulnerability_id,
         )
         .where(VulnerabilityFinding.scan_id == scan_id)
-        .where(
-            cast(VulnerabilityFinding.status, String).notin_(_CLOSED_FINDING_STATUSES),
-        )
+        .where(_open(verdict))
     )
     row = (await session.execute(stmt)).one()
     return int(row[0]), int(row[1])
@@ -571,16 +604,18 @@ async def _count_open_kev_findings(
     scan_id: uuid.UUID,
 ) -> int:
     """Open findings on ``scan_id`` whose CVE is in the CISA KEV catalog."""
+    verdict = _gate_verdict()
     stmt = (
         select(func.count())
         .select_from(VulnerabilityFinding)
+        .join(verdict, verdict.c.vulnerability_finding_id == VulnerabilityFinding.id)
         .join(
             VulnerabilityModel,
             VulnerabilityModel.id == VulnerabilityFinding.vulnerability_id,
         )
         .where(VulnerabilityFinding.scan_id == scan_id)
         .where(VulnerabilityModel.kev.is_(True))
-        .where(cast(VulnerabilityFinding.status, String).notin_(_CLOSED_FINDING_STATUSES))
+        .where(_open(verdict))
     )
     return int((await session.execute(stmt)).scalar_one())
 
@@ -608,6 +643,7 @@ async def _count_kev_coverage(
     ``no_data`` rather than passing quietly, which is the air-gapped
     deployment with ``KEV_REFRESH_ENABLED=false``.
     """
+    verdict = _gate_verdict()
     last_synced_at = (
         await session.execute(select(KevSyncState.last_synced_at).limit(1))
     ).scalar_one_or_none()
@@ -617,12 +653,9 @@ async def _count_kev_coverage(
             await session.execute(
                 select(func.count())
                 .select_from(VulnerabilityFinding)
+                .join(verdict, verdict.c.vulnerability_finding_id == VulnerabilityFinding.id)
                 .where(VulnerabilityFinding.scan_id == scan_id)
-                .where(
-                    cast(VulnerabilityFinding.status, String).notin_(
-                        _CLOSED_FINDING_STATUSES
-                    )
-                )
+                .where(_open(verdict))
             )
         ).scalar_one()
     )
@@ -634,16 +667,13 @@ async def _count_kev_coverage(
             await session.execute(
                 select(func.count())
                 .select_from(VulnerabilityFinding)
+                .join(verdict, verdict.c.vulnerability_finding_id == VulnerabilityFinding.id)
                 .join(
                     VulnerabilityModel,
                     VulnerabilityModel.id == VulnerabilityFinding.vulnerability_id,
                 )
                 .where(VulnerabilityFinding.scan_id == scan_id)
-                .where(
-                    cast(VulnerabilityFinding.status, String).notin_(
-                        _CLOSED_FINDING_STATUSES
-                    )
-                )
+                .where(_open(verdict))
                 .where(VulnerabilityModel.created_at <= last_synced_at)
             )
         ).scalar_one()

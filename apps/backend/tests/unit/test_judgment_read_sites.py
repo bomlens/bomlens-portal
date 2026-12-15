@@ -1197,12 +1197,23 @@ def test_read_modes_match_the_accessor_table() -> None:
     assert {**moved_site_modes(), **recorded} == SITE_READ_MODES
 
 
+#: The sites the 2b units have moved off the direct-read list, each reading
+#: ``scan_pinned`` through the view: 2b-06 the build gate, PR comment and
+#: SARIF filter, 2b-07 the SBOM and VEX exports.
+MOVED_SCAN_PINNED_SITES = (
+    "api/v1/policy_gate.py",
+    "services/policy_gate.py",
+    "services/sbom_export.py",
+    "services/vex_export.py",
+)
+
+
 def test_a_moved_site_is_held_by_its_view_calls() -> None:
-    """The units that moved their sites (2b-07: the SBOM and VEX exports)
-    are off the direct-read list and read ``scan_pinned`` through the view."""
+    """The units that moved their sites are off the direct-read list and
+    read ``scan_pinned`` through the view."""
     listed = set(load_sites())
     moved = moved_site_modes()
-    for module in ("services/sbom_export.py", "services/vex_export.py"):
+    for module in MOVED_SCAN_PINNED_SITES:
         assert module not in listed, module
         assert moved.get(module) == frozenset({"scan_pinned"}), module
 
@@ -1231,6 +1242,17 @@ def test_the_2b_05_sites_are_held_by_their_view_calls() -> None:
     for module, modes in MOVED_IN_2B_05.items():
         assert module not in listed, module
         assert moved.get(module) == modes, module
+
+
+def test_the_gate_path_does_not_read_the_applied_exception() -> None:
+    """D2b-13: the build gate, PR comment and SARIF filter do not read
+    ``security_findings.active_exception_id`` (an exception does not release
+    the gate before stage 4, and 2a-15 noted PR-only rows can match
+    exceptions whose ``location_uri`` the uploader controls). The gate
+    modules left the direct-read list in 2b-06, which held this flag for
+    them, so the gate path list holds it from here."""
+    for module in sorted(PR_GATE_PATH_MODULES):
+        assert not _module_reads_active_exception_id(BACKEND / module), module
 
 
 def test_the_accessor_is_a_listed_reader() -> None:
