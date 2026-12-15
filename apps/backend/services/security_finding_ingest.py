@@ -395,7 +395,7 @@ def set_flag(
     keeps its time. ``at`` defaults to the transaction's ``now()``.
 
     An SCA or container gate also gets the baseline source then in effect
-    recorded, so only a Group Admin changes it from here on
+    recorded, so only a Team Admin changes it from here on
     (:func:`services.security_check_baseline_source.freeze_automatic`).
     Returns the source recorded by this call, if any."""
     state = SecurityCheckJudgmentState
@@ -1066,7 +1066,7 @@ def _judge_secrets(
 def is_secondary_source(session: Session, project_id: uuid.UUID, check_type: str) -> bool:
     """Whether the pair's uploads are the secondary source (contract 10): an
     SCA or container gate whose baseline source is the portal's own scan,
-    pinned by a Group Admin or by the automatic rule. Their findings get no
+    pinned by a Team Admin or by the automatic rule. Their findings get no
     state (R14). :mod:`services.security_check_baseline_source` holds the
     rule, in SQL, for every caller."""
     return baseline_source.is_secondary_source(session, project_id, check_type)

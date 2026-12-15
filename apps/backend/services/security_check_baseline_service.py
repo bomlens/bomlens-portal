@@ -2,7 +2,7 @@
 # Copyright 2026 BomLens Portal contributors
 """Designating, replacing and revoking baseline upload keys (upload contract 4).
 
-Callers authorize the project first (group admin to write). Which keys qualify
+Callers authorize the project first (team admin to write). Which keys qualify
 is not decided here: :func:`key_meets_baseline_conditions` is the function the
 upload asks again on every arrival (contract 4.2), so what can be designated
 and what counts as evidence cannot drift apart.

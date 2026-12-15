@@ -7,8 +7,8 @@ through a session that did not write them (hardening rule 6). What it pins:
 
 * the lifecycle (C15, C16): ask, approve, a new finding in scope, expire,
   revoke, with the finding's own status untouched throughout (N5);
-* who may ask (a wider scope needs a Group Admin), decide (not the
-  requester) and revoke (a Group Admin or the requester), and the order of
+* who may ask (a wider scope needs a Team Admin), decide (not the
+  requester) and revoke (a Team Admin or the requester), and the order of
   the answers (rule 1);
 * the expiry date: after today and within the cap, when asked and again when
   approved under a lowered cap;
@@ -326,7 +326,7 @@ async def test_the_lifecycle_of_a_finding_exception(client, states_on, monkeypat
     queue = await client.get(APPROVALS, headers=_auth(scene.admin))
     assert body["approval_id"] in {i["id"] for i in queue.json()["items"]}
 
-    # The requester cannot decide; another Group Admin can.
+    # The requester cannot decide; another Team Admin can.
     assert (await _decide(client, scene.developer, body["approval_id"])).status_code == 403
     decided = await _decide(client, scene.admin, body["approval_id"])
     assert decided.status_code == 200, decided.text
@@ -466,7 +466,7 @@ async def test_revoking_takes_the_exception_off_and_the_next_one_on(client, stat
     ]
     assert audits[0].actor_user_id == scene.developer.id
 
-    # A Group Admin revokes the rule; nothing covers the findings now.
+    # A Team Admin revokes the rule; nothing covers the findings now.
     gone = await client.post(
         _project_route(scene, f"/{rule['id']}/revoke"),
         headers=_auth(scene.admin2),

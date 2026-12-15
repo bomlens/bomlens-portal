@@ -12,14 +12,14 @@ Expiry is the daily sweep's (:mod:`services.finding_exception_expiry`).
 
 Who may do what:
 
-* Ask: a developer of the project's group for one finding; a Group Admin for a
+* Ask: a developer of the project's group for one finding; a Team Admin for a
   wider scope (a project rule, a path pattern, a group rule). A wider scope is
-  therefore agreed between two Group Admins, one finding between a developer
-  and a Group Admin (D2-5, "a wider scope needs the stronger approval").
-* Decide: a Group Admin of the group other than the requester (2a-07).
+  therefore agreed between two Team Admins, one finding between a developer
+  and a Team Admin (D2-5, "a wider scope needs the stronger approval").
+* Decide: a Team Admin of the group other than the requester (2a-07).
   ``approval_target_user_id`` names the one the requester asks; it has to be
   somebody who can decide.
-* Revoke: a Group Admin of the group, or the person who asked for it.
+* Revoke: a Team Admin of the group, or the person who asked for it.
 * Read: a viewer of the project or the group.
 
 Answer order, as in 2a-09: ``SECURITY_FINDING_STATES_ENABLED`` off (404);
@@ -203,7 +203,7 @@ async def authorize_group(
 
 async def _can_decide(session: AsyncSession, user_id: uuid.UUID, group_id: uuid.UUID) -> bool:
     """Whether the user is somebody the requester may name to decide: an active
-    person whose own membership of the group is Group Admin (the bar of
+    person whose own membership of the group is Team Admin (the bar of
     ``finding_approval_service.decide_approval``). A super admin can decide
     too, but is not offered as a named approver."""
     user = await session.get(User, user_id)

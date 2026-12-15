@@ -1639,7 +1639,7 @@ async def test_a_viewer_of_the_group_cannot_ask_as_a_developer_elsewhere(
             justification="the reason a reviewer can judge",
         )
     # The group's own floor answers first, for a hold too (which then also
-    # needs a Group Admin).
+    # needs a Team Admin).
     assert "role >= developer" in str(excinfo.value)
 
 
@@ -1756,7 +1756,7 @@ async def test_an_archived_projects_finding_request_is_only_rejected(
 async def test_hold_and_retirement_writes_hide_the_state_from_strangers(
     db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, write: str, state: str
 ) -> None:
-    """A Group Admin hears the 409 (or the per-hold 409 row); a stranger the
+    """A Team Admin hears the 409 (or the per-hold 409 row); a stranger the
     hidden project's 404, a developer of the group 403."""
     from datetime import UTC, datetime
 
@@ -1969,7 +1969,7 @@ async def test_a_secondary_gate_s_hold_release_hides_the_state_from_strangers(
         await attempt(actors["stranger"])
     with pytest.raises(errors.RoleInsufficient):
         await attempt(actors["developer"])
-    # Its run names no designation, so a Group Admin hears the designator
+    # Its run names no designation, so a Team Admin hears the designator
     # first (403); a super admin reaches the state.
     [row] = await attempt(actors["admin"])
     assert (row.status_code, row.error) == (403, "designator_unknown")

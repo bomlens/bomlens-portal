@@ -8,11 +8,11 @@ path (``run_ingest``) with the recorded grype output of
 committed rows through a session that did not write them.
 
 The lifecycle test walks the plan's sequence (rule 5): the portal scans the
-project, so SARIF uploads are secondary (A); a Group Admin pins SARIF (B);
+project, so SARIF uploads are secondary (A); a Team Admin pins SARIF (B);
 then the portal's own scan again (A); then SARIF again (B). Each step checks
 the states, where the SLA starts, and the audit rows.
 
-Once judging starts the source in effect is recorded, and only a Group Admin
+Once judging starts the source in effect is recorded, and only a Team Admin
 moves it: the later-scan, SBOM and deletion tests hold that (security review).
 Notifications are recorded, not queued, by the ``notified`` fixture.
 """
@@ -555,7 +555,7 @@ async def test_switching_back_and_forth(
     assert {(a.request_id, a.ip, a.user_agent) for a in [switch_row, *finding_rows]} == {
         (listener.request_id, listener.ip, listener.user_agent)
     }
-    # Decision 8: the group admins are told, once each.
+    # Decision 8: the team admins are told, once each.
     assert [(n["user_id"], n["in_app_message_key"]) for n in notified] == [
         (str(admin.id), MESSAGE_KEY_TO_UPLOAD)
     ]
@@ -869,7 +869,7 @@ async def test_a_switch_waits_for_the_judgment_lock(
 
 
 # ---------------------------------------------------------------------------
-# Once judging starts, only a Group Admin moves the source (decision 1)
+# Once judging starts, only a Team Admin moves the source (decision 1)
 # ---------------------------------------------------------------------------
 
 
@@ -1241,7 +1241,7 @@ async def test_the_group_admins_are_told_of_each_change_in_effect(
     await put(client, admin, project.id, "sarif_upload", reason="another")
     assert notified == []
     await portal_scanned(db_factory, project)
-    # The super admin changes it; the group admins are told, not the actor's role.
+    # The super admin changes it; the team admins are told, not the actor's role.
     response = await put(client, world.people["super_admin"], project.id, "self_scan")
     assert response.status_code == 200
     assert [
@@ -1280,7 +1280,7 @@ async def test_a_failing_admin_lookup_leaves_the_change(
     monkeypatch: pytest.MonkeyPatch,
     notified: list[dict[str, Any]],
 ) -> None:
-    """Security re-review: the lookup of the group admins runs after the
+    """Security re-review: the lookup of the team admins runs after the
     commit too, so a database error there is logged, not a 500."""
     from sqlalchemy.exc import OperationalError
 

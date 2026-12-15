@@ -11,16 +11,16 @@ findings get no state (R14) and the findings list folds them away.
 The rule, in one place and in SQL so every reader applies the same one:
 
 * ``project_security_check_settings.baseline_source`` when it is recorded:
-  pinned by a Group Admin (``baseline_source_origin = 'pinned'``), or the
+  pinned by a Team Admin (``baseline_source_origin = 'pinned'``), or the
   automatic rule's answer recorded when the gate's judging started (R1 flag,
-  :func:`freeze_automatic`) or when a Group Admin went back to the rule after
+  :func:`freeze_automatic`) or when a Team Admin went back to the rule after
   that (``'automatic'``);
 * otherwise, before the gate is judged, the automatic rule: ``self_scan`` once
   the project has a record of the portal's own scan of that gate or a
   succeeded scan of its kind, however old (D1-3, revision 2), and
   ``sarif_upload`` before that.
 
-Once recorded, only a Group Admin changes it: a later scan, SBOM ingest,
+Once recorded, only a Team Admin changes it: a later scan, SBOM ingest,
 deletion or retention leaves the source in effect alone, so someone who can
 only run scans cannot make the gate's uploads secondary.
 
@@ -33,7 +33,7 @@ starts at the switch. When it becomes ``self_scan`` nothing is rewritten: the
 SARIF findings keep whatever state they had, and from then on no run, sweep
 or alert touches them. The portal's own findings
 (``vulnerability_findings``) have their own workflow until stage 2b and are
-not touched either way. The group admins get an in-app notification of every
+not touched either way. The team admins get an in-app notification of every
 change of the source in effect.
 """
 
@@ -99,7 +99,7 @@ PackageCheckType = Literal["sca", "container"]
 AUDIT_REASON_SWITCHED = "security_check_baseline_source_switched"
 AUDIT_REASON_FINDING = "security_finding_source_switched"
 
-#: In-app notification of the group admins when the source in effect changes,
+#: In-app notification of the team admins when the source in effect changes,
 #: one message per new source so the reader's language names it.
 MESSAGE_KEY_TO_UPLOAD = "security_check_baseline_source_upload"
 MESSAGE_KEY_TO_SELF_SCAN = "security_check_baseline_source_self_scan"
@@ -463,7 +463,7 @@ async def set_source(
 ) -> BaselineSourceChange:
     """Pin the gate's baseline source, or go back to the automatic rule.
 
-    The caller authorized the project (group admin). Takes the gate's judgment
+    The caller authorized the project (team admin). Takes the gate's judgment
     lock first, as the ingest does, then the project and setting rows.
     Going back to the rule on a judged gate records the rule's answer now
     (``origin`` ``automatic``), so the source stays put until the next change.
@@ -638,7 +638,7 @@ def _recorded_text(project_name: str, check_type: str) -> tuple[str, str]:
         f"SARIF uploads are the secondary source: {project_name}",
         f"SARIF uploads of {check_type} in {project_name} are now the secondary "
         "source because the portal scans this project. Their findings get no "
-        "state and no alerts. A Group Admin can make the uploads the baseline.",
+        "state and no alerts. A Team Admin can make the uploads the baseline.",
     )
 
 
@@ -686,7 +686,7 @@ def _queue(
 async def notify_admins(
     session: AsyncSession, project: Project, check_type: str, source: str
 ) -> int:
-    """Queue an in-app notification of the new source for each group admin
+    """Queue an in-app notification of the new source for each team admin
     of the project. Best effort, after the commit: any failure, of the
     admins query or of the broker, is logged and leaves the change in place.
     Returns how many were queued."""
@@ -714,7 +714,7 @@ async def notify_admins(
 
 def notify_recorded_self_scan(project_id: uuid.UUID, check_type: str) -> int:
     """The first judgment of the gate recorded the portal's own scan as its
-    baseline (:func:`freeze_automatic`): tell the group admins, who did not
+    baseline (:func:`freeze_automatic`): tell the team admins, who did not
     choose it. Called by the workers after their transaction commits, on a
     session of its own. Best effort: any failure is logged. Returns how many
     were queued."""

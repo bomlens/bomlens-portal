@@ -7,7 +7,7 @@ the same answer (plan, "적용 상태 어휘").
 
 Applicability, per check type:
 
-* ``not_applicable``: a group admin declared it so, with a reason.
+* ``not_applicable``: a team admin declared it so, with a reason.
 * ``failed``: the newest attempt failed and nothing succeeded after it. For an
   upload that is a run that failed processing, or whose tool reported
   ``executionSuccessful=false``. For the portal's own scans the failure is read

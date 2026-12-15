@@ -226,7 +226,7 @@ _SCAN_TARGET_COLUMNS = frozenset({"scan_target", "scan_target_raw"})
 # ``security_check_units`` and ``security_finding_targets`` (0105) are
 # judgment bookkeeping: every baseline run moves a unit's current run and
 # rewrites the targets of every finding it saw. The run row and the explicit
-# judgment audit rows record what happened; a Group Admin retiring a unit is
+# judgment audit rows record what happened; a Team Admin retiring a unit is
 # audited explicitly by that endpoint. Holds, exceptions and judgment states
 # are few and each change is a decision, so they stay audited automatically.
 _NON_AUDITED_TABLES = frozenset(

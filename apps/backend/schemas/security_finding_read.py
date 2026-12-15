@@ -162,7 +162,7 @@ class SecurityFindingItem(BaseModel):
     reopened_count: int
     seen_run_count: int
     held: bool = Field(
-        description="A resolution of it waits for a Group Admin in at least one scan target."
+        description="A resolution of it waits for a Team Admin in at least one scan target."
     )
     hold_reasons: list[HoldReason]
     no_longer_detected: bool | None = Field(
@@ -215,7 +215,7 @@ class BaselineSourceSummary(BaseModel):
         )
     )
     configured_source: BaselineSourceValue | None = Field(
-        description="What a Group Admin pinned. Null: the automatic rule decides."
+        description="What a Team Admin pinned. Null: the automatic rule decides."
     )
     secondary_total: int = Field(
         description="Findings of the check folded away as secondary, whatever the filters."

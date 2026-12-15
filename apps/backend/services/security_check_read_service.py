@@ -239,7 +239,7 @@ async def _baseline_counts(
     )
     listed = list(rows.mappings())
     # The verdict unit row of each listed target, when the findings workflow
-    # made one: its id lets a Group Admin retire a target that has neither
+    # made one: its id lets a Team Admin retire a target that has neither
     # findings nor holds, and its retirement says it is retired already.
     # Only the listed targets are read (at most BASELINE_UNIT_LIMIT per
     # check), not every unit of the project. The tool family is matched here,

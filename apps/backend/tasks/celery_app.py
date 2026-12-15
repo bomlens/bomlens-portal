@@ -198,7 +198,7 @@ _TASK_INCLUDES = [
     # and the beat that sends lost runs again and removes leftover files.
     "tasks.security_check_ingest",
     "tasks.security_check_reclaim",
-    # Retention (same queue, it removes files) and the warnings to group admins.
+    # Retention (same queue, it removes files) and the warnings to team admins.
     "tasks.security_check_retention",
     "tasks.security_check_alerts",
     # Stage 2a: retire verdict units without a baseline run (R2).
@@ -592,7 +592,7 @@ def _base_beat_schedule() -> dict[str, dict[str, object]]:
             "options": {"expires": 24 * 3600},
         },
         # security_check: baseline keys about to stop working and unstable
-        # scan_target values, to the project's group admins.
+        # scan_target values, to the project's team admins.
         "security-check-alerts-daily": {
             "task": "trustedoss.security_check_alerts",
             "schedule": crontab(hour=3, minute=10),

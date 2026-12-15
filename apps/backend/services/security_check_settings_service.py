@@ -2,7 +2,7 @@
 # Copyright 2026 BomLens Portal contributors
 """Declaring a security check not applicable to a project, and withdrawing it.
 
-Callers authorize the project first (group admin). The row is kept when a
+Callers authorize the project first (team admin). The row is kept when a
 declaration is withdrawn (the app role has no DELETE), with the reason of the
 withdrawal, and every write goes through the ORM so the audit listener
 records who changed it and why.

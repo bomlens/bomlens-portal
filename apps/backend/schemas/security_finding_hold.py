@@ -4,7 +4,7 @@
 
 A hold is a batch of resolutions one baseline run would have made in one
 verdict unit (tool family and scan target), kept for a person. The list reads
-them per check; a Group Admin releases (the resolutions are recorded) or
+them per check; a Team Admin releases (the resolutions are recorded) or
 dismisses (the findings stay open) them, a batch at a time with per-hold
 results in request order, as the finding bulk endpoints answer. Retiring a scan
 target stops it from keeping findings open without resolving anything.
@@ -219,7 +219,7 @@ class ScanTargetRetirementResult(BaseModel):
     findings_held: int = Field(
         description=(
             "Findings only these targets still showed, now held (`unit_retired`) for a "
-            "Group Admin instead of resolved."
+            "Team Admin instead of resolved."
         )
     )
 

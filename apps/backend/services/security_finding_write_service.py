@@ -11,7 +11,7 @@ order of the answers, the locks and the writes.
 Answer order, the same for every route here and the order of 2a-07 and 2a-08:
 ``SECURITY_FINDING_STATES_ENABLED`` off (404) before anything is read; the
 project not visible (404) or a role below developer (403); the finding not in
-the project (404); a target that needs a Group Admin (403); and only then the
+the project (404); a target that needs a Team Admin (403); and only then the
 state: an archived project (409), ``expected_status`` that no longer holds
 (409), a finding without a status (409), a gate whose uploads are the
 secondary source (409, unit 2a-10), the transition itself (422).

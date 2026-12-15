@@ -470,7 +470,7 @@ class _HoldSubject(_Subject):
     def check_request_grade(
         self, actor: CurrentUser, scope: SubjectScope, target_status: str
     ) -> None:
-        # Releasing a hold is a Group Admin's act (D2-11); asking for the
+        # Releasing a hold is a Team Admin's act (D2-11); asking for the
         # release to be agreed is held to the same bar.
         if not _has_team_admin(actor, scope.group_id):
             raise ApprovalForbidden("releasing a hold requires role >= team_admin")

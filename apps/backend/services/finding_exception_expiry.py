@@ -8,7 +8,7 @@ day has passed to ``expired`` and takes it off the findings that recorded it;
 a finding another exception still covers records that one instead
 (:func:`services.finding_exception_apply.recompute_pair`). The finding's own
 status was never changed by the exception, so it reads as that status again
-(N5), and the requester, the approver and the Group Admins are told.
+(N5), and the requester, the approver and the Team Admins are told.
 
 One transaction per exception, in the approval's lock order: the judgment
 lock of every pair it reaches, sorted, then its row ``FOR UPDATE``. A lock wait

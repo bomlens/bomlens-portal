@@ -4,7 +4,7 @@
 
 Ends approved finding exceptions whose last day has passed
 (:mod:`services.finding_exception_expiry`) and tells the requester, the
-approver and the Group Admins. On the security check queue: it writes the
+approver and the Team Admins. On the security check queue: it writes the
 finding layer under the same judgment lock as ingestion, and that queue's
 one-at-a-time worker never waits on itself for it. Does nothing while
 ``SECURITY_FINDING_STATES_ENABLED`` is off.

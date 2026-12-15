@@ -977,7 +977,7 @@ async def test_the_service_hides_before_the_grade(client, states_on) -> None:
 
 
 async def test_asking_to_suppress_a_security_finding_needs_the_grade(client, states_on) -> None:
-    """The same bar as the direct transition: ``suppressed`` is a Group Admin's,
+    """The same bar as the direct transition: ``suppressed`` is a Team Admin's,
     and since 2a-09 no gate allows it on the findings layer (an exception
     replaces it). The grade is answered first."""
     scene = await _seed(client, policy=["suppressed"])

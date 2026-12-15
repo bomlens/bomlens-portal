@@ -47,7 +47,7 @@ class GroupRoleInsufficient(SecurityCheckProblem):
 
 
 class ExceptionWideScopeForbidden(SecurityCheckProblem):
-    """A scope wider than one finding is asked for by a Group Admin (D2-5)."""
+    """A scope wider than one finding is asked for by a Team Admin (D2-5)."""
 
     status_code = 403
     title = "Insufficient Role"
@@ -55,13 +55,13 @@ class ExceptionWideScopeForbidden(SecurityCheckProblem):
 
     def __init__(self) -> None:
         super().__init__(
-            "an exception wider than one finding is asked for by a Group Admin",
+            "an exception wider than one finding is asked for by a Team Admin",
             extensions={"reason": "wide_scope_needs_group_admin"},
         )
 
 
 class ExceptionRevokeForbidden(SecurityCheckProblem):
-    """Only a Group Admin of the exception's group, or the person who asked for
+    """Only a Team Admin of the exception's group, or the person who asked for
     it, revokes it."""
 
     status_code = 403

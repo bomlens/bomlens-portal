@@ -395,7 +395,7 @@ async def seed_project_checks(
     """Give ``project`` the runs, declarations and evidence key of ``plan``.
 
     ``actor_user_id`` uploads the JWT runs and makes the declarations; it must
-    be a member of the project's group (group admin for the evidence key).
+    be a member of the project's group (team admin for the evidence key).
     Raises ``RuntimeError`` when a run does not end as the plan says.
     """
     from services.security_check_access import Uploader, uploader_for_key

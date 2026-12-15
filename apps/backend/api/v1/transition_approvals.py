@@ -211,7 +211,7 @@ def _json(model: TransitionApprovalOut | TransitionApprovalListOut, code: int) -
         403: {
             "description": (
                 "Caller may not make this change even with approval (a hold "
-                "release needs a Group Admin)."
+                "release needs a Team Admin)."
             )
         },
         404: {

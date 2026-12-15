@@ -164,7 +164,7 @@ HOLD_STATUS_VALUES: tuple[str, ...] = ("open", "released", "dismissed")
 
 #: How a verdict unit was retired (``security_check_units.retired_kind``):
 #: by the daily sweep after ``SECURITY_CHECK_TARGET_RETIRE_DAYS`` without a
-#: baseline run, or by a Group Admin.
+#: baseline run, or by a Team Admin.
 UNIT_RETIRED_KIND_VALUES: tuple[str, ...] = ("auto", "manual")
 
 #: What an exception covers (``finding_exceptions.scope_kind``).
@@ -203,8 +203,8 @@ EXCEPTION_SCOPE_PRIORITY: tuple[str, ...] = (
     "group_rule",
 )
 
-#: Scopes wider than one finding. Agreed between two Group Admins (D2-5): only
-#: a Group Admin may ask for one, and another Group Admin decides.
+#: Scopes wider than one finding. Agreed between two Team Admins (D2-5): only
+#: a Team Admin may ask for one, and another Team Admin decides.
 EXCEPTION_WIDE_SCOPES: tuple[str, ...] = ("project_rule", "path_pattern", "group_rule")
 
 #: The status a finding reads as while an approved exception covers it and

@@ -8,7 +8,7 @@ is retired: the unit row records it (``retired_kind = 'auto'``), and the
 findings only that unit still shows are held for a person
 (``held(unit_retired)``) instead of being resolved. Retention follows the
 stored retirement. A later baseline run brings the unit back (the ingest
-path). Nothing here records a resolution. A Group Admin retires a unit
+path). Nothing here records a resolution. A Team Admin retires a unit
 directly through ``POST .../security-checks/{check_type}/targets/retire``,
 which calls :func:`retire_units` with ``kind = 'manual'`` and a reason.
 

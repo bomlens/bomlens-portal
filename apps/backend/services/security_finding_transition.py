@@ -4,7 +4,7 @@
 
 Stage 2a, unit 2a-09. The findings layer reuses the SCA status workflow
 instead of keeping a second one (decision D2-2, plan revision 1 R11): the
-transition matrix, the targets that need a Group Admin and the targets that
+transition matrix, the targets that need a Team Admin and the targets that
 need a substantive justification are the ones in
 :mod:`services.vulnerability_service`, imported, not copied. What this module
 adds is only what is different on the findings layer:
@@ -80,7 +80,7 @@ class TransitionInvalid(TransitionRefused):
 
 
 class TransitionGradeTooLow(TransitionRefused):
-    """The move needs a Group Admin (403)."""
+    """The move needs a Team Admin (403)."""
 
     code = "forbidden"
 

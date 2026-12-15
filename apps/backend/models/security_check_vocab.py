@@ -58,7 +58,7 @@ BASELINE_SOURCE_CHECK_TYPES: tuple[str, ...] = ("sca", "container")
 #: 0107): the run sources. NULL means the automatic rule of contract 10.
 BASELINE_SOURCE_VALUES: tuple[str, ...] = RUN_SOURCE_VALUES
 #: Who decided a recorded baseline source: the automatic rule when the gate's
-#: judging started, or a Group Admin.
+#: judging started, or a Team Admin.
 BASELINE_SOURCE_ORIGIN_AUTOMATIC = "automatic"
 BASELINE_SOURCE_ORIGIN_PINNED = "pinned"
 BASELINE_SOURCE_ORIGIN_VALUES: tuple[str, ...] = (

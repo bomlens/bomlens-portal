@@ -291,13 +291,13 @@ class BaselineSourceRead(BaseModel):
         )
     )
     configured_source: BaselineSource | None = Field(
-        description="What a Group Admin pinned. Null: the automatic rule decided."
+        description="What a Team Admin pinned. Null: the automatic rule decided."
     )
     origin: BaselineSourceOrigin | None = Field(
         description=(
-            "Who decided the source in effect. `pinned`: a Group Admin. `automatic`: "
+            "Who decided the source in effect. `pinned`: a Team Admin. `automatic`: "
             "the automatic rule, recorded when the check's judging started or when a "
-            "Group Admin went back to the rule after that; it stays until the next "
+            "Team Admin went back to the rule after that; it stays until the next "
             "change. Null: the check is not judged yet and the automatic rule decides "
             "on every read."
         )
@@ -313,7 +313,7 @@ class BaselineSourceRead(BaseModel):
     )
     reason: str | None = Field(
         description=(
-            "Of the last change by a Group Admin. Null when none, or when the source "
+            "Of the last change by a Team Admin. Null when none, or when the source "
             "was recorded as the check's judging started."
         )
     )
