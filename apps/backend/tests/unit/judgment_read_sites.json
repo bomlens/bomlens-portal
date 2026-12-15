@@ -24,56 +24,12 @@
       "read_modes": []
     },
     {
-      "module": "services/action_queue_service.py",
-      "reason": "Action queue counts and lists open findings by status.",
-      "reads_security_findings_in_2b": true,
-      "pr_gate_path": false,
-      "reads_active_exception_id": false,
-      "unit": "2b-05a",
-      "read_modes": [
-        "current"
-      ]
-    },
-    {
-      "module": "services/dashboard_trends_service.py",
-      "reason": "Open-finding trend series filters on status.",
-      "reads_security_findings_in_2b": true,
-      "pr_gate_path": false,
-      "reads_active_exception_id": false,
-      "unit": "2b-05a",
-      "read_modes": [
-        "scan_pinned"
-      ]
-    },
-    {
       "module": "services/inventory_service.py",
       "reason": "Inventory rows show each finding's status.",
       "reads_security_findings_in_2b": true,
       "pr_gate_path": false,
       "reads_active_exception_id": false,
       "unit": "2b-05b",
-      "read_modes": [
-        "current"
-      ]
-    },
-    {
-      "module": "services/iso18974_evidence_service.py",
-      "reason": "ISO/IEC 18974 evidence uses the latest analyzed_at per project as the last review date.",
-      "reads_security_findings_in_2b": true,
-      "pr_gate_path": false,
-      "reads_active_exception_id": false,
-      "unit": "2b-05a",
-      "read_modes": [
-        "current"
-      ]
-    },
-    {
-      "module": "services/metrics_service.py",
-      "reason": "Metrics endpoint counts open findings by severity, filtered on status.",
-      "reads_security_findings_in_2b": true,
-      "pr_gate_path": false,
-      "reads_active_exception_id": false,
-      "unit": "2b-05a",
       "read_modes": [
         "current"
       ]
@@ -134,17 +90,6 @@
       "unit": "2b-05b",
       "read_modes": [
         "current"
-      ]
-    },
-    {
-      "module": "services/security_check_self_scan.py",
-      "reason": "Self-scan run record stores open finding counts filtered by status.",
-      "reads_security_findings_in_2b": true,
-      "pr_gate_path": false,
-      "reads_active_exception_id": false,
-      "unit": "2b-05a",
-      "read_modes": [
-        "scan_pinned"
       ]
     },
     {

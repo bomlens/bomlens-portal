@@ -190,6 +190,26 @@ def test_scan_kind_mapping(m: ModuleType) -> None:
     assert set(CHECK_TYPE_BY_SCAN_KIND.values()) == set(vocab.PACKAGE_CHECK_TYPES)
 
 
+def test_the_accessor_reads_the_same_mapping_as_the_triggers() -> None:
+    """The accessor's reads take the gate from an inline ``CASE`` rather than
+    the SQL function (which cannot be inlined); the ``CASE`` is built from the
+    mapping the function is checked against above. The live comparison is in
+    ``tests/integration/test_sca_verdict_accessor.py``."""
+    from sqlalchemy import literal_column
+    from sqlalchemy.dialects import postgresql
+
+    from services import sca_verdict
+
+    sql = str(
+        sca_verdict.scan_gate(literal_column("k")).compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+    whens = dict(re.findall(r"WHEN \(CAST\(k AS TEXT\) = '([a-z_]+)'\) THEN '([a-z_]+)'", sql))
+    assert whens == CHECK_TYPE_BY_SCAN_KIND
+    assert "ELSE" not in sql
+
+
 # ---------------------------------------------------------------------------
 # The write ban function names the moved columns (plan 4.3)
 # ---------------------------------------------------------------------------

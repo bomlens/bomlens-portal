@@ -72,6 +72,8 @@ from typing import Any, NamedTuple
 import structlog
 from sqlalchemy import Select, String, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
+from sqlalchemy.sql.selectable import Subquery
 
 from core.security import CurrentUser
 from models import (
@@ -86,6 +88,7 @@ from models import (
     VulnerabilityFinding,
 )
 from models.license_policy import LicensePolicy
+from models.security_finding_vocab import VERDICT_READ_CURRENT, VERDICT_READ_SCAN_PINNED
 from schemas.action_queue import (
     ActionQueue,
     GateBlockedProject,
@@ -100,13 +103,13 @@ from services.dashboard_service import (
 from services.license_policy_service import get_effective_policy
 from services.malicious import malicious_catalog
 from services.policy_gate import (
-    _CLOSED_FINDING_STATUSES,
     _active_malicious_waivers,
     _categorize_license_rows,
     _resolve_epss_threshold,
     load_flagged_purls_batch,
     load_scan_license_rows_batch,
 )
+from services.sca_verdict import package_open_condition, verdict_select
 
 logger = structlog.get_logger("action_queue.service")
 
@@ -127,6 +130,26 @@ KEV_DUE_SOON_DAYS = 7
 BUCKET_LIMIT = 10
 
 
+def _scan_verdicts(verdicts: Select[Any], scan_ids: list[uuid.UUID]) -> Subquery:
+    """Every finding of ``scan_ids`` with its verdict, and the columns the
+    queue groups and joins by.
+
+    ``verdicts`` is the accessor's statement (``sca_verdict.verdict_select``)
+    in the read mode the caller names. The queue builds on it instead of
+    joining the accessor's view to ``vulnerability_findings``, so a portfolio
+    read passes over the findings once: over 200 scans of 1,000 findings each
+    the view join took about twice as long (unit 2b-05a measurement).
+    """
+    return (
+        verdicts.add_columns(
+            VulnerabilityFinding.vulnerability_id.label("vulnerability_id"),
+            Scan.project_id.label("project_id"),
+        )
+        .where(VulnerabilityFinding.scan_id.in_(scan_ids))
+        .subquery("queue_verdicts")
+    )
+
+
 async def _gate_input_counts(
     session: AsyncSession,
     *,
@@ -135,27 +158,30 @@ async def _gate_input_counts(
     """Open critical findings and forbidden-licence components, per scan.
 
     Two grouped queries for the whole portfolio, mirroring what
-    ``policy_gate`` computes per project. ``_CLOSED_FINDING_STATUSES`` is
-    imported from that module rather than restated, so a change to what counts
-    as closed cannot land on one side only.
+    ``policy_gate`` computes per project. "Open" is the verdict accessor's
+    (``services.sca_verdict``), read ``scan_pinned`` as the build gate reads
+    it: this bucket lists the builds the gate blocks, and the gate answers for
+    one scan, so a finding the default branch resolved automatically still
+    blocks the branch scan that has it. The accessor's open set is the
+    complement of the gate's ``_CLOSED_FINDING_STATUSES``
+    (``tests/unit/test_sca_verdict_contract.py``), so what counts as closed
+    cannot change on one side only.
     """
     if not scan_ids:
         return {}, {}
+
+    verdict = _scan_verdicts(verdict_select(VERDICT_READ_SCAN_PINNED), scan_ids)
 
     # Severity lives on the vulnerability, not the finding — the same join
     # `policy_gate._critical_reachability_counts` makes. Reading a `severity`
     # column off the finding would silently count nothing.
     critical_stmt = (
-        select(VulnerabilityFinding.scan_id, func.count())
-        .select_from(VulnerabilityFinding)
-        .join(
-            Vulnerability,
-            Vulnerability.id == VulnerabilityFinding.vulnerability_id,
-        )
-        .where(VulnerabilityFinding.scan_id.in_(scan_ids))
+        select(verdict.c.scan_id, func.count())
+        .select_from(verdict)
+        .join(Vulnerability, Vulnerability.id == verdict.c.vulnerability_id)
         .where(cast(Vulnerability.severity, String) == "critical")
-        .where(cast(VulnerabilityFinding.status, String).notin_(_CLOSED_FINDING_STATUSES))
-        .group_by(VulnerabilityFinding.scan_id)
+        .where(package_open_condition(verdict))
+        .group_by(verdict.c.scan_id)
     )
     critical = {
         row[0]: int(row[1]) for row in (await session.execute(critical_stmt)).all()
@@ -237,17 +263,15 @@ async def _epss_counts(
     if threshold is None or not scan_ids:
         return {}
 
+    # Read as the gate reads it, for the reason ``_gate_input_counts`` gives.
+    verdict = _scan_verdicts(verdict_select(VERDICT_READ_SCAN_PINNED), scan_ids)
     stmt = (
-        select(VulnerabilityFinding.scan_id, func.count())
-        .select_from(VulnerabilityFinding)
-        .join(
-            Vulnerability,
-            Vulnerability.id == VulnerabilityFinding.vulnerability_id,
-        )
-        .where(VulnerabilityFinding.scan_id.in_(scan_ids))
+        select(verdict.c.scan_id, func.count())
+        .select_from(verdict)
+        .join(Vulnerability, Vulnerability.id == verdict.c.vulnerability_id)
         .where(Vulnerability.epss_score >= threshold)
-        .where(cast(VulnerabilityFinding.status, String).notin_(_CLOSED_FINDING_STATUSES))
-        .group_by(VulnerabilityFinding.scan_id)
+        .where(package_open_condition(verdict))
+        .group_by(verdict.c.scan_id)
     )
     return {row[0]: int(row[1]) for row in (await session.execute(stmt)).all()}
 
@@ -521,39 +545,48 @@ class KevFindingCounts(NamedTuple):
     due_soon: int
 
 
-def _open_kev_findings(scan_ids: list[uuid.UUID], *, today: date) -> Select[Any]:
+def _open_kev_findings(
+    scan_ids: list[uuid.UUID], *, today: date
+) -> tuple[Select[Any], Subquery]:
     """The open KEV findings that count as due: past, or within the window.
 
     One definition for both readers below, so "a KEV finding the queue counts"
     and "a KEV finding that puts a project on the ``kev_due`` list" cannot
-    drift apart. The caller adds its own columns.
+    drift apart. The caller adds its own columns, from the statement or from
+    the findings subquery returned beside it.
+
+    A deadline is work owed now, so "open" is the verdict accessor's
+    ``current`` reading: a finding the default branch resolved is not due.
     """
     # `kev` / `kev_due_date` live on the vulnerability, alongside `severity` —
     # the finding row carries triage state, not the CVE's own attributes.
-    return (
+    verdict = _scan_verdicts(verdict_select(VERDICT_READ_CURRENT), scan_ids)
+    stmt = (
         select()
-        .select_from(VulnerabilityFinding)
-        .join(
-            Vulnerability,
-            Vulnerability.id == VulnerabilityFinding.vulnerability_id,
-        )
-        .where(VulnerabilityFinding.scan_id.in_(scan_ids))
-        .where(*open_kev_due_predicates(today=today))
+        .select_from(verdict)
+        .join(Vulnerability, Vulnerability.id == verdict.c.vulnerability_id)
+        .where(*open_kev_due_predicates(today=today, open_finding=package_open_condition(verdict)))
     )
+    return stmt, verdict
 
 
-def open_kev_due_predicates(*, today: date) -> tuple[Any, ...]:
+def open_kev_due_predicates(
+    *, today: date, open_finding: ColumnElement[bool]
+) -> tuple[Any, ...]:
     """What makes a finding an open KEV finding that counts as due.
 
     Over ``vulnerability_findings`` joined to ``vulnerabilities``. Shared with
     the project findings list's ``kev_due`` filter, so the count on a
-    project's Overview tab opens exactly the rows it counts.
+    project's Overview tab opens exactly the rows it counts. ``open_finding``
+    is the caller's "this finding is open": the accessor's open condition
+    here; the findings list passes its own until it reads through the
+    accessor (unit 2b-08a), and the two agree on every pair not cut over.
     """
     return (
         Vulnerability.kev.is_(True),
         Vulnerability.kev_due_date.is_not(None),
         Vulnerability.kev_due_date <= today + timedelta(days=KEV_DUE_SOON_DAYS),
-        cast(VulnerabilityFinding.status, String).notin_(_CLOSED_FINDING_STATUSES),
+        open_finding,
     )
 
 
@@ -577,13 +610,8 @@ async def _kev_sla(
         return KevFindingCounts(overdue=0, due_soon=0)
 
     overdue_case = func.count().filter(Vulnerability.kev_due_date < today)
-    row = (
-        await session.execute(
-            _open_kev_findings(scan_ids, today=today).add_columns(
-                overdue_case, func.count()
-            )
-        )
-    ).one()
+    stmt, _ = _open_kev_findings(scan_ids, today=today)
+    row = (await session.execute(stmt.add_columns(overdue_case, func.count()))).one()
     overdue = int(row[0])
     return KevFindingCounts(overdue=overdue, due_soon=int(row[1]) - overdue)
 
@@ -602,12 +630,10 @@ async def _kev_due_projects(
     """
     if not scan_ids:
         return {}
-    stmt = (
-        _open_kev_findings(scan_ids, today=today)
-        .join(Scan, Scan.id == VulnerabilityFinding.scan_id)
-        .add_columns(Scan.project_id, func.min(Vulnerability.kev_due_date))
-        .group_by(Scan.project_id)
-    )
+    open_kev, verdict = _open_kev_findings(scan_ids, today=today)
+    stmt = open_kev.add_columns(
+        verdict.c.project_id, func.min(Vulnerability.kev_due_date)
+    ).group_by(verdict.c.project_id)
     return {
         project_id: earliest
         for project_id, earliest in (await session.execute(stmt)).all()

@@ -57,9 +57,10 @@ from models import (
     VulnerabilityFinding,
 )
 from models.scan import SCAN_STATUS_VALUES, VULN_SEVERITY_VALUES
+from models.security_finding_vocab import VERDICT_READ_CURRENT
 from models.task_run import TaskRun
 from services import scan_outcome
-from services.policy_gate import _CLOSED_FINDING_STATUSES
+from services.sca_verdict import package_open_condition, verdict_select
 from services.trivy_health_service import get_trivy_db_status_cached
 
 log = structlog.get_logger("services.metrics")
@@ -387,6 +388,15 @@ async def render_metrics(session: AsyncSession) -> str:
             scans_by_status[status] = int(count)
 
     open_by_severity = {severity: 0 for severity in VULN_SEVERITY_VALUES}
+    # Open now, as the verdict accessor reads it (``current``): a finding the
+    # default branch resolved is no longer work, whichever scan still has it.
+    # Built on the accessor's own statement rather than joined to its view, so
+    # the whole-table count reads ``vulnerability_findings`` once.
+    verdict = (
+        verdict_select(VERDICT_READ_CURRENT)
+        .add_columns(VulnerabilityFinding.vulnerability_id.label("vulnerability_id"))
+        .subquery("open_finding_verdicts")
+    )
     for severity, count in (
         await session.execute(
             # Severity lives on the CVE rather than on the finding, so this
@@ -394,11 +404,8 @@ async def render_metrics(session: AsyncSession) -> str:
             # findings and not CVEs is deliberate: one CVE in forty projects
             # is forty pieces of work.
             select(Vulnerability.severity, func.count())
-            .join(
-                VulnerabilityFinding,
-                VulnerabilityFinding.vulnerability_id == Vulnerability.id,
-            )
-            .where(VulnerabilityFinding.status.notin_(tuple(_CLOSED_FINDING_STATUSES)))
+            .join(verdict, verdict.c.vulnerability_id == Vulnerability.id)
+            .where(package_open_condition(verdict))
             .group_by(Vulnerability.severity)
         )
     ).all():

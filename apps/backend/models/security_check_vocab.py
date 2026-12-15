@@ -54,6 +54,16 @@ RUN_SOURCE_VALUES: tuple[str, ...] = ("sarif_upload", "self_scan")
 #: them together.
 BASELINE_SOURCE_CHECK_TYPES: tuple[str, ...] = ("sca", "container")
 
+#: The gate a portal scan of each kind reports to: source and SBOM scans to
+#: ``sca``, container scans to ``container``. Migration 0110's
+#: ``security_check_type_of_scan_kind`` holds the same mapping in SQL
+#: (``tests/unit/test_sca_verdict_schema_contract.py``).
+CHECK_TYPE_BY_SCAN_KIND: dict[str, str] = {
+    "source": "sca",
+    "sbom": "sca",
+    "container": "container",
+}
+
 #: What ``project_security_check_settings.baseline_source`` may name (migration
 #: 0107): the run sources. NULL means the automatic rule of contract 10.
 BASELINE_SOURCE_VALUES: tuple[str, ...] = RUN_SOURCE_VALUES
@@ -196,6 +206,7 @@ __all__ = [
     "BASELINE_KEY_KIND_VALUES",
     "BASELINE_KEY_REVOKE_REASON_VALUES",
     "BASELINE_SOURCE_CHECK_TYPES",
+    "CHECK_TYPE_BY_SCAN_KIND",
     "BASELINE_SOURCE_ORIGIN_AUTOMATIC",
     "BASELINE_SOURCE_ORIGIN_PINNED",
     "BASELINE_SOURCE_ORIGIN_VALUES",

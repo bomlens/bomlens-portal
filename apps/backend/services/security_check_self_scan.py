@@ -9,6 +9,11 @@ stay in ``vulnerability_findings``, and the row is never baseline evidence.
 Failed and cancelled scans leave none.
 
 Writing the same scan twice is a no-op (partial unique index on ``scan_id``).
+
+"Open" is the verdict accessor's (``services.sca_verdict``), read
+``scan_pinned`` with the gate of the scan's kind: the record keeps that scan's
+counts, and the default branch resolving a finding automatically does not
+make a scan that still has it count less.
 """
 
 from __future__ import annotations
@@ -21,26 +26,23 @@ from sqlalchemy.orm import Session
 
 from models import Scan, SecurityCheckRun, Vulnerability, VulnerabilityFinding
 from models.scan import VULN_SEVERITY_VALUES
-from services.policy_gate import _CLOSED_FINDING_STATUSES
+from models.security_check_vocab import CHECK_TYPE_BY_SCAN_KIND
+from models.security_finding_vocab import VERDICT_READ_SCAN_PINNED
+from services.sca_verdict import open_condition, verdict_view
 
 #: Both the ``source`` of the row and its one ineligibility reason code.
 SELF_SCAN = "self_scan"
 
-CHECK_TYPE_BY_SCAN_KIND: dict[str, str] = {
-    "source": "sca",
-    "sbom": "sca",
-    "container": "container",
-}
-
-
 def _open_finding_counts(session: Session, scan: Scan) -> dict[str, int]:
+    verdict = verdict_view(VERDICT_READ_SCAN_PINNED)
     rows = session.execute(
         select(cast(Vulnerability.severity, String), func.count())
         .select_from(VulnerabilityFinding)
         .join(Vulnerability, Vulnerability.id == VulnerabilityFinding.vulnerability_id)
+        .join(verdict, verdict.c.vulnerability_finding_id == VulnerabilityFinding.id)
         .where(
             VulnerabilityFinding.scan_id == scan.id,
-            cast(VulnerabilityFinding.status, String).notin_(_CLOSED_FINDING_STATUSES),
+            open_condition(verdict, CHECK_TYPE_BY_SCAN_KIND[scan.kind]),
         )
         .group_by(Vulnerability.severity)
     ).all()

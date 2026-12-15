@@ -62,6 +62,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.security import CurrentUser
 from models import Project, Scan, VulnerabilityFinding
+from models.security_finding_vocab import VERDICT_READ_CURRENT
 from schemas.iso18974_evidence import (
     EvidenceLink,
     EvidenceNotice,
@@ -78,6 +79,7 @@ from schemas.iso18974_evidence import (
 from services.coverage_service import GateCoverage, ProjectCoverage, coverage_for_projects
 from services.dashboard_service import _accessible_project_ids
 from services.dashboard_service import _among as among
+from services.sca_verdict import verdict_view
 
 log = structlog.get_logger("iso18974_evidence.service")
 
@@ -237,7 +239,8 @@ async def load_facts(
         # lost: a superseded scan is reclaimed after a grace period, a
         # labelled scan is superseded only by a newer scan of the same label,
         # and triage verdicts (with their analyzed_at) are carried onto the
-        # newer scan's findings.
+        # newer scan's findings, or live on the finding itself once its pair
+        # is cut over, which the verdict accessor reads (``current``).
         current = and_(
             among(Scan.project_id, project_ids),
             cast(Scan.status, String) == "succeeded",
@@ -260,10 +263,12 @@ async def load_facts(
             scans[project_id] = (int(releases or 0), latest, rematched)
         # Through ix_vuln_findings_scan_id, for the current scans only.
         current_scans = select(Scan.id, Scan.project_id).where(current).subquery()
+        verdict = verdict_view(VERDICT_READ_CURRENT)
         findings = await session.execute(
-            select(current_scans.c.project_id, func.max(VulnerabilityFinding.analyzed_at))
+            select(current_scans.c.project_id, func.max(verdict.c.analyzed_at))
             .join(VulnerabilityFinding, VulnerabilityFinding.scan_id == current_scans.c.id)
-            .where(VulnerabilityFinding.analyzed_at.is_not(None))
+            .join(verdict, verdict.c.vulnerability_finding_id == VulnerabilityFinding.id)
+            .where(verdict.c.analyzed_at.is_not(None))
             .group_by(current_scans.c.project_id)
         )
         analyzed = {project_id: moment for project_id, moment in findings.all()}

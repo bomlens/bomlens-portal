@@ -17,6 +17,10 @@ happens to hold the same values still fails.
 The pattern is ``test_vuln_sla_sweep.test_status_vocabulary_mirrors_gate``;
 this file gathers every consumer in one place so adding one has an obvious
 home.
+
+A module that reads the SCA verdict through ``services.sca_verdict`` leaves
+the list: the accessor's open set is the complement of this one, which
+``tests/unit/test_sca_verdict_contract.py`` holds.
 """
 
 from __future__ import annotations
@@ -26,7 +30,6 @@ import pytest
 CONSUMERS = (
     "api.v1.policy_gate",
     "services.vulnerability_service",
-    "services.metrics_service",
     "services.remediation_service",
     "services.upgrade_cluster_service",
     "tasks.vuln_sla_sweep",
