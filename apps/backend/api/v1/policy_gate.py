@@ -721,13 +721,12 @@ async def post_pr_comment_endpoint(
 
     try:
         project = await _load_project_for_gate(session, scan_row.project_id, actor)
-    except ProjectNotFound:
-        # The same answer as a scan that does not exist. The project's own
-        # 404 would tell a caller outside the team that the scan exists and
-        # name the project it belongs to.
+    except ProjectError:
+        # Any refusal of the project (today only ProjectNotFound) gets the
+        # same answer as a scan that does not exist. The project's own
+        # problem would tell a caller outside the team that the scan exists
+        # and name the project it belongs to.
         return scan_not_found
-    except ProjectError as exc:
-        return _problem_for_project_error(request, exc)
 
     # Comment on the scan the caller named, when that scan actually carries a
     # verdict. CI posts this immediately after polling its own scan to

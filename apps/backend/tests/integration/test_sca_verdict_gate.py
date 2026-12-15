@@ -924,3 +924,57 @@ async def test_the_pinned_scan_404_is_for_members_only(world: World) -> None:
         )
     assert (member.status_code, member.json()["title"]) == (404, "Scan Snapshot Not Found")
     assert (stranger.status_code, stranger.json()["title"]) == (404, "Project Not Found")
+
+
+@pytest.mark.parametrize("error", ["ProjectForbidden", "ProjectSlugConflict"])
+async def test_any_project_refusal_on_the_comment_is_the_unknown_scan_404(
+    world: World, monkeypatch: pytest.MonkeyPatch, error: str
+) -> None:
+    """Only ProjectNotFound reaches the comment route today. A 403 or 409 a
+    later project check might raise would tell an outsider the scan exists,
+    so every project refusal answers as a scan that does not exist."""
+    from services import project_service
+
+    b = _branches(world)
+    refusal = getattr(project_service, error)
+
+    async def refuse(*_: Any, **__: Any) -> Project:
+        raise refusal("refused")
+
+    monkeypatch.setattr(gate_api, "_load_project_for_gate", refuse)
+    body = {"repo_full_name": "bomlens/portal", "pr_number": 12, "dry_run": True}
+    missing = uuid.uuid4()
+    async with _client() as client:
+        real = await client.post(
+            f"/v1/scans/{b.pr}/post-pr-comment", headers=_bearer(world.user), json=body
+        )
+        absent = await client.post(
+            f"/v1/scans/{missing}/post-pr-comment", headers=_bearer(world.user), json=body
+        )
+    assert real.status_code == 404, real.text
+    assert _shape(real, (b.pr,)) == _shape(absent, (missing,))
+    assert "refused" not in real.text
+
+
+def _compiled(statement: Any) -> str:
+    from sqlalchemy.dialects import postgresql
+
+    return str(statement.compile(dialect=postgresql.dialect()))
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        pytest.param(lambda: sca_verdict.verdict_select("scan_pinned"), id="verdict_select"),
+        pytest.param(lambda: select(policy_gate._gate_verdict()), id="gate_view"),
+        pytest.param(lambda: select(gate_api._scan_verdict()), id="comment_sarif_view"),
+    ],
+)
+def test_the_gate_reads_no_exception(build: Callable[[], Any]) -> None:
+    """D2b-13 on the SQL itself: what the gate path reads names neither the
+    applied exception column nor the exception table. The compiled text is
+    checked for the columns it does select, so an empty string cannot pass."""
+    sql = _compiled(build())
+    assert "vulnerability_finding_id" in sql and "verdict_status" in sql
+    assert "active_exception_id" not in sql
+    assert "finding_exceptions" not in sql
