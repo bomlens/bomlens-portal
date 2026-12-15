@@ -630,3 +630,19 @@
  * class cannot reach (`hover:bg-risk-low/20`). One mechanism, no second
  * vocabulary to remember.
  * ------------------------------------------------------------------------- */
+
+/* ---------------------------------------------------------------------------
+ * Table density (DA-1, design-system principle 12).
+ *
+ * The app shell writes the reader's choice on the root element
+ * (hooks/useTableDensity.ts). Rows drawn at `height: var(--table-row)`
+ * follow it, and cells of a plain <table> lose half their vertical padding
+ * in the compact step. Comfortable is the default and changes nothing.
+ * ------------------------------------------------------------------------- */
+:root[data-table-density="compact"] {
+  --table-row: 32px;
+}
+:root[data-table-density="compact"] table tbody td:not([colspan]) {
+  padding-top: 0.25rem;
+  padding-bottom: 0.25rem;
+}

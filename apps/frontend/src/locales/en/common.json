@@ -35,6 +35,17 @@
       "required_hint": "Always visible"
     }
   },
+  "filter_bar": {
+    "label": "Filters",
+    "view": "View",
+    "density": "Row height",
+    "density_compact": "Compact (32 px)",
+    "density_comfortable": "Comfortable (40 px)",
+    "columns": "Columns",
+    "applied": "Applied filters",
+    "remove": "Remove filter: {{filter}}",
+    "clear_all": "Clear all"
+  },
   "sort": {
     "aria_ascending": "sorted ascending — click to sort descending",
     "aria_descending": "sorted descending — click to clear sort",

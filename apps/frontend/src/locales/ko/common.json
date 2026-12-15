@@ -35,6 +35,17 @@
       "required_hint": "항상 표시"
     }
   },
+  "filter_bar": {
+    "label": "필터",
+    "view": "보기",
+    "density": "행 높이",
+    "density_compact": "촘촘함 (32 px)",
+    "density_comfortable": "보통 (40 px)",
+    "columns": "열",
+    "applied": "적용된 필터",
+    "remove": "필터 제거: {{filter}}",
+    "clear_all": "모두 지우기"
+  },
   "sort": {
     "aria_ascending": "오름차순 정렬됨 — 클릭하여 내림차순 정렬",
     "aria_descending": "내림차순 정렬됨 — 클릭하여 정렬 해제",
