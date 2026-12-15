@@ -49,13 +49,18 @@ which in ``scan_pinned`` mode is always. Neither ever evaluates to NULL.
 
 Write side
 ----------
-:func:`write_verdicts` takes the pair's judgment lock (bounded by
+:func:`locked_pair` takes the pair's judgment lock (bounded by
 ``lock_timeout``; a wait that runs out, or a deadlock, raises
 :class:`~services.security_check_project_errors.FindingBusy`, which the
-routes answer 503 with ``Retry-After``), reads the pair's cutover state again
-under it, and writes one layer: the snapshot rows of a pair not cut over, the
-identity rows of one that is. The cutover takes the same lock, so the two
-never interleave and there is no time when both layers take writes.
+routes answer 503 with ``Retry-After``) and reads the pair's cutover state,
+and the project's group and archive time, under it. The :class:`LockedPair`
+it yields loads the subjects, each under a row lock, on the layer that state names
+(the snapshot rows of a pair not cut over, the identity rows of one that is)
+and writes that layer only: a verdict (:meth:`LockedPair.write`) or the
+assignment, deadline, ticket and ticket check
+(:meth:`LockedPair.write_ownership`). The cutover takes the same lock, so the
+two never interleave and there is no time when both layers take writes.
+:func:`write_verdicts` is the all-or-nothing form for a list of snapshot rows.
 
 On the identity row (D2b-23) the current value a transition is checked from
 is ``coalesce(verdict_status, 'new')``, so a pull-request-only finding and an
@@ -71,10 +76,12 @@ listener's shape (the new ``status`` at the top of ``diff``), which the
 status history panel reads; ``security_findings`` is outside the listener,
 so its rows follow the stage 2a write service's shape (R13).
 
-Nothing calls the write side yet; unit 2b-08a moves the SCA API onto it.
-Authorization, an archived project, the grade a target needs and the
-justification a target needs are the caller's; the transition matrix is
-checked here, from the value read under the lock, through ``check``.
+The SCA API (``services.vulnerability_service``, ``services.
+ticket_status_service``) and the stage 2a write service's package rows
+(``services.security_finding_write_service``) write through here (unit
+2b-08a). Authorization, an archived project, the grade a target needs and
+the justification a target needs are the caller's; the transition matrix is
+checked from the value read under the lock, through ``check``.
 
 Import order: this module imports no service that will import it. The
 modules that will (``vulnerability_service``, ``policy_gate`` and the ingest
@@ -84,9 +91,10 @@ service that imports it) are imported inside the functions that need them.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
-from datetime import UTC, datetime
+from collections.abc import AsyncIterator, Callable, Iterable, Sequence
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime
 from typing import Any, Literal
 
 import structlog
@@ -232,6 +240,8 @@ SITE_READ_MODES: dict[str, frozenset[str]] = {
     "services/vulnerability_service.py": frozenset(
         {VERDICT_READ_SCAN_PINNED, VERDICT_READ_CURRENT}
     ),
+    # The ticket check reads the finding's ticket as it is now.
+    "services/ticket_status_service.py": frozenset({VERDICT_READ_CURRENT}),
     # This module.
     "services/sca_verdict.py": frozenset(VERDICT_READ_MODES),
 }
@@ -305,6 +315,10 @@ def verdict_select(mode: ReadMode) -> Select[Any]:
             case((cut, F.id)).label("security_finding_id"),
             status.label("status"),
             resolved_at.label("resolved_at"),
+            # When the row holding the verdict last changed: the snapshot row,
+            # or the identity row of a cut-over pair. The SCA API's ``If-Match``
+            # token (``updated_at``) compares against it.
+            case((cut, F.updated_at), else_=VF.updated_at).label("verdict_updated_at"),
             *(pick(name).label(name) for name in MOVED_SNAPSHOT_COLUMNS if name != "status"),
         )
         .select_from(VF)
@@ -327,7 +341,8 @@ def verdict_view(mode: ReadMode, *, name: str | None = None) -> Subquery:
     """One row per snapshot row: ``vulnerability_finding_id``, ``scan_id``,
     ``cut_over``, ``security_finding_id`` (the identity row, cut-over pairs
     only), ``status`` (never NULL), ``resolved_at`` (NULL in ``scan_pinned``
-    mode and on pairs not cut over) and every other column of
+    mode and on pairs not cut over), ``verdict_updated_at`` and every other
+    column of
     :data:`MOVED_SNAPSHOT_COLUMNS` under its snapshot name.
 
     Join it on ``view.c.vulnerability_finding_id == VulnerabilityFinding.id``.
@@ -518,9 +533,10 @@ class VerdictChange:
 
 @dataclass(frozen=True)
 class VerdictWritten:
-    """What happened to one snapshot row of a write."""
+    """What happened to one subject of a write."""
 
-    snapshot_id: uuid.UUID
+    #: The snapshot row asked for; None for an identity row asked for by id.
+    snapshot_id: uuid.UUID | None
     layer: Layer
     #: The row written: the snapshot row, or its identity row.
     row_id: uuid.UUID
@@ -539,7 +555,7 @@ def _is_busy(exc: DBAPIError) -> bool:
 def _json(value: Any) -> Any:
     if isinstance(value, uuid.UUID):
         return str(value)
-    if isinstance(value, datetime):
+    if isinstance(value, datetime | date):
         return value.isoformat()
     if isinstance(value, dict):
         return {k: _json(v) for k, v in value.items()}
@@ -645,54 +661,463 @@ def carries_judgment(finding: Any = F) -> ColumnElement[bool]:
     return or_(*held, finding.reopened_count > 0, finding.sla_paused_days > 0)
 
 
-async def write_verdicts(
+#: The moved columns besides the verdict: who fixes it and by when, the
+#: ticket, and the last ticket check. Written by :meth:`LockedPair.write_ownership`.
+OWNERSHIP_COLUMNS: tuple[str, ...] = (*ASSIGNMENT_COLUMNS, *TICKET_CHECK_COLUMNS)
+
+
+@dataclass(frozen=True)
+class LockedRow:
+    """One subject of a write, as read under the pair's judgment lock.
+
+    On a pair not cut over it is the snapshot row; on a cut-over pair it is
+    the identity row the snapshot row links to (one per snapshot row asked
+    for, so two snapshot rows of one identity give two of these with the same
+    ``row_id``), or an identity row asked for by its own id.
+    """
+
+    #: The snapshot row asked for; None for an identity row asked for by id.
+    snapshot_id: uuid.UUID | None
+    layer: Layer
+    #: The row a write changes: the snapshot row or the identity row.
+    row_id: uuid.UUID
+    #: The verdict a transition is checked from: the snapshot's ``status``,
+    #: or ``coalesce(verdict_status, 'new')`` of the identity row (D2b-23).
+    current: str
+    #: The identity row's lifecycle ``status`` (NULL outside the workflow);
+    #: the snapshot's ``status`` on the snapshot layer.
+    status: str | None
+    #: The identity row's ``verdict_status``; None on the snapshot layer.
+    verdict_status: str | None
+    #: ``updated_at`` of the row a write changes.
+    updated_at: datetime | None
+    #: :data:`OWNERSHIP_COLUMNS` by their snapshot names. ``due_on`` is the
+    #: date a person committed to on both layers (``committed_due_on`` on the
+    #: identity row).
+    ownership: dict[str, Any]
+
+
+class LockedPair:
+    """A pair ``(project, gate)`` held under its judgment lock, with its state
+    as read under the lock. Made by :func:`locked_pair`; valid until the
+    caller's transaction ends.
+
+    The caller loads its subjects (:meth:`load`, :meth:`load_findings`),
+    checks whatever its route answers (the matrix, a grade, an
+    ``If-Match``, an approval), and writes (:meth:`write`,
+    :meth:`write_ownership`). Every row it writes was read ``FOR UPDATE``
+    here, after the lock, so a check made between the two holds for the write.
+    """
+
+    def __init__(
+        self,
+        session: AsyncSession,
+        *,
+        project_id: uuid.UUID,
+        check_type: str,
+        group_id: uuid.UUID,
+        archived_at: datetime | None,
+        cutover_at: datetime | None,
+        now: datetime,
+    ) -> None:
+        self.session = session
+        self.project_id = project_id
+        self.check_type = check_type
+        #: The project's group and archive time as they are under the lock
+        #: (the project row is read ``FOR SHARE``, so a move or an archive
+        #: waits for this transaction).
+        self.group_id = group_id
+        self.archived_at = archived_at
+        self.cutover_at = cutover_at
+        self.now = now
+
+    @property
+    def cut_over(self) -> bool:
+        return self.cutover_at is not None
+
+    @property
+    def layer(self) -> Layer:
+        return LAYER_FINDING if self.cut_over else LAYER_SNAPSHOT
+
+    async def load(self, snapshot_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, LockedRow]:
+        """The subjects of ``snapshot_ids``, locked, keyed by snapshot id.
+
+        A snapshot row that is not in the pair (another project, another gate,
+        gone) is left out: the caller answers 404 for it, as for a row that
+        does not exist. On a cut-over pair a snapshot row without an identity
+        row of the pair raises :class:`VerdictUnlinked`.
+        """
+        ids = sorted(set(snapshot_ids))
+        if not ids:
+            return {}
+        if not self.cut_over:
+            found = (
+                await self.session.execute(
+                    select(
+                        VF.id,
+                        VF.status,
+                        VF.updated_at,
+                        *(getattr(VF, name) for name in OWNERSHIP_COLUMNS),
+                    )
+                    .join(Scan, Scan.id == VF.scan_id)
+                    .where(
+                        VF.id.in_(ids),
+                        Scan.project_id == self.project_id,
+                        scan_gate(Scan.kind) == self.check_type,
+                    )
+                    .order_by(VF.id)
+                    .with_for_update(of=VF)
+                )
+            ).all()
+            return {
+                row.id: LockedRow(
+                    snapshot_id=row.id,
+                    layer=LAYER_SNAPSHOT,
+                    row_id=row.id,
+                    current=row.status,
+                    status=row.status,
+                    verdict_status=None,
+                    updated_at=row.updated_at,
+                    ownership={name: getattr(row, name) for name in OWNERSHIP_COLUMNS},
+                )
+                for row in found
+            }
+        snapshots = (
+            await self.session.execute(_snapshot_rows(self.project_id, self.check_type, ids))
+        ).all()
+        for snap in snapshots:
+            if snap.security_finding_id is None:
+                raise VerdictUnlinked(f"scan finding {snap.id} has no finding of its pair")
+        finding_ids = sorted({snap.security_finding_id for snap in snapshots})
+        findings = await self._lock_findings(finding_ids)
+        if set(findings) != set(finding_ids):
+            raise VerdictUnlinked("a scan finding links to a finding outside its pair")
+        return {
+            snap.id: replace(findings[snap.security_finding_id], snapshot_id=snap.id)
+            for snap in snapshots
+        }
+
+    async def load_findings(self, finding_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, LockedRow]:
+        """Identity rows of a cut-over pair by their own ids, locked. A row not
+        in the pair is left out. A pair not cut over has no verdict on its
+        identity rows: ``ValueError``."""
+        if not self.cut_over:
+            raise ValueError("the pair is not cut over; its verdict is on the snapshot rows")
+        return await self._lock_findings(sorted(set(finding_ids)))
+
+    async def _lock_findings(self, finding_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, LockedRow]:
+        if not finding_ids:
+            return {}
+        found = (
+            await self.session.execute(
+                select(
+                    F.id,
+                    F.status,
+                    F.verdict_status,
+                    F.updated_at,
+                    *(
+                        getattr(F, FINDING_COLUMN_OF[name]).label(name)
+                        for name in OWNERSHIP_COLUMNS
+                    ),
+                )
+                .where(
+                    F.id.in_(list(finding_ids)),
+                    F.project_id == self.project_id,
+                    F.check_type == self.check_type,
+                )
+                .order_by(F.id)
+                .with_for_update()
+            )
+        ).all()
+        return {
+            row.id: LockedRow(
+                snapshot_id=None,
+                layer=LAYER_FINDING,
+                row_id=row.id,
+                current=current_verdict(row.verdict_status),
+                status=row.status,
+                verdict_status=row.verdict_status,
+                updated_at=row.updated_at,
+                ownership={name: getattr(row, name) for name in OWNERSHIP_COLUMNS},
+            )
+            for row in found
+        }
+
+    async def write(
+        self, rows: Sequence[LockedRow], change: VerdictChange
+    ) -> list[VerdictWritten]:
+        """Write ``change`` to ``rows`` (from :meth:`load` or
+        :meth:`load_findings`, checked by the caller), one result per row in
+        the order given. A row already at the target is not written and has
+        no audit row. The rows' layer must be the pair's."""
+        if change.target not in FINDING_STATUS_VALUES:
+            raise ValueError(f"unknown status {change.target!r}")
+        if any(row.layer != self.layer for row in rows):
+            raise ValueError("a row of the other layer")
+        if not rows:
+            return []
+        if self.cut_over:
+            return await self._write_findings(rows, change)
+        return await self._write_snapshots(rows, change)
+
+    async def _write_snapshots(
+        self, rows: Sequence[LockedRow], change: VerdictChange
+    ) -> list[VerdictWritten]:
+        moving = list({row.row_id: row for row in rows if row.current != change.target}.values())
+        values = _verdict_values(change, self.now)
+        if moving:
+            result = await self.session.execute(
+                update(VF)
+                .where(
+                    VF.id.in_([row.row_id for row in moving]),
+                    VF.status.in_(sorted({row.current for row in moving})),
+                )
+                .values(**values, updated_at=self.now)
+                .execution_options(synchronize_session=False)
+            )
+            if result.rowcount != len(moving):
+                raise RuntimeError("a locked snapshot row changed under the judgment lock")
+            await self.session.execute(
+                insert(AuditLog),
+                [
+                    _audit_row(
+                        table=VF.__tablename__,
+                        row_id=row.row_id,
+                        actor_id=change.actor,
+                        group_id=self.group_id,
+                        changed=values,
+                        previous={"status": row.current},
+                        context={"layer": LAYER_SNAPSHOT, **change.audit_context()},
+                    )
+                    for row in moving
+                ],
+            )
+        return [
+            VerdictWritten(
+                snapshot_id=row.snapshot_id,
+                layer=LAYER_SNAPSHOT,
+                row_id=row.row_id,
+                previous=row.current,
+                current=change.target,
+                changed=row.current != change.target,
+                lifecycle_written=False,
+            )
+            for row in rows
+        ]
+
+    async def _write_findings(
+        self, rows: Sequence[LockedRow], change: VerdictChange
+    ) -> list[VerdictWritten]:
+        findings: dict[uuid.UUID, LockedRow] = {}
+        snapshot_ids_of: dict[uuid.UUID, list[uuid.UUID]] = {}
+        for row in rows:
+            findings.setdefault(row.row_id, row)
+            ids = snapshot_ids_of.setdefault(row.row_id, [])
+            if row.snapshot_id is not None and row.snapshot_id not in ids:
+                ids.append(row.snapshot_id)
+        moving = [row for row in findings.values() if row.current != change.target]
+        with_lifecycle = {
+            row.row_id
+            for row in moving
+            if row.status is not None and not is_auto_resolved(row.status, row.verdict_status)
+        }
+        values = {FINDING_COLUMN_OF[k]: v for k, v in _verdict_values(change, self.now).items()}
+        lifecycle = {"status": change.target, **lifecycle_resolution(change.target, self.now)}
+
+        for group, extra in (
+            ([r.row_id for r in moving if r.row_id in with_lifecycle], lifecycle),
+            ([r.row_id for r in moving if r.row_id not in with_lifecycle], {}),
+        ):
+            if not group:
+                continue
+            result = await self.session.execute(
+                update(F)
+                .where(
+                    F.id.in_(group),
+                    F.project_id == self.project_id,
+                    F.check_type == self.check_type,
+                )
+                .values(**values, **extra, updated_at=self.now)
+                .execution_options(synchronize_session=False)
+            )
+            if result.rowcount != len(group):
+                raise RuntimeError("a locked finding changed under the judgment lock")
+
+        audit = [
+            _audit_row(
+                table=F.__tablename__,
+                row_id=row.row_id,
+                actor_id=change.actor,
+                group_id=self.group_id,
+                changed={**values, **(lifecycle if row.row_id in with_lifecycle else {})},
+                previous={"verdict_status": row.verdict_status, "status": row.status},
+                context={
+                    "layer": LAYER_FINDING,
+                    "snapshot_ids": [str(i) for i in snapshot_ids_of[row.row_id]],
+                    "lifecycle_written": row.row_id in with_lifecycle,
+                    **change.audit_context(),
+                },
+            )
+            for row in moving
+        ]
+        if audit:
+            await self.session.execute(insert(AuditLog), audit)
+        return [
+            VerdictWritten(
+                snapshot_id=row.snapshot_id,
+                layer=LAYER_FINDING,
+                row_id=row.row_id,
+                previous=row.current,
+                current=change.target,
+                changed=row.current != change.target,
+                lifecycle_written=row.row_id in with_lifecycle,
+            )
+            for row in rows
+        ]
+
+    async def write_ownership(
+        self,
+        rows: Sequence[LockedRow],
+        values: dict[str, Any],
+        *,
+        actor_id: uuid.UUID,
+        reason: str,
+        touch: bool = True,
+    ) -> list[uuid.UUID]:
+        """Write ``values`` (:data:`OWNERSHIP_COLUMNS` by snapshot name: the
+        assignee, the person's date, the ticket, the last ticket check) to
+        ``rows``, and one audit row for each row whose values change. Returns
+        the ids of the rows that changed.
+
+        On a cut-over pair a new ``ticket_url`` or ``ticket_key`` also clears
+        the last ticket check, which was about the old ticket (the stage 2a
+        rule). ``touch`` stamps the snapshot row's ``updated_at`` as the SCA
+        assignment always has (the ticket check never did); the identity row
+        stamps its own on every update.
+        """
+        unknown = set(values) - set(OWNERSHIP_COLUMNS)
+        if unknown:
+            raise ValueError(f"not an ownership column: {sorted(unknown)}")
+        if any(row.layer != self.layer for row in rows):
+            raise ValueError("a row of the other layer")
+        distinct = list({row.row_id: row for row in rows}.values())
+        if not distinct or not values:
+            return []
+        written = dict(values)
+        if self.cut_over and {"ticket_url", "ticket_key"} & {
+            k for k in values if any(row.ownership[k] != values[k] for row in distinct)
+        }:
+            written.update({name: None for name in TICKET_CHECK_COLUMNS if name not in values})
+        ids = [row.row_id for row in distinct]
+        if self.cut_over:
+            stmt = (
+                update(F)
+                .where(
+                    F.id.in_(ids),
+                    F.project_id == self.project_id,
+                    F.check_type == self.check_type,
+                )
+                .values(_identity_names(written))
+            )
+        else:
+            stmt = update(VF).where(VF.id.in_(ids)).values(
+                **written, **({"updated_at": self.now} if touch else {})
+            )
+        result = await self.session.execute(stmt.execution_options(synchronize_session=False))
+        if result.rowcount != len(ids):
+            raise RuntimeError("a locked row changed under the judgment lock")
+        audit, changed_ids = _ownership_audit(
+            distinct,
+            written,
+            cut_over=self.cut_over,
+            actor_id=actor_id,
+            group_id=self.group_id,
+            reason=reason,
+        )
+        if audit:
+            await self.session.execute(insert(AuditLog), audit)
+        return changed_ids
+
+
+def _ownership_audit(
+    rows: Sequence[LockedRow],
+    written: dict[str, Any],
+    *,
+    cut_over: bool,
+    actor_id: uuid.UUID,
+    group_id: uuid.UUID,
+    reason: str,
+) -> tuple[list[dict[str, Any]], list[uuid.UUID]]:
+    """The audit rows of an ownership write (one per row whose values
+    change) and the ids of those rows. Column names are the written layer's."""
+    table = F.__tablename__ if cut_over else VF.__tablename__
+    audit: list[dict[str, Any]] = []
+    changed_ids: list[uuid.UUID] = []
+    for row in rows:
+        changed = {k: v for k, v in written.items() if row.ownership[k] != v}
+        if not changed:
+            continue
+        changed_ids.append(row.row_id)
+        previous = {k: row.ownership[k] for k in changed}
+        audit.append(
+            _audit_row(
+                table=table,
+                row_id=row.row_id,
+                actor_id=actor_id,
+                group_id=group_id,
+                changed=_identity_names(changed) if cut_over else changed,
+                previous=_identity_names(previous) if cut_over else previous,
+                context={
+                    "layer": LAYER_FINDING if cut_over else LAYER_SNAPSHOT,
+                    "ownership": reason,
+                },
+            )
+        )
+    return audit, changed_ids
+
+
+def _identity_names(values: dict[str, Any]) -> dict[str, Any]:
+    """Ownership values under the identity row's column names. Kept out of
+    the method that writes them, so the write guard's scan of that method
+    sees no comprehension it cannot resolve (an ownership column is never
+    ``status`` or ``verdict_status``)."""
+    renamed = {}
+    for name, value in values.items():
+        if name not in OWNERSHIP_COLUMNS:
+            raise ValueError(f"not an ownership column: {name!r}")
+        renamed[FINDING_COLUMN_OF[name]] = value
+    return renamed
+
+
+@asynccontextmanager
+async def locked_pair(
     session: AsyncSession,
     *,
     project_id: uuid.UUID,
     check_type: str,
-    snapshot_ids: Sequence[uuid.UUID],
-    change: VerdictChange,
-    check: TransitionCheck = assert_matrix,
     now: datetime | None = None,
-) -> list[VerdictWritten]:
-    """Write ``change`` to the verdict of each snapshot row, on the layer the
-    pair's cutover state names, under the pair's judgment lock.
+) -> AsyncIterator[LockedPair]:
+    """Hold the pair's judgment lock and read its state under it.
 
-    All or nothing: a refusal for one row (:class:`VerdictSubjectNotFound`,
-    :class:`VerdictUnlinked`, :class:`VerdictChanged`, whatever ``check``
-    raises) writes nothing. :class:`FindingBusy` when the lock or a row lock
-    is not free in time, after rolling the transaction back. The caller
-    commits.
+    The wait is bounded by ``lock_timeout``
+    (:func:`core.config.security_finding_api_lock_timeout_seconds`); a wait
+    that runs out, or a deadlock, inside the block rolls the session back and
+    raises :class:`FindingBusy` (routes answer 503 with ``Retry-After``).
+    :class:`VerdictSubjectNotFound` when the project is gone. The caller
+    commits; the lock is held until its transaction ends.
 
     Transaction effects the caller owns:
 
     * ``lock_timeout`` is set with ``set_config(..., is_local => true)``: it
-      lasts until the caller's transaction ends and also bounds every lock
-      the caller takes after this returns.
-    * The judgment lock is transaction-scoped and is held until the caller
-      commits or rolls back, also after a refusal.
-    * :class:`FindingBusy` has already rolled the caller's session back:
-      anything the caller did before the call in the same transaction is
-      gone, and the session is ready for a new transaction.
-    * A :class:`RuntimeError` (a locked row changed under the lock, an
-      invariant broken) may follow a partial batch: the caller must roll back
-      and must not commit.
+      lasts until the transaction ends and bounds every lock taken after.
+    * :class:`FindingBusy` has already rolled the session back: anything done
+      before in the same transaction is gone.
+    * A :class:`RuntimeError` (a locked row changed under the lock) may follow
+      a partial write: the caller must roll back and must not commit.
     * Exception messages name internal state (statuses, row ids). Routes map
-      the refusals to fixed problem details (unit 2b-08a) and do not pass
-      ``str(exc)`` to a client.
-
-    Statement count does not grow with the rows: the lock (two statements),
-    the pair state, the snapshot rows, the identity rows (cut-over pairs), at
-    most two updates and one audit insert.
+      the refusals to fixed problem details and do not pass ``str(exc)`` on.
     """
     _check_gate(check_type)
-    if change.target not in FINDING_STATUS_VALUES:
-        raise ValueError(f"unknown status {change.target!r}")
-    ids = sorted(set(snapshot_ids))
-    if not ids:
-        return []
-    when = now or datetime.now(tz=UTC)
-
     from services.security_check_ingest_service import acquire_judgment_lock_async
 
     try:
@@ -704,33 +1129,75 @@ async def write_verdicts(
         )
         state = (
             await session.execute(
-                select(Project.group_id, J.sca_verdict_cutover_at)
+                select(Project.group_id, Project.archived_at, J.sca_verdict_cutover_at)
                 .select_from(Project)
                 .outerjoin(J, and_(J.project_id == Project.id, J.check_type == check_type))
                 .where(Project.id == project_id)
+                .with_for_update(read=True, of=Project)
             )
         ).one_or_none()
         if state is None:
             raise VerdictSubjectNotFound("project not found")
-        group_id, cutover_at = state
-        if cutover_at is None:
-            written = await _write_snapshots(
-                session, project_id, check_type, ids, change, check, when, group_id
-            )
-        else:
-            written = await _write_findings(
-                session, project_id, check_type, ids, change, check, when, group_id
-            )
+        group_id, archived_at, cutover_at = state
+        yield LockedPair(
+            session,
+            project_id=project_id,
+            check_type=check_type,
+            group_id=group_id,
+            archived_at=archived_at,
+            cutover_at=cutover_at,
+            now=now or datetime.now(tz=UTC),
+        )
     except DBAPIError as exc:
         if _is_busy(exc):
             await session.rollback()
             raise FindingBusy() from exc
         raise
+
+
+async def write_verdicts(
+    session: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    check_type: str,
+    snapshot_ids: Sequence[uuid.UUID],
+    change: VerdictChange,
+    check: TransitionCheck = assert_matrix,
+    now: datetime | None = None,
+) -> list[VerdictWritten]:
+    """Write ``change`` to the verdict of each snapshot row, on the layer the
+    pair's cutover state names, under the pair's judgment lock
+    (:func:`locked_pair`, whose transaction notes apply).
+
+    All or nothing: a refusal for one row (:class:`VerdictSubjectNotFound`,
+    :class:`VerdictUnlinked`, :class:`VerdictChanged`, whatever ``check``
+    raises) writes nothing. The caller commits.
+
+    Statement count does not grow with the rows: the lock (two statements),
+    the pair state, the snapshot rows, the identity rows (cut-over pairs), at
+    most two updates and one audit insert.
+    """
+    _check_gate(check_type)
+    if change.target not in FINDING_STATUS_VALUES:
+        raise ValueError(f"unknown status {change.target!r}")
+    ids = sorted(set(snapshot_ids))
+    if not ids:
+        return []
+    async with locked_pair(
+        session, project_id=project_id, check_type=check_type, now=now
+    ) as pair:
+        loaded = await pair.load(ids)
+        if set(loaded) != set(ids):
+            raise VerdictSubjectNotFound("scan finding not found in this project and gate")
+        rows = [loaded[i] for i in ids]
+        for row in rows:
+            assert_may_move(row, change, check)
+        written = await pair.write(rows, change)
     log.info(
         "sca_verdict.written",
         project_id=str(project_id),
         check_type=check_type,
-        layer=LAYER_FINDING if cutover_at is not None else LAYER_SNAPSHOT,
+        layer=pair.layer,
         rows=len(written),
         changed=sum(1 for w in written if w.changed),
         target=change.target,
@@ -738,9 +1205,66 @@ async def write_verdicts(
     return written
 
 
+async def write_held_verdicts(
+    session: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    check_type: str,
+    group_id: uuid.UUID,
+    cutover_at: datetime,
+    findings: Sequence[Any],
+    change: VerdictChange,
+    now: datetime,
+) -> list[VerdictWritten]:
+    """Write ``change`` to identity rows of a cut-over pair for a writer that
+    already holds the pair's judgment lock, has read ``findings``
+    (``SecurityFinding`` rows of the pair) ``FOR UPDATE`` after it, has read
+    ``cutover_at`` under it, and has checked the move from
+    :func:`current_verdict` of each row (the stage 2a write service, D2b-23).
+
+    The same columns and audit rows as :meth:`LockedPair.write`: the person's
+    verdict always, the lifecycle only on a tracked row that is not
+    automatically resolved. The caller commits, and rolls back on a
+    :class:`RuntimeError` (a row changed under the lock).
+    """
+    _check_gate(check_type)
+    pair = LockedPair(
+        session,
+        project_id=project_id,
+        check_type=check_type,
+        group_id=group_id,
+        archived_at=None,
+        cutover_at=cutover_at,
+        now=now,
+    )
+    rows = [
+        LockedRow(
+            snapshot_id=None,
+            layer=LAYER_FINDING,
+            row_id=finding.id,
+            current=current_verdict(finding.verdict_status),
+            status=finding.status,
+            verdict_status=finding.verdict_status,
+            updated_at=finding.updated_at,
+            ownership={},
+        )
+        for finding in findings
+    ]
+    for finding in findings:
+        if finding.project_id != project_id or finding.check_type != check_type:
+            raise ValueError("a finding outside the pair")
+    return await pair.write(rows, change)
+
+
+def current_verdict(verdict_status: str | None) -> str:
+    """The value a person's transition of an identity row is checked from:
+    ``coalesce(verdict_status, 'new')`` (D2b-23)."""
+    return verdict_status or INITIAL_STATUS
+
+
 def _snapshot_rows(project_id: uuid.UUID, check_type: str, ids: Sequence[uuid.UUID]) -> Any:
     return (
-        select(VF.id, VF.status, VF.security_finding_id)
+        select(VF.id, VF.security_finding_id)
         .join(Scan, Scan.id == VF.scan_id)
         .where(
             VF.id.in_(list(ids)),
@@ -751,176 +1275,14 @@ def _snapshot_rows(project_id: uuid.UUID, check_type: str, ids: Sequence[uuid.UU
     )
 
 
-def _assert_all_found(ids: Sequence[uuid.UUID], found: Sequence[uuid.UUID]) -> None:
-    if set(found) != set(ids):
-        raise VerdictSubjectNotFound("scan finding not found in this project and gate")
-
-
-def _assert_may_move(
-    subject: uuid.UUID, current: str, change: VerdictChange, check: TransitionCheck
-) -> None:
-    if change.expected is not None and current != change.expected:
-        raise VerdictChanged(subject, current, change.expected)
-    if current != change.target:
-        check(current, change.target)
-
-
-async def _write_snapshots(
-    session: AsyncSession,
-    project_id: uuid.UUID,
-    check_type: str,
-    ids: Sequence[uuid.UUID],
-    change: VerdictChange,
-    check: TransitionCheck,
-    now: datetime,
-    group_id: uuid.UUID,
-) -> list[VerdictWritten]:
-    rows = (
-        await session.execute(_snapshot_rows(project_id, check_type, ids).with_for_update(of=VF))
-    ).all()
-    _assert_all_found(ids, [r.id for r in rows])
-    for row in rows:
-        _assert_may_move(row.id, row.status, change, check)
-    moving = [row for row in rows if row.status != change.target]
-    values = _verdict_values(change, now)
-    audit: list[dict[str, Any]] = []
-    if moving:
-        result = await session.execute(
-            update(VF)
-            .where(
-                VF.id.in_([row.id for row in moving]),
-                VF.status.in_(sorted({row.status for row in moving})),
-            )
-            .values(**values, updated_at=now)
-            .execution_options(synchronize_session=False)
-        )
-        if result.rowcount != len(moving):
-            raise RuntimeError("a locked snapshot row changed under the judgment lock")
-        audit = [
-            _audit_row(
-                table=VF.__tablename__,
-                row_id=row.id,
-                actor_id=change.actor,
-                group_id=group_id,
-                changed=values,
-                previous={"status": row.status},
-                context={"layer": LAYER_SNAPSHOT, **change.audit_context()},
-            )
-            for row in moving
-        ]
-        await session.execute(insert(AuditLog), audit)
-    return [
-        VerdictWritten(
-            snapshot_id=row.id,
-            layer=LAYER_SNAPSHOT,
-            row_id=row.id,
-            previous=row.status,
-            current=change.target,
-            changed=row.status != change.target,
-            lifecycle_written=False,
-        )
-        for row in rows
-    ]
-
-
-async def _write_findings(
-    session: AsyncSession,
-    project_id: uuid.UUID,
-    check_type: str,
-    ids: Sequence[uuid.UUID],
-    change: VerdictChange,
-    check: TransitionCheck,
-    now: datetime,
-    group_id: uuid.UUID,
-) -> list[VerdictWritten]:
-    snapshots = (await session.execute(_snapshot_rows(project_id, check_type, ids))).all()
-    _assert_all_found(ids, [r.id for r in snapshots])
-    for snap in snapshots:
-        if snap.security_finding_id is None:
-            raise VerdictUnlinked(f"scan finding {snap.id} has no finding of its pair")
-    finding_ids = sorted({snap.security_finding_id for snap in snapshots})
-    findings = {
-        row.id: row
-        for row in (
-            await session.execute(
-                select(F.id, F.status, F.verdict_status)
-                .where(
-                    F.id.in_(finding_ids),
-                    F.project_id == project_id,
-                    F.check_type == check_type,
-                )
-                .order_by(F.id)
-                .with_for_update()
-            )
-        ).all()
-    }
-    if set(findings) != set(finding_ids):
-        raise VerdictUnlinked("a scan finding links to a finding outside its pair")
-
-    def current_of(row: Any) -> str:
-        return row.verdict_status or INITIAL_STATUS
-
-    for snap in snapshots:
-        _assert_may_move(snap.id, current_of(findings[snap.security_finding_id]), change, check)
-
-    moving = [row for row in findings.values() if current_of(row) != change.target]
-    with_lifecycle = {
-        row.id
-        for row in moving
-        if row.status is not None and not is_auto_resolved(row.status, row.verdict_status)
-    }
-    values = {FINDING_COLUMN_OF[k]: v for k, v in _verdict_values(change, now).items()}
-    lifecycle = {"status": change.target, **lifecycle_resolution(change.target, now)}
-    snapshot_ids_of: dict[uuid.UUID, list[uuid.UUID]] = {}
-    for snap in snapshots:
-        snapshot_ids_of.setdefault(snap.security_finding_id, []).append(snap.id)
-
-    for group, extra in (
-        ([r.id for r in moving if r.id in with_lifecycle], lifecycle),
-        ([r.id for r in moving if r.id not in with_lifecycle], {}),
-    ):
-        if not group:
-            continue
-        result = await session.execute(
-            update(F)
-            .where(F.id.in_(group), F.project_id == project_id, F.check_type == check_type)
-            .values(**values, **extra, updated_at=now)
-            .execution_options(synchronize_session=False)
-        )
-        if result.rowcount != len(group):
-            raise RuntimeError("a locked finding changed under the judgment lock")
-
-    audit = [
-        _audit_row(
-            table=F.__tablename__,
-            row_id=row.id,
-            actor_id=change.actor,
-            group_id=group_id,
-            changed={**values, **(lifecycle if row.id in with_lifecycle else {})},
-            previous={"verdict_status": row.verdict_status, "status": row.status},
-            context={
-                "layer": LAYER_FINDING,
-                "snapshot_ids": [str(i) for i in snapshot_ids_of[row.id]],
-                "lifecycle_written": row.id in with_lifecycle,
-                **change.audit_context(),
-            },
-        )
-        for row in moving
-    ]
-    if audit:
-        await session.execute(insert(AuditLog), audit)
-    return [
-        VerdictWritten(
-            snapshot_id=snap.id,
-            layer=LAYER_FINDING,
-            row_id=snap.security_finding_id,
-            previous=current_of(findings[snap.security_finding_id]),
-            current=change.target,
-            changed=current_of(findings[snap.security_finding_id]) != change.target,
-            lifecycle_written=snap.security_finding_id in with_lifecycle,
-        )
-        for snap in snapshots
-    ]
+def assert_may_move(row: LockedRow, change: VerdictChange, check: TransitionCheck) -> None:
+    """The two refusals every verdict write shares, from the value read under
+    the lock: not the verdict the caller read (``change.expected``), and a
+    move ``check`` refuses (not called for a row already at the target)."""
+    if change.expected is not None and row.current != change.expected:
+        raise VerdictChanged(row.snapshot_id or row.row_id, row.current, change.expected)
+    if row.current != change.target:
+        check(row.current, change.target)
 
 
 __all__ = [
@@ -931,7 +1293,10 @@ __all__ = [
     "FINDING_COLUMN_OF",
     "LAYER_FINDING",
     "LAYER_SNAPSHOT",
+    "LockedPair",
+    "LockedRow",
     "MOVED_SNAPSHOT_COLUMNS",
+    "OWNERSHIP_COLUMNS",
     "SITE_READ_MODES",
     "TICKET_CHECK_COLUMNS",
     "VERDICT_COLUMNS",
@@ -947,7 +1312,10 @@ __all__ = [
     "VerdictWritten",
     "VexProvenance",
     "assert_matrix",
+    "assert_may_move",
+    "locked_pair",
     "closed_condition",
+    "current_verdict",
     "is_auto_resolved",
     "is_open",
     "lifecycle_resolution",
@@ -958,5 +1326,6 @@ __all__ = [
     "status_not_in",
     "verdict_select",
     "verdict_view",
+    "write_held_verdicts",
     "write_verdicts",
 ]
