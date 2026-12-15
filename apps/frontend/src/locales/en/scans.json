@@ -30,7 +30,7 @@
       "failed": "Failed",
       "cancelled": "Cancelled"
     },
-    "empty": "No scans match the current filter.",
+    "empty": "No scans match the current filter. Change or clear it to see more.",
     "error": "Could not load scans.",
     "pagination": {
       "summary": "Page {{page}} of {{total}}",
@@ -93,7 +93,7 @@
       "already_terminal": "This scan already finished and can no longer be cancelled.",
       "not_found": "This scan no longer exists or you no longer have access to it.",
       "forbidden": "You do not have permission to cancel this scan.",
-      "unknown": "Could not cancel the scan. Please try again."
+      "unknown": "Could not cancel the scan. Try again."
     }
   },
   "kind": {
@@ -181,8 +181,8 @@
       "not_found": "Project not found.",
       "bad_request": "The upload could not be processed.",
       "empty_folder": "The selected folder is empty.",
-      "network": "Upload failed due to a network error. Please try again.",
-      "unknown": "The upload failed. Please try again."
+      "network": "Upload failed due to a network error. Try again.",
+      "unknown": "The upload failed. Try again."
     }
   },
   "sbom_ingest": {
@@ -198,14 +198,14 @@
     "cancel": "Cancel",
     "shared_warning": "Shared public sandbox: do not upload proprietary or sensitive SBOMs. Uploads are visible to other visitors and deleted periodically.",
     "errors": {
-      "too_large": "The SBOM is too large to ingest. Please upload a smaller document.",
+      "too_large": "The SBOM is too large to ingest. Upload a smaller document.",
       "unsupported_type": "Only CycloneDX or SPDX SBOMs are supported.",
       "invalid_document": "This file is not a valid CycloneDX or SPDX SBOM.",
       "scan_in_progress": "A scan is already running for this project. Wait for it to finish, then upload again.",
       "not_found": "Project not found.",
-      "rate_limited": "Too many uploads. Please wait a moment and try again.",
-      "network": "Upload failed due to a network error. Please try again.",
-      "unknown": "The SBOM upload failed. Please try again."
+      "rate_limited": "Too many uploads. Wait a moment and try again.",
+      "network": "Upload failed due to a network error. Try again.",
+      "unknown": "The SBOM upload failed. Try again."
     }
   },
   "conformance": {

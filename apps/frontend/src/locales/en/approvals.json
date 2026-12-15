@@ -41,12 +41,11 @@
       "reject": "Reject",
       "refresh": "Refresh",
       "cancel": "Cancel",
-      "confirm": "Confirm",
       "previous": "Previous",
       "next": "Next"
     },
     "errors": {
-      "unknown": "An unexpected error occurred. Please try again."
+      "unknown": "Something went wrong. Try again."
     },
     "drawer": {
       "component_label": "Component",

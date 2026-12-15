@@ -90,7 +90,7 @@
         "previous": "Previous",
         "next": "Next"
       },
-      "empty": "No users match the current filters.",
+      "empty": "No users match the current filters. Change or clear them to see more.",
       "import": {
         "action": "Import",
         "title": "Add people from a file",
@@ -155,7 +155,8 @@
         "add_member": "Add member",
         "remove_member": "Remove",
         "move": "Move",
-        "add_subgroup": "Add subgroup"
+        "add_subgroup": "Add subgroup",
+        "remove_member_confirm": "Remove member"
       },
       "confirm": {
         "delete": "Delete this team? Projects owned by the team will be archived.",
@@ -194,7 +195,7 @@
         "moved": "Team moved.",
         "subgroup_created": "Subgroup created."
       },
-      "empty": "No teams match the current filters.",
+      "empty": "No teams match the current filters. Change or clear them to see more.",
       "empty_title": "No teams found"
     },
     "scans": {
@@ -238,7 +239,8 @@
         "refresh": "Refresh"
       },
       "confirm": {
-        "cancel": "Cancel this scan? The Celery task will be revoked and the run will be marked cancelled."
+        "cancel": "Cancel this scan? It stops now and is marked cancelled.",
+        "keep": "Keep running"
       },
       "drawer": {
         "title": "Scan {{id}}",
@@ -256,7 +258,7 @@
       "toast": {
         "cancelled": "Scan cancelled."
       },
-      "empty": "No scans match the current filter.",
+      "empty": "No scans match the current filter. Change or clear it to see more.",
       "empty_title": "No scans found"
     },
     "disk": {
@@ -332,7 +334,7 @@
         "no_diff": "No diff captured.",
         "sha256_pill": "sha256:{{prefix}}…"
       },
-      "empty": "No audit rows match the current filters.",
+      "empty": "No audit entries match the current filters. Change or clear them to see more.",
       "toast": {
         "csv_started": "CSV export started."
       },
@@ -481,7 +483,8 @@
         "refresh": "Refresh",
         "download": "Download",
         "delete": "Delete",
-        "restore": "Restore"
+        "restore": "Restore",
+        "delete_confirm": "Delete backup"
       },
       "status": {
         "incomplete": "Incomplete"
@@ -496,7 +499,7 @@
       "restore": {
         "warning": "Restoring will overwrite ALL data including users, projects, and scans. This is irreversible.",
         "type_to_confirm": "Type '{{token}}' to confirm",
-        "queued_banner": "Restore queued. The backend will pause; reload after 30 seconds.",
+        "queued_banner": "Restore queued. The portal is unavailable while it restores. Reload the page after 30 seconds.",
         "dialog_title": "Restore from this backup?",
         "file_label": "Backup file"
       },
@@ -523,7 +526,7 @@
       "cross_organization_move": "This group and the selected parent belong to different organizations. Cross-organization moves are not allowed.",
       "demo_read_only": "This is a read-only live demo — creating, editing, and deleting are disabled.",
       "demo_admin_hidden": "This screen is not available in the public live demo.",
-      "unknown": "Something went wrong. Please try again."
+      "unknown": "Something went wrong. Try again."
     },
     "not_found": {
       "title": "Page not found",
@@ -532,7 +535,6 @@
     },
     "actions": {
       "cancel": "Cancel",
-      "confirm": "Confirm",
       "save": "Save",
       "close": "Close"
     },

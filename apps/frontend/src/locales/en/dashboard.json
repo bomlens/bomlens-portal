@@ -19,7 +19,7 @@
   "recent_scans": {
     "heading": "Recent scans",
     "view_all": "View all scans",
-    "empty": "No scans yet.",
+    "empty": "No scans yet. Open a project to start one.",
     "column": {
       "project": "Project",
       "kind": "Kind",

@@ -420,7 +420,7 @@
     },
     "empty": {
       "none": "No findings yet. A finding appears here once a baseline run reports it.",
-      "filtered": "No finding matches these filters."
+      "filtered": "No finding matches these filters. Change or clear them to see more."
     },
     "pr_only": {
       "title": "Findings only pull request runs reported",

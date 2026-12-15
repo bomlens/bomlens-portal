@@ -145,7 +145,7 @@
     "open_package_lookup_hint": "Check a package before it is pulled in"
   },
   "errors": {
-    "request_failed": "The request failed. Please try again.",
+    "request_failed": "The request failed. Try again.",
     "boundary_title": "Something went wrong",
     "boundary_reload": "Reload page",
     "boundary_description": "This part of the page could not be shown. Reload the page, or use the navigation to go somewhere else.",

@@ -9,7 +9,7 @@
     "unread_only": "Show unread only",
     "mark_all": "Mark all as read ({{count}})",
     "marking_all": "Marking…",
-    "empty": "You're all caught up.",
+    "empty": "No notifications.",
     "empty_unread": "No unread notifications.",
     "page_label": "Page {{page}} of {{total}}",
     "previous": "Previous",
@@ -168,10 +168,10 @@
     "mark_all_done": "All notifications marked as read."
   },
   "errors": {
-    "list_failed": "Failed to load notifications.",
-    "mark_read_failed": "Failed to mark this notification as read.",
-    "mark_all_failed": "Failed to mark all as read.",
-    "prefs_load_failed": "Failed to load notification preferences.",
-    "prefs_save_failed": "Failed to save notification preferences."
+    "list_failed": "Could not load notifications.",
+    "mark_read_failed": "Could not mark this notification as read.",
+    "mark_all_failed": "Could not mark all as read.",
+    "prefs_load_failed": "Could not load notification preferences.",
+    "prefs_save_failed": "Could not save notification preferences."
   }
 }

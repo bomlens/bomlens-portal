@@ -344,6 +344,9 @@ describe("AdminScansPage", () => {
         screen.getByTestId("admin-scan-confirm-strip"),
       ).toBeInTheDocument();
     });
+    // Both buttons name what they do, so "Cancel" never means two things.
+    expect(screen.getByTestId("admin-scan-confirm-ok")).toHaveTextContent(/^Cancel scan$/);
+    expect(screen.getByTestId("admin-scan-confirm-cancel-btn")).toHaveTextContent(/^Keep running$/);
     await userEvent.click(screen.getByTestId("admin-scan-confirm-ok"));
     await waitFor(() => {
       expect(mockedCancel).toHaveBeenCalledWith(scan.id);

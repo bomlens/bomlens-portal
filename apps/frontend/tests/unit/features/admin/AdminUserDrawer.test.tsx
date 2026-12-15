@@ -141,6 +141,8 @@ describe("AdminUserDrawer", () => {
     // The confirmation strip appears before the mutation fires.
     expect(screen.getByTestId("admin-user-confirm-strip")).toBeInTheDocument();
     expect(mockedDeactivate).not.toHaveBeenCalled();
+    // The confirm button names the action, not a bare "Confirm".
+    expect(screen.getByTestId("admin-user-confirm-ok")).toHaveTextContent(/^Deactivate$/);
     await userEvent.click(screen.getByTestId("admin-user-confirm-ok"));
     await waitFor(() => {
       expect(mockedDeactivate).toHaveBeenCalledWith("u1");

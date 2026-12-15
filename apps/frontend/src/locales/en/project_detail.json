@@ -18,7 +18,7 @@
     "errors": {
       "not_found": "Project not found.",
       "forbidden": "You do not have permission to view this project.",
-      "unknown": "Could not load this project. Please try again."
+      "unknown": "Could not load this project. Try again."
     }
   },
   "sandbox": {
@@ -275,12 +275,12 @@
       "eol_findings": "Past end of life",
       "eol_no_data": "End of life was not evaluated: no component on this scan has been checked against the lifecycle catalog.",
       "eol_partial": "Some components are not covered by the lifecycle catalog, so this count is not complete.",
-      "error_detail": "Please try again.",
+      "error_detail": "Try again.",
       "error_title": "Could not load the build gate",
       "errors": {
         "not_found": "This project no longer exists or you no longer have access to it.",
         "forbidden": "You do not have permission to view this project's build gate.",
-        "unknown": "Could not load the build gate. Please try again."
+        "unknown": "Could not load the build gate. Try again."
       },
       "fail": "Blocked",
       "forbidden_licenses": "Forbidden licenses",
@@ -424,9 +424,9 @@
     },
     "empty": {
       "title": "No components match these filters",
-      "subtitle": "Every component was excluded by the current filters.",
+      "subtitle": "Every component was excluded by the current filters. Change or clear them to see components.",
       "unfiltered_title": "No components yet",
-      "unfiltered_subtitle": "A scan is what fills this table.",
+      "unfiltered_subtitle": "Run a scan to fill this table.",
       "run_scan": "Run a scan",
       "scanned_empty_title": "This project was scanned and nothing was found",
       "scanned_empty_subtitle": "The scan succeeded but produced no components. That is not the same as having none: see the note on the Overview tab for which case this is and what to do about it."
@@ -447,7 +447,7 @@
       "errors": {
         "not_found": "Component not found.",
         "forbidden": "You do not have permission to view this component.",
-        "unknown": "Could not load this component. Please try again."
+        "unknown": "Could not load this component. Try again."
       }
     },
     "view_toggle": {
@@ -755,7 +755,7 @@
       "errors": {
         "not_found": "Vulnerability not found.",
         "forbidden": "You do not have permission to view this vulnerability.",
-        "unknown": "Could not load this vulnerability. Please try again."
+        "unknown": "Could not load this vulnerability. Try again."
       },
       "next_steps": {
         "heading": "Next steps",
@@ -959,7 +959,7 @@
       "description": "Run a scan to populate license data.",
       "filtered": {
         "title": "No matches",
-        "description": "No licenses match the current filters."
+        "description": "No licenses match the current filters. Change or clear them to see licenses."
       }
     },
     "errors": {
@@ -1341,7 +1341,7 @@
   "releases": {
     "title": "Releases",
     "subtitle": "Each successful scan is one release. Open a release to view that point in time in full.",
-    "empty": "No successful scans yet — run a scan to create a release.",
+    "empty": "No successful scans yet. Run a scan to create a release.",
     "view_snapshot": "View snapshot",
     "view_snapshot_aria": "View snapshot for {{label}}",
     "severity_none": "No findings",
@@ -1365,7 +1365,7 @@
       "fail": "Blocked"
     },
     "errors": {
-      "load_failed": "Could not load releases. Please try again."
+      "load_failed": "Could not load releases. Try again."
     },
     "branch_none": "ad-hoc"
   },
@@ -1497,7 +1497,7 @@
       "title": "Could not load the comparison",
       "not_found": "One of the selected releases could not be found. It may have been removed.",
       "forbidden": "You do not have permission to compare this project's releases.",
-      "unknown": "Could not load the comparison. Please try again."
+      "unknown": "Could not load the comparison. Try again."
     }
   },
   "reports": {
@@ -1572,7 +1572,7 @@
       "errors": {
         "unavailable": "Reports are unavailable for this project.",
         "rate_limited": "Too many requests — please try again in a moment.",
-        "generic": "Could not load the report history. Please try again."
+        "generic": "Could not load the report history. Try again."
       },
       "user_unknown": "Deleted user",
       "scan_unknown": "—",

@@ -711,7 +711,7 @@ export function AdminTeamDrawer({
                               {remove.isPending ? (
                                 <Spinner size="small" />
                               ) : null}
-                              {t("admin.actions.confirm")}
+                              {t("admin.teams.action.remove_member_confirm")}
                             </Button>
                           </div>
                         ) : null}
@@ -744,7 +744,7 @@ export function AdminTeamDrawer({
                     data-testid="admin-team-delete-confirm-ok"
                   >
                     {del.isPending ? <Spinner size="small" /> : null}
-                    {t("admin.actions.confirm")}
+                    {t("admin.teams.action.delete")}
                   </Button>
                 </div>
               </div>

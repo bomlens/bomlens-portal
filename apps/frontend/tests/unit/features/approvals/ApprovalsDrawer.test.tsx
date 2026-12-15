@@ -230,6 +230,8 @@ describe("ApprovalsDrawer", () => {
       expect(screen.getByTestId("approvals-confirm-strip")).toBeInTheDocument();
     });
 
+    // The confirm button names the action, not a bare "Confirm".
+    expect(screen.getByTestId("approvals-confirm-ok")).toHaveTextContent(/^Start review$/);
     await userEvent.click(screen.getByTestId("approvals-confirm-ok"));
 
     await waitFor(() => {

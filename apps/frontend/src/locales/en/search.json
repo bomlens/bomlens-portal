@@ -59,7 +59,7 @@
     "name_placeholder": "e.g. Critical CVEs in payments",
     "confirm": "Save",
     "cancel": "Cancel",
-    "failed": "Couldn't save the search. Please try again.",
+    "failed": "Could not save the search. Try again.",
     "at_limit": "You've reached the limit of {{limit}} saved searches. Remove one to save another."
   },
   "saved": {

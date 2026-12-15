@@ -150,10 +150,16 @@ describe("security finding vocabulary", () => {
     expect(sorted(Object.keys(f.sort))).toEqual(sorted(FINDING_SORTS));
     expect(sorted(Object.keys(f.baseline_source))).toEqual(literal("BaselineSourceValue"));
     expect(sorted(Object.keys(f.errors))).toEqual(
-      sorted([...FINDING_ERROR_TOKENS, ...RETRY_AFTER_TOKENS.map((t) => `${t}_after`)]),
+      sorted([
+        ...FINDING_ERROR_TOKENS,
+        // The retry-after copy carries the seconds as `count`, so each has a
+        // plural form beside it ("1 second" / "30 seconds").
+        ...RETRY_AFTER_TOKENS.flatMap((t) => [`${t}_after`, `${t}_after_other`]),
+      ]),
     );
     for (const token of RETRY_AFTER_TOKENS) {
       expect(f.errors[`${token}_after`]).toContain("{{count}}");
+      expect(f.errors[`${token}_after_other`]).toContain("{{count}}");
     }
   });
 

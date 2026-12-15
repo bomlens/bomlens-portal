@@ -19,7 +19,7 @@
   "recent_scans": {
     "heading": "최근 스캔",
     "view_all": "전체 스캔 보기",
-    "empty": "스캔 기록이 없습니다.",
+    "empty": "스캔 기록이 없습니다. 프로젝트를 열어 스캔을 시작하세요.",
     "column": {
       "project": "프로젝트",
       "kind": "종류",

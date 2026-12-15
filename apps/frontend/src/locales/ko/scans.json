@@ -30,7 +30,7 @@
       "failed": "실패",
       "cancelled": "취소됨"
     },
-    "empty": "조건에 맞는 스캔이 없습니다.",
+    "empty": "조건에 맞는 스캔이 없습니다. 필터를 바꾸거나 지우세요.",
     "error": "스캔 목록을 불러오지 못했습니다.",
     "pagination": {
       "summary": "{{page}} / {{total}} 페이지",

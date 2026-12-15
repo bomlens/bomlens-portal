@@ -126,6 +126,12 @@ function ConfirmStrip({
     approved: "approvals.confirm.approve",
     rejected: "approvals.confirm.reject",
   };
+  // The confirm button names the action it takes, not a bare "Confirm".
+  const actionKeyMap: Record<ApprovalAction, string> = {
+    under_review: "approvals.action.start_review",
+    approved: "approvals.action.approve",
+    rejected: "approvals.action.reject",
+  };
   return (
     <div
       className="flex flex-col gap-2 rounded-md border border-status-warning-border bg-status-warning-subtle px-3 py-2 text-sm text-status-warning-foreground"
@@ -151,7 +157,7 @@ function ConfirmStrip({
           {isPending ? (
             <Spinner size="small" />
           ) : null}
-          {t("approvals.action.confirm")}
+          {t(actionKeyMap[action])}
         </Button>
       </div>
     </div>

@@ -541,7 +541,7 @@ function ConfirmStrip({
           data-testid="admin-user-confirm-ok"
         >
           {isPending ? <Spinner size="small" /> : null}
-          {t("admin.actions.confirm")}
+          {t(`admin.users.action.${kind}`)}
         </Button>
       </div>
     </div>
