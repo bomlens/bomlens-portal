@@ -1215,6 +1215,11 @@ MOVED_IN_2B_05: dict[str, frozenset[str]] = {
     "services/iso18974_evidence_service.py": frozenset({"current"}),
     "services/metrics_service.py": frozenset({"current"}),
     "services/security_check_self_scan.py": frozenset({"scan_pinned"}),
+    "services/inventory_service.py": frozenset({"current"}),
+    "services/project_diff_service.py": frozenset({"scan_pinned"}),
+    "services/remediation_service.py": frozenset({"current"}),
+    "services/search_results_service.py": frozenset({"current"}),
+    "services/upgrade_cluster_service.py": frozenset({"current", "scan_pinned"}),
 }
 
 

@@ -80,6 +80,7 @@ from models import (
     Vulnerability,
     VulnerabilityFinding,
 )
+from models.security_finding_vocab import VERDICT_READ_CURRENT
 from schemas.search_results import (
     ComponentResult,
     LicenseResult,
@@ -88,6 +89,7 @@ from schemas.search_results import (
     SearchResultsPage,
     VulnerabilityResult,
 )
+from services.sca_verdict import verdict_view
 from services.scan_resolution import latest_succeeded_scan_select
 
 if TYPE_CHECKING:
@@ -469,13 +471,16 @@ async def _vulnerabilities(
     """CVEs matching id or summary, restricted to each project's current scan.
 
     Current-scan only: a finding from a scan two releases old is not something
-    a triager wants surfacing in a search for work to do.
+    a triager wants surfacing in a search for work to do. For the same reason
+    the status, shown and filtered on, is the verdict accessor's ``current``
+    reading, automatic resolution included.
     """
     current = latest_succeeded_scan_select(scope & Project.archived_at.is_(None))
     scan_ids = [row.scan_id for row in (await session.execute(current)).all()]
     if not scan_ids:
         return _empty(VULNERABILITIES, q, page, size)
 
+    verdict = verdict_view(VERDICT_READ_CURRENT)
     base = (
         select(
             Project.id.label("project_id"),
@@ -484,7 +489,7 @@ async def _vulnerabilities(
             VulnerabilityFinding.id.label("finding_id"),
             Vulnerability.external_id.label("cve_id"),
             cast(Vulnerability.severity, String).label("severity"),
-            cast(VulnerabilityFinding.status, String).label("status"),
+            cast(verdict.c.status, String).label("status"),
             Component.name.label("component_name"),
             ComponentVersion.version.label("version"),
         )
@@ -497,6 +502,7 @@ async def _vulnerabilities(
             ComponentVersion.id == VulnerabilityFinding.component_version_id,
         )
         .join(Component, Component.id == ComponentVersion.component_id)
+        .join(verdict, verdict.c.vulnerability_finding_id == VulnerabilityFinding.id)
         .where(VulnerabilityFinding.scan_id.in_(scan_ids))
         .where(
             or_(
@@ -514,7 +520,7 @@ async def _vulnerabilities(
         wanted_status = [value.strip().lower() for value in status if value and value.strip()]
         if not wanted_status:
             return _empty(VULNERABILITIES, q, page, size)
-        base = base.where(cast(VulnerabilityFinding.status, String).in_(wanted_status))
+        base = base.where(cast(verdict.c.status, String).in_(wanted_status))
 
     page_stmt = (
         base.order_by(

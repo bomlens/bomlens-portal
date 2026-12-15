@@ -24,17 +24,6 @@
       "read_modes": []
     },
     {
-      "module": "services/inventory_service.py",
-      "reason": "Inventory rows show each finding's status.",
-      "reads_security_findings_in_2b": true,
-      "pr_gate_path": false,
-      "reads_active_exception_id": false,
-      "unit": "2b-05b",
-      "read_modes": [
-        "current"
-      ]
-    },
-    {
       "module": "services/policy_gate.py",
       "reason": "Build gate evaluation counts open findings by status; owner of _CLOSED_FINDING_STATUSES.",
       "reads_security_findings_in_2b": true,
@@ -44,28 +33,6 @@
       "unit": "2b-06",
       "read_modes": [
         "scan_pinned"
-      ]
-    },
-    {
-      "module": "services/project_diff_service.py",
-      "reason": "Scan-to-scan diff compares open findings, filtered on status.",
-      "reads_security_findings_in_2b": true,
-      "pr_gate_path": false,
-      "reads_active_exception_id": false,
-      "unit": "2b-05b",
-      "read_modes": [
-        "scan_pinned"
-      ]
-    },
-    {
-      "module": "services/remediation_service.py",
-      "reason": "Remediation dry-run picks the open findings to upgrade away, by status.",
-      "reads_security_findings_in_2b": true,
-      "pr_gate_path": false,
-      "reads_active_exception_id": false,
-      "unit": "2b-05b",
-      "read_modes": [
-        "current"
       ]
     },
     {
@@ -79,17 +46,6 @@
       "read_modes": [
         "current",
         "scan_pinned"
-      ]
-    },
-    {
-      "module": "services/search_results_service.py",
-      "reason": "Finding search shows and filters by status.",
-      "reads_security_findings_in_2b": true,
-      "pr_gate_path": false,
-      "reads_active_exception_id": false,
-      "unit": "2b-05b",
-      "read_modes": [
-        "current"
       ]
     },
     {
@@ -110,17 +66,6 @@
       "reads_active_exception_id": false,
       "unit": "2b-08c",
       "read_modes": []
-    },
-    {
-      "module": "services/upgrade_cluster_service.py",
-      "reason": "Upgrade clusters group open findings by status.",
-      "reads_security_findings_in_2b": true,
-      "pr_gate_path": false,
-      "reads_active_exception_id": false,
-      "unit": "2b-05b",
-      "read_modes": [
-        "current"
-      ]
     },
     {
       "module": "services/vex_import.py",

@@ -78,6 +78,7 @@ from models import (
     Vulnerability,
     VulnerabilityFinding,
 )
+from models.security_finding_vocab import VERDICT_READ_CURRENT
 from schemas.inventory import (
     InventoryComponentListResponse,
     InventoryComponentRow,
@@ -97,6 +98,7 @@ from services.project_detail_service import (
     _normalize_severity_filter,
     _severity_rank_case,
 )
+from services.sca_verdict import verdict_view
 from services.scan_resolution import latest_succeeded_scan_select
 
 if TYPE_CHECKING:
@@ -654,6 +656,9 @@ async def list_vulnerability_impact(
     if not scan_ids:
         raise InventoryVulnerabilityNotFound(external_id)
 
+    # Each project's current scan, so its status now (the verdict accessor's
+    # ``current``), automatic resolution included.
+    verdict = verdict_view(VERDICT_READ_CURRENT)
     base = (
         select(
             Project.id.label("project_id"),
@@ -663,7 +668,7 @@ async def list_vulnerability_impact(
             Component.purl.label("purl"),
             ComponentVersion.version.label("version"),
             VulnerabilityFinding.id.label("finding_id"),
-            cast(VulnerabilityFinding.status, String).label("status"),
+            cast(verdict.c.status, String).label("status"),
             cast(Vulnerability.severity, String).label("severity"),
         )
         .select_from(VulnerabilityFinding)
@@ -675,6 +680,7 @@ async def list_vulnerability_impact(
             ComponentVersion.id == VulnerabilityFinding.component_version_id,
         )
         .join(Component, Component.id == ComponentVersion.component_id)
+        .join(verdict, verdict.c.vulnerability_finding_id == VulnerabilityFinding.id)
         .where(_among_scans(VulnerabilityFinding.scan_id, scan_ids))
         .where(Vulnerability.external_id == external_id)
     )

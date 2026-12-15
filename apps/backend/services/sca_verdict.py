@@ -220,7 +220,10 @@ SITE_READ_MODES: dict[str, frozenset[str]] = {
     "services/metrics_service.py": frozenset({VERDICT_READ_CURRENT}),
     "services/remediation_service.py": frozenset({VERDICT_READ_CURRENT}),
     "services/search_results_service.py": frozenset({VERDICT_READ_CURRENT}),
-    "services/upgrade_cluster_service.py": frozenset({VERDICT_READ_CURRENT}),
+    # Upgrade clusters: the work now, or a pinned past scan as the gate reads it.
+    "services/upgrade_cluster_service.py": frozenset(
+        {VERDICT_READ_CURRENT, VERDICT_READ_SCAN_PINNED}
+    ),
     "tasks/vuln_sla_sweep.py": frozenset({VERDICT_READ_CURRENT}),
     # The triage API: the current scan's list and detail read the lifecycle,
     # a past scan's list and CSV the person's verdict.

@@ -30,8 +30,6 @@ import pytest
 CONSUMERS = (
     "api.v1.policy_gate",
     "services.vulnerability_service",
-    "services.remediation_service",
-    "services.upgrade_cluster_service",
     "tasks.vuln_sla_sweep",
 )
 
