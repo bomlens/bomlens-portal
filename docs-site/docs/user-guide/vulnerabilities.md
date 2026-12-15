@@ -216,6 +216,10 @@ Server-side the request is a single `POST /v1/projects/{id}/vulnerabilities:bulk
 The bulk endpoint does **not** widen the permissions of the per-row endpoint. Moving *any* selected finding into `Suppressed` still requires `team_admin` (or higher) on the project's team — a `developer` submitting a bulk request that includes a `→ Suppressed` transition will see those rows reported as `forbidden` (`status_code: 403`) while the other rows in the same submission complete normally.
 :::
 
+### When a change has to wait {#change-busy}
+
+A status change (single or bulk), an assignment change and a ticket status refresh wait while a scan of the same project and kind is being saved, up to 10 seconds. If the save takes longer, the request answers `503` with a `Retry-After` header and nothing is changed; retry after that many seconds. Because each change can wait like this, the status and assignment changes share a per-user budget with the security finding changes (`SECURITY_FINDING_MUTATION_RATE_LIMIT`, default `30/minute`); a request over it answers `429`. The ticket status refresh keeps its own budget (`TICKET_STATUS_REFRESH_RATE_LIMIT`).
+
 ## EPSS — exploitation probability
 
 The portal surfaces the [EPSS (Exploit Prediction Scoring System)](https://www.first.org/epss/) score next to CVSS so you can tell *severe* CVEs apart from *likely-to-be-attacked* CVEs.
@@ -478,7 +482,9 @@ find out: no tracker credential configured for that host, the link's host
 failed the outbound-request safety check, the tracker rejected the stored
 credential, or the ticket does not exist there. The LAST successful answer
 stays on the finding until a later check replaces it; a failed check never
-clears a status that was already known.
+clears a status that was already known. If somebody changes the ticket link
+while the check is running, the answer is about the old ticket and is not
+recorded: the request answers `409`, and a new check asks about the new one.
 
 **Jira Cloud only, today.** The ticket link's host has to match a tracker
 credential a super-admin has stored for your organization (see below); other

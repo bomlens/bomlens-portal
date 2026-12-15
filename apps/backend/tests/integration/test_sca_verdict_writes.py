@@ -255,13 +255,27 @@ async def test_a_pull_request_only_and_an_automatically_resolved_row_take_a_verd
         "fixed",
         pair.resolved_at,
     )
-    # "Already there" is the person's verdict, not the lifecycle: fixed is
-    # not reachable from analyzing's sibling new, and analyzing is a no-op.
+    # "Already there" is the person's verdict, not the lifecycle: analyzing
+    # is a no-op on the automatically resolved row.
     again = await update_vulnerability_status(
         session, finding_id=pair.vid(pair.auto), actor=world.actor, target_status="analyzing"
     )
     assert again["status"] == "fixed"
     assert len(pair.audit(pair.auto)) == 1
+
+
+async def test_the_matrix_is_read_from_the_persons_verdict_not_the_lifecycle(
+    world: World, session: AsyncSession
+) -> None:
+    """``suppressed`` is reachable from ``new`` and not from ``fixed``: the
+    automatically resolved row nobody decided on takes it."""
+    pair = Pair(world, cut=True)
+    payload = await update_vulnerability_status(
+        session, finding_id=pair.vid(pair.auto), actor=_admin(world), target_status="suppressed"
+    )
+    assert payload["status"] == "fixed"
+    auto = pair.identity(pair.auto)
+    assert (auto.verdict_status, auto.status) == ("suppressed", "fixed")
 
 
 @pytest.mark.parametrize("cut", [False, True])
@@ -1206,3 +1220,223 @@ async def test_the_2a_bulk_transition_of_package_findings(
             pair.pr_only: (None, None),
             pair.auto: (None, "analyzing"),
         }
+
+
+# ---------------------------------------------------------------------------
+# Each refusal layer on its own (hardening rule 8)
+# ---------------------------------------------------------------------------
+#
+# The archive and the grade are checked before the lock (an answer that does
+# not depend on it is given without waiting) and again under it (the state
+# may change while the request waits). With both in place either one hides
+# the other, so each is reached here where the other cannot answer.
+
+
+def _release_after(tx: Any, seconds: float = 0.5) -> threading.Timer:
+    timer = threading.Timer(seconds, tx.commit)
+    timer.start()
+    return timer
+
+
+async def _write_as(
+    session: AsyncSession, pair: Pair, write: str, target: str = "analyzing"
+) -> Any:
+    vid = pair.vid(pair.tracked)
+    actor = pair.world.actor
+    if write == "status":
+        return await update_vulnerability_status(
+            session, finding_id=vid, actor=actor, target_status=target
+        )
+    if write == "assignment":
+        return await update_finding_assignment(
+            session, finding_id=vid, actor=actor, changes={"ticket_key": "SEC-9"}
+        )
+    return await bulk_transition_status(
+        session,
+        project_id=pair.world.project.id,
+        actor=actor,
+        finding_ids=[vid],
+        target_status=target,
+    )
+
+
+@pytest.mark.parametrize("write", ["status", "assignment", "bulk"])
+async def test_an_archived_cut_over_project_is_refused_without_waiting_for_the_lock(
+    world: World, session: AsyncSession, monkeypatch: pytest.MonkeyPatch, write: str
+) -> None:
+    pair = Pair(world, cut=True)
+    _archive(world)
+    monkeypatch.setattr(sca_verdict, "security_finding_api_lock_timeout_seconds", lambda: 1)
+    conn, tx = _hold_lock(world)
+    try:
+        with pytest.raises(VulnerabilityProjectArchived):
+            await _write_as(session, pair, write)
+        if write == "status":
+            with pytest.raises(VulnerabilityForbidden):
+                await _write_as(session, pair, write, target="suppressed")
+    finally:
+        tx.rollback()
+        conn.close()
+
+
+@pytest.mark.parametrize("write", ["status", "assignment", "bulk"])
+async def test_a_project_archived_while_the_write_waits_is_refused(
+    world: World, session: AsyncSession, write: str
+) -> None:
+    pair = Pair(world, cut=True)
+    conn, tx = _hold_lock(world)
+    conn.execute(
+        sa.update(Project).where(Project.id == world.project.id).values(archived_at=sa.func.now())
+    )
+    timer = _release_after(tx)
+    try:
+        with pytest.raises(VulnerabilityProjectArchived):
+            await _write_as(session, pair, write)
+    finally:
+        timer.join()
+        conn.close()
+    identity = pair.identity(pair.tracked)
+    assert (identity.verdict_status, identity.ticket_key) == (None, None)
+
+
+async def test_a_ticket_check_of_an_archived_cut_over_project_asks_no_tracker(
+    world: World, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pair = Pair(world, cut=True)
+    world.set_finding(pair.fid(pair.tracked), ticket_url=TICKET_URL)
+    _archive(world)
+    asked = _fake_tracker(monkeypatch, TicketCheck("Done", True, None))
+    with pytest.raises(TicketProjectArchived):
+        await ticket_status_service.refresh_ticket_status(
+            session, finding_id=pair.vid(pair.tracked), actor=world.actor
+        )
+    assert asked == []
+
+
+async def test_a_project_archived_during_the_ticket_check_takes_no_answer(
+    world: World, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pair = Pair(world, cut=True)
+    world.set_finding(pair.fid(pair.tracked), ticket_url=TICKET_URL)
+    asked = _fake_tracker(
+        monkeypatch, TicketCheck("Done", True, None), before=lambda: _archive(world)
+    )
+    with pytest.raises(TicketProjectArchived):
+        await ticket_status_service.refresh_ticket_status(
+            session, finding_id=pair.vid(pair.tracked), actor=world.actor
+        )
+    assert asked == [TICKET_URL]
+    assert pair.identity(pair.tracked).ticket_status is None
+
+
+async def test_a_pair_cut_over_while_the_write_waits_answers_the_grade(
+    world: World, session: AsyncSession
+) -> None:
+    """Before the cutover a developer's suppressed on a row already there is
+    a no-op; once the pair is cut over (while the request waited) the stage
+    2a grade answers first, read under the lock."""
+    pair = Pair(world, cut=False)
+    world.set_finding(pair.fid(pair.tracked), verdict_status="suppressed")
+    conn, tx = _hold_lock(world)
+    conn.execute(
+        sa.text(
+            "INSERT INTO security_check_judgment_states (project_id, check_type, "
+            "sca_verdict_cutover_at) VALUES (:p, 'sca', now()) "
+            "ON CONFLICT (project_id, check_type) DO UPDATE SET sca_verdict_cutover_at = now()"
+        ),
+        {"p": world.project.id},
+    )
+    timer = _release_after(tx)
+    try:
+        with pytest.raises(VulnerabilityForbidden):
+            await update_vulnerability_status(
+                session,
+                finding_id=pair.vid(pair.tracked),
+                actor=world.actor,
+                target_status="suppressed",
+            )
+    finally:
+        timer.join()
+        conn.close()
+
+
+async def test_a_project_moved_away_while_the_write_waits_is_hidden(
+    world: World, session: AsyncSession
+) -> None:
+    from models import Team
+
+    pair = Pair(world, cut=True)
+    elsewhere = Team(
+        organization_id=world.group.organization_id,
+        name=f"Elsewhere {uuid.uuid4().hex[:6]}",
+        slug=f"elsewhere-{uuid.uuid4().hex[:6]}",
+    )
+    world.s.add(elsewhere)
+    world.s.commit()
+    conn, tx = _hold_lock(world)
+    conn.execute(
+        sa.update(Project).where(Project.id == world.project.id).values(team_id=elsewhere.id)
+    )
+    timer = _release_after(tx)
+    try:
+        with pytest.raises(vulnerability_service.VulnerabilityNotFound):
+            await update_vulnerability_status(
+                session,
+                finding_id=pair.vid(pair.tracked),
+                actor=world.actor,
+                target_status="analyzing",
+            )
+    finally:
+        timer.join()
+        conn.close()
+    assert pair.identity(pair.tracked).verdict_status is None
+
+
+async def test_the_overdue_count_reads_the_work_owed_now(
+    world: World, session: AsyncSession
+) -> None:
+    """The boot-time overdue count reads ``current``: findings the default
+    branch resolved are not overdue, however old."""
+    state = after_cutover(world)
+    before = await vulnerability_service.overdue_counts_by_severity(session)
+    long_ago = datetime(2020, 1, 1, tzinfo=UTC)
+    for key in state.axios:
+        world.set_finding(state.identities[key], first_detected_at=long_ago)
+    after = await vulnerability_service.overdue_counts_by_severity(session)
+    assert after == before
+    # The control: an open finding of the same pair made as old counts.
+    world.set_finding(state.identities[state.lodash[2]], first_detected_at=long_ago)
+    grown = await vulnerability_service.overdue_counts_by_severity(session)
+    assert sum(grown.values()) == sum(before.values()) + 1
+
+
+async def test_a_container_scans_finding_writes_the_container_pair(
+    world: World, session: AsyncSession
+) -> None:
+    """The gate of a write is the scan kind's: a container scan's finding is
+    written under the ``container`` pair, whose cutover is its own."""
+    scan_id = world.scan(ref="main", kind="container")
+    rows = world.persist(scan_id)
+    identities = world.link(rows, gate="container")
+    key = keys_of(rows, AXIOS)[0]
+    # The sca pair is cut over, the container pair is not: the snapshot row.
+    world.cut_over("sca")
+    await update_vulnerability_status(
+        session, finding_id=rows[key], actor=world.actor, target_status="analyzing"
+    )
+    world.s.expire_all()
+    assert world.s.execute(select(VF.status).where(VF.id == rows[key])).scalar_one() == (
+        "analyzing"
+    )
+    # Now the container pair: the identity row, whose verdict starts at new
+    # (moving the snapshot's verdict is the cutover's work, unit 2b-10a).
+    world.cut_over("container")
+    await update_vulnerability_status(
+        session, finding_id=rows[key], actor=world.actor, target_status="analyzing"
+    )
+    world.s.expire_all()
+    identity = world.s.execute(select(F).where(F.id == identities[key])).scalar_one()
+    assert (identity.check_type, identity.verdict_status) == ("container", "analyzing")
+    assert world.s.execute(select(VF.status).where(VF.id == rows[key])).scalar_one() == (
+        "analyzing"
+    )
