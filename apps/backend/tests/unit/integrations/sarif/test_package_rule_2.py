@@ -47,6 +47,10 @@ _PURL = re.compile(r'"(pkg:[^"\s]{1,2000})"')
 def _recorded_purls() -> set[str]:
     found: set[str] = set()
     for path in FIXTURES.rglob("*"):
+        if path.is_relative_to(FIXTURES / "vex"):
+            # VEX statements written for the import tests (one names a
+            # malformed purl on purpose), not purls a scanner reported.
+            continue
         if path.suffix == ".gz":
             text = gzip.decompress(path.read_bytes()).decode("utf-8", errors="ignore")
         elif path.suffix in {".json", ".sarif"}:
