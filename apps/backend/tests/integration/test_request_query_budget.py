@@ -69,10 +69,15 @@ pytestmark = pytest.mark.integration
 #                          User.memberships load), so the prior 6-statement measurement
 #                          is now 5.
 #   gate evaluation     12 statements measured, budget 15
-#   status transition   13 statements measured, budget 16
+#   status transition   22 statements measured, budget 25. Stage 2b-08a added
+#                          the pair's judgment lock (lock_timeout, the lock,
+#                          the pair state read under it) and the role on the
+#                          finding's own group (the group path, the
+#                          memberships), and reads the verdict for the reply
+#                          through the accessor; it was 13 before.
 AUTHENTICATED_READ_BUDGET = 7
 GATE_EVALUATION_BUDGET = 15
-STATUS_TRANSITION_BUDGET = 16
+STATUS_TRANSITION_BUDGET = 25
 
 # The measured count above (5, not the 7-statement budget with its margin) is
 # what A4's permission-cache documentation reasons about: the admin guide and
