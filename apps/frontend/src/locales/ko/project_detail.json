@@ -677,6 +677,7 @@
       "suppressed": "억제됨",
       "fixed": "수정됨"
     },
+    "viewer_gated": "이 그룹에서 열람자 권한만 있어 취약점 항목을 변경할 수 없습니다.",
     "bulk": {
       "select_all_aria": "현재 페이지의 모든 항목 선택",
       "selected": "{{count}}건 선택됨",
