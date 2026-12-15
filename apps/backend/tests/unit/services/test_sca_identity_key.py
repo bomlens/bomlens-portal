@@ -17,6 +17,7 @@ import pytest
 from integrations.sarif import portal_package_fingerprint
 from integrations.sarif.fingerprint import (
     normalize_purl,
+    normalize_purl_v1,
     package_fingerprint,
     portal_package_purl,
     portal_package_ref,
@@ -93,14 +94,14 @@ def test_qualifiers_other_than_the_epoch_do_not_change_the_identity() -> None:
 
 
 def test_the_epoch_is_written_into_the_version_once() -> None:
-    assert normalize_purl("pkg:rpm/rocky/openssl@3.0.7?epoch=1", keep_epoch=True) == (
+    assert normalize_purl("pkg:rpm/rocky/openssl@3.0.7?epoch=1") == (
         "pkg:rpm/rocky/openssl@1:3.0.7",
         "rocky",
         "openssl",
         "1:3.0.7",
     )
     # A version that already carries it (grype writes deb versions so).
-    assert normalize_purl("pkg:deb/debian/bsdutils@1:2.41-5?epoch=1", keep_epoch=True) == (
+    assert normalize_purl("pkg:deb/debian/bsdutils@1:2.41-5?epoch=1") == (
         "pkg:deb/debian/bsdutils@1:2.41-5",
         "debian",
         "bsdutils",
@@ -111,11 +112,13 @@ def test_the_epoch_is_written_into_the_version_once() -> None:
     assert purl_epoch("pkg:rpm/a/b@1?EPOCH=2") == "2"
 
 
-def test_the_upload_rule_still_drops_the_epoch() -> None:
-    """SARIF ingest keeps version 1 of the rule until unit 2b-03 recomputes
-    the stored rpm fingerprints (D2b-1)."""
+def test_the_upload_rule_keeps_the_epoch_and_rule_1_dropped_it() -> None:
+    """Unit 2b-03 moved SARIF ingest to package rule 2 (D2b-1); rule 1 is
+    kept only for the recompute to tell which stored value a row came from."""
     parsed = normalize_purl("pkg:rpm/rocky/openssl@3.0.7?epoch=1")
-    assert parsed is not None and parsed[0] == "pkg:rpm/rocky/openssl@3.0.7"
+    assert parsed is not None and parsed[0] == "pkg:rpm/rocky/openssl@1:3.0.7"
+    legacy = normalize_purl_v1("pkg:rpm/rocky/openssl@3.0.7?epoch=1")
+    assert legacy is not None and legacy[0] == "pkg:rpm/rocky/openssl@3.0.7"
 
 
 def test_an_epoch_is_never_moved_to_another_package() -> None:
@@ -220,10 +223,11 @@ def test_a_lock_timeout_and_a_deadlock_both_retry(attribute: str, code: str, bus
 def test_the_fallback_ref_drops_a_credential_in_the_version() -> None:
     """The ref is stored and is the fingerprint input: neither keeps a token."""
     identity = _identity("not-a-purl", version="git+https://u:tok@h/r.git")
-    assert identity.package_ref == "npm/left-pad@git+https://h/r.git"
+    # Removed before the part is encoded: an encoded URL is no longer seen.
+    assert identity.package_ref == "npm/left-pad@git+https:%2F%2Fh%2Fr.git"
     assert "tok" not in identity.package_ref
     assert identity.fingerprint == package_fingerprint(
-        "sca", "ref", "npm/left-pad@git+https://h/r.git", "CVE-2026-1"
+        "sca", "ref", "npm/left-pad@git+https:%2F%2Fh%2Fr.git", "CVE-2026-1"
     )
     leaked = package_fingerprint(
         "sca", "ref", "npm/left-pad@git+https://u:tok@h/r.git", "CVE-2026-1"

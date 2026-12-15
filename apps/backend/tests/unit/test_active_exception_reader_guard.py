@@ -37,6 +37,10 @@ ALLOWED: dict[str, str] = {
     # day as _excepted_now does, and adds pauses_sla. Held by
     # test_an_exception_past_its_last_day_no_longer_pauses_before_its_sweep.
     "services/security_finding_sla.py": "SLA pause, compares the expiry date",
+    # The fingerprint recompute (unit 2b-03) never merges away a row that an
+    # exception was applied to, whatever its last day: protection, not a read
+    # of what is in force.
+    "services/sca_identity_backfill.py": "merge protection",
 }
 
 #: Declarations, not reads.

@@ -369,6 +369,11 @@ RECORDED_IDENTITIES: dict[str, tuple[int, str]] = {
         110,
         "c3ae08609957eb3bc9b5453d2fe756f37e02f65d323b2cf4f1ea1c9e78d16eda",
     ),
+    # Package rule 2 (unit 2b-03): the rpm epoch is in the version.
+    "grype-0.121.0_sbom_rocky-epoch.trimmed.sarif": (
+        3,
+        "70faebba1c4c17c430aca4a84d76a77531caf31fac75c287d7f8e6fd71eecbf5",
+    ),
     "semgrep-1.187.0_p-python_base.sarif": (
         4,
         "2ec02ab248a26b666636687f05049826852272392c7d26afbbe124f16fec6826",

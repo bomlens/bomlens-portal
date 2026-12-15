@@ -58,6 +58,7 @@ from .fingerprint import (
     BASIS_PACKAGE,
     BASIS_RESOURCE,
     FINGERPRINT_VERSION,
+    PACKAGE_FINGERPRINT_VERSION,
     PACKAGE_KIND_PURL,
     PACKAGE_KIND_REF,
     PACKAGE_VALUE_MAX,
@@ -528,7 +529,9 @@ class _Context:
             sarif_level=level,
             security_severity=score,
             fingerprint=fingerprint,
-            fingerprint_version=FINGERPRINT_VERSION,
+            fingerprint_version=(
+                PACKAGE_FINGERPRINT_VERSION if basis == BASIS_PACKAGE else FINGERPRINT_VERSION
+            ),
             fingerprint_basis=basis,
             # The version 1 allow-list of tool fingerprint keys is empty.
             tool_fingerprints=None,

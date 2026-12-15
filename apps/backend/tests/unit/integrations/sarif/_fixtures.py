@@ -28,6 +28,7 @@ GITLEAKS_DIR = "gitleaks-8.30.1_dir_main-line-shift.sarif"
 GRYPE_CVE = "grype-0.121.0_dir_samples_by-cve.sarif"
 GRYPE_GHSA = "grype-0.121.0_dir_samples_nofilter.sarif"
 GRYPE_IMAGE = "grype-0.121.0_image_nofilter.trimmed.sarif"
+GRYPE_EPOCH = "grype-0.121.0_sbom_rocky-epoch.trimmed.sarif"
 TRIVY_FS = "trivy-0.76.1_fs_samples_nofilter.sarif"
 TRIVY_IMAGE = "trivy-0.76.1_image_default-scanners_direct.trimmed.sarif"
 ZAP = "zap-2.17.0_af-sarif-json_baseline.sarif.json"
@@ -53,6 +54,7 @@ ALL_FIXTURES: dict[str, str] = {
     GRYPE_CVE: "sca",
     GRYPE_GHSA: "sca",
     GRYPE_IMAGE: "container",
+    GRYPE_EPOCH: "container",
     "trivy-0.76.1_fs_empty.sarif": "sca",
     TRIVY_FS: "sca",
     TRIVY_IMAGE: "container",

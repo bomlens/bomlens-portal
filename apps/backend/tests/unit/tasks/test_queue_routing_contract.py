@@ -115,6 +115,7 @@ def test_the_security_check_queue_and_task_match_the_contract() -> None:
         _SECURITY_CHECK_TASK_NAMES,
         create_celery_app,
     )
+    from tasks.sca_identity_backfill import sca_identity_backfill_task
     from tasks.security_check_ingest import security_check_ingest_task
     from tasks.security_check_reclaim import security_check_reclaim_task
     from tasks.security_check_retention import security_check_retention_task
@@ -139,6 +140,7 @@ def test_the_security_check_queue_and_task_match_the_contract() -> None:
         security_finding_exception_expiry_task.name,
         security_finding_sla_refresh_task.name,
         security_finding_sla_sweep_task.name,
+        sca_identity_backfill_task.name,
         run_backup_task.name,
         restore_backup_task.name,
     }

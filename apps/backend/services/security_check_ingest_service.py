@@ -755,6 +755,12 @@ def _complete(
     eligible = not reasons
 
     acquire_judgment_lock(session, run.project_id, run.check_type)
+    # Unit 2b-03: the pair's stored package fingerprints move to package rule
+    # 2 before this upload writes rule 2 ones, so the upload never meets a
+    # finding in the old form. A no-op once the pair has moved.
+    from services.sca_identity_backfill import recompute_pair_if_pending
+
+    recompute_pair_if_pending(session, run.project_id, run.check_type)
     # Stage 2a (unit 2a-05), read once so the whole run sees one answer.
     plan = (
         finding_states.plan_run(

@@ -576,6 +576,36 @@ def is_auto_resolved(status: str | None, verdict_status: str | None) -> bool:
     return status == RESOLVED_STATUS and verdict_status != RESOLVED_STATUS
 
 
+#: Identity row columns that hold a judgment (unit 2b-03): the moved verdict,
+#: assignment and ticket columns under their identity names, and the
+#: lifecycle a stage 2a judgment or a person writes. An identity row with all
+#: of them empty, ``reopened_count`` 0 and no decision record naming it holds
+#: nothing but observations, and the fingerprint recompute may fold it into
+#: another row. The applied exception is the recompute's own check
+#: (:mod:`services.sca_identity_backfill`): only listed modules read it.
+IDENTITY_JUDGMENT_COLUMNS: tuple[str, ...] = (
+    *dict.fromkeys(FINDING_COLUMN_OF[name] for name in MOVED_SNAPSHOT_COLUMNS),
+    "status",
+    "due_on",
+    "sla_started_at",
+    "resolved_at",
+    "resolution_context",
+    "revocation_confirmed_at",
+    "revocation_confirmed_by_user_id",
+    "revocation_note",
+    "sla_paused_on",
+    "sla_paused_until",
+    "source_switched_at",
+)
+
+
+def carries_judgment(finding: Any = F) -> ColumnElement[bool]:
+    """True for an identity row with a verdict, an assignment or a lifecycle
+    (:data:`IDENTITY_JUDGMENT_COLUMNS`). ``finding`` may be an alias."""
+    held = [getattr(finding, name).is_not(None) for name in IDENTITY_JUDGMENT_COLUMNS]
+    return or_(*held, finding.reopened_count > 0, finding.sla_paused_days > 0)
+
+
 async def write_verdicts(
     session: AsyncSession,
     *,
@@ -856,6 +886,8 @@ async def _write_findings(
 
 __all__ = [
     "ASSIGNMENT_COLUMNS",
+    "IDENTITY_JUDGMENT_COLUMNS",
+    "carries_judgment",
     "AUDIT_REASON",
     "FINDING_COLUMN_OF",
     "LAYER_FINDING",

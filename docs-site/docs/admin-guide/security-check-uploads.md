@@ -247,6 +247,50 @@ docker-compose exec backend python -m scripts.backfill_self_scan_runs
 kubectl exec deploy/<release>-backend -- python -m scripts.backfill_self_scan_runs
 ```
 
+## Package identities after the upgrade {#package-identity-backfill}
+
+An `sca` or `container` finding is identified by its package and
+vulnerability. From this release the package is read the same way for SARIF
+uploads and for the portal's own scans: an rpm `epoch` qualifier stays in the
+version (`pkg:rpm/rocky/openssl@1:3.0.7-24.el9`), and a `/`, `@` or `%`
+inside a name, namespace or version is percent-encoded, so two different
+packages never share an identity. Findings stored before the upgrade are
+moved to the new form, so a package that an upload and a scan both report
+stays one finding, and no finding reappears as new or fixed because of the
+change. Only findings of rpm packages with an epoch, and of the rare packages
+whose names hold those characters, change.
+
+The task `trustedoss.sca_identity_backfill` does this every 15 minutes on
+`worker-security-check`, with no step needed from you. It also links the scan
+findings that a scan could not link at the time (when an upload of the same
+project and check held the judgment lock for too long). Once nothing is left,
+a pass is two short database reads. Each project and check moves in one
+transaction under its [judgment lock](#findings-workflow-lock); an upload of
+that check moves it first when the task has not reached it yet.
+
+When an upload's finding and a scan's finding turn out to be the same
+package, they become one finding. The upload's finding keeps its id, status,
+assignment, exceptions, approvals and audit history; the scan's findings are
+linked to it and the other row is removed. Every changed and merged finding is
+recorded in the audit log with the reason `fingerprint_recompute` (up to 500
+rows per project and check, then a count in a summary row). If both findings
+already carry a status or a decision, neither is removed: the project and
+check are left as they were and reported as a conflict in the log
+(`sca_identity_backfill.merge_conflict`) and by the check below. If this
+happens, report it as an issue to the BomLens Portal project.
+
+To run the work at once, or to see whether anything is left (exit status 1
+while a project and check is not moved or a scan finding is not linked):
+
+<!-- docs-uat: id=sca-identity-backfill-script kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
+```bash
+# Docker Compose
+docker-compose exec backend python -m scripts.sca_identity_backfill
+docker-compose exec backend python -m scripts.sca_identity_backfill --check
+# Helm
+kubectl exec deploy/<release>-backend -- python -m scripts.sca_identity_backfill --check
+```
+
 ## Baseline source of SCA and container {#baseline-source}
 
 The `sca` and `container` checks can have two sources: the portal's own scans
@@ -502,6 +546,8 @@ These hold the lock longest:
   see 503 on hold decisions or uploads queue up behind them, release holds in
   smaller batches.
 - An upload with many findings that change status at once.
+- The first pass of the [package identity task](#package-identity-backfill)
+  on a project and check with many package findings, once after the upgrade.
 
 ### Group rule exceptions and PostgreSQL locks {#findings-workflow-group-locks}
 

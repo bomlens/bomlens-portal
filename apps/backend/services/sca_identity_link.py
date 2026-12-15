@@ -62,6 +62,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Literal
 
 import structlog
@@ -86,7 +87,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 
 from integrations.sarif.fingerprint import (
     BASIS_PACKAGE,
-    FINGERPRINT_VERSION,
+    PACKAGE_FINGERPRINT_VERSION,
     portal_package_fingerprint,
     portal_package_purl,
     portal_package_ref,
@@ -301,6 +302,37 @@ def _vulnerability_inputs(
     return found
 
 
+def identities_of(
+    session: Session,
+    check_type: str,
+    inputs: Iterable[tuple[uuid.UUID, uuid.UUID, str | None]],
+) -> dict[tuple[uuid.UUID, uuid.UUID, str | None], PortalIdentity]:
+    """The identity of each ``(component_version_id, vulnerability_id,
+    reported purl)``, as a save would compute it today (the recompute of unit
+    2b-03 compares it with the row a snapshot row is linked to)."""
+    wanted = list(dict.fromkeys(inputs))
+    components = _component_inputs(session, [item[0] for item in wanted])
+    vulnerabilities = _vulnerability_inputs(session, [item[1] for item in wanted])
+    found: dict[tuple[uuid.UUID, uuid.UUID, str | None], PortalIdentity] = {}
+    for item in wanted:
+        component = components.get(item[0])
+        vulnerability = vulnerabilities.get(item[1])
+        if component is None or vulnerability is None:  # pragma: no cover - FKs
+            continue
+        purl, package_type, namespace, name, version = component
+        found[item] = portal_identity(
+            check_type,
+            purl_with_version=purl,
+            reported=item[2],
+            package_type=package_type,
+            namespace=namespace,
+            name=name,
+            version=version,
+            vulnerability_id=vulnerability[0],
+        )
+    return found
+
+
 @dataclass
 class _Planned:
     identities: dict[str, dict[str, Any]]
@@ -350,7 +382,7 @@ def _plan(
             "project_id": project_id,
             "check_type": check_type,
             "fingerprint": identity.fingerprint,
-            "fingerprint_version": FINGERPRINT_VERSION,
+            "fingerprint_version": PACKAGE_FINGERPRINT_VERSION,
             "tool_family": None,
             "rule_id": external_id[:_RULE_ID_MAX],
             "package_purl": identity.package_purl,
@@ -382,6 +414,10 @@ def _identity_upsert(*, portal_judged: bool) -> Any:
     # The upload's stay while it judges; a row no upload has seen has no
     # other value to keep.
     owned = or_(literal(portal_judged), ~current.observed_by.contains([OBSERVED_BY_SARIF]))
+    newer = or_(
+        current.portal_last_seen_at.is_(None),
+        new.portal_last_seen_at >= current.portal_last_seen_at,
+    )
     return statement.on_conflict_do_update(
         constraint="uq_security_findings_identity",
         set_={
@@ -391,8 +427,15 @@ def _identity_upsert(*, portal_judged: bool) -> Any:
                     current.observed_by, literal(OBSERVED_BY_PORTAL, String(16))
                 ),
             ),
-            "portal_last_seen_at": new.portal_last_seen_at,
-            "portal_last_seen_scan_id": new.portal_last_seen_scan_id,
+            # Never back in time: the backfill links scans older than the
+            # one the row last saw (unit 2b-03). A save passes the current
+            # time, which is never older.
+            "portal_last_seen_at": func.greatest(
+                current.portal_last_seen_at, new.portal_last_seen_at
+            ),
+            "portal_last_seen_scan_id": case(
+                (newer, new.portal_last_seen_scan_id), else_=current.portal_last_seen_scan_id
+            ),
             "severity": case((owned, new.severity), else_=current.severity),
             "rule_id": case((owned, new.rule_id), else_=current.rule_id),
             "updated_at": func.now(),
@@ -409,11 +452,14 @@ def _write(
     planned: _Planned,
     rows: Sequence[Any],
     result: LinkResult,
+    observed_at: datetime | None = None,
 ) -> None:
     state = session.execute(
         select(portal_judged_condition(project_id, check_type), func.now())
     ).one()
     portal_judged, now = bool(state[0]), state[1]
+    if observed_at is not None:
+        now = min(now, observed_at)
     upsert = _identity_upsert(portal_judged=portal_judged)
     ids: dict[str, uuid.UUID] = {}
     values = [
@@ -574,6 +620,7 @@ def link_scan_findings(
     lock: PairLock | None = None,
     defer_on_busy: bool = True,
     lock_timeout_seconds: int | None = None,
+    observed_at: datetime | None = None,
 ) -> LinkResult:
     """Create the identity rows of a scan's snapshot rows and link them.
 
@@ -582,6 +629,11 @@ def link_scan_findings(
     taken here, before the rows are read. ``rows`` are the scan's
     ``VulnerabilityFinding`` objects when the caller has them; otherwise they
     are read. The caller owns the transaction and commits.
+
+    ``observed_at`` is when the scan saw its rows, for a link made later than
+    the scan (the backfill of unit 2b-03): a new identity row is first seen
+    then, and a row that a newer scan already saw keeps that scan as its
+    last portal observation. A save leaves it out: now.
     """
     if lock is None:
         lock = acquire_pair_lock(
@@ -618,6 +670,7 @@ def link_scan_findings(
         planned=planned,
         rows=rows,
         result=result,
+        observed_at=observed_at,
     )
     log.info(
         "sca_identity_link.linked",
@@ -649,6 +702,7 @@ __all__ = [
     "PortalIdentity",
     "ScanIdentityLinkBusy",
     "acquire_pair_lock",
+    "identities_of",
     "identity_purl",
     "link_scan_findings",
     "portal_identity",

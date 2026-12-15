@@ -249,6 +249,46 @@ docker-compose exec backend python -m scripts.backfill_self_scan_runs
 kubectl exec deploy/<release>-backend -- python -m scripts.backfill_self_scan_runs
 ```
 
+## 업그레이드 뒤 패키지 식별 {#package-identity-backfill}
+
+`sca`와 `container` 결과는 패키지와 취약점으로 식별합니다. 이번 릴리스부터는
+SARIF 업로드와 포털 자체 스캔이 패키지를 같은 방식으로 읽습니다. rpm의 `epoch`
+한정자는 버전에 남기고(`pkg:rpm/rocky/openssl@1:3.0.7-24.el9`), 이름, 네임스페이스,
+버전 안에 있는 `/`, `@`, `%`는 퍼센트 인코딩합니다. 그래서 서로 다른 두 패키지가
+같은 식별을 갖는 일이 없습니다. 업그레이드 전에 저장한 결과도 새 방식으로 옮기므로,
+업로드와 스캔이 함께 보고한 패키지는 결과 하나로 남고, 이 변경 때문에 결과가 새로
+생기거나 해결된 것으로 보이지 않습니다. 바뀌는 결과는 epoch가 있는 rpm 패키지와,
+이름에 그런 문자가 든 드문 패키지의 결과뿐입니다.
+
+이 일은 `worker-security-check`에서 15분마다 실행하는 작업
+`trustedoss.sca_identity_backfill`이 맡으므로 따로 할 일은 없습니다. 이 작업은 스캔
+당시 연결하지 못한 스캔 결과도 연결합니다(같은 프로젝트와 검사의 업로드가 판정
+잠금을 오래 잡고 있었던 경우). 남은 일이 없으면 한 번 실행할 때 데이터베이스를 짧게
+두 번 읽을 뿐입니다. 프로젝트와 검사마다 [판정 잠금](#findings-workflow-lock)을
+잡은 트랜잭션 하나로 옮깁니다. 작업이 아직 옮기지 않은 검사에 업로드가 들어오면
+업로드 처리가 먼저 옮깁니다.
+
+업로드의 결과와 스캔의 결과가 같은 패키지로 밝혀지면 결과 하나로 합칩니다.
+업로드의 결과가 id, 상태, 담당자, 예외, 승인, 감사 이력을 그대로 지니고, 스캔
+결과는 그 결과에 연결하며, 다른 행은 지웁니다. 바뀌거나 합친 결과는 모두 감사
+로그에 사유 `fingerprint_recompute`로 남습니다(프로젝트와 검사마다 500행까지 남기고,
+넘는 수는 요약 행에 건수로 남깁니다). 두 결과가 모두 상태나 결정을 이미 갖고 있으면
+어느 쪽도 지우지 않습니다. 그 프로젝트와 검사는 그대로 두고, 로그
+(`sca_identity_backfill.merge_conflict`)와 아래 점검 명령에 충돌로 보고합니다. 이런
+경우가 생기면 BomLens Portal 프로젝트에 이슈로 알려 주십시오.
+
+지금 바로 실행하거나 남은 일이 있는지 보려면 아래 명령을 씁니다. 옮기지 않은
+프로젝트와 검사나 연결하지 않은 스캔 결과가 남아 있으면 종료 코드 1로 끝납니다.
+
+<!-- docs-uat: id=sca-identity-backfill-script kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
+```bash
+# Docker Compose
+docker-compose exec backend python -m scripts.sca_identity_backfill
+docker-compose exec backend python -m scripts.sca_identity_backfill --check
+# Helm
+kubectl exec deploy/<release>-backend -- python -m scripts.sca_identity_backfill --check
+```
+
 ## SCA와 컨테이너의 기준 출처 {#baseline-source}
 
 `sca`와 `container` 검사는 출처가 둘일 수 있습니다. 포털 자체 스캔과 SARIF
@@ -481,6 +521,8 @@ Admin 두 사람이 합의하게 됩니다. 필드와 응답은
   잡습니다. 그동안 그 검사의 업로드는 기다립니다. 보류 결정에서 503이 자주 나오거나
   업로드가 밀리면 보류를 더 작게 나눠 해제하십시오.
 - 상태가 한꺼번에 많이 바뀌는 업로드.
+- 업그레이드 뒤 한 번, 패키지 결과가 많은 프로젝트와 검사에서
+  [패키지 식별 작업](#package-identity-backfill)이 처음 실행될 때.
 
 ### 그룹 규칙 예외와 PostgreSQL 잠금 {#findings-workflow-group-locks}
 
