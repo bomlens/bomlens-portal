@@ -4,11 +4,8 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import {
-  DateRangeFilter,
-  daysBefore,
-  isIsoDate,
-} from "@/components/primer/DateRangeFilter";
+import { DateRangeFilter } from "@/components/primer/DateRangeFilter";
+import { daysBefore, isIsoDate } from "@/components/primer/dateRange";
 import { ListPagination } from "@/components/primer/ListPagination";
 
 describe("DateRangeFilter", () => {
