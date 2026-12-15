@@ -42,7 +42,7 @@
   "tests/unit/features/projects/ComponentsEmptyState.test.tsx": 1,
   "tests/unit/features/projects/ComponentsTab.test.tsx": 2,
   "tests/unit/features/projects/GateResultCard.test.tsx": 1,
-  "tests/unit/features/projects/GovernanceBand.test.tsx": 1,
+  "tests/unit/features/projects/GovernanceSummary.test.tsx": 1,
   "tests/unit/features/projects/InheritedVerdictNote.test.tsx": 1,
   "tests/unit/features/projects/LicenseDrawer.test.tsx": 1,
   "tests/unit/features/projects/licensesApi.test.ts": 1,

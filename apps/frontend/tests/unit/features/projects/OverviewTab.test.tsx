@@ -24,12 +24,33 @@ vi.mock("@/features/projects/api/projectDetailApi", async () => {
   };
 });
 
-// The governance boxes read their own endpoint and are tested on their own
-// (GovernanceSummary.test.tsx); here only whether the tab places them.
-vi.mock("@/features/projects/components/GovernanceSummary", () => ({
-  GovernanceSummary: ({ projectId }: { projectId: string }) => (
-    <div data-testid="governance-summary-stub" data-project-id={projectId} />
-  ),
+// The governance boxes are the real component; only their data hook is
+// replaced (the rest of the module stays real), and the boxes themselves are
+// tested in GovernanceSummary.test.tsx. Here the question is whether the tab
+// places them.
+const governance = vi.hoisted(() => ({
+  project_id: "11111111-1111-1111-1111-111111111111",
+  scanned: true,
+  risk_score: 42,
+  gate: {
+    status: "pass" as const,
+    critical_cve_count: 0,
+    forbidden_license_count: 0,
+    epss_gate_count: 0,
+    malicious_component_count: 0,
+    scan_id: "s-1",
+  },
+  kev_sla: { overdue: 0, due_soon: 0 },
+  pending_approvals: 2,
+  trend: [],
+}));
+vi.mock("@/features/projects/api/governance", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/projects/api/governance")>()),
+  useProjectGovernance: () => ({
+    isPending: false,
+    isError: false,
+    data: governance,
+  }),
 }));
 
 import { getProjectOverview } from "@/features/projects/api/projectDetailApi";
@@ -152,10 +173,9 @@ describe("OverviewTab", () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    expect(await screen.findByTestId("governance-summary-stub")).toHaveAttribute(
-      "data-project-id",
-      "11111111-1111-1111-1111-111111111111",
-    );
+    expect(await screen.findByTestId("governance-attention")).toBeInTheDocument();
+    expect(screen.getByTestId("governance-risk-box")).toBeInTheDocument();
+    expect(screen.getByTestId("governance-approvals")).toHaveAttribute("data-count", "2");
 
     // A pinned historical snapshot: approvals and KEV deadlines have no
     // historical form, so the page turns the boxes off.
@@ -167,7 +187,8 @@ describe("OverviewTab", () => {
       </QueryClientProvider>,
     );
     await screen.findByTestId("overview-tab");
-    expect(screen.queryByTestId("governance-summary-stub")).toBeNull();
+    expect(screen.queryByTestId("governance-attention")).toBeNull();
+    expect(screen.queryByTestId("governance-risk-box")).toBeNull();
   });
 
   it("renders skeleton while the query is loading", () => {
