@@ -76,6 +76,7 @@ export type VexImportSkipReason =
   | "illegal_transition"
   | "already_at_target"
   | "forbidden_transition"
+  | "approval_required"
   | "malformed_statement";
 
 export interface VexImportItemError {

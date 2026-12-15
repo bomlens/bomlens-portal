@@ -6,7 +6,8 @@
  *     group_admin (the suppression/import privilege boundary).
  *   - Successful import renders the matched/applied/skipped summary + per-row
  *     skip reasons.
- *   - RFC 7807 errors (403 / 413 / 422) surface a graceful, localized message.
+ *   - RFC 7807 errors (403 / 409 / 413 / 422 / 429 / 503) surface a graceful,
+ *     localized message.
  *   - XSS-INERT (security, required): a `<script>` inside an import error
  *     `detail` and inside a skip `detail` is rendered as inert escaped TEXT —
  *     no <script> element is injected into the DOM, no execution.
@@ -170,6 +171,74 @@ describe("VexImportDialog", () => {
 
     const err = await screen.findByTestId("vex-import-error");
     expect(err.textContent).toMatch(/parsed|openvex|cyclonedx/i);
+  });
+
+  it("renders the approval_required skip reason with its own label", async () => {
+    const user = userEvent.setup();
+    mockedImport.mockResolvedValueOnce(
+      summary({
+        matched: 1,
+        applied: 0,
+        skipped: 1,
+        errors: [
+          {
+            vulnerability: "CVE-2024-1",
+            product: "pkg:npm/x@1",
+            reason: "approval_required",
+            detail: "not_affected needs a second person to agree",
+          },
+        ],
+      }),
+    );
+    renderDialog("group_admin");
+    await attachAndSubmit(user);
+
+    const rows = await screen.findAllByTestId("vex-import-summary-error-row");
+    expect(rows[0]).toHaveAttribute("data-reason", "approval_required");
+    expect(rows[0].textContent).toContain("Needs a second person's approval");
+  });
+
+  it.each([
+    [
+      "an archived project",
+      409,
+      "https://trustedoss.dev/problems/security-check-project-archived",
+      null,
+      /archived\. Restore it/,
+    ],
+    [
+      "findings that changed",
+      409,
+      "https://trustedoss.dev/problems/vex-import-findings-changed",
+      null,
+      /changed while the document was imported/,
+    ],
+    ["a rate limit with Retry-After", 429, "about:blank", 30, /Try again in 30 seconds/],
+    ["a rate limit without Retry-After", 429, "about:blank", null, /Try again shortly/],
+    [
+      "busy findings with Retry-After",
+      503,
+      "https://trustedoss.dev/problems/security-finding-busy",
+      5,
+      /busy.*Try again in 5 seconds/,
+    ],
+  ])("names %s in its own words", async (_name, status, type, retryAfter, text) => {
+    const user = userEvent.setup();
+    mockedImport.mockRejectedValueOnce(
+      new ProblemError("server", {
+        status,
+        title: "T",
+        detail: "SERVER-DETAIL",
+        problem: { type, title: "T", status, detail: "SERVER-DETAIL", instance: "/x" },
+        retryAfterSeconds: retryAfter,
+      }),
+    );
+    renderDialog("group_admin");
+    await attachAndSubmit(user);
+
+    const err = await screen.findByTestId("vex-import-error");
+    expect(err.textContent).toMatch(text);
+    expect(err.textContent).not.toContain("SERVER-DETAIL");
   });
 
   it("keeps a server-supplied payload out of an unknown-status error entirely (XSS)", async () => {
