@@ -229,3 +229,15 @@ def test_the_fallback_ref_drops_a_credential_in_the_version() -> None:
         "sca", "ref", "npm/left-pad@git+https://u:tok@h/r.git", "CVE-2026-1"
     )
     assert identity.fingerprint != leaked
+
+
+def test_the_busy_error_survives_a_pickle_round_trip() -> None:
+    """Celery may pickle the exception a retry carries; one-arg rebuild fails."""
+    import pickle
+    import uuid
+
+    from services.sca_identity_link import ScanIdentityLinkBusy
+
+    scan_id, project_id = uuid.uuid4(), uuid.uuid4()
+    copy = pickle.loads(pickle.dumps(ScanIdentityLinkBusy(scan_id, project_id, "sca")))
+    assert (copy.scan_id, copy.project_id, copy.check_type) == (scan_id, project_id, "sca")

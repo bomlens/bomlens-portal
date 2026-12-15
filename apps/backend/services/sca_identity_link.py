@@ -137,6 +137,11 @@ class ScanIdentityLinkBusy(Exception):
         self.project_id = project_id
         self.check_type = check_type
 
+    def __reduce__(self) -> tuple[Any, ...]:
+        # Rebuild from the three fields, not from args: a pickled copy (a
+        # result backend, a retry) would otherwise call __init__ with one arg.
+        return (type(self), (self.scan_id, self.project_id, self.check_type))
+
 
 @dataclass(frozen=True)
 class PortalIdentity:

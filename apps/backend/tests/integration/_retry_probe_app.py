@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import uuid
 from contextlib import nullcontext
 from typing import Any
 
@@ -88,9 +89,13 @@ audit_export._run = _failing_body(  # type: ignore[assignment]
     audit_export.export_audit_log_task, audit_export.AuditExportDeliveryError
 )
 
-sca_identity_link.run_link = _failing_body(  # type: ignore[assignment]
-    sca_identity_link.sca_identity_link_task, ScanIdentityLinkBusy
-)
+
+def _link_busy(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+    _seen(sca_identity_link.sca_identity_link_task)
+    raise ScanIdentityLinkBusy(uuid.uuid4(), uuid.uuid4(), "sca")
+
+
+sca_identity_link.run_link = _link_busy  # type: ignore[assignment]
 
 
 def _still_blocked(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
