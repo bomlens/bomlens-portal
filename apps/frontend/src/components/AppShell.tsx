@@ -43,6 +43,7 @@ import { useActiveTeam } from "@/hooks/useActiveTeam";
 import { useDeploymentFeatures } from "@/features/about/api/useDeploymentFeatures";
 import { useNavBadges, type NavBadgeKey } from "@/hooks/useNavBadges";
 import { useSidebarCollapsed } from "@/hooks/useSidebarCollapsed";
+import { useApplyTableDensity } from "@/hooks/useTableDensity";
 import { useUIStore } from "@/stores/uiStore";
 
 interface NavItem {
@@ -780,6 +781,8 @@ export function AppShell() {
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
   const sidebarCollapsed = useSidebarCollapsed();
+  // DA-1: the reader's table density, as `--table-row` for every table.
+  useApplyTableDensity();
   // W12-C — route-change entrance. Keying <main> on the pathname remounts the
   // routed subtree on navigation so the fade-in replays; search-param changes
   // (tabs, filters) keep the same pathname and therefore do NOT re-animate.

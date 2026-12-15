@@ -319,7 +319,7 @@ BomLens Portal과 BomLens는 계보를 공유하고 서로를 기준으로 검�
 | `--layout-sidebar` | 256 px | 펼친 사이드바 폭 (기본값). |
 | `--layout-topbar` | 56 px | 글로벌 바 높이 — 셸의 최상단, 사이드바 위 전체 폭. |
 | `--layout-sidebar-collapsed` | 64 px | 사용자가 사이드바를 접었을 때의 아이콘 전용 레일 폭 (≥`lg`). |
-| `--layout-header` | 48 px | 페이지 안 `PageHeader` 행 높이. 셸의 최상단이 아니며, 그쪽은 `--layout-topbar` 입니다. |
+| `--layout-header` | 48 px | 전체 높이 목록의 크기 계산(`calc(100vh - var(--layout-header) - …)`)에서 페이지 머리 몫으로 빼는 값입니다. DA-1부터 머리 자체에는 고정 높이가 없습니다. 셸의 최상단이 아니며, 그쪽은 `--layout-topbar` 입니다. |
 | `--table-row` | 40 px | Compact 테이블 행 높이. |
 
 **사이드바 동작.** 좌측 사이드바는 **사용자가 접을 수 있고 뷰포트에 반응**한다:
@@ -472,14 +472,72 @@ focus-visible:ring-offset-2
 
 `apps/frontend/src/components/PageHeader.tsx`
 
-모든 라우트는 헤더를 `PageHeader`로 렌더링해 제목 타이포그래피와 헤더 chrome을 동일하게 맞춥니다. chrome은 `bg-background` + `border-b`(off-white 캔버스에 가는 구분선)로 통일해, 아래의 흰 카드 · 테이블이 떠 보이게 합니다. 두 가지 형태:
+모든 라우트는 헤더를 `PageHeader`로 렌더링하며, 형식은 하나입니다([원칙 11](#page-header-pattern)). `h1`, 그 아래 선택적 설명 문장(`description`), 메타 줄 하나, 오른쪽 보조 동작(`actions`)으로 이루어집니다. chrome은 `bg-background` + `border-b`입니다.
 
-- `variant="stacked"`(기본) — 더 높은 헤더(`py-4`)에 `PageTitle`과 muted `description`. 설명 줄이 필요한 페이지(Scans, Admin 영역).
-- `variant="bar"` — 48 px 슬림 행(`var(--layout-header)`), 제목과 선택적 오른쪽 `actions` 슬롯(버튼 또는 메타 텍스트), 부제 없음. 목적이 자명한 밀집 페이지(Dashboard, 프로젝트 목록).
+- `meta`가 메타 줄입니다. 흐린 작은 글자에 숫자는 `tabular-nums`로 씁니다. 배열로 넘기면 항목 사이에 가운뎃점이 들어가고(`Projects 42 · Updated 2 min ago`), 빈 항목은 가운뎃점과 함께 빠집니다. 좁은 화면 게이트가 숫자를 넓혀 볼 수 있도록 숫자마다 별도 노드에 둡니다. 헤더 루트의 test id에 `-meta`를 붙인 것이 이 줄의 test id입니다.
+- `actions` 슬롯은 호출하는 쪽의 마크업이라 버튼과 메타에 붙은 하네스 `data-testid`가 그대로 남습니다. 화면당 주 버튼은 하나까지입니다.
+- 48 px `bar` 변형은 DA-1에서 없앴습니다. 대시보드, 프로젝트, 그룹, 검색, 인벤토리도 같은 형식으로 그리며, 대시보드의 "마지막 갱신" 표시는 오른쪽 슬롯에서 메타 줄로 옮겼습니다.
 
-stacked 변형에는 선택적 `meta` 슬롯도 있습니다 — 부제 아래에 오는 블록("2분 전 갱신" 같은 자체 test id 가진 줄)으로, 블록 내용을 부제 `<p>` 안에 중첩하지 않도록 `description`과 분리합니다. `actions` 슬롯은 호출 측 마크업이라 버튼 · 메타의 기존 하네스 `data-testid`가 보존됩니다.
+`<header><h1>` 블록을 직접 만들지 말고, 정말 새 레이아웃이 필요하면 `PageHeader`를 확장하세요. **예외:** 상세 페이지(프로젝트 상세, 컴포넌트와 취약점 상세, Compare, 스캔 상세)는 *브레드크럼 헤더*(`<nav>` 브레드크럼과 맥락 제목)를 쓰는데, `PageHeader`는 아직 이 형식을 다루지 않습니다. 이 페이지들은 직접 만든 헤더를 유지하되 글자는 같은 크기 체계를 따릅니다.
 
-`<header><h1>` 블록을 직접 만들지 말고, 정말 새 레이아웃이 필요하면 `PageHeader`를 확장하세요. **예외:** detail 페이지(프로젝트 상세, 컴포넌트 · 취약점 상세, Compare, 스캔 상세)는 *브레드크럼 헤더*(breadcrumb `<nav>` + 맥락 제목)를 쓰며, 이는 `PageHeader`가 아직 모델링하지 않은 별도 archetype 입니다. 이 페이지들은 직접 짠 헤더를 유지하되 타이포는 같은 스케일을 따릅니다.
+### 요약 상자 {#summary-box}
+
+`apps/frontend/src/components/primer/SummaryBox.tsx` · `SummaryCountRow.tsx` · `SummaryMetricRow.tsx`
+
+[원칙 5](#summary-boxes-and-distribution-bars)의 목록형 상자입니다. 1 px 테두리, `rounded-md`, 그림자 없는 섹션이고, 흐린 머리에는 14 px semibold 제목, 선택적 `subtitle` 문장(건수를 싣는 자리이며 숫자마다 `tabular-nums` 노드에 둡니다), 선택적 `end` 힌트나 링크가 있습니다. 그 아래가 행입니다. `layout="body"`로 두면 행 대신 분포 막대 같은 내용을 여백과 함께 담습니다.
+
+- **건수 행**(`SummaryCountRow`): 16 px 아이콘, 두 줄 글(무엇을 센 것인지, 그다음 출처), Counter, 오른쪽 화살표(›)로 이루어집니다. 행 전체가 그 건수가 센 행 집합을 엽니다(`to`, `href`, 또는 같은 화면을 거르는 `onSelect`). 0은 흐리게 보이고 아무것도 열지 않습니다.
+- **지표 행**(`SummaryMetricRow`): 라벨, 값, 증감(`delta`, 화살표와 좋음·나쁨·중립 톤, 빨강은 쓰지 않음), 선택적 64 x 16 스파크라인, 출처와 집계 기간을 적은 흐린 한 줄입니다. 그 숫자를 설명하는 화면으로 연결합니다. 행 자체에는 틀이 없어서 숫자 카드 검사가 카드로 보지 않습니다(`numberCards.test.ts`에 이 경우를 고정한 시험이 있습니다).
+- test id: 상자의 id 뒤에 `-head`, `-subtitle`, `-end`, `-rows`나 `-body`를 붙이고, 행의 id 뒤에 `-link`, `-count`, `-value`, `-delta`, `-sparkline`, `-source`를 붙입니다.
+
+### 분포 막대 {#distribution-bar}
+
+`apps/frontend/src/components/primer/DistributionBar.tsx` · `distributionSegments.ts`
+
+양 끝이 둥근 8 px 막대이고 구간 사이는 2 px 띄웁니다. 0이 아닌 분류마다 구간 하나를 그리고 길이는 건수에 비례합니다. 막대는 대체 텍스트가 있는 그림 하나입니다. 그 아래가 범례입니다. `legend="cells"`는 심각도 격자(도형과 숫자 아래에 라벨), `legend="chips"`는 테두리 있는 라이선스 칩 줄입니다. 건수가 있는 범례 항목은 링크(`to`)나 필터 버튼(`onSelect`, `selected`를 주면 `aria-pressed`)이고, 0인 항목은 흐리게 보이며 동작하지 않습니다. 선택된 칩은 강조색이 아니라 중립 진회색입니다. `severitySegments`와 `licenseClassSegments`가 알맞은 도형과 색으로 구간을 만듭니다.
+
+### 심각도와 라이선스 분류 라벨 {#severity-and-licence-class-labels}
+
+`apps/frontend/src/components/primer/SeverityLabel.tsx` · `LicenseClassLabel.tsx` · `Marker.tsx`
+
+10 px 도형, 단어, 선택적 건수(별도 `tabular-nums` 노드)를 담은 테두리 알약 모양입니다. 심각도는 Critical ◆, High ▲, Medium ●, Low ■, Info ○, None과 Unknown –입니다. 테두리는 등급 색, 단어는 그 색의 `-foreground` 음영, 도형은 등급 색 그대로이고 바탕은 칠하지 않습니다. `quiet`는 촘촘한 목록용으로 테두리를 중립색으로 두며, Critical은 예외입니다. 라이선스 분류는 심각도와 겹치지 않는 도형을 씁니다. 금지는 더하기, 조건부는 육각형, 허용은 빈 고리 ○, 미상은 줄표 –이고, 색은 상태 토큰입니다(금지는 위험 상태이지 Critical 등급이 아닙니다). `SeverityBadge`와 `LicenseCategoryBadge`는 이 부품으로 그리며 test id(`severity-badge-<grade>`, `license-category-badge-<class>`)는 그대로입니다.
+
+### 필터 바 {#filter-bar}
+
+`apps/frontend/src/components/primer/FilterBar.tsx` · `ViewMenu.tsx` · `AppliedFilterChips.tsx`
+
+표 위 한 줄입니다([원칙 12](#filter-bar-and-tables)). 검색(`search`), 화면의 드롭다운 필터(`filters`), 오른쪽에 View 메뉴와 내보내기(`exportAction`)를 둡니다. 적용된 필터(`applied`)는 아래에 지울 수 있는 칩으로 보이고, 둘 이상이면 "모두 지우기"가 붙습니다. 걸러진 것이 없으면 칩 줄은 그리지 않습니다. View 메뉴는 행 높이를 정하고, 표가 `columns`를 넘기면 열을 켜고 끕니다. 필수 열은 숨길 수 없습니다.
+
+### 표 밀도, 고정 영역, 행 동작 {#table-density-fixed-parts-and-row-actions}
+
+`apps/frontend/src/hooks/useTableDensity.ts` · `lib/tableDensity.ts` · `components/primer/TableFrame.tsx` · `RowActions.tsx`
+
+- **밀도.** 촘촘함 32 px와 보통 40 px(기본값) 두 단계이고, 모든 표에 한 가지 선택이 적용되며 브라우저 저장소의 `table-density`에 남습니다. 앱 셸이 이 값을 루트 요소에 적고 `index.css`가 `--table-row`로 바꾸므로, `height: var(--table-row)`로 그리는 행은 코드 변경 없이 따라갑니다. 일반 `<table>`의 셀은 촘촘함 단계에서 위아래 여백이 절반으로 줄어듭니다. 가상 목록은 `useTableDensity()`의 `rowHeight`를 읽습니다.
+- **고정 영역.** `.table-sticky-head`는 머리글 행을 스크롤 영역 맨 위에 고정하고, `.table-sticky-first`는 첫 열을 왼쪽에 고정합니다. 첫 열 셀은 불투명하고 행 hover를 따라갑니다. `TableFrame`이 테두리 틀을 그리고 두 유틸리티를 붙입니다(`stickyHeader`는 기본으로 켜짐, `stickyFirstColumn`, `maxHeight`).
+- **행 동작.** 행에 `ROW_ACTIONS_ROW_CLASS`를 붙이고 아이콘 버튼(`IconButton variant="invisible" size="small"`)을 `RowActions` 안에 둡니다. 행에 마우스를 올리거나 행 안에 포커스가 있을 때까지 흐리게 감춰 두지만 Tab 순서에는 남고, hover가 없는 기기에서는 항상 보입니다.
+
+### BomLens 부품 대응표 {#bomlens-component-mapping}
+
+BomLens 부품마다 같은 역할을 하는 Portal 부품입니다.
+
+| BomLens | Portal | 파일 |
+|---|---|---|
+| `.bl-box`, `.bl-box-head` | `SummaryBox` | `components/primer/SummaryBox.tsx` |
+| `.bl-ovrow`(건수 행) | `SummaryCountRow` | `components/primer/SummaryCountRow.tsx` |
+| 없음(포트폴리오 지표) | `SummaryMetricRow` | `components/primer/SummaryMetricRow.tsx` |
+| `.bl-ovbar`, `.bl-sevgrid`, `.bl-sevcell` | `DistributionBar`(`legend="cells"`) | `components/primer/DistributionBar.tsx` |
+| `.bl-ovbar-lic`, `.bl-tierchip` | `DistributionBar`(`legend="chips"`) | `components/primer/DistributionBar.tsx` |
+| `.bl-count` | `SummaryCountRow`의 Counter, 헤더 메타 줄 | `components/primer/SummaryCountRow.tsx`, `components/PageHeader.tsx` |
+| `components/ui/marker.tsx` | `Marker` | `components/primer/Marker.tsx` |
+| `primer/SeverityLabel.tsx` | `SeverityLabel`(`SeverityBadge` 경유) | `components/primer/SeverityLabel.tsx` |
+| `primer/LicenseTierLabel.tsx` | `LicenseClassLabel`(`LicenseCategoryBadge` 경유) | `components/primer/LicenseClassLabel.tsx` |
+| `ResultHeader.tsx` | `PageHeader` | `components/PageHeader.tsx` |
+| Components 도구 줄(검색, 필터, View, Export) | `FilterBar`, `ViewMenu` | `components/primer/FilterBar.tsx`, `components/primer/ViewMenu.tsx` |
+| `ui/filter-chip.tsx`(적용된 필터) | `AppliedFilterChips` | `components/primer/AppliedFilterChips.tsx` |
+| `lib/tableDensity.ts`, `ui/density-toggle.tsx` | `lib/tableDensity.ts`, `useTableDensity`, View 메뉴 | `hooks/useTableDensity.ts` |
+| `components-table.css`(머리글·첫 열 고정) | `.table-sticky-head`, `.table-sticky-first`, `TableFrame` | `src/index.css`, `components/primer/TableFrame.tsx` |
+| hover에 보이는 행 동작 | `RowActions` | `components/primer/RowActions.tsx` |
+| `Sidebar.tsx`의 Counter | 사이드바 배지 | `components/AppShell.tsx` |
 
 ### Button
 
@@ -507,11 +565,12 @@ stacked 변형에는 선택적 `meta` 슬롯도 있습니다 — 부제 아래�
 
 ### Table
 
-- Compact 밀도 — 행 높이 40 px · 헤더 tint `bg-muted`.
+- 행 높이는 기본 40 px이고, 읽는 사람이 촘촘함을 고르면 32 px입니다([표 밀도](#table-density-fixed-parts-and-row-actions)). 헤더 tint는 `bg-muted`입니다.
 - Sortable 컬럼 헤더는 라벨 옆 12 px chevron.
 - 행 hover: `bg-muted/50` + 150 ms transition.
 - 1 k+ 행이면 virtual scrolling (`react-virtuoso`).
-- Severity 컬럼은 항상 색 + 텍스트 라벨/아이콘 — SeverityBadge 참고.
+- 심각도 열은 항상 색에 단어와 도형을 함께 씁니다. [심각도와 라이선스 분류 라벨](#severity-and-licence-class-labels)을 참고하세요.
+- 행 동작은 모든 행의 테두리 버튼이 아니라 `RowActions` 안의 아이콘 버튼입니다.
 
 ### Drawer (`PrimerDialog`, `position="right"`)
 
@@ -628,7 +687,7 @@ Severity hex (`#dc2626` / `#ea580c` / `#ca8a04` / `#0891b2` / `#71717a`)는 채�
 
 G0-7 이전에는 이 색들을 Tailwind 팔레트 클래스(`text-red-700`)로 적고 측정값은 코드 주석에 남겼습니다. 지금은 토큰이므로 같은 조합을 어디서나 재사용하고, 위 수치는 주석이 아니라 테스트에서 나옵니다.
 
-**도형 기호**(SeverityBadge, 차트 범례, 분포 막대 범례. [심각도 도형](#severity-shapes) 참고)는 본문 글자가 아니므로 raw `bg-risk-X`나 `text-risk-X` 토큰을 쓰고, 어둡게 하는 것은 글자 색뿐입니다. 아직 점을 그리는 화면은 도형으로 옮겨 갑니다. 참조 구현은 `apps/frontend/src/components/primer/badge.tsx`.
+**도형 기호**(`SeverityLabel`, 차트 범례, 분포 막대 범례. [심각도 도형](#severity-shapes) 참고)는 본문 글자가 아니므로 `--risk-X` 색을 그대로 쓰고, 어둡게 하는 것은 글자 색뿐입니다. 아직 점을 그리는 화면은 도형으로 옮겨 갑니다. 참조 구현은 `apps/frontend/src/components/primer/SeverityLabel.tsx`이고, `badge.tsx`의 위험 톤 배지는 위 표를 따릅니다.
 
 한 가지는 분명히 적어 둡니다. `--muted-foreground`는 페이지 바탕 위에서 여유가 작으므로(5.20:1), risk tint 위에서는 AA를 통과하지 못합니다(critical `/20` tint 위 3.80:1). tint를 입힌 콜아웃 안의 보조 텍스트는 `text-foreground`를 쓰고 위계는 크기와 굵기로 표현합니다.
 
@@ -682,6 +741,7 @@ Severity가 표시되는 모든 곳에서 색은 심각도 단어, 도형(◆ Cr
 | Primer | 2026-11 | **Primer 컴포넌트 전환.** 모든 화면이 `components/primer`의 공용 컴포넌트를 거쳐 Primer React를 사용합니다. `components/ui`의 shadcn primitives와 lucide 아이콘은 없애고 Octicons로 바꿨습니다. 드로어와 대화상자는 하나의 `PrimerDialog`를 공유하고, select, 메뉴, 선택기는 Primer의 select, 액션 메뉴, 앵커 오버레이를 씁니다. 프로젝트 · 스캔 · 관리자 · 정책 화면의 원시 팔레트 색은 상태 · 위험 토큰으로 옮겨, 다크 모드가 그대로 따라갑니다. |
 | Accent | 2026-11 | **네이비 액센트와 청록 Low.** `--brand`, `--primary`, `--ring`을 네이비 `#1d4ed8`로 옮겼습니다(다크의 `--brand`·`--ring`은 `#60a5fa`). 틸은 로고(`--brand-on-ink`)에만 남습니다. `--risk-low`는 액센트와 색상이 겹치지 않도록 `#2563eb`에서 `#0891b2`로 옮겼고, foreground는 `#155e75` / `#22d3ee` 입니다. Low 색을 빌려 쓰던 심각도 외 호출부는 새 `accent`·`progress` 배지 톤, `--brand`, status 토큰으로 옮겼습니다. |
 | Shared tokens | 2026-12 | **BomLens와 공유하는 중립 팔레트.** 두 테마의 중립 표면을 BomLens `bomlens-tokens.css`의 값으로 옮겼습니다. 이 파일은 바이트 단위 복사본으로 고정하고 `bomlensTokenParity.test.ts`가 대조합니다. 라이트: `--background` `#fafafa` → `#ffffff`, `--muted`/`--secondary`/`--accent` `#f4f4f5` → `#f5f7fa`. 다크: 캔버스 `#080c16` → `#0d1117`, 카드 `#11192d` → `#0d1117`, popover `#17213a` → `#151b23`, foreground `#f1f5f9` → `#fafafa`, border `#2d3b53` → `#3b3b40`, muted-foreground `#94a3b8` → `#a1a1aa`이며 글로벌 바도 함께 바뀌었습니다. 액센트, primary, `--input`, destructive, severity 색은 그대로입니다. |
+| DA-1 | 2026-12 | **구성 원칙을 위한 공용 부품.** 건수 행과 지표 행이 있는 `SummaryBox`, `DistributionBar`, 도형을 쓰는 `SeverityLabel`과 `LicenseClassLabel`(`SeverityBadge`와 `LicenseCategoryBadge`가 이 부품으로 그림), 형식이 하나인 `PageHeader`(`bar` 변형 제거), View 메뉴가 있는 `FilterBar`, 모든 표가 함께 쓰는 32·40 px 표 밀도, `RowActions`, 표 고정 영역 유틸리티를 더했습니다. 화면은 DA-2와 DA-3에서 이 부품으로 옮깁니다. |
 
 이전 "enterprise-style 2015" 미감 (`#0f172a` navy · 순백 canvas · 일관 8 px radius · shadow 없음 · 브라우저 기본 easing)은 W11로 완전 은퇴.
 

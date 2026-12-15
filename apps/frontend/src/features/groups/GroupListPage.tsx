@@ -115,7 +115,7 @@ export function GroupListPage() {
 
   return (
     <div className="flex h-full flex-col" data-testid="groups-page">
-      <PageHeader variant="bar" title={t("page.title")} />
+      <PageHeader title={t("page.title")} />
 
       <div
         className="flex flex-wrap items-center gap-3 border-b bg-card px-6 py-3"

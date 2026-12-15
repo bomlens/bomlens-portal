@@ -147,3 +147,14 @@
   width: var(--control-medium-size);
   padding-inline: 0;
 }
+
+/* Buttons fade their background and border only; the label and icon colour
+ * switch at once (design-system principle 14: hover changes the background).
+ * Primer also fades `color` and `fill` over 80 ms, so a button leaving the
+ * disabled state (a Refresh button after its refetch) spent those frames with
+ * a grey label on a white face, which an accessibility check measured as a
+ * contrast failure. The selector is doubled to out-rank Primer's single
+ * class whichever stylesheet loads last. */
+[class*="prc-Button-ButtonBase-"][class*="prc-Button-ButtonBase-"] {
+  transition-property: background-color, border-color;
+}

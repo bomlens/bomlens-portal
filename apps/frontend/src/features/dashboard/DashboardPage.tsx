@@ -433,15 +433,11 @@ export function DashboardPage() {
       className="flex flex-col bg-background text-foreground"
       data-testid="dashboard-page"
     >
-      {/* Header — 48 px slim bar, with the "last updated" meta in the right slot. */}
+      {/* Header: the "last updated" fact sits on the meta line under the title. */}
       <PageHeader
-        variant="bar"
         title={t("heading")}
-        actions={
-          <span
-            className="text-xs text-muted-foreground"
-            data-testid="dashboard-last-updated"
-          >
+        meta={
+          <span data-testid="dashboard-last-updated">
             {t("last_updated", { time: lastUpdatedLabel })}
           </span>
         }

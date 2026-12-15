@@ -277,6 +277,50 @@ describe("number card definition", () => {
     expect(detect(source)).toEqual([]);
   });
 
+  it("ignores a metric row of a summary box: a weighted figure with no frame around it", () => {
+    // The shape of SummaryMetricRow (components/primer): the row is a list
+    // item and a link with no border or radius, the box that holds it is a
+    // separate component, and the figure is weighted and tabular.
+    const source = `
+      function MetricRow({ label, value, delta }: { label: string; value: string; delta: string }) {
+        return (
+          <li>
+            <Link to="/evidence" className="flex w-full items-center gap-3 px-4 py-2 hover:bg-muted">
+              <span className="min-w-0 flex-1">
+                <span className="block">{label}</span>
+                <span className="text-xs text-muted-foreground">{t("source")}</span>
+              </span>
+              <span className="shrink-0 font-semibold tabular-nums">{value}</span>
+              <span className="text-xs"><span className="tabular-nums">{delta}</span></span>
+            </Link>
+          </li>
+        );
+      }
+      function Box({ children }: { children: React.ReactNode }) {
+        return (
+          <section className="rounded-md border bg-background">
+            <div className="rounded-t-md border-b bg-muted px-4 py-3"><h2>{t("trends")}</h2></div>
+            <ul className="divide-y">{children}</ul>
+          </section>
+        );
+      }`;
+    expect(detect(source)).toEqual([]);
+  });
+
+  it("still catches the same figure once the row is given a card frame", () => {
+    // The near miss above, framed: the difference the detector must see.
+    const source = `
+      function MetricRow({ label, value }: { label: string; value: string }) {
+        return (
+          <Link to="/evidence" className="flex items-center gap-3 rounded-md border px-4 py-2">
+            <span className="text-xs text-muted-foreground">{label}</span>
+            <span className="font-semibold tabular-nums">{value}</span>
+          </Link>
+        );
+      }`;
+    expect(detect(source).map((h) => h.component)).toEqual(["MetricRow"]);
+  });
+
   it("ignores aligned digits that are not weighted, such as a date range footnote", () => {
     const source = `
       function Cell({ name, count }: { name: string; count: number }) {

@@ -247,7 +247,7 @@ export function InventoryPage() {
 
   return (
     <div className="flex min-h-screen flex-col" data-testid="inventory-page">
-      <PageHeader variant="bar" title={t("page.title")} />
+      <PageHeader title={t("page.title")} />
 
       <InventoryToolbar
         // B5: the same object the list query is keyed on, so the file and

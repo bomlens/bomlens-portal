@@ -575,11 +575,8 @@ export function ProjectListPage() {
       className="flex min-h-screen flex-col bg-background text-foreground"
       data-testid="project-list-page"
     >
-      {/* W12-A — shared PageHeader (bar variant): standard 48 px height, canvas
-          background so the cards / table below pop as white surfaces, with the
-          "Register" CTA in the right action slot. */}
+      {/* Shared PageHeader, with the "Register" CTA in the right action slot. */}
       <PageHeader
-        variant="bar"
         title={t("page.title")}
         actions={
           demoReadOnly ? (

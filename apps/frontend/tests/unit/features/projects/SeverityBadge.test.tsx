@@ -8,20 +8,24 @@ import { LicenseCategoryBadge } from "@/features/projects/components/LicenseCate
 import { SeverityBadge } from "@/features/projects/components/SeverityBadge";
 
 describe("SeverityBadge", () => {
-  it("renders critical with the localized text and a colored dot", () => {
+  it("renders critical with the localized text and its shape", () => {
     render(<SeverityBadge severity="critical" />);
     const badge = screen.getByTestId("severity-badge-critical");
     expect(badge).toHaveAttribute("data-severity", "critical");
     expect(badge.textContent).toContain("Critical");
     // Color is paired with the severity label, not used alone.
-    expect(badge.querySelector("span[aria-hidden]")).toBeInTheDocument();
+    expect(badge.querySelector('svg[aria-hidden="true"]')).toHaveAttribute(
+      "data-marker",
+      "diamond",
+    );
   });
 
-  it("falls back to info dot for severity none", () => {
+  it("draws severity none with the dash shape", () => {
     render(<SeverityBadge severity="none" />);
     const badge = screen.getByTestId("severity-badge-none");
     expect(badge).toHaveAttribute("data-severity", "none");
     expect(badge.textContent).toContain("None");
+    expect(badge.querySelector("svg")).toHaveAttribute("data-marker", "dash");
   });
 });
 

@@ -317,7 +317,7 @@ BomLens Portal and BomLens share a lineage and are reviewed against each other. 
 | `--layout-sidebar` | 256 px | Expanded sidebar width (default). |
 | `--layout-topbar` | 56 px | Global bar height — the shell's top edge, full width above the sidebar. |
 | `--layout-sidebar-collapsed` | 64 px | Icon-only rail width when the user collapses the sidebar (≥`lg`). |
-| `--layout-header` | 48 px | In-page `PageHeader` row height. Not the shell's top edge — that is `--layout-topbar`. |
+| `--layout-header` | 48 px | Allowance for the page header in full-height list sizes (`calc(100vh - var(--layout-header) - …)`). The header itself has no fixed height since DA-1. Not the shell's top edge; that is `--layout-topbar`. |
 | `--table-row` | 40 px | Compact table row height. |
 
 **Sidebar behaviour.** The left sidebar is **user-collapsible and viewport-responsive**:
@@ -470,14 +470,72 @@ Every screen builds on `@primer/react` through the shared components in `apps/fr
 
 `apps/frontend/src/components/PageHeader.tsx`
 
-Every route renders its header through `PageHeader` so the title typography and header chrome are identical. Chrome is unified to `bg-background` + `border-b` (off-white canvas with a hairline divider) so the white cards / tables below read as raised. Two archetypes:
+Every route renders its header through `PageHeader`, which has one pattern ([principle 11](#page-header-pattern)): an `h1`, an optional sentence under it (`description`), one meta line, and secondary actions on the right (`actions`). Chrome is `bg-background` + `border-b`.
 
-- `variant="stacked"` (default) — taller header (`py-4`) with a `PageTitle` and a muted `description`. For pages that need an explanatory line (Scans, Admin sections).
-- `variant="bar"` — slim 48 px row (`var(--layout-header)`), title plus an optional right `actions` slot (buttons or meta text), no subtitle. For dense pages whose purpose is self-evident (Dashboard, Project list).
+- `meta` is the meta line: muted small text with tabular numbers. Pass an array and the entries are joined with a middle dot (`Projects 42 · Updated 2 min ago`); empty entries drop out with their dot. Put each number in its own node so the narrow-screen gate can widen it. The header root's test id gives the line `<id>-meta`.
+- The `actions` slot is caller-owned markup, so harness `data-testid`s on buttons and meta survive. A screen has at most one primary button.
+- The 48 px `bar` variant is gone (DA-1). Dashboard, Projects, Groups, Search and Inventory render the same pattern; the Dashboard's "last updated" stamp moved from the right slot to the meta line.
 
-The stacked variant also takes an optional `meta` slot — a block under the description (e.g. a "last updated 2m ago" line with its own test id), kept separate from `description` so block content is not nested inside the subtitle `<p>`. The `actions` slot is caller-owned markup, so existing harness `data-testid`s on buttons / meta are preserved.
+Do not hand-roll a `<header><h1>` block; extend `PageHeader` if a new layout is genuinely needed. **Exception:** the detail pages (Project detail, Component / Vulnerability detail, Compare, Scan detail) use a *breadcrumb header*, a `<nav>` breadcrumb plus a contextual title, which `PageHeader` does not model yet. Those pages keep their hand-rolled header but draw type from the same scale.
 
-Do not hand-roll a `<header><h1>` block — extend `PageHeader` if a new layout is genuinely needed. **Exception:** the detail pages (Project detail, Component / Vulnerability detail, Compare, Scan detail) use a *breadcrumb header* — a `<nav>` breadcrumb plus a contextual title — which is a distinct archetype `PageHeader` does not model yet. Those pages keep their hand-rolled header but still draw type from the same scale.
+### Summary box {#summary-box}
+
+`apps/frontend/src/components/primer/SummaryBox.tsx` · `SummaryCountRow.tsx` · `SummaryMetricRow.tsx`
+
+The list box of [principle 5](#summary-boxes-and-distribution-bars). A section with a 1 px border, `rounded-md` and no shadow; a muted head with a 14 px semibold title, an optional `subtitle` sentence (where counts go, each in its own `tabular-nums` node) and an optional `end` hint or link; then rows. `layout="body"` pads free content instead, such as a distribution bar.
+
+- **Count row** (`SummaryCountRow`): a 16 px icon, two lines of text (what is counted, then its source), a Counter and a chevron. The whole row opens the rows it counts (`to`, `href`, or `onSelect` for a filter on the same screen). A zero is dimmed and opens nothing.
+- **Metric row** (`SummaryMetricRow`): label, value, change (`delta` with an arrow and a good, bad or neutral tone, never red), optional 64 x 16 sparkline, and a muted line with the source and the time window. It links to the screen that explains the figure. The row has no frame of its own, so the number card check does not treat it as a card (`numberCards.test.ts` holds a fixture for it).
+- Test ids: the box's id, then `-head`, `-subtitle`, `-end`, `-rows` or `-body`; a row's id, then `-link`, `-count`, `-value`, `-delta`, `-sparkline`, `-source`.
+
+### Distribution bar {#distribution-bar}
+
+`apps/frontend/src/components/primer/DistributionBar.tsx` · `distributionSegments.ts`
+
+An 8 px bar with rounded ends and a 2 px gap between segments, one segment per non-zero class, sized by its count. The bar is one image with a text alternative. Under it, the legend: `legend="cells"` is the severity grid (shape and number over the label), `legend="chips"` the row of outlined licence chips. A legend entry with a count is a link (`to`) or a filter button (`onSelect`, with `aria-pressed` when `selected` is set); a zero entry is dimmed and inert. A selected chip is neutral near-black, never the accent. `severitySegments` and `licenseClassSegments` build the segments with the right shapes and colours.
+
+### Severity and licence class labels {#severity-and-licence-class-labels}
+
+`apps/frontend/src/components/primer/SeverityLabel.tsx` · `LicenseClassLabel.tsx` · `Marker.tsx`
+
+An outlined pill with a 10 px shape, the word and an optional count in its own `tabular-nums` node. Severity: Critical ◆, High ▲, Medium ●, Low ■, Info ○, None and Unknown –. The outline takes the grade colour, the word its `-foreground` shade and the shape the grade colour itself; the fill is the surface. `quiet` keeps a neutral outline for dense lists, except on Critical. Licence classes have their own shapes, apart from the severity set: forbidden a plus, conditional a hexagon, allowed an open ring ○, unknown a dash –, coloured with the status tokens (forbidden is the danger status, not the Critical grade). `SeverityBadge` and `LicenseCategoryBadge` render through these and keep their test ids (`severity-badge-<grade>`, `license-category-badge-<class>`).
+
+### Filter bar {#filter-bar}
+
+`apps/frontend/src/components/primer/FilterBar.tsx` · `ViewMenu.tsx` · `AppliedFilterChips.tsx`
+
+One row above the table ([principle 12](#filter-bar-and-tables)): the search (`search`), the screen's dropdown filters (`filters`), and on the right the View menu and the export control (`exportAction`). Applied filters (`applied`) show below as removable chips, with "Clear all" when there are two or more; the chip row is absent when nothing is filtered. The View menu sets the row height and, when the table passes `columns`, toggles columns; required columns cannot be hidden.
+
+### Table density, fixed parts and row actions {#table-density-fixed-parts-and-row-actions}
+
+`apps/frontend/src/hooks/useTableDensity.ts` · `lib/tableDensity.ts` · `components/primer/TableFrame.tsx` · `RowActions.tsx`
+
+- **Density.** Two steps, compact 32 px and comfortable 40 px (the default), one choice for every table, kept in browser storage under `table-density`. The app shell writes it on the root element and `index.css` turns it into `--table-row`, so every row drawn at `height: var(--table-row)` follows without further code; cells of a plain `<table>` lose half their vertical padding in the compact step. A virtual list reads `rowHeight` from `useTableDensity()`.
+- **Fixed parts.** `.table-sticky-head` keeps the header row at the top of the scrolling area; `.table-sticky-first` keeps the first column at the left, with opaque cells that follow row hover. `TableFrame` draws the bordered frame and applies them (`stickyHeader` on by default, `stickyFirstColumn`, `maxHeight`).
+- **Row actions.** Put `ROW_ACTIONS_ROW_CLASS` on the row and the icon buttons (`IconButton variant="invisible" size="small"`) in `RowActions`. They are faded until the row is hovered or something in it has focus, stay in the tab order, and are always shown on a device without hover.
+
+### BomLens component mapping {#bomlens-component-mapping}
+
+Each BomLens part and the portal part that plays its role.
+
+| BomLens | Portal | File |
+|---|---|---|
+| `.bl-box`, `.bl-box-head` | `SummaryBox` | `components/primer/SummaryBox.tsx` |
+| `.bl-ovrow` (count row) | `SummaryCountRow` | `components/primer/SummaryCountRow.tsx` |
+| none (portfolio metrics) | `SummaryMetricRow` | `components/primer/SummaryMetricRow.tsx` |
+| `.bl-ovbar`, `.bl-sevgrid`, `.bl-sevcell` | `DistributionBar` (`legend="cells"`) | `components/primer/DistributionBar.tsx` |
+| `.bl-ovbar-lic`, `.bl-tierchip` | `DistributionBar` (`legend="chips"`) | `components/primer/DistributionBar.tsx` |
+| `.bl-count` | Counter in `SummaryCountRow`, header meta line | `components/primer/SummaryCountRow.tsx`, `components/PageHeader.tsx` |
+| `components/ui/marker.tsx` | `Marker` | `components/primer/Marker.tsx` |
+| `primer/SeverityLabel.tsx` | `SeverityLabel` (via `SeverityBadge`) | `components/primer/SeverityLabel.tsx` |
+| `primer/LicenseTierLabel.tsx` | `LicenseClassLabel` (via `LicenseCategoryBadge`) | `components/primer/LicenseClassLabel.tsx` |
+| `ResultHeader.tsx` | `PageHeader` | `components/PageHeader.tsx` |
+| Components toolbar (search, filters, View, Export) | `FilterBar`, `ViewMenu` | `components/primer/FilterBar.tsx`, `components/primer/ViewMenu.tsx` |
+| `ui/filter-chip.tsx` (applied filters) | `AppliedFilterChips` | `components/primer/AppliedFilterChips.tsx` |
+| `lib/tableDensity.ts`, `ui/density-toggle.tsx` | `lib/tableDensity.ts`, `useTableDensity`, View menu | `hooks/useTableDensity.ts` |
+| `components-table.css` (sticky head, first column) | `.table-sticky-head`, `.table-sticky-first`, `TableFrame` | `src/index.css`, `components/primer/TableFrame.tsx` |
+| Row actions on hover | `RowActions` | `components/primer/RowActions.tsx` |
+| `Sidebar.tsx` Counter | sidebar badge | `components/AppShell.tsx` |
 
 ### Button
 
@@ -505,11 +563,12 @@ Do not hand-roll a `<header><h1>` block — extend `PageHeader` if a new layout 
 
 ### Table
 
-- Compact density — row height 40 px, header tint `bg-muted`.
+- Row height 40 px by default, 32 px when the reader picks the compact density ([Table density](#table-density-fixed-parts-and-row-actions)); header tint `bg-muted`.
 - Sortable column headers show a 12 px chevron next to the label.
 - Row hover uses `bg-muted/50` with a 150 ms transition.
 - For 1 k+ rows use virtual scrolling (`react-virtuoso`).
-- Severity columns always pair the colour with a text label or icon — see SeverityBadge.
+- Severity columns always pair the colour with the word and the shape; see [Severity and licence class labels](#severity-and-licence-class-labels).
+- Row actions are icon buttons in `RowActions`, not outlined buttons in every row.
 
 ### Drawer (`PrimerDialog`, `position="right"`)
 
@@ -626,7 +685,7 @@ Severity hex values (`#dc2626` / `#ea580c` / `#ca8a04` / `#0891b2` / `#71717a`) 
 
 Until G0-7 these were spelled as raw Tailwind palette classes (`text-red-700`) with the measurements written in a code comment. They are tokens now, so the same pairing is reused everywhere and the numbers come from a test rather than a comment.
 
-The **shape glyphs** (in `SeverityBadge`, chart legends and distribution bar legends, see [Severity shapes](#severity-shapes)) take the raw `bg-risk-X` or `text-risk-X` token, because a glyph is not body text; only the text shade is darkened. Screens that still draw a dot are moving to the shapes. The reference implementation is `apps/frontend/src/components/primer/badge.tsx`.
+The **shape glyphs** (in `SeverityLabel`, chart legends and distribution bar legends, see [Severity shapes](#severity-shapes)) take the raw `--risk-X` colour, because a glyph is not body text; only the text shade is darkened. Screens that still draw a dot are moving to the shapes. The reference implementation is `apps/frontend/src/components/primer/SeverityLabel.tsx`; the tinted risk tones of `badge.tsx` follow the table above.
 
 One consequence worth stating plainly: `--muted-foreground` has a small margin on the page ground (5.20:1), so it does **not** clear AA on a risk tint (3.80:1 on the critical `/20` tint). Secondary text inside a tinted callout takes `text-foreground` and relies on size and weight for hierarchy.
 
@@ -680,6 +739,7 @@ All interactive elements are reachable by `Tab` and operable by `Enter` / `Space
 | Primer | 2026-11 | **Primer component move.** Every screen now uses Primer React through the shared components in `components/primer`; the shadcn primitives under `components/ui` and the lucide icons are removed in favour of Octicons. Drawers and dialogs share one `PrimerDialog`; selects, menus and the picker use Primer's select, action menu and anchored overlay. Raw palette tints in the project, scan, admin and policy views moved to status and risk tokens, so dark mode follows them. |
 | Accent | 2026-11 | **Navy accent and cyan Low.** `--brand`, `--primary` and `--ring` move to navy `#1d4ed8` (dark `--brand`/`--ring` `#60a5fa`); teal stays only in the logo (`--brand-on-ink`). `--risk-low` moves from `#2563eb` to `#0891b2` so Low no longer shares the accent's hue; its foregrounds become `#155e75` / `#22d3ee`. Non-severity call sites that borrowed the Low colour move to the new `accent` and `progress` badge tones, `--brand`, or the status tokens. |
 | Shared tokens | 2026-12 | **Neutral palette shared with BomLens.** The neutral surfaces in both themes move to the values in BomLens's `bomlens-tokens.css`, pinned as a byte-identical copy and checked by `bomlensTokenParity.test.ts`. Light: `--background` `#fafafa` → `#ffffff`, `--muted`/`--secondary`/`--accent` `#f4f4f5` → `#f5f7fa`. Dark: canvas `#080c16` → `#0d1117`, card `#11192d` → `#0d1117`, popover `#17213a` → `#151b23`, foreground `#f1f5f9` → `#fafafa`, border `#2d3b53` → `#3b3b40`, muted-foreground `#94a3b8` → `#a1a1aa`; the global bar follows. Accent, primary, `--input`, destructive and the severity colours are unchanged. |
+| DA-1 | 2026-12 | **Shared components for the composition rules.** `SummaryBox` with count and metric rows, `DistributionBar`, `SeverityLabel` and `LicenseClassLabel` with shapes (behind `SeverityBadge` and `LicenseCategoryBadge`), one `PageHeader` pattern (the `bar` variant removed), `FilterBar` with a View menu, a shared 32 or 40 px table density, `RowActions`, and sticky table helpers. Screens move onto them in DA-2 and DA-3. |
 
 The previous "enterprise-style 2015" aesthetic (`#0f172a` navy, pure white canvas, uniform 8 px radius, no shadow, default browser easing) is fully retired by W11.
 

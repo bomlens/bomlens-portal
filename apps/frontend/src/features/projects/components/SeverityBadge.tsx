@@ -1,42 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 BomLens Portal contributors
-import { useTranslation } from "react-i18next";
-
-import { Badge } from "@/components/primer/badge";
+import { SeverityLabel } from "@/components/primer/SeverityLabel";
 import type { ComponentSeverity } from "@/features/projects/api/projectDetailApi";
-import { cn } from "@/lib/utils";
 
 /**
- * SeverityBadge — Phase 3 PR #10 / extended in PR #11.
+ * SeverityBadge, the severity label every screen has used since Phase 3.
  *
- * Pairs a risk-tinted dot with the localized severity label so color is never
- * the only signal (CLAUDE.md "디자인 시스템" + accessibility rule). Maps the
- * backend's seven-bucket severity (critical/high/medium/low/info/none/unknown)
- * onto the Badge `tone` variants in `components/primer/badge.tsx`.
+ * Since DA-1 it draws the shared `SeverityLabel` (shape, word, outline) and
+ * keeps only its own test id, so the harness selectors
+ * (`severity-badge-<grade>`) and the call sites stay as they were.
  *
- * The `unknown` bucket is exclusive to the Vulnerabilities surface — DT can
- * report a CVE without classifying it. Components collapse this to `info`,
- * but the triage UI cares about the difference, so we keep the input wider
- * than `ComponentSeverity`.
+ * The `unknown` bucket is exclusive to the Vulnerabilities surface: a CVE can
+ * arrive without a grade. Components collapse this to `info`, but the triage
+ * UI cares about the difference, so the input is wider than
+ * `ComponentSeverity`.
  */
 export type SeverityVariant = ComponentSeverity | "unknown";
-
-type Tone = "critical" | "high" | "medium" | "low" | "info";
-
-interface Visual {
-  tone: Tone;
-  dot: string;
-}
-
-const VISUAL_BY_SEVERITY: Record<SeverityVariant, Visual> = {
-  critical: { tone: "critical", dot: "bg-risk-critical" },
-  high: { tone: "high", dot: "bg-risk-high" },
-  medium: { tone: "medium", dot: "bg-risk-medium" },
-  low: { tone: "low", dot: "bg-risk-low" },
-  info: { tone: "info", dot: "bg-risk-info" },
-  none: { tone: "info", dot: "bg-risk-info" },
-  unknown: { tone: "info", dot: "bg-risk-info" },
-};
 
 export interface SeverityBadgeProps {
   severity: SeverityVariant;
@@ -44,23 +23,11 @@ export interface SeverityBadgeProps {
 }
 
 export function SeverityBadge({ severity, className }: SeverityBadgeProps) {
-  const { t } = useTranslation("project_detail");
-  const visual = VISUAL_BY_SEVERITY[severity];
   return (
-    <Badge
-      tone={visual.tone}
+    <SeverityLabel
+      severity={severity}
+      className={className}
       data-testid={`severity-badge-${severity}`}
-      data-severity={severity}
-      className={cn("gap-1.5", className)}
-    >
-      <span
-        aria-hidden
-        className={cn(
-          "inline-block h-1.5 w-1.5 rounded-full",
-          visual.dot,
-        )}
-      />
-      <span>{t(`severity.${severity}`)}</span>
-    </Badge>
+    />
   );
 }
