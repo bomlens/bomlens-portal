@@ -186,7 +186,9 @@ export function PoliciesPage() {
 
       {/* Inline toolbar: team picker (+ org default for super_admin) */}
       <div className="flex flex-wrap items-end gap-3 border-b bg-card px-6 py-3">
-        <div className="flex flex-col gap-1">
+        {/* Wide enough for the placeholder and a typical team name; on a
+            phone the picker takes the row. */}
+        <div className="flex w-full flex-col gap-1 sm:w-64">
           <Label
             htmlFor="policy-team-picker"
             className="text-xs text-muted-foreground"
@@ -196,6 +198,7 @@ export function PoliciesPage() {
           <Select
             id="policy-team-picker"
             data-testid="policy-team-picker"
+            block
             value={pickerTeamId}
             onChange={(e) => setPickerTeamId(e.target.value)}
           >
@@ -207,9 +210,12 @@ export function PoliciesPage() {
             ))}
           </Select>
         </div>
+        {/* The page's one primary action. It keeps its variant while no team
+            is picked and takes Primer's disabled look, rather than turning
+            into an outlined button that reads as a different action. */}
         <Button
           size="sm"
-          variant={pickerTeamId ? "default" : "outline"}
+          variant="default"
           disabled={!pickerTeamId}
           onClick={() => openDrawer({ scope: "team", id: pickerTeamId })}
           data-testid="policy-edit-team"

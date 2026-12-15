@@ -562,6 +562,9 @@ describe("PoliciesPage — super_admin org default", () => {
     const edit = screen.getByTestId("policy-edit-team");
     const hint = screen.getByTestId("policy-edit-team-hint");
     expect(edit).toBeDisabled();
+    // Still the primary action, in Primer's disabled look: the variant does
+    // not switch to an outlined button while no team is picked.
+    expect(edit).toHaveAttribute("data-variant", "primary");
     expect(edit).toHaveAttribute("aria-describedby", hint.id);
     expect(hint).toHaveTextContent(/pick a team first/i);
     expect(hint).toHaveTextContent(/build gate/i);
@@ -575,6 +578,7 @@ describe("PoliciesPage — super_admin org default", () => {
     await user.selectOptions(picker, TEAM_ID);
     expect(screen.queryByTestId("policies-builtin")).not.toBeInTheDocument();
     expect(edit).not.toBeDisabled();
+    expect(edit).toHaveAttribute("data-variant", "primary");
     expect(hint).not.toHaveTextContent(/pick a team first/i);
     expect(hint).toHaveTextContent(/build gate/i);
     await user.click(screen.getByTestId("policy-edit-team"));
