@@ -218,7 +218,7 @@ The response is a JSON summary:
 | `401` | Not authenticated. |
 | `403` | Authenticated, member of the team, but not `team_admin`. |
 | `404` | Project missing or caller not a team member (existence-hidden). |
-| `409` | The project is archived and its verdicts are kept on the finding layer. Restore the project first. Body is `application/problem+json`. |
+| `409` | The project is archived; restore it first. Until an upgrade moves the project's SCA verdicts to its security findings, an archived project still imports. Body is `application/problem+json`. |
 | `413` | The uploaded document exceeds the size limit (`VEX_IMPORT_MAX_BYTES`, default 8 MiB). |
 | `422` | The document is not valid JSON, or is neither OpenVEX nor CycloneDX VEX. Body is `application/problem+json`. |
 | `429` | Too many finding changes from you in a short time; the import shares one budget with status, assignment and approval changes (`SECURITY_FINDING_MUTATION_RATE_LIMIT`). Retry after `Retry-After`. |

@@ -210,7 +210,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 | `401` | 미인증. |
 | `403` | 인증됨, 팀 멤버이나 `team_admin`이 아님. |
 | `404` | 프로젝트 없음 또는 호출자가 팀 멤버 아님(존재 은닉). |
-| `409` | 보관된 프로젝트이고 판정이 결과 층에 있음. 프로젝트를 먼저 복원하세요. 본문은 `application/problem+json`. |
+| `409` | 보관된 프로젝트. 먼저 복원하세요. 업그레이드로 프로젝트의 SCA 판정이 보안 결과로 옮겨지기 전에는 보관된 프로젝트도 import됩니다. 본문은 `application/problem+json`. |
 | `413` | 업로드 문서가 크기 제한(`VEX_IMPORT_MAX_BYTES`, 기본 8 MiB)을 초과. |
 | `422` | 문서가 유효한 JSON이 아니거나 OpenVEX/CycloneDX VEX가 아님. 본문은 `application/problem+json`. |
 | `429` | 짧은 시간에 결과 변경을 너무 많이 함. import는 상태·담당·승인 변경과 한도 하나를 같이 씀(`SECURITY_FINDING_MUTATION_RATE_LIMIT`). `Retry-After` 뒤에 다시 시도. |
