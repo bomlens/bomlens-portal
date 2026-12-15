@@ -218,7 +218,7 @@ The bulk endpoint does **not** widen the permissions of the per-row endpoint. Mo
 
 ### When a change has to wait {#change-busy}
 
-A status change (single or bulk), an assignment change and a ticket status refresh wait while a scan of the same project and kind is being saved, up to 10 seconds. If the save takes longer, the request answers `503` with a `Retry-After` header and nothing is changed; retry after that many seconds. Because each change can wait like this, the status and assignment changes share a per-user budget with the security finding changes (`SECURITY_FINDING_MUTATION_RATE_LIMIT`, default `30/minute`); a request over it answers `429`. The ticket status refresh keeps its own budget (`TICKET_STATUS_REFRESH_RATE_LIMIT`).
+A status change (single or bulk), an assignment change and a ticket status refresh wait while a scan of the same project and kind is being saved, up to 10 seconds. If the save takes longer, the request answers `503` with a `Retry-After` header and nothing is changed; retry after that many seconds. Because each change can wait like this, the status and assignment changes share a per-user budget with the security finding changes (`SECURITY_FINDING_MUTATION_RATE_LIMIT`, default `30/minute`); a request over it answers `429`. The ticket status refresh keeps its own budget (`TICKET_STATUS_REFRESH_RATE_LIMIT`). Your role is checked before the wait, and again only if the project moved to another group meanwhile, so a role lowered during those few seconds does not stop that one change.
 
 ## EPSS — exploitation probability
 
