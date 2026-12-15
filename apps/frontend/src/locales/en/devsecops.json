@@ -463,7 +463,8 @@
       "drop_hold": "Released by a Group Admin (sudden drop)",
       "unit_retired_hold": "Released by a Group Admin (retired scan target)",
       "initial_calc": "Resolved by the first state calculation",
-      "superseded": "Replaced by a newer finding"
+      "superseded": "Replaced by a newer finding",
+      "advisory_withdrawn": "The advisory no longer applies to the package"
     },
     "unit_state": {
       "present": "Reported",

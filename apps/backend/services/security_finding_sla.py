@@ -73,7 +73,10 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from core.config import security_finding_sla_days
 from models import FindingException, Project, SecurityFinding
-from models.security_finding_vocab import AUTO_RESOLVABLE_STATUSES
+from models.security_finding_vocab import (
+    OPEN_WHILE_UNRESOLVED_STATUSES,
+    SLA_OPEN_STATUSES_BY_GATE,
+)
 from services.security_check_baseline_source import secondary_condition
 
 log = structlog.get_logger("services.security_finding_sla")
@@ -103,8 +106,52 @@ def pause_in_force(today: date) -> ColumnElement[bool]:
     )
 
 
-def open_condition() -> ColumnElement[bool]:
-    return F.status.in_(AUTO_RESOLVABLE_STATUSES)
+def _open_sets(check_type: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The gate's SLA open set, split into the statuses that are open as such
+    and those open only while the finding has no resolution time."""
+    statuses = SLA_OPEN_STATUSES_BY_GATE[check_type]
+    while_unresolved = tuple(s for s in statuses if s in OPEN_WHILE_UNRESOLVED_STATUSES)
+    always = tuple(s for s in statuses if s not in OPEN_WHILE_UNRESOLVED_STATUSES)
+    return always, while_unresolved
+
+
+def is_open(check_type: str, status: str | None, resolved_at: object) -> bool:
+    """:func:`open_condition` for one loaded row."""
+    always, while_unresolved = _open_sets(check_type)
+    return status in always or (status in while_unresolved and resolved_at is None)
+
+
+def open_condition(check_type: str | None) -> ColumnElement[bool]:
+    """The finding is open for the SLA (stage 2b D2b-5, D2b-19).
+
+    ``check_type`` names the gate the caller is reading, or is ``None`` for a
+    read across gates, where each row is held to its own gate's set. The
+    auto-resolvable statuses are open for every gate. A package gate (``sca``,
+    ``container``) also counts ``suppressed``, as its build gate does, but
+    only while ``resolved_at`` is NULL: a person's closed finding that
+    recurred carries a resolution time (R10) and is not open. The partial
+    index ``ix_security_findings_open_due`` (0110) has the same predicate for
+    the package gates and is implied by every gate's condition.
+    """
+    if check_type is not None:
+        always, while_unresolved = _open_sets(check_type)
+        condition: ColumnElement[bool] = F.status.in_(always)
+        if while_unresolved:
+            condition = or_(
+                condition, and_(F.status.in_(while_unresolved), F.resolved_at.is_(None))
+            )
+        return condition
+    # One arm per distinct open set, so the statement does not grow with the
+    # number of gates.
+    gates_by_set: dict[tuple[str, ...], list[str]] = {}
+    for gate, statuses in sorted(SLA_OPEN_STATUSES_BY_GATE.items()):
+        gates_by_set.setdefault(statuses, []).append(gate)
+    common = sorted(set.intersection(*(set(s) for s in gates_by_set)))
+    arms: list[ColumnElement[bool]] = [F.status.in_(common)]
+    for statuses, gates in gates_by_set.items():
+        if set(statuses) != set(common):
+            arms.append(and_(F.check_type.in_(gates), open_condition(gates[0])))
+    return or_(*arms)
 
 
 def live_project() -> ColumnElement[bool]:
@@ -119,8 +166,9 @@ def live_project() -> ColumnElement[bool]:
 
 
 def overdue_condition(today: date) -> ColumnElement[bool]:
+    """Across gates: each row by its own gate's open set."""
     return and_(
-        open_condition(),
+        open_condition(None),
         live_project(),
         F.due_on.is_not(None),
         F.due_on < today,
@@ -131,7 +179,7 @@ def overdue_condition(today: date) -> ColumnElement[bool]:
 def due_soon_condition(today: date, within_days: int) -> ColumnElement[bool]:
     """Open, not paused, and the last day is today or within ``within_days``."""
     return and_(
-        open_condition(),
+        open_condition(None),
         live_project(),
         F.due_on.is_not(None),
         F.due_on >= today,
@@ -389,6 +437,7 @@ __all__ = [
     "due_soon_condition",
     "live_project",
     "no_sla_condition",
+    "is_open",
     "open_condition",
     "overdue_condition",
     "pairs_to_refresh",

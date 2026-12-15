@@ -469,6 +469,110 @@ def test_the_guard_skips_without_relying_on_the_fk(ctx: Ctx) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Findings: identity rows a portal scan links (stage 2b, D2b-24)
+# ---------------------------------------------------------------------------
+
+
+def package_finding(c: Ctx) -> uuid.UUID:
+    """An SCA identity row past every window, without a status and without an
+    observation: what a portal scan's link leaves behind (2b-02)."""
+    return finding(
+        c,
+        status=None,
+        resolved_days=None,
+        check_type="sca",
+        tool_family=None,
+        fingerprint_basis="package",
+        rule_id="CVE-2026-0001",
+    )
+
+
+def linked_by_scan(c: Ctx, finding_id: uuid.UUID) -> uuid.UUID:
+    """A source scan of the project with one snapshot row linked to it."""
+    tag = uuid.uuid4().hex
+    with sync_session_scope() as session:
+
+        def one(sql: str, **params: Any) -> Any:
+            return session.execute(sa.text(sql), params).scalar_one()
+
+        scan = one(
+            "INSERT INTO scans (project_id, kind) VALUES (:p, 'source') RETURNING id",
+            p=c.project_id,
+        )
+        component = one(
+            "INSERT INTO components (package_type, name, purl) VALUES ('npm', :n, :u) "
+            "RETURNING id",
+            n=f"pkg-{tag}",
+            u=f"pkg:npm/pkg-{tag}",
+        )
+        version = one(
+            "INSERT INTO component_versions (component_id, version, purl_with_version) "
+            "VALUES (:c, '1.0.0', :u) RETURNING id",
+            c=component,
+            u=f"pkg:npm/pkg-{tag}@1.0.0",
+        )
+        vulnerability = one(
+            "INSERT INTO vulnerabilities (external_id, source, severity) "
+            "VALUES (:e, 'nvd', 'high') RETURNING id",
+            e=f"CVE-R-{tag[:20]}",
+        )
+        one(
+            "INSERT INTO vulnerability_findings "
+            "(scan_id, component_version_id, vulnerability_id, security_finding_id) "
+            "VALUES (:s, :v, :x, :f) RETURNING id",
+            s=scan,
+            v=version,
+            x=vulnerability,
+            f=finding_id,
+        )
+        session.commit()
+        return scan  # type: ignore[no-any-return]
+
+
+def test_a_finding_a_scan_links_stays_and_the_batch_does_not_fail(ctx: Ctx) -> None:
+    """Without the guard the RESTRICT FK fails the whole batch, and the
+    unlinked control row of the same shape is not removed either."""
+    kept = package_finding(ctx)
+    control = package_finding(ctx)
+    linked_by_scan(ctx, kept)
+
+    summary = run_task()
+
+    assert exists(SecurityFinding, kept)
+    assert not exists(SecurityFinding, control)
+    assert summary["findings_deleted"] >= 1
+
+
+def test_the_scan_link_guard_skips_without_relying_on_the_fk(ctx: Ctx) -> None:
+    kept = package_finding(ctx)
+    control = package_finding(ctx)
+    linked_by_scan(ctx, kept)
+    assert fk_refuses_delete(SecurityFinding, kept) == "fk_vulnerability_findings_security_finding"
+    with sync_session_scope() as session:
+        now = session.execute(sa.select(sa.func.now())).scalar_one()
+        removed = retention.delete_old_findings(session, ctx.project_id, "sca", now)
+        session.commit()
+    assert removed == 1
+    assert exists(SecurityFinding, kept)
+    assert not exists(SecurityFinding, control)
+
+
+def test_a_finding_goes_once_its_scans_do(ctx: Ctx) -> None:
+    """Lifecycle: linked and kept; the scan goes (archive or project
+    cleanup); the next pass removes the identity row."""
+    row = package_finding(ctx)
+    scan = linked_by_scan(ctx, row)
+    run_task()
+    assert exists(SecurityFinding, row)
+
+    with sync_session_scope() as session:
+        session.execute(sa.text("DELETE FROM scans WHERE id = :s"), {"s": scan})
+        session.commit()
+    run_task()
+    assert not exists(SecurityFinding, row)
+
+
+# ---------------------------------------------------------------------------
 # Runs: holds, unit rows and stored retirement
 # ---------------------------------------------------------------------------
 

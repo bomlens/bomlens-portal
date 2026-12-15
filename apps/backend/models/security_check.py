@@ -63,8 +63,8 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.dialects.postgresql import ENUM as PG_ENUM
-from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from . import Base
@@ -91,7 +91,14 @@ from .security_check_vocab import (
     sql_in_list,
     sql_jsonb_array,
 )
-from .security_finding_vocab import AUTO_RESOLVABLE_STATUSES, RESOLUTION_CONTEXT_VALUES
+from .security_finding_vocab import (
+    AUTO_RESOLVABLE_STATUSES,
+    OBSERVED_BY_SARIF,
+    OBSERVED_BY_VALUES,
+    OPEN_WHILE_UNRESOLVED_STATUSES,
+    PACKAGE_CHECK_TYPES,
+    RESOLUTION_CONTEXT_VALUES,
+)
 
 UUID_PK = UUID(as_uuid=True)
 GEN_UUID = text("gen_random_uuid()")
@@ -105,6 +112,11 @@ SHA256_HEX_PATTERN = "^[0-9a-f]{64}$"
 
 #: Upper bound on ``raw_inputs`` (plan: "4 KiB 상한"), in bytes of its JSON text.
 RAW_INPUTS_MAX_BYTES = 4096
+
+#: Upper bound on ``security_findings.vex_origin`` (migration 0110), in bytes
+#: of its JSON text. The provenance of a VEX document is a handful of short
+#: identifiers.
+VEX_ORIGIN_MAX_BYTES = 4096
 
 #: Upper bound on ``tags`` entries per result (plan: 20).
 TAGS_MAX_ITEMS = 20
@@ -571,6 +583,41 @@ class SecurityFinding(Base):
     #: Days of earlier pauses that ended; ``due_on`` moves by them.
     sla_paused_days: Mapped[int] = mapped_column(Integer, nullable=False, server_default=ZERO)
 
+    # Stage 2b (0110): a person's verdict on a package finding, kept apart
+    # from the lifecycle ``status`` (plan 4.0, D2b-18). ``status`` holds the
+    # automatic resolution and recurrence; ``verdict_status`` only what a
+    # person (or a VEX import) decided. Package gates only.
+    verdict_status: Mapped[str | None] = mapped_column(_vuln_finding_status_enum(), nullable=True)
+    analysis_state: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    analysis_source: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: Provenance of the VEX document behind the verdict, at most
+    #: :data:`VEX_ORIGIN_MAX_BYTES`.
+    vex_origin: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    #: The deadline a person committed to; the SLA deadline is the earlier of
+    #: this and the policy window (D2b-4, D2b-19).
+    committed_due_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    #: Which paths observed it (:data:`OBSERVED_BY_VALUES`). Every row written
+    #: before 0110 came from a SARIF upload, hence the default.
+    observed_by: Mapped[list[str]] = mapped_column(
+        ARRAY(String(16)),
+        nullable=False,
+        server_default=text(f"'{{{OBSERVED_BY_SARIF}}}'::character varying[]"),
+    )
+    #: The portal's own last observation (D2b-22). ``last_seen_*`` stay with
+    #: the SARIF ingest and retention.
+    portal_last_seen_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    portal_last_seen_scan_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID_PK,
+        ForeignKey(
+            "scans.id",
+            ondelete="SET NULL",
+            name="fk_security_findings_portal_last_seen_scan",
+        ),
+        nullable=True,
+    )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=NOW
     )
@@ -581,6 +628,33 @@ class SecurityFinding(Base):
     __table_args__ = (
         CheckConstraint(
             _in("check_type", CHECK_TYPE_VALUES), name="ck_security_findings_check_type"
+        ),
+        CheckConstraint(
+            "cardinality(observed_by) >= 1 AND observed_by <@ ARRAY["
+            + ", ".join(f"'{v}'" for v in OBSERVED_BY_VALUES)
+            + "]::varchar[]",
+            name="ck_security_findings_observed_by",
+        ),
+        CheckConstraint(
+            "vex_origin IS NULL OR (jsonb_typeof(vex_origin) = 'object' "
+            f"AND octet_length(vex_origin::text) <= {VEX_ORIGIN_MAX_BYTES})",
+            name="ck_security_findings_vex_origin_size",
+        ),
+        CheckConstraint(
+            f"{_in('check_type', PACKAGE_CHECK_TYPES)} OR (verdict_status IS NULL "
+            "AND analysis_state IS NULL AND analysis_source IS NULL AND vex_origin IS NULL "
+            "AND committed_due_on IS NULL)",
+            name="ck_security_findings_verdict_package_only",
+        ),
+        CheckConstraint(
+            f"{_in('check_type', PACKAGE_CHECK_TYPES)} OR (NOT observed_by @> "
+            "ARRAY['portal']::varchar[] AND portal_last_seen_at IS NULL "
+            "AND portal_last_seen_scan_id IS NULL)",
+            name="ck_security_findings_portal_package_only",
+        ),
+        CheckConstraint(
+            "portal_last_seen_scan_id IS NULL OR portal_last_seen_at IS NOT NULL",
+            name="ck_security_findings_portal_seen_pair",
         ),
         CheckConstraint(
             _nullable_in("resolution_context", RESOLUTION_CONTEXT_VALUES),
@@ -621,13 +695,21 @@ class SecurityFinding(Base):
             "assignee_user_id",
             postgresql_where=text("assignee_user_id IS NOT NULL"),
         ),
+        # The stage 2b open set (0110): ``suppressed`` while unresolved is
+        # open for the package gates; the stage 2a gates never hold it.
         Index(
             "ix_security_findings_open_due",
             "due_on",
             # nosemgrep: avoid-sqlalchemy-text
             postgresql_where=text(
-                f"due_on IS NOT NULL AND {_in('status', AUTO_RESOLVABLE_STATUSES)}"
+                f"due_on IS NOT NULL AND ({_in('status', AUTO_RESOLVABLE_STATUSES)} OR "
+                f"({_in('status', OPEN_WHILE_UNRESOLVED_STATUSES)} AND resolved_at IS NULL))"
             ),
+        ),
+        Index(
+            "ix_security_findings_portal_last_seen_scan_id",
+            "portal_last_seen_scan_id",
+            postgresql_where=text("portal_last_seen_scan_id IS NOT NULL"),
         ),
         Index(
             "ix_security_findings_analyst_user_id",

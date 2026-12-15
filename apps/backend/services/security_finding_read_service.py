@@ -69,7 +69,6 @@ from models import (
 )
 from models.scan import VULN_SEVERITY_VALUES
 from models.security_check_vocab import CHECK_TYPE_VALUES
-from models.security_finding_vocab import AUTO_RESOLVABLE_STATUSES
 from schemas.security_finding_read import (
     BaselineSourceSummary,
     FindingChangeItem,
@@ -289,7 +288,10 @@ def _item_fields(
         "sla_paused": excepted and bool(extras.exception_pauses_sla),
         "overdue": security_finding_overdue(
             due_on=row.due_on,
-            open_status=row.status in AUTO_RESOLVABLE_STATUSES and not extras.project_archived,
+            open_status=(
+                sla_service.is_open(row.check_type, row.status, row.resolved_at)
+                and not extras.project_archived
+            ),
             paused=excepted and bool(extras.exception_pauses_sla),
             today=datetime.now(tz=UTC).date(),
         ),

@@ -176,6 +176,17 @@ def test_finding_columns_cover_the_table() -> None:
         "sla_paused_on",
         "sla_paused_until",
         "sla_paused_days",
+        # 2b-01 (0110): the person's verdict and the portal observation,
+        # written by the finding layer services. ``observed_by`` keeps its
+        # default (``{sarif}``) on a SARIF row.
+        "verdict_status",
+        "analysis_state",
+        "analysis_source",
+        "vex_origin",
+        "committed_due_on",
+        "observed_by",
+        "portal_last_seen_at",
+        "portal_last_seen_scan_id",
     }
     assert not set(row.finding_columns()) & state_owned_by_judgment
     assert (

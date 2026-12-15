@@ -133,7 +133,7 @@ def crossed_counts(
         .join(Project, Project.id == F.project_id)
         .where(
             Project.archived_at.is_(None),
-            open_condition(),
+            open_condition(None),
             F.due_on.is_not(None),
             ~pause_in_force(today),
             ~secondary_condition(F.project_id, F.check_type),

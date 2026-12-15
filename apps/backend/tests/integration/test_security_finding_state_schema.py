@@ -389,12 +389,15 @@ def test_live_check_lists_exactly_the_vocabulary(sync_session: Session, name: st
     assert _literals(definition) == set(VOCAB_CASES[name][0]), definition
 
 
-def test_live_open_due_index_lists_the_auto_resolvable_statuses(sync_session: Session) -> None:
+def test_live_open_due_index_lists_the_sla_open_statuses(sync_session: Session) -> None:
+    """Rebuilt by 0110 with every gate's open set; the predicate itself is
+    compared with ``open_condition`` in ``test_sca_verdict_schema.py``."""
     definition = sync_session.execute(
         sa.text("SELECT indexdef FROM pg_indexes WHERE indexname = 'ix_security_findings_open_due'")
     ).scalar_one()
     statuses = set(re.findall(r"'([^']*)'::vuln_finding_status", definition))
-    assert statuses == set(vocab.AUTO_RESOLVABLE_STATUSES), definition
+    expected = set().union(*vocab.SLA_OPEN_STATUSES_BY_GATE.values())
+    assert statuses == expected, definition
 
 
 def test_status_column_uses_the_shared_enum(sync_session: Session) -> None:
