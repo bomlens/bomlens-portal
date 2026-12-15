@@ -227,6 +227,47 @@ API key. Per-action capabilities are on the roadmap.
   `/opt/trustedoss/workspace` (host) / `/workspace` (container).
   Cleaned up by the disk-pressure subsystem (> 30 days idle).
 
+## Screen terms {#screen-terms}
+
+The words the portal's screens use for each concept, in English and Korean.
+When a concept has one entry here, every screen, toast, notification and
+guide uses that word for it. The last column lists the words this replaced.
+
+| Concept | English | Korean | Not used for it |
+|---|---|---|---|
+| Deciding a request that needs a second person (component approval, status change, hold release, exception) | Approve / Reject | 승인 / 거절 | agree, refuse, accept; 동의 |
+| Letting something past the build gate on purpose, with a reason and usually an expiry (a license for one component, a malicious package, a security finding) | Exception | 예외 | waiver, waive; 면제 |
+| The portal's own analysis of a project (cdxgen, scancode, Trivy) | Scan | 스캔 | run, re-run (as a name for a scan) |
+| One upload of a security check's results from CI | Run | 실행 | scan |
+| One reported problem on a project | Finding | 결과 (security checks), 취약점 or 항목 (the Vulnerabilities tab) | issue |
+| Membership and roles | Team | 팀 | group |
+| Where a team sits in the hierarchy (parent, subgroups) | Group | 그룹 | team |
+| Approval status | Pending, Under review, Approved, Rejected | 대기 중, 검토 중, 승인됨, 거절됨 | Under Review |
+| Severity | Critical, High, Medium, Low, Info | 치명, 높음, 중간, 낮음, 정보 | |
+
+Team and group name the same underlying object; see
+[Nested groups](../admin-guide/users-and-teams.md#nested-groups) for when each
+word applies.
+
+### Writing rules for screen text
+
+- Sentence case for headings, buttons, labels and status names. Proper nouns
+  and acronyms keep their case.
+- A button names the action it takes (**Delete backup**, **Cancel scan**),
+  never a bare **Confirm** or **OK**. When a confirm strip has two buttons,
+  neither is just **Cancel** if that word could also mean the action.
+- A failure starts with "Could not ..." and says what to do next. It does not
+  say "Please", blame the person, or name internal parts such as the task
+  queue or the backend.
+- An empty state says why it is empty and what to do next: run a scan, change
+  or clear the filters, or who to ask.
+- A count that can be 1 either has a singular and a plural form
+  ("1 release label", "3 release labels") or reads as a label with the number
+  after it ("Not applicable cells left out: 1"). Korean uses one form with a
+  counter word (개, 건, 회).
+- No em dash, in English or Korean. Use a period, a comma, a colon or
+  parentheses.
+
 ## See also
 
 - [Architecture](./architecture.md) — how the pieces fit together
