@@ -1,5 +1,5 @@
 {
-  "_comment": "Modules that read the SCA judgment columns of vulnerability_findings. Kept exact by tests/unit/test_judgment_read_sites.py; see docs-site contributor-guide testing-guide.",
+  "_comment": "Modules that read the moving SCA columns of vulnerability_findings (verdict, assignment, deadline, ticket, ticket check, first_detected_at), with the read modes each will use through services/sca_verdict.py and the 2b unit that moves it; and the modules that write security_findings.status or verdict_status. Kept exact by tests/unit/test_judgment_read_sites.py; see docs-site contributor-guide testing-guide.",
   "sites": [
     {
       "module": "api/v1/policy_gate.py",
@@ -7,7 +7,11 @@
       "reads_security_findings_in_2b": true,
       "pr_gate_path": true,
       "reads_active_exception_id": false,
-      "note": "PR gate path. The SCA axis does not read security_findings.active_exception_id today. If 2b makes it read the materialised exception, revisit the 2a-15 threat model note (uploader-controlled location_uri on PR-only rows)."
+      "note": "PR gate path. The SCA axis does not read security_findings.active_exception_id today. If 2b makes it read the materialised exception, revisit the 2a-15 threat model note (uploader-controlled location_uri on PR-only rows).",
+      "unit": "2b-06",
+      "read_modes": [
+        "scan_pinned"
+      ]
     },
     {
       "module": "scripts/seed_e2e_user.py",
@@ -15,42 +19,64 @@
       "reads_security_findings_in_2b": false,
       "pr_gate_path": false,
       "reads_active_exception_id": false,
-      "note": "2b keeps one verdict per identity row, so the copy goes away instead of moving."
+      "note": "2b keeps one verdict per identity row, so the copy goes away instead of moving.",
+      "unit": "2b-10a",
+      "read_modes": []
     },
     {
       "module": "services/action_queue_service.py",
       "reason": "Action queue counts and lists open findings by status.",
       "reads_security_findings_in_2b": true,
       "pr_gate_path": false,
-      "reads_active_exception_id": false
+      "reads_active_exception_id": false,
+      "unit": "2b-05a",
+      "read_modes": [
+        "current"
+      ]
     },
     {
       "module": "services/dashboard_trends_service.py",
       "reason": "Open-finding trend series filters on status.",
       "reads_security_findings_in_2b": true,
       "pr_gate_path": false,
-      "reads_active_exception_id": false
+      "reads_active_exception_id": false,
+      "unit": "2b-05a",
+      "read_modes": [
+        "scan_pinned"
+      ]
     },
     {
       "module": "services/inventory_service.py",
       "reason": "Inventory rows show each finding's status.",
       "reads_security_findings_in_2b": true,
       "pr_gate_path": false,
-      "reads_active_exception_id": false
+      "reads_active_exception_id": false,
+      "unit": "2b-05b",
+      "read_modes": [
+        "current"
+      ]
     },
     {
       "module": "services/iso18974_evidence_service.py",
       "reason": "ISO/IEC 18974 evidence uses the latest analyzed_at per project as the last review date.",
       "reads_security_findings_in_2b": true,
       "pr_gate_path": false,
-      "reads_active_exception_id": false
+      "reads_active_exception_id": false,
+      "unit": "2b-05a",
+      "read_modes": [
+        "current"
+      ]
     },
     {
       "module": "services/metrics_service.py",
       "reason": "Metrics endpoint counts open findings by severity, filtered on status.",
       "reads_security_findings_in_2b": true,
       "pr_gate_path": false,
-      "reads_active_exception_id": false
+      "reads_active_exception_id": false,
+      "unit": "2b-05a",
+      "read_modes": [
+        "current"
+      ]
     },
     {
       "module": "services/policy_gate.py",
@@ -58,70 +84,129 @@
       "reads_security_findings_in_2b": true,
       "pr_gate_path": true,
       "reads_active_exception_id": false,
-      "note": "PR gate path. The SCA axis does not read security_findings.active_exception_id today. If 2b makes it read the materialised exception, revisit the 2a-15 threat model note (uploader-controlled location_uri on PR-only rows)."
+      "note": "PR gate path. The SCA axis does not read security_findings.active_exception_id today. If 2b makes it read the materialised exception, revisit the 2a-15 threat model note (uploader-controlled location_uri on PR-only rows).",
+      "unit": "2b-06",
+      "read_modes": [
+        "scan_pinned"
+      ]
     },
     {
       "module": "services/project_diff_service.py",
       "reason": "Scan-to-scan diff compares open findings, filtered on status.",
       "reads_security_findings_in_2b": true,
       "pr_gate_path": false,
-      "reads_active_exception_id": false
+      "reads_active_exception_id": false,
+      "unit": "2b-05b",
+      "read_modes": [
+        "scan_pinned"
+      ]
     },
     {
       "module": "services/remediation_service.py",
       "reason": "Remediation dry-run picks the open findings to upgrade away, by status.",
       "reads_security_findings_in_2b": true,
       "pr_gate_path": false,
-      "reads_active_exception_id": false
+      "reads_active_exception_id": false,
+      "unit": "2b-05b",
+      "read_modes": [
+        "current"
+      ]
     },
     {
       "module": "services/sbom_export.py",
       "reason": "CycloneDX export writes status and justification into the vulnerability analysis.",
       "reads_security_findings_in_2b": true,
       "pr_gate_path": false,
-      "reads_active_exception_id": false
+      "reads_active_exception_id": false,
+      "unit": "2b-07",
+      "read_modes": [
+        "scan_pinned"
+      ]
+    },
+    {
+      "module": "services/sca_verdict.py",
+      "reason": "The verdict accessor: reads the snapshot columns of a pair not cut over, the identity row of one that is.",
+      "reads_security_findings_in_2b": true,
+      "pr_gate_path": false,
+      "reads_active_exception_id": false,
+      "note": "The allowed reader. Stays until the contract (2b-17) removes its snapshot branch.",
+      "unit": "2b-17",
+      "read_modes": [
+        "current",
+        "scan_pinned"
+      ]
     },
     {
       "module": "services/search_results_service.py",
       "reason": "Finding search shows and filters by status.",
       "reads_security_findings_in_2b": true,
       "pr_gate_path": false,
-      "reads_active_exception_id": false
+      "reads_active_exception_id": false,
+      "unit": "2b-05b",
+      "read_modes": [
+        "current"
+      ]
     },
     {
       "module": "services/security_check_self_scan.py",
       "reason": "Self-scan run record stores open finding counts filtered by status.",
       "reads_security_findings_in_2b": true,
       "pr_gate_path": false,
-      "reads_active_exception_id": false
+      "reads_active_exception_id": false,
+      "unit": "2b-05a",
+      "read_modes": [
+        "scan_pinned"
+      ]
+    },
+    {
+      "module": "services/ticket_status_service.py",
+      "reason": "Ticket status refresh reads a finding's ticket and writes the ticket check columns.",
+      "reads_security_findings_in_2b": true,
+      "pr_gate_path": false,
+      "reads_active_exception_id": false,
+      "note": "Outside the plan's 20 sites; the widened guard finds it. Moved with the triage API (2b-08a) before the write ban trigger (2b-12).",
+      "unit": "2b-08a",
+      "read_modes": []
     },
     {
       "module": "services/transition_approval_service.py",
       "reason": "Two-person approval checks the finding's current status before request and decision.",
       "reads_security_findings_in_2b": true,
       "pr_gate_path": false,
-      "reads_active_exception_id": false
+      "reads_active_exception_id": false,
+      "unit": "2b-08c",
+      "read_modes": []
     },
     {
       "module": "services/upgrade_cluster_service.py",
       "reason": "Upgrade clusters group open findings by status.",
       "reads_security_findings_in_2b": true,
       "pr_gate_path": false,
-      "reads_active_exception_id": false
+      "reads_active_exception_id": false,
+      "unit": "2b-05b",
+      "read_modes": [
+        "current"
+      ]
     },
     {
       "module": "services/vex_export.py",
       "reason": "VEX export writes status and justification per statement.",
       "reads_security_findings_in_2b": true,
       "pr_gate_path": false,
-      "reads_active_exception_id": false
+      "reads_active_exception_id": false,
+      "unit": "2b-07",
+      "read_modes": [
+        "scan_pinned"
+      ]
     },
     {
       "module": "services/vex_import.py",
       "reason": "VEX import reads the current status to plan the legal transition path.",
       "reads_security_findings_in_2b": true,
       "pr_gate_path": false,
-      "reads_active_exception_id": false
+      "reads_active_exception_id": false,
+      "unit": "2b-08b",
+      "read_modes": []
     },
     {
       "module": "services/vulnerability_matching.py",
@@ -129,21 +214,54 @@
       "reads_security_findings_in_2b": false,
       "pr_gate_path": false,
       "reads_active_exception_id": false,
-      "note": "2b removes the inheritance instead of redirecting it: the verdict no longer lives on per-scan rows."
+      "note": "2b removes the inheritance instead of redirecting it: the verdict no longer lives on per-scan rows.",
+      "unit": "2b-10a",
+      "read_modes": []
     },
     {
       "module": "services/vulnerability_service.py",
       "reason": "Triage API lists, filters, shows and transitions the verdict.",
       "reads_security_findings_in_2b": true,
       "pr_gate_path": false,
-      "reads_active_exception_id": false
+      "reads_active_exception_id": false,
+      "unit": "2b-08a",
+      "read_modes": [
+        "current",
+        "scan_pinned"
+      ]
     },
     {
       "module": "tasks/vuln_sla_sweep.py",
       "reason": "SLA sweep finds open findings past their deadline by status.",
       "reads_security_findings_in_2b": true,
       "pr_gate_path": false,
-      "reads_active_exception_id": false
+      "reads_active_exception_id": false,
+      "unit": "2b-09b",
+      "read_modes": [
+        "current"
+      ]
+    }
+  ],
+  "status_write_sites": [
+    {
+      "module": "services/sca_verdict.py",
+      "reason": "The verdict accessor: writes verdict_status, and status on a tracked row that is not automatically resolved.",
+      "unit": "2b-04"
+    },
+    {
+      "module": "services/security_check_ingest_service.py",
+      "reason": "SARIF upsert: the set_ of the conflict update and the id map are dict comprehensions over observation column names and fingerprints, which the scan cannot resolve (DYNAMIC); no status column is among them.",
+      "unit": "2b-04"
+    },
+    {
+      "module": "services/security_finding_ingest.py",
+      "reason": "The lifecycle writer of the judgment, the first state calculation and a baseline source switch (write_finding_transitions).",
+      "unit": "2b-09a"
+    },
+    {
+      "module": "services/security_finding_write_service.py",
+      "reason": "Stage 2a person's transitions (direct, bulk, approval) write status only; 2b-08a makes sca and container rows write verdict_status through the accessor rule.",
+      "unit": "2b-08a"
     }
   ]
 }
