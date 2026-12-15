@@ -67,6 +67,39 @@ describe("SummaryBox", () => {
     expect(screen.queryByTestId("dist-rows")).toBeNull();
   });
 
+  it("puts the source and the limit in a footnote below the body", () => {
+    renderInRouter(
+      <SummaryBox
+        title="Open critical"
+        source="Source: the latest successful scan."
+        limit="Archived projects are left out."
+        data-testid="box"
+      >
+        <SummaryCountRow label="Known exploited" count={1} to="/x" data-testid="row" />
+      </SummaryBox>,
+    );
+    const footnote = screen.getByTestId("box-footnote");
+    expect(screen.getByTestId("box-source")).toHaveTextContent("Source: the latest successful scan.");
+    expect(screen.getByTestId("box-limit")).toHaveTextContent("Archived projects are left out.");
+    // Below the rows, not in the head.
+    expect(within(screen.getByTestId("box-head")).queryByText(/Source:/)).toBeNull();
+    expect(
+      screen.getByTestId("box-rows").compareDocumentPosition(footnote) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("shows the source alone, and no footnote when there is neither", () => {
+    const { unmount } = renderInRouter(
+      <SummaryBox title="Feeds" source="Source: each feed." data-testid="feeds" />,
+    );
+    expect(screen.getByTestId("feeds-source")).toHaveTextContent("Source: each feed.");
+    expect(screen.queryByTestId("feeds-limit")).toBeNull();
+    unmount();
+    renderInRouter(<SummaryBox title="Plain" data-testid="plain" />);
+    expect(screen.queryByTestId("plain-footnote")).toBeNull();
+  });
+
   it("leaves flush content unpadded, for a table that runs to the border", () => {
     renderInRouter(
       <SummaryBox title="Recent scans" layout="flush" data-testid="scans">

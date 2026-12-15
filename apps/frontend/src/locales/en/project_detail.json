@@ -1453,7 +1453,8 @@
       "gate_fail": "Blocked",
       "gate_none": "No gate",
       "title": "Summary",
-      "subtitle": "Base value, then target value and the change."
+      "subtitle": "Base value, then target value and the change.",
+      "source": "Source: the two scans selected above."
     },
     "components": {
       "title": "Components",
@@ -1625,7 +1626,11 @@
     "trend_source": "Last {{scans}} scans",
     "trend_needs_history": "A trend needs at least two scans",
     "never_scanned": "No successful scan yet",
-    "error": "Could not load the governance summary. Retry before reading its absence as good news."
+    "error": "Could not load the governance summary. Retry before reading its absence as good news.",
+    "box_source_attention": "Source: this project's open findings and approval requests, as of now.",
+    "box_limit_attention": "KEV deadlines count only findings due within a week or already overdue.",
+    "box_source_risk": "Source: the latest successful scan. The trend also uses the successful scans before it.",
+    "box_limit_risk": "The trend covers recent successful scans only. The Releases tab has the full history."
   },
   "export": {
     "too_large": {

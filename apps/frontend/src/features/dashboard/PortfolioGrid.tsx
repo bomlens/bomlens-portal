@@ -105,6 +105,7 @@ export function PortfolioGrid() {
       <SummaryBox
         title={t("portfolio.heading")}
         layout="body"
+        source={t("portfolio.box_source")}
         data-testid="portfolio-loading"
       >
         <div className="space-y-3">
@@ -123,6 +124,7 @@ export function PortfolioGrid() {
       <SummaryBox
         title={t("portfolio.heading")}
         layout="body"
+        source={t("portfolio.box_source")}
         data-testid="portfolio-error"
       >
         <p className="text-muted-foreground">{t("portfolio.error")}</p>
@@ -136,6 +138,8 @@ export function PortfolioGrid() {
     <SummaryBox
       title={t("portfolio.heading")}
       layout="body"
+      source={t("portfolio.box_source")}
+      limit={t("portfolio.box_limit")}
       data-testid="portfolio-grid"
     >
       <div className="space-y-4">

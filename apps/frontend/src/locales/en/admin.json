@@ -385,7 +385,8 @@
       "updated_at": "Updated {{when}}",
       "feeds": {
         "title": "Data feeds",
-        "subtitle": "The data scan results are matched against, and when each was last updated."
+        "subtitle": "The data scan results are matched against, and when each was last updated.",
+        "source": "Source: the last update each feed recorded on this deployment."
       }
     },
     "trivy_db": {

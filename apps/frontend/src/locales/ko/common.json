@@ -205,5 +205,8 @@
   },
   "banner": {
     "details": "자세히"
+  },
+  "summary": {
+    "archived_left_out": "보관된 프로젝트는 뺍니다."
   }
 }

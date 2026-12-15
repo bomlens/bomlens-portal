@@ -14,7 +14,8 @@
     "subtitle_license": "Each project counted by its worst non-zero license bucket.",
     "hint_severity": "Select a severity to open those projects",
     "hint_license": "Select a class to open those projects",
-    "no_findings": "No findings"
+    "no_findings": "No findings",
+    "box_source": "Source: the latest successful scan of each project you can see."
   },
   "recent_scans": {
     "heading": "Recent scans",
@@ -26,7 +27,9 @@
       "status": "Status",
       "started": "Started",
       "duration": "Duration"
-    }
+    },
+    "box_source": "Source: scans of projects you can see, newest first.",
+    "box_limit": "Shows the latest {{count}}. Open all scans for the rest."
   },
   "empty": {
     "title": "No projects yet",
@@ -50,7 +53,8 @@
     "stale": "Not scanned lately",
     "stale_hint": "No successful scan in 14 days",
     "all_clear": "Nothing is waiting on you right now.",
-    "error": "Could not load the queue. This is not the same as an empty queue — retry before assuming there is nothing to do."
+    "error": "Could not load the queue. This is not the same as an empty queue, so retry before assuming there is nothing to do.",
+    "box_source": "Source: projects you can see, as of now."
   },
   "trends": {
     "heading": "Risk over time",
@@ -73,7 +77,8 @@
       "resolved": "Resolved",
       "critical": "Open critical",
       "kev": "Open KEV"
-    }
+    },
+    "box_source": "Source: the latest successful scan of each project you can see, day by day."
   },
   "portfolio": {
     "heading": "Portfolio by team",
@@ -86,7 +91,9 @@
     "breakdown": "Critical {{critical}} · High {{high}} · Medium {{medium}} · Low {{low}} — last scan {{scanned}}",
     "team_truncated": "Showing the worst {{shown}} of {{total}}.",
     "truncated": "Showing {{shown}} of {{total}} projects, worst first (teams shown: {{shownTeams}} of {{teams}}). Open the project list for the rest.",
-    "never_scanned_hint": "No scan has ever succeeded for this project, so there is nothing measured to show."
+    "never_scanned_hint": "No scan has ever succeeded for this project, so there is nothing measured to show.",
+    "box_source": "Source: the latest successful scan of each project you can see.",
+    "box_limit": "Archived projects are left out. With many teams or projects only the worst are shown, and a note says so."
   },
   "onboarding": {
     "title": "Getting started",

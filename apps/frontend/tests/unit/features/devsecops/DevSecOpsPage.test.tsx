@@ -95,6 +95,20 @@ describe("DevSecOps page", () => {
     expect([...icons].every((name) => name.includes("octicon"))).toBe(true);
   });
 
+  it("names the source and the applied window under the distribution", async () => {
+    // A window other than the default, so copy that hard-codes 30 fails.
+    response = dashboard({ applied_window_days: 21 });
+    renderPage();
+    const box = await screen.findByTestId("devsecops-distribution");
+    expect(within(box).getByTestId("devsecops-distribution-source")).toHaveTextContent(
+      "Source: security check runs in each project you can see.",
+    );
+    // The window is the server's, not a number written into the copy.
+    expect(within(box).getByTestId("devsecops-distribution-limit")).toHaveTextContent(
+      "A check counts as applied when a run completed within the last 21 days. Archived projects are left out.",
+    );
+  });
+
   it("splits level 3 by whether a check was declared not applicable", async () => {
     renderPage();
     const box = await screen.findByTestId("devsecops-distribution");

@@ -205,5 +205,8 @@
   },
   "banner": {
     "details": "Details"
+  },
+  "summary": {
+    "archived_left_out": "Archived projects are left out."
   }
 }

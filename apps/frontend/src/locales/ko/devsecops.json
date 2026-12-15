@@ -273,7 +273,9 @@
       "level_3_na": "수준 3 체계화, 해당 없음 포함",
       "level3_count": "수준 3 이상: 프로젝트 <total>{{total}}</total>개 중 <count>{{count}}</count>개",
       "hint": "수준을 선택해 표를 거를 수 있습니다",
-      "level_4_note": "수준 4는 판정 기준을 준비하고 있습니다."
+      "level_4_note": "수준 4는 판정 기준을 준비하고 있습니다.",
+      "box_source": "출처: 볼 수 있는 프로젝트마다 받은 보안 검사 실행입니다.",
+      "box_limit": "최근 {{days}}일 안에 완료된 실행이 있어야 적용으로 봅니다. 보관된 프로젝트는 뺍니다."
     },
     "failures": {
       "title": "최근 실패 게이트",
@@ -287,12 +289,15 @@
         "reported_failed": "실패 보고"
       },
       "count": "최근 {{days}}일 실패 <count>{{count}}</count>건",
-      "count_other": "최근 {{days}}일 실패 <count>{{count}}</count>건"
+      "count_other": "최근 {{days}}일 실패 <count>{{count}}</count>건",
+      "box_source": "출처: 볼 수 있는 프로젝트에서 실패한 보안 검사 실행입니다.",
+      "box_limit": "위에서 고른 기간만 셉니다. 목록은 최근 실행부터 보여 주며 건수보다 적게 나올 수 있습니다."
     },
     "evidence": {
       "title": "ISO/IEC 18974 근거 요약",
       "note": "조직 전체 항목 {{count}}개의 근거 상태입니다.",
-      "open": "항목별 근거 보기"
+      "open": "항목별 근거 보기",
+      "box_source": "출처: 볼 수 있는 프로젝트의 ISO/IEC 18974 근거 기록입니다."
     }
   },
   "evidence": {

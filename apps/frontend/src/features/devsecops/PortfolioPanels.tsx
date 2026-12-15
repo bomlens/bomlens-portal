@@ -77,6 +77,8 @@ export function MaturityDistribution({
       }
       end={interactive ? t("portfolio.distribution.hint") : undefined}
       layout="body"
+      source={t("portfolio.distribution.box_source")}
+      limit={t("portfolio.distribution.box_limit", { days: dashboard.applied_window_days })}
       data-testid="devsecops-distribution"
     >
       <DistributionBar
@@ -137,6 +139,8 @@ export function RecentFailures({
           }))}
         />
       }
+      source={t("portfolio.failures.box_source")}
+      limit={t("portfolio.failures.box_limit")}
       data-testid="devsecops-failures"
     >
       {failures.length === 0 ? (
@@ -214,6 +218,8 @@ export function EvidenceSummary({ evidence }: { evidence: OrganizationEvidence }
           {t("portfolio.evidence.open")}
         </Link>
       }
+      source={t("portfolio.evidence.box_source")}
+      limit={t("common:summary.archived_left_out")}
       data-testid="devsecops-evidence-summary"
     >
       {EVIDENCE_STATES.map((state) => (

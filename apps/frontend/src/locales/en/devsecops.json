@@ -273,7 +273,9 @@
       "level_3_na": "Level 3: systematic, with checks declared not applicable",
       "level3_count": "Level 3 or above: <count>{{count}}</count> of <total>{{total}}</total> projects",
       "hint": "Select a level to filter the table",
-      "level_4_note": "Level 4 has no rule yet."
+      "level_4_note": "Level 4 has no rule yet.",
+      "box_source": "Source: security check runs in each project you can see.",
+      "box_limit": "A check counts as applied when a run completed within the last {{days}} days. Archived projects are left out."
     },
     "failures": {
       "title": "Recent failures",
@@ -287,12 +289,15 @@
         "reported_failed": "Failure reported"
       },
       "count": "<count>{{count}}</count> failed run in the last {{days}} days",
-      "count_other": "<count>{{count}}</count> failed runs in the last {{days}} days"
+      "count_other": "<count>{{count}}</count> failed runs in the last {{days}} days",
+      "box_source": "Source: security check runs that failed in projects you can see.",
+      "box_limit": "Counts the period selected above. The list shows the newest runs first and may stop before the count."
     },
     "evidence": {
       "title": "ISO/IEC 18974 evidence",
       "note": "Record state of items across the organization ({{count}}).",
-      "open": "View evidence by item"
+      "open": "View evidence by item",
+      "box_source": "Source: ISO/IEC 18974 evidence records of projects you can see."
     }
   },
   "evidence": {
