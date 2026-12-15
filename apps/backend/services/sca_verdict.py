@@ -121,6 +121,7 @@ from models import (
     SecurityFinding,
     VulnerabilityFinding,
 )
+from models.security_check_vocab import CHECK_TYPE_BY_SCAN_KIND
 from models.security_finding_vocab import (
     AUTO_RESOLVABLE_STATUSES,
     FINDING_STATUS_VALUES,
@@ -190,11 +191,12 @@ FINDING_COLUMN_OF: dict[str, str] = {
 # Which call site reads in which mode (plan 4.0)
 # ---------------------------------------------------------------------------
 
-#: The read modes each recorded call site will use once it reads through
-#: this module (units 2b-05a to 2b-09b). A site that only writes, or whose
-#: read goes away instead (the rescan inheritance, the E2E seed copy), has
-#: none. ``tests/unit/test_judgment_read_sites.py`` holds this table and the
-#: ``read_modes`` of ``judgment_read_sites.json`` equal.
+#: The read modes each recorded call site uses, or will use once it reads
+#: through this module (units 2b-05a to 2b-09b). A site that only writes, or
+#: whose read goes away instead (the rescan inheritance, the E2E seed copy),
+#: has none. ``tests/unit/test_judgment_read_sites.py`` holds this table equal
+#: to the ``read_modes`` of ``judgment_read_sites.json`` for a site still to
+#: move, and to the modes of its view calls for a site that moved.
 SITE_READ_MODES: dict[str, frozenset[str]] = {
     # The build gate, PR comment and SARIF filter answer for one scan.
     "api/v1/policy_gate.py": frozenset({VERDICT_READ_SCAN_PINNED}),
@@ -207,14 +209,21 @@ SITE_READ_MODES: dict[str, frozenset[str]] = {
     "services/vex_export.py": frozenset({VERDICT_READ_SCAN_PINNED}),
     # The self-scan run record keeps the counts of that scan.
     "services/security_check_self_scan.py": frozenset({VERDICT_READ_SCAN_PINNED}),
+    # The action queue's gate-blocked bucket lists the builds the gate blocks,
+    # so it reads as the gate does; its KEV deadline bucket is work owed now.
+    "services/action_queue_service.py": frozenset(
+        {VERDICT_READ_SCAN_PINNED, VERDICT_READ_CURRENT}
+    ),
     # Questions about the project now.
-    "services/action_queue_service.py": frozenset({VERDICT_READ_CURRENT}),
     "services/inventory_service.py": frozenset({VERDICT_READ_CURRENT}),
     "services/iso18974_evidence_service.py": frozenset({VERDICT_READ_CURRENT}),
     "services/metrics_service.py": frozenset({VERDICT_READ_CURRENT}),
     "services/remediation_service.py": frozenset({VERDICT_READ_CURRENT}),
     "services/search_results_service.py": frozenset({VERDICT_READ_CURRENT}),
-    "services/upgrade_cluster_service.py": frozenset({VERDICT_READ_CURRENT}),
+    # Upgrade clusters: the work now, or a pinned past scan as the gate reads it.
+    "services/upgrade_cluster_service.py": frozenset(
+        {VERDICT_READ_CURRENT, VERDICT_READ_SCAN_PINNED}
+    ),
     "tasks/vuln_sla_sweep.py": frozenset({VERDICT_READ_CURRENT}),
     # The triage API: the current scan's list and detail read the lifecycle,
     # a past scan's list and CSV the person's verdict.
@@ -251,11 +260,20 @@ def _new_status() -> ColumnElement[Any]:
 
 
 def scan_gate(scan_kind: Any) -> ColumnElement[Any]:
-    """The gate of a scan kind, by the database's own mapping
-    (``security_check_type_of_scan_kind``, migration 0110), which the link
-    triggers use and a contract test holds to
-    ``services.security_check_self_scan.CHECK_TYPE_BY_SCAN_KIND``."""
-    return func.public.security_check_type_of_scan_kind(cast(scan_kind, Text))
+    """The gate of a scan kind: :data:`CHECK_TYPE_BY_SCAN_KIND` as a ``CASE``
+    (NULL for a kind it does not name).
+
+    The same mapping as the database's ``security_check_type_of_scan_kind``
+    (migration 0110), which the link triggers use; a contract test holds the
+    two equal. The reads do not call the function: it carries a ``SET
+    search_path``, which keeps PostgreSQL from inlining it, so a join on it
+    calls it once per row (about three times the cost of a read over 200
+    scans, measured for unit 2b-05a).
+    """
+    kind = cast(scan_kind, Text)
+    return case(
+        *((kind == name, literal(gate)) for name, gate in CHECK_TYPE_BY_SCAN_KIND.items())
+    )
 
 
 def verdict_select(mode: ReadMode) -> Select[Any]:
@@ -336,6 +354,25 @@ def open_condition(view: Subquery, check_type: str) -> ColumnElement[bool]:
             and_(view.c.status.in_(while_unresolved), view.c.resolved_at.is_(None)),
         )
     return condition
+
+
+def package_open_condition(view: Subquery) -> ColumnElement[bool]:
+    """:func:`open_condition` for a snapshot row of any package gate.
+
+    A reader that spans scan kinds (a portfolio count, a list over several
+    scans) has a source or SBOM scan's rows (``sca``) next to a container
+    scan's (``container``) in one statement. The two gates share one open
+    set, so one condition answers for both; if they ever differ this raises
+    rather than counting one gate by the other's rule, and the reader has to
+    branch on :func:`scan_gate`.
+    """
+    sets = {SLA_OPEN_STATUSES_BY_GATE[gate] for gate in PACKAGE_CHECK_TYPES}
+    if len(sets) != 1:
+        raise ValueError(
+            f"the package gates {PACKAGE_CHECK_TYPES} no longer share one open set; "
+            "branch on scan_gate() instead"
+        )
+    return open_condition(view, PACKAGE_CHECK_TYPES[0])
 
 
 def closed_condition(view: Subquery, check_type: str) -> ColumnElement[bool]:
@@ -914,6 +951,7 @@ __all__ = [
     "lifecycle_resolution",
     "open_condition",
     "open_statuses",
+    "package_open_condition",
     "scan_gate",
     "status_not_in",
     "verdict_select",

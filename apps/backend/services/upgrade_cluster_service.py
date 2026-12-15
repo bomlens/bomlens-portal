@@ -20,12 +20,18 @@ component_version and assembles the wire shape.
 Open-finding predicate
 ----------------------
 A finding counts toward a cluster iff it is still open work in the SAME sense the
-build gate counts it: we exclude the dispositioned statuses in
-:data:`services.policy_gate._CLOSED_FINDING_STATUSES`
-(``not_affected`` / ``fixed`` / ``false_positive``). ``suppressed`` is NOT closed
-— a suppressed critical is still work the team owes. Reusing the gate's own set
-(rather than a second hand-rolled list) keeps the ``total_findings`` contract in
-lock-step with the gate / drawer counts, per the shared-vocabulary rule.
+build gate counts it: the verdict accessor's open condition
+(:func:`services.sca_verdict.package_open_condition`), whose complement is the
+gate's :data:`services.policy_gate._CLOSED_FINDING_STATUSES`
+(``not_affected`` / ``fixed`` / ``false_positive``). ``suppressed`` is NOT closed:
+a suppressed critical is still work the team owes. One open set keeps the
+``total_findings`` contract in lock-step with the gate / drawer counts, per the
+shared-vocabulary rule.
+
+The status comes from the accessor too. With no ``?scan_id=`` the clusters are
+the project's work now (``current``: a finding the default branch resolved
+automatically is not in them); a pinned scan is a past snapshot and reads a
+person's verdict only (``scan_pinned``), as the build gate reads that scan.
 
 Authorization + scan resolution mirror
 :func:`services.vulnerability_service.list_project_vulnerabilities` exactly:
@@ -45,6 +51,7 @@ from typing import Any
 import structlog
 from sqlalchemy import String, case, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.selectable import Subquery
 
 from core.authz import assert_team_access
 from core.security import CurrentUser
@@ -55,7 +62,8 @@ from models import (
     Vulnerability,
     VulnerabilityFinding,
 )
-from services.policy_gate import _CLOSED_FINDING_STATUSES
+from models.security_finding_vocab import VERDICT_READ_CURRENT, VERDICT_READ_SCAN_PINNED
+from services.sca_verdict import package_open_condition, verdict_view
 from services.scan_resolution import resolve_snapshot_scan_id
 from services.upgrade_recommendation import (
     _SEVERITY_RANK,
@@ -146,7 +154,7 @@ def _severity_rank_sql() -> Any:
     )
 
 
-def _candidate_ranking_stmt(scan_id: uuid.UUID) -> Any:
+def _candidate_ranking_stmt(scan_id: uuid.UUID, verdict: Subquery) -> Any:
     """One row per component version in the scan, with the sort key SQL can do.
 
     ``priority_rank`` is (direct_term, severity_rank, max_epss) descending. Two
@@ -178,14 +186,15 @@ def _candidate_ranking_stmt(scan_id: uuid.UUID) -> Any:
         )
         .join(Component, Component.id == ComponentVersion.component_id)
         .join(Vulnerability, Vulnerability.id == VulnerabilityFinding.vulnerability_id)
+        .join(verdict, verdict.c.vulnerability_finding_id == VulnerabilityFinding.id)
         .where(VulnerabilityFinding.scan_id == scan_id)
-        .where(cast(VulnerabilityFinding.status, String).notin_(_CLOSED_FINDING_STATUSES))
+        .where(package_open_condition(verdict))
         .group_by(VulnerabilityFinding.component_version_id, Component.name)
     )
 
 
 def _finding_rows_stmt(
-    scan_id: uuid.UUID, component_version_ids: Sequence[uuid.UUID]
+    scan_id: uuid.UUID, component_version_ids: Sequence[uuid.UUID], verdict: Subquery
 ) -> Any:
     """One row per OPEN finding on the given components.
 
@@ -201,7 +210,7 @@ def _finding_rows_stmt(
         select(
             VulnerabilityFinding.id.label("finding_id"),
             VulnerabilityFinding.component_version_id.label("component_version_id"),
-            cast(VulnerabilityFinding.status, String).label("status"),
+            cast(verdict.c.status, String).label("status"),
             VulnerabilityFinding.fixed_version.label("fixed_version"),
             ComponentVersion.version.label("current_version"),
             Component.name.label("component_name"),
@@ -218,8 +227,9 @@ def _finding_rows_stmt(
         )
         .join(Component, Component.id == ComponentVersion.component_id)
         .join(Vulnerability, Vulnerability.id == VulnerabilityFinding.vulnerability_id)
+        .join(verdict, verdict.c.vulnerability_finding_id == VulnerabilityFinding.id)
         .where(VulnerabilityFinding.scan_id == scan_id)
-        .where(cast(VulnerabilityFinding.status, String).notin_(_CLOSED_FINDING_STATUSES))
+        .where(package_open_condition(verdict))
         .where(VulnerabilityFinding.component_version_id.in_(component_version_ids))
     )
 
@@ -338,11 +348,18 @@ async def list_upgrade_clusters(
     if scan_id is None:
         return UpgradeClusterResult(clusters=[], total_findings=0, scan_id=None)
 
+    # The project's work now, or a pinned past snapshot (module docstring).
+    verdict = (
+        verdict_view(VERDICT_READ_SCAN_PINNED)
+        if snapshot_scan_id is not None
+        else verdict_view(VERDICT_READ_CURRENT)
+    )
+
     # Which components this scan has, ordered by the part of the sort key SQL
     # can compute. Reading this first is what bounds the findings read below:
     # without it there is no way to know which components matter without
     # loading every open finding, which is what this used to do.
-    candidates = (await session.execute(_candidate_ranking_stmt(scan_id))).all()
+    candidates = (await session.execute(_candidate_ranking_stmt(scan_id, verdict))).all()
     if not candidates:
         return UpgradeClusterResult(clusters=[], total_findings=0, scan_id=scan_id)
 
@@ -385,7 +402,7 @@ async def list_upgrade_clusters(
     groups: dict[uuid.UUID, list[Any]] = {}
     if direct_ids:
         for row in (
-            await session.execute(_finding_rows_stmt(scan_id, direct_ids))
+            await session.execute(_finding_rows_stmt(scan_id, direct_ids, verdict))
         ).all():
             groups.setdefault(row.component_version_id, []).append(row)
 
@@ -416,7 +433,7 @@ async def list_upgrade_clusters(
         if to_read:
             extra: dict[uuid.UUID, list[Any]] = {}
             for row in (
-                await session.execute(_finding_rows_stmt(scan_id, to_read))
+                await session.execute(_finding_rows_stmt(scan_id, to_read, verdict))
             ).all():
                 extra.setdefault(row.component_version_id, []).append(row)
             clusters.extend(_build_clusters(extra, direct_map))
@@ -441,12 +458,9 @@ async def list_upgrade_clusters(
             await session.execute(
                 select(func.count())
                 .select_from(VulnerabilityFinding)
+                .join(verdict, verdict.c.vulnerability_finding_id == VulnerabilityFinding.id)
                 .where(VulnerabilityFinding.scan_id == scan_id)
-                .where(
-                    cast(VulnerabilityFinding.status, String).notin_(
-                        _CLOSED_FINDING_STATUSES
-                    )
-                )
+                .where(package_open_condition(verdict))
             )
         ).scalar_one()
     )

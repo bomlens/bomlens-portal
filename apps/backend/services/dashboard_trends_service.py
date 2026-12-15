@@ -48,6 +48,12 @@ blocking a release, and it is why the KEV level here can sit below the action
 queue's KEV SLA bucket: one asks what the team is exposed to, the other what
 policy will refuse to ship.
 
+The status is the verdict accessor's (``services.sca_verdict``) read
+``scan_pinned``: a past scan is a fixed snapshot, so the default branch
+resolving a finding automatically never lowers an old day's level. A
+person's verdict is one per finding once its pair is cut over (stage 2b,
+D2b-12), so a verdict given today shows on the days before it too.
+
 Cost
 ----
 Five queries regardless of portfolio or window size. The row counts that cross
@@ -77,6 +83,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.security import CurrentUser
 from models import Scan, Vulnerability, VulnerabilityFinding
+from models.security_finding_vocab import VERDICT_READ_SCAN_PINNED
 from schemas.dashboard_trends import (
     DashboardTrends,
     TrendPoint,
@@ -85,6 +92,7 @@ from schemas.dashboard_trends import (
 )
 from services.dashboard_service import _accessible_project_ids
 from services.project_diff_service import _CLOSED_FINDING_STATUSES
+from services.sca_verdict import verdict_select
 
 logger = structlog.get_logger("dashboard_trends.service")
 
@@ -166,22 +174,32 @@ def _open_exposures_cte(
 
     The severity and KEV flags ride along rather than being joined again for
     the level counts; both are functionally determined by the vulnerability.
+
+    The status is the accessor's: its statement (``verdict_select``) is the
+    base, so the findings are read once rather than joined to the view. It is
+    never NULL, so the plain ``NOT IN`` keeps a row nobody decided on, linked
+    or not.
     """
-    return (
-        select(
-            VulnerabilityFinding.scan_id.label("scan_id"),
+    verdicts = (
+        verdict_select(VERDICT_READ_SCAN_PINNED)
+        .add_columns(
             VulnerabilityFinding.vulnerability_id.label("vulnerability_id"),
             VulnerabilityFinding.component_version_id.label("component_version_id"),
+        )
+        .where(VulnerabilityFinding.scan_id.in_(scan_id_source))
+        .subquery("exposure_verdicts")
+    )
+    return (
+        select(
+            verdicts.c.scan_id.label("scan_id"),
+            verdicts.c.vulnerability_id.label("vulnerability_id"),
+            verdicts.c.component_version_id.label("component_version_id"),
             (cast(Vulnerability.severity, String) == "critical").label("is_critical"),
             Vulnerability.kev.label("is_kev"),
         )
-        .select_from(VulnerabilityFinding)
-        .join(
-            Vulnerability,
-            Vulnerability.id == VulnerabilityFinding.vulnerability_id,
-        )
-        .where(VulnerabilityFinding.scan_id.in_(scan_id_source))
-        .where(cast(VulnerabilityFinding.status, String).notin_(_CLOSED_FINDING_STATUSES))
+        .select_from(verdicts)
+        .join(Vulnerability, Vulnerability.id == verdicts.c.vulnerability_id)
+        .where(cast(verdicts.c.status, String).notin_(_CLOSED_FINDING_STATUSES))
         .cte("open_exposures")
     )
 

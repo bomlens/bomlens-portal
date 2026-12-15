@@ -68,7 +68,8 @@ from models import (
 from models import (
     Vulnerability as VulnerabilityModel,
 )
-from services.policy_gate import _CLOSED_FINDING_STATUSES
+from models.security_finding_vocab import VERDICT_READ_CURRENT
+from services.sca_verdict import package_open_condition, verdict_view
 from services.scan_resolution import latest_succeeded_scan_id
 from services.source_preservation_service import scan_source_tarball_path
 from services.upgrade_recommendation import (
@@ -233,7 +234,12 @@ async def _npm_recommendations_for_scan(
     package is matched against the manifest correctly. Only components with an
     ACTIONABLE recommendation (``recommended_version is not None``) are returned.
     Pure stored-data read — never touches DT.
+
+    The scan is the project's latest, and the question is what to upgrade now,
+    so "open" is the verdict accessor's ``current`` reading: a finding the
+    default branch already resolved does not drive a manifest edit.
     """
+    verdict = verdict_view(VERDICT_READ_CURRENT)
     rows = (
         await session.execute(
             select(
@@ -262,9 +268,10 @@ async def _npm_recommendations_for_scan(
                 (ScanComponent.scan_id == VulnerabilityFinding.scan_id)
                 & (ScanComponent.component_version_id == VulnerabilityFinding.component_version_id),
             )
+            .join(verdict, verdict.c.vulnerability_finding_id == VulnerabilityFinding.id)
             .where(VulnerabilityFinding.scan_id == scan_id)
             .where(Component.package_type == "npm")
-            .where(cast(VulnerabilityFinding.status, String).notin_(_CLOSED_FINDING_STATUSES))
+            .where(package_open_condition(verdict))
         )
     ).all()
 

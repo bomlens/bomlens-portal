@@ -159,6 +159,36 @@ def test_a_null_status_is_open() -> None:
     assert sca_verdict.is_open("sca", None, None) is True
 
 
+def _compiled(condition: object) -> str:
+    from sqlalchemy.dialects import postgresql
+
+    return str(
+        condition.compile(  # type: ignore[attr-defined]
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+
+
+@pytest.mark.parametrize("gate", vocab.PACKAGE_CHECK_TYPES)
+def test_the_package_open_condition_is_each_package_gates(gate: str) -> None:
+    """Readers that span scan kinds (units 2b-05a, 2b-05b) count every
+    package gate by one condition; it is each gate's own."""
+    view = sca_verdict.verdict_view("current")
+    assert _compiled(sca_verdict.package_open_condition(view)) == _compiled(
+        sca_verdict.open_condition(view, gate)
+    )
+
+
+def test_the_package_open_condition_refuses_diverging_gates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    diverged = dict(vocab.SLA_OPEN_STATUSES_BY_GATE)
+    diverged["container"] = ("new",)
+    monkeypatch.setattr(sca_verdict, "SLA_OPEN_STATUSES_BY_GATE", diverged)
+    with pytest.raises(ValueError, match="no longer share one open set"):
+        sca_verdict.package_open_condition(sca_verdict.verdict_view("current"))
+
+
 # ---------------------------------------------------------------------------
 # What a person's move writes
 # ---------------------------------------------------------------------------

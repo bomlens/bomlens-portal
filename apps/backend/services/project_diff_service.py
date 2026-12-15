@@ -83,6 +83,7 @@ from models import (
     Vulnerability,
     VulnerabilityFinding,
 )
+from models.security_finding_vocab import VERDICT_READ_SCAN_PINNED
 from services.policy_gate import evaluate_gate
 from services.project_service import ProjectForbidden, ProjectNotFound
 from services.release_snapshot_service import (
@@ -92,6 +93,7 @@ from services.release_snapshot_service import (
     _release_label,
     _severity_distribution_by_scan,
 )
+from services.sca_verdict import verdict_view
 
 log = structlog.get_logger("project_diff.service")
 
@@ -118,7 +120,8 @@ _RESPONSE_LICENSE_KEYS = ("prohibited", "conditional", "permissive", "unknown")
 # exposure change?": a suppressed CVE is not exposure the user is still tracking
 # as open in the vuln list, so flipping it to/from suppressed should read as
 # resolved/introduced — exactly the task's "suppressed/resolved via VEX → not
-# open" rule.
+# open" rule. Kept for stage 2b (unit 2b-05b decision): the diff applies it to
+# the verdict accessor's status, so a pair not cut over answers as before.
 _CLOSED_FINDING_STATUSES: tuple[str, ...] = (
     "not_affected",
     "false_positive",
@@ -303,7 +306,14 @@ async def _open_findings_by_key(
 
     One indexed query per side; the set difference happens in Python over the
     two small key sets.
+
+    The status is the verdict accessor's ``scan_pinned`` reading: each side is
+    a fixed snapshot, so the default branch resolving a finding automatically
+    never shows as "resolved" between two scans that both have it. On a pair
+    cut over, a person's verdict is one per finding (D2b-12), so both sides
+    read the same verdict and changing it moves the finding on both.
     """
+    verdict = verdict_view(VERDICT_READ_SCAN_PINNED)
     stmt = (
         select(
             VulnerabilityFinding.vulnerability_id.label("vulnerability_id"),
@@ -324,10 +334,9 @@ async def _open_findings_by_key(
             ComponentVersion.id == VulnerabilityFinding.component_version_id,
         )
         .join(Component, Component.id == ComponentVersion.component_id)
+        .join(verdict, verdict.c.vulnerability_finding_id == VulnerabilityFinding.id)
         .where(VulnerabilityFinding.scan_id == scan_id)
-        .where(
-            cast(VulnerabilityFinding.status, String).notin_(_CLOSED_FINDING_STATUSES)
-        )
+        .where(cast(verdict.c.status, String).notin_(_CLOSED_FINDING_STATUSES))
     )
     result = await session.execute(stmt)
     findings: dict[tuple[uuid.UUID, uuid.UUID], dict[str, Any]] = {}

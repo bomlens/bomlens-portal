@@ -20,6 +20,8 @@ per-gate SLA open set; its literals are held to these tuples by
 
 from __future__ import annotations
 
+from typing import Final
+
 from .security_check_vocab import BASELINE_SOURCE_CHECK_TYPES, CHECK_TYPE_VALUES
 
 #: The stored status vocabulary. It is the ``vuln_finding_status`` enum the
@@ -121,8 +123,8 @@ SLA_OPEN_STATUSES_BY_GATE: dict[str, tuple[str, ...]] = {
 #:   included, for questions about the project now (current list, findings
 #:   view, action queue, metrics, SLA, evidence).
 VERDICT_READ_MODES: tuple[str, ...] = ("scan_pinned", "current")
-VERDICT_READ_SCAN_PINNED = "scan_pinned"
-VERDICT_READ_CURRENT = "current"
+VERDICT_READ_SCAN_PINNED: Final = "scan_pinned"
+VERDICT_READ_CURRENT: Final = "current"
 
 #: Which paths have observed a finding (``security_findings.observed_by``,
 #: migration 0110): SARIF uploads, the portal's own scans, or both. Every row

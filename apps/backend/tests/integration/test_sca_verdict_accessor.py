@@ -1248,3 +1248,18 @@ async def test_the_approval_path_records_actor_and_approval(
     assert row.diff["confirmed_by"] == str(decider.id)
     analyst = "analyst_user_id"
     assert row.diff[analyst] == str(world.user.id)
+
+
+@pytest.mark.parametrize("kind", ["source", "sbom", "container", "unknown"])
+def test_the_inline_gate_is_the_trigger_function(world: World, kind: str) -> None:
+    """The reads map a scan kind to its gate with an inline ``CASE``; the link
+    triggers use ``security_check_type_of_scan_kind``. Same answer for every
+    kind, NULL included."""
+    ours, theirs = world.s.execute(
+        select(
+            sca_verdict.scan_gate(sa.literal(kind)),
+            func.public.security_check_type_of_scan_kind(kind),
+        )
+    ).one()
+    assert ours == theirs
+    assert (ours is None) is (kind == "unknown")

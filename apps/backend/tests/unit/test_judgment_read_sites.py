@@ -1207,6 +1207,32 @@ def test_a_moved_site_is_held_by_its_view_calls() -> None:
         assert moved.get(module) == frozenset({"scan_pinned"}), module
 
 
+#: The sites units 2b-05a and 2b-05b moved, with the modes of their view
+#: calls (plan 4.0, as decided for those units).
+MOVED_IN_2B_05: dict[str, frozenset[str]] = {
+    "services/action_queue_service.py": frozenset({"scan_pinned", "current"}),
+    "services/dashboard_trends_service.py": frozenset({"scan_pinned"}),
+    "services/iso18974_evidence_service.py": frozenset({"current"}),
+    "services/metrics_service.py": frozenset({"current"}),
+    "services/security_check_self_scan.py": frozenset({"scan_pinned"}),
+    "services/inventory_service.py": frozenset({"current"}),
+    "services/project_diff_service.py": frozenset({"scan_pinned"}),
+    "services/remediation_service.py": frozenset({"current"}),
+    "services/search_results_service.py": frozenset({"current"}),
+    "services/upgrade_cluster_service.py": frozenset({"current", "scan_pinned"}),
+}
+
+
+def test_the_2b_05_sites_are_held_by_their_view_calls() -> None:
+    """The sites 2b-05 moved are off the direct-read list and call the view
+    in exactly the recorded modes."""
+    listed = set(load_sites())
+    moved = moved_site_modes()
+    for module, modes in MOVED_IN_2B_05.items():
+        assert module not in listed, module
+        assert moved.get(module) == modes, module
+
+
 def test_the_accessor_is_a_listed_reader() -> None:
     sites = load_sites()
     assert "services/sca_verdict.py" in sites
