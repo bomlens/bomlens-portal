@@ -19,7 +19,7 @@
  */
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { Select } from "@primer/react";
 import { useTranslation } from "react-i18next";
@@ -30,6 +30,7 @@ import { Button } from "@/components/primer/Button";
 import { Input } from "@/components/primer/Input";
 import { Label } from "@/components/primer/Label";
 import { Textarea } from "@/components/primer/Textarea";
+import { TabSection } from "@/features/projects/components/TabSection";
 import { problemMessage } from "@/lib/problemMessage";
 import { DISTRIBUTION_MODELS } from "@/lib/projectConstants";
 import {
@@ -283,7 +284,7 @@ export function SettingsTab({ projectId, project }: SettingsTabProps) {
         </p>
       </div>
 
-      <SettingsSection
+      <TabSection
         title={t("settings.general.title")}
         description={t("settings.general.help")}
         testId="settings-general-section"
@@ -433,7 +434,8 @@ export function SettingsTab({ projectId, project }: SettingsTabProps) {
             <Label htmlFor="settings-ai-usage-context">
               {t("settings.field.ai_usage_context")}
             </Label>
-            <Select block
+            <Select
+              block
               id="settings-ai-usage-context"
               {...register("ai_usage_context")}
               data-testid="settings-ai-usage-context-select"
@@ -505,7 +507,8 @@ export function SettingsTab({ projectId, project }: SettingsTabProps) {
             <Label htmlFor="settings-distribution-model">
               {t("settings.field.distribution_model")}
             </Label>
-            <Select block
+            <Select
+              block
               id="settings-distribution-model"
               {...register("distribution_model")}
               data-testid="settings-distribution-model-select"
@@ -555,15 +558,14 @@ export function SettingsTab({ projectId, project }: SettingsTabProps) {
             ) : null}
           </div>
         </form>
-      </SettingsSection>
+      </TabSection>
 
-      <SettingsSection
+      <TabSection
         title={t("settings.git_credential.title")}
         description={t("settings.git_credential.help")}
         testId="settings-git-credential-section"
         data-configured={hasCredential ? "true" : "false"}
       >
-
         {credentialError ? (
           <Alert
             variant="destructive"
@@ -574,7 +576,10 @@ export function SettingsTab({ projectId, project }: SettingsTabProps) {
         ) : null}
 
         {hasCredential && !replacingCredential ? (
-          <div className="space-y-3" data-testid="project-git-credential-configured">
+          <div
+            className="space-y-3"
+            data-testid="project-git-credential-configured"
+          >
             <div className="flex flex-wrap items-center gap-2">
               <span
                 className="inline-flex items-center gap-2 rounded-md border border-status-success-border bg-status-success-subtle px-2.5 py-1 text-xs font-semibold text-status-success-foreground"
@@ -662,9 +667,9 @@ export function SettingsTab({ projectId, project }: SettingsTabProps) {
             </div>
           </div>
         )}
-      </SettingsSection>
+      </TabSection>
 
-      <SettingsSection
+      <TabSection
         title={
           isArchived
             ? t("settings.archive.archived_title")
@@ -677,7 +682,6 @@ export function SettingsTab({ projectId, project }: SettingsTabProps) {
         }
         testId="settings-archive-section"
       >
-
         {archiveError ? (
           <Alert variant="destructive" data-testid="settings-archive-error">
             <AlertDescription>{archiveError}</AlertDescription>
@@ -742,44 +746,7 @@ export function SettingsTab({ projectId, project }: SettingsTabProps) {
             </div>
           </div>
         )}
-      </SettingsSection>
+      </TabSection>
     </div>
-  );
-}
-
-interface SettingsSectionProps {
-  title: string;
-  description: string;
-  testId: string;
-  "data-configured"?: string;
-  children: ReactNode;
-}
-
-/**
- * One section of the Settings tab. The tab runs the full width like the
- * other tabs; a section puts its title and help on the left and its fields on
- * the right, and only the fields keep a reading width (42rem), because a text
- * input stretched across a wide screen is hard to scan. Below `lg` the title
- * sits above the fields. Every section uses this, so the three line up.
- */
-function SettingsSection({
-  title,
-  description,
-  testId,
-  children,
-  ...rest
-}: SettingsSectionProps) {
-  return (
-    <section
-      className="grid grid-cols-1 gap-4 border-t pt-6 lg:grid-cols-[16rem_minmax(0,42rem)] lg:gap-8"
-      data-testid={testId}
-      {...rest}
-    >
-      <div>
-        <h3 className="text-sm font-semibold">{title}</h3>
-        <p className="text-xs text-muted-foreground">{description}</p>
-      </div>
-      <div className="min-w-0 space-y-3">{children}</div>
-    </section>
   );
 }

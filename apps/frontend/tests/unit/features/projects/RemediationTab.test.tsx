@@ -151,6 +151,19 @@ describe("RemediationTab", () => {
     mockedListPrs.mockResolvedValue(listPage());
   });
 
+  it("runs the full width with the Settings tab's section layout", () => {
+    renderTab();
+    const tab = screen.getByTestId("remediation-tab");
+    // No narrow column centred on a wide screen (DA-4, after DA-3b).
+    expect(tab.className).not.toMatch(/mx-auto|max-w-/);
+    for (const id of ["remediation-preview-card", "remediation-pr-card"]) {
+      const section = screen.getByTestId(id);
+      expect(section.tagName).toBe("SECTION");
+      // Title and help on the left, the table or list across the rest.
+      expect(section.className).toContain("lg:grid-cols-[16rem_minmax(0,1fr)]");
+    }
+  });
+
   it("preview renders the proposed bumps, the lockfile warning, and the manifest source", async () => {
     mockedDryRun.mockResolvedValue(dryRunResponse());
     renderTab();
