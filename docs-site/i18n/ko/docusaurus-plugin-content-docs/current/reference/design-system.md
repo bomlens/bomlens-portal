@@ -484,9 +484,9 @@ focus-visible:ring-offset-2
 
 `apps/frontend/src/components/primer/SummaryBox.tsx` · `SummaryCountRow.tsx` · `SummaryMetricRow.tsx`
 
-[원칙 5](#summary-boxes-and-distribution-bars)의 목록형 상자입니다. 1 px 테두리, `rounded-md`, 그림자 없는 섹션이고, 흐린 머리에는 14 px semibold 제목, 선택적 `subtitle` 문장(건수를 싣는 자리이며 숫자마다 `tabular-nums` 노드에 둡니다), 선택적 `end` 힌트나 링크가 있습니다. 그 아래가 행입니다. `layout="body"`로 두면 행 대신 분포 막대 같은 내용을 여백과 함께 담습니다.
+[원칙 5](#summary-boxes-and-distribution-bars)의 목록형 상자입니다. 1 px 테두리, `rounded-md`, 그림자 없는 섹션이고, 흐린 머리에는 14 px semibold 제목, 선택적 `subtitle` 문장(건수를 싣는 자리이며 숫자마다 `tabular-nums` 노드에 둡니다), 선택적 `end` 힌트나 링크가 있습니다. 그 아래가 행입니다. `layout="body"`로 두면 행 대신 분포 막대 같은 내용을 여백과 함께 담고, `layout="flush"`로 두면 여백 없이 담아 표의 행이 테두리까지 이어집니다.
 
-- **건수 행**(`SummaryCountRow`): 16 px 아이콘, 두 줄 글(무엇을 센 것인지, 그다음 출처), Counter, 오른쪽 화살표(›)로 이루어집니다. 행 전체가 그 건수가 센 행 집합을 엽니다(`to`, `href`, 또는 같은 화면을 거르는 `onSelect`). 0은 흐리게 보이고 아무것도 열지 않습니다.
+- **건수 행**(`SummaryCountRow`): 16 px 아이콘, 두 줄 글(무엇을 센 것인지, 그다음 출처), Counter, 오른쪽 화살표(›)로 이루어집니다. 행 전체가 그 건수가 센 행 집합을 엽니다(`to`, `href`, 또는 같은 화면을 거르는 `onSelect`). 0은 흐리게 보이고 아무것도 열지 않습니다. 그 행만 정확히 담은 목록이 없는 건수는 대상 없이 두며, 화살표 없이 보이고 아무것도 열지 않습니다.
 - **지표 행**(`SummaryMetricRow`): 라벨, 값, 증감(`delta`, 화살표와 좋음·나쁨·중립 톤, 빨강은 쓰지 않음), 선택적 64 x 16 스파크라인, 출처와 집계 기간을 적은 흐린 한 줄입니다. 그 숫자를 설명하는 화면으로 연결합니다. 행 자체에는 틀이 없어서 숫자 카드 검사가 카드로 보지 않습니다(`numberCards.test.ts`에 이 경우를 고정한 시험이 있습니다).
 - test id: 상자의 id 뒤에 `-head`, `-subtitle`, `-end`, `-rows`나 `-body`를 붙이고, 행의 id 뒤에 `-link`, `-count`, `-value`, `-delta`, `-sparkline`, `-source`를 붙입니다.
 
@@ -749,6 +749,7 @@ Severity가 표시되는 모든 곳에서 색은 심각도 단어, 도형(◆ Cr
 | Accent | 2026-11 | **네이비 액센트와 청록 Low.** `--brand`, `--primary`, `--ring`을 네이비 `#1d4ed8`로 옮겼습니다(다크의 `--brand`·`--ring`은 `#60a5fa`). 틸은 로고(`--brand-on-ink`)에만 남습니다. `--risk-low`는 액센트와 색상이 겹치지 않도록 `#2563eb`에서 `#0891b2`로 옮겼고, foreground는 `#155e75` / `#22d3ee` 입니다. Low 색을 빌려 쓰던 심각도 외 호출부는 새 `accent`·`progress` 배지 톤, `--brand`, status 토큰으로 옮겼습니다. |
 | Shared tokens | 2026-12 | **BomLens와 공유하는 중립 팔레트.** 두 테마의 중립 표면을 BomLens `bomlens-tokens.css`의 값으로 옮겼습니다. 이 파일은 바이트 단위 복사본으로 고정하고 `bomlensTokenParity.test.ts`가 대조합니다. 라이트: `--background` `#fafafa` → `#ffffff`, `--muted`/`--secondary`/`--accent` `#f4f4f5` → `#f5f7fa`. 다크: 캔버스 `#080c16` → `#0d1117`, 카드 `#11192d` → `#0d1117`, popover `#17213a` → `#151b23`, foreground `#f1f5f9` → `#fafafa`, border `#2d3b53` → `#3b3b40`, muted-foreground `#94a3b8` → `#a1a1aa`이며 글로벌 바도 함께 바뀌었습니다. 액센트, primary, `--input`, destructive, severity 색은 그대로입니다. |
 | DA-1 | 2026-12 | **구성 원칙을 위한 공용 부품.** 건수 행과 지표 행이 있는 `SummaryBox`, `DistributionBar`, 도형을 쓰는 `SeverityLabel`과 `LicenseClassLabel`(`SeverityBadge`와 `LicenseCategoryBadge`가 이 부품으로 그림), 형식이 하나인 `PageHeader`(`bar` 변형 제거), View 메뉴가 있는 `FilterBar`, 모든 표가 함께 쓰는 32·40 px 표 밀도, `RowActions`, 표 고정 영역 유틸리티를 더했습니다. 화면은 DA-2와 DA-3에서 이 부품으로 옮깁니다. |
+| DA-2 | 2026-12 | **숫자 카드 제거.** 대시보드, 프로젝트 화면과 나머지 화면의 숫자 카드를 건수 행, 지표 행, Counter, 개수 붙은 필터 칩, 범례, 헤더 메타 줄로 바꿨습니다. 숫자 카드 허용 목록은 비었고, 시험이 비어 있는 상태를 지킵니다. |
 
 이전 "enterprise-style 2015" 미감 (`#0f172a` navy · 순백 canvas · 일관 8 px radius · shadow 없음 · 브라우저 기본 easing)은 W11로 완전 은퇴.
 
