@@ -147,9 +147,9 @@ test.describe.serial("@components end-of-life badge + filter", () => {
   test("E4) overview KPI chip counts the EOL component and deep-links", async () => {
     const portal = new PortalPage(sharedPage);
     await portal.selectTab("overview");
-    // The EOL notice sits in the collapsed notice group; expand it first.
-    const toggle = sharedPage.getByTestId("overview-notice-group-toggle");
-    if (await toggle.isVisible()) await toggle.click();
+    // The EOL notice is a banner of its own, or a line of the merged
+    // maintenance banner when outdated components are present too. Either
+    // way it is visible without a toggle.
     const chip = sharedPage.getByTestId("overview-eol-chip");
     await expect(chip).toBeVisible();
     await expect(chip).toHaveAttribute("data-eol-count", "1");

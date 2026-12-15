@@ -158,3 +158,40 @@
 [class*="prc-Button-ButtonBase-"][class*="prc-Button-ButtonBase-"] {
   transition-property: background-color, border-color;
 }
+
+/* Banners (components/primer/Banner.tsx). Primer tints each variant with its
+ * own palette; these rules point the variant variables at the app's status
+ * tokens. A critical banner has the page's surface and border, with the danger
+ * colour on its icon only: red marks the message, it does not fill the box
+ * (design-system principle 7). In the dark theme the warning, info and success
+ * tints read as a dark patch on the card, so they take the card surface too
+ * and keep their border and icon. */
+.app-banner[data-variant="critical"] {
+  --bgColor-danger-muted: hsl(var(--card));
+  --borderColor-danger-muted: hsl(var(--border));
+  --fgColor-danger: var(--status-danger-foreground);
+}
+.app-banner[data-variant="warning"] {
+  --bgColor-attention-muted: var(--status-warning-subtle);
+  --borderColor-attention-muted: var(--status-warning-border);
+  --fgColor-attention: var(--status-warning-foreground);
+}
+.app-banner[data-variant="info"] {
+  --bgColor-accent-muted: var(--status-info-subtle);
+  --borderColor-accent-muted: var(--status-info-border);
+  --fgColor-accent: var(--status-info-foreground);
+}
+.app-banner[data-variant="success"] {
+  --bgColor-success-muted: var(--status-success-subtle);
+  --borderColor-success-muted: var(--status-success-border);
+  --fgColor-success: var(--status-success-foreground);
+}
+.dark .app-banner[data-variant="warning"] {
+  --bgColor-attention-muted: hsl(var(--card));
+}
+.dark .app-banner[data-variant="info"] {
+  --bgColor-accent-muted: hsl(var(--card));
+}
+.dark .app-banner[data-variant="success"] {
+  --bgColor-success-muted: hsl(var(--card));
+}

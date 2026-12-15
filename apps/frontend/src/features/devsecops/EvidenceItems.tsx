@@ -10,6 +10,7 @@ import { InfoIcon } from "@primer/octicons-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
+import { PathText } from "@/components/PathText";
 import { useEmptyColumns, type EmptyColumnRule } from "@/hooks/useEmptyColumns";
 import { GateStateLabel } from "@/features/projects/devsecops/labels";
 
@@ -78,9 +79,7 @@ function Documents({ documents }: { documents: OrganizationDocument[] }) {
         <li key={`${doc.agent}:${doc.path}`} className="text-xs">
           <span className="sr-only">{t("evidence.table.agent")} </span>
           <span className="font-mono">{doc.agent}</span>
-          <span className="block break-all font-mono text-muted-foreground">
-            {doc.path}
-          </span>
+          <PathText path={doc.path} className="block text-muted-foreground" />
         </li>
       ))}
     </ul>

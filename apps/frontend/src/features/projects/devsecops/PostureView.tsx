@@ -30,6 +30,7 @@ import { BaselineUnits } from "./BaselineUnits";
 import { GateStateLabel, OutcomeLabel, ProcessingLabel } from "./labels";
 import { MaturityBand } from "./MaturityBand";
 import { ReasonDialog } from "./ReasonDialog";
+import { ToolName } from "./ToolName";
 import {
   ALWAYS_APPLICABLE,
   PIPELINE_STAGES,
@@ -133,7 +134,7 @@ export function PostureView({
                   {t(`project_detail:severity.${severity}`)}
                 </th>
               ))}
-              <th scope="col" className="px-2 py-2 text-right">
+              <th scope="col" className="whitespace-nowrap px-2 py-2 text-right">
                 {t("table.runs_30d")}
               </th>
               <th scope="col" className="px-2 py-2">
@@ -184,7 +185,7 @@ export function PostureView({
                 className="text-sm"
                 data-testid={`devsecops-declared-${gate.check_type}`}
               >
-                <span className="font-medium">
+                <span className="font-semibold">
                   {t(`check.${gate.check_type}`)}
                 </span>
                 <span className="block break-words">
@@ -273,19 +274,23 @@ function GateRow({
           data-testid={`devsecops-expand-${gate.check_type}`}
         />
       </td>
-      <th scope="row" className="px-2 py-2.5 text-left font-medium">
+      <th scope="row" className="px-2 py-2.5 text-left font-semibold">
         {name}
       </th>
-      <td className="px-2 py-2.5 font-mono text-xs">
+      <td className="px-2 py-2.5 text-xs">
         {/* `tool_name` is the newest upload that names a tool, so it must not
             stand next to a last run that was the portal's own scan. */}
-        {run?.source === "self_scan"
-          ? t("source.self_scan")
-          : gate.tool_name
-            ? `${gate.tool_name} ${gate.tool_version ?? ""}`
-            : gate.last_success_source === "self_scan"
+        <ToolName
+          text={
+            run?.source === "self_scan"
               ? t("source.self_scan")
-              : null}
+              : gate.tool_name
+                ? `${gate.tool_name} ${gate.tool_version ?? ""}`.trim()
+                : gate.last_success_source === "self_scan"
+                  ? t("source.self_scan")
+                  : ""
+          }
+        />
       </td>
       <td className="px-2 py-2">
         <GateStateLabel state={gate.state} />
@@ -542,7 +547,7 @@ function StageMatrix({ gates }: { gates: GateSummary[] }) {
             const ran = runsByStage(gate.check_type, gate.runs_30d_by_trigger);
             return (
               <tr key={gate.check_type} className="border-b last:border-0">
-                <th scope="row" className="px-4 py-2 text-left font-medium">
+                <th scope="row" className="px-4 py-2 text-left font-semibold">
                   {t(`check.${gate.check_type}`)}
                 </th>
                 {PIPELINE_STAGES.map((stage) => {

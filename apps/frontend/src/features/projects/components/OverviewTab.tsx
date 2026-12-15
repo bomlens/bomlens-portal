@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 BomLens Portal contributors
-import {
-  AlertIcon,
-  InfoIcon,
-  StopIcon,
-  LinkExternalIcon,
-} from "@primer/octicons-react";
+import { LinkExternalIcon } from "@primer/octicons-react";
+import { Fragment, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 
 import { Alert, AlertDescription } from "@/components/primer/alert";
+import { Banner, BannerItem, BannerItems } from "@/components/primer/Banner";
 import { Badge } from "@/components/primer/badge";
 import {
   Card,
@@ -28,7 +25,6 @@ import { useProjectOverview } from "@/features/projects/api/useProjectOverview";
 import { AxisPill } from "@/features/projects/components/AxisPill";
 import { GateResultCard } from "@/features/projects/components/GateResultCard";
 import { GovernanceSummary } from "@/features/projects/components/GovernanceSummary";
-import OverviewNoticeGroup from "@/features/projects/components/OverviewNoticeGroup";
 import { LicenseDistributionChart } from "@/features/projects/components/LicenseDistributionChart";
 import { RecentScansTable } from "@/features/projects/components/RecentScansTable";
 import { SeverityDistributionChart } from "@/features/projects/components/SeverityDistributionChart";
@@ -90,14 +86,6 @@ export interface OverviewTabProps {
   showGovernance?: boolean;
 }
 
-/**
- * Warning and info banners on this tab. In the dark theme they drop their
- * fill and keep the tone in the border and the icon, so that the danger
- * banner is the only filled one and still reads as the most urgent when
- * several are stacked. The body text goes to the foreground colour there,
- * because the tone's foreground shade is chosen against its own fill.
- */
-const QUIET_BANNER = "md:col-span-2 dark:bg-transparent dark:text-foreground";
 
 export function OverviewTab({
   projectId,
@@ -208,143 +196,261 @@ export function OverviewTab({
   const data = overview.data;
   if (!data) return null;
 
-  /* #26: known-malicious KPI. First among the attention chips, ahead
-  of critical CVEs: a CVE is a defect to schedule a fix for, a
-  malicious package is an attack already running inside the build.
-  Destructive tone, one line: the count and the way to the rows. What
-  to do about them is said once, in the build gate card's reason list,
-  rather than here as well. Rendered only when the anchored scan
-  carries flagged components; a zero here could equally mean "nothing
-  was assessed", so it is never drawn as reassurance. */
-  const maliciousNotice = data.malicious_count > 0
-    ? (
-      <Alert
-        variant="destructive"
-        className="md:col-span-2"
-        data-testid="overview-malicious-chip"
-        data-malicious-count={data.malicious_count}
-      >
-        <StopIcon size={16} />
-        <AlertDescription className="flex flex-wrap items-baseline gap-2">
-          <span className="font-semibold">
-            {t("overview.malicious_chip.title", {
-              count: data.malicious_count,
-            })}
-          </span>
-          <button
-            type="button"
-            className="underline underline-offset-2 hover:no-underline"
-            data-testid="overview-malicious-chip-link"
-            onClick={() =>
-              setSearchParams(
-                (prev) => {
-                  const next = new URLSearchParams(prev);
-                  next.set("tab", "components");
-                  next.set("malicious", "true");
-                  return next;
-                },
-                { replace: false },
-              )
-            }
-          >
-            {t("overview.malicious_chip.link")}
-          </button>
-        </AlertDescription>
-      </Alert>
-      )
-    : null;
+  /** A link-styled button that opens the Components tab on one filter. */
+  const componentsLink = (filter: string, label: string, testId: string) => (
+    <button
+      type="button"
+      className="rounded-sm underline underline-offset-2 hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      data-testid={testId}
+      onClick={() =>
+        setSearchParams(
+          (prev) => {
+            const next = new URLSearchParams(prev);
+            next.set("tab", "components");
+            next.set(filter, "true");
+            return next;
+          },
+          { replace: false },
+        )
+      }
+    >
+      {label}
+    </button>
+  );
 
-  /* Phase M: end-of-life KPI. Rendered only when the anchored scan
-  carries EOL components (absence is the signal, EolBadge contract);
-  clicking deep-links into the Components tab pre-filtered on
-  `?eol=true`. Amber (High family): maintenance risk, not confirmed
-  exploitation. */
-  const eolNotice = data.eol_count > 0
-    ? (
-      <Alert
-        variant="warning"
-        className={QUIET_BANNER}
+  /* #26: known-malicious packages. First among the notices, ahead of
+  everything else: a CVE is a defect to schedule a fix for, a malicious
+  package is an attack already running inside the build. A critical banner,
+  one line: the count and the way to the rows. Red is on its icon only, the
+  box keeps the page's surface (design-system principle 7). What to do about
+  them is said once, in the build gate card's reason list. Rendered only when
+  the anchored scan carries flagged components; a zero here could equally
+  mean "nothing was assessed", so it is never drawn as reassurance. */
+  const maliciousNotice = data.malicious_count > 0 ? (
+    <Banner
+      tone="critical"
+      title={t("overview.malicious_chip.title", { count: data.malicious_count })}
+      actions={componentsLink(
+        "malicious",
+        t("overview.malicious_chip.link"),
+        "overview-malicious-chip-link",
+      )}
+      data-testid="overview-malicious-chip"
+      data-malicious-count={data.malicious_count}
+    />
+  ) : null;
+
+  /* Hoisted above the other notices, because if the scan found nothing then
+  every number below it is 0 for that reason, and reading them in order would
+  mean reading a clean bill of health first and the reason for it last. The
+  two cases are kept apart deliberately: one is the expected answer for a
+  build system we cannot read, the other is a scan that failed to do its job,
+  and they need different actions from the user. Nothing is drawn when the
+  outcome is null (a scan predating the capture): unknown is not the same as
+  either answer. */
+  const emptyOutcome =
+    data.component_outcome === "empty_no_manifests" ||
+    data.component_outcome === "empty_with_manifests"
+      ? data.component_outcome
+      : null;
+  const emptyNotice = emptyOutcome ? (
+    <Banner
+      tone="warning"
+      title={
+        emptyOutcome === "empty_with_manifests"
+          ? t("overview.risk_card.empty_sbom_manifests_title")
+          : t("overview.risk_card.empty_sbom_unsupported_title")
+      }
+      data-testid="overview-empty-sbom"
+      data-outcome={emptyOutcome}
+    >
+      {emptyOutcome === "empty_with_manifests"
+        ? t("overview.risk_card.empty_sbom_manifests_body")
+        : t("overview.risk_card.empty_sbom_unsupported_body")}
+    </Banner>
+  ) : null;
+
+  /* Records of a scan that finished but did not do all of its work. Each is
+  drawn only when something was skipped: absent means the work was done (or
+  the scan predates the record), and a notice on every scan would teach
+  people to ignore it. They are one kind of notice, so two or more share one
+  banner: a line per gap, and the full text of each behind Details. */
+  const scanGaps: {
+    testId: string;
+    attrs: Record<string, string>;
+    title: string;
+    body: ReactNode;
+  }[] = [];
+  if (data.license_lookup_gap) {
+    scanGaps.push({
+      testId: "overview-license-lookup-gap",
+      attrs: { "data-reason": data.license_lookup_gap.reason },
+      title: t("overview.scan_gaps.license_lookup_title"),
+      body: t(
+        `overview.scan_gaps.license_lookup_body_${data.license_lookup_gap.reason}`,
+        { count: data.license_lookup_gap.not_looked_up },
+      ),
+    });
+  }
+  if (data.scancode_skipped_reason) {
+    scanGaps.push({
+      testId: "overview-scancode-skipped",
+      attrs: { "data-reason": data.scancode_skipped_reason },
+      title: t("overview.scan_gaps.scancode_title"),
+      body: `${t(
+        `overview.scan_gaps.scancode_reason_${data.scancode_skipped_reason}`,
+      )} ${t("overview.scan_gaps.scancode_effect")}`,
+    });
+  }
+  if (data.degraded_stages.length > 0) {
+    scanGaps.push({
+      testId: "overview-degraded-stages",
+      attrs: {},
+      title: t("overview.scan_gaps.stages_title"),
+      body: (
+        <>
+          <span className="block">{t("overview.scan_gaps.stages_intro")}</span>
+          <ul className="mt-1 list-disc pl-5">
+            {data.degraded_stages.map((entry) => (
+              <li key={entry.stage} data-stage={entry.stage}>
+                {t(`overview.scan_gaps.stage_${entry.stage}`)} (
+                {t(`overview.scan_gaps.reason_${entry.reason}`)})
+                {/* The engine's own sentence (for an empty generation, the
+                    manifests it found). It quotes file names from the
+                    scanned tree, so it is a text node and nothing else:
+                    never markup, never an i18n interpolation. */}
+                {entry.engine_detail ? (
+                  <span
+                    className="mt-0.5 block text-xs"
+                    data-testid="overview-degraded-stage-detail"
+                  >
+                    {t("overview.scan_gaps.engine_detail_label")}{" "}
+                    <span className="break-all font-mono">
+                      {entry.engine_detail}
+                    </span>
+                  </span>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </>
+      ),
+    });
+  }
+  const scanGapNotice =
+    scanGaps.length === 1 ? (
+      <Banner
+        tone="warning"
+        title={scanGaps[0].title}
+        data-testid={scanGaps[0].testId}
+        {...scanGaps[0].attrs}
+      >
+        {scanGaps[0].body}
+      </Banner>
+    ) : scanGaps.length > 1 ? (
+      <Banner
+        tone="warning"
+        title={t("overview.scan_gaps.merged_title")}
+        data-testid="overview-scan-gaps"
+        data-notice-count={scanGaps.length}
+        details={scanGaps.map((gap) => (
+          <div key={gap.testId} data-testid={gap.testId} {...gap.attrs}>
+            <p className="font-semibold">{gap.title}</p>
+            <div>{gap.body}</div>
+          </div>
+        ))}
+      >
+        <BannerItems>
+          {scanGaps.map((gap) => (
+            <BannerItem key={gap.testId} label={gap.title} />
+          ))}
+        </BannerItems>
+      </Banner>
+    ) : null;
+
+  /* Components that need maintenance: past end-of-life (Phase M, a warning:
+  no upstream fixes will come) and behind the latest patch of their release
+  line (0040, a note: still supported, not current). Each opens the
+  Components tab on its filter. Both present make one banner with a line
+  each; the explanations sit behind Details. */
+  const eolTitle = t("overview.eol_chip.title", { count: data.eol_count });
+  const outdatedTitle = t("overview.outdated_chip.title", {
+    count: data.outdated_count,
+  });
+  const eolLink = componentsLink(
+    "eol",
+    t("overview.eol_chip.link"),
+    "overview-eol-chip-link",
+  );
+  const outdatedLink = componentsLink(
+    "outdated",
+    t("overview.outdated_chip.link"),
+    "overview-outdated-chip-link",
+  );
+  let maintenanceNotice: ReactNode = null;
+  if (data.eol_count > 0 && data.outdated_count > 0) {
+    maintenanceNotice = (
+      <Banner
+        tone="warning"
+        title={t("overview.maintenance.title")}
+        data-testid="overview-maintenance"
+        details={
+          <>
+            <p>{t("overview.eol_chip.body")}</p>
+            <p>{t("overview.outdated_chip.body")}</p>
+          </>
+        }
+      >
+        <BannerItems>
+          <BannerItem
+            label={eolTitle}
+            data-testid="overview-eol-chip"
+            data-eol-count={data.eol_count}
+          >
+            {eolLink}
+          </BannerItem>
+          <BannerItem
+            label={outdatedTitle}
+            data-testid="overview-outdated-chip"
+            data-outdated-count={data.outdated_count}
+          >
+            {outdatedLink}
+          </BannerItem>
+        </BannerItems>
+      </Banner>
+    );
+  } else if (data.eol_count > 0) {
+    maintenanceNotice = (
+      <Banner
+        tone="warning"
+        title={eolTitle}
+        actions={eolLink}
         data-testid="overview-eol-chip"
         data-eol-count={data.eol_count}
       >
-        <AlertIcon size={16} />
-        <AlertDescription className="flex flex-wrap items-baseline gap-2">
-          <span className="font-semibold">
-            {t("overview.eol_chip.title", { count: data.eol_count })}
-          </span>
-          <span>{t("overview.eol_chip.body")}</span>
-          <button
-            type="button"
-            className="underline underline-offset-2 hover:no-underline"
-            data-testid="overview-eol-chip-link"
-            onClick={() =>
-              setSearchParams(
-                (prev) => {
-                  const next = new URLSearchParams(prev);
-                  next.set("tab", "components");
-                  next.set("eol", "true");
-                  return next;
-                },
-                { replace: false },
-              )
-            }
-          >
-            {t("overview.eol_chip.link")}
-          </button>
-        </AlertDescription>
-      </Alert>
-      )
-    : null;
-
-  /* Version-currency KPI chip (0040): components behind the newest patch
-  of their release line. Blue (Low family): a maintenance signal one
-  notch below EOL's amber. Deep-links to Components `?outdated=true`. */
-  const outdatedNotice = data.outdated_count > 0
-    ? (
-      <Alert
-        variant="info"
-        className={QUIET_BANNER}
+        {t("overview.eol_chip.body")}
+      </Banner>
+    );
+  } else if (data.outdated_count > 0) {
+    maintenanceNotice = (
+      <Banner
+        tone="info"
+        title={outdatedTitle}
+        actions={outdatedLink}
         data-testid="overview-outdated-chip"
         data-outdated-count={data.outdated_count}
       >
-        <InfoIcon size={16} />
-        <AlertDescription className="flex flex-wrap items-baseline gap-2">
-          <span className="font-semibold">
-            {t("overview.outdated_chip.title", { count: data.outdated_count })}
-          </span>
-          <span>{t("overview.outdated_chip.body")}</span>
-          <button
-            type="button"
-            className="underline underline-offset-2 hover:no-underline"
-            data-testid="overview-outdated-chip-link"
-            onClick={() =>
-              setSearchParams(
-                (prev) => {
-                  const next = new URLSearchParams(prev);
-                  next.set("tab", "components");
-                  next.set("outdated", "true");
-                  return next;
-                },
-                { replace: false },
-              )
-            }
-          >
-            {t("overview.outdated_chip.link")}
-          </button>
-        </AlertDescription>
-      </Alert>
-      )
-    : null;
+        {t("overview.outdated_chip.body")}
+      </Banner>
+    );
+  }
 
-  // Malicious always renders in the visible set; the rest collapse behind one
-  // toggle, except the single most severe one when nothing malicious is present.
-  const noticeList = [maliciousNotice, eolNotice, outdatedNotice].filter(
-    (n) => n !== null,
-  );
-  const primaryNotices = maliciousNotice
-    ? [maliciousNotice]
-    : noticeList.slice(0, 1);
-  const extraNotices = noticeList.slice(primaryNotices.length);
+  const notices = [
+    maliciousNotice,
+    emptyNotice,
+    scanGapNotice,
+    maintenanceNotice,
+  ].filter((n) => n !== null);
 
   return (
     <div
@@ -376,130 +482,20 @@ export function OverviewTab({
             4. Recent scans (col-span-2)
           */}
 
-      {/* Hoisted above everything else, because if the scan found nothing then
-          every number below it is 0 for that reason and reading them in order
-          would mean reading a clean bill of health first and the reason for it
-          last. The two cases are kept apart deliberately: one is the expected
-          answer for a build system we cannot read, the other is a scan that
-          failed to do its job, and they need different actions from the user.
-          Nothing is drawn when the outcome is null (a scan predating the
-          capture): unknown is not the same as either answer. */}
-      {data.component_outcome === "empty_no_manifests" ||
-      data.component_outcome === "empty_with_manifests" ? (
-        <Alert
-          variant="warning"
-          className={QUIET_BANNER}
-          data-testid="overview-empty-sbom"
-          data-outcome={data.component_outcome}
+      {/* The notices, most urgent first: a known-malicious package, a scan
+          that found nothing, the parts of the scan that did not run, and
+          components that need maintenance. One banner per kind. */}
+      {notices.length > 0 ? (
+        <div
+          className="flex flex-col gap-2 md:col-span-2"
+          data-testid="overview-notices"
+          data-notice-count={notices.length}
         >
-          <AlertIcon size={16} />
-          <AlertDescription>
-            <span className="font-semibold">
-              {data.component_outcome === "empty_with_manifests"
-                ? t("overview.risk_card.empty_sbom_manifests_title")
-                : t("overview.risk_card.empty_sbom_unsupported_title")}
-            </span>
-            <span className="mt-1 block">
-              {data.component_outcome === "empty_with_manifests"
-                ? t("overview.risk_card.empty_sbom_manifests_body")
-                : t("overview.risk_card.empty_sbom_unsupported_body")}
-            </span>
-          </AlertDescription>
-        </Alert>
+          {notices.map((node, i) => (
+            <Fragment key={i}>{node}</Fragment>
+          ))}
+        </div>
       ) : null}
-
-      {/* Two records of a scan that finished but did not do all of its work.
-          Both are drawn only when something was skipped: absent means the work
-          was done (or the scan predates the record), and a notice on every
-          scan would teach people to ignore it. */}
-      {data.license_lookup_gap ? (
-        <Alert
-          variant="warning"
-          className={QUIET_BANNER}
-          data-testid="overview-license-lookup-gap"
-          data-reason={data.license_lookup_gap.reason}
-        >
-          <AlertIcon size={16} />
-          <AlertDescription>
-            <span className="font-semibold">
-              {t("overview.scan_gaps.license_lookup_title")}
-            </span>
-            <span className="mt-1 block">
-              {t(
-                `overview.scan_gaps.license_lookup_body_${data.license_lookup_gap.reason}`,
-                { count: data.license_lookup_gap.not_looked_up },
-              )}
-            </span>
-          </AlertDescription>
-        </Alert>
-      ) : null}
-      {data.scancode_skipped_reason ? (
-        <Alert
-          variant="warning"
-          className={QUIET_BANNER}
-          data-testid="overview-scancode-skipped"
-          data-reason={data.scancode_skipped_reason}
-        >
-          <AlertIcon size={16} />
-          <AlertDescription>
-            <span className="font-semibold">
-              {t("overview.scan_gaps.scancode_title")}
-            </span>
-            <span className="mt-1 block">
-              {t(
-                `overview.scan_gaps.scancode_reason_${data.scancode_skipped_reason}`,
-              )}{" "}
-              {t("overview.scan_gaps.scancode_effect")}
-            </span>
-          </AlertDescription>
-        </Alert>
-      ) : null}
-
-      {data.degraded_stages.length > 0 ? (
-        <Alert
-          variant="warning"
-          className={QUIET_BANNER}
-          data-testid="overview-degraded-stages"
-        >
-          <AlertIcon size={16} />
-          <AlertDescription>
-            <span className="font-semibold">
-              {t("overview.scan_gaps.stages_title")}
-            </span>
-            <span className="mt-1 block">
-              {t("overview.scan_gaps.stages_intro")}
-            </span>
-            <ul className="mt-1 list-disc pl-5">
-              {data.degraded_stages.map((entry) => (
-                <li key={entry.stage} data-stage={entry.stage}>
-                  {t(`overview.scan_gaps.stage_${entry.stage}`)} (
-                  {t(`overview.scan_gaps.reason_${entry.reason}`)})
-                  {/* The engine's own sentence (for an empty generation, the
-                      manifests it found). It quotes file names from the
-                      scanned tree, so it is a text node and nothing else:
-                      never markup, never an i18n interpolation. */}
-                  {entry.engine_detail ? (
-                    <span
-                      className="mt-0.5 block text-xs"
-                      data-testid="overview-degraded-stage-detail"
-                    >
-                      {t("overview.scan_gaps.engine_detail_label")}{" "}
-                      <span className="break-all font-mono">
-                        {entry.engine_detail}
-                      </span>
-                    </span>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
-          </AlertDescription>
-        </Alert>
-      ) : null}
-
-      <OverviewNoticeGroup
-        primary={primaryNotices}
-        extra={extraNotices}
-      />
 
       {/* What needs a person on this project and which way it is moving,
           as two summary boxes side by side: KEV deadlines and approvals

@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
 import RelativeTime from "@/components/RelativeTime";
+import { Banner } from "@/components/primer/Banner";
 import { Notice } from "@/components/primer/Notice";
 import { SegmentedControl } from "@/components/primer/SegmentedControl";
 import { Skeleton } from "@/components/primer/Skeleton";
@@ -20,6 +21,7 @@ import {
 } from "./api";
 import { BaselineKeys } from "./BaselineKeys";
 import { OutcomeLabel, ProcessingLabel } from "./labels";
+import { ToolName } from "./ToolName";
 import {
   CI_SYSTEMS,
   UPLOAD_EXAMPLES,
@@ -71,48 +73,60 @@ export function CiView({
   const noRuleList = summary.gates.filter(
     (gate) => gate.last_run?.rules_listing === "absent",
   );
+  const warnings: { key: string; testId?: string; text: string }[] = [
+    ...expiring.map((key) => ({
+      key: `expiry-${key.id}`,
+      testId: "devsecops-warning-expiry",
+      text: t("ci.warn_expiry", { key: key.name }),
+    })),
+    ...offBranch.map((gate) => ({
+      key: `branch-${gate.check_type}`,
+      testId: "devsecops-warning-branch",
+      text: t("ci.warn_branch", {
+        check: t(`check.${gate.check_type}`),
+        branch: defaultBranch,
+      }),
+    })),
+    ...summary.gates.flatMap((gate) =>
+      gate.baseline_unit_warnings.map((warning) => ({
+        key: `targets-${gate.check_type}-${warning}`,
+        testId: "devsecops-warning-targets",
+        text: t(`ci.warn_${warning}`, {
+          check: t(`check.${gate.check_type}`),
+          total: gate.baseline_unit_count,
+        }),
+      })),
+    ),
+    ...noRuleList.map((gate) => ({
+      key: `rules-${gate.check_type}`,
+      testId: undefined,
+      text: t("ci.warn_rules", { check: t(`check.${gate.check_type}`) }),
+    })),
+  ];
   const units = summary.gates.flatMap((gate) =>
     gate.baseline_units.map((unit) => ({ ...unit, check: gate.check_type })),
   );
 
   return (
     <div className="space-y-4" data-testid="devsecops-ci">
-      {expiring.map((key) => (
-        <Notice tone="warning" key={key.id} data-testid="devsecops-warning-expiry">
-          {t("ci.warn_expiry", { key: key.name })}
-        </Notice>
-      ))}
-      {offBranch.map((gate) => (
-        <Notice
+      {warnings.length > 0 ? (
+        /* One banner for the CI setup warnings: they are one kind of notice,
+           so a line each rather than a box each. */
+        <Banner
           tone="warning"
-          key={gate.check_type}
-          data-testid="devsecops-warning-branch"
+          title={t("ci.warn_title")}
+          data-testid="devsecops-ci-warnings"
+          data-notice-count={warnings.length}
         >
-          {t("ci.warn_branch", {
-            check: t(`check.${gate.check_type}`),
-            branch: defaultBranch,
-          })}
-        </Notice>
-      ))}
-      {summary.gates.flatMap((gate) =>
-        gate.baseline_unit_warnings.map((warning) => (
-          <Notice
-            tone="warning"
-            key={`${gate.check_type}-${warning}`}
-            data-testid="devsecops-warning-targets"
-          >
-            {t(`ci.warn_${warning}`, {
-              check: t(`check.${gate.check_type}`),
-              total: gate.baseline_unit_count,
-            })}
-          </Notice>
-        )),
-      )}
-      {noRuleList.map((gate) => (
-        <Notice tone="warning" key={gate.check_type}>
-          {t("ci.warn_rules", { check: t(`check.${gate.check_type}`) })}
-        </Notice>
-      ))}
+          <ul className="m-0 flex list-disc flex-col gap-1 pl-5">
+            {warnings.map((w) => (
+              <li key={w.key} data-testid={w.testId}>
+                {w.text}
+              </li>
+            ))}
+          </ul>
+        </Banner>
+      ) : null}
 
       <section className="space-y-2 rounded-md border bg-card p-4">
         <h3 className="text-sm font-semibold">{t("ci.values")}</h3>
@@ -180,7 +194,7 @@ export function CiView({
                       data-testid="devsecops-key"
                       data-key-prefix={key.key_prefix}
                     >
-                      <th scope="row" className="px-2 py-2 text-left font-medium">
+                      <th scope="row" className="px-2 py-2 text-left font-semibold">
                         {key.name}
                         <span className="block font-mono font-normal text-muted-foreground">
                           {key.key_prefix}…
@@ -271,7 +285,7 @@ export function CiView({
           <ul className="space-y-1" data-testid="devsecops-units">
             {units.map((unit) => (
               <li key={unit.run_id} className="flex flex-wrap gap-2 text-xs">
-                <span className="font-medium">{t(`check.${unit.check}`)}</span>
+                <span className="font-semibold">{t(`check.${unit.check}`)}</span>
                 <span className="font-mono">{unit.tool_family}</span>
                 {unit.scan_target ? (
                   <span className="break-all font-mono">{unit.scan_target}</span>
@@ -333,10 +347,14 @@ function RecentUploads({ projectId }: { projectId: string }) {
                     <RelativeTime value={run.received_at} display="absolute" />
                   </td>
                   <td className="px-2 py-2">{t(`check.${run.check_type}`)}</td>
-                  <td className="px-2 py-2 font-mono">
-                    {run.source === "self_scan"
-                      ? t("source.self_scan")
-                      : (run.tool_name ?? "")}
+                  <td className="px-2 py-2">
+                    <ToolName
+                      text={
+                        run.source === "self_scan"
+                          ? t("source.self_scan")
+                          : (run.tool_name ?? "")
+                      }
+                    />
                   </td>
                   <td className="px-2 py-2">
                     <ProcessingLabel status={run.processing_status} />

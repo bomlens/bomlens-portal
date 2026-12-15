@@ -224,6 +224,23 @@ describe("IntegrationsPage", () => {
     expect(screen.getByTestId("integrations-keys-list")).toContainElement(
       screen.getByTestId("integrations-keys-empty"),
     );
+    // A compact inline row, not a full empty-state panel with its own
+    // heading pushing the webhook URLs down.
+    const empty = screen.getByTestId("integrations-keys-empty");
+    expect(empty.tagName).toBe("P");
+    expect(empty.textContent).toContain("No API keys yet");
+  });
+
+  it("draws the three section heads in one shape", async () => {
+    mockedList.mockResolvedValueOnce(page([]));
+    renderPage();
+    await screen.findByTestId("integrations-keys-empty");
+    const heads = screen.getAllByRole("heading", { level: 2 });
+    const names = heads.map((h) => h.textContent);
+    expect(names).toEqual(expect.arrayContaining(["API keys", "Webhook URLs"]));
+    for (const h of heads) {
+      expect(h.className).toBe("text-base font-semibold");
+    }
   });
 
   // C3 - what the card says when there is nothing in it.

@@ -433,6 +433,28 @@ describe("NotificationsPage", () => {
     expect(inApp).toBeDisabled();
     // The visible switch is forced checked regardless of the wire value.
     expect(inApp).toBeChecked();
+    // The inbox is above the preferences, and the copy says so.
+    expect(screen.getByTestId("notifications-prefs-in-app-row")).toHaveTextContent(
+      "the inbox above",
+    );
+  });
+
+  it("lists the channels as rows of one box, like the inbox", async () => {
+    mockedList.mockResolvedValue(makeList([]));
+    renderPage();
+    const list = await screen.findByTestId("notifications-prefs-list");
+    const rows = Array.from(list.children);
+    expect(rows.map((r) => r.getAttribute("data-testid"))).toEqual([
+      "notifications-prefs-email-row",
+      "notifications-prefs-slack-row",
+      "notifications-prefs-teams-row",
+      "notifications-prefs-in-app-row",
+    ]);
+    for (const row of rows) {
+      expect(row.tagName).toBe("LI");
+      // No box per row: the list carries the border.
+      expect(row.className).not.toContain("rounded-md");
+    }
   });
 
   it("renders the empty state when the list is empty", async () => {

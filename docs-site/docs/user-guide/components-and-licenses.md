@@ -122,9 +122,10 @@ How to read the surfaces:
 - **Malicious column / badge** — the red **MALICIOUS** badge appears only for
   a flagged component. The drawer adds the advisory id and the snapshot the
   verdict came from.
-- **Overview chip** — a flagged component puts a chip at the top of the
-  Overview tab, ahead of the Critical CVE count. A CVE is a defect to schedule
-  a fix for; this is an attack already running inside the build.
+- **Overview notice**: a flagged component puts a notice at the top of the
+  Overview tab, ahead of every other notice. A CVE is a defect to schedule
+  a fix for; this is an attack already running inside the build. See
+  [Notices on the Overview tab](./projects.md#overview-notices).
 - **Filter**: **Show only → Known-malicious** narrows the table
   (`?malicious=true`).
 - **This is not a vulnerability** — no finding is created and the count never
@@ -178,7 +179,7 @@ How to read the surfaces:
   libraries are absent and the scanner never guesses). The drawer's
   End-of-life row distinguishes further: `—` with a tooltip saying either
   "not tracked" or "tracked, but the release cycle could not be determined".
-- **Overview chip** — when the anchored scan contains EOL components the
+- **Overview notice**: when the anchored scan contains EOL components the
   Overview tab shows a count with a one-click jump to the filtered list.
 - The verdict is stored on the shared component catalog and re-evaluated
   when a newer snapshot arrives (release upgrades), so older projects pick
@@ -214,8 +215,8 @@ How to read the surfaces:
   states: on the latest patch, behind it, tracked-but-undetermined (the
   release cycle's latest patch could not be parsed), and no release-line data
   for this component.
-- **Overview chip** — when the anchored scan contains outdated components the
-  Overview tab shows an "N component(s) behind latest patch" chip with a
+- **Overview notice**: when the anchored scan contains outdated components the
+  Overview tab shows an "N component(s) behind latest patch" notice with a
   one-click jump to the pre-filtered list.
 - **Filter**: **Show only → Behind latest patch** narrows the table to
   outdated rows (`?outdated=true`).

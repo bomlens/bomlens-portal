@@ -3,12 +3,9 @@
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
-import { cn } from "@/lib/utils";
+import { MaturityMeter } from "@/features/devsecops/MaturityMeter";
 
 import { useSecuritySummary, type Maturity } from "./api";
-
-/** Level 4 has no rule yet, so the meter's last segment is never filled. */
-const SEGMENTS = [1, 2, 3, 4] as const;
 
 function MaturityContent({ maturity }: { maturity: Maturity }) {
   const { t, i18n } = useTranslation("devsecops");
@@ -20,17 +17,7 @@ function MaturityContent({ maturity }: { maturity: Maturity }) {
     list.format(types.map((type) => t(`check.${type}`)));
   return (
     <>
-      <span aria-hidden className="flex gap-1">
-        {SEGMENTS.map((segment) => (
-          <span
-            key={segment}
-            className={cn(
-              "h-2 w-6 rounded-sm",
-              segment <= maturity.level ? "bg-brand" : "bg-muted",
-            )}
-          />
-        ))}
-      </span>
+      <MaturityMeter maturity={maturity} />
       <span className="font-semibold" data-testid="devsecops-maturity-level">
         {t(`maturity.level_${maturity.level}`)}
         {maturity.not_applicable_in_level.length > 0

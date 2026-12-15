@@ -10,11 +10,11 @@ import { Link } from "react-router-dom";
 
 import RelativeTime from "@/components/RelativeTime";
 import { DistributionBar, type DistributionSegment } from "@/components/primer/DistributionBar";
-import type { MarkerShape } from "@/components/primer/Marker";
 import { SegmentedControl } from "@/components/primer/SegmentedControl";
 import { SummaryBox } from "@/components/primer/SummaryBox";
 import { SummaryCountRow } from "@/components/primer/SummaryCountRow";
 import { SeverityBadge } from "@/features/projects/components/SeverityBadge";
+import { ToolName } from "@/features/projects/devsecops/ToolName";
 
 import type { DevSecOpsDashboard, MaturityBucket, OrganizationEvidence } from "./api";
 import { EvidenceNoticeBanner } from "./EvidenceItems";
@@ -24,6 +24,7 @@ import {
   EVIDENCE_STATES,
   FAILURE_WINDOWS,
   type FailureWindow,
+  MATURITY_BUCKET_STYLE,
   type MaturityBucketKey,
   type MaturityFilter,
 } from "./vocabulary";
@@ -33,19 +34,6 @@ function bucketKey(bucket: MaturityBucket): MaturityBucketKey {
   if (bucket.level < 3) return bucket.level === 1 ? "level_1" : "level_2";
   return bucket.includes_not_applicable ? "level_3_na" : "level_3";
 }
-
-/**
- * Segment fill and shape per bucket. Maturity is not a risk grade and not an
- * action, so the fills are the neutral and success status tokens, never the
- * accent (design-system principle 6). The shape and the word tell the two
- * level 3 buckets apart, not the shade.
- */
-const BUCKET_STYLE: Record<MaturityBucketKey, { color: string; shape: MarkerShape }> = {
-  level_1: { color: "var(--muted-foreground)", shape: "dash" },
-  level_2: { color: "var(--status-success-border)", shape: "ring" },
-  level_3: { color: "var(--status-success)", shape: "circle" },
-  level_3_na: { color: "var(--status-success-foreground)", shape: "square" },
-};
 
 /** A count in a sentence, in its own tabular node. */
 const COUNT_SLOT = <span className="tabular-nums" />;
@@ -70,7 +58,7 @@ export function MaturityDistribution({
       key,
       label: t(`portfolio.distribution.${key}`),
       count: bucket.project_count,
-      ...BUCKET_STYLE[key],
+      ...MATURITY_BUCKET_STYLE[key],
       onSelect: interactive ? () => onLevelChange(level === key ? "all" : key) : undefined,
       selected: interactive ? level === key : undefined,
     };
@@ -175,9 +163,10 @@ export function RecentFailures({
             </span>
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
               {failure.tool_name ? (
-                <span className="font-mono">
-                  {failure.tool_name} {failure.tool_version ?? ""}
-                </span>
+                <ToolName
+                  display="inline"
+                  text={`${failure.tool_name} ${failure.tool_version ?? ""}`.trim()}
+                />
               ) : null}
               <span>{t(`trigger.${failure.trigger}`)}</span>
               {failure.ref ? <span className="break-all font-mono">{failure.ref}</span> : null}

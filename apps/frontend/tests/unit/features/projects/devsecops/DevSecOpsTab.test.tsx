@@ -408,6 +408,16 @@ describe("CI view", () => {
     expect(screen.getByTestId("devsecops-warning-branch")).toHaveTextContent(
       "main",
     );
+    // One kind of notice, so one banner with a line each, not a box each.
+    const banner = screen.getByTestId("devsecops-ci-warnings");
+    expect(banner).toHaveAttribute("data-variant", "warning");
+    for (const id of [
+      "devsecops-warning-expiry",
+      "devsecops-warning-targets",
+      "devsecops-warning-branch",
+    ]) {
+      expect(banner).toContainElement(screen.getByTestId(id));
+    }
     expect(await screen.findByTestId("devsecops-uploads")).toHaveTextContent(
       "The key is not designated",
     );

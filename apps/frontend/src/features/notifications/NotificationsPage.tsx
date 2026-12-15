@@ -160,7 +160,7 @@ function InboxRow({ item, onActivate }: InboxRowProps) {
             <span
               className={cn(
                 "truncate text-sm",
-                isUnread ? "font-semibold" : "font-medium text-muted-foreground",
+                isUnread ? "font-semibold" : "text-muted-foreground",
               )}
             >
               {text.title}
@@ -237,7 +237,7 @@ function PreferencesForm({ prefs, onSave, saving }: PreferencesFormProps) {
   }
 
   return (
-    <div className="space-y-4" data-testid="notifications-prefs-form">
+    <div className="space-y-3" data-testid="notifications-prefs-form">
       {saveError ? (
         <Alert
           variant="destructive"
@@ -246,40 +246,47 @@ function PreferencesForm({ prefs, onSave, saving }: PreferencesFormProps) {
           <AlertDescription>{saveError}</AlertDescription>
         </Alert>
       ) : null}
-      <ToggleRow
-        label={t("prefs.email.label")}
-        description={t("prefs.email.description")}
-        checked={shown.email_enabled}
-        onCheckedChange={(v) => toggle("email_enabled", v)}
-        disabled={saving}
-        testId="notifications-prefs-email"
-      />
-      <ToggleRow
-        label={t("prefs.slack.label")}
-        description={t("prefs.slack.description")}
-        checked={shown.slack_enabled}
-        onCheckedChange={(v) => toggle("slack_enabled", v)}
-        disabled={saving}
-        testId="notifications-prefs-slack"
-      />
-      <ToggleRow
-        label={t("prefs.teams.label")}
-        description={t("prefs.teams.description")}
-        checked={shown.teams_enabled}
-        onCheckedChange={(v) => toggle("teams_enabled", v)}
-        disabled={saving}
-        testId="notifications-prefs-teams"
-      />
-      <ToggleRow
-        label={t("prefs.in_app.label")}
-        description={t("prefs.in_app.description")}
-        // Always-true UI affordance: the switch is rendered checked and
-        // disabled. The tooltip carries the rationale.
-        checked
-        disabled
-        tooltip={t("prefs.in_app.tooltip")}
-        testId="notifications-prefs-in-app"
-      />
+      {/* One bordered list with a divider between channels, the same box
+          and row padding as the inbox above, rather than four cards. */}
+      <ul
+        className="overflow-hidden rounded-md border bg-card"
+        data-testid="notifications-prefs-list"
+      >
+        <ToggleRow
+          label={t("prefs.email.label")}
+          description={t("prefs.email.description")}
+          checked={shown.email_enabled}
+          onCheckedChange={(v) => toggle("email_enabled", v)}
+          disabled={saving}
+          testId="notifications-prefs-email"
+        />
+        <ToggleRow
+          label={t("prefs.slack.label")}
+          description={t("prefs.slack.description")}
+          checked={shown.slack_enabled}
+          onCheckedChange={(v) => toggle("slack_enabled", v)}
+          disabled={saving}
+          testId="notifications-prefs-slack"
+        />
+        <ToggleRow
+          label={t("prefs.teams.label")}
+          description={t("prefs.teams.description")}
+          checked={shown.teams_enabled}
+          onCheckedChange={(v) => toggle("teams_enabled", v)}
+          disabled={saving}
+          testId="notifications-prefs-teams"
+        />
+        <ToggleRow
+          label={t("prefs.in_app.label")}
+          description={t("prefs.in_app.description")}
+          // Always-true UI affordance: the switch is rendered checked and
+          // disabled. The tooltip carries the rationale.
+          checked
+          disabled
+          tooltip={t("prefs.in_app.tooltip")}
+          testId="notifications-prefs-in-app"
+        />
+      </ul>
       {/* Announces the save in progress; the switches carry the result. */}
       <div
         aria-live="polite"
@@ -313,15 +320,13 @@ function ToggleRow({
   testId,
 }: ToggleRowProps) {
   return (
-    <div
-      className={cn(
-        "flex items-start justify-between gap-4 rounded-md border bg-card p-3",
-      )}
+    <li
+      className="flex items-start justify-between gap-4 border-b px-6 py-3 last:border-b-0"
       data-testid={`${testId}-row`}
       title={tooltip}
     >
       <div className="min-w-0">
-        <div className="text-sm font-medium">{label}</div>
+        <div className="text-sm font-semibold">{label}</div>
         <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>
       </div>
       <Switch
@@ -331,7 +336,7 @@ function ToggleRow({
         aria-label={label}
         data-testid={testId}
       />
-    </div>
+    </li>
   );
 }
 

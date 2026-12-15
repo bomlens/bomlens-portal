@@ -19,7 +19,7 @@
  */
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useForm } from "react-hook-form";
 import { Select } from "@primer/react";
 import { useTranslation } from "react-i18next";
@@ -272,298 +272,297 @@ export function SettingsTab({ projectId, project }: SettingsTabProps) {
 
   return (
     <div
-      className="mx-auto max-w-2xl p-6"
+      className="space-y-6 p-6"
       data-testid="settings-tab"
       data-archived={isArchived ? "true" : "false"}
     >
-      <h2 className="mb-1 text-lg font-semibold">{t("settings.title")}</h2>
-      <p className="mb-6 text-xs text-muted-foreground">
-        {t("settings.subtitle")}
-      </p>
+      <div>
+        <h2 className="text-lg font-semibold">{t("settings.title")}</h2>
+        <p className="text-xs text-muted-foreground">
+          {t("settings.subtitle")}
+        </p>
+      </div>
 
-      <form
-        onSubmit={handleSubmit(onSubmit)}
-        data-testid="settings-form"
-        noValidate
-        className="space-y-5"
+      <SettingsSection
+        title={t("settings.general.title")}
+        description={t("settings.general.help")}
+        testId="settings-general-section"
       >
-        <div className="space-y-1.5">
-          <Label htmlFor="settings-name">
-            {t("settings.field.name")}
-            <span className="ml-0.5 text-destructive" aria-hidden>
-              *
-            </span>
-          </Label>
-          <Input
-            id="settings-name"
-            {...register("name")}
-            data-testid="settings-name-input"
-            aria-invalid={errors.name ? "true" : "false"}
-            aria-describedby={errors.name ? "settings-name-error" : undefined}
-          />
-          {errors.name ? (
-            <p
-              id="settings-name-error"
-              data-testid="settings-name-error"
-              className="text-xs text-destructive"
-              aria-live="polite"
-            >
-              {errors.name.message}
-            </p>
-          ) : null}
-        </div>
+        <form
+          onSubmit={handleSubmit(onSubmit)}
+          data-testid="settings-form"
+          noValidate
+          className="space-y-5"
+        >
+          <div className="space-y-1.5">
+            <Label htmlFor="settings-name">
+              {t("settings.field.name")}
+              <span className="ml-0.5 text-destructive" aria-hidden>
+                *
+              </span>
+            </Label>
+            <Input
+              id="settings-name"
+              {...register("name")}
+              data-testid="settings-name-input"
+              aria-invalid={errors.name ? "true" : "false"}
+              aria-describedby={errors.name ? "settings-name-error" : undefined}
+            />
+            {errors.name ? (
+              <p
+                id="settings-name-error"
+                data-testid="settings-name-error"
+                className="text-xs text-destructive"
+                aria-live="polite"
+              >
+                {errors.name.message}
+              </p>
+            ) : null}
+          </div>
 
-        <div className="space-y-1.5">
-          <Label htmlFor="settings-description">
-            {t("settings.field.description")}
-          </Label>
-          <Textarea
-            id="settings-description"
-            rows={3}
-            {...register("description")}
-            data-testid="settings-description-input"
-            aria-invalid={errors.description ? "true" : "false"}
-            aria-describedby={
-              errors.description ? "settings-description-error" : undefined
-            }
-          />
-          {errors.description ? (
-            <p
-              id="settings-description-error"
-              data-testid="settings-description-error"
-              className="text-xs text-destructive"
-              aria-live="polite"
-            >
-              {errors.description.message}
-            </p>
-          ) : null}
-        </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="settings-description">
+              {t("settings.field.description")}
+            </Label>
+            <Textarea
+              id="settings-description"
+              rows={3}
+              {...register("description")}
+              data-testid="settings-description-input"
+              aria-invalid={errors.description ? "true" : "false"}
+              aria-describedby={
+                errors.description ? "settings-description-error" : undefined
+              }
+            />
+            {errors.description ? (
+              <p
+                id="settings-description-error"
+                data-testid="settings-description-error"
+                className="text-xs text-destructive"
+                aria-live="polite"
+              >
+                {errors.description.message}
+              </p>
+            ) : null}
+          </div>
 
-        <div className="space-y-1.5">
-          <Label htmlFor="settings-git-url">
-            {t("settings.field.git_url")}
-          </Label>
-          <Input
-            id="settings-git-url"
-            type="url"
-            placeholder={t("settings.field.git_url_placeholder")}
-            {...register("git_url")}
-            data-testid="settings-git-url-input"
-            aria-invalid={errors.git_url ? "true" : "false"}
-            aria-describedby={
-              errors.git_url ? "settings-git-url-error" : undefined
-            }
-          />
-          {errors.git_url ? (
-            <p
-              id="settings-git-url-error"
-              data-testid="settings-git-url-error"
-              className="text-xs text-destructive"
-              aria-live="polite"
-            >
-              {errors.git_url.message}
-            </p>
-          ) : null}
-        </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="settings-git-url">
+              {t("settings.field.git_url")}
+            </Label>
+            <Input
+              id="settings-git-url"
+              type="url"
+              placeholder={t("settings.field.git_url_placeholder")}
+              {...register("git_url")}
+              data-testid="settings-git-url-input"
+              aria-invalid={errors.git_url ? "true" : "false"}
+              aria-describedby={
+                errors.git_url ? "settings-git-url-error" : undefined
+              }
+            />
+            {errors.git_url ? (
+              <p
+                id="settings-git-url-error"
+                data-testid="settings-git-url-error"
+                className="text-xs text-destructive"
+                aria-live="polite"
+              >
+                {errors.git_url.message}
+              </p>
+            ) : null}
+          </div>
 
-        <div className="space-y-1.5">
-          <Label htmlFor="settings-default-branch">
-            {t("settings.field.default_branch")}
-          </Label>
-          <Input
-            id="settings-default-branch"
-            placeholder={t("settings.field.default_branch_placeholder")}
-            {...register("default_branch")}
-            data-testid="settings-default-branch-input"
-            aria-invalid={errors.default_branch ? "true" : "false"}
-          />
-          {errors.default_branch ? (
-            <p
-              data-testid="settings-default-branch-error"
-              className="text-xs text-destructive"
-              aria-live="polite"
-            >
-              {errors.default_branch.message}
-            </p>
-          ) : null}
-        </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="settings-default-branch">
+              {t("settings.field.default_branch")}
+            </Label>
+            <Input
+              id="settings-default-branch"
+              placeholder={t("settings.field.default_branch_placeholder")}
+              {...register("default_branch")}
+              data-testid="settings-default-branch-input"
+              aria-invalid={errors.default_branch ? "true" : "false"}
+            />
+            {errors.default_branch ? (
+              <p
+                data-testid="settings-default-branch-error"
+                className="text-xs text-destructive"
+                aria-live="polite"
+              >
+                {errors.default_branch.message}
+              </p>
+            ) : null}
+          </div>
 
-        <div className="space-y-1.5">
-          <Label htmlFor="settings-declared-license">
-            {t("settings.field.declared_license")}
-          </Label>
-          <Input
-            id="settings-declared-license"
-            placeholder={t("settings.field.declared_license_placeholder")}
-            {...register("declared_license")}
-            data-testid="settings-declared-license-input"
-            aria-invalid={errors.declared_license ? "true" : "false"}
-            aria-describedby="settings-declared-license-help"
-          />
-          <p
-            id="settings-declared-license-help"
-            className="text-xs text-muted-foreground"
-          >
-            {t("settings.field.declared_license_help")}
-          </p>
-          {errors.declared_license ? (
+          <div className="space-y-1.5">
+            <Label htmlFor="settings-declared-license">
+              {t("settings.field.declared_license")}
+            </Label>
+            <Input
+              id="settings-declared-license"
+              placeholder={t("settings.field.declared_license_placeholder")}
+              {...register("declared_license")}
+              data-testid="settings-declared-license-input"
+              aria-invalid={errors.declared_license ? "true" : "false"}
+              aria-describedby="settings-declared-license-help"
+            />
             <p
-              data-testid="settings-declared-license-error"
-              className="text-xs text-destructive"
-              aria-live="polite"
+              id="settings-declared-license-help"
+              className="text-xs text-muted-foreground"
             >
-              {errors.declared_license.message}
+              {t("settings.field.declared_license_help")}
             </p>
-          ) : null}
-        </div>
+            {errors.declared_license ? (
+              <p
+                data-testid="settings-declared-license-error"
+                className="text-xs text-destructive"
+                aria-live="polite"
+              >
+                {errors.declared_license.message}
+              </p>
+            ) : null}
+          </div>
 
-        {/* Gap #28: the intended use of this project's AI models. It sits next
-            to the outbound license because both answer "what do we do with this
-            code", and both narrow a license question that has no single answer
-            without them. Leaving it unset is a valid choice, not a blank to
-            fill: the assessment then applies every condition. */}
-        <div className="space-y-1.5">
-          <Label htmlFor="settings-ai-usage-context">
-            {t("settings.field.ai_usage_context")}
-          </Label>
-          <Select block
-            id="settings-ai-usage-context"
-            {...register("ai_usage_context")}
-            data-testid="settings-ai-usage-context-select"
-            aria-describedby="settings-ai-usage-context-help"
-          >
-            <option value="">
-              {t("settings.field.ai_usage_context_unset")}
-            </option>
-            {AI_USAGE_SCENARIOS.map((scenario) => (
-              <option key={scenario} value={scenario}>
-                {t(`settings.field.ai_usage_context_option.${scenario}`)}
+          {/* Gap #28: the intended use of this project's AI models. It sits next
+              to the outbound license because both answer "what do we do with this
+              code", and both narrow a license question that has no single answer
+              without them. Leaving it unset is a valid choice, not a blank to
+              fill: the assessment then applies every condition. */}
+          <div className="space-y-1.5">
+            <Label htmlFor="settings-ai-usage-context">
+              {t("settings.field.ai_usage_context")}
+            </Label>
+            <Select block
+              id="settings-ai-usage-context"
+              {...register("ai_usage_context")}
+              data-testid="settings-ai-usage-context-select"
+              aria-describedby="settings-ai-usage-context-help"
+            >
+              <option value="">
+                {t("settings.field.ai_usage_context_unset")}
               </option>
-            ))}
-          </Select>
-          <p
-            id="settings-ai-usage-context-help"
-            className="text-xs text-muted-foreground"
-          >
-            {t("settings.field.ai_usage_context_help")}
-          </p>
-        </div>
-
-        {/* N16: who owns this project, and how it ships. The first two are
-            free text because a division, a cost centre and a squad are the
-            same slot to different organizations. The third is a fixed list
-            because it is not a label: it is what decides which obligations
-            bind. Leaving it unset is a valid answer, judged as though the
-            software ships every way. */}
-        <div className="space-y-1.5">
-          <Label htmlFor="settings-business-unit">
-            {t("settings.field.business_unit")}
-          </Label>
-          <Input
-            id="settings-business-unit"
-            {...register("business_unit")}
-            data-testid="settings-business-unit"
-            aria-describedby="settings-business-unit-help"
-          />
-          <p
-            id="settings-business-unit-help"
-            className="text-xs text-muted-foreground"
-          >
-            {t("settings.field.business_unit_help")}
-          </p>
-          {errors.business_unit ? (
-            <p className="text-xs text-destructive" role="alert">
-              {errors.business_unit.message}
-            </p>
-          ) : null}
-        </div>
-
-        <div className="space-y-1.5">
-          <Label htmlFor="settings-owner-contact">
-            {t("settings.field.owner_contact")}
-          </Label>
-          <Input
-            id="settings-owner-contact"
-            {...register("owner_contact")}
-            data-testid="settings-owner-contact"
-          />
-          {errors.owner_contact ? (
-            <p className="text-xs text-destructive" role="alert">
-              {errors.owner_contact.message}
-            </p>
-          ) : null}
-        </div>
-
-        <div className="space-y-1.5">
-          <Label htmlFor="settings-distribution-model">
-            {t("settings.field.distribution_model")}
-          </Label>
-          <Select block
-            id="settings-distribution-model"
-            {...register("distribution_model")}
-            data-testid="settings-distribution-model-select"
-            aria-describedby="settings-distribution-model-help"
-          >
-            <option value="">
-              {t("settings.field.distribution_model_unset")}
-            </option>
-            {DISTRIBUTION_MODELS.map((model) => (
-              <option key={model} value={model}>
-                {t(`settings.field.distribution_model_option.${model}`)}
-              </option>
-            ))}
-          </Select>
-          <p
-            id="settings-distribution-model-help"
-            className="text-xs text-muted-foreground"
-          >
-            {t("settings.field.distribution_model_help")}
-          </p>
-        </div>
-
-        {submitError ? (
-          <Alert variant="destructive" data-testid="settings-save-error">
-            <AlertDescription>{submitError}</AlertDescription>
-          </Alert>
-        ) : null}
-
-        <div className="flex items-center gap-3">
-          <Button
-            type="submit"
-            disabled={saveMutation.isPending}
-            data-testid="settings-save-button"
-          >
-            {saveMutation.isPending
-              ? t("settings.action.saving")
-              : t("settings.action.save")}
-          </Button>
-          {actionToast ? (
-            <span
-              className="text-xs text-status-success-foreground"
-              data-testid="settings-toast"
-              aria-live="polite"
+              {AI_USAGE_SCENARIOS.map((scenario) => (
+                <option key={scenario} value={scenario}>
+                  {t(`settings.field.ai_usage_context_option.${scenario}`)}
+                </option>
+              ))}
+            </Select>
+            <p
+              id="settings-ai-usage-context-help"
+              className="text-xs text-muted-foreground"
             >
-              {actionToast}
-            </span>
+              {t("settings.field.ai_usage_context_help")}
+            </p>
+          </div>
+
+          {/* N16: who owns this project, and how it ships. The first two are
+              free text because a division, a cost centre and a squad are the
+              same slot to different organizations. The third is a fixed list
+              because it is not a label: it is what decides which obligations
+              bind. Leaving it unset is a valid answer, judged as though the
+              software ships every way. */}
+          <div className="space-y-1.5">
+            <Label htmlFor="settings-business-unit">
+              {t("settings.field.business_unit")}
+            </Label>
+            <Input
+              id="settings-business-unit"
+              {...register("business_unit")}
+              data-testid="settings-business-unit"
+              aria-describedby="settings-business-unit-help"
+            />
+            <p
+              id="settings-business-unit-help"
+              className="text-xs text-muted-foreground"
+            >
+              {t("settings.field.business_unit_help")}
+            </p>
+            {errors.business_unit ? (
+              <p className="text-xs text-destructive" role="alert">
+                {errors.business_unit.message}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="settings-owner-contact">
+              {t("settings.field.owner_contact")}
+            </Label>
+            <Input
+              id="settings-owner-contact"
+              {...register("owner_contact")}
+              data-testid="settings-owner-contact"
+            />
+            {errors.owner_contact ? (
+              <p className="text-xs text-destructive" role="alert">
+                {errors.owner_contact.message}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="settings-distribution-model">
+              {t("settings.field.distribution_model")}
+            </Label>
+            <Select block
+              id="settings-distribution-model"
+              {...register("distribution_model")}
+              data-testid="settings-distribution-model-select"
+              aria-describedby="settings-distribution-model-help"
+            >
+              <option value="">
+                {t("settings.field.distribution_model_unset")}
+              </option>
+              {DISTRIBUTION_MODELS.map((model) => (
+                <option key={model} value={model}>
+                  {t(`settings.field.distribution_model_option.${model}`)}
+                </option>
+              ))}
+            </Select>
+            <p
+              id="settings-distribution-model-help"
+              className="text-xs text-muted-foreground"
+            >
+              {t("settings.field.distribution_model_help")}
+            </p>
+          </div>
+
+          {submitError ? (
+            <Alert variant="destructive" data-testid="settings-save-error">
+              <AlertDescription>{submitError}</AlertDescription>
+            </Alert>
           ) : null}
-        </div>
-      </form>
 
-      <hr className="my-8 border-border" />
+          <div className="flex items-center gap-3">
+            <Button
+              type="submit"
+              disabled={saveMutation.isPending}
+              data-testid="settings-save-button"
+            >
+              {saveMutation.isPending
+                ? t("settings.action.saving")
+                : t("settings.action.save")}
+            </Button>
+            {actionToast ? (
+              <span
+                className="text-xs text-status-success-foreground"
+                data-testid="settings-toast"
+                aria-live="polite"
+              >
+                {actionToast}
+              </span>
+            ) : null}
+          </div>
+        </form>
+      </SettingsSection>
 
-      <section
-        className="space-y-3"
-        data-testid="settings-git-credential-section"
+      <SettingsSection
+        title={t("settings.git_credential.title")}
+        description={t("settings.git_credential.help")}
+        testId="settings-git-credential-section"
         data-configured={hasCredential ? "true" : "false"}
       >
-        <div>
-          <h3 className="text-sm font-semibold">
-            {t("settings.git_credential.title")}
-          </h3>
-          <p className="text-xs text-muted-foreground">
-            {t("settings.git_credential.help")}
-          </p>
-        </div>
 
         {credentialError ? (
           <Alert
@@ -578,7 +577,7 @@ export function SettingsTab({ projectId, project }: SettingsTabProps) {
           <div className="space-y-3" data-testid="project-git-credential-configured">
             <div className="flex flex-wrap items-center gap-2">
               <span
-                className="inline-flex items-center gap-2 rounded-md border border-status-success-border bg-status-success-subtle px-2.5 py-1 text-xs font-medium text-status-success-foreground"
+                className="inline-flex items-center gap-2 rounded-md border border-status-success-border bg-status-success-subtle px-2.5 py-1 text-xs font-semibold text-status-success-foreground"
                 data-testid="project-git-credential-badge"
               >
                 <span aria-hidden className="font-mono tracking-widest">
@@ -663,26 +662,21 @@ export function SettingsTab({ projectId, project }: SettingsTabProps) {
             </div>
           </div>
         )}
-      </section>
+      </SettingsSection>
 
-      <hr className="my-8 border-border" />
-
-      <section
-        className="space-y-3"
-        data-testid="settings-archive-section"
+      <SettingsSection
+        title={
+          isArchived
+            ? t("settings.archive.archived_title")
+            : t("settings.archive.active_title")
+        }
+        description={
+          isArchived
+            ? t("settings.archive.archived_subtitle")
+            : t("settings.archive.active_subtitle")
+        }
+        testId="settings-archive-section"
       >
-        <div>
-          <h3 className="text-sm font-semibold">
-            {isArchived
-              ? t("settings.archive.archived_title")
-              : t("settings.archive.active_title")}
-          </h3>
-          <p className="text-xs text-muted-foreground">
-            {isArchived
-              ? t("settings.archive.archived_subtitle")
-              : t("settings.archive.active_subtitle")}
-          </p>
-        </div>
 
         {archiveError ? (
           <Alert variant="destructive" data-testid="settings-archive-error">
@@ -748,7 +742,44 @@ export function SettingsTab({ projectId, project }: SettingsTabProps) {
             </div>
           </div>
         )}
-      </section>
+      </SettingsSection>
     </div>
+  );
+}
+
+interface SettingsSectionProps {
+  title: string;
+  description: string;
+  testId: string;
+  "data-configured"?: string;
+  children: ReactNode;
+}
+
+/**
+ * One section of the Settings tab. The tab runs the full width like the
+ * other tabs; a section puts its title and help on the left and its fields on
+ * the right, and only the fields keep a reading width (42rem), because a text
+ * input stretched across a wide screen is hard to scan. Below `lg` the title
+ * sits above the fields. Every section uses this, so the three line up.
+ */
+function SettingsSection({
+  title,
+  description,
+  testId,
+  children,
+  ...rest
+}: SettingsSectionProps) {
+  return (
+    <section
+      className="grid grid-cols-1 gap-4 border-t pt-6 lg:grid-cols-[16rem_minmax(0,42rem)] lg:gap-8"
+      data-testid={testId}
+      {...rest}
+    >
+      <div>
+        <h3 className="text-sm font-semibold">{title}</h3>
+        <p className="text-xs text-muted-foreground">{description}</p>
+      </div>
+      <div className="min-w-0 space-y-3">{children}</div>
+    </section>
   );
 }

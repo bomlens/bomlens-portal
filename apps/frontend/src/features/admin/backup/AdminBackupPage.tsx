@@ -30,6 +30,7 @@
  * may want to capture log lines first.
  */
 import {
+  AlertIcon,
   DatabaseIcon,
   DownloadIcon,
   SyncIcon,
@@ -267,8 +268,9 @@ export function AdminBackupPage() {
       />
 
       {restoreQueued ? (
-        <div className="border-b bg-status-warning-subtle px-6 py-3" data-testid="admin-backup-restore-queued">
-          <Alert className="border-status-warning-border bg-status-warning-subtle text-status-warning-foreground">
+        <div className="border-b px-6 py-3" data-testid="admin-backup-restore-queued">
+          <Alert variant="warning">
+            <AlertIcon size={16} />
             <AlertDescription>
               {t("admin.backup.restore.queued_banner")}
             </AlertDescription>

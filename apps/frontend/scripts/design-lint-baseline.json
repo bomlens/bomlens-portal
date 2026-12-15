@@ -12,9 +12,6 @@
   "src/components/ErrorBoundary.tsx": {
     "font weight other than 400 and 600": 1
   },
-  "src/components/primer/alert.tsx": {
-    "font weight other than 400 and 600": 1
-  },
   "src/components/primer/badge.tsx": {
     "brand accent outside primary button, link, focus, logo, tab and checked control": 1,
     "font weight other than 400 and 600": 1
@@ -49,13 +46,6 @@
   "src/features/groups/GroupListPage.tsx": {
     "font weight other than 400 and 600": 4
   },
-  "src/features/integrations/IntegrationsPage.tsx": {
-    "brand accent outside primary button, link, focus, logo, tab and checked control": 1,
-    "font weight other than 400 and 600": 1
-  },
-  "src/features/integrations/ServiceAccountsPanel.tsx": {
-    "font weight other than 400 and 600": 1
-  },
   "src/features/inventory/components/AffectedProjectsSection.tsx": {
     "font weight other than 400 and 600": 1
   },
@@ -70,14 +60,10 @@
   },
   "src/features/notifications/NotificationsPage.tsx": {
     "brand accent outside primary button, link, focus, logo, tab and checked control": 1,
-    "font weight other than 400 and 600": 2,
     "risk token as text colour (use the -foreground shade)": 8
   },
   "src/features/policies/GatePolicyPanel.tsx": {
     "brand accent outside primary button, link, focus, logo, tab and checked control": 1,
-    "font weight other than 400 and 600": 1
-  },
-  "src/features/policies/PoliciesPage.tsx": {
     "font weight other than 400 and 600": 1
   },
   "src/features/policies/PolicyEditorForm.tsx": {
@@ -110,9 +96,6 @@
   "src/features/projects/components/ObligationsToolbar.tsx": {
     "font weight other than 400 and 600": 6
   },
-  "src/features/projects/components/OverviewNoticeGroup.tsx": {
-    "font weight other than 400 and 600": 1
-  },
   "src/features/projects/components/RecentScansTable.tsx": {
     "font weight other than 400 and 600": 5
   },
@@ -137,9 +120,6 @@
   },
   "src/features/projects/components/SbomTab.tsx": {
     "font weight other than 400 and 600": 2
-  },
-  "src/features/projects/components/SettingsTab.tsx": {
-    "font weight other than 400 and 600": 1
   },
   "src/features/projects/components/SeverityDistributionChart.tsx": {
     "font weight other than 400 and 600": 1
@@ -168,9 +148,6 @@
   "src/features/projects/devsecops/BaselineKeys.tsx": {
     "font weight other than 400 and 600": 4
   },
-  "src/features/projects/devsecops/CiView.tsx": {
-    "font weight other than 400 and 600": 2
-  },
   "src/features/projects/devsecops/FindingAssignment.tsx": {
     "font weight other than 400 and 600": 3
   },
@@ -182,12 +159,6 @@
   },
   "src/features/projects/devsecops/HoldsPanel.tsx": {
     "font weight other than 400 and 600": 4
-  },
-  "src/features/projects/devsecops/MaturityBand.tsx": {
-    "brand accent outside primary button, link, focus, logo, tab and checked control": 1
-  },
-  "src/features/projects/devsecops/PostureView.tsx": {
-    "font weight other than 400 and 600": 3
   },
   "src/features/projects/devsecops/ReasonDialog.tsx": {
     "font weight other than 400 and 600": 1

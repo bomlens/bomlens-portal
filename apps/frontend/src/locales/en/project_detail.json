@@ -210,7 +210,8 @@
       "reason_unavailable": "data unavailable",
       "reason_budget_exhausted": "work limit reached",
       "reason_no_components": "dependencies declared but none found",
-      "engine_detail_label": "Scan engine says:"
+      "engine_detail_label": "Scan engine says:",
+      "merged_title": "This scan did not do all of its work"
     },
     "risk_gauge": {
       "aria": "Project risk score: {{score}} of 100"
@@ -321,11 +322,8 @@
       "title_other": "{{count}} known-malicious packages",
       "link": "View them"
     },
-    "notice_group": {
-      "summary": "{{count}} notice",
-      "summary_other": "{{count}} notices",
-      "expand": "Show {{count}} more",
-      "collapse": "Show fewer"
+    "maintenance": {
+      "title": "Components that need maintenance"
     }
   },
   "components": {
@@ -1332,6 +1330,10 @@
       "saved": "Settings saved.",
       "archived": "Project archived.",
       "unarchived": "Project restored."
+    },
+    "general": {
+      "title": "General",
+      "help": "Name, description, repository and the details the portal uses to classify this project."
     }
   },
   "releases": {

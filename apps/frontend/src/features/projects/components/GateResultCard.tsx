@@ -196,7 +196,7 @@ export function GateResultCard({ projectId, scanId }: GateResultCardProps) {
                  for that reason. Display only: whether this fails the build
                  is the incomplete-scan axis's call, already in the verdict. */
               <Alert
-                className="border-status-warning-border bg-status-warning-subtle text-status-warning-foreground"
+                variant="warning"
                 data-testid="gate-empty-scan"
                 data-outcome={emptyOutcome}
               >

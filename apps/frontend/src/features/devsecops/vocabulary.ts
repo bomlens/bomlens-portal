@@ -12,6 +12,7 @@
  *   the check lists): `services/iso18974_evidence.json`
  * - `EVIDENCE_LINK_KINDS`: `schemas/iso18974_evidence.py`
  */
+import type { MarkerShape } from "@/components/primer/Marker";
 import type { CheckType } from "@/features/projects/devsecops/vocabulary";
 
 import type { DashboardProject } from "./api";
@@ -113,7 +114,29 @@ export const MATURITY_BUCKETS = ["level_1", "level_2", "level_3", "level_3_na"] 
 export type MaturityBucketKey = (typeof MATURITY_BUCKETS)[number];
 export type MaturityFilter = "all" | MaturityBucketKey;
 
-export function projectBucket(maturity: DashboardProject["maturity"]): MaturityBucketKey {
+/**
+ * Fill and shape per bucket, shared by the maturity distribution bar and the
+ * maturity meter. Maturity is not a risk grade and not an action, so the fills
+ * are the neutral and success status tokens, never the accent (design-system
+ * principle 6). The shape and the word tell the two level 3 buckets apart, not
+ * the shade. `--muted-foreground` is HSL channels, so it sits inside hsl();
+ * the status tokens are complete colours.
+ */
+export const MATURITY_BUCKET_STYLE: Record<
+  MaturityBucketKey,
+  { color: string; shape: MarkerShape }
+> = {
+  level_1: { color: "hsl(var(--muted-foreground))", shape: "dash" },
+  level_2: { color: "var(--status-success-border)", shape: "ring" },
+  level_3: { color: "var(--status-success)", shape: "circle" },
+  level_3_na: { color: "var(--status-success-foreground)", shape: "square" },
+};
+
+export function projectBucket(
+  maturity: Pick<DashboardProject["maturity"], "level"> & {
+    not_applicable_in_level: readonly unknown[];
+  },
+): MaturityBucketKey {
   if (maturity.level < 3) return maturity.level === 1 ? "level_1" : "level_2";
   return maturity.not_applicable_in_level.length > 0 ? "level_3_na" : "level_3";
 }
