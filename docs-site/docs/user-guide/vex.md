@@ -161,7 +161,17 @@ Each audit entry of an import names the document: its format, `@id` (OpenVEX)
 or `serialNumber` (CycloneDX), author (OpenVEX `author`, or the first tool
 CycloneDX lists) and timestamp, with the VEX status the statement carried.
 Each of these is kept to 256 bytes, and a document id that is an `http(s)` URL
-loses any user name or token embedded in it.
+loses any user name, token, query string and fragment embedded in it.
+
+The finding keeps the author as the document wrote it. In the audit log each
+email address in the author is replaced by its SHA-256 hash
+(`{"text": "Product Security <***>", "emails": [{"sha256": "..."}]}`), because
+audit entries cannot be edited or erased later; two entries from one author
+still carry the same hash.
+
+A document may carry at most 10,000 statements (`VEX_IMPORT_MAX_STATEMENTS`).
+An import writes while it holds the project's findings, and stops with `503` if
+that takes more than 30 seconds; nothing is kept and you can split the document.
 
 A statement that names a status your organization gives to two people (gate
 policy "approval required") is skipped with `approval_required`: open a request
@@ -219,10 +229,11 @@ The response is a JSON summary:
 | `403` | Authenticated, member of the team, but not `team_admin`. |
 | `404` | Project missing or caller not a team member (existence-hidden). |
 | `409` | The project is archived; restore it first. Until an upgrade moves the project's SCA verdicts to its security findings, an archived project still imports. Body is `application/problem+json`. |
-| `413` | The uploaded document exceeds the size limit (`VEX_IMPORT_MAX_BYTES`, default 8 MiB). |
+| `409` | The findings changed while the document was imported (another change wrote them at the same moment). Nothing was kept; import the document again. |
+| `413` | The uploaded document exceeds the size limit (`VEX_IMPORT_MAX_BYTES`, default 8 MiB) or the statement limit (`VEX_IMPORT_MAX_STATEMENTS`, default 10,000). |
 | `422` | The document is not valid JSON, or is neither OpenVEX nor CycloneDX VEX. Body is `application/problem+json`. |
 | `429` | Too many finding changes from you in a short time; the import shares one budget with status, assignment and approval changes (`SECURITY_FINDING_MUTATION_RATE_LIMIT`). Retry after `Retry-After`. |
-| `503` | A scan of the project is being saved, or another change holds its findings. Nothing was written; retry after `Retry-After`. |
+| `503` | A scan of the project is being saved, another change holds its findings, or the import ran past 30 seconds. Nothing was written; retry after `Retry-After`. |
 
 ## VEX in the UI
 

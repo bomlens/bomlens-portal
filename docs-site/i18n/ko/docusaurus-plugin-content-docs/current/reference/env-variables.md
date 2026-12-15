@@ -211,6 +211,8 @@ CI 빌드 게이트는 기본적으로 Critical CVE와 금지 라이선스에서
 | `WORKSPACE_HOST_PATH` | `/tmp/trustedoss` | `config.py`, `docker-compose.yml` | worker에 `/workspace`로 마운트되는 호스트 디렉터리. 레포 클론 + 스캔 아티팩트(cdxgen SBOM, scancode 출력) 보관. compose 스택은 컨테이너 내에서 `/workspace`로 오버라이드합니다. |
 | `SECURITY_CHECK_STORAGE_PATH` | `/var/lib/trustedoss/security-checks` | `config.py` | 업로드한 보안 검사(SARIF) 파일의 최상위 디렉터리로, `WORKSPACE_HOST_PATH`와 분리되어 있습니다. Compose와 Helm은 backend와 `worker-security-check`에 마운트한 볼륨 경로로 설정합니다. [보안 검사 결과 업로드](../admin-guide/security-check-uploads.md)를 참고하십시오. |
 | `SECURITY_CHECK_UPLOAD_MAX_BYTES` | `10485760` | `config.py` | 업로드 요청 본문의 최대 크기입니다. 1 MiB에서 32 MiB 사이로 제한합니다. |
+| `VEX_IMPORT_MAX_BYTES` | `8388608` | `vex_import.py` | `POST /v1/projects/{project_id}/vex/import`가 받는 VEX 문서의 최대 크기입니다(넘으면 413). |
+| `VEX_IMPORT_MAX_STATEMENTS` | `10000` | `vex_import.py` | VEX 문서 하나에 담을 수 있는 statement(OpenVEX)나 취약점(CycloneDX)의 최대 개수입니다(넘으면 413). 매칭된 statement마다 프로젝트의 판정 잠금을 잡은 채로 쓰고, 그동안 그 프로젝트의 스캔 저장도 기다리며, 지울 수 없는 감사 행이 하나씩 남습니다. 그래서 기본값을 바이트 한도가 허용하는 것보다 낮게 둡니다. 잠금을 30초 넘게 잡으면 import는 멈추고 503으로 응답합니다. |
 | `DEVSECOPS_APPLIED_WINDOW_DAYS` | `30` | `config.py` | 보안 점검 실행이 성공한 뒤 프로젝트 요약에서 `covered`(적용)로 보이는 기간(일)입니다. 이 기간이 지나면 `stale`(오래됨)로 보입니다. 1에서 3650 사이로 제한합니다. |
 | `DEVSECOPS_MATURITY_MAX_AGE_DAYS` | `365` | `config.py` | 보안 점검의 마지막 성공이 이 기간(일)보다 오래되면 프로젝트의 성숙도 수준에 더 이상 반영하지 않습니다. 1에서 3650 사이로 제한합니다. |
 | `SECURITY_CHECK_RUN_RETENTION_DAYS` | `400` | `config.py` | 보안 점검 실행 기록과 결과 행을 보존하는 일수입니다. 30에서 3650까지입니다. 0이나 더 작은 값은 무기한이 아니며 기본값을 사용합니다. |

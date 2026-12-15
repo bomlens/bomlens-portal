@@ -155,8 +155,17 @@ import하면 **합법 2단계 경로** `New → Analyzing → Not affected`가 �
 import가 남기는 감사 항목에는 어느 문서에서 왔는지가 함께 기록됩니다. 문서 형식,
 `@id`(OpenVEX)나 `serialNumber`(CycloneDX), 작성자(OpenVEX `author`, CycloneDX는
 처음 나열된 도구 이름), 작성 시각, 그리고 해당 statement의 VEX 상태입니다. 각 값은
-256바이트까지만 남기고, 문서 id가 `http(s)` URL이면 그 안에 든 사용자 이름이나
-토큰을 지웁니다.
+256바이트까지만 남기고, 문서 id가 `http(s)` URL이면 그 안에 든 사용자 이름, 토큰,
+쿼리 문자열, 프래그먼트를 지웁니다.
+
+결과에는 작성자를 문서에 적힌 그대로 남깁니다. 감사 로그는 나중에 고치거나 지울 수
+없으므로, 작성자 안의 이메일 주소를 SHA-256 해시로 바꿔 남깁니다
+(`{"text": "Product Security <***>", "emails": [{"sha256": "..."}]}`). 같은 작성자의
+항목끼리는 같은 해시가 남습니다.
+
+문서 하나에는 statement를 10,000개까지 담을 수 있습니다(`VEX_IMPORT_MAX_STATEMENTS`).
+import는 프로젝트의 결과를 잡은 채로 쓰고, 30초가 넘게 걸리면 `503`으로 멈춥니다.
+이때 아무것도 남지 않으니 문서를 나눠서 다시 import하세요.
 
 조직이 두 사람 승인을 요구한 상태(게이트 정책의 "승인 필요")로 바꾸라는 statement는
 `approval_required`로 건너뜁니다. 그 결과는 승인 요청을 따로 여세요.
@@ -211,10 +220,11 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 | `403` | 인증됨, 팀 멤버이나 `team_admin`이 아님. |
 | `404` | 프로젝트 없음 또는 호출자가 팀 멤버 아님(존재 은닉). |
 | `409` | 보관된 프로젝트. 먼저 복원하세요. 업그레이드로 프로젝트의 SCA 판정이 보안 결과로 옮겨지기 전에는 보관된 프로젝트도 import됩니다. 본문은 `application/problem+json`. |
-| `413` | 업로드 문서가 크기 제한(`VEX_IMPORT_MAX_BYTES`, 기본 8 MiB)을 초과. |
+| `409` | import하는 사이에 다른 변경이 같은 결과를 씀. 아무것도 남지 않았으니 문서를 다시 import하세요. |
+| `413` | 업로드 문서가 크기 제한(`VEX_IMPORT_MAX_BYTES`, 기본 8 MiB)이나 statement 수 제한(`VEX_IMPORT_MAX_STATEMENTS`, 기본 10,000)을 초과. |
 | `422` | 문서가 유효한 JSON이 아니거나 OpenVEX/CycloneDX VEX가 아님. 본문은 `application/problem+json`. |
 | `429` | 짧은 시간에 결과 변경을 너무 많이 함. import는 상태·담당·승인 변경과 한도 하나를 같이 씀(`SECURITY_FINDING_MUTATION_RATE_LIMIT`). `Retry-After` 뒤에 다시 시도. |
-| `503` | 프로젝트의 스캔 결과를 저장하는 중이거나 다른 변경이 결과를 잡고 있음. 아무것도 쓰지 않았으니 `Retry-After` 뒤에 다시 시도. |
+| `503` | 프로젝트의 스캔 결과를 저장하는 중이거나, 다른 변경이 결과를 잡고 있거나, import가 30초를 넘김. 아무것도 쓰지 않았으니 `Retry-After` 뒤에 다시 시도. |
 
 ## UI에서의 VEX
 

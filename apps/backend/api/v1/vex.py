@@ -60,6 +60,8 @@ from services.project_service import (
     get_project,
 )
 from services.report_download_service import record_report_download
+from services.sca_verdict import VerdictWriteRefused
+from services.security_check_errors import PROBLEM_BASE
 from services.security_check_project_errors import FindingBusy, SecurityCheckProblem
 from services.vex_export import (
     VEXExportError,
@@ -363,7 +365,8 @@ async def _vex_preflight(request: Request, session: AsyncSession) -> Response | 
         409: {
             "description": (
                 "The project is archived and its findings' verdicts live on the "
-                "finding layer (the pair is cut over)."
+                "finding layer (the pair is cut over), or the findings changed "
+                "while the document was imported (nothing was kept)."
             )
         },
         413: {"description": "VEX document too large"},
@@ -412,6 +415,24 @@ async def import_project_vex_endpoint(
         return _problem_for_import_error(request, exc)
     except SecurityCheckProblem as exc:
         return _problem_for_write_refusal(request, exc)
+    except VerdictWriteRefused as exc:
+        # The plan no longer matched the findings when it was written (a
+        # change that does not take the judgment lock, or a broken link).
+        # Nothing was kept. The detail stays fixed: the exception's own
+        # message names statuses and row ids.
+        log.warning(
+            "vex_import.write_refused",
+            project_id=str(project_id),
+            refusal=type(exc).__name__,
+        )
+        return problem_response(
+            status_code=status.HTTP_409_CONFLICT,
+            title="Findings Changed",
+            detail="The findings changed while the document was imported; nothing was "
+            "changed. Import the document again.",
+            instance=request.url.path,
+            type_=PROBLEM_BASE + "vex-import-findings-changed",
+        )
 
     body = VEXImportSummary.model_validate(summary)
     return Response(

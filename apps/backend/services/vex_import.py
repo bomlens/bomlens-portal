@@ -130,14 +130,16 @@ before and after the cutover.
 from __future__ import annotations
 
 import json
+import time
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 import structlog
-from sqlalchemy import and_, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -202,10 +204,38 @@ def _max_statements() -> int:
 
     Bounds work + the size of the ``errors`` array against a pathological
     document with millions of tiny statements. Read at call time.
+
+    10000 by default (was 100000, unit 2b-08b security review): every matched
+    statement is written under the pair's judgment lock, and a document that
+    moves one finding back and forth costs one accessor write and one
+    immutable audit row per statement. About 90000 such statements fit the
+    byte cap and held the lock for minutes. :func:`lock_budget_seconds`
+    bounds the time; this bounds the rows.
     """
     import os
 
-    return int(os.getenv("VEX_IMPORT_MAX_STATEMENTS", "100000"))
+    return int(os.getenv("VEX_IMPORT_MAX_STATEMENTS", "10000"))
+
+
+def lock_budget_seconds() -> int:
+    """Longest time an import may hold the pair's judgment lock.
+
+    The lock also stops the scan saves of the pair, which wait two minutes
+    before they retry. An import that has not finished writing by then rolls
+    back and answers 503 with ``Retry-After``. Fixed rather than configurable,
+    like :func:`core.config.security_finding_api_lock_timeout_seconds`.
+    """
+    return 30
+
+
+#: Most ids one ``IN`` list carries (asyncpg allows 32767 bind parameters per
+#: statement). Every read and write over matched rows goes in chunks of this.
+_IN_CHUNK = 5000
+
+
+def _chunks(ids: Sequence[uuid.UUID]) -> list[list[uuid.UUID]]:
+    size = max(1, _IN_CHUNK)
+    return [list(ids[i : i + size]) for i in range(0, len(ids), size)]
 
 
 # Cap on justification length we will persist from the document, mirroring the
@@ -395,15 +425,32 @@ def _clean_provenance(value: Any) -> str | None:
     return cleaned or None
 
 
+def _document_id(value: str | None) -> str | None:
+    """An ``http(s)`` document id without its userinfo, query and fragment:
+    a signed or tokenized download link carries its secret there, and the id
+    is kept in audit rows nobody can edit. Any other id is kept as written."""
+    masked = mask_git_url(value)
+    if not masked:
+        return masked
+    try:
+        parts = urlsplit(masked)
+    except ValueError:
+        return masked
+    if parts.scheme.lower() not in ("http", "https"):
+        return masked
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
+
+
 def _origin(fmt: str, *, doc_id: Any, author: Any, timestamp: Any) -> dict[str, Any]:
     """The document-level provenance, each field cleaned and capped
-    (:func:`_cap_provenance`). An ``http(s)`` document id loses any userinfo:
-    it lands in ``vex_origin`` and in the audit rows, which cannot be edited."""
+    (:func:`_cap_provenance`). An ``http(s)`` document id loses any userinfo,
+    query and fragment (:func:`_document_id`): it lands in ``vex_origin`` and
+    in the audit rows, which cannot be edited."""
     # Masked before the cap: a cut inside the userinfo would leave half a
     # credential that no longer parses as one.
     return {
         "format": fmt,
-        "id": _cap_provenance(mask_git_url(_clean_provenance(doc_id))),
+        "id": _cap_provenance(_document_id(_clean_provenance(doc_id))),
         "author": _cap_provenance(_clean_provenance(author)),
         "timestamp": _cap_provenance(_clean_provenance(timestamp)),
     }
@@ -663,7 +710,10 @@ class _Verdict:
 
 
 async def _current_verdicts(
-    session: AsyncSession, snapshot_ids: Sequence[uuid.UUID]
+    session: AsyncSession,
+    snapshot_ids: Sequence[uuid.UUID],
+    *,
+    lock_snapshots: bool = False,
 ) -> dict[uuid.UUID, _Verdict]:
     """Each matched row's verdict, read through the accessor under the lock.
 
@@ -671,18 +721,37 @@ async def _current_verdicts(
     snapshot row's ``status`` before the cutover, the identity row's
     ``coalesce(verdict_status, 'new')`` after it (never the lifecycle, so an
     automatically resolved finding still takes a person's verdict).
+
+    ``lock_snapshots`` (a pair not cut over) first locks the snapshot rows
+    ``FOR UPDATE`` in id order: until unit 2b-08a moves the SCA triage API
+    onto the judgment lock, that API writes the same rows without it, and a
+    change between this read and the write would refuse the import. The row
+    lock wait is bounded by the ``lock_timeout`` the judgment lock set.
     """
+    ordered = sorted(set(snapshot_ids))
+    if lock_snapshots:
+        for chunk in _chunks(ordered):
+            await session.execute(
+                select(VulnerabilityFinding.id)
+                .where(VulnerabilityFinding.id.in_(chunk))
+                .order_by(VulnerabilityFinding.id)
+                .with_for_update()
+            )
     view = verdict_view("scan_pinned", name="vex_import_verdict")
-    rows = (
-        await session.execute(
-            select(
-                view.c.vulnerability_finding_id,
-                view.c.status,
-                view.c.cut_over,
-                view.c.security_finding_id,
-            ).where(view.c.vulnerability_finding_id.in_(list(snapshot_ids)))
+    rows: list[Any] = []
+    for chunk in _chunks(ordered):
+        rows.extend(
+            (
+                await session.execute(
+                    select(
+                        view.c.vulnerability_finding_id,
+                        view.c.status,
+                        view.c.cut_over,
+                        view.c.security_finding_id,
+                    ).where(view.c.vulnerability_finding_id.in_(chunk))
+                )
+            ).all()
         )
-    ).all()
     verdicts: dict[uuid.UUID, _Verdict] = {}
     for row in rows:
         subject = row.vulnerability_finding_id
@@ -690,6 +759,7 @@ async def _current_verdicts(
             if row.security_finding_id is None:
                 # The cutover and the save link every row of a cut-over pair;
                 # the accessor refuses to write an unlinked one.
+                log.error("vex_import.unlinked_snapshot_row", snapshot_id=str(subject))
                 raise VerdictUnlinked(f"scan finding {subject} has no finding of its pair")
             subject = row.security_finding_id
         verdicts[row.vulnerability_finding_id] = _Verdict(status=str(row.status), subject=subject)
@@ -948,6 +1018,7 @@ async def _apply_moves(
     actor: CurrentUser,
     origin: dict[str, Any],
     now: datetime,
+    deadline: float,
 ) -> int:
     """Write every hop of every move through :func:`write_verdicts`, in the
     order the statements planned them, and return the number of hops written.
@@ -961,6 +1032,9 @@ async def _apply_moves(
     ``expected`` is the status the plan started from: the judgment lock has
     been held since that read, so a mismatch is a broken plan and refuses the
     whole import rather than writing over it.
+
+    Before each write the lock budget is checked (:func:`_within_budget`), and
+    a single statement is bounded by the ``statement_timeout`` the lock set.
     """
     rounds: list[list[_Move]] = []
     seen: dict[uuid.UUID, int] = {}
@@ -1001,16 +1075,31 @@ async def _apply_moves(
                     )
                 groups.setdefault(key, []).append(move.snapshot_id)
             for key, snapshot_ids in groups.items():
-                written = await write_verdicts(
-                    session,
-                    project_id=project_id,
-                    check_type=check_type,
-                    snapshot_ids=snapshot_ids,
-                    change=changes[key],
-                    now=now,
-                )
-                hops += sum(1 for w in written if w.changed)
+                for chunk in _chunks(snapshot_ids):
+                    await _within_budget(session, deadline)
+                    written = await write_verdicts(
+                        session,
+                        project_id=project_id,
+                        check_type=check_type,
+                        snapshot_ids=chunk,
+                        change=changes[key],
+                        now=now,
+                    )
+                    hops += sum(1 for w in written if w.changed)
     return hops
+
+
+#: The clock of the lock budget, replaceable in tests.
+_clock = time.monotonic
+
+
+async def _within_budget(session: AsyncSession, deadline: float) -> None:
+    """Refuse to write on once the lock budget is spent: roll back what the
+    import wrote so far (and the lock) and answer 503."""
+    if _clock() > deadline:
+        await session.rollback()
+        log.warning("vex_import.lock_budget_spent", budget_seconds=lock_budget_seconds())
+        raise FindingBusy()
 
 
 async def _lock_pair(
@@ -1053,7 +1142,7 @@ async def _lock_pair(
             )
         ).one_or_none()
     except DBAPIError as exc:
-        if getattr(getattr(exc, "orig", None), "sqlstate", None) in _BUSY_SQLSTATES:
+        if _is_busy(exc):
             await session.rollback()
             raise FindingBusy() from exc
         raise
@@ -1085,8 +1174,13 @@ async def _archived_and_cut_over(
     )
 
 
-#: ``lock_not_available`` and ``deadlock_detected``: both answer 503.
-_BUSY_SQLSTATES = frozenset({"55P03", "40P01"})
+#: ``lock_not_available``, ``deadlock_detected`` and ``query_canceled`` (the
+#: lock budget's ``statement_timeout``): all answer 503.
+_BUSY_SQLSTATES = frozenset({"55P03", "40P01", "57014"})
+
+
+def _is_busy(exc: DBAPIError) -> bool:
+    return getattr(getattr(exc, "orig", None), "sqlstate", None) in _BUSY_SQLSTATES
 
 
 # ---------------------------------------------------------------------------
@@ -1254,45 +1348,62 @@ async def import_vex(
         # Second pass, under the pair's judgment lock: plan each matched row
         # from the verdict the accessor's write will check, in document order,
         # then write the moves through the accessor.
-        await _lock_pair(session, project_id=project_id, team_id=team_id, check_type=check_type)
-        verdicts = await _current_verdicts(session, matched_ids)
-        status_of = {v.subject: v.status for v in verdicts.values()}
-        for st, snapshot_id, skipped in events:
-            if snapshot_id is None:
-                assert skipped is not None
-                result.skip(**skipped)
-                continue
-            verdict = verdicts[snapshot_id]
-            current = status_of[verdict.subject]
-            path = _plan_transition(
-                current,
-                statement=st,
-                actor=actor,
-                team_id=team_id,
-                result=result,
-                approval_required=approval_required,
-            )
-            if path:
-                moves.append(
-                    _Move(
-                        snapshot_id=snapshot_id,
-                        subject=verdict.subject,
-                        current=current,
-                        path=tuple(path),
-                        statement=st,
-                    )
+        cut_over = await _lock_pair(
+            session, project_id=project_id, team_id=team_id, check_type=check_type
+        )
+        try:
+            deadline = _clock() + lock_budget_seconds()
+            await session.execute(
+                select(
+                    func.set_config("statement_timeout", f"{lock_budget_seconds() * 1000}ms", True)
                 )
-                status_of[verdict.subject] = path[-1]
-        if moves:
-            hops = await _apply_moves(
-                session,
-                moves,
-                project_id=project_id,
-                check_type=check_type,
-                actor=actor,
-                origin=origin,
-                now=now,
             )
+            verdicts = await _current_verdicts(session, matched_ids, lock_snapshots=not cut_over)
+            status_of = {v.subject: v.status for v in verdicts.values()}
+            for st, snapshot_id, skipped in events:
+                if snapshot_id is None:
+                    assert skipped is not None
+                    result.skip(**skipped)
+                    continue
+                verdict = verdicts[snapshot_id]
+                current = status_of[verdict.subject]
+                path = _plan_transition(
+                    current,
+                    statement=st,
+                    actor=actor,
+                    team_id=team_id,
+                    result=result,
+                    approval_required=approval_required,
+                )
+                if path:
+                    moves.append(
+                        _Move(
+                            snapshot_id=snapshot_id,
+                            subject=verdict.subject,
+                            current=current,
+                            path=tuple(path),
+                            statement=st,
+                        )
+                    )
+                    status_of[verdict.subject] = path[-1]
+            if moves:
+                hops = await _apply_moves(
+                    session,
+                    moves,
+                    project_id=project_id,
+                    check_type=check_type,
+                    actor=actor,
+                    origin=origin,
+                    now=now,
+                    deadline=deadline,
+                )
+        except DBAPIError as exc:
+            # A row lock that was not free in time, a deadlock, or a statement
+            # that ran past the lock budget: nothing is kept, answer 503.
+            if _is_busy(exc):
+                await session.rollback()
+                raise FindingBusy() from exc
+            raise
     else:
         # Nothing to write, so no lock to wait for; an archived project of a
         # cut-over pair still refuses, as it does when something matched.

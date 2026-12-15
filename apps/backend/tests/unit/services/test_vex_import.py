@@ -863,7 +863,7 @@ class _LockSession:
         self.rolled_back = True
 
 
-@pytest.mark.parametrize("sqlstate", ["55P03", "40P01"])
+@pytest.mark.parametrize("sqlstate", ["55P03", "40P01", "57014"])
 async def test_a_busy_lock_or_a_deadlock_answers_busy_after_a_rollback(sqlstate: str) -> None:
     from services.security_check_project_errors import FindingBusy
     from services.vex_import import _lock_pair
@@ -893,3 +893,70 @@ async def test_another_database_error_is_not_busy() -> None:
             check_type="sca",
         )
     assert not session.rolled_back
+
+
+# ===========================================================================
+# Security review of 2b-08b
+# ===========================================================================
+
+
+@pytest.mark.parametrize(
+    ("raw", "kept"),
+    [
+        (
+            "https://u:tok@vex.example.com/doc.json?X-Amz-Signature=abc#frag",
+            "https://***@vex.example.com/doc.json",
+        ),
+        ("http://vex.example.com/d?token=1", "http://vex.example.com/d"),
+        ("HTTPS://vex.example.com/d#x", "https://vex.example.com/d"),
+        # Not a URL: kept as written, query-like text and all.
+        ("urn:uuid:abc?x=1#y", "urn:uuid:abc?x=1#y"),
+    ],
+)
+def test_an_http_document_id_loses_its_query_and_fragment(raw: str, kept: str) -> None:
+    origin = _origin("openvex", doc_id=raw, author=None, timestamp=None)
+    assert origin["id"] == kept
+
+
+def test_the_statement_cap_defaults_to_ten_thousand(monkeypatch: pytest.MonkeyPatch) -> None:
+    from services.vex_import import _max_statements
+
+    monkeypatch.delenv("VEX_IMPORT_MAX_STATEMENTS", raising=False)
+    assert _max_statements() == 10_000
+
+
+@pytest.mark.parametrize(
+    ("author", "text", "emails"),
+    [
+        (
+            "Product Security <psirt@example.com>",
+            "Product Security <***>",
+            ["psirt@example.com"],
+        ),
+        ("a@x.io, b.c+d@sub.example.org", "***, ***", ["a@x.io", "b.c+d@sub.example.org"]),
+    ],
+)
+def test_the_audit_diff_hashes_each_email_of_a_vex_author(
+    author: str, text: str, emails: list[str]
+) -> None:
+    import hashlib
+
+    from core.audit import mask_sensitive_columns
+
+    origin = {"format": "openvex", "id": "doc", "author": author}
+    masked = mask_sensitive_columns({"vex_origin": origin, "status": "fixed"})
+    assert masked["vex_origin"]["author"] == {
+        "text": text,
+        "emails": [{"sha256": hashlib.sha256(e.encode()).hexdigest()} for e in emails],
+    }
+    assert masked["vex_origin"]["id"] == "doc"
+    assert masked["status"] == "fixed"
+    assert origin["author"] == author  # the caller's dict is not changed
+
+
+@pytest.mark.parametrize("author", ["Platform Team", None, 7])
+def test_an_author_without_an_email_passes_through(author: object) -> None:
+    from core.audit import mask_sensitive_columns
+
+    origin = {"author": author}
+    assert mask_sensitive_columns({"vex_origin": origin})["vex_origin"] == origin

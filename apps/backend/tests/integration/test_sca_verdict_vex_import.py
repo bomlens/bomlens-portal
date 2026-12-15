@@ -36,8 +36,9 @@ from typing import Any
 import pytest
 import sqlalchemy as sa
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session
+from structlog.testing import capture_logs
 
 from core.db import sync_session_scope
 from core.security import create_access_token
@@ -432,7 +433,7 @@ async def test_before_the_cutover_the_snapshot_rows_take_the_verdict(
     for row in audit:
         assert row.diff["reason"] == "sca_verdict"
         assert row.diff["layer"] == "snapshot"
-        assert row.diff["vex_origin"]["author"] == NPM_AUTHOR
+        assert row.diff["vex_origin"]["author"]["text"] == "Product Security <***>"
         assert row.diff["vex_origin"]["id"] == NPM_DOC_ID
         assert row.actor_user_id == world.admin.id
         assert row.group_id == world.team.id
@@ -491,7 +492,7 @@ async def test_after_the_cutover_the_identity_rows_take_the_verdict(
     for row in audit:
         assert row.diff["reason"] == "sca_verdict"
         assert row.diff["layer"] == "finding"
-        assert row.diff["vex_origin"]["author"] == NPM_AUTHOR
+        assert row.diff["vex_origin"]["author"]["text"] == "Product Security <***>"
         assert row.diff["vex_origin"]["id"] == NPM_DOC_ID
         assert row.diff["lifecycle_written"] is (uuid.UUID(row.target_id) == tracked)
     assert trails(audit, "verdict_status") == {fid: list(path) for fid, path in moved.items()}
@@ -1047,5 +1048,218 @@ async def test_the_verdict_read_refuses_an_unlinked_row_of_a_cut_over_pair(
         after = await _current_verdicts(session, [linked.id])
         assert after[linked.id].subject == linked.security_finding_id
         assert after[linked.id].status == "new"
-        with pytest.raises(VerdictUnlinked):
+        with capture_logs() as logs, pytest.raises(VerdictUnlinked):
             await _current_verdicts(session, [unlinked, linked.id])
+    assert [(e["event"], e["log_level"], e["snapshot_id"]) for e in logs] == [
+        ("vex_import.unlinked_snapshot_row", "error", str(unlinked))
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Security review of 2b-08b: lock budget, row locks, audit PII, IN lists
+# ---------------------------------------------------------------------------
+
+
+class Clock:
+    """A monotonic clock that jumps past any budget after ``ticks`` reads."""
+
+    def __init__(self, ticks: int) -> None:
+        self.ticks = ticks
+        self.reads = 0
+
+    def __call__(self) -> float:
+        self.reads += 1
+        return 0.0 if self.reads <= self.ticks else 10_000.0
+
+
+@pytest.mark.parametrize("cut_over", [False, True])
+async def test_an_import_past_its_lock_budget_rolls_back_and_answers_503(
+    world: World, client: AsyncClient, monkeypatch: pytest.MonkeyPatch, cut_over: bool
+) -> None:
+    """The deadline is read once when the lock is taken and before each
+    write; here the first write goes through and the second finds the budget
+    spent. The first one is rolled back with it."""
+    from services import vex_import
+
+    project = world.project()
+    scan_id = world.scan(project, load(NPM), "source")
+    if cut_over:
+        world.cut_over(project, "sca")
+    rows = world.rows(scan_id)
+    before = (snapshot_state(rows), finding_state(world.findings(project)))
+    clock = Clock(ticks=2)
+    monkeypatch.setattr(vex_import, "_clock", clock)
+
+    response = await post(client, world.admin, project, document(NPM_OPENVEX))
+
+    assert response.status_code == 503, response.text
+    assert response.headers["Retry-After"] == "5"
+    assert response.json()["type"].endswith("security-finding-busy")
+    assert clock.reads == 3  # the deadline, the first write, the refused second
+    assert (snapshot_state(world.rows(scan_id)), finding_state(world.findings(project))) == before
+    subjects = {r.id for r in rows.values()} | {r.security_finding_id for r in rows.values()}
+    assert world.audit(VF.__tablename__, subjects) == []
+    assert world.audit(F.__tablename__, subjects) == []
+
+
+async def test_a_pair_not_cut_over_locks_the_matched_snapshot_rows(
+    world: World, client: AsyncClient, short_api_lock: None
+) -> None:
+    """Until unit 2b-08a, the SCA triage API writes snapshot rows without the
+    judgment lock. The import locks the rows it plans from, so such a write
+    either waits for the import or the import waits for it (here: past its
+    one-second wait, 503) instead of the plan going stale under it."""
+    project = world.project()
+    scan_id = world.scan(project, load(NPM), "source")
+    rows = world.rows(scan_id)
+    held = rows[("CVE-2020-7598", "pkg:npm/minimist@1.2.0")].id
+    before = snapshot_state(rows)
+
+    with sync_session_scope() as holder:
+        holder.execute(select(VF.id).where(VF.id == held).with_for_update())
+        response = await post(client, world.admin, project, document(NPM_OPENVEX))
+        holder.rollback()
+
+    assert response.status_code == 503, response.text
+    assert response.headers["Retry-After"] == "5"
+    assert snapshot_state(world.rows(scan_id)) == before
+
+
+@pytest.mark.parametrize("cut_over", [False, True])
+async def test_a_plan_that_went_stale_answers_409_and_keeps_nothing(
+    world: World, client: AsyncClient, monkeypatch: pytest.MonkeyPatch, cut_over: bool
+) -> None:
+    """If a verdict changes between the plan and the write anyway (a writer
+    that takes no lock), the accessor refuses; the route answers a fixed 409
+    and the import keeps nothing."""
+    from services import vex_import
+
+    project = world.project()
+    scan_id = world.scan(project, load(NPM), "source")
+    if cut_over:
+        world.cut_over(project, "sca")
+    before = (snapshot_state(world.rows(scan_id)), finding_state(world.findings(project)))
+    real = vex_import._current_verdicts
+
+    async def stale(*args: Any, **kwargs: Any) -> Any:
+        verdicts = await real(*args, **kwargs)
+        # The plan believes every finding is already being analyzed.
+        return {k: vex_import._Verdict("analyzing", v.subject) for k, v in verdicts.items()}
+
+    monkeypatch.setattr(vex_import, "_current_verdicts", stale)
+
+    response = await post(client, world.admin, project, document(NPM_OPENVEX))
+
+    assert response.status_code == 409, response.text
+    assert response.headers["content-type"].startswith("application/problem+json")
+    problem = response.json()
+    assert problem["type"].endswith("vex-import-findings-changed")
+    assert "analyzing" not in problem["detail"] and "new" not in problem["detail"].split()
+    assert (snapshot_state(world.rows(scan_id)), finding_state(world.findings(project))) == before
+
+
+@pytest.mark.parametrize("cut_over", [False, True])
+async def test_no_audit_diff_of_an_import_carries_the_author_s_email(
+    world: World, client: AsyncClient, cut_over: bool
+) -> None:
+    """The recorded vexctl document's author is ``Product Security
+    <psirt@example.com>``. The finding keeps it as written; every audit row
+    the import writes carries the address only as a hash."""
+    import hashlib
+
+    project = world.project()
+    scan_id = world.scan(project, load(NPM), "source")
+    if cut_over:
+        world.cut_over(project, "sca")
+    rows = world.rows(scan_id)
+
+    response = await post(client, world.admin, project, document(NPM_OPENVEX))
+
+    assert response.status_code == 200, response.text
+    subjects = {r.id for r in rows.values()} | {r.security_finding_id for r in rows.values()}
+    audit = world.audit(VF.__tablename__, subjects) + world.audit(F.__tablename__, subjects)
+    assert len(audit) == 7
+    digest = hashlib.sha256(b"psirt@example.com").hexdigest()
+    for row in audit:
+        text = json.dumps(row.diff)
+        assert "psirt@example.com" not in text
+        assert "@example.com" not in text
+        assert row.diff["vex_origin"]["author"] == {
+            "text": "Product Security <***>",
+            "emails": [{"sha256": digest}],
+        }
+    # The column keeps the author as the user imported it.
+    key = ("CVE-2020-7598", "pkg:npm/minimist@1.2.0")
+    if cut_over:
+        kept = world.findings(project)[rows[key].security_finding_id].vex_origin
+    else:
+        kept = world.rows(scan_id)[key].vex_origin
+    assert kept["author"] == NPM_AUTHOR
+
+
+@pytest.mark.parametrize("cut_over", [False, True])
+async def test_matched_rows_go_to_the_database_in_bounded_in_lists(
+    world: World, client: AsyncClient, monkeypatch: pytest.MonkeyPatch, cut_over: bool
+) -> None:
+    """asyncpg takes at most 32767 parameters per statement. With the chunk
+    size lowered to two, an exported document whose 31 in-triage statements
+    share one write still imports, and no write carries more than two rows."""
+    from services import sca_verdict, vex_import
+
+    monkeypatch.setattr(vex_import, "_IN_CHUNK", 2)
+    sizes: list[int] = []
+    real = sca_verdict.write_verdicts
+
+    async def recorded(*args: Any, **kwargs: Any) -> Any:
+        sizes.append(len(kwargs["snapshot_ids"]))
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(vex_import, "write_verdicts", recorded)
+    source = world.project()
+    world.scan(source, load(NPM), "source")
+    exported = await client.get(
+        f"/v1/projects/{source.id}/vex", params={"format": "cyclonedx"}, headers=auth(world.admin)
+    )
+    target = world.project()
+    target_scan = world.scan(target, load(NPM), "source")
+    if cut_over:
+        world.cut_over(target, "sca")
+
+    response = await post(client, world.admin, target, exported.content)
+
+    assert response.status_code == 200, response.text
+    rows = world.rows(target_scan)
+    assert response.json()["applied"] == len(rows)
+    assert sizes and max(sizes) == 2
+    assert sum(sizes) == len(rows)
+    findings = world.findings(target)
+    for row in rows.values():
+        verdict = findings[row.security_finding_id].verdict_status if cut_over else row.status
+        assert verdict == "analyzing"
+
+
+async def test_the_verdict_read_and_row_lock_go_in_chunks(
+    world: World, db_factory: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from services import vex_import
+
+    monkeypatch.setattr(vex_import, "_IN_CHUNK", 2)
+    project = world.project()
+    scan_id = world.scan(project, load(NPM), "source")
+    ids = [r.id for r in world.rows(scan_id).values()][:5]
+    statements: list[str] = []
+
+    def record(conn: Any, cursor: Any, statement: str, *_: Any) -> None:
+        statements.append(statement)
+
+    async with db_factory() as session:
+        engine = session.bind
+        event.listen(engine.sync_engine, "before_cursor_execute", record)
+        try:
+            verdicts = await vex_import._current_verdicts(session, ids, lock_snapshots=True)
+        finally:
+            event.remove(engine.sync_engine, "before_cursor_execute", record)
+        await session.rollback()
+    assert set(verdicts) == set(ids)
+    assert sum("FOR UPDATE" in s for s in statements) == 3
+    assert sum("vex_import_verdict" in s for s in statements) == 3
