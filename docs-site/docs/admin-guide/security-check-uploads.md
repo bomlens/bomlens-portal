@@ -389,6 +389,11 @@ means the target has had a baseline run within
 record and severity counts remain, but the rule breakdown is empty and there is
 no copy to download.
 
+A pass visits only the projects and checks where one of these rules has
+something to remove. The portal's own scans give most projects `sca` and
+`container` checks that hold only findings their scans still point at, and
+the cleanup skips those.
+
 If the run retention is shorter than the result retention, records and results
 both go at the run retention. A setting of 0, or below its minimum, does not
 mean "keep for ever": the default is used and a warning is logged.
