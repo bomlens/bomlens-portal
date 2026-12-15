@@ -57,7 +57,7 @@ import {
   THEMES,
   themeSuffix,
 } from "../_harness/theme";
-import { applyAuthFromSeed } from "../screenshots/_helpers";
+import { applyAuthFromSeed, ensureSeededPendingApproval } from "../screenshots/_helpers";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -135,6 +135,15 @@ function readPrimaryProjectId(): string {
  * carry over untouched and this change adds files rather than rewriting them.
  */
 test.describe.serial("@visual", () => {
+  // Three pending requests so the approvals baseline shows the queue rather
+  // than its empty state (DA-5 screen pairs). Seeded before any capture, so
+  // the sidebar's approvals Counter reads the same on every screen. Names
+  // come from the seed tag, which is fixed per config in CI; the request
+  // times render in <time> and are masked.
+  test.beforeAll(async () => {
+    await ensureSeededPendingApproval(3);
+  });
+
   for (const theme of THEMES) {
     const suffix = themeSuffix(theme);
 

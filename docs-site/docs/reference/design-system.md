@@ -125,12 +125,12 @@ See [Severity colour accessibility](#severity-colour-accessibility).
 
 ### Brand accent (W14)
 
-W14 gave the interface an accent, applied to a **whitelist** rather than everywhere: active sidebar row, active tab underline, progress indicator, empty states, and the login gateway. It was the mark's teal until 2026-11, when the accent moved to navy; teal now appears only in the logo. Links and the `accent` badge tone (categories and decorative labels such as a licence id or a report type) also take `--brand`.
+W14 gave the interface an accent, applied to a **whitelist** rather than everywhere: active tab underline, progress indicator, empty states, and the login gateway. The active sidebar row took a navy tint and a left bar until 2026-12; it now uses the neutral selected fill (`--accent`) and semibold text, as selection is neutral (principle 6). It was the mark's teal until 2026-11, when the accent moved to navy; teal now appears only in the logo. Links and the `accent` badge tone (categories and decorative labels such as a licence id or a report type) also take `--brand`.
 
 | Token | Hex | Use | Contrast |
 |---|---|---|---|
 | `--brand` | `#1d4ed8` | Indicators, progress, active marks, links, `accent` badge text | 6.70:1 on `--card`, 6.16:1 on `--brand-subtle` |
-| `--brand-subtle` | `#eff6ff` | Tinted ground for the active row and the `accent` badge | body text 16.28:1 on it |
+| `--brand-subtle` | `#eff6ff` | Tinted ground for the `accent` badge | body text 16.28:1 on it |
 | `--brand-on-ink` | `#2dd4bf` | The logo's teal, **ink surfaces only**: the global bar and the gateway's brand panel | 9.52:1 on `--topbar`, 2.49:1 on white |
 
 Two tokens, because one colour cannot do both jobs: the navy accent disappears on the ink bar (2.64:1), and the logo's teal is too light for white surfaces.
@@ -284,7 +284,7 @@ The success and danger solids do not move and still clear 3:1 as non-text marks 
 | Token | Dark | Note |
 |---|---|---|
 | `--brand` | `#60a5fa` | The navy lightens to blue-400: 7.44:1 on a card, where light's `#1d4ed8` measures 2.61:1. |
-| `--brand-subtle` | `#0a1a2e` | Active nav ground. Body text 16.76:1, accent 6.88:1. |
+| `--brand-subtle` | `#0a1a2e` | `accent` badge ground. Body text 16.76:1, accent 6.88:1. |
 | `--brand-on-ink` | `#2dd4bf` | The logo's teal, unchanged from light. |
 | `--topbar` | `#151b23` | On the popover plane. `#18181b` measured 1.06:1 against the earlier canvas and the bar vanished. |
 | `--topbar-foreground` | `#fafafa` | |
@@ -425,8 +425,8 @@ Tokens say which colour and size exist; these rules say how a screen uses them. 
 
 ### Accent and red {#accent-and-red}
 
-6. **The navy accent marks action and choice, not data.** It is used for the primary button, links, the focus ring, the logo, the active tab underline and checked controls (checkbox, radio, toggle, a selected tile). A selected segment or filter chip is drawn in neutral near-black, not navy. Badges, chart fills, data bars and decoration never use the accent.
-7. **Red means Critical, an error or a failure, and nothing else.** No surface is filled with a meaning colour: a risk score, a gate result or a queue is shown with a shape, a word or a bordered label, not a red or amber panel. An error or critical notice keeps the page's surface and border, with red on its icon only. No thick left accent bar on a box, row or menu item; a 1 px divider is fine.
+6. **The navy accent marks action and choice, not data.** It is used for the primary button, links, the focus ring, the logo, the active tab underline and checked controls (checkbox, radio, toggle, a selected tile). A selected segment or filter chip is drawn in neutral near-black, not navy, and the active sidebar item takes the neutral selected fill with semibold text. Badges, chart fills, data bars and decoration never use the accent.
+7. **Red means Critical, an error or a failure, and nothing else.** No surface is filled with a meaning colour: a risk score, a gate result or a queue is shown with a shape, a word or a bordered label, not a red or amber panel. An error or critical notice keeps the page's surface and border, with red on its icon only. No thick left accent bar on a box, row or menu item, whether drawn as a border or as a narrow `before:` or `after:` element; a 1 px divider is fine.
 
 ### Severity shapes {#severity-shapes}
 
@@ -503,7 +503,7 @@ An 8 px bar with rounded ends and a 2 px gap between segments, one segment per n
 
 `apps/frontend/src/components/primer/SeverityLabel.tsx` · `LicenseClassLabel.tsx` · `Marker.tsx`
 
-An outlined pill with a 10 px shape, the word and an optional count in its own `tabular-nums` node. Severity: Critical ◆, High ▲, Medium ●, Low ■, Info ○, None and Unknown –. The outline takes the grade colour, the word its `-foreground` shade and the shape the grade colour itself; the fill is the surface. `quiet` keeps a neutral outline for dense lists, except on Critical. Licence classes have their own shapes, apart from the severity set: forbidden a plus, conditional a hexagon, allowed an open ring ○, unknown a dash –, coloured with the status tokens (forbidden is the danger status, not the Critical grade). `SeverityBadge` and `LicenseCategoryBadge` render through these and keep their test ids (`severity-badge-<grade>`, `license-category-badge-<class>`).
+An outlined pill with a 10 px shape, the word and an optional count in its own `tabular-nums` node. Severity: Critical ◆, High ▲, Medium ●, Low ■, Info ○, None and Unknown –. The outline takes the grade colour, the word its `-foreground` shade and the shape the grade colour itself; the fill is the surface. `quiet` keeps a neutral outline for dense lists, except on Critical. `plain` is for a table column of grades: no outline, the word in muted text and the colour on the shape only, with Critical (and a forbidden licence) keeping its word in body text. The Components table draws its Policy and Severity columns this way. Licence classes have their own shapes, apart from the severity set: forbidden a plus, conditional a hexagon, allowed an open ring ○, unknown a dash –, coloured with the status tokens (forbidden is the danger status, not the Critical grade). `SeverityBadge` and `LicenseCategoryBadge` render through these and keep their test ids (`severity-badge-<grade>`, `license-category-badge-<class>`).
 
 ### Filter bar {#filter-bar}
 

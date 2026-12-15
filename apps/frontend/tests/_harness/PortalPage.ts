@@ -144,6 +144,34 @@ export class PortalPage {
     return this.page.getByTestId("mobile-nav-drawer");
   }
 
+  // ───── dashboard: Getting started checklist ────────────────────────────
+  onboardingChecklist(): Locator {
+    return this.page.getByTestId("onboarding-checklist");
+  }
+
+  /** The checklist shows only its head line (the default once some steps are done). */
+  async expectOnboardingFolded(): Promise<void> {
+    await expect(this.onboardingChecklist()).toHaveAttribute("data-collapsed", "true");
+    await expect(this.page.getByTestId("onboarding-toggle")).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    await expect(this.page.getByTestId("onboarding-steps")).toHaveCount(0);
+  }
+
+  /**
+   * Open the checklist's steps with the head toggle. A no-op when they are
+   * already open, so a test does not depend on the stored fold choice.
+   */
+  async expandOnboardingChecklist(): Promise<void> {
+    const toggle = this.page.getByTestId("onboarding-toggle");
+    if ((await toggle.getAttribute("aria-expanded")) !== "true") {
+      await toggle.click();
+    }
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(this.page.getByTestId("onboarding-steps")).toBeVisible();
+  }
+
   // ───── PR #5 placeholders ──────────────────────────────────────────────
   // The methods below intentionally throw so accidental early use surfaces
   // a clear "not wired yet" error instead of a silent test pass.

@@ -271,55 +271,43 @@ function NavItemLink({
             // W11-F polish — sidebar nav hover/active transitions land on the
             // W11-A 150 ms ease-out-soft tokens for parity with every other
             // hoverable affordance (buttons, dropdown items, tabs).
-            "relative flex items-center rounded-md py-2 text-sm font-medium transition-colors duration-fast ease-out-soft",
+            "relative flex items-center rounded-md py-2 text-sm text-foreground transition-colors duration-fast ease-out-soft",
             collapsed ? "justify-center px-2" : "gap-2 px-3",
             "hover:bg-accent hover:text-accent-foreground",
             "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
-            // W14 — the active row is the brand's one job in the sidebar: a
-            // accent indicator bar plus a tinted ground. In dark the brand tint
-            // (#0a1a2e) sits almost on the sidebar ground and read fainter than
-            // the hover fill, so the active row uses the hover fill there. The label stays ink
-            // rather than accent-coloured, so legibility never depends on the accent
-            // and colour is not the only thing marking the row.
-            isActive
-              ? "bg-brand-subtle text-foreground before:absolute before:left-0 before:top-1/2 before:h-5 before:w-[3px] before:-translate-y-1/2 before:rounded-full before:bg-brand dark:bg-accent"
-              : "text-foreground",
+            // The active row takes the neutral selected fill and semibold
+            // text, as BomLens's navigation does (design principles 6 and 7:
+            // selection is neutral, no left accent bar). The weight, not a
+            // colour, marks the row, and aria-current says it to assistive tech.
+            isActive ? "bg-accent font-semibold" : "font-normal",
           )
         }
       >
-        {({ isActive }) => (
-          <>
-            <Icon
-              size={16}
+        <>
+          <Icon size={16} className="shrink-0" />
+          {collapsed ? null : <span>{label}</span>}
+          {showBadge ? (
+            <span
+              data-testid={`${item.testId}-badge`}
+              // aria-hidden: the count is already in the link's accessible
+              // name, and a screen reader reading "Approvals 4 4" is worse
+              // than one reading it once.
+              aria-hidden
               className={cn(
-                "shrink-0 transition-colors duration-fast ease-out-soft",
-                isActive ? "text-brand" : undefined,
+                "inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-xs font-semibold leading-none",
+                // Neutral, not the Critical red the bell uses: work in a
+                // queue is normal, and a sidebar with two permanent red
+                // dots would spend the alarm colour on the resting state.
+                "bg-muted text-muted-foreground",
+                collapsed
+                  ? "absolute right-1 top-1"
+                  : "ml-auto",
               )}
-            />
-            {collapsed ? null : <span>{label}</span>}
-            {showBadge ? (
-              <span
-                data-testid={`${item.testId}-badge`}
-                // aria-hidden: the count is already in the link's accessible
-                // name, and a screen reader reading "Approvals 4 4" is worse
-                // than one reading it once.
-                aria-hidden
-                className={cn(
-                  "inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-xs font-semibold leading-none",
-                  // Neutral, not the Critical red the bell uses: work in a
-                  // queue is normal, and a sidebar with two permanent red
-                  // dots would spend the alarm colour on the resting state.
-                  "bg-muted text-muted-foreground",
-                  collapsed
-                    ? "absolute right-1 top-1"
-                    : "ml-auto",
-                )}
-              >
-                {badge}
-              </span>
-            ) : null}
-          </>
-        )}
+            >
+              {badge}
+            </span>
+          ) : null}
+        </>
       </NavLink>
     </li>
   );

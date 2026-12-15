@@ -81,7 +81,7 @@ export const RULES = [
   {
     name: "thick left accent border",
     origin: "bomlens",
-    test: (line) => hasLeftBarClass(line) || hasLeftBarStyle(line),
+    test: (line) => hasLeftBarClass(line) || hasLeftBarStyle(line) || hasPseudoBarClass(line),
   },
   {
     name: "surface filled with a risk or danger colour",
@@ -123,6 +123,29 @@ export function hasLeftBarClass(line) {
     const v = m[1];
     const px = v.startsWith("[") ? lengthPx(v.slice(1, -1)) : Number(v);
     if (px !== null && px >= 2) return true;
+  }
+  return false;
+}
+
+/** Tailwind width steps a bar can be drawn with, in px (w-0.5 is 2px). */
+const WIDTH_STEP_PX = { "0.5": 2, "1": 4, "1.5": 6, "2": 8 };
+
+/**
+ * before:w-[3px] before:bg-brand, after:w-1 after:bg-primary: a narrow
+ * painted ::before or ::after, the other way to draw a left accent bar.
+ * Both the width (2 to 8px) and a background on the same pseudo element
+ * are needed; a 1px rule or an unpainted spacer passes.
+ */
+export function hasPseudoBarClass(line) {
+  for (const pseudo of ["before", "after"]) {
+    const variant = `(?:^|[^\\w-])(?:[\\w-]+:)*${pseudo}:(?:[\\w-]+:)*`;
+    const painted = new RegExp(`${variant}bg-(?!transparent(?![\\w-])|none(?![\\w-]))[\\w-]`).test(line);
+    if (!painted) continue;
+    for (const m of line.matchAll(new RegExp(`${variant}w-(\\d+(?:\\.5)?|\\[[^\\]]*\\])(?![\\w.-])`, "g"))) {
+      const v = m[1];
+      const px = v.startsWith("[") ? lengthPx(v.slice(1, -1)) : (WIDTH_STEP_PX[v] ?? null);
+      if (px !== null && px >= 2 && px <= 8) return true;
+    }
   }
   return false;
 }

@@ -19,7 +19,8 @@
  * The whole box disappears when the four are done. It is a scaffold, not a
  * feature, so it stays quiet: a summary box with a muted head, no accent
  * colour, plain links for the actions, and a toggle that folds the steps
- * away and leaves the progress in the head.
+ * away and leaves the progress in the head. Once some steps are done it
+ * starts folded, unless the reader has chosen otherwise.
  */
 import {
   CheckIcon,
@@ -169,11 +170,15 @@ export function OnboardingChecklist(props: OnboardingChecklistProps) {
   const { t } = useTranslation("dashboard");
   const { demoReadOnly } = useDemoMode();
   const dismiss = useUIStore((s) => s.dismissOnboarding);
-  const collapsed = useUIStore((s) => s.onboardingCollapsed);
+  const collapsedChoice = useUIStore((s) => s.onboardingCollapsedChoice);
   const setCollapsed = useUIStore((s) => s.setOnboardingCollapsed);
   const activeTeam = useActiveTeam();
   const teamCount = useAuthStore((s) => s.user?.teams?.length ?? 0);
   const { visible, steps, doneCount } = useOnboardingChecklist(props);
+  // Without a choice from the reader, the steps are open while nothing is
+  // done (a new organisation needs them) and folded to the head line once
+  // some are, so the risk summary below is not pushed off the first screen.
+  const collapsed = collapsedChoice ?? doneCount > 0;
 
   if (!visible) return null;
 

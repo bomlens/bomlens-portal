@@ -82,6 +82,21 @@ describe("SeverityLabel", () => {
     expect(screen.getByTestId("label").className).toContain("border-risk-critical");
     expect(screen.getByTestId("label").className).not.toContain("border-border");
   });
+
+  it("puts the colour on the shape only when plain, Critical's word in body text", () => {
+    const { rerender } = render(<SeverityLabel severity="high" plain data-testid="label" />);
+    let label = screen.getByTestId("label");
+    expect(label.className).toContain("border-transparent");
+    expect(label.className).toContain("text-muted-foreground");
+    expect(label.className).not.toMatch(/border-risk-|text-risk-/);
+    expect(label.querySelector("svg")?.getAttribute("style")).toContain("var(--risk-high)");
+    expect(label).toHaveTextContent("High");
+    rerender(<SeverityLabel severity="critical" plain data-testid="label" />);
+    label = screen.getByTestId("label");
+    expect(label.className).toContain("text-foreground");
+    expect(label.className).not.toMatch(/text-muted-foreground|border-risk-|text-risk-/);
+    expect(label.querySelector("svg")?.getAttribute("style")).toContain("var(--risk-critical)");
+  });
 });
 
 const CLASSES: [LicenseClassKey, string, string][] = [
@@ -112,5 +127,19 @@ describe("LicenseClassLabel", () => {
     expect(label.className).toContain("text-status-danger-foreground");
     expect(label.className).not.toContain("risk-critical");
     expect(label.querySelector(".tabular-nums")?.textContent).toBe("3");
+  });
+
+  it("puts the colour on the shape only when plain, Forbidden's word in body text", () => {
+    const { rerender } = render(<LicenseClassLabel licenseClass="conditional" plain data-testid="lic" />);
+    let label = screen.getByTestId("lic");
+    expect(label.className).toContain("border-transparent");
+    expect(label.className).toContain("text-muted-foreground");
+    expect(label.className).not.toMatch(/border-status-|text-status-/);
+    expect(label.querySelector("svg")?.getAttribute("style")).toContain("var(--status-warning-foreground)");
+    rerender(<LicenseClassLabel licenseClass="forbidden" plain data-testid="lic" />);
+    label = screen.getByTestId("lic");
+    expect(label.className).toContain("text-foreground");
+    expect(label.className).not.toMatch(/text-muted-foreground|border-status-|text-status-/);
+    expect(label.querySelector("svg")?.getAttribute("style")).toContain("var(--status-danger)");
   });
 });

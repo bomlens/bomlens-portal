@@ -12,8 +12,8 @@
     "license_heading": "License classification",
     "subtitle_severity": "Each project counted by its worst non-zero severity bucket.",
     "subtitle_license": "Each project counted by its worst non-zero license bucket.",
-    "hint_severity": "Select a severity to open those projects",
-    "hint_license": "Select a class to open those projects",
+    "hint_severity": "Select to filter",
+    "hint_license": "Select to filter",
     "no_findings": "No findings",
     "box_source": "Source: the latest successful scan of each project you can see."
   },

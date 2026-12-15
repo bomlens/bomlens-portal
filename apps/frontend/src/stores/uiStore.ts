@@ -88,11 +88,15 @@ interface UIState {
   onboardingDismissed: boolean;
   dismissOnboarding: () => void;
   /**
-   * The checklist's steps are folded away, leaving its one-line head. Not
-   * the same as dismissing it: the head still shows how many steps are done.
-   * Persisted so a reader who folded it once does not unfold it every visit.
+   * The reader's choice to fold the checklist's steps away (true) or keep
+   * them open (false), leaving its one-line head when folded. Not the same as
+   * dismissing it: the head still shows how many steps are done. `null`
+   * means no choice yet, and the checklist decides by progress: open while
+   * nothing is done, folded once some steps are, so a half-finished list
+   * does not push the risk summary down the dashboard. Persisted so a
+   * reader's choice holds on every visit.
    */
-  onboardingCollapsed: boolean;
+  onboardingCollapsedChoice: boolean | null;
   setOnboardingCollapsed: (collapsed: boolean) => void;
 }
 
@@ -113,9 +117,9 @@ export const useUIStore = create<UIState>()(
       activeTeamOwnerId: null,
       onboardingDismissed: false,
       dismissOnboarding: () => set({ onboardingDismissed: true }),
-      onboardingCollapsed: false,
-      setOnboardingCollapsed: (onboardingCollapsed) =>
-        set({ onboardingCollapsed }),
+      onboardingCollapsedChoice: null,
+      setOnboardingCollapsed: (onboardingCollapsedChoice) =>
+        set({ onboardingCollapsedChoice }),
     }),
     {
       name: "trustedoss-ui",
@@ -138,8 +142,24 @@ export const useUIStore = create<UIState>()(
         activeTeamId: s.activeTeamId,
         activeTeamOwnerId: s.activeTeamOwnerId,
         onboardingDismissed: s.onboardingDismissed,
-        onboardingCollapsed: s.onboardingCollapsed,
+        onboardingCollapsedChoice: s.onboardingCollapsedChoice,
       }),
+      // Until 2026-12 the fold was stored as `onboardingCollapsed`, false by
+      // default, so a stored false is not a choice and only a stored true is
+      // carried over.
+      merge: (persisted, current) => {
+        const stored = (persisted ?? {}) as Partial<UIState> & {
+          onboardingCollapsed?: unknown;
+        };
+        const { onboardingCollapsed: legacyCollapsed, ...rest } = stored;
+        return {
+          ...current,
+          ...rest,
+          onboardingCollapsedChoice:
+            rest.onboardingCollapsedChoice ??
+            (legacyCollapsed === true ? true : current.onboardingCollapsedChoice),
+        };
+      },
     },
   ),
 );

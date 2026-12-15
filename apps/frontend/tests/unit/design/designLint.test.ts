@@ -83,6 +83,20 @@ describe("design rules", () => {
     expect(lint('<div className="border-l">')).toEqual([]);
   });
 
+  it("reports a bar drawn with a narrow painted ::before or ::after, not a rule or a spacer", () => {
+    // The sidebar's old active row: the bar was a pseudo element, which the
+    // border check above never saw.
+    expect(lint('<a className="before:absolute before:left-0 before:h-5 before:w-[3px] before:bg-foreground">')).toEqual([LEFT_BAR]);
+    expect(lint('<a className="after:w-1 after:bg-primary">')).toEqual([LEFT_BAR]);
+    expect(lint('<a className="hover:before:w-0.5 before:bg-border">')).toEqual([LEFT_BAR]);
+    // A 1 px rule, an unpainted spacer and a wide painted overlay pass.
+    expect(lint('<a className="before:w-px before:bg-border">')).toEqual([]);
+    expect(lint('<a className="before:w-[1px] before:bg-border">')).toEqual([]);
+    expect(lint('<a className="before:w-[3px]">')).toEqual([]);
+    expect(lint('<a className="before:w-[3px] before:bg-transparent">')).toEqual([]);
+    expect(lint('<a className="before:w-full before:bg-muted">')).toEqual([]);
+  });
+
   it("reports a padded box filled with a risk or danger tint, not a pill or a status tint", () => {
     expect(lint('<div className="rounded-md border bg-risk-high/10 px-3 py-2">')).toEqual([FILLED]);
     expect(lint('<div className="bg-destructive/5 p-6">')).toEqual([FILLED]);

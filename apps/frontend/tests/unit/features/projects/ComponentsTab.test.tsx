@@ -593,6 +593,29 @@ describe("ComponentsTab", () => {
   // required columns (name, version) must always remain rendered.
   // -----------------------------------------------------------------------
 
+  it("draws the policy and severity cells plain: colour on the shape, no outline", async () => {
+    mockedList.mockResolvedValueOnce(
+      listResponse([
+        comp("Alpha", {
+          id: "11111111-aaaa-aaaa-aaaa-plaincells01",
+          license_category: "conditional",
+          severity_max: "high",
+        }),
+      ]),
+    );
+    renderTab();
+    const policy = await screen.findByTestId("component-row-cell-policy");
+    const severity = screen.getByTestId("component-row-cell-severity");
+    for (const label of [
+      within(policy).getByTestId("license-category-badge-conditional"),
+      within(severity).getByTestId("severity-badge-high"),
+    ]) {
+      expect(label.className).toContain("border-transparent");
+      expect(label.className).toContain("text-muted-foreground");
+      expect(label.querySelector("svg")).not.toBeNull();
+    }
+  });
+
   it("hiding the policy column via the ColumnsPicker drops the policy cell from each row", async () => {
     // Reset localStorage so the test is independent of any other run.
     window.localStorage.clear();

@@ -154,9 +154,11 @@ async function settled() {
 describe("OnboardingChecklist", () => {
   beforeEach(() => {
     window.localStorage.clear();
+    // The reader has the steps open, so the step tests below see them
+    // whatever the progress. The default by progress has its own tests.
     useUIStore.setState({
       onboardingDismissed: false,
-      onboardingCollapsed: false,
+      onboardingCollapsedChoice: false,
       activeTeamId: null,
     });
     useAuthStore.setState({
@@ -392,12 +394,65 @@ describe("OnboardingChecklist", () => {
     expect(screen.getByTestId("onboarding-progress")).toHaveTextContent("1 of 4");
     expect(useUIStore.getState().onboardingDismissed).toBe(false);
     expect(window.localStorage.getItem("trustedoss-ui")).toContain(
-      '"onboardingCollapsed":true',
+      '"onboardingCollapsedChoice":true',
     );
 
     await user.click(toggle);
     expect(screen.getByTestId("onboarding-steps")).toBeInTheDocument();
   });
+
+  it("opens the steps by default while nothing is done", async () => {
+    useUIStore.setState({ onboardingCollapsedChoice: null });
+    apiGet.mockImplementation(respond());
+
+    renderChecklist();
+
+    const box = await screen.findByTestId("onboarding-checklist");
+    expect(box).toHaveAttribute("data-collapsed", "false");
+    expect(screen.getByTestId("onboarding-steps")).toBeInTheDocument();
+  });
+
+  it("folds a part-done list to its head line by default and keeps the reader's choice", async () => {
+    useUIStore.setState({ onboardingCollapsedChoice: null });
+    apiGet.mockImplementation(respond({ policies: 1 }));
+    const user = userEvent.setup();
+
+    renderChecklist();
+
+    const box = await screen.findByTestId("onboarding-checklist");
+    expect(box).toHaveAttribute("data-collapsed", "true");
+    expect(screen.queryByTestId("onboarding-steps")).toBeNull();
+    expect(screen.getByTestId("onboarding-progress")).toHaveTextContent("1 of 4");
+
+    await user.click(screen.getByTestId("onboarding-toggle"));
+
+    expect(screen.getByTestId("onboarding-steps")).toBeInTheDocument();
+    expect(useUIStore.getState().onboardingCollapsedChoice).toBe(false);
+    expect(window.localStorage.getItem("trustedoss-ui")).toContain(
+      '"onboardingCollapsedChoice":false',
+    );
+  });
+
+  it.each([
+    [true, true],
+    [false, null],
+  ])(
+    "carries a stored legacy fold of %s over as the choice %s",
+    async (legacy, choice) => {
+      // Reset first: setState writes the store back to storage.
+      useUIStore.setState({ onboardingCollapsedChoice: null });
+      window.localStorage.setItem(
+        "trustedoss-ui",
+        JSON.stringify({ state: { onboardingCollapsed: legacy }, version: 0 }),
+      );
+
+      await useUIStore.persist.rehydrate();
+
+      // Only a stored true was ever a choice; false was the old default.
+      expect(useUIStore.getState().onboardingCollapsedChoice).toBe(choice);
+      expect(useUIStore.getState()).not.toHaveProperty("onboardingCollapsed");
+    },
+  );
 
   it("keeps the accent off the box: actions are links, a done step is a neutral check", async () => {
     apiGet.mockImplementation(respond({ policies: 1 }));

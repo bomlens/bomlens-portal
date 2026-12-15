@@ -537,11 +537,11 @@ The **SLA due** column and the drawer's SLA chip grade the due date into three s
 
 | State | When | Display |
 |---|---|---|
-| **Overdue** | The due date has passed | Red, with the due date |
-| **Due soon** | Due within the next 7 days | Amber, with the due date |
-| **On track** | Due more than 7 days out | Neutral, with the due date |
+| **Overdue** | The due date has passed | Red alert icon, the word in bold, with the due date |
+| **Due soon** | Due within the next 7 days | Amber clock icon, with the due date |
+| **On track** | Due more than 7 days out | Grey check icon, with the due date |
 
-The 7-day "due soon" window is fixed — the same grading the [KEV due-date status](#kev-due-date-status) uses. As everywhere in the portal, the state is carried by the label, not by color alone.
+The 7-day "due soon" window is fixed, the same grading the [KEV due-date status](#kev-due-date-status) uses. As everywhere in the portal, the state is carried by the label, not by color alone; only the icon is coloured, so the column does not fill the table with colour.
 
 ### Filter and sort by SLA
 
