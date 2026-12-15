@@ -7,6 +7,23 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Changed
+
+- Changing an SCA or container finding's status (single or bulk) or its
+  assignment, and refreshing its ticket status, waits for a scan of the same
+  project and kind that is being saved, up to 10 seconds, and answers `503`
+  with `Retry-After` if the save takes longer. The status and assignment
+  changes share the per-user budget of the security finding changes
+  (`SECURITY_FINDING_MUTATION_RATE_LIMIT`). A ticket changed while its status
+  is being checked answers `409` and the answer is not recorded.
+
+### Fixed
+
+- Changing an SCA finding's status, assignment or ticket, a bulk status
+  change and a ticket status refresh now require the developer role on the
+  finding's own project group. A viewer of that group who holds a higher
+  role in another group is refused with `403`.
+
 ## [0.29.1] - 2026-12-15
 
 ### Upgrade notes

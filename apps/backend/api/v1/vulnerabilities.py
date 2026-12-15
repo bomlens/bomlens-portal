@@ -134,6 +134,12 @@ def _problem_for_vulnerability_error(request: Request, exc: ProjectError) -> Res
     return response
 
 
+#: Every change here is checked against the caller's role on the finding's
+#: own group (cascade-aware), not only the highest role across groups.
+_ROLE_FLOOR_RESPONSE: dict[str, Any] = {
+    "description": "Caller's role on the project's group is below developer."
+}
+
 #: The answers every write route here can give since unit 2b-08a: each waits
 #: for the finding's judgment lock, and a pair cut over to the findings layer
 #: refuses an archived project.
@@ -553,7 +559,8 @@ async def get_vulnerability_finding_endpoint(
         },
         403: {
             "description": (
-                "Caller's role is insufficient (e.g. developer attempting `→ suppressed`)."
+                "Caller's role on the project's group is below developer, or "
+                "insufficient for the target (e.g. developer attempting `→ suppressed`)."
             ),
         },
         404: {
@@ -642,6 +649,7 @@ async def update_vulnerability_status_endpoint(
                 "on the project's team."
             ),
         },
+        403: _ROLE_FLOOR_RESPONSE,
         **_WRITE_LOCK_RESPONSES,
     },
 )
@@ -708,6 +716,7 @@ async def update_vulnerability_assignment_endpoint(
         },
         422: {"description": "The finding has no ticket_url set, so there is nothing to check."},
         503: _WRITE_LOCK_RESPONSES[503],
+        403: _ROLE_FLOOR_RESPONSE,
     },
 )
 # One call spends the org's shared tracker credential against a third-party
@@ -784,6 +793,7 @@ async def refresh_ticket_status_endpoint(
                 "the findings layer."
             )
         },
+        403: _ROLE_FLOOR_RESPONSE,
         **_WRITE_LOCK_RESPONSES,
     },
 )

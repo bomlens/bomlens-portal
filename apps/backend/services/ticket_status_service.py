@@ -39,6 +39,7 @@ import asyncio
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 from urllib.parse import urlsplit
 
 import structlog
@@ -46,7 +47,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.authz import assert_team_access
-from core.security import CurrentUser
+from core.security import CurrentUser, _has_at_least
 from core.url_guard import TicketUrlValidationError, validate_http_url
 from integrations.ticket_status import TicketStatusError, fetch_ticket_status
 from models import Project, Scan, SecurityCheckJudgmentState, Team, VulnerabilityFinding
@@ -94,6 +95,37 @@ class NoTicketConfigured(TicketStatusServiceError):
 
     status_code = 422
     title = "No Ticket Configured"
+
+
+class TicketForbidden(TicketStatusServiceError):
+    """The caller's role on the finding's group is below developer: a check
+    spends the organization's tracker credential and records the answer."""
+
+    status_code = 403
+    title = "Forbidden"
+
+
+#: Lowest role on the project's group that refreshes a ticket, the same as
+#: every other change of a finding.
+REFRESH_MIN_ROLE = "developer"
+
+
+async def _assert_may_refresh(
+    session: AsyncSession, actor: CurrentUser, team_id: uuid.UUID, hidden: Any
+) -> None:
+    """403 for a role below developer on the project's group (cascade-aware,
+    :func:`services.security_check_access.effective_project_role`), after
+    the existence check. The route's ``require_role`` reads the principal's
+    highest role across all groups, which is not this one's."""
+    from services.security_check_access import effective_project_role
+
+    role = await effective_project_role(session, actor, team_id)
+    if role is None:
+        raise hidden()
+    if not _has_at_least(role, REFRESH_MIN_ROLE):
+        raise TicketForbidden(
+            f"refreshing a ticket requires role >= {REFRESH_MIN_ROLE} on the finding's project"
+        )
 
 
 class TicketProjectArchived(TicketStatusServiceError):
@@ -320,6 +352,7 @@ async def refresh_ticket_status(
         resource_id=str(finding_id),
         deny=hidden,
     )
+    await _assert_may_refresh(session, actor, subject.team_id, hidden)
     if subject.check_type is None:  # pragma: no cover - only portal scans have findings
         raise hidden()
     if subject.cut_over and subject.archived:
@@ -353,6 +386,7 @@ async def refresh_ticket_status(
                     resource_id=str(finding_id),
                     deny=hidden,
                 )
+                await _assert_may_refresh(session, actor, pair.group_id, hidden)
             if pair.cut_over and pair.archived_at is not None:
                 raise TicketProjectArchived(
                     "the project is archived; its findings cannot be changed"
@@ -406,6 +440,7 @@ __all__ = [
     "TicketChanged",
     "TicketCheckBusy",
     "TicketCheckFailed",
+    "TicketForbidden",
     "TicketProjectArchived",
     "TicketStatusRefreshResult",
     "TicketCheck",

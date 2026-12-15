@@ -2624,3 +2624,148 @@ async def test_sca_writes_on_a_cut_over_pair_hide_the_state_from_strangers(
     )
     with pytest.raises(error):
         await attempt("admin")
+
+
+# ---------------------------------------------------------------------------
+# SCA writes by a viewer of the finding's group who is a developer elsewhere
+# (2b-08a security review)
+# ---------------------------------------------------------------------------
+#
+# The SCA routes' ``require_role("developer")`` reads the principal's highest
+# role across all groups. The service checks the role on the finding's own
+# group (cascade-aware), after the existence check and before any state: a
+# viewer there hears 403 where a developer there hears the 409.
+
+
+@pytest.mark.parametrize("cut", [False, True])
+@pytest.mark.parametrize("write", ["status", "assignment", "bulk", "ticket"])
+async def test_a_viewer_of_the_group_cannot_change_its_sca_findings(
+    sync_session: Any,
+    db_factory: async_sessionmaker[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    write: str,
+    cut: bool,
+) -> None:
+    from datetime import UTC, datetime
+
+    import sqlalchemy as sa
+
+    from models import GatePolicy, Membership, Project, Team, User
+    from services import ticket_status_service
+    from services import vulnerability_service as vulns
+    from tests._helpers import principal_for
+    from tests.integration._sca_verdict_world import AXIOS, World, keys_of
+
+    world = World(sync_session)
+    scan_id = world.scan(ref="main")
+    rows = world.persist(scan_id)
+    identities = world.link(rows)
+    key = keys_of(rows, AXIOS)[0]
+    vid = rows[key]
+    ticket = "https://tracker.example.com/browse/SEC-1"
+    if cut:
+        world.cut_over()
+        world.set_finding(identities[key], status="new", ticket_url=ticket)
+    else:
+        world.set_snapshot(vid, ticket_url=ticket)
+    elsewhere = Team(
+        organization_id=world.group.organization_id,
+        name=f"Elsewhere {uuid.uuid4().hex[:6]}",
+        slug=f"elsewhere-{uuid.uuid4().hex[:6]}",
+    )
+    viewer_user = User(
+        email=f"viewer-{uuid.uuid4().hex[:8]}@example.com", hashed_password="x", full_name="V"
+    )
+    world.s.add_all([elsewhere, viewer_user])
+    world.s.flush()
+    world.s.add_all(
+        [
+            Membership(user_id=viewer_user.id, team_id=world.group.id, role="viewer"),
+            Membership(user_id=viewer_user.id, team_id=elsewhere.id, role="developer"),
+        ]
+    )
+    # The state a developer of the group hears as 409.
+    if cut:
+        world.s.execute(
+            sa.update(Project)
+            .where(Project.id == world.project.id)
+            .values(archived_at=sa.func.now())
+        )
+    elif write == "bulk":
+        world.s.add(
+            GatePolicy(
+                organization_id=world.group.organization_id,
+                team_id=None,
+                approval_required_statuses=["analyzing"],
+            )
+        )
+    world.s.commit()
+    # Highest role developer, so the route's floor lets the caller through.
+    viewer = principal_for(
+        viewer_user,
+        team_ids=[world.group.id, elsewhere.id],
+        role="developer",
+        team_roles={world.group.id: "viewer", elsewhere.id: "developer"},
+    )
+    stale = datetime(2000, 1, 1, tzinfo=UTC)
+
+    async def tracker(_session: Any, **_kwargs: Any) -> Any:
+        if cut:
+            world.set_finding(identities[key], ticket_url=ticket + "-moved")
+        else:
+            world.set_snapshot(vid, ticket_url=ticket + "-moved")
+        return ticket_status_service.TicketCheck("Done", True, None)
+
+    monkeypatch.setattr(ticket_status_service, "check_ticket", tracker)
+
+    async def attempt(actor: Any) -> None:
+        async with db_factory() as session:
+            if write == "status":
+                await vulns.update_vulnerability_status(
+                    session,
+                    finding_id=vid,
+                    actor=actor,
+                    target_status="analyzing",
+                    if_match=None if cut else stale,
+                )
+            elif write == "assignment":
+                await vulns.update_finding_assignment(
+                    session,
+                    finding_id=vid,
+                    actor=actor,
+                    changes={"ticket_key": "SEC-9"},
+                    if_match=None if cut else stale,
+                )
+            elif write == "bulk":
+                await vulns.bulk_transition_status(
+                    session,
+                    project_id=world.project.id,
+                    actor=actor,
+                    finding_ids=[vid],
+                    target_status="analyzing",
+                )
+            else:
+                await ticket_status_service.refresh_ticket_status(
+                    session, finding_id=vid, actor=actor
+                )
+
+    forbidden = (
+        ticket_status_service.TicketForbidden if write == "ticket" else vulns.VulnerabilityForbidden
+    )
+    with pytest.raises(forbidden):
+        await attempt(viewer)
+    if cut:
+        member_error: Any = (
+            ticket_status_service.TicketProjectArchived
+            if write == "ticket"
+            else vulns.VulnerabilityProjectArchived
+        )
+    else:
+        member_error = {
+            "status": vulns.VulnerabilityConflict,
+            "assignment": vulns.VulnerabilityConflict,
+            "bulk": vulns.VulnerabilityApprovalRequired,
+            "ticket": ticket_status_service.TicketChanged,
+        }[write]
+    with pytest.raises(member_error):
+        await attempt(world.actor)

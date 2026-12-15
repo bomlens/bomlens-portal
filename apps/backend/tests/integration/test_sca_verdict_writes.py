@@ -1440,3 +1440,192 @@ async def test_a_container_scans_finding_writes_the_container_pair(
     assert world.s.execute(select(VF.status).where(VF.id == rows[key])).scalar_one() == (
         "analyzing"
     )
+
+
+# ---------------------------------------------------------------------------
+# The two-person policy under the lock, and one transaction for a bulk
+# ---------------------------------------------------------------------------
+
+
+def _policy_added_while_waiting(world: World, statuses: list[str]) -> tuple[Any, Any]:
+    """Hold the sca pair's lock and, in the same transaction, give
+    ``statuses`` to two people; committed when the caller releases it."""
+    from models import GatePolicy
+
+    conn, tx = _hold_lock(world)
+    conn.execute(
+        sa.insert(GatePolicy.__table__).values(
+            organization_id=world.group.organization_id,
+            group_id=None,
+            approval_required_statuses=statuses,
+        )
+    )
+    return conn, tx
+
+
+@pytest.mark.parametrize("cut", [False, True])
+async def test_a_policy_added_while_the_bulk_waits_refuses_it(
+    world: World, session: AsyncSession, cut: bool
+) -> None:
+    pair = Pair(world, cut=cut)
+    conn, tx = _policy_added_while_waiting(world, ["analyzing"])
+    timer = _release_after(tx)
+    try:
+        with pytest.raises(vulnerability_service.VulnerabilityApprovalRequired):
+            await bulk_transition_status(
+                session,
+                project_id=world.project.id,
+                actor=world.actor,
+                finding_ids=[pair.vid(pair.tracked)],
+                target_status="analyzing",
+            )
+    finally:
+        timer.join()
+        conn.close()
+    row = pair.layer_row(pair.tracked)
+    # Not cut over: the snapshot's status; cut over: the person's verdict.
+    assert (row.verdict_status if cut else row.status) == (None if cut else "new")
+
+
+async def test_a_bulk_refused_in_its_second_gate_keeps_the_first_gates_rows(
+    world: World, session: AsyncSession
+) -> None:
+    """Gates are written in order (``container``, then ``sca``). The first
+    gate's rows are written in the bulk's transaction; a refusal in the
+    second rolls them back, even for a caller that commits afterwards."""
+    pair = Pair(world, cut=False)
+    container_scan = world.scan(ref="main", kind="container")
+    container_rows = world.persist(container_scan)
+    container_vid = container_rows[keys_of(container_rows, AXIOS)[0]]
+    conn, tx = _policy_added_while_waiting(world, ["analyzing"])
+    timer = _release_after(tx)
+    try:
+        with pytest.raises(vulnerability_service.VulnerabilityApprovalRequired):
+            await bulk_transition_status(
+                session,
+                project_id=world.project.id,
+                actor=world.actor,
+                finding_ids=[container_vid, pair.vid(pair.tracked)],
+                target_status="analyzing",
+            )
+        await session.commit()
+    finally:
+        timer.join()
+        conn.close()
+    world.s.expire_all()
+    statuses = world.s.execute(
+        select(VF.status).where(VF.id.in_([container_vid, pair.vid(pair.tracked)]))
+    ).scalars().all()
+    assert statuses == ["new", "new"]
+    world.s.expire_all()
+    assert world.s.execute(
+        select(sa.func.count())
+        .select_from(AuditLog)
+        .where(
+            AuditLog.target_id == str(container_vid),
+            AuditLog.diff["reason"].astext == sca_verdict.AUDIT_REASON,
+        )
+    ).scalar_one() == 0
+
+
+# ---------------------------------------------------------------------------
+# The role on the finding's own group (2b-08a security review)
+# ---------------------------------------------------------------------------
+
+
+def _member(world: World, role: str, team_id: uuid.UUID | None = None) -> User:
+    user = User(
+        email=f"{role}-{uuid.uuid4().hex[:8]}@example.com", hashed_password="x", full_name=role
+    )
+    world.s.add(user)
+    world.s.flush()
+    world.s.add(Membership(user_id=user.id, team_id=team_id or world.group.id, role=role))
+    world.s.commit()
+    return user
+
+
+@pytest.mark.parametrize("cut", [False, True])
+async def test_the_grade_is_the_role_on_the_group_not_the_principals_claim(
+    world: World, session: AsyncSession, cut: bool
+) -> None:
+    """A principal whose map says group_admin while the group's membership
+    says developer cannot suppress: the role is read from the group."""
+    pair = Pair(world, cut=cut)
+    developer = _member(world, "developer")
+    claims_admin = principal_for(
+        developer, team_ids=[world.group.id], role="group_admin"
+    )
+    if not cut:
+        await update_vulnerability_status(
+            session,
+            finding_id=pair.vid(pair.tracked),
+            actor=world.actor,
+            target_status="analyzing",
+        )
+    with pytest.raises(VulnerabilityForbidden):
+        await update_vulnerability_status(
+            session,
+            finding_id=pair.vid(pair.tracked),
+            actor=claims_admin,
+            target_status="suppressed",
+        )
+    _project, [result] = await bulk_transition_status(
+        session,
+        project_id=world.project.id,
+        actor=claims_admin,
+        finding_ids=[pair.vid(pair.tracked)],
+        target_status="suppressed",
+    )
+    assert (result.status_code, result.error) == (403, "forbidden")
+    assert pair.layer_row(pair.tracked).status != "suppressed"
+
+
+@pytest.mark.parametrize("write", ["status", "ticket"])
+async def test_a_project_moved_to_a_group_the_caller_only_views_is_refused(
+    world: World, session: AsyncSession, monkeypatch: pytest.MonkeyPatch, write: str
+) -> None:
+    """While the write waited the project moved to a group where the caller
+    is a viewer: the role there is checked under the lock (403)."""
+    from models import Team
+
+    pair = Pair(world, cut=True)
+    world.set_finding(pair.fid(pair.tracked), ticket_url=TICKET_URL)
+    elsewhere = Team(
+        organization_id=world.group.organization_id,
+        name=f"Elsewhere {uuid.uuid4().hex[:6]}",
+        slug=f"elsewhere-{uuid.uuid4().hex[:6]}",
+    )
+    world.s.add(elsewhere)
+    world.s.flush()
+    world.s.add(Membership(user_id=world.member.id, team_id=elsewhere.id, role="viewer"))
+    world.s.commit()
+    actor = principal_for(
+        world.member,
+        team_ids=[world.group.id, elsewhere.id],
+        team_roles={world.group.id: "developer", elsewhere.id: "viewer"},
+    )
+    _fake_tracker(monkeypatch, TicketCheck("Done", True, None))
+    conn, tx = _hold_lock(world)
+    conn.execute(
+        sa.update(Project).where(Project.id == world.project.id).values(team_id=elsewhere.id)
+    )
+    timer = _release_after(tx)
+    try:
+        if write == "status":
+            with pytest.raises(VulnerabilityForbidden):
+                await update_vulnerability_status(
+                    session,
+                    finding_id=pair.vid(pair.tracked),
+                    actor=actor,
+                    target_status="analyzing",
+                )
+        else:
+            with pytest.raises(ticket_status_service.TicketForbidden):
+                await ticket_status_service.refresh_ticket_status(
+                    session, finding_id=pair.vid(pair.tracked), actor=actor
+                )
+    finally:
+        timer.join()
+        conn.close()
+    identity = pair.identity(pair.tracked)
+    assert (identity.verdict_status, identity.ticket_status) == (None, None)
