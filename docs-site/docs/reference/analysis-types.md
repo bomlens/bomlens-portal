@@ -58,9 +58,9 @@ nothing was checked, not because nothing was found.
 A false positive would otherwise stop every build until the advisory is
 retracted upstream, which takes days. A [license policy](./license-policies.md)
 can therefore carry `malicious_exceptions` — a package identifier, a reason,
-and a **required expiry**. The waiver removes the component from the gate count
+and a **required expiry**. The exception removes the component from the gate count
 only: its badge, filter entry and drawer row stay exactly as they were, and the
-block returns on its own when the waiver lapses.
+block returns on its own when the exception lapses.
 
 
 See [Approvals](../user-guide/approvals.md) for the human workflow around conditional licenses and [GitHub Actions](../ci-integration/github-actions.md) for the CI wiring.

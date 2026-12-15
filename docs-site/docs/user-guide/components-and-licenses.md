@@ -324,26 +324,26 @@ it off with `LICENSE_FETCH_ENABLED=false` (see
 [Environment variables](../reference/env-variables.md)), and then such
 components stay `unknown` because the registry is unreachable.
 
-### Waiving a forbidden license for one component {#license-waiver}
+### Adding a license exception for one component {#license-waiver}
 
-A **Forbidden** row on the **Compliance** tab has a **Waive…** button in its
-**Waiver** column. A waiver lets one component past the build gate despite
-that license, and is recorded as a component-scoped exception in the team's
-[license policy](../reference/license-policies.md).
+A **Forbidden** row on the **Compliance** tab has an **Add exception…** button
+in its **Exception** column. An exception lets one component past the build
+gate despite that license, and is recorded as a component-scoped exception in
+the team's [license policy](../reference/license-policies.md).
 
-1. Click **Waive…** on the forbidden row. The dialog lists every component
-   under that license that has a package URL.
-2. Choose the component to waive. A component that is already waived shows a
-   **Waived** badge with its reason on hover, and an **Un-waive** button that
-   puts it back under the build gate.
+1. Click **Add exception…** on the forbidden row. The dialog lists every
+   component under that license that has a package URL.
+2. Choose the component. A component that already has an exception shows an
+   **Exception** badge with its reason on hover, and a **Remove exception**
+   button that puts it back under the build gate.
 3. Enter a **Reason**, which is kept as the audit record, and an **Expires**
-   date. A forbidden license can only be waived temporarily, so the expiry is
-   required and capped by `LICENSE_WAIVE_MAX_DAYS`.
-4. Click **Waive component**. The row then shows a count such as **1 waived**;
-   hover it to see each waived component and its reason.
+   date. A forbidden license can only get a temporary exception, so the expiry
+   is required and capped by `LICENSE_WAIVE_MAX_DAYS`.
+4. Click **Add exception**. The row then shows a count such as
+   **Exceptions: 1**; hover it to see each component and its reason.
 
-Only team admins and super admins can waive. Other members see the button
-disabled with the reason on hover, and so does anyone viewing a pinned
+Only team admins and super admins can add an exception. Other members see the
+button disabled with the reason on hover, and so does anyone viewing a pinned
 historical scan.
 
 ## AI license review flags {#ai-license-review-flags}

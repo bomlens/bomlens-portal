@@ -2794,7 +2794,7 @@ export class PortalPage {
   /**
    * Open the Compliance grid and wait until at least one forbidden row's
    * waive control has mounted. A forbidden row whose affected components
-   * carry a purl has one "Waive..." trigger (`license-waive-open`) in its
+   * carry a purl has one "Add exception..." trigger (`license-waive-open`) in its
    * waiver cell (`compliance-row-waive`); the component is chosen inside the
    * dialog. This is the settled-DOM sentinel for the waive flows. Reuses
    * {@link selectLicensesTab} so callers don't repeat the tab-entry dance.
@@ -2880,7 +2880,7 @@ export class PortalPage {
    * Assert a component is waived. A successful submit closes the dialog, and
    * the row then shows its "{n} waived" count (`license-waived-count`); that
    * count appearing is the success signal. With `purl` the harness also
-   * opens the row's dialog and asserts that component's "Waived" badge, so
+   * opens the row's dialog and asserts that component's "Exception" badge, so
    * the check is about the component that was waived, not any of them.
    */
   async expectWaivedBadge(opts?: { purl?: string }): Promise<void> {

@@ -80,7 +80,7 @@
     },
     "exceptions": {
       "title": "License exceptions",
-      "help": "Explicit waivers — each forces the matched license to allowed, optionally until an expiry date or for one component.",
+      "help": "Explicit exceptions. Each forces the matched license to allowed, optionally until an expiry date or for one component.",
       "add": "Add exception",
       "remove": "Remove",
       "empty": "No exceptions.",
@@ -89,7 +89,7 @@
       "purl_label": "Component (optional)",
       "purl_placeholder": "e.g. pkg:pypi/somepkg@1.2.3",
       "reason_label": "Reason",
-      "reason_placeholder": "Why this license is waived (e.g. legal-approved waiver TICKET-123)."
+      "reason_placeholder": "Why this license is allowed here (e.g. legal approval TICKET-123)."
     },
     "editor": {
       "team_title": "Team policy — {{team}}",
@@ -141,7 +141,7 @@
     },
     "approval": {
       "label": "Statuses that need a second person",
-      "help": "Reaching a checked status opens a request somebody else has to agree to. The person who asks cannot be the person who agrees. Anything your organization already requires stays required: this list adds to it.",
+      "help": "Reaching a checked status opens a request someone else has to approve. The person who asks cannot be the person who approves. Anything your organization already requires stays required: this list adds to it.",
       "two_people_needed": "Your team needs at least two administrators for this to work.",
       "status": {
         "not_affected": "Not affected",

@@ -215,7 +215,7 @@ describe("findings requests in the approval queue", () => {
     [problem(409, "security-finding-secondary-source", "subject_state"), "secondary_source", "baseline from the portal's own scan"],
     [problem(403, null, "self_decision"), "self_decision", "You asked for this change"],
     [problem(403, null, "baseline_key_holder"), "baseline_key_holder", "baseline key behind this hold"],
-    [problem(403, null, "not_team_admin"), "not_team_admin", "team administrator"],
+    [problem(403, null, "not_team_admin"), "not_team_admin", "needs a team admin"],
     [problem(409, null, "subject_state"), "subject_state", "has changed"],
     [problem(409, null, "already_decided"), "already_decided", "already decided"],
     [problem(422, null, "note_required"), "note_required", "needs a reason"],

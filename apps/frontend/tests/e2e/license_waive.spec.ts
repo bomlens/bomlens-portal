@@ -3,7 +3,7 @@
  *
  * Drives the forbidden-license waive flow against the docker-compose dev
  * stack. A `forbidden`-category row whose affected components carry a purl
- * has one "Waive..." control in its waiver cell (`compliance-row-waive`); the
+ * has one "Add exception..." control in its exception cell (`compliance-row-waive`); the
  * component is chosen inside the dialog. Every scenario seeds a project with
  * forbidden components and enters the Compliance tab via
  * {@link PortalPage.openComplianceWaive}.
@@ -14,7 +14,7 @@
  * dialog mirrors that — submit stays disabled until an expiry is set.
  *
  *   A — expiry-required guard : reason alone → submit disabled; +expiry → enabled
- *   B - waive succeeds        : reason + expiry → submit → row count + "Waived" badge
+ *   B - waive succeeds        : reason + expiry → submit → row count + "Exception" badge
  *   C - un-waive restores      : waived → un-waive → that component back to data-waived="false"
  *   D — role gate             : a developer sees the trigger disabled + role-gated
  *

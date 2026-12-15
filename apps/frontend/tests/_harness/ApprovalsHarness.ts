@@ -504,7 +504,7 @@ export class ApprovalsHarness {
     await expect(this.page.getByTestId(`transition-reject-${approvalId}`)).toBeDisabled();
   }
 
-  /** Agree or refuse, with a note the record keeps. */
+  /** Approve or reject, with a note the record keeps. */
   async decideTransition(approvalId: string, approve: boolean, note?: string): Promise<void> {
     if (note !== undefined) {
       await this.page.getByTestId(`transition-note-${approvalId}`).fill(note);
