@@ -145,6 +145,32 @@ describe("GroupDetailPage", () => {
     ).toHaveAttribute("data-value", "1");
   });
 
+  it("states the subtree stats as one line with Counters, not tiles", async () => {
+    mockedGetGroup.mockResolvedValueOnce(
+      detail({
+        stats: {
+          window_days: 30,
+          subtree_scan_count: 4,
+          subtree_approvals_processed_count: 0,
+          subtree_new_member_count: 1,
+        },
+      }),
+    );
+    renderPage();
+    const panel = await screen.findByTestId("group-detail-stats-panel");
+    expect(panel.tagName).toBe("P");
+    expect(panel).toHaveTextContent(
+      "Last 30 days, including subgroups·Scans started4·Approvals processed0·New members1",
+    );
+    const scans = within(panel).getByTestId("group-detail-stat-subtree-scan-count");
+    expect(scans.className).toContain("tabular-nums");
+    // A zero is muted, not hidden.
+    expect(
+      within(panel).getByTestId("group-detail-stat-subtree-approvals-processed").className,
+    ).toContain("text-muted-foreground");
+    expect(panel.querySelector(".rounded-md.border")).toBeNull();
+  });
+
   it("New project sets uiStore.activeTeamId to this group and navigates to /projects/new", async () => {
     mockedGetGroup.mockResolvedValueOnce(detail());
     renderPage();

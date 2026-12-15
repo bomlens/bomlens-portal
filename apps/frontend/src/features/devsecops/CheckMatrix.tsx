@@ -8,18 +8,25 @@
  */
 import { Select } from "@primer/react";
 import { useMemo, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { Trans, useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
 import RelativeTime from "@/components/RelativeTime";
+import { FilterChips } from "@/components/primer/FilterChips";
 import { Input } from "@/components/primer/Input";
 import { Label } from "@/components/primer/Label";
 import { GateStateLabel } from "@/features/projects/devsecops/labels";
 import { CHECK_TYPES } from "@/features/projects/devsecops/vocabulary";
 import { cn } from "@/lib/utils";
 
-import type { DashboardProject, DashboardTeam } from "./api";
-import { APPLICABILITY_STATES } from "./vocabulary";
+import type { DashboardProject, DashboardTeam, DashboardTotals } from "./api";
+import {
+  APPLICABILITY_STATES,
+  MATURITY_BUCKETS,
+  projectBucket,
+  type ApplicabilityState,
+  type MaturityFilter,
+} from "./vocabulary";
 
 const SEGMENTS = [1, 2, 3, 4] as const;
 const COLUMN_COUNT = 3 + CHECK_TYPES.length;
@@ -36,7 +43,7 @@ export function MaturityCell({ maturity }: { maturity: DashboardProject["maturit
             key={segment}
             className={cn(
               "h-1.5 w-4 rounded-sm",
-              segment <= maturity.level ? "bg-brand" : "bg-muted",
+              segment <= maturity.level ? "bg-muted-foreground" : "bg-muted",
             )}
           />
         ))}
@@ -63,23 +70,33 @@ function newestSuccess(project: DashboardProject): string | null {
   return newest;
 }
 
-type MaturityFilter = "all" | "1" | "2" | "3";
-type StateFilter = "all" | (typeof APPLICABILITY_STATES)[number];
+type StateFilter = "all" | ApplicabilityState;
+
+export interface CheckMatrixProps {
+  teams: DashboardTeam[];
+  appliedWindowDays: number;
+  totals: DashboardTotals;
+  /** The maturity filter lives on the page, so the distribution can set it. */
+  level: MaturityFilter;
+  onLevelChange: (level: MaturityFilter) => void;
+}
 
 export function CheckMatrix({
   teams,
   appliedWindowDays,
-}: {
-  teams: DashboardTeam[];
-  appliedWindowDays: number;
-}) {
-  const { t } = useTranslation("devsecops");
+  totals,
+  level,
+  onLevelChange,
+}: CheckMatrixProps) {
+  const { t, i18n } = useTranslation("devsecops");
   const [query, setQuery] = useState("");
   const [teamId, setTeamId] = useState("all");
-  const [level, setLevel] = useState<MaturityFilter>("all");
   const [state, setState] = useState<StateFilter>("all");
 
-  const filtered = useMemo(() => {
+  // Rows narrowed by everything except the check state, grouped by team:
+  // the state chips count from here, so a chip's count is exactly the rows
+  // it leaves on screen.
+  const base = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return teams
       .filter((team) => teamId === "all" || team.team_id === teamId)
@@ -88,30 +105,88 @@ export function CheckMatrix({
         projects: team.projects.filter(
           (project) =>
             (!needle || project.project_name.toLowerCase().includes(needle)) &&
-            (level === "all" || String(project.maturity.level) === level) &&
-            (state === "all" || project.cells.some((cell) => cell.state === state)),
+            (level === "all" || projectBucket(project.maturity) === level),
         ),
-      }))
-      .filter((group) => group.projects.length > 0);
-  }, [teams, query, teamId, level, state]);
+      }));
+  }, [teams, query, teamId, level]);
+
+  const stateCounts = useMemo(() => {
+    const counts = { all: 0 } as Record<StateFilter, number>;
+    for (const value of APPLICABILITY_STATES) counts[value] = 0;
+    for (const group of base) {
+      for (const project of group.projects) {
+        counts.all += 1;
+        for (const value of APPLICABILITY_STATES) {
+          if (project.cells.some((cell) => cell.state === value)) counts[value] += 1;
+        }
+      }
+    }
+    return counts;
+  }, [base]);
+
+  const filtered = useMemo(
+    () =>
+      base
+        .map((group) => ({
+          team: group.team,
+          projects:
+            state === "all"
+              ? group.projects
+              : group.projects.filter((project) =>
+                  project.cells.some((cell) => cell.state === state),
+                ),
+        }))
+        .filter((group) => group.projects.length > 0),
+    [base, state],
+  );
 
   const shown = filtered.reduce((sum, group) => sum + group.projects.length, 0);
   const filtering = query.trim() !== "" || teamId !== "all" || level !== "all" || state !== "all";
+  const coverage =
+    totals.applicable_cell_count > 0
+      ? new Intl.NumberFormat(i18n.resolvedLanguage, { style: "percent" }).format(
+          totals.applied_cell_count / totals.applicable_cell_count,
+        )
+      : null;
 
   return (
     <section
       aria-labelledby="devsecops-matrix-title"
-      className="rounded-md border bg-card"
+      className="rounded-md border bg-background"
       data-testid="devsecops-matrix-section"
     >
-      <div className="px-4 pt-3">
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 rounded-t-md border-b bg-muted px-4 py-3">
         <h2 id="devsecops-matrix-title" className="text-sm font-semibold">
           {t("portfolio.matrix.title")}
         </h2>
-        <p className="text-xs text-muted-foreground">{t("portfolio.matrix.basis", { days: appliedWindowDays })}</p>
+        <p
+          className="text-sm text-muted-foreground"
+          data-testid="devsecops-matrix-coverage"
+          data-applied={totals.applied_cell_count}
+          data-applicable={totals.applicable_cell_count}
+        >
+          {coverage === null ? (
+            t("portfolio.matrix.coverage_none")
+          ) : (
+            <Trans
+              t={t}
+              i18nKey="portfolio.matrix.coverage"
+              values={{
+                rate: coverage,
+                applied: totals.applied_cell_count,
+                applicable: totals.applicable_cell_count,
+                excluded: totals.not_applicable_cell_count,
+              }}
+              components={{ n: <span className="tabular-nums" /> }}
+            />
+          )}
+        </p>
+        <p className="w-full text-xs text-muted-foreground">
+          {t("portfolio.matrix.basis", { days: appliedWindowDays })}
+        </p>
       </div>
 
-      <div className="flex flex-wrap items-end gap-3 px-4 py-3">
+      <div className="flex flex-wrap items-end gap-3 px-4 pt-3">
         <div className="flex flex-col gap-1">
           <Label htmlFor="devsecops-filter-query" className="text-xs text-muted-foreground">
             {t("portfolio.filter.query")}
@@ -150,40 +225,37 @@ export function CheckMatrix({
           <Select
             id="devsecops-filter-level"
             value={level}
-            onChange={(event) => setLevel(event.target.value as MaturityFilter)}
+            onChange={(event) => onLevelChange(event.target.value as MaturityFilter)}
             data-testid="devsecops-filter-level"
           >
             <Select.Option value="all">{t("portfolio.filter.all_levels")}</Select.Option>
-            {(["1", "2", "3"] as const).map((value) => (
+            {MATURITY_BUCKETS.map((value) => (
               <Select.Option key={value} value={value}>
-                {t(`maturity.level_${value}`)}
+                {t(`portfolio.distribution.${value}`)}
               </Select.Option>
             ))}
           </Select>
         </div>
-        <div className="flex flex-col gap-1">
-          <Label htmlFor="devsecops-filter-state" className="text-xs text-muted-foreground">
-            {t("portfolio.filter.state")}
-          </Label>
-          <Select
-            id="devsecops-filter-state"
-            value={state}
-            onChange={(event) => setState(event.target.value as StateFilter)}
-            data-testid="devsecops-filter-state"
-          >
-            <Select.Option value="all">{t("portfolio.filter.all_states")}</Select.Option>
-            {APPLICABILITY_STATES.map((value) => (
-              <Select.Option key={value} value={value}>
-                {t("portfolio.filter.has_state", { state: t(`state.${value}`) })}
-              </Select.Option>
-            ))}
-          </Select>
-        </div>
-        <span
-          className="flex h-8 items-center text-xs text-muted-foreground"
-          data-testid="devsecops-matrix-count"
-          aria-live="polite"
-        >
+      </div>
+
+      <div className="px-4 py-3">
+        <FilterChips<StateFilter>
+          label={t("portfolio.filter.state")}
+          value={state}
+          onChange={setState}
+          options={[
+            { value: "all", label: t("portfolio.filter.all_projects"), count: stateCounts.all },
+            ...APPLICABILITY_STATES.map((value) => ({
+              value,
+              label: t(`state.${value}`),
+              count: stateCounts[value],
+            })),
+          ]}
+          data-testid="devsecops-state-chip"
+        />
+        {/* The chips carry the counts on screen; this line only tells a
+            screen reader how many rows a filter change left. */}
+        <span className="sr-only" data-testid="devsecops-matrix-count" aria-live="polite">
           {t("portfolio.filter.count", { count: shown })}
         </span>
       </div>
@@ -197,7 +269,7 @@ export function CheckMatrix({
           <caption className="sr-only">{t("portfolio.matrix.caption")}</caption>
           <thead>
             <tr className="border-b text-left text-xs font-semibold text-muted-foreground">
-              <th scope="col" className="sticky left-0 z-10 bg-card px-3 py-2">
+              <th scope="col" className="sticky left-0 z-10 bg-background px-3 py-2">
                 {t("portfolio.matrix.project")}
               </th>
               <th scope="col" className="px-3 py-2">
@@ -264,7 +336,7 @@ function MatrixRow({ project }: { project: DashboardProject }) {
       data-testid={`devsecops-row-${project.project_id}`}
       data-level={project.maturity.level}
     >
-      <th scope="row" className="sticky left-0 z-10 bg-card px-3 py-2 text-left font-medium">
+      <th scope="row" className="sticky left-0 z-10 bg-background px-3 py-2 text-left font-normal">
         <Link
           to={`/projects/${project.project_id}?tab=devsecops`}
           className="hover:underline focus-visible:underline"

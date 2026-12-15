@@ -1419,7 +1419,9 @@
       "gate_change_aria": "Gate changed from {{base}} to {{target}}",
       "gate_pass": "Pass",
       "gate_fail": "Blocked",
-      "gate_none": "No gate"
+      "gate_none": "No gate",
+      "title": "Summary",
+      "subtitle": "Base value, then target value and the change."
     },
     "components": {
       "title": "Components",

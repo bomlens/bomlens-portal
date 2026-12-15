@@ -20,28 +20,16 @@ import { useDevSecOpsDashboard } from "./api";
 import { CheckMatrix } from "./CheckMatrix";
 import { DevSecOpsLayout } from "./DevSecOpsLayout";
 import { LoadError } from "./LoadError";
-import {
-  EvidenceSummary,
-  MaturityDistribution,
-  RecentFailures,
-  SummaryCards,
-} from "./PortfolioPanels";
-import type { FailureWindow } from "./vocabulary";
+import { EvidenceSummary, MaturityDistribution, RecentFailures } from "./PortfolioPanels";
+import type { FailureWindow, MaturityFilter } from "./vocabulary";
 
 function Loading() {
   return (
     <div className="space-y-4" aria-busy="true" data-testid="devsecops-page-loading">
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {[0, 1, 2, 3].map((index) => (
-          <Skeleton key={index} className="h-24" />
-        ))}
-      </div>
+      <Skeleton className="h-28 w-full" />
       <Skeleton className="h-72 w-full" />
-      <div className="grid gap-3 lg:grid-cols-3">
-        {[0, 1, 2].map((index) => (
-          <Skeleton key={index} className="h-48" />
-        ))}
-      </div>
+      <Skeleton className="h-40 w-full" />
+      <Skeleton className="h-40 w-full" />
     </div>
   );
 }
@@ -50,6 +38,7 @@ export function DevSecOpsPage() {
   const { t } = useTranslation("devsecops");
   useDocumentTitle(t("portfolio.title"));
   const [days, setDays] = useState<FailureWindow>(7);
+  const [level, setLevel] = useState<MaturityFilter>("all");
   const query = useDevSecOpsDashboard(days);
   const dashboard = query.data;
 
@@ -87,7 +76,6 @@ export function DevSecOpsPage() {
     const nothingReceived = counts.covered + counts.stale + counts.failed === 0;
     body = (
       <>
-        <SummaryCards dashboard={dashboard} />
         {nothingReceived ? (
           <Notice data-testid="devsecops-page-no-runs">
             {t("portfolio.no_runs")}
@@ -105,15 +93,16 @@ export function DevSecOpsPage() {
             })}
           </Notice>
         ) : null}
+        <MaturityDistribution dashboard={dashboard} level={level} onLevelChange={setLevel} />
         <CheckMatrix
           teams={dashboard.teams}
           appliedWindowDays={dashboard.applied_window_days}
+          totals={dashboard.totals}
+          level={level}
+          onLevelChange={setLevel}
         />
-        <div className="grid gap-3 lg:grid-cols-3">
-          <MaturityDistribution dashboard={dashboard} />
-          <RecentFailures dashboard={dashboard} days={days} onDaysChange={setDays} />
-          <EvidenceSummary evidence={dashboard.evidence} />
-        </div>
+        <RecentFailures dashboard={dashboard} days={days} onDaysChange={setDays} />
+        <EvidenceSummary evidence={dashboard.evidence} />
       </>
     );
   }

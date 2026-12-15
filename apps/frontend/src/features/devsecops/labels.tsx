@@ -1,16 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 BomLens Portal contributors
-import {
-  CheckCircleIcon,
-  IssueOpenedIcon,
-  OrganizationIcon,
-  XCircleIcon,
-  type Icon,
-} from "@primer/octicons-react";
 import { useTranslation } from "react-i18next";
 
 import { StatusPill, type StatusPillTone } from "@/components/primer/status-pill";
 
+import { EVIDENCE_ICON } from "./stateIcons";
 import type { EvidenceState, FailureReason } from "./vocabulary";
 
 const EVIDENCE_TONE: Record<EvidenceState, StatusPillTone> = {
@@ -18,17 +12,6 @@ const EVIDENCE_TONE: Record<EvidenceState, StatusPillTone> = {
   partial: "warning",
   none: "neutral",
   out_of_scope: "neutral",
-};
-
-/**
- * Evidence states are records, not verdicts, so no label says "met" or
- * "compliant". `none` and `out_of_scope` share a tone and differ by shape.
- */
-const EVIDENCE_ICON: Record<EvidenceState, Icon> = {
-  recorded: CheckCircleIcon,
-  partial: IssueOpenedIcon,
-  none: XCircleIcon,
-  out_of_scope: OrganizationIcon,
 };
 
 export function EvidenceStateLabel({ state }: { state: EvidenceState }) {

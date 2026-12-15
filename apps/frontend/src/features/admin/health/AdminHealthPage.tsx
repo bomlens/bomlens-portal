@@ -23,6 +23,7 @@ import { Alert, AlertDescription } from "@/components/primer/alert";
 import { Badge } from "@/components/primer/badge";
 import { Button } from "@/components/primer/Button";
 import { Skeleton } from "@/components/primer/Skeleton";
+import { SummaryBox } from "@/components/primer/SummaryBox";
 import {
   type HealthComponent,
   type HealthStatus,
@@ -193,23 +194,22 @@ export function AdminHealthPage() {
         ) : null}
 
         {/*
-          W6-#43e: Trivy DB lifecycle panel + Phase C/C2: CISA KEV feed
-          panel. Both sit above the probe grid so operators see the
-          vulnerability-data state next to the other infrastructure health
-          signals. Each panel owns its loading / error / empty state
-          internally. Side-by-side on wide screens, stacked below xl.
+          The vulnerability data the scans are matched against, one row per
+          feed (Trivy DB, CISA KEV, endoflife.date, malicious packages), above
+          the probe grid. Each row owns its loading, error and empty state.
         */}
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        <SummaryBox
+          title={t("admin.health.feeds.title")}
+          subtitle={t("admin.health.feeds.subtitle")}
+          data-testid="admin-health-feeds"
+        >
           <TrivyDBPanel />
           <KevFeedPanel />
           <EolPanel />
           <MaliciousPanel />
-          {isStaticDemo() ? (
-            <AnonymisationBacklogStaticDemo />
-          ) : (
-            <AnonymisationBacklogPanel />
-          )}
-        </div>
+        </SummaryBox>
+
+        {isStaticDemo() ? <AnonymisationBacklogStaticDemo /> : <AnonymisationBacklogPanel />}
 
         <div
           className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3"

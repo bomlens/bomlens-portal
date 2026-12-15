@@ -224,7 +224,7 @@ toolbar.
   any `developer` (or higher) can use it.
 - **Import VEX** — opens a dialog where you choose an OpenVEX or CycloneDX VEX
   JSON file and upload it. The format is auto-detected. After the import runs the
-  dialog shows a summary panel with three counts — **Matched** (findings a
+  dialog shows a summary with three counts on one line: **Matched** (findings a
   statement resolved to), **Applied** (findings whose status actually changed),
   and **Skipped** — plus a per-statement list of skip reasons for anything that
   did not apply (unknown CVE/component, illegal transition, already at target, …).

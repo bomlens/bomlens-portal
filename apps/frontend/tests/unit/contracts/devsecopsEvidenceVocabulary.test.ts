@@ -15,6 +15,7 @@ import {
   EVIDENCE_LINK_TAB,
   EVIDENCE_STATES,
   FAILURE_REASONS,
+  MATURITY_BUCKETS,
   OTHER_CHECK_CATEGORIES,
   OTHER_CHECKS,
   evidenceItemKey,
@@ -68,6 +69,25 @@ describe("DevSecOps dashboard and evidence vocabulary", () => {
     expect(sorted(OTHER_CHECK_CATEGORIES)).toEqual(literals(schema, "OtherCheckCategory"));
   });
 
+  it("splits the maturity buckets the way the dashboard service does", () => {
+    // services/devsecops_dashboard_service.py maturity_buckets(): level 1,
+    // then each catalog level, and a second bucket for a level that asks for
+    // a check that may be declared not applicable.
+    const maturity = JSON.parse(read("services/devsecops_maturity.json")) as {
+      levels: { level: number; requires: string[] }[];
+    };
+    const forbidden = new Set(
+      literals(read("models/security_check_vocab.py"), "NOT_APPLICABLE_FORBIDDEN_CHECK_TYPES"),
+    );
+    expect(forbidden.size).toBeGreaterThan(0);
+    const buckets = ["level_1"];
+    for (const entry of [...maturity.levels].sort((a, b) => a.level - b.level)) {
+      buckets.push(`level_${entry.level}`);
+      if (entry.requires.some((check) => !forbidden.has(check))) buckets.push(`level_${entry.level}_na`);
+    }
+    expect([...MATURITY_BUCKETS]).toEqual(buckets);
+  });
+
   it("lists the catalog's items in the catalog's order", () => {
     expect([...EVIDENCE_ITEM_IDS]).toEqual(CATALOG.items.map((item) => item.id));
   });
@@ -101,6 +121,9 @@ describe("DevSecOps dashboard and evidence vocabulary", () => {
     );
     expect(sorted(Object.keys(bundle.evidence.link))).toEqual(sorted(EVIDENCE_LINK_KINDS));
     expect(sorted(Object.keys(bundle.portfolio.failures.reason))).toEqual(sorted(FAILURE_REASONS));
+    for (const bucket of MATURITY_BUCKETS) {
+      expect((bundle.portfolio.distribution as Record<string, string>)[bucket], bucket).toBeTruthy();
+    }
     for (const category of OTHER_CHECK_CATEGORIES) {
       expect(bundle.evidence.other[category].title, category).toBeTruthy();
     }

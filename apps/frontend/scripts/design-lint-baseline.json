@@ -40,15 +40,6 @@
   "src/features/admin/components/RoleBadge.tsx": {
     "brand accent outside primary button, link, focus, logo, tab and checked control": 1
   },
-  "src/features/admin/health/EolPanel.tsx": {
-    "font weight other than 400 and 600": 4
-  },
-  "src/features/admin/health/KevFeedPanel.tsx": {
-    "font weight other than 400 and 600": 2
-  },
-  "src/features/admin/health/TrivyDBPanel.tsx": {
-    "font weight other than 400 and 600": 5
-  },
   "src/features/approvals/ApprovalsPage.tsx": {
     "font weight other than 400 and 600": 2
   },
@@ -68,25 +59,11 @@
   "src/features/dashboard/TrendsPanel.tsx": {
     "font weight other than 400 and 600": 2
   },
-  "src/features/devsecops/CheckMatrix.tsx": {
-    "brand accent outside primary button, link, focus, logo, tab and checked control": 1,
-    "font weight other than 400 and 600": 1
-  },
   "src/features/devsecops/DevSecOpsLayout.tsx": {
     "brand accent outside primary button, link, focus, logo, tab and checked control": 1
   },
-  "src/features/devsecops/EvidenceItems.tsx": {
-    "font weight other than 400 and 600": 3
-  },
-  "src/features/devsecops/PortfolioPanels.tsx": {
-    "brand accent outside primary button, link, focus, logo, tab and checked control": 3,
-    "font weight other than 400 and 600": 3
-  },
   "src/features/groups/components/GroupMembersPanel.tsx": {
     "font weight other than 400 and 600": 2
-  },
-  "src/features/groups/GroupDetailPage.tsx": {
-    "font weight other than 400 and 600": 1
   },
   "src/features/groups/GroupListPage.tsx": {
     "font weight other than 400 and 600": 4
@@ -130,10 +107,6 @@
   },
   "src/features/profile/UserProfilePage.tsx": {
     "font weight other than 400 and 600": 3
-  },
-  "src/features/projects/ComparePage.tsx": {
-    "font weight other than 400 and 600": 15,
-    "risk token as text colour (use the -foreground shade)": 4
   },
   "src/features/projects/components/ComplianceTab.tsx": {
     "font weight other than 400 and 600": 9
@@ -214,9 +187,6 @@
     "font weight other than 400 and 600": 2
   },
   "src/features/projects/components/UpgradeClusterList.tsx": {
-    "font weight other than 400 and 600": 2
-  },
-  "src/features/projects/components/VexImportDialog.tsx": {
     "font weight other than 400 and 600": 2
   },
   "src/features/projects/components/VulnerabilitiesTab.tsx": {

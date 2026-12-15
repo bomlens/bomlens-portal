@@ -506,6 +506,12 @@ An outlined pill with a 10 px shape, the word and an optional count in its own `
 
 One row above the table ([principle 12](#filter-bar-and-tables)): the search (`search`), the screen's dropdown filters (`filters`), and on the right the View menu and the export control (`exportAction`). Applied filters (`applied`) show below as removable chips, with "Clear all" when there are two or more; the chip row is absent when nothing is filtered. The View menu sets the row height and, when the table passes `columns`, toggles columns; required columns cannot be hidden.
 
+### Counter and counted filter chips {#counter-and-counted-filter-chips}
+
+`apps/frontend/src/components/primer/Counter.tsx` · `FilterChips.tsx`
+
+`Counter` is the small rounded count that replaces a number card: next to a word in a summary sentence, in a chip, beside a tab. The number is its own `tabular-nums` node and a zero is muted. `FilterChips` is a single-choice filter whose chips carry the count of rows each keeps (BomLens "All 2 · Fix available 2 · No fix yet 0"); choosing one filters the table under it. The chosen chip is neutral near-black, and a chip with a zero count is dimmed and cannot be chosen.
+
 ### Table density, fixed parts and row actions {#table-density-fixed-parts-and-row-actions}
 
 `apps/frontend/src/hooks/useTableDensity.ts` · `lib/tableDensity.ts` · `components/primer/TableFrame.tsx` · `RowActions.tsx`
@@ -532,6 +538,7 @@ Each BomLens part and the portal part that plays its role.
 | `ResultHeader.tsx` | `PageHeader` | `components/PageHeader.tsx` |
 | Components toolbar (search, filters, View, Export) | `FilterBar`, `ViewMenu` | `components/primer/FilterBar.tsx`, `components/primer/ViewMenu.tsx` |
 | `ui/filter-chip.tsx` (applied filters) | `AppliedFilterChips` | `components/primer/AppliedFilterChips.tsx` |
+| Vulnerabilities filter strip with counts | `FilterChips` with `Counter` | `components/primer/FilterChips.tsx`, `components/primer/Counter.tsx` |
 | `lib/tableDensity.ts`, `ui/density-toggle.tsx` | `lib/tableDensity.ts`, `useTableDensity`, View menu | `hooks/useTableDensity.ts` |
 | `components-table.css` (sticky head, first column) | `.table-sticky-head`, `.table-sticky-first`, `TableFrame` | `src/index.css`, `components/primer/TableFrame.tsx` |
 | Row actions on hover | `RowActions` | `components/primer/RowActions.tsx` |

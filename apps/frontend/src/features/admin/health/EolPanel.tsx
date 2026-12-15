@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 BomLens Portal contributors
 /**
- * EolPanel — admin/health endoflife.date snapshot status panel (Phase M).
+ * EolPanel: the endoflife.date snapshot row of the "Data feeds" box on
+ * admin/health (Phase M).
  *
- * Structural mirror of {@link KevFeedPanel}: a Card with a status badge, a
- * 4-KPI grid (Snapshot date / EOL-flagged components / Stamped·cleared /
- * Next tick) and a mono footer (feed host + dataset origin). Panel-level
- * status precedence:
+ * Same shape as {@link KevFeedPanel}: a status badge, four figures (snapshot
+ * date, EOL-flagged components, stamped and cleared, next tick) and the
+ * dataset origin and refresh setting in mono under the title. Status
+ * precedence:
  *
  *   1. `enabled === false`         → muted "Disabled" badge (flagging off).
  *   2. snapshot older than 180 days → amber "Stale" badge — the staleness
@@ -14,12 +15,12 @@
  *      the snapshot only moves with releases, so an operator sitting on a
  *      half-year-old dataset should see it at a glance.
  *   3. `last_result === "skipped"` → amber badge + raw skip reason.
- *   4. otherwise                   → emerald "OK" badge — unlike the KEV
- *      panel there is no never-ran EmptyState: the vendored snapshot ships
- *      with every release, so the dataset side always has content and only
- *      the beat KPIs show dashes before the first tick.
+ *   4. otherwise                   → emerald "OK" badge. Unlike the KEV
+ *      row there is no never-ran state: the vendored snapshot ships with
+ *      every release, so the dataset side always has content and only the
+ *      beat figures show dashes before the first tick.
  *
- * e2e anchors: root `data-testid="eol-panel"` + `data-status`; each KPI tile
+ * e2e anchors: row `data-testid="eol-panel"` + `data-status`; each figure
  * carries `data-testid` + raw `data-value`.
  */
 import {
@@ -28,16 +29,14 @@ import {
   CheckCircleIcon,
   CircleSlashIcon,
   ShieldIcon,
-  SyncIcon,
 } from "@primer/octicons-react";
-import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Alert, AlertDescription } from "@/components/primer/alert";
 import { Badge } from "@/components/primer/badge";
-import { Skeleton } from "@/components/primer/Skeleton";
 import { type EolStatus } from "@/features/admin/health/api/adminEolHealthApi";
 import { useAdminEolHealth } from "@/features/admin/health/api/useAdminEolHealth";
+import { FeedFooter, FeedRow, FeedRowSkeleton } from "@/features/admin/health/FeedRow";
 import { adminErrorMessageKey } from "@/features/admin/lib/adminErrorMessage";
 import { formatAbsoluteDate, formatAbsoluteTime } from "@/lib/absoluteTime";
 import {
@@ -104,36 +103,6 @@ function formatStampedCleared(
   )}`;
 }
 
-interface KpiTileProps {
-  label: string;
-  value: string;
-  tooltip?: string;
-  testId: string;
-  dataValue?: string | number | null;
-  accent?: boolean;
-}
-
-function KpiTile({ label, value, tooltip, testId, dataValue, accent }: KpiTileProps) {
-  return (
-    <div
-      className={cn(
-        "rounded-md border bg-background p-3",
-        accent && "border-status-warning-border",
-      )}
-      data-testid={testId}
-      data-value={dataValue ?? undefined}
-    >
-      <p className="text-xs font-medium text-muted-foreground">{label}</p>
-      <p
-        className="mt-1 truncate text-sm font-semibold text-foreground"
-        title={tooltip}
-      >
-        {value}
-      </p>
-    </div>
-  );
-}
-
 interface EolPanelProps {
   /** Optional clock override for deterministic unit tests. */
   now?: number;
@@ -145,58 +114,29 @@ export function EolPanel({ now }: EolPanelProps = {}) {
   const locale = resolveLocale(i18n);
   const clock = now ?? Date.now();
 
-  const renderHeading = (badge?: ReactNode) => (
-    <div className="mb-3 flex items-center justify-between gap-2">
-      <h2 className="flex items-center gap-2 text-sm font-semibold">
-        <CalendarIcon size={16} className="text-muted-foreground" />
-        {t("admin.eol.heading")}
-      </h2>
-      <div className="flex items-center gap-2">
-        {query.isFetching ? (
-          <SyncIcon size={12} className="animate-spin text-muted-foreground" data-testid="eol-fetching" />
-        ) : null}
-        {badge}
-      </div>
-    </div>
-  );
+  const common = {
+    icon: CalendarIcon,
+    title: t("admin.eol.heading"),
+    fetching: query.isFetching,
+    fetchingTestId: "eol-fetching",
+    "data-testid": "eol-panel",
+  };
 
   if (query.isLoading) {
     return (
-      <section
-        className="rounded-lg border bg-card p-4 shadow-sm"
-        data-testid="eol-panel"
-        aria-busy
-      >
-        {renderHeading()}
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <div
-              key={`eol-skeleton-${i}`}
-              className="rounded-md border bg-background p-3"
-              data-testid="eol-skeleton"
-            >
-              <Skeleton className="mb-2 h-3 w-1/2" />
-              <Skeleton className="h-4 w-3/4" />
-            </div>
-          ))}
-        </div>
-      </section>
+      <FeedRow {...common} busy>
+        <FeedRowSkeleton testId="eol-skeleton" />
+      </FeedRow>
     );
   }
 
   if (query.isError) {
     return (
-      <section
-        className="rounded-lg border bg-card p-4 shadow-sm"
-        data-testid="eol-panel"
-      >
-        {renderHeading()}
+      <FeedRow {...common}>
         <Alert variant="destructive" data-testid="eol-error">
-          <AlertDescription>
-            {t(adminErrorMessageKey(query.error))}
-          </AlertDescription>
+          <AlertDescription>{t(adminErrorMessageKey(query.error))}</AlertDescription>
         </Alert>
-      </section>
+      </FeedRow>
     );
   }
 
@@ -218,120 +158,95 @@ export function EolPanel({ now }: EolPanelProps = {}) {
 
   const visuals = statusVisuals(status);
   const StatusIcon = visuals.icon;
-  const badge = (
-    <Badge
-      variant="outline"
-      className={cn("gap-1 text-xs", visuals.badge)}
-      data-testid="eol-status-badge"
-      data-status={status}
-    >
-      <StatusIcon className="h-3 w-3" aria-hidden />
-      {t(`admin.eol.status.${status}`)}
-    </Badge>
-  );
 
   return (
-    <section
-      className="rounded-lg border bg-card p-4 shadow-sm"
-      data-testid="eol-panel"
-      data-status={status}
-    >
-      {renderHeading(badge)}
-
-      {status === "stale" ? (
-        <p
-          className="mb-3 flex items-center gap-1.5 text-xs text-status-warning-foreground"
-          data-testid="eol-stale-note"
+    <FeedRow
+      {...common}
+      status={status}
+      badge={
+        <Badge
+          variant="outline"
+          className={cn("gap-1 text-xs", visuals.badge)}
+          data-testid="eol-status-badge"
+          data-status={status}
         >
-          <AlertIcon size={12} className="shrink-0" />
-          {t("admin.eol.stale_note", { days: ageDays })}
-        </p>
-      ) : null}
-      {status === "skipped" && data.skipped_reason ? (
-        <p
-          className="mb-3 flex items-center gap-1.5 text-xs text-status-warning-foreground"
-          data-testid="eol-skipped-reason"
-        >
-          <AlertIcon size={12} className="shrink-0" />
-          {t("admin.eol.skipped_reason", { reason: data.skipped_reason })}
-        </p>
-      ) : null}
-
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <KpiTile
-          label={t("admin.eol.kpi.snapshot_date")}
+          <StatusIcon className="h-3 w-3" aria-hidden />
+          {t(`admin.eol.status.${status}`)}
+        </Badge>
+      }
+      notes={
+        <>
+          {status === "stale" ? (
+            <p
+              className="flex items-center gap-1.5 text-xs text-status-warning-foreground"
+              data-testid="eol-stale-note"
+            >
+              <AlertIcon size={12} className="shrink-0" />
+              {t("admin.eol.stale_note", { days: ageDays })}
+            </p>
+          ) : null}
+          {status === "skipped" && data.skipped_reason ? (
+            <p
+              className="flex items-center gap-1.5 text-xs text-status-warning-foreground"
+              data-testid="eol-skipped-reason"
+            >
+              <AlertIcon size={12} className="shrink-0" />
+              {t("admin.eol.skipped_reason", { reason: data.skipped_reason })}
+            </p>
+          ) : null}
+        </>
+      }
+      footer={
+        <FeedFooter testId="eol-footer">
+          <p>
+            <span className="font-sans">{t("admin.eol.footer.origin")}:</span>{" "}
+            {data.snapshot_origin ? t(`admin.eol.origin.${data.snapshot_origin}`) : DASH}
+            {" · "}
+            <span className="font-sans">{t("admin.eol.footer.products")}:</span>{" "}
+            {formatCount(data.product_count, locale)}
+          </p>
+          <p>
+            <span className="font-sans">{t("admin.eol.footer.refresh")}:</span>{" "}
+            {data.refresh_enabled
+              ? t("admin.eol.footer.refresh_on", { host: data.feed_host ?? DASH })
+              : t("admin.eol.footer.refresh_off")}
+          </p>
+        </FeedFooter>
+      }
+      metrics={[
+        {
+          label: t("admin.eol.kpi.snapshot_date"),
           // B3: was the raw `2026-08-14` the backend sends.
-          value={formatAbsoluteDate(data.snapshot_date, locale)}
-          tooltip={
-            ageDays != null
-              ? t("admin.eol.kpi.snapshot_age", { days: ageDays })
-              : undefined
-          }
-          testId="eol-kpi-snapshot-date"
-          dataValue={data.snapshot_date}
-          accent={isStale}
-        />
-        <KpiTile
-          label={t("admin.eol.kpi.flagged_total")}
-          value={formatCount(data.eol_flagged_total, locale)}
-          testId="eol-kpi-flagged-total"
-          dataValue={data.eol_flagged_total}
-        />
-        <KpiTile
-          label={t("admin.eol.kpi.stamped_cleared")}
-          value={formatStampedCleared(data.stamped, data.cleared, locale)}
-          testId="eol-kpi-stamped-cleared"
-          dataValue={
+          value: formatAbsoluteDate(data.snapshot_date, locale),
+          tooltip: ageDays != null ? t("admin.eol.kpi.snapshot_age", { days: ageDays }) : undefined,
+          testId: "eol-kpi-snapshot-date",
+          dataValue: data.snapshot_date,
+        },
+        {
+          label: t("admin.eol.kpi.flagged_total"),
+          value: formatCount(data.eol_flagged_total, locale),
+          testId: "eol-kpi-flagged-total",
+          dataValue: data.eol_flagged_total,
+        },
+        {
+          label: t("admin.eol.kpi.stamped_cleared"),
+          value: formatStampedCleared(data.stamped, data.cleared, locale),
+          testId: "eol-kpi-stamped-cleared",
+          dataValue:
             data.stamped == null && data.cleared == null
               ? null
-              : `${data.stamped ?? 0}/${data.cleared ?? 0}`
-          }
-        />
-        <KpiTile
-          label={t("admin.eol.kpi.next_refresh")}
-          value={
-            data.next_refresh_at
-              ? formatRelativeToNow(data.next_refresh_at, locale, now)
-              : DASH
-          }
-          // B3: was the raw ISO instant. Every absolute-time tooltip in the
-          // product now reads the same way and names its zone.
-          tooltip={
-            data.next_refresh_at
-              ? formatAbsoluteTime(data.next_refresh_at, locale)
-              : undefined
-          }
-          testId="eol-kpi-next-refresh"
-          dataValue={data.next_refresh_at}
-        />
-      </div>
-
-      <div
-        className="mt-3 flex flex-col gap-1 border-t pt-3 font-mono text-xs text-muted-foreground"
-        data-testid="eol-footer"
-      >
-        <p>
-          <span className="font-sans font-medium">
-            {t("admin.eol.footer.origin")}:
-          </span>{" "}
-          {data.snapshot_origin
-            ? t(`admin.eol.origin.${data.snapshot_origin}`)
-            : DASH}
-          {" · "}
-          <span className="font-sans font-medium">
-            {t("admin.eol.footer.products")}:
-          </span>{" "}
-          {formatCount(data.product_count, locale)}
-        </p>
-        <p>
-          <span className="font-sans font-medium">
-            {t("admin.eol.footer.refresh")}:
-          </span>{" "}
-          {data.refresh_enabled
-            ? t("admin.eol.footer.refresh_on", { host: data.feed_host ?? DASH })
-            : t("admin.eol.footer.refresh_off")}
-        </p>
-      </div>
-    </section>
+              : `${data.stamped ?? 0}/${data.cleared ?? 0}`,
+        },
+        {
+          label: t("admin.eol.kpi.next_refresh"),
+          value: data.next_refresh_at ? formatRelativeToNow(data.next_refresh_at, locale, now) : DASH,
+          // B3: every absolute-time tooltip in the product reads the same
+          // way and names its zone.
+          tooltip: data.next_refresh_at ? formatAbsoluteTime(data.next_refresh_at, locale) : undefined,
+          testId: "eol-kpi-next-refresh",
+          dataValue: data.next_refresh_at,
+        },
+      ]}
+    />
   );
 }

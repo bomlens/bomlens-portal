@@ -276,6 +276,39 @@ describe("ComparePage", () => {
     expect(comps.textContent).toContain("88");
   });
 
+  it("draws the summary as rows of one box, with no number cards", async () => {
+    mockedDiff.mockResolvedValue(diff());
+    renderCompare(COMPARE_PATH);
+    const box = await screen.findByRole("region", { name: "Summary" });
+    expect(box).toHaveAttribute("data-testid", "compare-summary");
+    const rows = within(screen.getByTestId("compare-summary-rows"))
+      .getAllByRole("listitem")
+      .map((row) => row.getAttribute("data-testid"));
+    expect(rows).toEqual([
+      "compare-summary-risk",
+      "compare-summary-severity",
+      "compare-summary-gate",
+      "compare-summary-components",
+    ]);
+    // Numbers are tabular, and the severity words carry their shapes.
+    expect(screen.getByTestId("compare-risk-delta").className).toContain("tabular-nums");
+    expect(
+      within(screen.getByTestId("compare-severity-critical")).getByText("Critical"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId("compare-severity-critical").querySelector("[data-marker='diamond']"),
+    ).not.toBeNull();
+  });
+
+  it("tints a worse change as a warning, not as red", async () => {
+    mockedDiff.mockResolvedValue(diff());
+    renderCompare(COMPARE_PATH);
+    const direction = await screen.findByTestId("compare-risk-delta-direction");
+    expect(direction).toHaveAttribute("aria-label", "Increased by 60");
+    expect(direction.className).toContain("text-status-warning-foreground");
+    expect(direction.className).not.toMatch(/risk-critical/);
+  });
+
   it("renders component added / removed / changed groups from the diff", async () => {
     mockedDiff.mockResolvedValue(diff());
     renderCompare(COMPARE_PATH);

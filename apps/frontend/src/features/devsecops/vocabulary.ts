@@ -14,6 +14,8 @@
  */
 import type { CheckType } from "@/features/projects/devsecops/vocabulary";
 
+import type { DashboardProject } from "./api";
+
 export const APPLICABILITY_STATES = [
   "covered",
   "stale",
@@ -101,3 +103,17 @@ export const EVIDENCE_LINK_TAB: Record<EvidenceLinkKind, string | null> = {
 /** The `days` the failure list offers; the API accepts 1 to 30. */
 export const FAILURE_WINDOWS = [7, 30] as const;
 export type FailureWindow = (typeof FAILURE_WINDOWS)[number];
+
+/**
+ * The maturity buckets the distribution counts, and the level filter's
+ * values: level 3 is split by whether a check in it was declared not
+ * applicable, the same split the API makes.
+ */
+export const MATURITY_BUCKETS = ["level_1", "level_2", "level_3", "level_3_na"] as const;
+export type MaturityBucketKey = (typeof MATURITY_BUCKETS)[number];
+export type MaturityFilter = "all" | MaturityBucketKey;
+
+export function projectBucket(maturity: DashboardProject["maturity"]): MaturityBucketKey {
+  if (maturity.level < 3) return maturity.level === 1 ? "level_1" : "level_2";
+  return maturity.not_applicable_in_level.length > 0 ? "level_3_na" : "level_3";
+}

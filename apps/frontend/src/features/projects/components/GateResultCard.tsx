@@ -10,6 +10,7 @@ import { Trans, useTranslation } from "react-i18next";
 
 import { Alert, AlertDescription } from "@/components/primer/alert";
 import { Badge } from "@/components/primer/badge";
+import { Counter } from "@/components/primer/Counter";
 import {
   Card,
   CardContent,
@@ -21,7 +22,6 @@ import { Skeleton } from "@/components/primer/Skeleton";
 import { useGateResult } from "@/features/projects/api/useGateResult";
 import { projectErrorMessageKey } from "@/features/projects/lib/projectErrorMessage";
 import type { GateResultResponse } from "@/features/projects/api/projectDetailApi";
-import { cn } from "@/lib/utils";
 
 /**
  * GateResultCard — v2.1 UI gap #1.
@@ -216,14 +216,19 @@ export function GateResultCard({ projectId, scanId }: GateResultCardProps) {
               </p>
             ) : null}
 
-            <dl className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            {/* The counts the gate weighed, as one line of labels and
+                Counters (design-system principle 1); a note that explains an
+                axis instead of counting it takes a line of its own. */}
+            <dl
+              className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm"
+              data-testid="gate-metrics"
+            >
               {listedAsReason(data.critical_cve_count) ? null : (
                 <GateMetric
                   label={t("overview.gate_card.critical_cves", {
                     defaultValue: "Critical CVEs",
                   })}
                   value={data.critical_cve_count}
-                  emphasize={data.critical_cve_count > 0}
                   testid="gate-metric-critical"
                 />
               )}
@@ -233,7 +238,6 @@ export function GateResultCard({ projectId, scanId }: GateResultCardProps) {
                     defaultValue: "Forbidden licenses",
                   })}
                   value={data.forbidden_license_count}
-                  emphasize={data.forbidden_license_count > 0}
                   testid="gate-metric-forbidden"
                 />
               )}
@@ -243,7 +247,6 @@ export function GateResultCard({ projectId, scanId }: GateResultCardProps) {
                     defaultValue: "Known-malicious packages",
                   })}
                   value={data.malicious_component_count}
-                  emphasize
                   testid="gate-metric-malicious"
                 />
               ) : !data.malicious_scan_assessed ? (
@@ -268,7 +271,6 @@ export function GateResultCard({ projectId, scanId }: GateResultCardProps) {
                     threshold: data.epss_threshold,
                   })}
                   value={data.epss_gate_count}
-                  emphasize={data.epss_gate_count > 0}
                   testid="gate-metric-epss"
                 />
               ) : null}
@@ -312,7 +314,6 @@ export function GateResultCard({ projectId, scanId }: GateResultCardProps) {
                     defaultValue: "Known-exploited (KEV)",
                   })}
                   value={data.kev_gate_count ?? 0}
-                  emphasize={(data.kev_gate_count ?? 0) > 0}
                   testid="gate-metric-kev"
                 />
               ) : null}
@@ -351,7 +352,6 @@ export function GateResultCard({ projectId, scanId }: GateResultCardProps) {
                     defaultValue: "Past end of life",
                   })}
                   value={data.eol_gate_count ?? 0}
-                  emphasize={(data.eol_gate_count ?? 0) > 0}
                   testid="gate-metric-eol"
                 />
               ) : null}
@@ -410,7 +410,7 @@ export function GateResultCard({ projectId, scanId }: GateResultCardProps) {
  * contributes one ICU-pluralized clause (so KO renders Korean and EN renders
  * English). When no count is positive (e.g. a forward-compat fail reason the
  * frontend doesn't model yet) we fall back to a generic localized message and
- * still surface the metric grid below.
+ * still surface the counts line below.
  */
 function GateFailReason({ data }: { data: GateResultResponse }) {
   const { t } = useTranslation("project_detail");
@@ -503,7 +503,6 @@ function GateFailReason({ data }: { data: GateResultResponse }) {
 interface GateMetricProps {
   label: string;
   value: number;
-  emphasize: boolean;
   testid: string;
 }
 
@@ -525,7 +524,7 @@ function GateNote({
 }) {
   return (
     <div
-      className="text-xs text-muted-foreground"
+      className="w-full text-xs text-muted-foreground"
       data-testid={testid}
       data-outcome={outcome}
     >
@@ -535,21 +534,12 @@ function GateNote({
   );
 }
 
-function GateMetric({ label, value, emphasize, testid }: GateMetricProps) {
+function GateMetric({ label, value, testid }: GateMetricProps) {
   return (
-    <div
-      className="rounded-md border bg-muted/40 px-3 py-2"
-      data-testid={testid}
-      data-value={value}
-    >
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd
-        className={cn(
-          "mt-0.5 font-mono text-lg font-semibold tabular-nums",
-          emphasize ? "text-risk-critical-foreground" : "text-foreground",
-        )}
-      >
-        {value}
+    <div className="inline-flex items-center gap-1.5" data-testid={testid} data-value={value}>
+      <dt>{label}</dt>
+      <dd>
+        <Counter count={value} />
       </dd>
     </div>
   );

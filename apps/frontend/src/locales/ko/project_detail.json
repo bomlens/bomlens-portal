@@ -1419,7 +1419,9 @@
       "gate_change_aria": "게이트가 {{base}}에서 {{target}}(으)로 변경됨",
       "gate_pass": "통과",
       "gate_fail": "차단",
-      "gate_none": "게이트 없음"
+      "gate_none": "게이트 없음",
+      "title": "요약",
+      "subtitle": "기준 값 다음에 대상 값과 변화량을 보여 줍니다."
     },
     "components": {
       "title": "컴포넌트",
