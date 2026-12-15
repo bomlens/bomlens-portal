@@ -109,6 +109,7 @@ from models import (
     Vulnerability,
     VulnerabilityFinding,
 )
+from services.sca_verdict import verdict_view
 from services.scan_resolution import latest_succeeded_scan_id
 
 log = structlog.get_logger("vex_export.service")
@@ -214,12 +215,20 @@ async def _load_findings(
     fields it needs without re-querying. Deterministic order — by CVE external
     id then purl then finding id — gives the byte-stable layout the module
     docstring promises (BUG-006-style).
+
+    The verdict (status and free-text justification) comes from the verdict
+    accessor in ``scan_pinned`` mode (stage 2b, unit 2b-07): the snapshot
+    row's own columns until the pair is cut over, then the person's verdict
+    on the linked finding identity. The lifecycle's automatic resolution is
+    never read, so a version bump on the default branch does not turn an
+    exported scan's open finding into ``fixed``.
     """
+    verdict = verdict_view("scan_pinned")
     stmt = (
         select(
             VulnerabilityFinding.id.label("finding_id"),
-            VulnerabilityFinding.status.label("status"),
-            VulnerabilityFinding.analysis_justification.label("justification"),
+            verdict.c.status.label("status"),
+            verdict.c.analysis_justification.label("justification"),
             Vulnerability.external_id.label("cve_id"),
             Vulnerability.source.label("source"),
             ComponentVersion.purl_with_version.label("purl"),
@@ -227,6 +236,7 @@ async def _load_findings(
             ComponentVersion.version.label("component_version"),
         )
         .select_from(VulnerabilityFinding)
+        .join(verdict, verdict.c.vulnerability_finding_id == VulnerabilityFinding.id)
         .join(Vulnerability, Vulnerability.id == VulnerabilityFinding.vulnerability_id)
         .join(
             ComponentVersion,

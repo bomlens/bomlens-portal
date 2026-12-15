@@ -668,8 +668,10 @@ that names the table), so `Scan.status` and `SecurityFinding.status` are not
 hits. A read in an unlisted module fails with the module, line and column. A
 listed module with no read left fails as stale. The `active_exception_id` flag
 is checked against the code, because the PR gate starting to read it changes
-the threat model. The read modes must equal the accessor's
-`SITE_READ_MODES` table, and a PR gate path module must read `scan_pinned`.
+the threat model. The accessor's `SITE_READ_MODES` table must equal the
+read modes on the list, plus, for each module that has moved (it reads
+through the view and has left the list), the modes of its view calls. A PR
+gate path module must read `scan_pinned`.
 
 The read scan also follows `__table__.c["column"]`, `getattr` with a literal
 column name, and SQL given to `literal_column()` or `exec_driver_sql()`.
@@ -697,7 +699,10 @@ made by a helper in another module are not seen.
 
 When the test fails on your change, add the module with its reason, flags,
 unit and read modes, or route the read through a module already listed. When
-it reports a stale entry, delete the entry. The guarded column set must equal
+it reports a stale entry, delete the entry. A 2b unit that moves a site onto
+the view deletes its entry the same way and keeps its row in
+`SITE_READ_MODES`, which the test then holds to the module's view calls. The
+guarded column set must equal
 `_TRIAGE_FIELDS` without `analysis_response`, plus `_ASSIGNMENT_FIELDS`, the
 four ticket check columns and `first_detected_at`, so a new verdict or
 assignment column fails the test until the accessor moves it as well.
