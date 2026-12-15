@@ -116,3 +116,48 @@ def test_the_reader_compares_the_expiry_date() -> None:
     source = (BACKEND / "services/security_finding_read_service.py").read_text(encoding="utf-8")
     names = {node.name for node in ast.walk(ast.parse(source)) if isinstance(node, ast.FunctionDef)}
     assert {"_in_force", "_excepted_now"} <= names
+
+
+#: Modules allowed for one use only: the function that may touch the column.
+ALLOWED_FUNCTIONS: dict[str, str] = {
+    "services/sca_identity_backfill.py": "_anchored_condition",
+}
+
+
+def _touching_functions(tree: ast.AST) -> set[str]:
+    """The top-level functions that touch the column (``<module>`` outside)."""
+    found: set[str] = set()
+    owners: dict[int, str] = {}
+    for node in getattr(tree, "body", []):
+        name = node.name if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) else "<module>"
+        for inner in ast.walk(node):
+            owners[id(inner)] = name
+    docstrings = _docstring_ids(tree)
+    for node in ast.walk(tree):
+        hit = (
+            (isinstance(node, ast.Attribute) and node.attr == COLUMN)
+            or (isinstance(node, ast.keyword) and node.arg == COLUMN)
+            or (
+                isinstance(node, ast.Constant)
+                and node.value == COLUMN
+                and id(node) not in docstrings
+            )
+        )
+        if hit:
+            found.add(owners.get(id(node), "<module>"))
+    return found
+
+
+def test_the_recompute_touches_the_column_in_one_function_only() -> None:
+    for rel, function in ALLOWED_FUNCTIONS.items():
+        tree = ast.parse((BACKEND / rel).read_text(encoding="utf-8"))
+        assert _touching_functions(tree) == {function}, rel
+
+
+def test_the_function_finder_names_the_function() -> None:
+    tree = ast.parse(
+        "def a(F):\n    return F.active_exception_id\n\n"
+        "def b(F):\n    return F.other\n\n"
+        "X = dict(active_exception_id=1)\n"
+    )
+    assert _touching_functions(tree) == {"a", "<module>"}

@@ -23,7 +23,7 @@ import itertools
 import json
 import re
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import pytest
 
@@ -34,7 +34,9 @@ from integrations.sarif.fingerprint import (
     normalize_purl_v1,
     portal_package_ref,
     purl_epoch,
+    scrub_purl_input,
 )
+from integrations.sarif.text import scrub_path_urls, scrub_urls
 from services.sca_identity_backfill import recomputed_upload_purl
 from tests.unit.integrations.sarif import _fixtures as fx
 
@@ -153,7 +155,8 @@ def test_a_credential_is_removed_before_the_part_is_encoded() -> None:
     parsed = normalize_purl(purl)
     assert parsed is not None
     assert "tok" not in parsed[0]
-    assert parsed[0] == "pkg:generic/tool@git+https:%2F%2Fh%2Fr.git"
+    # Read again as the path without the userinfo (see below).
+    assert parsed[0] == "pkg:generic/tool@git+https:/h/r.git"
 
 
 # ---------------------------------------------------------------------------
@@ -253,3 +256,99 @@ def test_no_raw_purl_leading_back_gives_nothing(raw_inputs: object) -> None:
 
 def test_no_stored_value_gives_nothing() -> None:
     assert recomputed_upload_purl(None, {"purl": _OPENSSL}) is None
+
+
+# ---------------------------------------------------------------------------
+# URL userinfo (security review of 2b-03)
+# ---------------------------------------------------------------------------
+
+#: Shapes no recorded fixture has (no recorded grype or Trivy output carries a
+#: purl with URL userinfo), written as a producer could: the userinfo "@" in
+#: the last segment, a URL across segments, and ``//`` that the path split
+#: collapses to ``/``.
+CREDENTIAL_PURLS = [
+    "pkg:generic/foo@git+https:%2F%2Fuser:tok@github.com%2Fa%2Fb.git",
+    "pkg:golang/https:/%2Fuser:tok@host/x@1",
+    "pkg:generic/https://user:tok@host/x@1",
+    "pkg:npm/a@git+https:%2F%2Fu:tok%40ss@h%2Fr.git?epoch=2",
+]
+
+
+def _no_credential(purl: str) -> None:
+    parsed = normalize_purl(purl)
+    assert parsed is not None, purl
+    canonical, namespace, name, version = parsed
+    decoded = unquote(canonical)
+    for part in (canonical, decoded, namespace, name, version):
+        assert "tok" not in part, (purl, parsed)
+    assert scrub_path_urls(decoded) == decoded
+    assert scrub_urls(decoded) == decoded
+
+
+@pytest.mark.parametrize("purl", CREDENTIAL_PURLS)
+def test_no_part_keeps_url_userinfo(purl: str) -> None:
+    _no_credential(purl)
+
+
+def test_the_decoded_parts_are_the_path_read_without_the_userinfo() -> None:
+    """Decided: a purl with userinfo is read again as its decoded path without
+    the userinfo, split at every "/". Odd parts, but no credential and the
+    same parts the kept raw purl gives."""
+    purl = "pkg:generic/foo@git+https:%2F%2Fuser:tok@github.com%2Fa%2Fb.git"
+    assert normalize_purl(purl) == (
+        "pkg:generic/foo@git+https:/github.com/a/b.git",
+        "foo@git+https:/github.com/a",
+        "b.git",
+        "",
+    )
+    assert normalize_purl(scrub_purl_input(purl)) == normalize_purl(purl)
+
+
+def _generated_credential_purls() -> list[str]:
+    schemes = ["https", "git+https", "ssh"]
+    slashes = ["//", "/", "%2F%2F", "/%2F", "%2F/"]
+    userinfo = ["user:tok", "tok", "u:tok%40ss"]
+    shapes = [
+        "pkg:generic/pkg@{s}:{sl}{u}@host%2Fr.git",
+        "pkg:generic/{s}:{sl}{u}@host/x@1",
+        "pkg:npm/%40scope/n@{s}:{sl}{u}@h",
+        "pkg:golang/{s}:{sl}{u}@host/a/b@v1?epoch=1",
+        "pkg:generic/ns/{s}%3A{sl}{u}%40host@1",
+    ]
+    return [
+        shape.format(s=s, sl=sl, u=u)
+        for shape in shapes
+        for s in schemes
+        for sl in slashes
+        for u in userinfo
+    ]
+
+
+def test_no_generated_purl_keeps_url_userinfo() -> None:
+    purls = _generated_credential_purls()
+    assert len(purls) == 225
+    for purl in purls:
+        if normalize_purl(purl) is not None:
+            _no_credential(purl)
+
+
+@pytest.mark.parametrize("purl", [*CREDENTIAL_PURLS, *_generated_credential_purls()[::7]])
+def test_a_kept_raw_purl_with_userinfo_reads_back_as_a_new_upload_would(purl: str) -> None:
+    """The upload stored rule 1 of the received purl and kept it without the
+    userinfo (``scrub_purl_input``). The recompute must give what a new upload
+    of the same purl gives, or the row splits at that upload."""
+    stored = normalize_purl_v1(purl)
+    expected = normalize_purl(purl)
+    if stored is None or expected is None:
+        return
+    raw = {"purl": scrub_purl_input(purl)}
+    assert recomputed_upload_purl(stored[0], raw) == expected[0]
+
+
+def test_the_kept_raw_purl_needs_the_tolerant_match() -> None:
+    """The case is real: reading the kept raw purl as rule 1 does not give
+    the stored value back."""
+    purl = CREDENTIAL_PURLS[0]
+    stored = normalize_purl_v1(purl)
+    kept = normalize_purl_v1(scrub_purl_input(purl))
+    assert stored is not None and kept is not None and stored[0] != kept[0]

@@ -68,6 +68,11 @@ _URL_USERINFO = re.compile(
 _URL_USERINFO_ANYWHERE = re.compile(
     r"(?<![A-Za-z0-9+.-])([A-Za-z][A-Za-z0-9+.-]{0,31}:/{2,}+)[^/?#\s]*@"
 )
+# The one-slash form anywhere: a path whose empty segments were dropped
+# (``https:/u:p@host``). The same limits as the one-slash branch above.
+_COLLAPSED_URL_USERINFO_ANYWHERE = re.compile(
+    r"(?<![A-Za-z0-9+.-])([A-Za-z][A-Za-z0-9+.-]{1,31}:/)(?!/)[^/?#\s]+@"
+)
 _FIRST_SEGMENT = re.compile(r"[^/?#]*+")
 #: ``name:tag@sha256:...`` is an image reference, not a credential.
 _DIGEST_PREFIXES = ("sha256:", "sha512:")
@@ -150,6 +155,14 @@ def scrub_urls(value: str) -> str:
     return _URL_USERINFO_ANYWHERE.sub(r"\1", value) if "@" in value else value
 
 
+def scrub_path_urls(value: str) -> str:
+    """:func:`scrub_urls`, and the userinfo of a URL whose ``//`` a path
+    split collapsed to ``/`` (a decoded purl path, unit 2b-03)."""
+    if "@" not in value:
+        return value
+    return _COLLAPSED_URL_USERINFO_ANYWHERE.sub(r"\1", scrub_urls(value))
+
+
 def strip_leading_userinfo(value: str, *, authority: bool) -> str:
     """Drop userinfo from the start of a URI or path.
 
@@ -177,6 +190,7 @@ __all__ = [
     "bound_identity",
     "clean_display",
     "clean_identity",
+    "scrub_path_urls",
     "scrub_urls",
     "strip_leading_userinfo",
     "strip_unsafe",

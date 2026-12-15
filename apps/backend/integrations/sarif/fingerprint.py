@@ -19,7 +19,13 @@ import json
 import re
 from urllib.parse import unquote
 
-from .text import MAX_IDENTITY_INPUT_CHARS, bound_identity, clean_identity, scrub_urls
+from .text import (
+    MAX_IDENTITY_INPUT_CHARS,
+    bound_identity,
+    clean_identity,
+    scrub_path_urls,
+    scrub_urls,
+)
 
 FINGERPRINT_VERSION = 1
 #: The rule a package finding's ``fingerprint_version`` column names (unit
@@ -166,7 +172,11 @@ def _encode(part: str, characters: str) -> str:
     return encoded
 
 
-def _normalize(purl: str, *, rule: int) -> tuple[str, str, str, str] | None:
+#: How many times a purl whose decoded path held a credential is read again.
+_MAX_SCRUB_PASSES = 4
+
+
+def _normalize(purl: str, *, rule: int, passes: int = 0) -> tuple[str, str, str, str] | None:
     # An over-long purl cannot be parsed safely: the digest that keeps it
     # distinct would land in a part that normalization drops.
     if len(purl) > MAX_IDENTITY_INPUT_CHARS:
@@ -175,10 +185,24 @@ def _normalize(purl: str, *, rule: int) -> tuple[str, str, str, str] | None:
     if value[:4].lower() != "pkg:":
         return None
     epoch = purl_epoch(value) if rule >= PACKAGE_FINGERPRINT_VERSION else None
-    path = value[4:].partition("#")[0].partition("?")[0].strip("/")
+    head, mark, rest = value[4:].partition("#")[0].partition("?")
+    path = head.strip("/")
     segments = [segment for segment in path.split("/") if segment]
     if len(segments) < 2:
         return None
+    if rule >= PACKAGE_FINGERPRINT_VERSION:
+        # A URL with userinfo can span segments and hold the "@" the name and
+        # version are split at, so it is looked for in the whole decoded path
+        # before anything is split (security review of 2b-03). When one is
+        # found, the path without it is read again as written, decoded: the
+        # same value ``scrub_purl_input`` keeps as the raw purl.
+        decoded = "/".join(unquote(segment) for segment in segments[1:])
+        scrubbed = scrub_path_urls(decoded)
+        if scrubbed != decoded:
+            if passes >= _MAX_SCRUB_PASSES:
+                return None
+            again = f"pkg:{segments[0]}/{scrubbed}" + (f"?{rest}" if mark else "")
+            return _normalize(again, rule=rule, passes=passes + 1)
     package_type = unquote(segments[0]).lower()
     # In an encoded purl the only literal "@" in the last segment separates the
     # version. A name may start with "@" when the producer did not encode it.
@@ -262,7 +286,8 @@ def scrub_purl_input(purl: str) -> str:
     """A raw purl without URL userinfo, including in encoded qualifiers."""
     head, separator, query = purl.partition("?")
     decoded_head = unquote(head)
-    scrubbed_head = scrub_urls(decoded_head)
+    # The one-slash form too: the normalization finds it there (2b-03).
+    scrubbed_head = scrub_path_urls(decoded_head)
     if scrubbed_head != decoded_head:
         head = clean_identity(scrubbed_head)
     if not separator:

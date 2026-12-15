@@ -24,8 +24,12 @@ pass finds nothing to do. No schema changes here (CLAUDE.md section 6).
    * A row only the portal has seen gets the identity its linked snapshot
      rows have now. One with no linked row keeps its fingerprint.
    * Rows that now share a fingerprint are merged (the merge rule below).
-   * A snapshot row whose identity is now another row is linked again, by
-     linking its scan again (:func:`services.sca_identity_link.link_scan_findings`).
+   * A snapshot row whose identity is now another existing row is pointed at
+     it, row by row, up to :data:`INLINE_RELINK_CAP` rows. A row whose
+     identity has no row yet (rule 1 merged two identities) needs the link's
+     upsert: its scan is linked again by the 2b-02 link task after the
+     commit, or by the beat itself up to :data:`RELINK_SCAN_CAP` scans. The
+     upload path never links a whole scan under its lock.
 
 2. Link backfill. Snapshot rows still unlinked (a link task that ran out of
    retries, rows from before unit 2b-02) are linked scan by scan through the
@@ -43,10 +47,20 @@ already at the fingerprint survives, else the earliest seen. Every other
 row is a portal-only row with nothing but observations: its snapshot rows
 are linked to the survivor, the survivor takes ``portal`` into
 ``observed_by``, the earlier ``first_seen_at`` and the later portal
-observation, and the row is deleted. Two anchored rows are never merged:
-the group is left as it is, counted as a conflict and reported by
-``--check`` (it cannot arise from rule 1 rows, because rule 2 only splits
-what rule 1 joined).
+observation, and the row is deleted.
+
+Two anchored rows are never merged (a conflict). Rule 1 rows can meet so:
+``pkg:rpm/rocky/bash@5.1?epoch=1`` and ``pkg:rpm/rocky/bash@1:5.1`` are two
+rows under rule 1 and one value under rule 2. Decided after the security
+review of 2b-03: the other groups of the pair are applied; the conflicting
+rows keep their fingerprints and are marked done with the rest, so the pair
+is not recomputed again and the conflict's audit row (event
+:data:`CONFLICT_EVENT`) and ERROR log line are written once. ``--check``
+counts a conflict as open while every row its audit row names still exists
+(:func:`open_conflicts`; an audit row removed by audit retention closes it).
+The next upload of such a package meets the row already at the rule 2 value,
+and the other row is no longer seen; what to do with that pair of rows is
+unit 2b-10a's.
 
 Audit: one ``update`` row per changed fingerprint and per merge, one
 ``delete`` row per merged-away row, up to :data:`AUDIT_ROWS_PER_PAIR` per
@@ -56,6 +70,7 @@ pair; a summary row per pair carries the counts and the rows left out.
 from __future__ import annotations
 
 import math
+import re
 import secrets
 import time
 import uuid
@@ -66,12 +81,12 @@ from datetime import datetime
 from typing import Any
 
 import structlog
-from sqlalchemy import column, delete, exists, func, or_, select, update
+from sqlalchemy import column, delete, event, exists, func, or_, select, update
 from sqlalchemy import values as sql_values
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
-from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
-from sqlalchemy.types import String
+from sqlalchemy.types import DateTime, String
 
 from core.db import sync_session_scope
 from integrations.sarif.fingerprint import (
@@ -83,8 +98,9 @@ from integrations.sarif.fingerprint import (
     normalize_purl_v1,
     package_fingerprint,
 )
-from integrations.sarif.text import bound_identity
+from integrations.sarif.text import bound_identity, scrub_path_urls
 from models import (
+    AuditLog,
     FindingException,
     Scan,
     SecurityCheckResult,
@@ -98,6 +114,7 @@ from services.sca_identity_link import (
     BUSY_SQLSTATES,
     PairLock,
     ScanIdentityLinkBusy,
+    _scan_scope,
     identities_of,
     link_scan_findings,
 )
@@ -112,9 +129,17 @@ SCAN_BATCH = 100
 #: How long the backfill waits for a pair's judgment lock before it leaves the
 #: pair or scan to the next pass.
 LOCK_TIMEOUT_SECONDS = 2
+#: Snapshot rows a recompute points at their new identity row itself; more
+#: than this and their scans go to the link task (security review of 2b-03).
+INLINE_RELINK_CAP = 5000
+#: Scans the beat links again in the pair's transaction; the rest go to the
+#: link task. The upload path links none itself.
+RELINK_SCAN_CAP = 20
 #: Per-change audit rows written for one pair; the summary row counts the rest.
 AUDIT_ROWS_PER_PAIR = 500
 AUDIT_REASON = "fingerprint_recompute"
+#: The ``event`` of the audit row a conflict leaves, which ``--check`` reads.
+CONFLICT_EVENT = "merge_conflict"
 
 #: Every FK into ``security_findings`` and what a merge does with it.
 #: ``tests/integration/test_sca_identity_backfill.py`` holds the union equal to
@@ -133,6 +158,7 @@ MERGE_BLOCKING_FOREIGN_KEYS: frozenset[str] = frozenset(
 
 F = SecurityFinding
 VF = VulnerabilityFinding
+_SLASHES = re.compile(r"/{2,}")
 
 
 # ---------------------------------------------------------------------------
@@ -153,8 +179,13 @@ class PairRecompute:
     no_raw_input: int = 0
     #: Groups of anchored rows left unmerged.
     conflicts: int = 0
-    #: Scans linked again because a snapshot row's identity moved.
+    #: Snapshot rows pointed at their new identity row in this transaction.
+    relinked_rows: int = 0
+    #: Scans whose rows need an identity row that does not exist yet, or more
+    #: rows than :data:`INLINE_RELINK_CAP`: linked again by the link task
+    #: after the commit (or, from the beat, here up to :data:`RELINK_SCAN_CAP`).
     relinked_scans: int = 0
+    deferred_scans: int = 0
     audit_rows_omitted: int = 0
 
     def as_dict(self) -> dict[str, int]:
@@ -169,7 +200,9 @@ class BackfillSummary:
     rows_merged: int = 0
     no_raw_input: int = 0
     conflicts: int = 0
+    relinked_rows: int = 0
     relinked_scans: int = 0
+    deferred_scans: int = 0
     scans_linked: int = 0
     rows_linked: int = 0
     #: Linked rows whose purl could not be read: identified by the ``ref``
@@ -192,6 +225,13 @@ class BackfillSummary:
 
 def _bounded(value: str) -> str:
     return bound_identity(value, PACKAGE_VALUE_MAX)
+
+
+def _collapsed(value: str) -> str:
+    """Compared without URL userinfo and with ``//`` read as ``/``. Rule 1
+    stored a one-slash URL's userinfo (``pkg:generic/https://u:p@h/x``), so
+    the stored side is scrubbed too, and the recompute replaces it."""
+    return _SLASHES.sub("/", scrub_path_urls(value))
 
 
 def recomputed_upload_purl(stored: str | None, raw_inputs: Any) -> str | None:
@@ -217,6 +257,14 @@ def recomputed_upload_purl(stored: str | None, raw_inputs: Any) -> str | None:
             by_v1.setdefault(parsed[0], candidate)
     for canonical, candidate in by_v1.items():
         if _bounded(canonical) == stored:
+            new = normalize_purl(candidate)
+            return _bounded(new[0]) if new is not None else None
+    # A raw purl that held URL userinfo is kept decoded without it
+    # (``scrub_purl_input``), so reading it again drops the empty segment of
+    # its ``//``; the stored value kept both slashes. Rule 2 reads the kept raw
+    # purl as it reads the received one (security review of 2b-03).
+    for canonical, candidate in by_v1.items():
+        if _collapsed(_bounded(canonical)) == _collapsed(stored):
             new = normalize_purl(candidate)
             return _bounded(new[0]) if new is not None else None
     if len(by_v1) > 1 and _bounded(",".join(sorted(by_v1))) == stored:
@@ -384,21 +432,28 @@ class _Audit:
         )
 
 
+_Link = tuple[uuid.UUID, uuid.UUID, uuid.UUID, str]
+
+
 def _choose_targets(
     session: Session, check_type: str, rows: list[_Row], result: PairRecompute
-) -> set[uuid.UUID]:
-    """Set each pending row's target. Returns the scans to link again.
+) -> dict[uuid.UUID, list[_Link]]:
+    """Set each pending row's target. Returns, per portal-seen pending row,
+    its snapshot rows as ``(scan, component version, vulnerability, the
+    fingerprint they have now)``.
 
     The snapshot rows of a rule 2 row were linked by the rule 2 link and are
     not read again."""
     portal_seen = [row for row in rows if row.pending and OBSERVED_BY_PORTAL in row.observed_by]
     links = _snapshot_links(session, [row.id for row in portal_seen])
     identities = identities_of(session, check_type, [(x[2], x[3], x[4]) for x in links])
-    by_finding: dict[uuid.UUID, list[tuple[uuid.UUID, str]]] = {}
+    by_finding: dict[uuid.UUID, list[_Link]] = {}
     for finding_id, scan_id, version_id, vulnerability_id, reported in links:
         identity = identities.get((version_id, vulnerability_id, reported))
         if identity is not None:
-            by_finding.setdefault(finding_id, []).append((scan_id, identity.fingerprint))
+            by_finding.setdefault(finding_id, []).append(
+                (scan_id, version_id, vulnerability_id, identity.fingerprint)
+            )
     portal_values = {
         identity.fingerprint: (identity.package_purl, identity.package_ref)
         for identity in identities.values()
@@ -420,7 +475,7 @@ def _choose_targets(
                 check_type, PACKAGE_KIND_PURL, purl, row.vulnerability_ref or ""
             )
             continue
-        seen = Counter(fingerprint for _, fingerprint in by_finding.get(row.id, []))
+        seen = Counter(link[3] for link in by_finding.get(row.id, []))
         if not seen:
             result.no_raw_input += 1
             continue
@@ -433,13 +488,42 @@ def _choose_targets(
         )
         row.target = target
         row.target_purl, row.target_ref = portal_values[target]
-    final = {row.id: row.target for row in rows}
-    relink: set[uuid.UUID] = set()
-    for finding_id, items in by_finding.items():
-        for scan_id, fingerprint in items:
-            if fingerprint != final.get(finding_id):
-                relink.add(scan_id)
-    return relink
+    return by_finding
+
+
+def _plan_groups(
+    rows: list[_Row],
+) -> tuple[list[tuple[_Row, _Row]], list[list[_Row]]]:
+    """The merges, and the groups of anchored rows that meet (conflicts).
+
+    A conflicting row keeps its fingerprint, which another row may be moving
+    to, so the grouping runs again until nothing changes; each round only
+    sends rows back to the unique fingerprints they hold."""
+    conflicts: dict[frozenset[uuid.UUID], list[_Row]] = {}
+    while True:
+        groups: dict[str, list[_Row]] = {}
+        for row in rows:
+            groups.setdefault(row.target, []).append(row)
+        merges: list[tuple[_Row, _Row]] = []
+        reset = False
+        for _target, group in sorted(groups.items()):
+            if len(group) == 1:
+                continue
+            survivor = _survivor(group)
+            if survivor is None:
+                conflicts.setdefault(frozenset(row.id for row in group), group)
+                for row in group:
+                    if row.target != row.fingerprint:
+                        row.target, row.target_purl, row.target_ref = (
+                            row.fingerprint,
+                            row.package_purl,
+                            row.package_ref,
+                        )
+                        reset = True
+                continue
+            merges.extend((survivor, loser) for loser in group if loser is not survivor)
+        if not reset:
+            return merges, list(conflicts.values())
 
 
 def _survivor(group: list[_Row]) -> _Row | None:
@@ -455,53 +539,86 @@ def _survivor(group: list[_Row]) -> _Row | None:
     return min(group, key=lambda row: (row.first_seen_at, str(row.id)))
 
 
-def _merge(session: Session, survivor: _Row, loser: _Row, audit: _Audit) -> None:
-    session.execute(
-        update(VF)
-        .where(VF.security_finding_id == loser.id)
-        .values(security_finding_id=survivor.id),
-        execution_options={"synchronize_session": False},
-    )
-    newer = loser.portal_last_seen_at is not None and (
-        survivor.portal_last_seen_at is None
-        or loser.portal_last_seen_at > survivor.portal_last_seen_at
-    )
-    observed = list(dict.fromkeys([*survivor.observed_by, *loser.observed_by]))
-    values: dict[str, Any] = {
-        "observed_by": observed,
-        "first_seen_at": min(survivor.first_seen_at, loser.first_seen_at),
-        "updated_at": func.now(),
-    }
-    if newer:
-        values["portal_last_seen_at"] = loser.portal_last_seen_at
-        values["portal_last_seen_scan_id"] = loser.portal_last_seen_scan_id
-    session.execute(
-        update(F).where(F.id == survivor.id).values(**values),
-        execution_options={"synchronize_session": False},
-    )
-    survivor.observed_by = observed
-    survivor.first_seen_at = values["first_seen_at"]
-    if newer:
-        survivor.portal_last_seen_at = loser.portal_last_seen_at
-        survivor.portal_last_seen_scan_id = loser.portal_last_seen_scan_id
-    session.execute(
-        delete(F).where(F.id == loser.id), execution_options={"synchronize_session": False}
-    )
-    audit.add(
-        "update",
-        survivor.id,
-        {"event": "merged", "merged_finding_id": loser.id, "fingerprint": survivor.target},
-    )
-    audit.add(
-        "delete",
-        loser.id,
-        {
-            "event": "merged_into",
-            "survivor_finding_id": survivor.id,
-            "previous_fingerprint": loser.fingerprint,
-            "observed_by": loser.observed_by,
-        },
-    )
+def _merge_all(session: Session, merges: list[tuple[_Row, _Row]], audit: _Audit) -> None:
+    """Fold each loser into its survivor, a batch of statements at a time."""
+    for survivor, loser in merges:
+        newer = loser.portal_last_seen_at is not None and (
+            survivor.portal_last_seen_at is None
+            or loser.portal_last_seen_at > survivor.portal_last_seen_at
+        )
+        survivor.observed_by = list(dict.fromkeys([*survivor.observed_by, *loser.observed_by]))
+        survivor.first_seen_at = min(survivor.first_seen_at, loser.first_seen_at)
+        if newer:
+            survivor.portal_last_seen_at = loser.portal_last_seen_at
+            survivor.portal_last_seen_scan_id = loser.portal_last_seen_scan_id
+        audit.add(
+            "update",
+            survivor.id,
+            {"event": "merged", "merged_finding_id": loser.id, "fingerprint": survivor.target},
+        )
+        audit.add(
+            "delete",
+            loser.id,
+            {
+                "event": "merged_into",
+                "survivor_finding_id": survivor.id,
+                "previous_fingerprint": loser.fingerprint,
+                "observed_by": loser.observed_by,
+            },
+        )
+    for start in range(0, len(merges), BATCH_SIZE):
+        batch = merges[start : start + BATCH_SIZE]
+        moved = sql_values(
+            column("loser_id", PG_UUID(as_uuid=True)),
+            column("survivor_id", PG_UUID(as_uuid=True)),
+            name="merged",
+        ).data([(loser.id, survivor.id) for survivor, loser in batch])
+        session.execute(
+            update(VF)
+            .where(VF.security_finding_id == moved.c.loser_id)
+            .values(security_finding_id=moved.c.survivor_id),
+            execution_options={"synchronize_session": False},
+        )
+    survivors = list({survivor.id: survivor for survivor, _ in merges}.values())
+    for start in range(0, len(survivors), BATCH_SIZE):
+        batch_rows = survivors[start : start + BATCH_SIZE]
+        kept = sql_values(
+            column("finding_id", PG_UUID(as_uuid=True)),
+            column("observed_by", ARRAY(String(16))),
+            column("first_seen_at", DateTime(timezone=True)),
+            column("portal_last_seen_at", DateTime(timezone=True)),
+            column("portal_last_seen_scan_id", PG_UUID(as_uuid=True)),
+            name="kept",
+        ).data(
+            [
+                (
+                    row.id,
+                    row.observed_by,
+                    row.first_seen_at,
+                    row.portal_last_seen_at,
+                    row.portal_last_seen_scan_id,
+                )
+                for row in batch_rows
+            ]
+        )
+        session.execute(
+            update(F)
+            .where(F.id == kept.c.finding_id)
+            .values(
+                observed_by=kept.c.observed_by,
+                first_seen_at=kept.c.first_seen_at,
+                portal_last_seen_at=kept.c.portal_last_seen_at,
+                portal_last_seen_scan_id=kept.c.portal_last_seen_scan_id,
+                updated_at=func.now(),
+            ),
+            execution_options={"synchronize_session": False},
+        )
+    losers = [loser.id for _, loser in merges]
+    for start in range(0, len(losers), BATCH_SIZE):
+        session.execute(
+            delete(F).where(F.id.in_(losers[start : start + BATCH_SIZE])),
+            execution_options={"synchronize_session": False},
+        )
 
 
 def _move(session: Session, rows: list[_Row], check_type: str, audit: _Audit) -> None:
@@ -570,7 +687,12 @@ def _move(session: Session, rows: list[_Row], check_type: str, audit: _Audit) ->
 
 
 def recompute_pair(
-    session: Session, project_id: uuid.UUID, check_type: str, audit_batch: Any
+    session: Session,
+    project_id: uuid.UUID,
+    check_type: str,
+    audit_batch: Any,
+    *,
+    link_scans_here: bool = True,
 ) -> PairRecompute:
     """Move the pair's rule 1 package rows to rule 2 (module docstring).
 
@@ -582,50 +704,34 @@ def recompute_pair(
         return result
     audit = _Audit(project_id, check_type, audit_batch)
     rows = _load(session, (F.project_id == project_id) & (F.check_type == check_type))
-    relink = _choose_targets(session, check_type, rows, result)
+    links = _choose_targets(session, check_type, rows, result)
+    merges, conflicts = _plan_groups(rows)
 
-    groups: dict[str, list[_Row]] = {}
-    for row in rows:
-        groups.setdefault(row.target, []).append(row)
-    merges: list[tuple[_Row, _Row]] = []
-    conflicts: list[list[_Row]] = []
-    for _target, group in sorted(groups.items()):
-        if len(group) == 1:
-            continue
-        survivor = _survivor(group)
-        if survivor is None:
-            conflicts.append(group)
-            continue
-        merges.extend((survivor, loser) for loser in group if loser is not survivor)
-    if conflicts:
-        # Anchored rows meeting (module docstring). Nothing of the pair is
-        # written: its rule 1 rows stay pending and ``--check`` reports it.
-        result.conflicts = len(conflicts)
-        for group in conflicts:
-            log.error(
-                "sca_identity_backfill.merge_conflict",
-                project_id=str(project_id),
-                check_type=check_type,
-                finding_ids=[str(row.id) for row in group],
-            )
-            audit.add(
-                "update",
-                group[0].id,
-                {"event": "merge_conflict", "finding_ids": [row.id for row in group]},
-            )
-        result.relinked_scans = 0
-        result.audit_rows_omitted = audit.omitted
-        return result
+    # Conflicts (module docstring): the rows keep their fingerprints and are
+    # marked done with the rest, so the pair is not recomputed again and the
+    # audit row and the log line are written once. ``--check`` counts them.
+    result.conflicts = len(conflicts)
+    for group in conflicts:
+        log.error(
+            "sca_identity_backfill.merge_conflict",
+            project_id=str(project_id),
+            check_type=check_type,
+            finding_ids=[str(row.id) for row in group],
+        )
+        audit.add(
+            "update",
+            sorted(row.id for row in group)[0],
+            {"event": CONFLICT_EVENT, "finding_ids": sorted(row.id for row in group)},
+        )
 
-    merged_away = {loser.id for _, loser in merges}
-    for survivor, loser in merges:
-        _merge(session, survivor, loser, audit)
+    merged_into = {loser.id: survivor for survivor, loser in merges}
+    _merge_all(session, merges, audit)
     result.merged = len(merges)
     result.changed = sum(
-        1 for row in rows if row.target != row.fingerprint or row.id in merged_away
+        1 for row in rows if row.target != row.fingerprint or row.id in merged_into
     )
     # Merged-away rows are gone, so the targets of the rows left are unique.
-    kept = [row for row in rows if row.id not in merged_away]
+    kept = [row for row in rows if row.id not in merged_into]
     _move(session, kept, check_type, audit)
     pending_ids = [row.id for row in kept if row.pending]
     for start in range(0, len(pending_ids), BATCH_SIZE):
@@ -635,12 +741,16 @@ def recompute_pair(
             .values(fingerprint_version=PACKAGE_FINGERPRINT_VERSION),
             execution_options={"synchronize_session": False},
         )
-    for scan_id in sorted(relink):
-        lock = PairLock(scan_id, project_id, check_type, "held")
-        link_scan_findings(
-            session, scan_uuid=scan_id, lock=lock, observed_at=_scan_time(session, scan_id)
-        )
-    result.relinked_scans = len(relink)
+    _relink(
+        session,
+        project_id=project_id,
+        check_type=check_type,
+        rows=rows,
+        merged_into=merged_into,
+        links=links,
+        result=result,
+        link_scans_here=link_scans_here,
+    )
     result.audit_rows_omitted = audit.omitted
     audit_batch.add(
         "update",
@@ -651,6 +761,94 @@ def recompute_pair(
     return result
 
 
+def _relink(
+    session: Session,
+    *,
+    project_id: uuid.UUID,
+    check_type: str,
+    rows: list[_Row],
+    merged_into: dict[uuid.UUID, _Row],
+    links: dict[uuid.UUID, list[_Link]],
+    result: PairRecompute,
+    link_scans_here: bool,
+) -> None:
+    """Point each snapshot row whose identity moved at its identity row.
+
+    Only the rows that changed are updated, by scan, component version and
+    vulnerability, never a whole scan under the lock. A row whose identity
+    has no row yet (an identity rule 1 merged splits) needs the link's
+    upsert: its scan is linked again by the link task after the commit, or
+    from the beat here, up to :data:`RELINK_SCAN_CAP` scans.
+    """
+    final = {row.id: (merged_into.get(row.id) or row).target for row in rows}
+    wanted: list[tuple[uuid.UUID, uuid.UUID, uuid.UUID, str]] = []
+    for finding_id, items in links.items():
+        for scan_id, version_id, vulnerability_id, fingerprint in items:
+            if fingerprint != final.get(finding_id):
+                wanted.append((scan_id, version_id, vulnerability_id, fingerprint))
+    if not wanted:
+        return
+    targets = {fingerprint for *_, fingerprint in wanted}
+    ids: dict[str, uuid.UUID] = {}
+    ordered = sorted(targets)
+    for start in range(0, len(ordered), BATCH_SIZE):
+        ids.update(
+            (fingerprint, finding_id)
+            for finding_id, fingerprint in session.execute(
+                select(F.id, F.fingerprint).where(
+                    F.project_id == project_id,
+                    F.check_type == check_type,
+                    F.fingerprint.in_(ordered[start : start + BATCH_SIZE]),
+                )
+            ).all()
+        )
+    direct = [item for item in wanted if item[3] in ids]
+    later = {item[0] for item in wanted if item[3] not in ids}
+    if len(direct) > INLINE_RELINK_CAP:
+        later |= {item[0] for item in direct}
+        direct = []
+    of_project = select(Scan.id).where(Scan.project_id == project_id)
+    for start in range(0, len(direct), BATCH_SIZE):
+        batch = [
+            (scan_id, version_id, vulnerability_id, ids[fingerprint])
+            for scan_id, version_id, vulnerability_id, fingerprint in direct[
+                start : start + BATCH_SIZE
+            ]
+        ]
+        pairs = sql_values(
+            column("scan_id", PG_UUID(as_uuid=True)),
+            column("version_id", PG_UUID(as_uuid=True)),
+            column("vulnerability_id", PG_UUID(as_uuid=True)),
+            column("finding_id", PG_UUID(as_uuid=True)),
+            name="relinked",
+        ).data(batch)
+        moved = session.execute(
+            update(VF)
+            .where(
+                VF.scan_id == pairs.c.scan_id,
+                VF.component_version_id == pairs.c.version_id,
+                VF.vulnerability_id == pairs.c.vulnerability_id,
+                # Only this project's scans, whatever the ids say.
+                VF.scan_id.in_(of_project),
+                VF.security_finding_id.is_distinct_from(pairs.c.finding_id),
+            )
+            .values(security_finding_id=pairs.c.finding_id),
+            execution_options={"synchronize_session": False},
+        )
+        result.relinked_rows += moved.rowcount or 0
+    for scan_id in sorted(later):
+        here = link_scans_here and result.relinked_scans < RELINK_SCAN_CAP
+        if here and _scan_scope(session, scan_id) == (project_id, check_type):
+            lock = PairLock(scan_id, project_id, check_type, "held")
+            link_scan_findings(
+                session, scan_uuid=scan_id, lock=lock, observed_at=_scan_time(session, scan_id)
+            )
+            result.relinked_scans += 1
+        else:
+            _link_after_commit(session, scan_id)
+            result.deferred_scans += 1
+
+
 def recompute_pair_if_pending(session: Session, project_id: uuid.UUID, check_type: str) -> None:
     """The upload ingest's call, under the lock it already holds: its pair
     moves to rule 2 before the upload writes rule 2 fingerprints."""
@@ -659,7 +857,9 @@ def recompute_pair_if_pending(session: Session, project_id: uuid.UUID, check_typ
     from services.security_finding_ingest import AuditBatch, team_of
 
     audit = AuditBatch(team_of(session, project_id))
-    outcome = recompute_pair(session, project_id, check_type, audit)
+    # Under an upload's lock: no scan is linked again here (the link task
+    # does it after the commit).
+    outcome = recompute_pair(session, project_id, check_type, audit, link_scans_here=False)
     audit.flush(session)
     log.info(
         "sca_identity_backfill.pair_recomputed",
@@ -668,6 +868,20 @@ def recompute_pair_if_pending(session: Session, project_id: uuid.UUID, check_typ
         trigger="upload",
         **outcome.as_dict(),
     )
+
+
+def _link_after_commit(session: Session, scan_id: uuid.UUID) -> None:
+    """The 2b-02 link task for ``scan_id`` once this transaction commits."""
+
+    def send(_session: Session) -> None:
+        try:
+            from tasks.sca_identity_link import enqueue_link
+
+            enqueue_link(scan_id)
+        except Exception:  # pragma: no cover - broker down
+            log.warning("sca_identity_backfill.enqueue_failed", scan_id=str(scan_id), exc_info=True)
+
+    event.listen(session, "after_commit", send, once=True)
 
 
 def _scan_time(session: Session, scan_id: uuid.UUID) -> datetime | None:
@@ -708,12 +922,57 @@ def unlinked_scans(
     return list(session.execute(statement).scalars())
 
 
+def open_conflicts(session: Session) -> int:
+    """Conflicts whose rows all still exist (module docstring)."""
+    rows = session.execute(
+        select(AuditLog.diff).where(
+            AuditLog.target_table == "security_findings",
+            AuditLog.diff["reason"].astext == AUDIT_REASON,
+            AuditLog.diff["event"].astext == CONFLICT_EVENT,
+        )
+    ).scalars()
+    groups = {frozenset(str(i) for i in (diff or {}).get("finding_ids") or []) for diff in rows}
+    groups.discard(frozenset())
+    if not groups:
+        return 0
+    named = sorted({uuid.UUID(i) for group in groups for i in group})
+    existing: set[str] = set()
+    for start in range(0, len(named), BATCH_SIZE):
+        existing.update(
+            str(i)
+            for i in session.execute(
+                select(F.id).where(F.id.in_(named[start : start + BATCH_SIZE]))
+            ).scalars()
+        )
+    return sum(1 for group in groups if group <= existing)
+
+
 def remaining(session: Session) -> dict[str, int]:
-    """What ``--check`` reports: pairs still under rule 1 and unlinked rows."""
+    """What ``--check`` reports: pairs still under rule 1, unlinked rows and
+    open conflicts."""
     unlinked = session.execute(
         select(func.count()).where(VF.security_finding_id.is_(None))
     ).scalar_one()
-    return {"pending_pairs": len(pending_pairs(session)), "unlinked_rows": int(unlinked)}
+    return {
+        "pending_pairs": len(pending_pairs(session)),
+        "unlinked_rows": int(unlinked),
+        "open_conflicts": open_conflicts(session),
+    }
+
+
+#: Passes in a row that found a pair's or a scan's lock busy, in this worker
+#: process (best effort: a restart or another worker starts again at 0).
+_BUSY_STREAKS: dict[tuple[Any, ...], int] = {}
+
+
+def _note_busy(key: tuple[Any, ...]) -> None:
+    streak = _BUSY_STREAKS[key] = _BUSY_STREAKS.get(key, 0) + 1
+    log.warning(
+        "sca_identity_backfill.busy",
+        subject=key[0],
+        subject_id=":".join(str(part) for part in key[1:]),
+        consecutive_busy=streak,
+    )
 
 
 def _is_busy(exc: BaseException) -> bool:
@@ -790,6 +1049,7 @@ def run_backfill(
         except Exception as exc:  # noqa: BLE001 - counted, the pass goes on
             if _is_busy(exc):
                 summary.busy += 1
+                _note_busy(("pair", project_id, check_type))
                 continue
             summary.failed += 1
             log.error(
@@ -799,13 +1059,16 @@ def run_backfill(
                 error_type=type(exc).__name__,
             )
             continue
+        _BUSY_STREAKS.pop(("pair", project_id, check_type), None)
         summary.pairs_recomputed += 1
         summary.rows_recomputed += outcome.rows
         summary.fingerprints_changed += outcome.changed
         summary.rows_merged += outcome.merged
         summary.no_raw_input += outcome.no_raw_input
         summary.conflicts += outcome.conflicts
+        summary.relinked_rows += outcome.relinked_rows
         summary.relinked_scans += outcome.relinked_scans
+        summary.deferred_scans += outcome.deferred_scans
         log.info(
             "sca_identity_backfill.pair_recomputed",
             project_id=str(project_id),
@@ -829,8 +1092,9 @@ def run_backfill(
             except reraise:
                 raise
             except Exception as exc:  # noqa: BLE001 - counted, the pass goes on
-                if _is_busy(exc) or (isinstance(exc, DBAPIError) and _is_busy(exc)):
+                if _is_busy(exc):
                     summary.busy += 1
+                    _note_busy(("scan", scan_id))
                     continue
                 summary.failed += 1
                 log.error(
@@ -839,6 +1103,7 @@ def run_backfill(
                     error_type=type(exc).__name__,
                 )
                 continue
+            _BUSY_STREAKS.pop(("scan", scan_id), None)
             summary.scans_linked += 1
             summary.rows_linked += linked
             summary.fallback_rows += fallback
@@ -849,9 +1114,13 @@ __all__ = [
     "AUDIT_REASON",
     "AUDIT_ROWS_PER_PAIR",
     "BackfillSummary",
+    "CONFLICT_EVENT",
+    "INLINE_RELINK_CAP",
+    "RELINK_SCAN_CAP",
     "MERGE_BLOCKING_FOREIGN_KEYS",
     "MERGE_MOVED_FOREIGN_KEYS",
     "PairRecompute",
+    "open_conflicts",
     "pair_pending",
     "pending_pairs",
     "recompute_pair",

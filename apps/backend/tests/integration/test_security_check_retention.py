@@ -619,3 +619,32 @@ def test_a_pass_skips_pairs_no_step_could_change_and_removes_the_same(
         assert after_selected[role] != before[role], role
     for role in ("portal", "young_upload"):
         assert after_selected[role] == before[role], role
+
+
+def test_a_failed_selection_visits_every_pair(
+    sync_session: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The selection only saves time: when its query fails the pass falls
+    back to every pair and still removes what it should."""
+    visited: list[tuple[uuid.UUID, str]] = []
+    real = retention._prune_check
+
+    def counting(project_id: uuid.UUID, check_type: str, *args: Any) -> None:
+        visited.append((project_id, check_type))
+        real(project_id, check_type, *args)
+
+    def broken(_budget: float) -> list[tuple[uuid.UUID, str]]:
+        raise RuntimeError("selection query failed")
+
+    monkeypatch.setattr(retention, "_prune_check", counting)
+    monkeypatch.setattr(retention, "_checks_with_work", broken)
+    world = _retention_world(sync_session)
+    before = _state(world)
+
+    summary = retention.run_retention(budget_seconds=300)
+
+    assert summary.selection_failed and summary.checks_skipped == 0
+    # The portal pair, which a selection skips, is visited.
+    assert (world["portal"], "container") in visited
+    assert _state(world)["old_failures"] != before["old_failures"]
+    assert _state(world)["portal"] == before["portal"]

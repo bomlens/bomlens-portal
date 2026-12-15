@@ -149,6 +149,8 @@ class Summary:
     #: Pairs visited, and pairs left alone because no step could change them.
     checks_visited: int = 0
     checks_skipped: int = 0
+    #: True when the selection failed and every pair was visited.
+    selection_failed: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         return dict(self.__dict__)
@@ -657,7 +659,15 @@ def run_retention(
         return time.monotonic() >= deadline
 
     summary.rejections_deleted = delete_old_rejections()
-    selected = _checks_with_work(budget_seconds)
+    try:
+        selected = _checks_with_work(budget_seconds)
+    except reraise:
+        raise
+    except Exception as exc:  # noqa: BLE001 - the selection only saves time
+        # Visiting every pair removes the same rows, only slower.
+        log.warning("security_check.retention.selection_failed", error_type=type(exc).__name__)
+        summary.selection_failed = True
+        selected = _checks()
     summary.checks_skipped = len(set(_checks()) - set(selected))
     for project_id, check_type in selected:
         if out_of_time():

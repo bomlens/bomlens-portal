@@ -392,46 +392,136 @@ def test_the_judged_upload_row_keeps_its_state_and_audit_history(
     assert len(history) > len(history_before)
 
 
-def test_two_anchored_rows_are_never_merged(
-    rule_1_world: tuple[World, uuid.UUID, uuid.UUID],
+def conflict_audits(session: Session, project_id: uuid.UUID) -> list[AuditLog]:
+    session.expire_all()
+    return list(
+        session.execute(
+            select(AuditLog).where(
+                AuditLog.diff["event"].astext == backfill.CONFLICT_EVENT,
+                AuditLog.diff["project_id"].astext == str(project_id),
+            )
+        ).scalars()
+    )
+
+
+def test_two_anchored_rows_are_never_merged_and_the_rest_moves(
+    rule_1_world: tuple[World, uuid.UUID, uuid.UUID], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A portal row with a verdict of its own: neither row may go, so the
-    pair is left as it was and reported."""
-    world, _, scan_id = rule_1_world
+    """A portal row with a verdict of its own meets the upload row: neither
+    may go. The pair's other group still merges, the conflicting rows keep
+    their fingerprints and are done, and the conflict is reported once."""
+    world, _, _ = rule_1_world
     portal_row = at(world.s, world.project.id, rule_2())
     upload_row = at(world.s, world.project.id, rule_1())
-    assert portal_row is not None and upload_row is not None
+    other_upload = at(world.s, world.project.id, rule_1("CVE-2025-15467"))
+    assert portal_row is not None and upload_row is not None and other_upload is not None
     world.s.execute(
         update(SecurityFinding)
         .where(SecurityFinding.id == portal_row.id)
         .values(verdict_status="not_affected", analysis_state="not_affected")
     )
     world.s.commit()
-    before = {i: f.fingerprint for i, f in findings(world.s, world.project.id).items()}
-    linked = links(world.s, scan_id)
+    from scripts.sca_identity_backfill import main
+
+    with sync_session_scope() as session:
+        open_before = backfill.open_conflicts(session)
 
     outcome = recompute(world.s, world.project.id)
 
-    assert (outcome.conflicts, outcome.merged, outcome.changed) == (1, 0, 0)
-    assert {i: f.fingerprint for i, f in findings(world.s, world.project.id).items()} == before
-    assert links(world.s, scan_id) == linked
-    assert backfill.pair_pending(world.s, world.project.id, "container")
-    conflict = [
-        r for r in audits(world.s, list(before)) if (r.diff or {}).get("event") == "merge_conflict"
-    ]
+    assert (outcome.conflicts, outcome.merged) == (1, 1)
+    # The conflicting rows keep their fingerprints.
+    assert at(world.s, world.project.id, rule_1()) is not None
+    kept = at(world.s, world.project.id, rule_2())
+    assert kept is not None and kept.id == portal_row.id
+    # The other group moved and merged.
+    moved = at(world.s, world.project.id, rule_2("CVE-2025-15467"))
+    assert moved is not None and moved.id == other_upload.id
+    assert moved.observed_by == ["sarif", "portal"]
+    # Done: nothing of the pair is pending any more.
+    assert not backfill.pair_pending(world.s, world.project.id, "container")
+    assert all(
+        f.fingerprint_version == PACKAGE_FINGERPRINT_VERSION
+        for f in findings(world.s, world.project.id).values()
+    )
+    conflict = conflict_audits(world.s, world.project.id)
     assert len(conflict) == 1
     assert set((conflict[0].diff or {})["finding_ids"]) == {str(portal_row.id), str(upload_row.id)}
-    from scripts.sca_identity_backfill import main
-
+    with sync_session_scope() as session:
+        assert backfill.open_conflicts(session) == open_before + 1
     assert main(["--check"]) == 1
-    # Leave no conflict behind for the other tests of the shared database.
+
+    # A second pass and a second upload recompute nothing and write no audit.
+    calls: list[Any] = []
+    real = backfill.recompute_pair
+
+    def counting(*args: Any, **kwargs: Any) -> Any:
+        calls.append(args)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(backfill, "recompute_pair", counting)
+    ids = [portal_row.id, upload_row.id, other_upload.id]
+
+    def recompute_audits() -> int:
+        return sum(
+            1 for r in audits(world.s, ids) if (r.diff or {}).get("reason") == backfill.AUDIT_REASON
+        )
+
+    audit_count = recompute_audits()
+    assert audit_count > 0
+    backfill.run_backfill()
+    upload_rocky(world.project.id)
+    assert [c for c in calls if c[1] == world.project.id] == []
+    assert len(conflict_audits(world.s, world.project.id)) == 1
+    assert recompute_audits() == audit_count
+    # The conflict closes when one of its rows goes.
     world.s.execute(
-        update(SecurityFinding)
-        .where(SecurityFinding.id == portal_row.id)
-        .values(verdict_status=None, analysis_state=None)
+        update(VulnerabilityFinding)
+        .where(VulnerabilityFinding.security_finding_id == portal_row.id)
+        .values(security_finding_id=None)
     )
+    world.s.execute(sa.delete(SecurityFinding).where(SecurityFinding.id == portal_row.id))
     world.s.commit()
-    assert recompute(world.s, world.project.id).merged == 2
+    with sync_session_scope() as session:
+        assert backfill.open_conflicts(session) == open_before
+
+
+def test_two_upload_rows_rule_1_kept_apart_are_a_conflict(world: World) -> None:
+    """``bash@5.1?epoch=1`` and ``bash@1:5.1`` are two rows under rule 1 and
+    one value under rule 2; both are upload rows, so neither goes."""
+    cve = "CVE-2026-0300"
+    rows = {}
+    for raw in ("pkg:rpm/rocky/bash@5.1?epoch=1", "pkg:rpm/rocky/bash@1:5.1"):
+        legacy = normalize_purl_v1(raw)
+        assert legacy is not None
+        finding = SecurityFinding(
+            project_id=world.project.id,
+            check_type="container",
+            fingerprint=package_fingerprint("container", "purl", legacy[0], cve),
+            fingerprint_version=1,
+            rule_id=f"{cve}-bash",
+            package_purl=legacy[0],
+            vulnerability_ref=cve,
+            raw_inputs={"purl": raw},
+            fingerprint_basis="package",
+            severity="high",
+            first_seen_at=sa.func.now(),
+            last_seen_at=sa.func.now(),
+        )
+        world.s.add(finding)
+        world.s.flush()
+        rows[raw] = (finding.id, finding.fingerprint)
+    world.s.commit()
+    assert len({fp for _, fp in rows.values()}) == 2
+
+    outcome = recompute(world.s, world.project.id)
+
+    assert (outcome.conflicts, outcome.merged) == (1, 0)
+    world.s.expire_all()
+    for finding_id, fingerprint in rows.values():
+        row = world.s.get(SecurityFinding, finding_id)
+        assert row is not None and row.fingerprint == fingerprint
+        assert row.fingerprint_version == PACKAGE_FINGERPRINT_VERSION
+    assert len(conflict_audits(world.s, world.project.id)) == 1
 
 
 def test_a_portal_only_row_with_nothing_but_observations_is_not_anchored(
@@ -507,14 +597,15 @@ def _slash_scan(world: World) -> tuple[uuid.UUID, dict[str, uuid.UUID]]:
     return scan_id, rows
 
 
-def test_portal_identities_rule_1_merged_split_again(world: World) -> None:
+def _rule_1_merged(world: World, *, keep_other: bool) -> tuple[uuid.UUID, dict[str, Any]]:
+    """The slash scan as the 2b-02 link stored it: both snapshot rows on one
+    identity in the rule 1 form. ``keep_other`` keeps the a%2Fb identity row
+    (linked to nothing), so the split has a row to point at."""
     scan_id, rows = _slash_scan(world)
     cve = "CVE-2026-0203"
     split = {purl: portal_package_fingerprint("sca", purl, cve) for purl in rows}
     assert len(set(split.values())) == 2
-    # What the 2b-02 link stored: both rows on one identity, the rule 1 form.
     merged_purl = "pkg:npm/a/b@1.0.0"
-    merged_fp = package_fingerprint("sca", "purl", merged_purl, cve)
     keep = at(world.s, world.project.id, split[merged_purl])
     other = at(world.s, world.project.id, split["pkg:npm/a%2Fb@1.0.0"])
     assert keep is not None and other is not None
@@ -523,26 +614,86 @@ def test_portal_identities_rule_1_merged_split_again(world: World) -> None:
         .where(VulnerabilityFinding.scan_id == scan_id)
         .values(security_finding_id=keep.id)
     )
-    world.s.execute(sa.delete(SecurityFinding).where(SecurityFinding.id == other.id))
+    if keep_other:
+        world.s.execute(
+            update(SecurityFinding)
+            .where(SecurityFinding.id == other.id)
+            .values(fingerprint_version=PACKAGE_FINGERPRINT_VERSION)
+        )
+    else:
+        world.s.execute(sa.delete(SecurityFinding).where(SecurityFinding.id == other.id))
+    # Rule 1 wrote a/b and a%2Fb@1.0.0 alike, and so does rule 2 for a/b.
     world.s.execute(
         update(SecurityFinding)
         .where(SecurityFinding.id == keep.id)
-        .values(fingerprint=merged_fp, fingerprint_version=1)
+        .values(fingerprint=package_fingerprint("sca", "purl", merged_purl, cve))
+        .values(fingerprint_version=1)
     )
     world.s.commit()
-    # The old form of a%2Fb@1.0.0 is the merged one: the case is real.
     legacy = normalize_purl_v1("pkg:npm/a%2Fb@1.0.0")
     assert legacy is not None and legacy[0] == merged_purl
+    return scan_id, {"rows": rows, "split": split, "keep": keep.id, "other": other.id}
+
+
+def _assert_split(world: World, scan_id: uuid.UUID, case: dict[str, Any]) -> None:
+    linked = links(world.s, scan_id)
+    for purl, snapshot_id in case["rows"].items():
+        identity = world.s.get(SecurityFinding, linked[snapshot_id])
+        assert identity is not None and identity.fingerprint == case["split"][purl], purl
+    assert linked[case["rows"]["pkg:npm/a/b@1.0.0"]] == case["keep"]
+
+
+def test_a_split_into_a_new_identity_is_linked_by_the_beat(world: World) -> None:
+    scan_id, case = _rule_1_merged(world, keep_other=False)
 
     outcome = recompute(world.s, world.project.id, "sca")
 
-    assert outcome.relinked_scans == 1 and outcome.conflicts == 0
-    linked = links(world.s, scan_id)
-    for purl, snapshot_id in rows.items():
-        identity = world.s.get(SecurityFinding, linked[snapshot_id])
-        assert identity is not None and identity.fingerprint == split[purl], purl
-    assert linked[rows[merged_purl]] == keep.id
-    assert linked[rows["pkg:npm/a%2Fb@1.0.0"]] != keep.id
+    assert (outcome.relinked_scans, outcome.deferred_scans, outcome.conflicts) == (1, 0, 0)
+    _assert_split(world, scan_id, case)
+
+
+def test_an_upload_never_links_a_scan_under_its_lock(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The upload path points changed rows only; a split that needs a new
+    identity row goes to the link task after the commit."""
+    from tasks import sca_identity_link as task_mod
+
+    scan_id, case = _rule_1_merged(world, keep_other=False)
+    sent: list[uuid.UUID] = []
+    monkeypatch.setattr(task_mod, "enqueue_link", sent.append)
+
+    def refused(*_a: Any, **_k: Any) -> Any:
+        raise AssertionError("a whole scan linked under the upload's lock")
+
+    monkeypatch.setattr(backfill, "link_scan_findings", refused)
+    acquire_judgment_lock(world.s, world.project.id, "sca")
+    audit = AuditBatch(None)
+    outcome = backfill.recompute_pair(
+        world.s, world.project.id, "sca", audit, link_scans_here=False
+    )
+    audit.flush(world.s)
+    assert sent == []  # only after the commit
+    world.s.commit()
+    assert (outcome.relinked_scans, outcome.deferred_scans) == (0, 1)
+    assert sent == [scan_id]
+    monkeypatch.undo()
+    task_mod.run_link(scan_id)
+    _assert_split(world, scan_id, case)
+
+
+def test_a_split_onto_an_existing_identity_moves_only_the_changed_row(world: World) -> None:
+    scan_id, case = _rule_1_merged(world, keep_other=True)
+    before = links(world.s, scan_id)
+
+    outcome = recompute(world.s, world.project.id, "sca")
+
+    assert (outcome.relinked_rows, outcome.relinked_scans, outcome.deferred_scans) == (1, 0, 0)
+    _assert_split(world, scan_id, case)
+    after = links(world.s, scan_id)
+    changed = {vf for vf in after if after[vf] != before[vf]}
+    assert changed == {case["rows"]["pkg:npm/a%2Fb@1.0.0"]}
+    assert after[case["rows"]["pkg:npm/a%2Fb@1.0.0"]] == case["other"]
 
 
 # ---------------------------------------------------------------------------
