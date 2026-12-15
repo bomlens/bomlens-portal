@@ -154,7 +154,11 @@ async function settled() {
 describe("OnboardingChecklist", () => {
   beforeEach(() => {
     window.localStorage.clear();
-    useUIStore.setState({ onboardingDismissed: false, activeTeamId: null });
+    useUIStore.setState({
+      onboardingDismissed: false,
+      onboardingCollapsed: false,
+      activeTeamId: null,
+    });
     useAuthStore.setState({
       user: withTeam,
       accessToken: "tok",
@@ -362,6 +366,49 @@ describe("OnboardingChecklist", () => {
     expect(window.localStorage.getItem("trustedoss-ui")).toContain(
       '"onboardingDismissed":true',
     );
+  });
+
+  it("folds its steps away and keeps the progress in the head", async () => {
+    apiGet.mockImplementation(respond({ policies: 1 }));
+    const user = userEvent.setup();
+
+    renderChecklist();
+    await screen.findByTestId("onboarding-checklist");
+    const toggle = screen.getByTestId("onboarding-toggle");
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByTestId("onboarding-steps")).toBeInTheDocument();
+
+    await user.click(toggle);
+
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveAccessibleName("Show the steps");
+    expect(screen.queryByTestId("onboarding-steps")).toBeNull();
+    expect(screen.getByTestId("onboarding-checklist")).toHaveAttribute(
+      "data-collapsed",
+      "true",
+    );
+    // Folded is not dismissed: the head still says how far along the
+    // organisation is, and the choice survives a reload.
+    expect(screen.getByTestId("onboarding-progress")).toHaveTextContent("1 of 4");
+    expect(useUIStore.getState().onboardingDismissed).toBe(false);
+    expect(window.localStorage.getItem("trustedoss-ui")).toContain(
+      '"onboardingCollapsed":true',
+    );
+
+    await user.click(toggle);
+    expect(screen.getByTestId("onboarding-steps")).toBeInTheDocument();
+  });
+
+  it("keeps the accent off the box: actions are links, a done step is a neutral check", async () => {
+    apiGet.mockImplementation(respond({ policies: 1 }));
+
+    renderChecklist();
+
+    const box = await screen.findByTestId("onboarding-checklist");
+    // The navy accent marks links and checked controls, not decoration.
+    expect(box.innerHTML).not.toContain("bg-brand");
+    expect(box.innerHTML).not.toContain("border-brand");
+    expect(screen.getByTestId("onboarding-cta-apiKey").tagName).toBe("A");
   });
 
   it("offers no action on a deployment that refuses writes", async () => {

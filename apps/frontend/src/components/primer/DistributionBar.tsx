@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
+import { LEGEND_CELL_MIN_WIDTH } from "@/components/primer/distributionSegments";
 import { Marker, type MarkerShape } from "@/components/primer/Marker";
 import { formatNumber, resolveLocale } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -21,7 +22,13 @@ import { cn } from "@/lib/utils";
  * `legend="cells"` is the severity grid (number over label, BomLens
  * `.bl-sevgrid`); `legend="chips"` is the licence row of outlined chips
  * (BomLens `.bl-tierchip`).
+ *
+ * Both wrap inside the box. The cells are as many columns as fit at
+ * {@link LEGEND_CELL_MIN_WIDTH} each, not one column per class: six classes
+ * in the dashboard's 340 px column, or on a phone, cut the last cell at the
+ * box edge once a count reached seven digits. The chips wrap to new lines.
  */
+
 export interface DistributionSegment {
   /** Stable id: the filter value, also used in test ids. */
   key: string;
@@ -93,7 +100,7 @@ export function DistributionBar({
         )}
         style={
           legend === "cells"
-            ? { gridTemplateColumns: `repeat(${Math.max(1, segments.length)}, minmax(0, 1fr))` }
+            ? { gridTemplateColumns: `repeat(auto-fit, minmax(${LEGEND_CELL_MIN_WIDTH}, 1fr))` }
             : undefined
         }
         aria-label={label}
@@ -136,11 +143,11 @@ function LegendEntry({ segment, legend, locale, testId }: LegendEntryProps) {
   const content =
     legend === "cells" ? (
       <>
-        <span className="inline-flex items-center gap-1">
+        <span className="inline-flex max-w-full items-center gap-1">
           {shape}
           {number}
         </span>
-        <span className="truncate">{segment.label}</span>
+        <span className="max-w-full truncate">{segment.label}</span>
       </>
     ) : (
       <>
@@ -152,8 +159,8 @@ function LegendEntry({ segment, legend, locale, testId }: LegendEntryProps) {
   const entryClass = cn(
     "text-xs text-foreground",
     legend === "cells"
-      ? "flex w-full flex-col items-start gap-0.5 rounded-md px-0.5 py-1 text-left"
-      : "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2 leading-5",
+      ? "flex w-full min-w-0 flex-col items-start gap-0.5 rounded-md px-0.5 py-1 text-left"
+      : "inline-flex max-w-full items-center gap-1.5 whitespace-nowrap rounded-full border px-2 leading-5",
     // Selection is neutral near-black, never the accent (principle 6).
     segment.selected && (legend === "chips" ? "border-foreground bg-foreground text-background" : "bg-muted"),
     zero && "cursor-not-allowed opacity-50",

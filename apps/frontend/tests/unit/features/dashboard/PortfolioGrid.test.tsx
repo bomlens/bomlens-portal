@@ -147,7 +147,7 @@ describe("PortfolioGrid", () => {
     expect(clean.getAttribute("title")).toContain("Critical 0");
   });
 
-  it("tints by the worst bucket and prints that bucket's count", async () => {
+  it("names the worst grade with its shape and word and prints that grade's count, without a tint", async () => {
     apiGet.mockResolvedValue({
       data: portfolio({
         teams: [
@@ -166,7 +166,14 @@ describe("PortfolioGrid", () => {
     const cell = await screen.findByTestId("portfolio-cell-p-1");
     expect(cell).toHaveAttribute("data-tone", "critical");
     // Two criticals outrank nine highs: severity is ordinal, not a total.
-    expect(cell.textContent).toContain("Critical 2");
+    const label = cell.querySelector("[data-severity]");
+    expect(label).toHaveAttribute("data-severity", "critical");
+    expect(label?.textContent).toContain("Critical");
+    expect(label?.querySelector("[data-severity-count]")?.textContent).toBe("2");
+    // Colour sits on the shape and the word, never on the surface
+    // (design-system principle 7).
+    expect(cell.className).not.toMatch(/bg-risk|bg-status/);
+    expect(cell.innerHTML).not.toMatch(/bg-risk-[a-z]+\/\d+/);
   });
 
   it("says when the grid is showing a subset", async () => {

@@ -1,20 +1,20 @@
 {
   "heading": "대시보드",
   "last_updated": "마지막 업데이트: {{time}}",
+  "meta": {
+    "projects": "프로젝트"
+  },
   "kpi": {
-    "active_projects": "활성 프로젝트",
-    "open_vulnerabilities": "미해결 취약점",
-    "pending_approvals": "승인 대기",
-    "last_scan": "마지막 스캔",
-    "view_all": "전체 보기",
-    "never_scanned": "스캔 없음",
     "no_data": "—"
   },
   "chart": {
     "severity_heading": "취약점 심각도",
     "license_heading": "라이선스 분류",
     "subtitle_severity": "각 프로젝트를 가장 높은 심각도 버킷으로 집계합니다.",
-    "subtitle_license": "각 프로젝트를 가장 위험한 라이선스 버킷으로 집계합니다."
+    "subtitle_license": "각 프로젝트를 가장 위험한 라이선스 버킷으로 집계합니다.",
+    "hint_severity": "심각도를 누르면 해당 프로젝트 목록이 열립니다",
+    "hint_license": "분류를 누르면 해당 프로젝트 목록이 열립니다",
+    "no_findings": "발견 없음"
   },
   "recent_scans": {
     "heading": "최근 스캔",
@@ -27,10 +27,6 @@
       "started": "시작",
       "duration": "소요"
     }
-  },
-  "recent_activity": {
-    "heading": "최근 활동",
-    "empty": "최근 활동이 없습니다."
   },
   "empty": {
     "title": "프로젝트가 없습니다",
@@ -45,17 +41,14 @@
   "action_queue": {
     "heading": "확인이 필요한 일",
     "approvals": "대기 중인 승인",
+    "approvals_source": "검토 결정을 기다리는 컴포넌트",
     "kev": "KEV 기한",
-    "kev_split": "기한 초과 {{overdue}}건 · 일주일 내 {{dueSoon}}건",
+    "kev_source": "알려진 악용 취약점의 조치 기한이 일주일 안이거나 지난 프로젝트",
+    "kev_split": "프로젝트 기준: 기한 초과 {{overdue}}개, 일주일 안에 기한 {{dueSoon}}개",
     "gate_blocked": "차단된 빌드",
+    "gate_blocked_source": "최신 스캔이 빌드 게이트를 통과하지 못한 프로젝트",
     "stale": "최근 스캔 없음",
     "stale_hint": "14일간 성공한 스캔 없음",
-    "gate_blocked_detail": "빌드 게이트가 막은 프로젝트",
-    "gate_reason": "치명 {{critical}}건 · {{licenses}}",
-    "gate_reason_licenses": "금지 라이선스 {{count}}건",
-    "gate_reason_licenses_other": "금지 라이선스 {{count}}건",
-    "stale_detail": "스캔을 기다리는 프로젝트",
-    "never_scanned": "스캔한 적 없음",
     "all_clear": "지금 처리를 기다리는 일이 없습니다.",
     "error": "큐를 불러오지 못했습니다. 이것은 큐가 비었다는 뜻이 아니므로, 할 일이 없다고 보기 전에 다시 시도하세요."
   },
@@ -66,12 +59,10 @@
     "critical_open": "미해결 치명",
     "kev_open": "미해결 KEV",
     "flow": "신규와 해소",
-    "flow_new": "신규",
-    "flow_resolved": "해소",
-    "delta": "기간 시작 대비 {{delta}}",
-    "critical_aria": "최근 {{days}}일간 미해결 치명 취약점 추이",
-    "kev_aria": "최근 {{days}}일간 미해결 KEV 취약점 추이",
-    "flow_aria": "최근 {{days}}일간 하루별 신규·해소 취약점: 신규 {{added}}건, 해소 {{resolved}}건",
+    "flow_value": "신규 {{added}} · 해소 {{resolved}}",
+    "flow_source": "스캔이 확인한 변화",
+    "source": "프로젝트별 최신 스캔",
+    "window_line": "최근 {{days}}일",
     "carry_forward": "스캔이 없는 날은 직전 값을 그대로 잇습니다. 선이 평평한 것은 변화가 없었다는 뜻일 수도, 아무도 확인하지 않았다는 뜻일 수도 있습니다.",
     "no_scans": "이 기간에 성공한 스캔이 없어 아직 그릴 수 있는 측정값이 없습니다.",
     "error": "추이를 불러오지 못했습니다. 빈 차트는 포트폴리오가 깨끗하다는 뜻이 되므로 그렇게 표시하지 않습니다.",
@@ -82,8 +73,7 @@
       "resolved": "해소",
       "critical": "미해결 치명",
       "kev": "미해결 KEV"
-    },
-    "day_summary": "{{date}}: 신규 {{added}}건, 해소 {{resolved}}건"
+    }
   },
   "portfolio": {
     "heading": "팀별 포트폴리오",
@@ -93,12 +83,6 @@
     "team_projects_other": "프로젝트 {{count}}개",
     "never_scanned": "스캔한 적 없음",
     "clean": "이상 없음",
-    "bucket": {
-      "critical": "치명",
-      "high": "높음",
-      "medium": "중간",
-      "low": "낮음"
-    },
     "breakdown": "치명 {{critical}} · 높음 {{high}} · 중간 {{medium}} · 낮음 {{low}} · 마지막 스캔 {{scanned}}",
     "team_truncated": "{{total}}개 중 위험이 큰 {{shown}}개를 표시합니다.",
     "truncated": "팀 {{teams}}개 중 {{shownTeams}}개, 프로젝트 {{total}}개 중 {{shown}}개를 위험이 큰 순서로 표시합니다. 나머지는 프로젝트 목록에서 확인하세요.",
@@ -136,6 +120,8 @@
       }
     },
     "no_team": "아직 소속된 팀이 없습니다. 네 단계 모두 팀 소속이 있어야 할 수 있습니다. 관리자에게 추가를 요청하세요.",
-    "active_team_unresolved": "이 단계를 계속하려면 활성 팀을 먼저 확인해야 합니다. 상단 바의 팀 전환 메뉴에서 소속된 팀을 선택하세요."
+    "active_team_unresolved": "이 단계를 계속하려면 활성 팀을 먼저 확인해야 합니다. 상단 바의 팀 전환 메뉴에서 소속된 팀을 선택하세요.",
+    "show_steps": "단계 보기",
+    "hide_steps": "단계 숨기기"
   }
 }

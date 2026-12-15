@@ -88,7 +88,7 @@ const VISITS: Record<AuthenticatedScreenId, VisitScreen> = {
   dashboard: async (page) => {
     await page.goto("/");
     await page
-      .getByTestId("dashboard-severity-card")
+      .getByTestId("dashboard-severity-bar")
       .waitFor({ state: "visible" });
     // The trend panel resolves on its own request. Without this wait the
     // capture races it, and whichever of skeleton or chart wins becomes the

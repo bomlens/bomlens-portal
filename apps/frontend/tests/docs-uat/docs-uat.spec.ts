@@ -132,11 +132,30 @@ const VERBS: Record<string, (ctx: Ctx, args: string[]) => Promise<void>> = {
       "page",
     );
   },
-  async dashboardSeverityTiles({ portal }) {
+  async dashboardSeverityDistribution({ portal }) {
     await portal.goto("/");
-    await expect(
-      portal.page.getByTestId("dashboard-severity-card"),
-    ).toBeVisible();
+    // dashboard.md: one bar of projects by their worst severity, and a legend
+    // entry per grade that opens the project list filtered to it. The bar
+    // testid belongs to the loaded state only (the pending box draws a
+    // skeleton), so this waits on data, not on the frame.
+    const bar = portal.page.getByTestId("dashboard-severity-bar");
+    await expect(bar).toBeVisible();
+    for (const grade of ["critical", "high", "medium", "low"]) {
+      const entry = portal.page.getByTestId(
+        `dashboard-severity-bar-legend-${grade}`,
+      );
+      await expect(entry).toBeVisible();
+      // A grade with projects opens the filtered list; a zero is not a link.
+      const count = Number(await entry.getAttribute("data-count"));
+      if (count > 0) {
+        await expect(entry).toHaveAttribute(
+          "href",
+          new RegExp(`/projects\\?severity=${grade}$`),
+        );
+      } else {
+        await expect(entry).not.toHaveAttribute("href", /.*/);
+      }
+    }
   },
   async dashboardRecentScans({ portal }) {
     await portal.goto("/");

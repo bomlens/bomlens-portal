@@ -43,22 +43,6 @@
   "src/features/approvals/ApprovalsPage.tsx": {
     "font weight other than 400 and 600": 2
   },
-  "src/features/dashboard/ActionQueuePanel.tsx": {
-    "font weight other than 400 and 600": 2
-  },
-  "src/features/dashboard/DashboardPage.tsx": {
-    "font weight other than 400 and 600": 2
-  },
-  "src/features/dashboard/MiniSeverityBar.tsx": {
-    "font weight other than 400 and 600": 1
-  },
-  "src/features/dashboard/OnboardingChecklist.tsx": {
-    "brand accent outside primary button, link, focus, logo, tab and checked control": 2,
-    "font weight other than 400 and 600": 1
-  },
-  "src/features/dashboard/TrendsPanel.tsx": {
-    "font weight other than 400 and 600": 2
-  },
   "src/features/devsecops/DevSecOpsLayout.tsx": {
     "brand accent outside primary button, link, focus, logo, tab and checked control": 1
   },
@@ -121,9 +105,6 @@
     "font weight other than 400 and 600": 1
   },
   "src/features/projects/components/DependencyGraph.tsx": {
-    "font weight other than 400 and 600": 1
-  },
-  "src/features/projects/components/GovernanceBand.tsx": {
     "font weight other than 400 and 600": 1
   },
   "src/features/projects/components/LicenseDistributionChart.tsx": {

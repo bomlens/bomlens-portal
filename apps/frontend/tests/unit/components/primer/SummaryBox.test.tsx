@@ -63,7 +63,18 @@ describe("SummaryBox", () => {
     );
     expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent("Severity distribution");
     expect(screen.getByTestId("dist-body")).toHaveTextContent("bar");
+    expect(screen.getByTestId("dist-body").className).toContain("p-4");
     expect(screen.queryByTestId("dist-rows")).toBeNull();
+  });
+
+  it("leaves flush content unpadded, for a table that runs to the border", () => {
+    renderInRouter(
+      <SummaryBox title="Recent scans" layout="flush" data-testid="scans">
+        <table />
+      </SummaryBox>,
+    );
+    expect(screen.getByTestId("scans-body").className).not.toContain("p-4");
+    expect(screen.queryByTestId("scans-rows")).toBeNull();
   });
 });
 

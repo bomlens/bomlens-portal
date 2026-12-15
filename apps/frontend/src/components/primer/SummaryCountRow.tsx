@@ -13,7 +13,9 @@ import { cn } from "@/lib/utils";
  * text (what is counted, then where the count comes from), a Counter and a
  * chevron. The whole row opens the exact rows it counts (design-system
  * principle 2), so `to`, `href` or `onSelect` is that list, filtered the same
- * way. A zero is dimmed and opens nothing.
+ * way. A zero is dimmed and opens nothing. A count with no list that holds
+ * exactly its rows is given no target: it is shown, with no chevron, and
+ * opens nothing.
  */
 export interface SummaryCountRowProps extends SummaryRowTarget {
   /** 16 px octicon, decorative. */
@@ -38,6 +40,7 @@ export function SummaryCountRow({
 }: SummaryCountRowProps) {
   const { i18n } = useTranslation("common");
   const zero = count === 0;
+  const opens = !zero && Boolean(to || href || onSelect);
   const base = testId ?? "summary-count-row";
   return (
     <li data-testid={testId} data-count={count}>
@@ -69,7 +72,7 @@ export function SummaryCountRow({
         >
           {formatNumber(count, resolveLocale(i18n))}
         </span>
-        <span className={cn("inline-flex shrink-0 text-muted-foreground", zero && "invisible")}>
+        <span className={cn("inline-flex shrink-0 text-muted-foreground", !opens && "invisible")}>
           <ChevronRightIcon size={16} aria-hidden />
         </span>
       </SummaryRowLink>

@@ -155,9 +155,11 @@ export function GateResultCard({ projectId, scanId }: GateResultCardProps) {
               {t("overview.gate_card.pass", { defaultValue: "Pass" })}
             </Badge>
           ) : (
+            // Red on the word and the shape, not on the surface
+            // (design-system principle 7).
             <Badge
-              variant="destructive"
-              className="gap-1.5"
+              variant="outline"
+              className="gap-1.5 border-status-danger-border bg-transparent text-status-danger-foreground"
               data-testid="gate-badge-fail"
             >
               <ShieldXIcon size={12} />

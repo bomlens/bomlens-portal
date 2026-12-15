@@ -10,6 +10,13 @@ import {
 } from "@/components/primer/Marker";
 import { SEVERITY_MARKER_COLOR } from "@/components/primer/SeverityLabel";
 
+/**
+ * Narrowest legend cell: room for the shape, a gap and the widest count the
+ * narrow-screen gate writes into every number ("9,999,999", semibold 14 px
+ * tabular figures, about 76 px), plus the cell's own padding.
+ */
+export const LEGEND_CELL_MIN_WIDTH = "6rem";
+
 /** The grades a severity bar shows, most urgent first (BomLens order, Info added). */
 export const SEVERITY_BAR_ORDER: readonly SeverityKey[] = [
   "critical",

@@ -91,7 +91,7 @@ reuse it on a host that anyone else can reach.
 ## 4. Look around
 
 <!-- docs-uat: id=qs-dashboard kind=ui harness=expectMounted tier=gate -->
-- **Dashboard** (`/`) — org-wide severity tiles + recent scans.
+- **Dashboard** (`/`): what needs attention, risk over time, severity and license distributions, and recent scans.
 <!-- docs-uat: id=qs-projects kind=ui harness=expectVisibleProjectCount(5) tier=gate -->
 - **Projects → the Frontend team's project** — the richest dataset; click the
   **Vulnerabilities** tab to see the 7-state VEX triage flow.

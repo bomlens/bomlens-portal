@@ -137,6 +137,6 @@ test.describe("@onboarding getting started checklist", () => {
     await portal.expectMounted();
     await expect(page.getByTestId("onboarding-checklist")).toBeHidden();
     // And the dashboard it leaves behind is the normal one, not a blank page.
-    await expect(page.getByTestId("dashboard-kpi-grid")).toBeVisible();
+    await expect(page.getByTestId("dashboard-summary-grid")).toBeVisible();
   });
 });

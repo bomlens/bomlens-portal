@@ -106,7 +106,6 @@ describe("severity vocabulary", () => {
     // scale out of the sweep, and a floor with slack would not notice.
     expect(scalesFor(locale).map((scale) => scale.id).sort()).toEqual([
       "common.risk",
-      "dashboard.portfolio.bucket",
       "inventory.severity",
       "project_detail.releases.severity_abbr",
       "project_detail.risk",

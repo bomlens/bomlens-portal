@@ -472,10 +472,12 @@ export class PortalPage {
     // As with the project list: the page element mounts around a skeleton,
     // so waiting on it alone hands back a screen with no figures on it. The
     // narrow-viewport gate found this by asserting it had numbers to widen
-    // and discovering there were none — on a screen whose own screenshot,
-    // taken moments later, shows a risk score and four counters.
+    // and discovering there were none, on a screen whose own screenshot,
+    // taken moments later, showed a risk score and four counters. The header
+    // meta line (gate, risk score, approvals) renders only once its data has
+    // loaded, so it is the signal now that the band above the tabs is gone.
     await this.page
-      .getByTestId("governance-risk")
+      .getByTestId("project-header-meta")
       .waitFor({ state: "visible", timeout: 10_000 });
   }
 

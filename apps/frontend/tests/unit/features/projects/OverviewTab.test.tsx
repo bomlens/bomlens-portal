@@ -24,6 +24,35 @@ vi.mock("@/features/projects/api/projectDetailApi", async () => {
   };
 });
 
+// The governance boxes are the real component; only their data hook is
+// replaced (the rest of the module stays real), and the boxes themselves are
+// tested in GovernanceSummary.test.tsx. Here the question is whether the tab
+// places them.
+const governance = vi.hoisted(() => ({
+  project_id: "11111111-1111-1111-1111-111111111111",
+  scanned: true,
+  risk_score: 42,
+  gate: {
+    status: "pass" as const,
+    critical_cve_count: 0,
+    forbidden_license_count: 0,
+    epss_gate_count: 0,
+    malicious_component_count: 0,
+    scan_id: "s-1",
+  },
+  kev_sla: { overdue: 0, due_soon: 0 },
+  pending_approvals: 2,
+  trend: [],
+}));
+vi.mock("@/features/projects/api/governance", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/projects/api/governance")>()),
+  useProjectGovernance: () => ({
+    isPending: false,
+    isError: false,
+    data: governance,
+  }),
+}));
+
 import { getProjectOverview } from "@/features/projects/api/projectDetailApi";
 
 const mockedGet = vi.mocked(getProjectOverview);
@@ -130,6 +159,36 @@ describe("OverviewTab", () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("places the governance boxes only when asked, for the live project (DA-2)", async () => {
+    mockedGet.mockResolvedValue(overview());
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <OverviewTab projectId="11111111-1111-1111-1111-111111111111" showGovernance />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByTestId("governance-attention")).toBeInTheDocument();
+    expect(screen.getByTestId("governance-risk-box")).toBeInTheDocument();
+    expect(screen.getByTestId("governance-approvals")).toHaveAttribute("data-count", "2");
+
+    // A pinned historical snapshot: approvals and KEV deadlines have no
+    // historical form, so the page turns the boxes off.
+    rerender(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <OverviewTab projectId="11111111-1111-1111-1111-111111111111" showGovernance={false} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await screen.findByTestId("overview-tab");
+    expect(screen.queryByTestId("governance-attention")).toBeNull();
+    expect(screen.queryByTestId("governance-risk-box")).toBeNull();
   });
 
   it("renders skeleton while the query is loading", () => {

@@ -5,7 +5,7 @@
  *
  * The first is the same distinction the action queue makes: a series that
  * failed to load must not be drawn as a flat line at zero, because a flat
- * line at zero reads as "the portfolio is clean" — the one wrong answer this
+ * line at zero reads as "the portfolio is clean", the one wrong answer this
  * panel must never give.
  *
  * The second is the levels/flows split. The standing counts are carried
@@ -120,11 +120,8 @@ describe("TrendsPanel", () => {
     // Still the old numbers, dimmed — not a skeleton, and no layout jump on
     // a page whose content sits below this card.
     const panel = screen.getByTestId("trends-panel");
-    expect(panel).toHaveAttribute("data-settling", "true");
-    expect(screen.getByTestId("trend-critical-tile")).toHaveAttribute(
-      "data-current",
-      "4",
-    );
+    expect(panel.className).toContain("opacity-60");
+    expect(screen.getByTestId("trend-critical-value")).toHaveTextContent("4");
     expect(screen.queryByTestId("trends-loading")).toBeNull();
   });
 
@@ -155,7 +152,8 @@ describe("TrendsPanel", () => {
     expect(await screen.findByTestId("trends-error")).toBeInTheDocument();
     // The distinction this test exists for: no chart, no zeros, no all-clear.
     expect(screen.queryByTestId("trends-panel")).toBeNull();
-    expect(screen.queryByTestId("trend-spark-critical_open")).toBeNull();
+    expect(screen.queryByTestId("trend-critical-sparkline")).toBeNull();
+    expect(screen.queryByTestId("trend-critical")).toBeNull();
   });
 
   it("shows the current level and its movement across the window", async () => {
@@ -170,16 +168,25 @@ describe("TrendsPanel", () => {
 
     renderPanel();
 
-    const critical = await screen.findByTestId("trend-critical-tile");
-    expect(critical).toHaveAttribute("data-current", "9");
-    expect(critical).toHaveAttribute("data-delta", "5");
-    // Movement is signed text, not only a colour — the direction has to
-    // survive for a reader who cannot see the tint.
-    expect(critical.textContent).toContain("+5");
+    await screen.findByTestId("trend-critical");
+    expect(screen.getByTestId("trend-critical-value")).toHaveTextContent("9");
+    // Movement is signed text and an arrow, not only a colour: the direction
+    // has to survive for a reader who cannot see the tint. A rising level is
+    // the bad direction.
+    const criticalDelta = screen.getByTestId("trend-critical-delta");
+    expect(criticalDelta).toHaveTextContent("+5");
+    expect(criticalDelta).toHaveAttribute("data-direction", "up");
+    expect(criticalDelta.className).toContain("text-status-warning-foreground");
 
-    const kev = screen.getByTestId("trend-kev-tile");
-    expect(kev).toHaveAttribute("data-delta", "-1");
-    expect(kev.textContent).toContain("−1");
+    expect(screen.getByTestId("trend-kev-value")).toHaveTextContent("1");
+    const kevDelta = screen.getByTestId("trend-kev-delta");
+    expect(kevDelta).toHaveTextContent("−1");
+    expect(kevDelta).toHaveAttribute("data-direction", "down");
+    expect(kevDelta.className).toContain("text-status-success-foreground");
+    // Each row names its source and window.
+    const source = screen.getByTestId("trend-critical-source");
+    expect(source).toHaveTextContent("Latest scan of each project");
+    expect(source).toHaveTextContent("Last 30 days");
   });
 
   it("says the levels are carried forward when scans are sparse", async () => {
@@ -212,7 +219,7 @@ describe("TrendsPanel", () => {
     expect(footnote.textContent).toContain("No successful scan");
   });
 
-  it("renders one bar group per day and totals both directions", async () => {
+  it("totals both directions in words and draws the running balance", async () => {
     apiGet.mockResolvedValue({
       data: trends({
         points: [
@@ -226,13 +233,17 @@ describe("TrendsPanel", () => {
 
     renderPanel();
 
-    const tile = await screen.findByTestId("trend-flow-tile");
-    expect(tile).toHaveAttribute("data-new", "5");
-    expect(tile).toHaveAttribute("data-resolved", "2");
-    expect(screen.getByTestId("trend-flow-bars").querySelectorAll("g")).toHaveLength(3);
-    // The signs are in the text, so the direction survives without colour.
-    expect(tile.textContent).toContain("+5");
-    expect(tile.textContent).toContain("−2");
+    await screen.findByTestId("trend-flow");
+    expect(screen.getByTestId("trend-flow-value")).toHaveTextContent(
+      "5 new · 2 resolved",
+    );
+    // New minus resolved, accumulated: 5, 3, 3. A sparkline of three points
+    // is a polyline of three coordinate pairs.
+    const line = screen
+      .getByTestId("trend-flow-sparkline")
+      .querySelector("polyline");
+    expect(line?.getAttribute("points")?.split(" ")).toHaveLength(3);
+    expect(screen.getByTestId("trend-flow-link")).toHaveAttribute("href", "/scans");
   });
 
   it("gives a quiet window no signs at all (B4)", async () => {
@@ -248,14 +259,11 @@ describe("TrendsPanel", () => {
 
     renderPanel();
 
-    const tile = await screen.findByTestId("trend-flow-tile");
-    expect(tile.textContent).not.toContain("+0");
-    expect(tile.textContent).not.toContain("−0");
-    // And the words are what now carry the direction the signs used to.
-    // Matched without a gap so this catches the labels being removed: they
-    // also appear in the legend below the chart, where they sit alone.
-    expect(tile.textContent).toContain("New0");
-    expect(tile.textContent).toContain("Resolved0");
+    const value = await screen.findByTestId("trend-flow-value");
+    expect(value.textContent).not.toContain("+0");
+    expect(value.textContent).not.toContain("−0");
+    // The words carry the direction the signs used to.
+    expect(value).toHaveTextContent("0 new · 0 resolved");
   });
 
   it("groups a large count (B4)", async () => {
@@ -272,8 +280,9 @@ describe("TrendsPanel", () => {
 
     renderPanel();
 
-    const tile = await screen.findByTestId("trend-critical-tile");
-    expect(tile.textContent).toContain("12,480");
+    const value = await screen.findByTestId("trend-critical-value");
+    expect(value.textContent).toBe("12,480");
+    expect(value.className).toContain("tabular-nums");
   });
 
   it("asks for the app's language, not the browser's (B4)", async () => {
@@ -301,7 +310,7 @@ describe("TrendsPanel", () => {
         }),
       });
       renderPanel();
-      await screen.findByTestId("trend-critical-tile");
+      await screen.findByTestId("trend-critical-value");
     } finally {
       spy.mockRestore();
     }
@@ -328,14 +337,29 @@ describe("TrendsPanel", () => {
     expect(cells).toEqual(["1", "0", "7", "0"]);
   });
 
-  it("labels every chart for a reader who cannot see it", async () => {
+  it("hides the sparklines from assistive technology, which reads the table", async () => {
     apiGet.mockResolvedValue({ data: trends({ period_days: 7 }) });
 
     renderPanel();
 
     await screen.findByTestId("trends-panel");
-    for (const chart of screen.getAllByRole("img")) {
-      expect(chart.getAttribute("aria-label")).toBeTruthy();
+    for (const id of ["trend-critical", "trend-kev", "trend-flow"]) {
+      expect(screen.getByTestId(`${id}-sparkline`)).toHaveAttribute("aria-hidden", "true");
     }
+    expect(screen.getByTestId("trend-table")).toBeInTheDocument();
+  });
+
+  it("links the critical level to the projects carrying it and leaves KEV unlinked", async () => {
+    apiGet.mockResolvedValue({ data: trends() });
+
+    renderPanel();
+
+    await screen.findByTestId("trends-panel");
+    expect(screen.getByTestId("trend-critical-link")).toHaveAttribute(
+      "href",
+      "/projects?severity=critical",
+    );
+    // No list holds exactly the open KEV findings, so the row opens nothing.
+    expect(screen.getByTestId("trend-kev-link").tagName).not.toBe("A");
   });
 });
