@@ -22,7 +22,15 @@ from celery.signals import after_task_publish, task_failure, worker_ready
 
 from integrations.ticket_webhook import TicketWebhookDeliveryError
 from notifications import NotificationDeliveryError
-from tasks import audit_export, backup, notify, ticket_webhook, webhook_capacity_retry
+from services.sca_identity_link import ScanIdentityLinkBusy
+from tasks import (
+    audit_export,
+    backup,
+    notify,
+    sca_identity_link,
+    ticket_webhook,
+    webhook_capacity_retry,
+)
 from tasks.celery_app import celery_app
 
 PROBE_TASK = "tests.retry_probe"
@@ -78,6 +86,10 @@ ticket_webhook._run = _failing_body(  # type: ignore[assignment]
 )
 audit_export._run = _failing_body(  # type: ignore[assignment]
     audit_export.export_audit_log_task, audit_export.AuditExportDeliveryError
+)
+
+sca_identity_link.run_link = _failing_body(  # type: ignore[assignment]
+    sca_identity_link.sca_identity_link_task, ScanIdentityLinkBusy
 )
 
 
