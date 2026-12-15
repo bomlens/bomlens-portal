@@ -7,6 +7,14 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Added
+
+- `GET /v1/projects` filters `gate=blocked`, `kev_due` and `stale`, applied on the server before paging, so the dashboard's attention counts open exactly the projects they count.
+
+### Changed
+
+- `GET /v1/dashboard/action-queue` returns exact counts next to its ten-row previews (`gate_blocked_count`, `stale_project_count`), and `kev_sla` now counts projects (`project_count`, `overdue`, `due_soon`) instead of findings. Clients that read `kev_sla` as finding counts need updating.
+
 ## [0.29.0] - 2026-12-15
 
 ### Upgrade notes
