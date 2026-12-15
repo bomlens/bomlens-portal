@@ -20,7 +20,7 @@ sidebar_position: 4
 
 Vulnerabilities 탭 상단에 파란색 **Vulnerability data unavailable** 배너가 나타나는 경우는, 포털이 스캔에서 발견한 *컴포넌트*는 보여줄 수 있지만 finding이 0 건일 때 — 보통 로컬 Trivy DB의 다운로드가 아직 끝나지 않았거나(워커가 막 부팅한 신규 배포), DB 다운로드가 실패한 경우입니다. 배너는 원인을 설명하고 다음 절차를 안내합니다.
 
-- 관리자는 워커 디스크의 Trivy DB를 확인해야 합니다 — 정확한 명령은 [취약점 데이터 — 동작 확인](../admin-guide/vulnerability-data.md#동작-확인) 참조. 곧 도착할 `/admin/health` 하위의 **Vulnerability data** 카드(roadmap)가 UI에서 신선도를 노출합니다.
+- 관리자는 워커 디스크의 Trivy DB를 확인해야 합니다 — 정확한 명령은 [취약점 데이터 — 동작 확인](../admin-guide/vulnerability-data.md#동작-확인) 참조. `/admin/health`의 **데이터 피드** 상자에 있는 Trivy DB 행이 UI에서 신선도를 보여 줍니다.
 - Trivy DB가 자리 잡으면 자동 재매칭 beat이 모든 프로젝트의 최신 SBOM에서 finding을 가져옵니다 — 사용자 측 인앱 액션은 필요 없습니다. 배너는 적어도 한 건의 finding이 반환되는 다음 페이지 로드에서 자동으로 사라집니다.
 
 배너는 *정보성* 이지 에러가 아닙니다 — 실제로 깨끗한 프로젝트의 `0 findings`는 API 레벨에서 동일하게 보이므로, 메시지는 의도적으로 단정하지 않고 진단 표면을 가리킵니다.
@@ -295,7 +295,7 @@ KEV 배지는 CISA 대응 기한을 세 단계로 구분해 표시하므로, 날
 
 일일 Celery beat 태스크(`trustedoss.kev_catalog_refresh`)가 CISA KEV 피드를 내려받아 포털의 취약점 카탈로그에 동기화합니다. 등재 해제도 동기화됩니다 — CISA가 카탈로그에서 제거한 CVE는 같은 실행에서 배지를 잃습니다. 재스캔은 필요 없습니다 — 등재 여부는 CVE 자체에 저장되므로 기존 결과에 즉시 반영됩니다.
 
-refresh는 세 개의 env 키 — `KEV_FEED_URL`, `KEV_REFRESH_ENABLED`, `KEV_REFRESH_TIMEOUT_SECONDS` — 로 조정합니다. [환경 변수 — KEV 카탈로그](../reference/env-variables.md#kev-catalog) 참고. 운영자는 관리자 health 페이지에서 동기화 상태(마지막 실행, 등재/해제 수, 건너뜀 사유)를 확인할 수 있습니다 — [KEV 피드 패널](../admin-guide/vulnerability-data.md#kev-feed-panel) 참고.
+refresh는 세 개의 env 키 — `KEV_FEED_URL`, `KEV_REFRESH_ENABLED`, `KEV_REFRESH_TIMEOUT_SECONDS` — 로 조정합니다. [환경 변수 — KEV 카탈로그](../reference/env-variables.md#kev-catalog) 참고. 운영자는 관리자 health 페이지에서 동기화 상태(마지막 실행, 등재/해제 수, 건너뜀 사유)를 확인할 수 있습니다 — [KEV 피드 행](../admin-guide/vulnerability-data.md#kev-feed-panel) 참고.
 
 :::note Air-gapped 배포
 CISA 피드에 접근할 수 없는 배포는 `KEV_REFRESH_ENABLED=false`로 설정하십시오. refresh를 끄면 KEV 데이터가 로드되지 않으므로 **KEV 배지와 대응 기한이 표시되지 않고**, Priority 정렬은 사실상 심각도 → EPSS로 동작합니다.

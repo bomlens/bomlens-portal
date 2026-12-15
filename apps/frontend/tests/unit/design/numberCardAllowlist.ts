@@ -57,26 +57,6 @@ export const NUMBER_CARD_ALLOWLIST: AllowlistEntry[] = [
     reason: "Compare summary cards; become a summary box with delta rows (DA-2.5).",
   },
   {
-    file: "src/features/admin/health/TrivyDBPanel.tsx",
-    component: "KpiTile",
-    reason: "System health feed tiles; become rows of the feed list summary box (DA-2.4).",
-  },
-  {
-    file: "src/features/admin/health/KevFeedPanel.tsx",
-    component: "KpiTile",
-    reason: "System health feed tiles; become rows of the feed list summary box (DA-2.4).",
-  },
-  {
-    file: "src/features/admin/health/EolPanel.tsx",
-    component: "KpiTile",
-    reason: "System health feed tiles; become rows of the feed list summary box (DA-2.4).",
-  },
-  {
-    file: "src/features/admin/health/MaliciousPanel.tsx",
-    component: "Kpi",
-    reason: "System health feed tiles; become rows of the feed list summary box (DA-2.4).",
-  },
-  {
     file: "src/features/projects/components/VexImportDialog.tsx",
     component: "SummaryStat",
     reason: "VEX import result counts; become a summary sentence with Counters (DA-2.5).",

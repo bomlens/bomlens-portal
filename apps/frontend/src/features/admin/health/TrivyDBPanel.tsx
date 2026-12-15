@@ -1,52 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 BomLens Portal contributors
 /**
- * TrivyDBPanel — admin/health Trivy DB status panel.
+ * TrivyDBPanel: the Trivy DB row of the "Data feeds" box on admin/health.
  *
- * Renders a Card with a 4-KPI grid (Last update, Vulnerabilities tracked,
- * DB version, Next refresh in {X}), a freshness badge, and a metadata
- * footer (cache directory + DB repository). On the "not yet downloaded"
- * case (`last_update === null` or `freshness === "unknown"`), the panel
- * renders the W11-G `EmptyState` primitive instead of the KPI grid so the
- * operator sees an explicit "waiting for next worker boot" affordance.
+ * A freshness badge, four figures (last update, vulnerabilities tracked, DB
+ * version, next refresh) and the cache directory and repository in mono
+ * under the title. When the worker has not downloaded the DB yet
+ * (`last_update === null` or `freshness === "unknown"`) the figures give way
+ * to a sentence that says so.
  *
- * Visual contract:
- *   - Card: shadow-sm + bg-card + rounded-lg + border (W11 tokens applied
- *     automatically via the existing primitive set).
- *   - Heading: text-sm semibold (matches the admin/health card heading).
- *   - Freshness badge: emerald / amber / red mirroring the existing
- *     statusVisuals() pattern in AdminHealthPage so operators have one
- *     mental model for both surfaces.
- *   - KPI grid: 2 columns on mobile, 4 columns on lg+. Compact (no padding
- *     blowouts) so the panel slots cleanly above the probe grid.
- *   - Metadata footer: muted text-xs mono so cache_dir / repository read
- *     as operator config, not narrative copy.
- *
- * Accessibility:
- *   - `role="status"` on the panel root via the EmptyState (when empty)
- *     and a vanilla section otherwise — the badge already pairs an icon
- *     with the i18n text so colour is not the only cue.
- *   - Absolute timestamp surfaced via the badge `title` attribute so
- *     screen-reader users still get the precise ISO string.
+ * The badge pairs an icon with the translated freshness, so colour is not
+ * the only cue; the absolute timestamp is on the value's `title`.
  */
 import {
   AlertIcon,
   CheckCircleIcon,
   DatabaseIcon,
   ShieldIcon,
-  SyncIcon,
 } from "@primer/octicons-react";
 import { useTranslation } from "react-i18next";
 
-import { EmptyState } from "@/components/EmptyState";
 import { Alert, AlertDescription } from "@/components/primer/alert";
 import { Badge } from "@/components/primer/badge";
-import { Skeleton } from "@/components/primer/Skeleton";
 import {
   type TrivyDbFreshness,
   type TrivyDbStatus,
 } from "@/features/admin/health/api/adminTrivyHealthApi";
 import { useAdminTrivyHealth } from "@/features/admin/health/api/useAdminTrivyHealth";
+import { FeedFooter, FeedRow, FeedRowSkeleton } from "@/features/admin/health/FeedRow";
 import { adminErrorMessageKey } from "@/features/admin/lib/adminErrorMessage";
 import { formatAbsoluteTime } from "@/lib/absoluteTime";
 import { formatNumber, resolveLocale } from "@/lib/format";
@@ -87,27 +68,6 @@ function formatVulnCount(count: number | null, locale?: string): string {
   return formatNumber(count, locale);
 }
 
-interface KpiTileProps {
-  label: string;
-  value: string;
-  tooltip?: string;
-  testId: string;
-}
-
-function KpiTile({ label, value, tooltip, testId }: KpiTileProps) {
-  return (
-    <div className="rounded-md border bg-background p-3" data-testid={testId}>
-      <p className="text-xs font-medium text-muted-foreground">{label}</p>
-      <p
-        className="mt-1 truncate text-sm font-semibold text-foreground"
-        title={tooltip}
-      >
-        {value}
-      </p>
-    </div>
-  );
-}
-
 interface TrivyDBPanelProps {
   /** Optional override for unit tests so the relative-time output is deterministic. */
   now?: number;
@@ -118,55 +78,39 @@ export function TrivyDBPanel({ now }: TrivyDBPanelProps = {}) {
   const query = useAdminTrivyHealth();
   const locale = resolveLocale(i18n);
 
-  const renderHeading = () => (
-    <div className="mb-3 flex items-center justify-between gap-2">
-      <h2 className="flex items-center gap-2 text-sm font-semibold">
-        <DatabaseIcon size={16} className="text-muted-foreground" />
-        {t("admin.trivy_db.heading")}
-      </h2>
-      {query.isFetching ? (
-        <SyncIcon size={12} className="animate-spin text-muted-foreground" data-testid="admin-trivy-db-fetching" />
-      ) : null}
-    </div>
+  const footer = (cacheDir: string, repository: string) => (
+    <FeedFooter testId="admin-trivy-db-footer">
+      <p>
+        <span className="font-sans">{t("admin.trivy_db.footer.cache_dir")}:</span> {cacheDir}
+      </p>
+      <p>
+        <span className="font-sans">{t("admin.trivy_db.footer.repository")}:</span> {repository}
+      </p>
+    </FeedFooter>
   );
+  const common = {
+    icon: DatabaseIcon,
+    title: t("admin.trivy_db.heading"),
+    fetching: query.isFetching,
+    fetchingTestId: "admin-trivy-db-fetching",
+    "data-testid": "admin-trivy-db-panel",
+  };
 
   if (query.isLoading) {
     return (
-      <section
-        className="rounded-lg border bg-card p-4 shadow-sm"
-        data-testid="admin-trivy-db-panel"
-        aria-busy
-      >
-        {renderHeading()}
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <div
-              key={`trivy-skeleton-${i}`}
-              className="rounded-md border bg-background p-3"
-              data-testid="admin-trivy-db-skeleton"
-            >
-              <Skeleton className="mb-2 h-3 w-1/2" />
-              <Skeleton className="h-4 w-3/4" />
-            </div>
-          ))}
-        </div>
-      </section>
+      <FeedRow {...common} busy>
+        <FeedRowSkeleton testId="admin-trivy-db-skeleton" />
+      </FeedRow>
     );
   }
 
   if (query.isError) {
     return (
-      <section
-        className="rounded-lg border bg-card p-4 shadow-sm"
-        data-testid="admin-trivy-db-panel"
-      >
-        {renderHeading()}
+      <FeedRow {...common}>
         <Alert variant="destructive" data-testid="admin-trivy-db-error">
-          <AlertDescription>
-            {t(adminErrorMessageKey(query.error))}
-          </AlertDescription>
+          <AlertDescription>{t(adminErrorMessageKey(query.error))}</AlertDescription>
         </Alert>
-      </section>
+      </FeedRow>
     );
   }
 
@@ -175,70 +119,37 @@ export function TrivyDBPanel({ now }: TrivyDBPanelProps = {}) {
     return null;
   }
 
-  // Empty state: the worker has not downloaded the DB yet. The backend
-  // surfaces this as ``last_update === null`` *or* ``freshness === "unknown"``
-  // (the service degrades gracefully if the cache directory is unreadable
-  // and still returns ``unknown`` instead of a 500). We render the W11-G
-  // EmptyState so the operator sees the explicit "Trivy DB not yet
-  // downloaded" affordance — same visual language as Projects/Scans zero
-  // states.
+  // Not downloaded yet: the backend sends `last_update === null` or
+  // `freshness === "unknown"` (it degrades to unknown when the cache
+  // directory is unreadable instead of failing).
   const isEmpty = data.last_update === null || data.freshness === "unknown";
 
   if (isEmpty) {
     return (
-      <section
-        className="rounded-lg border bg-card p-4 shadow-sm"
-        data-testid="admin-trivy-db-panel"
-        data-status="empty"
+      <FeedRow
+        {...common}
+        status="empty"
+        footer={footer(data.cache_dir, data.repository)}
       >
-        {renderHeading()}
-        <EmptyState
-          icon={<DatabaseIcon />}
-          title={t("admin.trivy_db.empty.title")}
-          description={t("admin.trivy_db.empty.description")}
-          data-testid="admin-trivy-db-empty"
-        />
-        <div
-          className="mt-2 flex flex-col gap-1 border-t pt-3 font-mono text-xs text-muted-foreground"
-          data-testid="admin-trivy-db-footer"
-        >
-          <p>
-            <span className="font-sans font-medium">
-              {t("admin.trivy_db.footer.cache_dir")}:
-            </span>{" "}
-            {data.cache_dir}
-          </p>
-          <p>
-            <span className="font-sans font-medium">
-              {t("admin.trivy_db.footer.repository")}:
-            </span>{" "}
-            {data.repository}
-          </p>
+        <div className="text-sm" data-testid="admin-trivy-db-empty">
+          <p>{t("admin.trivy_db.empty.title")}</p>
+          <p className="text-xs text-muted-foreground">{t("admin.trivy_db.empty.description")}</p>
         </div>
-      </section>
+      </FeedRow>
     );
   }
 
-  // Happy path — render the freshness badge + KPI grid + metadata footer.
   const visuals = freshnessVisuals(data.freshness);
   const Icon = visuals.icon;
-  // B3: was the raw ISO instant. Every absolute-time tooltip in the product
-  // now reads the same way and names its zone.
-  const lastUpdateAbs = data.last_update
-    ? formatAbsoluteTime(data.last_update, locale)
-    : "";
+  // B3: every absolute-time tooltip in the product reads the same way and
+  // names its zone.
+  const lastUpdateAbs = data.last_update ? formatAbsoluteTime(data.last_update, locale) : "";
 
   return (
-    <section
-      className="rounded-lg border bg-card p-4 shadow-sm"
-      data-testid="admin-trivy-db-panel"
-      data-status={data.freshness}
-    >
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <h2 className="flex items-center gap-2 text-sm font-semibold">
-          <DatabaseIcon size={16} className="text-muted-foreground" />
-          {t("admin.trivy_db.heading")}
-        </h2>
+    <FeedRow
+      {...common}
+      status={data.freshness}
+      badge={
         <Badge
           variant="outline"
           className={cn("gap-1 text-xs", visuals.badge)}
@@ -248,74 +159,42 @@ export function TrivyDBPanel({ now }: TrivyDBPanelProps = {}) {
           <Icon className="h-3 w-3" aria-hidden />
           {t(`admin.trivy_db.freshness.${data.freshness}`)}
         </Badge>
-      </div>
-
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <KpiTile
-          label={t("admin.trivy_db.kpi.last_update")}
-          value={
-            data.last_update
-              ? formatRelativeToNow(data.last_update, locale, now)
-              : DASH
-          }
-          tooltip={lastUpdateAbs}
-          testId="admin-trivy-db-kpi-last-update"
-        />
-        <KpiTile
-          label={t("admin.trivy_db.kpi.vuln_count")}
-          value={formatVulnCount(data.vuln_count, locale)}
-          testId="admin-trivy-db-kpi-vuln-count"
-        />
-        <KpiTile
-          label={t("admin.trivy_db.kpi.db_version")}
-          value={
+      }
+      footer={footer(data.cache_dir, data.repository)}
+      metrics={[
+        {
+          label: t("admin.trivy_db.kpi.last_update"),
+          value: data.last_update ? formatRelativeToNow(data.last_update, locale, now) : DASH,
+          tooltip: lastUpdateAbs,
+          testId: "admin-trivy-db-kpi-last-update",
+        },
+        {
+          label: t("admin.trivy_db.kpi.vuln_count"),
+          value: formatVulnCount(data.vuln_count, locale),
+          testId: "admin-trivy-db-kpi-vuln-count",
+        },
+        {
+          label: t("admin.trivy_db.kpi.db_version"),
+          value:
             data.db_size_bytes != null
               ? `${data.db_version ?? DASH} (${formatBytes(data.db_size_bytes)})`
-              : (data.db_version ?? DASH)
-          }
-          testId="admin-trivy-db-kpi-db-version"
-        />
-        <KpiTile
-          // G0-5 — the label used to interpolate the same relative time the
-          // tile renders below it, inside a sentence that assumed the future:
-          // "Next refresh in 5 days ago", with "5 days ago" repeated
-          // underneath. A scheduled refresh that has not happened is exactly
-          // the case this panel exists to show (the stale badge next to it says
-          // so), so the label states the field and the value states when —
-          // which is also what the sibling feeds' tiles do ("Next sync",
-          // "Next tick").
-          label={t("admin.trivy_db.kpi.next_refresh")}
-          value={
-            data.next_refresh_at
-              ? formatRelativeToNow(data.next_refresh_at, locale, now)
-              : DASH
-          }
-          tooltip={
-            data.next_refresh_at
-              ? formatAbsoluteTime(data.next_refresh_at, locale)
-              : undefined
-          }
-          testId="admin-trivy-db-kpi-next-refresh"
-        />
-      </div>
-
-      <div
-        className="mt-3 flex flex-col gap-1 border-t pt-3 font-mono text-xs text-muted-foreground"
-        data-testid="admin-trivy-db-footer"
-      >
-        <p>
-          <span className="font-sans font-medium">
-            {t("admin.trivy_db.footer.cache_dir")}:
-          </span>{" "}
-          {data.cache_dir}
-        </p>
-        <p>
-          <span className="font-sans font-medium">
-            {t("admin.trivy_db.footer.repository")}:
-          </span>{" "}
-          {data.repository}
-        </p>
-      </div>
-    </section>
+              : (data.db_version ?? DASH),
+          testId: "admin-trivy-db-kpi-db-version",
+        },
+        {
+          // G0-5: the label states the field and the value states when, so
+          // a refresh that is overdue reads "Next refresh: 5 days ago"
+          // rather than "Next refresh in 5 days ago".
+          label: t("admin.trivy_db.kpi.next_refresh"),
+          value: data.next_refresh_at
+            ? formatRelativeToNow(data.next_refresh_at, locale, now)
+            : DASH,
+          tooltip: data.next_refresh_at
+            ? formatAbsoluteTime(data.next_refresh_at, locale)
+            : undefined,
+          testId: "admin-trivy-db-kpi-next-refresh",
+        },
+      ]}
+    />
   );
 }

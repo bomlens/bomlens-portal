@@ -1,48 +1,43 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 BomLens Portal contributors
 /**
- * KevFeedPanel — admin/health CISA KEV feed status panel (Phase C / C2).
+ * KevFeedPanel: the CISA KEV feed row of the "Data feeds" box on
+ * admin/health (Phase C / C2).
  *
- * Structural mirror of {@link TrivyDBPanel}: a Card with a status badge, a
- * 4-KPI grid (Last sync / KEV-flagged vulnerabilities / Recently listed·
- * delisted / Next sync) and a metadata footer (feed host). Panel-level
- * status precedence:
+ * Same shape as {@link TrivyDBPanel}: a status badge, four figures (last
+ * sync, KEV-flagged vulnerabilities, recently listed and delisted, next
+ * sync) and the feed host in mono under the title. Status precedence:
  *
  *   1. `enabled === false`      → muted "Disabled" badge. The sync beat is
- *      switched off; KPI grid still renders whatever the last run left
- *      behind (or the EmptyState when it never ran).
- *   2. never ran (all-null row) → EmptyState primitive, same convention as
- *      the Trivy "not yet downloaded" branch. No result badge — there is no
- *      result to describe yet.
+ *      switched off; the figures still show what the last run left behind
+ *      (or the never-ran sentence).
+ *   2. never ran (all-null row) → a sentence in place of the figures, the
+ *      same convention as the Trivy "not yet downloaded" branch. No result
+ *      badge: there is no result to describe yet.
  *   3. `last_result === "skipped"` → amber badge + the raw `skipped_reason`
  *      line so the operator sees *why* (e.g. feed not modified).
  *   4. `last_result === "synced"`  → emerald badge.
  *
- * Visual contract matches TrivyDBPanel (shadow-sm card, text-sm semibold
- * heading, 2→4 column KPI grid, mono muted footer) so admin/health reads as
- * one surface. Badges pair an icon + i18n text — colour is never the only
- * signal (CLAUDE.md design system).
+ * Badges pair an icon with the translated text, so colour is never the
+ * only signal.
  *
- * e2e anchors: root `data-testid="kev-feed-panel"` + `data-status`; each KPI
- * tile carries `data-testid` and a raw `data-value` so Playwright can assert
- * against wire values instead of locale-formatted text.
+ * e2e anchors: row `data-testid="kev-feed-panel"` + `data-status`; each
+ * figure carries `data-testid` and a raw `data-value` so Playwright can
+ * assert against wire values instead of locale-formatted text.
  */
 import {
   AlertIcon,
   CheckCircleIcon,
   CircleSlashIcon,
   ShieldIcon,
-  SyncIcon,
 } from "@primer/octicons-react";
-import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import { EmptyState } from "@/components/EmptyState";
 import { Alert, AlertDescription } from "@/components/primer/alert";
 import { Badge } from "@/components/primer/badge";
-import { Skeleton } from "@/components/primer/Skeleton";
 import { type KevFeedStatus } from "@/features/admin/health/api/adminKevHealthApi";
 import { useAdminKevHealth } from "@/features/admin/health/api/useAdminKevHealth";
+import { FeedFooter, FeedRow, FeedRowSkeleton } from "@/features/admin/health/FeedRow";
 import { adminErrorMessageKey } from "@/features/admin/lib/adminErrorMessage";
 import { formatAbsoluteTime } from "@/lib/absoluteTime";
 import {
@@ -101,33 +96,6 @@ function formatListedDelisted(
   )}`;
 }
 
-interface KpiTileProps {
-  label: string;
-  value: string;
-  tooltip?: string;
-  testId: string;
-  /** Raw wire value for e2e assertions (`data-value`). */
-  dataValue?: string | number | null;
-}
-
-function KpiTile({ label, value, tooltip, testId, dataValue }: KpiTileProps) {
-  return (
-    <div
-      className="rounded-md border bg-background p-3"
-      data-testid={testId}
-      data-value={dataValue ?? undefined}
-    >
-      <p className="text-xs font-medium text-muted-foreground">{label}</p>
-      <p
-        className="mt-1 truncate text-sm font-semibold text-foreground"
-        title={tooltip}
-      >
-        {value}
-      </p>
-    </div>
-  );
-}
-
 interface KevFeedPanelProps {
   /** Optional override for unit tests so the relative-time output is deterministic. */
   now?: number;
@@ -138,58 +106,29 @@ export function KevFeedPanel({ now }: KevFeedPanelProps = {}) {
   const query = useAdminKevHealth();
   const locale = resolveLocale(i18n);
 
-  const renderHeading = (badge?: ReactNode) => (
-    <div className="mb-3 flex items-center justify-between gap-2">
-      <h2 className="flex items-center gap-2 text-sm font-semibold">
-        <AlertIcon size={16} className="text-muted-foreground" />
-        {t("admin.kev_feed.heading")}
-      </h2>
-      <div className="flex items-center gap-2">
-        {query.isFetching ? (
-          <SyncIcon size={12} className="animate-spin text-muted-foreground" data-testid="kev-feed-fetching" />
-        ) : null}
-        {badge}
-      </div>
-    </div>
-  );
+  const common = {
+    icon: AlertIcon,
+    title: t("admin.kev_feed.heading"),
+    fetching: query.isFetching,
+    fetchingTestId: "kev-feed-fetching",
+    "data-testid": "kev-feed-panel",
+  };
 
   if (query.isLoading) {
     return (
-      <section
-        className="rounded-lg border bg-card p-4 shadow-sm"
-        data-testid="kev-feed-panel"
-        aria-busy
-      >
-        {renderHeading()}
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <div
-              key={`kev-skeleton-${i}`}
-              className="rounded-md border bg-background p-3"
-              data-testid="kev-feed-skeleton"
-            >
-              <Skeleton className="mb-2 h-3 w-1/2" />
-              <Skeleton className="h-4 w-3/4" />
-            </div>
-          ))}
-        </div>
-      </section>
+      <FeedRow {...common} busy>
+        <FeedRowSkeleton testId="kev-feed-skeleton" />
+      </FeedRow>
     );
   }
 
   if (query.isError) {
     return (
-      <section
-        className="rounded-lg border bg-card p-4 shadow-sm"
-        data-testid="kev-feed-panel"
-      >
-        {renderHeading()}
+      <FeedRow {...common}>
         <Alert variant="destructive" data-testid="kev-feed-error">
-          <AlertDescription>
-            {t(adminErrorMessageKey(query.error))}
-          </AlertDescription>
+          <AlertDescription>{t(adminErrorMessageKey(query.error))}</AlertDescription>
         </Alert>
-      </section>
+      </FeedRow>
     );
   }
 
@@ -201,13 +140,12 @@ export function KevFeedPanel({ now }: KevFeedPanelProps = {}) {
   // Never-ran contract: no state row on the backend ⇒ every run field is
   // null. `last_attempt_at` is the canonical sentinel (a skipped run still
   // stamps it); we also require `last_result === null` so a degenerate
-  // half-written row falls through to the KPI grid instead of hiding data.
+  // half-written row falls through to the figures instead of hiding data.
   const neverRan = data.last_attempt_at === null && data.last_result === null;
 
   // Badge precedence: disabled > skipped > synced. The never-ran branch
   // shows a badge only when disabled (that config signal outranks "no runs
-  // yet"); otherwise the EmptyState carries the message alone, mirroring
-  // the TrivyDBPanel empty branch.
+  // yet"); otherwise the sentence carries the message alone.
   const status: PanelStatus | null = !data.enabled
     ? "disabled"
     : data.last_result === "skipped"
@@ -216,127 +154,92 @@ export function KevFeedPanel({ now }: KevFeedPanelProps = {}) {
         ? "synced"
         : null;
 
-  const badge = status ? (
-    (() => {
-      const visuals = statusVisuals(status);
-      const Icon = visuals.icon;
-      return (
-        <Badge
-          variant="outline"
-          className={cn("gap-1 text-xs", visuals.badge)}
-          data-testid="kev-feed-status-badge"
-          data-status={status}
-        >
-          <Icon className="h-3 w-3" aria-hidden />
-          {t(`admin.kev_feed.status.${status}`)}
-        </Badge>
-      );
-    })()
-  ) : null;
+  let badge = null;
+  if (status) {
+    const visuals = statusVisuals(status);
+    const Icon = visuals.icon;
+    badge = (
+      <Badge
+        variant="outline"
+        className={cn("gap-1 text-xs", visuals.badge)}
+        data-testid="kev-feed-status-badge"
+        data-status={status}
+      >
+        <Icon className="h-3 w-3" aria-hidden />
+        {t(`admin.kev_feed.status.${status}`)}
+      </Badge>
+    );
+  }
 
   const footer = (
-    <div
-      className="mt-3 flex flex-col gap-1 border-t pt-3 font-mono text-xs text-muted-foreground"
-      data-testid="kev-feed-footer"
-    >
+    <FeedFooter testId="kev-feed-footer">
       <p>
-        <span className="font-sans font-medium">
-          {t("admin.kev_feed.footer.feed_host")}:
-        </span>{" "}
-        {data.feed_host}
+        <span className="font-sans">{t("admin.kev_feed.footer.feed_host")}:</span> {data.feed_host}
       </p>
-    </div>
+    </FeedFooter>
   );
 
   if (neverRan) {
     return (
-      <section
-        className="rounded-lg border bg-card p-4 shadow-sm"
-        data-testid="kev-feed-panel"
-        data-status={status ?? "empty"}
-      >
-        {renderHeading(badge)}
-        <EmptyState
-          icon={<AlertIcon />}
-          title={t("admin.kev_feed.empty.title")}
-          description={t("admin.kev_feed.empty.description")}
-          data-testid="kev-feed-empty"
-        />
-        {footer}
-      </section>
+      <FeedRow {...common} status={status ?? "empty"} badge={badge} footer={footer}>
+        <div className="text-sm" data-testid="kev-feed-empty">
+          <p>{t("admin.kev_feed.empty.title")}</p>
+          <p className="text-xs text-muted-foreground">{t("admin.kev_feed.empty.description")}</p>
+        </div>
+      </FeedRow>
     );
   }
 
   return (
-    <section
-      className="rounded-lg border bg-card p-4 shadow-sm"
-      data-testid="kev-feed-panel"
-      data-status={status ?? "empty"}
-    >
-      {renderHeading(badge)}
-
-      {status === "skipped" && data.skipped_reason ? (
-        <p
-          className="mb-3 flex items-center gap-1.5 text-xs text-status-warning-foreground"
-          data-testid="kev-feed-skipped-reason"
-        >
-          <AlertIcon size={12} className="shrink-0" />
-          {t("admin.kev_feed.skipped_reason", { reason: data.skipped_reason })}
-        </p>
-      ) : null}
-
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <KpiTile
-          label={t("admin.kev_feed.kpi.last_synced")}
-          value={
-            data.last_synced_at
-              ? formatRelativeToNow(data.last_synced_at, locale, now)
-              : DASH
-          }
-          // B3: was the raw ISO instant. Every absolute-time tooltip in the
-          // product now reads the same way and names its zone.
-          tooltip={
-            data.last_synced_at
-              ? formatAbsoluteTime(data.last_synced_at, locale)
-              : undefined
-          }
-          testId="kev-feed-kpi-last-synced"
-          dataValue={data.last_synced_at}
-        />
-        <KpiTile
-          label={t("admin.kev_feed.kpi.kev_flagged_total")}
-          value={formatCount(data.kev_flagged_total, locale)}
-          testId="kev-feed-kpi-flagged-total"
-          dataValue={data.kev_flagged_total}
-        />
-        <KpiTile
-          label={t("admin.kev_feed.kpi.listed_delisted")}
-          value={formatListedDelisted(data.listed, data.delisted, locale)}
-          testId="kev-feed-kpi-listed-delisted"
-          dataValue={
+    <FeedRow
+      {...common}
+      status={status ?? "empty"}
+      badge={badge}
+      footer={footer}
+      notes={
+        status === "skipped" && data.skipped_reason ? (
+          <p
+            className="flex items-center gap-1.5 text-xs text-status-warning-foreground"
+            data-testid="kev-feed-skipped-reason"
+          >
+            <AlertIcon size={12} className="shrink-0" />
+            {t("admin.kev_feed.skipped_reason", { reason: data.skipped_reason })}
+          </p>
+        ) : null
+      }
+      metrics={[
+        {
+          label: t("admin.kev_feed.kpi.last_synced"),
+          value: data.last_synced_at ? formatRelativeToNow(data.last_synced_at, locale, now) : DASH,
+          // B3: every absolute-time tooltip in the product reads the same
+          // way and names its zone.
+          tooltip: data.last_synced_at ? formatAbsoluteTime(data.last_synced_at, locale) : undefined,
+          testId: "kev-feed-kpi-last-synced",
+          dataValue: data.last_synced_at,
+        },
+        {
+          label: t("admin.kev_feed.kpi.kev_flagged_total"),
+          value: formatCount(data.kev_flagged_total, locale),
+          testId: "kev-feed-kpi-flagged-total",
+          dataValue: data.kev_flagged_total,
+        },
+        {
+          label: t("admin.kev_feed.kpi.listed_delisted"),
+          value: formatListedDelisted(data.listed, data.delisted, locale),
+          testId: "kev-feed-kpi-listed-delisted",
+          dataValue:
             data.listed == null && data.delisted == null
               ? null
-              : `${data.listed ?? 0}/${data.delisted ?? 0}`
-          }
-        />
-        <KpiTile
-          label={t("admin.kev_feed.kpi.next_refresh")}
-          value={
-            data.next_refresh_at
-              ? formatRelativeToNow(data.next_refresh_at, locale, now)
-              : DASH
-          }
-          tooltip={
-            data.next_refresh_at
-              ? formatAbsoluteTime(data.next_refresh_at, locale)
-              : undefined
-          }
-          testId="kev-feed-kpi-next-refresh"
-          dataValue={data.next_refresh_at}
-        />
-      </div>
-
-      {footer}
-    </section>
+              : `${data.listed ?? 0}/${data.delisted ?? 0}`,
+        },
+        {
+          label: t("admin.kev_feed.kpi.next_refresh"),
+          value: data.next_refresh_at ? formatRelativeToNow(data.next_refresh_at, locale, now) : DASH,
+          tooltip: data.next_refresh_at ? formatAbsoluteTime(data.next_refresh_at, locale) : undefined,
+          testId: "kev-feed-kpi-next-refresh",
+          dataValue: data.next_refresh_at,
+        },
+      ]}
+    />
   );
 }

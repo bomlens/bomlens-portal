@@ -10,7 +10,7 @@ sidebar_position: 3
 
 The portal exposes two operator dashboards under `/admin`:
 
-- **/admin/health** - current state of every container service plus the Trivy DB freshness card.
+- **/admin/health** - current state of every container service plus the **Data feeds** box (Trivy DB freshness among them).
 - **/admin/disk** — workspace and database storage usage with a configurable hard limit.
 
 ![Admin System Health - overview of postgres, redis, celery, and the vulnerability data row](/img/screenshots/admin-health-cards.png)
@@ -28,7 +28,7 @@ Together they let you catch problems before users notice.
 <!-- docs-uat: id=health-api kind=api auth=admin url=/v1/admin/health expect=status:200 tier=nightly -->
 The **/admin/health** page lists every component the portal depends on. Each row shows:
 
-- **Component** — one of `postgres`, `redis`, `celery`, `disk`, `active_scans`, `last_24h_errors`. Trivy DB freshness is shown in its own panel on the same page (see [Vulnerability data](vulnerability-data.md)).
+- **Component**: one of `postgres`, `redis`, `celery`, `disk`, `active_scans`, `last_24h_errors`. Trivy DB freshness is shown in the **Data feeds** box on the same page (see [Vulnerability data](vulnerability-data.md)).
 - **State** — `ok` (green), `degraded` (yellow), `down` (red). The label rendered in the UI is locale-aware (the EN locale shows "OK / Degraded / Down"), but the API contract emits the lower-case enum above.
 - **Detail** — error message or telemetry summary when the state is not `ok`.
 
@@ -51,16 +51,16 @@ Each row maps to a real probe in `services/admin_health_service.py`:
 
 The portal does not separately probe `backend`, `worker-scan`, `worker-default`, `beat`, `frontend`, or `traefik`. Their liveness is implicit: if the dashboard renders at all, the backend is up; if the `celery` row is `ok`, the worker (and the broker the worker depends on) are reachable.
 
-### endoflife.date snapshot panel {#eol-panel}
+### endoflife.date snapshot row {#eol-panel}
 
 <!-- docs-uat: id=eol-health-api kind=api auth=admin url=/v1/admin/eol/health expect=status:200 tier=nightly -->
-Below the Trivy DB and KEV feed panels, the **endoflife.date snapshot** panel
-tracks the dataset behind the Components tab's
+Below the Trivy DB and KEV feed rows of the **Data feeds** box, the
+**endoflife.date snapshot** row tracks the dataset behind the Components tab's
 [EOL badge](../user-guide/components-and-licenses.md#end-of-life-flagging):
 
 - **Snapshot date** — the effective dataset's build date (the newer of the
   release-vendored snapshot and, when `EOL_REFRESH_ENABLED=true`, the last
-  fetched one). The panel escalates to an amber **Stale** badge past 180
+  fetched one). The row escalates to an amber **Stale** badge past 180
   days — upgrade the release or rebuild the snapshot with
   `python3 scripts/refresh_eol_snapshot.py`.
 - **EOL-flagged components** — live count of catalog component versions past
@@ -72,8 +72,8 @@ tracks the dataset behind the Components tab's
 - **Next tick** — derived from the live Celery beat schedule (Sunday 02:15
   UTC by default).
 
-The footer shows the dataset origin (vendored vs fetched) and whether the
-live refresh is on. The refresh is **off by default** — see
+The lines under the feed name show the dataset origin (vendored vs fetched),
+the product count and whether the live refresh is on. The refresh is **off by default**; see
 `EOL_REFRESH_ENABLED` in [Environment variables](../reference/env-variables.md).
 
 ## Disk dashboard {#disk}

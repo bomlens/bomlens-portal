@@ -377,7 +377,11 @@
           "count_other": "{{count}} failed scans in the last 24h"
         }
       },
-      "updated_at": "Updated {{when}}"
+      "updated_at": "Updated {{when}}",
+      "feeds": {
+        "title": "Data feeds",
+        "subtitle": "The data scan results are matched against, and when each was last updated."
+      }
     },
     "trivy_db": {
       "heading": "Trivy vulnerability DB",

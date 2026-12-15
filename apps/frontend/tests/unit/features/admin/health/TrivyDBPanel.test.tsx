@@ -109,12 +109,12 @@ describe("TrivyDBPanel", () => {
     const tile = await screen.findByTestId(
       "admin-trivy-db-kpi-last-update",
     );
-    // Tooltip surfaced via title attribute on the value <p>. The relative
+    // Tooltip surfaced via title attribute on the value <dd>. The relative
     // wording varies by locale (`yesterday` / `1 day ago` / `어제` / ...),
     // so we go directly to the paragraph that carries the title attribute
     // rather than matching on the displayed text.
     const tooltipBearer = within(tile)
-      .getAllByText((_content, el) => el?.tagName === "P")
+      .getAllByText((_content, el) => el?.tagName === "DD")
       .find((p) => p.getAttribute("title") != null);
     expect(tooltipBearer).toBeDefined();
     // B3: was the raw wire value. It is now the shared absolute format, which

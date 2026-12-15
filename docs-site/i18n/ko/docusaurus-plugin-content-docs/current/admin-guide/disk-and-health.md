@@ -10,7 +10,7 @@ sidebar_position: 3
 
 포털은 두 운영자 대시보드를 `/admin` 아래 노출합니다.
 
-- **/admin/health** — 모든 컨테이너 서비스와 Trivy DB 신선도 카드의 현재 상태.
+- **/admin/health** — 모든 컨테이너 서비스의 현재 상태와 데이터 피드(Trivy DB 신선도 포함) 상자.
 - **/admin/disk** — workspace와 데이터베이스 저장소 사용량(설정 가능한 hard limit 포함).
 
 이 둘이 함께 사용자가 알아채기 전에 문제를 잡습니다.
@@ -28,7 +28,7 @@ sidebar_position: 3
 <!-- docs-uat: id=health-api kind=api auth=admin url=/v1/admin/health expect=status:200 tier=nightly -->
 **/admin/health** 페이지는 포털이 의존하는 모든 컴포넌트를 나열합니다. 각 행:
 
-- **컴포넌트** — `postgres`, `redis`, `celery`, `disk`, `active_scans`, `last_24h_errors` 중 하나. Trivy DB 신선도는 같은 페이지의 별도 패널에 표시됩니다([취약점 데이터](vulnerability-data.md) 참고).
+- **컴포넌트** — `postgres`, `redis`, `celery`, `disk`, `active_scans`, `last_24h_errors` 중 하나. Trivy DB 신선도는 같은 페이지의 **데이터 피드** 상자에 표시됩니다([취약점 데이터](vulnerability-data.md) 참고).
 - **상태** — `ok`(녹색), `degraded`(노랑), `down`(빨강). UI 라벨은 로케일에 따라 다르나(EN 로케일은 "OK / Degraded / Down" 표시) API 계약은 위 소문자 enum을 발신합니다.
 - **상세** — `ok`가 아닐 때의 오류 메시지 또는 텔레메트리 요약.
 
@@ -51,10 +51,10 @@ sidebar_position: 3
 
 포털은 `backend`, `worker-scan`, `worker-default`, `beat`, `frontend`, `traefik`을 별도 프로브하지 않습니다. 이들의 liveness는 암묵적입니다. 대시보드가 렌더되면 backend 가동 중, `celery` 행이 `ok`이면 worker(와 worker가 의존하는 broker)도 도달 가능.
 
-### endoflife.date 스냅샷 패널 {#eol-panel}
+### endoflife.date 스냅샷 행 {#eol-panel}
 
 <!-- docs-uat: id=eol-health-api kind=api auth=admin url=/v1/admin/eol/health expect=status:200 tier=nightly -->
-Trivy DB·KEV 피드 패널 아래의 **endoflife.date 스냅샷** 패널은 Components 탭
+**데이터 피드** 상자의 Trivy DB·KEV 피드 행 아래에 있는 **endoflife.date 스냅샷** 행은 Components 탭
 [EOL 배지](../user-guide/components-and-licenses.md#end-of-life-flagging)의
 데이터셋 상태를 보여줍니다.
 
@@ -70,7 +70,7 @@ Trivy DB·KEV 피드 패널 아래의 **endoflife.date 스냅샷** 패널은 Com
   벤더 스냅샷을 기존 행에 반영하고 목록에서 빠진 제품의 기록을 지웁니다.
 - **다음 실행** — 라이브 Celery beat 스케줄에서 유도(기본 일요일 02:15 UTC).
 
-푸터에는 데이터셋 출처(저장소 포함/피드 수집)와 실시간 갱신 여부가 표시됩니다.
+피드 이름 아래 줄에는 데이터셋 출처(저장소 포함/피드 수집), 제품 수, 실시간 갱신 여부가 표시됩니다.
 실시간 갱신은 **기본 꺼짐**입니다 — [환경변수](../reference/env-variables.md)의
 `EOL_REFRESH_ENABLED`를 참고하십시오.
 

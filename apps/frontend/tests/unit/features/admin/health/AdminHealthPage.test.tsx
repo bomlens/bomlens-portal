@@ -10,7 +10,7 @@
  *   - Optional `value` field renders below `detail`.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -119,6 +119,22 @@ describe("AdminHealthPage", () => {
         "data-status",
       ),
     ).toBe("down");
+  });
+
+  it("lists the four data feeds as rows of one summary box, not as tiles", async () => {
+    mockedGet.mockResolvedValue(fixture([component("postgres")]));
+    renderPage();
+    const box = await screen.findByRole("region", { name: "Data feeds" });
+    const rows = within(within(box).getByTestId("admin-health-feeds-rows"))
+      .getAllByRole("listitem")
+      .map((row) => row.getAttribute("data-testid"));
+    expect(rows).toEqual(["admin-trivy-db-panel", "kev-feed-panel", "eol-panel", "malicious-panel"]);
+    // Each feed is a row of the box: no card of its own, no box inside a box.
+    for (const id of rows) {
+      const row = screen.getByTestId(id!);
+      expect(row.tagName).toBe("LI");
+      expect(row.className).not.toMatch(/(^|\s)(border|shadow|rounded)/);
+    }
   });
 
   it("renders skeletons while the query is loading", () => {

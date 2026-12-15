@@ -119,19 +119,19 @@ test.describe.serial("@screenshots admin-guide/disk-and-health", () => {
     await captureScreenshot(page, "admin-health-cards");
   });
 
-  test("admin-trivy-db-panel — Trivy DB freshness card on /admin/health", async ({
+  test("admin-health-feeds: data feeds box with the Trivy DB row on /admin/health", async ({
     page,
   }) => {
     const health = new AdminHealthHarness(page);
     await page.goto("/admin/health");
     await health.expectMounted();
-    // Scope the snapshot to the Trivy DB panel — the page-level health-cards
-    // capture above is the broader view; this one is what the Vulnerability
-    // data guide references.
+    // Scope the snapshot to the data feeds box, Trivy DB row first: the
+    // page-level capture above is the broader view; this one is what the
+    // Vulnerability data guide references.
     await captureSection(
       page,
       "user-vulnerability-data-panel",
-      "admin-trivy-db-panel",
+      "admin-health-feeds",
     );
   });
 });
