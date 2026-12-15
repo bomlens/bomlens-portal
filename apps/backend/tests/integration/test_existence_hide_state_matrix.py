@@ -107,6 +107,21 @@ reach a state-derived 409:
                                        → 404 (stranger) / 403 (developer)
                                           (not the archived 409 or the
                                           busy 503 a Team Admin gets)
+  - SCA writes on a pair cut over to the findings layer (2b-08a): status,
+    assignment, bulk, ticket check and the stage 2a status of a package
+    finding × archived project, stale if_match, stale expected_status (the
+    person's verdict), ticket changed during the check
+                                       → VulnerabilityNotFound / FindingNotFound /
+                                          ProjectNotVisible (stranger),
+                                          VulnerabilityForbidden /
+                                          FindingTransitionForbidden (a developer
+                                          asking for suppressed), RoleInsufficient
+                                          (viewer, stage 2a)
+                                          (not VulnerabilityProjectArchived /
+                                          VulnerabilityConflict /
+                                          TicketProjectArchived / TicketChanged /
+                                          FindingStatusChanged /
+                                          FindingsProjectArchived)
   - finding exception revoke × archived project, not approved
                                        → ProjectNotVisible / GroupNotVisible /
                                           RoleInsufficient /
@@ -2139,11 +2154,17 @@ async def _exception_scene(db_session: AsyncSession):
     actors = {
         name: await principal_loaded_from_db(db_session, user=user) for name, user in people.items()
     }
-    return project, team, finding, actors, {
-        "approved": approved.id,
-        "rejected": rejected.id,
-        "group_rule": group_rule.id,
-    }
+    return (
+        project,
+        team,
+        finding,
+        actors,
+        {
+            "approved": approved.id,
+            "rejected": rejected.id,
+            "group_rule": group_rule.id,
+        },
+    )
 
 
 @pytest.mark.parametrize("state", ["archived", "already_open", "secondary_source"])
@@ -2296,8 +2317,10 @@ async def test_a_group_rule_hides_its_state_from_strangers(
             db_session, actors[name], team_id, ids["group_rule"], reason="no longer needed"
         )
 
-    for attempt, member_error in ((ask, exc_errors.ExceptionAlreadyOpen),
-                                  (revoke, exc_errors.ExceptionNotApproved)):
+    for attempt, member_error in (
+        (ask, exc_errors.ExceptionAlreadyOpen),
+        (revoke, exc_errors.ExceptionNotApproved),
+    ):
         with pytest.raises(exc_errors.GroupNotVisible):
             await attempt("stranger")
         with pytest.raises(exc_errors.GroupRoleInsufficient):
@@ -2431,3 +2454,173 @@ async def test_vex_import_on_a_cut_over_pair_hides_the_state_from_strangers(
         )
     ).scalar_one()
     assert status_now == "analyzing"
+
+
+# ---------------------------------------------------------------------------
+# SCA writes on a pair cut over to the findings layer (unit 2b-08a)
+# ---------------------------------------------------------------------------
+#
+# A cut-over pair adds 409s to the SCA API (an archived project, the ticket
+# changed during a check) and moves two (a stale ``if_match`` now compares
+# the identity row; the stage 2a ``expected_status`` of a package finding
+# compares the person's verdict). A stranger hears the hidden finding's 404
+# and a developer asking for a Team Admin's target the 403, before any of
+# them. The SCA routes' own role floor (developer) is the router's
+# ``require_role``; the stage 2a write checks its viewer here.
+
+_SCA_CUT_STATES = [
+    ("status", "archived", "VulnerabilityProjectArchived"),
+    ("status", "stale", "VulnerabilityConflict"),
+    ("assignment", "archived", "VulnerabilityProjectArchived"),
+    ("assignment", "stale", "VulnerabilityConflict"),
+    ("bulk", "archived", "VulnerabilityProjectArchived"),
+    ("ticket", "archived", "TicketProjectArchived"),
+    ("ticket", "changed", "TicketChanged"),
+    ("2a_status", "stale", "FindingStatusChanged"),
+    ("2a_status", "archived", "FindingsProjectArchived"),
+]
+
+
+@pytest.mark.parametrize(("write", "state", "member_error"), _SCA_CUT_STATES)
+async def test_sca_writes_on_a_cut_over_pair_hide_the_state_from_strangers(
+    sync_session: Any,
+    db_factory: async_sessionmaker[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    write: str,
+    state: str,
+    member_error: str,
+) -> None:
+    from datetime import UTC, datetime
+
+    import sqlalchemy as sa
+
+    from models import Membership, Project, ProjectSecurityCheckSetting, User
+    from services import security_check_project_errors as errors
+    from services import security_finding_write_service as writes
+    from services import ticket_status_service
+    from services import vulnerability_service as vulns
+    from tests._helpers import principal_for
+    from tests.integration._sca_verdict_world import AXIOS, World, keys_of
+
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    world = World(sync_session)
+    scan_id = world.scan(ref="main")
+    rows = world.persist(scan_id)
+    identities = world.link(rows)
+    key = keys_of(rows, AXIOS)[0]
+    vid, fid = rows[key], identities[key]
+    world.cut_over()
+    ticket = "https://tracker.example.com/browse/SEC-1"
+    world.set_finding(fid, status="new", observed_by=["sarif", "portal"], ticket_url=ticket)
+    world.s.add(
+        ProjectSecurityCheckSetting(
+            project_id=world.project.id,
+            check_type="sca",
+            baseline_source="sarif_upload",
+            baseline_source_origin="automatic",
+            baseline_source_changed_at=datetime.now(tz=UTC),
+        )
+    )
+    admin_user = User(
+        email=f"admin-{uuid.uuid4().hex[:8]}@example.com", hashed_password="x", full_name="A"
+    )
+    viewer_user = User(
+        email=f"viewer-{uuid.uuid4().hex[:8]}@example.com", hashed_password="x", full_name="V"
+    )
+    world.s.add_all([admin_user, viewer_user])
+    world.s.flush()
+    world.s.add_all(
+        [
+            Membership(user_id=admin_user.id, team_id=world.group.id, role="group_admin"),
+            Membership(user_id=viewer_user.id, team_id=world.group.id, role="viewer"),
+        ]
+    )
+    if state == "archived":
+        world.s.execute(
+            sa.update(Project)
+            .where(Project.id == world.project.id)
+            .values(archived_at=sa.func.now())
+        )
+    world.s.commit()
+    actors = {
+        "stranger": principal_for(world.stranger),
+        "viewer": principal_for(viewer_user, team_ids=[world.group.id], role="viewer"),
+        "developer": world.actor,
+        "admin": principal_for(admin_user, team_ids=[world.group.id], role="group_admin"),
+    }
+    stale = datetime(2000, 1, 1, tzinfo=UTC)
+
+    async def tracker(_session: Any, **_kwargs: Any) -> Any:
+        if state == "changed":
+            world.set_finding(fid, ticket_url="https://tracker.example.com/browse/SEC-2")
+        return ticket_status_service.TicketCheck("Done", True, None)
+
+    monkeypatch.setattr(ticket_status_service, "check_ticket", tracker)
+
+    async def attempt(name: str, target: str = "analyzing") -> None:
+        actor = actors[name]
+        async with db_factory() as session:
+            if write == "status":
+                await vulns.update_vulnerability_status(
+                    session,
+                    finding_id=vid,
+                    actor=actor,
+                    target_status=target,
+                    if_match=stale if state == "stale" else None,
+                )
+            elif write == "assignment":
+                await vulns.update_finding_assignment(
+                    session,
+                    finding_id=vid,
+                    actor=actor,
+                    changes={"ticket_key": "SEC-9"},
+                    if_match=stale if state == "stale" else None,
+                )
+            elif write == "bulk":
+                await vulns.bulk_transition_status(
+                    session,
+                    project_id=world.project.id,
+                    actor=actor,
+                    finding_ids=[vid],
+                    target_status=target,
+                )
+            elif write == "ticket":
+                await ticket_status_service.refresh_ticket_status(
+                    session, finding_id=vid, actor=actor
+                )
+            else:
+                await writes.transition_finding(
+                    session,
+                    actor,
+                    world.project.id,
+                    fid,
+                    target=target,
+                    justification="the reason a reviewer can judge",
+                    # The lifecycle is new as well; the person's verdict is
+                    # NULL, read as new. "analyzing" is neither.
+                    expected_status="analyzing" if state == "stale" else None,
+                    revocation_confirmed=False,
+                )
+
+    stranger_error = {
+        "ticket": ticket_status_service.FindingNotFound,
+        "2a_status": errors.ProjectNotVisible,
+    }.get(write, vulns.VulnerabilityNotFound)
+    with pytest.raises(stranger_error):
+        await attempt("stranger")
+    if write == "2a_status":
+        with pytest.raises(errors.RoleInsufficient):
+            await attempt("viewer")
+    if write in ("status", "2a_status"):
+        grade_error = (
+            vulns.VulnerabilityForbidden if write == "status" else errors.FindingTransitionForbidden
+        )
+        with pytest.raises(grade_error):
+            await attempt("developer", target="suppressed")
+    error = (
+        getattr(vulns, member_error, None)
+        or getattr(ticket_status_service, member_error, None)
+        or getattr(errors, member_error)
+    )
+    with pytest.raises(error):
+        await attempt("admin")
