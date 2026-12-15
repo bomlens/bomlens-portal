@@ -26,6 +26,8 @@ describe("ProjectListToolbar", () => {
         teamOptions={options.teamOptions ?? []}
         team={null}
         onTeamChange={onTeamChange}
+        applied={[]}
+        onClearAll={() => {}}
       />,
     );
     return {
@@ -42,6 +44,40 @@ describe("ProjectListToolbar", () => {
     expect(screen.getByTestId("project-search")).toBeInTheDocument();
     expect(screen.getByTestId("project-status-filter")).toBeInTheDocument();
     expect(screen.getByTestId("project-sort")).toBeInTheDocument();
+  });
+
+  it("labels every dropdown visibly, on the same line", () => {
+    const { container } = render(
+      <ProjectListToolbar
+        query=""
+        onQueryChange={() => {}}
+        status="all"
+        onStatusChange={() => {}}
+        sort="name"
+        onSortChange={() => {}}
+        distribution={null}
+        onDistributionChange={() => {}}
+        teamOptions={[
+          { id: "t1", name: "Alpha" },
+          { id: "t2", name: "Beta" },
+        ]}
+        team={null}
+        onTeamChange={() => {}}
+        applied={[]}
+        onClearAll={() => {}}
+      />,
+    );
+    for (const id of [
+      "project-sort",
+      "project-status-filter",
+      "project-distribution-filter",
+      "project-team-filter",
+    ]) {
+      const label = container.querySelector(`label[for="${id}"]`);
+      expect(label, `${id} has no label`).not.toBeNull();
+      // Visible at every width, not only from xl.
+      expect(label?.className).not.toContain("sr-only");
+    }
   });
 
   it("dispatches onQueryChange as the user types", async () => {

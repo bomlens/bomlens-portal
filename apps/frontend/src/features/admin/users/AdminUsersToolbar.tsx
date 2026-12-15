@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 BomLens Portal contributors
 /**
- * Inline toolbar for the admin Users table — role / status / search filters.
- * Filters are URL-state-friendly: parent owns the filter values and passes
- * controlled props in. No modal — every filter is inline (CLAUDE.md "디자인
- * 시스템" §filter rules).
+ * The filter bar above the admin Users table (design-system principle 12):
+ * the search, Role and Status with visible labels on one baseline, the View
+ * menu and the roster export at the right, and the filters in force as
+ * removable chips. The parent owns the filter values (they live in the URL).
  */
 import { Select } from "@primer/react";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import { Input } from "@/components/primer/Input";
-import { Label } from "@/components/primer/Label";
+import type { AppliedFilter } from "@/components/primer/AppliedFilterChips";
+import { FilterBar } from "@/components/primer/FilterBar";
+import { FilterField } from "@/components/primer/FilterField";
 import type { UserRole } from "@/features/admin/api/adminUsersApi";
 
 export type UsersActiveFilter = "all" | "active" | "inactive";
@@ -22,6 +24,14 @@ export interface AdminUsersToolbarProps {
   onRoleChange: (next: UserRole | "all") => void;
   active: UsersActiveFilter;
   onActiveChange: (next: UsersActiveFilter) => void;
+  /** The roster export, at the right end of the bar. */
+  exportAction?: ReactNode;
+  /**
+   * Clears Role and Status in one URL update. Two setter calls in a row
+   * would each start from the same address, and the second would put back
+   * what the first removed.
+   */
+  onClearAll: () => void;
 }
 
 export function AdminUsersToolbar({
@@ -31,72 +41,98 @@ export function AdminUsersToolbar({
   onRoleChange,
   active,
   onActiveChange,
+  exportAction,
+  onClearAll,
 }: AdminUsersToolbarProps) {
   const { t } = useTranslation("admin");
 
+  const roleLabel = (value: UserRole) => t(`admin.users.role.${value}`);
+  const activeLabel = (value: Exclude<UsersActiveFilter, "all">) =>
+    value === "active"
+      ? t("admin.users.filter.active_only")
+      : t("admin.users.filter.inactive_only");
+  const applied: AppliedFilter[] = [
+    ...(role !== "all"
+      ? [
+          {
+            id: "role",
+            label: t("admin.users.filter.applied_role", { value: roleLabel(role) }),
+            onRemove: () => onRoleChange("all"),
+          },
+        ]
+      : []),
+    ...(active !== "all"
+      ? [
+          {
+            id: "active",
+            label: t("admin.users.filter.applied_active", {
+              value: activeLabel(active),
+            }),
+            onRemove: () => onActiveChange("all"),
+          },
+        ]
+      : []),
+  ];
+
   return (
     <div
-      className="flex flex-wrap items-end gap-3 border-b bg-card px-6 py-3"
+      className="border-b bg-background px-6 py-3"
       data-testid="admin-users-toolbar"
     >
-      <div className="grow basis-64">
-        <Label
-          htmlFor="admin-users-search"
-          className="text-xs text-muted-foreground"
-        >
-          {t("admin.users.filter.search_placeholder")}
-        </Label>
-        <Input
-          id="admin-users-search"
-          data-testid="admin-users-search"
-          value={search}
-          onChange={(e) => onSearchChange(e.target.value)}
-          placeholder={t("admin.users.filter.search_placeholder")}
-          className="h-8"
-        />
-      </div>
+      <FilterBar
+        label={t("admin.users.filter.label")}
+        data-testid="admin-users-filter-bar"
+        search={{
+          value: search,
+          onChange: onSearchChange,
+          label: t("admin.users.filter.search_placeholder"),
+          "data-testid": "admin-users-search",
+        }}
+        filters={
+          <>
+            <FilterField
+              label={t("admin.users.column.role")}
+              htmlFor="admin-users-role-filter"
+            >
+              <Select
+                id="admin-users-role-filter"
+                size="small"
+                data-testid="admin-users-role-filter"
+                value={role}
+                onChange={(e) => onRoleChange(e.target.value as UserRole | "all")}
+              >
+                <option value="all">{t("admin.users.filter.role_all")}</option>
+                <option value="super_admin">{roleLabel("super_admin")}</option>
+                <option value="group_admin">{roleLabel("group_admin")}</option>
+                <option value="developer">{roleLabel("developer")}</option>
+                <option value="viewer">{roleLabel("viewer")}</option>
+              </Select>
+            </FilterField>
 
-      <div className="basis-40">
-        <Label
-          htmlFor="admin-users-role-filter"
-          className="text-xs text-muted-foreground"
-        >
-          {t("admin.users.column.role")}
-        </Label>
-        <Select block
-          id="admin-users-role-filter"
-          data-testid="admin-users-role-filter"
-          value={role}
-          onChange={(e) => onRoleChange(e.target.value as UserRole | "all")}
-        >
-          <option value="all">{t("admin.users.filter.role_all")}</option>
-          <option value="super_admin">{t("admin.users.role.super_admin")}</option>
-          <option value="group_admin">{t("admin.users.role.group_admin")}</option>
-          <option value="developer">{t("admin.users.role.developer")}</option>
-          <option value="viewer">{t("admin.users.role.viewer")}</option>
-        </Select>
-      </div>
-
-      <div className="basis-40">
-        <Label
-          htmlFor="admin-users-active-filter"
-          className="text-xs text-muted-foreground"
-        >
-          {t("admin.users.column.active")}
-        </Label>
-        <Select block
-          id="admin-users-active-filter"
-          data-testid="admin-users-active-filter"
-          value={active}
-          onChange={(e) =>
-            onActiveChange(e.target.value as UsersActiveFilter)
-          }
-        >
-          <option value="all">{t("admin.users.filter.active_all")}</option>
-          <option value="active">{t("admin.users.filter.active_only")}</option>
-          <option value="inactive">{t("admin.users.filter.inactive_only")}</option>
-        </Select>
-      </div>
+            <FilterField
+              label={t("admin.users.column.active")}
+              htmlFor="admin-users-active-filter"
+            >
+              <Select
+                id="admin-users-active-filter"
+                size="small"
+                data-testid="admin-users-active-filter"
+                value={active}
+                onChange={(e) =>
+                  onActiveChange(e.target.value as UsersActiveFilter)
+                }
+              >
+                <option value="all">{t("admin.users.filter.active_all")}</option>
+                <option value="active">{activeLabel("active")}</option>
+                <option value="inactive">{activeLabel("inactive")}</option>
+              </Select>
+            </FilterField>
+          </>
+        }
+        exportAction={exportAction}
+        applied={applied}
+        onClearAll={onClearAll}
+      />
     </div>
   );
 }

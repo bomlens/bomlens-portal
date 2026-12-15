@@ -29,7 +29,10 @@
         "active_all": "모든 상태",
         "active_only": "활성만",
         "inactive_only": "비활성만",
-        "search_placeholder": "이메일 또는 이름으로 검색"
+        "search_placeholder": "이메일 또는 이름으로 검색",
+        "label": "사용자 필터",
+        "applied_role": "역할: {{value}}",
+        "applied_active": "상태: {{value}}"
       },
       "role": {
         "super_admin": "슈퍼 관리자",

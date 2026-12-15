@@ -4,8 +4,11 @@
  * ScansPage — Phase 3 / Step 4-C.
  *
  * Cross-project scan queue scoped to the current user's reachable teams.
- * A five-option segmented control (Running / Queued / Succeeded / Failed /
- * All) drives a status filter on `GET /v1/scans`. The table is compact (40 px rows) and is
+ * A row of status chips (All / Running / Queued / Succeeded / Failed) in the
+ * shared filter bar drives a status filter on `GET /v1/scans`. The chips
+ * carry no counts: the list returns one total, not one per status, and a
+ * chip may only show a number that is the size of the rows it opens. The
+ * table follows the shared row density and is
  * paginated 20-per-page (the backend caps `size` at 100 but we stay small
  * to keep the queue feel snappy).
  *
@@ -27,8 +30,11 @@ import { Alert, AlertDescription } from "@/components/primer/alert";
 import { Badge } from "@/components/primer/badge";
 import { StatusPill, type StatusPillTone } from "@/components/primer/status-pill";
 import { Button } from "@/components/primer/Button";
-import { SegmentedControl } from "@/components/primer/SegmentedControl";
+import { FilterBar } from "@/components/primer/FilterBar";
+import { FilterChips } from "@/components/primer/FilterChips";
+import { ListPagination } from "@/components/primer/ListPagination";
 import { TableRowsSkeleton } from "@/components/primer/skeletons";
+import { TableFrame } from "@/components/primer/TableFrame";
 import { ScanCancelButton } from "@/features/scans/ScanCancelButton";
 import { isScanCancellable } from "@/features/scans/scanCancellable";
 import {
@@ -46,7 +52,7 @@ const PAGE_SIZE = 20;
 
 type ScansTab = "running" | "queued" | "succeeded" | "failed" | "all";
 
-const TABS: ScansTab[] = ["running", "queued", "succeeded", "failed", "all"];
+const TABS: ScansTab[] = ["all", "running", "queued", "succeeded", "failed"];
 
 const TAB_TO_STATUS: Record<ScansTab, ScanStatus | undefined> = {
   running: "running",
@@ -139,52 +145,56 @@ export function ScansPage() {
         description={t("page.subtitle")}
       />
 
+      <section className="flex flex-1 flex-col gap-3 px-6 py-4">
       {/* A status filter, not tabs: it narrows one table rather than
-          switching panels, so it is a segmented control (aria-pressed
-          buttons) and no option borrows the primary button's fill. The
-          five options are wider than a 390 px phone and a segmented control
-          does not wrap, so the row scrolls sideways there. */}
-      <div className="flex items-center gap-2 overflow-x-auto border-b bg-card px-6 py-2">
-        <SegmentedControl
-          data-testid="scans-tabs"
-          aria-label={t("page.status_filter_aria")}
-          value={tab}
-          onChange={setTab}
-          options={TABS.map((value) => ({
-            value,
-            label: t(`page.tab.${value}`),
-            testId: `scans-tab-${value}`,
-          }))}
-        />
-      </div>
+          switching panels, so it is a row of single-choice chips
+          (aria-pressed buttons) in the filter bar, and the chosen one is
+          neutral rather than the accent. The chips wrap on a phone. */}
+      <FilterBar
+        label={t("page.filter_label")}
+        data-testid="scans-filter-bar"
+        filters={
+          <FilterChips<ScansTab>
+            data-testid="scans-tab"
+            label={t("page.status_filter_aria")}
+            value={tab}
+            onChange={setTab}
+            options={TABS.map((value) => ({
+              value,
+              label: t(`page.tab.${value}`),
+            }))}
+          />
+        }
+      />
 
-      <div className="flex-1 overflow-x-auto overflow-y-auto">
+      <div className="flex-1">
         {scansQuery.isError ? (
-          <div className="px-6 py-4">
+          <div className="pb-4">
             <Alert variant="destructive" data-testid="scans-error">
               <AlertDescription>{t("page.error")}</AlertDescription>
             </Alert>
           </div>
         ) : null}
 
+        <TableFrame>
         <table
           className="w-full text-sm"
           data-testid="scans-table"
           aria-busy={scansQuery.isLoading}
         >
-          <thead className="sticky top-0 bg-card">
+          <thead>
             <tr className="border-b text-left text-xs font-semibold text-muted-foreground">
-              <th className="px-6 py-2">{t("page.column.project")}</th>
+              <th className="px-4 py-2">{t("page.column.project")}</th>
               <th className="px-3 py-2">{t("page.column.kind")}</th>
               <th className="px-3 py-2">{t("page.column.status")}</th>
               <th className="px-3 py-2">{t("page.column.started")}</th>
               <th
-                className={cn("px-3 py-2 text-right", !showActions && "pr-6")}
+                className={cn("px-3 py-2 text-right", !showActions && "pr-4")}
               >
                 {t("page.column.duration")}
               </th>
               {showActions ? (
-                <th className="py-2 pl-3 pr-6 text-right">
+                <th className="py-2 pl-3 pr-4 text-right">
                   {t("page.column.actions")}
                 </th>
               ) : null}
@@ -212,10 +222,10 @@ export function ScansPage() {
                       data-testid="scans-row"
                       data-scan-id={scan.id}
                       data-status={scan.status}
-                      className="border-b transition-colors duration-fast ease-out-soft hover:bg-accent/40"
+                      className="border-b transition-colors duration-fast ease-out-soft last:border-b-0 hover:bg-muted/50"
                       style={{ height: "var(--table-row)" }}
                     >
-                      <td className="px-6">
+                      <td className="px-4">
                         <div className="flex items-center gap-2">
                           {/* P1 #5 — show the project name + link to
                               /projects/{id} when the BE surfaced it, fall
@@ -226,7 +236,7 @@ export function ScansPage() {
                           {scan.project_name ? (
                             <Link
                               to={`/projects/${scan.project_id}`}
-                              className="truncate font-medium text-foreground hover:underline"
+                              className="truncate font-semibold text-foreground hover:underline"
                               title={scan.project_name}
                               data-testid="scans-row-project-link"
                             >
@@ -239,7 +249,7 @@ export function ScansPage() {
                           )}
                           {scan.release ? (
                             <span
-                              className="inline-flex shrink-0 items-center rounded border border-border bg-muted px-1.5 py-0.5 text-xs font-medium text-foreground"
+                              className="inline-flex shrink-0 items-center rounded border border-border bg-muted px-1.5 py-0.5 text-xs text-foreground"
                               data-testid="scans-row-release"
                               data-release={scan.release}
                               title={t("release.chip_aria", {
@@ -275,13 +285,13 @@ export function ScansPage() {
                       <td
                         className={cn(
                           "px-3 text-right text-xs text-muted-foreground",
-                          !showActions && "pr-6",
+                          !showActions && "pr-4",
                         )}
                       >
                         {dur == null ? "\u2014" : formatSeconds(dur, i18n.language)}
                       </td>
                       {showActions ? (
-                        <td className="pl-3 pr-6 text-right">
+                        <td className="pl-3 pr-4 text-right">
                           <div className="flex justify-end">
                             <ScanCancelButton
                               scanId={scan.id}
@@ -329,36 +339,23 @@ export function ScansPage() {
             ) : null}
           </tbody>
         </table>
-      </div>
+        </TableFrame>
 
-      <footer
-        className="flex shrink-0 items-center justify-between border-t bg-card px-6 py-2 text-xs"
-        data-testid="scans-pagination"
-      >
-        <span className="text-muted-foreground">
-          {t("page.pagination.summary", { page, total: totalPages })}
-        </span>
-        <div className="flex items-center gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={page <= 1}
-            onClick={() => setPage((p) => Math.max(1, p - 1))}
-            data-testid="scans-page-prev"
-          >
-            {t("page.pagination.previous")}
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={page >= totalPages}
-            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-            data-testid="scans-page-next"
-          >
-            {t("page.pagination.next")}
-          </Button>
-        </div>
-      </footer>
+        {/* Paging directly under the table, as on every paged list. */}
+        <ListPagination
+          page={page}
+          totalPages={totalPages}
+          summary={t("page.pagination.summary", { page, total: totalPages })}
+          onPrevious={() => setPage((p) => Math.max(1, p - 1))}
+          onNext={() => setPage((p) => Math.min(totalPages, p + 1))}
+          previousLabel={t("page.pagination.previous")}
+          nextLabel={t("page.pagination.next")}
+          data-testid="scans-pagination"
+          previousTestId="scans-page-prev"
+          nextTestId="scans-page-next"
+        />
+      </div>
+      </section>
     </div>
   );
 }

@@ -25,7 +25,14 @@
       "embedded": "기기 내장"
     },
     "filter_team_label": "팀",
-    "filter_team_all": "모든 팀"
+    "filter_team_all": "모든 팀",
+    "label": "프로젝트 필터",
+    "applied": {
+      "status": "상태: {{value}}",
+      "distribution": "배포 방식: {{value}}",
+      "team": "팀: {{value}}",
+      "team_unnamed": "선택한 팀"
+    }
   },
   "list": {
     "distribution_toggle": "분포 차트",
@@ -53,7 +60,8 @@
     "releases_abbrev": "릴",
     "scans_abbrev": "스캔",
     "never_scanned": "스캔 이력 없음",
-    "scan_meta_aria": "릴리스 {{releases}}개, 전체 {{scans}}회 스캔, 마지막 {{when}}"
+    "scan_meta_aria": "릴리스 {{releases}}개, 전체 {{scans}}회 스캔, 마지막 {{when}}",
+    "trigger_scan_aria": "{{name}} 스캔"
   },
   "status": {
     "queued": "대기 중",

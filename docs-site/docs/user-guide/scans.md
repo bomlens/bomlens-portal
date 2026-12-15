@@ -29,7 +29,7 @@ Engineers with `developer` or higher on the project's team. Triggering scans aga
 ### From the UI
 
 1. Open **Projects** in the sidebar.
-2. Find the project row and click the **Scan** button at the end of the row.
+2. Find the project row and select the **Scan** button (a play icon) at the end of the row. It shows when you hover the row or move focus into it.
 3. The **scan dialog** opens. At the top, choose the scan type:
    - **Source** — runs cdxgen + scancode + Trivy on the project's source. This is the default.
    - **Container** — runs Trivy on a container image you name. See [Scan a container image](#scan-a-container-image).
@@ -329,7 +329,7 @@ The dominant cost in a source scan is the `cdxgen` walk, with scancode adding ti
 
 ## The global scan queue
 
-Visit **Scans** in the left sidebar for an organization-wide view of every running and queued scan. The queue is split into 5 status tabs: Running, Queued, Succeeded, Failed, All. Project- / team-level filters and per-worker views are on the roadmap.
+Visit **Scans** in the left sidebar for an organization-wide view of every running and queued scan. A row of status chips in the filter bar narrows the queue: All, Running, Queued, Succeeded, Failed. The chips show no counts, because the list reports one total rather than one per status. **View** sets the row height, and paging sits under the table. Project- / team-level filters and per-worker views are on the roadmap.
 
 The **Actions** column shows only while a listed scan can still be cancelled (`queued` or `running`); on a page of finished scans it is hidden.
 

@@ -29,7 +29,10 @@
         "active_all": "All statuses",
         "active_only": "Active only",
         "inactive_only": "Inactive only",
-        "search_placeholder": "Search by email or name"
+        "search_placeholder": "Search by email or name",
+        "label": "Filter users",
+        "applied_role": "Role: {{value}}",
+        "applied_active": "Status: {{value}}"
       },
       "role": {
         "super_admin": "Super Admin",

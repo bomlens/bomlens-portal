@@ -113,9 +113,6 @@
   "src/features/projects/components/OverviewNoticeGroup.tsx": {
     "font weight other than 400 and 600": 1
   },
-  "src/features/projects/components/ProjectListToolbar.tsx": {
-    "font weight other than 400 and 600": 1
-  },
   "src/features/projects/components/RecentScansTable.tsx": {
     "font weight other than 400 and 600": 5
   },
@@ -201,9 +198,6 @@
   "src/features/projects/ProjectDetailPage.tsx": {
     "font weight other than 400 and 600": 1
   },
-  "src/features/projects/ProjectListPage.tsx": {
-    "font weight other than 400 and 600": 5
-  },
   "src/features/scan/SbomConformancePanel.tsx": {
     "font weight other than 400 and 600": 6
   },
@@ -229,9 +223,6 @@
   },
   "src/features/scan/ToolLogLine.tsx": {
     "brand accent outside primary button, link, focus, logo, tab and checked control": 1
-  },
-  "src/features/scans/ScansPage.tsx": {
-    "font weight other than 400 and 600": 2
   },
   "src/features/search/components/SearchResultsTable.tsx": {
     "font weight other than 400 and 600": 4
