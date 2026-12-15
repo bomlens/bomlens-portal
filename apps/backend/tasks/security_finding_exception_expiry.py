@@ -55,7 +55,7 @@ def _notify(expired: Expired) -> int:
                 in_app_title=f"Finding exception expired: {expired.name}",
                 in_app_body=(
                     f"An exception of {expired.name} ended on {expires_on}. The "
-                    f"{expired.findings_changed} findings it covered read as their own "
+                    f"findings it covered ({expired.findings_changed}) read as their own "
                     "status again unless another exception covers them."
                 ),
                 in_app_link=link,
