@@ -202,5 +202,8 @@
     "custom": "기간 지정",
     "placeholder": "YYYY-MM-DD",
     "invalid": "날짜가 아닙니다. YYYY-MM-DD 형식으로 입력하세요."
+  },
+  "banner": {
+    "details": "자세히"
   }
 }

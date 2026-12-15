@@ -12,9 +12,6 @@
   "src/components/ErrorBoundary.tsx": {
     "font weight other than 400 and 600": 1
   },
-  "src/components/primer/alert.tsx": {
-    "font weight other than 400 and 600": 1
-  },
   "src/components/primer/badge.tsx": {
     "brand accent outside primary button, link, focus, logo, tab and checked control": 1,
     "font weight other than 400 and 600": 1
@@ -109,9 +106,6 @@
   },
   "src/features/projects/components/ObligationsToolbar.tsx": {
     "font weight other than 400 and 600": 6
-  },
-  "src/features/projects/components/OverviewNoticeGroup.tsx": {
-    "font weight other than 400 and 600": 1
   },
   "src/features/projects/components/RecentScansTable.tsx": {
     "font weight other than 400 and 600": 5

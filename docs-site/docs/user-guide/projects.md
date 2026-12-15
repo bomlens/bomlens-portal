@@ -202,6 +202,15 @@ The detail behind the line is on the **Overview** tab, in two summary boxes next
 
 Every number is produced by the service that owns it elsewhere in the product, so this summary cannot disagree with the tab below it. Two states are deliberately distinct: a project with **no successful scan** shows "Never scanned" rather than a passing gate and no score or critical count, and a summary that fails to load says so instead of rendering zeros, which would be an absent answer read as a reassuring one. While you view an older release (a pinned snapshot), the meta line and the two boxes are hidden, because approvals and KEV deadlines describe the project as it is now.
 
+### Notices on the Overview tab {#overview-notices}
+
+Above the summary boxes, the Overview tab shows a notice only when something needs saying, most urgent first. Each notice is one box with a title line and a short description; several notices of one kind share one box, with a line each and the full text behind **Details**.
+
+- **Known-malicious packages**: the count and a link to them. The box keeps the page's colour; only its icon is red.
+- **The scan found no components**: why, for a build system the portal cannot read or for a scan that failed to do its job.
+- **This scan did not do all of its work**: license lookups that were skipped, license detection in your own files that did not run, and scan steps that did not complete.
+- **Components that need maintenance**: components past end-of-life and components behind the latest patch of their release line, each with a link to the filtered Components tab.
+
 ## Risk score — two axes
 
 The Overview tab now surfaces **two** risk axes on the project gauge instead of one composite number, so the two failure modes can be read independently:

@@ -428,7 +428,7 @@ focus-visible:ring-offset-2
 ### 강조색과 빨강 {#accent-and-red}
 
 6. **남색 강조색은 데이터가 아니라 동작과 선택을 표시합니다.** 주 버튼, 링크, 포커스 링, 로고, 활성 탭 밑줄, 체크된 컨트롤(체크박스, 라디오, 토글, 선택된 타일)에 씁니다. 선택된 세그먼트와 필터 칩은 남색이 아니라 중립 진회색으로 그립니다. 배지, 차트 채움, 데이터 막대, 장식에는 강조색을 쓰지 않습니다.
-7. **빨강은 Critical, 오류, 실패만 뜻합니다.** 어떤 면도 의미 색으로 칠하지 않습니다. 위험 점수, 게이트 결과, 대기열은 빨간 면이나 노란 면이 아니라 도형, 단어, 테두리 라벨로 보입니다. 상자, 행, 메뉴 항목 왼쪽에 굵은 강조 막대를 두지 않습니다. 1 px 구분선은 괜찮습니다.
+7. **빨강은 Critical, 오류, 실패만 뜻합니다.** 어떤 면도 의미 색으로 칠하지 않습니다. 위험 점수, 게이트 결과, 대기열은 빨간 면이나 노란 면이 아니라 도형, 단어, 테두리 라벨로 보입니다. 오류 알림과 치명 알림도 화면과 같은 바탕과 테두리를 쓰고 아이콘만 빨간색입니다. 상자, 행, 메뉴 항목 왼쪽에 굵은 강조 막대를 두지 않습니다. 1 px 구분선은 괜찮습니다.
 
 ### 심각도 도형 {#severity-shapes}
 
@@ -643,7 +643,8 @@ Risk 톤은 심각도에만 씁니다. 그 밖의 톤이 두 가지 있습니다
 - **왼쪽 강조선 금지.** Primer는 탐색 목록, 필터 목록, 트리 뷰에서 현재 항목의 왼쪽 가장자리에 장식용 막대를 그립니다. 이 디자인은 굵은 왼쪽 막대를 쓰지 않으므로 `src/primer.css`가 숨깁니다. 테스트는 설치된 Primer 스타일시트에서 이런 막대를 그리는 규칙을 모두 찾아, 각각에 숨김 규칙이 있는지 확인합니다.
 - **상표 아이콘 금지.** `@primer/octicons-react`에는 로고와 제품 마스코트가 들어 있습니다. ESLint `no-restricted-imports` 규칙이 이를 막고, 규칙을 우회하는 하위 경로 import도 함께 막습니다. 예외는 `src/features/integrations/GitHubMark.tsx` 한 파일뿐입니다.
 - **색 경로.** `npm run token:lint`는 `src/primer.css` 밖에서 Primer의 `sx` 색 키와 `var(--fgColor-*)`, `var(--bgColor-*)`, `var(--borderColor-*)`를 직접 읽는 코드도 잡아냅니다. 이런 코드는 위험도·상태 토큰을 우회합니다.
-- **공용 부품.** `Button`, `Input`, `Textarea`, `Label`, `Notice`와 `alert`(메시지), `PrimerDialog`, `ComboboxPopover`(검색형 선택기), `multi-select`, `tabs`, `switch`, `progress`, `Skeleton`과 `skeletons`, `toast`, `CommandPalette`, `sortable-column-header`, `copy-button`, `badge`, `card`, `typography`. Primer에 대응하는 부품이 없으면 동작은 헤드리스 라이브러리에 맡기고(팔레트와 선택기 목록은 `cmdk`, 탭·진행 막대·필터 메뉴는 Radix, 긴 표는 `react-virtuoso`) 모양은 토큰에서 가져옵니다.
+- **공용 부품.** `Button`, `Input`, `Textarea`, `Label`, `Banner`, `Notice`와 `alert`(메시지), `PrimerDialog`, `ComboboxPopover`(검색형 선택기), `multi-select`, `tabs`, `switch`, `progress`, `Skeleton`과 `skeletons`, `toast`, `CommandPalette`, `sortable-column-header`, `copy-button`, `badge`, `card`, `typography`. Primer에 대응하는 부품이 없으면 동작은 헤드리스 라이브러리에 맡기고(팔레트와 선택기 목록은 `cmdk`, 탭·진행 막대·필터 메뉴는 Radix, 긴 표는 `react-virtuoso`) 모양은 토큰에서 가져옵니다.
+- **배너.** 화면 내용 위의 알림은 `Banner`(Primer의 Banner)로 씁니다. 제목 줄, 짧은 설명, 그리고 **자세히** 아래에 접어 둔 긴 설명으로 이뤄집니다. 같은 종류의 알림이 여럿이면 상자를 쌓지 않고 배너 하나에 한 줄씩(`BannerItem`) 넣습니다. 치명 배너는 화면과 같은 바탕과 테두리에 빨간 아이콘을 씁니다. 경고, 정보, 성공 배너는 라이트 테마에서 상태 색을 옅게 깔고, 다크 테마에서는 카드 바탕을 씁니다. 폼이나 상자 안의 메시지에 쓰는 `Notice`와 `alert`도 같은 색 규칙을 따릅니다.
 - **예산과 고지.** `npm run bundle:budget`은 진입 청크 400 KB 외에 CSS gzip 합계도 60 KB로 제한합니다. `npm run build`는 모든 운영 의존성의 라이선스 전문을 담은 `dist/licenses/frontend-third-party.txt`도 만듭니다. 웹 빌드가 이 파일을 제공하고 이미지의 `/licenses/`에도 들어갑니다.
 
 ## 마이크로인터랙션 가이드

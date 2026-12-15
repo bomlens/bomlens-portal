@@ -7,7 +7,7 @@
  * recent-scans row clicks; the suite covers those.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -651,80 +651,116 @@ describe("OverviewTab", () => {
     expect(chip.textContent).not.toContain("rotate");
   });
 
-  it("drops the dark-theme fill from warning and info banners but not from the danger one", async () => {
-    mockedGet.mockResolvedValue(
-      overview({ malicious_count: 1, eol_count: 1, outdated_count: 1 }),
-    );
+  it("draws the malicious banner on the page surface, red only on its icon", async () => {
+    // Design-system principle 7: red marks the message, it does not fill the
+    // box. The neutral surface comes from the critical variant's rule in
+    // primer.css; here the banner must be that variant and be announced.
+    mockedGet.mockResolvedValue(overview({ malicious_count: 1 }));
     renderTab();
     const danger = await screen.findByTestId("overview-malicious-chip");
-    const warning = screen.getByTestId("overview-eol-chip");
-    const info = screen.getByTestId("overview-outdated-chip");
-    expect(warning.className).toContain("dark:bg-transparent");
-    expect(info.className).toContain("dark:bg-transparent");
-    expect(danger.className).not.toContain("dark:bg-transparent");
-    // The light theme keeps every fill.
-    expect(warning.className).toContain("bg-status-warning-subtle");
-    expect(info.className).toContain("bg-status-info-subtle");
+    expect(danger).toHaveAttribute("data-variant", "critical");
+    expect(danger).toHaveClass("app-banner");
+    expect(danger).toHaveAttribute("role", "alert");
+    expect(danger.className).not.toMatch(/bg-status-danger|bg-risk-critical/);
   });
 
-  describe("notice group", () => {
-    it("collapses the lower notices by default and keeps malicious visible", async () => {
+  describe("notices", () => {
+    it("shows every kind of notice at once, most urgent first", async () => {
       mockedGet.mockResolvedValue(
-        overview({ malicious_count: 1, eol_count: 1, outdated_count: 1 }),
+        overview({
+          malicious_count: 1,
+          eol_count: 1,
+          outdated_count: 1,
+          component_outcome: "empty_with_manifests",
+          scancode_skipped_reason: "timeout",
+        }),
       );
       renderTab();
-      const malicious = await screen.findByTestId("overview-malicious-chip");
-      expect(malicious).toBeVisible();
-      expect(screen.getByTestId("overview-eol-chip")).not.toBeVisible();
-      expect(screen.getByTestId("overview-outdated-chip")).not.toBeVisible();
-      const toggle = screen.getByTestId("overview-notice-group-toggle");
-      expect(toggle).toHaveAttribute("aria-expanded", "false");
-      expect(screen.getByTestId("overview-notice-group-summary")).toHaveTextContent(
-        "3 notices",
+      const group = await screen.findByTestId("overview-notices");
+      expect(group).toHaveAttribute("data-notice-count", "4");
+      const order = Array.from(group.children).map(
+        (el) => el.getAttribute("data-testid"),
       );
-      // jsdom loads no stylesheet, so assert the class: a `flex` utility on the
-      // wrapper would override the `hidden` attribute in a real browser.
-      const extra = screen.getByTestId("overview-notice-group-extra");
-      expect(extra).toHaveClass("hidden");
-      expect(extra).not.toHaveClass("flex");
-      expect(toggle).toHaveTextContent("Show 2 more");
-    });
-
-    it("reveals the rest when expanded and collapses again", async () => {
-      mockedGet.mockResolvedValue(
-        overview({ malicious_count: 1, eol_count: 1, outdated_count: 1 }),
-      );
-      renderTab();
-      const toggle = await screen.findByTestId("overview-notice-group-toggle");
-      await userEvent.click(toggle);
-      expect(toggle).toHaveAttribute("aria-expanded", "true");
+      expect(order).toEqual([
+        "overview-malicious-chip",
+        "overview-empty-sbom",
+        "overview-scancode-skipped",
+        "overview-maintenance",
+      ]);
+      // Nothing is folded away: no notice hides behind a toggle.
       expect(screen.getByTestId("overview-eol-chip")).toBeVisible();
       expect(screen.getByTestId("overview-outdated-chip")).toBeVisible();
-      await userEvent.click(toggle);
-      expect(screen.getByTestId("overview-eol-chip")).not.toBeVisible();
     });
 
-    it("shows the most severe notice when there is no malicious one", async () => {
-      mockedGet.mockResolvedValue(overview({ eol_count: 2, outdated_count: 1 }));
+    it("merges end-of-life and outdated into one banner with a line and a link each", async () => {
+      mockedGet.mockResolvedValue(overview({ eol_count: 2, outdated_count: 3 }));
       renderTab();
-      expect(await screen.findByTestId("overview-eol-chip")).toBeVisible();
-      expect(screen.getByTestId("overview-outdated-chip")).not.toBeVisible();
-      expect(screen.getByTestId("overview-eol-chip")).toHaveAttribute(
-        "role",
-        "alert",
-      );
+      const banner = await screen.findByTestId("overview-maintenance");
+      expect(banner).toHaveAttribute("data-variant", "warning");
+      expect(banner.textContent).toContain("Components that need maintenance");
+      const eol = within(banner).getByTestId("overview-eol-chip");
+      expect(eol).toHaveAttribute("data-eol-count", "2");
+      expect(within(eol).getByTestId("overview-eol-chip-link")).toBeVisible();
+      const outdated = within(banner).getByTestId("overview-outdated-chip");
+      expect(outdated).toHaveAttribute("data-outdated-count", "3");
+      expect(
+        within(outdated).getByTestId("overview-outdated-chip-link"),
+      ).toBeVisible();
+      // The explanations are behind Details, closed by default.
+      const details = within(banner).getByTestId("banner-details");
+      expect(details).not.toHaveAttribute("open");
+      expect(details.textContent).toContain("End-of-life releases receive no upstream fixes");
     });
 
-    it("draws no toggle for a single notice and nothing for none", async () => {
-      mockedGet.mockResolvedValue(overview({ outdated_count: 1 }));
-      const first = renderTab();
-      expect(await screen.findByTestId("overview-outdated-chip")).toBeVisible();
-      expect(screen.queryByTestId("overview-notice-group-toggle")).toBeNull();
-      first.unmount();
+    it("draws a lone end-of-life notice as its own warning banner", async () => {
+      mockedGet.mockResolvedValue(overview({ eol_count: 2 }));
+      renderTab();
+      const eol = await screen.findByTestId("overview-eol-chip");
+      expect(eol).toHaveAttribute("data-variant", "warning");
+      expect(eol).toHaveAttribute("role", "status");
+      expect(eol.textContent).toContain("End-of-life releases receive no upstream fixes");
+      expect(screen.queryByTestId("overview-maintenance")).toBeNull();
+    });
+
+    it("merges two or more scan gaps into one banner, the full text behind Details", async () => {
+      mockedGet.mockResolvedValue(
+        overview({
+          license_lookup_gap: { not_looked_up: 4, reason: "budget_exhausted" },
+          scancode_skipped_reason: "failed",
+          degraded_stages: [{ stage: "sign", reason: "failed" }],
+        }),
+      );
+      renderTab();
+      const banner = await screen.findByTestId("overview-scan-gaps");
+      expect(banner).toHaveAttribute("data-notice-count", "3");
+      expect(banner.textContent).toContain("This scan did not do all of its work");
+      // One line per gap, in the description.
+      const lines = within(banner).getAllByRole("listitem").filter(
+        (li) => !li.hasAttribute("data-stage"),
+      );
+      expect(lines.map((li) => li.textContent)).toEqual([
+        "License lookups were skipped",
+        "License detection in your source files did not run",
+        "Some scan steps did not complete",
+      ]);
+      // Each gap keeps its own block, reachable by its test id, inside Details.
+      const details = within(banner).getByTestId("banner-details");
+      expect(within(details).getByTestId("overview-license-lookup-gap")).toHaveAttribute(
+        "data-reason",
+        "budget_exhausted",
+      );
+      expect(within(details).getByTestId("overview-scancode-skipped")).toHaveAttribute(
+        "data-reason",
+        "failed",
+      );
+      expect(within(details).getByTestId("overview-degraded-stages")).toBeInTheDocument();
+    });
+
+    it("draws nothing when there is nothing to say", async () => {
       mockedGet.mockResolvedValue(overview());
       renderTab();
       await screen.findByTestId("overview-severity-card");
-      expect(screen.queryByTestId("overview-notice-group")).toBeNull();
+      expect(screen.queryByTestId("overview-notices")).toBeNull();
     });
   });
 
