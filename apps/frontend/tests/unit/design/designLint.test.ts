@@ -30,6 +30,7 @@ const WEIGHT = rule("font weight");
 const BRAND = rule("brand accent");
 const RISK_TEXT = rule("risk token as text");
 const LEFT_BAR = rule("thick left accent border");
+const FILLED = rule("surface filled");
 const SHADOW = rule("arbitrary shadow");
 const RADIUS = rule("arbitrary corner radius");
 
@@ -80,6 +81,18 @@ describe("design rules", () => {
     expect(lint('<div className="border-l-4 border-risk-critical">')).toEqual([LEFT_BAR]);
     expect(lint("const s = { borderLeft: '3px solid red' };")).toEqual([LEFT_BAR]);
     expect(lint('<div className="border-l">')).toEqual([]);
+  });
+
+  it("reports a padded box filled with a risk or danger tint, not a pill or a status tint", () => {
+    expect(lint('<div className="rounded-md border bg-risk-high/10 px-3 py-2">')).toEqual([FILLED]);
+    expect(lint('<div className="bg-destructive/5 p-6">')).toEqual([FILLED]);
+    expect(lint('<div className="dark:bg-status-danger-subtle md:p-2.5">')).toEqual([FILLED]);
+    // A label keeps its tint: its outline and word carry the meaning.
+    expect(lint('<span className="bg-risk-critical/10 px-2 py-0.5">')).toEqual([]);
+    // Warning, info and success tints are the shared Banner's own.
+    expect(lint('<div className="bg-status-warning-subtle px-3 py-2">')).toEqual([]);
+    // A solid severity colour is a mark (dot, bar segment), not a surface.
+    expect(lint('<span className="h-2 bg-risk-critical p-2" />')).toEqual([]);
   });
 
   it("reports arbitrary shadows and radii, not the scale or a variable", () => {

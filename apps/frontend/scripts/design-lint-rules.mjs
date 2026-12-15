@@ -84,6 +84,11 @@ export const RULES = [
     test: (line) => hasLeftBarClass(line) || hasLeftBarStyle(line),
   },
   {
+    name: "surface filled with a risk or danger colour",
+    origin: "bomlens",
+    test: (line) => MEANING_TINT.test(line) && SURFACE_PADDING.test(line),
+  },
+  {
     name: "arbitrary shadow",
     origin: "bomlens",
     test: (line) => ARBITRARY_SHADOW_CLASS.test(line) || LITERAL_SHADOW_STYLE.test(line),
@@ -131,6 +136,21 @@ export function hasLeftBarStyle(line) {
   }
   return false;
 }
+
+/**
+ * A tint of a severity or of the danger colour as a background:
+ * bg-risk-high/10, bg-destructive/5, bg-status-danger-subtle. Principle 7
+ * keeps red and the severity colours off surfaces; the warning, info and
+ * success tints stay allowed, as the shared Banner uses them.
+ */
+export const MEANING_TINT =
+  /(?:^|[^\w-])(?:[\w-]+:)*bg-(?:(?:risk-(?:critical|high|medium|low|info)|destructive)\/\d+|status-danger-subtle)(?![\w-])/;
+/**
+ * Padding of a box rather than of a pill: p-2 or py-2 and up. A label or
+ * badge (px-2 py-0.5) keeps its tint, since its outline and word carry the
+ * meaning; a padded panel or notice does not.
+ */
+export const SURFACE_PADDING = /(?:^|[^\w-])(?:[\w-]+:)*py?-(?:[2-9](?:\.5)?|[1-9]\d)(?![\w.-])/;
 
 /** shadow-[0_1px_2px_...]. shadow-[var(--...)] passes. */
 export const ARBITRARY_SHADOW_CLASS = /(?:^|[^\w-])(?:[\w-]+:)*shadow-\[(?!\s*var\()/;

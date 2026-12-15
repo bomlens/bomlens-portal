@@ -460,9 +460,12 @@ focus-visible:ring-offset-2
 
 ### 규칙을 확인하는 방법 {#how-the-rules-are-checked}
 
-- `tests/unit/design/numberCards.test.ts`는 모든 컴포넌트를 구문 분석해 숫자 카드를 찾으면 `file:line`과 컴포넌트 이름을 보이며 실패합니다. 카드는 컴포넌트 이름이 아니라 구조(주된 내용이 숫자 하나인 테두리 상자)로 판별합니다. 이 규칙보다 먼저 있던 카드는 `numberCardAllowlist.ts`에 그 카드를 없앨 변경과 함께 적어 둡니다. 카드가 사라졌는데 항목이 남아 있어도 실패하므로 목록은 줄어들기만 합니다.
-- `npm run token:lint`는 `scripts/design-lint-rules.mjs`의 디자인 규칙을 적용합니다. 임의 글자 크기 금지, 굵기 400과 600만 사용, 정해진 자리에서만 브랜드 강조색 사용, risk 색을 글자 색으로 그대로 쓰지 않기, 굵은 왼쪽 테두리 금지, 임의 그림자와 radius 금지입니다. 규칙마다 BomLens와 같은 규칙인지 포털 규칙인지 표시합니다. 지금 있는 위반은 `scripts/design-lint-baseline.json`에 파일과 규칙별 허용 건수로 기록하고, 이 건수는 줄어들기만 합니다.
+- `tests/unit/design/numberCards.test.ts`는 모든 컴포넌트를 구문 분석해 숫자 카드를 찾으면 `file:line`과 컴포넌트 이름을 보이며 실패합니다. 카드는 컴포넌트 이름이 아니라 구조(주된 내용이 숫자 하나인 테두리 상자)로 판별합니다. `numberCardAllowlist.ts`의 허용 목록은 비어 있고, 시험이 계속 비어 있는지 확인합니다. 그래서 새 카드를 목록에 올려 통과시킬 수 없습니다.
+- `npm run token:lint`는 `scripts/design-lint-rules.mjs`의 디자인 규칙을 적용합니다. 임의 글자 크기 금지, 굵기 400과 600만 사용, 정해진 자리에서만 브랜드 강조색 사용, risk 색을 글자 색으로 그대로 쓰지 않기, 굵은 왼쪽 테두리 금지, 안쪽 여백이 있는 상자를 심각도 색이나 위험 색의 옅은 색으로 칠하지 않기, 임의 그림자와 radius 금지입니다. 규칙마다 BomLens와 같은 규칙인지 포털 규칙인지 표시합니다. 지금 있는 위반은 `scripts/design-lint-baseline.json`에 파일과 규칙별 허용 건수로 기록하고, 이 건수는 줄어들기만 합니다. 규칙은 한 줄씩 읽으므로 클래스 목록이 여러 줄에 나뉘어 있으면 놓칠 수 있습니다.
 - `tests/unit/design/colorAlphaModifier.test.ts`는 `src/`에서 쓰는 투명도 붙은 테마 색 클래스(`bg-brand/40`)를 모두 컴파일해, 규칙이 만들어지지 않는 클래스가 있으면 실패합니다. 투명도를 받을 수 없는 색에 투명도를 붙인 요소가 아무것도 그리지 않던 결함을 막습니다.
+- 공용 컴포넌트는 규칙 가운데 자기 몫을 단위 시험으로 확인합니다. 0인 건수 행은 흐리고 아무것도 열지 않으며, 0인 분포 칸은 흐리게 그리고, 모든 심각도에 도형이 있습니다.
+
+자동 검사가 없는 원칙은 리뷰에서 확인합니다. 건수가 센 행을 정확히 여는지(2), 파생 지표를 지표 행으로 보이는지(3), 숫자를 한 곳에만 크게 보이는지(4), 빨강을 Critical·오류·실패에만 쓰는지(7, 옅은 색 규칙 밖), 카드 안에 카드를 두지 않는지(9), 숫자의 `tabular-nums`와 식별자의 고정폭 글꼴(10), 화면당 주 버튼 하나(11), 목록마다 필터 줄과 행 동작(12), 문구와 용어(13, 한국어 문체 린트 제외), 움직임(14)입니다.
 
 ## 컴포넌트 규약
 
@@ -529,29 +532,46 @@ focus-visible:ring-offset-2
 - **고정 영역.** `.table-sticky-head`는 머리글 행을 스크롤 영역 맨 위에 고정하고, `.table-sticky-first`는 첫 열을 왼쪽에 고정합니다. 첫 열 셀은 불투명하고 행 hover를 따라갑니다. `TableFrame`이 테두리 틀을 그리고 두 유틸리티를 붙입니다(`stickyHeader`는 기본으로 켜짐, `stickyFirstColumn`, `maxHeight`). 틀은 언제나 가로로 스크롤되므로, 휴대폰보다 넓은 표는 잘리지 않고 틀 안에서 스크롤됩니다. 행을 아래로 스크롤하는 동안에도 머리글 행이 보이게 하려면 `maxHeight`를 지정합니다.
 - **행 동작.** 행에 `ROW_ACTIONS_ROW_CLASS`를 붙이고 아이콘 버튼(`IconButton variant="invisible" size="small"`)을 `RowActions` 안에 둡니다. 행에 마우스를 올리거나 행 안에 포커스가 있을 때까지 흐리게 감춰 두지만 Tab 순서에는 남고, hover가 없는 기기에서는 항상 보입니다.
 
-### BomLens 부품 대응표 {#bomlens-component-mapping}
+### 컴포넌트 대응표 {#component-map}
 
-BomLens 부품마다 같은 역할을 하는 Portal 부품입니다.
+화면을 이루는 구성 요소와 그것을 그리는 컴포넌트입니다. 파일은 모두 `apps/frontend/src/components/` 아래에 있습니다. 구성 요소는 BomLens가 쓰는 것을 따르므로 두 제품에서 화면이 같은 방식으로 읽힙니다. 지표 행은 포털에만 있습니다. 화면에서 구성 요소를 새로 만들지 말고 이 컴포넌트를 씁니다.
 
-| BomLens | Portal | 파일 |
-|---|---|---|
-| `.bl-box`, `.bl-box-head` | `SummaryBox` | `components/primer/SummaryBox.tsx` |
-| `.bl-ovrow`(건수 행) | `SummaryCountRow` | `components/primer/SummaryCountRow.tsx` |
-| 없음(포트폴리오 지표) | `SummaryMetricRow` | `components/primer/SummaryMetricRow.tsx` |
-| `.bl-ovbar`, `.bl-sevgrid`, `.bl-sevcell` | `DistributionBar`(`legend="cells"`) | `components/primer/DistributionBar.tsx` |
-| `.bl-ovbar-lic`, `.bl-tierchip` | `DistributionBar`(`legend="chips"`) | `components/primer/DistributionBar.tsx` |
-| `.bl-count` | `SummaryCountRow`의 Counter, 헤더 메타 줄 | `components/primer/SummaryCountRow.tsx`, `components/PageHeader.tsx` |
-| `components/ui/marker.tsx` | `Marker` | `components/primer/Marker.tsx` |
-| `primer/SeverityLabel.tsx` | `SeverityLabel`(`SeverityBadge` 경유) | `components/primer/SeverityLabel.tsx` |
-| `primer/LicenseTierLabel.tsx` | `LicenseClassLabel`(`LicenseCategoryBadge` 경유) | `components/primer/LicenseClassLabel.tsx` |
-| `ResultHeader.tsx` | `PageHeader` | `components/PageHeader.tsx` |
-| Components 도구 줄(검색, 필터, View, Export) | `FilterBar`, `ViewMenu` | `components/primer/FilterBar.tsx`, `components/primer/ViewMenu.tsx` |
-| `ui/filter-chip.tsx`(적용된 필터) | `AppliedFilterChips` | `components/primer/AppliedFilterChips.tsx` |
-| 건수가 붙은 Vulnerabilities 필터 줄 | `Counter`를 쓰는 `FilterChips` | `components/primer/FilterChips.tsx`, `components/primer/Counter.tsx` |
-| `lib/tableDensity.ts`, `ui/density-toggle.tsx` | `lib/tableDensity.ts`, `useTableDensity`, View 메뉴 | `hooks/useTableDensity.ts` |
-| `components-table.css`(머리글·첫 열 고정) | `.table-sticky-head`, `.table-sticky-first`, `TableFrame` | `src/index.css`, `components/primer/TableFrame.tsx` |
-| hover에 보이는 행 동작 | `RowActions` | `components/primer/RowActions.tsx` |
-| `Sidebar.tsx`의 Counter | 사이드바 배지 | `components/AppShell.tsx` |
+| 구성 요소 | 컴포넌트 | 파일 | 하는 일 |
+|---|---|---|---|
+| 글로벌 바와 사이드바 | `AppShell` | `AppShell.tsx` | 글로벌 바, 접히는 사이드바, 사이드바 항목 옆 Counter 배지 |
+| 명령 팔레트 | `CommandPalette` 위의 `CommandMenu` | `CommandMenu.tsx`, `primer/CommandPalette.tsx` | ⌘K로 여는 검색과 이동 |
+| 페이지 헤더 | `PageHeader` | `PageHeader.tsx` | `h1`, 가운뎃점으로 잇는 메타 줄 하나, 오른쪽 보조 동작 |
+| 요약 상자 | `SummaryBox` | `primer/SummaryBox.tsx` | 제목과 부제가 있는 muted 머리, 행이나 본문, 출처와 한계 각주 |
+| 건수 행 | `SummaryCountRow`, `SummaryRowLink` | `primer/SummaryCountRow.tsx`, `primer/SummaryRowLink.tsx` | 아이콘, 두 줄 글, Counter, 펼침 표시. 센 행을 열고, 0이면 누를 수 없음 |
+| 지표 행(포털 전용) | `SummaryMetricRow` | `primer/SummaryMetricRow.tsx` | 라벨, 값, 증감, 스파크라인, 출처와 집계 기간 |
+| 분포 막대와 범례 | `DistributionBar` | `primer/DistributionBar.tsx`, `primer/distributionSegments.ts` | 8px 분할 막대. 범례는 심각도 칸이나 라이선스 칩 |
+| 심각도 라벨 | `SeverityLabel`(`SeverityBadge` 경유) | `primer/SeverityLabel.tsx` | 도형, 단어, 건수가 든 테두리 알약 |
+| 라이선스 분류 라벨 | `LicenseClassLabel`(`LicenseCategoryBadge` 경유) | `primer/LicenseClassLabel.tsx` | 라이선스 분류 도형, 상태 토큰 색 |
+| 도형 표시 | `Marker` | `primer/Marker.tsx` | 범례와 촘촘한 칸에 쓰는 10px 도형 |
+| Counter | `Counter` | `primer/Counter.tsx` | 문장, 칩, 탭 안의 작은 둥근 건수. 0은 흐리게 |
+| 건수 붙은 필터 칩 | `FilterChips` | `primer/FilterChips.tsx` | 칩마다 남는 행 수가 붙은 단일 선택 필터 |
+| 필터 바 | `FilterBar`, `FilterField`, `DateRangeFilter` | `primer/FilterBar.tsx`, `primer/FilterField.tsx`, `primer/DateRangeFilter.tsx` | 검색, 라벨 붙은 드롭다운, 기간, View 메뉴, Export를 한 줄에 |
+| 적용된 필터 칩 | `AppliedFilterChips` | `primer/AppliedFilterChips.tsx` | 지금 걸린 필터를 지울 수 있는 칩과 "모두 지우기" |
+| View 메뉴와 밀도 | `ViewMenu`, `useTableDensity` | `primer/ViewMenu.tsx`, `../hooks/useTableDensity.ts`, `../lib/tableDensity.ts` | 행 높이 32px 또는 40px를 기억하고 열을 켜고 끔 |
+| 표 틀 | `TableFrame` | `primer/TableFrame.tsx`, `../index.css` | 테두리 틀, 자체 가로 스크롤, 머리글 행과 첫 열 고정 |
+| 정렬 가능한 열 머리 | `SortableColumnHeader` | `primer/sortable-column-header.tsx` | 정렬 화살표와 `aria-sort`가 있는 머리 버튼 |
+| 가상 표 본문 | `VIRTUOSO` 부품 | `primer/virtuoso-table-body.tsx` | 행이 많은 `react-virtuoso` 목록용 표 부품 |
+| 행 동작 | `RowActions`, `IconButton` | `primer/RowActions.tsx`, `primer/IconButton.tsx` | 행에 마우스를 올리거나 초점이 오면 보이는 아이콘 버튼 |
+| 페이지 이동 | `ListPagination` | `primer/ListPagination.tsx` | 표 바로 아래, 왼쪽에 위치, 오른쪽에 이전과 다음 |
+| 배너 | `Banner`, `BannerItem` | `primer/Banner.tsx` | 내용 위의 알림. 같은 종류 여러 건은 배너 하나로 합침 |
+| 인라인 알림 | `Notice` | `primer/Notice.tsx` | 양식이나 패널 안의 짧은 메시지 |
+| 빈 상태 | `EmptyState` | `EmptyState.tsx` | 목록에 행이 없을 때 아이콘, 제목, 선택적 동작 |
+| 로딩 | `Skeleton`, `TableRowsSkeleton`, `Spinner` | `primer/Skeleton.tsx`, `primer/skeletons.tsx`, `primer/Spinner.tsx` | 내용은 스켈레톤, 스피너는 버튼 안에서만 |
+| 진행 | `Progress` | `primer/progress.tsx` | 오래 걸리는 작업의 막대. 화면이 옆에 단계 라벨을 둠 |
+| 드로어 | `position="right"`인 `PrimerDialog` | `primer/PrimerDialog.tsx` | 오른쪽에서 열리는 상세 보기. 상태는 URL에 둠 |
+| 대화 상자 | `PrimerDialog` | `primer/PrimerDialog.tsx` | 확인과 짧은 양식 |
+| 탭 | `Tabs` | `primer/tabs.tsx` | 활성 탭에 남색 밑줄이 있는 탭 줄 |
+| 세그먼트 컨트롤 | `SegmentedControl` | `primer/SegmentedControl.tsx` | 보기 사이의 단일 선택. 선택된 칸은 중립색 |
+| 버튼 | `Button`, `IconButton`, `CopyButton` | `primer/Button.tsx`, `primer/IconButton.tsx`, `primer/copy-button.tsx` | 주 버튼은 화면당 하나, 나머지는 outline이나 invisible |
+| 양식 컨트롤 | `Input`, `Textarea`, `Checkbox`, `Switch`, `ComboboxPopover` | `primer/Input.tsx`, `primer/Textarea.tsx`, `primer/Checkbox.tsx`, `primer/switch.tsx`, `primer/ComboboxPopover.tsx` | 라벨이 있고 오류를 바로 옆에 보이는 컨트롤 |
+| 토스트 | `ToastProvider`, `useToast` | `primer/toast.tsx` | 끝난 동작을 짧게 알림 |
+| 단축키 | `ShortcutHelpDialog` | `ShortcutHelpDialog.tsx` | 단축키 목록을 키캡으로 보임 |
+| 테마와 언어 | `ThemeToggle`, `LanguageToggle` | `ThemeToggle.tsx`, `LanguageToggle.tsx` | 라이트, 다크, 시스템. 영어 또는 한국어 |
 
 ### Button
 

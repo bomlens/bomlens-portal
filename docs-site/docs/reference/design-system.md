@@ -458,9 +458,12 @@ Tokens say which colour and size exist; these rules say how a screen uses them. 
 
 ### How the rules are checked {#how-the-rules-are-checked}
 
-- `tests/unit/design/numberCards.test.ts` parses every component and fails on a number card, reported as `file:line` with the component name. It defines a card by structure (a bordered box whose main content is one number), not by component name. Cards that predate the rule are listed in `numberCardAllowlist.ts` with the change that removes each; an entry whose card is gone fails too, so the list only shrinks.
-- `npm run token:lint` applies the design rules in `scripts/design-lint-rules.mjs`: no arbitrary font size, weights 400 and 600 only, the brand accent only in its allowed uses, no bare risk colour as text, no thick left border, no arbitrary shadow or radius. Each rule is marked as shared with BomLens or portal-specific. Existing violations are budgeted per file and rule in `scripts/design-lint-baseline.json`, which can only go down.
+- `tests/unit/design/numberCards.test.ts` parses every component and fails on a number card, reported as `file:line` with the component name. It defines a card by structure (a bordered box whose main content is one number), not by component name. The allowlist in `numberCardAllowlist.ts` is empty and the test asserts it stays empty, so a new card cannot be let in by listing it.
+- `npm run token:lint` applies the design rules in `scripts/design-lint-rules.mjs`: no arbitrary font size, weights 400 and 600 only, the brand accent only in its allowed uses, no bare risk colour as text, no thick left border, no padded box filled with a severity or danger tint, no arbitrary shadow or radius. Each rule is marked as shared with BomLens or portal-specific. Existing violations are budgeted per file and rule in `scripts/design-lint-baseline.json`, which can only go down. The rules read one line at a time, so a class list split over several lines can slip past them.
 - `tests/unit/design/colorAlphaModifier.test.ts` compiles every slashed theme colour class in `src/` (`bg-brand/40`) and fails on one that produces no rule, which is how a colour that cannot take an opacity used to render as nothing.
+- The shared components carry their own part of the rules in their unit tests: a zero count row is dimmed and opens nothing, a distribution segment of zero is muted, every severity has its shape.
+
+Some principles have no automated check and are held in review: a count opening exactly the rows it counts (2), derived metrics shown as metric rows (3), one place per number (4), red for Critical, errors and failures only (7, beyond the tint rule), no card inside a card (9), `tabular-nums` on numbers and mono identifiers (10), one primary button per screen (11), the filter row and row actions on each list (12), wording and terms (13, apart from the Korean style lint) and motion (14).
 
 ## Component conventions
 
@@ -527,29 +530,46 @@ One row above the table ([principle 12](#filter-bar-and-tables)): the search (`s
 - **Fixed parts.** `.table-sticky-head` keeps the header row at the top of the scrolling area; `.table-sticky-first` keeps the first column at the left, with opaque cells that follow row hover. `TableFrame` draws the bordered frame and applies them (`stickyHeader` on by default, `stickyFirstColumn`, `maxHeight`). The frame is always its own sideways scroll area, so a table wider than a phone scrolls inside it instead of being cut off; give it a `maxHeight` so the header row also stays in view while the rows scroll down.
 - **Row actions.** Put `ROW_ACTIONS_ROW_CLASS` on the row and the icon buttons (`IconButton variant="invisible" size="small"`) in `RowActions`. They are faded until the row is hovered or something in it has focus, stay in the tab order, and are always shown on a device without hover.
 
-### BomLens component mapping {#bomlens-component-mapping}
+### Component map {#component-map}
 
-Each BomLens part and the portal part that plays its role.
+The building blocks a screen is made of and the component that draws each, all under `apps/frontend/src/components/`. The blocks follow the ones BomLens uses, so a screen reads the same in both products; the metric row is portal-specific. Use the component rather than rebuilding the block in a screen.
 
-| BomLens | Portal | File |
-|---|---|---|
-| `.bl-box`, `.bl-box-head` | `SummaryBox` | `components/primer/SummaryBox.tsx` |
-| `.bl-ovrow` (count row) | `SummaryCountRow` | `components/primer/SummaryCountRow.tsx` |
-| none (portfolio metrics) | `SummaryMetricRow` | `components/primer/SummaryMetricRow.tsx` |
-| `.bl-ovbar`, `.bl-sevgrid`, `.bl-sevcell` | `DistributionBar` (`legend="cells"`) | `components/primer/DistributionBar.tsx` |
-| `.bl-ovbar-lic`, `.bl-tierchip` | `DistributionBar` (`legend="chips"`) | `components/primer/DistributionBar.tsx` |
-| `.bl-count` | Counter in `SummaryCountRow`, header meta line | `components/primer/SummaryCountRow.tsx`, `components/PageHeader.tsx` |
-| `components/ui/marker.tsx` | `Marker` | `components/primer/Marker.tsx` |
-| `primer/SeverityLabel.tsx` | `SeverityLabel` (via `SeverityBadge`) | `components/primer/SeverityLabel.tsx` |
-| `primer/LicenseTierLabel.tsx` | `LicenseClassLabel` (via `LicenseCategoryBadge`) | `components/primer/LicenseClassLabel.tsx` |
-| `ResultHeader.tsx` | `PageHeader` | `components/PageHeader.tsx` |
-| Components toolbar (search, filters, View, Export) | `FilterBar`, `ViewMenu` | `components/primer/FilterBar.tsx`, `components/primer/ViewMenu.tsx` |
-| `ui/filter-chip.tsx` (applied filters) | `AppliedFilterChips` | `components/primer/AppliedFilterChips.tsx` |
-| Vulnerabilities filter strip with counts | `FilterChips` with `Counter` | `components/primer/FilterChips.tsx`, `components/primer/Counter.tsx` |
-| `lib/tableDensity.ts`, `ui/density-toggle.tsx` | `lib/tableDensity.ts`, `useTableDensity`, View menu | `hooks/useTableDensity.ts` |
-| `components-table.css` (sticky head, first column) | `.table-sticky-head`, `.table-sticky-first`, `TableFrame` | `src/index.css`, `components/primer/TableFrame.tsx` |
-| Row actions on hover | `RowActions` | `components/primer/RowActions.tsx` |
-| `Sidebar.tsx` Counter | sidebar badge | `components/AppShell.tsx` |
+| Building block | Component | File | What it does |
+|---|---|---|---|
+| Global bar and sidebar | `AppShell` | `AppShell.tsx` | Global bar, collapsible sidebar, the Counter badges beside sidebar items |
+| Command palette | `CommandMenu` on `CommandPalette` | `CommandMenu.tsx`, `primer/CommandPalette.tsx` | Search and navigation behind ⌘K |
+| Page header | `PageHeader` | `PageHeader.tsx` | `h1`, one meta line joined by middle dots, secondary actions on the right |
+| Summary box | `SummaryBox` | `primer/SummaryBox.tsx` | Muted head with title and subtitle, rows or a body, source and limit footnote |
+| Count row | `SummaryCountRow`, `SummaryRowLink` | `primer/SummaryCountRow.tsx`, `primer/SummaryRowLink.tsx` | Icon, two lines, Counter, chevron; opens the rows it counts, a zero is inert |
+| Metric row (portal-specific) | `SummaryMetricRow` | `primer/SummaryMetricRow.tsx` | Label, value, change, sparkline, source and time window |
+| Distribution bar and legend | `DistributionBar` | `primer/DistributionBar.tsx`, `primer/distributionSegments.ts` | 8 px segmented bar; severity cells or licence chips as the legend |
+| Severity label | `SeverityLabel` (through `SeverityBadge`) | `primer/SeverityLabel.tsx` | Outlined pill with shape, word and count |
+| Licence class label | `LicenseClassLabel` (through `LicenseCategoryBadge`) | `primer/LicenseClassLabel.tsx` | The licence class shapes, coloured with the status tokens |
+| Shape marker | `Marker` | `primer/Marker.tsx` | The bare 10 px shape for legends and dense cells |
+| Counter | `Counter` | `primer/Counter.tsx` | Small rounded count in a sentence, chip or tab; a zero is muted |
+| Counted filter chips | `FilterChips` | `primer/FilterChips.tsx` | Single-choice filter whose chips carry their row counts |
+| Filter bar | `FilterBar`, `FilterField`, `DateRangeFilter` | `primer/FilterBar.tsx`, `primer/FilterField.tsx`, `primer/DateRangeFilter.tsx` | Search, labelled dropdowns, date range, View menu and Export in one row |
+| Applied filter chips | `AppliedFilterChips` | `primer/AppliedFilterChips.tsx` | Removable chips for the filters in force, with "Clear all" |
+| View menu and density | `ViewMenu`, `useTableDensity` | `primer/ViewMenu.tsx`, `../hooks/useTableDensity.ts`, `../lib/tableDensity.ts` | Row height 32 or 40 px, remembered; column toggles |
+| Table frame | `TableFrame` | `primer/TableFrame.tsx`, `../index.css` | Bordered frame, own sideways scroll, sticky header row and first column |
+| Sortable column header | `SortableColumnHeader` | `primer/sortable-column-header.tsx` | Header button with the sort arrow and `aria-sort` |
+| Virtual table body | `VIRTUOSO` parts | `primer/virtuoso-table-body.tsx` | Table parts for `react-virtuoso` lists of many rows |
+| Row actions | `RowActions`, `IconButton` | `primer/RowActions.tsx`, `primer/IconButton.tsx` | Icon buttons shown on row hover and focus |
+| Pagination | `ListPagination` | `primer/ListPagination.tsx` | Position on the left, Previous and Next on the right, under the table |
+| Banner | `Banner`, `BannerItem` | `primer/Banner.tsx` | Notice above the content; several of one kind merge into one banner |
+| Inline notice | `Notice` | `primer/Notice.tsx` | Short message inside a form or panel |
+| Empty state | `EmptyState` | `EmptyState.tsx` | Icon, title and an optional action when a list has no rows |
+| Loading | `Skeleton`, `TableRowsSkeleton`, `Spinner` | `primer/Skeleton.tsx`, `primer/skeletons.tsx`, `primer/Spinner.tsx` | Skeletons for content; the spinner only inside a button |
+| Progress | `Progress` | `primer/progress.tsx` | Bar for long work; the screen puts a stage label next to it |
+| Drawer | `PrimerDialog` with `position="right"` | `primer/PrimerDialog.tsx` | Detail that slides in from the right, its state kept in the URL |
+| Dialog | `PrimerDialog` | `primer/PrimerDialog.tsx` | Confirmation and short forms |
+| Tabs | `Tabs` | `primer/tabs.tsx` | Tab row with the navy underline on the active tab |
+| Segmented control | `SegmentedControl` | `primer/SegmentedControl.tsx` | Single choice between views; the selected segment is neutral |
+| Buttons | `Button`, `IconButton`, `CopyButton` | `primer/Button.tsx`, `primer/IconButton.tsx`, `primer/copy-button.tsx` | One primary button per screen; the rest outline or invisible |
+| Form controls | `Input`, `Textarea`, `Checkbox`, `Switch`, `ComboboxPopover` | `primer/Input.tsx`, `primer/Textarea.tsx`, `primer/Checkbox.tsx`, `primer/switch.tsx`, `primer/ComboboxPopover.tsx` | Labelled controls with inline errors |
+| Toast | `ToastProvider`, `useToast` | `primer/toast.tsx` | Short confirmation of a finished action |
+| Keyboard shortcuts | `ShortcutHelpDialog` | `ShortcutHelpDialog.tsx` | The shortcut list, shown as key caps |
+| Theme and language | `ThemeToggle`, `LanguageToggle` | `ThemeToggle.tsx`, `LanguageToggle.tsx` | Light, dark or system; English or Korean |
 
 ### Button
 
