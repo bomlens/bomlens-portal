@@ -151,7 +151,7 @@ async def case(request: pytest.FixtureRequest, db_factory: async_sessionmaker[An
         project = await make_project(s, team=team, git_url=None)
         user = await make_user(s, is_superuser=True)
         approver = await make_user(s)
-        # The hold alert goes to the group admins; without one it says nothing.
+        # The hold alert goes to the team admins; without one it says nothing.
         await make_membership(s, user=user, team=team, role="group_admin")
         ids = (project.id, team.id, user.id, approver.id)
     project_id, team_id, user_id, approver_id = ids
@@ -487,7 +487,7 @@ def test_exception_recompute(case: Case) -> None:
 
 
 async def test_hold_alert(case: Case, db_factory: async_sessionmaker[Any]) -> None:
-    """A held finding of an open hold is counted in the group admins' alert."""
+    """A held finding of an open hold is counted in the team admins' alert."""
     from services.security_check_alerts import _hold_alerts
 
     run_id = seed_upload(

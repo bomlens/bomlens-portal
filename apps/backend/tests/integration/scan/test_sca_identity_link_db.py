@@ -744,7 +744,7 @@ def test_the_portal_owns_the_row_of_a_pair_it_judges(
 
     run_id = _upload_grype(world.project.id)
     now = datetime.now(tz=UTC)
-    # The upload recorded the automatic answer; a Group Admin pins the scan.
+    # The upload recorded the automatic answer; a Team Admin pins the scan.
     world.s.execute(
         update(ProjectSecurityCheckSetting)
         .where(
