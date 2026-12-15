@@ -320,14 +320,19 @@ export async function captureLocaleScreenshot(
 }
 
 /**
- * Insert a `pending` ComponentApproval row directly into PostgreSQL so the
+ * Insert `pending` ComponentApproval rows directly into PostgreSQL so the
  * approvals queue + drawer have data to display for screenshot capture.
+ * `count` rows go to the first components of the first project by purl.
+ * Each row's `requested_at` is set one hour apart, so the queue (newest
+ * first, then by id) lists them in the same order on every run instead of
+ * tie-breaking on random ids; the stamps themselves render in `<time>`,
+ * which the visual gate masks.
  *
  * The seed pipeline (`seed_e2e_user.py`) does not create approvals — that
  * normally happens lazily when a scan detects a conditional-license
  * component. For docs-only capture we shortcut the pipeline and `INSERT`
  * straight against `component_approvals` for the first project + its first
- * component in the seeded team. Idempotent: a second invocation is a no-op
+ * components in the seeded team. Idempotent: a second invocation is a no-op
  * because the partial unique index `ix_component_approvals_unique_open`
  * rejects a duplicate (component, project) pair when one is already
  * pending/under_review, and we swallow that error.
@@ -339,7 +344,7 @@ export async function captureLocaleScreenshot(
  * row. The function is a screenshot-only helper — production E2E paths
  * exercise the real API.
  */
-export async function ensureSeededPendingApproval(): Promise<void> {
+export async function ensureSeededPendingApproval(count = 1): Promise<void> {
   const seed = readSeed();
   const teamId = (seed as unknown as { team_id?: string }).team_id;
   const projectId = seed.project_ids?.[0];
@@ -356,20 +361,21 @@ export async function ensureSeededPendingApproval(): Promise<void> {
   // id (`components.id`) which is what `component_approvals.component_id`
   // expects. Order by purl so the picked component is deterministic.
   const sql = `
-    WITH first_component AS (
-      SELECT c.id AS component_id
+    WITH first_components AS (
+      SELECT DISTINCT c.id AS component_id, c.purl
       FROM components c
       JOIN component_versions cv ON cv.component_id = c.id
       JOIN scan_components sc ON sc.component_version_id = cv.id
       JOIN scans s ON s.id = sc.scan_id
       WHERE s.project_id = '${projectId}'
       ORDER BY c.purl
-      LIMIT 1
+      LIMIT ${Math.max(1, Math.trunc(count))}
     )
     INSERT INTO component_approvals
-      (component_id, project_id, team_id, requested_by_user_id, status)
-    SELECT component_id, '${projectId}', '${teamId}', NULL, 'pending'
-    FROM first_component
+      (component_id, project_id, team_id, requested_by_user_id, status, requested_at)
+    SELECT component_id, '${projectId}', '${teamId}', NULL, 'pending',
+           now() - (row_number() OVER (ORDER BY purl)) * interval '1 hour'
+    FROM first_components
     ON CONFLICT DO NOTHING;
   `;
   const { spawnSync } = await import("node:child_process");
