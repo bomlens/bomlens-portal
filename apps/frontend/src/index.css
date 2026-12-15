@@ -646,3 +646,33 @@
   padding-top: 0.25rem;
   padding-bottom: 0.25rem;
 }
+
+/* ---------------------------------------------------------------------------
+ * Fixed table parts (DA-1), the BomLens components-table.css rules as
+ * utilities. components/primer/TableFrame.tsx puts them on its frame.
+ *   .table-sticky-head   the header row stays at the top of the scrolling
+ *                        area (the app's <main>, or a frame that scrolls).
+ *   .table-sticky-first  the first column stays at the left when the table
+ *                        is wider than its frame. Its cells are opaque so
+ *                        they slide over the others, and follow row hover.
+ * ------------------------------------------------------------------------- */
+.table-sticky-head thead th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: hsl(var(--muted));
+}
+.table-sticky-first tbody tr > :first-child,
+.table-sticky-first thead tr > :first-child {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: hsl(var(--background));
+}
+.table-sticky-first thead tr > :first-child {
+  z-index: 4;
+  background: hsl(var(--muted));
+}
+.table-sticky-first tbody tr:hover > :first-child {
+  background: linear-gradient(hsl(var(--muted) / 0.5), hsl(var(--muted) / 0.5)), hsl(var(--background));
+}
