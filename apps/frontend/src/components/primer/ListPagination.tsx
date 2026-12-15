@@ -59,7 +59,7 @@ export function ListPagination({
       )}
       data-testid={testId}
     >
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         {start}
         <span
           className="tabular-nums text-muted-foreground"

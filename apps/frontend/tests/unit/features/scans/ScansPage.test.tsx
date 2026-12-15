@@ -254,6 +254,9 @@ describe("ScansPage", () => {
       table.compareDocumentPosition(paging) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(paging.tagName).not.toBe("FOOTER");
+    // On a 390 px phone the table is wider than the screen; its frame scrolls
+    // sideways instead of clipping the right-hand columns (narrow gate).
+    expect(table.parentElement?.className).toContain("overflow-auto");
     expect(screen.getByTestId("scans-page-prev")).toBeDisabled();
     expect(screen.getByTestId("scans-page-next")).toBeDisabled();
   });

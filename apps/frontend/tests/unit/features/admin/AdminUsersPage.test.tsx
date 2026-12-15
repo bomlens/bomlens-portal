@@ -269,4 +269,16 @@ describe("AdminUsersPage", () => {
     expect(screen.getByTestId("admin-users-page-prev")).toBeDisabled();
     expect(screen.getByTestId("admin-users-page-next")).toBeDisabled();
   });
+
+  it("keeps a wide table inside a sideways-scrolling frame (390 px gate)", async () => {
+    mockedList.mockResolvedValue(listResponse([user("alice@example.com")]));
+    renderPage();
+    const row = await screen.findByTestId("admin-users-row");
+    const frame = row.closest("table")?.parentElement;
+    expect(frame?.className).toContain("overflow-auto");
+    expect(frame?.className).not.toContain("overflow-x-clip");
+    expect(screen.getByTestId("admin-users-pagination").className).toContain(
+      "flex-wrap",
+    );
+  });
 });

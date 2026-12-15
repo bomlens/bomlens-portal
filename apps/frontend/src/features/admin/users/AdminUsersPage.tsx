@@ -313,7 +313,7 @@ export function AdminUsersPage() {
             data-testid="admin-users-empty"
           />
         ) : (
-        <TableFrame>
+        <TableFrame maxHeight="70vh">
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b text-left text-xs font-semibold text-muted-foreground">

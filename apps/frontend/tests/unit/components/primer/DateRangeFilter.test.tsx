@@ -105,4 +105,26 @@ describe("ListPagination", () => {
     expect(onNext).toHaveBeenCalledOnce();
     expect(onPrevious).not.toHaveBeenCalled();
   });
+
+  it("wraps its two halves instead of overflowing a phone", () => {
+    render(
+      <ListPagination
+        page={1}
+        totalPages={3}
+        summary="Page 1 of 3"
+        onPrevious={() => {}}
+        onNext={() => {}}
+        previousLabel="Previous"
+        nextLabel="Next"
+        start={<span>Rows per page</span>}
+        data-testid="p"
+      />,
+    );
+    // The narrow-screen gate (tests/responsive/narrow.spec.ts) measures the
+    // real layout; this pins the property it depends on.
+    expect(screen.getByTestId("p").className).toContain("flex-wrap");
+    expect(screen.getByTestId("p").firstElementChild?.className).toContain(
+      "flex-wrap",
+    );
+  });
 });

@@ -176,7 +176,7 @@ export function ScansPage() {
           </div>
         ) : null}
 
-        <TableFrame>
+        <TableFrame maxHeight="70vh">
         <table
           className="w-full text-sm"
           data-testid="scans-table"

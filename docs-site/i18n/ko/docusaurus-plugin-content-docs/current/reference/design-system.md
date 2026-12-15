@@ -524,7 +524,7 @@ focus-visible:ring-offset-2
 `apps/frontend/src/hooks/useTableDensity.ts` · `lib/tableDensity.ts` · `components/primer/TableFrame.tsx` · `RowActions.tsx`
 
 - **밀도.** 촘촘함 32 px와 보통 40 px(기본값) 두 단계이고, 모든 표에 한 가지 선택이 적용되며 브라우저 저장소의 `table-density`에 남습니다. 앱 셸이 이 값을 루트 요소에 적고 `index.css`가 `--table-row`로 바꾸므로, `height: var(--table-row)`로 그리는 행은 코드 변경 없이 따라갑니다. 일반 `<table>`의 셀은 촘촘함 단계에서 위아래 여백이 절반으로 줄어듭니다. 가상 목록은 `useTableDensity()`의 `rowHeight`를 읽습니다.
-- **고정 영역.** `.table-sticky-head`는 머리글 행을 스크롤 영역 맨 위에 고정하고, `.table-sticky-first`는 첫 열을 왼쪽에 고정합니다. 첫 열 셀은 불투명하고 행 hover를 따라갑니다. `TableFrame`이 테두리 틀을 그리고 두 유틸리티를 붙입니다(`stickyHeader`는 기본으로 켜짐, `stickyFirstColumn`, `maxHeight`).
+- **고정 영역.** `.table-sticky-head`는 머리글 행을 스크롤 영역 맨 위에 고정하고, `.table-sticky-first`는 첫 열을 왼쪽에 고정합니다. 첫 열 셀은 불투명하고 행 hover를 따라갑니다. `TableFrame`이 테두리 틀을 그리고 두 유틸리티를 붙입니다(`stickyHeader`는 기본으로 켜짐, `stickyFirstColumn`, `maxHeight`). 틀은 언제나 가로로 스크롤되므로, 휴대폰보다 넓은 표는 잘리지 않고 틀 안에서 스크롤됩니다. 행을 아래로 스크롤하는 동안에도 머리글 행이 보이게 하려면 `maxHeight`를 지정합니다.
 - **행 동작.** 행에 `ROW_ACTIONS_ROW_CLASS`를 붙이고 아이콘 버튼(`IconButton variant="invisible" size="small"`)을 `RowActions` 안에 둡니다. 행에 마우스를 올리거나 행 안에 포커스가 있을 때까지 흐리게 감춰 두지만 Tab 순서에는 남고, hover가 없는 기기에서는 항상 보입니다.
 
 ### BomLens 부품 대응표 {#bomlens-component-mapping}
