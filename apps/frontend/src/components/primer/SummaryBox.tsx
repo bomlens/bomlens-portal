@@ -13,8 +13,10 @@ import { cn } from "@/lib/utils";
  * components").
  *
  * The body is either a list of rows (`SummaryCountRow`, `SummaryMetricRow`),
- * the default, or free content with padding (`layout="body"`), such as a
- * `DistributionBar`. Boxes stack vertically; a box never sits inside a box.
+ * the default, free content with padding (`layout="body"`), such as a
+ * `DistributionBar`, or content that draws its own edges (`layout="flush"`),
+ * such as a table whose rows run to the border. Boxes stack vertically; a box
+ * never sits inside a box.
  */
 export interface SummaryBoxProps {
   /** Translated title. */
@@ -23,8 +25,8 @@ export interface SummaryBoxProps {
   subtitle?: ReactNode;
   /** Right side of the head: a short hint or a link to the full list. */
   end?: ReactNode;
-  /** `list` wraps the children (row components) in a list; `body` pads free content. */
-  layout?: "list" | "body";
+  /** `list` wraps the children (row components) in a list; `body` pads free content; `flush` adds no padding. */
+  layout?: "list" | "body" | "flush";
   /** Heading level of the title; 2 by default, 3 under a section heading. */
   headingLevel?: 2 | 3;
   className?: string;
@@ -77,7 +79,7 @@ export function SummaryBox({
           {children}
         </ul>
       ) : (
-        <div className="p-4 text-sm" data-testid={`${base}-body`}>
+        <div className={cn("text-sm", layout === "body" && "p-4")} data-testid={`${base}-body`}>
           {children}
         </div>
       )}

@@ -12,26 +12,6 @@ import type { AllowlistEntry } from "./helpers/numberCards";
 
 export const NUMBER_CARD_ALLOWLIST: AllowlistEntry[] = [
   {
-    file: "src/features/dashboard/ActionQueuePanel.tsx",
-    component: "QueueTile",
-    reason: "Dashboard to-do tiles; become count rows that open the filtered list (DA-2.1, needs DA-B filters).",
-  },
-  {
-    file: "src/features/dashboard/TrendsPanel.tsx",
-    component: "LevelTile",
-    reason: "Open-finding trend tiles; become metric rows in the trends summary box (DA-2.1).",
-  },
-  {
-    file: "src/features/dashboard/TrendsPanel.tsx",
-    component: "FlowTile",
-    reason: "New against resolved tile; becomes a metric row in the trends summary box (DA-2.1).",
-  },
-  {
-    file: "src/features/dashboard/DashboardPage.tsx",
-    component: "KpiCard",
-    reason: "Dashboard KPI cards; removed, the to-do rows and the recent scans table carry the same numbers (DA-2.1).",
-  },
-  {
     file: "src/features/projects/components/GovernanceBand.tsx",
     component: "Tile",
     reason: "Band above every project tab; moves to Overview, the header meta line keeps gate, score and approvals (DA-2.2).",

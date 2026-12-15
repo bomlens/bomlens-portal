@@ -1,9 +1,9 @@
 /**
- * DashboardPage — unit tests (W9-#50 / audit D1-001).
+ * DashboardPage: unit tests (W9-#50 / audit D1-001).
  *
  * We mock the endpoints the page reads so the tests stay focused on rendering
  * behaviour:
- *   - getDashboardSummary → every KPI number and both distribution charts
+ *   - getDashboardSummary → the project count and both distributions
  *   - listProjects        → onboarding checklist + "no projects yet" state
  *   - listMyScans         → recent-scans table
  *
@@ -13,6 +13,10 @@
  *
  * The dashboard renders inside an AppShell-free harness because the chrome
  * (sidebar + header) is exercised separately in App.test.tsx.
+ *
+ * DA-2: the page has no number cards. Counts live on the header meta line,
+ * in the count rows of "Needs attention" and in the distribution legends,
+ * each a link to the rows it counts.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
@@ -286,7 +290,7 @@ describe("DashboardPage", () => {
     void i18n.changeLanguage("en");
   });
 
-  it("renders KPI grid, charts, and recent-scan rows for the loaded portfolio", async () => {
+  it("renders summary boxes, distributions and recent-scan rows for the loaded portfolio", async () => {
     mockedListProjects.mockResolvedValue(
       projectsResponse([
         makeProject("Alpha", {
@@ -359,30 +363,36 @@ describe("DashboardPage", () => {
     await waitFor(() => {
       expect(screen.getByTestId("dashboard-page")).toBeInTheDocument();
     });
-    // All four KPI cards reachable
-    expect(screen.getByTestId("dashboard-kpi-projects")).toBeInTheDocument();
-    expect(screen.getByTestId("dashboard-kpi-vulns")).toBeInTheDocument();
-    expect(screen.getByTestId("dashboard-kpi-approvals")).toBeInTheDocument();
-    expect(screen.getByTestId("dashboard-kpi-last-scan")).toBeInTheDocument();
-
-    // Active projects comes straight from the server aggregate.
-    expect(
-      screen.getByTestId("dashboard-kpi-projects-value").textContent,
-    ).toBe("3");
-    // Open vulns = critical + high + medium + low, excluding info.
-    expect(screen.getByTestId("dashboard-kpi-vulns-value").textContent).toBe(
-      "17",
+    // The header meta line carries the project count, linked to the list.
+    const meta = await screen.findByTestId("dashboard-meta-projects");
+    expect(meta).toHaveAttribute("href", "/projects");
+    expect(screen.getByTestId("dashboard-meta-project-count").textContent).toBe("3");
+    expect(screen.getByTestId("dashboard-meta-project-count").className).toContain(
+      "tabular-nums",
     );
-    // Pending approvals total surfaces from the same aggregate.
-    expect(
-      screen.getByTestId("dashboard-kpi-approvals-value").textContent,
-    ).toBe("7");
 
-    // Charts mount and recent-scans table shows both rows
+    // Summary boxes, no number cards and no placeholder pane.
+    expect(screen.getByTestId("dashboard-summary-grid")).toBeInTheDocument();
+    expect(screen.queryByTestId("dashboard-kpi-grid")).not.toBeInTheDocument();
     expect(
-      screen.getByTestId("dashboard-severity-card"),
-    ).toBeInTheDocument();
-    expect(screen.getByTestId("dashboard-license-card")).toBeInTheDocument();
+      screen.queryByTestId("dashboard-recent-activity-card"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("Recent activity")).not.toBeInTheDocument();
+
+    // Severity distribution by project: each graded bucket opens the list
+    // filtered to it; a zero bucket and the ungraded ones open nothing.
+    const critical = screen.getByTestId("dashboard-severity-bar-legend-critical");
+    expect(critical).toHaveAttribute("href", "/projects?severity=critical");
+    expect(critical).toHaveAttribute("data-count", "1");
+    expect(
+      screen.getByTestId("dashboard-severity-bar-legend-high").tagName,
+    ).not.toBe("A");
+    const none = screen.getByTestId("dashboard-severity-bar-legend-none");
+    expect(none).toHaveAttribute("data-count", "1");
+    expect(none.tagName).not.toBe("A");
+    expect(none).toHaveTextContent("No findings");
+    expect(screen.getByTestId("dashboard-license")).toBeInTheDocument();
+
     expect(
       await screen.findByTestId("dashboard-recent-scans-table"),
     ).toBeInTheDocument();
@@ -400,7 +410,9 @@ describe("DashboardPage", () => {
 
     await screen.findByTestId("onboarding-checklist");
     expect(screen.queryByTestId("dashboard-empty")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("dashboard-kpi-grid")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("dashboard-summary-grid"),
+    ).not.toBeInTheDocument();
   });
 
   it("hands the empty state back when the checklist is dismissed", async () => {
@@ -414,55 +426,39 @@ describe("DashboardPage", () => {
     });
     const cta = screen.getByTestId("dashboard-empty-cta");
     expect(cta).toHaveAttribute("href", "/projects/new");
-    // KPI grid is suppressed when the portfolio is empty so the dashboard
-    // reads as "nothing yet" instead of "zeroes everywhere".
+    // The summary body is suppressed when the portfolio is empty so the
+    // dashboard reads as "nothing yet" instead of "zeroes everywhere".
     expect(
-      screen.queryByTestId("dashboard-kpi-grid"),
+      screen.queryByTestId("dashboard-summary-grid"),
     ).not.toBeInTheDocument();
   });
 
-  it("super admin sees the full project slice across teams (mocked)", async () => {
+  it("super admin sees the full project count across teams (mocked)", async () => {
     // Simulating super_admin scope: the aggregate already spans every team the
     // caller can read, and the page renders it without filtering.
-    serveSummary(
-      summaryResponse({
-        project_count: 2,
-        vulnerability_severity_counts: {
-          critical: 1,
-          high: 1,
-          medium: 2,
-          low: 3,
-          info: 0,
-        },
-      }),
-    );
-    renderPage();
-    await waitFor(() => {
-      expect(
-        screen.getByTestId("dashboard-kpi-projects-value").textContent,
-      ).toBe("2");
-    });
-    // 1 + 1 + 2 + 3 = 7, info excluded
-    expect(
-      screen.getByTestId("dashboard-kpi-vulns-value").textContent,
-    ).toBe("7");
-  });
-
-  it("KPI 'view all' link navigates to the matching list page", async () => {
-    serveSummary(summaryResponse({ project_count: 1 }));
+    serveSummary(summaryResponse({ project_count: 2 }));
     mockedListProjects.mockResolvedValue(
       projectsResponse([makeProject("Alpha")]),
     );
     renderPage();
-    const link = await screen.findByTestId("dashboard-kpi-projects-view-all");
-    expect(link).toHaveAttribute("href", "/projects");
-    const approvalsLink = screen.getByTestId(
-      "dashboard-kpi-approvals-view-all",
-    );
-    expect(approvalsLink).toHaveAttribute("href", "/approvals");
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("dashboard-meta-project-count").textContent,
+      ).toBe("2");
+    });
   });
 
-  it("chart segment click deep-links into /projects?severity= through the router", async () => {
+  it("groups a large project count on the meta line (B4)", async () => {
+    serveSummary(summaryResponse({ project_count: 1200 }));
+    renderPage();
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("dashboard-meta-project-count").textContent,
+      ).toBe("1,200");
+    });
+  });
+
+  it("severity legend entry deep-links into /projects?severity= through the router", async () => {
     serveSummary(
       summaryResponse({
         project_count: 1,
@@ -486,7 +482,9 @@ describe("DashboardPage", () => {
     });
     try {
       renderPageWithProjectsRoute();
-      const seg = await screen.findByTestId("severity-bar-critical");
+      const seg = await screen.findByTestId(
+        "dashboard-severity-bar-legend-critical",
+      );
       await act(async () => {
         await userEvent.click(seg);
       });
@@ -502,7 +500,7 @@ describe("DashboardPage", () => {
     }
   });
 
-  it("license segment click deep-links into /projects?license_category= through the router", async () => {
+  it("license legend entry deep-links into /projects?license_category= through the router", async () => {
     serveSummary(
       summaryResponse({
         project_count: 1,
@@ -515,7 +513,9 @@ describe("DashboardPage", () => {
       }),
     );
     renderPageWithProjectsRoute();
-    const seg = await screen.findByTestId("license-bar-forbidden");
+    const seg = await screen.findByTestId(
+      "dashboard-license-bar-legend-forbidden",
+    );
     await act(async () => {
       await userEvent.click(seg);
     });
@@ -538,15 +538,15 @@ describe("DashboardPage", () => {
     expect(cta.textContent).toContain("프로젝트 등록");
   });
 
-  it("replaces the KPI grid with an inline error state on load failure (M-18)", async () => {
+  it("replaces the summary body with an inline error state on load failure (M-18)", async () => {
     mockedListProjects.mockRejectedValueOnce(new Error("boom"));
     renderPage();
     await waitFor(() => {
       expect(screen.getByTestId("dashboard-error")).toBeInTheDocument();
     });
-    // The body is REPLACED — no zero-value KPI tiles, no empty-state CTA.
+    // The body is REPLACED: no zero-value rows, no empty-state CTA.
     expect(
-      screen.queryByTestId("dashboard-kpi-grid"),
+      screen.queryByTestId("dashboard-summary-grid"),
     ).not.toBeInTheDocument();
     expect(screen.queryByTestId("dashboard-empty")).not.toBeInTheDocument();
     expect(screen.getByTestId("dashboard-error-retry")).toBeInTheDocument();
@@ -579,13 +579,14 @@ describe("DashboardPage", () => {
     expect(mockedListMyScans).toHaveBeenCalledTimes(1);
   });
 
-  it("renders the KPI grid normally when all queries succeed (no error state)", async () => {
+  it("renders the summary body normally when all queries succeed (no error state)", async () => {
+    serveSummary(summaryResponse({ project_count: 1 }));
     mockedListProjects.mockResolvedValue(
       projectsResponse([makeProject("Alpha")]),
     );
     renderPage();
     await waitFor(() => {
-      expect(screen.getByTestId("dashboard-kpi-grid")).toBeInTheDocument();
+      expect(screen.getByTestId("dashboard-summary-grid")).toBeInTheDocument();
     });
     expect(screen.queryByTestId("dashboard-error")).not.toBeInTheDocument();
   });

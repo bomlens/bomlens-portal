@@ -128,18 +128,13 @@ test.describe.serial("@screenshots user-guide/dashboard", () => {
     await page
       .getByTestId("dashboard-page")
       .waitFor({ state: "visible", timeout: 10_000 });
+    // These testids belong to the loaded state only (the pending boxes render
+    // `-loading` or a skeleton instead), so waiting on them means waiting on
+    // data: a capture of the frames alone once shipped a page of grey blocks
+    // into the user guide.
     await page
-      .getByTestId("dashboard-kpi-grid")
-      .waitFor({ state: "visible", timeout: 10_000 });
-    await page
-      .getByTestId("dashboard-charts")
-      .waitFor({ state: "visible", timeout: 10_000 });
-    // The two containers above exist while their contents are still
-    // skeletons, so waiting on them did not do what the comment here used to
-    // claim — a capture could and did ship a page of grey blocks into the
-    // user guide. These two testids belong to the loaded state only (the
-    // pending state renders `-loading` instead), so waiting on them means
-    // waiting on data.
+      .getByTestId("dashboard-severity-bar")
+      .waitFor({ state: "visible", timeout: 15_000 });
     await page
       .getByTestId("action-queue")
       .waitFor({ state: "visible", timeout: 15_000 });

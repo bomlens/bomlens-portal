@@ -87,6 +87,13 @@ interface UIState {
    */
   onboardingDismissed: boolean;
   dismissOnboarding: () => void;
+  /**
+   * The checklist's steps are folded away, leaving its one-line head. Not
+   * the same as dismissing it: the head still shows how many steps are done.
+   * Persisted so a reader who folded it once does not unfold it every visit.
+   */
+  onboardingCollapsed: boolean;
+  setOnboardingCollapsed: (collapsed: boolean) => void;
 }
 
 export const useUIStore = create<UIState>()(
@@ -106,6 +113,9 @@ export const useUIStore = create<UIState>()(
       activeTeamOwnerId: null,
       onboardingDismissed: false,
       dismissOnboarding: () => set({ onboardingDismissed: true }),
+      onboardingCollapsed: false,
+      setOnboardingCollapsed: (onboardingCollapsed) =>
+        set({ onboardingCollapsed }),
     }),
     {
       name: "trustedoss-ui",
@@ -128,6 +138,7 @@ export const useUIStore = create<UIState>()(
         activeTeamId: s.activeTeamId,
         activeTeamOwnerId: s.activeTeamOwnerId,
         onboardingDismissed: s.onboardingDismissed,
+        onboardingCollapsed: s.onboardingCollapsed,
       }),
     },
   ),

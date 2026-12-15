@@ -16,15 +16,18 @@
  * was checked against a freshly migrated, genuinely empty database rather
  * than inferred from the code that serves it.
  *
- * The whole card disappears when the four are done. It is a scaffold, not a
- * feature.
+ * The whole box disappears when the four are done. It is a scaffold, not a
+ * feature, so it stays quiet: a summary box with a muted head, no accent
+ * colour, plain links for the actions, and a toggle that folds the steps
+ * away and leaves the progress in the head.
  */
 import {
   CheckIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
   FileDirectoryIcon,
   KeyIcon,
   LawIcon,
-  PackageIcon,
   WorkflowIcon,
   XIcon,
   type Icon,
@@ -33,7 +36,6 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
 import { Button } from "@/components/primer/Button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/primer/card";
 import { useApiKeys } from "@/features/integrations/useApiKeys";
 import { useLicensePolicies } from "@/features/policies/useLicensePolicies";
 import { useActiveTeam } from "@/hooks/useActiveTeam";
@@ -167,6 +169,8 @@ export function OnboardingChecklist(props: OnboardingChecklistProps) {
   const { t } = useTranslation("dashboard");
   const { demoReadOnly } = useDemoMode();
   const dismiss = useUIStore((s) => s.dismissOnboarding);
+  const collapsed = useUIStore((s) => s.onboardingCollapsed);
+  const setCollapsed = useUIStore((s) => s.setOnboardingCollapsed);
   const activeTeam = useActiveTeam();
   const teamCount = useAuthStore((s) => s.user?.teams?.length ?? 0);
   const { visible, steps, doneCount } = useOnboardingChecklist(props);
@@ -190,57 +194,77 @@ export function OnboardingChecklist(props: OnboardingChecklistProps) {
   // that once it also hits this same null case).
   const activeTeamUnresolved = !hasTeam && teamCount > 0;
 
+  const stepsId = "onboarding-steps";
+  const status = hasTeam
+    ? t("onboarding.description")
+    : activeTeamUnresolved
+      ? t("onboarding.active_team_unresolved")
+      : t("onboarding.no_team");
+
   return (
-    <Card data-testid="onboarding-checklist" className="mx-6 mt-6">
-      <CardHeader className="flex flex-row items-start justify-between gap-4 space-y-0">
-        <div>
-          <CardTitle className="flex items-center gap-2 text-base">
-            <PackageIcon size={16} className="text-brand" />
-            {t("onboarding.title")}
-          </CardTitle>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {hasTeam
-              ? t("onboarding.description")
-              : activeTeamUnresolved
-                ? t("onboarding.active_team_unresolved")
-                : t("onboarding.no_team")}
-          </p>
+    <section
+      data-testid="onboarding-checklist"
+      data-collapsed={collapsed ? "true" : "false"}
+      aria-labelledby="onboarding-title"
+      className="rounded-md border bg-background text-foreground"
+    >
+      <div
+        className={cn(
+          "flex items-center gap-2 rounded-t-md bg-muted px-4 py-2",
+          collapsed ? "rounded-b-md" : "border-b",
+        )}
+      >
+        <button
+          type="button"
+          onClick={() => setCollapsed(!collapsed)}
+          aria-expanded={!collapsed}
+          aria-controls={stepsId}
+          aria-label={collapsed ? t("onboarding.show_steps") : t("onboarding.hide_steps")}
+          className="inline-flex shrink-0 items-center rounded-md p-1 text-muted-foreground transition-colors duration-fast ease-out-soft hover:bg-background hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          data-testid="onboarding-toggle"
+        >
+          {collapsed ? <ChevronRightIcon size={16} /> : <ChevronDownIcon size={16} />}
+        </button>
+        <h2 id="onboarding-title" className="text-sm font-semibold">
+          {t("onboarding.title")}
+        </h2>
+        <span
+          className="text-xs tabular-nums text-muted-foreground"
+          data-testid="onboarding-progress"
+        >
+          {t("onboarding.progress", {
+            done: doneCount,
+            total: steps.length,
+          })}
+        </span>
+        <span className="ml-auto" />
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-7 w-7"
+          onClick={dismiss}
+          data-testid="onboarding-dismiss"
+          aria-label={t("onboarding.dismiss")}
+        >
+          <XIcon size={16} />
+        </Button>
+      </div>
+      {collapsed ? null : (
+        <div id={stepsId}>
+          <p className="px-4 pt-2 text-xs text-muted-foreground">{status}</p>
+          <ol className="divide-y" data-testid="onboarding-steps">
+            {steps.map((step) => (
+              <ChecklistRow
+                key={step.key}
+                step={step}
+                blocked={!hasTeam}
+                demoReadOnly={demoReadOnly}
+              />
+            ))}
+          </ol>
         </div>
-        <div className="flex shrink-0 items-center gap-3">
-          <span
-            className="text-xs tabular-nums text-muted-foreground"
-            data-testid="onboarding-progress"
-          >
-            {t("onboarding.progress", {
-              done: doneCount,
-              total: steps.length,
-            })}
-          </span>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-7 w-7"
-            onClick={dismiss}
-            data-testid="onboarding-dismiss"
-            aria-label={t("onboarding.dismiss")}
-          >
-            <XIcon size={16} />
-          </Button>
-        </div>
-      </CardHeader>
-      <CardContent>
-        <ol className="space-y-1" data-testid="onboarding-steps">
-          {steps.map((step) => (
-            <ChecklistRow
-              key={step.key}
-              step={step}
-              blocked={!hasTeam}
-              demoReadOnly={demoReadOnly}
-            />
-          ))}
-        </ol>
-      </CardContent>
-    </Card>
+      )}
+    </section>
   );
 }
 
@@ -270,27 +294,18 @@ function ChecklistRow({
     <li
       data-testid={`onboarding-step-${step.key}`}
       data-done={step.done}
-      className="flex items-center gap-3 rounded-md px-2 py-2"
+      className="flex items-center gap-3 px-4 py-2"
     >
       <span
-        className={cn(
-          "flex h-6 w-6 shrink-0 items-center justify-center rounded-full border",
-          step.done
-            ? "border-brand bg-brand-subtle text-brand"
-            : "border-border text-muted-foreground",
-        )}
+        className="flex h-5 w-5 shrink-0 items-center justify-center text-muted-foreground"
         aria-hidden
       >
-        {step.done ? (
-          <CheckIcon size={16} />
-        ) : (
-          <Icon size={16} />
-        )}
+        {step.done ? <CheckIcon size={16} /> : <Icon size={16} />}
       </span>
       <div className="min-w-0 flex-1">
         <div
           className={cn(
-            "text-sm font-medium",
+            "text-sm",
             // Muted, not struck through. The state does not rest on colour:
             // the step icon becomes a check and the hint becomes the done text.
             step.done && "text-muted-foreground",
@@ -301,15 +316,13 @@ function ChecklistRow({
         <p className="text-xs text-muted-foreground">{hint}</p>
       </div>
       {step.done || inert ? null : (
-        <Button
-          asChild
-          variant="outline"
-          size="sm"
-          className="shrink-0"
+        <Link
+          to={step.to}
+          className="shrink-0 text-sm text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
           data-testid={`onboarding-cta-${step.key}`}
         >
-          <Link to={step.to}>{t(`onboarding.step.${step.key}.cta`)}</Link>
-        </Button>
+          {t(`onboarding.step.${step.key}.cta`)}
+        </Link>
       )}
     </li>
   );
