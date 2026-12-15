@@ -1330,6 +1330,10 @@
       "saved": "Settings saved.",
       "archived": "Project archived.",
       "unarchived": "Project restored."
+    },
+    "general": {
+      "title": "General",
+      "help": "Name, description, repository and the details the portal uses to classify this project."
     }
   },
   "releases": {

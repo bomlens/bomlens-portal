@@ -215,6 +215,25 @@ describe("SettingsTab", () => {
     expect(screen.getByTestId("settings-form")).toBeInTheDocument();
   });
 
+  it("runs the full width and lays every section out the same way", () => {
+    renderTab();
+    const tab = screen.getByTestId("settings-tab");
+    // Like the other tabs: no narrow column centred on a wide screen.
+    expect(tab.className).not.toMatch(/mx-auto|max-w-/);
+    const ids = [
+      "settings-general-section",
+      "settings-git-credential-section",
+      "settings-archive-section",
+    ];
+    const classes = ids.map((id) => screen.getByTestId(id).className);
+    // One pattern: title and help beside the fields, fields at reading width.
+    expect(new Set(classes).size).toBe(1);
+    expect(classes[0]).toContain("lg:grid-cols-[16rem_minmax(0,42rem)]");
+    expect(screen.getByTestId("settings-general-section")).toContainElement(
+      screen.getByTestId("settings-form"),
+    );
+  });
+
   // ---- feature #18 — git credential (private repository) ----------------
 
   it("shows the credential input when no credential is configured", () => {
