@@ -271,11 +271,22 @@ CREDENTIAL_PURLS = [
     "pkg:golang/https:/%2Fuser:tok@host/x@1",
     "pkg:generic/https://user:tok@host/x@1",
     "pkg:npm/a@git+https:%2F%2Fu:tok%40ss@h%2Fr.git?epoch=2",
-    # The scheme in the type segment.
+    # The scheme in the type segment, with ``//`` and with one slash.
     "pkg:https://u:tok@h/x@1",
+    "pkg:https:/u:tok@h/x@1",
     "pkg:generic/https:/user:tok@host.example/x@1",
     # No known scheme: the host and path after the "@" are the evidence.
     "pkg:generic/s3:/user:tok@bucket.example/x@1",
+    # A bare token: only the host and path show it.
+    "pkg:generic/s3:/tok@bucket.example/x@1",
+    # An unlisted scheme with ``//`` and no path (the empty segment a split
+    # drops is the evidence), and one-slash ``user:pass@`` forms.
+    "pkg:generic/x@custom+scheme://u:tok@h",
+    # Only the ``//`` shows this one is a URL: a bare token, no path.
+    "pkg:generic/x@custom+scheme://tok@h",
+    "pkg:generic/x@s3:/AKIAX:tok@bucket",
+    "pkg:generic/foo:/user:tok@host",
+    "pkg:npm/x@github:/u:tok@gh",
 ]
 
 
@@ -370,6 +381,10 @@ NOT_USERINFO = [
     ("pkg:generic/file:/name@1.0", "name", "1.0"),
     ("pkg:docker/registry:/img@1.0", "img", "1.0"),
     ("pkg:generic/cpe:/a:vendor:product@1", "a:vendor:product", "1"),
+    # One colon, but a CPE: never a URL.
+    ("pkg:generic/cpe:/a:vendor@1", "a:vendor", "1"),
+    # More than one colon is not ``user:pass``, whatever the scheme.
+    ("pkg:generic/ns:/a:b:c@1", "a:b:c", "1"),
 ]
 
 

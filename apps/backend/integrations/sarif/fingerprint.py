@@ -186,6 +186,18 @@ def _normalize(purl: str, *, rule: int, passes: int = 0) -> tuple[str, str, str,
         return None
     epoch = purl_epoch(value) if rule >= PACKAGE_FINGERPRINT_VERSION else None
     head, mark, rest = value[4:].partition("#")[0].partition("?")
+    if rule >= PACKAGE_FINGERPRINT_VERSION:
+        # A ``scheme://`` URL with userinfo, any scheme, found before the
+        # path is split: splitting drops the empty segment and with it the
+        # ``//`` that shows it is a URL (security re-review of 2b-03). The
+        # same scrub ``scrub_purl_input`` gives the raw purl it keeps.
+        decoded_head = unquote(head)
+        scrubbed_head = scrub_urls(decoded_head)
+        if scrubbed_head != decoded_head:
+            if passes >= _MAX_SCRUB_PASSES:
+                return None
+            again = f"pkg:{scrubbed_head}" + (f"?{rest}" if mark else "")
+            return _normalize(again, rule=rule, passes=passes + 1)
     path = head.strip("/")
     segments = [segment for segment in path.split("/") if segment]
     if len(segments) < 2:

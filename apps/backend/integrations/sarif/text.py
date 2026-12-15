@@ -174,13 +174,18 @@ def scrub_path_urls(value: str) -> str:
 
 def _collapsed_userinfo(match: re.Match[str]) -> str:
     """The match without its userinfo when there is URL evidence: a known URL
-    scheme (``git+https`` counts), or a host and a path after the ``@``.
+    scheme (``git+https`` counts), a ``user:pass`` userinfo, or a host and a
+    path after the ``@``.
     Otherwise the ``@`` is a purl's version separator or part of a name, and
     the match stays as it is (security re-review of 2b-03)."""
     scheme = match.group("scheme")
     url_scheme = any(part.lower() in _URL_SCHEMES for part in scheme.split("+"))
     after = match.string[match.end() :]
-    if url_scheme or _HOST_THEN_PATH.match(after):
+    # ``user:pass@`` right after ``scheme:/``: one ``:`` before the ``@``. A
+    # CPE (``cpe:/a:vendor:product@1``) has more, and ``cpe`` is never a URL.
+    userinfo = match.group(0)[len(scheme) + 2 : -1]
+    user_pass = userinfo.count(":") == 1 and scheme.lower() != "cpe"
+    if url_scheme or user_pass or _HOST_THEN_PATH.match(after):
         return f"{scheme}:/"
     return match.group(0)
 

@@ -160,6 +160,7 @@ MERGE_BLOCKING_FOREIGN_KEYS: frozenset[str] = frozenset(
 F = SecurityFinding
 VF = VulnerabilityFinding
 _SLASHES = re.compile(r"/{2,}")
+_ANY_USERINFO = re.compile(r"(?<![A-Za-z0-9+.-])([A-Za-z][A-Za-z0-9+.-]{1,31}:/)(?!/)[^/?#\s]+@")
 
 
 # ---------------------------------------------------------------------------
@@ -264,12 +265,17 @@ def recomputed_upload_purl(stored: str | None, raw_inputs: Any) -> str | None:
         if _bounded(canonical) == stored:
             new = normalize_purl(candidate)
             return _bounded(new[0]) if new is not None else None
+    # Rule 1 may have kept a userinfo the one-slash rule cannot tell from a
+    # version without the ``//`` it dropped (``x:/tok@h``); the stored side
+    # is also compared with every such userinfo removed. Both sides come
+    # from the same row, so the looser match cannot meet another package.
+    stored_keys = {_collapsed(stored), _ANY_USERINFO.sub(r"\1", _collapsed(stored))}
     # A raw purl that held URL userinfo is kept decoded without it
     # (``scrub_purl_input``), so reading it again drops the empty segment of
     # its ``//``; the stored value kept both slashes. Rule 2 reads the kept raw
     # purl as it reads the received one (security review of 2b-03).
     for canonical, candidate in by_v1.items():
-        if _collapsed(_bounded(canonical)) == _collapsed(stored):
+        if _collapsed(_bounded(canonical)) in stored_keys:
             new = normalize_purl(candidate)
             return _bounded(new[0]) if new is not None else None
     if len(by_v1) > 1 and _bounded(",".join(sorted(by_v1))) == stored:
