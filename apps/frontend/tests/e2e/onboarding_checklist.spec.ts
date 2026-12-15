@@ -65,10 +65,15 @@ test.describe("@onboarding getting started checklist", () => {
     if (seed === null) return;
 
     await page.setViewportSize({ width: 1280, height: 900 });
-    await signIn(page, seed);
+    const portal = await signIn(page, seed);
 
-    const checklist = page.getByTestId("onboarding-checklist");
+    const checklist = portal.onboardingChecklist();
     await expect(checklist).toBeVisible();
+    // Half done, so it starts folded to its head line: the risk summary
+    // below is not pushed off the first screen. The head still counts.
+    await portal.expectOnboardingFolded();
+    await expect(page.getByTestId("onboarding-progress")).toContainText("2");
+    await portal.expandOnboardingChecklist();
 
     // The seed registers a project and runs a scan to success.
     await expect(page.getByTestId("onboarding-step-project")).toHaveAttribute(
@@ -106,13 +111,16 @@ test.describe("@onboarding getting started checklist", () => {
     if (seed === null) return;
 
     await page.setViewportSize({ width: 1280, height: 900 });
-    await signIn(page, seed);
+    const portal = await signIn(page, seed);
+    await portal.expandOnboardingChecklist();
 
     await page.getByTestId("onboarding-cta-policy").click();
     await expect(page).toHaveURL(/\/policies$/);
 
     await page.goBack();
-    await expect(page.getByTestId("onboarding-checklist")).toBeVisible();
+    await expect(portal.onboardingChecklist()).toBeVisible();
+    // Opening the steps was a choice, and the page remembers it.
+    await expect(page.getByTestId("onboarding-steps")).toBeVisible();
 
     await page.getByTestId("onboarding-cta-apiKey").click();
     await expect(page).toHaveURL(/\/integrations$/);
