@@ -50,7 +50,10 @@ from models import (
 from services import group_inheritance
 from services.group_service import effective_role_at
 from services.security_check_access import key_meets_baseline_conditions
-from services.security_check_baseline_source import secondary_condition
+from services.security_check_baseline_source import (
+    portal_observation_condition,
+    secondary_condition,
+)
 from services.security_check_units import (
     NEW_UNITS_WINDOW_DAYS,
     unit_counts_statement,
@@ -320,7 +323,14 @@ async def _hold_alerts(session: AsyncSession, now: datetime) -> list[Alert]:
                 func.count(distinct(target.finding_id)),
             )
             .join(target, and_(target.hold_id == hold.id, target.state == "held"))
-            .join(finding, and_(finding.id == target.finding_id, finding.status.is_not(None)))
+            .join(
+                finding,
+                and_(
+                    finding.id == target.finding_id,
+                    finding.status.is_not(None),
+                    ~portal_observation_condition(hold.project_id, hold.check_type),
+                ),
+            )
             .join(Project, Project.id == hold.project_id)
             .where(
                 hold.status == "open",

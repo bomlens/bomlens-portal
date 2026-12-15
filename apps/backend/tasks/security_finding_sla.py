@@ -68,7 +68,10 @@ from models.task_run import TaskRun
 from services import group_inheritance
 from services.group_service import effective_role_at
 from services.security_check_alerts import KIND, SLA_BREACH
-from services.security_check_baseline_source import secondary_condition
+from services.security_check_baseline_source import (
+    portal_observation_condition,
+    secondary_condition,
+)
 from services.security_finding_sla import open_condition, pause_in_force, refresh_all
 from tasks.celery_app import celery_app
 
@@ -137,6 +140,7 @@ def crossed_counts(
             F.due_on.is_not(None),
             ~pause_in_force(today),
             ~secondary_condition(F.project_id, F.check_type),
+            ~portal_observation_condition(),
             crossing >= start,
             crossing < now,
         )

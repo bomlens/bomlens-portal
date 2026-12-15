@@ -44,6 +44,11 @@ _TERRAFORM_HEADERS: tuple[tuple[re.Pattern[str], str], ...] = (
 _BLOCK_OPENER = re.compile(r'[a-z_]+(?:\s+"[^"]*")*\s*\{?')
 
 
+_EPOCH = re.compile(r"[0-9]{1,9}")
+# A version that already carries its epoch (``1:2.41-5``).
+_VERSION_EPOCH = re.compile(r"[0-9]+:")
+
+
 def _digest(parts: list[object]) -> str:
     encoded = json.dumps(parts, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
@@ -124,13 +129,37 @@ def is_block_opener(first_line: str) -> bool:
     return _BLOCK_OPENER.fullmatch(first_line.strip()) is not None
 
 
-def normalize_purl(purl: str) -> tuple[str, str, str, str] | None:
+def purl_epoch(purl: str) -> str | None:
+    """The ``epoch`` qualifier of ``purl`` without leading zeros, or ``None``.
+
+    ``None`` also for epoch 0, which orders like no epoch at all, and for a
+    value that is not a decimal number.
+    """
+    query = purl.partition("#")[0].partition("?")[2]
+    for qualifier in query.split("&"):
+        key, separator, raw = qualifier.partition("=")
+        if not separator or unquote(key).strip().lower() != "epoch":
+            continue
+        value = unquote(raw).strip()
+        if _EPOCH.fullmatch(value) is None:
+            return None
+        value = value.lstrip("0")
+        return value or None
+    return None
+
+
+def normalize_purl(purl: str, *, keep_epoch: bool = False) -> tuple[str, str, str, str] | None:
     """Spec 6.7: ``(canonical, namespace, name, version)`` or ``None``.
 
     Each component is percent-decoded, qualifiers and the subpath are dropped,
-    the type is lower-cased and the result is written back unencoded. This is
-    the same function BomLens Portal's own matching (stage 2b) applies to
-    ``component_versions.purl_with_version``.
+    the type is lower-cased and the result is written back unencoded.
+
+    ``keep_epoch`` (stage 2b, D2b-1) keeps a non-zero ``epoch`` qualifier as
+    ``epoch:version``: two rpm (or deb) builds that differ only in the epoch
+    are different versions, and dropping it would merge their findings. Only
+    BomLens Portal's own identities use it so far. A SARIF upload keeps the
+    version 1 rule until unit 2b-03 recomputes the stored rpm fingerprints, so
+    an upload is never matched against both forms at once.
     """
     # An over-long purl cannot be parsed safely: the digest that keeps it
     # distinct would land in a part that normalization drops.
@@ -139,6 +168,7 @@ def normalize_purl(purl: str) -> tuple[str, str, str, str] | None:
     value = clean_identity(purl).strip()
     if value[:4].lower() != "pkg:":
         return None
+    epoch = purl_epoch(value) if keep_epoch else None
     path = value[4:].partition("#")[0].partition("?")[0].strip("/")
     segments = [segment for segment in path.split("/") if segment]
     if len(segments) < 2:
@@ -152,6 +182,8 @@ def normalize_purl(purl: str) -> tuple[str, str, str, str] | None:
     namespace = "/".join(unquote(segment) for segment in segments[1:-1])
     name = unquote(name_part)
     version = unquote(version_part)
+    if epoch is not None and version and _VERSION_EPOCH.match(version) is None:
+        version = f"{epoch}:{version}"
     prefix = f"pkg:{package_type}/{namespace}/" if namespace else f"pkg:{package_type}/"
     canonical = prefix + name + (f"@{version}" if version else "")
     canonical = scrub_urls(clean_identity(canonical))
@@ -207,18 +239,54 @@ def grype_vulnerability_id(rule_id: str, namespace: str, name: str) -> str:
     return rule_id
 
 
+def portal_package_purl(purl_with_version: str) -> str | None:
+    """The stored ``package_purl`` of a BomLens Portal identity, or ``None``."""
+    parsed = normalize_purl(purl_with_version, keep_epoch=True)
+    if parsed is None:
+        return None
+    return bound_identity(parsed[0], PACKAGE_VALUE_MAX)
+
+
+def portal_vulnerability_ref(vulnerability_id: str) -> str:
+    return bound_identity(normalize_vulnerability_ref(vulnerability_id), VULNERABILITY_REF_MAX)
+
+
 def portal_package_fingerprint(
     check_type: str, purl_with_version: str, vulnerability_id: str
 ) -> str | None:
-    """Fingerprint of a BomLens Portal matching result, comparable with a grype upload."""
-    parsed = normalize_purl(purl_with_version)
-    if parsed is None:
+    """Fingerprint of a BomLens Portal matching result, comparable with a grype upload.
+
+    The epoch is kept (D2b-1, see :func:`normalize_purl`), so for a purl that
+    carries a non-zero ``epoch`` qualifier the two agree only once unit 2b-03
+    moves the SARIF side to the same rule.
+    """
+    package = portal_package_purl(purl_with_version)
+    if package is None:
         return None
     return package_fingerprint(
-        check_type,
-        PACKAGE_KIND_PURL,
-        bound_identity(parsed[0], PACKAGE_VALUE_MAX),
-        bound_identity(normalize_vulnerability_ref(vulnerability_id), VULNERABILITY_REF_MAX),
+        check_type, PACKAGE_KIND_PURL, package, portal_vulnerability_ref(vulnerability_id)
+    )
+
+
+def portal_package_ref(package_type: str, namespace: str | None, name: str, version: str) -> str:
+    """The fallback package value when the stored purl cannot be read (D2b-1).
+
+    ``type/namespace/name@version``: the ecosystem and the namespace keep two
+    packages of one name apart, as the purl would have.
+    """
+    parts = [clean_identity(package_type).strip().lower()]
+    if namespace:
+        parts.append(clean_identity(namespace))
+    parts.append(clean_identity(name))
+    return bound_identity("/".join(parts) + "@" + clean_identity(version), PACKAGE_VALUE_MAX)
+
+
+def portal_package_ref_fingerprint(
+    check_type: str, package_ref: str, vulnerability_id: str
+) -> str:
+    """Fingerprint of a portal result whose purl could not be read."""
+    return package_fingerprint(
+        check_type, PACKAGE_KIND_REF, package_ref, portal_vulnerability_ref(vulnerability_id)
     )
 
 
@@ -246,4 +314,9 @@ __all__ = [
     "tool_fingerprint",
     "trivy_package_ref",
     "portal_package_fingerprint",
+    "portal_package_purl",
+    "portal_package_ref",
+    "portal_package_ref_fingerprint",
+    "portal_vulnerability_ref",
+    "purl_epoch",
 ]
