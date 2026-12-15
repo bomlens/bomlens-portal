@@ -89,7 +89,7 @@ export function TransitionApprovalsPanel({
       <div>
         <h2 className="text-sm font-semibold tracking-tight">
           {t("transitions.title")}{" "}
-          <span className="font-normal text-muted-foreground">
+          <span className="font-normal tabular-nums text-muted-foreground">
             {t("transitions.count", { count: items.length })}
           </span>
         </h2>
@@ -98,7 +98,7 @@ export function TransitionApprovalsPanel({
         </p>
       </div>
 
-      <ul className="divide-y rounded-lg border">
+      <ul className="divide-y rounded-md border">
         {items.map((item) => (
           <ApprovalRow key={item.id} item={item} currentUserId={currentUserId} />
         ))}

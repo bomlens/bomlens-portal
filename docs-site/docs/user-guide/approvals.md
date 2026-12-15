@@ -32,7 +32,7 @@ Transitions are recorded in the audit log.
 
 ## The approvals queue
 
-Sidebar → **Approvals**. Filters: status (state) and a date range against `requested_at`.
+Sidebar → **Approvals**. Status changes waiting on you come first, then **Component requests** with how many there are. The filter bar above the table has **Status** and **Requested**, a date range against `requested_at`: **Any time**, the last 7, 30 or 90 days, or **Custom range**, which shows **From** and **To** fields that take dates in the form `YYYY-MM-DD`. A field that does not hold a real date is marked and not applied. The refresh button at the right reloads the queue, and **View** sets the row height. Filters in force show as chips under the bar, including the project when a link scoped the queue to one; remove a chip to drop that filter. Paging, when there is more than one page, sits under the table.
 
 Each row shows:
 
@@ -41,7 +41,7 @@ Each row shows:
 - **Status** — Pending / Under Review / Approved / Rejected.
 - **Requested by** — the user (or system) that created the request.
 - **Requested at** — the request timestamp.
-- **Actions** — the disposition controls for your role (drawer entry, etc.).
+- **Open**: a button that appears when you hover the row or move focus into it, and opens the request's drawer. Selecting anywhere in the row does the same.
 
 The list endpoint resolves the component and project display fields with two batched `IN(...)` lookups (the `ComponentApproval` model intentionally does not carry cross-domain relationships), so a queue with hundreds of rows still renders in one round-trip.
 

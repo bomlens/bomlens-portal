@@ -260,9 +260,10 @@ describe("ApprovalsPage", () => {
     });
 
     const actionBtn = screen.getByTestId("approvals-row-action");
-    // The row button names its verb, so it does not repeat the column header.
-    expect(actionBtn).toHaveTextContent("Review");
-    expect(actionBtn).not.toHaveTextContent("Actions");
+    // A light icon action, named for what it opens, inside the row's
+    // hover-and-focus action slot rather than an outlined button.
+    expect(actionBtn).toHaveAccessibleName(/Open the request for/);
+    expect(actionBtn.closest("[data-row-actions]")).not.toBeNull();
     await userEvent.click(actionBtn);
 
     await waitFor(() => {
@@ -270,15 +271,84 @@ describe("ApprovalsPage", () => {
     });
   });
 
-  it("date filter labels carry no format hint and the inputs no placeholder", async () => {
+  it("offers the requested range as a dropdown, not the browser's date input", async () => {
     mockedList.mockResolvedValue(page([]));
     renderPage();
+    const range = await screen.findByTestId("approval-range");
+    expect(range).toHaveTextContent("Any time");
+    expect(screen.queryByTestId("approval-from-dt")).toBeNull();
+    expect(document.querySelector('input[type="date"]')).toBeNull();
+
+    await userEvent.click(range);
+    await userEvent.click(await screen.findByTestId("approval-range-custom"));
     const from = await screen.findByTestId("approval-from-dt");
     const to = screen.getByTestId("approval-to-dt");
-    expect(from).not.toHaveAttribute("placeholder");
-    expect(to).not.toHaveAttribute("placeholder");
+    // ISO form in every language, so the hint is the format itself.
+    expect(from).toHaveAttribute("placeholder", "YYYY-MM-DD");
     expect(screen.getByLabelText("From")).toBe(from);
     expect(screen.getByLabelText("To")).toBe(to);
+  });
+
+  it("applies a typed date only once it is a real date", async () => {
+    mockedList.mockResolvedValue(page([]));
+    renderPage({ initialUrl: "/approvals?from=2026-01-01" });
+    const from = await screen.findByTestId("approval-from-dt");
+    expect(from).toHaveValue("2026-01-01");
+    await waitFor(() =>
+      expect(mockedList).toHaveBeenLastCalledWith(
+        expect.objectContaining({ from_dt: "2026-01-01" }),
+      ),
+    );
+
+    await userEvent.clear(from);
+    await userEvent.type(from, "2026-02-30");
+    expect(from).toHaveAttribute("aria-invalid", "true");
+    // The impossible date is not sent; clearing the field was.
+    expect(mockedList).not.toHaveBeenCalledWith(
+      expect.objectContaining({ from_dt: "2026-02-30" }),
+    );
+
+    await userEvent.clear(from);
+    await userEvent.type(from, "2026-02-28");
+    await waitFor(() =>
+      expect(mockedList).toHaveBeenLastCalledWith(
+        expect.objectContaining({ from_dt: "2026-02-28" }),
+      ),
+    );
+    expect(
+      screen.getByTestId("approvals-filter-bar-applied-chip-from"),
+    ).toHaveTextContent("From: 2026-02-28");
+  });
+
+  it("a preset range sends its first day and shows as a chip", async () => {
+    mockedList.mockResolvedValue(page([]));
+    renderPage();
+    await userEvent.click(await screen.findByTestId("approval-range"));
+    await userEvent.click(await screen.findByTestId("approval-range-30"));
+    await waitFor(() =>
+      expect(mockedList).toHaveBeenLastCalledWith(
+        expect.objectContaining({ from_dt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), to_dt: null }),
+      ),
+    );
+    expect(screen.getByTestId("approval-range")).toHaveTextContent("Last 30 days");
+    await userEvent.click(
+      screen.getByTestId("approvals-filter-bar-applied-remove-from"),
+    );
+    // Back to the unfiltered queue (served from the cache, so no new call).
+    await waitFor(() =>
+      expect(screen.getByTestId("approval-range")).toHaveTextContent("Any time"),
+    );
+    expect(
+      screen.queryByTestId("approvals-filter-bar-applied-chip-from"),
+    ).toBeNull();
+  });
+
+  it("refresh is a quiet icon button with a name", async () => {
+    mockedList.mockResolvedValue(page([]));
+    renderPage();
+    const refresh = await screen.findByTestId("approvals-refresh");
+    expect(refresh).toHaveAccessibleName("Refresh");
+    expect(refresh).toHaveTextContent("");
   });
 
   it("renders the empty state in place of the table, not under its headers", async () => {
@@ -512,7 +582,9 @@ describe("ApprovalsPage (B2)", () => {
 
     renderPage({ initialUrl: `/approvals?project=${projectId}&status=approved` });
 
-    const chip = await screen.findByTestId("approvals-project-filter");
+    const chip = await screen.findByTestId(
+      "approvals-filter-bar-applied-chip-project",
+    );
     expect(chip.textContent).toContain("Selected project");
     expect(chip.textContent).not.toContain("bbbbbbbb");
   });
@@ -533,7 +605,8 @@ describe("ApprovalsPage (B2)", () => {
 
     await waitFor(() => {
       expect(
-        screen.getByTestId("approvals-project-filter").textContent,
+        screen.getByTestId("approvals-filter-bar-applied-chip-project")
+          .textContent,
       ).toContain("payments-api");
     });
   });

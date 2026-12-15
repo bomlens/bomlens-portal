@@ -137,5 +137,12 @@ test.describe("@approvals-surface the queue is addressable", () => {
 
     await approvals.clearProjectFilter();
     await expect.poll(() => approvals.getRowCount()).toBe(2);
+
+    // Both were requested just now: inside the last 7 days, and outside a
+    // range that ended a year ago.
+    await approvals.filterByRequestedRange(7);
+    await expect.poll(() => approvals.getRowCount()).toBe(2);
+    await approvals.filterByRequestedRange({ from: "2000-01-01", to: "2000-12-31" });
+    await approvals.expectEmpty();
   });
 });

@@ -504,9 +504,14 @@ focus-visible:ring-offset-2
 
 ### 필터 바 {#filter-bar}
 
-`apps/frontend/src/components/primer/FilterBar.tsx` · `ViewMenu.tsx` · `AppliedFilterChips.tsx`
+`apps/frontend/src/components/primer/FilterBar.tsx` · `ViewMenu.tsx` · `AppliedFilterChips.tsx` · `FilterField.tsx` · `DateRangeFilter.tsx` · `ListPagination.tsx`
 
 표 위 한 줄입니다([원칙 12](#filter-bar-and-tables)). 검색(`search`), 화면의 드롭다운 필터(`filters`), 오른쪽에 View 메뉴와 내보내기(`exportAction`)를 둡니다. 적용된 필터(`applied`)는 아래에 지울 수 있는 칩으로 보이고, 둘 이상이면 "모두 지우기"가 붙습니다. 걸러진 것이 없으면 칩 줄은 그리지 않습니다. View 메뉴는 행 높이를 정하고, 표가 `columns`를 넘기면 열을 켜고 끕니다. 필수 열은 숨길 수 없습니다.
+
+- **라벨.** 드롭다운은 모두 `FilterField` 안에 둡니다. `FilterField`는 보이는 `<label>`을 같은 줄 왼쪽에 붙이므로, 줄 안의 컨트롤이 모두 한 기준선에 놓이고 이름 없는 컨트롤이 생기지 않습니다. 드롭다운과 검색은 작은 크기(28px)를 씁니다.
+- **날짜.** 날짜 범위는 `DateRangeFilter`를 씁니다. 자주 쓰는 범위를 고르는 드롭다운과, ISO 날짜(`YYYY-MM-DD`) 두 개를 입력하는 기간 지정으로 이루어지며, 입력값은 실제 날짜일 때만 적용됩니다. 브라우저 기본 날짜 입력은 운영체제 언어로 달력을 그리므로 쓰지 않습니다.
+- **보조 동작.** 새로 고침은 이름이 있는 투명 아이콘 버튼으로, 내보내기와 함께 오른쪽 끝에 둡니다.
+- **페이지 이동.** 페이지가 나뉜 목록은 표 바로 아래에 `ListPagination`을 둡니다. 왼쪽에 현재 위치, 오른쪽에 이전과 다음이 있고, 창 아래쪽에 고정하지 않습니다.
 
 ### Counter와 건수가 붙은 필터 칩 {#counter-and-counted-filter-chips}
 

@@ -502,9 +502,14 @@ An outlined pill with a 10 px shape, the word and an optional count in its own `
 
 ### Filter bar {#filter-bar}
 
-`apps/frontend/src/components/primer/FilterBar.tsx` · `ViewMenu.tsx` · `AppliedFilterChips.tsx`
+`apps/frontend/src/components/primer/FilterBar.tsx` · `ViewMenu.tsx` · `AppliedFilterChips.tsx` · `FilterField.tsx` · `DateRangeFilter.tsx` · `ListPagination.tsx`
 
 One row above the table ([principle 12](#filter-bar-and-tables)): the search (`search`), the screen's dropdown filters (`filters`), and on the right the View menu and the export control (`exportAction`). Applied filters (`applied`) show below as removable chips, with "Clear all" when there are two or more; the chip row is absent when nothing is filtered. The View menu sets the row height and, when the table passes `columns`, toggles columns; required columns cannot be hidden.
+
+- **Labels.** Each dropdown sits in a `FilterField`, which puts a visible `<label>` to its left on the same line, so every control in the row shares one baseline and none goes unnamed. Dropdowns and the search are the small (28 px) size.
+- **Dates.** A date range is a `DateRangeFilter`: a dropdown of common ranges and a custom range typed as two ISO dates (`YYYY-MM-DD`), applied once each is a real date. The browser's own date input is not used, because it draws its calendar in the operating system's language.
+- **Quiet actions.** A refresh is an invisible icon button with a name, at the right end with Export.
+- **Paging.** A paged list puts `ListPagination` directly under its table: the position on the left, Previous and Next on the right, nothing pinned to the bottom of the window.
 
 ### Counter and counted filter chips {#counter-and-counted-filter-chips}
 

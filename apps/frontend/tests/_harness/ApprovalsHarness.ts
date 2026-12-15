@@ -149,15 +149,41 @@ export class ApprovalsHarness {
     await this.expectMounted();
   }
 
+  /** The project scope shows as an applied filter chip under the bar. */
   async expectProjectFilterVisible(): Promise<void> {
-    await expect(this.page.getByTestId("approvals-project-filter")).toBeVisible({
+    await expect(
+      this.page.getByTestId("approvals-filter-bar-applied-chip-project"),
+    ).toBeVisible({
       timeout: DEFAULT_TIMEOUT_MS,
     });
   }
 
   async clearProjectFilter(): Promise<void> {
-    await this.page.getByTestId("approvals-project-filter-clear").click();
+    await this.page
+      .getByTestId("approvals-filter-bar-applied-remove-project")
+      .click();
     await expect(this.page).not.toHaveURL(/[?&]project=/);
+  }
+
+  /**
+   * Narrow the queue to a requested range: a preset (`7`, `30`, `90`, `any`)
+   * from the Requested dropdown, or a custom range typed as ISO dates.
+   * Waits for the URL to carry the range.
+   */
+  async filterByRequestedRange(
+    range: "any" | 7 | 30 | 90 | { from: string; to: string },
+  ): Promise<void> {
+    await this.page.getByTestId("approval-range").click();
+    if (typeof range === "object") {
+      await this.page.getByTestId("approval-range-custom").click();
+      await this.page.getByTestId("approval-from-dt").fill(range.from);
+      await this.page.getByTestId("approval-to-dt").fill(range.to);
+      await expect(this.page).toHaveURL(new RegExp(`[?&]from=${range.from}`));
+      return;
+    }
+    await this.page.getByTestId(`approval-range-${range}`).click();
+    if (range === "any") await expect(this.page).not.toHaveURL(/[?&]from=/);
+    else await expect(this.page).toHaveURL(/[?&]from=\d{4}-\d{2}-\d{2}/);
   }
 
   // ───── dispose (mutations) ──────────────────────────────────────────────

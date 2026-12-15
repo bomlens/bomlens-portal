@@ -192,5 +192,15 @@
   },
   "dialog": {
     "close": "Close"
+  },
+  "pagination": {
+    "label": "Pagination"
+  },
+  "date_range": {
+    "any": "Any time",
+    "last_days": "Last {{count}} days",
+    "custom": "Custom range",
+    "placeholder": "YYYY-MM-DD",
+    "invalid": "Not a date. Use the form YYYY-MM-DD."
   }
 }

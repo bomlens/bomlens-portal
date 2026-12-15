@@ -40,9 +40,6 @@
   "src/features/admin/components/RoleBadge.tsx": {
     "brand accent outside primary button, link, focus, logo, tab and checked control": 1
   },
-  "src/features/approvals/ApprovalsPage.tsx": {
-    "font weight other than 400 and 600": 2
-  },
   "src/features/devsecops/DevSecOpsLayout.tsx": {
     "brand accent outside primary button, link, focus, logo, tab and checked control": 1
   },
