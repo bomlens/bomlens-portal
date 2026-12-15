@@ -77,7 +77,10 @@ from models.security_finding_vocab import (
     OPEN_WHILE_UNRESOLVED_STATUSES,
     SLA_OPEN_STATUSES_BY_GATE,
 )
-from services.security_check_baseline_source import secondary_condition
+from services.security_check_baseline_source import (
+    portal_observation_condition,
+    secondary_condition,
+)
 
 log = structlog.get_logger("services.security_finding_sla")
 
@@ -247,7 +250,11 @@ def refresh_pair(
     recorded pause has already run out that way, the old pause is closed and
     a new one starts today.
     """
-    tracked = and_(F.status.is_not(None), ~secondary_condition(project_id, check_type))
+    tracked = and_(
+        F.status.is_not(None),
+        ~secondary_condition(project_id, check_type),
+        ~portal_observation_condition(project_id, check_type),
+    )
     in_force_until = (
         select(X.expires_on)
         .where(

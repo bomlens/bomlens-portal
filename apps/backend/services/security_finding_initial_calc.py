@@ -79,7 +79,11 @@ from models import (
 )
 from models.security_finding_vocab import INITIAL_STATUS, RESOLVED_STATUS
 from services import security_finding_judgment as judgment
-from services.security_check_baseline_source import freeze_automatic, notify_recorded_self_scan
+from services.security_check_baseline_source import (
+    freeze_automatic,
+    notify_recorded_self_scan,
+    portal_observation_condition,
+)
 from services.security_check_ingest_service import acquire_judgment_lock
 from services.security_check_self_scan import SELF_SCAN
 from services.security_check_units import (
@@ -459,7 +463,11 @@ def calculate_pair(
         session.execute(
             select(SecurityFinding)
             .where(
-                SecurityFinding.project_id == project_id, SecurityFinding.check_type == check_type
+                SecurityFinding.project_id == project_id,
+                SecurityFinding.check_type == check_type,
+                # Stage 2b-02: a row only the portal's own scan has seen is
+                # not the uploads' finding to calculate.
+                ~portal_observation_condition(project_id, check_type),
             )
             .order_by(SecurityFinding.id)
         ).scalars()

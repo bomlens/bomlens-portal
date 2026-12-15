@@ -63,6 +63,7 @@ from models import (
     Project,
     ProjectSecurityCheckSetting,
     Scan,
+    SecurityCheckJudgmentState,
     SecurityCheckRun,
     SecurityFinding,
     SecurityFindingTarget,
@@ -73,6 +74,7 @@ from models.security_check_vocab import (
     BASELINE_SOURCE_ORIGIN_AUTOMATIC,
     BASELINE_SOURCE_ORIGIN_PINNED,
 )
+from models.security_finding_vocab import OBSERVED_BY_PORTAL, OBSERVED_BY_SARIF
 from schemas.security_check_read import (
     BaselineSource,
     BaselineSourceChange,
@@ -193,6 +195,90 @@ def secondary_condition(project_id: ProjectArg, check_type: GateArg) -> ColumnEl
         gate.in_(BASELINE_SOURCE_CHECK_TYPES),
         effective_source(project_id, check_type) == SELF_SCAN,
     )
+
+
+def cut_over_condition(project_id: ProjectArg, check_type: GateArg) -> ColumnElement[bool]:
+    """The pair's SCA verdict lives in the finding layer (stage 2b,
+    ``security_check_judgment_states.sca_verdict_cutover_at``)."""
+    state = SecurityCheckJudgmentState
+    return exists().where(
+        state.project_id == _project(project_id),
+        state.check_type == _gate(check_type),
+        state.sca_verdict_cutover_at.is_not(None),
+    )
+
+
+def portal_judged_condition(project_id: ProjectArg, check_type: GateArg) -> ColumnElement[bool]:
+    """The portal's own scan judges the pair's findings (stage 2b, D2b-10).
+
+    A package gate whose verdict is cut over and whose source in effect is the
+    portal's own scan. Everywhere else a SARIF upload judges a shared finding
+    and the portal only records that it saw it (D2b-22).
+    """
+    gate = _gate(check_type)
+    return and_(
+        gate.in_(BASELINE_SOURCE_CHECK_TYPES),
+        cut_over_condition(project_id, check_type),
+        effective_source(project_id, check_type) == SELF_SCAN,
+    )
+
+
+def _finding_gate_args(
+    project_id: ProjectArg | None, check_type: GateArg | None
+) -> tuple[ProjectArg, GateArg]:
+    return (
+        SecurityFinding.project_id if project_id is None else project_id,
+        SecurityFinding.check_type if check_type is None else check_type,
+    )
+
+
+def portal_observation_condition(
+    project_id: ProjectArg | None = None, check_type: GateArg | None = None
+) -> ColumnElement[bool]:
+    """A finding row only the portal's own scan has seen, in a pair the portal
+    does not judge (stage 2b-02, D2b-10): an observation, not a finding yet.
+
+    Such a row has no place in any stage 2a path (lists, counts, transitions,
+    approvals, exceptions, deadlines, alerts, the first calculation): every
+    one of them reads ``security_findings`` with ``~portal_observation_condition()``.
+    It becomes a finding when the pair is cut over with the portal's scan as
+    its source, or when a SARIF upload reports it too.
+
+    ``project_id`` and ``check_type`` default to the row's own columns; a
+    caller that reads one pair passes them, so the source is computed once.
+    """
+    pid, gate = _finding_gate_args(project_id, check_type)
+    finding = SecurityFinding
+    return and_(
+        finding.check_type.in_(BASELINE_SOURCE_CHECK_TYPES),
+        ~finding.observed_by.contains([OBSERVED_BY_SARIF]),
+        ~portal_judged_condition(pid, gate),
+    )
+
+
+def row_secondary_condition(
+    project_id: ProjectArg | None = None, check_type: GateArg | None = None
+) -> ColumnElement[bool]:
+    """Row level twin of :func:`secondary_condition` (stage 2b, L2).
+
+    In a pair the portal judges, a finding only a SARIF upload has seen is the
+    secondary source's; one the portal has seen is judged by the portal. The
+    pair level :func:`secondary_condition` stays for the questions asked of a
+    pair (the source setting, whether an exception may be recorded); unit
+    2b-11 moves the lists and sweeps to this one.
+    """
+    pid, gate = _finding_gate_args(project_id, check_type)
+    return and_(
+        portal_judged_condition(pid, gate),
+        ~SecurityFinding.observed_by.contains([OBSERVED_BY_PORTAL]),
+    )
+
+
+def portal_judges(session: Session, project_id: uuid.UUID, check_type: str) -> bool:
+    """:func:`portal_judged_condition` for one pair, on a sync session."""
+    if check_type not in BASELINE_SOURCE_CHECK_TYPES:
+        return False
+    return bool(session.execute(select(portal_judged_condition(project_id, check_type))).scalar())
 
 
 def is_secondary_source(session: Session, project_id: uuid.UUID, check_type: str) -> bool:
@@ -328,7 +414,11 @@ async def gate_sources(session: AsyncSession, project_id: uuid.UUID) -> list[Gat
     gate = gates.c.check_type
     finding_total = (
         select(func.count())
-        .where(SecurityFinding.project_id == project_id, SecurityFinding.check_type == gate)
+        .where(
+            SecurityFinding.project_id == project_id,
+            SecurityFinding.check_type == gate,
+            ~portal_observation_condition(project_id, gate),
+        )
         .scalar_subquery()
     )
     rows = await session.execute(
@@ -390,7 +480,11 @@ def rederive_findings(
         row.id: finding_row(row, secondary=False)
         for row in session.execute(
             select(finding)
-            .where(finding.project_id == project_id, finding.check_type == check_type)
+            .where(
+                finding.project_id == project_id,
+                finding.check_type == check_type,
+                ~portal_observation_condition(project_id, check_type),
+            )
             .order_by(finding.id)
             .with_for_update()
             .execution_options(populate_existing=True)
@@ -752,14 +846,19 @@ __all__ = [
     "GateSource",
     "SwitchCounts",
     "automatic_source",
+    "cut_over_condition",
     "effective_source",
     "freeze_automatic",
     "gate_sources",
     "is_secondary_source",
     "notify_admins",
+    "portal_judged_condition",
+    "portal_judges",
+    "portal_observation_condition",
     "notify_recorded_self_scan",
     "read_source",
     "rederive_findings",
+    "row_secondary_condition",
     "secondary_condition",
     "self_scan_history",
     "set_source",

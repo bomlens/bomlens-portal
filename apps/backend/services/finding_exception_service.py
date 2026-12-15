@@ -116,7 +116,10 @@ from services.finding_exception_rules import (
 )
 from services.group_inheritance import inherited_path, reached_by
 from services.security_check_access import effective_project_role
-from services.security_check_baseline_source import secondary_condition
+from services.security_check_baseline_source import (
+    portal_observation_condition,
+    secondary_condition,
+)
 from services.security_check_ingest_service import (
     _JUDGMENT_LOCK_SQL,
     ADVISORY_LOCK_CLASS,
@@ -585,6 +588,7 @@ async def create_project_exception(
                 select(SecurityFinding.check_type).where(
                     SecurityFinding.id == body.security_finding_id,
                     SecurityFinding.project_id == project.id,
+                    ~portal_observation_condition(project.id),
                 )
             )
         ).scalar_one_or_none()

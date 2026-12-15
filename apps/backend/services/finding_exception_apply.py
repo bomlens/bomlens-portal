@@ -55,7 +55,10 @@ from models.security_check_vocab import CHECK_TYPE_VALUES
 from models.security_finding_vocab import EXCEPTION_ACTIVE_STATUS
 from services.finding_exception_rules import Candidate, precedence, sql_regex
 from services.group_inheritance import inherited_path, reached_by
-from services.security_check_baseline_source import is_secondary_source
+from services.security_check_baseline_source import (
+    is_secondary_source,
+    portal_observation_condition,
+)
 
 F = SecurityFinding
 X = FindingException
@@ -217,6 +220,12 @@ def recompute_pair(
     )
     if found:
         chosen: Any = case(
+            # Stage 2b-02: no exception covers a row only the portal's own
+            # scan has seen while the portal does not judge the pair.
+            (
+                portal_observation_condition(project_id, check_type),
+                cast(null(), PG_UUID(as_uuid=True)),
+            ),
             *[(_covers(c), literal(c.id, PG_UUID(as_uuid=True))) for c in found],
             else_=cast(null(), PG_UUID(as_uuid=True)),
         )

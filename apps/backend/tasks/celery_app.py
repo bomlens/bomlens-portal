@@ -209,6 +209,9 @@ _TASK_INCLUDES = [
     "tasks.security_finding_exception_expiry",
     # Stage 2a: finding deadlines and the overdue alerts (2a-12).
     "tasks.security_finding_sla",
+    # Stage 2b-02: a scan's findings linked to their identities after a save
+    # that found the judgment lock busy. Default queue, not a beat entry.
+    "tasks.sca_identity_link",
 ]
 
 # S3 (concurrency-scaling-plan-2026-08-22.md §3.2/§4, S3 row): the two queue

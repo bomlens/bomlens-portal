@@ -295,6 +295,9 @@ def _finding_rows(
                 finding.id.in_(batch),
                 finding.project_id == project_id,
                 finding.check_type == check_type,
+                # Stage 2b-02: never judge a row only the portal's own scan
+                # has seen while the portal does not judge the pair.
+                ~baseline_source.portal_observation_condition(project_id, check_type),
             )
             # An API session may have read the row before the lock.
             .execution_options(populate_existing=True)

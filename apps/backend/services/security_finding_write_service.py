@@ -70,6 +70,7 @@ from services import security_finding_read_service as reads
 from services.assignee import is_assignable_to_team
 from services.gate_policy_service import statuses_requiring_approval
 from services.scan_service import normalize_ref
+from services.security_check_baseline_source import portal_observation_condition
 from services.security_check_ingest_service import (
     _JUDGMENT_LOCK_SQL,
     _judgment_lock_params,
@@ -173,7 +174,13 @@ async def _finding_in_project(
     session: AsyncSession, project_id: uuid.UUID, finding_id: uuid.UUID
 ) -> SecurityFinding:
     found = (
-        await session.execute(select(F).where(F.id == finding_id, F.project_id == project_id))
+        await session.execute(
+            select(F).where(
+                F.id == finding_id,
+                F.project_id == project_id,
+                ~portal_observation_condition(project_id),
+            )
+        )
     ).scalar_one_or_none()
     if found is None:
         raise FindingNotInProject()
@@ -274,7 +281,11 @@ async def _rows_for_update(
     await _lock_budget(session)
     rows = await session.execute(
         select(F)
-        .where(F.id.in_(list(finding_ids)), F.project_id == project_id)
+        .where(
+            F.id.in_(list(finding_ids)),
+            F.project_id == project_id,
+            ~portal_observation_condition(project_id),
+        )
         .order_by(F.id)
         .with_for_update()
         .execution_options(populate_existing=True)
@@ -724,7 +735,16 @@ async def bulk_transition(
     check_types = list(
         (
             await session.execute(
-                select(F.check_type).where(F.id.in_(ids), F.project_id == project_id).distinct()
+                select(F.check_type)
+                .where(
+                    F.id.in_(ids),
+                    F.project_id == project_id,
+                    # A row only the portal has seen is not in the project
+                    # for this write: 404 without waiting for its gate's
+                    # judgment lock (and so never 503 while that is busy).
+                    ~portal_observation_condition(project_id),
+                )
+                .distinct()
             )
         ).scalars()
     )

@@ -50,6 +50,7 @@ from typing import Any
 import structlog
 from sqlalchemy import (
     ColumnElement,
+    String,
     and_,
     case,
     delete,
@@ -57,6 +58,7 @@ from sqlalchemy import (
     func,
     literal,
     literal_column,
+    or_,
     select,
     text,
     tuple_,
@@ -93,9 +95,14 @@ from models import (
     SecurityFinding,
 )
 from models.security_check_vocab import BASELINE_INELIGIBLE_API_REASONS
+from models.security_finding_vocab import (
+    OBSERVED_BY_PORTAL,
+    OBSERVED_BY_SARIF,
+    PACKAGE_CHECK_TYPES,
+)
 from services import security_check_files as files
 from services import security_finding_ingest as finding_states
-from services.security_check_baseline_source import notify_recorded_self_scan
+from services.security_check_baseline_source import notify_recorded_self_scan, portal_judges
 from services.security_check_self_scan import SELF_SCAN
 
 log = structlog.get_logger("security_check.ingest")
@@ -531,10 +538,26 @@ def order_key_time(run: SecurityCheckRun) -> datetime:
     return run.received_at
 
 
-def _finding_upsert(run: SecurityCheckRun, columns: Sequence[str]) -> Any:
+#: Columns of a package finding whose value belongs to the path that judges
+#: it (D2b-22): the portal's own scan in a pair it judges, else the upload.
+_JUDGE_OWNED_COLUMNS = ("severity", "rule_id")
+
+
+def _finding_upsert(
+    run: SecurityCheckRun, columns: Sequence[str], *, portal_judged: bool = False
+) -> Any:
     """One ``INSERT ... ON CONFLICT DO UPDATE`` for a batch of findings.
 
     Every ``SET`` expression reads the row as it was before this statement.
+
+    Stage 2b-02: the portal's own scan creates package identity rows too, so
+    the row an upload meets may be one no upload has seen. That row's first
+    upload is its first SARIF observation: the run takes the observation
+    columns, ``seen_run_count`` starts at 1 and ``sarif`` joins
+    ``observed_by``. ``first_seen_at`` stays the earliest observation by
+    either path. ``portal_judged`` (the pair is cut over and the portal's scan
+    is its source) leaves the severity and rule of a row the portal has seen
+    to the portal.
     """
     table = SecurityFinding.__table__
     statement = pg_insert(SecurityFinding)
@@ -545,7 +568,11 @@ def _finding_upsert(run: SecurityCheckRun, columns: Sequence[str]) -> Any:
     def keep_or_take(condition: ColumnElement[bool], name: str) -> Any:
         return case((condition, new[name]), else_=current[name])
 
-    latest = _newer_than_stored(run, order_time, current.last_seen_run_id, current.last_seen_at)
+    sarif_seen = current.observed_by.contains([OBSERVED_BY_SARIF])
+    latest = or_(
+        ~sarif_seen,
+        _newer_than_stored(run, order_time, current.last_seen_run_id, current.last_seen_at),
+    )
     latest_baseline = case(
         (new.last_seen_baseline_at.is_(None), literal(False)),
         (current.last_seen_baseline_at.is_(None), literal(True)),
@@ -558,18 +585,29 @@ def _finding_upsert(run: SecurityCheckRun, columns: Sequence[str]) -> Any:
         for name in (*columns, "last_seen_at", "last_seen_run_id")
         if name not in _FINDING_IDENTITY
     }
+    if portal_judged:
+        portal_seen = current.observed_by.contains([OBSERVED_BY_PORTAL])
+        for name in _JUDGE_OWNED_COLUMNS:
+            if name in assignments:
+                assignments[name] = keep_or_take(and_(latest, ~portal_seen), name)
     for name in ("last_seen_baseline_at", "last_seen_baseline_run_id"):
         assignments[name] = keep_or_take(latest_baseline, name)
     # First observation: the earliest time the server received it, which a
     # reported ``executed_at`` cannot move. ``least`` ignores NULL.
     assignments["first_seen_run_id"] = keep_or_take(
-        new.first_seen_at < current.first_seen_at, "first_seen_run_id"
+        or_(~sarif_seen, new.first_seen_at < current.first_seen_at), "first_seen_run_id"
     )
     assignments["first_seen_at"] = func.least(current.first_seen_at, new.first_seen_at)
     assignments["first_seen_baseline_at"] = func.least(
         current.first_seen_baseline_at, new.first_seen_baseline_at
     )
-    assignments["seen_run_count"] = current.seen_run_count + 1
+    assignments["seen_run_count"] = case(
+        (sarif_seen, current.seen_run_count + 1), else_=literal(1)
+    )
+    assignments["observed_by"] = case(
+        (sarif_seen, current.observed_by),
+        else_=func.array_append(current.observed_by, literal(OBSERVED_BY_SARIF, String(16))),
+    )
     assignments["updated_at"] = func.now()
     return statement.on_conflict_do_update(
         constraint="uq_security_findings_identity", set_=assignments
@@ -643,6 +681,9 @@ def persist_results(
     )
     counted_again: list[uuid.UUID] = []
     scope = {"project_id": run.project_id, "check_type": run.check_type}
+    portal_judged = run.check_type in PACKAGE_CHECK_TYPES and portal_judges(
+        session, run.project_id, run.check_type
+    )
     rule_ids = store_rules(session, run.project_id, run.check_type, results)
     for start in range(0, len(results), BATCH_SIZE):
         batch = results[start : start + BATCH_SIZE]
@@ -666,7 +707,7 @@ def persist_results(
         finding_ids: dict[str, uuid.UUID] = {
             fingerprint: finding_id
             for finding_id, fingerprint in session.execute(
-                _finding_upsert(run, columns), finding_rows
+                _finding_upsert(run, columns, portal_judged=portal_judged), finding_rows
             ).all()
         }
         counted_again.extend(i for i in finding_ids.values() if i in counted_before)

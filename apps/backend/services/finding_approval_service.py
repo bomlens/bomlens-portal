@@ -112,6 +112,7 @@ from models.transition_approval import (
 from services import transition_approval_service as sca
 from services.gate_policy_service import statuses_requiring_approval
 from services.group_service import group_scoped_subquery_predicate
+from services.security_check_baseline_source import portal_observation_condition
 from services.security_check_ingest_service import acquire_judgment_lock_async
 from services.security_finding_transition import assert_reason, assert_transition, is_secret
 from services.transition_approval_service import (
@@ -323,7 +324,7 @@ class _SecurityFindingSubject(_Subject):
             await session.execute(
                 select(SecurityFinding.project_id, SecurityFinding.check_type, Project.group_id)
                 .join(Project, Project.id == SecurityFinding.project_id)
-                .where(SecurityFinding.id == subject_id)
+                .where(SecurityFinding.id == subject_id, ~portal_observation_condition())
             )
         ).first()
         if found is None:

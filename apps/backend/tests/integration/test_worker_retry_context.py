@@ -55,6 +55,7 @@ _RETRYING_TASKS: dict[str, tuple[list[Any], dict[str, Any]]] = {
             "metadata": {},
         },
     ),
+    "trustedoss.sca_identity_link": (["00000000-0000-0000-0000-000000000003"], {}),
 }
 
 

@@ -83,7 +83,11 @@ from services import security_finding_sla as sla_service
 from services.due_date import security_finding_overdue
 from services.finding_exception_rules import effective_status
 from services.scan_service import normalize_ref
-from services.security_check_baseline_source import GateSource, gate_sources
+from services.security_check_baseline_source import (
+    GateSource,
+    gate_sources,
+    portal_observation_condition,
+)
 from services.security_check_project_errors import (
     FindingNotInProject,
     InvalidCursor,
@@ -396,7 +400,12 @@ def _conditions(
     filters: FindingFilters,
     secondary_gates: frozenset[str] = frozenset(),
 ) -> list[ColumnElement[bool]]:
-    where: list[ColumnElement[bool]] = [F.project_id == project_id]
+    where: list[ColumnElement[bool]] = [
+        F.project_id == project_id,
+        # Stage 2b-02: a row only the portal's own scan has seen is not a
+        # finding of this list until the portal judges the pair.
+        ~portal_observation_condition(project_id),
+    ]
     if secondary_gates and not filters.include_secondary:
         # Folded away (contract 10). A secret is never secondary; the SCA and
         # container checks classify none as one today, but the rule says so.
@@ -630,7 +639,13 @@ async def finding_detail(
 ) -> SecurityFindingDetail:
     query, _ = _finding_select()
     found = (
-        await session.execute(query.where(F.id == finding_id, F.project_id == project_id))
+        await session.execute(
+            query.where(
+                F.id == finding_id,
+                F.project_id == project_id,
+                ~portal_observation_condition(project_id),
+            )
+        )
     ).first()
     if found is None:
         raise FindingNotInProject()
