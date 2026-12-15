@@ -14,6 +14,7 @@ import { SegmentedControl } from "@/components/primer/SegmentedControl";
 import { SummaryBox } from "@/components/primer/SummaryBox";
 import { SummaryCountRow } from "@/components/primer/SummaryCountRow";
 import { SeverityBadge } from "@/features/projects/components/SeverityBadge";
+import { ToolName } from "@/features/projects/devsecops/ToolName";
 
 import type { DevSecOpsDashboard, MaturityBucket, OrganizationEvidence } from "./api";
 import { EvidenceNoticeBanner } from "./EvidenceItems";
@@ -162,9 +163,10 @@ export function RecentFailures({
             </span>
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
               {failure.tool_name ? (
-                <span className="font-mono">
-                  {failure.tool_name} {failure.tool_version ?? ""}
-                </span>
+                <ToolName
+                  display="inline"
+                  text={`${failure.tool_name} ${failure.tool_version ?? ""}`.trim()}
+                />
               ) : null}
               <span>{t(`trigger.${failure.trigger}`)}</span>
               {failure.ref ? <span className="break-all font-mono">{failure.ref}</span> : null}

@@ -577,7 +577,7 @@ export function SettingsTab({ projectId, project }: SettingsTabProps) {
           <div className="space-y-3" data-testid="project-git-credential-configured">
             <div className="flex flex-wrap items-center gap-2">
               <span
-                className="inline-flex items-center gap-2 rounded-md border border-status-success-border bg-status-success-subtle px-2.5 py-1 text-xs font-medium text-status-success-foreground"
+                className="inline-flex items-center gap-2 rounded-md border border-status-success-border bg-status-success-subtle px-2.5 py-1 text-xs font-semibold text-status-success-foreground"
                 data-testid="project-git-credential-badge"
               >
                 <span aria-hidden className="font-mono tracking-widest">

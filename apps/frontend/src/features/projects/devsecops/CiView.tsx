@@ -21,6 +21,7 @@ import {
 } from "./api";
 import { BaselineKeys } from "./BaselineKeys";
 import { OutcomeLabel, ProcessingLabel } from "./labels";
+import { ToolName } from "./ToolName";
 import {
   CI_SYSTEMS,
   UPLOAD_EXAMPLES,
@@ -193,7 +194,7 @@ export function CiView({
                       data-testid="devsecops-key"
                       data-key-prefix={key.key_prefix}
                     >
-                      <th scope="row" className="px-2 py-2 text-left font-medium">
+                      <th scope="row" className="px-2 py-2 text-left font-semibold">
                         {key.name}
                         <span className="block font-mono font-normal text-muted-foreground">
                           {key.key_prefix}…
@@ -284,7 +285,7 @@ export function CiView({
           <ul className="space-y-1" data-testid="devsecops-units">
             {units.map((unit) => (
               <li key={unit.run_id} className="flex flex-wrap gap-2 text-xs">
-                <span className="font-medium">{t(`check.${unit.check}`)}</span>
+                <span className="font-semibold">{t(`check.${unit.check}`)}</span>
                 <span className="font-mono">{unit.tool_family}</span>
                 {unit.scan_target ? (
                   <span className="break-all font-mono">{unit.scan_target}</span>
@@ -346,10 +347,14 @@ function RecentUploads({ projectId }: { projectId: string }) {
                     <RelativeTime value={run.received_at} display="absolute" />
                   </td>
                   <td className="px-2 py-2">{t(`check.${run.check_type}`)}</td>
-                  <td className="px-2 py-2 font-mono">
-                    {run.source === "self_scan"
-                      ? t("source.self_scan")
-                      : (run.tool_name ?? "")}
+                  <td className="px-2 py-2">
+                    <ToolName
+                      text={
+                        run.source === "self_scan"
+                          ? t("source.self_scan")
+                          : (run.tool_name ?? "")
+                      }
+                    />
                   </td>
                   <td className="px-2 py-2">
                     <ProcessingLabel status={run.processing_status} />

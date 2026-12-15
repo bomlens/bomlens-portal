@@ -344,7 +344,7 @@ export function PoliciesPage() {
                         }}
                       >
                         <td className="px-6">
-                          <span className="font-medium">
+                          <span className="font-semibold">
                             {scope === "org"
                               ? t("policies.scope.org")
                               : (teamNameById.get(policy.team_id ?? "") ??

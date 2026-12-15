@@ -113,15 +113,12 @@ function BreadthBadge({ breadth }: { breadth: APIKeyPermissionBreadth }) {
 
 function ScopeBadge({ scope }: { scope: APIKeyScope }) {
   const { t } = useTranslation("integrations");
-  const toneClass: Record<APIKeyScope, string> = {
-    org: "border-status-info-border bg-status-info-subtle text-status-info-foreground",
-    team: "border-transparent bg-brand-subtle text-brand",
-    project: "border-status-success-border bg-status-success-subtle text-status-success-foreground",
-  };
+  // A scope is not a state or a risk, so the badge is the plain outline and
+  // the word tells the scopes apart (design-system principle 6: no accent on
+  // a badge).
   return (
     <Badge
       variant="outline"
-      className={cn(toneClass[scope])}
       data-testid="integrations-scope-badge"
       data-scope={scope}
     >
@@ -430,7 +427,7 @@ export function IntegrationsPage() {
                             style={{ height: "var(--table-row)" }}
                           >
                             <td className="max-w-[200px] truncate pl-6 pr-3">
-                              <span className="font-medium">{row.name}</span>
+                              <span className="font-semibold">{row.name}</span>
                               <KeyUploadInfo apiKey={row} />
                             </td>
                             <td className="px-3">
