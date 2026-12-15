@@ -26,18 +26,22 @@ import pytest
 from core.security import CurrentUser
 from services.vex_import import (
     _CYCLONEDX_REVERSE_MAP,
+    _MAX_PROVENANCE_BYTES,
     _OPENVEX_REVERSE_MAP,
     VEXImportMalformed,
     VEXImportTooLarge,
     VEXImportUnsupportedFormat,
-    _apply_to_finding,
+    _cap_provenance,
     _clean_justification,
     _clean_provenance,
     _decode_json,
     _detect_and_parse,
     _legal_path,
+    _origin,
+    _plan_transition,
     _Result,
     _Statement,
+    _vex_origin,
 )
 from services.vulnerability_service import STATUS_TRANSITIONS
 
@@ -140,9 +144,7 @@ def test_legal_path_all_non_new_targets_reachable_from_any_state() -> None:
     """Every reverse-map target (analyzing/exploitable/not_affected/
     false_positive/fixed) is reachable from every state — guaranteeing the
     importer's multi-step path always succeeds for a well-mapped statement."""
-    reverse_targets = set(_OPENVEX_REVERSE_MAP.values()) | set(
-        _CYCLONEDX_REVERSE_MAP.values()
-    )
+    reverse_targets = set(_OPENVEX_REVERSE_MAP.values()) | set(_CYCLONEDX_REVERSE_MAP.values())
     states = set(STATUS_TRANSITIONS.keys())
     for src in states:
         for tgt in reverse_targets:
@@ -256,16 +258,12 @@ def test_non_object_root_rejected() -> None:
 
 def test_openvex_statements_not_array_rejected() -> None:
     with pytest.raises(VEXImportMalformed):
-        _detect_and_parse(
-            {"@context": "https://openvex.dev/ns", "statements": "not-a-list"}
-        )
+        _detect_and_parse({"@context": "https://openvex.dev/ns", "statements": "not-a-list"})
 
 
 def test_cyclonedx_vulnerabilities_not_array_rejected() -> None:
     with pytest.raises(VEXImportMalformed):
-        _detect_and_parse(
-            {"bomFormat": "CycloneDX", "vulnerabilities": {"not": "a list"}}
-        )
+        _detect_and_parse({"bomFormat": "CycloneDX", "vulnerabilities": {"not": "a list"}})
 
 
 # ===========================================================================
@@ -549,9 +547,7 @@ def test_cyclonedx_out_of_enum_state_has_no_target() -> None:
     doc = {
         "bomFormat": "CycloneDX",
         "specVersion": "1.5",
-        "vulnerabilities": [
-            {"id": "CVE-1", "analysis": {"state": "made-up-state"}, "affects": []}
-        ],
+        "vulnerabilities": [{"id": "CVE-1", "analysis": {"state": "made-up-state"}, "affects": []}],
     }
     _, statements, _ = _detect_and_parse(doc)
     assert statements[0].vex_status == "made-up-state"
@@ -586,30 +582,121 @@ def test_cyclonedx_metadata_author_from_first_tool() -> None:
     assert origin["id"] == "urn:uuid:abc"
 
 
+def test_cyclonedx_1_5_tools_object_names_the_author() -> None:
+    """From CycloneDX 1.5 ``metadata.tools`` is an object listing the tools
+    under ``components``; Trivy 0.76.1 writes that form (the recorded
+    ``tests/fixtures/vex/trivy-0.76.1_npm-lockfile.cdx.json``)."""
+    doc = {
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.7",
+        "serialNumber": "urn:uuid:abc",
+        "metadata": {"tools": {"components": [{"name": "trivy"}, {"name": "other"}]}},
+        "vulnerabilities": [],
+    }
+    _, _, origin = _detect_and_parse(doc)
+    assert origin["author"] == "trivy"
+
+
 # ===========================================================================
-# _apply_to_finding — defensive transition branches (no DB; fake objects)
+# Provenance: capped to fit the identity row, credentials out of the id
 # ===========================================================================
 
 
-class _FakeFinding:
-    """Minimal stand-in for a VulnerabilityFinding row (no ORM/DB)."""
+def test_origin_fields_are_capped_to_fit_the_identity_row() -> None:
+    """Migration 0110 holds ``vex_origin`` to 4096 bytes of JSON text. Every
+    free field at its worst (multi-byte characters, quotes JSON doubles) still
+    fits, with the per-statement fields the import adds."""
+    from datetime import UTC, datetime
 
-    def __init__(self, status: str) -> None:
-        self.status = status
-        self.analysis_state = status
-        self.analysis_justification: str | None = None
-        self.analyst_user_id: uuid.UUID | None = None
-        self.analyzed_at = None
-        self.updated_at = None
-        self.analysis_source: str | None = None
-        self.vex_origin: dict | None = None
+    worst = '"\\' * 5000 + "한" * 5000
+    origin = _origin("openvex", doc_id=worst, author=worst, timestamp=worst)
+    for field in ("id", "author", "timestamp"):
+        assert len(origin[field].encode("utf-8")) <= _MAX_PROVENANCE_BYTES
+    full = _vex_origin(origin, _statement("fixed", vex_status=worst), datetime.now(tz=UTC))
+    assert len(full["vex_status"].encode("utf-8")) <= _MAX_PROVENANCE_BYTES
+    # The text form PostgreSQL measures (``jsonb::text`` separates with ", ").
+    assert len(json.dumps(full, ensure_ascii=False).encode("utf-8")) <= 4096
 
 
-class _FakeSession:
-    """No-op async session: ``flush`` does nothing (we assert on the object)."""
+def test_cap_cuts_on_a_character_boundary() -> None:
+    value = "a" + "한" * 200  # 1 + 600 bytes
+    capped = _cap_provenance(value)
+    assert capped is not None
+    assert len(capped.encode("utf-8")) <= _MAX_PROVENANCE_BYTES
+    assert capped == value[: len(capped)]  # a prefix, no broken character
+    assert len(capped.encode("utf-8")) > _MAX_PROVENANCE_BYTES - 3
+    assert _cap_provenance("short") == "short"
+    assert _cap_provenance(None) is None
 
-    async def flush(self) -> None:  # noqa: D401
-        return None
+
+def test_a_document_id_loses_its_credential_before_the_cap() -> None:
+    """The id lands in ``vex_origin`` and in audit rows nobody can edit. The
+    mask runs before the cap: a cut through the userinfo would leave half a
+    token that no longer parses as one."""
+    token = "ghp_" + "x" * 400
+    origin = _origin(
+        "openvex",
+        doc_id=f"https://oauth2:{token}@vex.example.com/doc",
+        author=None,
+        timestamp=None,
+    )
+    assert "ghp_" not in origin["id"]
+    assert origin["id"].startswith("https://***@vex.example.com")
+    # Not every id is a URL: a URN keeps its colons and at-signs.
+    assert _origin("openvex", doc_id="urn:x:a@b", author=None, timestamp=None)["id"] == (
+        "urn:x:a@b"
+    )
+
+
+# ===========================================================================
+# The skip reasons are the response schema's
+# ===========================================================================
+
+
+def _recorded_reasons() -> set[str]:
+    """Every reason ``services/vex_import.py`` records: the ``reason=``
+    keyword of a skip, and the third argument of the import's local
+    ``skip(statement, product, reason, detail)``."""
+    import ast
+    import pathlib
+
+    import services.vex_import as module
+
+    tree = ast.parse(pathlib.Path(module.__file__).read_text(encoding="utf-8"))
+    reasons: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        for keyword in node.keywords:
+            if keyword.arg == "reason" and isinstance(keyword.value, ast.Constant):
+                reasons.add(keyword.value.value)
+        if (
+            isinstance(node.func, ast.Name)
+            and node.func.id == "skip"
+            and len(node.args) >= 3
+            and isinstance(node.args[2], ast.Constant)
+        ):
+            reasons.add(node.args[2].value)
+    return reasons
+
+
+def test_every_recorded_reason_is_in_the_response_schema() -> None:
+    """A reason the schema does not name fails ``VEXImportSummary`` validation
+    after the writes are committed: the caller gets a 500 for an import that
+    happened. ``approval_required`` was missing until unit 2b-08b."""
+    from typing import get_args
+
+    from schemas.vex_import import VEXImportSkipReason
+
+    recorded = _recorded_reasons()
+    assert "approval_required" in recorded
+    assert "malformed_statement" in recorded  # the local skip() form is seen
+    assert recorded == set(get_args(VEXImportSkipReason))
+
+
+# ===========================================================================
+# _plan_transition: what a matched finding's verdict allows (no DB)
+# ===========================================================================
 
 
 def _team_admin(team_id: uuid.UUID) -> CurrentUser:
@@ -647,7 +734,28 @@ def _statement(target: str | None, *, vex_status: str = "x") -> _Statement:
     )
 
 
-async def test_a_gated_status_cannot_be_reached_by_importing_a_document() -> None:
+def _plan(
+    current: str,
+    target: str | None,
+    *,
+    admin: bool = True,
+    approval_required: frozenset[str] = frozenset(),
+    vex_status: str = "x",
+) -> tuple[list[str] | None, _Result]:
+    team_id = uuid.uuid4()
+    result = _Result()
+    path = _plan_transition(
+        current,
+        statement=_statement(target, vex_status=vex_status),
+        actor=_team_admin(team_id) if admin else _developer(team_id),
+        team_id=team_id,
+        result=result,
+        approval_required=approval_required,
+    )
+    return path, result
+
+
+def test_a_gated_status_cannot_be_reached_by_importing_a_document() -> None:
     """The importer is the cheapest way around a two-person rule, so it is gated.
 
     Nothing else about the statement is wrong: the actor holds the grade and
@@ -655,171 +763,215 @@ async def test_a_gated_status_cannot_be_reached_by_importing_a_document() -> Non
     second person on this status, and one upload could otherwise close every
     finding in a project at once.
     """
-    from datetime import UTC, datetime
-
-    team_id = uuid.uuid4()
-    finding = _FakeFinding("analyzing")
-    result = _Result()
-    await _apply_to_finding(
-        _FakeSession(),  # type: ignore[arg-type]
-        finding,  # type: ignore[arg-type]
-        statement=_statement("not_affected"),
-        actor=_team_admin(team_id),
-        team_id=team_id,
-        origin={"format": "openvex"},
-        result=result,
-        now=datetime.now(tz=UTC),
-        approval_required=frozenset({"not_affected"}),
-    )
-
+    path, result = _plan("analyzing", "not_affected", approval_required=frozenset({"not_affected"}))
+    assert path is None
     assert result.applied == 0
     assert result.errors[0]["reason"] == "approval_required"
-    assert finding.status == "analyzing"
 
 
-async def test_an_ungated_status_still_imports() -> None:
+def test_a_gated_intermediate_hop_is_gated_too() -> None:
+    """The gate looks at every hop of the path, not only the target."""
+    path, result = _plan("fixed", "not_affected", approval_required=frozenset({"analyzing"}))
+    assert path is None
+    assert result.errors[0]["reason"] == "approval_required"
+
+
+def test_an_ungated_status_still_imports() -> None:
     """The default. A deployment that named nothing sees no change."""
-    from datetime import UTC, datetime
+    path, result = _plan("analyzing", "not_affected")
+    assert path == ["not_affected"]
+    assert (result.matched, result.applied, result.skipped) == (1, 1, 0)
 
-    team_id = uuid.uuid4()
-    finding = _FakeFinding("analyzing")
-    result = _Result()
-    await _apply_to_finding(
-        _FakeSession(),  # type: ignore[arg-type]
-        finding,  # type: ignore[arg-type]
-        statement=_statement("not_affected"),
-        actor=_team_admin(team_id),
-        team_id=team_id,
-        origin={"format": "openvex"},
-        result=result,
-        now=datetime.now(tz=UTC),
-        approval_required=frozenset(),
-    )
 
+def test_plan_walks_the_legal_path_from_new() -> None:
+    path, result = _plan("new", "not_affected")
+    assert path == ["analyzing", "not_affected"]
     assert result.applied == 1
-    assert finding.status == "not_affected"
 
 
-async def test_apply_already_at_target_is_skip() -> None:
-    from datetime import UTC, datetime
-
-    team_id = uuid.uuid4()
-    finding = _FakeFinding("fixed")
-    result = _Result()
-    await _apply_to_finding(
-        _FakeSession(),  # type: ignore[arg-type]
-        finding,  # type: ignore[arg-type]
-        statement=_statement("fixed"),
-        actor=_developer(team_id),
-        team_id=team_id,
-        origin={"format": "openvex"},
-        result=result,
-        now=datetime.now(tz=UTC),
-        approval_required=frozenset(),
-    )
-    assert result.matched == 1
-    assert result.applied == 0
-    assert result.skipped == 1
+def test_apply_already_at_target_is_skip() -> None:
+    path, result = _plan("fixed", "fixed", admin=False)
+    assert path is None
+    assert (result.matched, result.applied, result.skipped) == (1, 0, 1)
     assert result.errors[0]["reason"] == "already_at_target"
-    assert finding.status == "fixed"
 
 
-async def test_apply_into_new_is_illegal_transition() -> None:
+def test_apply_into_new_is_illegal_transition() -> None:
     """No legal path leads into `new` → illegal_transition, finding untouched."""
-    from datetime import UTC, datetime
-
-    team_id = uuid.uuid4()
-    finding = _FakeFinding("analyzing")
-    result = _Result()
-    await _apply_to_finding(
-        _FakeSession(),  # type: ignore[arg-type]
-        finding,  # type: ignore[arg-type]
-        statement=_statement("new"),
-        actor=_developer(team_id),
-        team_id=team_id,
-        origin={"format": "openvex"},
-        result=result,
-        now=datetime.now(tz=UTC),
-        approval_required=frozenset(),
-    )
-    assert result.applied == 0
-    assert result.skipped == 1
+    path, result = _plan("analyzing", "new", admin=False)
+    assert path is None
+    assert (result.applied, result.skipped) == (0, 1)
     assert result.errors[0]["reason"] == "illegal_transition"
-    assert finding.status == "analyzing"
 
 
-async def test_apply_suppressed_by_developer_is_forbidden() -> None:
+def test_apply_suppressed_by_developer_is_forbidden() -> None:
     """A developer landing in `suppressed` is forbidden (defense-in-depth: the
     endpoint already gates team_admin, but the service re-checks per hop)."""
-    from datetime import UTC, datetime
-
-    team_id = uuid.uuid4()
-    finding = _FakeFinding("analyzing")
-    result = _Result()
-    await _apply_to_finding(
-        _FakeSession(),  # type: ignore[arg-type]
-        finding,  # type: ignore[arg-type]
-        statement=_statement("suppressed"),
-        actor=_developer(team_id),
-        team_id=team_id,
-        origin={"format": "openvex"},
-        result=result,
-        now=datetime.now(tz=UTC),
-        approval_required=frozenset(),
-    )
-    assert result.applied == 0
-    assert result.skipped == 1
+    path, result = _plan("analyzing", "suppressed", admin=False)
+    assert path is None
+    assert (result.applied, result.skipped) == (0, 1)
     assert result.errors[0]["reason"] == "forbidden_transition"
-    assert finding.status == "analyzing"  # untouched
 
 
-async def test_apply_none_target_fails_closed_as_skip() -> None:
+def test_apply_none_target_fails_closed_as_skip() -> None:
     """Fail-closed guard: a None target (would be stripped ``assert`` under -O)
-    yields a structured skip, not a crash, and leaves the finding untouched."""
-    from datetime import UTC, datetime
-
-    team_id = uuid.uuid4()
-    finding = _FakeFinding("analyzing")
-    result = _Result()
-    await _apply_to_finding(
-        _FakeSession(),  # type: ignore[arg-type]
-        finding,  # type: ignore[arg-type]
-        statement=_statement(None, vex_status="made-up"),
-        actor=_developer(team_id),
-        team_id=team_id,
-        origin={"format": "openvex"},
-        result=result,
-        now=datetime.now(tz=UTC),
-        approval_required=frozenset(),
-    )
-    assert result.matched == 1
-    assert result.applied == 0
-    assert result.skipped == 1
+    yields a structured skip, not a crash."""
+    path, result = _plan("analyzing", None, admin=False, vex_status="made-up")
+    assert path is None
+    assert (result.matched, result.applied, result.skipped) == (1, 0, 1)
     assert result.errors[0]["reason"] == "unmapped_status"
-    assert finding.status == "analyzing"  # untouched
-    assert finding.vex_origin is None
 
 
-async def test_apply_sanitizes_vex_status_into_origin() -> None:
+def test_apply_sanitizes_vex_status_into_origin() -> None:
     """A control-char / NUL in vex_status is stripped before it lands in the
     JSONB ``vex_origin`` (an embedded NUL would fail the commit)."""
     from datetime import UTC, datetime
 
-    team_id = uuid.uuid4()
-    finding = _FakeFinding("analyzing")
-    result = _Result()
-    await _apply_to_finding(
-        _FakeSession(),  # type: ignore[arg-type]
-        finding,  # type: ignore[arg-type]
-        statement=_statement("fixed", vex_status="fi\x00xe\r\nd"),
-        actor=_developer(team_id),
-        team_id=team_id,
-        origin={"format": "openvex", "id": "doc-1"},
-        result=result,
-        now=datetime.now(tz=UTC),
-        approval_required=frozenset(),
+    origin = _vex_origin(
+        {"format": "openvex", "id": "doc-1"},
+        _statement("fixed", vex_status="fi\x00xe\r\nd"),
+        datetime.now(tz=UTC),
     )
-    assert result.applied == 1
-    assert finding.vex_origin is not None
-    assert finding.vex_origin["vex_status"] == "fixed"
-    assert "\x00" not in finding.vex_origin["vex_status"]
+    assert origin["vex_status"] == "fixed"
+    assert origin["id"] == "doc-1"
+
+
+# ===========================================================================
+# _lock_pair: a lock wait that runs out and a deadlock both answer 503
+# ===========================================================================
+
+
+class _Orig(Exception):
+    def __init__(self, sqlstate: str) -> None:
+        super().__init__(sqlstate)
+        self.sqlstate = sqlstate
+
+
+class _LockSession:
+    """Raises the database error on the first statement (the lock wait)."""
+
+    def __init__(self, sqlstate: str) -> None:
+        self.sqlstate = sqlstate
+        self.rolled_back = False
+
+    async def execute(self, *args: object, **kwargs: object) -> None:
+        from sqlalchemy.exc import DBAPIError
+
+        raise DBAPIError("SELECT pg_advisory_xact_lock", {}, _Orig(self.sqlstate))
+
+    async def rollback(self) -> None:
+        self.rolled_back = True
+
+
+@pytest.mark.parametrize("sqlstate", ["55P03", "40P01", "57014"])
+async def test_a_busy_lock_or_a_deadlock_answers_busy_after_a_rollback(sqlstate: str) -> None:
+    from services.security_check_project_errors import FindingBusy
+    from services.vex_import import _lock_pair
+
+    session = _LockSession(sqlstate)
+    with pytest.raises(FindingBusy):
+        await _lock_pair(
+            session,  # type: ignore[arg-type]
+            project_id=uuid.uuid4(),
+            team_id=uuid.uuid4(),
+            check_type="sca",
+        )
+    assert session.rolled_back
+
+
+async def test_another_database_error_is_not_busy() -> None:
+    from sqlalchemy.exc import DBAPIError
+
+    from services.vex_import import _lock_pair
+
+    session = _LockSession("23505")
+    with pytest.raises(DBAPIError):
+        await _lock_pair(
+            session,  # type: ignore[arg-type]
+            project_id=uuid.uuid4(),
+            team_id=uuid.uuid4(),
+            check_type="sca",
+        )
+    assert not session.rolled_back
+
+
+# ===========================================================================
+# Security review of 2b-08b
+# ===========================================================================
+
+
+@pytest.mark.parametrize(
+    ("raw", "kept"),
+    [
+        (
+            "https://u:tok@vex.example.com/doc.json?X-Amz-Signature=abc#frag",
+            "https://***@vex.example.com/doc.json",
+        ),
+        ("http://vex.example.com/d?token=1", "http://vex.example.com/d"),
+        ("HTTPS://vex.example.com/d#x", "https://vex.example.com/d"),
+        # Not a URL: kept as written, query-like text and all.
+        ("urn:uuid:abc?x=1#y", "urn:uuid:abc?x=1#y"),
+    ],
+)
+def test_an_http_document_id_loses_its_query_and_fragment(raw: str, kept: str) -> None:
+    origin = _origin("openvex", doc_id=raw, author=None, timestamp=None)
+    assert origin["id"] == kept
+
+
+def test_the_statement_cap_defaults_to_ten_thousand(monkeypatch: pytest.MonkeyPatch) -> None:
+    from services.vex_import import _max_statements
+
+    monkeypatch.delenv("VEX_IMPORT_MAX_STATEMENTS", raising=False)
+    assert _max_statements() == 10_000
+
+
+@pytest.mark.parametrize(
+    ("author", "text", "emails"),
+    [
+        (
+            "Product Security <psirt@example.com>",
+            "Product Security <***>",
+            ["psirt@example.com"],
+        ),
+        ("a@x.io, b.c+d@sub.example.org", "***, ***", ["a@x.io", "b.c+d@sub.example.org"]),
+    ],
+)
+def test_the_audit_diff_hashes_each_email_of_a_vex_author(
+    author: str, text: str, emails: list[str]
+) -> None:
+    import hashlib
+
+    from core.audit import mask_sensitive_columns
+
+    origin = {"format": "openvex", "id": "doc", "author": author}
+    masked = mask_sensitive_columns({"vex_origin": origin, "status": "fixed"})
+    assert masked["vex_origin"]["author"] == {
+        "text": text,
+        "emails": [{"sha256": hashlib.sha256(e.encode()).hexdigest()} for e in emails],
+    }
+    assert masked["vex_origin"]["id"] == "doc"
+    assert masked["status"] == "fixed"
+    assert origin["author"] == author  # the caller's dict is not changed
+
+
+@pytest.mark.parametrize("author", ["Platform Team", None, 7])
+def test_an_author_without_an_email_passes_through(author: object) -> None:
+    from core.audit import mask_sensitive_columns
+
+    origin = {"author": author}
+    assert mask_sensitive_columns({"vex_origin": origin})["vex_origin"] == origin
+
+
+def test_the_author_email_pattern_reads_a_long_run_once() -> None:
+    """A long run of address characters with no "@" must not be rescanned
+    from every start position (polynomial backtracking on user input)."""
+    import time
+
+    from core.audit import mask_vex_origin
+
+    author = "%" * 40000 + " <psirt@example.com>"
+    started = time.perf_counter()
+    masked = mask_vex_origin({"author": author})
+    assert time.perf_counter() - started < 0.5
+    assert masked["author"]["text"].endswith("<***>")
+    assert len(masked["author"]["emails"]) == 1

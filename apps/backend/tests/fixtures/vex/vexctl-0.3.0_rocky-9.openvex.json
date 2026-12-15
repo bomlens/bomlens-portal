@@ -1,0 +1,53 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://openvex.dev/docs/public/vex-25da0d1959cecd7e31f7024c5ea9567f569f1c84f62fccb2c74d12b92d317c8e",
+  "author": "Platform Team",
+  "timestamp": "2026-12-16T09:00:00Z",
+  "last_updated": "2026-12-16T09:00:00Z",
+  "version": 3,
+  "statements": [
+    {
+      "vulnerability": {
+        "name": "CVE-2024-12797"
+      },
+      "timestamp": "2026-12-16T09:00:00Z",
+      "products": [
+        {
+          "@id": "pkg:rpm/rocky/openssl@3.0.7-24.el9"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2024-12797"
+      },
+      "timestamp": "2026-12-16T09:00:00Z",
+      "products": [
+        {
+          "@id": "pkg:rpm/rocky/openssl-libs@3.0.7-24.el9?arch=x86_64&distro=rocky-9.3&epoch=1"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2024-2961"
+      },
+      "timestamp": "2026-12-16T09:00:00Z",
+      "products": [
+        {
+          "@id": "pkg:rpm/rocky/glibc@2.34-83.el9.7"
+        },
+        {
+          "@id": "pkg:rpm/rocky/glibc-common@2.34-83.el9.7"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Rebuild on rockylinux 9.5.",
+      "action_statement_timestamp": "2026-12-16T09:00:00Z"
+    }
+  ]
+}

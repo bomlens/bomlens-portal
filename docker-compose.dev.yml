@@ -328,7 +328,7 @@ x-backend-env: &backend-env
   SOURCE_ARCHIVE_RATIO_GUARD_MIN_BYTES: ${SOURCE_ARCHIVE_RATIO_GUARD_MIN_BYTES:-10485760}
   SOURCE_ARCHIVE_RETENTION_HOURS: ${SOURCE_ARCHIVE_RETENTION_HOURS:-24}
   VEX_IMPORT_MAX_BYTES: ${VEX_IMPORT_MAX_BYTES:-8388608}
-  VEX_IMPORT_MAX_STATEMENTS: ${VEX_IMPORT_MAX_STATEMENTS:-100000}
+  VEX_IMPORT_MAX_STATEMENTS: ${VEX_IMPORT_MAX_STATEMENTS:-10000}
   # compose-env-var wiring audit: cdxgen image/spec selection, govulncheck
   # subprocess limits, scancode enable flag, and the shared per-language
   # toolchain cache (size/idle/roots). Documented in .env.example but never

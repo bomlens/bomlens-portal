@@ -28,6 +28,7 @@ lines emitted during the request can be correlated with the audit entry by id.
 from __future__ import annotations
 
 import hashlib
+import re
 import uuid
 from contextvars import ContextVar
 from decimal import Decimal
@@ -193,6 +194,19 @@ _URL_REDACT_COLUMNS = frozenset({"git_url", "ticket_url", "ci_run_url"})
 # such as a dot-less name after ``@``, may stay in the row but not in the diff.
 _SCAN_TARGET_COLUMNS = frozenset({"scan_target", "scan_target_raw"})
 
+# ``vex_origin`` (a VEX import's provenance, unit 2b-08b) keeps the document's
+# author as written, which is often a name with an email address in it
+# (``Product Security <psirt@example.com>``, vexctl's own format). The column
+# keeps it: it is document metadata the user imported. The audit row, which
+# cannot be edited or erased by the application, gets each address hashed.
+_VEX_ORIGIN_COLUMNS = frozenset({"vex_origin"})
+# A match may start only where a run of address characters starts (the
+# lookbehind) and its runs never give characters back (possessive), so a long
+# run with no "@" is read once instead of once per starting position.
+_EMAIL_ADDRESS = re.compile(
+    r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]++@[A-Za-z0-9\-]++(?:\.[A-Za-z0-9\-]++)+"
+)
+
 
 # Tables we never audit. `audit_logs` itself would otherwise recurse, and
 # `alembic_version` is operational metadata. `report_downloads` (M-36) is an
@@ -316,6 +330,8 @@ def mask_sensitive_columns(payload: dict[str, Any]) -> dict[str, Any]:
             out[key] = mask_git_url(value)
         elif key in _SCAN_TARGET_COLUMNS and isinstance(value, str):
             out[key] = mask_scan_target(value)
+        elif key in _VEX_ORIGIN_COLUMNS:
+            out[key] = mask_vex_origin(value)
         else:
             out[key] = value
     _mask_key_promoted_from_userinfo(payload, out)
@@ -337,6 +353,29 @@ def _mask_key_promoted_from_userinfo(payload: dict[str, Any], out: dict[str, Any
         return
     if mask_scan_target(raw).count("***@") > raw.count("***@"):
         out["scan_target"] = "***"
+
+
+def mask_vex_origin(value: Any) -> Any:
+    """``vex_origin`` with each email address in ``author`` replaced, for an
+    audit diff. An author with an address becomes ``{"text": <the author with
+    each address as "***">, "emails": [{"sha256": ...}, ...]}``, so two
+    rows can still be matched to one author without the address. Anything
+    else passes through unchanged."""
+    if not isinstance(value, dict):
+        return value
+    author = value.get("author")
+    if not isinstance(author, str):
+        return value
+    emails = _EMAIL_ADDRESS.findall(author)
+    if not emails:
+        return value
+    return {
+        **value,
+        "author": {
+            "text": _EMAIL_ADDRESS.sub("***", author),
+            "emails": [_hash_pii(email) for email in emails],
+        },
+    }
 
 
 def _hash_pii(value: Any) -> dict[str, str] | None:

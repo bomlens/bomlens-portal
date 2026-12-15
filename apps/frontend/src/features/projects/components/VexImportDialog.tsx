@@ -24,7 +24,8 @@ import { cn } from "@/lib/utils";
  * Trigger button + modal for uploading a VEX document (OpenVEX / CycloneDX
  * VEX). The upload auto-transitions matching findings on the backend; the
  * dialog renders the returned summary (matched / applied / skipped + per-row
- * skip reasons) or a graceful RFC 7807 error (403 / 404 / 413 / 422).
+ * skip reasons) or a graceful RFC 7807 error (403 / 404 / 409 / 413 / 422 /
+ * 429 / 503).
  *
  * Permission gate: the *project-team-scoped* role must be `group_admin` (or
  * `super_admin`). For a `developer` the trigger renders disabled with a
@@ -47,6 +48,7 @@ const ALL_SKIP_REASONS = new Set<VexImportItemError["reason"]>([
   "illegal_transition",
   "already_at_target",
   "forbidden_transition",
+  "approval_required",
   "malformed_statement",
 ]);
 
@@ -272,6 +274,20 @@ function importErrorMessage(error: Error | null, t: TFunction): string {
         return t("vulnerabilities.vex.import_error_too_large");
       case 422:
         return t("vulnerabilities.vex.import_error_malformed");
+      case 409:
+        return error.problem?.type?.endsWith("security-check-project-archived")
+          ? t("vulnerabilities.vex.import_error_archived")
+          : t("vulnerabilities.vex.import_error_changed");
+      case 429:
+      case 503: {
+        const key =
+          error.status === 429 ? "import_error_rate_limited" : "import_error_busy";
+        return error.retryAfterSeconds !== null
+          ? t(`vulnerabilities.vex.${key}_after`, {
+              seconds: Math.max(1, error.retryAfterSeconds),
+            })
+          : t(`vulnerabilities.vex.${key}`);
+      }
     }
   }
   // Everything the switch does not name goes through the shared helper. It

@@ -96,31 +96,80 @@ defense-in-depth path, not the common case.
 Atomicity
 ---------
 The whole import runs in one transaction: we apply every legal transition, then
-commit once. A parse failure raises before any DB write. The audit listener
-captures one audit row per status column change, so a multi-hop transition
-(new → analyzing → not_affected) yields two audit rows — the legal step trail.
+commit once. A parse failure raises before any DB write. Every hop writes one
+audit row per finding, so a multi-hop transition (new → analyzing →
+not_affected) yields two audit rows, the legal step trail. Each row's diff
+carries ``vex_origin``: the document's format, id, author and time, the VEX
+status of the statement and when it was imported.
+
+Where the verdict is written (stage 2b, unit 2b-08b)
+----------------------------------------------------
+The verdict of a package finding lives on the scan's snapshot rows until the
+pair ``(project, gate)`` is cut over, and on the finding layer's identity row
+after (:mod:`services.sca_verdict`). The import matches statements against the
+latest scan's snapshot rows as before, then, when anything matched, takes the
+pair's judgment lock (the API wait, 503 with ``Retry-After`` when it runs out
+or on a deadlock), reads the cutover state and each matched row's verdict
+through the accessor (``scan_pinned``: the value a write checks a move from),
+plans every statement in document order, and writes each hop through
+:func:`services.sca_verdict.write_verdicts`, which writes the layer the pair's
+state names and one explicit audit row per changed row.
+
+On a cut-over pair two snapshot rows with one identity row share one verdict:
+the second statement on it sees the first one's result. An archived project
+refuses there (409), as every stage 2a write does. On a pair not cut over the
+snapshot rows take the verdict as they always have, and an archived project's
+findings still import.
+
+``vex_origin`` fits the identity row's 4096-byte limit: each provenance string
+is cut to 256 UTF-8 bytes, and an ``http(s)`` document id loses any embedded
+credential, on both layers, so a document imports to the same provenance
+before and after the cutover.
 """
 
 from __future__ import annotations
 
 import json
+import time
 import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 import structlog
-from sqlalchemy import select
+from sqlalchemy import and_, func, select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.audit import bind_audit_team
+from core.config import security_finding_api_lock_timeout_seconds
+from core.pii_mask import mask_git_url
 from core.security import CurrentUser
 from models import (
     ComponentVersion,
     Project,
+    Scan,
+    SecurityCheckJudgmentState,
     Vulnerability,
     VulnerabilityFinding,
 )
+from models.security_check_vocab import CHECK_TYPE_BY_SCAN_KIND
 from services.gate_policy_service import statuses_requiring_approval
+from services.sca_verdict import (
+    VerdictChange,
+    VerdictUnlinked,
+    VexProvenance,
+    verdict_view,
+    write_verdicts,
+)
+from services.security_check_ingest_service import acquire_judgment_lock_async
+from services.security_check_project_errors import (
+    FindingBusy,
+    FindingsProjectArchived,
+    ProjectNotVisible,
+)
 from services.vulnerability_service import (
     STATUS_TRANSITIONS,
     VulnerabilityForbidden,
@@ -129,6 +178,8 @@ from services.vulnerability_service import (
 )
 
 log = structlog.get_logger("vex_import.service")
+
+J = SecurityCheckJudgmentState
 
 
 # ---------------------------------------------------------------------------
@@ -153,10 +204,38 @@ def _max_statements() -> int:
 
     Bounds work + the size of the ``errors`` array against a pathological
     document with millions of tiny statements. Read at call time.
+
+    10000 by default (was 100000, unit 2b-08b security review): every matched
+    statement is written under the pair's judgment lock, and a document that
+    moves one finding back and forth costs one accessor write and one
+    immutable audit row per statement. About 90000 such statements fit the
+    byte cap and held the lock for minutes. :func:`lock_budget_seconds`
+    bounds the time; this bounds the rows.
     """
     import os
 
-    return int(os.getenv("VEX_IMPORT_MAX_STATEMENTS", "100000"))
+    return int(os.getenv("VEX_IMPORT_MAX_STATEMENTS", "10000"))
+
+
+def lock_budget_seconds() -> int:
+    """Longest time an import may hold the pair's judgment lock.
+
+    The lock also stops the scan saves of the pair, which wait two minutes
+    before they retry. An import that has not finished writing by then rolls
+    back and answers 503 with ``Retry-After``. Fixed rather than configurable,
+    like :func:`core.config.security_finding_api_lock_timeout_seconds`.
+    """
+    return 30
+
+
+#: Most ids one ``IN`` list carries (asyncpg allows 32767 bind parameters per
+#: statement). Every read and write over matched rows goes in chunks of this.
+_IN_CHUNK = 5000
+
+
+def _chunks(ids: Sequence[uuid.UUID]) -> list[list[uuid.UUID]]:
+    size = max(1, _IN_CHUNK)
+    return [list(ids[i : i + size]) for i in range(0, len(ids), size)]
 
 
 # Cap on justification length we will persist from the document, mirroring the
@@ -346,6 +425,37 @@ def _clean_provenance(value: Any) -> str | None:
     return cleaned or None
 
 
+def _document_id(value: str | None) -> str | None:
+    """An ``http(s)`` document id without its userinfo, query and fragment:
+    a signed or tokenized download link carries its secret there, and the id
+    is kept in audit rows nobody can edit. Any other id is kept as written."""
+    masked = mask_git_url(value)
+    if not masked:
+        return masked
+    try:
+        parts = urlsplit(masked)
+    except ValueError:
+        return masked
+    if parts.scheme.lower() not in ("http", "https"):
+        return masked
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
+
+
+def _origin(fmt: str, *, doc_id: Any, author: Any, timestamp: Any) -> dict[str, Any]:
+    """The document-level provenance, each field cleaned and capped
+    (:func:`_cap_provenance`). An ``http(s)`` document id loses any userinfo,
+    query and fragment (:func:`_document_id`): it lands in ``vex_origin`` and
+    in the audit rows, which cannot be edited."""
+    # Masked before the cap: a cut inside the userinfo would leave half a
+    # credential that no longer parses as one.
+    return {
+        "format": fmt,
+        "id": _cap_provenance(_document_id(_clean_provenance(doc_id))),
+        "author": _cap_provenance(_clean_provenance(author)),
+        "timestamp": _cap_provenance(_clean_provenance(timestamp)),
+    }
+
+
 def _detect_and_parse(doc: Any) -> tuple[str, list[_Statement], dict[str, Any]]:
     """Detect the VEX dialect and parse it into ``(format, statements, origin)``.
 
@@ -386,21 +496,19 @@ def _parse_openvex(doc: dict[str, Any]) -> tuple[list[_Statement], dict[str, Any
             f"OpenVEX document has more than {_max_statements()} statements",
         )
 
-    origin = {
-        "format": "openvex",
-        "id": _clean_provenance(doc.get("@id")),
-        "author": _clean_provenance(doc.get("author")),
-        "timestamp": _clean_provenance(doc.get("timestamp")),
-    }
+    origin = _origin(
+        "openvex",
+        doc_id=doc.get("@id"),
+        author=doc.get("author"),
+        timestamp=doc.get("timestamp"),
+    )
 
     statements: list[_Statement] = []
     for raw in raw_statements:
         if not isinstance(raw, dict):
             # Malformed individual statement → a skip row, not a hard failure.
             statements.append(
-                _Statement(
-                    vuln=None, products=[], vex_status=None, target=None, justification=None
-                )
+                _Statement(vuln=None, products=[], vex_status=None, target=None, justification=None)
             )
             continue
         vuln_obj = raw.get("vulnerability")
@@ -450,26 +558,28 @@ def _parse_cyclonedx(doc: dict[str, Any]) -> tuple[list[_Statement], dict[str, A
     timestamp = None
     author = None
     if isinstance(metadata, dict):
-        timestamp = _clean_provenance(metadata.get("timestamp"))
+        timestamp = metadata.get("timestamp")
         # CycloneDX has no single author; use the first tool name if present.
+        # Up to spec 1.4 ``tools`` is a list of tools; from 1.5 it is an
+        # object whose ``components`` lists them (what Trivy 0.76 writes).
         tools = metadata.get("tools")
+        if isinstance(tools, dict):
+            tools = tools.get("components")
         if isinstance(tools, list) and tools and isinstance(tools[0], dict):
-            author = _clean_provenance(tools[0].get("name"))
+            author = tools[0].get("name")
 
-    origin = {
-        "format": "cyclonedx",
-        "id": _clean_provenance(doc.get("serialNumber")),
-        "author": author,
-        "timestamp": timestamp,
-    }
+    origin = _origin(
+        "cyclonedx",
+        doc_id=doc.get("serialNumber"),
+        author=author,
+        timestamp=timestamp,
+    )
 
     statements: list[_Statement] = []
     for raw in raw_vulns:
         if not isinstance(raw, dict):
             statements.append(
-                _Statement(
-                    vuln=None, products=[], vex_status=None, target=None, justification=None
-                )
+                _Statement(vuln=None, products=[], vex_status=None, target=None, justification=None)
             )
             continue
         vuln = _as_str(raw.get("id"))
@@ -510,44 +620,66 @@ def _parse_cyclonedx(doc: dict[str, Any]) -> tuple[list[_Statement], dict[str, A
 # ---------------------------------------------------------------------------
 
 
-async def _load_findings_index(
-    session: AsyncSession, *, scan_id: uuid.UUID
-) -> dict[tuple[str, str], list[VulnerabilityFinding]]:
-    """Build a ``(cve_external_id, purl) → [findings]`` index for the scan.
+async def _gate_of_scan(
+    session: AsyncSession, *, project_id: uuid.UUID, scan_id: uuid.UUID
+) -> str | None:
+    """The package gate (``sca`` or ``container``) of the project's scan, or
+    None when the scan is not the project's or its kind names no gate. The
+    gate and the project make the pair whose verdicts the import writes."""
+    kind = (
+        await session.execute(
+            select(Scan.kind).where(Scan.id == scan_id, Scan.project_id == project_id)
+        )
+    ).scalar_one_or_none()
+    if kind is None:
+        return None
+    return CHECK_TYPE_BY_SCAN_KIND.get(str(kind))
 
-    One query loads every finding in the latest scan with its CVE id and purl
-    so matching is O(1) per statement (no per-statement round-trip). The value
-    is a *list* because the same (cve, purl) pair maps to one finding under the
-    uq constraint, but we keep a list to surface an ``ambiguous_match`` if a
-    data anomaly ever produces duplicates.
+
+async def _load_findings_index(
+    session: AsyncSession, *, project_id: uuid.UUID, scan_id: uuid.UUID
+) -> dict[tuple[str, str], list[uuid.UUID]]:
+    """Build a ``(cve_external_id, purl) → [snapshot row ids]`` index for the scan.
+
+    One query loads every finding id in the latest scan with its CVE id and
+    purl so matching is O(1) per statement (no per-statement round-trip). The
+    value is a *list* because the same (cve, purl) pair maps to one finding
+    under the uq constraint, but we keep a list to surface an
+    ``ambiguous_match`` if a data anomaly ever produces duplicates.
+
+    Only ids: the verdict is read under the judgment lock, through the
+    accessor (:func:`_current_verdicts`). The scan is the project's own twice
+    over: the caller authorized the project and the query repeats the
+    project condition, so a statement naming another project's component
+    finds nothing here, whatever it names.
     """
     stmt = (
         select(
-            VulnerabilityFinding,
+            VulnerabilityFinding.id,
             Vulnerability.external_id.label("cve_id"),
             ComponentVersion.purl_with_version.label("purl"),
         )
         .select_from(VulnerabilityFinding)
+        .join(Scan, Scan.id == VulnerabilityFinding.scan_id)
         .join(Vulnerability, Vulnerability.id == VulnerabilityFinding.vulnerability_id)
         .join(
             ComponentVersion,
             ComponentVersion.id == VulnerabilityFinding.component_version_id,
         )
-        # No Component join: the purl comes from ComponentVersion and tenancy is
-        # already enforced by ``scan_id`` (the scan belongs to the authorized
-        # project), so joining Component added a row with no filtering value.
-        .where(VulnerabilityFinding.scan_id == scan_id)
+        .where(VulnerabilityFinding.scan_id == scan_id, Scan.project_id == project_id)
     )
     result = await session.execute(stmt)
-    index: dict[tuple[str, str], list[VulnerabilityFinding]] = {}
-    for finding, cve_id, purl in result.all():
+    index: dict[tuple[str, str], list[uuid.UUID]] = {}
+    for finding_id, cve_id, purl in result.all():
         if cve_id is None or purl is None:
             continue
-        index.setdefault((cve_id, purl), []).append(finding)
+        index.setdefault((cve_id, purl), []).append(finding_id)
     return index
 
 
-async def _known_cve_ids(session: AsyncSession, *, scan_id: uuid.UUID) -> set[str]:
+async def _known_cve_ids(
+    session: AsyncSession, *, project_id: uuid.UUID, scan_id: uuid.UUID
+) -> set[str]:
     """All CVE ids that have at least one finding in the scan.
 
     Lets us distinguish ``unknown_vulnerability`` (CVE not in scan at all) from
@@ -557,12 +689,81 @@ async def _known_cve_ids(session: AsyncSession, *, scan_id: uuid.UUID) -> set[st
     stmt = (
         select(Vulnerability.external_id)
         .select_from(VulnerabilityFinding)
+        .join(Scan, Scan.id == VulnerabilityFinding.scan_id)
         .join(Vulnerability, Vulnerability.id == VulnerabilityFinding.vulnerability_id)
-        .where(VulnerabilityFinding.scan_id == scan_id)
+        .where(VulnerabilityFinding.scan_id == scan_id, Scan.project_id == project_id)
         .distinct()
     )
     result = await session.execute(stmt)
     return {row[0] for row in result.all() if row[0] is not None}
+
+
+@dataclass(frozen=True)
+class _Verdict:
+    """A matched snapshot row's verdict as the write will check it."""
+
+    status: str
+    #: The row the verdict lives on: the identity row on a cut-over pair, the
+    #: snapshot row otherwise. Two snapshot rows with one identity row share
+    #: one verdict, so a second statement on it sees the first one's result.
+    subject: uuid.UUID
+
+
+async def _current_verdicts(
+    session: AsyncSession,
+    snapshot_ids: Sequence[uuid.UUID],
+    *,
+    lock_snapshots: bool = False,
+) -> dict[uuid.UUID, _Verdict]:
+    """Each matched row's verdict, read through the accessor under the lock.
+
+    ``scan_pinned`` is the value the accessor's write checks a move from: the
+    snapshot row's ``status`` before the cutover, the identity row's
+    ``coalesce(verdict_status, 'new')`` after it (never the lifecycle, so an
+    automatically resolved finding still takes a person's verdict).
+
+    ``lock_snapshots`` (a pair not cut over) first locks the snapshot rows
+    ``FOR UPDATE`` in id order: until unit 2b-08a moves the SCA triage API
+    onto the judgment lock, that API writes the same rows without it, and a
+    change between this read and the write would refuse the import. The row
+    lock wait is bounded by the ``lock_timeout`` the judgment lock set.
+    """
+    ordered = sorted(set(snapshot_ids))
+    if lock_snapshots:
+        for chunk in _chunks(ordered):
+            await session.execute(
+                select(VulnerabilityFinding.id)
+                .where(VulnerabilityFinding.id.in_(chunk))
+                .order_by(VulnerabilityFinding.id)
+                .with_for_update()
+            )
+    view = verdict_view("scan_pinned", name="vex_import_verdict")
+    rows: list[Any] = []
+    for chunk in _chunks(ordered):
+        rows.extend(
+            (
+                await session.execute(
+                    select(
+                        view.c.vulnerability_finding_id,
+                        view.c.status,
+                        view.c.cut_over,
+                        view.c.security_finding_id,
+                    ).where(view.c.vulnerability_finding_id.in_(chunk))
+                )
+            ).all()
+        )
+    verdicts: dict[uuid.UUID, _Verdict] = {}
+    for row in rows:
+        subject = row.vulnerability_finding_id
+        if row.cut_over:
+            if row.security_finding_id is None:
+                # The cutover and the save link every row of a cut-over pair;
+                # the accessor refuses to write an unlinked one.
+                log.error("vex_import.unlinked_snapshot_row", snapshot_id=str(subject))
+                raise VerdictUnlinked(f"scan finding {subject} has no finding of its pair")
+            subject = row.security_finding_id
+        verdicts[row.vulnerability_finding_id] = _Verdict(status=str(row.status), subject=subject)
+    return verdicts
 
 
 # ---------------------------------------------------------------------------
@@ -639,29 +840,26 @@ class _Result:
 
 
 # ---------------------------------------------------------------------------
-# Apply one finding transition
+# Plan one finding transition
 # ---------------------------------------------------------------------------
 
 
-async def _apply_to_finding(
-    session: AsyncSession,
-    finding: VulnerabilityFinding,
+def _plan_transition(
+    current: str,
     *,
     statement: _Statement,
     actor: CurrentUser,
     team_id: uuid.UUID,
-    origin: dict[str, Any],
     result: _Result,
-    now: datetime,
     approval_required: frozenset[str],
-) -> None:
-    """Step a single finding to ``statement.target`` via the legal path.
+) -> list[str] | None:
+    """The legal path from ``current`` to ``statement.target``, or None after
+    recording why the finding is not moved.
 
     Increments ``result.matched`` (the finding resolved) and either
-    ``result.applied`` (status changed) or records a skip. Each legal hop is
-    flushed separately so the ``before_flush`` audit listener records one audit
-    row per status change (the legal-step trail); the caller commits once at the
-    end.
+    ``result.applied`` (a path to walk) or records a skip. Nothing is
+    written here: :func:`_apply_moves` writes the hops through the verdict
+    accessor once every statement is planned.
     """
     result.matched += 1
     target = statement.target
@@ -678,9 +876,8 @@ async def _apply_to_finding(
             reason="unmapped_status",
             detail=f"VEX status {statement.vex_status!r} has no internal mapping",
         )
-        return
+        return None
 
-    current = finding.status
     path = _legal_path(current, target)
 
     if path == []:
@@ -691,7 +888,7 @@ async def _apply_to_finding(
             reason="already_at_target",
             detail=f"finding already in status {target!r}",
         )
-        return
+        return None
 
     if path is None:
         result.skip(
@@ -700,7 +897,7 @@ async def _apply_to_finding(
             reason="illegal_transition",
             detail=f"no legal path from {current!r} to {target!r}",
         )
-        return
+        return None
 
     # A status the organization put behind a second person is not reachable by
     # importing a document either. Checked here rather than only on the two
@@ -718,11 +915,11 @@ async def _apply_to_finding(
                 f"open a request instead of importing it"
             ),
         )
-        return
+        return None
 
-    # Validate every hop's role policy BEFORE mutating, so a forbidden hop
-    # (e.g. landing in 'suppressed' without team_admin) leaves the row
-    # untouched rather than half-transitioned.
+    # Validate every hop's role policy before anything is written, so a
+    # forbidden hop (e.g. landing in 'suppressed' without team_admin) leaves
+    # the finding untouched rather than half-transitioned.
     step_from = current
     for step_to in path:
         try:
@@ -739,7 +936,7 @@ async def _apply_to_finding(
                 reason="forbidden_transition",
                 detail=f"actor lacks role to transition into {step_to!r}",
             )
-            return
+            return None
         except VulnerabilityInvalidTransition:
             # _legal_path already guaranteed legality; this only fires if the
             # matrix and BFS disagree (programming error). Treat defensively.
@@ -749,39 +946,241 @@ async def _apply_to_finding(
                 reason="illegal_transition",
                 detail=f"matrix rejected {step_from!r} → {step_to!r}",
             )
-            return
+            return None
         step_from = step_to
 
-    # Apply each hop in order, flushing per hop so the ``before_flush`` audit
-    # listener records one audit row per status change (the legal-step trail).
-    # ``_changed_columns`` reflects history since the last flush, so without the
-    # per-hop flush a multi-step path would collapse to a single net diff
-    # (new → not_affected) and lose the intermediate ``analyzing`` step.
-    for step_to in path:
-        finding.status = step_to
-        finding.analysis_state = step_to
-        finding.updated_at = now
-        await session.flush()
-
-    if statement.justification is not None:
-        finding.analysis_justification = statement.justification
-    finding.analyst_user_id = actor.id
-    finding.analyzed_at = now
-    finding.updated_at = now
-    finding.analysis_source = "vex_import"
-    finding.vex_origin = {
-        **origin,
-        # ``vex_status`` also lands in the JSONB column, so it gets the same
-        # control-char / NUL stripping as the origin provenance fields — an
-        # embedded NUL here would likewise fail the JSONB commit.
-        "vex_status": _clean_provenance(statement.vex_status),
-        "imported_at": now.isoformat(),
-    }
     result.applied += 1
+    return path
 
 
 def _first_product(statement: _Statement) -> str | None:
     return statement.products[0] if statement.products else None
+
+
+# ---------------------------------------------------------------------------
+# Write the planned moves through the verdict accessor
+# ---------------------------------------------------------------------------
+
+#: ``analysis_source`` of an imported verdict.
+ANALYSIS_SOURCE = "vex_import"
+
+#: Longest provenance string kept in ``vex_origin``, in UTF-8 bytes. The
+#: identity row holds the object in at most 4096 bytes of JSON text
+#: (migration 0110); four free-text fields at this size, each doubled by JSON
+#: escaping at worst, stay well inside it with the fixed keys.
+_MAX_PROVENANCE_BYTES = 256
+
+
+def _cap_provenance(value: str | None) -> str | None:
+    """Cut a provenance string to :data:`_MAX_PROVENANCE_BYTES` on a character
+    boundary. A provenance field names a document, a person or a time; a
+    longer one is not an identifier and would not fit the identity row."""
+    if value is None:
+        return None
+    encoded = value.encode("utf-8")
+    if len(encoded) <= _MAX_PROVENANCE_BYTES:
+        return value
+    return encoded[:_MAX_PROVENANCE_BYTES].decode("utf-8", errors="ignore")
+
+
+def _vex_origin(origin: dict[str, Any], statement: _Statement, now: datetime) -> dict[str, Any]:
+    """What ``vex_origin`` records for one statement: the document (format,
+    id, author, time), the VEX status the statement carried and when it was
+    imported. The audit row of every hop carries it, so the trail says whose
+    document moved the finding."""
+    return {
+        **origin,
+        # ``vex_status`` also lands in the JSONB column, so it gets the same
+        # control-char / NUL stripping as the origin provenance fields — an
+        # embedded NUL here would likewise fail the JSONB commit.
+        "vex_status": _cap_provenance(_clean_provenance(statement.vex_status)),
+        "imported_at": now.isoformat(),
+    }
+
+
+@dataclass(frozen=True)
+class _Move:
+    """One planned walk of one finding from ``current`` along ``path``."""
+
+    snapshot_id: uuid.UUID
+    subject: uuid.UUID
+    current: str
+    path: tuple[str, ...]
+    statement: _Statement
+
+
+async def _apply_moves(
+    session: AsyncSession,
+    moves: Sequence[_Move],
+    *,
+    project_id: uuid.UUID,
+    check_type: str,
+    actor: CurrentUser,
+    origin: dict[str, Any],
+    now: datetime,
+    deadline: float,
+) -> int:
+    """Write every hop of every move through :func:`write_verdicts`, in the
+    order the statements planned them, and return the number of hops written.
+
+    Each hop is one legal transition and one audit row per finding, written
+    by the accessor on the layer the pair's cutover state names. A finding
+    two statements move is moved by the first, then by the second (rounds),
+    as the statements were planned. Within a round, rows taking the same hop
+    from the same status with the same provenance share one call, so the
+    statement count follows the distinct statements, not the findings.
+    ``expected`` is the status the plan started from: the judgment lock has
+    been held since that read, so a mismatch is a broken plan and refuses the
+    whole import rather than writing over it.
+
+    Before each write the lock budget is checked (:func:`_within_budget`), and
+    a single statement is bounded by the ``statement_timeout`` the lock set.
+    """
+    rounds: list[list[_Move]] = []
+    seen: dict[uuid.UUID, int] = {}
+    for move in moves:
+        index = seen.get(move.subject, 0)
+        seen[move.subject] = index + 1
+        if index == len(rounds):
+            rounds.append([])
+        rounds[index].append(move)
+
+    hops = 0
+    for round_moves in rounds:
+        longest = max(len(move.path) for move in round_moves)
+        for step in range(longest):
+            groups: dict[tuple[Any, ...], list[uuid.UUID]] = {}
+            changes: dict[tuple[Any, ...], VerdictChange] = {}
+            for move in round_moves:
+                if step >= len(move.path):
+                    continue
+                source = move.current if step == 0 else move.path[step - 1]
+                target = move.path[step]
+                final = step == len(move.path) - 1
+                justification = move.statement.justification if final else None
+                vex_origin = _vex_origin(origin, move.statement, now)
+                key = (
+                    source,
+                    target,
+                    justification,
+                    json.dumps(vex_origin, sort_keys=True),
+                )
+                if key not in changes:
+                    changes[key] = VerdictChange(
+                        target=target,
+                        analyst_id=actor.id,
+                        justification=justification,
+                        vex=VexProvenance(analysis_source=ANALYSIS_SOURCE, vex_origin=vex_origin),
+                        expected=source,
+                    )
+                groups.setdefault(key, []).append(move.snapshot_id)
+            for key, snapshot_ids in groups.items():
+                for chunk in _chunks(snapshot_ids):
+                    await _within_budget(session, deadline)
+                    written = await write_verdicts(
+                        session,
+                        project_id=project_id,
+                        check_type=check_type,
+                        snapshot_ids=chunk,
+                        change=changes[key],
+                        now=now,
+                    )
+                    hops += sum(1 for w in written if w.changed)
+    return hops
+
+
+#: The clock of the lock budget, replaceable in tests.
+_clock = time.monotonic
+
+
+async def _within_budget(session: AsyncSession, deadline: float) -> None:
+    """Refuse to write on once the lock budget is spent: roll back what the
+    import wrote so far (and the lock) and answer 503."""
+    if _clock() > deadline:
+        await session.rollback()
+        log.warning("vex_import.lock_budget_spent", budget_seconds=lock_budget_seconds())
+        raise FindingBusy()
+
+
+async def _lock_pair(
+    session: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    team_id: uuid.UUID,
+    check_type: str,
+) -> bool:
+    """Take the pair's judgment lock and answer whether the pair is cut over.
+
+    The same lock the accessor's write, the scan save and the cutover take,
+    so the cutover state read here holds until the import commits, and a
+    verdict read here cannot change before it is written. The wait is the
+    API's (:func:`core.config.security_finding_api_lock_timeout_seconds`);
+    a wait that runs out or a deadlock rolls back and raises
+    :class:`FindingBusy` (503 with ``Retry-After``).
+
+    The project row is read ``FOR SHARE`` under the lock, so an archive or a
+    move to another group waits for the import. A project that moved while
+    the request waited answers as not visible (404): the caller was
+    authorized against the old group. On a cut-over pair an archived project
+    refuses (409), as every stage 2a write does; a pair not cut over keeps
+    today's answer.
+    """
+    try:
+        await acquire_judgment_lock_async(
+            session,
+            project_id,
+            check_type,
+            timeout_seconds=security_finding_api_lock_timeout_seconds(),
+        )
+        row = (
+            await session.execute(
+                select(Project.group_id, Project.archived_at, J.sca_verdict_cutover_at)
+                .select_from(Project)
+                .outerjoin(J, and_(J.project_id == Project.id, J.check_type == check_type))
+                .where(Project.id == project_id)
+                .with_for_update(read=True, of=Project)
+            )
+        ).one_or_none()
+    except DBAPIError as exc:
+        if _is_busy(exc):
+            await session.rollback()
+            raise FindingBusy() from exc
+        raise
+    if row is None or row.group_id != team_id:
+        await session.rollback()
+        raise ProjectNotVisible()
+    cut_over = row.sca_verdict_cutover_at is not None
+    if cut_over and row.archived_at is not None:
+        await session.rollback()
+        raise FindingsProjectArchived()
+    return cut_over
+
+
+async def _archived_and_cut_over(
+    session: AsyncSession, *, project_id: uuid.UUID, check_type: str
+) -> bool:
+    """The refusal :func:`_lock_pair` gives, for an import that writes nothing
+    and so takes no lock."""
+    row = (
+        await session.execute(
+            select(Project.archived_at, J.sca_verdict_cutover_at)
+            .select_from(Project)
+            .outerjoin(J, and_(J.project_id == Project.id, J.check_type == check_type))
+            .where(Project.id == project_id)
+        )
+    ).one_or_none()
+    return (
+        row is not None and row.archived_at is not None and row.sca_verdict_cutover_at is not None
+    )
+
+
+#: ``lock_not_available``, ``deadlock_detected`` and ``query_canceled`` (the
+#: lock budget's ``statement_timeout``): all answer 503.
+_BUSY_SQLSTATES = frozenset({"55P03", "40P01", "57014"})
+
+
+def _is_busy(exc: DBAPIError) -> bool:
+    return getattr(getattr(exc, "orig", None), "sqlstate", None) in _BUSY_SQLSTATES
 
 
 # ---------------------------------------------------------------------------
@@ -809,6 +1208,12 @@ async def import_vex(
       - VEXImportTooLarge          (413) — body / statement-count over the cap.
       - VEXImportMalformed         (422) — not UTF-8 / not JSON / wrong root.
       - VEXImportUnsupportedFormat (422) — JSON but no known VEX dialect.
+      - ProjectNotVisible          (404): the project moved to another group
+                                           while the import waited for the lock.
+      - FindingsProjectArchived    (409): the pair is cut over and the project
+                                           is archived.
+      - FindingBusy                (503): the judgment lock was not free in
+                                           time, or a deadlock.
 
     Per-statement problems (unknown vuln/purl, illegal transition, no-op) are
     NOT raised — they are recorded in the returned summary's ``errors`` list so
@@ -835,8 +1240,14 @@ async def import_vex(
 
     result = _Result()
 
+    scan_id = project.latest_scan_id
+    check_type = (
+        await _gate_of_scan(session, project_id=project_id, scan_id=scan_id)
+        if scan_id is not None
+        else None
+    )
     # Empty / no-scan project: nothing to match. Return a valid summary.
-    if project.latest_scan_id is None:
+    if scan_id is None or check_type is None:
         # Every statement is unmatchable; record an explicit reason per row so
         # the analyst sees why nothing applied.
         for st in statements[: _max_statements()]:
@@ -846,117 +1257,180 @@ async def import_vex(
                 reason="unknown_vulnerability",
                 detail="project has no completed scan to match against",
             )
+        await session.rollback()
         return _summary(fmt, result)
 
-    scan_id = project.latest_scan_id
-    index = await _load_findings_index(session, scan_id=scan_id)
-    known_cves = await _known_cve_ids(session, scan_id=scan_id)
+    index = await _load_findings_index(session, project_id=project_id, scan_id=scan_id)
+    known_cves = await _known_cve_ids(session, project_id=project_id, scan_id=scan_id)
 
-    # Bind the project's team into the audit context so the audit rows the
-    # listener writes for each status change carry team_id. user_id / request_id
-    # are already bound by get_current_user + the request-id middleware.
+    # Bind the project's team into the audit context: the accessor's audit
+    # rows carry it. user_id / request_id are already bound by
+    # get_current_user + the request-id middleware.
     bind_audit_team(team_id)
 
-    any_mutation = False
+    # First pass, without the lock: resolve each statement to snapshot rows or
+    # to a skip, in document order. Nothing here depends on a verdict.
+    events: list[tuple[_Statement, uuid.UUID | None, dict[str, Any] | None]] = []
+
+    def skip(st: _Statement, product: str | None, reason: str, detail: str) -> None:
+        events.append(
+            (
+                st,
+                None,
+                {"vuln": st.vuln, "product": product, "reason": reason, "detail": detail},
+            )
+        )
+
     for st in statements:
         # Malformed individual statement (non-dict in the array).
         if st.vuln is None:
-            result.skip(
-                vuln=None,
-                product=_first_product(st),
-                reason="malformed_statement",
-                detail="statement has no resolvable vulnerability id",
+            skip(
+                st,
+                _first_product(st),
+                "malformed_statement",
+                "statement has no resolvable vulnerability id",
             )
             continue
         if st.vex_status is None:
-            result.skip(
-                vuln=st.vuln,
-                product=_first_product(st),
-                reason="malformed_statement",
-                detail="statement has no status/analysis.state",
+            skip(
+                st,
+                _first_product(st),
+                "malformed_statement",
+                "statement has no status/analysis.state",
             )
             continue
         if st.target is None:
-            result.skip(
-                vuln=st.vuln,
-                product=_first_product(st),
-                reason="unmapped_status",
-                detail=f"VEX status {st.vex_status!r} has no internal mapping",
+            skip(
+                st,
+                _first_product(st),
+                "unmapped_status",
+                f"VEX status {st.vex_status!r} has no internal mapping",
             )
             continue
         if not st.products:
-            result.skip(
-                vuln=st.vuln,
-                product=None,
-                reason="unknown_component",
-                detail="statement carries no product/affects ref",
-            )
+            skip(st, None, "unknown_component", "statement carries no product/affects ref")
             continue
 
         cve_known = st.vuln in known_cves
-        matched_any_finding = False
         for purl in st.products:
-            findings = index.get((st.vuln, purl), [])
-            if not findings:
+            found = index.get((st.vuln, purl), [])
+            if not found:
                 # Distinguish "CVE not in scan" from "CVE present, wrong purl".
                 if not cve_known:
-                    result.skip(
-                        vuln=st.vuln,
-                        product=purl,
-                        reason="unknown_vulnerability",
-                        detail=f"{st.vuln} has no finding in the latest scan",
+                    skip(
+                        st,
+                        purl,
+                        "unknown_vulnerability",
+                        f"{st.vuln} has no finding in the latest scan",
                     )
                 else:
-                    result.skip(
-                        vuln=st.vuln,
-                        product=purl,
-                        reason="unknown_component",
-                        detail=f"{st.vuln} has no finding on {purl} in the latest scan",
+                    skip(
+                        st,
+                        purl,
+                        "unknown_component",
+                        f"{st.vuln} has no finding on {purl} in the latest scan",
                     )
                 continue
-            if len(findings) > 1:
-                result.skip(
-                    vuln=st.vuln,
-                    product=purl,
-                    reason="ambiguous_match",
-                    detail=f"{st.vuln} on {purl} matched {len(findings)} findings",
+            if len(found) > 1:
+                skip(
+                    st,
+                    purl,
+                    "ambiguous_match",
+                    f"{st.vuln} on {purl} matched {len(found)} findings",
                 )
                 continue
-            matched_any_finding = True
-            before = result.applied
-            await _apply_to_finding(
-                session,
-                findings[0],
-                statement=st,
-                actor=actor,
-                team_id=team_id,
-                origin=origin,
-                result=result,
-                now=now,
-                approval_required=approval_required,
+            events.append((st, found[0], None))
+
+    matched_ids = sorted({sid for _, sid, _ in events if sid is not None})
+    moves: list[_Move] = []
+    hops = 0
+    if matched_ids:
+        # Second pass, under the pair's judgment lock: plan each matched row
+        # from the verdict the accessor's write will check, in document order,
+        # then write the moves through the accessor.
+        cut_over = await _lock_pair(
+            session, project_id=project_id, team_id=team_id, check_type=check_type
+        )
+        try:
+            deadline = _clock() + lock_budget_seconds()
+            await session.execute(
+                select(
+                    func.set_config("statement_timeout", f"{lock_budget_seconds() * 1000}ms", True)
+                )
             )
-            if result.applied > before:
-                any_mutation = True
+            verdicts = await _current_verdicts(session, matched_ids, lock_snapshots=not cut_over)
+            status_of = {v.subject: v.status for v in verdicts.values()}
+            for st, snapshot_id, skipped in events:
+                if snapshot_id is None:
+                    assert skipped is not None
+                    result.skip(**skipped)
+                    continue
+                verdict = verdicts[snapshot_id]
+                current = status_of[verdict.subject]
+                path = _plan_transition(
+                    current,
+                    statement=st,
+                    actor=actor,
+                    team_id=team_id,
+                    result=result,
+                    approval_required=approval_required,
+                )
+                if path:
+                    moves.append(
+                        _Move(
+                            snapshot_id=snapshot_id,
+                            subject=verdict.subject,
+                            current=current,
+                            path=tuple(path),
+                            statement=st,
+                        )
+                    )
+                    status_of[verdict.subject] = path[-1]
+            if moves:
+                hops = await _apply_moves(
+                    session,
+                    moves,
+                    project_id=project_id,
+                    check_type=check_type,
+                    actor=actor,
+                    origin=origin,
+                    now=now,
+                    deadline=deadline,
+                )
+        except DBAPIError as exc:
+            # A row lock that was not free in time, a deadlock, or a statement
+            # that ran past the lock budget: nothing is kept, answer 503.
+            if _is_busy(exc):
+                await session.rollback()
+                raise FindingBusy() from exc
+            raise
+    else:
+        # Nothing to write, so no lock to wait for; an archived project of a
+        # cut-over pair still refuses, as it does when something matched.
+        if await _archived_and_cut_over(session, project_id=project_id, check_type=check_type):
+            await session.rollback()
+            raise FindingsProjectArchived()
+        for _, _, skipped in events:
+            assert skipped is not None
+            result.skip(**skipped)
 
-        if not matched_any_finding:
-            # Already recorded per-purl above; no extra row needed.
-            pass
-
-    if any_mutation:
+    if moves:
         await session.commit()
     else:
-        # No DB writes; nothing to commit. Roll back any read-only state so the
-        # session is clean for the next request.
+        # No DB writes; nothing to commit. Roll back any read-only state (and
+        # the judgment lock) so the session is clean for the next request.
         await session.rollback()
 
     log.info(
         "vex_imported",
         project_id=str(project_id),
         scan_id=str(scan_id),
+        check_type=check_type,
         format=fmt,
         matched=result.matched,
         applied=result.applied,
         skipped=result.skipped,
+        hops=hops,
         statements=len(statements),
         actor_id=str(actor.id),
         team_id=str(team_id),
@@ -976,6 +1450,7 @@ def _summary(fmt: str, result: _Result) -> dict[str, Any]:
 
 
 __all__ = [
+    "ANALYSIS_SOURCE",
     "VEXImportError",
     "VEXImportMalformed",
     "VEXImportTooLarge",

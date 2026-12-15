@@ -44,15 +44,6 @@
       "read_modes": []
     },
     {
-      "module": "services/vex_import.py",
-      "reason": "VEX import reads the current status to plan the legal transition path.",
-      "reads_security_findings_in_2b": true,
-      "pr_gate_path": false,
-      "reads_active_exception_id": false,
-      "unit": "2b-08b",
-      "read_modes": []
-    },
-    {
       "module": "services/vulnerability_matching.py",
       "reason": "FindingReconciler and capture_triage_state carry verdicts across rescans.",
       "reads_security_findings_in_2b": false,

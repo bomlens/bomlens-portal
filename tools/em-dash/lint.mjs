@@ -110,6 +110,9 @@ const SKIP_PREFIXES = [
   "apps/backend/tests/fixtures/trivy/npm-",
   "apps/backend/tests/fixtures/trivy/pip-",
   "apps/backend/tests/fixtures/trivy/rocky-",
+  // Trivy's CycloneDX output for the VEX import, same reasoning (the
+  // directory's README.md stays checked).
+  "apps/backend/tests/fixtures/vex/trivy-",
   // Recorded BomLens engine output, same reasoning: the SBOMs repeat the
   // scanned fixture's own package.json description verbatim. The case
   // directories only; the PROVENANCE.md beside them stays checked.
