@@ -272,13 +272,16 @@ def portal_package_ref(package_type: str, namespace: str | None, name: str, vers
     """The fallback package value when the stored purl cannot be read (D2b-1).
 
     ``type/namespace/name@version``: the ecosystem and the namespace keep two
-    packages of one name apart, as the purl would have.
+    packages of one name apart, as the purl would have. URL userinfo is
+    dropped (a ``git+https://user:token@host`` version is a credential), and
+    the stored value is the fingerprint input, so neither keeps it.
     """
     parts = [clean_identity(package_type).strip().lower()]
     if namespace:
         parts.append(clean_identity(namespace))
     parts.append(clean_identity(name))
-    return bound_identity("/".join(parts) + "@" + clean_identity(version), PACKAGE_VALUE_MAX)
+    joined = "/".join(parts) + "@" + clean_identity(version)
+    return bound_identity(scrub_urls(joined), PACKAGE_VALUE_MAX)
 
 
 def portal_package_ref_fingerprint(

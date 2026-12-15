@@ -215,3 +215,17 @@ def test_a_lock_timeout_and_a_deadlock_both_retry(attribute: str, code: str, bus
 
     error = DBAPIError("SELECT 1", {}, SimpleNamespace(**{attribute: code}))
     assert _is_busy(error) is busy
+
+
+def test_the_fallback_ref_drops_a_credential_in_the_version() -> None:
+    """The ref is stored and is the fingerprint input: neither keeps a token."""
+    identity = _identity("not-a-purl", version="git+https://u:tok@h/r.git")
+    assert identity.package_ref == "npm/left-pad@git+https://h/r.git"
+    assert "tok" not in identity.package_ref
+    assert identity.fingerprint == package_fingerprint(
+        "sca", "ref", "npm/left-pad@git+https://h/r.git", "CVE-2026-1"
+    )
+    leaked = package_fingerprint(
+        "sca", "ref", "npm/left-pad@git+https://u:tok@h/r.git", "CVE-2026-1"
+    )
+    assert identity.fingerprint != leaked

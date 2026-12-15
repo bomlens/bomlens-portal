@@ -37,12 +37,20 @@ FIRST_COUNTDOWN_SECONDS = 15
 RETRY_BACKOFF_BASE_SECONDS = 30
 _RETRY_BACKOFF_MAX_SECONDS = 600
 MAX_RETRIES = 8
+#: How long one attempt waits for the pair's judgment lock. Short: the wait is
+#: the backoff's job, not a worker's.
+LOCK_TIMEOUT_SECONDS = 2
 
 
 def run_link(scan_id: uuid.UUID) -> dict[str, Any]:
     """One attempt. Raises :class:`ScanIdentityLinkBusy` when the lock is busy."""
     with sync_session_scope() as session:
-        result = link_scan_findings(session, scan_uuid=scan_id, defer_on_busy=False)
+        result = link_scan_findings(
+            session,
+            scan_uuid=scan_id,
+            defer_on_busy=False,
+            lock_timeout_seconds=LOCK_TIMEOUT_SECONDS,
+        )
         session.commit()
     return result.as_log()
 
@@ -73,6 +81,7 @@ def enqueue_link(scan_id: uuid.UUID) -> None:
 
 __all__ = [
     "FIRST_COUNTDOWN_SECONDS",
+    "LOCK_TIMEOUT_SECONDS",
     "MAX_RETRIES",
     "TASK_NAME",
     "enqueue_link",

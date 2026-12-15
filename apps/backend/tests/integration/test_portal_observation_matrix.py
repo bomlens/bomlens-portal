@@ -256,6 +256,40 @@ async def test_bulk_write_rows(case: Case, db_factory: async_sessionmaker[Any]) 
     assert _shown(case, rows) == _finding_paths(case)
 
 
+async def test_bulk_write_with_the_lock_held(
+    case: Case, db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While an upload holds the pair's judgment lock, a bulk write naming
+    only the portal's observation is told it is not in the project (404) at
+    once; it does not wait for the lock and answer 503. A visible finding
+    waits, so the lock is what the 503 would come from."""
+    from services import security_finding_write_service as writes
+    from services.security_check_ingest_service import acquire_judgment_lock
+    from services.security_check_project_errors import FindingBusy
+
+    monkeypatch.setattr(writes, "security_finding_api_lock_timeout_seconds", lambda: 1)
+    with sync_session_scope() as holder:
+        acquire_judgment_lock(holder, case.project_id, "sca")
+        async with db_factory() as s:
+            try:
+                rows = await writes.bulk_transition(
+                    s,
+                    case.actor(),
+                    case.project_id,
+                    finding_ids=[case.portal_id],
+                    secret=None,
+                    target="analyzing",
+                    justification=None,
+                    revocation_confirmed=False,
+                )
+                outcome = rows[0].status_code
+            except FindingBusy:
+                outcome = 503
+            await s.rollback()
+        holder.rollback()
+    assert outcome == (503 if case.portal_judges else 404)
+
+
 async def test_approval_subject(case: Case, db_factory: async_sessionmaker[Any]) -> None:
     from services.finding_approval_service import _SecurityFindingSubject
 

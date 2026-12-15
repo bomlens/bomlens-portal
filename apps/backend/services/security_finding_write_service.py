@@ -735,7 +735,16 @@ async def bulk_transition(
     check_types = list(
         (
             await session.execute(
-                select(F.check_type).where(F.id.in_(ids), F.project_id == project_id).distinct()
+                select(F.check_type)
+                .where(
+                    F.id.in_(ids),
+                    F.project_id == project_id,
+                    # A row only the portal has seen is not in the project
+                    # for this write: 404 without waiting for its gate's
+                    # judgment lock (and so never 503 while that is busy).
+                    ~portal_observation_condition(project_id),
+                )
+                .distinct()
             )
         ).scalars()
     )

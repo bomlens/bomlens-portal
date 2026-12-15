@@ -28,6 +28,7 @@ from __future__ import annotations
 import copy
 import json
 import threading
+import time
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -520,6 +521,72 @@ def test_a_save_takes_the_judgment_lock_before_any_snapshot_row(world: World) ->
     rows = snapshot(world.s, scan_id)
     assert all(r.security_finding_id is not None for r in rows)
     assert all("(rematched)" in str(r.analysis_response.get("Title")) for r in rows)
+
+
+def test_a_busy_link_task_attempt_gives_up_in_seconds(world: World, short_lock: None) -> None:
+    """The task waits its own couple of seconds: not the ingest's wait (one
+    second here, two minutes in production). The backoff does the waiting,
+    not a worker."""
+    from tasks import sca_identity_link as task_mod
+
+    report = load(NPM)
+    scan_id = world.scan("source")
+    world.components(scan_id, report)
+    with Holder(world.project.id, "sca"):
+        persist_trivy_findings(world.s, scan_uuid=scan_id, trivy_report=report)
+        world.s.commit()
+        started = time.monotonic()
+        with pytest.raises(ScanIdentityLinkBusy):
+            task_mod.run_link(scan_id)
+        waited = time.monotonic() - started
+    assert task_mod.LOCK_TIMEOUT_SECONDS < waited < task_mod.LOCK_TIMEOUT_SECONDS + 3
+
+
+def test_the_catalog_is_written_before_the_lock_is_awaited(world: World) -> None:
+    """The pair's lock covers the snapshot rows and the link only: by the time
+    a save waits for it, its catalog rows are already written (review 2b-02).
+    A catalog insert of the same id from elsewhere then has to wait for the
+    save's transaction, which it does not do when the save is still before
+    its catalog work."""
+    report = copy.deepcopy(load(NPM))
+    fresh = f"CVE-2099-{uuid.uuid4().int % 10**8:08d}"
+    first = report["Results"][0]["Vulnerabilities"][0]
+    first["VulnerabilityID"] = fresh
+    scan_id = world.scan("source")
+    world.components(scan_id, report)
+    errors: list[BaseException] = []
+    pids: set[int] = set()
+
+    def save() -> None:
+        try:
+            with sync_session_scope() as session:
+                pids.add(session.execute(sa.text("SELECT pg_backend_pid()")).scalar_one())
+                persist_trivy_findings(session, scan_uuid=scan_id, trivy_report=report)
+                session.commit()
+        except BaseException as exc:  # noqa: BLE001 - reported below
+            errors.append(exc)
+
+    with Holder(world.project.id, "sca") as holder:
+        worker = threading.Thread(target=save)
+        worker.start()
+        deadline = time.monotonic() + 20
+        while not (pids and _waiting_on_advisory_lock(pids)):
+            assert time.monotonic() < deadline, "the save never waited for the lock"
+            time.sleep(0.05)
+        holder.session.execute(sa.text("SAVEPOINT probe"))
+        holder.session.execute(sa.text("SET LOCAL lock_timeout = '200ms'"))
+        with pytest.raises(sa.exc.OperationalError, match="lock timeout"):
+            holder.session.execute(
+                sa.text(
+                    "INSERT INTO vulnerabilities (external_id, source, severity) "
+                    "VALUES (:e, 'trivy', 'low') ON CONFLICT (external_id) DO NOTHING"
+                ),
+                {"e": fresh},
+            )
+        holder.session.execute(sa.text("ROLLBACK TO SAVEPOINT probe"))
+    worker.join(timeout=30)
+    assert not worker.is_alive() and errors == []
+    assert all(r.security_finding_id is not None for r in snapshot(world.s, scan_id))
 
 
 # ---------------------------------------------------------------------------

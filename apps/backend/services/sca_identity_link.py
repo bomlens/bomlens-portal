@@ -105,7 +105,11 @@ from models import (
 from models.security_finding_vocab import OBSERVED_BY_PORTAL, OBSERVED_BY_SARIF
 from services.purl_build import purl_without_qualifiers
 from services.security_check_baseline_source import cut_over_condition, portal_judged_condition
-from services.security_check_ingest_service import acquire_judgment_lock
+from services.security_check_ingest_service import (
+    _JUDGMENT_LOCK_SQL,
+    _judgment_lock_params,
+    acquire_judgment_lock,
+)
 from services.security_check_self_scan import CHECK_TYPE_BY_SCAN_KIND
 
 log = structlog.get_logger("services.sca_identity_link")
@@ -491,7 +495,11 @@ class PairLock:
 
 
 def acquire_pair_lock(
-    session: Session, scan_uuid: uuid.UUID, *, defer_on_busy: bool = True
+    session: Session,
+    scan_uuid: uuid.UUID,
+    *,
+    defer_on_busy: bool = True,
+    timeout_seconds: int | None = None,
 ) -> PairLock | None:
     """Take the judgment lock of the scan's pair, before any snapshot row is
     written or locked in this transaction.
@@ -507,6 +515,10 @@ def acquire_pair_lock(
     deadlock): a pair that is not cut over gets ``deferred`` and the link
     task is sent after the commit; a cut-over pair, or ``defer_on_busy``
     False, raises :class:`ScanIdentityLinkBusy` so the save step is retried.
+
+    ``timeout_seconds`` replaces the ingest's wait: the link task gives up
+    after a couple of seconds and lets Celery's backoff do the waiting, so a
+    busy pair never holds a worker.
     """
     scope = _scan_scope(session, scan_uuid)
     if scope is None:
@@ -517,7 +529,13 @@ def acquire_pair_lock(
         # The lock sets the ingest's ``lock_timeout`` for the transaction;
         # the rest of the save gets its own value back at once.
         previous = session.execute(select(func.current_setting("lock_timeout"))).scalar_one()
-        acquire_judgment_lock(session, project_id, check_type)
+        if timeout_seconds is None:
+            acquire_judgment_lock(session, project_id, check_type)
+        else:
+            session.execute(
+                select(func.set_config("lock_timeout", f"{timeout_seconds * 1000}ms", True))
+            )
+            session.execute(_JUDGMENT_LOCK_SQL, _judgment_lock_params(project_id, check_type))
         session.execute(select(func.set_config("lock_timeout", str(previous), True)))
         # A released savepoint hands its locks to the transaction.
         savepoint.commit()
@@ -550,6 +568,7 @@ def link_scan_findings(
     rows: Sequence[Any] | None = None,
     lock: PairLock | None = None,
     defer_on_busy: bool = True,
+    lock_timeout_seconds: int | None = None,
 ) -> LinkResult:
     """Create the identity rows of a scan's snapshot rows and link them.
 
@@ -560,7 +579,12 @@ def link_scan_findings(
     are read. The caller owns the transaction and commits.
     """
     if lock is None:
-        lock = acquire_pair_lock(session, scan_uuid, defer_on_busy=defer_on_busy)
+        lock = acquire_pair_lock(
+            session,
+            scan_uuid,
+            defer_on_busy=defer_on_busy,
+            timeout_seconds=lock_timeout_seconds,
+        )
     if lock is None:
         return LinkResult("skipped", reason="no_gate")
     if lock.status == "deferred":
