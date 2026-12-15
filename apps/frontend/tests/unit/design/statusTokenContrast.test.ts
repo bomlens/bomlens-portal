@@ -209,7 +209,7 @@ describe("brand accent and global bar (W14)", () => {
     // this test measured against white, which the indicator never sits on —
     // it would have kept passing while a retune of --brand-subtle or --muted
     // pushed the real contrast under the floor.
-    ["--brand-subtle (active nav indicator)", "brand-subtle"],
+    ["--brand-subtle (accent badge)", "brand-subtle"],
     ["--muted (progress track)", null],
   ] as const)("--brand clears 3:1 on %s", (_label, surfaceToken) => {
     const surface = token(surfaceToken ?? "muted");

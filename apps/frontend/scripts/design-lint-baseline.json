@@ -1,7 +1,6 @@
 {
   "src/components/AppShell.tsx": {
-    "brand accent outside primary button, link, focus, logo, tab and checked control": 2,
-    "font weight other than 400 and 600": 3
+    "font weight other than 400 and 600": 2
   },
   "src/components/CommandMenu.tsx": {
     "font weight other than 400 and 600": 1
