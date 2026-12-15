@@ -24,6 +24,14 @@ vi.mock("@/features/projects/api/projectDetailApi", async () => {
   };
 });
 
+// The governance boxes read their own endpoint and are tested on their own
+// (GovernanceSummary.test.tsx); here only whether the tab places them.
+vi.mock("@/features/projects/components/GovernanceSummary", () => ({
+  GovernanceSummary: ({ projectId }: { projectId: string }) => (
+    <div data-testid="governance-summary-stub" data-project-id={projectId} />
+  ),
+}));
+
 import { getProjectOverview } from "@/features/projects/api/projectDetailApi";
 
 const mockedGet = vi.mocked(getProjectOverview);
@@ -130,6 +138,36 @@ describe("OverviewTab", () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("places the governance boxes only when asked, for the live project (DA-2)", async () => {
+    mockedGet.mockResolvedValue(overview());
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <OverviewTab projectId="11111111-1111-1111-1111-111111111111" showGovernance />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByTestId("governance-summary-stub")).toHaveAttribute(
+      "data-project-id",
+      "11111111-1111-1111-1111-111111111111",
+    );
+
+    // A pinned historical snapshot: approvals and KEV deadlines have no
+    // historical form, so the page turns the boxes off.
+    rerender(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <OverviewTab projectId="11111111-1111-1111-1111-111111111111" showGovernance={false} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await screen.findByTestId("overview-tab");
+    expect(screen.queryByTestId("governance-summary-stub")).toBeNull();
   });
 
   it("renders skeleton while the query is loading", () => {

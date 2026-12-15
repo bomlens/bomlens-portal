@@ -36,7 +36,7 @@ import { ReleasesTab } from "@/features/projects/components/ReleasesTab";
 import { ReportsTab } from "@/features/projects/components/ReportsTab";
 import { SandboxScanNotice } from "@/features/projects/components/SandboxScanNotice";
 import { SettingsTab } from "@/features/projects/components/SettingsTab";
-import { GovernanceBand } from "@/features/projects/components/GovernanceBand";
+import { ProjectHeaderMeta } from "@/features/projects/components/ProjectHeaderMeta";
 import { SnapshotBanner } from "@/features/projects/components/SnapshotBanner";
 import { SourceTab } from "@/features/projects/components/SourceTab";
 import { VulnerabilitiesTab } from "@/features/projects/components/VulnerabilitiesTab";
@@ -531,16 +531,6 @@ export function ProjectDetailPage() {
         <SnapshotBanner label={snapshotLabel} onBackToLatest={clearScan} />
       ) : null}
 
-      {/* The governance band sits above the tabs, not inside one. Everything
-          in it is reachable from a tab already; putting it here is what makes
-          reading it cost no navigation, so the project's standing state is
-          present while you work inside any tab.
-
-          It describes the LIVE snapshot, so it is hidden while a historical
-          one is pinned. Every tab below would be showing a release from two
-          months ago while the band said "Blocked · 5 critical" about today's
-          HEAD, and two of its five tiles — approvals and KEV deadlines — have
-          no historical form to switch to. */}
       {/* G0-5 — a project that failed to load gets one surface, not the whole
           console.
 
@@ -579,8 +569,6 @@ export function ProjectDetailPage() {
         </div>
       ) : (
         <>
-          {isHistorical ? null : <GovernanceBand projectId={projectId} />}
-
           <Tabs value={activeTab} onValueChange={setTab}>
             {/* W4-C - The tab strip. The IA overhaul collapsed Licenses +
             Obligations into Compliance, SBOM into Reports, and Remediation
@@ -657,6 +645,9 @@ export function ProjectDetailPage() {
                 projectId={projectId}
                 project={project}
                 scanId={pinnedScanId}
+                // Approvals and KEV deadlines have no historical form, so the
+                // governance boxes describe the live project only.
+                showGovernance={!isHistorical}
                 onSelectScan={handleReopenScan}
                 onJumpToComponents={(scan) =>
                   handleViewSnapshotComponents(scan.id)
@@ -930,6 +921,15 @@ function ProjectDetailHeader({
           >
             {projectName}
           </h1>
+        )}
+        {/* The meta line (design-system principle 11): build gate, risk
+            score and approvals waiting, plain text above every tab. The
+            detail behind them is on the Overview tab. It describes the LIVE
+            project, so it is left out while a historical snapshot is pinned:
+            every tab would show a release from months ago while the line
+            spoke about today's HEAD. */}
+        {isProjectError || isHistorical ? null : (
+          <ProjectHeaderMeta projectId={projectId} />
         )}
         <div className="flex items-center gap-3">
           {/* The raw project id is not printed: it is the page's data-project-id

@@ -87,7 +87,7 @@ Frontend 팀의 관리자 자리도 가지고 있고, 로그인 화면이 안내
 ## 4. 둘러보기
 
 <!-- docs-uat: id=qs-dashboard kind=ui harness=expectMounted tier=gate -->
-- **대시보드** (`/`) — 조직 전체 심각도 타일과 최근 스캔.
+- **대시보드** (`/`): 확인이 필요한 일, 기간별 위험 추이, 심각도와 라이선스 분포, 최근 스캔.
 <!-- docs-uat: id=qs-projects kind=ui harness=expectVisibleProjectCount(5) tier=gate -->
 - **Projects → Frontend 팀의 프로젝트** — 데이터가 가장 풍부한 케이스. **취약점**
   탭을 열어 7단계 VEX 트리아지 흐름을 확인해 보세요.

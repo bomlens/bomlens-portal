@@ -8,10 +8,10 @@
  * navigation Counters, the header meta line, box subtitles, counted filter
  * chips and legends, and derived metrics in the metric rows of a summary box.
  *
- * The cards that existed when this guard arrived are listed in
+ * The cards that existed when this guard arrived were listed in
  * `numberCardAllowlist.ts`. A card outside that list fails here with its
  * file and line; an entry whose card is gone fails too, so the list only
- * shrinks on purpose. The fixtures below pin the definition: one synthetic
+ * shrank on purpose, and since DA-2 it must stay empty. The fixtures below pin the definition: one synthetic
  * card that must be caught, and the near misses (a gauge, a headline, page
  * headings, a table cell, a summary box of rows) that must not be.
  */
@@ -62,6 +62,14 @@ describe("number cards in src", () => {
       expect(stale).toEqual([]);
     },
   );
+
+  it("keeps the allowlist empty: every number card is gone (DA-2 end condition)", () => {
+    // The list only shrank, and DA-2 emptied it. A new card is not let in
+    // by listing it; it is replaced with a count row, a Counter, a meta line
+    // entry, a counted chip or a legend.
+    expect(NUMBER_CARD_ALLOWLIST).toEqual([]);
+    expect(hits.map(describeHit)).toEqual([]);
+  });
 
   it("gives every allowlist entry a one-line reason", () => {
     for (const entry of NUMBER_CARD_ALLOWLIST) {

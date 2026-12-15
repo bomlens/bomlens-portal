@@ -27,6 +27,7 @@ import type {
 import { useProjectOverview } from "@/features/projects/api/useProjectOverview";
 import { AxisPill } from "@/features/projects/components/AxisPill";
 import { GateResultCard } from "@/features/projects/components/GateResultCard";
+import { GovernanceSummary } from "@/features/projects/components/GovernanceSummary";
 import OverviewNoticeGroup from "@/features/projects/components/OverviewNoticeGroup";
 import { LicenseDistributionChart } from "@/features/projects/components/LicenseDistributionChart";
 import { RecentScansTable } from "@/features/projects/components/RecentScansTable";
@@ -80,6 +81,13 @@ export interface OverviewTabProps {
    * button that refuses.
    */
   onScan?: () => void;
+  /**
+   * DA-2: show the governance summary boxes (KEV deadlines, approvals
+   * waiting, risk score, critical trend) that used to be the band above the
+   * tabs. The page passes false while a historical snapshot is pinned,
+   * because approvals and KEV deadlines describe the live project only.
+   */
+  showGovernance?: boolean;
 }
 
 /**
@@ -98,6 +106,7 @@ export function OverviewTab({
   onJumpToComponents,
   scanId,
   onScan,
+  showGovernance = false,
 }: OverviewTabProps) {
   const { t } = useTranslation("project_detail");
   const overview = useProjectOverview(projectId, scanId);
@@ -491,6 +500,14 @@ export function OverviewTab({
         primary={primaryNotices}
         extra={extraNotices}
       />
+
+      {/* What needs a person on this project and which way it is moving,
+          as two summary boxes side by side: KEV deadlines and approvals
+          waiting, then the risk score and the critical count over the last
+          scans. The gate verdict and its reasons are the build gate box
+          below; the header meta line repeats the gate, score and approvals
+          above every tab. */}
+      {showGovernance ? <GovernanceSummary projectId={projectId} /> : null}
 
       {/* Row 1 left — Project info. Single column so it pairs with the gate
           card on the right; missing-`project` (standalone tests) keeps the

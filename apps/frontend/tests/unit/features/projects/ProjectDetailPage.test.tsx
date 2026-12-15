@@ -480,6 +480,10 @@ describe("ProjectDetailPage", () => {
       expect(screen.getByTestId("overview-tab")).toBeInTheDocument();
     });
     expect(screen.queryByTestId("snapshot-banner")).not.toBeInTheDocument();
+    // The live project carries the header meta line and, on Overview, the
+    // governance boxes (in whatever state their own request is in).
+    expect(screen.queryAllByTestId(/^project-header-meta/)).not.toHaveLength(0);
+    expect(screen.queryAllByTestId(/^governance-summary/)).not.toHaveLength(0);
   });
 
   it("shows the historical banner when ?scan= is an older snapshot", async () => {
@@ -493,6 +497,12 @@ describe("ProjectDetailPage", () => {
     expect(screen.getByTestId("snapshot-banner").textContent).toContain(
       "v1.0.0",
     );
+    // Approvals, KEV deadlines and today's gate describe the live project,
+    // so neither the header meta line nor the governance boxes appear over
+    // an old release.
+    await screen.findByTestId("overview-tab");
+    expect(screen.queryAllByTestId(/^project-header-meta/)).toHaveLength(0);
+    expect(screen.queryAllByTestId(/^governance-/)).toHaveLength(0);
   });
 
   it("'Back to latest' clears ?scan= and removes the banner", async () => {

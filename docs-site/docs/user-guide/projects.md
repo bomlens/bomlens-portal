@@ -77,7 +77,7 @@ The page renders one server page at a time. If more projects match than fit on i
 
 ### Filters from the dashboard {#queue-filters}
 
-The dashboard's **Needs attention** tiles open this list with a filter in the URL. Each one is decided on the server before the list is paged, so it covers your whole portfolio and the total matches the tile:
+The rows of the dashboard's **Needs attention** box open this list with a filter in the URL. Each one is decided on the server before the list is paged, so it covers your whole portfolio and the total matches the row's count:
 
 | URL | Keeps the projects that |
 |---|---|
@@ -183,19 +183,24 @@ Implications:
 
 For SSH deploy keys, see [Roadmap](#roadmap).
 
-## The governance band {#governance-band}
+## Project status above the tabs and on Overview {#project-status}
 
-Between the project header and the tabs sits a five-tile strip that summarises where the project stands, so reading it costs no navigation while you work inside any tab:
+Under the project name, above every tab, one meta line states where the project stands, so reading it costs no navigation while you work inside any tab:
 
-| Tile | What it says |
+- **Build gate**: what CI would decide right now, **Pass**, **Blocked** or **Never scanned**. A blocked gate is the word "Blocked" in red; nothing is filled with colour. What blocked the build is listed in the Overview tab's [build gate card](#build-gate-verdict-overview-tab).
+- **Risk score**: the Overview tab's overall score, from the same computation (the worse of the security and licence axes).
+- **Approvals waiting**: component approvals still pending or under review for this project. The number opens the approvals queue filtered to this project; a zero is plain text.
+
+The detail behind the line is on the **Overview** tab, in two summary boxes next to each other:
+
+| Box and row | What it says |
 |---|---|
-| **Risk score** | The Overview tab's overall score, from the same computation — the worse of the security and licence axes. |
-| **Build gate** | What CI would decide right now: **Pass**, **Blocked** (linking to the Vulnerabilities tab), or **Never scanned**. The tile shows the state only; what blocked the build is listed in the Overview tab's [build gate card](#build-gate-verdict-overview-tab). |
-| **KEV deadlines** | Known-exploited findings against their CISA remediation date, split into overdue and due within a week. |
-| **Approvals waiting** | Component approvals still pending or under review for this project. |
-| **Critical trend** | The critical count across the last few succeeded scans, with the change in words. Fewer than two scans draws no line — one point is not a trend. |
+| **Needs attention**, *KEV deadlines* | Known-exploited findings against their CISA remediation date; the second line splits them into overdue and due within a week. No list holds exactly these findings, so the row opens nothing. |
+| **Needs attention**, *Approvals waiting* | The same count as the meta line, with the same link. |
+| **Risk**, *Risk score* | The score, with its source (the latest successful scan). Selecting it opens the Vulnerabilities tab. |
+| **Risk**, *Open critical* | The critical count in the latest succeeded scan, its change across the last few succeeded scans and a sparkline. Fewer than two scans draws no line and no change, because one point is not a trend. Selecting it opens the Vulnerabilities tab filtered to Critical. |
 
-Every number is produced by the service that owns it elsewhere in the product, so the band cannot disagree with the tab below it. Two states are deliberately distinct: a project with **no successful scan** shows "Never scanned" rather than a passing gate, and a band that fails to load says so instead of rendering zeros — an absent answer, not a reassuring one.
+Every number is produced by the service that owns it elsewhere in the product, so this summary cannot disagree with the tab below it. Two states are deliberately distinct: a project with **no successful scan** shows "Never scanned" rather than a passing gate and no score or critical count, and a summary that fails to load says so instead of rendering zeros, which would be an absent answer read as a reassuring one. While you view an older release (a pinned snapshot), the meta line and the two boxes are hidden, because approvals and KEV deadlines describe the project as it is now.
 
 ## Risk score — two axes
 

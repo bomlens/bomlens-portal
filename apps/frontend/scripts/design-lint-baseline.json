@@ -107,9 +107,6 @@
   "src/features/projects/components/DependencyGraph.tsx": {
     "font weight other than 400 and 600": 1
   },
-  "src/features/projects/components/GovernanceBand.tsx": {
-    "font weight other than 400 and 600": 1
-  },
   "src/features/projects/components/LicenseDistributionChart.tsx": {
     "font weight other than 400 and 600": 1
   },
