@@ -34707,9 +34707,9 @@
         },
         {
           "id": "cac06d1c-e237-4012-8273-c635d5cc666d",
-          "name": "Un-waive (remove a license_exceptions entry from the team policy)",
+          "name": "Remove a license exception (a license_exceptions entry from the team policy)",
           "request": {
-            "name": "Un-waive (remove a license_exceptions entry from the team policy)",
+            "name": "Remove a license exception (a license_exceptions entry from the team policy)",
             "description": {},
             "url": {
               "path": [
@@ -35039,9 +35039,9 @@
         },
         {
           "id": "03882a7b-c4bb-44ab-acbd-1a0c6491f37d",
-          "name": "Waive a license (add a license_exceptions entry to the team policy)",
+          "name": "Add a license exception (a license_exceptions entry in the team policy)",
           "request": {
-            "name": "Waive a license (add a license_exceptions entry to the team policy)",
+            "name": "Add a license exception (a license_exceptions entry in the team policy)",
             "description": {},
             "url": {
               "path": [
@@ -68739,7 +68739,7 @@
             },
             {
               "id": "91a5c22b-53b2-4ea6-aee3-6458e7e140e9",
-              "name": "Caller may not make this transition even with agreement.",
+              "name": "Caller may not make this transition even with approval.",
               "originalRequest": {
                 "url": {
                   "path": [
@@ -68903,9 +68903,9 @@
         },
         {
           "id": "a69f6537-0e02-480f-a4f7-d53c802a12ec",
-          "name": "Agree to or refuse a request somebody else opened",
+          "name": "Approve or reject a request someone else opened",
           "request": {
-            "name": "Agree to or refuse a request somebody else opened",
+            "name": "Approve or reject a request someone else opened",
             "description": {},
             "url": {
               "path": [

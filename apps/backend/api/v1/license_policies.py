@@ -123,7 +123,7 @@ async def upsert_team_policy_endpoint(
 @router.post(
     "/teams/{team_id}/exceptions",
     response_model=LicensePolicyOut,
-    summary="Waive a license (add a license_exceptions entry to the team policy)",
+    summary="Add a license exception (a license_exceptions entry in the team policy)",
     responses={
         200: {"description": "Exception added/updated (idempotent on spdx_id+purl)."},
         403: {"description": "Caller is not a team_admin of this team."},
@@ -150,7 +150,7 @@ async def add_team_exception_endpoint(
 @router.delete(
     "/teams/{team_id}/exceptions",
     response_model=LicensePolicyOut,
-    summary="Un-waive (remove a license_exceptions entry from the team policy)",
+    summary="Remove a license exception (a license_exceptions entry from the team policy)",
     responses={
         200: {"description": "Exception removed (idempotent — no-op if absent)."},
         403: {"description": "Caller is not a team_admin of this team."},

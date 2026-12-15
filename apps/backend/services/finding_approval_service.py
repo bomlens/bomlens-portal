@@ -663,7 +663,7 @@ class _ExceptionSubject(_Subject):
         ).scalar_one_or_none()
         if requester is not None and requester == actor.id:
             raise ApprovalSelfDecision(
-                "the person who asked for this exception cannot be the one who agrees to it"
+                "the person who asked for this exception cannot be the one who approves it"
             )
 
     def check_rejectable(self, subject: Any) -> None:
@@ -1009,7 +1009,7 @@ async def decide_approval(
         )
     if row.requested_by_user_id is not None and row.requested_by_user_id == actor.id:
         raise ApprovalSelfDecision(
-            "the person who asked for this change cannot be the one who agrees to it"
+            "the person who asked for this change cannot be the one who approves it"
         )
     await subject_rules.check_decider(session, actor, scope)
 
