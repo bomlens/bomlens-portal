@@ -508,6 +508,12 @@ focus-visible:ring-offset-2
 
 표 위 한 줄입니다([원칙 12](#filter-bar-and-tables)). 검색(`search`), 화면의 드롭다운 필터(`filters`), 오른쪽에 View 메뉴와 내보내기(`exportAction`)를 둡니다. 적용된 필터(`applied`)는 아래에 지울 수 있는 칩으로 보이고, 둘 이상이면 "모두 지우기"가 붙습니다. 걸러진 것이 없으면 칩 줄은 그리지 않습니다. View 메뉴는 행 높이를 정하고, 표가 `columns`를 넘기면 열을 켜고 끕니다. 필수 열은 숨길 수 없습니다.
 
+### Counter와 건수가 붙은 필터 칩 {#counter-and-counted-filter-chips}
+
+`apps/frontend/src/components/primer/Counter.tsx` · `FilterChips.tsx`
+
+`Counter`는 숫자 카드 대신 쓰는 작고 둥근 건수입니다. 요약 문장의 낱말 옆, 칩 안, 탭 옆에 둡니다. 숫자는 `tabular-nums` 노드 하나에 따로 두고, 0은 흐리게 그립니다. `FilterChips`는 하나만 고르는 필터로, 칩마다 그 칩이 남기는 행 수가 붙습니다(BomLens의 "All 2 · Fix available 2 · No fix yet 0"). 칩을 고르면 아래 표가 걸러집니다. 고른 칩은 중립 진회색이고, 건수가 0인 칩은 흐리게 그리며 고를 수 없습니다.
+
 ### 표 밀도, 고정 영역, 행 동작 {#table-density-fixed-parts-and-row-actions}
 
 `apps/frontend/src/hooks/useTableDensity.ts` · `lib/tableDensity.ts` · `components/primer/TableFrame.tsx` · `RowActions.tsx`
@@ -534,6 +540,7 @@ BomLens 부품마다 같은 역할을 하는 Portal 부품입니다.
 | `ResultHeader.tsx` | `PageHeader` | `components/PageHeader.tsx` |
 | Components 도구 줄(검색, 필터, View, Export) | `FilterBar`, `ViewMenu` | `components/primer/FilterBar.tsx`, `components/primer/ViewMenu.tsx` |
 | `ui/filter-chip.tsx`(적용된 필터) | `AppliedFilterChips` | `components/primer/AppliedFilterChips.tsx` |
+| 건수가 붙은 Vulnerabilities 필터 줄 | `Counter`를 쓰는 `FilterChips` | `components/primer/FilterChips.tsx`, `components/primer/Counter.tsx` |
 | `lib/tableDensity.ts`, `ui/density-toggle.tsx` | `lib/tableDensity.ts`, `useTableDensity`, View 메뉴 | `hooks/useTableDensity.ts` |
 | `components-table.css`(머리글·첫 열 고정) | `.table-sticky-head`, `.table-sticky-first`, `TableFrame` | `src/index.css`, `components/primer/TableFrame.tsx` |
 | hover에 보이는 행 동작 | `RowActions` | `components/primer/RowActions.tsx` |
