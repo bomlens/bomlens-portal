@@ -200,11 +200,18 @@ class World:
     def link(
         self, snapshot: dict[Key, uuid.UUID], *, skip: Collection[Key] = ()
     ) -> dict[Key, uuid.UUID]:
-        """An identity row per pair (made once per project), and the links."""
+        """An identity row per pair (made once per project), and the links.
+
+        The scan save links its rows itself (unit 2b-02); a key in ``skip``
+        is unlinked again, the state a save whose link was deferred leaves.
+        """
         now = datetime.now(tz=UTC)
         identities: dict[Key, uuid.UUID] = {}
         for key, vid in sorted(snapshot.items()):
             if key in skip:
+                self.s.execute(
+                    sa.update(VF).where(VF.id == vid).values(security_finding_id=None)
+                )
                 continue
             cve, purl = key
             fingerprint = portal_package_fingerprint("sca", purl, cve)
