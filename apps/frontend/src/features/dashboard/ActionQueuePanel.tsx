@@ -132,12 +132,14 @@ export function ActionQueuePanel() {
   }
 
   const queue = query.data;
-  const kevTotal = queue.kev_sla.overdue + queue.kev_sla.due_soon;
+  // Exact counts, not the length of the ten-row previews below, so each
+  // number is the count of the rows its link opens.
+  const kevTotal = queue.kev_sla.project_count;
   const nothingWaiting =
     queue.pending_approvals === 0 &&
     kevTotal === 0 &&
-    queue.gate_blocked.length === 0 &&
-    queue.stale_projects.length === 0;
+    queue.gate_blocked_count === 0 &&
+    queue.stale_project_count === 0;
 
   return (
     <Card data-testid="action-queue">
@@ -166,24 +168,24 @@ export function ActionQueuePanel() {
                   })
                 : undefined
             }
-            to="/projects"
+            to="/projects?kev_due=1"
             tone={queue.kev_sla.overdue > 0 ? "danger" : "warning"}
             testId="action-queue-kev"
           />
           <QueueTile
             icon={ShieldXIcon}
             label={t("action_queue.gate_blocked")}
-            value={queue.gate_blocked.length}
-            to="/projects"
+            value={queue.gate_blocked_count}
+            to="/projects?gate=blocked"
             tone="danger"
             testId="action-queue-gate"
           />
           <QueueTile
             icon={ClockIcon}
             label={t("action_queue.stale")}
-            value={queue.stale_projects.length}
+            value={queue.stale_project_count}
             hint={t("action_queue.stale_hint")}
-            to="/projects"
+            to="/projects?stale=1"
             testId="action-queue-stale"
           />
         </div>

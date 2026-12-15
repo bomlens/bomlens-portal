@@ -43,9 +43,11 @@ function renderPanel() {
 
 const EMPTY: ActionQueue = {
   pending_approvals: 0,
-  kev_sla: { overdue: 0, due_soon: 0 },
+  kev_sla: { project_count: 0, overdue: 0, due_soon: 0 },
   gate_blocked: [],
+  gate_blocked_count: 0,
   stale_projects: [],
+  stale_project_count: 0,
 };
 
 afterEach(() => {
@@ -79,7 +81,9 @@ describe("ActionQueuePanel", () => {
   it("surfaces counts and the projects behind them", async () => {
     resolveQueue({
       pending_approvals: 3,
-      kev_sla: { overdue: 2, due_soon: 1 },
+      kev_sla: { project_count: 3, overdue: 2, due_soon: 1 },
+      gate_blocked_count: 1,
+      stale_project_count: 1,
       gate_blocked: [
         {
           project_id: "p-1",
@@ -127,6 +131,43 @@ describe("ActionQueuePanel", () => {
     expect(screen.queryByTestId("action-queue-clear")).toBeNull();
   });
 
+  it("shows each bucket's exact count, not its ten-row preview, and links to that list (DA-B)", async () => {
+    const preview = Array.from({ length: 10 }, (_, i) => ({
+      project_id: `p-${i}`,
+      project_name: `project-${i}`,
+      scan_id: `s-${i}`,
+      critical_cve_count: 1,
+      forbidden_license_count: 0,
+      epss_gate_count: 0,
+    }));
+    resolveQueue({
+      ...EMPTY,
+      // Three projects with five due findings between them: the server
+      // counts projects, the number the link opens.
+      kev_sla: { project_count: 3, overdue: 1, due_soon: 2 },
+      gate_blocked: preview,
+      gate_blocked_count: 13,
+      stale_projects: preview.map((p) => ({
+        project_id: p.project_id,
+        project_name: p.project_name,
+        last_succeeded_at: null,
+      })),
+      stale_project_count: 108,
+    } satisfies ActionQueue);
+
+    renderPanel();
+
+    const gate = await screen.findByTestId("action-queue-gate");
+    expect(gate).toHaveAttribute("data-count", "13");
+    expect(gate).toHaveAttribute("href", "/projects?gate=blocked");
+    const stale = screen.getByTestId("action-queue-stale");
+    expect(stale).toHaveAttribute("data-count", "108");
+    expect(stale).toHaveAttribute("href", "/projects?stale=1");
+    const kev = screen.getByTestId("action-queue-kev");
+    expect(kev).toHaveAttribute("data-count", "3");
+    expect(kev).toHaveAttribute("href", "/projects?kev_due=1");
+  });
+
   it("groups a large count, as the KPI cards beside it do (B4)", async () => {
     // These tiles share the KPI cards' type scale, and the approvals one is
     // the same number behind the same icon and the same link, so formatting
@@ -154,6 +195,7 @@ describe("ActionQueuePanel", () => {
           last_succeeded_at: null,
         },
       ],
+      stale_project_count: 1,
     } satisfies ActionQueue);
 
     renderPanel();

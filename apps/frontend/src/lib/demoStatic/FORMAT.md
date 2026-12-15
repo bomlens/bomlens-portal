@@ -77,6 +77,15 @@ The capture fetches it page by page with the paging rules and fixed query in
 every row. A role that is refused the list (a developer's 404 on an admin
 list) gets that refusal stored instead.
 
+A list entry can name `derived` filters, query pairs that no field of a row
+can decide (the project list's `gate=blocked`, `kev_due=1` and `stale=1`,
+which depend on the latest scan, the team's policy and the clock). For each
+one the capture pages through the list again with the fixed query plus that
+pair, and stores the ids of the rows the server returned in the full list's
+body under `static_demo_derived`, keyed by the pair. The browser narrows the
+rows to those ids. A full list without them cannot answer the filter, and a
+capture that cannot read one of them stores no full list at all.
+
 A list request with no file of its own is answered from the full list by
 the handler in `lists/` named in `lists.json`. A query the handler cannot
 answer the server's way is treated as a missing file.

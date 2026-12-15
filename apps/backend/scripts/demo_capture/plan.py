@@ -930,6 +930,17 @@ SAMPLES: Mapping[str, tuple[Sample, ...]] = {
         Sample("page=1&size=100&business_unit=nope", 0),
         Sample("include_archived=true&size=100"),
         Sample("q=feed&size=10"),
+        # The action-queue filters (lists.json `derived`). The seed blocks
+        # the two projects it gives critical CVEs. It sets no KEV due dates,
+        # and whether a project is stale depends on its scan history at
+        # capture time, so those two may be empty.
+        Sample("page=1&size=100&gate=blocked"),
+        Sample("page=1&size=100&gate=blocked&include_archived=true"),
+        Sample("page=1&size=1&gate=blocked"),
+        Sample("page=1&size=100&gate=blocked&kev_due=true", 0),
+        Sample("page=1&size=100&kev_due=1", 0),
+        Sample("page=1&size=100&stale=1", 0),
+        Sample("page=1&size=100&stale=false"),
     ),
     "scans": (
         Sample("page=1&size=20"),

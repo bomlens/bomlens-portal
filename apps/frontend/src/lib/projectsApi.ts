@@ -275,6 +275,13 @@ export interface ListProjectsParams {
   business_unit?: string;
   /** One model, or `unset` for the projects that have not said. */
   distribution_model?: string;
+  /**
+   * The action-queue buckets, decided on the server before paging: the
+   * projects the dashboard counts under each one.
+   */
+  gate?: "blocked";
+  kev_due?: boolean;
+  stale?: boolean;
   page?: number;
   size?: number;
 }
@@ -295,6 +302,9 @@ export async function listProjects(
       q: params.q,
       business_unit: params.business_unit,
       distribution_model: params.distribution_model,
+      gate: params.gate,
+      kev_due: params.kev_due,
+      stale: params.stale,
       page: params.page,
       size: params.size,
     },

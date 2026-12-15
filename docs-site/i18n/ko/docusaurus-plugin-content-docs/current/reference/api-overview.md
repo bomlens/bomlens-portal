@@ -237,7 +237,8 @@ GET    /v1/users/me/oauth-identities
 DELETE /v1/users/me/oauth-identities/{identity_id}   # last-OAuth + has-password 게이팅
                                                      # 409 → urn:trustedoss:problem:last-oauth-link
 
-GET    /v1/projects                          목록 (팀 범위)
+GET    /v1/projects                          목록 (팀 범위). ?gate=blocked, ?kev_due=1, ?stale=1 은
+                                             액션 큐 항목 하나로 거름(페이지 나누기 전)
 GET    /v1/projects/export.csv               목록과 동일한 행, 페이지 없이 전량 (D9)
 POST   /v1/projects
 GET    /v1/projects/{id}

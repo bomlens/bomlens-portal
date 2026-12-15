@@ -157,9 +157,11 @@ async def test_returns_empty_buckets_for_a_user_with_no_projects(
     assert response.status_code == 200
     body = response.json()
     assert body["pending_approvals"] == 0
-    assert body["kev_sla"] == {"overdue": 0, "due_soon": 0}
+    assert body["kev_sla"] == {"project_count": 0, "overdue": 0, "due_soon": 0}
     assert body["gate_blocked"] == []
+    assert body["gate_blocked_count"] == 0
     assert body["stale_projects"] == []
+    assert body["stale_project_count"] == 0
 
 
 async def test_a_member_never_sees_another_team_through_this_route(

@@ -59,7 +59,8 @@
         "size": "size",
         "max": 100
       },
-      "fixed": "include_archived=true"
+      "fixed": "include_archived=true",
+      "derived": ["gate=blocked", "kev_due=1", "stale=1"]
     },
     {
       "name": "scans",

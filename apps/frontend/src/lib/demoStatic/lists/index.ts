@@ -51,6 +51,11 @@ export interface ListEntry {
   source: string | null;
   paging: Record<string, unknown>;
   fixed: string;
+  /**
+   * Filters answered from id lists the capture stores with the full list
+   * (`static_demo_derived`): a bucket no row field can decide.
+   */
+  derived?: string[];
 }
 
 export const LIST_ENTRIES: readonly ListEntry[] = registry.lists as ListEntry[];

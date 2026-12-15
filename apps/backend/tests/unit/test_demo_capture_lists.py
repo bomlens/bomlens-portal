@@ -76,10 +76,14 @@ class Pager:
         else:
             start, size = 0, len(self.rows)
         page = self.rows[start : start + size]
+        total = self.total
         if params.get("filter") == "odd":
-            page = [r for r in self.rows if int(r["id"][1:]) % 2][start : start + size]
+            odd = [r for r in self.rows if int(r["id"][1:]) % 2]
+            page, total = odd[start : start + size], len(odd)
+        if "filter" in params and params["filter"] not in ("odd",):
+            return httpx.Response(422, json={"title": "bad filter"})
         return httpx.Response(
-            200, json={"items": page, "total": self.total, "summary": {"n": len(self.rows)}}
+            200, json={"items": page, "total": total, "summary": {"n": len(self.rows)}}
         )
 
 
@@ -243,6 +247,35 @@ def test_capture_lists_stores_full_lists_and_server_answers(
     assert check_sample_counts(SAMPLE_PLAN, records, entries) == []
 
 
+def test_capture_lists_stores_each_derived_filters_ids_with_the_full_list() -> None:
+    """A filter no row field decides travels as the server's own id list."""
+    server = Pager()
+    session = session_for(server)
+    entry = ListEntry("things", "/v1/things", None, PAGED.paging, derived=("filter=odd",))
+    problems: list[str] = []
+    capture_lists(session, [entry], "p", {}, PLAN, problems)
+    assert problems == []
+
+    key = canonical_request_key("GET", full_list_request("/v1/things", "p"))
+    body = session.result.files[request_key_hash(key)]["body"]
+    assert len(body["items"]) == 7
+    assert body[lists_module.DERIVED_KEY] == {"filter=odd": ["r1", "r3", "r5"]}
+    # Paged at the list's maximum like the full list, stopping at the total.
+    assert [r for r in server.requested if "filter=odd" in r] == [
+        "/v1/things?page=1&page_size=3&filter=odd",
+    ]
+
+
+def test_capture_lists_stores_no_full_list_when_a_derived_filter_fails() -> None:
+    """A partial id list would be served as complete, so nothing is stored."""
+    session = session_for(Pager())
+    entry = ListEntry("things", "/v1/things", None, PAGED.paging, derived=("filter=bogus",))
+    problems: list[str] = []
+    capture_lists(session, [entry], "p", {"things": (Sample("page=1"),)}, PLAN, problems)
+    assert problems == ["explore: /v1/things?filter=bogus answered 422"]
+    assert session.result.files == {}
+
+
 def test_capture_lists_stores_a_refused_list_and_asks_no_samples() -> None:
     server = Pager()
     server.status = 404
@@ -365,7 +398,16 @@ def test_every_list_pages_at_the_apis_own_maximum(openapi: dict[str, Any]) -> No
         for pair in filter(None, entry.fixed.split("&")):
             if pair.split("=", 1)[0] not in params:
                 wrong.append(f"{entry.name}: fixed {pair} is not a parameter")
+        for pair in entry.derived:
+            if pair.split("=", 1)[0] not in params:
+                wrong.append(f"{entry.name}: derived {pair} is not a parameter")
     assert wrong == []
+
+
+def test_the_project_list_derives_the_action_queue_filters() -> None:
+    """The three buckets the dashboard links to, and only on the project list."""
+    derived = {e.name: e.derived for e in ENTRIES if e.derived}
+    assert derived == {"projects": ("gate=blocked", "kev_due=1", "stale=1")}
 
 
 # ---------------------------------------------------------------------------

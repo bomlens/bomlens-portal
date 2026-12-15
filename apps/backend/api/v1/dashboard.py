@@ -100,8 +100,11 @@ async def get_action_queue_endpoint(
     ``evaluate_gate`` per project — see ``services.action_queue_service`` for
     why, and for the parity test that keeps the two in agreement.
 
-    Rate limited per actor. ``BUCKET_LIMIT`` caps the rows returned but not
-    the work done: the aggregates scan every open finding across the caller's
+    Each bucket returns its exact count (``gate_blocked_count``,
+    ``stale_project_count``, ``kev_sla.project_count``) beside a preview, and
+    the count is the ``total`` of ``GET /v1/projects`` with the matching
+    filter. Rate limited per actor. ``BUCKET_LIMIT`` caps the rows returned
+    but not the work done: the aggregates scan every open finding across the caller's
     accessible projects, so cost grows with portfolio size even though query
     count does not. Without a limit, one token could hold the connection pool
     on a large deployment.

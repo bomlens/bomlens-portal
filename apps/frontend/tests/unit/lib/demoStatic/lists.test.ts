@@ -35,6 +35,7 @@ import {
   listFor,
 } from "@/lib/demoStatic/lists/index";
 import { unversionedPurl } from "@/lib/demoStatic/lists/components";
+import { PROJECT_QUEUE_FILTERS } from "@/lib/demoStatic/lists/workspace";
 import {
   firstDifference,
   verifySamples,
@@ -206,6 +207,11 @@ describe("queries the engine refuses rather than answer wrongly", () => {
       "team_id with no projects",
     ],
     ["projects", "team_id=nope", "team_id"],
+    // A bundle captured before the id lists existed cannot answer these.
+    ["projects", "gate=blocked", "gate=blocked"],
+    ["projects", "stale=1", "stale=1"],
+    ["projects", "gate=passed", "gate=passed"],
+    ["projects", "kev_due=maybe", "kev_due=maybe"],
     ["approvals", "from_dt=2026-01-01T10:00", "from_dt"],
     ["approvals", "status=open", "status"],
     ["admin-audit", "action=a%25b", "action"],
@@ -373,6 +379,53 @@ describe("list answers beyond the seed's samples", () => {
     expect(ids("include_archived=true&distribution_model=saas")).toEqual(["2"]);
     expect(ids("distribution_model=unset")).toEqual(["1"]);
     expect(ids("business_unit=%20x%20")).toEqual(["1"]);
+  });
+
+  it("answers the action-queue filters from the capture's id lists", () => {
+    const row = (id: string, archived: boolean, updated: string): Row => ({
+      id,
+      name: `p${id}`,
+      slug: `p${id}`,
+      archived_at: archived ? "2026-01-05T00:00:00Z" : null,
+      distribution_model: null,
+      business_unit: null,
+      team_id: "t",
+      updated_at: updated,
+    });
+    const full: Row = {
+      items: [
+        row("1", false, "2026-01-01T00:00:00Z"),
+        row("2", false, "2026-01-02T00:00:00Z"),
+        row("3", true, "2026-01-03T00:00:00Z"),
+        row("4", false, "2026-01-04T00:00:00Z"),
+      ],
+      static_demo_derived: {
+        "gate=blocked": ["2", "3", "4"],
+        "kev_due=1": ["1", "2"],
+        "stale=1": [],
+      },
+    };
+    const page = (q: string) =>
+      answerList(entry("projects"), full, q, { userId: null }) as Row;
+    const ids = (q: string) => (page(q).items as Row[]).map((r) => r.id);
+    expect(ids("gate=blocked")).toEqual(["4", "2"]);
+    expect(page("gate=blocked").total).toBe(2);
+    expect(ids("gate=blocked&include_archived=true")).toEqual(["4", "3", "2"]);
+    expect(ids("gate=blocked&kev_due=true")).toEqual(["2"]);
+    expect(ids("kev_due=1&q=p1")).toEqual(["1"]);
+    expect(page("stale=1")).toEqual({ items: [], total: 0, page: 1, size: 20 });
+    // False is no filter, the same as leaving the parameter out.
+    expect(ids("stale=false&kev_due=0")).toEqual(ids(""));
+    // Paging runs after the filter.
+    expect(ids("gate=blocked&include_archived=true&size=1&page=2")).toEqual([
+      "3",
+    ]);
+  });
+
+  it("names the same action-queue filters as the capture registry", () => {
+    expect([...Object.values(PROJECT_QUEUE_FILTERS)].sort()).toEqual(
+      [...(entry("projects").derived ?? [])].sort(),
+    );
   });
 
   it("filters admin scans by kind and orders by start, falling back to creation", () => {

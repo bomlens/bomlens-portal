@@ -308,6 +308,80 @@ describe("ProjectListPage", () => {
     );
   });
 
+  it("sends the dashboard's queue filters from the URL to the server, before paging (DA-B)", async () => {
+    // `/projects?gate=blocked` is where the dashboard's "Builds blocked"
+    // count links. The bucket is decided on the server, so the URL value has
+    // to reach the request; filtering the one loaded page in the browser is
+    // how a count of 13 used to open a list of whatever fit on page one.
+    mockedListProjects.mockResolvedValue(listResponse([project("Alpha")]));
+    renderPage({ initialUrl: "/projects?gate=blocked&kev_due=1&stale=true" });
+    await waitFor(() => {
+      expect(screen.getAllByTestId("project-row")).toHaveLength(1);
+    });
+    expect(mockedListProjects).toHaveBeenLastCalledWith(
+      expect.objectContaining({ gate: "blocked", kev_due: true, stale: true }),
+    );
+    for (const key of ["gate", "kev_due", "stale"]) {
+      expect(
+        screen.getByTestId(`project-list-queue-filter-chip-${key}`),
+      ).toBeInTheDocument();
+    }
+
+    // Removing a chip drops that filter from the next request only.
+    await userEvent.click(
+      screen.getByTestId("project-list-queue-filter-remove-gate"),
+    );
+    await waitFor(() => {
+      expect(mockedListProjects).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          gate: undefined,
+          kev_due: true,
+          stale: true,
+        }),
+      );
+    });
+    expect(
+      screen.queryByTestId("project-list-queue-filter-chip-gate"),
+    ).toBeNull();
+
+    await userEvent.click(
+      screen.getByTestId("project-list-queue-filter-clear"),
+    );
+    await waitFor(() => {
+      expect(mockedListProjects).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          gate: undefined,
+          kev_due: undefined,
+          stale: undefined,
+        }),
+      );
+    });
+    expect(screen.queryByTestId("project-list-queue-filters")).toBeNull();
+  });
+
+  it("ignores a queue filter value it does not know", async () => {
+    mockedListProjects.mockResolvedValue(listResponse([project("Alpha")]));
+    renderPage({ initialUrl: "/projects?gate=passed&stale=0" });
+    await waitFor(() => {
+      expect(screen.getAllByTestId("project-row")).toHaveLength(1);
+    });
+    expect(mockedListProjects).toHaveBeenLastCalledWith(
+      expect.objectContaining({ gate: undefined, stale: undefined }),
+    );
+    expect(screen.queryByTestId("project-list-queue-filters")).toBeNull();
+  });
+
+  it("says a queue filter matched nothing instead of inviting a first project", async () => {
+    mockedListProjects.mockResolvedValue(listResponse([]));
+    renderPage({ initialUrl: "/projects?gate=blocked" });
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("project-list-queue-filter-empty"),
+      ).toBeInTheDocument();
+    });
+    expect(screen.queryByTestId("project-list-empty")).toBeNull();
+  });
+
   it("says so when more projects match than the page can show", async () => {
     // "No silent caps" — a list that quietly stops at the page ceiling reads
     // as "that is everything", which is exactly how the old client-side

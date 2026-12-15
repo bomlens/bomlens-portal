@@ -88,13 +88,19 @@ AUTHENTICATED_READ_MEASURED_STATEMENTS = 5
 # shape, not a single project, is the one that matters for this route.
 #
 #   summary        3 statements measured (1 project, 1 succeeded scan)
-#   action-queue  16 statements measured (5 projects, 1 policy-enabled team)
+#   action-queue  15 statements measured (5 projects, 1 policy-enabled team).
+#                 Was 16; DA-B folded the two KEV count queries into one.
+#   project list, gate=blocked
+#                 19 statements measured on the same fixture: the scoped ids,
+#                 the queue's gate computation, then the ordinary list read
+#                 and its row enrichment over the narrowed set.
 #   trends         8 statements measured (1 project, 1 succeeded scan)
 #   portfolio      8 statements measured (1 project, 1 succeeded scan)
 DASHBOARD_SUMMARY_BUDGET = 6
 DASHBOARD_ACTION_QUEUE_BUDGET = 19
 DASHBOARD_TRENDS_BUDGET = 11
 DASHBOARD_PORTFOLIO_BUDGET = 11
+PROJECT_LIST_QUEUE_FILTER_BUDGET = 22
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -418,6 +424,32 @@ async def test_dashboard_action_queue_stays_within_its_query_budget(client, coun
         f"the dashboard action queue issued {counter.count} statements over 5 "
         f"policy-enabled projects, over the budget of "
         f"{DASHBOARD_ACTION_QUEUE_BUDGET}:\n{counter.summary()}"
+    )
+
+
+async def test_project_list_queue_filters_stay_within_their_query_budget(
+    client, counting
+) -> None:
+    """``/v1/projects?gate=blocked``, the costliest action-queue filter (DA-B).
+
+    Measured on the same five-project, policy-enabled fixture as the action
+    queue, because the ``gate=blocked`` filter runs the queue's own gate
+    computation, including the per-team policy recount that used to cost a
+    query per project. The unfiltered list is the authenticated read above
+    and pays none of this: the filters only add statements when asked for.
+    """
+    user = await _seed_policy_team_with_forbidden_projects(client, project_count=5)
+    headers = _bearer_for(user)
+
+    counter = counting()
+    response = await client.get("/v1/projects?gate=blocked", headers=headers)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["total"] == 5, "fixture setup: expected all 5 projects blocked"
+    assert counter.count <= PROJECT_LIST_QUEUE_FILTER_BUDGET, (
+        f"the filtered project list issued {counter.count} statements over 5 "
+        f"policy-enabled projects, over the budget of "
+        f"{PROJECT_LIST_QUEUE_FILTER_BUDGET}:\n{counter.summary()}"
     )
 
 
