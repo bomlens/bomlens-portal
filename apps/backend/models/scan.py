@@ -1184,13 +1184,17 @@ class VulnerabilityFinding(Base):
     # Stage 2b (migration 0110): the finding layer identity row this snapshot
     # row belongs to, ``(project, gate, package fingerprint)``. NULL until the
     # ingest path or the backfill links it; an unlinked row reads as open.
-    # RESTRICT: retention skips a linked identity row (D2b-24). Triggers keep
-    # the link inside the scan's project and the gate of the scan's kind.
+    # A linked identity row cannot be deleted; the FK is checked at commit so
+    # a project's cascade delete does not depend on trigger order, and
+    # retention skips a linked identity row (D2b-24). Triggers keep the link
+    # inside the scan's project and the gate of the scan's kind.
     security_finding_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID_PK,
         ForeignKey(
             "security_findings.id",
-            ondelete="RESTRICT",
+            ondelete="NO ACTION",
+            deferrable=True,
+            initially="DEFERRED",
             name="fk_vulnerability_findings_security_finding",
         ),
         nullable=True,

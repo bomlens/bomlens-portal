@@ -397,8 +397,9 @@ def delete_old_findings(
         )
     )
     # A portal scan's snapshot row links its identity row (stage 2b, D2b-24).
-    # RESTRICT, and such a row has no observation here and often no status,
-    # so without this the batch would fail. It goes once its scans do.
+    # The FK refuses the delete at commit, and such a row has no observation
+    # here and often no status, so without this the batch would fail. It
+    # goes once its scans do.
     linked_by_scan = exists(
         select(VulnerabilityFinding.id).where(
             VulnerabilityFinding.security_finding_id == finding.id

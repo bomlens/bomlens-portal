@@ -29,6 +29,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import threading
 import uuid
 from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime
@@ -262,15 +263,18 @@ def test_delete_rules_of_the_new_foreign_keys(sync_session: Session) -> None:
     rules: dict[str, Any] = dict(
         sync_session.execute(
             sa.text(
-                "SELECT conname, confdeltype::text FROM pg_constraint WHERE conname IN "
+                "SELECT conname, (confdeltype::text, condeferrable, condeferred) "
+                "FROM pg_constraint WHERE conname IN "
                 "('fk_vulnerability_findings_security_finding', "
                 "'fk_security_findings_portal_last_seen_scan')"
             )
         ).all()
     )
-    assert rules == {
-        "fk_vulnerability_findings_security_finding": "r",
-        "fk_security_findings_portal_last_seen_scan": "n",
+    # NO ACTION checked at commit: a cascade delete of a project does not
+    # depend on the order of the RI triggers; SET NULL clears only the scan.
+    assert {k: tuple(v.strip("()").split(",")) for k, v in rules.items()} == {
+        "fk_vulnerability_findings_security_finding": ("a", "t", "t"),
+        "fk_security_findings_portal_last_seen_scan": ("n", "f", "f"),
     }
 
 
@@ -639,11 +643,19 @@ def test_a_linked_finding_cannot_be_deleted_alone(world: World) -> None:
     finding = world.finding()
     world.snapshot(world.scan(), security_finding_id=finding)
     world.s.commit()
-    _violates(
-        world,
-        "fk_vulnerability_findings_security_finding",
-        lambda: world.s.execute(sa.delete(SecurityFinding).where(SecurityFinding.id == finding)),
-    )
+
+    def delete_alone() -> None:
+        world.s.execute(sa.delete(SecurityFinding).where(SecurityFinding.id == finding))
+        world.s.commit()  # the FK is deferred to the commit
+
+    _violates(world, "fk_vulnerability_findings_security_finding", delete_alone)
+
+
+def test_a_link_to_a_missing_finding_is_refused_at_once(world: World) -> None:
+    """The deferred FK would only object at commit; the scope trigger raises
+    in the statement when it cannot see the identity row."""
+    scan = world.scan()
+    _violates(world, LINK, lambda: world.snapshot(scan, security_finding_id=uuid.uuid4()))
 
 
 def test_deleting_the_scan_frees_the_finding(world: World) -> None:
@@ -683,6 +695,25 @@ def _linked_project(world: World) -> tuple[uuid.UUID, uuid.UUID]:
 def test_deleting_a_project_removes_linked_rows(world: World) -> None:
     finding, snapshot = _linked_project(world)
     world.s.execute(sa.delete(Project).where(Project.id == world.project.id))
+    world.s.commit()
+    assert world.s.get(SecurityFinding, finding) is None
+    assert world.s.get(VulnerabilityFinding, snapshot) is None
+
+
+@pytest.mark.parametrize("first", ["findings", "scans"])
+def test_deleting_both_sides_succeeds_in_either_order(world: World, first: str) -> None:
+    """What a cascade does, in both orders the RI triggers could fire in:
+    the identity rows before their snapshot rows, or after. Checked at
+    commit, both succeed."""
+    finding, snapshot = _linked_project(world)
+    findings = sa.delete(SecurityFinding).where(SecurityFinding.project_id == world.project.id)
+    scans = sa.text("DELETE FROM scans WHERE project_id = :p")
+    if first == "findings":
+        world.s.execute(findings)
+        world.s.execute(scans, {"p": world.project.id})
+    else:
+        world.s.execute(scans, {"p": world.project.id})
+        world.s.execute(findings)
     world.s.commit()
     assert world.s.get(SecurityFinding, finding) is None
     assert world.s.get(VulnerabilityFinding, snapshot) is None
@@ -1065,3 +1096,165 @@ def test_an_empty_database_upgrades_to_head(
             ).scalars()
         )
     assert len(functions) == 6
+
+
+# ---------------------------------------------------------------------------
+# Concurrency: a link and a move of the other side (READ COMMITTED)
+# ---------------------------------------------------------------------------
+
+
+class _Blocked:
+    """Runs ``work`` on its own connection in a thread; reports whether it is
+    still waiting and what it raised."""
+
+    def __init__(self, engine: sa.Engine, work: Callable[[sa.Connection], object]) -> None:
+        self.error: BaseException | None = None
+
+        def run() -> None:
+            try:
+                with engine.begin() as conn:
+                    conn.execute(sa.text("SET LOCAL lock_timeout = '20s'"))
+                    work(conn)
+            except BaseException as exc:  # noqa: BLE001 - reported to the test
+                self.error = exc
+
+        self.thread = threading.Thread(target=run, daemon=True)
+        self.thread.start()
+
+    def waiting(self) -> bool:
+        self.thread.join(timeout=1.5)
+        return self.thread.is_alive()
+
+    def finish(self) -> BaseException | None:
+        self.thread.join(timeout=30)
+        assert not self.thread.is_alive()
+        return self.error
+
+
+@pytest.fixture
+def engine() -> Iterator[sa.Engine]:
+    from core.config import database_url_sync
+
+    e = sa.create_engine(database_url_sync())
+    yield e
+    e.dispose()
+
+
+def _constraint_of(error: BaseException | None) -> str | None:
+    orig = getattr(error, "orig", None)
+    return getattr(getattr(orig, "diag", None), "constraint_name", None)
+
+
+def _link_sql(
+    world: World, scan: uuid.UUID, finding: uuid.UUID
+) -> Callable[[sa.Connection], object]:
+    """Insert a snapshot row of ``scan`` linked to ``finding`` (parents made
+    and committed beforehand)."""
+    probe = world.snapshot(scan)
+    row = world.s.execute(
+        sa.select(VulnerabilityFinding.component_version_id, VulnerabilityFinding.vulnerability_id)
+        .where(VulnerabilityFinding.id == probe)
+    ).one()
+    world.s.execute(sa.delete(VulnerabilityFinding).where(VulnerabilityFinding.id == probe))
+    world.s.commit()
+
+    def link(conn: sa.Connection) -> None:
+        conn.execute(
+            sa.text(
+                "INSERT INTO vulnerability_findings "
+                "(scan_id, component_version_id, vulnerability_id, security_finding_id) "
+                "VALUES (:s, :c, :v, :f)"
+            ),
+            {"s": scan, "c": row[0], "v": row[1], "f": finding},
+        )
+
+    return link
+
+
+@pytest.mark.parametrize(
+    "move",
+    [
+        "UPDATE scans SET project_id = :other WHERE id = :scan",
+        "UPDATE scans SET kind = 'container' WHERE id = :scan",
+        "UPDATE security_findings SET project_id = :other WHERE id = :finding",
+    ],
+    ids=["scan-project", "scan-kind", "finding-project"],
+)
+def test_a_link_waits_for_an_uncommitted_move_and_sees_it(
+    world: World, engine: sa.Engine, move: str
+) -> None:
+    """Session 1 moves the scan or the identity row and has not committed;
+    session 2 links. Without ``FOR SHARE`` the link reads the old committed
+    row, passes, and both commit into a cross-project link."""
+    scan, finding = world.scan(), world.finding()
+    world.s.commit()
+    link = _link_sql(world, scan, finding)
+    params = {"other": world.other_project.id, "scan": scan, "finding": finding}
+    with engine.connect() as mover:
+        tx = mover.begin()
+        mover.execute(sa.text(move), params)
+        linker = _Blocked(engine, link)
+        assert linker.waiting(), "the link did not wait for the move"
+        tx.commit()
+    assert _constraint_of(linker.finish()) == LINK
+    linked = world.s.execute(
+        sa.select(sa.func.count()).where(VulnerabilityFinding.security_finding_id == finding)
+    ).scalar_one()
+    assert linked == 0
+
+
+@pytest.mark.parametrize(
+    "move",
+    [
+        "UPDATE scans SET project_id = :other WHERE id = :scan",
+        "UPDATE security_findings SET project_id = :other WHERE id = :finding",
+    ],
+    ids=["scan-project", "finding-project"],
+)
+def test_a_move_waits_for_an_uncommitted_link_and_sees_it(
+    world: World, engine: sa.Engine, move: str
+) -> None:
+    """Session 1 links and has not committed; session 2 moves the other
+    side. Without ``FOR SHARE`` the move does not wait, its check cannot see
+    the uncommitted link, and both commit."""
+    scan, finding = world.scan(), world.finding()
+    world.s.commit()
+    link = _link_sql(world, scan, finding)
+    params = {"other": world.other_project.id, "scan": scan, "finding": finding}
+    with engine.connect() as linker_conn:
+        tx = linker_conn.begin()
+        link(linker_conn)
+        mover = _Blocked(engine, lambda conn: conn.execute(sa.text(move), params))
+        assert mover.waiting(), "the move did not wait for the link"
+        tx.commit()
+    assert _constraint_of(mover.finish()) == LINK
+    project = world.s.execute(
+        sa.text("SELECT project_id FROM scans WHERE id = :s"), {"s": scan}
+    ).scalar_one()
+    assert project == world.project.id
+
+
+def test_a_portal_observation_waits_for_an_uncommitted_scan_move(
+    world: World, engine: sa.Engine
+) -> None:
+    scan, finding = world.scan(), world.finding()
+    world.s.commit()
+    with engine.connect() as mover:
+        tx = mover.begin()
+        mover.execute(
+            sa.text("UPDATE scans SET project_id = :o WHERE id = :s"),
+            {"o": world.other_project.id, "s": scan},
+        )
+        observer = _Blocked(
+            engine,
+            lambda conn: conn.execute(
+                sa.text(
+                    "UPDATE security_findings SET portal_last_seen_at = now(), "
+                    "portal_last_seen_scan_id = :s WHERE id = :f"
+                ),
+                {"s": scan, "f": finding},
+            ),
+        )
+        assert observer.waiting(), "the observation did not wait for the move"
+        tx.commit()
+    assert _constraint_of(observer.finish()) == PORTAL

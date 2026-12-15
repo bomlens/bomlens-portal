@@ -530,7 +530,7 @@ def linked_by_scan(c: Ctx, finding_id: uuid.UUID) -> uuid.UUID:
 
 
 def test_a_finding_a_scan_links_stays_and_the_batch_does_not_fail(ctx: Ctx) -> None:
-    """Without the guard the RESTRICT FK fails the whole batch, and the
+    """Without the guard the FK fails the whole batch at commit, and the
     unlinked control row of the same shape is not removed either."""
     kept = package_finding(ctx)
     control = package_finding(ctx)
@@ -547,7 +547,17 @@ def test_the_scan_link_guard_skips_without_relying_on_the_fk(ctx: Ctx) -> None:
     kept = package_finding(ctx)
     control = package_finding(ctx)
     linked_by_scan(ctx, kept)
-    assert fk_refuses_delete(SecurityFinding, kept) == "fk_vulnerability_findings_security_finding"
+    # The FK is deferred to the commit; checking it at once shows it would
+    # refuse a plain delete.
+    with sync_session_scope() as session:
+        session.execute(sa.delete(SecurityFinding).where(SecurityFinding.id == kept))
+        with pytest.raises(IntegrityError) as refused:
+            session.execute(
+                sa.text("SET CONSTRAINTS fk_vulnerability_findings_security_finding IMMEDIATE")
+            )
+        session.rollback()
+    constraint = getattr(getattr(refused.value.orig, "diag", None), "constraint_name", None)
+    assert constraint == "fk_vulnerability_findings_security_finding"
     with sync_session_scope() as session:
         now = session.execute(sa.select(sa.func.now())).scalar_one()
         removed = retention.delete_old_findings(session, ctx.project_id, "sca", now)

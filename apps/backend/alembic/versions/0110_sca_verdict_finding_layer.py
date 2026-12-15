@@ -27,13 +27,15 @@ What:
     ``resolved_at`` is NULL. The stage 2a gates never hold ``suppressed``, so
     for them the index means what it meant.
   - ``vulnerability_findings.security_finding_id``: the identity row a scan
-    snapshot row belongs to. Nullable, ``ON DELETE RESTRICT``, a partial
-    index. Triggers keep the link inside one project and the gate of the
-    scan's kind (source and sbom scans link ``sca``, container scans
-    ``container``), on every path that could move either side: linking,
-    re-pointing a row to another scan, moving the identity row, changing the
-    scan's project or kind. The portal observation scan is held to the same
-    rule.
+    snapshot row belongs to. Nullable, ``ON DELETE NO ACTION DEFERRABLE
+    INITIALLY DEFERRED`` (checked at commit), a partial index. Triggers keep
+    the link inside one project and the gate of the scan's kind (source and
+    sbom scans link ``sca``, container scans ``container``), on every path
+    that could move either side: linking, re-pointing a row to another scan,
+    moving the identity row, changing the scan's project or kind. The portal
+    observation scan is held to the same rule. Each check locks the row it
+    reads on the other side (``FOR SHARE``), so a concurrent move of that row
+    either waits for the link or sees it.
   - ``security_check_judgment_states.sca_verdict_cutover_at``: when the pair
     moved its verdict to the finding layer. Package gates only.
   - ``security_check_type_of_scan_kind(text)``: the scan kind to gate mapping
@@ -56,11 +58,19 @@ Notes:
     default makes ``ADD COLUMN ... NOT NULL`` a catalog-only change on
     PostgreSQL 11 and later: existing rows read ``{sarif}`` without a rewrite,
     which is true of them, since only the SARIF ingest has written the table.
-  - CHECKs and FKs on ``security_findings`` and ``vulnerability_findings`` are
-    added ``NOT VALID`` and validated in a second statement, so the scan of
-    existing rows runs under ``SHARE UPDATE EXCLUSIVE``. Every existing row
-    passes: the new columns are NULL or the default, and the widened
-    resolution context CHECK accepts every value the old one did.
+  - Locks. The revision runs in one transaction and ``ADD COLUMN`` takes
+    ``ACCESS EXCLUSIVE`` on ``security_findings``, ``vulnerability_findings``
+    and ``security_check_judgment_states``; the FK to ``scans`` and the
+    trigger on it take ``SHARE ROW EXCLUSIVE`` on ``scans``. These locks are
+    held to the end, so the ``VALIDATE`` steps below also run under them:
+    splitting ``NOT VALID`` from ``VALIDATE`` keeps the old rows' check a
+    plain scan, not a shorter lock. Writes to these tables wait for the
+    upgrade. ``lock_timeout`` is set to 10 seconds first, so an upgrade that
+    meets a running worker fails fast and can be retried with the workers
+    stopped, instead of queueing behind it and blocking everything after.
+  - Every existing row passes the new constraints: the new columns are NULL
+    or the default, and the widened resolution context CHECK accepts every
+    value the old one did.
   - The two indexes are built in the transaction, as earlier index revisions
     were. ``ix_vuln_findings_security_finding_id`` is partial on a column
     that is NULL everywhere, so the build reads the table once and writes
@@ -69,13 +79,17 @@ Notes:
     ``ix_security_findings_open_due`` is dropped and created in the same
     transaction.
   - Retention: ``delete_old_findings`` skips identity rows a snapshot row
-    links to (D2b-24); without it the RESTRICT FK would fail the batch.
+    links to (D2b-24); without it the FK would fail the batch's commit.
     ``services.security_check_retention.RESTRICT_FOREIGN_KEYS`` lists the new
     FK and a test compares that list with ``pg_constraint``.
-  - Deleting a project or an organization still removes everything: the
-    snapshot rows go with their scans and the identity rows with the project
-    in the same statement (pinned by
-    ``tests/integration/test_sca_verdict_schema.py``).
+  - Why deferred rather than ``RESTRICT``: deleting a project or an
+    organization removes the snapshot rows (through ``scans``) and the
+    identity rows (directly) by cascades of one statement. A ``RESTRICT``
+    check runs when its identity row goes, so whether it found the snapshot
+    rows already gone would depend on the order in which PostgreSQL fires
+    the cascade triggers. Checked at commit, the delete succeeds whatever
+    that order, and a delete of a linked identity row alone still fails
+    (pinned by ``tests/integration/test_sca_verdict_schema.py``).
   - SQL is written out as literals: the SAST gate refuses formatted SQL in
     migrations. The vocabularies below are frozen with this revision; the
     same values live in ``models.security_finding_vocab`` and contract tests
@@ -212,13 +226,14 @@ _OPEN_DUE_INDEX = (
 _SNAPSHOT_LINK_FK = (
     "ALTER TABLE vulnerability_findings ADD CONSTRAINT "
     "fk_vulnerability_findings_security_finding FOREIGN KEY (security_finding_id) "
-    "REFERENCES security_findings (id) ON DELETE RESTRICT NOT VALID"
+    "REFERENCES security_findings (id) ON DELETE NO ACTION "
+    "DEFERRABLE INITIALLY DEFERRED NOT VALID"
 )
 _SNAPSHOT_LINK_VALIDATE = (
     "ALTER TABLE vulnerability_findings VALIDATE CONSTRAINT "
     "fk_vulnerability_findings_security_finding"
 )
-# Serves the RESTRICT check and "the snapshot rows of an identity".
+# Serves the FK check and "the snapshot rows of an identity".
 _SNAPSHOT_LINK_INDEX = (
     "CREATE INDEX ix_vuln_findings_security_finding_id ON vulnerability_findings "
     "(security_finding_id) WHERE security_finding_id IS NOT NULL"
@@ -269,15 +284,27 @@ DECLARE
   scan_kind text;
   f record;
 BEGIN
+  -- FOR SHARE: a concurrent move of either row waits for this link to
+  -- commit (and then sees it), or this read waits for the move and reads
+  -- the moved row.
   SELECT x.project_id, x.check_type INTO f
     FROM public.security_findings x
-   WHERE x.id = NEW.security_finding_id;
+   WHERE x.id = NEW.security_finding_id
+     FOR SHARE;
   IF NOT FOUND THEN
-    RETURN NULL;  -- the FK reports a missing row
+    RAISE EXCEPTION 'a scan finding links to a finding that does not exist'
+      USING ERRCODE = 'check_violation', TABLE = 'vulnerability_findings',
+            CONSTRAINT = 'trg_vulnerability_findings_security_finding_scope';
   END IF;
   SELECT s.project_id, s.kind::text INTO scan_project, scan_kind
     FROM public.scans s
-   WHERE s.id = NEW.scan_id;
+   WHERE s.id = NEW.scan_id
+     FOR SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'a scan finding belongs to a scan that does not exist'
+      USING ERRCODE = 'check_violation', TABLE = 'vulnerability_findings',
+            CONSTRAINT = 'trg_vulnerability_findings_security_finding_scope';
+  END IF;
   IF scan_project IS DISTINCT FROM f.project_id
      OR public.security_check_type_of_scan_kind(scan_kind) IS DISTINCT FROM f.check_type THEN
     RAISE EXCEPTION 'a scan finding links only to a finding of its project and gate'
@@ -311,9 +338,12 @@ DECLARE
 BEGIN
   SELECT s.project_id, s.kind::text INTO scan_project, scan_kind
     FROM public.scans s
-   WHERE s.id = NEW.portal_last_seen_scan_id;
+   WHERE s.id = NEW.portal_last_seen_scan_id
+     FOR SHARE;
   IF NOT FOUND THEN
-    RETURN NULL;  -- the FK reports a missing row
+    RAISE EXCEPTION 'the portal observation scan does not exist'
+      USING ERRCODE = 'check_violation', TABLE = 'security_findings',
+            CONSTRAINT = 'trg_security_findings_portal_scan_scope';
   END IF;
   IF scan_project <> NEW.project_id
      OR public.security_check_type_of_scan_kind(scan_kind) IS DISTINCT FROM NEW.check_type THEN
@@ -528,6 +558,8 @@ def _cutover_state() -> None:
 
 
 def upgrade() -> None:
+    # Fail fast rather than queue behind a running worker (see Notes).
+    op.execute("SET LOCAL lock_timeout = '10s'")
     _expand_findings()
     _link_snapshots()
     _cutover_state()
@@ -537,6 +569,8 @@ def upgrade() -> None:
     op.execute(_LINKED_FINDING_SCOPE)
     op.execute(_LINKED_SCAN_SCOPE)
     op.execute(_CUTOVER_WRITE_BAN_FUNCTION)
+    # Later revisions in the same run keep the server's setting.
+    op.execute("RESET lock_timeout")
 
 
 def downgrade() -> None:
