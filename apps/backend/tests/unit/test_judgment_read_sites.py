@@ -1165,15 +1165,46 @@ def test_each_site_names_its_unit_and_read_modes() -> None:
         assert len(modes) == len(set(modes)), module
 
 
+def moved_site_modes() -> dict[str, frozenset[str]]:
+    """The read modes of each module that calls the accessor's view and is no
+    longer on the direct-read list: a site its unit has moved. A call whose
+    mode cannot be resolved adds nothing here; the view-call check fails on
+    it instead."""
+    listed = set(load_sites())
+    moved: dict[str, set[str]] = {}
+    for use in scan_view_uses():
+        if use.module not in listed:
+            modes = moved.setdefault(use.module, set())
+            if use.mode is not None:
+                modes.add(use.mode)
+    return {module: frozenset(modes) for module, modes in moved.items()}
+
+
 def test_read_modes_match_the_accessor_table() -> None:
     """Plan 4.0: which site reads in which mode is fixed in the accessor and
-    checked here, so a site cannot move to the other mode in one place only."""
+    checked here, so a site cannot move to the other mode in one place only.
+
+    A site still on the list records its modes there. A site that moved (it
+    reads through the view and has left the list, as the 2b units remove
+    their entries) is held by the modes of its view calls instead, so its row
+    in the table can neither outlive the calls nor name a mode they do not
+    use."""
     recorded = {
         module: frozenset(typing.cast(list[str], entry["read_modes"]))
         for module, entry in load_sites().items()
         if entry["read_modes"]
     }
-    assert recorded == SITE_READ_MODES
+    assert {**moved_site_modes(), **recorded} == SITE_READ_MODES
+
+
+def test_a_moved_site_is_held_by_its_view_calls() -> None:
+    """The units that moved their sites (2b-07: the SBOM and VEX exports)
+    are off the direct-read list and read ``scan_pinned`` through the view."""
+    listed = set(load_sites())
+    moved = moved_site_modes()
+    for module in ("services/sbom_export.py", "services/vex_export.py"):
+        assert module not in listed, module
+        assert moved.get(module) == frozenset({"scan_pinned"}), module
 
 
 def test_the_accessor_is_a_listed_reader() -> None:

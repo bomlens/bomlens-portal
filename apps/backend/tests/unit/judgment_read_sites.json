@@ -113,17 +113,6 @@
       ]
     },
     {
-      "module": "services/sbom_export.py",
-      "reason": "CycloneDX export writes status and justification into the vulnerability analysis.",
-      "reads_security_findings_in_2b": true,
-      "pr_gate_path": false,
-      "reads_active_exception_id": false,
-      "unit": "2b-07",
-      "read_modes": [
-        "scan_pinned"
-      ]
-    },
-    {
       "module": "services/sca_verdict.py",
       "reason": "The verdict accessor: reads the snapshot columns of a pair not cut over, the identity row of one that is.",
       "reads_security_findings_in_2b": true,
@@ -186,17 +175,6 @@
       "unit": "2b-05b",
       "read_modes": [
         "current"
-      ]
-    },
-    {
-      "module": "services/vex_export.py",
-      "reason": "VEX export writes status and justification per statement.",
-      "reads_security_findings_in_2b": true,
-      "pr_gate_path": false,
-      "reads_active_exception_id": false,
-      "unit": "2b-07",
-      "read_modes": [
-        "scan_pinned"
       ]
     },
     {

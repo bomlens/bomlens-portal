@@ -135,6 +135,7 @@ from services.sbom_document_metadata import (
 )
 from services.sbom_document_metadata import UNKNOWN_VERSION as _UNESTABLISHED_VERSION
 from services.sbom_document_metadata import tool_version as _tool_version
+from services.sca_verdict import verdict_view
 from services.scan_resolution import resolve_snapshot_scan_id
 from services.vex_export import CYCLONEDX_STATE_MAP
 
@@ -387,18 +388,25 @@ async def _load_scan_vulnerabilities(
     point at the component's ``bom-ref`` within the same document. Deterministic
     order — CVE external id, then purl, then finding id — keeps the export
     byte-stable (BUG-006).
+
+    The verdict is read through the verdict accessor in ``scan_pinned`` mode,
+    as the VEX exporter does (stage 2b, unit 2b-07): an SBOM of a past release
+    scan keeps that scan's open findings open after the default branch moved
+    on, and shows a person's verdict, never the automatic resolution.
     """
+    verdict = verdict_view("scan_pinned")
     stmt = (
         select(
             VulnerabilityFinding.id.label("finding_id"),
-            VulnerabilityFinding.status.label("status"),
-            VulnerabilityFinding.analysis_justification.label("justification"),
+            verdict.c.status.label("status"),
+            verdict.c.analysis_justification.label("justification"),
             VulnerabilityFinding.component_version_id.label("component_version_id"),
             Vulnerability.external_id.label("cve_id"),
             Vulnerability.source.label("source"),
             ComponentVersion.purl_with_version.label("purl"),
         )
         .select_from(VulnerabilityFinding)
+        .join(verdict, verdict.c.vulnerability_finding_id == VulnerabilityFinding.id)
         .join(Vulnerability, Vulnerability.id == VulnerabilityFinding.vulnerability_id)
         .join(
             ComponentVersion,

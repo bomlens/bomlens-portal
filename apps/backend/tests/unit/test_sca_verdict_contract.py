@@ -110,7 +110,10 @@ def test_site_table_names_the_json_sites() -> None:
         (BACKEND / "tests" / "unit" / "judgment_read_sites.json").read_text(encoding="utf-8")
     )
     listed = {entry["module"] for entry in sites["sites"]}
-    assert set(sca_verdict.SITE_READ_MODES) <= listed
+    # A site its unit moved has left the list and calls the view instead.
+    from tests.unit.test_judgment_read_sites import moved_site_modes
+
+    assert set(sca_verdict.SITE_READ_MODES) <= listed | set(moved_site_modes())
 
 
 # ---------------------------------------------------------------------------
