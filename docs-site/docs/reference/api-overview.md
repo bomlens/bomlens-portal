@@ -242,7 +242,8 @@ GET    /v1/users/me/oauth-identities
 DELETE /v1/users/me/oauth-identities/{identity_id}   # gates last-OAuth + has-password
                                                      # 409 → urn:trustedoss:problem:last-oauth-link
 
-GET    /v1/projects                          list (team-scoped)
+GET    /v1/projects                          list (team-scoped); ?gate=blocked, ?kev_due=1, ?stale=1
+                                             keep one action-queue bucket, before paging
 GET    /v1/projects/export.csv               same rows as the list, unpaginated (D9)
 POST   /v1/projects
 GET    /v1/projects/{id}

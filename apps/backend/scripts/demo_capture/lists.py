@@ -31,6 +31,9 @@ from scripts.demo_capture.plan import Capture, Sample, clean_body
 
 REGISTRY_PATH = Path(__file__).resolve().parents[4] / "apps/frontend/src/lib/demoStatic/lists.json"
 
+# Where a full list keeps the server's ids for each ``derived`` filter.
+DERIVED_KEY = "static_demo_derived"
+
 # A server that keeps returning rows would otherwise page forever.
 _MAX_PAGES = 1000
 
@@ -44,6 +47,10 @@ class ListEntry:
     source: str | None
     paging: Mapping[str, Any]
     fixed: str = ""
+    # Filters no row field can decide (the project list's action-queue
+    # buckets). For each, the capture stores the ids the server returns under
+    # ``DERIVED_KEY`` in the full list, and the browser filters by them.
+    derived: tuple[str, ...] = ()
 
 
 def load_registry(path: Path = REGISTRY_PATH) -> tuple[str, tuple[ListEntry, ...]]:
@@ -56,6 +63,7 @@ def load_registry(path: Path = REGISTRY_PATH) -> tuple[str, tuple[ListEntry, ...
             source=item.get("source"),
             paging=item["paging"],
             fixed=item.get("fixed", ""),
+            derived=tuple(item.get("derived", ())),
         )
         for item in data["lists"]
     )
@@ -158,6 +166,39 @@ def fetch_full_list(
     return first[0], full
 
 
+def fetch_derived_ids(
+    get: Callable[[str], tuple[str, Response]],
+    entry: ListEntry,
+    path: str,
+    problems: list[str],
+    role: str,
+) -> dict[str, list[str]] | None:
+    """``{filter: ids}``: each ``derived`` filter's rows, paged like the full list.
+
+    Fetched with the entry's fixed query, so each id list is the filter over
+    the same rows the full list holds; the browser intersects it with
+    whatever other filters a request adds. ``None`` when any filter's list
+    could not be read (the problem is in *problems*), so a bundle never
+    holds a partial answer the browser would serve as complete.
+    """
+    found: dict[str, list[str]] = {}
+    for derived in entry.derived:
+        narrowed = ListEntry(
+            name=entry.name,
+            path=entry.path,
+            source=entry.source,
+            paging=entry.paging,
+            fixed=_join(entry.fixed, derived),
+        )
+        response, body = fetch_full_list(get, narrowed, path, problems, role)
+        if response.status_code != 200 or body is None:
+            problems.append(f"{role}: {path}?{derived} answered {response.status_code}")
+            return None
+        rows = items_of(body, entry.paging) or []
+        found[derived] = sorted(str(row["id"]) for row in rows)
+    return found
+
+
 def capture_lists(
     session: RoleSession,
     entries: Sequence[ListEntry],
@@ -202,7 +243,13 @@ def capture_lists(
                 continue
             else:
                 stored = stored_response(response, capture.blanked)
-                stored["body"] = clean_body(full, capture.blanked)
+                body = clean_body(full, capture.blanked)
+                if entry.derived:
+                    derived = fetch_derived_ids(session.get, entry, path, problems, role)
+                    if derived is None or not isinstance(body, dict):
+                        continue
+                    body[DERIVED_KEY] = derived
+                stored["body"] = body
             name = request_key_hash(key)
             session.result.files[name] = stored
             session.result.keys[name] = key

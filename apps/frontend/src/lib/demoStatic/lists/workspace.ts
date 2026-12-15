@@ -45,6 +45,29 @@ function uuidParam(query: Query, key: string): string | undefined {
   return raw.toLowerCase();
 }
 
+/**
+ * The ids the server returned for one action-queue filter, as the capture
+ * stored them next to the full list (`static_demo_derived`, FORMAT.md). The
+ * bucket is decided from the latest succeeded scan, the team's licence policy
+ * and the clock, none of which a project row carries, so the browser reads
+ * the server's answer instead of recomputing it. A bundle without it cannot
+ * answer the filter.
+ */
+function derivedIds(full: Row, filter: string): Set<string> {
+  const derived = full.static_demo_derived as
+    Record<string, unknown> | undefined;
+  const ids = derived?.[filter];
+  if (!Array.isArray(ids)) throw new Unsupported(filter);
+  return new Set(ids as string[]);
+}
+
+/** The action-queue filters of `GET /v1/projects` and their stored id lists. */
+export const PROJECT_QUEUE_FILTERS = {
+  gate: "gate=blocked",
+  kev_due: "kev_due=1",
+  stale: "stale=1",
+} as const;
+
 function projects(full: Row, query: Query): Row {
   onlyParams(query, [
     "team_id",
@@ -52,6 +75,9 @@ function projects(full: Row, query: Query): Row {
     "q",
     "business_unit",
     "distribution_model",
+    "gate",
+    "kev_due",
+    "stale",
     "page",
     "size",
   ]);
@@ -67,6 +93,9 @@ function projects(full: Row, query: Query): Row {
   const model = query.get("distribution_model");
   if (model !== undefined && model.length > 32)
     throw new Unsupported("distribution_model");
+  const gate = enumParam(query, "gate", ["blocked"] as const);
+  const kevDue = boolParam(query, "kev_due") ?? false;
+  const stale = boolParam(query, "stale") ?? false;
 
   let rows = (full.items as Row[]) ?? [];
   if (teamId !== undefined) {
@@ -84,6 +113,16 @@ function projects(full: Row, query: Query): Row {
         ? r.distribution_model == null
         : r.distribution_model === value,
     );
+  }
+  // Each set holds the bucket over every project the role can see, archived
+  // ones included, so it narrows whatever the filters above left.
+  const buckets: string[] = [];
+  if (gate === "blocked") buckets.push(PROJECT_QUEUE_FILTERS.gate);
+  if (kevDue) buckets.push(PROJECT_QUEUE_FILTERS.kev_due);
+  if (stale) buckets.push(PROJECT_QUEUE_FILTERS.stale);
+  for (const filter of buckets) {
+    const ids = derivedIds(full, filter);
+    rows = rows.filter((r) => ids.has(r.id as string));
   }
   const term = q?.trim();
   if (term) {

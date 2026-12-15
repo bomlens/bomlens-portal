@@ -13,6 +13,7 @@ import { Virtuoso } from "react-virtuoso";
 
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
+import { AppliedFilterChips } from "@/components/primer/AppliedFilterChips";
 import { Button } from "@/components/primer/Button";
 import { Notice } from "@/components/primer/Notice";
 import { PrimerDialog } from "@/components/primer/PrimerDialog";
@@ -193,6 +194,30 @@ function parseTeamParam(v: string | null): string | null {
   return v && v.trim() ? v : null;
 }
 
+/**
+ * The action-queue filters the dashboard links to (`?gate=blocked`,
+ * `?kev_due=1`, `?stale=1`). Unlike the filters above they run on the
+ * SERVER, before paging: the bucket is decided from the latest scan and the
+ * team's policy, which no row carries, and the dashboard's count is the
+ * server's `total`. Any other value reads as "no filter".
+ */
+type QueueFilterKey = "gate" | "kev_due" | "stale";
+const QUEUE_FILTER_KEYS: readonly QueueFilterKey[] = [
+  "gate",
+  "kev_due",
+  "stale",
+];
+
+function parseQueueFilters(params: URLSearchParams): Set<QueueFilterKey> {
+  const on = new Set<QueueFilterKey>();
+  if (params.get("gate") === "blocked") on.add("gate");
+  for (const key of ["kev_due", "stale"] as const) {
+    const v = params.get(key);
+    if (v === "1" || v === "true") on.add(key);
+  }
+  return on;
+}
+
 export function ProjectListPage() {
   const { t } = useTranslation("projects");
   // v2.1 B5: in the read-only live demo, write actions (trigger scan, create
@@ -252,6 +277,16 @@ export function ProjectListPage() {
     searchParams.get("distribution"),
   );
   const teamFilter = parseTeamParam(searchParams.get("team"));
+  const queueFilters = parseQueueFilters(searchParams);
+  // Spelled out so the i18n check sees each key.
+  const queueFilterLabels: Record<QueueFilterKey, string> = {
+    gate: t("list.queue_filter.gate"),
+    kev_due: t("list.queue_filter.kev_due"),
+    stale: t("list.queue_filter.stale"),
+  };
+  const gateBlocked = queueFilters.has("gate");
+  const kevDue = queueFilters.has("kev_due");
+  const stale = queueFilters.has("stale");
   const [query, setQuery] = useState(() => searchParams.get("search") ?? "");
   const [debouncedQuery, setDebouncedQuery] = useState(query);
 
@@ -326,6 +361,19 @@ export function ProjectListPage() {
           const next = toggleNullable(current, key);
           if (next === null) out.delete("severity");
           else out.set("severity", next);
+          return out;
+        },
+        { replace: false },
+      );
+    },
+    [setSearchParams],
+  );
+  const clearQueueFilters = useCallback(
+    (keys: readonly QueueFilterKey[]) => {
+      setSearchParams(
+        (prev) => {
+          const out = new URLSearchParams(prev);
+          for (const key of keys) out.delete(key);
           return out;
         },
         { replace: false },
@@ -421,6 +469,9 @@ export function ProjectListPage() {
         size: PROJECT_PAGE_SIZE,
         q: trimmedQuery,
         distribution: distributionFilter,
+        gate: gateBlocked,
+        kev_due: kevDue,
+        stale,
       },
     ],
     queryFn: () =>
@@ -432,6 +483,9 @@ export function ProjectListPage() {
         // filter" too, but sending nothing keeps the request honest about
         // what was asked for.
         distribution_model: distributionFilter ?? undefined,
+        gate: gateBlocked ? "blocked" : undefined,
+        kev_due: kevDue || undefined,
+        stale: stale || undefined,
       }),
     placeholderData: (previous) => previous,
   });
@@ -727,6 +781,25 @@ export function ProjectListPage() {
         </div>
       ) : null}
 
+      {queueFilters.size > 0 ? (
+        <div
+          className="border-b bg-background px-6 py-2"
+          data-testid="project-list-queue-filters"
+        >
+          <AppliedFilterChips
+            data-testid="project-list-queue-filter"
+            filters={QUEUE_FILTER_KEYS.filter((key) =>
+              queueFilters.has(key),
+            ).map((key) => ({
+              id: key,
+              label: queueFilterLabels[key],
+              onRemove: () => clearQueueFilters([key]),
+            }))}
+            onClearAll={() => clearQueueFilters(QUEUE_FILTER_KEYS)}
+          />
+        </div>
+      ) : null}
+
       <div className="flex flex-col">
         <ProjectListToolbar
           query={query}
@@ -775,7 +848,15 @@ export function ProjectListPage() {
           </div>
         ) : null}
 
-        {isEmpty ? (
+        {isEmpty && queueFilters.size > 0 ? (
+          <div className="px-6 py-6">
+            <Notice tone="info" data-testid="project-list-queue-filter-empty">
+              {t("list.queue_filter.empty")}
+            </Notice>
+          </div>
+        ) : null}
+
+        {isEmpty && queueFilters.size === 0 ? (
           <EmptyState
             data-testid="project-list-empty"
             className="m-6"

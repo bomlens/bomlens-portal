@@ -29,6 +29,7 @@ import structlog
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
 from core.audit import bind_audit_team as _bind_audit_team
 from core.crypto import SecretEncryptionError, encrypt_secret
@@ -213,8 +214,12 @@ async def list_projects(
     q: str | None = None,
     business_unit: str | None = None,
     distribution_model: str | None = None,
+    gate: str | None = None,
+    kev_due: bool = False,
+    stale: bool = False,
     page: int = 1,
     size: int = 20,
+    now: datetime | None = None,
 ) -> tuple[list[Project], int]:
     """
     Return (rows, total) for the projects visible to `actor`.
@@ -224,6 +229,11 @@ async def list_projects(
       supplied it must be in `actor.team_ids`, otherwise 403.
     - Phase 3+ TODO: include organization-wide projects sharing the actor's
       organization. Not enabled in PR #7.
+    - ``gate="blocked"``, ``kev_due`` and ``stale`` keep only the projects in
+      the matching action-queue bucket, decided by the queue's own functions
+      (``action_queue_service.filter_queue_projects``) over the rows the
+      filters above already scoped, and before paging, so ``total`` is the
+      number the dashboard shows. ``now`` pins the clock for tests.
     """
     page = max(page, 1)
     size = max(min(size, 100), 1)
@@ -233,8 +243,7 @@ async def list_projects(
     # team_scope_filter, which bound a super admin to the demo organisation.
     is_super = await super_admin_reaches(session, actor, None)
 
-    base = select(Project)
-    count_base = select(func.count()).select_from(Project)
+    conds: list[ColumnElement[bool]] = []
 
     # Build the WHERE clause for team scoping.
     #
@@ -252,18 +261,14 @@ async def list_projects(
             raise ProjectForbidden(
                 f"actor is not a member of team {team_id}",
             )
-        base = base.where(Project.team_id == team_id)
-        count_base = count_base.where(Project.team_id == team_id)
+        conds.append(Project.team_id == team_id)
     elif not is_super:
         if not actor.team_ids and not actor.is_superuser:
             return [], 0
-        scope = team_scope_filter(actor)
-        base = base.where(scope)
-        count_base = count_base.where(scope)
+        conds.append(team_scope_filter(actor))
 
     if not include_archived:
-        base = base.where(Project.archived_at.is_(None))
-        count_base = count_base.where(Project.archived_at.is_(None))
+        conds.append(Project.archived_at.is_(None))
 
     # N16 portfolio filters. Applied only when asked for: a filter that
     # narrowed by default would drop every project that has not set the
@@ -272,8 +277,7 @@ async def list_projects(
     # on. An empty string is treated as "not asked for" for the same reason.
     if business_unit and business_unit.strip():
         predicate = Project.business_unit == business_unit.strip()
-        base = base.where(predicate)
-        count_base = count_base.where(predicate)
+        conds.append(predicate)
 
     if distribution_model and distribution_model.strip():
         wanted = distribution_model.strip()
@@ -285,8 +289,7 @@ async def list_projects(
             predicate = Project.distribution_model.is_(None)
         else:
             predicate = Project.distribution_model == wanted
-        base = base.where(predicate)
-        count_base = count_base.where(predicate)
+        conds.append(predicate)
 
     if q and q.strip():
         # Substring match across the three identifiers a user actually types
@@ -306,9 +309,32 @@ async def list_projects(
             Project.slug.ilike(like, escape="\\"),
             Project.git_url.ilike(like, escape="\\"),
         )
-        base = base.where(predicate)
-        count_base = count_base.where(predicate)
+        conds.append(predicate)
 
+    if gate == "blocked" or kev_due or stale:
+        from services.action_queue_service import filter_queue_projects
+        from services.dashboard_service import _among
+
+        # The queue buckets are not columns: the gate verdict is computed from
+        # the latest succeeded scan under the owning team's policy. So the
+        # scoped ids are resolved first and narrowed by the same functions
+        # the dashboard counts with, then fed back as one more predicate, and
+        # paging and the total below run over the narrowed set.
+        scoped = list((await session.execute(select(Project.id).where(*conds))).scalars())
+        kept = await filter_queue_projects(
+            session,
+            project_ids=scoped,
+            gate_blocked=gate == "blocked",
+            kev_due=kev_due,
+            stale=stale,
+            now=now,
+        )
+        if not kept:
+            return [], 0
+        conds.append(_among(Project.id, kept))
+
+    base = select(Project).where(*conds)
+    count_base = select(func.count()).select_from(Project).where(*conds)
     total_result = await session.execute(count_base)
     total = int(total_result.scalar_one())
 

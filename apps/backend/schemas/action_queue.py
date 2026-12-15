@@ -53,12 +53,32 @@ class GateBlockedProject(BaseModel):
 
 
 class KevSlaBucket(BaseModel):
-    """Known-exploited findings measured against their CISA remediation date."""
+    """Projects with known-exploited findings against their CISA remediation date.
 
-    overdue: int = Field(ge=0, description="Open KEV findings past their due date.")
+    Counts projects, not findings: the dashboard links this number to
+    ``GET /v1/projects?kev_due=1``, and a number that counted findings would
+    never match the rows that link opens. ``overdue`` and ``due_soon`` split
+    ``project_count`` without overlap.
+    """
+
+    project_count: int = Field(
+        ge=0,
+        description=(
+            "Projects whose latest succeeded scan has an open KEV finding past "
+            "its due date or due within the next week. The rows "
+            "`GET /v1/projects?kev_due=1` returns."
+        ),
+    )
+    overdue: int = Field(
+        ge=0,
+        description="Of those, projects with at least one open KEV finding past its due date.",
+    )
     due_soon: int = Field(
         ge=0,
-        description="Open KEV findings due within the next week — still actionable.",
+        description=(
+            "Of those, projects whose open KEV findings are all due within the "
+            "next week, none overdue. Still actionable."
+        ),
     )
 
 
@@ -80,5 +100,34 @@ class ActionQueue(BaseModel):
         ge=0, description="Component approvals in pending or under_review."
     )
     kev_sla: KevSlaBucket
-    gate_blocked: list[GateBlockedProject] = Field(default_factory=list)
-    stale_projects: list[StaleProject] = Field(default_factory=list)
+    gate_blocked: list[GateBlockedProject] = Field(
+        default_factory=list,
+        description=(
+            "The first ten blocked projects, worst first. A preview: the "
+            "number of blocked projects is `gate_blocked_count`."
+        ),
+    )
+    gate_blocked_count: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "Every project whose latest succeeded scan the build gate blocks. "
+            "The rows `GET /v1/projects?gate=blocked` returns."
+        ),
+    )
+    stale_projects: list[StaleProject] = Field(
+        default_factory=list,
+        description=(
+            "The first ten projects not scanned lately, oldest first. A "
+            "preview: the number of them is `stale_project_count`."
+        ),
+    )
+    stale_project_count: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "Every project with no successful scan in 14 days (counted from "
+            "creation when none ever succeeded). The rows "
+            "`GET /v1/projects?stale=1` returns."
+        ),
+    )

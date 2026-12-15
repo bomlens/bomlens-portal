@@ -341,10 +341,13 @@
   "GET /v1/projects": [
     "business_unit",
     "distribution_model",
+    "gate",
     "include_archived",
+    "kev_due",
     "page",
     "q",
     "size",
+    "stale",
     "team_id"
   ],
   "GET /v1/projects/export.csv": [

@@ -299,9 +299,10 @@ async def test_stale_bucket_counts_a_project_that_never_scanned(
     # Pin the clock past the threshold rather than backdating the row, so the
     # test does not depend on how the factory stamps created_at.
     later = datetime.now(tz=UTC) + timedelta(days=STALE_SCAN_DAYS + 1)
-    stale = await _stale_projects(db_session, project_ids=[project.id], now=later)
+    stale, count = await _stale_projects(db_session, project_ids=[project.id], now=later)
 
     assert [s.project_id for s in stale] == [project.id]
+    assert count == 1
     assert stale[0].last_succeeded_at is None
 
 

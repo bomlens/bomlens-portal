@@ -32,7 +32,7 @@ decides who is authenticated.
 from __future__ import annotations
 
 import uuid
-from typing import cast
+from typing import Literal, cast
 
 import structlog
 from fastapi import APIRouter, Depends, File, Query, Request, Response, UploadFile, status
@@ -369,6 +369,30 @@ async def list_projects_endpoint(
             "that have not said how they ship. Omitted leaves every project in."
         ),
     ),
+    gate: Literal["blocked"] | None = Query(
+        default=None,
+        description=(
+            "'blocked' keeps the projects whose latest succeeded scan the build "
+            "gate blocks under the owning team's policy: the projects the "
+            "dashboard action queue counts in `gate_blocked_count`."
+        ),
+    ),
+    kev_due: bool = Query(
+        default=False,
+        description=(
+            "True keeps the projects with an open KEV finding past its CISA due "
+            "date or due within 7 days, on the latest succeeded scan: the "
+            "action queue's `kev_sla.project_count`. False is no filter."
+        ),
+    ),
+    stale: bool = Query(
+        default=False,
+        description=(
+            "True keeps the projects with no successful scan in 14 days, "
+            "counted from creation when none ever succeeded: the action "
+            "queue's `stale_project_count`. False is no filter."
+        ),
+    ),
     page: int = Query(default=1, ge=1, le=PAGE_MAX),
     size: int = Query(default=20, ge=1, le=100),
     session: AsyncSession = Depends(get_db),
@@ -383,6 +407,9 @@ async def list_projects_endpoint(
             q=q,
             business_unit=business_unit,
             distribution_model=distribution_model,
+            gate=gate,
+            kev_due=kev_due,
+            stale=stale,
             page=page,
             size=size,
         )

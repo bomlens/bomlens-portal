@@ -23,8 +23,12 @@ export interface GateBlockedProject {
   epss_gate_count: number;
 }
 
+/** Projects, not findings: the rows `/projects?kev_due=1` opens. */
 export interface KevSlaBucket {
+  project_count: number;
+  /** Projects with a KEV finding past its due date. */
   overdue: number;
+  /** Projects with KEV findings due within a week and none overdue. */
   due_soon: number;
 }
 
@@ -37,8 +41,12 @@ export interface StaleProject {
 export interface ActionQueue {
   pending_approvals: number;
   kev_sla: KevSlaBucket;
+  /** The first ten; the count is `gate_blocked_count`. */
   gate_blocked: GateBlockedProject[];
+  gate_blocked_count: number;
+  /** The first ten; the count is `stale_project_count`. */
   stale_projects: StaleProject[];
+  stale_project_count: number;
 }
 
 export async function getActionQueue(): Promise<ActionQueue> {

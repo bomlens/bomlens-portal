@@ -75,6 +75,18 @@ The toolbar search box matches a project's **name**, **slug**, or **git URL**, a
 
 The page renders one server page at a time. If more projects match than fit on it, a notice above the list says how many matched and how many are shown — narrow the search to reach the rest.
 
+### Filters from the dashboard {#queue-filters}
+
+The dashboard's **Needs attention** tiles open this list with a filter in the URL. Each one is decided on the server before the list is paged, so it covers your whole portfolio and the total matches the tile:
+
+| URL | Keeps the projects that |
+|---|---|
+| `?gate=blocked` | the build gate blocks on their latest succeeded scan, under the owning team's license policy |
+| `?kev_due=1` | have an open KEV finding on their latest succeeded scan that is past its CISA due date or due within 7 days |
+| `?stale=1` | have had no successful scan in 14 days (counted from creation when none ever succeeded) |
+
+An active filter shows as a chip above the toolbar; remove it there. The filters combine with each other and with the search box. Archived projects are left out unless the list includes them.
+
 1. Sign in.
 2. Click **Projects** in the sidebar.
 3. Click **New project** in the top-right.

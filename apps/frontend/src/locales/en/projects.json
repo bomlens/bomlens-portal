@@ -38,7 +38,13 @@
       "created_by": "Created by",
       "status": "Status"
     },
-    "truncated": "Showing {{shown}} of {{total}} matching projects. Narrow your search to see the rest."
+    "truncated": "Showing {{shown}} of {{total}} matching projects. Narrow your search to see the rest.",
+    "queue_filter": {
+      "gate": "Build blocked by the gate",
+      "kev_due": "KEV deadline passed or within a week",
+      "stale": "No successful scan in 14 days",
+      "empty": "No projects match these filters."
+    }
   },
   "row": {
     "trigger_scan": "Scan",
