@@ -71,7 +71,7 @@ from services.vulnerability_service import (
     VulnerabilityInvalidTransition,
     bulk_transition_status,
     get_vulnerability_detail,
-    list_project_vulnerabilities,
+    list_project_vulnerabilities_with_segments,
     update_finding_assignment,
     update_vulnerability_status,
 )
@@ -209,6 +209,26 @@ async def list_project_vulnerabilities_endpoint(
             "without any screen needing it."
         ),
     ),
+    segment: str | None = Query(
+        default=None,
+        pattern=r"^(fix_available|no_fix|kev|critical_high)$",
+        description=(
+            "Single-choice segment of the list. ``fix_available`` keeps findings "
+            "with a known fix version, ``no_fix`` those without one, ``kev`` the "
+            "CVEs in the CISA Known Exploited Vulnerabilities catalog, "
+            "``critical_high`` the Critical and High ones. Omit for all. The "
+            "response's ``segment_counts`` says how many rows each value keeps "
+            "with the other filters as given."
+        ),
+    ),
+    kev_due: bool = Query(
+        default=False,
+        description=(
+            "Keep only open KEV findings past CISA's remediation date or due "
+            "within 7 days: the findings the project's KEV deadline count "
+            "counts. False is no filter."
+        ),
+    ),
     sort: str = Query(
         default="severity",
         pattern=r"^(severity|cvss|status|discovered_at|epss|reachable|component|priority|sla_due)$",
@@ -228,7 +248,12 @@ async def list_project_vulnerabilities_endpoint(
     actor: CurrentUser = Depends(require_role("viewer")),
 ) -> Response:
     try:
-        items, total, severity_distribution = await list_project_vulnerabilities(
+        (
+            items,
+            total,
+            severity_distribution,
+            segment_counts,
+        ) = await list_project_vulnerabilities_with_segments(
             session,
             project_id=project_id,
             actor=actor,
@@ -242,6 +267,8 @@ async def list_project_vulnerabilities_endpoint(
             reachable=reachable,
             sla=sla,
             assignee=assignee,
+            segment=segment,
+            kev_due=kev_due,
             sort=sort,
             order=order,
             snapshot_scan_id=scan_id,
@@ -257,6 +284,7 @@ async def list_project_vulnerabilities_endpoint(
         limit=limit,
         offset=offset,
         severity_distribution=severity_distribution,
+        segment_counts=segment_counts,
     )
     return Response(
         content=body.model_dump_json(),
@@ -291,6 +319,10 @@ async def export_project_vulnerabilities_csv_endpoint(
     reachable: str | None = Query(default=None, pattern=r"^(true|false|unknown)$"),
     sla: str | None = Query(default=None, pattern=r"^(overdue|imminent|ok)$"),
     assignee: str | None = Query(default=None, pattern=r"^(me|unassigned|inactive)$"),
+    segment: str | None = Query(
+        default=None, pattern=r"^(fix_available|no_fix|kev|critical_high)$"
+    ),
+    kev_due: bool = Query(default=False),
     sort: str = Query(
         default="severity",
         pattern=r"^(severity|cvss|status|discovered_at|epss|reachable|component|priority|sla_due)$",
@@ -333,6 +365,8 @@ async def export_project_vulnerabilities_csv_endpoint(
             "reachable": reachable,
             "sla": sla,
             "assignee": assignee,
+            "segment": segment,
+            "kev_due": kev_due,
             "sort": sort,
             "order": order,
             "snapshot_scan_id": scan_id,

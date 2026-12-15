@@ -714,7 +714,8 @@
       "download_pdf": "PDF 보고서 다운로드",
       "download_pdf_generating": "생성 중…",
       "download_xlsx": "Excel 다운로드",
-      "download_xlsx_generating": "생성 중…"
+      "download_xlsx_generating": "생성 중…",
+      "label": "취약점 필터"
     },
     "empty": {
       "title": "취약점이 없습니다",
@@ -864,6 +865,24 @@
       "ticket_status_refreshing": "확인 중",
       "unassign": "배정 해제",
       "unassigned": "미배정"
+    },
+    "segment": {
+      "label": "표시할 취약점",
+      "all": "전체",
+      "fix_available": "수정 버전 있음",
+      "no_fix": "수정 버전 없음",
+      "kev": "악용 확인됨",
+      "critical_high": "치명과 높음"
+    },
+    "applied": {
+      "kev_due": "KEV 기한: 지났거나 일주일 안",
+      "status": "상태: {{value}}",
+      "severity": "심각도: {{value}}",
+      "license_category": "라이선스: {{value}}",
+      "reachable": "도달 가능성: {{value}}",
+      "sla": "SLA: {{value}}",
+      "assignee": "담당: {{value}}",
+      "min_epss": "EPSS ≥ {{value}}"
     }
   },
   "licenses": {

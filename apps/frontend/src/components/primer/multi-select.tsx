@@ -50,6 +50,8 @@ export interface MultiSelectProps {
   className?: string;
   /** id wiring for an external `<label htmlFor>`. */
   id?: string;
+  /** Trigger height; `small` (28 px) matches a filter bar's search field. */
+  size?: "small" | "medium";
 }
 
 /**
@@ -81,6 +83,7 @@ export function MultiSelect({
   disabled = false,
   className,
   id,
+  size = "medium",
 }: MultiSelectProps) {
   const { t } = useTranslation();
   const count = selected.length;
@@ -98,6 +101,7 @@ export function MultiSelect({
         data-testid={testId}
         className={className}
         alignContent="start"
+        size={size}
       >
         <span className="truncate">{triggerText}</span>
       </ActionMenu.Button>

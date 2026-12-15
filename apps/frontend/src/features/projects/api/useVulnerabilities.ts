@@ -34,6 +34,7 @@ import {
   type VulnFindingStatus,
   type VulnSeverity,
   type VulnerabilityListResponse,
+  type VulnSegment,
   type VulnerabilitySortKey,
 } from "@/features/projects/api/vulnerabilitiesApi";
 
@@ -73,6 +74,10 @@ export interface VulnerabilitiesQueryFilters {
    * the state the list has to make visible.
    */
   assignee: AssigneeFilter | null;
+  /** The segment strip's choice, or `null` for all. */
+  segment?: VulnSegment | null;
+  /** The KEV deadline filter (`?kev_due=1`). */
+  kev_due?: boolean;
   /**
    * License-category buckets to keep (W2 #33). Empty array = no filter (all
    * categories). Members are the four `LicenseCategoryName` tokens; the
@@ -123,6 +128,8 @@ export function vulnerabilitiesKey(
       reachable: filters.reachable,
       sla: filters.sla,
       assignee: filters.assignee,
+      segment: filters.segment ?? null,
+      kev_due: filters.kev_due ?? false,
       license_category: [...filters.license_category].sort(),
       limit: filters.limit,
       scanId: filters.scanId ?? null,
@@ -162,6 +169,8 @@ export function useVulnerabilities(
         reachable: filters.reachable ?? undefined,
         sla: filters.sla ?? undefined,
         assignee: filters.assignee ?? undefined,
+        segment: filters.segment ?? undefined,
+        kev_due: filters.kev_due === true ? true : undefined,
         license_category: filters.license_category.length
           ? filters.license_category
           : undefined,

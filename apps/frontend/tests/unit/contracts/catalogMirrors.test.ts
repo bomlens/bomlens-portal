@@ -52,7 +52,10 @@ import {
   CONFLICT_VERDICT_VALUES,
   REVIEW_FLAG_VALUES,
 } from "@/features/projects/api/licensesApi";
-import { SLA_STATUS_VALUES } from "@/features/projects/api/vulnerabilitiesApi";
+import {
+  SLA_STATUS_VALUES,
+  VULN_SEGMENT_VALUES,
+} from "@/features/projects/api/vulnerabilitiesApi";
 import { ALL_VULNERABILITY_STATUSES } from "@/features/projects/lib/vulnerabilityTransitions";
 import { DEMO_LOGIN_EMAIL } from "@/pages/auth/DemoCredentialsHint";
 import { KNOWN_PROBLEM_EXTENSION_KEYS } from "@/lib/problem";
@@ -465,6 +468,37 @@ describe("outbound conflict — FE mirror of the vendored rule data", () => {
         labels[className],
         `licenses.conflict.class.${className} missing`,
       ).toBeTruthy();
+    }
+  });
+});
+
+describe("Findings segments, FE mirror of services.vulnerability_service.SEGMENT_VALUES", () => {
+  // The segment strip offers these tokens and the backend validates them in
+  // two places (the service tuple and the route patterns). A token on one
+  // side only is a 422 for a chip the screen draws.
+  const backendSource = readFileSync(
+    resolve(process.cwd(), "../backend/services/vulnerability_service.py"),
+    "utf-8",
+  );
+  const routeSource = readFileSync(
+    resolve(process.cwd(), "../backend/api/v1/vulnerabilities.py"),
+    "utf-8",
+  );
+
+  it("VULN_SEGMENT_VALUES equals the backend service tuple", () => {
+    const assignment = /SEGMENT_VALUES[^=]*=\s*\(([^)]*)\)/.exec(backendSource);
+    expect(assignment, "SEGMENT_VALUES tuple not found").not.toBeNull();
+    const backend = [...assignment![1].matchAll(/"([a-z_]+)"/g)].map((m) => m[1]);
+    expect(new Set(VULN_SEGMENT_VALUES)).toEqual(new Set(backend));
+  });
+
+  it("both route patterns accept exactly the same tokens", () => {
+    const patterns = [
+      ...routeSource.matchAll(/pattern=r"\^\((fix_available[^)]*)\)\$"/g),
+    ].map((m) => new Set(m[1].split("|")));
+    expect(patterns).toHaveLength(2);
+    for (const tokens of patterns) {
+      expect(tokens).toEqual(new Set(VULN_SEGMENT_VALUES));
     }
   });
 });

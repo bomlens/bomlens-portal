@@ -869,6 +869,12 @@ SAMPLES: Mapping[str, tuple[Sample, ...]] = {
         Sample("limit=100&offset=0&assignee=unassigned"),
         Sample("limit=100&offset=0&assignee=me", 0),
         Sample("limit=100&offset=0&order=asc&severity=low&sort=component"),
+        Sample("limit=100&offset=0&segment=fix_available", 0),
+        Sample("limit=100&offset=0&segment=no_fix"),
+        Sample("limit=100&offset=0&segment=kev", 0),
+        Sample("limit=100&offset=0&segment=critical_high"),
+        Sample("limit=100&offset=0&segment=critical_high&status=new"),
+        Sample("kev_due=1&limit=100&offset=0", 0),
     ),
     "project-components": (
         *_sorts(("name", "severity", "license"), extra="limit=100&offset=0"),

@@ -714,7 +714,8 @@
       "download_pdf": "Download PDF report",
       "download_pdf_generating": "Generating…",
       "download_xlsx": "Download Excel",
-      "download_xlsx_generating": "Generating…"
+      "download_xlsx_generating": "Generating…",
+      "label": "Filter findings"
     },
     "empty": {
       "title": "No vulnerabilities found",
@@ -864,6 +865,24 @@
       "ticket_status_refreshing": "Checking…",
       "unassign": "Unassign",
       "unassigned": "Unassigned"
+    },
+    "segment": {
+      "label": "Findings to show",
+      "all": "All",
+      "fix_available": "Fix available",
+      "no_fix": "No fix yet",
+      "kev": "Known exploited",
+      "critical_high": "Critical and High"
+    },
+    "applied": {
+      "kev_due": "KEV deadline: overdue or due within a week",
+      "status": "Status: {{value}}",
+      "severity": "Severity: {{value}}",
+      "license_category": "License: {{value}}",
+      "reachable": "Reachability: {{value}}",
+      "sla": "SLA: {{value}}",
+      "assignee": "Owner: {{value}}",
+      "min_epss": "EPSS ≥ {{value}}"
     }
   },
   "licenses": {

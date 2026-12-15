@@ -111,6 +111,25 @@ export type ReachabilityFilter = "true" | "false" | "unknown";
 export type AssigneeFilter = "me" | "unassigned" | "inactive";
 
 /**
+ * The single-choice segment strip above the findings table ("All | Fix
+ * available | No fix yet | Known exploited | Critical and High"). FE mirror of
+ * the backend's `services.vulnerability_service.SEGMENT_VALUES`, compared in
+ * `tests/unit/contracts/catalogMirrors.test.ts`. "All" is the absence of the
+ * `?segment=` parameter, not a token.
+ */
+export const VULN_SEGMENT_VALUES = [
+  "fix_available",
+  "no_fix",
+  "kev",
+  "critical_high",
+] as const;
+
+export type VulnSegment = (typeof VULN_SEGMENT_VALUES)[number];
+
+/** Rows the list holds for "all" and for each segment, other filters applied. */
+export type VulnSegmentCounts = Partial<Record<VulnSegment | "all", number>>;
+
+/**
  * Provenance of a finding's current status (v2.1 A2 — VEX import / consume).
  * `vex_import` marks a status that was auto-transitioned by an uploaded VEX
  * document; `manual` (or `null` on legacy rows) is the human PATCH workflow.
@@ -168,6 +187,8 @@ export interface VulnerabilityListItem {
    */
   kev_due_date: string | null;
   summary: string | null;
+  /** Version that fixes the CVE in this component; `null` when none is known. */
+  fixed_version?: string | null;
   status: VulnFindingStatus;
   /**
    * Provenance of the row's current status (v2.1 A2). `vex_import` when an
@@ -307,6 +328,12 @@ export interface VulnerabilityListResponse {
    * stays stable while the paginated rows below reflect the active filter.
    */
   severity_distribution?: Partial<Record<VulnSeverity, number>>;
+  /**
+   * How many rows the list holds for "all" and for each segment, with every
+   * other filter as sent. `total` equals the chosen segment's entry. Empty
+   * when the project has no succeeded scan.
+   */
+  segment_counts?: VulnSegmentCounts;
 }
 
 export interface AffectedComponent {
@@ -525,8 +552,15 @@ export interface ListVulnerabilitiesParams {
    * without an SLA (`sla_status IS NULL`) never match any token.
    */
   sla?: SlaFilter;
-  /** ER28b ownership filter: `me` or `unassigned`. */
+  /** ER28b ownership filter: `me`, `unassigned` or `inactive`. */
   assignee?: AssigneeFilter;
+  /** The segment strip's choice; omit for all. */
+  segment?: VulnSegment;
+  /**
+   * Keep only the open KEV findings past, or within 7 days of, CISA's due
+   * date: the rows the project's KEV deadline count counts.
+   */
+  kev_due?: boolean;
   /**
    * License-category buckets (W2 #33). Multi-value; the backend keeps any
    * finding whose component's worst-category license is in the set. The
@@ -588,6 +622,20 @@ function listVulnerabilitiesQuery(
   ) {
     out.sla = params.sla;
   }
+  if (
+    params.assignee === "me" ||
+    params.assignee === "unassigned" ||
+    params.assignee === "inactive"
+  ) {
+    out.assignee = params.assignee;
+  }
+  if (
+    params.segment != null &&
+    (VULN_SEGMENT_VALUES as readonly string[]).includes(params.segment)
+  ) {
+    out.segment = params.segment;
+  }
+  if (params.kev_due === true) out.kev_due = true;
   // W2 #33 — multi-value license_category. The repeat-key axios serializer
   // (`paramsSerializer: { indexes: null }` below) handles array → repeated key.
   if (params.license_category && params.license_category.length > 0) {

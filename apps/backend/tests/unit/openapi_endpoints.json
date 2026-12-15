@@ -651,6 +651,7 @@
   ],
   "GET /v1/projects/{project_id}/vulnerabilities": [
     "assignee",
+    "kev_due",
     "license_category",
     "limit",
     "min_epss",
@@ -661,6 +662,7 @@
     "release",
     "scan_id",
     "search",
+    "segment",
     "severity",
     "sla",
     "sort",
@@ -668,6 +670,7 @@
   ],
   "GET /v1/projects/{project_id}/vulnerabilities/export.csv": [
     "assignee",
+    "kev_due",
     "license_category",
     "min_epss",
     "order",
@@ -676,6 +679,7 @@
     "release",
     "scan_id",
     "search",
+    "segment",
     "severity",
     "sla",
     "sort",

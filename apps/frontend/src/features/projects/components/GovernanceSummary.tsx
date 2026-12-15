@@ -24,9 +24,10 @@ import { formatNumber, formatSignedDelta, resolveLocale } from "@/lib/format";
  * beside them; the header meta line repeats the gate, the score and the
  * approvals above every tab.
  *
- * Count rows open the rows they count where such a list exists (approvals of
- * this project); the KEV count has no list holding exactly its findings, so
- * it is shown and opens nothing. The risk score and the critical trend are
+ * Count rows open the rows they count: the KEV deadline count opens the
+ * Vulnerabilities tab filtered to those findings (`kev_due=1`, the same
+ * predicate the count uses), the approvals count this project's approvals.
+ * The risk score and the critical trend are
  * metric rows that link to the findings behind them. No surface is filled
  * with a risk colour.
  *
@@ -108,6 +109,7 @@ export function GovernanceSummary({ projectId }: GovernanceSummaryProps) {
               : t("governance.kev_source")
           }
           count={kevTotal}
+          to={`${vulnerabilitiesTab}&kev_due=1`}
           data-testid="governance-kev"
         />
         <SummaryCountRow

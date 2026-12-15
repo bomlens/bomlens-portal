@@ -518,6 +518,66 @@ describe("list answers beyond the seed's samples", () => {
     expect(ids("assignee=inactive")).toEqual([]);
   });
 
+  it("counts and keeps the findings segments the way the service does", () => {
+    const rows: Row[] = [
+      { id: "1", cve_id: "C-1", severity: "critical", kev: true, fixed_version: "2.0" },
+      { id: "2", cve_id: "C-2", severity: "high", kev: false, fixed_version: null },
+      { id: "3", cve_id: "C-3", severity: "low", kev: true, fixed_version: null },
+    ];
+    const full = {
+      items: rows,
+      severity_distribution: {},
+      segment_counts: { all: 3 },
+      static_demo_derived: { "kev_due=1": ["3"] },
+    };
+    const body = (q: string) =>
+      answerList(entry("project-vulnerabilities"), full, q, {
+        userId: null,
+      }) as Row;
+    const ids = (q: string) => (body(q).items as Row[]).map((r) => r.id);
+
+    expect(body("").segment_counts).toEqual({
+      all: 3,
+      fix_available: 1,
+      no_fix: 2,
+      kev: 2,
+      critical_high: 2,
+    });
+    expect(ids("segment=fix_available")).toEqual(["1"]);
+    expect(ids("segment=no_fix&sort=cvss")).toEqual(["2", "3"]);
+    expect(ids("segment=kev&sort=cvss")).toEqual(["1", "3"]);
+    expect(ids("segment=critical_high&sort=cvss")).toEqual(["1", "2"]);
+    // The chosen segment is the total, and the counts stay put.
+    expect(body("segment=kev").total).toBe(2);
+    expect((body("segment=kev").segment_counts as Row).all).toBe(3);
+    // Counts follow the other filters, the segment itself excepted.
+    expect(body("severity=low").segment_counts).toEqual({
+      all: 1,
+      fix_available: 0,
+      no_fix: 1,
+      kev: 1,
+      critical_high: 0,
+    });
+    // KEV deadlines come from the server's stored ids.
+    expect(ids("kev_due=1")).toEqual(["3"]);
+    // A bundle from before the counts existed answers without them.
+    const legacy = answerList(
+      entry("project-vulnerabilities"),
+      { items: rows, severity_distribution: {} },
+      "",
+      { userId: null },
+    ) as Row;
+    expect(legacy).not.toHaveProperty("segment_counts");
+    expect(() =>
+      answerList(
+        entry("project-vulnerabilities"),
+        { items: rows, severity_distribution: {} },
+        "kev_due=1",
+        { userId: null },
+      ),
+    ).toThrow();
+  });
+
   it("matches the unversioned purl in a component search", () => {
     expect(unversionedPurl("pkg:npm/%40scope/name@1.2.3?arch=x")).toBe(
       "pkg:npm/%40scope/name",

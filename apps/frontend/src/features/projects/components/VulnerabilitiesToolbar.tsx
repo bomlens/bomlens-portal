@@ -1,22 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 BomLens Portal contributors
-import {
-  XIcon,
-} from "@primer/octicons-react";
 import { Select } from "@primer/react";
 import { useTranslation } from "react-i18next";
 
-import {
-  ColumnsPicker,
-  type ColumnsPickerColumn,
-} from "@/components/filters/ColumnsPicker";
+import type { ColumnsPickerColumn } from "@/components/filters/ColumnsPicker";
 import {
   MoreFiltersMenu,
   type MoreFiltersMenuOption,
 } from "@/components/filters/MoreFiltersMenu";
 import { ExportCsvButton } from "@/components/ExportCsvButton";
+import type { AppliedFilter } from "@/components/primer/AppliedFilterChips";
 import { Button } from "@/components/primer/Button";
 import { Checkbox } from "@/components/primer/Checkbox";
+import { FilterBar } from "@/components/primer/FilterBar";
+import { FilterChips } from "@/components/primer/FilterChips";
+import { FilterField } from "@/components/primer/FilterField";
 import { Input } from "@/components/primer/Input";
 import { MultiSelect } from "@/components/primer/multi-select";
 import { SegmentedControl } from "@/components/primer/SegmentedControl";
@@ -29,12 +27,18 @@ import type {
   AssigneeFilter,
   SlaFilter,
   VulnFindingStatus,
+  VulnSegment,
+  VulnSegmentCounts,
   VulnSeverity,
   VulnerabilitySortKey,
 } from "@/features/projects/api/vulnerabilitiesApi";
-import { SLA_STATUS_VALUES } from "@/features/projects/api/vulnerabilitiesApi";
+import {
+  SLA_STATUS_VALUES,
+  VULN_SEGMENT_VALUES,
+} from "@/features/projects/api/vulnerabilitiesApi";
 import { VexMenu } from "@/features/projects/components/VexMenu";
 import { ALL_VULNERABILITY_STATUSES } from "@/features/projects/lib/vulnerabilityTransitions";
+import { formatNumber, resolveLocale } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 /**
@@ -46,7 +50,6 @@ import { cn } from "@/lib/utils";
  * having to click the chart first.
  */
 export type VulnerabilitiesExtraFilter =
-  | "severity"
   | "license_category"
   | "reachable"
   | "assignee"
@@ -68,20 +71,19 @@ const GROUP_BY_OPTIONS: { value: VulnerabilitiesGroupByMode; key: string }[] = [
 ];
 
 /**
- * VulnerabilitiesToolbar — Phase 3 PR #11, updated in W4-B #19.
+ * VulnerabilitiesToolbar: the controls above the findings table, in the
+ * design system's filter bar pattern (principle 12, BomLens Vulnerabilities).
  *
- * Inline filter row above the virtualized vulnerabilities list. Mirrors the
- * shape of `ComponentsToolbar` (CLAUDE.md "디자인 시스템": filters appear
- * inline at the top of lists, no modal filter dialogs).
+ * - The segment strip: single-choice chips with the rows each keeps ("All 4
+ *   | Fix available 2 | No fix yet 2 | Known exploited 1 | Critical and
+ *   High 3"), and the group-by switch at the right.
+ * - The filter bar: search; Status, Severity and Sort as labelled dropdowns;
+ *   the rarer filters behind "Add filter"; the View menu (row height and
+ *   columns); Export and VEX at the right end.
+ * - Applied filters as removable chips under the bar.
  *
- * W4-B #19 removed the severity / license MultiSelect drops and the
- * sort / order <select> controls. Severity + license are now driven by the
- * Overview chart deep-links (#16) and visualized via the standalone
- * `ActiveFilterChips` row in the parent tab. Sort is in the column headers
- * themselves (SortableColumnHeader primitive).
- *
- * What stays here: Search, Status MultiSelect, Reachability filter, EPSS
- * threshold, VEX-suppressed toggle, VEX export/import + PDF download.
+ * In the "By upgrade" grouping only the group-by switch stays: that view is
+ * the whole project, neither filtered nor paged.
  */
 
 export const STATUS_OPTIONS: VulnFindingStatus[] = [
@@ -228,7 +230,20 @@ export interface VulnerabilitiesToolbarProps {
   columnsCatalog: ColumnsPickerColumn[];
   visibleColumns: Set<string>;
   onVisibleColumnsChange: (next: Set<string>) => void;
-  columnsStorageKey: string;
+  /** The segment strip's choice; `null` is "All". */
+  segment: VulnSegment | null;
+  onSegmentChange: (value: VulnSegment | null) => void;
+  /**
+   * Rows each segment keeps, from the list response. Omitted while it loads
+   * and while a filter narrows the rows in the browser (the VEX filter), when
+   * the server's counts would not describe the rows on screen.
+   */
+  segmentCounts?: VulnSegmentCounts;
+  /** The KEV deadline filter (`?kev_due=1`), opened from the Overview tab. */
+  kevDue: boolean;
+  onKevDueChange: (value: boolean) => void;
+  /** Clears every filter at once ("Clear all" under the bar). */
+  onClearAll: () => void;
   /**
    * B5: download the currently filtered findings as CSV. The parent owns
    * this because the parent owns the filter state the export has to match.
@@ -238,7 +253,7 @@ export interface VulnerabilitiesToolbarProps {
 }
 
 /**
- * W9 #52 — `VulnSeverity` options exposed by the optional severity facet.
+ * `VulnSeverity` options of the Severity dropdown.
  * Mirrors the parent's `VALID_SEVERITY` tuple so the inline MultiSelect lists
  * the same tokens that already round-trip through the URL.
  */
@@ -295,49 +310,32 @@ export function VulnerabilitiesToolbar({
   columnsCatalog,
   visibleColumns,
   onVisibleColumnsChange,
-  columnsStorageKey,
+  segment,
+  onSegmentChange,
+  segmentCounts,
+  kevDue,
+  onKevDueChange,
+  onClearAll,
   onExportCsv,
   className,
 }: VulnerabilitiesToolbarProps) {
-  const { t } = useTranslation("project_detail");
+  const { t, i18n } = useTranslation("project_detail");
+  const locale = resolveLocale(i18n);
 
-  // W9 #52 — the "+ Add filter" dropdown surfaces facets that are not
-  // already inline. Any facet with a non-empty selection counts as "active"
-  // for the dropdown's check indicator even if the user has not explicitly
-  // mounted its MultiSelect — so a chart deep-link populated value shows as
-  // active and the user understands the filter is on.
+  // The rarer filters live behind "Add filter" and keep the bar on one line.
+  // A filter that holds a value stays visible even if it was never mounted
+  // by hand, so a deep link shows the control it set.
   const availableExtraFilters: MoreFiltersMenuOption[] = [
     { id: "reachable", label: t("vulnerabilities.toolbar.reachable_label") },
     { id: "assignee", label: t("vulnerabilities.filter.assignee_label") },
     { id: "sla", label: t("vulnerabilities.toolbar.sla_label") },
-    {
-      id: "epss",
-      label: t("vulnerabilities.filter.minEpss", { defaultValue: "EPSS ≥" }),
-    },
+    { id: "epss", label: t("vulnerabilities.filter.minEpss") },
     { id: "vex_suppressed", label: t("vulnerabilities.vex.filter_label") },
-    {
-      id: "severity",
-      label: t("extra_filters.severity_label"),
-    },
     {
       id: "license_category",
       label: t("extra_filters.license_category_label"),
     },
   ];
-  const activeFilterIds = new Set<string>();
-  if (mountedExtraFilters.has("severity") || severity.length > 0) {
-    activeFilterIds.add("severity");
-  }
-  if (
-    mountedExtraFilters.has("license_category") ||
-    licenseCategory.length > 0
-  ) {
-    activeFilterIds.add("license_category");
-  }
-
-  // Reachability, owner, SLA, EPSS and VEX-suppressed are rarely combined, so
-  // they live behind "+ Add filter" and keep the toolbar on one line. A filter
-  // that holds a value stays visible even if it was never mounted by hand.
   const show_reachable =
     mountedExtraFilters.has("reachable") || reachable !== null;
   const show_assignee =
@@ -346,53 +344,32 @@ export function VulnerabilitiesToolbar({
   const show_epss = mountedExtraFilters.has("epss") || minEpss !== null;
   const show_vex_suppressed =
     mountedExtraFilters.has("vex_suppressed") || vexSuppressedOnly;
+  const show_license =
+    mountedExtraFilters.has("license_category") || licenseCategory.length > 0;
+  const activeFilterIds = new Set<string>();
   if (show_reachable) activeFilterIds.add("reachable");
   if (show_assignee) activeFilterIds.add("assignee");
   if (show_sla) activeFilterIds.add("sla");
   if (show_epss) activeFilterIds.add("epss");
   if (show_vex_suppressed) activeFilterIds.add("vex_suppressed");
+  if (show_license) activeFilterIds.add("license_category");
 
-  function handleMoreFiltersSelect(filterId: string) {
-    if (
-      filterId === "reachable" ||
-      filterId === "assignee" ||
-      filterId === "sla" ||
-      filterId === "epss" ||
-      filterId === "vex_suppressed"
-    ) {
-      // Picking an active filter again clears it and removes the control.
-      if (activeFilterIds.has(filterId)) {
-        if (filterId === "reachable") onReachableChange(null);
-        if (filterId === "assignee") onAssigneeChange(null);
-        if (filterId === "sla") onSlaChange(null);
-        if (filterId === "epss") onMinEpssChange(null);
-        if (filterId === "vex_suppressed") onVexSuppressedOnlyChange(false);
-        onUnmountExtraFilter(filterId);
-      } else {
-        onMountExtraFilter(filterId);
-      }
-      return;
-    }
-    if (filterId === "severity" || filterId === "license_category") {
-      // Toggle: if the facet is already mounted *and* empty, drop it; else
-      // mount it (idempotent if already mounted).
-      const isMounted = mountedExtraFilters.has(filterId);
-      const hasValue =
-        filterId === "severity"
-          ? severity.length > 0
-          : licenseCategory.length > 0;
-      if (isMounted && !hasValue) {
-        onUnmountExtraFilter(filterId);
-      } else {
-        onMountExtraFilter(filterId);
-      }
-    }
+  function clearExtraFilter(filterId: VulnerabilitiesExtraFilter) {
+    if (filterId === "reachable") onReachableChange(null);
+    if (filterId === "assignee") onAssigneeChange(null);
+    if (filterId === "sla") onSlaChange(null);
+    if (filterId === "epss") onMinEpssChange(null);
+    if (filterId === "vex_suppressed") onVexSuppressedOnlyChange(false);
+    if (filterId === "license_category") onLicenseCategoryChange([]);
+    onUnmountExtraFilter(filterId);
   }
 
-  const showSeverityFacet =
-    mountedExtraFilters.has("severity") || severity.length > 0;
-  const showLicenseFacet =
-    mountedExtraFilters.has("license_category") || licenseCategory.length > 0;
+  function handleMoreFiltersSelect(filterId: string) {
+    const id = filterId as VulnerabilitiesExtraFilter;
+    // Picking an active filter again clears it and removes the control.
+    if (activeFilterIds.has(id)) clearExtraFilter(id);
+    else onMountExtraFilter(id);
+  }
 
   /**
    * Parse a free-text EPSS threshold. Empty → null (filter off). Numbers are
@@ -409,453 +386,448 @@ export function VulnerabilitiesToolbar({
     const clamped = Math.min(1, Math.max(0, parsed));
     onMinEpssChange(clamped);
   }
+
+  // Every filter in force, in words, each removable on its own.
+  const applied: AppliedFilter[] = [
+    ...(kevDue
+      ? [
+          {
+            id: "kev_due",
+            label: t("vulnerabilities.applied.kev_due"),
+            onRemove: () => onKevDueChange(false),
+          },
+        ]
+      : []),
+    ...status.map((value) => ({
+      id: `status-${value}`,
+      label: t("vulnerabilities.applied.status", {
+        value: t(`vulnerabilities.status.${value}`),
+      }),
+      onRemove: () => onStatusChange(status.filter((s) => s !== value)),
+    })),
+    ...severity.map((value) => ({
+      id: `severity-${value}`,
+      label: t("vulnerabilities.applied.severity", {
+        value: t(`severity.${value}`),
+      }),
+      onRemove: () => onSeverityChange(severity.filter((s) => s !== value)),
+    })),
+    ...licenseCategory.map((value) => ({
+      id: `license_category-${value}`,
+      label: t("vulnerabilities.applied.license_category", {
+        value: t(`license_category.${value}`),
+      }),
+      onRemove: () => {
+        const next = licenseCategory.filter((c) => c !== value);
+        onLicenseCategoryChange(next);
+        if (next.length === 0) onUnmountExtraFilter("license_category");
+      },
+    })),
+    ...(reachable !== null
+      ? [
+          {
+            id: "reachable",
+            label: t("vulnerabilities.applied.reachable", {
+              value: t(`vulnerabilities.toolbar.reachable_option.${reachable}`),
+            }),
+            onRemove: () => clearExtraFilter("reachable"),
+          },
+        ]
+      : []),
+    ...(sla !== null
+      ? [
+          {
+            id: "sla",
+            label: t("vulnerabilities.applied.sla", {
+              value: t(`vulnerabilities.sla.state.${sla}`),
+            }),
+            onRemove: () => clearExtraFilter("sla"),
+          },
+        ]
+      : []),
+    ...(assignee !== null
+      ? [
+          {
+            id: "assignee",
+            label: t("vulnerabilities.applied.assignee", {
+              value: t(`vulnerabilities.filter.assignee_${assignee}`),
+            }),
+            onRemove: () => clearExtraFilter("assignee"),
+          },
+        ]
+      : []),
+    ...(minEpss !== null
+      ? [
+          {
+            id: "epss",
+            label: t("vulnerabilities.applied.min_epss", {
+              value: formatNumber(minEpss, locale),
+            }),
+            onRemove: () => clearExtraFilter("epss"),
+          },
+        ]
+      : []),
+    ...(vexSuppressedOnly
+      ? [
+          {
+            id: "vex_suppressed",
+            label: t("vulnerabilities.vex.filter_suppressed"),
+            onRemove: () => clearExtraFilter("vex_suppressed"),
+          },
+        ]
+      : []),
+  ];
+
+  const segmentOptions = [
+    {
+      value: "all" as const,
+      label: t("vulnerabilities.segment.all"),
+      count: segmentCounts?.all,
+    },
+    ...VULN_SEGMENT_VALUES.map((value) => ({
+      value,
+      label: t(`vulnerabilities.segment.${value}`),
+      count: segmentCounts?.[value],
+    })),
+  ];
+
   return (
     <div
       className={cn(
-        // G0-5 — `lg:flex-wrap`. The row variant had nine controls and no wrap
-        // point, so at 1440 px (a ~1160 px pane once the sidebar is out) the
-        // line was over-full and flexbox squeezed the last controls instead:
-        // "Add filter" rendered one character per line, the VEX checkbox label
-        // broke into four, and the EPSS placeholder was cut mid-number. Korean
-        // made it worse, since its labels are wider — "업그레이드별" arrived as
-        // "업그". Wrapping keeps the filters inline, which is the design
-        // system's rule for this surface (no modal filter dialogs); it just
-        // spends a second line when the first one runs out.
-        "flex flex-col gap-3 border-b bg-background px-6 py-3 lg:flex-row lg:flex-wrap lg:items-end lg:gap-2",
+        "flex flex-col gap-3 border-b bg-background px-6 py-3",
         className,
       )}
       data-testid="vulnerabilities-toolbar"
     >
-      {/* W9-#53: group-by segmented control, the shared Primer one also used
-          on ComponentsToolbar (aria-pressed buttons). Always
-          visible; picking "By upgrade" hides the flat-list-only controls. */}
-      <div className="flex flex-col">
-        <span className="text-xs font-medium text-muted-foreground">
-          {t("vulnerabilities.group_by.label")}
-        </span>
-        <SegmentedControl
-          className="mt-1"
-          aria-label={t("vulnerabilities.group_by.label")}
-          data-testid="vulnerabilities-group-by"
-          value={groupBy}
-          onChange={onGroupByChange}
-          options={GROUP_BY_OPTIONS.map((opt) => ({
-            value: opt.value,
-            label: t(`vulnerabilities.group_by.${opt.key}`),
-            testId: `vulnerabilities-group-by-${opt.key}`,
-          }))}
-        />
+      <div className="flex flex-wrap items-center gap-2">
+        {groupBy === "flat" ? (
+          <FilterChips<VulnSegment | "all">
+            label={t("vulnerabilities.segment.label")}
+            options={segmentOptions}
+            value={segment ?? "all"}
+            onChange={(next) => onSegmentChange(next === "all" ? null : next)}
+            data-testid="vulnerabilities-segment"
+          />
+        ) : null}
+        {/* The grouping switch stays in every mode: it is how the "By
+            upgrade" view is left. */}
+        <div className="ml-auto flex items-center gap-1.5">
+          <span
+            id="vulnerabilities-group-by-label"
+            className="text-xs text-muted-foreground"
+          >
+            {t("vulnerabilities.group_by.label")}
+          </span>
+          <SegmentedControl
+            size="small"
+            aria-labelledby="vulnerabilities-group-by-label"
+            data-testid="vulnerabilities-group-by"
+            value={groupBy}
+            onChange={onGroupByChange}
+            options={GROUP_BY_OPTIONS.map((opt) => ({
+              value: opt.value,
+              label: t(`vulnerabilities.group_by.${opt.key}`),
+              testId: `vulnerabilities-group-by-${opt.key}`,
+            }))}
+          />
+        </div>
       </div>
 
       {groupBy === "flat" ? (
-        <>
-      {/* Sort sits beside search: both order or narrow the same list, and
-          the pair takes the slack the row has. */}
-      <div className="flex min-w-0 flex-1 items-end gap-2">
-      <div className="min-w-[8rem] flex-1">
-        <label
-          htmlFor="vulnerabilities-search"
-          className="block text-xs font-medium text-muted-foreground"
-        >
-          {t("vulnerabilities.toolbar.search_label")}
-        </label>
-        <Input
-          id="vulnerabilities-search"
-          type="search"
-          value={search}
-          onChange={(event) => onSearchChange(event.target.value)}
-          placeholder={t("vulnerabilities.toolbar.search_placeholder")}
-          data-testid="vulnerabilities-search"
-          className="mt-1 h-8"
-        />
-      </div>
+        <FilterBar
+          label={t("vulnerabilities.toolbar.label")}
+          data-testid="vulnerabilities-filter-bar"
+          search={{
+            value: search,
+            onChange: onSearchChange,
+            label: t("vulnerabilities.toolbar.search_label"),
+            placeholder: t("vulnerabilities.toolbar.search_placeholder"),
+            "data-testid": "vulnerabilities-search",
+          }}
+          filters={
+            <>
+              <FilterField
+                label={t("vulnerabilities.toolbar.status_label")}
+                htmlFor="vulnerabilities-status-filter"
+              >
+                <MultiSelect
+                  id="vulnerabilities-status-filter"
+                  testId="vulnerabilities-status-filter"
+                  size="small"
+                  className="w-32"
+                  label={t("vulnerabilities.toolbar.status_label")}
+                  options={STATUS_OPTIONS.map((opt) => ({
+                    value: opt,
+                    label: t(`vulnerabilities.status.${opt}`),
+                  }))}
+                  selected={status}
+                  onChange={(next) => onStatusChange(next as VulnFindingStatus[])}
+                />
+              </FilterField>
+              <FilterField
+                label={t("extra_filters.severity_label")}
+                htmlFor="vulnerabilities-severity-filter"
+              >
+                <MultiSelect
+                  id="vulnerabilities-severity-filter"
+                  testId="vulnerabilities-severity-filter"
+                  size="small"
+                  className="w-32"
+                  label={t("extra_filters.severity_label")}
+                  options={VULN_SEVERITY_OPTIONS.map((opt) => ({
+                    value: opt,
+                    label: t(`severity.${opt}`),
+                  }))}
+                  selected={severity}
+                  onChange={(next) => onSeverityChange(next as VulnSeverity[])}
+                />
+              </FilterField>
+              {/* The default "priority" ranking (KEV, then severity, then
+                  EPSS) is not a column, so it needs this dropdown; the
+                  column keys are listed too and stay in step with the
+                  clickable headers. */}
+              <FilterField
+                label={t("vulnerabilities.toolbar.sort_label")}
+                htmlFor="vulnerabilities-sort-select"
+              >
+                <Select
+                  id="vulnerabilities-sort-select"
+                  size="small"
+                  value={sort}
+                  onChange={(event) =>
+                    onSortKeyChange(event.target.value as VulnerabilitySortKey)
+                  }
+                  data-testid="vulnerabilities-sort-select"
+                  title={
+                    sort === "priority"
+                      ? t("vulnerabilities.toolbar.sort_option_hint.priority")
+                      : undefined
+                  }
+                >
+                  {SORT_OPTIONS.map((opt) => (
+                    <option
+                      key={opt}
+                      value={opt}
+                      title={
+                        opt === "priority"
+                          ? t("vulnerabilities.toolbar.sort_option_hint.priority")
+                          : undefined
+                      }
+                    >
+                      {t(SORT_OPTION_LABEL_KEY[opt])}
+                    </option>
+                  ))}
+                </Select>
+              </FilterField>
 
-      {/* KEV feature — sort select. Column sorts stay clickable on the
-          headers; this select exists because the default composite
-          "priority" ranking (KEV → severity → EPSS) is not a column. */}
-      <div className="flex flex-col">
-        <label
-          htmlFor="vulnerabilities-sort-select"
-          className="text-xs font-medium text-muted-foreground"
-        >
-          {t("vulnerabilities.toolbar.sort_label")}
-        </label>
-        <Select block
-          id="vulnerabilities-sort-select"
-          value={sort}
-          onChange={(event) =>
-            onSortKeyChange(event.target.value as VulnerabilitySortKey)
+              {show_reachable ? (
+                <FilterField
+                  label={t("vulnerabilities.toolbar.reachable_label")}
+                  htmlFor="vulnerabilities-reachable-filter"
+                  hint={t("vulnerabilities.reachability.tooltip_filter")}
+                >
+                  <Select
+                    id="vulnerabilities-reachable-filter"
+                    size="small"
+                    value={reachable ?? ""}
+                    onChange={(event) =>
+                      onReachableChange(
+                        event.target.value === ""
+                          ? null
+                          : (event.target.value as ReachabilityFilter),
+                      )
+                    }
+                    data-testid="vulnerabilities-reachable-filter"
+                  >
+                    <option value="">
+                      {t("vulnerabilities.toolbar.reachable_any")}
+                    </option>
+                    {REACHABLE_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {t(`vulnerabilities.toolbar.reachable_option.${opt}`)}
+                      </option>
+                    ))}
+                  </Select>
+                </FilterField>
+              ) : null}
+
+              {/* ER28b ownership filter. Tokens, not a user picker: a
+                  developer can only assign to themselves. The labels reuse
+                  the badge's words. */}
+              {show_assignee ? (
+                <FilterField
+                  label={t("vulnerabilities.filter.assignee_label")}
+                  htmlFor="vulnerabilities-assignee-filter"
+                >
+                  <Select
+                    id="vulnerabilities-assignee-filter"
+                    size="small"
+                    value={assignee ?? ""}
+                    onChange={(event) =>
+                      onAssigneeChange(
+                        event.target.value === ""
+                          ? null
+                          : (event.target.value as AssigneeFilter),
+                      )
+                    }
+                    data-testid="vulnerabilities-assignee-filter"
+                  >
+                    <option value="">{t("vulnerabilities.filter.assignee_all")}</option>
+                    <option value="me">{t("vulnerabilities.filter.assignee_me")}</option>
+                    <option value="unassigned">
+                      {t("vulnerabilities.filter.assignee_unassigned")}
+                    </option>
+                    <option value="inactive">
+                      {t("vulnerabilities.filter.assignee_inactive")}
+                    </option>
+                  </Select>
+                </FilterField>
+              ) : null}
+
+              {show_sla ? (
+                <FilterField
+                  label={t("vulnerabilities.toolbar.sla_label")}
+                  htmlFor="vulnerabilities-sla-filter"
+                  hint={t("vulnerabilities.sla.tooltip_filter")}
+                >
+                  <Select
+                    id="vulnerabilities-sla-filter"
+                    size="small"
+                    value={sla ?? ""}
+                    onChange={(event) =>
+                      onSlaChange(
+                        event.target.value === ""
+                          ? null
+                          : (event.target.value as SlaFilter),
+                      )
+                    }
+                    data-testid="vulnerabilities-sla-filter"
+                  >
+                    <option value="">{t("vulnerabilities.toolbar.sla_any")}</option>
+                    {SLA_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {t(`vulnerabilities.sla.state.${opt}`)}
+                      </option>
+                    ))}
+                  </Select>
+                </FilterField>
+              ) : null}
+
+              {show_epss ? (
+                <FilterField
+                  label={t("vulnerabilities.filter.minEpss")}
+                  htmlFor="vulnerabilities-min-epss"
+                  hint={t("vulnerabilities.epss.tooltip")}
+                >
+                  <Input
+                    id="vulnerabilities-min-epss"
+                    type="number"
+                    size="small"
+                    inputMode="decimal"
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    value={minEpss ?? ""}
+                    onChange={(event) => handleMinEpssInput(event.target.value)}
+                    placeholder={t("vulnerabilities.filter.minEpssPlaceholder")}
+                    data-testid="vulnerabilities-min-epss"
+                    className="w-24 font-mono tabular-nums"
+                    aria-describedby="vulnerabilities-min-epss-hint"
+                  />
+                  {minEpss != null ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => onMinEpssChange(null)}
+                      data-testid="vulnerabilities-min-epss-clear"
+                    >
+                      {t("vulnerabilities.filter.minEpssClear")}
+                    </Button>
+                  ) : null}
+                  <span id="vulnerabilities-min-epss-hint" className="sr-only">
+                    {t("vulnerabilities.filter.minEpssHint")}
+                  </span>
+                </FilterField>
+              ) : null}
+
+              {show_vex_suppressed ? (
+                <label className="flex h-7 items-center gap-2 text-xs text-foreground">
+                  <Checkbox
+                    checked={vexSuppressedOnly}
+                    onChange={(event) =>
+                      onVexSuppressedOnlyChange(event.target.checked)
+                    }
+                    data-testid="vulnerabilities-vex-suppressed-filter"
+                  />
+                  <span>{t("vulnerabilities.vex.filter_suppressed")}</span>
+                </label>
+              ) : null}
+
+              {show_license ? (
+                <FilterField
+                  label={t("extra_filters.license_category_label")}
+                  htmlFor="vulnerabilities-license-category-filter"
+                  data-testid="vulnerabilities-license-category-facet"
+                >
+                  <MultiSelect
+                    id="vulnerabilities-license-category-filter"
+                    testId="vulnerabilities-license-category-filter"
+                    size="small"
+                    className="w-32"
+                    label={t("extra_filters.license_category_label")}
+                    options={LICENSE_CATEGORY_OPTIONS.map((opt) => ({
+                      value: opt,
+                      label: t(`license_category.${opt}`),
+                    }))}
+                    selected={licenseCategory}
+                    onChange={(next) =>
+                      onLicenseCategoryChange(next as LicenseCategoryName[])
+                    }
+                  />
+                </FilterField>
+              ) : null}
+
+              <MoreFiltersMenu
+                availableFilters={availableExtraFilters}
+                activeFilterIds={activeFilterIds}
+                onSelect={handleMoreFiltersSelect}
+                testId="vulnerabilities-more-filters-trigger"
+                disabled={readOnly}
+              />
+            </>
           }
-          className="mt-1 w-32"
-          data-testid="vulnerabilities-sort-select"
-          // The option reads just "Priority" so it fits the control; the
-          // ranking it stands for rides on the tooltip.
-          title={
-            sort === "priority"
-              ? t("vulnerabilities.toolbar.sort_option_hint.priority")
-              : undefined
+          view={{
+            columns: columnsCatalog,
+            visibleColumns,
+            onColumnsChange: onVisibleColumnsChange,
+          }}
+          exportAction={
+            <>
+              <ExportCsvButton
+                onExport={() => onExportCsv()}
+                namespace="project_detail"
+                tooLargeExtension="vulnerabilities_export_too_large"
+                tooLargeMessageKey="export.too_large.vulnerabilities"
+                // The VEX filter narrows rows in the browser, not on the
+                // server, so the file would carry findings the screen is
+                // hiding; refuse rather than ship a file that misdescribes
+                // itself.
+                disabled={vexSuppressedOnly}
+                disabledReason={t("export.unavailable_vex_filter")}
+                data-testid="vulnerabilities-export-csv"
+              />
+              <VexMenu
+                projectId={projectId}
+                projectName={projectName}
+                projectRole={projectRole}
+                readOnly={readOnly}
+              />
+            </>
           }
-        >
-          {SORT_OPTIONS.map((opt) => (
-            <option
-              key={opt}
-              value={opt}
-              title={
-                opt === "priority"
-                  ? t("vulnerabilities.toolbar.sort_option_hint.priority")
-                  : undefined
-              }
-            >
-              {t(SORT_OPTION_LABEL_KEY[opt])}
-            </option>
-          ))}
-        </Select>
-      </div>
-
-      </div>
-
-      <div className="flex flex-col">
-        <label
-          htmlFor="vulnerabilities-status-filter"
-          className="text-xs font-medium text-muted-foreground"
-        >
-          {t("vulnerabilities.toolbar.status_label")}
-        </label>
-        <MultiSelect
-          id="vulnerabilities-status-filter"
-          testId="vulnerabilities-status-filter"
-          className="w-36"
-          label={t("vulnerabilities.toolbar.status_label")}
-          options={STATUS_OPTIONS.map((opt) => ({
-            value: opt,
-            label: t(`vulnerabilities.status.${opt}`),
-          }))}
-          selected={status}
-          onChange={(next) => onStatusChange(next as VulnFindingStatus[])}
+          applied={applied}
+          onClearAll={onClearAll}
         />
-      </div>
-
-      {show_reachable ? (
-      <div className="flex flex-col">
-        <label
-          htmlFor="vulnerabilities-reachable-filter"
-          className="text-xs font-medium text-muted-foreground"
-          title={t("vulnerabilities.reachability.tooltip_filter")}
-        >
-          {t("vulnerabilities.toolbar.reachable_label")}
-        </label>
-        <Select block
-          id="vulnerabilities-reachable-filter"
-          value={reachable ?? ""}
-          onChange={(event) =>
-            onReachableChange(
-              event.target.value === ""
-                ? null
-                : (event.target.value as ReachabilityFilter),
-            )
-          }
-          className="mt-1 w-40"
-          data-testid="vulnerabilities-reachable-filter"
-        >
-          <option value="">
-            {t("vulnerabilities.toolbar.reachable_any")}
-          </option>
-          {REACHABLE_OPTIONS.map((opt) => (
-            <option key={opt} value={opt}>
-              {t(`vulnerabilities.toolbar.reachable_option.${opt}`)}
-            </option>
-          ))}
-        </Select>
-      </div>
-      ) : null}
-
-      {/* ER28b - ownership filter. Two tokens and no user picker: a developer
-          can only assign to themselves, because nothing lets them enumerate
-          their team. The labels reuse the badge's vocabulary so the filter and
-          the column chip say the same words. */}
-      {show_assignee ? (
-      <div className="flex flex-col">
-        <label
-          htmlFor="vulnerabilities-assignee-filter"
-          className="text-xs font-medium text-muted-foreground"
-        >
-          {t("vulnerabilities.filter.assignee_label")}
-        </label>
-        <Select block
-          id="vulnerabilities-assignee-filter"
-          value={assignee ?? ""}
-          onChange={(event) =>
-            onAssigneeChange(
-              event.target.value === ""
-                ? null
-                : (event.target.value as AssigneeFilter),
-            )
-          }
-          className="mt-1 w-36"
-          data-testid="vulnerabilities-assignee-filter"
-        >
-          <option value="">{t("vulnerabilities.filter.assignee_all")}</option>
-          <option value="me">{t("vulnerabilities.filter.assignee_me")}</option>
-          <option value="unassigned">
-            {t("vulnerabilities.filter.assignee_unassigned")}
-          </option>
-          <option value="inactive">
-            {t("vulnerabilities.filter.assignee_inactive")}
-          </option>
-        </Select>
-      </div>
-      ) : null}
-
-      {/* X1 — SLA status filter. Same inline single-select pattern as the
-          reachability filter above; the option labels reuse the badge's
-          state vocabulary (`vulnerabilities.sla.state.*`) so the filter and
-          the column chip always speak the same words. */}
-      {show_sla ? (
-      <div className="flex flex-col">
-        <label
-          htmlFor="vulnerabilities-sla-filter"
-          className="text-xs font-medium text-muted-foreground"
-          title={t("vulnerabilities.sla.tooltip_filter")}
-        >
-          {t("vulnerabilities.toolbar.sla_label")}
-        </label>
-        <Select block
-          id="vulnerabilities-sla-filter"
-          value={sla ?? ""}
-          onChange={(event) =>
-            onSlaChange(
-              event.target.value === ""
-                ? null
-                : (event.target.value as SlaFilter),
-            )
-          }
-          className="mt-1 w-36"
-          data-testid="vulnerabilities-sla-filter"
-        >
-          <option value="">{t("vulnerabilities.toolbar.sla_any")}</option>
-          {SLA_OPTIONS.map((opt) => (
-            <option key={opt} value={opt}>
-              {t(`vulnerabilities.sla.state.${opt}`)}
-            </option>
-          ))}
-        </Select>
-      </div>
-      ) : null}
-
-      {show_epss ? (
-      <div className="flex flex-col">
-        <label
-          htmlFor="vulnerabilities-min-epss"
-          className="text-xs font-medium text-muted-foreground"
-          title={t("vulnerabilities.epss.tooltip", {
-            defaultValue:
-              "EPSS — probability this CVE is exploited in the wild within 30 days. Complements CVSS (severity).",
-          })}
-        >
-          {t("vulnerabilities.filter.minEpss", {
-            defaultValue: "EPSS ≥",
-          })}
-        </label>
-        <div className="mt-1 flex items-center gap-1">
-          <Input
-            id="vulnerabilities-min-epss"
-            type="number"
-            inputMode="decimal"
-            min={0}
-            max={1}
-            step={0.01}
-            value={minEpss ?? ""}
-            onChange={(event) => handleMinEpssInput(event.target.value)}
-            placeholder={t("vulnerabilities.filter.minEpssPlaceholder", {
-              defaultValue: "0.00–1.00",
-            })}
-            data-testid="vulnerabilities-min-epss"
-            className="h-8 w-24 font-mono tabular-nums"
-            aria-describedby="vulnerabilities-min-epss-hint"
-          />
-          {minEpss != null ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="h-8 px-2 text-xs"
-              onClick={() => onMinEpssChange(null)}
-              data-testid="vulnerabilities-min-epss-clear"
-            >
-              {t("vulnerabilities.filter.minEpssClear", {
-                defaultValue: "Clear",
-              })}
-            </Button>
-          ) : null}
-        </div>
-        <span id="vulnerabilities-min-epss-hint" className="sr-only">
-          {t("vulnerabilities.filter.minEpssHint", {
-            defaultValue:
-              "Enter an EPSS probability between 0 and 1 to keep findings at or above it.",
-          })}
-        </span>
-      </div>
-      ) : null}
-
-      {show_vex_suppressed ? (
-      <div className="flex flex-col">
-        <span className="text-xs font-medium text-muted-foreground">
-          {t("vulnerabilities.vex.filter_label")}
-        </span>
-        <label className="mt-1 flex h-8 items-center gap-2 rounded-md border border-input bg-background px-2 text-sm">
-          <Checkbox
-            checked={vexSuppressedOnly}
-            onChange={(event) =>
-              onVexSuppressedOnlyChange(event.target.checked)
-            }
-            data-testid="vulnerabilities-vex-suppressed-filter"
-          />
-          <span>{t("vulnerabilities.vex.filter_suppressed")}</span>
-        </label>
-      </div>
-      ) : null}
-
-      {/* W9 #52 — optional severity facet, mounted on demand via the
-          "+ Add filter" dropdown. The MultiSelect shape mirrors the Status
-          control above so a triager swaps between them without re-learning
-          the affordance. */}
-      {showSeverityFacet ? (
-        <div
-          className="flex flex-col"
-          data-testid="vulnerabilities-severity-facet"
-        >
-          <div className="flex items-center gap-1">
-            <label
-              htmlFor="vulnerabilities-severity-filter"
-              className="text-xs font-medium text-muted-foreground"
-            >
-              {t("extra_filters.severity_label")}
-            </label>
-            <button
-              type="button"
-              data-testid="vulnerabilities-severity-facet-remove"
-              aria-label={t("extra_filters.remove_aria", {
-                label: t("extra_filters.severity_label"),
-              })}
-              onClick={() => {
-                onSeverityChange([]);
-                onUnmountExtraFilter("severity");
-              }}
-              className="ml-auto inline-flex h-4 w-4 items-center justify-center rounded-full text-muted-foreground transition-colors duration-fast ease-out-soft hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-            >
-              <XIcon size={12} />
-            </button>
-          </div>
-          <MultiSelect
-            id="vulnerabilities-severity-filter"
-            testId="vulnerabilities-severity-filter"
-            className="w-44"
-            label={t("extra_filters.severity_label")}
-            options={VULN_SEVERITY_OPTIONS.map((opt) => ({
-              value: opt,
-              label: t(`severity.${opt}`),
-            }))}
-            selected={severity}
-            onChange={(next) => onSeverityChange(next as VulnSeverity[])}
-          />
-        </div>
-      ) : null}
-
-      {/* W9 #52 — optional license category facet (W2 #33 was chip-only via
-          chart deep-link; the dropdown surfaces a real MultiSelect now). */}
-      {showLicenseFacet ? (
-        <div
-          className="flex flex-col"
-          data-testid="vulnerabilities-license-category-facet"
-        >
-          <div className="flex items-center gap-1">
-            <label
-              htmlFor="vulnerabilities-license-category-filter"
-              className="text-xs font-medium text-muted-foreground"
-            >
-              {t("extra_filters.license_category_label")}
-            </label>
-            <button
-              type="button"
-              data-testid="vulnerabilities-license-category-facet-remove"
-              aria-label={t("extra_filters.remove_aria", {
-                label: t("extra_filters.license_category_label"),
-              })}
-              onClick={() => {
-                onLicenseCategoryChange([]);
-                onUnmountExtraFilter("license_category");
-              }}
-              className="ml-auto inline-flex h-4 w-4 items-center justify-center rounded-full text-muted-foreground transition-colors duration-fast ease-out-soft hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-            >
-              <XIcon size={12} />
-            </button>
-          </div>
-          <MultiSelect
-            id="vulnerabilities-license-category-filter"
-            testId="vulnerabilities-license-category-filter"
-            className="w-44"
-            label={t("extra_filters.license_category_label")}
-            options={LICENSE_CATEGORY_OPTIONS.map((opt) => ({
-              value: opt,
-              label: t(`license_category.${opt}`),
-            }))}
-            selected={licenseCategory}
-            onChange={(next) =>
-              onLicenseCategoryChange(next as LicenseCategoryName[])
-            }
-          />
-        </div>
-      ) : null}
-
-      {/* Everything that leaves the screen or reshapes it, icon-only and
-          right-aligned: add filter, columns, CSV, VEX. Each keeps its tooltip
-          and accessible name. */}
-      <div
-        className="flex items-end gap-2 lg:ml-auto"
-        data-testid="vulnerabilities-toolbar-actions"
-      >
-        <MoreFiltersMenu
-          availableFilters={availableExtraFilters}
-          activeFilterIds={activeFilterIds}
-          onSelect={handleMoreFiltersSelect}
-          testId="vulnerabilities-more-filters-trigger"
-          disabled={readOnly}
-          compact
-        />
-        <ColumnsPicker
-          columns={columnsCatalog}
-          visibleColumns={visibleColumns}
-          onChange={onVisibleColumnsChange}
-          storageKey={columnsStorageKey}
-          testId="vulnerabilities-columns-picker-trigger"
-          compact
-        />
-        <ExportCsvButton
-          onExport={() => onExportCsv()}
-          namespace="project_detail"
-          tooLargeExtension="vulnerabilities_export_too_large"
-          tooLargeMessageKey="export.too_large.vulnerabilities"
-          // The VEX filter narrows rows in the browser, not on the server, so
-          // the file would carry findings the screen is hiding; refuse rather
-          // than ship a file that misdescribes itself.
-          disabled={vexSuppressedOnly}
-          disabledReason={t("export.unavailable_vex_filter")}
-          data-testid="vulnerabilities-export-csv"
-          compact
-        />
-        <VexMenu
-          projectId={projectId}
-          projectName={projectName}
-          projectRole={projectRole}
-          readOnly={readOnly}
-          compact
-        />
-      </div>
-      {/* PDF report trigger lives on the Reports tab now — the
-          ``vuln-pdf`` generate card there owns the download. The toolbar
-          prop API still threads ``vulnReport`` so the existing hook +
-          tests stay intact; only the button moved. */}
-        </>
       ) : null}
     </div>
   );

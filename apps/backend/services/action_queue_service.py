@@ -538,10 +538,22 @@ def _open_kev_findings(scan_ids: list[uuid.UUID], *, today: date) -> Select[Any]
             Vulnerability.id == VulnerabilityFinding.vulnerability_id,
         )
         .where(VulnerabilityFinding.scan_id.in_(scan_ids))
-        .where(Vulnerability.kev.is_(True))
-        .where(Vulnerability.kev_due_date.is_not(None))
-        .where(Vulnerability.kev_due_date <= today + timedelta(days=KEV_DUE_SOON_DAYS))
-        .where(cast(VulnerabilityFinding.status, String).notin_(_CLOSED_FINDING_STATUSES))
+        .where(*open_kev_due_predicates(today=today))
+    )
+
+
+def open_kev_due_predicates(*, today: date) -> tuple[Any, ...]:
+    """What makes a finding an open KEV finding that counts as due.
+
+    Over ``vulnerability_findings`` joined to ``vulnerabilities``. Shared with
+    the project findings list's ``kev_due`` filter, so the count on a
+    project's Overview tab opens exactly the rows it counts.
+    """
+    return (
+        Vulnerability.kev.is_(True),
+        Vulnerability.kev_due_date.is_not(None),
+        Vulnerability.kev_due_date <= today + timedelta(days=KEV_DUE_SOON_DAYS),
+        cast(VulnerabilityFinding.status, String).notin_(_CLOSED_FINDING_STATUSES),
     )
 
 
@@ -802,4 +814,5 @@ __all__ = [
     "STALE_SCAN_DAYS",
     "filter_queue_projects",
     "get_action_queue",
+    "open_kev_due_predicates",
 ]

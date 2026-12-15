@@ -127,6 +127,40 @@ test.describe("@vulnerabilities project vulnerabilities tab", () => {
     expect(totalAfterReload).toBe(totalAfter);
   });
 
+  test("S2b) a segment chip's count is the number of rows it opens", async ({
+    page,
+  }, testInfo) => {
+    const seed = await bootstrap(testInfo, page);
+    if (seed === null) return;
+
+    const portal = new PortalPage(page);
+    await portal.gotoProjects();
+    await portal.openProjectDetail(PROJECT_NAME);
+    await portal.selectVulnerabilitiesTab();
+
+    // The seeded mix has 2 critical and 5 high findings.
+    await expect
+      .poll(() => portal.getVulnerabilitiesSegmentCount("critical_high"))
+      .toBe(7);
+    expect(await portal.getVulnerabilitiesSegmentCount("all")).toBe(
+      DEFAULT_VULN_COUNT,
+    );
+
+    await portal.chooseVulnerabilitiesSegment("critical_high");
+    await expect.poll(() => portal.getVulnerabilityRowCount()).toBe(7);
+
+    // Back to all, and the chosen chip survives a reload in between.
+    await page.reload();
+    await portal.selectVulnerabilitiesTab();
+    await expect(
+      page.getByTestId("vulnerabilities-segment-critical_high"),
+    ).toHaveAttribute("aria-pressed", "true");
+    await portal.chooseVulnerabilitiesSegment("all");
+    await expect
+      .poll(() => portal.getVulnerabilityRowCount())
+      .toBe(DEFAULT_VULN_COUNT);
+  });
+
   test("S3) clicking a row opens the drawer and renders detail sections", async ({
     page,
   }, testInfo) => {

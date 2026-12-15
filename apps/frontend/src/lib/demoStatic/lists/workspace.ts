@@ -10,6 +10,7 @@
 import {
   Unsupported,
   boolParam,
+  derivedIds,
   byInstant,
   byText,
   enumParam,
@@ -43,22 +44,6 @@ function uuidParam(query: Query, key: string): string | undefined {
   if (raw === undefined) return undefined;
   if (!UUID.test(raw)) throw new Unsupported(key);
   return raw.toLowerCase();
-}
-
-/**
- * The ids the server returned for one action-queue filter, as the capture
- * stored them next to the full list (`static_demo_derived`, FORMAT.md). The
- * bucket is decided from the latest succeeded scan, the team's licence policy
- * and the clock, none of which a project row carries, so the browser reads
- * the server's answer instead of recomputing it. A bundle without it cannot
- * answer the filter.
- */
-function derivedIds(full: Row, filter: string): Set<string> {
-  const derived = full.static_demo_derived as
-    Record<string, unknown> | undefined;
-  const ids = derived?.[filter];
-  if (!Array.isArray(ids)) throw new Unsupported(filter);
-  return new Set(ids as string[]);
 }
 
 /** The action-queue filters of `GET /v1/projects` and their stored id lists. */
