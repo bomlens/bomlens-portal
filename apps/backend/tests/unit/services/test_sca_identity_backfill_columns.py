@@ -54,6 +54,11 @@ OBSERVATION_COLUMNS = frozenset(
         "portal_last_seen_scan_id",
         "created_at",
         "updated_at",
+        # The SCA write token (0112): never NULL, so no judgment test can
+        # read it, and the survivor keeps its own. A snapshot row relinked to
+        # the survivor then holds the survivor's token, a different row's,
+        # and an open drawer's save is refused once, as it should be.
+        "verdict_changed_at",
     }
 )
 #: Read by the condition as a count or by the recompute itself.

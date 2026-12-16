@@ -79,7 +79,7 @@ and not automatically resolved (``status = 'fixed'`` without a person's
 time.
 
 The ``If-Match`` token of the SCA API is the view's ``verdict_token``: the
-snapshot row's ``updated_at`` on a pair not cut over, the identity row's
+snapshot row's last change on a pair not cut over, the identity row's
 ``verdict_changed_at`` on one that is (unit 2b-10e). Every write here that
 changes a person's verdict or ownership of an identity row moves it
 (:func:`verdict_token_bump`). Outside this module only the cutover and the
