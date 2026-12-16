@@ -7,8 +7,54 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.29.2] - 2026-12-16
+
+### Upgrade notes
+
+- **No database migration.** Set `IMAGE_TAG=0.29.2` (or upgrade to chart
+  0.29.2) and pull the new images.
+- **Package identities are moved in the background.** The new beat task
+  `trustedoss.sca_identity_backfill` runs every 15 minutes on the
+  `security_check` queue (`worker-security-check`). After the upgrade it
+  moves stored `sca` and `container` package findings to the new purl rule
+  and links scan findings a save left unlinked. On a project and check with
+  many package findings the first pass takes longer, once; later passes are
+  two short reads. No step is needed; `python -m scripts.sca_identity_backfill
+  --check` reports whether anything is left.
+- **`VEX_IMPORT_MAX_STATEMENTS` defaults to 10000** (was 100000). A larger
+  document answers `413`; raise the setting or split the document.
+
+### Added
+
+- The `trustedoss.sca_identity_backfill` task and the
+  `python -m scripts.sca_identity_backfill [--check]` script, which runs the
+  same work at once or, with `--check`, reports what is left and exits 1
+  while anything is. See
+  [Package identities after the upgrade](docs-site/docs/admin-guide/security-check-uploads.md#package-identity-backfill).
+
 ### Changed
 
+- SARIF uploads and the portal's own scans read package purls with one rule:
+  an rpm epoch stays in the version, and `/`, `@` and `%` inside a part are
+  percent-encoded, so two different packages never share an identity. A
+  package that an upload and a scan both report is one finding; when both
+  findings already exist they are merged, keeping the upload's status,
+  assignment, exceptions, approvals and history, and the change is recorded
+  in the audit log with the reason `fingerprint_recompute`.
+- The build gate, PR comments, SARIF output, SBOM and VEX exports, the
+  release diff, trends, the action queue, metrics, ISO evidence, inventory
+  impact, finding search, the remediation dry run and upgrade clusters read
+  the SCA verdict through one accessor. There is no change in behaviour until
+  a later release moves the verdicts to the findings layer.
+- A VEX import shares the per-user finding change budget
+  (`SECURITY_FINDING_MUTATION_RATE_LIMIT`) and answers `429` over it. It
+  answers `503` with `Retry-After` while a scan of the project is being saved
+  or when it holds the project's findings for more than 30 seconds, and `409`
+  when the findings changed during the import; nothing is kept in either
+  case. A statement whose status needs a two-person approval is skipped with
+  `approval_required`. The audit entries of an import store each email
+  address of the VEX author as a SHA-256 hash, and an `http(s)` document id
+  loses its user name, token, query string and fragment.
 - Changing an SCA or container finding's status (single or bulk) or its
   assignment, and refreshing its ticket status, waits for a scan of the same
   project and kind that is being saved, up to 10 seconds, and answers `503`
@@ -20,6 +66,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   finding wait for a scan of the same project and kind that is being saved,
   as a status change does, and answer `503` with `Retry-After` if the save
   takes longer.
+- The commit-pinned scan action example in the GitHub Actions guide and the
+  action README names the 0.29.1 release commit.
 
 ### Fixed
 
@@ -30,6 +78,14 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - Deciding a two-person approval now requires the team administrator role on
   the subject's own project group (or a group above it), read from the
   group's memberships rather than from the caller's sign-in claims.
+- On the Vulnerabilities tab, the bulk bar, row selection, the assignment
+  editor and the ticket refresh button are disabled, with an explanation,
+  for a viewer of the project's group, as the status buttons already were.
+- Posting a PR comment for a scan in a project the caller cannot use answers
+  the same `404` as an unknown scan, and no longer names the project.
+- A purl that holds a URL with a user name or token is stored without them,
+  and the purls written to the audit log by the identity move are cleaned
+  the same way.
 
 ## [0.29.1] - 2026-12-15
 
