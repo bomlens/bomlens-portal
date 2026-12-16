@@ -161,6 +161,11 @@
     },
     {
       "method": "GET",
+      "path": "/v1/admin/sca-verdict-cutover",
+      "gate": "super_admin_404"
+    },
+    {
+      "method": "GET",
       "path": "/v1/admin/scans",
       "gate": "super_admin_404"
     },

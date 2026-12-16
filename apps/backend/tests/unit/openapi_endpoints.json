@@ -136,6 +136,7 @@
   "GET /v1/admin/organizations/{organization_id}/ticket-credentials": [
     "organization_id"
   ],
+  "GET /v1/admin/sca-verdict-cutover": [],
   "GET /v1/admin/scans": [
     "kind",
     "page",

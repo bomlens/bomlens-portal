@@ -29,7 +29,14 @@ The read mode is a required argument (:data:`VERDICT_READ_MODES`):
   The lifecycle (automatic ``fixed``, recurrence) is never seen, and
   ``resolved_at`` is NULL: a version bump on the default branch must not
   close the old version's finding in a pull request's scan. This is what the
-  rescan inheritance gives today.
+  rescan inheritance gives today. One exception (unit 2b-10a, the default
+  adopted after the 2b-06 review): a person's ``fixed`` reads ``new`` on a
+  scan that is not a baseline scan
+  (:func:`services.baseline_scan.baseline_scan_condition`). A person who
+  fixed the package on the default branch has said nothing about a pull
+  request or release branch that still has the old version, so its gate and
+  exports keep the finding open there, as a version bump does. Its
+  ``analysis_state`` and ``analysis_justification`` read NULL there.
 * ``current``: the lifecycle ``status`` of the identity row, automatic
   resolution included; for a row outside the workflow (status NULL, a
   pull-request-only finding) the person's verdict, else ``new``.
@@ -142,6 +149,7 @@ from models.security_finding_vocab import (
     VERDICT_READ_MODES,
     VERDICT_READ_SCAN_PINNED,
 )
+from services.baseline_scan import baseline_scan_condition
 from services.security_check_project_errors import FindingBusy
 
 log = structlog.get_logger("services.sca_verdict")
@@ -200,11 +208,11 @@ FINDING_COLUMN_OF: dict[str, str] = {
 # ---------------------------------------------------------------------------
 
 #: The read modes each recorded call site uses, or will use once it reads
-#: through this module (units 2b-05a to 2b-09b). A site that only writes, or
-#: whose read goes away instead (the rescan inheritance, the E2E seed copy),
-#: has none. ``tests/unit/test_judgment_read_sites.py`` holds this table equal
-#: to the ``read_modes`` of ``judgment_read_sites.json`` for a site still to
-#: move, and to the modes of its view calls for a site that moved.
+#: through this module (units 2b-05a to 2b-10a). A site that only writes, or
+#: whose read goes away instead (the rescan inheritance), has none.
+#: ``tests/unit/test_judgment_read_sites.py`` holds this table equal to the
+#: ``read_modes`` of ``judgment_read_sites.json`` for a site still to move,
+#: and to the modes of its view calls for a site that moved.
 SITE_READ_MODES: dict[str, frozenset[str]] = {
     # The build gate, PR comment and SARIF filter answer for one scan.
     "api/v1/policy_gate.py": frozenset({VERDICT_READ_SCAN_PINNED}),
@@ -242,6 +250,9 @@ SITE_READ_MODES: dict[str, frozenset[str]] = {
     ),
     # The ticket check reads the finding's ticket as it is now.
     "services/ticket_status_service.py": frozenset({VERDICT_READ_CURRENT}),
+    # The cutover reads each pair's snapshot verdicts before it moves them;
+    # the pair is not cut over yet, so either mode reads the snapshot.
+    "services/sca_verdict_cutover.py": frozenset({VERDICT_READ_SCAN_PINNED}),
     # This module.
     "services/sca_verdict.py": frozenset(VERDICT_READ_MODES),
 }
@@ -288,6 +299,10 @@ def scan_gate(scan_kind: Any) -> ColumnElement[Any]:
     )
 
 
+#: The analysis columns that explain a person's ``fixed``.
+_FIXED_ANALYSIS = frozenset(set(VERDICT_COLUMNS) - {"status"})
+
+
 def verdict_select(mode: ReadMode) -> Select[Any]:
     """The statement behind :func:`verdict_view`, for a caller that wants to
     add its own ``WHERE`` before making it a subquery."""
@@ -295,19 +310,39 @@ def verdict_select(mode: ReadMode) -> Select[Any]:
     gate = scan_gate(Scan.kind)
     cut: ColumnElement[bool] = J.sca_verdict_cutover_at.is_not(None)
 
-    def pick(name: str) -> ColumnElement[Any]:
-        return case((cut, getattr(F, FINDING_COLUMN_OF[name])), else_=getattr(VF, name))
-
     new = _new_status()
+    #: A person's ``fixed`` read as ``new`` on a scan that is not a baseline
+    #: scan (module docstring): its analysis is the reason for ``fixed`` and
+    #: does not go out with ``new`` (an export would state a fix beside an
+    #: open finding), so it reads NULL there too.
+    overridden: ColumnElement[bool] | None = None
     if mode == VERDICT_READ_SCAN_PINNED:
-        on_finding: ColumnElement[Any] = func.coalesce(F.verdict_status, new)
+        baseline = baseline_scan_condition(
+            kind=Scan.kind,
+            metadata=Scan.scan_metadata,
+            scan_ref=Scan.ref,
+            default_branch=Project.default_branch,
+        )
+        overridden = and_(F.verdict_status == RESOLVED_STATUS, not_(baseline))
+
+    def pick(name: str) -> ColumnElement[Any]:
+        on_identity: ColumnElement[Any] = getattr(F, FINDING_COLUMN_OF[name])
+        if overridden is not None and name in _FIXED_ANALYSIS:
+            on_identity = case((overridden, null()), else_=on_identity)
+        return case((cut, on_identity), else_=getattr(VF, name))
+
+    if overridden is not None:
+        on_finding: ColumnElement[Any] = case(
+            (overridden, new),
+            else_=func.coalesce(F.verdict_status, new),
+        )
         resolved_at: ColumnElement[Any] = cast(null(), DateTime(timezone=True))
     else:
         on_finding = func.coalesce(F.status, F.verdict_status, new)
         resolved_at = case((cut, F.resolved_at), else_=cast(null(), DateTime(timezone=True)))
     status = case((cut, on_finding), else_=VF.status)
 
-    return (
+    statement = (
         select(
             VF.id.label("vulnerability_finding_id"),
             VF.scan_id.label("scan_id"),
@@ -335,6 +370,10 @@ def verdict_select(mode: ReadMode) -> Select[Any]:
             ),
         )
     )
+    if mode == VERDICT_READ_SCAN_PINNED:
+        # The project's default branch, for the baseline scan rule above.
+        statement = statement.join(Project, Project.id == Scan.project_id)
+    return statement
 
 
 def verdict_view(mode: ReadMode, *, name: str | None = None) -> Subquery:

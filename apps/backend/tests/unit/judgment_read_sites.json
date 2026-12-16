@@ -2,16 +2,6 @@
   "_comment": "Modules that read the moving SCA columns of vulnerability_findings (verdict, assignment, deadline, ticket, ticket check, first_detected_at), with the read modes each will use through services/sca_verdict.py and the 2b unit that moves it; and the modules that write security_findings.status or verdict_status. Kept exact by tests/unit/test_judgment_read_sites.py; see docs-site contributor-guide testing-guide.",
   "sites": [
     {
-      "module": "scripts/seed_e2e_user.py",
-      "reason": "E2E seed copies status and analysis_state onto a cloned scan's findings.",
-      "reads_security_findings_in_2b": false,
-      "pr_gate_path": false,
-      "reads_active_exception_id": false,
-      "note": "2b keeps one verdict per identity row, so the copy goes away instead of moving.",
-      "unit": "2b-10a",
-      "read_modes": []
-    },
-    {
       "module": "services/sca_verdict.py",
       "reason": "The verdict accessor: reads the snapshot columns of a pair not cut over, the identity row of one that is.",
       "reads_security_findings_in_2b": true,
@@ -26,12 +16,12 @@
     },
     {
       "module": "services/vulnerability_matching.py",
-      "reason": "FindingReconciler and capture_triage_state carry verdicts across rescans.",
+      "reason": "FindingReconciler carries verdicts, assignments and the first detection across rescans of a pair not cut over yet.",
       "reads_security_findings_in_2b": false,
       "pr_gate_path": false,
       "reads_active_exception_id": false,
-      "note": "2b removes the inheritance instead of redirecting it: the verdict no longer lives on per-scan rows.",
-      "unit": "2b-10a",
+      "note": "Bypassed on a cut-over pair since 2b-10a (nothing is carried; the moved columns stay at their defaults); the inheritance code goes with the contract.",
+      "unit": "2b-17",
       "read_modes": []
     }
   ],
@@ -45,6 +35,11 @@
       "module": "services/sca_portal_judgment.py",
       "reason": "The portal's own scan judgment of a cut-over self_scan pair: its lifecycle goes through security_finding_ingest.write_finding_transitions; it writes verdict_status only to clear a person's fixed that a baseline scan sees again (R10).",
       "unit": "2b-09a"
+    },
+    {
+      "module": "services/sca_verdict_cutover.py",
+      "reason": "The cutover: moves each pair's verdict to its identity rows (verdict_status, and status on a tracked row that is not automatically resolved) once, under the judgment lock, in one UPDATE from VALUES per batch.",
+      "unit": "2b-10a"
     },
     {
       "module": "services/security_check_ingest_service.py",

@@ -667,6 +667,22 @@ class SeveritySummary(BaseModel):
     low: int = Field(default=0, ge=0)
 
 
+class ProjectVerdictCutover(BaseModel):
+    """Where one package gate's vulnerability verdicts of the project live
+    (stage 2b, unit 2b-10a): on the finding layer (``cut_over``), or still on
+    the scan rows, and why."""
+
+    check_type: Literal["sca", "container"]
+    state: Literal["cut_over", "pending", "unlinked_rows", "no_baseline_scan", "states_disabled"]
+    needs_default_branch: bool = Field(
+        description=(
+            "True when no scan of the project's default branch exists for this "
+            "gate, so the verdicts cannot move: set the project's default branch "
+            "to the branch its scans name (`state` is `no_baseline_scan`)."
+        )
+    )
+
+
 class ProjectPublic(BaseModel):
     """Outbound shape for every project-bearing response."""
 
@@ -845,6 +861,14 @@ class ProjectPublic(BaseModel):
             "Timestamp of the most recent scan *attempt* (any status). `null` "
             "when the project has never been scanned. Populated only on the "
             "list endpoint; defaults to null on single-project responses."
+        ),
+    )
+    verdict_cutover: list[ProjectVerdictCutover] | None = Field(
+        default=None,
+        description=(
+            "Per package gate the project has scans of, where its vulnerability "
+            "verdicts live and whether the default branch needs setting. "
+            "Populated only on GET /v1/projects/{id}; null elsewhere."
         ),
     )
     created_at: datetime
