@@ -231,6 +231,11 @@ def approval_audits(world: World, approval_id: uuid.UUID) -> list[AuditLog]:
     )
 
 
+def _diff(audit: AuditLog) -> dict[str, Any]:
+    assert audit.diff is not None
+    return audit.diff
+
+
 def summary_audit(world: World) -> AuditLog:
     world.s.expire_all()
     (row,) = world.s.execute(
@@ -297,7 +302,7 @@ async def test_a_waiting_request_moves_to_the_identity_row(
         "invoked_by": "script",
         "system_action": True,
     }
-    summary = summary_audit(world).diff
+    summary = _diff(summary_audit(world))
     assert (summary["approvals_moved"], summary["approvals_rejected"]) == (1, 0)
 
 
@@ -360,16 +365,16 @@ async def test_duplicates_across_scans_keep_the_most_recent(
         # Moved too: no request names a scan row of the cut-over pair.
         assert (row.finding_id, row.security_finding_id) == (None, fid)
         [audit] = approval_audits(world, approval_id)
-        assert audit.diff["event"] == "approval_closed_as_duplicate"
-        assert audit.diff["kept_approval_id"] == str(kept)
-        assert (audit.diff["previous_state"], audit.diff["state"]) == ("pending", "rejected")
-        assert audit.diff["system_action"] is True
+        assert _diff(audit)["event"] == "approval_closed_as_duplicate"
+        assert _diff(audit)["kept_approval_id"] == str(kept)
+        assert (_diff(audit)["previous_state"], _diff(audit)["state"]) == ("pending", "rejected")
+        assert _diff(audit)["system_action"] is True
     kept_audits = approval_audits(world, kept)
     if kept == newer:
-        assert [a.diff["event"] for a in kept_audits] == ["approval_moved"]
+        assert [_diff(a)["event"] for a in kept_audits] == ["approval_moved"]
     else:
         assert kept_audits == []  # already on the identity row: nothing changed
-    summary = summary_audit(world).diff
+    summary = _diff(summary_audit(world))
     assert (summary["approvals_moved"], summary["approvals_rejected"]) == (3, len(closed))
 
 
@@ -586,7 +591,7 @@ async def test_a_hold_release_leaves_a_finding_with_a_moved_request_in_the_hold(
     assert result.skipped == [fid]
     assert result.released == 33 and result.hold_status == "open"
     world.s.expire_all()
-    states = dict(
+    states: dict[Any, Any] = dict(
         world.s.execute(
             select(SecurityFindingTarget.finding_id, SecurityFindingTarget.state).where(
                 SecurityFindingTarget.project_id == world.project.id
