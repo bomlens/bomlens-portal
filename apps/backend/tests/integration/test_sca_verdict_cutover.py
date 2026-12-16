@@ -1049,3 +1049,24 @@ def test_a_cut_over_pairs_relink_is_bounded(
             link_scans_here=False,
         )
     world.s.rollback()
+
+
+def test_a_pair_under_package_rule_1_is_recomputed_first(world: World) -> None:
+    """The cutover moves a pair still under package rule 1 to rule 2 in its
+    own transaction, so no cut-over pair is ever pending (the recompute's
+    uncapped relink of a cut-over pair is then never reached)."""
+    from services import sca_identity_backfill as backfill
+
+    scan = world.scan(ref=None)
+    rows = world.persist(scan)
+    decide(world, rows[keys_of(rows, AXIOS)[0]], "not_affected", T1)
+    world.s.execute(
+        sa.update(F).where(F.project_id == world.project.id).values(fingerprint_version=1)
+    )
+    world.s.commit()
+    assert backfill.pair_pending(world.s, world.project.id, "sca")
+    outcome = run(world)
+    assert outcome.outcome == "cut_over" and outcome.recomputed
+    assert outcome.verdicts_transferred == 1
+    world.s.expire_all()
+    assert not backfill.pair_pending(world.s, world.project.id, "sca")
