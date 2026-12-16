@@ -81,9 +81,11 @@ from tasks._progress import (
 )
 from tasks._registry_auth import registry_auth_dir, sweep_stale_auth_dirs
 from tasks._scan_pipeline import (
+    ScanSaveDeferred,
     claim_success,
     mark_failed,
     publish_failure_log_line,
+    retry_deferred_save,
     run_save_step,
 )
 from tasks.celery_app import celery_app
@@ -239,6 +241,10 @@ def _run_container_task(self: Any, scan_id: str, *, engine: str) -> None:
         # a best effort only (integrations.bomlens.contract.BomLensError).
         log.error("scan_container_engine_failed", engine="bomlens", error=str(exc)[:300])
         _record_terminal_failure(scan_uuid, f"scan engine: {exc}")
+    except ScanSaveDeferred as exc:
+        # The pair's judgment lock stayed busy (stage 2b, plan 4.4): the scan
+        # stays running and Celery runs this task again later.
+        retry_deferred_save(self, scan_uuid, exc)
     except SoftTimeLimitExceeded:
         # PR-A1: Trivy (or a future container stage) exceeded
         # SCAN_SOFT_TIME_LIMIT_SECONDS. Mark failed with a clear message; the

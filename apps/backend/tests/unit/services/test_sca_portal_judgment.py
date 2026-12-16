@@ -9,6 +9,7 @@ The judgment itself runs on Postgres in
 from __future__ import annotations
 
 import ast
+import hashlib
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -17,6 +18,7 @@ import pytest
 
 from integrations.sarif.targets import normalize_tool_family
 from services import security_finding_judgment as judgment
+from services.portal_unit_key import container_target, sbom_subject_key
 from services.sca_portal_judgment import TOOL_FAMILY, _with_verdicts, unit_scan_target
 
 BACKEND = Path(__file__).resolve().parents[3]
@@ -28,14 +30,26 @@ T0 = datetime(2026, 12, 1, tzinfo=UTC)
 # ---------------------------------------------------------------------------
 
 
+def _sha(value: str) -> str:
+    return "sha256:" + hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+LONG_IMAGE = "registry.example/" + "a" * 300 + ":1"
+
+
 @pytest.mark.parametrize(
     ("image", "expected"),
     [
         ("alpine:3.19", "container:docker.io/library/alpine"),
         ("docker.io/library/alpine@sha256:" + "a" * 64, "container:docker.io/library/alpine"),
         ("registry.example:5000/team/app:1.2", "container:registry.example:5000/team/app"),
-        ("user:secret@registry.example/app:1", "container:"),
-        (None, "container:"),
+        # Too long for the column: the digest of the reference as received.
+        (LONG_IMAGE, "container:" + _sha(LONG_IMAGE)),
+        # No unit at all, rather than one catch-all unit for all of them.
+        ("user:secret@registry.example/app:1", None),
+        ("?only-a-query", None),
+        ("", None),
+        (None, None),
     ],
 )
 def test_a_container_unit_is_the_image_repository(image: str | None, expected: str) -> None:
@@ -45,69 +59,82 @@ def test_a_container_unit_is_the_image_repository(image: str | None, expected: s
     )
 
 
+def test_two_long_images_never_share_a_unit() -> None:
+    other = LONG_IMAGE.replace(":1", ":2").replace("aaa", "aab", 1)
+    first = container_target(LONG_IMAGE)
+    second = container_target(other)
+    assert first is not None and second is not None and first != second
+
+
 @pytest.mark.parametrize(
-    ("document", "expected"),
+    ("purl", "name", "expected"),
     [
-        (
-            {"subject_purl": "pkg:maven/org.example/app@1.4.0?type=jar#sub", "subject": "app"},
-            "sbom:purl:pkg:maven/org.example/app",
-        ),
-        (
-            {"subject_purl": "pkg:npm/%40scope/app@2.0.0", "subject": "x"},
-            "sbom:purl:pkg:npm/%40scope/app",
-        ),
-        ({"subject_purl": "not a purl", "subject": "record-input"}, "sbom:name:record-input"),
-        ({"subject": "  portal  "}, "sbom:name:portal"),
-        ({}, "sbom:"),
-        (None, "sbom:"),
+        ("pkg:maven/org.example/app@1.4.0?type=jar#sub", "app", "purl:pkg:maven/org.example/app"),
+        ("pkg:npm/%40scope/app@2.0.0", "x", "purl:pkg:npm/%40scope/app"),
+        ("pkg:generic/app@1?download_url=https://u:p@host/x", None, "purl:pkg:generic/app"),
+        ("pkg:generic/https://user:pw@host/app@1", None, "purl:pkg:generic/https://host/app"),
+        ("not a purl", "record-input", "name:record-input"),
+        (None, "  portal  ", "name:portal"),
+        (None, None, None),
+        (None, "   ", None),
     ],
 )
-def test_an_sbom_unit_is_its_subject_without_version(
-    document: dict[str, str] | None, expected: str
+def test_an_sbom_subject_key_is_its_package_without_version(
+    purl: str | None, name: str | None, expected: str | None
 ) -> None:
-    assert unit_scan_target("sbom", scan_metadata=None, input_document=document) == expected
+    assert sbom_subject_key(purl, name) == expected
 
 
-def test_an_uploaded_document_records_its_subject_purl() -> None:
-    """What the SBOM unit reads, recorded at ingest from the document."""
+def test_a_long_subject_is_the_digest_of_the_whole_value() -> None:
+    """Two subjects alike in their first 512 characters (what the summary
+    keeps of a text) stay apart: the digest covers the whole value."""
+    first, second = "a" * 600 + "x", "a" * 600 + "y"
+    assert sbom_subject_key(None, first) == "name:" + _sha(first)
+    assert sbom_subject_key(None, first) != sbom_subject_key(None, second)
+    assert len(f"sbom:{sbom_subject_key(None, first)}") <= 255
+
+
+@pytest.mark.parametrize(
+    "document",
+    [None, {}, {"subject": "app"}, {"subject_key": ""}, {"subject_key": "x" * 300}],
+)
+def test_an_sbom_without_a_subject_key_has_no_unit(document: dict[str, str] | None) -> None:
+    assert unit_scan_target("sbom", scan_metadata=None, input_document=document) is None
+
+
+def test_an_uploaded_document_records_its_subject_key() -> None:
+    """What the SBOM unit reads, recorded at ingest from the unclipped values;
+    the purl itself is not kept."""
     import json
 
     from services.scan_inputs import summarize_input_document
 
+    purl = "pkg:maven/org.example/" + "b" * 600 + "@1.4.0?type=jar"
     document = {
         "bomFormat": "CycloneDX",
         "specVersion": "1.5",
         "metadata": {
-            "component": {
-                "type": "application",
-                "name": "app",
-                "version": "1.4.0",
-                "purl": "pkg:maven/org.example/app@1.4.0",
-            }
+            "component": {"type": "application", "name": "app", "version": "1.4.0", "purl": purl}
         },
         "components": [],
     }
     summary = summarize_input_document(json.dumps(document).encode())
     assert summary is not None
-    assert summary["subject_purl"] == "pkg:maven/org.example/app@1.4.0"
-    assert (
-        unit_scan_target("sbom", scan_metadata=None, input_document=summary)
-        == "sbom:purl:pkg:maven/org.example/app"
+    assert "subject_purl" not in summary
+    assert summary["subject_key"] == "purl:" + _sha("pkg:maven/org.example/" + "b" * 600)
+    assert unit_scan_target("sbom", scan_metadata=None, input_document=summary) == (
+        "sbom:" + summary["subject_key"]
     )
+    spdx = {"spdxVersion": "SPDX-2.3", "name": "firmware", "packages": []}
+    spdx_summary = summarize_input_document(json.dumps(spdx).encode())
+    assert spdx_summary is not None and spdx_summary["subject_key"] == "name:firmware"
 
 
 def test_a_source_unit_is_the_project_and_kinds_never_share_a_target() -> None:
     assert unit_scan_target("source", scan_metadata=None, input_document=None) == "source:"
-    assert unit_scan_target("source", scan_metadata=None, input_document=None) != unit_scan_target(
-        "sbom", scan_metadata=None, input_document=None
-    )
-
-
-def test_a_long_target_keeps_its_kind_within_the_column() -> None:
-    first = unit_scan_target("sbom", scan_metadata=None, input_document={"subject": "a" * 400})
-    second = unit_scan_target("sbom", scan_metadata=None, input_document={"subject": "b" * 400})
-    assert first.startswith("sbom:sha256:") and len(first) <= 255
-    assert first != second
+    assert unit_scan_target(
+        "sbom", scan_metadata=None, input_document={"subject_key": "name:source"}
+    ) != unit_scan_target("source", scan_metadata=None, input_document=None)
 
 
 def test_an_upload_never_lands_in_the_portals_units() -> None:

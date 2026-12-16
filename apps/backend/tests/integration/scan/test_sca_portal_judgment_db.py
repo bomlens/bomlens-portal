@@ -53,6 +53,7 @@ from models import (
 )
 from services import sca_portal_judgment as portal
 from services.sca_identity_link import ScanIdentityLinkBusy
+from services.scan_service import normalize_ref
 from services.security_check_ingest_service import acquire_judgment_lock
 from services.vulnerability_matching import (
     _build_purl,
@@ -168,8 +169,15 @@ class World:
         ref: str | None = None,
         image: str | None = None,
         document: dict[str, Any] | None = None,
+        metadata: dict[str, Any] | None = None,
     ) -> uuid.UUID:
-        metadata = {"image_ref": image} if image else {}
+        """``ref`` is what the trigger sent (``metadata.ref``); ``Scan.ref``
+        is its retention key, as the scan service stores it."""
+        metadata = dict(metadata or {})
+        if image:
+            metadata["image_ref"] = image
+        if ref is not None:
+            metadata["ref"] = ref
         scan_id: uuid.UUID = self.s.execute(
             sa.text(
                 "INSERT INTO scans (project_id, kind, status, ref, metadata, input_document) "
@@ -179,7 +187,7 @@ class World:
             {
                 "p": self.project.id,
                 "k": kind,
-                "r": ref,
+                "r": normalize_ref(ref),
                 "m": json.dumps(metadata),
                 "d": json.dumps(document) if document is not None else None,
             },
@@ -412,7 +420,7 @@ def test_an_empty_sbom_result_is_held_not_resolved(
     monkeypatch.setenv("SECURITY_CHECK_DROP_HOLD_MIN", "5")
     world.cut_over("sca")
     report = load(CENTOS)
-    document = {"format": "cyclonedx", "subject": "record-input", "component_count": 3}
+    document = {"format": "cyclonedx", "subject_key": "name:record-input", "component_count": 3}
     world.run("sbom", report, document=document)
     empty = world.run("sbom", emptied(report), document=document)
 
@@ -571,6 +579,182 @@ def test_a_rematch_under_a_decided_hold_of_its_run_writes_nothing(
     outcome = portal.judge_scan(world.s, current)
     world.s.rollback()
     assert (outcome.status, outcome.reason) == ("skipped", "hold_already_decided")
+
+
+#: Ref kinds of the baseline matrix: the raw ``metadata.ref`` a git trigger
+#: (webhook form) and a person or CI (bare form) would send.
+REF_KINDS: dict[str, tuple[str | None, str | None]] = {
+    "branch main": ("refs/heads/main", "main"),
+    "other branch": ("refs/heads/feature/x", "feature/x"),
+    "tag named main": ("refs/tags/main", "refs/tags/main"),
+    "unnormalisable": ("fix#1", "fix#1"),
+    "none": (None, None),
+}
+#: Source kinds: (scan kind, metadata, which ref form it sends).
+SOURCE_KINDS: dict[str, tuple[str, dict[str, Any], int]] = {
+    "git webhook": ("source", {"source_type": "git"}, 0),
+    "git UI run": ("source", {}, 1),
+    "zip upload": ("source", {"source_type": "upload", "archive_id": "a" * 32}, 1),
+    "SBOM upload": ("sbom", {}, 1),
+    "container": ("container", {}, 1),
+}
+
+
+@pytest.mark.parametrize("ref_kind", sorted(REF_KINDS))
+@pytest.mark.parametrize("source_kind", sorted(SOURCE_KINDS))
+def test_which_scans_are_baseline(world: World, ref_kind: str, source_kind: str) -> None:
+    """2b-09a review M1: a baseline scan is fetched from git (an SBOM or an
+    image has nothing to fetch) and either requested no ref or the main-line
+    branch. Anything else only observes."""
+    kind, metadata, form = SOURCE_KINDS[source_kind]
+    gate = "container" if kind == "container" else "sca"
+    world.cut_over(gate)
+    report = load(ALPINE if kind == "container" else NPM)
+    extra: dict[str, Any] = {}
+    if kind == "container":
+        extra["image"] = "alpine:3.19"
+    if kind == "sbom":
+        extra["document"] = {"format": "cyclonedx", "subject_key": "name:app"}
+    world.run(kind, report, ref=REF_KINDS[ref_kind][form], metadata=metadata, **extra)
+
+    expected = ref_kind in ("branch main", "none") and source_kind != "zip upload"
+    statuses = {r.status for r in everything(findings(world.project.id, gate))}
+    assert statuses == ({"new"} if expected else {None})
+
+
+def test_a_fetch_that_fell_back_is_not_baseline(world: World) -> None:
+    world.cut_over("sca")
+    world.run(
+        "source",
+        load(NPM),
+        metadata={"ref_fallback": {"requested_ref": "gone", "reason": "not found"}},
+    )
+    assert {r.status for r in everything(findings(world.project.id))} == {None}
+
+
+def test_a_rematch_keeps_a_persons_fixed(world: World) -> None:
+    """2b-09a review S1: a second judgment of the same run reopens nothing
+    and clears no person's ``fixed``."""
+    world.cut_over("sca")
+    report = load(NPM)
+    scan_id = world.run("source", report)
+    ids = _set_verdict(world, "minimist", "fixed")
+    world.s.execute(
+        update(SecurityFinding)
+        .where(SecurityFinding.id.in_(ids))
+        .values(status="fixed", resolved_at=func.now(), resolution_context="general")
+    )
+    world.s.commit()
+
+    world.save(scan_id, report, "source")  # the rematch
+    minimist = of(findings(world.project.id), "minimist")
+    assert {(r.status, r.verdict_status, r.reopened_count) for r in minimist} == {
+        ("fixed", "fixed", 0)
+    }
+    assert "sca_portal_fixed_verdict_cleared" not in audit_reasons(world.project.id)
+
+
+def test_an_empty_rematch_of_a_single_run_unit_is_held(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2b-09a review S2: with no other run to compare with, the run itself is
+    the comparison, so an emptied rematch is held, not withdrawn."""
+    monkeypatch.setenv("SECURITY_CHECK_DROP_HOLD_MIN", "5")
+    world.cut_over("sca")
+    report = load(NPM)
+    scan_id = world.run("source", report)
+    world.save(scan_id, emptied(report), "source")
+
+    found = everything(findings(world.project.id))
+    assert len(found) == 34 and {r.status for r in found} == {"new"}
+    with sync_session_scope() as session:
+        holds = session.execute(
+            select(SecurityFindingHold.reason, SecurityFindingHold.finding_count).where(
+                SecurityFindingHold.project_id == world.project.id
+            )
+        ).all()
+        states = set(
+            session.execute(
+                select(SecurityFindingTarget.state, SecurityFindingTarget.hold_reason).where(
+                    SecurityFindingTarget.project_id == world.project.id
+                )
+            ).all()
+        )
+    assert [tuple(h) for h in holds] == [("drop", 34)]
+    assert states == {("held", "drop")}
+
+
+def _retire(world: World, kind: str) -> SecurityCheckUnit:
+    (unit,) = units(world.project.id)
+    world.s.execute(
+        update(SecurityCheckUnit)
+        .where(SecurityCheckUnit.id == unit.id)
+        .values(
+            retired_at=func.now(),
+            retired_kind=kind,
+            retired_reason="no longer shipped" if kind == "manual" else None,
+        )
+    )
+    world.s.commit()
+    return unit
+
+
+@pytest.mark.parametrize("kind", ["manual", "auto"])
+def test_a_rematch_never_brings_a_retired_unit_back(world: World, kind: str) -> None:
+    """2b-09a review S3: neither the current run's rematch nor an older run's
+    brings a retired unit back."""
+    world.cut_over("sca")
+    report = load(NPM)
+    older = world.run("source", report)
+    current = world.run("source", report)
+    unit = _retire(world, kind)
+
+    world.save(current, without(report, "lodash"), "source")
+    world.save(older, without(report, "lodash"), "source")
+    (after,) = units(world.project.id)
+    assert after.retired_at is not None and after.retired_kind == kind
+    assert after.current_run_id == unit.current_run_id
+    assert {r.status for r in of(findings(world.project.id), "lodash")} == {"new"}
+
+    # A new baseline run after the retirement does bring it back.
+    world.run("source", report)
+    (back,) = units(world.project.id)
+    assert back.retired_at is None
+
+
+def test_a_rematch_after_a_backdated_retirement_does_not_bring_it_back(world: World) -> None:
+    """The current run's rematch stays out even when its receipt is later
+    than the recorded retirement (a clock apart, or a retirement dated back)."""
+    world.cut_over("sca")
+    report = load(NPM)
+    current = world.run("source", report)
+    _retire(world, "manual")
+    world.s.execute(
+        update(SecurityCheckUnit)
+        .where(SecurityCheckUnit.project_id == world.project.id)
+        .values(retired_at=run_of(current).received_at - timedelta(minutes=1))
+    )
+    world.s.commit()
+    world.save(current, without(report, "lodash"), "source")
+    (unit,) = units(world.project.id)
+    assert unit.retired_at is not None
+    assert {r.status for r in of(findings(world.project.id), "lodash")} == {"new"}
+
+
+def test_an_older_scan_finishing_after_the_retirement_does_not_bring_it_back(
+    world: World,
+) -> None:
+    world.cut_over("sca")
+    report = load(NPM)
+    older = world.scan("source", ref="main")
+    world.components(older, without(report, "lodash"))
+    world.save(older, without(report, "lodash"), "source")
+    world.run("source", report)
+    _retire(world, "manual")
+    world.succeed(older)
+    (unit,) = units(world.project.id)
+    assert unit.retired_at is not None
+    assert {r.status for r in of(findings(world.project.id), "lodash")} == {"new"}
 
 
 def test_screen_scans_and_main_line_scans_share_the_unit(world: World) -> None:
@@ -847,6 +1031,29 @@ class Holder:
         self.release()
 
 
+def test_a_run_received_before_the_retirement_and_judged_later_stays_out(
+    world: World, sent: list[uuid.UUID]
+) -> None:
+    """A success that could not judge (busy lock) is judged by the link task
+    after a person retired the unit: the run predates the retirement."""
+    from tasks import sca_identity_link as task_mod
+
+    world.cut_over("sca")
+    report = load(NPM)
+    world.run("source", report)
+    scan_id = world.scan("source")
+    world.components(scan_id, without(report, "lodash"))
+    world.save(scan_id, without(report, "lodash"), "source")
+    with Holder(world.project.id, "sca"):
+        world.succeed(scan_id)
+    assert sent == [scan_id]
+    _retire(world, "manual")
+    assert task_mod.run_link(scan_id)["judgment"] == "unit_retired"
+    (unit,) = units(world.project.id)
+    assert unit.retired_at is not None
+    assert {r.status for r in of(findings(world.project.id), "lodash")} == {"new"}
+
+
 def test_a_busy_lock_at_success_hands_the_judgment_to_the_link_task(
     world: World, sent: list[uuid.UUID]
 ) -> None:
@@ -1087,18 +1294,75 @@ def test_the_save_step_runs_again_while_a_cut_over_pair_is_busy(
     assert len(rows) == 34 and all(r is not None for r in rows)
 
 
-def test_the_save_step_gives_up_after_its_attempts(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_save_step_defers_after_its_attempts(monkeypatch: pytest.MonkeyPatch) -> None:
     scan_id = uuid.uuid4()
     waits: list[float] = []
     monkeypatch.setattr("tasks._scan_pipeline.time.sleep", waits.append)
+    attempts: list[int] = []
 
     def busy() -> None:
+        attempts.append(1)
         raise ScanIdentityLinkBusy(scan_id, uuid.uuid4(), "sca")
 
-    with pytest.raises(ScanIdentityLinkBusy):
+    with pytest.raises(pipeline.ScanSaveDeferred):
         pipeline.run_save_step(scan_id, busy)
-    assert waits == list(pipeline.SAVE_STEP_BACKOFF_SECONDS)
-    assert len(waits) == pipeline.SAVE_STEP_ATTEMPTS - 1
+    assert len(attempts) == pipeline.SAVE_STEP_ATTEMPTS == 3
+    assert waits == list(pipeline.SAVE_STEP_BACKOFF_SECONDS) and sum(waits) <= 20
+
+
+class _Retried(Exception):
+    pass
+
+
+def _task_cases() -> list[tuple[str, str, str]]:
+    return [
+        ("tasks.scan_source", "scan_source_task", "source"),
+        ("tasks.ingest_sbom", "ingest_sbom_task", "sbom"),
+        ("tasks.scan_container", "scan_container_task", "container"),
+    ]
+
+
+@pytest.mark.parametrize(("module", "name", "kind"), _task_cases())
+@pytest.mark.parametrize("retries", [0, pipeline.SAVE_RETRY_MAX_RETRIES])
+def test_a_deferred_save_retries_the_task_instead_of_failing_the_scan(
+    world: World, monkeypatch: pytest.MonkeyPatch, module: str, name: str, kind: str, retries: int
+) -> None:
+    """The real task body: its save step deferred, Celery runs it again later
+    and the scan stays running; out of retries, the scan fails."""
+    import importlib
+
+    mod = importlib.import_module(module)
+    task = getattr(mod, name)
+    scan_id = world.scan(kind, image="alpine:3.19" if kind == "container" else None)
+
+    def deferred(**_: Any) -> None:
+        raise pipeline.ScanSaveDeferred(scan_id)
+
+    asked: list[dict[str, Any]] = []
+
+    def retry(**kwargs: Any) -> Exception:
+        asked.append(kwargs)
+        return _Retried()
+
+    monkeypatch.setattr(mod, "_run_pipeline", deferred)
+    monkeypatch.setattr(task, "retry", retry)
+    task.push_request(id=str(uuid.uuid4()), retries=retries)
+    try:
+        if retries == 0:
+            with pytest.raises(_Retried):
+                task.__wrapped__(str(scan_id))
+        else:
+            task.__wrapped__(str(scan_id))
+    finally:
+        task.pop_request()
+    with sync_session_scope() as session:
+        status = session.execute(select(Scan.status).where(Scan.id == scan_id)).scalar_one()
+    if retries == 0:
+        assert status == "running"
+        assert [a["countdown"] for a in asked] == [pipeline.SAVE_RETRY_COUNTDOWN_SECONDS]
+        assert isinstance(asked[0]["exc"], pipeline.ScanSaveDeferred)
+    else:
+        assert status == "failed" and asked == []
 
 
 def test_a_failing_judgment_leaves_the_success_standing(
@@ -1120,6 +1384,25 @@ def test_a_failing_judgment_leaves_the_success_standing(
         assert session.get(Scan, scan_id).status == "succeeded"  # type: ignore[union-attr]
     # The savepoint took the partial write with it.
     assert {r.status for r in everything(findings(world.project.id))} == {None}
+
+
+def test_a_judgment_failing_after_the_run_was_marked_leaves_no_stale_row(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The savepoint undoes the run's unit; the session's loaded row forgets
+    it too (review note N5)."""
+    world.cut_over("sca")
+
+    def broken(*_: Any) -> Any:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(portal, "_prior_runs", broken)
+    scan_id = world.run("source", load(NPM))
+    loaded = world.s.execute(
+        select(SecurityCheckRun).where(SecurityCheckRun.scan_id == scan_id)
+    ).scalar_one()
+    assert loaded.tool_family is None
+    assert run_of(scan_id).tool_family is None
 
 
 def test_mark_succeeded_judges_and_commits(world: World) -> None:
@@ -1172,7 +1455,7 @@ def test_the_judgment_spends_the_same_statements_for_few_rows_and_many(
     monkeypatch.setattr(_scan_pipeline, "judge_scan_safely", lambda *_a, **_k: None)
     world.cut_over("sca")
     small, large = load(CENTOS), load(NPM)
-    few = world.run("sbom", small, document={"format": "cyclonedx", "subject": "a"})
+    few = world.run("sbom", small, document={"format": "cyclonedx", "subject_key": "name:a"})
     many = world.run("source", large)
     assert _judgment_statements(world, few, statements) == _judgment_statements(
         world, many, statements

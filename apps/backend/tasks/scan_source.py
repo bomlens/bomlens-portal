@@ -176,10 +176,12 @@ from tasks._progress import (
     reset_log_counter,
 )
 from tasks._scan_pipeline import (
+    ScanSaveDeferred,
     mark_failed,
     mark_succeeded,
     record_stage_outcome,
     record_terminal_failure,
+    retry_deferred_save,
     run_save_step,
     set_stage,
 )
@@ -379,6 +381,10 @@ def _run_source_task(self: Any, scan_id: str, *, engine: str) -> None:
         # to send outside BomLens Portal as it is.
         log.error("scan_source_engine_failed", engine="bomlens", error=str(exc)[:300])
         _record_terminal_failure(scan_uuid, f"scan engine: {exc}")
+    except ScanSaveDeferred as exc:
+        # The pair's judgment lock stayed busy (stage 2b, plan 4.4): the scan
+        # stays running and Celery runs this task again later.
+        retry_deferred_save(self, scan_uuid, exc)
     except SoftTimeLimitExceeded:
         # PR-A1: the scan exceeded SCAN_SOFT_TIME_LIMIT_SECONDS. Celery raised
         # this inside the worker thread; we mark the scan failed with a clear

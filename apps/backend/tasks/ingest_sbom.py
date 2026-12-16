@@ -75,9 +75,11 @@ from tasks._progress import (
     reset_log_counter,
 )
 from tasks._scan_pipeline import (
+    ScanSaveDeferred,
     mark_failed,
     mark_succeeded,
     record_terminal_failure,
+    retry_deferred_save,
     run_save_step,
     set_stage,
 )
@@ -209,6 +211,10 @@ def ingest_sbom_task(self: Any, scan_id: str) -> None:
         # Catch-all for any other Trivy adapter subclass added later.
         log.error("ingest_sbom_trivy_error", error=str(exc))
         record_terminal_failure(scan_uuid, f"Trivy error: {exc}")
+    except ScanSaveDeferred as exc:
+        # The pair's judgment lock stayed busy (stage 2b, plan 4.4): the scan
+        # stays running and Celery runs this task again later.
+        retry_deferred_save(self, scan_uuid, exc)
     except SoftTimeLimitExceeded:
         # Mirrors scan_source: a timed-out ingest is terminal, not retryable.
         # Caught BEFORE the bare Exception handler so the message stays

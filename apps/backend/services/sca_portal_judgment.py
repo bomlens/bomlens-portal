@@ -16,18 +16,21 @@ the target share ``scan_target`` (:func:`unit_scan_target`):
 
 * a source scan: the project, ``source:``;
 * an SBOM upload: the document's ``metadata.component`` purl without its
-  version, else its name, else the project (``sbom:purl:...``,
-  ``sbom:name:...``, ``sbom:``);
+  version, else its name (``sbom:purl:...``, ``sbom:name:...``);
 * a container scan: the image repository without tag or digest
   (``container:docker.io/library/alpine``).
 
+A scan whose target cannot be read has no unit and only observes
+(:mod:`services.portal_unit_key`).
+
 What the judgment stands on. The run is the scan's ``security_check_runs``
-row (``source = self_scan``, written when the scan succeeds). A scan is a
-baseline scan of its unit when ``scan_resolution._on_main_line()`` holds or
-its ``ref`` is NULL (a scan started from the screen); release labels are not
+row (``source = self_scan``, written when the scan succeeds). Which scans
+are baseline scans is :func:`services.baseline_scan.is_baseline_scan`: a
+default-branch scan fetched from git (or an SBOM or image scan) that either
+requested no ref or requested the main-line branch; release labels are not
 excluded, and a project with no main-line scan does not fall back to another
-branch. Other branch and pull request scans only observe (their link already
-recorded the observation). The run of a judged baseline scan gets the unit's
+branch. Other scans only observe (their link already recorded the
+observation). The run of a judged baseline scan gets the unit's
 ``tool_family`` and ``scan_target``, which is how a later scan finds the
 unit's earlier runs (contract 5.3 order key; ``baseline_eligible`` stays
 false, so no stage 2a reader of eligible runs sees them).
@@ -41,7 +44,10 @@ deferred link task (:mod:`tasks.sca_identity_link`), which also takes over
 when the success could not get the lock in time. Judging the same scan again
 is a no-op unless its rows changed; a finding gone between two judgments of
 the same run was withdrawn by the rematch and resolves as
-``advisory_withdrawn`` (D2b-8, left out of mean time to remediate).
+``advisory_withdrawn`` (D2b-8, left out of mean time to remediate). A second
+judgment of a run only resolves and opens: it reopens nothing, clears no
+person's ``fixed``, holds a sharp drop even when the unit has no other run,
+and never brings a retired unit back.
 
 The person's verdict (plan 4.0, D2b-23):
 
@@ -58,14 +64,13 @@ Every change gets one explicit audit row from the system actor (R13).
 
 from __future__ import annotations
 
-import hashlib
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Final, Literal
 
 import structlog
-from sqlalchemy import String, and_, cast, func, or_, select, update
+from sqlalchemy import String, and_, cast, func, select, update
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import set_committed_value
 
@@ -74,8 +79,6 @@ from core.config import (
     security_check_drop_hold_ratio,
     security_finding_states_enabled,
 )
-from integrations.sarif.errors import SarifError
-from integrations.sarif.targets import SCAN_TARGET_MAX, normalize_scan_target
 from models import (
     Project,
     ProjectSecurityCheckSetting,
@@ -91,8 +94,8 @@ from models.security_check_vocab import CHECK_TYPE_BY_SCAN_KIND
 from models.security_finding_vocab import INITIAL_STATUS, RESOLVED_STATUS
 from services import security_finding_ingest as ingest
 from services import security_finding_judgment as judgment
-from services.purl_build import purl_without_qualifiers
-from services.scan_resolution import _on_main_line
+from services.baseline_scan import is_baseline_scan
+from services.portal_unit_key import unit_scan_target
 from services.security_check_baseline_source import cut_over_condition, portal_judges
 from services.security_check_self_scan import SELF_SCAN
 from services.security_check_units import BaselineRun, select_current
@@ -124,6 +127,8 @@ SkipReason = Literal[
     "not_baseline",
     "unlinked_rows",
     "no_run",
+    "no_unit_target",
+    "unit_retired",
     "hold_already_decided",
 ]
 
@@ -177,56 +182,9 @@ def _skip(reason: SkipReason) -> PortalJudgment:
 # ---------------------------------------------------------------------------
 
 
-def _bounded(kind: str, value: str) -> str:
-    """``kind:value`` within ``scan_target``'s 255 characters. A longer value
-    keeps its kind and becomes a digest, so two long targets never merge."""
-    key = f"{kind}:{value}"
-    if len(key) <= SCAN_TARGET_MAX:
-        return key
-    return f"{kind}:sha256:{hashlib.sha256(value.encode('utf-8')).hexdigest()}"
-
-
-def _versionless_purl(purl: str) -> str | None:
-    """A purl without qualifiers, subpath and version; None when it is none."""
-    value = purl_without_qualifiers(purl.strip()).partition("#")[0].strip()
-    if not value.lower().startswith("pkg:"):
-        return None
-    head, slash, last = value.rpartition("/")
-    at = last.rfind("@")
-    name = last[:at] if at > 0 else last
-    if not name:
-        return None
-    return f"{head}{slash}{name}"
-
-
-def _image_repository(image_ref: object) -> str:
-    """The image repository of a container scan (spec 6.3 rules), or ``""``
-    for a reference that cannot be read or carries a credential."""
-    if not isinstance(image_ref, str) or not image_ref.strip():
-        return ""
-    try:
-        return normalize_scan_target(image_ref, check_type="container")
-    except SarifError:
-        return ""
-
-
-def unit_scan_target(
-    kind: str, *, scan_metadata: Mapping[str, Any] | None, input_document: Mapping[str, Any] | None
-) -> str:
-    """The ``scan_target`` of a portal verdict unit (module docstring)."""
-    if kind == "container":
-        image = (scan_metadata or {}).get("image_ref")
-        return _bounded("container", _image_repository(image))
-    if kind == "sbom":
-        document = input_document or {}
-        purl = document.get("subject_purl")
-        if isinstance(purl, str) and (versionless := _versionless_purl(purl)) is not None:
-            return _bounded("sbom", f"purl:{versionless}")
-        name = document.get("subject")
-        if isinstance(name, str) and name.strip():
-            return _bounded("sbom", f"name:{name.strip()}")
-        return "sbom:"
-    return "source:"
+# The target functions live in :mod:`services.portal_unit_key` (the SBOM
+# ingest records the subject key with them); ``unit_scan_target`` is
+# re-exported here.
 
 
 # ---------------------------------------------------------------------------
@@ -252,7 +210,8 @@ def _scan_facts(session: Session, scan_uuid: uuid.UUID) -> _ScanFacts | None:
             Scan.project_id,
             cast(Scan.kind, String),
             cast(Scan.status, String),
-            or_(_on_main_line(), Scan.ref.is_(None)),
+            Scan.ref,
+            Project.default_branch,
             Scan.scan_metadata,
             Scan.input_document,
         )
@@ -261,7 +220,10 @@ def _scan_facts(session: Session, scan_uuid: uuid.UUID) -> _ScanFacts | None:
     ).first()
     if row is None:
         return None
-    return _ScanFacts(row[0], row[1], row[2], row[3], bool(row[4]), row[5], row[6])
+    baseline = is_baseline_scan(
+        kind=row[2], metadata=row[6], scan_ref=row[4], default_branch=row[5]
+    )
+    return _ScanFacts(row[0], row[1], row[2], row[3], baseline, row[6], row[7])
 
 
 def _unlinked_rows(session: Session, scan_uuid: uuid.UUID) -> int:
@@ -513,7 +475,10 @@ def judge_scan(session: Session, scan_uuid: uuid.UUID) -> PortalJudgment:
     target = unit_scan_target(
         facts.kind, scan_metadata=facts.scan_metadata, input_document=facts.input_document
     )
-    target = _mark_run(session, run, target)
+    if target is None and run.tool_family != TOOL_FAMILY:
+        # No readable target (portal_unit_key): the scan only observes.
+        return _skip("no_unit_target")
+    target = _mark_run(session, run, target or "")
     prior = _prior_runs(session, run)
     baseline = BaselineRun(run.id, run.received_at, run.executed_at, run.commit_sha)
     plan = ingest.UnitPlan(
@@ -531,6 +496,11 @@ def judge_scan(session: Session, scan_uuid: uuid.UUID) -> PortalJudgment:
         "judged", scan_target=target, unit_id=unit.id, became_current=plan.becomes_current
     )
     outcome.rejudged = unit.current_run_id == run.id
+    if unit.retired_at is not None and not _brings_back(unit, run, plan, outcome.rejudged):
+        # A rematch, or a run older than the unit's current one or than its
+        # retirement, never brings a retired unit back (manual retirement
+        # included). Nothing is written.
+        return _skip("unit_retired")
     audit = ingest.AuditBatch(ingest.team_of(session, facts.project_id))
     context = {
         "scan_id": scan_uuid,
@@ -565,6 +535,76 @@ def judge_scan(session: Session, scan_uuid: uuid.UUID) -> PortalJudgment:
     return outcome
 
 
+def _brings_back(
+    unit: SecurityCheckUnit, run: SecurityCheckRun, plan: ingest.UnitPlan, rejudged: bool
+) -> bool:
+    """A retired unit comes back only for a new baseline run received after
+    its retirement that becomes the current run."""
+    retired_at = unit.retired_at
+    return (
+        retired_at is not None
+        and plan.becomes_current
+        and not rejudged
+        and run.received_at > retired_at
+    )
+
+
+def _rejudged_result(
+    result: judgment.UnitJudgment,
+    *,
+    targets: Sequence[judgment.TargetState],
+    findings: Mapping[uuid.UUID, judgment.FindingRow],
+    unit_id: uuid.UUID,
+    run_id: uuid.UUID,
+    single_run: bool,
+    thresholds: judgment.DropHoldThresholds,
+) -> judgment.UnitJudgment:
+    """What a second judgment of the same run may do (2b-09a review S1, S2).
+
+    Only resolutions (advisory withdrawn) and first observations: nothing
+    reopens, so a person's ``fixed`` written since the run was first judged
+    stands. A unit with this run alone has no previous run to compare with,
+    so the sharp-drop hold is checked against what the run showed before.
+    """
+    reopened = {
+        item.finding_id for item in result.transitions if item.kind in judgment.REOPENING_KINDS
+    }
+    changes = [c for c in result.target_changes if c.finding_id not in reopened]
+    transitions = [t for t in result.transitions if t.finding_id not in reopened]
+    holds = list(result.holds)
+    if single_run:
+        gone = [
+            c.finding_id
+            for c in changes
+            if c.state == judgment.STATE_ABSENT and c.previous_state == judgment.STATE_PRESENT
+        ]
+        shown_before = sum(
+            1
+            for t in targets
+            if t.state == judgment.STATE_PRESENT and not findings[t.finding_id].is_secret
+        )
+        if judgment._drop_triggered(len(gone), shown_before, thresholds):
+            held = set(gone)
+            changes = [
+                judgment.TargetChange(
+                    c.finding_id,
+                    c.unit_id,
+                    c.previous_state,
+                    judgment.STATE_HELD,
+                    judgment.HOLD_DROP,
+                    c.evidence_run_id,
+                )
+                if c.finding_id in held
+                else c
+                for c in changes
+            ]
+            transitions = [t for t in transitions if t.finding_id not in held]
+            holds.append(judgment.HoldToOpen(unit_id, run_id, judgment.HOLD_DROP, tuple(gone)))
+    return replace(
+        result, target_changes=tuple(changes), transitions=tuple(transitions), holds=tuple(holds)
+    )
+
+
 def _judge(
     session: Session,
     facts: _ScanFacts,
@@ -585,6 +625,9 @@ def _judge(
         session, project_id, check_type, [*observed, *(t.finding_id for t in targets)]
     )
     previous = select_current(plan.prior_runs).current if plan.prior_runs else None
+    thresholds = judgment.DropHoldThresholds(
+        min_count=security_check_drop_hold_min(), ratio=security_check_drop_hold_ratio()
+    )
     result = judgment.judge_unit_run(
         unit=judgment.UnitInfo(id=unit.id, retired=unit.retired_at is not None),
         run=_run_info(plan.run),
@@ -594,10 +637,18 @@ def _judge(
         targets=targets,
         findings=findings,
         observed_in_other_active_units=_blocked(session, project_id, check_type, unit.id),
-        thresholds=judgment.DropHoldThresholds(
-            min_count=security_check_drop_hold_min(), ratio=security_check_drop_hold_ratio()
-        ),
+        thresholds=thresholds,
     )
+    if outcome.rejudged:
+        result = _rejudged_result(
+            result,
+            targets=targets,
+            findings=findings,
+            unit_id=unit.id,
+            run_id=run.id,
+            single_run=previous is None,
+            thresholds=thresholds,
+        )
     if result.holds and _decided_hold_exists(session, unit.id, run.id, result.holds):
         # A rematch of the same run would put findings under a hold a person
         # already decided (2a write_holds refuses it). Nothing is written; the
@@ -629,10 +680,14 @@ def _judge(
         reason=AUDIT_REASON,
         context=lambda _item: dict(context),
     )
+    # R10, on a new baseline run only: a rematch never clears a person's
+    # ``fixed`` (2b-09a review S1).
     seen_fixed = [
         finding_id
         for finding_id in sorted(observed)
-        if finding_id in findings and verdicts.get(finding_id) == RESOLVED_STATUS
+        if not outcome.rejudged
+        and finding_id in findings
+        and verdicts.get(finding_id) == RESOLVED_STATUS
     ]
     outcome.verdicts_cleared = _clear_fixed_verdicts(
         session, project_id, check_type, seen_fixed, audit, context
@@ -672,6 +727,9 @@ def judge_scan_safely(
         with session.begin_nested():
             outcome = judge_scan(session, scan_uuid)
     except Exception:  # noqa: BLE001 - the caller's write must stand
+        # The savepoint's rollback expires the rows it loaded, so the run row
+        # does not keep the unit it was given (review note N5, pinned by
+        # test_a_judgment_failing_after_the_run_was_marked_leaves_no_stale_row).
         log.error(
             "sca_portal_judgment.failed", scan_id=str(scan_uuid), trigger=trigger, exc_info=True
         )

@@ -45,7 +45,7 @@ import time
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import TypeVar
+from typing import Any, TypeVar
 
 import structlog
 from sqlalchemy import select, update
@@ -278,11 +278,28 @@ def _portal_judgment_lock(session: Session, scan: Scan) -> str | None:
 
 
 #: Attempts of a save step whose pair's judgment lock was busy, and the waits
-#: between them (plan 4.4, D2b-20).
-SAVE_STEP_ATTEMPTS = 5
-SAVE_STEP_BACKOFF_SECONDS: tuple[float, ...] = (5.0, 15.0, 45.0, 90.0)
+#: between them (plan 4.4, D2b-20). Short: about twenty seconds in all; past
+#: them the scan task is retried later by Celery (:func:`retry_deferred_save`).
+SAVE_STEP_ATTEMPTS = 3
+SAVE_STEP_BACKOFF_SECONDS: tuple[float, ...] = (5.0, 15.0)
+#: When the scan task runs again after its save step was deferred, and how
+#: many times before the scan is recorded as failed (about two hours).
+SAVE_RETRY_COUNTDOWN_SECONDS = 300
+SAVE_RETRY_MAX_RETRIES = 24
 
 _T = TypeVar("_T")
+
+
+class ScanSaveDeferred(Exception):
+    """A cut-over pair's judgment lock stayed busy through every attempt of
+    the save step. The scan task catches it and has Celery run it again."""
+
+    def __init__(self, scan_id: uuid.UUID) -> None:
+        super().__init__(f"the judgment lock stayed busy while scan {scan_id} saved its findings")
+        self.scan_id = scan_id
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return (type(self), (self.scan_id,))
 
 
 def run_save_step(scan_uuid: uuid.UUID, step: Callable[[], _T]) -> _T:
@@ -291,28 +308,60 @@ def run_save_step(scan_uuid: uuid.UUID, step: Callable[[], _T]) -> _T:
 
     ``step`` opens, writes and commits its own transaction, so a refused
     attempt leaves nothing behind and the next one saves the whole report
-    again (the reconciler makes that idempotent). The step is retried here
-    rather than by a Celery retry of the task: a task retry would fetch,
-    generate and match the scan again (minutes to an hour). The cut-over
-    holds the lock for a bounded time, so the retries end. The last refusal
-    propagates and the task records the scan as failed.
+    again (the reconciler makes that idempotent). After the last attempt
+    :class:`ScanSaveDeferred` is raised: the scan does not fail, its task is
+    retried later (:func:`retry_deferred_save`).
     """
     for attempt in range(1, SAVE_STEP_ATTEMPTS + 1):
+        started = time.monotonic()
         try:
             return step()
-        except ScanIdentityLinkBusy:
+        except ScanIdentityLinkBusy as exc:
+            elapsed = round(time.monotonic() - started, 2)
             if attempt == SAVE_STEP_ATTEMPTS:
-                log.error("scan_save_step_lock_busy_gave_up", scan_id=str(scan_uuid))
-                raise
+                log.warning(
+                    "scan_save_step_deferred",
+                    scan_id=str(scan_uuid),
+                    attempt=attempt,
+                    attempt_seconds=elapsed,
+                )
+                raise ScanSaveDeferred(scan_uuid) from exc
             wait = SAVE_STEP_BACKOFF_SECONDS[min(attempt, len(SAVE_STEP_BACKOFF_SECONDS)) - 1]
             log.warning(
                 "scan_save_step_lock_busy_retry",
                 scan_id=str(scan_uuid),
                 attempt=attempt,
+                attempt_seconds=elapsed,
                 wait_seconds=wait,
             )
             time.sleep(wait)
     raise AssertionError("unreachable")  # pragma: no cover
+
+
+def retry_deferred_save(task: Any, scan_uuid: uuid.UUID, exc: ScanSaveDeferred) -> None:
+    """Have Celery run the scan task again later; the scan stays ``running``.
+
+    A task that ran out of retries records the scan as failed instead. Called
+    from the scan tasks' ``except ScanSaveDeferred``: ``task.retry`` raises,
+    so the caller's ``finally`` still cleans the workspace and the next run
+    starts over (a redelivered scan does the same).
+    """
+    retries = int(getattr(task.request, "retries", 0) or 0)
+    if retries >= SAVE_RETRY_MAX_RETRIES:
+        log.error("scan_save_step_gave_up", scan_id=str(scan_uuid), retries=retries)
+        record_terminal_failure(
+            scan_uuid, "the scan's findings could not be saved: the project stayed busy"
+        )
+        return
+    log.warning(
+        "scan_save_step_retry_later",
+        scan_id=str(scan_uuid),
+        retries=retries,
+        countdown_seconds=SAVE_RETRY_COUNTDOWN_SECONDS,
+    )
+    raise task.retry(
+        exc=exc, countdown=SAVE_RETRY_COUNTDOWN_SECONDS, max_retries=SAVE_RETRY_MAX_RETRIES
+    )
 
 
 def _record_security_check_run(session: Session, scan: Scan) -> None:
@@ -421,10 +470,12 @@ def record_stage_outcome(scan_uuid: uuid.UUID, stage: str, reason: str = "failed
 
 
 __all__ = [
+    "ScanSaveDeferred",
     "claim_success",
     "mark_failed",
     "record_stage_outcome",
     "mark_succeeded",
+    "retry_deferred_save",
     "run_save_step",
     "record_terminal_failure",
     "set_stage",

@@ -39,6 +39,8 @@ from typing import Any, Final
 
 import structlog
 
+from services.portal_unit_key import sbom_subject_key
+
 log = structlog.get_logger("services.scan_inputs")
 
 #: Exact file names that declare dependencies, by ecosystem. A lockfile counts
@@ -326,9 +328,10 @@ def _cyclonedx_summary(doc: dict[str, Any]) -> dict[str, Any]:
         "serial_number": _clip(doc.get("serialNumber")),
         "subject": _clip(component.get("name")),
         "subject_version": _clip(component.get("version")),
-        # Not shown; the portal's verdict unit of an SBOM upload is its
-        # subject package (stage 2b-09a, ``services.sca_portal_judgment``).
-        "subject_purl": _clip(component.get("purl")),
+        # Not shown: the portal's verdict unit of an SBOM upload (stage
+        # 2b-09a), from the unclipped values, the purl without version,
+        # qualifiers or userinfo (``services.portal_unit_key``).
+        "subject_key": sbom_subject_key(component.get("purl"), component.get("name")),
         "created": _clip(metadata.get("timestamp")),
         "tools": _cdx_tools(metadata),
         "authors": authors[:_MAX_TOOLS],
@@ -367,6 +370,7 @@ def _spdx_summary(doc: dict[str, Any]) -> dict[str, Any]:
         "serial_number": _clip(doc.get("documentNamespace")),
         "subject": _clip(doc.get("name")),
         "subject_version": None,
+        "subject_key": sbom_subject_key(None, doc.get("name")),
         "created": _clip(creation.get("created")),
         "tools": tools,
         "authors": authors,
