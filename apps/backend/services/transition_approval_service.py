@@ -22,8 +22,10 @@ before: the request names the scan row (``finding_id``) and is checked from
 its status. On a cut-over pair the verdict lives on the identity row: the
 request names it (the ``security_finding`` kind, decided through
 :mod:`services.finding_approval_service`) and is checked from the person's
-verdict, ``coalesce(verdict_status, 'new')``. A request of the old kind still
-open on a pair cut over meanwhile is decided here, checked from the same
+verdict, ``coalesce(verdict_status, 'new')``. The cutover moves every request
+of the old kind still waiting to the identity row (unit 2b-10b); a decision
+that waited for the lock while it did answers 404. One of the old kind found
+open on a cut-over pair otherwise is decided here, checked from the same
 verdict and applied through the accessor to the identity row.
 
 The role is the caller's role on the finding's own group, cascade-aware
@@ -106,6 +108,14 @@ class ApprovalAlreadyOpen(TransitionApprovalError):
     """A request for this finding is already waiting for a decision."""
 
 
+def already_open(subject: str) -> ApprovalAlreadyOpen:
+    """The refusal of a second request, naming the subject as the caller
+    sent it (``"finding <id>"``, ``"security finding <id>"``): every path that
+    finds a request waiting says the same sentence about the id the caller
+    knows, not about the row the request happens to be stored on."""
+    return ApprovalAlreadyOpen(f"{subject} already has a request waiting for a decision")
+
+
 class ApprovalAlreadyDecided(TransitionApprovalError):
     """The request has been decided; decisions are not revisited in place."""
 
@@ -142,6 +152,7 @@ async def open_request(
     team_id: uuid.UUID,
     target_status: str,
     justification: str,
+    caller_subject: str | None = None,
 ) -> TransitionApproval:
     """Record a request and leave the finding where it is.
 
@@ -150,7 +161,9 @@ async def open_request(
     the policy asked to prevent.
 
     The subject is the scan row (``finding_id``) or, on a cut-over pair, the
-    identity row (``security_finding_id``); exactly one.
+    identity row (``security_finding_id``); exactly one. ``caller_subject``
+    names the subject as the caller sent it, for the refusal of a second
+    request (:func:`already_open`); by default the stored one.
     """
     if (finding_id is None) == (security_finding_id is None):
         raise ValueError("name exactly one of finding_id and security_finding_id")
@@ -181,9 +194,7 @@ async def open_request(
         # The partial unique index caught a second open request. Two people
         # queueing different outcomes would leave the approver deciding a
         # question they cannot see the whole of.
-        raise ApprovalAlreadyOpen(
-            f"finding {subject_id} already has a request waiting for a decision"
-        ) from exc
+        raise already_open(caller_subject or f"finding {subject_id}") from exc
     await session.commit()
     await session.refresh(row)
     log.info(
@@ -350,7 +361,10 @@ async def has_open_snapshot_request(session: AsyncSession, security_finding_id: 
 
     One open request per finding: on a cut-over pair the identity row is the
     finding, so a request opened on one of its scan rows before the cutover
-    still counts (unit 2b-10b moves those to the identity row).
+    still counts. The cutover moves those to the identity row (unit 2b-10b),
+    so after it this finds none; it stays as a guard, since a pair whose
+    cutover time were set without the move would otherwise take a second
+    request.
     """
     found = (
         await session.execute(
@@ -479,9 +493,7 @@ async def request_transition(
                     f"status {target_status!r} does not need a second person for this project"
                 )
             if pair.cut_over and await has_open_snapshot_request(session, subject.row_id):
-                raise ApprovalAlreadyOpen(
-                    f"finding {finding_id} already has a request waiting for a decision"
-                )
+                raise already_open(f"finding {finding_id}")
             # The value read under the lock: the scan row's status, or the
             # person's verdict on a cut-over pair (D2b-23).
             _assert_can_transition(
@@ -501,6 +513,9 @@ async def request_transition(
                 team_id=pair.group_id,
                 target_status=target_status,
                 justification=justification,
+                # On a cut-over pair the request is stored on the identity
+                # row; the caller sent the scan row's id.
+                caller_subject=f"finding {finding_id}",
             )
     except VulnerabilityBusy as exc:
         raise ApprovalSubjectBusy(_BUSY) from exc
@@ -593,6 +608,21 @@ async def decide_and_apply(
                 resource_id=approval_id,
                 deciding=True,
             )
+            # The cutover moves a waiting request to the identity row under
+            # this lock (unit 2b-10b). A decision that waited for it while it
+            # ran finds the request gone from this path: 404 before anything
+            # about the finding's state (hardening rule 1), and nothing
+            # written. Asked again, the request is decided as the identity
+            # row's (the security finding path).
+            still_names = (
+                await session.execute(
+                    select(TransitionApproval.finding_id).where(
+                        TransitionApproval.id == approval_id
+                    )
+                )
+            ).scalar_one_or_none()
+            if still_names != sca_finding_id:
+                raise hidden()
             subject = (await pair.load([sca_finding_id])).get(sca_finding_id)
             if subject is None:
                 raise hidden()
@@ -665,6 +695,7 @@ __all__ = [
     "ApprovalSelfDecision",
     "ApprovalSubjectBusy",
     "TransitionApprovalError",
+    "already_open",
     "assert_may_decide",
     "assert_may_request",
     "decide",

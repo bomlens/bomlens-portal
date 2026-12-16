@@ -85,12 +85,25 @@ The rules (plan 4.2, decisions recorded in the stage 2b plan, section 13):
   older, larger snapshot value keeps its known provenance keys, each cut to
   256 bytes, and is marked ``truncated``.
 
-Not here: moving the two-person approvals (unit 2b-10b) and the first
-resolution of the pair (2b-10c). The summary counts the persons' ``fixed``
-verdicts the first resolution will reopen (``fixed_to_reopen``), so the
-preview (``--dry-run``) shows them. :func:`cutover_pair` leaves seams for
-both: it returns the identity rows it wrote, and both run in this
-transaction once they exist.
+* **Two-person requests** (plan 4.2, D2b-11, unit 2b-10b). Every request
+  still waiting on a snapshot row of the pair (``finding_id``) moves to the
+  identity row that row links to (``security_finding_id``), in this
+  transaction, so no request is left naming a scan row of a cut-over pair
+  and a decision waiting on the lock meanwhile finds the row gone from its
+  path (404) instead of deciding it twice. One open request per finding:
+  when an identity ends up with more than one (requests on its rows in
+  several scans, or one already on the identity row), the most recent by
+  ``created_at`` stays open and the others are closed as ``rejected`` with
+  nobody as the decider and :data:`DUPLICATE_REQUEST_NOTE` as the reason,
+  as a hold that closes rejects its requests (2a-10). Decided requests stay
+  where they are. One audit row per moved or closed request; the summary
+  counts them (``approvals_moved``, ``approvals_rejected``).
+
+Not here: the first resolution of the pair (2b-10c). The summary counts the
+persons' ``fixed`` verdicts the first resolution will reopen
+(``fixed_to_reopen``), so the preview (``--dry-run``) shows them.
+:func:`cutover_pair` leaves a seam for it: it returns the identity rows it
+wrote, and it runs in this transaction once it exists.
 
 A dry run does the cutover up to its audit rows and rolls it back, and waits
 for every lock :data:`LOCK_TIMEOUT_SECONDS` at most: the counts are those of
@@ -157,6 +170,7 @@ from models import (
     Scan,
     SecurityCheckJudgmentState,
     SecurityFinding,
+    TransitionApproval,
     VulnerabilityFinding,
 )
 from models.security_finding_vocab import (
@@ -179,6 +193,7 @@ log = structlog.get_logger("services.sca_verdict_cutover")
 VF = VulnerabilityFinding
 F = SecurityFinding
 J = SecurityCheckJudgmentState
+TA = TransitionApproval
 
 #: ``diff.reason`` of every audit row the cutover writes.
 AUDIT_REASON: Final = "sca_verdict_cutover"
@@ -202,6 +217,12 @@ ROW_LOCK_TIMEOUT_SECONDS: Final = 10
 #: instead of timing out while it commits (security review of 2b-10a, S2;
 #: ``tests/unit/test_sca_verdict_cutover_bounds.py``).
 PAIR_SECONDS: Final = 60.0
+#: ``decision_note`` of a waiting request the cutover closes because a more
+#: recent one waits on the same finding (unit 2b-10b).
+DUPLICATE_REQUEST_NOTE: Final = (
+    "closed without a decision: a more recent request waits on the same finding, "
+    "and a finding keeps one open request"
+)
 #: Losing candidates listed in one conflict audit row; the row counts the rest.
 CONFLICT_LOSERS_LISTED: Final = 20
 #: ``vex_origin`` limits of the identity row (migration 0110, VEX import).
@@ -299,8 +320,13 @@ class PairCutover:
     scans_linked: int = 0
     rows_linked: int = 0
     recomputed: bool = False
+    #: Waiting requests moved from a snapshot row to its identity row.
+    approvals_moved: int = 0
+    #: Waiting requests closed because a more recent one waits on the same
+    #: identity row (moved ones included).
+    approvals_rejected: int = 0
     audit_rows: int = 0
-    #: The identity rows the move wrote (the seam for 2b-10b and 2b-10c).
+    #: The identity rows the move wrote (the seam for 2b-10c).
     written_ids: list[uuid.UUID] = field(default_factory=list, repr=False)
 
     def as_dict(self) -> dict[str, Any]:
@@ -322,6 +348,8 @@ class PairCutover:
             "scans_linked": self.scans_linked,
             "rows_linked": self.rows_linked,
             "recomputed": self.recomputed,
+            "approvals_moved": self.approvals_moved,
+            "approvals_rejected": self.approvals_rejected,
             "audit_rows": self.audit_rows,
         }
 
@@ -339,6 +367,8 @@ class CutoverSummary:
     ownership_transferred: int = 0
     ownership_conflicts: int = 0
     fixed_to_reopen: int = 0
+    approvals_moved: int = 0
+    approvals_rejected: int = 0
     #: The pass ran out of its budget before every pair.
     unfinished: bool = False
     pairs: list[PairCutover] = field(default_factory=list, repr=False)
@@ -360,6 +390,8 @@ class CutoverSummary:
         self.ownership_transferred += outcome.ownership_transferred
         self.ownership_conflicts += outcome.ownership_conflicts
         self.fixed_to_reopen += outcome.fixed_to_reopen
+        self.approvals_moved += outcome.approvals_moved
+        self.approvals_rejected += outcome.approvals_rejected
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -374,6 +406,8 @@ class CutoverSummary:
             "ownership_transferred": self.ownership_transferred,
             "ownership_conflicts": self.ownership_conflicts,
             "fixed_to_reopen": self.fixed_to_reopen,
+            "approvals_moved": self.approvals_moved,
+            "approvals_rejected": self.approvals_rejected,
             "unfinished": self.unfinished,
         }
 
@@ -1119,6 +1153,122 @@ def _fixed_to_reopen(
     return len(held & fixed)
 
 
+@dataclass(frozen=True)
+class _WaitingRequest:
+    approval_id: uuid.UUID
+    identity_id: uuid.UUID
+    created_at: datetime
+    #: The snapshot row it names, or None for a request on the identity row.
+    snapshot_id: uuid.UUID | None
+
+    def order(self) -> tuple[datetime, str]:
+        return (self.created_at, str(self.approval_id))
+
+
+@dataclass(frozen=True)
+class _ApprovalChange:
+    request: _WaitingRequest
+    #: The request left open on the identity, when this one is closed.
+    kept: uuid.UUID | None
+
+
+def _transfer_approvals(
+    session: Session, project_id: uuid.UUID, check_type: str, outcome: PairCutover
+) -> list[_ApprovalChange]:
+    """Move the requests waiting on the pair's snapshot rows to the identity
+    rows, one open request per identity (module docstring). Runs after every
+    snapshot row is linked; returns what changed, for the audit rows."""
+    waiting = session.execute(
+        select(TA.id, VF.security_finding_id, TA.created_at, TA.finding_id)
+        .join(VF, VF.id == TA.finding_id)
+        .join(Scan, Scan.id == VF.scan_id)
+        .where(_pair_scans(project_id, check_type), TA.state == "pending")
+        .order_by(TA.id)
+        .with_for_update(of=TA)
+    ).all()
+    if not waiting:
+        return []
+    old = [_WaitingRequest(row[0], row[1], row[2], row[3]) for row in waiting]
+    if any(item.identity_id is None for item in old):
+        # Every row is linked by now (step 2), under the lock.
+        raise RuntimeError("a waiting request names a snapshot row with no identity row")
+    linked_identities = (
+        select(VF.security_finding_id)
+        .join(Scan, Scan.id == VF.scan_id)
+        .join(TA, TA.finding_id == VF.id)
+        .where(_pair_scans(project_id, check_type), TA.state == "pending")
+    )
+    on_identity = [
+        _WaitingRequest(row[0], row[1], row[2], None)
+        for row in session.execute(
+            select(TA.id, TA.security_finding_id, TA.created_at)
+            .where(TA.state == "pending", TA.security_finding_id.in_(linked_identities))
+            .order_by(TA.id)
+            .with_for_update()
+        ).all()
+    ]
+    by_identity: dict[uuid.UUID, list[_WaitingRequest]] = {}
+    for item in (*old, *on_identity):
+        by_identity.setdefault(item.identity_id, []).append(item)
+    changes: list[_ApprovalChange] = []
+    for requests in by_identity.values():
+        kept = max(requests, key=_WaitingRequest.order)
+        for item in requests:
+            if item is not kept:
+                changes.append(_ApprovalChange(item, kept.approval_id))
+            elif item.snapshot_id is not None:
+                changes.append(_ApprovalChange(item, None))
+    closing = [change for change in changes if change.kept is not None]
+    moving = [change for change in changes if change.kept is None]
+    # The closed ones first: the request left open takes the identity's one
+    # open slot (``uq_transition_approvals_open_security_finding``) only once
+    # no other pending row holds it.
+    for batch_of, close in ((closing, True), (moving, False)):
+        for start in range(0, len(batch_of), BATCH_SIZE):
+            batch = batch_of[start : start + BATCH_SIZE]
+            rows = sql_values(
+                column("approval_id", PG_UUID(as_uuid=True)),
+                column("identity_id", PG_UUID(as_uuid=True)),
+                name="moved_approvals",
+            ).data([(c.request.approval_id, c.request.identity_id) for c in batch])
+            values: dict[str, Any] = {"finding_id": None, "security_finding_id": rows.c.identity_id}
+            if close:
+                values.update(
+                    state="rejected",
+                    decided_by_user_id=None,
+                    decided_at=func.now(),
+                    decision_note=DUPLICATE_REQUEST_NOTE,
+                )
+            result = session.execute(
+                update(TA).where(TA.id == rows.c.approval_id, TA.state == "pending").values(values),
+                execution_options={"synchronize_session": False},
+            )
+            if result.rowcount != len(batch):
+                raise RuntimeError("a waiting request changed under the judgment lock")
+    outcome.approvals_moved = sum(1 for c in changes if c.request.snapshot_id is not None)
+    outcome.approvals_rejected = len(closing)
+    return changes
+
+
+def _approval_audit(change: _ApprovalChange) -> dict[str, Any]:
+    request = change.request
+    diff: dict[str, Any] = {
+        "event": "approval_moved" if change.kept is None else "approval_closed_as_duplicate",
+        "security_finding_id": request.identity_id,
+    }
+    if request.snapshot_id is not None:
+        diff["previous_finding_id"] = request.snapshot_id
+        diff["finding_id"] = None
+    if change.kept is not None:
+        diff.update(
+            previous_state="pending",
+            state="rejected",
+            decision_note=DUPLICATE_REQUEST_NOTE,
+            kept_approval_id=change.kept,
+        )
+    return diff
+
+
 def cutover_pair(
     session: Session,
     project_id: uuid.UUID,
@@ -1214,6 +1364,9 @@ def cutover_pair(
         _write(session, project_id, check_type, changed)
         outcome.written_ids = [item.finding_id for item in changed]
         in_time()
+        # 3b. The two-person requests, to the identity rows.
+        approvals = _transfer_approvals(session, project_id, check_type, outcome)
+        in_time()
 
         # 4. The cutover time, then exceptions and the SLA of the cut-over pair.
         outcome.cutover_at = session.execute(
@@ -1235,7 +1388,9 @@ def cutover_pair(
         if dry_run:
             # The counts are known: let the lock go without building the
             # audit rows a run would write (it would write these many).
-            outcome.audit_rows = len(audit.rows) + sum(1 for i in planned if i.audit) + 1
+            outcome.audit_rows = (
+                len(audit.rows) + sum(1 for i in planned if i.audit) + len(approvals) + 1
+            )
             session.rollback()
             log.info("sca_verdict_cutover.pair", **outcome.as_dict())
             return outcome
@@ -1256,6 +1411,20 @@ def cutover_pair(
                         **system,
                     },
                 )
+        for change in approvals:
+            audit.add(
+                "update",
+                TA.__tablename__,
+                change.request.approval_id,
+                {
+                    **_jsonable(_approval_audit(change)),
+                    "reason": AUDIT_REASON,
+                    "project_id": project_id,
+                    "check_type": check_type,
+                    "invoked_by": invoked_by,
+                    **system,
+                },
+            )
         audit.add(
             "update",
             J.__tablename__,
