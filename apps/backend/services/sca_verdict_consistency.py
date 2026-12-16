@@ -56,7 +56,7 @@ from typing import Any, Final
 
 import redis as _redis
 import structlog
-from sqlalchemy import String, and_, cast, func, not_, or_, select
+from sqlalchemy import String, and_, cast, func, not_, or_, select, true
 from sqlalchemy.orm import Session
 
 from core.config import redis_url
@@ -80,7 +80,7 @@ from services.sca_identity_backfill import CONFLICT_EVENT
 from services.sca_portal_judgment import TOOL_FAMILY
 from services.sca_verdict import carries_judgment, scan_gate
 from services.sca_verdict_reverse_sync import CUTOVER_ONLY_COLUMNS
-from services.security_check_baseline_source import portal_judged_condition
+from services.security_check_baseline_source import portal_judges
 
 log = structlog.get_logger("services.sca_verdict_consistency")
 
@@ -205,7 +205,7 @@ class StoredReport:
 
 
 def _projects(column: Any, project_ids: Iterable[uuid.UUID] | None) -> Any:
-    return column.in_(list(project_ids)) if project_ids is not None else and_()
+    return column.in_(list(project_ids)) if project_ids is not None else true()
 
 
 def _cut_over_join(project: Any, gate: Any) -> Any:
@@ -338,7 +338,6 @@ def unjudged_scans(
         .where(
             Scan.status == "succeeded",
             gate.is_not(None),
-            portal_judged_condition(Scan.project_id, gate),
             baseline_scan_condition(
                 kind=Scan.kind,
                 metadata=Scan.scan_metadata,
@@ -352,7 +351,15 @@ def unjudged_scans(
         )
     ).all()
     counts: dict[PairKey, int] = {}
+    judged: dict[PairKey, bool] = {}
     for project_id, check_type, kind, metadata, subject_key in candidates:
+        pair = (project_id, str(check_type))
+        if pair not in judged:
+            # The pair's source in effect is the portal's own scan (D2b-22):
+            # an upload's pair is judged by its uploads.
+            judged[pair] = portal_judges(session, project_id, str(check_type))
+        if not judged[pair]:
+            continue
         document = {"subject_key": subject_key} if subject_key is not None else None
         if unit_scan_target(kind, scan_metadata=metadata, input_document=document) is None:
             # No unit target: the scan only observes, as live judgment has it.
@@ -392,16 +399,6 @@ def untargeted_rows(
     return [(r[0], str(r[1]), int(r[2])) for r in rows]
 
 
-_CHECKS: Final = {
-    "unlinked_rows": unlinked_rows,
-    "identity_verdict_not_cut_over": identity_verdict_not_cut_over,
-    "open_conflicts": open_conflicts,
-    "old_kind_pending_approvals": old_kind_pending_approvals,
-    "unjudged_scans": unjudged_scans,
-    "untargeted_rows": untargeted_rows,
-}
-
-
 def check_consistency(
     session: Session,
     project_ids: Iterable[uuid.UUID] | None = None,
@@ -412,11 +409,12 @@ def check_consistency(
     narrows it (the reverse sync script's ``--check``)."""
     ids = list(project_ids) if project_ids is not None else None
     report = ConsistencyReport(checked_at=now or datetime.now(tz=UTC))
-    for kind, check in _CHECKS.items():
-        if kind == "unjudged_scans":
-            report.add(kind, unjudged_scans(session, ids, now=report.checked_at))
-        else:
-            report.add(kind, check(session, ids))
+    report.add("unlinked_rows", unlinked_rows(session, ids))
+    report.add("identity_verdict_not_cut_over", identity_verdict_not_cut_over(session, ids))
+    report.add("open_conflicts", open_conflicts(session, ids))
+    report.add("old_kind_pending_approvals", old_kind_pending_approvals(session, ids))
+    report.add("unjudged_scans", unjudged_scans(session, ids, now=report.checked_at))
+    report.add("untargeted_rows", untargeted_rows(session, ids))
     return report
 
 

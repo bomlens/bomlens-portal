@@ -27,6 +27,7 @@ from core.config import redis_url
 from core.db import sync_session_scope
 from models import (
     AuditLog,
+    ProjectSecurityCheckSetting,
     Scan,
     SecurityCheckJudgmentState,
     SecurityCheckRun,
@@ -41,6 +42,7 @@ from services import sca_verdict_cutover as cutover
 from tests._db_required import migrate_to_head
 from tests.integration.scan.test_sca_cutover_first_resolution_db import (
     NPM,
+    ROCKY,
     World,
     load,
     without,
@@ -87,11 +89,11 @@ def stored_key() -> Iterator[None]:
         client.close()
 
 
-def counts(world: World, *, now: datetime | None = None) -> dict[str, int]:
-    """This project's sca pair, every kind (zeros included)."""
+def counts(world: World, *, now: datetime | None = None, gate: str = "sca") -> dict[str, int]:
+    """This project's pair of ``gate``, every kind (zeros included)."""
     with sync_session_scope() as s:
         report = consistency.check_consistency(s, [world.project.id], now=now)
-    found = report.pairs.get((world.project.id, "sca"))
+    found = report.pairs.get((world.project.id, gate))
     return found or dict.fromkeys(consistency.DEFECT_KINDS, 0)
 
 
@@ -230,12 +232,40 @@ def test_a_waiting_request_on_a_scan_row_of_a_cut_over_pair(world: World) -> Non
     assert counts(world) == only("old_kind_pending_approvals", 1)
 
 
-def _age(world: World, scan_id: uuid.UUID) -> None:
-    """The cutover two days ago, the scan a day ago: past the grace."""
+def test_a_waiting_request_on_a_scan_row_of_a_pair_not_cut_over_is_not_a_defect(
+    world: World,
+) -> None:
+    scans = plain_world(world)
+    row = world.s.execute(
+        select(VF.id).where(VF.scan_id == scans["older"]).order_by(VF.id).limit(1)
+    ).scalar_one()
+    world.s.execute(
+        sa.insert(TA).values(
+            team_id=world.team.id,
+            finding_id=row,
+            target_status="suppressed",
+            justification="accepted until the next release",
+        )
+    )
+    world.s.commit()
+    assert counts(world) == only("old_kind_pending_approvals", 0)
+
+
+def _age(world: World, scan_id: uuid.UUID, *, leave: tuple[uuid.UUID, ...] = ()) -> None:
+    """The cutover two days ago and ``scan_id`` a day ago, past the grace;
+    the scans before the cutover three days ago (``leave`` as they are)."""
     world.s.execute(
         sa.update(J)
         .where(J.project_id == world.project.id, J.check_type == "sca")
         .values(sca_verdict_cutover_at=func_now() - timedelta(days=2))
+    )
+    world.s.execute(
+        sa.update(Scan)
+        .where(
+            Scan.project_id == world.project.id,
+            Scan.id.not_in([scan_id, *leave]),
+        )
+        .values(completed_at=func_now() - timedelta(days=3))
     )
     world.s.execute(
         sa.update(Scan)
@@ -272,11 +302,54 @@ def test_an_unjudged_scan_within_the_grace_or_off_the_default_branch_is_not_coun
     )
     world.s.commit()
     assert counts(world)["unjudged_scans"] == 0
-    _age(world, branch)
+    _age(world, branch, leave=(recent,))
     assert counts(world)["unjudged_scans"] == 0
     # The recent one counts once the grace has passed.
     later = func_now() + consistency.JUDGMENT_GRACE + timedelta(minutes=1)
     assert counts(world, now=later)["unjudged_scans"] == 1
+
+
+def test_an_unjudged_scan_of_a_pair_the_uploads_judge_is_not_counted(world: World) -> None:
+    world.s.add(
+        ProjectSecurityCheckSetting(
+            project_id=world.project.id,
+            check_type="sca",
+            baseline_source="sarif_upload",
+            baseline_source_origin="pinned",
+            baseline_source_reason="CI uploads are the baseline",
+            baseline_source_changed_at=func_now(),
+        )
+    )
+    world.s.commit()
+    cut_world(world)
+    later = world.run("source", load(NPM))
+    _age(world, later)
+    # Live judgment leaves it alone (D2b-22): the uploads judge this pair.
+    assert counts(world)["unjudged_scans"] == 0
+
+
+def test_an_unjudged_scan_without_a_unit_target_is_not_counted(world: World) -> None:
+    report = load(ROCKY)
+    world.run("container", report)
+    with sync_session_scope() as s:
+        assert cutover.cutover_pair(s, world.project.id, "container").outcome == "cut_over"
+    later = world.run("container", report)
+    world.s.execute(
+        sa.update(J)
+        .where(J.project_id == world.project.id, J.check_type == "container")
+        .values(sca_verdict_cutover_at=func_now() - timedelta(days=2))
+    )
+    world.s.execute(
+        sa.update(Scan)
+        .where(Scan.project_id == world.project.id, Scan.id != later)
+        .values(completed_at=func_now() - timedelta(days=3))
+    )
+    world.s.execute(
+        sa.update(Scan).where(Scan.id == later).values(completed_at=func_now() - timedelta(days=1))
+    )
+    world.s.commit()
+    # An image without a repository has no verdict unit: the scan only observes.
+    assert counts(world, gate="container")["unjudged_scans"] == 0
 
 
 def test_rows_the_current_run_shows_without_a_target(world: World) -> None:

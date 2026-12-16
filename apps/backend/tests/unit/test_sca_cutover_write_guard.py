@@ -83,8 +83,9 @@ def test_the_scan_covers_the_application() -> None:
     assert not any(name.startswith(("tests/", "alembic/")) for name in names)
 
 
-#: The modules allowed to write the column.
-WRITERS = {"services/sca_verdict_cutover.py"}
+#: The modules allowed to write the column: the cutover sets it, the reverse
+#: sync (2b-10d) clears it, each moving the verdict in the same transaction.
+WRITERS = {"services/sca_verdict_cutover.py", "services/sca_verdict_reverse_sync.py"}
 
 
 def test_only_the_cutover_writes_the_cutover_column() -> None:
@@ -94,6 +95,6 @@ def test_only_the_cutover_writes_the_cutover_column() -> None:
         if writes_in(path.read_text(encoding="utf-8"))
     }
     assert writers == WRITERS, (
-        "sca_verdict_cutover_at is written only by the cutover, which moves the "
-        "verdict in the same transaction"
+        "sca_verdict_cutover_at is written only by the cutover and the reverse sync, "
+        "which move the verdict in the same transaction"
     )

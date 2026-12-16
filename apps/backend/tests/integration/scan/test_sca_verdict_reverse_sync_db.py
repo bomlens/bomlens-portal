@@ -58,11 +58,10 @@ from models import (
     User,
     VulnerabilityFinding,
 )
-from models.security_finding_vocab import SLA_OPEN_STATUSES_BY_GATE
 from services import sca_portal_judgment as portal
 from services import sca_verdict_cutover as cutover
 from services import sca_verdict_reverse_sync as reverse
-from services.sca_verdict import MOVED_SNAPSHOT_COLUMNS, VerdictChange, write_verdicts
+from services.sca_verdict import MOVED_SNAPSHOT_COLUMNS, VerdictChange, is_open, write_verdicts
 from services.sca_verdict_consistency import check_consistency
 from services.security_check_ingest_service import acquire_judgment_lock
 from tests._db_required import migrate_to_head
@@ -308,10 +307,7 @@ def latest_row(world: World, identity: uuid.UUID) -> uuid.UUID:
 
 
 def _open(row: dict[str, Any]) -> bool:
-    opened, while_unresolved = SLA_OPEN_STATUSES_BY_GATE["sca"]
-    return row["status"] in opened or (
-        row["status"] in while_unresolved and row["resolved_at"] is None
-    )
+    return is_open("sca", row["status"], row["resolved_at"])
 
 
 def decided_world(world: Scene) -> dict[str, Any]:
@@ -450,9 +446,9 @@ async def test_cutover_reverse_sync_and_cutover_again_give_the_same_verdicts(
     per_finding = [r for r in rows if r.target_table == "security_findings"]
     assert len(per_finding) == len(held) == outcome.lifecycle_cleared
     assert len(rows) == outcome.audit_rows
-    assert {r.diff["event"] for r in rows if r.target_table == "transition_approvals"} == {
-        "approval_moved_back"
-    }
+    assert {
+        (r.diff or {}).get("event") for r in rows if r.target_table == "transition_approvals"
+    } == {"approval_moved_back"}
     assert defects(world) == {}
 
     # Cut over again: not refused, and the same verdicts come back.
@@ -473,6 +469,24 @@ async def test_cutover_reverse_sync_and_cutover_again_give_the_same_verdicts(
     assert defects(world) == {}
 
 
+def test_an_automatic_resolution_is_not_written_back(world: Scene) -> None:
+    """Plan 4.4: the scan rows get a person's verdict, never the lifecycle's
+    automatic fixed (a pull request scan would read the package as fixed)."""
+    scene = decided_world(world)
+    cut(world)
+    world.run("source", without(scene["report"], "minimist", "lodash"))
+    lodash = set(world.identities(scene["current"], "lodash"))
+    held = identities(world)
+    assert {(held[f]["status"], held[f]["verdict_status"]) for f in lodash} == {("fixed", None)}
+
+    assert back(world).outcome == "reversed"
+
+    rows = [r for r in snapshots(world).values() if r["security_finding_id"] in lodash]
+    assert rows and {r["status"] for r in rows} == {"new"}
+    # The ownership still goes back with it.
+    assert {r["ticket_key"] for r in rows} == {"SEC-7"}
+
+
 # ---------------------------------------------------------------------------
 # Dry run, a second run, an archived project
 # ---------------------------------------------------------------------------
@@ -490,8 +504,10 @@ def _everything(world: World) -> tuple[Any, ...]:
 
 
 def test_a_dry_run_counts_and_writes_nothing(world: Scene) -> None:
-    decided_world(world)
+    scene = decided_world(world)
     cut(world)
+    # Rows a scan saved after the cutover carry no verdict of their own.
+    world.run("source", without(scene["report"], "minimist"))
     before = _everything(world)
 
     outcome = back(world, dry_run=True)
@@ -499,7 +515,7 @@ def test_a_dry_run_counts_and_writes_nothing(world: Scene) -> None:
     assert outcome.outcome == "reversed" and outcome.dry_run
     assert outcome.snapshot_rows_written > 0 and outcome.lifecycle_cleared > 0
     assert outcome.approvals_moved_back == 1 and outcome.units_removed == 1
-    assert outcome.runs_unmarked == 1 and outcome.targets_removed > 0
+    assert outcome.runs_unmarked == 2 and outcome.targets_removed > 0
     assert outcome.audit_rows > 0
     assert _everything(world) == before
 
@@ -569,6 +585,22 @@ def test_a_request_without_a_scan_row_is_an_orphan(world: Scene) -> None:
         if r.target_table == "transition_approvals"
     }
     assert events[str(waiting)] == "approval_orphaned" and str(decided) not in events
+
+
+def test_one_waiting_request_per_scan_row_the_most_recent_stays(world: Scene) -> None:
+    scene = decided_world(world)
+    cut(world)
+    # A request left waiting on the scan row the moved one goes back to (a
+    # defect the consistency check counts): the more recent one stays.
+    row = latest_row(world, scene["asked"])
+    left = world.request(finding_id=row)
+
+    outcome = back(world)
+
+    asked = approvals(world)
+    assert asked[left][:3] == (row, None, "pending")
+    assert asked[scene["waiting"]][:4] == (row, None, "rejected", reverse.DUPLICATE_NOTE)
+    assert outcome.approvals_rejected == 1 and outcome.approvals_moved_back == 1
 
 
 def test_requests_a_sarif_upload_can_hold_stay_on_the_finding(world: Scene) -> None:
@@ -656,7 +688,7 @@ def test_a_hold_nobody_asked_about_goes_with_its_unit(world: Scene) -> None:
 
     assert outcome.outcome == "reversed" and outcome.holds_removed == 1
     assert portal_state(world) == (0, 0, 0, 0)
-    events = sorted((r.diff or {}).get("event") for r in audits(world) if r.action == "delete")
+    events = sorted(str((r.diff or {}).get("event")) for r in audits(world) if r.action == "delete")
     assert events == ["hold_removed", "unit_removed"]
 
 
@@ -676,8 +708,9 @@ def _attach_ban(session: Session) -> None:
 
 
 def test_the_write_ban_trigger_lets_the_reverse_sync_write(world: Scene) -> None:
-    decided_world(world)
+    scene = decided_world(world)
     cut(world)
+    world.run("source", without(scene["report"], "minimist"))
     # The trigger lives in this transaction only: the dry run writes every
     # row a run writes, then rolls back, the trigger with it.
     _attach_ban(world.s)

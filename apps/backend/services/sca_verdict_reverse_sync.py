@@ -541,15 +541,15 @@ def _move_approvals_back(
     moving = [c for c in changes if c.event == "approval_moved_back"]
     for start in range(0, len(moving), BATCH_SIZE):
         batch = moving[start : start + BATCH_SIZE]
-        rows = sql_values(
+        targets = sql_values(
             column("approval_id", PG_UUID(as_uuid=True)),
             column("finding_id", PG_UUID(as_uuid=True)),
             name="moved_back_approvals",
         ).data([(c.request.approval_id, c.finding_id) for c in batch])
         result = session.execute(
             update(TA)
-            .where(TA.id == rows.c.approval_id)
-            .values(finding_id=rows.c.finding_id, security_finding_id=None),
+            .where(TA.id == targets.c.approval_id)
+            .values(finding_id=targets.c.finding_id, security_finding_id=None),
             execution_options={"synchronize_session": False},
         )
         if result.rowcount != len(batch):
@@ -928,8 +928,8 @@ def reverse_pair(
                 change.request.approval_id,
                 {**_approval_audit(change), **common, "invoked_by": invoked_by},
             )
-        for item in removed:
-            audit.add("delete", item.table, item.row_id, {**item.diff, **common})
+        for gone in removed:
+            audit.add("delete", gone.table, gone.row_id, {**gone.diff, **common})
         audit.add(
             "update",
             J.__tablename__,
