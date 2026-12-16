@@ -55,6 +55,7 @@ from models import (
     SecurityFindingHold,
     SecurityFindingTarget,
     TransitionApproval,
+    VulnerabilityFinding,
 )
 from models.security_finding_vocab import HOLD_REASON_RESOLUTION_CONTEXT
 from services import security_finding_judgment as judgment
@@ -173,17 +174,28 @@ def release_refusal(holders: KeyHolders, actor_id: uuid.UUID, *, super_admin: bo
 def open_approval_finding_ids(session: Session, finding_ids: list[uuid.UUID]) -> set[uuid.UUID]:
     """Which of these findings have a pending status request of their own (R7).
 
+    A request of the old kind counts too: one waiting on a scan row
+    (``finding_id``) linked to the finding, which a package finding of a pair
+    not cut over yet can have (the cutover moves them to the finding, unit
+    2b-10b, so a cut-over pair has none left).
+
     Read under the judgment lock; a request takes it too, so none appears
     between this read and the release.
     """
     if not finding_ids:
         return set()
-    rows = session.execute(
-        select(TransitionApproval.security_finding_id).where(
-            TransitionApproval.state == "pending",
-            TransitionApproval.security_finding_id.in_(finding_ids),
-        )
+    approval = TransitionApproval
+    snapshot = VulnerabilityFinding
+    on_finding = select(approval.security_finding_id.label("finding_id")).where(
+        approval.state == "pending",
+        approval.security_finding_id.in_(finding_ids),
     )
+    on_scan_row = (
+        select(snapshot.security_finding_id.label("finding_id"))
+        .join(approval, approval.finding_id == snapshot.id)
+        .where(approval.state == "pending", snapshot.security_finding_id.in_(finding_ids))
+    )
+    rows = session.execute(on_finding.union(on_scan_row))
     return {value for (value,) in rows if value is not None}
 
 

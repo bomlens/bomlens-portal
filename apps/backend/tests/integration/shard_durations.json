@@ -186,6 +186,7 @@
   "tests/integration/test_sbom_api.py": 7.2,
   "tests/integration/test_sbom_ingest_api.py": 16.6,
   "tests/integration/test_sbom_signature_api.py": 5.7,
+  "tests/integration/test_sca_cutover_approvals.py": 18.0,
   "tests/integration/test_sca_verdict_accessor.py": 21.2,
   "tests/integration/test_sca_verdict_cutover.py": 36.0,
   "tests/integration/test_sca_verdict_exports.py": 5.2,

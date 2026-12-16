@@ -146,7 +146,6 @@ from services.security_check_ingest_service import acquire_judgment_lock_async
 from services.security_finding_transition import assert_reason, assert_transition, is_secret
 from services.transition_approval_service import (
     ApprovalAlreadyDecided,
-    ApprovalAlreadyOpen,
     ApprovalForbidden,
     ApprovalNotFound,
     ApprovalNotRequired,
@@ -154,6 +153,7 @@ from services.transition_approval_service import (
     ApprovalSubjectBusy,
     TransitionApprovalError,
     _is_open_request_conflict,
+    already_open,
     assert_may_request,
     has_open_snapshot_request,
 )
@@ -468,9 +468,7 @@ class _SecurityFindingSubject(_Subject):
             )
         if cut_over and await has_open_snapshot_request(session, finding.id):
             # A request opened on one of its scan rows before the cutover.
-            raise ApprovalAlreadyOpen(
-                f"security finding {finding.id} already has a request waiting"
-            )
+            raise already_open(f"security finding {finding.id}")
         # The rules of a direct transition: the matrix, the gate's ban list,
         # the justification, and a secret's revocation confirmation.
         assert_transition(
@@ -1106,7 +1104,7 @@ async def request_approval(
         await session.rollback()
         if not _is_open_request_conflict(exc):
             raise
-        raise ApprovalAlreadyOpen(f"{label} already has a request waiting") from exc
+        raise already_open(label) from exc
     except DBAPIError as exc:
         await session.rollback()
         if _is_lock_timeout(exc):
