@@ -163,7 +163,8 @@ class Scene:
 
     def verdict(self, key: Any) -> str | None:
         """The person's verdict on the layer the pair names."""
-        return self.identity(key).verdict_status if self.cut else self.snapshot(key).status
+        value = self.identity(key).verdict_status if self.cut else self.snapshot(key).status
+        return None if value is None else str(value)
 
     def approval(self, approval_id: uuid.UUID) -> Any:
         self.world.s.expire_all()
