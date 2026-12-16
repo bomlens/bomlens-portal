@@ -183,7 +183,7 @@ def test_open_merge_conflicts_of_the_pair(world: World) -> None:
     scans = plain_world(world)
     axios = world.identities(scans["older"], "axios")
 
-    def conflict(ids: list[uuid.UUID]) -> None:
+    def conflict(ids: list[Any], gate: str = "sca") -> None:
         world.s.add(
             AuditLog(
                 action="update",
@@ -193,7 +193,7 @@ def test_open_merge_conflicts_of_the_pair(world: World) -> None:
                     "reason": backfill.AUDIT_REASON,
                     "event": backfill.CONFLICT_EVENT,
                     "project_id": str(world.project.id),
-                    "check_type": "sca",
+                    "check_type": gate,
                     "finding_ids": [str(i) for i in ids],
                 },
             )
@@ -204,6 +204,11 @@ def test_open_merge_conflicts_of_the_pair(world: World) -> None:
     conflict(axios[2:4])
     # A conflict naming a row that is gone is closed.
     conflict([axios[4], uuid.uuid4()])
+    # A malformed id or a gate that is not a package gate counts nothing and
+    # stops nothing (review note N5).
+    conflict([axios[5], "not-a-uuid"])
+    conflict([axios[6], None])
+    conflict(axios[7:9], gate="sast")
     assert counts(world) == only("open_conflicts", 2)
 
 
@@ -407,6 +412,16 @@ def test_the_task_stores_what_the_check_counts(
     assert world.s.execute(select(sa.func.count()).select_from(AuditLog)).scalar_one() == before
 
 
+def test_the_redis_client_waits_a_bounded_time() -> None:
+    client = consistency._client()
+    try:
+        kwargs = client.connection_pool.connection_kwargs
+        assert kwargs["socket_timeout"] == consistency.REDIS_SOCKET_TIMEOUT_SECONDS == 1.0
+        assert kwargs["socket_connect_timeout"] == 1.0
+    finally:
+        client.close()
+
+
 def test_no_stored_result_reads_as_none(stored_key: None) -> None:
     client = redis.Redis.from_url(redis_url())
     client.delete(consistency.REDIS_KEY)
@@ -436,6 +451,9 @@ async def test_the_admin_status_and_the_metric_show_the_stored_result(
     report = consistency.ConsistencyReport(checked_at=checked)
     report.add("unlinked_rows", [(project, "sca", 4)])
     report.add("untargeted_rows", [(project, "sca", 1), (uuid.uuid4(), "container", 2)])
+    # A gate this release does not know (stored by another version) is left
+    # out, so the closed vocabulary of the response never meets it.
+    report.add("unlinked_rows", [(uuid.uuid4(), "sast", 100)])
     consistency.store_report(report)
 
     admin = User(
@@ -454,7 +472,8 @@ async def test_the_admin_status_and_the_metric_show_the_stored_result(
     body = response.json()["consistency"]
     assert datetime.fromisoformat(body["checked_at"]) == checked
     assert body["defects"] == {**only("unlinked_rows", 4), "untargeted_rows": 3}
-    assert body["pairs_total"] == 2
+    assert body["pairs_total"] == 3
+    assert {pair["check_type"] for pair in body["pairs"]} == {"sca", "container"}
     assert body["pairs"][0] == {
         "project_id": str(project),
         "check_type": "sca",

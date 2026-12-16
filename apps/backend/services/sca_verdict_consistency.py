@@ -180,15 +180,27 @@ class StoredReport:
 
     @classmethod
     def from_json(cls, text: str) -> StoredReport:
+        """A gate or kind this release does not know (a result another
+        version stored) is left out, so the admin API's closed vocabulary
+        never meets it."""
         data = json.loads(text)
         return cls(
             checked_at=datetime.fromisoformat(data["checked_at"]),
             totals={
                 gate: {kind: int(counts.get(kind, 0)) for kind in DEFECT_KINDS}
                 for gate, counts in data["totals"].items()
+                if gate in PACKAGE_CHECK_TYPES
             },
             pairs_total=int(data["pairs_total"]),
-            pairs=list(data["pairs"]),
+            pairs=[
+                {
+                    "project_id": pair["project_id"],
+                    "check_type": pair["check_type"],
+                    "counts": {kind: int(pair["counts"].get(kind, 0)) for kind in DEFECT_KINDS},
+                }
+                for pair in data["pairs"]
+                if pair.get("check_type") in PACKAGE_CHECK_TYPES
+            ],
         )
 
     def kind_totals(self) -> dict[str, int]:
@@ -275,13 +287,21 @@ def open_conflicts(
         )
     groups: dict[PairKey, set[frozenset[str]]] = {}
     for project, gate, ids in session.execute(statement).all():
-        if not project or not gate or not isinstance(ids, list) or not ids:
+        if gate not in PACKAGE_CHECK_TYPES or not isinstance(ids, list) or not ids:
             continue
         try:
             key = (uuid.UUID(str(project)), str(gate))
-        except ValueError:
+            group = frozenset(str(uuid.UUID(str(i))) for i in ids)
+        except (ValueError, TypeError, AttributeError):
+            # An audit row edited by hand or written by another release: it
+            # cannot name rows that exist, so it counts nothing.
+            log.warning(
+                "sca_verdict_consistency.malformed_conflict",
+                project_id=str(project)[:64],
+                check_type=str(gate)[:32],
+            )
             continue
-        groups.setdefault(key, set()).add(frozenset(str(i) for i in ids))
+        groups.setdefault(key, set()).add(group)
     if not groups:
         return []
     named = sorted({uuid.UUID(i) for found in groups.values() for g in found for i in g})
@@ -423,8 +443,18 @@ def check_consistency(
 # ---------------------------------------------------------------------------
 
 
+#: How long a Redis call of the check may wait (as ``core.login_throttle``):
+#: a Redis that drops packets must not hold up the admin status or a scrape.
+REDIS_SOCKET_TIMEOUT_SECONDS: Final = 1.0
+
+
 def _client() -> Any:
-    return _redis.Redis.from_url(redis_url(), decode_responses=True)
+    return _redis.Redis.from_url(
+        redis_url(),
+        decode_responses=True,
+        socket_timeout=REDIS_SOCKET_TIMEOUT_SECONDS,
+        socket_connect_timeout=REDIS_SOCKET_TIMEOUT_SECONDS,
+    )
 
 
 def store_report(report: ConsistencyReport) -> None:

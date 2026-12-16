@@ -54,13 +54,19 @@ What one reverse sync does, in order:
    ``vex_origin``, ``committed_due_on``) are cleared on every row. A row only
    the portal observes (``observed_by`` without ``sarif``) holds nothing a
    SARIF upload gave it, so it also loses the analysis, analyst, assignment
-   and ticket columns. Its lifecycle, and that of every row a portal unit
-   judged (it had a portal target), is cleared too (``status``, the
-   resolution, ``reopened_count``, the first detection, the SLA columns): it
-   came from the cutover and the portal's judgment, and a later cutover
-   gives it again from the start (4.2 and the first resolution), so no stale
-   automatic ``fixed`` survives into it. The lifecycle of a row only a SARIF
-   upload judged stays. A row whose person-owned columns change gets a new
+   and ticket columns, and its lifecycle (``status``, the resolution,
+   ``reopened_count``, the first detection, the SLA columns): it came from
+   the cutover and the portal's judgment, and a later cutover gives it again
+   from the start (4.2 and the first resolution), so no stale automatic
+   ``fixed`` survives into it. A row a SARIF upload also observes keeps its
+   lifecycle: before the cutover its uploads may have judged it, and on the
+   pair not cut over the uploads are a secondary source that writes no
+   status, so the status stays until the pair's source becomes the uploads,
+   when the switch catches it up from the uploads' own targets (reopens what
+   they still show, resolves what they no longer show, keeps the SLA start,
+   :func:`services.security_finding_judgment.judge_source_switch`), or until
+   a cutover again, whose first resolution gives it its lifecycle afresh.
+   A row whose person-owned columns change gets a new
    ``verdict_changed_at`` (unit 2b-10e).
 6. The pair's exceptions and SLA are recomputed under the lock
    (:func:`services.security_finding_ingest.apply_exceptions`), as on the
@@ -80,6 +86,11 @@ counts are those of a run. A pair that is not cut over is left
 (``not_cut_over``), so running it again does nothing.
 
 An archived project is reversed too, as a system action (D2b-21).
+
+Time: the pair's budget (:data:`services.sca_verdict_cutover.PAIR_SECONDS`)
+is checked between steps, and after the locks every statement is bounded by
+what is left of it (``statement_timeout``); a statement past it rolls the
+pair back as ``time_budget``.
 """
 
 from __future__ import annotations
@@ -107,6 +118,7 @@ from sqlalchemy import (
 )
 from sqlalchemy import values as sql_values
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from core.db import sync_session_scope
@@ -614,29 +626,45 @@ def _undo_portal_judgment(
             ).rowcount
         )
         holds = session.execute(
-            select(H.id, H.unit_id, H.run_id, H.reason, H.status, H.decided_by_user_id)
+            select(
+                H.id,
+                H.unit_id,
+                H.run_id,
+                H.reason,
+                H.status,
+                H.decided_by_user_id,
+                H.decided_at,
+                H.finding_count,
+                H.created_at,
+                H.last_alerted_at,
+            )
             .where(H.unit_id.in_(unit_ids))
             .order_by(H.id)
             .with_for_update()
         ).all()
         if holds:
             session.execute(
-                delete(H).where(H.id.in_([row[0] for row in holds])),
+                delete(H).where(H.id.in_([hold.id for hold in holds])),
                 execution_options={"synchronize_session": False},
             )
         outcome.holds_removed = len(holds)
-        for hold_id, unit_id, run_id, reason, status, decided_by in holds:
+        for hold in holds:
+            # The whole row: the audit row is the only record left of it.
             removed.append(
                 _Removed(
                     H.__tablename__,
-                    hold_id,
+                    hold.id,
                     {
                         "event": "hold_removed",
-                        "unit_id": unit_id,
-                        "run_id": run_id,
-                        "hold_reason": reason,
-                        "previous_status": status,
-                        "decided_by_user_id": decided_by,
+                        "unit_id": hold.unit_id,
+                        "run_id": hold.run_id,
+                        "hold_reason": hold.reason,
+                        "previous_status": hold.status,
+                        "decided_by_user_id": hold.decided_by_user_id,
+                        "decided_at": hold.decided_at,
+                        "finding_count": hold.finding_count,
+                        "created_at": hold.created_at,
+                        "last_alerted_at": hold.last_alerted_at,
                     },
                 )
             )
@@ -706,7 +734,7 @@ def _identity_rows(session: Session, project_id: uuid.UUID, check_type: str) -> 
     )
 
 
-def _plan_clearing(rows: Iterable[Any], portal_judged: set[uuid.UUID]) -> list[_Cleared]:
+def _plan_clearing(rows: Iterable[Any]) -> list[_Cleared]:
     """Step 5's columns per identity row (module docstring)."""
     planned: list[_Cleared] = []
     for row in rows:
@@ -714,7 +742,7 @@ def _plan_clearing(rows: Iterable[Any], portal_judged: set[uuid.UUID]) -> list[_
         person_names = (*CUTOVER_ONLY_COLUMNS, *(PERSON_2A_COLUMNS if portal_only else ()))
         person = [name for name in person_names if getattr(row, name) is not None]
         lifecycle: list[str] = []
-        if portal_only or row.id in portal_judged:
+        if portal_only:
             lifecycle = [
                 name
                 for name, default in LIFECYCLE_DEFAULTS.items()
@@ -785,20 +813,23 @@ def _hold_requests(session: Session, project_id: uuid.UUID, check_type: str) -> 
     )
 
 
-def _portal_judged(session: Session, project_id: uuid.UUID, check_type: str) -> set[uuid.UUID]:
-    """Identity rows a portal unit of the pair judged (they have a target)."""
-    return set(
-        session.execute(
-            select(T.finding_id)
-            .join(U, U.id == T.unit_id)
-            .where(
-                U.project_id == project_id,
-                U.check_type == check_type,
-                U.tool_family == TOOL_FAMILY,
-            )
-            .distinct()
-        ).scalars()
-    )
+def _bound_statements(session: Session, remaining_seconds: float) -> None:
+    """Bound every later statement of the transaction by what is left of the
+    pair's budget (``statement_timeout``, local to the transaction). The
+    checks between steps cannot stop one long statement (a pair's snapshot
+    rows are one ``UPDATE``), and the scan saves waiting for the judgment
+    lock wait for all of it."""
+    if math.isinf(remaining_seconds):
+        return
+    milliseconds = max(1, int(remaining_seconds * 1000))
+    session.execute(select(func.set_config("statement_timeout", f"{milliseconds}ms", True)))
+
+
+def _is_cancelled(exc: BaseException) -> bool:
+    """A statement cancelled by ``statement_timeout`` (57014)."""
+    orig = getattr(exc, "orig", None)
+    code = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+    return isinstance(exc, DBAPIError) and code == "57014"
 
 
 # ---------------------------------------------------------------------------
@@ -816,6 +847,7 @@ def reverse_pair(
     budget_seconds: float = cutover.PAIR_SECONDS,
     clock: Callable[[], float] = time.monotonic,
     invoked_by: str = "script",
+    operator: str | None = None,
 ) -> PairReverse:
     """Move one pair back (module docstring), in the session's transaction.
 
@@ -823,6 +855,10 @@ def reverse_pair(
     sca_verdict_cutover.CutoverBusy` when they are not free in time) and
     commits, or with ``dry_run`` rolls back. A refusal and any error roll
     back too: a pair goes back whole or not at all.
+
+    ``operator`` names the person who ran it (the script's ``--operator``,
+    by default the OS account), recorded in the summary audit row: a rollback
+    is a system action, but somebody decided it.
     """
     from services import security_finding_ingest as ingest
 
@@ -835,6 +871,7 @@ def reverse_pair(
 
     try:
         cutover._lock(session, project_id, check_type, dry_run=dry_run)
+        _bound_statements(session, budget_seconds - (clock() - started))
         state = session.execute(
             select(Project.archived_at, Project.team_id, J.sca_verdict_cutover_at)
             .select_from(Project)
@@ -855,7 +892,6 @@ def reverse_pair(
             )
         moment = now or datetime.now(tz=UTC)
         audit = ingest.AuditBatch(team_id)
-        portal_judged = _portal_judged(session, project_id, check_type)
         identities = _identity_rows(session, project_id, check_type)
         outcome.identities = len(identities)
         sarif_observed = {
@@ -882,7 +918,7 @@ def reverse_pair(
         removed = _undo_portal_judgment(session, project_id, check_type, outcome)
         in_time()
         # 5. The identity rows.
-        planned = _plan_clearing(identities, portal_judged)
+        planned = _plan_clearing(identities)
         _clear_identity_rows(session, project_id, check_type, planned, moment)
         outcome.verdicts_cleared = sum(1 for item in planned if item.person)
         outcome.lifecycle_cleared = sum(1 for item in planned if item.lifecycle)
@@ -937,6 +973,7 @@ def reverse_pair(
             {
                 "event": "pair_reversed",
                 "invoked_by": invoked_by,
+                "operator": operator,
                 "sca_verdict_cutover_at": None,
                 "previous_sca_verdict_cutover_at": cutover_at,
                 **{k: v for k, v in outcome.as_dict().items() if k not in ("outcome", "reason")},
@@ -956,6 +993,12 @@ def reverse_pair(
         session.rollback()
         if cutover._is_busy(exc):
             raise cutover.CutoverBusy(f"{project_id}:{check_type}") from exc
+        if _is_cancelled(exc):
+            # One statement ran past what was left of the budget.
+            outcome.outcome = "skipped"
+            outcome.reason = "time_budget"
+            log.warning("sca_verdict_reverse_sync.skipped", **outcome.as_dict())
+            return outcome
         raise
     session.commit()
     log.info("sca_verdict_reverse_sync.pair", **outcome.as_dict())
@@ -999,6 +1042,7 @@ def run_reverse(
     reraise: tuple[type[BaseException], ...] = (),
     clock: Callable[[], float] = time.monotonic,
     invoked_by: str = "script",
+    operator: str | None = None,
 ) -> ReverseSummary:
     """Move every cut-over pair of ``project_ids`` back (``None``: every
     pair). A busy pair is left for the next run; a failure is logged and
@@ -1021,6 +1065,7 @@ def run_reverse(
                     budget_seconds=pair_seconds,
                     clock=clock,
                     invoked_by=invoked_by,
+                    operator=operator,
                 )
         except reraise:
             raise

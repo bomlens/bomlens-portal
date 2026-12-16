@@ -487,6 +487,69 @@ def test_an_automatic_resolution_is_not_written_back(world: Scene) -> None:
     assert {r["ticket_key"] for r in rows} == {"SEC-7"}
 
 
+def test_a_row_an_upload_also_observes_keeps_its_lifecycle_for_a_source_switch(
+    world: Scene,
+) -> None:
+    """Rule 5: reverse sync, then the pair's source becomes the uploads. A row
+    a SARIF upload also observes keeps the lifecycle it had, so the switch
+    catches it up from the uploads' own targets: what they still show
+    reopens with its SLA start, what they no longer show resolves."""
+    from services import security_finding_ingest as ingest
+    from services.security_check_baseline_source import rederive_findings
+
+    scene = decided_world(world)
+    shown = world.identities(scene["older"], "minimist")[0]
+    gone = world.identities(scene["current"], "lodash")[0]
+    for fid in (shown, gone):
+        world.set_finding(fid, observed_by=["sarif", "portal"])
+    cut(world)
+    held = identities(world)
+    assert (held[shown]["status"], held[gone]["status"]) == ("fixed", "new")
+    with sync_session_scope() as s:
+        unit_id = s.execute(
+            sa.insert(SecurityCheckUnit)
+            .values(
+                project_id=world.project.id, check_type="sca", tool_family="trivy", scan_target=""
+            )
+            .returning(SecurityCheckUnit.id)
+        ).scalar_one()
+        for fid, state in ((shown, "present"), (gone, "absent")):
+            s.execute(
+                sa.insert(SecurityFindingTarget).values(
+                    finding_id=fid,
+                    unit_id=unit_id,
+                    project_id=world.project.id,
+                    check_type="sca",
+                    state=state,
+                )
+            )
+        s.commit()
+
+    assert back(world).outcome == "reversed"
+    kept = identities(world)
+    for fid in (shown, gone):
+        for name in ("status", "resolved_at", "sla_started_at", "first_detected_at"):
+            assert kept[fid][name] == held[fid][name], (fid, name)
+        assert kept[fid]["verdict_status"] is None
+
+    switched_at = datetime.now(tz=UTC)
+    with sync_session_scope() as s:
+        rederive_findings(
+            s,
+            world.project.id,
+            "sca",
+            new_source="sarif_upload",
+            switched_at=switched_at,
+            audit=ingest.AuditBatch(world.team.id),
+        )
+        s.commit()
+    after = identities(world)
+    assert (after[shown]["status"], after[shown]["resolved_at"]) == ("new", None)
+    assert after[shown]["reopened_count"] == held[shown]["reopened_count"] + 1
+    assert after[shown]["sla_started_at"] == held[shown]["sla_started_at"] < switched_at
+    assert (after[gone]["status"], after[gone]["resolution_context"]) == ("fixed", "general")
+
+
 # ---------------------------------------------------------------------------
 # Dry run, a second run, an archived project
 # ---------------------------------------------------------------------------
@@ -672,24 +735,56 @@ def test_a_hold_nobody_asked_about_goes_with_its_unit(world: Scene) -> None:
         unit = s.execute(
             select(SecurityCheckUnit).where(SecurityCheckUnit.project_id == world.project.id)
         ).scalar_one()
-        s.execute(
-            sa.insert(SecurityFindingHold).values(
+        decided_at = datetime(2026, 11, 2, 9, tzinfo=UTC)
+        alerted_at = datetime(2026, 11, 1, 9, tzinfo=UTC)
+        hold = s.execute(
+            sa.insert(SecurityFindingHold)
+            .values(
                 project_id=world.project.id,
                 check_type="sca",
                 unit_id=unit.id,
                 run_id=unit.current_run_id,
                 reason="drop",
-                finding_count=1,
+                finding_count=3,
+                status="dismissed",
+                decided_by_user_id=world.member.id,
+                decided_at=decided_at,
+                last_alerted_at=alerted_at,
             )
-        )
+            .returning(SecurityFindingHold.id, SecurityFindingHold.created_at)
+        ).one()
+        run_id = unit.current_run_id
+        unit_id = unit.id
         s.commit()
 
     outcome = back(world)
 
     assert outcome.outcome == "reversed" and outcome.holds_removed == 1
     assert portal_state(world) == (0, 0, 0, 0)
-    events = sorted(str((r.diff or {}).get("event")) for r in audits(world) if r.action == "delete")
-    assert events == ["hold_removed", "unit_removed"]
+    removed = {str((r.diff or {}).get("event")): r for r in audits(world) if r.action == "delete"}
+    assert sorted(removed) == ["hold_removed", "unit_removed"]
+    # The audit row is the only record of a removed hold: all of it.
+    row = removed["hold_removed"]
+    assert row.target_table == "security_finding_holds" and row.target_id == str(hold.id)
+    diff = {
+        k: v
+        for k, v in (row.diff or {}).items()
+        if k not in ("reason", "project_id", "check_type", "system_action")
+    }
+    for name in ("decided_at", "created_at", "last_alerted_at"):
+        diff[name] = datetime.fromisoformat(diff[name])
+    assert diff == {
+        "event": "hold_removed",
+        "unit_id": str(unit_id),
+        "run_id": str(run_id),
+        "hold_reason": "drop",
+        "previous_status": "dismissed",
+        "decided_by_user_id": str(world.member.id),
+        "decided_at": decided_at,
+        "finding_count": 3,
+        "created_at": hold.created_at,
+        "last_alerted_at": alerted_at,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -732,6 +827,28 @@ def test_the_write_ban_trigger_lets_the_reverse_sync_write(world: Scene) -> None
 # ---------------------------------------------------------------------------
 # Concurrency
 # ---------------------------------------------------------------------------
+
+
+def test_one_statement_past_the_budget_rolls_the_pair_back(
+    world: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The budget bounds each statement too: the checks between steps never
+    run here (the clock stands still), so only statement_timeout stops it."""
+    decided_world(world)
+    cut(world)
+    real = reverse._copy_back
+
+    def slow(session: Session, *args: Any) -> int:
+        session.execute(sa.text("SELECT pg_sleep(3)"))
+        return real(session, *args)
+
+    monkeypatch.setattr(reverse, "_copy_back", slow)
+    before = _everything(world)
+
+    outcome = back(world, budget_seconds=1.0, clock=lambda: 0.0)
+
+    assert (outcome.outcome, outcome.reason) == ("skipped", "time_budget")
+    assert _everything(world) == before
 
 
 def test_a_busy_pair_is_left_for_the_next_run(world: Scene) -> None:
@@ -863,13 +980,30 @@ def test_the_script_previews_moves_back_and_checks(
     before = _everything(world)
     assert main(["--project", project, "--dry-run"]) == 0
     assert _everything(world) == before
-    assert main(["--project", project]) == 0
+    assert main(["--project", project, "--operator", "  ops-oncall  "]) == 0
     printed = capsys.readouterr().out
+    summary = next(r for r in audits(world) if (r.diff or {}).get("event") == "pair_reversed")
+    assert (summary.diff or {})["operator"] == "ops-oncall"
     assert "pairs_reversed: 1" in printed and f"project_id={project}" in printed
     assert cutover_at(world) is None
     assert main(["--project", project, "--check"]) == 0
     printed = capsys.readouterr().out
     assert "pairs_cut_over: 0" in printed and "defect " not in printed
+
+
+def test_the_script_records_the_os_user_by_default(
+    world: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import scripts.sca_verdict_reverse_sync as script
+
+    decided_world(world)
+    cut(world)
+    import getpass
+
+    monkeypatch.setattr(getpass, "getuser", lambda: "deploy")
+    assert script.main(["--project", str(world.project.id)]) == 0
+    summary = next(r for r in audits(world) if (r.diff or {}).get("event") == "pair_reversed")
+    assert (summary.diff or {})["operator"] == "deploy"
 
 
 def test_the_script_exits_1_when_a_pair_is_refused(world: Scene) -> None:

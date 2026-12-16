@@ -21,6 +21,8 @@ and exits 1 while a chosen pair is cut over or any count is not zero.
 
 A run needs the projects named (``--project``, repeatable) or ``--all``:
 it is a rollback, not a routine pass. ``--check-type`` narrows it to one gate.
+``--operator NAME`` records who ran it in the pair's summary audit row
+(default: the OS user name).
 
     docker-compose exec backend python -m scripts.sca_verdict_reverse_sync --project ID --dry-run
     docker-compose exec backend python -m scripts.sca_verdict_reverse_sync --project ID
@@ -34,6 +36,7 @@ Exit codes: 0 when every chosen pair moved back (a run) or nothing is left
 from __future__ import annotations
 
 import argparse
+import getpass
 import sys
 import uuid
 from collections.abc import Sequence
@@ -44,6 +47,16 @@ from services.sca_verdict_reverse_sync import ReverseSummary, cut_over_pairs, ru
 
 #: Pairs listed one per line by ``--check``; the counts cover the rest.
 LISTED_PAIRS = 50
+#: The longest ``--operator`` kept (the audit row is not free text).
+OPERATOR_MAX = 128
+
+
+def default_operator() -> str:
+    """The OS account running the script, or ``unknown``."""
+    try:
+        return getpass.getuser()
+    except (KeyError, OSError):  # no passwd entry for the uid (containers)
+        return "unknown"
 
 
 def _print_summary(summary: ReverseSummary) -> None:
@@ -116,6 +129,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     scope.add_argument("--all", action="store_true", help="every cut-over project")
     parser.add_argument(
+        "--operator",
+        metavar="NAME",
+        help="who runs it, recorded in the audit row (default: the OS user name)",
+    )
+    parser.add_argument(
         "--check-type",
         action="append",
         choices=("sca", "container"),
@@ -128,7 +146,13 @@ def main(argv: list[str] | None = None) -> int:
     check_types: list[str] | None = args.check_type
     if args.check:
         return _print_check(project_ids, check_types)
-    summary = run_reverse(project_ids=project_ids, check_types=check_types, dry_run=args.dry_run)
+    operator = (args.operator or default_operator()).strip()[:OPERATOR_MAX] or "unknown"
+    summary = run_reverse(
+        project_ids=project_ids,
+        check_types=check_types,
+        dry_run=args.dry_run,
+        operator=operator,
+    )
     _print_summary(summary)
     if args.dry_run:
         return 1 if summary.pairs_failed or summary.pairs_busy else 0

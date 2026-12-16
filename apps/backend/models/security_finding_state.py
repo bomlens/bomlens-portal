@@ -272,7 +272,11 @@ class SecurityFindingHold(Base):
     """Resolutions one run would have made in one unit, held for a person.
 
     Released (the resolutions are recorded at the run's order key) or
-    dismissed (the findings stay open). Never deleted by the application.
+    dismissed (the findings stay open). Never deleted by the application,
+    with one exception: the reverse sync of a cut-over pair (unit 2b-10d,
+    ``services.sca_verdict_reverse_sync``) removes the portal units' holds
+    with their units, records each one whole in an audit row, and refuses
+    the pair while a two-person request names one.
     """
 
     __tablename__ = "security_finding_holds"
