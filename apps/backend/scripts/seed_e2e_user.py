@@ -2028,6 +2028,10 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
                     .scalars()
                     .all()
                 )
+                # The verdict is not copied (stage 2b, unit 2b-10a): a scan's
+                # rows say what the scan found, and a person's verdict is
+                # one per finding, read through the verdict accessor (the
+                # rescan carries it for a pair not cut over yet).
                 for vf in scan1_vfs:
                     if vf.component_version_id in cloned_cv_ids:
                         session.add(
@@ -2035,8 +2039,6 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
                                 scan_id=scan2.id,
                                 component_version_id=vf.component_version_id,
                                 vulnerability_id=vf.vulnerability_id,
-                                status=vf.status,
-                                analysis_state=vf.analysis_state,
                             )
                         )
 

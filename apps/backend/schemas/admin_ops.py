@@ -775,3 +775,46 @@ __all__ = [
     "TrivyDbFreshness",
     "TrivyDbStatusOut",
 ]
+
+
+# ---------------------------------------------------------------------------
+# SCA verdict cutover status (stage 2b, unit 2b-10a)
+# ---------------------------------------------------------------------------
+
+ScaVerdictPairState = Literal[
+    "cut_over", "pending", "unlinked_rows", "no_baseline_scan", "states_disabled"
+]
+
+
+class ScaVerdictDefaultBranchNeeded(BaseModel):
+    """A project and package gate left on the scan rows because no scan of
+    its default branch exists: the project needs its default branch set."""
+
+    project_id: uuid.UUID
+    project_name: str
+    team_id: uuid.UUID
+    check_type: Literal["sca", "container"]
+    default_branch: str | None = Field(
+        default=None, description="The project's default branch as set now (null: `main`)."
+    )
+
+
+class ScaVerdictCutoverStatusOut(BaseModel):
+    """Response of ``GET /v1/admin/sca-verdict-cutover``."""
+
+    states_enabled: bool = Field(
+        description="Whether the finding workflow (SECURITY_FINDING_STATES_ENABLED) is on. "
+        "With it off no pair is cut over."
+    )
+    pairs: dict[ScaVerdictPairState, int] = Field(
+        description="Projects and package gates by state, every state present. Every "
+        "state but `cut_over` is a pair left, by why. The same counts as the "
+        "`bomlens_portal_sca_verdict_pairs` metric and the cutover script's `--check`."
+    )
+    default_branch_needed: list[ScaVerdictDefaultBranchNeeded] = Field(
+        description="The pairs left for want of a default branch scan, oldest project "
+        "first, at most 200."
+    )
+    default_branch_needed_total: int = Field(
+        description="How many pairs need a default branch, listed or not."
+    )

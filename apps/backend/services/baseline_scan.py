@@ -30,12 +30,22 @@ The main line is ``projects.default_branch``, else ``main``, the rule
 ``services.scan_resolution._on_main_line`` applies in SQL. That resolver and
 ``latest_succeeded_scan_id`` still use the wider rule; moving them is a
 decision of their own (2b-09a security review, M1).
+
+:func:`baseline_scan_condition` is the same rule in SQL (unit 2b-10a), for a
+reader that asks it of many scans in one statement: the cutover, which needs
+a pair's baseline scans, and the ``scan_pinned`` read of a person's ``fixed``
+(:mod:`services.sca_verdict`). ``tests/integration/test_baseline_scan_sql.py``
+holds the two equal over the cases above.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any
+
+from sqlalchemy import String, and_, case, cast, false, func, literal, or_
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.sql.elements import ColumnElement
 
 #: Scan kinds whose content the worker fetches from git.
 _GIT_SOURCE_KINDS = frozenset({"source"})
@@ -84,4 +94,66 @@ def is_baseline_scan(
     return branch is not None and branch == main and scan_ref == main
 
 
-__all__ = ["is_baseline_scan", "main_line_ref"]
+#: The characters ``str.strip()`` removes from a ref that a ref can carry
+#: (ASCII whitespace); the SQL form trims the same set.
+_WHITESPACE = " \t\n\r\x0b\x0c"
+
+
+def _trim(value: Any, characters: str = _WHITESPACE) -> ColumnElement[Any]:
+    return func.btrim(value, literal(characters, String))
+
+
+def baseline_scan_condition(
+    *,
+    kind: Any,
+    metadata: Any,
+    scan_ref: Any,
+    default_branch: Any,
+) -> ColumnElement[bool]:
+    """:func:`is_baseline_scan` in SQL, over a scan's ``kind``, ``metadata``
+    (JSONB), ``ref`` and its project's ``default_branch``. Never NULL.
+
+    Usually ``baseline_scan_condition(kind=Scan.kind,
+    metadata=Scan.scan_metadata, scan_ref=Scan.ref,
+    default_branch=Project.default_branch)`` with the project joined.
+    """
+    meta: Any = func.coalesce(cast(metadata, JSONB), cast(literal("{}"), JSONB))
+    # ``str(meta.get("source_type", "git"))``: an absent key is git, a JSON
+    # null reads "None", anything else its text.
+    source_type = case(
+        (~meta.has_key("source_type"), literal("git")),
+        (func.jsonb_typeof(meta["source_type"]) == "null", literal("none")),
+        else_=func.lower(_trim(meta["source_type"].astext)),
+    )
+    # One ``<>`` per kind rather than ``NOT IN``: a list parameter is
+    # expanded at execution, which a caller that renders the SQL itself
+    # (an ``EXPLAIN``) cannot do.
+    kind_text = cast(kind, String)
+    not_fetched = and_(*(kind_text != name for name in sorted(_GIT_SOURCE_KINDS)))
+    from_git = or_(not_fetched, source_type == "git")
+    # ``meta.get(...) is None``: absent, or a JSON null.
+    fell_back = and_(
+        meta.has_key("ref_fallback"), func.jsonb_typeof(meta["ref_fallback"]) != "null"
+    )
+    ref_absent = or_(~meta.has_key("ref"), func.jsonb_typeof(meta["ref"]) == "null")
+    raw = _trim(meta["ref"].astext)
+    branch = case(
+        (func.left(raw, len(_HEADS)) == _HEADS, func.btrim(func.substr(raw, len(_HEADS) + 1), "/")),
+        (func.left(raw, len(_REFS)) == _REFS, cast(literal(None), String)),
+        else_=func.btrim(raw, "/"),
+    )
+    main = func.coalesce(func.nullif(_trim(default_branch), ""), literal("main"))
+    named_main = func.coalesce(
+        and_(
+            func.jsonb_typeof(meta["ref"]) == "string",
+            branch != "",
+            branch == main,
+            scan_ref == main,
+        ),
+        false(),
+    )
+    by_ref = case((ref_absent, scan_ref.is_(None)), else_=named_main)
+    return func.coalesce(and_(from_git, ~fell_back, by_ref), false())
+
+
+__all__ = ["baseline_scan_condition", "is_baseline_scan", "main_line_ref"]

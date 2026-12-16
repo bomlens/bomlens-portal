@@ -68,6 +68,7 @@ from schemas.scan import (
     ProjectListResponse,
     ProjectPublic,
     ProjectUpdate,
+    ProjectVerdictCutover,
     ScanCreate,
     ScanPublic,
     ScanStatus,
@@ -98,6 +99,7 @@ from services.project_service import (
     update_project,
 )
 from services.release_snapshot_service import list_release_snapshots
+from services.sca_verdict_cutover import project_pair_states
 from services.scan_resolution import SnapshotScanNotFound, resolve_snapshot_scan_id
 from services.scan_service import (
     ConcurrentScanLimitExceeded,
@@ -538,6 +540,16 @@ async def get_project_endpoint(
         return _problem_for_project_error(request, exc)
 
     body = ProjectPublic.model_validate(project)
+    # Stage 2b-10a: where each package gate's verdicts live, and whether the
+    # project needs its default branch set before they can move.
+    body.verdict_cutover = [
+        ProjectVerdictCutover(
+            check_type=check_type,  # type: ignore[arg-type]
+            state=state,  # type: ignore[arg-type]
+            needs_default_branch=state == "no_baseline_scan",
+        )
+        for check_type, state in await project_pair_states(session, project.id)
+    ]
     return Response(
         content=body.model_dump_json(),
         status_code=status.HTTP_200_OK,

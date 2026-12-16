@@ -462,8 +462,12 @@ def test_an_unlinked_row_of_a_cut_over_pair_reads_new_and_open(world: World) -> 
         _decide_snapshot(world, rows[key], "not_affected")
     identities = world.link(rows, skip=minimist)
     world.cut_over()
+    # Closed by a person in a way that holds on any scan (a person's ``fixed``
+    # reads open on a scan that is not a baseline scan, unit 2b-10a).
     for fid in identities.values():
-        world.set_finding(fid, status="fixed", verdict_status="fixed", resolved_at=func.now())
+        world.set_finding(
+            fid, status="not_affected", verdict_status="not_affected", resolved_at=func.now()
+        )
 
     for mode in ("scan_pinned", "current"):
         read = world.read(pr, mode)

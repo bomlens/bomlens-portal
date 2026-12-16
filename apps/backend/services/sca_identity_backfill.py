@@ -138,6 +138,15 @@ INLINE_RELINK_CAP = 5000
 RELINK_SCAN_CAP = 20
 #: Per-change audit rows written for one pair; the summary row counts the rest.
 AUDIT_ROWS_PER_PAIR = 500
+#: A cut-over pair must not commit unlinked rows (plan 4.3), so its scans are
+#: linked again in the recompute's own transaction, under the judgment lock.
+#: At most this many scans and this many seconds of linking; past either the
+#: recompute is refused (:class:`CutOverRelinkTooLarge`) and rolled back,
+#: instead of holding the lock for as long as the pair is large (2b-03 hand-off
+#: to 2b-10a). The cutover recomputes a pending pair before it cuts it over,
+#: so a cut-over pair is not expected to be pending at all.
+CUT_OVER_RELINK_SCAN_CAP = 100
+CUT_OVER_RELINK_SECONDS = 30.0
 AUDIT_REASON = "fingerprint_recompute"
 #: The ``event`` of the audit row a conflict leaves, which ``--check`` reads.
 CONFLICT_EVENT = "merge_conflict"
@@ -852,10 +861,21 @@ def _relink(
         )
         result.relinked_rows += moved.rowcount or 0
     # A cut-over pair must not commit unlinked rows (plan 4.3, L3): its scans
-    # are linked here whatever the cap. No pair is cut over before 2b-10a.
+    # are linked here, within the bounds of CUT_OVER_RELINK_SCAN_CAP and
+    # CUT_OVER_RELINK_SECONDS, or the recompute is refused.
     cut_over = bool(session.execute(select(cut_over_condition(project_id, check_type))).scalar())
+    if cut_over and len(later) > CUT_OVER_RELINK_SCAN_CAP:
+        raise CutOverRelinkTooLarge(
+            f"{project_id}:{check_type} would link {len(later)} scans again under its lock"
+        )
+    started = time.monotonic()
     deferred: set[uuid.UUID] = set()
     for scan_id in sorted(later):
+        if cut_over and time.monotonic() - started > CUT_OVER_RELINK_SECONDS:
+            raise CutOverRelinkTooLarge(
+                f"{project_id}:{check_type} linking scans again took over "
+                f"{CUT_OVER_RELINK_SECONDS} seconds under its lock"
+            )
         here = cut_over or (link_scans_here and result.relinked_scans < RELINK_SCAN_CAP)
         if here and _scan_scope(session, scan_id) == (project_id, check_type):
             lock = PairLock(scan_id, project_id, check_type, "held")
@@ -892,6 +912,12 @@ def _relink(
     for scan_id in sorted(deferred):
         _link_after_commit(session, scan_id)
         result.deferred_scans += 1
+
+
+class CutOverRelinkTooLarge(RuntimeError):
+    """A recompute of a cut-over pair would link more scans, or for longer,
+    than :data:`CUT_OVER_RELINK_SCAN_CAP` and :data:`CUT_OVER_RELINK_SECONDS`
+    allow under the judgment lock. Nothing is written: the caller rolls back."""
 
 
 def recompute_pair_if_pending(session: Session, project_id: uuid.UUID, check_type: str) -> None:
@@ -1160,6 +1186,9 @@ __all__ = [
     "AUDIT_ROWS_PER_PAIR",
     "BackfillSummary",
     "CONFLICT_EVENT",
+    "CUT_OVER_RELINK_SCAN_CAP",
+    "CUT_OVER_RELINK_SECONDS",
+    "CutOverRelinkTooLarge",
     "INLINE_RELINK_CAP",
     "RELINK_SCAN_CAP",
     "MERGE_BLOCKING_FOREIGN_KEYS",

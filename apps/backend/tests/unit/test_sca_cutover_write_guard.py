@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 BomLens Portal contributors
-"""Nothing writes ``sca_verdict_cutover_at`` before the cutover unit (stage 2b).
+"""Only the cutover writes ``sca_verdict_cutover_at`` (stage 2b).
 
-Until unit 2b-10a, every pair reads its SCA verdict from the scan snapshot
-rows. Unit 2b-02 already branches on the cutover column (the link of a busy
-cut-over pair refuses to commit, and a cut-over pair's portal rows become
-findings), so a stray write would switch those branches on for a pair whose
-verdict never moved. This test fails when application code gains a write;
-unit 2b-10a replaces it with the list of its own writers.
+A pair reads its SCA verdict from the scan snapshot rows until the column is
+set, and from the finding layer after. Everything that branches on it (the
+link of a busy cut-over pair refuses to commit, a cut-over pair's portal rows
+become findings, the verdict accessor reads the identity rows) assumes the
+verdict moved when the column was written, so the one writer is the cutover
+of unit 2b-10a (:mod:`services.sca_verdict_cutover`), which moves the verdict
+in the same transaction. The reverse sync of 2b-10d adds itself here. This
+test fails when any other application code gains a write.
 
 The detector reads the syntax tree, not the text, so a read such as
 ``state.sca_verdict_cutover_at.is_not(None)`` is not a write, and it is shown
@@ -81,13 +83,17 @@ def test_the_scan_covers_the_application() -> None:
     assert not any(name.startswith(("tests/", "alembic/")) for name in names)
 
 
-def test_no_application_code_writes_the_cutover_column() -> None:
+#: The modules allowed to write the column.
+WRITERS = {"services/sca_verdict_cutover.py"}
+
+
+def test_only_the_cutover_writes_the_cutover_column() -> None:
     writers = {
-        path.relative_to(BACKEND).as_posix(): lines
+        path.relative_to(BACKEND).as_posix()
         for path in application_modules()
-        if (lines := writes_in(path.read_text(encoding="utf-8")))
+        if writes_in(path.read_text(encoding="utf-8"))
     }
-    assert writers == {}, (
-        "sca_verdict_cutover_at is written before the cutover unit (2b-10a); "
-        "until then no pair may be cut over"
+    assert writers == WRITERS, (
+        "sca_verdict_cutover_at is written only by the cutover, which moves the "
+        "verdict in the same transaction"
     )

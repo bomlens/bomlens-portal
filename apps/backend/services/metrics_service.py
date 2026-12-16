@@ -44,6 +44,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.config import (
     queue_backlog_metrics_enabled,
     redis_url,
+    security_finding_states_enabled,
     slsa_builder_version,
     trustedoss_built_at,
     trustedoss_commit,
@@ -61,6 +62,7 @@ from models.security_finding_vocab import VERDICT_READ_CURRENT
 from models.task_run import TaskRun
 from services import scan_outcome
 from services.sca_verdict import package_open_condition, verdict_select
+from services.sca_verdict_cutover import count_states, pair_states_select
 from services.trivy_health_service import get_trivy_db_status_cached
 
 log = structlog.get_logger("services.metrics")
@@ -619,6 +621,27 @@ async def render_metrics(session: AsyncSession) -> str:
             "reason. Those components stay license-unknown.",
             "gauge",
             [({"reason": reason}, float(count)) for reason, count in lookups.items()],
+        )
+    )
+
+    # Stage 2b-10a: where each pair's SCA verdict lives, and why a pair is
+    # not cut over yet. A state, read off the database at every scrape, so
+    # it never drifts from what ``--check`` of the cutover script reports.
+    pair_states = count_states(
+        (
+            await session.execute(
+                pair_states_select(states_enabled=security_finding_states_enabled())
+            )
+        ).all()
+    )
+    document.append(
+        _block(
+            "bomlens_portal_sca_verdict_pairs",
+            "Projects and package gates by where their SCA verdict lives: cut_over to "
+            "the finding layer, or left and why (pending, unlinked_rows, "
+            "no_baseline_scan, states_disabled).",
+            "gauge",
+            [({"state": state}, float(count)) for state, count in pair_states.items()],
         )
     )
 

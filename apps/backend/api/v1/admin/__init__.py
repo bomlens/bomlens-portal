@@ -25,6 +25,8 @@ Sub-routers:
   - ``api_keys`` (``/v1/admin/api-keys/*``, A5: bcrypt-to-HMAC hash migration status)
   - ``ticket_credentials`` (``/v1/admin/organizations/{id}/ticket-credentials/*``,
     #385: per-organization ticket-tracker logins for the ticket-status read-back)
+  - ``sca_verdict_cutover`` (``/v1/admin/sca-verdict-cutover``, stage 2b-10a:
+    the SCA verdict cutover's pairs by state and the default branches to set)
 
 W6-#43a (ADR-0001): the ``dt`` sub-router was removed when DT was replaced
 by Trivy; previously-issued DT audit-log rows are preserved as
@@ -51,6 +53,7 @@ from . import (
     malicious,
     organizations,
     registry_credentials,
+    sca_verdict_cutover,
     scans,
     teams,
     ticket_credentials,
@@ -83,6 +86,7 @@ router.include_router(trivy.router)
 router.include_router(kev.router)
 router.include_router(eol.router)
 router.include_router(malicious.router)
+router.include_router(sca_verdict_cutover.router)
 
 
 __all__ = ["router"]
