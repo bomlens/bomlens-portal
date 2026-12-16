@@ -32,7 +32,7 @@
   "tests/integration/scan/test_persist_sbom_bulk_catalog.py": 143.1,
   "tests/integration/scan/test_queue_transition_consumption.py": 5.3,
   "tests/integration/scan/test_sbom_compositions.py": 30.1,
-  "tests/integration/scan/test_sca_cutover_first_resolution_db.py": 9.0,
+  "tests/integration/scan/test_sca_cutover_first_resolution_db.py": 20.0,
   "tests/integration/scan/test_sca_identity_backfill_db.py": 11.0,
   "tests/integration/scan/test_sca_identity_link_db.py": 23.9,
   "tests/integration/scan/test_sca_one_sla_db.py": 40.0,

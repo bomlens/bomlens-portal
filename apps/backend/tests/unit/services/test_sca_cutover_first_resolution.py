@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from services import security_finding_judgment as judgment
-from services.sca_cutover_first_resolution import FirstResolution, RowState, plan_rows
+from services.sca_cutover_first_resolution import FirstResolution, RowState, plan_rows, unit_hold
 
 DETECTED = datetime(2026, 9, 1, tzinfo=UTC)
 STARTED = datetime(2026, 9, 2, tzinfo=UTC)
@@ -184,10 +184,81 @@ def test_the_counts_name_every_field_of_the_summary() -> None:
     assert set(counts) == {
         "first_resolution_skipped",
         "first_resolution_units",
+        "first_resolution_units_held",
+        "first_resolution_held_units",
         "first_resolution_runs_recorded",
         "first_resolution_opened",
         "first_resolution_fixed",
         "first_resolution_closed_resolved",
+        "first_resolution_cutover_fixed",
         "fixed_reopened",
         "first_resolution_reopened",
     }
+
+
+def test_a_fix_resolved_by_the_verdict_move_keeps_its_time_out_of_mttr() -> None:
+    """Review note N1: resolved at the cutover by the verdict move (no
+    context, the cutover's time), shown by no current scan."""
+    item = RowState(uuid.uuid4(), "fixed", "fixed", NOW, DETECTED, STARTED, 3, None)
+    (transition, _, _), outcome = plan(item, shown=False)
+    assert transition is not None
+    assert (transition.kind, transition.status) == (judgment.TRANSITION_FIXED, "fixed")
+    assert (transition.resolved_at, transition.resolution_context) == (NOW, "initial_calc")
+    assert (outcome.cutover_fixed, outcome.fixed) == (1, 0)
+
+
+def test_an_earlier_fix_by_a_person_is_not_relabelled() -> None:
+    # Resolved before the cutover, by a person: its time is the fix's.
+    item = RowState(uuid.uuid4(), "fixed", "fixed", RESOLVED, DETECTED, STARTED, 3, None)
+    (transition, _, _), outcome = plan(item, shown=False)
+    assert transition is None and outcome.cutover_fixed == 0
+
+
+def test_a_resolution_is_never_before_the_first_detection() -> None:
+    late = datetime(2026, 12, 10, tzinfo=UTC)
+    (transition, _, _), _ = plan(row("new", detected=late), shown=False)
+    assert transition is not None
+    assert transition.resolved_at == late  # GONE_AT (12-01) is earlier
+
+
+THRESHOLDS = judgment.DropHoldThresholds(min_count=20, ratio=0.5)
+
+
+@pytest.mark.parametrize(
+    ("shows", "shown_before", "would_resolve", "held"),
+    [
+        (0, 10, 10, "empty_scan"),  # nothing linked, under the minimum anyway
+        (0, 0, 0, None),  # nothing before either
+        (9, 34, 25, "drop"),  # over both
+        (12, 50, 21, None),  # over the minimum, under half
+        (30, 34, 19, None),  # half, under the minimum
+        (30, 34, 0, None),
+    ],
+)
+def test_a_sudden_drop_holds_the_unit(
+    shows: int, shown_before: int, would_resolve: int, held: str | None
+) -> None:
+    assert (
+        unit_hold(
+            shows=shows,
+            shown_before=shown_before,
+            would_resolve=would_resolve,
+            thresholds=THRESHOLDS,
+        )
+        == held
+    )
+
+
+def test_the_pair_states_are_one_vocabulary() -> None:
+    """Rule 2: the cutover's states, the admin status schema and the project
+    API schema name the same states."""
+    from typing import get_args
+
+    from schemas.admin_ops import ScaVerdictPairState
+    from schemas.scan import ProjectVerdictCutover
+    from services.sca_verdict_cutover import PAIR_STATES, PairState
+
+    project_state = ProjectVerdictCutover.model_fields["state"].annotation
+    assert set(PAIR_STATES) == set(get_args(PairState))
+    assert set(PAIR_STATES) == set(get_args(ScaVerdictPairState))
+    assert set(PAIR_STATES) == set(get_args(project_state))

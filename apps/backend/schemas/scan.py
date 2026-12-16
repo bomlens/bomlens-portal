@@ -673,7 +673,14 @@ class ProjectVerdictCutover(BaseModel):
     the scan rows, and why."""
 
     check_type: Literal["sca", "container"]
-    state: Literal["cut_over", "pending", "unlinked_rows", "no_baseline_scan", "states_disabled"]
+    state: Literal[
+        "cut_over",
+        "pending",
+        "unlinked_rows",
+        "no_baseline_scan",
+        "states_disabled",
+        "unit_already_judged",
+    ]
     needs_default_branch: bool = Field(
         description=(
             "True when no scan of the project's default branch exists for this "

@@ -89,6 +89,8 @@ J = SecurityCheckJudgmentState
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "trivy"
 NPM = "npm-lockfile-source-report.json"
 ROCKY = "rocky-9-image-report.json"
+ALPINE = "alpine-3.19-image-report.json"
+CENTOS = "centos7-rpm-sbom-report.json"
 APP = "registry.example.com/team/app"
 WORKER = "registry.example.com/team/worker"
 T1 = datetime(2026, 10, 1, 8, tzinfo=UTC)
@@ -117,6 +119,13 @@ def load(name: str) -> dict[str, Any]:
     return report
 
 
+def emptied(report: dict[str, Any]) -> dict[str, Any]:
+    """Trivy's answer for a target it found nothing in: ``Results`` empty."""
+    trimmed = copy.deepcopy(report)
+    trimmed["Results"] = []
+    return trimmed
+
+
 def without(report: dict[str, Any], *packages: str) -> dict[str, Any]:
     """The report once ``packages`` were upgraded."""
     trimmed = copy.deepcopy(report)
@@ -141,21 +150,35 @@ class World:
         session.add(self.project)
         session.commit()
 
-    def scan(self, kind: str, *, ref: str | None = None, image: str | None = None) -> uuid.UUID:
+    def scan(
+        self,
+        kind: str,
+        *,
+        ref: str | None = None,
+        image: str | None = None,
+        metadata: dict[str, Any] | None = None,
+        document: dict[str, Any] | None = None,
+    ) -> uuid.UUID:
         """``ref`` is what the trigger sent (``metadata.ref``); ``Scan.ref``
         is its retention key, as the scan service stores it."""
-        metadata: dict[str, Any] = {}
+        metadata = dict(metadata or {})
         if image:
             metadata["image_ref"] = image
         if ref is not None:
             metadata["ref"] = ref
         scan_id: uuid.UUID = self.s.execute(
             sa.text(
-                "INSERT INTO scans (project_id, kind, status, ref, metadata) "
-                "VALUES (:p, CAST(:k AS scan_kind), 'running', :r, CAST(:m AS jsonb)) "
-                "RETURNING id"
+                "INSERT INTO scans (project_id, kind, status, ref, metadata, input_document) "
+                "VALUES (:p, CAST(:k AS scan_kind), 'running', :r, CAST(:m AS jsonb), "
+                "CAST(:d AS jsonb)) RETURNING id"
             ),
-            {"p": self.project.id, "k": kind, "r": normalize_ref(ref), "m": json.dumps(metadata)},
+            {
+                "p": self.project.id,
+                "k": kind,
+                "r": normalize_ref(ref),
+                "m": json.dumps(metadata),
+                "d": json.dumps(document) if document is not None else None,
+            },
         ).scalar_one()
         self.s.commit()
         return scan_id
@@ -475,18 +498,27 @@ def test_a_resolved_row_still_shown_is_open_again_without_a_recurrence(world: Wo
     assert (diff["first_resolution_reopened"], diff["fixed_reopened"]) == (2, 7)
 
 
-def test_pull_request_branch_and_tag_scans_drive_nothing(world: World) -> None:
+@pytest.mark.parametrize(
+    ("ref", "metadata"),
+    [
+        pytest.param("refs/merge-requests/7/head", None, id="merge-request"),
+        pytest.param("feature/x", None, id="other-branch"),
+        pytest.param("refs/tags/main", None, id="tag-named-main"),
+        pytest.param(None, {"source_type": "upload"}, id="uploaded-archive"),
+    ],
+)
+def test_scans_that_are_not_baseline_scans_drive_nothing(
+    world: World, ref: str | None, metadata: dict[str, Any] | None
+) -> None:
     report = load(NPM)
     base = world.run("source", without(report, "minimist"))
-    # Newer than the baseline scan, each without packages the baseline has.
-    world.run("source", without(report, "axios"), ref="refs/merge-requests/7/head")
-    world.run("source", without(report, "lodash"), ref="feature/x")
-    world.run("source", without(report, "axios", "lodash"), ref="refs/tags/main")
+    # Newer than the baseline scan, without a package the baseline has.
+    world.run("source", without(report, "axios"), ref=ref, metadata=metadata)
 
     cut(world)
     found = findings(world)
     assert statuses(found["axios"]) == statuses(found["lodash"]) == {"new"}
-    # Seen only by scans that are not baseline scans: no lifecycle.
+    # Seen only by a scan that is not a baseline scan: no lifecycle.
     assert statuses(found["minimist"]) == {None}
     (unit,) = units(world)
     assert unit.current_run_id == run_of(base).id
@@ -701,3 +733,188 @@ def test_live_judgment_continues_in_the_same_unit(world: World) -> None:
     world.run("source", report)
     for row in findings(world)["minimist"]:
         assert (row.status, row.reopened_count, row.resolved_at) == ("new", 1, None)
+
+
+# ---------------------------------------------------------------------------
+# Review of 2b-10c: sudden drops, judged units, SBOM units, MTTR, ordering
+# ---------------------------------------------------------------------------
+
+
+def test_an_empty_current_scan_holds_its_unit_while_another_proceeds(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from scripts.sca_verdict_cutover import main
+
+    app_old = world.run("container", load(ALPINE), image=f"{APP}:1.0")
+    app_now = world.run("container", emptied(load(ALPINE)), image=f"{APP}:1.1")
+    world.run("container", load(ROCKY), image=f"{WORKER}:2")
+    worker = world.run("container", without(load(ROCKY), "gnutls"), image=f"{WORKER}:3")
+
+    assert main(["--dry-run", "--project", str(world.project.id)]) == 0
+    out = capsys.readouterr().out
+    assert f"scan_target=container:{APP} scan_id={app_now} shows=0 shown_before=10" in out
+    assert "would_resolve=10 held=empty_scan" in out
+    assert f"scan_target=container:{WORKER} scan_id={worker} shows=15" in out
+    assert "would_resolve=3 held=None" in out
+    assert "first_resolution_units_held=1" in out
+
+    outcome = cut(world, "container")
+    assert outcome.outcome == "cut_over"
+    assert outcome.first_resolution.held_units == [f"container:{APP}"]
+    found = findings(world, "container")
+    # The held unit's rows are left as they were: no lifecycle, no target.
+    alpine = [row for name in ("busybox", "musl", "ssl_client") for row in found[name]]
+    assert alpine and statuses(alpine) == {None}
+    shown = targets(world)
+    assert not any(fid == row.id for row in alpine for fid, _ in shown)
+    assert run_of(app_old).tool_family is None and run_of(app_now).tool_family is None
+    # The other unit proceeds.
+    (unit,) = units(world)
+    assert unit.scan_target == f"container:{WORKER}" and unit.current_run_id == run_of(worker).id
+    assert statuses(found["gnutls"]) == {"fixed"} and statuses(found["openssl"]) == {"new"}
+    diff = summary(world, "container")
+    assert diff["first_resolution_units_held"] == 1
+    assert diff["first_resolution_held_units"] == [f"container:{APP}"]
+    assert diff["first_resolution_units"] == 1
+
+
+def test_rows_another_unit_still_shows_do_not_count_toward_a_drop(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The app image dropped half its rows, but the worker image still shows
+    every one of them: nothing would resolve, so nothing is held."""
+    monkeypatch.setenv("SECURITY_CHECK_DROP_HOLD_MIN", "5")
+    report = load(ROCKY)
+    world.run("container", report, image=f"{APP}:1.0")
+    app_now = world.run(
+        "container", without(report, "openssl", "openssl-libs", "gnutls"), image=f"{APP}:1.1"
+    )
+    world.run("container", report, image=f"{WORKER}:1")
+    outcome = cut(world, "container")
+    app_result = next(u for u in outcome.first_resolution.by_unit if u.scan_target.endswith("app"))
+    assert (app_result.shown_before, app_result.would_resolve, app_result.held) == (18, 0, None)
+    app_unit = next(u for u in units(world) if u.scan_target == f"container:{APP}")
+    assert app_unit.current_run_id == run_of(app_now).id
+    assert statuses(findings(world, "container")["openssl"]) == {"new"}
+
+
+def test_a_drop_over_the_thresholds_holds_the_unit(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    report = load(NPM)
+    world.run("source", report)
+    world.run("source", without(report, "axios"))
+    # 25 of 34 at once: over the default minimum (20) and half of 34.
+    outcome = cut(world)
+    assert outcome.outcome == "cut_over"
+    (unit_result,) = outcome.first_resolution.by_unit
+    assert (unit_result.would_resolve, unit_result.shown_before) == (25, 34)
+    assert unit_result.held == "drop"
+    assert outcome.first_resolution.units == 0
+    found = findings(world)
+    assert statuses(found["axios"]) == statuses(found["lodash"]) == {None}
+    assert units(world) == []
+    assert summary(world)["first_resolution_held_units"] == ["source:"]
+
+
+def test_a_drop_under_the_ratio_still_resolves(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Over the minimum (2 of 34, minimum 2), under half of what the unit
+    # showed: the ratio lets it through.
+    monkeypatch.setenv("SECURITY_CHECK_DROP_HOLD_MIN", "2")
+    report = load(NPM)
+    world.run("source", report)
+    world.run("source", without(report, "minimist"))
+    outcome = cut(world)
+    assert outcome.first_resolution.held_units == []
+    assert statuses(findings(world)["minimist"]) == {"fixed"}
+
+
+def test_a_pair_with_a_unit_already_judged_is_refused_whole(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from scripts.sca_verdict_cutover import main
+
+    report = load(NPM)
+    first_scan = world.run("source", report)
+    world.run("source", without(report, "minimist"))
+    world.s.execute(
+        sa.update(SecurityCheckRun)
+        .where(SecurityCheckRun.scan_id == first_scan)
+        .values(tool_family=portal.TOOL_FAMILY, scan_target="source:")
+    )
+    world.s.commit()
+    before = _state(world)
+
+    outcome = cut(world)
+    assert (outcome.outcome, outcome.reason) == ("skipped", "unit_already_judged")
+    assert _state(world) == before
+    with sync_session_scope() as session:
+        assert (
+            session.execute(
+                select(J.sca_verdict_cutover_at).where(J.project_id == world.project.id)
+            ).scalar_one_or_none()
+            is None
+        )
+        assert cutover.remaining(session, [world.project.id]) == {"unit_already_judged": 1}
+    assert main(["--check", "--project", str(world.project.id)]) == 1
+    out = capsys.readouterr().out
+    assert "pairs_left_unit_already_judged: 1" in out
+    summary_ = cutover.run_cutover(project_ids=[world.project.id])
+    assert summary_.skipped == {"unit_already_judged": 1}
+    assert _state(world) == before
+
+
+def test_an_sbom_upload_unit_gets_its_first_resolution(world: World) -> None:
+    report = load(CENTOS)
+    document = {"format": "cyclonedx", "subject_key": "name:record-input"}
+    world.run("sbom", report, document=document)
+    current = world.run("sbom", without(report, "curl"), document=document)
+    outcome = cut(world)
+    assert outcome.first_resolution.units == 1
+    found = findings(world)
+    assert {(r.status, r.resolution_context) for r in found["curl"]} == {("fixed", "initial_calc")}
+    assert statuses(found["glibc"]) == statuses(found["openssl"]) == {"new"}
+    (unit,) = units(world)
+    assert unit.scan_target == "sbom:name:record-input"
+    assert unit.current_run_id == run_of(current).id
+
+
+def test_a_fix_the_verdict_move_resolved_is_left_out_of_mttr(world: World) -> None:
+    """A person's fixed on a tracked row is resolved by the verdict move at
+    the cutover; the current scan no longer shows it, so its resolution is
+    the first resolution's: kept time, ``initial_calc``."""
+    report = load(NPM)
+    base = world.run("source", report)
+    world.run("source", without(report, "minimist"))
+    world.set_snapshot(base, "minimist", status="fixed", analyzed_at=T1)
+    for fid in world.identities(base, "minimist"):
+        world.set_finding(fid, status="new")
+    outcome = cut(world)
+    assert outcome.first_resolution.cutover_fixed == 2
+    for row in findings(world)["minimist"]:
+        assert (row.status, row.verdict_status) == ("fixed", "fixed")
+        assert row.resolved_at == outcome.cutover_at
+        assert row.resolution_context == "initial_calc"
+    assert summary(world)["first_resolution_cutover_fixed"] == 2
+
+
+def test_the_current_scan_is_the_one_live_judgment_would_pick(world: World) -> None:
+    """Contract 5.3: a rebuild of an older commit does not take over, so its
+    scan is not the unit's current one and resolves nothing."""
+    report = load(NPM)
+    old = world.run("source", report)
+    new = world.run("source", report)
+    rebuilt = world.run("source", without(report, "minimist"))
+    for scan_id, sha in ((old, "a" * 40), (new, "b" * 40), (rebuilt, "a" * 40)):
+        world.s.execute(
+            sa.update(SecurityCheckRun)
+            .where(SecurityCheckRun.scan_id == scan_id)
+            .values(commit_sha=sha)
+        )
+    world.s.commit()
+    cut(world)
+    assert statuses(findings(world)["minimist"]) == {"new"}
+    (unit,) = units(world)
+    assert unit.current_run_id == run_of(new).id

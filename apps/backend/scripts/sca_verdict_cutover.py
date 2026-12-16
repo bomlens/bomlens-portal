@@ -16,7 +16,10 @@ pair already moved is left as it is.
 ``--dry-run`` does the whole move for each pair and rolls it back, printing
 what a run would write: verdicts moved, conflicts between scans, and the
 first resolution's counts (``first_resolution_*``, and ``fixed_reopened`` for
-the persons' ``fixed`` verdicts it reopens). ``--check`` changes nothing: it
+the persons' ``fixed`` verdicts it reopens), and one ``unit`` line per verdict
+unit: what its current scan shows, what it would resolve, and whether a
+sudden drop holds it (``held=empty_scan`` or ``held=drop``: the unit is left
+as it is and the next scan of the unit is judged live). ``--check`` changes nothing: it
 prints the pairs not moved yet and why, and exits 1 while any is left.
 ``--project`` (repeatable) narrows any of the three to projects.
 
@@ -55,6 +58,9 @@ def _print_summary(summary: CutoverSummary) -> None:
             fields = pair.as_dict()
             line = " ".join(f"{k}={v}" for k, v in fields.items() if k not in ("dry_run",))
             print(f"pair {line}")
+        for unit in pair.first_resolution.by_unit:
+            detail = " ".join(f"{k}={v}" for k, v in unit.as_dict().items())
+            print(f"unit project_id={pair.project_id} check_type={pair.check_type} {detail}")
 
 
 def _print_left(project_ids: Sequence[uuid.UUID] | None) -> int:

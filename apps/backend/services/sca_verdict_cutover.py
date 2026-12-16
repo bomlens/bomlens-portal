@@ -189,7 +189,12 @@ from models.security_finding_vocab import (
     VERDICT_READ_SCAN_PINNED,
 )
 from services.baseline_scan import baseline_scan_condition
-from services.sca_cutover_first_resolution import FirstResolution, resolve_first
+from services.sca_cutover_first_resolution import (
+    FirstResolution,
+    UnitAlreadyJudged,
+    judged_run_condition,
+    resolve_first,
+)
 from services.sca_verdict import (
     is_auto_resolved,
     lifecycle_resolution,
@@ -255,13 +260,23 @@ PAIR_STATES: Final = (
     "unlinked_rows",
     "no_baseline_scan",
     "states_disabled",
+    "unit_already_judged",
 )
-PairState = Literal["cut_over", "pending", "unlinked_rows", "no_baseline_scan", "states_disabled"]
+PairState = Literal[
+    "cut_over",
+    "pending",
+    "unlinked_rows",
+    "no_baseline_scan",
+    "states_disabled",
+    "unit_already_judged",
+]
 #: States a pass tries to cut over.
 _ATTEMPTED_STATES: Final = frozenset({"pending", "unlinked_rows"})
 
 Outcome = Literal["cut_over", "already", "skipped", "busy", "failed"]
-SkipReason = Literal["states_disabled", "no_baseline_scan", "unlinked_rows", "time_budget"]
+SkipReason = Literal[
+    "states_disabled", "no_baseline_scan", "unlinked_rows", "time_budget", "unit_already_judged"
+]
 
 #: The first resolution's counts a pass sums (:class:`CutoverSummary`).
 _FIRST_RESOLUTION_TOTALS: Final = tuple(
@@ -482,7 +497,13 @@ def pair_states_select(
     whens: list[tuple[Any, str]] = [(J.sca_verdict_cutover_at.is_not(None), "cut_over")]
     if not states_enabled:
         whens.append((true(), "states_disabled"))
-    whens += [(~has_baseline, "no_baseline_scan"), (has_unlinked, "unlinked_rows")]
+    whens += [
+        (~has_baseline, "no_baseline_scan"),
+        # A run already carries a portal unit: the first resolution cannot
+        # know what the unit holds (2b-10c review, N6).
+        (judged_run_condition(pair.c.project_id, pair.c.check_type), "unit_already_judged"),
+        (has_unlinked, "unlinked_rows"),
+    ]
     state = case(*whens, else_=literal("pending"))
     return (
         select(pair.c.project_id, pair.c.check_type, state.label("state"))
@@ -1358,9 +1379,12 @@ def cutover_pair(
         ).scalar_one()
         # 5. The first resolution (2b-10c), before the SLA reads the statuses.
         in_time()
-        outcome.first_resolution = resolve_first(
-            session, project_id, check_type, audit, now=moment, in_time=in_time
-        )
+        try:
+            outcome.first_resolution = resolve_first(
+                session, project_id, check_type, audit, now=moment, in_time=in_time
+            )
+        except UnitAlreadyJudged as judged:
+            raise CutoverRefused("unit_already_judged", str(judged)) from judged
         in_time()
         before = len(audit.rows)
         ingest.apply_exceptions(session, project_id, check_type, audit, cause=AUDIT_REASON)

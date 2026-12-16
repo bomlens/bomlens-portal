@@ -15,8 +15,9 @@ It stands where live judgment will continue (2b-09a hand-off): each verdict
 unit is the portal unit key of the scan
 (:func:`services.portal_unit_key.unit_scan_target`), its baseline scans are
 those of :func:`services.baseline_scan.baseline_scan_condition`, and its
-current scan is the one with the largest order key (contract 5.3, as
-:func:`services.security_check_units.select_current` orders runs). That scan's
+current scan is the one :func:`services.security_check_units.select_current`
+picks from their runs (contract 5.3: order key, and a rebuilt old commit does
+not take over), as live judgment picks it. That scan's
 run gets the unit (:func:`services.sca_portal_judgment._mark_run`) and becomes
 the unit's current run, and every finding it shows gets a ``present`` target
 there, so the next baseline scan of the unit is judged against it like any
@@ -44,10 +45,31 @@ Per identity row of the pair that some baseline scan of a unit has shown
   showed the row (the latest such time over the units that showed it). Each
   unit that showed it gets an ``absent`` target.
 
-No drop hold and no rules listing check: there is no earlier judged state to
-compare with, and the portal's run has no rule listing (spec 6.9). A unit's
-age is not looked at either: an old image's unit is made with its last
-receipt and the retirement sweep handles it as any other unit.
+* a row the cutover's verdict move resolved at the cutover (a person's
+  ``fixed`` on a tracked row: resolved now, no context) that no current scan
+  shows keeps its resolution time and gets ``initial_calc``: the time is the
+  cutover's, not the fix's.
+
+A resolution time is never earlier than the row's first detection.
+
+A sudden drop holds the unit (security review of 2b-10c, S1), with the
+thresholds live judgment uses (``SECURITY_CHECK_DROP_HOLD_MIN`` and
+``_RATIO``, plan D2-11): when the unit's current scan links no row while an
+earlier baseline scan of the unit linked some, or when the rows it would
+resolve reach both thresholds against the rows its earlier baseline scans
+showed. A held unit is left alone: its run is not marked, it gets no unit row
+and no target, and no row it shows or showed is opened or resolved through it
+(a row another unit's current scan shows still opens through that unit). The
+other units proceed. The summary names the held units; the next baseline scan
+of the unit is judged live as a first run. There is no rules listing check
+(the portal's run has none, spec 6.9), and a unit's age is not looked at: an
+old image's unit is made with its last receipt and the retirement sweep
+handles it as any other unit.
+
+A pair with a run already marked with the portal's unit (live judgment ran
+before the cutover, which it does not do, or rows were edited by hand) is
+refused whole (:class:`UnitAlreadyJudged`, the pair state
+``unit_already_judged``): what the units already hold cannot be guessed.
 
 A pair whose source in effect is an upload (``sarif_upload``) is judged by
 the uploads (D2b-22) and gets no first resolution (``not_portal_judged``); a
@@ -67,11 +89,13 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Final, Literal
 
-from sqlalchemy import Integer, String, cast, column, func, select, update
+from sqlalchemy import Integer, String, cast, column, exists, func, select, update
 from sqlalchemy import values as sql_values
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Session
+from sqlalchemy.sql.elements import ColumnElement
 
+from core.config import security_check_drop_hold_min, security_check_drop_hold_ratio
 from models import Project, Scan, SecurityCheckRun, SecurityFinding, VulnerabilityFinding
 from models.security_finding_vocab import (
     AUTO_RESOLVABLE_STATUSES,
@@ -88,15 +112,15 @@ from services.sca_portal_judgment import (
     VERDICT_CLEARED_REASON,
     _mark_run,
     _observed,
-    _prior_runs,
 )
 from services.sca_verdict import scan_gate, verdict_token_bump
 from services.security_check_baseline_source import portal_judges
-from services.security_check_self_scan import record_self_scan_run
-from services.security_check_units import BaselineRun
+from services.security_check_self_scan import SELF_SCAN, record_self_scan_run
+from services.security_check_units import BaselineRun, select_current
 
 F = SecurityFinding
 VF = VulnerabilityFinding
+R = SecurityCheckRun
 
 #: ``diff.reason`` of the transition audit rows written here.
 AUDIT_REASON: Final = "sca_cutover_first_resolution"
@@ -104,6 +128,50 @@ AUDIT_REASON: Final = "sca_cutover_first_resolution"
 INITIAL_CALC: Final = "initial_calc"
 
 SkipReason = Literal["not_portal_judged", "no_unit_target"]
+HoldReason = Literal["empty_scan", "drop"]
+
+
+class UnitAlreadyJudged(Exception):
+    """A run of the pair already carries the portal's unit (module
+    docstring); the cutover refuses the pair."""
+
+
+def judged_run_condition(project_id: Any, check_type: Any) -> ColumnElement[bool]:
+    """A run of the pair marked with a portal verdict unit. Before the
+    cutover there is none; the pair state ``unit_already_judged`` and
+    :func:`resolve_first` read this one rule."""
+    return exists().where(
+        R.project_id == project_id,
+        R.check_type == check_type,
+        R.source == SELF_SCAN,
+        R.tool_family == TOOL_FAMILY,
+    )
+
+
+@dataclass
+class UnitResult:
+    """One verdict unit's part of the first resolution (``--dry-run`` lists
+    them)."""
+
+    scan_target: str
+    scan_id: uuid.UUID
+    #: Rows the unit's current scan links.
+    shows: int
+    #: Rows the unit's earlier baseline scans showed.
+    shown_before: int
+    #: Rows it showed before, no current scan shows: what it would resolve.
+    would_resolve: int
+    held: HoldReason | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "scan_target": self.scan_target,
+            "scan_id": str(self.scan_id),
+            "shows": self.shows,
+            "shown_before": self.shown_before,
+            "would_resolve": self.would_resolve,
+            "held": self.held,
+        }
 
 
 @dataclass
@@ -111,7 +179,7 @@ class FirstResolution:
     """What :func:`resolve_first` did, for the cutover's summary row."""
 
     skipped: SkipReason | None = None
-    #: Verdict units with a current baseline scan.
+    #: Verdict units resolved from their current baseline scan.
     units: int = 0
     #: Current scans that had no run row and got one.
     runs_recorded: int = 0
@@ -122,6 +190,9 @@ class FirstResolution:
     #: Rows shown by no current scan with a person's closed status, which
     #: got the resolution time.
     closed_resolved: int = 0
+    #: Rows the verdict move resolved at the cutover that no current scan
+    #: shows: their resolution is marked ``initial_calc``.
+    cutover_fixed: int = 0
     #: Persons' ``fixed`` verdicts a current scan still shows: cleared, and
     #: the row is open.
     fixed_reopened: int = 0
@@ -129,15 +200,24 @@ class FirstResolution:
     #: time) that a current scan still shows, not a person's ``fixed``: open.
     reopened: int = 0
     audit_rows: int = 0
+    #: Every unit with a current baseline scan, held ones included.
+    by_unit: list[UnitResult] = field(default_factory=list)
+
+    @property
+    def held_units(self) -> list[str]:
+        return [unit.scan_target for unit in self.by_unit if unit.held is not None]
 
     def counts(self) -> dict[str, Any]:
         return {
             "first_resolution_skipped": self.skipped,
             "first_resolution_units": self.units,
+            "first_resolution_units_held": len(self.held_units),
+            "first_resolution_held_units": self.held_units,
             "first_resolution_runs_recorded": self.runs_recorded,
             "first_resolution_opened": self.opened,
             "first_resolution_fixed": self.fixed,
             "first_resolution_closed_resolved": self.closed_resolved,
+            "first_resolution_cutover_fixed": self.cutover_fixed,
             "fixed_reopened": self.fixed_reopened,
             "first_resolution_reopened": self.reopened,
         }
@@ -159,6 +239,7 @@ class RowState:
     first_detected_at: datetime | None
     sla_started_at: datetime | None
     reopened_count: int
+    resolution_context: str | None = None
 
 
 @dataclass
@@ -186,8 +267,9 @@ def plan_rows(
     """The transitions of the module docstring. ``shown``: rows a unit's
     current scan shows. ``resolved_at``: for each row some baseline scan of a
     unit showed and no current scan shows, its resolution time. Rows in
-    neither stay. ``opened_at``: the first detection of a row that has none
-    (it always has one after the cutover; a guard)."""
+    neither stay. ``opened_at``: the cutover's moment; the first detection of
+    a row that has none (it always has one after the cutover; a guard), and
+    the resolution time the verdict move gave a person's ``fixed``."""
     plan = Plan()
     for row in sorted(rows, key=lambda r: r.id):
         verdict, status = row.verdict_status, row.status
@@ -241,9 +323,23 @@ def plan_rows(
         at = resolved_at.get(row.id)
         if at is None:
             continue
+        if row.first_detected_at is not None and at < row.first_detected_at:
+            # Never resolved before it was first detected (review note N5).
+            at = row.first_detected_at
         effective = status if status is not None else (verdict or INITIAL_STATUS)
         new_status: str | None
-        if effective in AUTO_RESOLVABLE_STATUSES or (status is None and verdict == RESOLVED_STATUS):
+        if (
+            status == RESOLVED_STATUS
+            and row.resolution_context is None
+            and row.resolved_at == opened_at
+        ):
+            # The verdict move resolved it at the cutover (a person's fixed on
+            # a tracked row): keep the time, leave it out of MTTR (N1).
+            kind, new_status, at = judgment.TRANSITION_FIXED, RESOLVED_STATUS, opened_at
+            outcome.cutover_fixed += 1
+        elif effective in AUTO_RESOLVABLE_STATUSES or (
+            status is None and verdict == RESOLVED_STATUS
+        ):
             kind, new_status = judgment.TRANSITION_FIXED, RESOLVED_STATUS
             outcome.fixed += 1
         elif effective in HUMAN_CLOSED_STATUSES and (status is None or row.resolved_at is None):
@@ -270,6 +366,21 @@ def plan_rows(
     return plan
 
 
+def unit_hold(
+    *,
+    shows: int,
+    shown_before: int,
+    would_resolve: int,
+    thresholds: judgment.DropHoldThresholds,
+) -> HoldReason | None:
+    """Whether a unit's first resolution is held (module docstring, S1)."""
+    if shows == 0 and shown_before > 0:
+        return "empty_scan"
+    if judgment._drop_triggered(would_resolve, shown_before, thresholds):
+        return "drop"
+    return None
+
+
 # ---------------------------------------------------------------------------
 # The units of the pair
 # ---------------------------------------------------------------------------
@@ -281,19 +392,30 @@ class _BaselineScan:
     run_id: uuid.UUID | None
     executed_at: datetime
     received_at: datetime
+    commit_sha: str | None
 
     @property
-    def order_key(self) -> tuple[datetime, datetime, uuid.UUID]:
-        # Contract 5.3 as BaselineRun.order_key, over the times the scan's
-        # run row holds (record_self_scan_run): executed at its creation,
-        # received at its completion.
-        return BaselineRun(self.scan_id, self.received_at, self.executed_at, None).order_key
+    def run(self) -> BaselineRun:
+        """The scan as live judgment orders it: its run row (times written
+        by record_self_scan_run: executed at its creation, received at its
+        completion), or those times under the scan's id when it has none."""
+        return BaselineRun(
+            self.run_id or self.scan_id, self.received_at, self.executed_at, self.commit_sha
+        )
 
 
-def _units(
-    session: Session, project_id: uuid.UUID, check_type: str
-) -> dict[str, list[_BaselineScan]]:
-    """The pair's succeeded baseline scans by unit target, in order."""
+@dataclass
+class _Unit:
+    target: str
+    #: Baseline scans by order key.
+    scans: list[_BaselineScan]
+    current: _BaselineScan
+    position: int
+
+
+def _units(session: Session, project_id: uuid.UUID, check_type: str) -> dict[str, _Unit]:
+    """The pair's succeeded baseline scans by unit target, each unit's
+    current scan picked as live judgment picks its run."""
     rows = session.execute(
         select(
             Scan.id,
@@ -302,12 +424,13 @@ def _units(
             Scan.input_document,
             Scan.created_at,
             func.coalesce(Scan.completed_at, Scan.created_at),
-            SecurityCheckRun.id,
-            SecurityCheckRun.executed_at,
-            SecurityCheckRun.received_at,
+            R.id,
+            R.executed_at,
+            R.received_at,
+            R.commit_sha,
         )
         .join(Project, Project.id == Scan.project_id)
-        .outerjoin(SecurityCheckRun, SecurityCheckRun.scan_id == Scan.id)
+        .outerjoin(R, R.scan_id == Scan.id)
         .where(
             Scan.project_id == project_id,
             scan_gate(Scan.kind) == check_type,
@@ -320,22 +443,38 @@ def _units(
             ),
         )
     ).all()
-    units: dict[str, list[_BaselineScan]] = {}
-    for scan_id, kind, metadata, document, created, completed, run_id, executed, received in rows:
+    grouped: dict[str, list[_BaselineScan]] = {}
+    for (
+        scan_id,
+        kind,
+        metadata,
+        document,
+        created,
+        completed,
+        run_id,
+        executed,
+        received,
+        commit_sha,
+    ) in rows:
         target = unit_scan_target(kind, scan_metadata=metadata, input_document=document)
         if target is None:
             continue
-        units.setdefault(target, []).append(
+        grouped.setdefault(target, []).append(
             _BaselineScan(
                 scan_id,
                 run_id,
                 executed if run_id is not None else created,
                 received if run_id is not None else completed,
+                commit_sha if run_id is not None else None,
             )
         )
-    for scans in units.values():
-        scans.sort(key=lambda s: s.order_key)
-    return dict(sorted(units.items()))
+    units: dict[str, _Unit] = {}
+    for target, scans in sorted(grouped.items()):
+        scans.sort(key=lambda s: s.run.order_key)
+        chosen = select_current([scan.run for scan in scans]).current.id
+        position = next(i for i, scan in enumerate(scans) if scan.run.id == chosen)
+        units[target] = _Unit(target, scans, scans[position], position)
+    return units
 
 
 def _current_run(
@@ -349,25 +488,23 @@ def _current_run(
         record_self_scan_run(session, loaded)
         outcome.runs_recorded += 1
     return session.execute(
-        select(SecurityCheckRun)
-        .where(SecurityCheckRun.scan_id == scan.scan_id)
-        .execution_options(populate_existing=True)
+        select(R).where(R.scan_id == scan.scan_id).execution_options(populate_existing=True)
     ).scalar_one()
 
 
-def _last_sightings(
-    session: Session, units: Mapping[str, Sequence[_BaselineScan]]
-) -> dict[uuid.UUID, dict[str, int]]:
-    """Per identity row: per unit that showed it, the position of the last
-    baseline scan of the unit that did. One grouped statement over a VALUES
-    list of the scans."""
+def _sightings(
+    session: Session, units: Mapping[str, _Unit]
+) -> dict[uuid.UUID, dict[str, tuple[int, int]]]:
+    """Per identity row: per unit that showed it, the positions of the first
+    and the last baseline scan of the unit that did. One grouped statement
+    over a VALUES list of the scans."""
     targets = list(units)
     data = [
         (scan.scan_id, index, position)
         for index, target in enumerate(targets)
-        for position, scan in enumerate(units[target])
+        for position, scan in enumerate(units[target].scans)
     ]
-    if not data:
+    if not data:  # pragma: no cover - a unit has a scan
         return {}
     scans = sql_values(
         column("scan_id", PG_UUID(as_uuid=True)),
@@ -375,14 +512,19 @@ def _last_sightings(
         column("position", Integer()),
         name="first_resolution_scans",
     ).data(data)
-    found: dict[uuid.UUID, dict[str, int]] = {}
-    for finding_id, index, position in session.execute(
-        select(VF.security_finding_id, scans.c.unit_index, func.max(scans.c.position))
+    found: dict[uuid.UUID, dict[str, tuple[int, int]]] = {}
+    for finding_id, index, first, last in session.execute(
+        select(
+            VF.security_finding_id,
+            scans.c.unit_index,
+            func.min(scans.c.position),
+            func.max(scans.c.position),
+        )
         .join(scans, scans.c.scan_id == VF.scan_id)
         .where(VF.security_finding_id.is_not(None))
         .group_by(VF.security_finding_id, scans.c.unit_index)
     ):
-        found.setdefault(finding_id, {})[targets[index]] = int(position)
+        found.setdefault(finding_id, {})[targets[index]] = (int(first), int(last))
     return found
 
 
@@ -402,8 +544,11 @@ def resolve_first(
 ) -> FirstResolution:
     """The first resolution of one pair (module docstring). The caller holds
     the pair's judgment lock, has set its cutover time, and commits or rolls
-    back. ``in_time`` raises when the cutover's budget is spent."""
+    back. ``in_time`` raises when the cutover's budget is spent. Raises
+    :class:`UnitAlreadyJudged` for a pair with a run already marked."""
     outcome = FirstResolution()
+    if session.execute(select(judged_run_condition(project_id, check_type))).scalar():
+        raise UnitAlreadyJudged(f"{project_id}:{check_type}")
     if not portal_judges(session, project_id, check_type):
         outcome.skipped = "not_portal_judged"
         return outcome
@@ -411,6 +556,44 @@ def resolve_first(
     if not units:
         outcome.skipped = "no_unit_target"
         return outcome
+
+    observed = {target: _observed(session, unit.current.scan_id) for target, unit in units.items()}
+    every_shown: set[uuid.UUID] = set().union(*observed.values())
+    sightings = _sightings(session, units)
+    thresholds = judgment.DropHoldThresholds(
+        min_count=security_check_drop_hold_min(), ratio=security_check_drop_hold_ratio()
+    )
+    held: set[str] = set()
+    for target, unit in units.items():
+        shown_before = 0
+        would_resolve = 0
+        for finding_id, by_unit in sightings.items():
+            span = by_unit.get(target)
+            if span is None:
+                continue
+            first, last = span
+            in_current = finding_id in observed[target]
+            if not in_current or first != unit.position or last != unit.position:
+                shown_before += 1
+            if not in_current and finding_id not in every_shown:
+                would_resolve += 1
+        result = UnitResult(
+            target,
+            unit.current.scan_id,
+            len(observed[target]),
+            shown_before,
+            would_resolve,
+            unit_hold(
+                shows=len(observed[target]),
+                shown_before=shown_before,
+                would_resolve=would_resolve,
+                thresholds=thresholds,
+            ),
+        )
+        outcome.by_unit.append(result)
+        if result.held is not None:
+            held.add(target)
+    active = {target: unit for target, unit in units.items() if target not in held}
 
     shown: set[uuid.UUID] = set()
     #: The first unit (by target) whose current scan shows a row: where its
@@ -420,68 +603,67 @@ def resolve_first(
     unit_ids: dict[str, uuid.UUID] = {}
     current_runs: dict[str, uuid.UUID] = {}
     context: dict[str, dict[str, Any]] = {}
-    for target, scans in units.items():
+    for target, unit in active.items():
         in_time()
-        current = scans[-1]
+        current = unit.current
         run = _current_run(session, current, outcome)
         _mark_run(session, run, target)
-        prior = _prior_runs(session, run)
+        # No run of the pair carries a unit yet (refused above), so the unit
+        # has no prior run and this one is its current run.
         baseline = BaselineRun(run.id, run.received_at, run.executed_at, run.commit_sha)
         plan = ingest.UnitPlan(
             tool_family=TOOL_FAMILY,
             scan_target=target,
             run=baseline,
             eligible=True,
-            prior_runs=prior,
-            becomes_current=judgment.becomes_current(prior, baseline),
+            prior_runs=(),
+            becomes_current=True,
             start_judgment=False,
             awaiting_initial_calc=False,
         )
-        if not plan.becomes_current:
-            # The current scan is the newest baseline scan of the unit, and
-            # no run of the unit was judged before the cutover (2b-09a judges
-            # cut-over pairs only): a later judged run means the rows were
-            # edited by hand. Refuse rather than guess.
-            raise RuntimeError(f"a later run of unit {target!r} was judged before the cutover")
-        unit = ingest._locked_unit(session, run, plan)
-        ingest._keep_unit(session, unit, run, plan)
-        unit_ids[target] = unit.id
+        row = ingest._locked_unit(session, run, plan)
+        ingest._keep_unit(session, row, run, plan)
+        unit_ids[target] = row.id
         current_runs[target] = run.id
         context[target] = {
             "scan_id": current.scan_id,
             "run_id": run.id,
-            "unit_id": unit.id,
+            "unit_id": row.id,
             "scan_target": target,
         }
-        existing = {t.finding_id: t.state for t in ingest._unit_targets(session, unit.id)}
-        for finding_id in sorted(_observed(session, current.scan_id)):
+        existing = {t.finding_id: t.state for t in ingest._unit_targets(session, row.id)}
+        for finding_id in sorted(observed[target]):
             shown.add(finding_id)
             shown_anchor.setdefault(finding_id, target)
             if existing.get(finding_id) != judgment.STATE_PRESENT:
                 targets.append(
                     judgment.TargetChange(
                         finding_id,
-                        unit.id,
+                        row.id,
                         existing.get(finding_id),
                         judgment.STATE_PRESENT,
                         None,
                         run.id,
                     )
                 )
-    outcome.units = len(units)
+    outcome.units = len(active)
     in_time()
 
-    sightings = _last_sightings(session, units)
     resolved_at: dict[uuid.UUID, datetime] = {}
     anchor: dict[uuid.UUID, str] = {}
     for finding_id, by_unit in sightings.items():
-        if finding_id in shown:
+        if finding_id in every_shown or any(target in held for target in by_unit):
+            # Shown somewhere (a held unit's current scan included), or a
+            # held unit showed it: nothing resolves it here.
             continue
         times: list[tuple[datetime, str]] = []
-        for target, position in by_unit.items():
-            # The current scan does not show it, so a later scan exists.
-            resolving = units[target][position + 1]
-            times.append((resolving.received_at, target))
+        for target, (_, last) in by_unit.items():
+            unit = units[target]
+            # The first baseline scan of the unit after the last one that
+            # showed it; the current scan when none is later (a rebuilt old
+            # commit that did not take over showed it last).
+            later = unit.scans[last + 1] if last + 1 < len(unit.scans) else unit.current
+            times.append((later.received_at, target))
             targets.append(
                 judgment.TargetChange(
                     finding_id,
@@ -513,6 +695,7 @@ def resolve_first(
             row.first_detected_at,
             row.sla_started_at,
             row.reopened_count,
+            row.resolution_context,
         )
         for row in loaded
     ]
@@ -623,6 +806,10 @@ __all__ = [
     "AUDIT_REASON",
     "INITIAL_CALC",
     "FirstResolution",
+    "UnitAlreadyJudged",
+    "UnitResult",
+    "judged_run_condition",
+    "unit_hold",
     "Plan",
     "RowState",
     "plan_rows",
