@@ -19,9 +19,11 @@ no assertion here passes for a reason other than the one it names (rule 7).
 
 Two groups of paths:
 
-* the finding paths (lists, detail, the write and approval lookups, the
-  judgment input, the source switch, the exception request, the secondary
-  count) show the portal row only when the portal judges the pair;
+* the finding paths (lists, detail, the write lookups, the judgment input,
+  the source switch, the exception request, the secondary count) show the
+  portal row only when the portal judges the pair; the approval lookup also
+  shows it on any cut-over pair (unit 2b-08c: its verdict is the SCA
+  finding's);
 * the SLA, exception and hold-alert paths also skip every finding of a pair
   whose uploads are secondary (2a-13, R14), so they show the portal row in no
   case until unit 2b-11 moves them to the row level rule.
@@ -196,6 +198,14 @@ def _finding_paths(case: Case) -> dict[str, bool]:
     return {"portal": case.portal_judges, "upload": True}
 
 
+def _approval_paths(case: Case) -> dict[str, bool]:
+    """What the approval subject lookup must show (unit 2b-08c): the finding
+    paths, and on a cut-over pair the portal row too. Its verdict is the SCA
+    finding's whichever source judges the lifecycle, and a request on it is
+    opened from the SCA finding."""
+    return {"portal": case.portal_judges or case.cut_over, "upload": True}
+
+
 def _secondary_paths(case: Case) -> dict[str, bool]:
     """What an SLA, exception or hold-alert path must show: nothing of a
     secondary pair, and never the portal row before unit 2b-11."""
@@ -299,7 +309,7 @@ async def test_approval_subject(case: Case, db_factory: async_sessionmaker[Any])
         for finding_id in (case.portal_id, case.upload_id):
             if await subject.scope(s, finding_id) is not None:
                 shown.append(finding_id)
-    assert _shown(case, shown) == _finding_paths(case)
+    assert _shown(case, shown) == _approval_paths(case)
 
 
 async def test_exception_request(case: Case, db_factory: async_sessionmaker[Any]) -> None:
