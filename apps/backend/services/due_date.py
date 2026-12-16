@@ -17,19 +17,31 @@ Why that and not either alternative
 2. A person who writes a later date is not entitled to relax the organization's
    policy on their own. If the later date won, one person could move an
    organization-wide deadline by editing a field.
-3. Nothing else can currently stop the SLA clock, so a later-date-wins rule
-   would make this field the only way to silence an SLA breach, and it would do
-   so with none of the record a status change leaves.
+3. A person's date must not become a way to stop the SLA clock without a
+   record. A clock does stop, but only through an approved exception that
+   pauses the SLA, which leaves an approval and an audit trail; a
+   later-date-wins rule would stop it with none of that record.
 4. It gives ``due_on`` force where the policy has none. ``info`` and
    ``unknown`` severities have no SLA window, so their ``sla_due`` is NULL and
    they can never be overdue. Under earliest-wins a person can put a real
    deadline on one. Under policy-always-wins the field would be decorative on
    exactly the rows most likely to need it.
 
-Reason 3 rests on ``suppressed`` being absent from
-``services.policy_gate._CLOSED_FINDING_STATUSES``, which is true today. Reasons
-1, 2 and 4 do not depend on it. If somebody later closes that gap, this rule
-stands unchanged and is not reopened by that change.
+Reason 3 holds whatever the closed set is: ``suppressed`` keeps the clock
+running (it is absent from ``services.policy_gate._CLOSED_FINDING_STATUSES``),
+and an exception that pauses the SLA is the recorded way to stop it. Reasons
+1, 2 and 4 do not depend on either.
+
+Which pairs this module's instants govern (stage 2b-09b)
+--------------------------------------------------------
+A package finding whose pair ``(project, gate)`` is cut over to the finding
+layer has one deadline, ``security_findings.due_on``, which
+``services.security_finding_sla.refresh_pair`` derives by the same
+earliest-wins rule from the committed day (``committed_due_on``), in whole
+UTC days (:func:`security_finding_due_on`). Reading a written date in the
+organization's timezone (:func:`manual_due_instant`) remains only for the
+pairs not cut over, and for the SCA sweep's hand-over boundary on a cut-over
+pair (``services.security_finding_sla.legacy_due``).
 
 A date is not an instant
 ------------------------
@@ -188,9 +200,9 @@ def security_finding_due_on(
 
     The UTC day the clock started, plus the gate's window for the severity,
     plus the days earlier exception pauses took. ``None`` when there is no
-    start or no window. A security check finding has one deadline, the SLA
-    one: nobody writes ``due_on`` by hand on this layer, so there is no
-    earlier-of-two rule as for the SCA list.
+    start or no window. Nobody writes ``due_on`` by hand on this layer; a
+    package finding's committed day (stage 2b, ``committed_due_on``) competes
+    with this value in :func:`security_finding_committed_due_on`.
 
     The day is read in UTC, as an exception's ``expires_on`` is: both
     decide what the findings list shows on a given UTC day, and a deadline
@@ -204,6 +216,25 @@ def security_finding_due_on(
     return started + timedelta(days=days + paused_days)
 
 
+def security_finding_committed_due_on(
+    *, computed: date | None, committed_due_on: date | None
+) -> date | None:
+    """A package finding's deadline (stage 2b-09b, D2b-4): the earlier of the
+    computed day (:func:`security_finding_due_on`) and the day a person
+    committed to, whichever exists. ``None`` when neither does.
+
+    The earliest-wins rule of this module, on whole UTC days: both values are
+    calendar days of the same clock, so there is no instant to compare.
+    ``services.security_finding_sla.refresh_pair`` computes the same value in
+    SQL with ``LEAST``, which skips a NULL as this does.
+    """
+    if computed is None:
+        return committed_due_on
+    if committed_due_on is None:
+        return computed
+    return min(computed, committed_due_on)
+
+
 def security_finding_overdue(
     *, due_on: date | None, open_status: bool, paused: bool, today: date
 ) -> bool:
@@ -213,6 +244,7 @@ def security_finding_overdue(
 
 
 __all__ = [
+    "security_finding_committed_due_on",
     "security_finding_due_on",
     "security_finding_overdue",
     "DUE_SOURCE_MANUAL",

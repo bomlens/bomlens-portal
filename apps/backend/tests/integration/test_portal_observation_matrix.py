@@ -24,9 +24,12 @@ Two groups of paths:
   portal row only when the portal judges the pair; the approval lookup also
   shows it on any cut-over pair (unit 2b-08c: its verdict is the SCA
   finding's);
-* the SLA, exception and hold-alert paths also skip every finding of a pair
+* the exception and hold-alert paths also skip every finding of a pair
   whose uploads are secondary (2a-13, R14), so they show the portal row in no
-  case until unit 2b-11 moves them to the row level rule.
+  case until unit 2b-11 moves them to the row level rule;
+* the SLA paths (the refresh and the crossed-deadline alert) moved to the row
+  level rule in unit 2b-09b: they show the portal row when the portal judges
+  the pair, and the upload's row only when the uploads are not secondary.
 """
 
 from __future__ import annotations
@@ -204,6 +207,12 @@ def _approval_paths(case: Case) -> dict[str, bool]:
     finding's whichever source judges the lifecycle, and a request on it is
     opened from the SCA finding."""
     return {"portal": case.portal_judges or case.cut_over, "upload": True}
+
+
+def _sla_paths(case: Case) -> dict[str, bool]:
+    """What an SLA path must show (unit 2b-09b): the portal row when the portal
+    judges the pair, the upload's row when the uploads are not secondary."""
+    return {"portal": case.portal_judges, "upload": not case.secondary}
 
 
 def _secondary_paths(case: Case) -> dict[str, bool]:
@@ -447,18 +456,27 @@ def test_sla_refresh(case: Case) -> None:
         refresh_pair(session, case.project_id, "sca", today=datetime.now(tz=UTC).date())
         session.commit()
     due = _due(case)
-    assert _shown(case, [i for i, d in due.items() if d is not None]) == _secondary_paths(case)
+    assert _shown(case, [i for i, d in due.items() if d is not None]) == _sla_paths(case)
 
 
 def test_sla_crossed_alert(case: Case) -> None:
+    """The portal row's SCA deadline (first detection two days ago plus the
+    30-day high window) is after the cutover, so the SCA sweep hands it over
+    and this sweep reports it at the cutover (unit 2b-09b, plan 4.4)."""
     from tasks.security_finding_sla import crossed_counts
 
     now = datetime.now(tz=UTC)
     with sync_session_scope() as session:
+        session.execute(
+            update(SecurityFinding)
+            .where(SecurityFinding.id == case.portal_id)
+            .values(first_detected_at=now - timedelta(days=2))
+        )
+        session.commit()
         counts = crossed_counts(session, start=now - timedelta(days=3), now=now, today=now.date())
     mine = [c for c in counts if c[0] == case.project_id]
     count = mine[0][3] if mine else 0
-    expected = _secondary_paths(case)
+    expected = _sla_paths(case)
     assert count == int(expected["portal"]) + int(expected["upload"])
 
 

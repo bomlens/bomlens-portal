@@ -274,6 +274,36 @@ def row_secondary_condition(
     )
 
 
+def portal_judged_row_condition(
+    project_id: ProjectArg | None = None, check_type: GateArg | None = None
+) -> ColumnElement[bool]:
+    """The row is one the portal's own scan judges: the pair is judged by the
+    portal (:func:`portal_judged_condition`) and the portal has seen the row.
+    The complement, inside such a pair, is :func:`row_secondary_condition`."""
+    pid, gate = _finding_gate_args(project_id, check_type)
+    return and_(
+        portal_judged_condition(pid, gate),
+        SecurityFinding.observed_by.contains([OBSERVED_BY_PORTAL]),
+    )
+
+
+def sla_secondary_condition(
+    project_id: ProjectArg | None = None, check_type: GateArg | None = None
+) -> ColumnElement[bool]:
+    """The row has no SLA because the secondary source reported it (R14,
+    stage 2b-09b).
+
+    Before the pair is judged by the portal this is the pair level
+    :func:`secondary_condition`: every row of a gate whose uploads are the
+    secondary source. Once the portal judges the pair (cut over, source
+    ``self_scan``) the rows the portal has seen take its SLA and only the rows
+    an upload alone reported stay secondary, as :func:`row_secondary_condition`
+    says.
+    """
+    pid, gate = _finding_gate_args(project_id, check_type)
+    return and_(secondary_condition(pid, gate), ~portal_judged_row_condition(pid, gate))
+
+
 def portal_judges(session: Session, project_id: uuid.UUID, check_type: str) -> bool:
     """:func:`portal_judged_condition` for one pair, on a sync session."""
     if check_type not in BASELINE_SOURCE_CHECK_TYPES:

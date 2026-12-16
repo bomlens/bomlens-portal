@@ -14,8 +14,7 @@ comment does not fail when the sets diverge. They now import, and this file
 asserts import IDENTITY rather than equality, so a future local copy that
 happens to hold the same values still fails.
 
-The pattern is ``test_vuln_sla_sweep.test_status_vocabulary_mirrors_gate``;
-this file gathers every consumer in one place so adding one has an obvious
+This file gathers every consumer in one place so adding one has an obvious
 home.
 
 A module that reads the SCA verdict through ``services.sca_verdict`` leaves
@@ -27,10 +26,7 @@ from __future__ import annotations
 
 import pytest
 
-CONSUMERS = (
-    "api.v1.policy_gate",
-    "tasks.vuln_sla_sweep",
-)
+CONSUMERS = ("api.v1.policy_gate",)
 
 
 @pytest.mark.parametrize("module_path", CONSUMERS)

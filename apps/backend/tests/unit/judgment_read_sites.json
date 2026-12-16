@@ -33,17 +33,6 @@
       "note": "2b removes the inheritance instead of redirecting it: the verdict no longer lives on per-scan rows.",
       "unit": "2b-10a",
       "read_modes": []
-    },
-    {
-      "module": "tasks/vuln_sla_sweep.py",
-      "reason": "SLA sweep finds open findings past their deadline by status.",
-      "reads_security_findings_in_2b": true,
-      "pr_gate_path": false,
-      "reads_active_exception_id": false,
-      "unit": "2b-09b",
-      "read_modes": [
-        "current"
-      ]
     }
   ],
   "status_write_sites": [

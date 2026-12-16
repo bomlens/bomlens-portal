@@ -134,10 +134,13 @@ def test_open_set_is_the_build_gates_complement(gate: str) -> None:
     assert while_unresolved == vocab.OPEN_WHILE_UNRESOLVED_STATUSES == ("suppressed",)
 
 
-def test_the_sla_sweep_reads_the_same_closed_set() -> None:
+def test_the_sla_sweep_reads_the_accessors_open_set() -> None:
+    """Unit 2b-09b moved the SCA sweep to the accessor: it keeps no closed set
+    of its own and asks the accessor's open condition."""
     from tasks import vuln_sla_sweep
 
-    assert vuln_sla_sweep._CLOSED_FINDING_STATUSES is _CLOSED_FINDING_STATUSES
+    assert not hasattr(vuln_sla_sweep, "_CLOSED_FINDING_STATUSES")
+    assert vuln_sla_sweep.package_open_condition is sca_verdict.package_open_condition
 
 
 @pytest.mark.parametrize("gate", sorted(set(CHECK_TYPE_VALUES) - set(vocab.PACKAGE_CHECK_TYPES)))

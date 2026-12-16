@@ -16,14 +16,18 @@ A finding is "breached in this sweep" when ALL of:
       ``ORDER BY created_at DESC, id DESC`` anchor
       ``services.scan_resolution.latest_succeeded_scan_id`` uses, batched
       here as one ``DISTINCT ON (project_id)`` subquery);
-  (b) its status is OPEN, i.e. NOT in the build gate's closed set
-      (``services.policy_gate._CLOSED_FINDING_STATUSES``:
-      not_affected / fixed / false_positive). ``suppressed`` IS open work,
-      exactly as the gate and the upgrade engine count it;
+  (b) its status is OPEN as the verdict accessor reads it now
+      (``services.sca_verdict``, ``current`` mode): NOT in the build gate's
+      closed set (not_affected / fixed / false_positive). ``suppressed`` IS
+      open work, exactly as the gate and the upgrade engine count it, while
+      the finding has no resolution time (a cut-over pair's recurrence of a
+      closed finding has one);
   (c) it has a deadline: the EFFECTIVE one, the earlier of the policy's
       (``core.config.vuln_sla_days``; info / unknown have none) and a
       written-down ``due_on`` read in the owning organization's timezone
-      (``services.due_date``, ER28a / ER55);
+      (``services.due_date``, ER28a / ER55). On a cut-over pair the rule reads
+      the identity row's first detection, committed day and severity
+      (``services.security_finding_sla.legacy_due``);
   (d) that deadline crossed within the sweep window::
 
           window_start <= due < now
@@ -37,7 +41,24 @@ A finding is "breached in this sweep" when ALL of:
       archived project is read-only history and nobody is being asked to
       fix it.
 
-All five are evaluated in SQL as one grouped aggregate, so the sweep reads
+  (f) its pair is not cut over (stage 2b), or its deadline passed before the
+      pair's cutover time, or the finding layer is switched off
+      (``SECURITY_FINDING_STATES_ENABLED``).
+
+The hand-over (stage 2b-09b, units plan 4.4)
+--------------------------------------------
+When a pair ``(project, gate)`` is cut over, its SLA alerts move to the
+finding sweep (``tasks.security_finding_sla``), which reads the deadline
+``services.security_finding_sla.refresh_pair`` derives. The cutover time is
+the boundary: a finding whose deadline here passed before it stays with this
+sweep, which keeps looking at it after the cutover (its deadline can fall in
+a window that ends after the cutover); every other finding of the pair is the
+finding sweep's, which reports it no earlier than the cutover. Both sweeps
+split the pair by the same expression on the identity row, so no finding is
+reported by both or by neither. A pair that is not cut over (the flag is off,
+or the pair has no baseline scan) stays here entirely.
+
+All six are evaluated in SQL as one grouped aggregate, so the sweep reads
 ``(project, severity, count)`` rows instead of every finding of every latest
 scan. The deadline expression is the Vulnerabilities list's own
 (``services.vulnerability_service._sla_expressions``), which the contract test
@@ -117,28 +138,32 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
-from sqlalchemy import String, cast, func, select
+from sqlalchemy import String, case, cast, func, or_, select
 from sqlalchemy.orm import Session
 
-from core.config import vuln_sla_alerts_enabled
+from core.config import security_finding_states_enabled, vuln_sla_alerts_enabled
 from core.db import sync_session_scope
 from models import (
     Membership,
     Organization,
     Project,
     Scan,
+    SecurityFinding,
     Team,
     User,
     Vulnerability,
     VulnerabilityFinding,
 )
+from models.security_finding_vocab import VERDICT_READ_CURRENT
 from models.task_run import TaskRun
 
-# The build gate's closed set is the single owner of "no longer open work"
-# (hardening rule #2: one vocabulary, one owner). Importing it keeps the
-# sweep, the gate and the upgrade engine counting the same findings.
-from services.policy_gate import _CLOSED_FINDING_STATUSES
-from services.vulnerability_service import _sla_expressions
+# The verdict accessor owns "open" for a package finding: its open set is the
+# complement of the build gate's closed set
+# (``tests/unit/test_sca_verdict_contract.py``), with a person's
+# ``suppressed`` open only while the finding is unresolved.
+from services.sca_verdict import package_open_condition, verdict_view
+from services.security_finding_sla import kept_by_sca_sweep, legacy_due
+from services.vulnerability_service import _sla_expressions, _verdict_columns
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.vuln_sla_sweep")
@@ -303,11 +328,16 @@ def _breached_counts(
         .order_by(Scan.project_id, Scan.created_at.desc(), Scan.id.desc())
         .subquery()
     )
-    (_first_detected, _sla_due, _status, effective_due, _source) = _sla_expressions(
-        Organization.timezone, VulnerabilityFinding
+    verdict = verdict_view(VERDICT_READ_CURRENT)
+    (_first_detected, _sla_due, _status, snapshot_due, _source) = _sla_expressions(
+        Organization.timezone, _verdict_columns(verdict)
     )
+    # A cut-over pair's finding is read off its identity row (stage 2b-09b):
+    # the same value the finding sweep splits the pair by.
+    linked = verdict.c.security_finding_id.is_not(None)
+    effective_due = case((linked, legacy_due(Organization.timezone)), else_=snapshot_due)
     severity = cast(Vulnerability.severity, String)
-    rows = session.execute(
+    statement = (
         select(
             Project.id,
             Project.name,
@@ -317,6 +347,8 @@ def _breached_counts(
         )
         .select_from(VulnerabilityFinding)
         .join(latest, latest.c.scan_id == VulnerabilityFinding.scan_id)
+        .join(verdict, verdict.c.vulnerability_finding_id == VulnerabilityFinding.id)
+        .outerjoin(SecurityFinding, SecurityFinding.id == verdict.c.security_finding_id)
         .join(
             Vulnerability,
             Vulnerability.id == VulnerabilityFinding.vulnerability_id,
@@ -325,16 +357,20 @@ def _breached_counts(
         .join(Team, Team.id == Project.team_id)
         .join(Organization, Organization.id == Team.organization_id)
         .where(Project.archived_at.is_(None))
-        .where(
-            cast(VulnerabilityFinding.status, String).notin_(
-                _CLOSED_FINDING_STATUSES
-            )
-        )
+        .where(package_open_condition(verdict))
         # NULL (no deadline of either kind) fails both comparisons.
         .where(effective_due >= window_start)
         .where(effective_due < now)
         .group_by(Project.id, Project.name, Project.team_id, severity)
-    ).all()
+    )
+    if security_finding_states_enabled():
+        # Plan 4.4: a cut-over pair's findings whose deadline was still ahead
+        # at the cutover belong to the finding sweep. With the finding layer
+        # switched off nothing else would report them, so they stay here.
+        statement = statement.where(
+            or_(~linked, kept_by_sca_sweep(Organization.timezone))
+        )
+    rows = session.execute(statement).all()
     breached: dict[uuid.UUID, tuple[str, uuid.UUID, dict[str, int]]] = {}
     for project_id, name, team_id, sev, count in rows:
         _name, _team, by_severity = breached.setdefault(
@@ -545,9 +581,9 @@ def vuln_sla_sweep() -> dict[str, Any]:
 __all__ = [
     "vuln_sla_sweep",
     # Exposed for tests: driven directly without Celery task machinery.
-    # ``_CLOSED_FINDING_STATUSES`` is a deliberate re-export: the contract
-    # test asserts identity with the gate's set (hardening rule #2).
-    "_CLOSED_FINDING_STATUSES",
+    # ``package_open_condition`` is a deliberate re-export: the contract tests
+    # assert it is the accessor's (hardening rule #2).
+    "package_open_condition",
     "_DEFAULT_WINDOW",
     "_DETAIL_CODE",
     "_MAX_CATCH_UP",
