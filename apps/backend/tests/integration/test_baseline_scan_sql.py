@@ -70,6 +70,7 @@ CASES: list[Case] = [
     ("source", {"ref": "refs/tags/main"}, "main", None),
     ("source", {"ref": "refs/pull/7/head"}, "main", None),
     ("source", {"ref": "refs/merge-requests/3/head"}, "main", None),
+    ("source", {"ref": "refs/tags/v1"}, "refs/tags/v1", "refs/tags/v1"),
     ("source", {"ref": "refs/heads/"}, None, None),
     ("source", {"ref": "/"}, None, None),
     ("source", {"ref": ""}, None, None),
