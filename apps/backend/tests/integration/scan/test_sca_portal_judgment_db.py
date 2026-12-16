@@ -595,7 +595,8 @@ SOURCE_KINDS: dict[str, tuple[str, dict[str, Any], int]] = {
     "git webhook": ("source", {"source_type": "git"}, 0),
     "git UI run": ("source", {}, 1),
     "zip upload": ("source", {"source_type": "upload", "archive_id": "a" * 32}, 1),
-    "SBOM upload": ("sbom", {}, 1),
+    # SBOM uploads: test_sca_portal_judgment_sbom_ingest_db.py, on rows the
+    # real ingest path makes.
     "container": ("container", {}, 1),
 }
 
@@ -613,8 +614,6 @@ def test_which_scans_are_baseline(world: World, ref_kind: str, source_kind: str)
     extra: dict[str, Any] = {}
     if kind == "container":
         extra["image"] = "alpine:3.19"
-    if kind == "sbom":
-        extra["document"] = {"format": "cyclonedx", "subject_key": "name:app"}
     world.run(kind, report, ref=REF_KINDS[ref_kind][form], metadata=metadata, **extra)
 
     expected = ref_kind in ("branch main", "none") and source_kind != "zip upload"

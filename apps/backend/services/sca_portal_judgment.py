@@ -499,7 +499,9 @@ def judge_scan(session: Session, scan_uuid: uuid.UUID) -> PortalJudgment:
     if unit.retired_at is not None and not _brings_back(unit, run, plan, outcome.rejudged):
         # A rematch, or a run older than the unit's current one or than its
         # retirement, never brings a retired unit back (manual retirement
-        # included). Nothing is written.
+        # included). Nothing else is written; the run keeps the unit marking
+        # _mark_run gave it above on purpose: it is a baseline run of this
+        # unit, and a later run of the unit orders itself against it.
         return _skip("unit_retired")
     audit = ingest.AuditBatch(ingest.team_of(session, facts.project_id))
     context = {

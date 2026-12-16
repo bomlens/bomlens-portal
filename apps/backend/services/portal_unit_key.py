@@ -71,6 +71,14 @@ def sbom_subject_key(purl: Any, name: Any) -> str | None:
     return None
 
 
+def _repository_part(image_ref: str) -> str:
+    """The reference without its digest and tag (the tag is after the last
+    ``:`` of the last path segment; an earlier ``:`` is a registry port)."""
+    value = image_ref.strip().partition("@")[0]
+    head, slash, last = value.rpartition("/")
+    return f"{head}{slash}{last.partition(':')[0]}"
+
+
 def container_target(image_ref: Any) -> str | None:
     """``container:<repository>``, or None for a reference with no unit."""
     if not isinstance(image_ref, str) or not image_ref.strip():
@@ -79,7 +87,9 @@ def container_target(image_ref: Any) -> str | None:
         repository = normalize_scan_target(image_ref, check_type="container")
     except SarifError as exc:
         if exc.code == "scan_target_too_long":
-            return f"container:{_digest(image_ref)}"
+            # The repository part only, so every tag and digest of one long
+            # repository shares its unit, as a short one does.
+            return f"container:{_digest(_repository_part(image_ref))}"
         return None
     if not repository:
         return None

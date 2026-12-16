@@ -34,7 +34,8 @@ def _sha(value: str) -> str:
     return "sha256:" + hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
-LONG_IMAGE = "registry.example/" + "a" * 300 + ":1"
+LONG_REPOSITORY = "registry.example:5000/" + "a" * 300
+LONG_IMAGE = LONG_REPOSITORY + ":1"
 
 
 @pytest.mark.parametrize(
@@ -43,8 +44,8 @@ LONG_IMAGE = "registry.example/" + "a" * 300 + ":1"
         ("alpine:3.19", "container:docker.io/library/alpine"),
         ("docker.io/library/alpine@sha256:" + "a" * 64, "container:docker.io/library/alpine"),
         ("registry.example:5000/team/app:1.2", "container:registry.example:5000/team/app"),
-        # Too long for the column: the digest of the reference as received.
-        (LONG_IMAGE, "container:" + _sha(LONG_IMAGE)),
+        # Too long for the column: the digest of the repository as received.
+        (LONG_IMAGE, "container:" + _sha(LONG_REPOSITORY)),
         # No unit at all, rather than one catch-all unit for all of them.
         ("user:secret@registry.example/app:1", None),
         ("?only-a-query", None),
@@ -57,6 +58,11 @@ def test_a_container_unit_is_the_image_repository(image: str | None, expected: s
         unit_scan_target("container", scan_metadata={"image_ref": image}, input_document=None)
         == expected
     )
+
+
+def test_tags_of_one_long_repository_share_a_unit() -> None:
+    tags = [LONG_IMAGE, LONG_REPOSITORY + ":2", LONG_REPOSITORY + "@sha256:" + "b" * 64]
+    assert {container_target(tag) for tag in tags} == {"container:" + _sha(LONG_REPOSITORY)}
 
 
 def test_two_long_images_never_share_a_unit() -> None:

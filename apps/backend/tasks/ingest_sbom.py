@@ -167,8 +167,12 @@ def ingest_sbom_task(self: Any, scan_id: str) -> None:
             if scan is None:
                 log.warning("ingest_sbom_missing_scan_row")
                 return
-            if scan.status == "succeeded":
-                log.info("ingest_sbom_already_succeeded")
+            # Only a queued scan, or a running one Celery runs again (a
+            # redelivery, or the retry of a deferred save), is (re)started: a
+            # scan that ended meanwhile keeps its ending (cancelled, failed or
+            # succeeded), as in the source and container tasks.
+            if scan.status not in ("queued", "running"):
+                log.info("ingest_sbom_not_restartable", status=scan.status)
                 return
 
             project = session.get(Project, scan.project_id)

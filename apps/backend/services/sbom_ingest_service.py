@@ -528,6 +528,14 @@ async def ingest_sbom(
 
     original_filename = _clean_meta_text(upload.filename)
     normalized_release = _clean_meta_text(release)
+    # The ref as the caller sent it, which baseline judgment reads before
+    # normalisation (``services.baseline_scan``): ``refs/tags/main`` and
+    # ``main`` share a retention key but only one is the default branch. Only
+    # control characters go; a ref that cleaning empties is kept as "" so it
+    # still reads as requested (and not baseline).
+    requested_ref: dict[str, str] = (
+        {"ref": _clean_meta_text(ref) or ""} if ref is not None and ref.strip() else {}
+    )
 
     # Capture identifiers BEFORE any commit so the except branches never touch an
     # expired ORM attribute (which would trigger a sync lazy-load on the async
@@ -550,6 +558,7 @@ async def ingest_sbom(
             "source_type": "sbom",
             "release": normalized_release,
             "original_filename": original_filename,
+            **requested_ref,
         },
         # scan-retention: stamp the normalized ref so the ref-keyed retire query
         # (run when this scan later succeeds) is index-driven. NULL for ad-hoc.
@@ -596,6 +605,7 @@ async def ingest_sbom(
         "source_type": "sbom",
         "release": normalized_release,
         "original_filename": original_filename,
+        **requested_ref,
         "sbom_path": str(dest),
     }
 
