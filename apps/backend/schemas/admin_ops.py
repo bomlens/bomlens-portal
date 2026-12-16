@@ -804,6 +804,40 @@ class ScaVerdictDefaultBranchNeeded(BaseModel):
     )
 
 
+#: The kinds of the daily consistency check (unit 2b-10d), as
+#: ``services.sca_verdict_consistency.DEFECT_KINDS`` names them.
+ScaVerdictConsistencyKind = Literal[
+    "unlinked_rows",
+    "identity_verdict_not_cut_over",
+    "open_conflicts",
+    "old_kind_pending_approvals",
+    "unjudged_scans",
+    "untargeted_rows",
+]
+
+
+class ScaVerdictConsistencyPair(BaseModel):
+    """A project and package gate the consistency check found defects on."""
+
+    project_id: uuid.UUID
+    check_type: Literal["sca", "container"]
+    counts: dict[ScaVerdictConsistencyKind, int]
+
+
+class ScaVerdictConsistencyOut(BaseModel):
+    """The daily consistency check's last result (unit 2b-10d, plan 4.3)."""
+
+    checked_at: datetime = Field(description="When the check ran.")
+    defects: dict[ScaVerdictConsistencyKind, int] = Field(
+        description="Defects by kind, summed over every project and gate, every kind "
+        "present. All zero on a healthy installation."
+    )
+    pairs: list[ScaVerdictConsistencyPair] = Field(
+        description="The projects and gates with a defect, most defects first, at most 200."
+    )
+    pairs_total: int = Field(description="How many projects and gates have a defect.")
+
+
 class ScaVerdictCutoverStatusOut(BaseModel):
     """Response of ``GET /v1/admin/sca-verdict-cutover``."""
 
@@ -822,4 +856,10 @@ class ScaVerdictCutoverStatusOut(BaseModel):
     )
     default_branch_needed_total: int = Field(
         description="How many pairs need a default branch, listed or not."
+    )
+    consistency: ScaVerdictConsistencyOut | None = Field(
+        default=None,
+        description="The daily consistency check's last result, the same counts as the "
+        "`bomlens_portal_sca_verdict_consistency_defects` metric; null until it has run "
+        "(or once its result is more than three days old).",
     )

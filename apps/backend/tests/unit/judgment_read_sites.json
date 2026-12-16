@@ -23,6 +23,16 @@
       "note": "Bypassed on a cut-over pair since 2b-10a (nothing is carried; the moved columns stay at their defaults); the inheritance code goes with the contract.",
       "unit": "2b-17",
       "read_modes": []
+    },
+    {
+      "module": "services/sca_verdict_reverse_sync.py",
+      "reason": "The reverse sync: writes each identity row's person's verdict back onto the snapshot rows of a pair it moves back, comparing the moved columns so an unchanged row is not written.",
+      "reads_security_findings_in_2b": true,
+      "pr_gate_path": false,
+      "reads_active_exception_id": false,
+      "note": "The way back before the contract (plan 4.4, D2b-16); goes with the old columns in the contract.",
+      "unit": "2b-17",
+      "read_modes": []
     }
   ],
   "status_write_sites": [
@@ -60,6 +70,11 @@
       "module": "services/security_finding_write_service.py",
       "reason": "Stage 2a person's transitions (direct, bulk, approval) write status for every gate not cut over; a package finding of a cut-over pair goes through the accessor (write_held_verdicts), so the status this module writes is never a package verdict.",
       "unit": "2b-08a"
+    },
+    {
+      "module": "services/sca_verdict_reverse_sync.py",
+      "reason": "The reverse sync: clears verdict_status on every identity row of a pair it moves back, and the lifecycle status of a row the portal alone observes or judged, under the judgment lock, moving the token of a row whose person-owned columns change.",
+      "unit": "2b-10d"
     }
   ]
 }

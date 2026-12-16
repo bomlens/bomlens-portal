@@ -9,11 +9,15 @@ project needs its default branch set, plan D2b-6). Auth gated by the parent
 admin router (super-admin only, existence-hide for everyone else).
 
 Pure read: the same statement as the ``bomlens_portal_sca_verdict_pairs``
-metric and ``python -m scripts.sca_verdict_cutover --check``. The screen that
-shows it is unit 2b-14's.
+metric and ``python -m scripts.sca_verdict_cutover --check``, and the last
+result of the daily consistency check (unit 2b-10d, kept in Redis by its
+task, the same counts as ``bomlens_portal_sca_verdict_consistency_defects``).
+The screen that shows it is unit 2b-14's.
 """
 
 from __future__ import annotations
+
+import asyncio
 
 from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,7 +25,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.config import security_finding_states_enabled
 from core.db import get_db
 from core.security import CurrentUser, require_super_admin_or_404
-from schemas.admin_ops import ScaVerdictCutoverStatusOut, ScaVerdictDefaultBranchNeeded
+from schemas.admin_ops import (
+    ScaVerdictConsistencyOut,
+    ScaVerdictConsistencyPair,
+    ScaVerdictCutoverStatusOut,
+    ScaVerdictDefaultBranchNeeded,
+)
+from services.sca_verdict_consistency import StoredReport, load_report
 from services.sca_verdict_cutover import cutover_status
 
 router = APIRouter(prefix="/sca-verdict-cutover", tags=["admin"])
@@ -37,6 +47,7 @@ async def get_sca_verdict_cutover_status(
     actor: CurrentUser = Depends(require_super_admin_or_404()),  # noqa: ARG001
 ) -> Response:
     counts, needed, total = await cutover_status(session)
+    stored = await asyncio.to_thread(load_report)
     out = ScaVerdictCutoverStatusOut(
         states_enabled=security_finding_states_enabled(),
         pairs=counts,  # type: ignore[arg-type]
@@ -51,11 +62,30 @@ async def get_sca_verdict_cutover_status(
             for item in needed
         ],
         default_branch_needed_total=total,
+        consistency=_consistency(stored),
     )
     return Response(
         content=out.model_dump_json(),
         status_code=status.HTTP_200_OK,
         media_type="application/json",
+    )
+
+
+def _consistency(stored: StoredReport | None) -> ScaVerdictConsistencyOut | None:
+    if stored is None:
+        return None
+    return ScaVerdictConsistencyOut(
+        checked_at=stored.checked_at,
+        defects=stored.kind_totals(),  # type: ignore[arg-type]
+        pairs=[
+            ScaVerdictConsistencyPair(
+                project_id=pair["project_id"],
+                check_type=pair["check_type"],
+                counts=pair["counts"],
+            )
+            for pair in stored.pairs
+        ],
+        pairs_total=stored.pairs_total,
     )
 
 

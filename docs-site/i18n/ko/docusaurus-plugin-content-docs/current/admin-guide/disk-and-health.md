@@ -207,6 +207,8 @@ docker-compose -f docker-compose.yml exec backend \
 | `bomlens_portal_scan_scancode_skipped_24h` | `reason` | 최근 하루 동안 끝난 스캔 가운데 프로젝트 자체 파일의 라이선스 탐지가 실행되지 않은 스캔 수. 관리자가 일부러 끈 경우는 세지 않습니다 |
 | `bomlens_portal_scan_license_lookups_skipped_24h` | `reason` | 최근 하루 동안 끝난 스캔이 하지 못한 라이선스 조회 수의 합. 조회 300건을 건너뛴 스캔 하나는 300으로 셉니다 |
 | `bomlens_portal_sca_verdict_pairs` | `state` | 프로젝트와 패키지 게이트(SCA, 컨테이너)의 쌍 수를 취약점 판정이 어디에 있는지로 나눈 값. `cut_over`는 결과 층으로 옮겨진 쌍이고, 나머지는 아직 스캔 행에 남은 쌍과 그 이유입니다. `pending`은 다음 실행에서 옮겨지고, `unlinked_rows`는 연결 채움을 기다리며, `no_baseline_scan`은 기본 브랜치 스캔이 아직 없으므로 기본 브랜치를 정해야 하고, `states_disabled`는 결과 워크플로가 꺼져 있다는 뜻입니다. `unit_already_judged`는 옮기기 전에 그 쌍의 스캔 하나가 이미 판정 단위로 판정되어, 그 단위에 무엇이 있는지 알 수 없어 옮기지 않은 쌍입니다. 정상적으로는 생기지 않으므로 발견하면 보고해 주세요 |
+| `bomlens_portal_sca_verdict_consistency_defects` | `check_type`, `kind` | 취약점 판정의 일일 정합 점검이 찾은 결함 수를 프로젝트 전체로 합한 값입니다. 정상 설치에서는 모두 0입니다. `unlinked_rows`는 옮겨진 쌍에서 어느 결과에도 연결되지 않은 스캔 행, `identity_verdict_not_cut_over`는 옮기지 않았거나 되돌린 쌍의 결과에 사람 판정이 남은 경우, `open_conflicts`는 식별 채움이 합치지 못한 결과, `old_kind_pending_approvals`는 옮겨진 쌍의 스캔 행에 아직 대기 중인 요청, `unjudged_scans`는 옮겨진 쌍에서 판정되지 않은 기본 브랜치 스캔, `untargeted_rows`는 단위의 현재 스캔이 보이는데 판정이 기록하지 않은 결과입니다. 점검이 한 번 돌기 전에는 값이 없고, 관리자 상태(`GET /v1/admin/sca-verdict-cutover`의 `consistency`)에 쌍 목록이 나옵니다 |
+| `bomlens_portal_sca_verdict_consistency_checked_timestamp_seconds` | 없음 | 그 점검이 마지막으로 돈 시각입니다. 점검이 돌기 전이나 결과가 사흘보다 오래되면 값이 없습니다 |
 
 프로젝트·패키지·저장소·사람 이름은 출력 어디에도 나오지 않습니다. 목록은
 저장소의 픽스처로 고정돼 있어, 누군가 공개해도 되는지 판단하지 않으면 계열을

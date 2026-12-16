@@ -1,0 +1,865 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+"""Unit 2b-10d: moving a cut-over pair's SCA verdict back, on real Postgres.
+
+Every scan is a recorded Trivy output (``tests/fixtures/trivy/PROVENANCE.md``,
+hardening rule 3) saved through the real persist path and succeeded through
+``claim_success``, then cut over by the real cutover and judged by the real
+live judgment. The reverse sync runs in a session of its own and every result
+is read back on another, so a reverse sync that did not commit fails here
+(rule 6).
+
+What this pins:
+
+* the sequence cutover, live judgment and a person's write, reverse sync,
+  cutover again (rule 5): after the reverse sync every snapshot row holds its
+  finding's verdict, ownership and requests, the latest scan reads as it did
+  before the first cutover, the finding layer holds no verdict, no portal unit
+  and no marked run; the second cutover is not refused and gives back the same
+  verdicts, ownership, requests and open findings, with no stale automatic
+  ``fixed``;
+* a dry run writes nothing; a second run does nothing; an archived project;
+* requests: an orphan is rejected or left as decided and reported, a request
+  on a finding a SARIF upload observes stays, a stage 2a request from before
+  the cutover stays, a hold a request names refuses the pair;
+* the write ban trigger of 2b-12 lets the reverse sync write;
+* concurrency: a held lock leaves the pair busy; a scan save and a verdict
+  write waiting behind a reverse sync land on the snapshot rows after it;
+* the script's modes and exit codes.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+import uuid
+from collections.abc import AsyncIterator, Iterator
+from datetime import UTC, date, datetime
+from typing import Any
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import Session
+
+from core.db import sync_session_scope
+from models import (
+    AuditLog,
+    Membership,
+    Scan,
+    SecurityCheckJudgmentState,
+    SecurityCheckRun,
+    SecurityCheckUnit,
+    SecurityFinding,
+    SecurityFindingHold,
+    SecurityFindingTarget,
+    TransitionApproval,
+    User,
+    VulnerabilityFinding,
+)
+from models.security_finding_vocab import SLA_OPEN_STATUSES_BY_GATE
+from services import sca_portal_judgment as portal
+from services import sca_verdict_cutover as cutover
+from services import sca_verdict_reverse_sync as reverse
+from services.sca_verdict import MOVED_SNAPSHOT_COLUMNS, VerdictChange, write_verdicts
+from services.sca_verdict_consistency import check_consistency
+from services.security_check_ingest_service import acquire_judgment_lock
+from tests._db_required import migrate_to_head
+from tests.integration.scan.test_sca_cutover_first_resolution_db import (
+    NPM,
+    World,
+    load,
+    without,
+)
+
+pytestmark = pytest.mark.integration
+
+F = SecurityFinding
+VF = VulnerabilityFinding
+J = SecurityCheckJudgmentState
+TA = TransitionApproval
+
+T1 = datetime(2026, 10, 1, 8, tzinfo=UTC)
+TICKET = "https://tracker.example.com/browse/SEC-7"
+
+#: The identity row columns a cutover writes and the round trip must give back.
+PERSON = (
+    "verdict_status",
+    "analysis_state",
+    "analysis_justification",
+    "analysis_source",
+    "vex_origin",
+    "analyst_user_id",
+    "analyzed_at",
+    "assignee_user_id",
+    "committed_due_on",
+    "ticket_url",
+    "ticket_key",
+    "ticket_status",
+    "ticket_resolved",
+    "ticket_checked_at",
+    "ticket_check_error",
+    "first_detected_at",
+    "sla_started_at",
+)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _migrate_once() -> None:
+    migrate_to_head()
+
+
+@pytest.fixture(autouse=True)
+def _no_link_task(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tasks import sca_identity_link as task_mod
+
+    monkeypatch.setattr(task_mod, "enqueue_link", lambda scan_id: None)
+
+
+@pytest.fixture(autouse=True)
+def _states_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+
+
+class Scene(World):
+    """The first resolution's world with a member who decides."""
+
+    def __init__(self, session: Session) -> None:
+        super().__init__(session)
+        suffix = uuid.uuid4().hex[:8]
+        self.member = User(
+            email=f"member-{suffix}@example.com", hashed_password="x", full_name="Member"
+        )
+        session.add(self.member)
+        session.flush()
+        session.add(Membership(user_id=self.member.id, team_id=self.team.id, role="developer"))
+        session.commit()
+
+    def request(
+        self,
+        *,
+        finding_id: uuid.UUID | None = None,
+        security_finding_id: uuid.UUID | None = None,
+        state: str = "pending",
+        created_at: datetime | None = None,
+    ) -> uuid.UUID:
+        decided = state != "pending"
+        values: dict[str, Any] = {
+            "team_id": self.team.id,
+            "finding_id": finding_id,
+            "security_finding_id": security_finding_id,
+            "target_status": "suppressed",
+            "justification": "accepted until the next release",
+            "requested_by_user_id": self.member.id,
+            "state": state,
+            "decided_by_user_id": self.member.id if decided else None,
+            "decided_at": func.now() if decided else None,
+        }
+        if created_at is not None:
+            values["created_at"] = created_at
+        approval_id: uuid.UUID = self.s.execute(
+            sa.insert(TA).values(**values).returning(TA.id)
+        ).scalar_one()
+        self.s.commit()
+        return approval_id
+
+    def rows_of(self, scan_id: uuid.UUID, package: str) -> dict[uuid.UUID, uuid.UUID]:
+        """identity -> snapshot row of the scan."""
+        return {fid: vid for vid, fid in self._rows(scan_id, package)}
+
+
+@pytest.fixture
+def world(sync_session: Session) -> Iterator[Scene]:
+    yield Scene(sync_session)
+    sync_session.rollback()
+
+
+@pytest.fixture
+async def session(db_factory: async_sessionmaker[Any]) -> AsyncIterator[AsyncSession]:
+    async with db_factory() as s:
+        yield s
+
+
+def cut(world: World, gate: str = "sca") -> cutover.PairCutover:
+    with sync_session_scope() as s:
+        return cutover.cutover_pair(s, world.project.id, gate)
+
+
+def back(world: World, gate: str = "sca", **kwargs: Any) -> reverse.PairReverse:
+    with sync_session_scope() as s:
+        return reverse.reverse_pair(s, world.project.id, gate, **kwargs)
+
+
+def cutover_at(world: World, gate: str = "sca") -> datetime | None:
+    with sync_session_scope() as s:
+        return s.execute(
+            select(J.sca_verdict_cutover_at).where(
+                J.project_id == world.project.id, J.check_type == gate
+            )
+        ).scalar_one_or_none()
+
+
+def snapshots(world: World) -> dict[uuid.UUID, dict[str, Any]]:
+    """Every snapshot row of the project: its scan, identity, moved columns
+    and token."""
+    names = ("scan_id", "security_finding_id", *MOVED_SNAPSHOT_COLUMNS, "updated_at")
+    with sync_session_scope() as s:
+        rows = s.execute(
+            select(VF.id, *(getattr(VF, n) for n in names))
+            .join(Scan, Scan.id == VF.scan_id)
+            .where(Scan.project_id == world.project.id)
+        ).all()
+    return {row[0]: dict(zip(names, row[1:], strict=True)) for row in rows}
+
+
+def identities(world: World, gate: str = "sca") -> dict[uuid.UUID, dict[str, Any]]:
+    names = (
+        *PERSON,
+        "status",
+        "resolved_at",
+        "resolution_context",
+        "reopened_count",
+        "due_on",
+        "observed_by",
+        "verdict_changed_at",
+        "updated_at",
+    )
+    with sync_session_scope() as s:
+        rows = s.execute(
+            select(F.id, *(getattr(F, n) for n in names)).where(
+                F.project_id == world.project.id, F.check_type == gate
+            )
+        ).all()
+    return {row[0]: dict(zip(names, row[1:], strict=True)) for row in rows}
+
+
+def approvals(world: World) -> dict[uuid.UUID, tuple[Any, ...]]:
+    with sync_session_scope() as s:
+        rows = s.execute(
+            select(
+                TA.id,
+                TA.finding_id,
+                TA.security_finding_id,
+                TA.state,
+                TA.decision_note,
+                TA.target_status,
+            ).where(TA.team_id == world.team.id)
+        ).all()
+    return {row[0]: tuple(row[1:]) for row in rows}
+
+
+def portal_state(world: World) -> tuple[int, int, int, int]:
+    """Portal units, targets, holds and marked runs of the project."""
+    pid = world.project.id
+    with sync_session_scope() as s:
+        unit_count = s.execute(
+            select(func.count()).where(SecurityCheckUnit.project_id == pid)
+        ).scalar_one()
+        target_count = s.execute(
+            select(func.count()).where(SecurityFindingTarget.project_id == pid)
+        ).scalar_one()
+        hold_count = s.execute(
+            select(func.count()).where(SecurityFindingHold.project_id == pid)
+        ).scalar_one()
+        marked = s.execute(
+            select(func.count()).where(
+                SecurityCheckRun.project_id == pid,
+                SecurityCheckRun.tool_family == portal.TOOL_FAMILY,
+            )
+        ).scalar_one()
+    return int(unit_count), int(target_count), int(hold_count), int(marked)
+
+
+def audits(world: World, reason: str = reverse.AUDIT_REASON) -> list[AuditLog]:
+    with sync_session_scope() as s:
+        rows = list(
+            s.execute(
+                select(AuditLog)
+                .where(
+                    AuditLog.diff["reason"].astext == reason,
+                    AuditLog.diff["project_id"].astext == str(world.project.id),
+                )
+                .order_by(AuditLog.created_at, AuditLog.id)
+            ).scalars()
+        )
+        s.expunge_all()
+    return rows
+
+
+def audit_count() -> int:
+    with sync_session_scope() as s:
+        return int(s.execute(select(func.count()).select_from(AuditLog)).scalar_one())
+
+
+def defects(world: World) -> dict[Any, dict[str, int]]:
+    with sync_session_scope() as s:
+        return check_consistency(s, [world.project.id]).pairs
+
+
+def latest_row(world: World, identity: uuid.UUID) -> uuid.UUID:
+    with sync_session_scope() as s:
+        return s.execute(
+            select(VF.id)
+            .where(VF.security_finding_id == identity)
+            .order_by(VF.created_at.desc(), VF.id.desc())
+            .limit(1)
+        ).scalar_one()
+
+
+def _open(row: dict[str, Any]) -> bool:
+    opened, while_unresolved = SLA_OPEN_STATUSES_BY_GATE["sca"]
+    return row["status"] in opened or (
+        row["status"] in while_unresolved and row["resolved_at"] is None
+    )
+
+
+def decided_world(world: Scene) -> dict[str, Any]:
+    """Three baseline scans and a pull request scan of the recorded npm
+    report, minimist upgraded on the latest, with persons' verdicts, an
+    assignment and a waiting request on the snapshot rows (before any
+    cutover)."""
+    report = load(NPM)
+    older = world.run("source", report)
+    pr = world.run("source", report, ref="feature/x")
+    current = world.run("source", without(report, "minimist"))
+    member = world.member.id
+    for scan in (older, pr, current):
+        world.set_snapshot(
+            scan,
+            "axios",
+            status="not_affected",
+            analysis_state="not_affected",
+            analysis_justification="code_not_reachable",
+            analyst_user_id=member,
+            analyzed_at=T1,
+        )
+        world.set_snapshot(
+            scan,
+            "lodash",
+            assignee_user_id=member,
+            due_on=date(2027, 1, 31),
+            ticket_url=TICKET,
+            ticket_key="SEC-7",
+        )
+    for scan in (older, pr):
+        world.set_snapshot(
+            scan,
+            "minimist",
+            status="fixed",
+            analysis_state="fixed",
+            analyst_user_id=member,
+            analyzed_at=T1,
+        )
+    axios = world.rows_of(current, "axios")
+    asked = sorted(axios)[0]
+    waiting = world.request(finding_id=axios[asked])
+    return {
+        "report": report,
+        "older": older,
+        "pr": pr,
+        "current": current,
+        "asked": asked,
+        "waiting": waiting,
+    }
+
+
+# ---------------------------------------------------------------------------
+# The round trip (rule 5)
+# ---------------------------------------------------------------------------
+
+
+async def test_cutover_reverse_sync_and_cutover_again_give_the_same_verdicts(
+    world: Scene, session: AsyncSession
+) -> None:
+    scene = decided_world(world)
+    before = snapshots(world)
+    assert cut(world).outcome == "cut_over"
+
+    # After the cutover: a new baseline scan judged live, a person's verdict
+    # through the accessor, and a decided request opened on an identity row.
+    latest = world.run("source", without(scene["report"], "minimist"))
+    lodash = world.rows_of(latest, "lodash")
+    decided_on = sorted(lodash)[0]
+    await write_verdicts(
+        session,
+        project_id=world.project.id,
+        check_type="sca",
+        snapshot_ids=[lodash[decided_on]],
+        change=VerdictChange(target="analyzing", analyst_id=world.member.id),
+    )
+    await session.commit()
+    approved = world.request(security_finding_id=decided_on, state="approved")
+    assert portal_state(world)[3] >= 2  # the first resolution's run and the live one
+
+    held = identities(world)
+    asked_before = approvals(world)
+    outcome = back(world)
+
+    assert outcome.outcome == "reversed", outcome
+    assert cutover_at(world) is None
+    # Every linked snapshot row holds its finding's person's verdict.
+    now = snapshots(world)
+    for row in now.values():
+        identity = held[row["security_finding_id"]]
+        assert row["status"] == (identity["verdict_status"] or "new")
+        assert row["due_on"] == identity["committed_due_on"]
+        for name in MOVED_SNAPSHOT_COLUMNS:
+            if name not in ("status", "due_on", "first_detected_at"):
+                assert row[name] == identity[name], name
+        assert row["first_detected_at"] == identity["first_detected_at"]
+    # The latest scan before the cutover reads as it did, but for the verdict
+    # written after it.
+    for vid, row in before.items():
+        if row["scan_id"] != scene["current"] or row["security_finding_id"] == decided_on:
+            continue
+        for name in MOVED_SNAPSHOT_COLUMNS:
+            assert now[vid][name] == row[name], (name, vid)
+    assert now[lodash[decided_on]]["status"] == "analyzing"
+    assert now[lodash[decided_on]]["analyst_user_id"] == world.member.id
+    # The finding layer holds no verdict and no portal judgment.
+    cleared = identities(world)
+    for fid, row in cleared.items():
+        assert all(row[name] is None for name in reverse.CUTOVER_ONLY_COLUMNS), fid
+        assert row["observed_by"] == ["portal"]
+        assert all(row[name] is None for name in reverse.PERSON_2A_COLUMNS), fid
+        assert (row["status"], row["resolved_at"], row["reopened_count"]) == (None, None, 0)
+        assert row["first_detected_at"] is None and row["due_on"] is None
+    moved = {fid for fid, row in held.items() if row["verdict_status"] or row["assignee_user_id"]}
+    assert moved and all(
+        cleared[fid]["verdict_changed_at"] > held[fid]["verdict_changed_at"] for fid in moved
+    )
+    assert portal_state(world) == (0, 0, 0, 0)
+    # The requests: back on the latest snapshot row of their finding.
+    asked = approvals(world)
+    asked_row = latest_row(world, scene["asked"])
+    assert asked[scene["waiting"]][:3] == (asked_row, None, "pending")
+    # A decided request stays on its finding, as the cutover leaves decided
+    # requests where they are (2b-10b): on a scan row retention would take it.
+    assert asked[approved][:3] == (None, decided_on, "approved")
+    assert asked_row in {vid for vid, row in now.items() if row["scan_id"] == latest}
+    # Audit: one row per finding changed, per request, per unit, and a summary.
+    rows = audits(world)
+    assert rows and all((r.diff or {}).get("system_action") is True for r in rows)
+    assert all(r.actor_user_id is None for r in rows)
+    summary = [r for r in rows if (r.diff or {}).get("event") == "pair_reversed"]
+    assert len(summary) == 1
+    diff = summary[0].diff or {}
+    assert diff["approvals_moved_back"] == 1 and diff["units_removed"] == 1
+    assert diff["snapshot_rows_written"] == outcome.snapshot_rows_written > 0
+    per_finding = [r for r in rows if r.target_table == "security_findings"]
+    assert len(per_finding) == len(held) == outcome.lifecycle_cleared
+    assert len(rows) == outcome.audit_rows
+    assert {r.diff["event"] for r in rows if r.target_table == "transition_approvals"} == {
+        "approval_moved_back"
+    }
+    assert defects(world) == {}
+
+    # Cut over again: not refused, and the same verdicts come back.
+    again = cut(world)
+    assert again.outcome == "cut_over", again
+    redone = identities(world)
+    for fid, row in held.items():
+        assert {n: redone[fid][n] for n in PERSON} == {n: row[n] for n in PERSON}, fid
+        assert _open(redone[fid]) == _open(row), fid
+    # No stale automatic fixed: nothing the latest scan shows is resolved;
+    # only what it no longer shows is.
+    shown = {row["security_finding_id"] for row in now.values() if row["scan_id"] == latest}
+    assert all(redone[fid]["resolved_at"] is None for fid in shown)
+    assert {fid for fid, row in redone.items() if row["status"] == "fixed"} == set(
+        world.identities(scene["older"], "minimist")
+    )
+    assert approvals(world) == asked_before
+    assert defects(world) == {}
+
+
+# ---------------------------------------------------------------------------
+# Dry run, a second run, an archived project
+# ---------------------------------------------------------------------------
+
+
+def _everything(world: World) -> tuple[Any, ...]:
+    return (
+        snapshots(world),
+        identities(world),
+        approvals(world),
+        portal_state(world),
+        cutover_at(world),
+        audit_count(),
+    )
+
+
+def test_a_dry_run_counts_and_writes_nothing(world: Scene) -> None:
+    decided_world(world)
+    cut(world)
+    before = _everything(world)
+
+    outcome = back(world, dry_run=True)
+
+    assert outcome.outcome == "reversed" and outcome.dry_run
+    assert outcome.snapshot_rows_written > 0 and outcome.lifecycle_cleared > 0
+    assert outcome.approvals_moved_back == 1 and outcome.units_removed == 1
+    assert outcome.runs_unmarked == 1 and outcome.targets_removed > 0
+    assert outcome.audit_rows > 0
+    assert _everything(world) == before
+
+
+def test_a_second_run_does_nothing(world: Scene) -> None:
+    decided_world(world)
+    cut(world)
+    assert back(world).outcome == "reversed"
+    before = _everything(world)
+
+    assert back(world).outcome == "not_cut_over"
+    summary = reverse.run_reverse(project_ids=[world.project.id])
+
+    assert summary.pairs_reversed == 0 and summary.pairs == []
+    assert _everything(world) == before
+
+
+def test_an_archived_project_moves_back_as_a_system_action(world: Scene) -> None:
+    decided_world(world)
+    cut(world)
+    world.archive()
+
+    outcome = back(world)
+
+    assert outcome.outcome == "reversed" and outcome.archived
+    assert cutover_at(world) is None
+    rows = audits(world)
+    assert rows and all((r.diff or {}).get("system_action") is True for r in rows)
+    summary = next(r for r in rows if (r.diff or {}).get("event") == "pair_reversed")
+    assert (summary.diff or {})["archived"] is True
+
+
+def test_a_pair_never_cut_over_is_left_alone(world: Scene) -> None:
+    world.run("source", load(NPM))
+    before = _everything(world)
+    assert back(world).outcome == "not_cut_over"
+    assert _everything(world) == before
+
+
+# ---------------------------------------------------------------------------
+# Requests
+# ---------------------------------------------------------------------------
+
+
+def test_a_request_without_a_scan_row_is_an_orphan(world: Scene) -> None:
+    scene = decided_world(world)
+    cut(world)
+    gone = world.identities(scene["older"], "minimist")
+    waiting = world.request(security_finding_id=gone[0])
+    decided = world.request(security_finding_id=gone[1], state="approved")
+    # Retention took every scan row of the two findings.
+    world.s.execute(sa.delete(VF).where(VF.security_finding_id.in_(gone)))
+    world.s.commit()
+
+    outcome = back(world)
+
+    assert outcome.outcome == "reversed"
+    assert outcome.orphans == [(waiting, gone[0])]
+    assert (outcome.approvals_orphaned, outcome.approvals_rejected) == (1, 1)
+    asked = approvals(world)
+    assert asked[waiting][:4] == (None, gone[0], "rejected", reverse.ORPHAN_NOTE)
+    # A decided record stays as it is.
+    assert asked[decided][:4] == (None, gone[1], "approved", None)
+    events = {
+        r.target_id: (r.diff or {}).get("event")
+        for r in audits(world)
+        if r.target_table == "transition_approvals"
+    }
+    assert events[str(waiting)] == "approval_orphaned" and str(decided) not in events
+
+
+def test_requests_a_sarif_upload_can_hold_stay_on_the_finding(world: Scene) -> None:
+    scene = decided_world(world)
+    shared = world.identities(scene["older"], "minimist")[1]
+    axios = world.rows_of(scene["current"], "axios")
+    sarif_row = sorted(axios)[1]
+    # A finding a SARIF upload also observes, with a stage 2a request from
+    # before the cutover.
+    world.set_finding(sarif_row, observed_by=["sarif", "portal"])
+    world.set_finding(shared, observed_by=["sarif", "portal"])
+    before_cutover = world.request(security_finding_id=sarif_row)
+    cut(world)
+    # After it, a request on a SARIF-observed finding with no scan row left.
+    world.s.execute(sa.delete(VF).where(VF.security_finding_id == shared))
+    world.s.commit()
+    after = world.request(security_finding_id=shared)
+
+    outcome = back(world)
+
+    assert outcome.outcome == "reversed" and outcome.orphans == []
+    asked = approvals(world)
+    assert asked[before_cutover][:3] == (None, sarif_row, "pending")
+    assert asked[after][:3] == (None, shared, "pending")
+    assert outcome.approvals_kept_on_finding == 1
+
+
+def test_a_hold_a_request_names_refuses_the_pair(world: Scene) -> None:
+    decided_world(world)
+    cut(world)
+    with sync_session_scope() as s:
+        unit = s.execute(
+            select(SecurityCheckUnit).where(SecurityCheckUnit.project_id == world.project.id)
+        ).scalar_one()
+        hold_id = s.execute(
+            sa.insert(SecurityFindingHold)
+            .values(
+                project_id=world.project.id,
+                check_type="sca",
+                unit_id=unit.id,
+                run_id=unit.current_run_id,
+                reason="drop",
+                finding_count=1,
+            )
+            .returning(SecurityFindingHold.id)
+        ).scalar_one()
+        s.execute(
+            sa.insert(TA).values(
+                team_id=world.team.id,
+                hold_id=hold_id,
+                target_status="fixed",
+                justification="the drop is real",
+                requested_by_user_id=world.member.id,
+            )
+        )
+        s.commit()
+    before = _everything(world)
+
+    outcome = back(world)
+
+    assert (outcome.outcome, outcome.reason) == ("skipped", "hold_approval_recorded")
+    assert _everything(world) == before
+
+
+def test_a_hold_nobody_asked_about_goes_with_its_unit(world: Scene) -> None:
+    decided_world(world)
+    cut(world)
+    with sync_session_scope() as s:
+        unit = s.execute(
+            select(SecurityCheckUnit).where(SecurityCheckUnit.project_id == world.project.id)
+        ).scalar_one()
+        s.execute(
+            sa.insert(SecurityFindingHold).values(
+                project_id=world.project.id,
+                check_type="sca",
+                unit_id=unit.id,
+                run_id=unit.current_run_id,
+                reason="drop",
+                finding_count=1,
+            )
+        )
+        s.commit()
+
+    outcome = back(world)
+
+    assert outcome.outcome == "reversed" and outcome.holds_removed == 1
+    assert portal_state(world) == (0, 0, 0, 0)
+    events = sorted((r.diff or {}).get("event") for r in audits(world) if r.action == "delete")
+    assert events == ["hold_removed", "unit_removed"]
+
+
+# ---------------------------------------------------------------------------
+# The write ban of 2b-12
+# ---------------------------------------------------------------------------
+
+
+def _attach_ban(session: Session) -> None:
+    session.execute(
+        sa.text(
+            "CREATE TRIGGER trg_test_reverse_write_ban "
+            "BEFORE INSERT OR UPDATE ON vulnerability_findings "
+            "FOR EACH ROW EXECUTE FUNCTION vulnerability_findings_refuse_cutover_verdict_write()"
+        )
+    )
+
+
+def test_the_write_ban_trigger_lets_the_reverse_sync_write(world: Scene) -> None:
+    decided_world(world)
+    cut(world)
+    # The trigger lives in this transaction only: the dry run writes every
+    # row a run writes, then rolls back, the trigger with it.
+    _attach_ban(world.s)
+    outcome = reverse.reverse_pair(world.s, world.project.id, "sca", dry_run=True)
+    assert outcome.outcome == "reversed" and outcome.snapshot_rows_written > 0
+
+    # The trigger is live: the same write while the pair is cut over fails.
+    _attach_ban(world.s)
+    with pytest.raises(sa.exc.DBAPIError, match="kept on the finding layer"):
+        world.s.execute(
+            sa.update(VF)
+            .where(VF.scan_id.in_(select(Scan.id).where(Scan.project_id == world.project.id)))
+            .values(status="exploitable")
+        )
+    world.s.rollback()
+    assert cutover_at(world) is not None
+
+
+# ---------------------------------------------------------------------------
+# Concurrency
+# ---------------------------------------------------------------------------
+
+
+def test_a_busy_pair_is_left_for_the_next_run(world: Scene) -> None:
+    decided_world(world)
+    cut(world)
+    with sync_session_scope() as holder:
+        acquire_judgment_lock(holder, world.project.id, "sca")
+        summary = reverse.run_reverse(project_ids=[world.project.id])
+        holder.rollback()
+    assert summary.pairs_busy == 1 and cutover_at(world) is not None
+    assert reverse.run_reverse(project_ids=[world.project.id]).pairs_reversed == 1
+
+
+def _paused(monkeypatch: pytest.MonkeyPatch) -> tuple[threading.Event, threading.Event]:
+    locked, go = threading.Event(), threading.Event()
+    real = reverse._copy_back
+
+    def held(*args: Any, **kwargs: Any) -> int:
+        locked.set()
+        assert go.wait(30)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(reverse, "_copy_back", held)
+    return locked, go
+
+
+def test_a_scan_save_waiting_for_the_reverse_sync_carries_the_verdict(
+    world: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from services.vulnerability_matching import persist_trivy_findings
+
+    scene = decided_world(world)
+    cut(world)
+    report = without(scene["report"], "minimist")
+    second = world.scan("source")
+    world.components(second, report)
+    locked, go = _paused(monkeypatch)
+    bind = world.s.get_bind()
+    errors: list[BaseException] = []
+    outcomes: list[Any] = []
+
+    def do_reverse() -> None:
+        try:
+            outcomes.append(back(world))
+        except BaseException as exc:  # noqa: BLE001 - reported below
+            errors.append(exc)
+
+    def do_save() -> None:
+        with Session(bind=bind) as other:
+            try:
+                persist_trivy_findings(other, scan_uuid=second, trivy_report=report)
+                other.commit()
+            except BaseException as exc:  # noqa: BLE001 - reported below
+                errors.append(exc)
+
+    mover = threading.Thread(target=do_reverse)
+    mover.start()
+    assert locked.wait(30)
+    saver = threading.Thread(target=do_save)
+    saver.start()
+    saver.join(1.0)
+    assert saver.is_alive(), "the save waits for the reverse sync's lock"
+    go.set()
+    mover.join(60)
+    saver.join(60)
+    assert errors == [] and outcomes[0].outcome == "reversed"
+    # The pair is not cut over when the save gets the lock: it carries the
+    # verdicts the reverse sync wrote back onto the previous scan's rows.
+    axios = [row for row in snapshots(world).values() if row["scan_id"] == second]
+    carried = {row["status"] for row in axios if row["analysis_justification"]}
+    assert carried == {"not_affected"}
+    assert sum(1 for row in axios if row["status"] == "not_affected") == 25
+
+
+async def test_a_verdict_write_waiting_for_the_reverse_sync_lands_on_the_scan_row(
+    world: Scene, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene = decided_world(world)
+    cut(world)
+    lodash = world.rows_of(scene["current"], "lodash")
+    target = sorted(lodash)[0]
+    locked, go = _paused(monkeypatch)
+    outcomes: list[Any] = []
+    mover = threading.Thread(target=lambda: outcomes.append(back(world)))
+    mover.start()
+    assert locked.wait(30)
+
+    write = asyncio.ensure_future(
+        write_verdicts(
+            session,
+            project_id=world.project.id,
+            check_type="sca",
+            snapshot_ids=[lodash[target]],
+            change=VerdictChange(target="analyzing", analyst_id=world.member.id),
+        )
+    )
+    await asyncio.sleep(1.0)
+    assert not write.done(), "the write waits for the reverse sync's lock"
+    go.set()
+    await asyncio.to_thread(mover.join, 60)
+    written = await write
+    await session.commit()
+
+    assert outcomes[0].outcome == "reversed"
+    assert [w.layer for w in written] == ["snapshot"]
+    row = snapshots(world)[lodash[target]]
+    assert (row["status"], row["analyst_user_id"]) == ("analyzing", world.member.id)
+    assert identities(world)[target]["verdict_status"] is None
+
+
+# ---------------------------------------------------------------------------
+# The script
+# ---------------------------------------------------------------------------
+
+
+def test_the_script_previews_moves_back_and_checks(
+    world: Scene, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from scripts.sca_verdict_reverse_sync import main
+
+    decided_world(world)
+    cut(world)
+    project = str(world.project.id)
+    with pytest.raises(SystemExit) as usage:
+        main([])
+    assert usage.value.code == 2
+    assert main(["--project", project, "--check"]) == 1
+    assert "pairs_cut_over: 1" in capsys.readouterr().out
+    before = _everything(world)
+    assert main(["--project", project, "--dry-run"]) == 0
+    assert _everything(world) == before
+    assert main(["--project", project]) == 0
+    printed = capsys.readouterr().out
+    assert "pairs_reversed: 1" in printed and f"project_id={project}" in printed
+    assert cutover_at(world) is None
+    assert main(["--project", project, "--check"]) == 0
+    printed = capsys.readouterr().out
+    assert "pairs_cut_over: 0" in printed and "defect " not in printed
+
+
+def test_the_script_exits_1_when_a_pair_is_refused(world: Scene) -> None:
+    from scripts.sca_verdict_reverse_sync import main
+
+    decided_world(world)
+    cut(world)
+    with sync_session_scope() as holder:
+        acquire_judgment_lock(holder, world.project.id, "sca")
+        code = main(["--project", str(world.project.id)])
+        holder.rollback()
+    assert code == 1 and cutover_at(world) is not None
+
+
+def test_the_rows_keep_their_first_detection_when_the_finding_has_none(world: Scene) -> None:
+    """A finding a cutover gave no first detection (a guard): the snapshot
+    rows keep theirs."""
+    scene = decided_world(world)
+    cut(world)
+    axios = world.rows_of(scene["current"], "axios")
+    fid = sorted(axios)[0]
+    world.set_finding(fid, first_detected_at=None)
+    before = snapshots(world)[axios[fid]]["first_detected_at"]
+    back(world)
+    assert before is not None
+    assert snapshots(world)[axios[fid]]["first_detected_at"] == before
