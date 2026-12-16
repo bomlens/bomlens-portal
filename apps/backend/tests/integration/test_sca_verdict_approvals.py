@@ -357,18 +357,22 @@ async def test_an_approval_already_reached_is_spent_on_nothing(
     # row of another scan of the same finding is the realistic way; here the
     # verdict is set back on the layer and moved forward by hand.
     if cut:
-        world.set_finding(scene.fid(scene.tracked), verdict_status="analyzing")
+        world.set_finding(scene.fid(scene.tracked), verdict_status="analyzing", status="analyzing")
     else:
         world.set_snapshot(scene.vid(scene.tracked), status="analyzing")
     async with db_factory() as s:
         second = await ask(s, world.actor, scene.vid(scene.tracked))
     if cut:
+        # The person's verdict only: the lifecycle stays analyzing, so a
+        # check that read the lifecycle would write.
         world.set_finding(scene.fid(scene.tracked), verdict_status=TARGET)
     else:
         world.set_snapshot(scene.vid(scene.tracked), status=TARGET)
     await answer(db_factory, scene.admin, second.row.id, True)
     assert scene.approval(second.row.id).state == "approved"
     assert _verdict_audit(scene, scene.tracked, second.row.id) == []
+    if cut:
+        assert scene.identity(scene.tracked).status == "analyzing"
 
 
 # ---------------------------------------------------------------------------
