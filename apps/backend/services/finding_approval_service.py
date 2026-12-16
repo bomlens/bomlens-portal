@@ -71,7 +71,28 @@ What an approval changes, per kind:
 
 None of the three new kinds is reachable while
 ``SECURITY_FINDING_STATES_ENABLED`` is off (R8): requests naming them answer
-404 and the queue lists SCA requests only.
+404 and the queue lists SCA requests only. The exception is a package finding
+of a pair cut over to the findings layer (stage 2b): its verdict is the SCA
+finding's, which the SCA API keeps writing with the flag off, so its request
+stays reachable and listed.
+
+Package findings of a cut-over pair (unit 2b-08c, D2b-23). A request on an SCA
+finding of such a pair is opened on its identity row, as this module's
+``security_finding`` kind (:func:`services.transition_approval_service.
+request_transition`). Its request and decision checks read the person's
+verdict, ``coalesce(verdict_status, 'new')``, under the judgment lock (a
+pull-request-only or automatically resolved finding takes a request), and
+the approval writes through the verdict accessor
+(:func:`services.security_finding_write_service.write_transitions`), which
+keeps an automatic resolution. Such a row is a finding of this module even
+when an upload judges the pair's lifecycle: the verdict is shared (D2b-10).
+Only an upload's row of a pair the portal judges is the secondary source's
+(the row level rule, :func:`services.security_check_baseline_source.
+row_secondary_condition`). Requests on a pair not cut over are as before.
+
+Roles are read on the subject's group, cascade-aware
+(:func:`services.security_check_access.effective_project_role`), never from
+the principal's role map.
 """
 
 from __future__ import annotations
@@ -83,7 +104,7 @@ from datetime import UTC, datetime
 from typing import Any, cast
 
 import structlog
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -104,7 +125,11 @@ from models import (
     TransitionApproval,
     VulnerabilityFinding,
 )
-from models.security_finding_vocab import EXCEPTION_ACTIVE_STATUS, RESOLVED_STATUS
+from models.security_finding_vocab import (
+    EXCEPTION_ACTIVE_STATUS,
+    PACKAGE_CHECK_TYPES,
+    RESOLVED_STATUS,
+)
 from models.transition_approval import (
     TRANSITION_APPROVAL_SUBJECT_COLUMNS,
     ApprovalSubjectKind,
@@ -112,7 +137,11 @@ from models.transition_approval import (
 from services import transition_approval_service as sca
 from services.gate_policy_service import statuses_requiring_approval
 from services.group_service import group_scoped_subquery_predicate
-from services.security_check_baseline_source import portal_observation_condition
+from services.security_check_baseline_source import (
+    cut_over_condition,
+    portal_observation_condition,
+    row_secondary_condition,
+)
 from services.security_check_ingest_service import acquire_judgment_lock_async
 from services.security_finding_transition import assert_reason, assert_transition, is_secret
 from services.transition_approval_service import (
@@ -122,9 +151,11 @@ from services.transition_approval_service import (
     ApprovalNotFound,
     ApprovalNotRequired,
     ApprovalSelfDecision,
+    ApprovalSubjectBusy,
     TransitionApprovalError,
     _is_open_request_conflict,
     assert_may_request,
+    has_open_snapshot_request,
 )
 from services.vulnerability_service import (
     STATUS_REQUIRES_TEAM_ADMIN,
@@ -180,10 +211,6 @@ class ApprovalTargetRetirer(ApprovalForbidden):
     Answered with the ``self_decision`` token (deciding on one's own act) and
     a problem type of its own, so the client vocabulary stays as it is.
     """
-
-
-class ApprovalSubjectBusy(TransitionApprovalError):
-    """The judgment lock was not free in time; an upload is being judged."""
 
 
 class ApprovalApplyUnavailable(TransitionApprovalError):
@@ -252,7 +279,8 @@ class _Subject:
     Methods are called in this order, each only after the one before passed:
     ``scope`` (no lock), ``check_request_grade`` or ``check_decider`` (403),
     then under the lock with the subject row locked, ``check_request`` or
-    ``check_approvable`` (409, 422), and on a decision ``apply``.
+    ``check_approvable`` (409, 422), and on a decision ``apply``. ``role`` is
+    the caller's role on the subject's group (cascade-aware).
     """
 
     kind: ApprovalSubjectKind
@@ -264,8 +292,13 @@ class _Subject:
     async def scope(self, session: AsyncSession, subject_id: uuid.UUID) -> SubjectScope | None:
         raise NotImplementedError
 
+    async def reachable_while_off(self, session: AsyncSession, scope: SubjectScope) -> bool:
+        """Whether the subject answers while ``SECURITY_FINDING_STATES_ENABLED``
+        is off. None of the stage 2a subjects does."""
+        return False
+
     def check_request_grade(
-        self, actor: CurrentUser, scope: SubjectScope, target_status: str
+        self, actor: CurrentUser, scope: SubjectScope, target_status: str, role: str
     ) -> None:
         """403 when the caller may not ask for this. Membership is already checked."""
 
@@ -278,6 +311,7 @@ class _Subject:
         target_status: str,
         justification: str,
         *,
+        role: str,
         revocation_confirmed: bool = False,
     ) -> None:
         raise NotImplementedError
@@ -287,8 +321,15 @@ class _Subject:
     ) -> None:
         """403 for people this kind excludes beyond the requester."""
 
-    def check_approvable(
-        self, actor: CurrentUser, scope: SubjectScope, subject: Any, row: TransitionApproval
+    async def check_approvable(
+        self,
+        session: AsyncSession,
+        actor: CurrentUser,
+        scope: SubjectScope,
+        subject: Any,
+        row: TransitionApproval,
+        *,
+        role: str,
     ) -> None:
         raise NotImplementedError
 
@@ -314,29 +355,87 @@ class _Subject:
         raise NotImplementedError
 
 
+async def _package_cut_over(session: AsyncSession, finding: SecurityFinding) -> bool:
+    """The finding is a package finding of a pair cut over to the findings
+    layer: its verdict is ``verdict_status`` (D2b-23). Read under the
+    judgment lock in the checks and the write; the cutover takes it too."""
+    if finding.check_type not in PACKAGE_CHECK_TYPES:
+        return False
+    from services.security_finding_write_service import cut_over_gates
+
+    return bool(await cut_over_gates(session, finding.project_id, [finding.check_type]))
+
+
+def _verdict_of(finding: SecurityFinding, cut_over: bool) -> str | None:
+    """The status a person's request is checked from: the person's verdict,
+    ``coalesce(verdict_status, 'new')``, on a cut-over package finding; the
+    status otherwise (NULL outside the workflow)."""
+    from services.sca_verdict import current_verdict
+
+    return current_verdict(finding.verdict_status) if cut_over else finding.status
+
+
+async def _refuse_secondary_finding(
+    session: AsyncSession, scope: SubjectScope, finding: SecurityFinding, cut_over: bool
+) -> None:
+    """409 for a finding of the secondary source. On a cut-over package pair
+    by the row: only an upload's row the portal has not seen, in a pair the
+    portal judges (the portal's own rows are the ones it judges)."""
+    if not cut_over:
+        await _refuse_secondary(session, scope)
+        return
+    assert scope.project_id is not None and scope.check_type is not None
+    secondary = (
+        await session.execute(
+            select(row_secondary_condition(scope.project_id, scope.check_type)).where(
+                SecurityFinding.id == finding.id
+            )
+        )
+    ).scalar_one()
+    if secondary:
+        raise ApprovalSecondarySource(
+            "this finding comes from uploads the portal's own scan supersedes; its "
+            "state is not changed here"
+        )
+
+
 class _SecurityFindingSubject(_Subject):
     kind: ApprovalSubjectKind = "security_finding"
     model = SecurityFinding
     refuses_archived = True
 
     async def scope(self, session: AsyncSession, subject_id: uuid.UUID) -> SubjectScope | None:
+        # A package finding of a cut-over pair is a finding here whichever
+        # source judges its lifecycle: it carries the SCA finding's verdict,
+        # which the SCA API writes, and its requests are opened from there.
+        visible = or_(
+            ~portal_observation_condition(),
+            cut_over_condition(SecurityFinding.project_id, SecurityFinding.check_type),
+        )
         found = (
             await session.execute(
                 select(SecurityFinding.project_id, SecurityFinding.check_type, Project.group_id)
                 .join(Project, Project.id == SecurityFinding.project_id)
-                .where(SecurityFinding.id == subject_id, ~portal_observation_condition())
+                .where(SecurityFinding.id == subject_id, visible)
             )
         ).first()
         if found is None:
             return None
         return SubjectScope(self.kind, subject_id, found[2], found[0], found[1])
 
+    async def reachable_while_off(self, session: AsyncSession, scope: SubjectScope) -> bool:
+        if scope.check_type not in PACKAGE_CHECK_TYPES or scope.project_id is None:
+            return False
+        from services.security_finding_write_service import cut_over_gates
+
+        return bool(await cut_over_gates(session, scope.project_id, [scope.check_type]))
+
     def check_request_grade(
-        self, actor: CurrentUser, scope: SubjectScope, target_status: str
+        self, actor: CurrentUser, scope: SubjectScope, target_status: str, role: str
     ) -> None:
         # The same bar as making the change directly, as for SCA findings.
         if target_status in STATUS_REQUIRES_TEAM_ADMIN and not _has_team_admin(
-            actor, scope.group_id
+            actor, scope.group_id, role=role
         ):
             raise VulnerabilityForbidden(
                 f"transitioning a finding to {target_status!r} requires role >= team_admin"
@@ -351,6 +450,7 @@ class _SecurityFindingSubject(_Subject):
         target_status: str,
         justification: str,
         *,
+        role: str,
         revocation_confirmed: bool = False,
     ) -> None:
         assert scope.project_id is not None
@@ -358,19 +458,26 @@ class _SecurityFindingSubject(_Subject):
             raise ApprovalNotRequired(
                 f"status {target_status!r} does not need a second person for this project"
             )
-        await _refuse_secondary(session, scope)
         finding = cast(SecurityFinding, subject)
-        if finding.status is None:
+        cut_over = await _package_cut_over(session, finding)
+        await _refuse_secondary_finding(session, scope, finding, cut_over)
+        current = _verdict_of(finding, cut_over)
+        if current is None:
             raise ApprovalSubjectState(
                 "this finding has no status yet: no baseline run has seen it"
+            )
+        if cut_over and await has_open_snapshot_request(session, finding.id):
+            # A request opened on one of its scan rows before the cutover.
+            raise ApprovalAlreadyOpen(
+                f"security finding {finding.id} already has a request waiting"
             )
         # The rules of a direct transition: the matrix, the gate's ban list,
         # the justification, and a secret's revocation confirmation.
         assert_transition(
             check_type=finding.check_type,
-            current=finding.status,
+            current=current,
             target=target_status,
-            is_group_admin=_has_team_admin(actor, scope.group_id),
+            is_group_admin=_has_team_admin(actor, scope.group_id, role=role),
         )
         assert_reason(
             target=target_status,
@@ -379,21 +486,29 @@ class _SecurityFindingSubject(_Subject):
             revocation_confirmed=revocation_confirmed,
         )
 
-    def check_approvable(
-        self, actor: CurrentUser, scope: SubjectScope, subject: Any, row: TransitionApproval
+    async def check_approvable(
+        self,
+        session: AsyncSession,
+        actor: CurrentUser,
+        scope: SubjectScope,
+        subject: Any,
+        row: TransitionApproval,
+        *,
+        role: str,
     ) -> None:
         finding = cast(SecurityFinding, subject)
-        if finding.status is None:
+        current = _verdict_of(finding, await _package_cut_over(session, finding))
+        if current is None:
             raise ApprovalSubjectState("this finding no longer has a status")
-        if finding.status != row.target_status:
+        if current != row.target_status:
             # Moved while the request waited: the change must still be one a
             # person could make directly now. The revocation was confirmed
             # when the request was opened (``check_request``).
             assert_transition(
                 check_type=finding.check_type,
-                current=finding.status,
+                current=current,
                 target=row.target_status,
-                is_group_admin=_has_team_admin(actor, scope.group_id),
+                is_group_admin=_has_team_admin(actor, scope.group_id, role=role),
             )
             assert_reason(
                 target=row.target_status,
@@ -416,10 +531,11 @@ class _SecurityFindingSubject(_Subject):
     ) -> None:
         if not approve:
             return
-        # Under the lock, before anything is written; rejecting stays possible.
-        await _refuse_secondary(session, scope)
         finding = cast(SecurityFinding, subject)
-        if finding.status == row.target_status:
+        cut_over = await _package_cut_over(session, finding)
+        # Under the lock, before anything is written; rejecting stays possible.
+        await _refuse_secondary_finding(session, scope, finding, cut_over)
+        if _verdict_of(finding, cut_over) == row.target_status:
             # Already there: the agreement is spent on nothing, as for SCA.
             return
         from services.security_finding_write_service import (
@@ -427,6 +543,9 @@ class _SecurityFindingSubject(_Subject):
             write_transitions,
         )
 
+        # A package finding of a cut-over pair is written through the verdict
+        # accessor there (the person's verdict, the lifecycle only on a
+        # tracked row that is not automatically resolved).
         await write_transitions(
             session,
             project_id=finding.project_id,
@@ -469,11 +588,11 @@ class _HoldSubject(_Subject):
         return SubjectScope(self.kind, subject_id, found[2], found[0], found[1])
 
     def check_request_grade(
-        self, actor: CurrentUser, scope: SubjectScope, target_status: str
+        self, actor: CurrentUser, scope: SubjectScope, target_status: str, role: str
     ) -> None:
         # Releasing a hold is a Team Admin's act (D2-11); asking for the
         # release to be agreed is held to the same bar.
-        if not _has_team_admin(actor, scope.group_id):
+        if not _has_team_admin(actor, scope.group_id, role=role):
             raise ApprovalForbidden("releasing a hold requires role >= team_admin")
 
     async def check_request(
@@ -485,6 +604,7 @@ class _HoldSubject(_Subject):
         target_status: str,
         justification: str,
         *,
+        role: str,
         revocation_confirmed: bool = False,
     ) -> None:
         assert scope.project_id is not None
@@ -538,8 +658,15 @@ class _HoldSubject(_Subject):
                 "designated it; only a super admin who did not make the key may decide"
             )
 
-    def check_approvable(
-        self, actor: CurrentUser, scope: SubjectScope, subject: Any, row: TransitionApproval
+    async def check_approvable(
+        self,
+        session: AsyncSession,
+        actor: CurrentUser,
+        scope: SubjectScope,
+        subject: Any,
+        row: TransitionApproval,
+        *,
+        role: str,
     ) -> None:
         if cast(SecurityFindingHold, subject).status != "open":
             raise ApprovalSubjectState("this hold has already been released or dismissed")
@@ -645,6 +772,7 @@ class _ExceptionSubject(_Subject):
         target_status: str,
         justification: str,
         *,
+        role: str,
         revocation_confirmed: bool = False,
     ) -> None:
         # Every exception needs a second person; there is no policy to ask.
@@ -674,8 +802,15 @@ class _ExceptionSubject(_Subject):
         if exception.status != "requested":
             raise ApprovalSubjectState(f"this exception is already {exception.status}")
 
-    def check_approvable(
-        self, actor: CurrentUser, scope: SubjectScope, subject: Any, row: TransitionApproval
+    async def check_approvable(
+        self,
+        session: AsyncSession,
+        actor: CurrentUser,
+        scope: SubjectScope,
+        subject: Any,
+        row: TransitionApproval,
+        *,
+        role: str,
     ) -> None:
         exception = cast(FindingException, subject)
         self._assert_open(exception)
@@ -879,6 +1014,25 @@ def _is_lock_timeout(exc: DBAPIError) -> bool:
     return getattr(orig, "sqlstate", None) in _BUSY_SQLSTATES
 
 
+async def _reachable(session: AsyncSession, rules: _Subject, scope: SubjectScope) -> bool:
+    """The subject answers: the findings workflow is on (R8), or the subject
+    is one that answers without it (a package finding of a cut-over pair)."""
+    return security_finding_states_enabled() or await rules.reachable_while_off(session, scope)
+
+
+async def _decider_role(session: AsyncSession, actor: CurrentUser, group_id: uuid.UUID) -> str:
+    """403 unless the caller administers ``group_id``: the role on that group,
+    cascade-aware, not the principal's role map. Returns it."""
+    from services.security_check_access import effective_project_role
+
+    role = await effective_project_role(session, actor, group_id)
+    if role is None or not _has_team_admin(actor, group_id, role=role):
+        raise ApprovalForbidden(
+            "deciding a request requires role >= team_admin in the subject's group"
+        )
+    return role
+
+
 async def request_approval(
     session: AsyncSession,
     actor: CurrentUser,
@@ -906,20 +1060,19 @@ async def request_approval(
 
     label = f"{kind.replace('_', ' ')} {subject_id}"
     missing = f"{label} not found"
-    if not security_finding_states_enabled():
-        raise ApprovalNotFound(missing)
     subject_rules = _SUBJECTS[kind]
     scope = await subject_rules.scope(session, subject_id)
-    if scope is None:
+    if scope is None or not await _reachable(session, subject_rules, scope):
         raise ApprovalNotFound(missing)
     await _hide(session, actor, scope, resource_id=subject_id, message=missing)
-    await assert_may_request(session, actor, scope.group_id)
-    subject_rules.check_request_grade(actor, scope, target_status)
+    role = await assert_may_request(session, actor, scope.group_id)
+    subject_rules.check_request_grade(actor, scope, target_status, role)
 
     async def permitted(fresh: SubjectScope) -> None:
+        nonlocal role
         await _hide(session, actor, fresh, resource_id=subject_id, message=missing)
-        await assert_may_request(session, actor, fresh.group_id)
-        subject_rules.check_request_grade(actor, fresh, target_status)
+        role = await assert_may_request(session, actor, fresh.group_id)
+        subject_rules.check_request_grade(actor, fresh, target_status, role)
 
     try:
         subject = await _lock(session, scope, subject_rules.model)
@@ -933,6 +1086,7 @@ async def request_approval(
             actor,
             target_status,
             justification,
+            role=role,
             revocation_confirmed=revocation_confirmed,
         )
         row = TransitionApproval(
@@ -997,17 +1151,12 @@ async def decide_approval(
         )
         return await describe(session, decided)
 
-    if not security_finding_states_enabled():
-        raise ApprovalNotFound(missing)
     subject_rules = _SUBJECTS[kind]
     scope = await subject_rules.scope(session, _subject_id(row, kind))
-    if scope is None:
+    if scope is None or not await _reachable(session, subject_rules, scope):
         raise ApprovalNotFound(missing)
     await _hide(session, actor, scope, resource_id=approval_id, message=missing)
-    if not _has_team_admin(actor, scope.group_id):
-        raise ApprovalForbidden(
-            "deciding a request requires role >= team_admin in the subject's group"
-        )
+    role = await _decider_role(session, actor, scope.group_id)
     if row.requested_by_user_id is not None and row.requested_by_user_id == actor.id:
         raise ApprovalSelfDecision(
             "the person who asked for this change cannot be the one who approves it"
@@ -1015,11 +1164,9 @@ async def decide_approval(
     await subject_rules.check_decider(session, actor, scope)
 
     async def permitted(fresh: SubjectScope) -> None:
+        nonlocal role
         await _hide(session, actor, fresh, resource_id=approval_id, message=missing)
-        if not _has_team_admin(actor, fresh.group_id):
-            raise ApprovalForbidden(
-                "deciding a request requires role >= team_admin in the subject's group"
-            )
+        role = await _decider_role(session, actor, fresh.group_id)
 
     try:
         subject = await _lock(session, scope, subject_rules.model)
@@ -1044,7 +1191,9 @@ async def decide_approval(
             # Rejecting stays possible: it changes only the request.
             if archived and subject_rules.refuses_archived:
                 raise ApprovalSubjectState(_ARCHIVED)
-            subject_rules.check_approvable(actor, scope, subject, locked)
+            await subject_rules.check_approvable(
+                actor=actor, session=session, scope=scope, subject=subject, row=locked, role=role
+            )
         else:
             subject_rules.check_rejectable(subject)
         now = datetime.now(tz=UTC)
@@ -1121,7 +1270,17 @@ async def list_pending(session: AsyncSession, actor: CurrentUser) -> list[Approv
         .where(TransitionApproval.state == "pending")
     )
     if not security_finding_states_enabled():
-        stmt = stmt.where(TransitionApproval.finding_id.is_not(None))
+        # SCA requests, of either kind: a request on a package finding of a
+        # cut-over pair names its identity row (unit 2b-08c).
+        stmt = stmt.where(
+            or_(
+                TransitionApproval.finding_id.is_not(None),
+                and_(
+                    SecurityFinding.check_type.in_(PACKAGE_CHECK_TYPES),
+                    cut_over_condition(SecurityFinding.project_id, SecurityFinding.check_type),
+                ),
+            )
+        )
 
     # The helper is typed for a mapped column; any column expression works.
     visible = group_scoped_subquery_predicate(cast(Any, group_expr), team_ids)

@@ -16,6 +16,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   changes share the per-user budget of the security finding changes
   (`SECURITY_FINDING_MUTATION_RATE_LIMIT`). A ticket changed while its status
   is being checked answers `409` and the answer is not recorded.
+- Asking for and deciding a two-person approval of an SCA or container
+  finding wait for a scan of the same project and kind that is being saved,
+  as a status change does, and answer `503` with `Retry-After` if the save
+  takes longer.
 
 ### Fixed
 
@@ -23,6 +27,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   change and a ticket status refresh now require the developer role on the
   finding's own project group. A viewer of that group who holds a higher
   role in another group is refused with `403`.
+- Deciding a two-person approval now requires the team administrator role on
+  the subject's own project group (or a group above it), read from the
+  group's memberships rather than from the caller's sign-in claims.
 
 ## [0.29.1] - 2026-12-15
 

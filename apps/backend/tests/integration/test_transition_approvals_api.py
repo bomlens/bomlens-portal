@@ -475,14 +475,10 @@ async def test_another_teams_request_is_not_in_the_queue(client) -> None:
         },
     )
 
-    queue = await client.get(
-        "/v1/transition-approvals", headers=_bearer_for(mine["requester"])
-    )
+    queue = await client.get("/v1/transition-approvals", headers=_bearer_for(mine["requester"]))
 
     assert queue.status_code == 200, queue.text
-    assert all(
-        item["finding_id"] != str(theirs["finding_id"]) for item in queue.json()["items"]
-    )
+    assert all(item["finding_id"] != str(theirs["finding_id"]) for item in queue.json()["items"])
 
 
 async def test_a_developer_cannot_decide_even_where_they_could_transition(
@@ -585,9 +581,7 @@ async def test_another_teams_finding_cannot_be_requested(client) -> None:
     )
 
     assert response.status_code == 404, response.text
-    queue = await client.get(
-        "/v1/transition-approvals", headers=_bearer_for(theirs["approver"])
-    )
+    queue = await client.get("/v1/transition-approvals", headers=_bearer_for(theirs["approver"]))
     assert queue.json()["items"] == []
 
 
@@ -702,9 +696,7 @@ async def test_a_security_finding_request_is_not_in_the_sca_queue(client, findin
     seed = await _seed(client, approval_statuses=["suppressed"])
     other = await _security_finding_approval(client, seed)
 
-    queue = await client.get(
-        "/v1/transition-approvals", headers=_bearer_for(seed["approver"])
-    )
+    queue = await client.get("/v1/transition-approvals", headers=_bearer_for(seed["approver"]))
 
     assert queue.status_code == 200, queue.text
     assert all(item["id"] != str(other) for item in queue.json()["items"])
@@ -999,62 +991,76 @@ async def test_sca_audit_rows_carry_the_findings_current_group(client) -> None:
 
 
 @pytest.mark.parametrize("step", ["request", "decision"])
-async def test_a_project_move_waits_for_an_sca_approval_write(
+async def test_a_project_moved_before_the_lock_is_authorized_again(
     client, step: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The project is read FOR SHARE, so a move cannot land between check and write."""
+    """A move that lands between the access check and the pair's judgment
+    lock is seen under the lock (unit 2b-08c): the project row is read there
+    ``FOR SHARE``, its group compared, and a caller with no access to the new
+    group hears 404 with nothing written. The lock comes after the access
+    check so a stranger hears 404 before a busy pair's 503."""
     import asyncio
-    import time
 
-    from sqlalchemy import update
+    from sqlalchemy import func, select, update
 
-    from models import Project
+    from models import Project, TransitionApproval
     from services import transition_approval_service
 
     seed = await _seed(client, approval_statuses=["suppressed"])
     elsewhere = await _seed(client, approval_statuses=["suppressed"])
     body = await _open_sca(client, seed) if step == "decision" else None
-    checked = asyncio.Event()
-    waited: list[float] = []
     original = transition_approval_service.assert_team_access  # type: ignore[attr-defined]
+    calls = 0
 
-    async def slow_access(*args, **kwargs):
+    async def move_after_check(*args, **kwargs):
+        nonlocal calls
+        calls += 1
         await original(*args, **kwargs)
-        checked.set()
-        await asyncio.sleep(0.6)
+        if calls == 1:
+            factory = await _factory(client)
+            async with factory() as session:
+                await session.execute(
+                    update(Project)
+                    .where(Project.id == seed["project_id"])
+                    .values(group_id=elsewhere["team_id"])
+                )
+                await session.commit()
 
-    monkeypatch.setattr(transition_approval_service, "assert_team_access", slow_access)
+    monkeypatch.setattr(transition_approval_service, "assert_team_access", move_after_check)
 
-    async def mover() -> None:
-        await checked.wait()
-        factory = await _factory(client)
-        async with factory() as session:
-            started = time.monotonic()
-            await session.execute(
-                update(Project)
-                .where(Project.id == seed["project_id"])
-                .values(group_id=elsewhere["team_id"])
-            )
-            waited.append(time.monotonic() - started)
-            await session.commit()
-
-    async def act():
-        if body is None:
-            return await client.post(
-                "/v1/transition-approvals",
-                headers=_bearer_for(seed["requester"]),
-                json={
-                    "finding_id": str(seed["finding_id"]),
-                    "target_status": "suppressed",
-                    "justification": "accepted for this release",
-                },
-            )
-        return await client.post(
+    if body is None:
+        response = await client.post(
+            "/v1/transition-approvals",
+            headers=_bearer_for(seed["requester"]),
+            json={
+                "finding_id": str(seed["finding_id"]),
+                "target_status": "suppressed",
+                "justification": "accepted for this release",
+            },
+        )
+    else:
+        response = await client.post(
             f"/v1/transition-approvals/{body['id']}/decision",
             headers=_bearer_for(seed["approver"]),
-            json={"approve": False, "note": None},
+            json={"approve": True, "note": None},
         )
-
-    _, response = await asyncio.gather(mover(), act())
-    assert response.status_code in (200, 201), response.text
-    assert waited and waited[0] > 0.3, waited
+    assert response.status_code == 404, response.text
+    # Checked twice: before the lock, and under it for the moved project
+    # (the second answers the 404).
+    assert calls == 2
+    factory = await _factory(client)
+    async with factory() as session:
+        if body is None:
+            count = (
+                await session.execute(
+                    select(func.count())
+                    .select_from(TransitionApproval)
+                    .where(TransitionApproval.finding_id == seed["finding_id"])
+                )
+            ).scalar_one()
+            assert count == 0
+        else:
+            row = await session.get(TransitionApproval, uuid.UUID(body["id"]))
+            assert row is not None and row.state == "pending"
+    assert await _status_of(client, seed["finding_id"]) == "analyzing"
+    await asyncio.sleep(0)

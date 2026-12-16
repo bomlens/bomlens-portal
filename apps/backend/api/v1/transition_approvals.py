@@ -43,7 +43,6 @@ from services.finding_approval_service import (
     ApprovalKeyHolder,
     ApprovalNoteRequired,
     ApprovalSecondarySource,
-    ApprovalSubjectBusy,
     ApprovalSubjectState,
     ApprovalTargetRetirer,
     ApprovalView,
@@ -61,6 +60,7 @@ from services.transition_approval_service import (
     ApprovalNotFound,
     ApprovalNotRequired,
     ApprovalSelfDecision,
+    ApprovalSubjectBusy,
     TransitionApprovalError,
 )
 from services.vulnerability_service import VulnerabilityError
@@ -160,12 +160,17 @@ def _problem_for(request: Request, exc: Exception) -> Response:
             allowed_to=exc.allowed_to,
         )
     if isinstance(exc, VulnerabilityError | ProjectError):
-        return problem_response(
+        response = problem_response(
             status_code=exc.status_code,
             title=exc.title,
             detail=str(exc) or exc.title,
             instance=request.url.path,
         )
+        if exc.status_code == status.HTTP_503_SERVICE_UNAVAILABLE:
+            # A lock wait of the SCA verdict (``VulnerabilityBusy``): retry
+            # after the same pause as the approval's own busy answer.
+            response.headers["Retry-After"] = str(_BUSY_RETRY_AFTER_SECONDS)
+        return response
     code = _STATUS_FOR.get(type(exc), status.HTTP_409_CONFLICT)
     title = _TITLE_FOR.get(code, "Conflict")
     # Refusals that reuse a client token and say which with a problem type.
@@ -237,7 +242,12 @@ def _json(model: TransitionApprovalOut | TransitionApprovalListOut, code: int) -
                 "revocation confirmation."
             )
         },
-        503: {"description": "An upload is being judged; retry after ``Retry-After``."},
+        503: {
+            "description": (
+                "An upload or a scan of the same check is being judged; retry after "
+                "``Retry-After``."
+            )
+        },
     },
 )
 @security_finding_mutation_limit
@@ -301,7 +311,12 @@ async def request_transition_endpoint(
                 "allows (``allowed_to`` lists the legal next states)."
             )
         },
-        503: {"description": "An upload is being judged; retry after ``Retry-After``."},
+        503: {
+            "description": (
+                "An upload or a scan of the same check is being judged; retry after "
+                "``Retry-After``."
+            )
+        },
     },
 )
 @security_finding_mutation_limit

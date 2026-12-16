@@ -25,15 +25,6 @@
       ]
     },
     {
-      "module": "services/transition_approval_service.py",
-      "reason": "Two-person approval checks the finding's current status before request and decision.",
-      "reads_security_findings_in_2b": true,
-      "pr_gate_path": false,
-      "reads_active_exception_id": false,
-      "unit": "2b-08c",
-      "read_modes": []
-    },
-    {
       "module": "services/vulnerability_matching.py",
       "reason": "FindingReconciler and capture_triage_state carry verdicts across rescans.",
       "reads_security_findings_in_2b": false,

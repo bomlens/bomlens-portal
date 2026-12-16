@@ -7,6 +7,11 @@ asyncio_mode = "auto"
 # 8->9 upgrade is behaviour-preserving.
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+# A test still running after 5 minutes dumps every thread's stack to stderr
+# (pytest's built-in faulthandler), so a job that runs out of time shows
+# whether a test was stuck and where, instead of ending on a bare progress
+# line. The slowest test takes about a minute in CI.
+faulthandler_timeout = 300
 pythonpath = ["."]
 markers = [
     "integration: requires DATABASE_URL (and usually REDIS_URL) — runs against real services",

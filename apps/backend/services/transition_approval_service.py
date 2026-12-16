@@ -13,11 +13,30 @@ meant to support and a single administrator reviewing themselves is not.
 Which statuses need this comes from the gate policy, and an organization that
 names none keeps today's behaviour: the transition happens directly and no row
 is written here.
+
+Stage 2b (unit 2b-08c): a request and a decision on an SCA finding take the
+judgment lock of the finding's pair ``(project, gate)`` and read the pair's
+cutover state under it (:func:`services.sca_verdict.locked_pair`), so they
+never interleave with the cutover. On a pair not cut over everything is as
+before: the request names the scan row (``finding_id``) and is checked from
+its status. On a cut-over pair the verdict lives on the identity row: the
+request names it (the ``security_finding`` kind, decided through
+:mod:`services.finding_approval_service`) and is checked from the person's
+verdict, ``coalesce(verdict_status, 'new')``. A request of the old kind still
+open on a pair cut over meanwhile is decided here, checked from the same
+verdict and applied through the accessor to the identity row.
+
+The role is the caller's role on the finding's own group, cascade-aware
+(:func:`services.security_check_access.effective_project_role`), not the
+principal's role map. A lock wait that runs out, or a deadlock, answers
+:class:`ApprovalSubjectBusy` (503 with ``Retry-After``).
 """
 
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 import structlog
@@ -28,13 +47,25 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.audit import bind_audit_team
 from core.authz import assert_team_access
 from core.security import CurrentUser, _has_at_least
-from models import Project, Scan, TransitionApproval, VulnerabilityFinding
+from models import (
+    Project,
+    Scan,
+    SecurityCheckJudgmentState,
+    TransitionApproval,
+    VulnerabilityFinding,
+)
+from models.security_check_vocab import CHECK_TYPE_BY_SCAN_KIND
 from services.gate_policy_service import statuses_requiring_approval
+from services.sca_verdict import LockedPair, scan_gate
 from services.security_check_access import effective_project_role
 from services.vulnerability_service import (
+    VulnerabilityBusy,
+    VulnerabilityNotFound,
     _assert_can_transition,
+    _assert_grade,
     _assert_justification_sufficient,
     _has_team_admin,
+    _verdict_write,
     update_vulnerability_status,
 )
 
@@ -79,6 +110,11 @@ class ApprovalAlreadyDecided(TransitionApprovalError):
     """The request has been decided; decisions are not revisited in place."""
 
 
+class ApprovalSubjectBusy(TransitionApprovalError):
+    """The judgment lock was not free in time; an upload or a scan save of the
+    subject's pair is being judged (503 with ``Retry-After``)."""
+
+
 #: Postgres SQLSTATE for a unique violation.
 _UNIQUE_VIOLATION = "23505"
 _OPEN_REQUEST_INDEX = "uq_transition_approvals_open"
@@ -101,7 +137,8 @@ async def open_request(
     session: AsyncSession,
     actor: CurrentUser,
     *,
-    finding_id: uuid.UUID,
+    finding_id: uuid.UUID | None = None,
+    security_finding_id: uuid.UUID | None = None,
     team_id: uuid.UUID,
     target_status: str,
     justification: str,
@@ -111,9 +148,16 @@ async def open_request(
     The finding does not move now. Moving it and recording the request would
     mean the risk was accepted the moment it was proposed, which is the thing
     the policy asked to prevent.
+
+    The subject is the scan row (``finding_id``) or, on a cut-over pair, the
+    identity row (``security_finding_id``); exactly one.
     """
+    if (finding_id is None) == (security_finding_id is None):
+        raise ValueError("name exactly one of finding_id and security_finding_id")
+    subject_id = finding_id if finding_id is not None else security_finding_id
     row = TransitionApproval(
         finding_id=finding_id,
+        security_finding_id=security_finding_id,
         team_id=team_id,
         target_status=target_status,
         justification=justification,
@@ -138,13 +182,13 @@ async def open_request(
         # queueing different outcomes would leave the approver deciding a
         # question they cannot see the whole of.
         raise ApprovalAlreadyOpen(
-            f"finding {finding_id} already has a request waiting for a decision"
+            f"finding {subject_id} already has a request waiting for a decision"
         ) from exc
     await session.commit()
     await session.refresh(row)
     log.info(
         "transition_approval_requested",
-        finding_id=str(finding_id),
+        finding_id=str(subject_id),
         target_status=target_status,
     )
     return row
@@ -221,11 +265,14 @@ async def decide(
 #: the highest role a person holds anywhere.
 REQUEST_MIN_ROLE = "developer"
 
+#: The fixed answers of a refusal for the lock (no internal state in them).
+_BUSY = "an upload or a scan of this finding is being judged; try again shortly"
+_ARCHIVED = "the project is archived; its findings and holds do not change"
 
-async def assert_may_request(
-    session: AsyncSession, actor: CurrentUser, group_id: uuid.UUID
-) -> None:
-    """403 unless the caller is at least a developer in ``group_id``.
+
+async def assert_may_request(session: AsyncSession, actor: CurrentUser, group_id: uuid.UUID) -> str:
+    """403 unless the caller is at least a developer in ``group_id``; returns
+    the role (cascade-aware) the caller holds there.
 
     Called after the existence check, so a caller outside the group has
     already heard 404.
@@ -240,30 +287,119 @@ async def assert_may_request(
         raise ApprovalForbidden(
             f"asking for a change requires role >= {REQUEST_MIN_ROLE} in the subject's group"
         )
+    return role
+
+
+async def assert_may_decide(session: AsyncSession, actor: CurrentUser, group_id: uuid.UUID) -> str:
+    """403 unless the caller administers ``group_id`` (its role there,
+    cascade-aware, not the principal's role map); returns that role.
+
+    Called after the existence check. ``_has_team_admin`` gets the role read
+    here, never None: without it the principal's own map would answer.
+    """
+    role = await effective_project_role(session, actor, group_id)
+    if role is None or not _has_team_admin(actor, group_id, role=role):
+        log.warning(
+            "transition_approval.decide.role_insufficient",
+            actor_id=str(actor.id),
+            group_id=str(group_id),
+        )
+        raise ApprovalForbidden(
+            "deciding a transition request requires role >= team_admin in the project's team"
+        )
+    return role
+
+
+@dataclass(frozen=True)
+class _SnapshotScope:
+    """An SCA finding's project, gate and whether its pair is cut over, read
+    without a lock: what a request or a decision answers before it waits for
+    the pair's judgment lock. The lock reads the pair state again."""
+
+    finding_id: uuid.UUID
+    project: Project
+    check_type: str | None
+    cut_over: bool
 
 
 async def _load_finding_scope(
-    session: AsyncSession, finding_id: uuid.UUID, *, hold_group: bool = False
-) -> tuple[VulnerabilityFinding, Project] | None:
-    """The finding with the project that decides who may see it.
-
-    ``hold_group`` reads the project ``FOR SHARE``: a decision checks access
-    against the project's group, and a concurrent move to another group must
-    wait until the decision commits rather than slip in between the check and
-    the write.
-    """
-    stmt = (
-        select(VulnerabilityFinding, Project)
-        .join(Scan, Scan.id == VulnerabilityFinding.scan_id)
-        .join(Project, Project.id == Scan.project_id)
-        .where(VulnerabilityFinding.id == finding_id)
-    )
-    if hold_group:
-        stmt = stmt.with_for_update(read=True, of=Project).execution_options(populate_existing=True)
-    row = (await session.execute(stmt)).first()
+    session: AsyncSession, finding_id: uuid.UUID
+) -> _SnapshotScope | None:
+    """The project that decides who may see the finding, and its pair."""
+    J = SecurityCheckJudgmentState
+    row = (
+        await session.execute(
+            select(VulnerabilityFinding.id, Project, Scan.kind, J.sca_verdict_cutover_at)
+            .join(Scan, Scan.id == VulnerabilityFinding.scan_id)
+            .join(Project, Project.id == Scan.project_id)
+            .outerjoin(J, (J.project_id == Project.id) & (J.check_type == scan_gate(Scan.kind)))
+            .where(VulnerabilityFinding.id == finding_id)
+        )
+    ).first()
     if row is None:
         return None
-    return row[0], row[1]
+    _id, project, kind, cutover_at = row
+    return _SnapshotScope(
+        finding_id, project, CHECK_TYPE_BY_SCAN_KIND.get(str(kind)), cutover_at is not None
+    )
+
+
+async def has_open_snapshot_request(session: AsyncSession, security_finding_id: uuid.UUID) -> bool:
+    """Whether a request of the old kind (on a scan row) is still waiting on a
+    scan row linked to this identity row. Read under the pair's lock.
+
+    One open request per finding: on a cut-over pair the identity row is the
+    finding, so a request opened on one of its scan rows before the cutover
+    still counts (unit 2b-10b moves those to the identity row).
+    """
+    found = (
+        await session.execute(
+            select(TransitionApproval.id)
+            .join(VulnerabilityFinding, VulnerabilityFinding.id == TransitionApproval.finding_id)
+            .where(
+                VulnerabilityFinding.security_finding_id == security_finding_id,
+                TransitionApproval.state == "pending",
+            )
+            .limit(1)
+        )
+    ).first()
+    return found is not None
+
+
+def _archived() -> Exception:
+    from services.finding_approval_service import ApprovalSubjectState
+
+    return ApprovalSubjectState(_ARCHIVED)
+
+
+async def _reauthorise(
+    session: AsyncSession,
+    actor: CurrentUser,
+    pair: LockedPair,
+    project: Project,
+    role: str,
+    *,
+    deny: Callable[[], Exception],
+    resource_id: uuid.UUID,
+    deciding: bool,
+) -> str:
+    """The project's group as it is under the lock: a project moved to
+    another group while the call waited is authorized again there (404, then
+    the role, 403). Returns the role the call goes on with."""
+    if pair.group_id == project.team_id:
+        return role
+    await assert_team_access(
+        session,
+        actor,
+        pair.group_id,
+        log=log,
+        resource="transition_approval",
+        resource_id=str(resource_id),
+        deny=deny,
+    )
+    if deciding:
+        return await assert_may_decide(session, actor, pair.group_id)
+    return await assert_may_request(session, actor, pair.group_id)
 
 
 async def request_transition(
@@ -281,11 +417,19 @@ async def request_transition(
     kinder workflow and may well be the right one later, but it widens who can
     start a risk acceptance, and widening later is easy where narrowing later
     breaks whatever people have built on it.
+
+    On a cut-over pair the request names the identity row and is checked from
+    the person's verdict; the grade (403) and an archived project (409) are
+    answered first, as the stage 2a request does.
     """
-    loaded = await _load_finding_scope(session, finding_id, hold_group=True)
-    if loaded is None:
-        raise ApprovalNotFound(f"vulnerability finding {finding_id} not found")
-    finding, project = loaded
+
+    def hidden() -> Exception:
+        return ApprovalNotFound(f"vulnerability finding {finding_id} not found")
+
+    scope = await _load_finding_scope(session, finding_id)
+    if scope is None or scope.check_type is None:
+        raise hidden()
+    project = scope.project
 
     # Existence-hide, matching the transition endpoint: a caller outside the
     # team learns nothing about whether the finding exists.
@@ -296,33 +440,78 @@ async def request_transition(
         log=log,
         resource="transition_approval",
         resource_id=str(finding_id),
-        deny=lambda: ApprovalNotFound(f"vulnerability finding {finding_id} not found"),
+        deny=hidden,
     )
-    await assert_may_request(session, actor, project.team_id)
+    role = await assert_may_request(session, actor, project.team_id)
+    if scope.cut_over:
+        _assert_grade(actor, project.team_id, target_status, role=role)
+        if project.archived_at is not None:
+            raise _archived()
 
-    if target_status not in await statuses_requiring_approval(session, project.id):
-        # Nothing to review. Writing a request here would leave a row nobody is
-        # obliged to answer, and the caller can make this change themselves.
-        raise ApprovalNotRequired(
-            f"status {target_status!r} does not need a second person for this project"
-        )
+    try:
+        async with _verdict_write(
+            session, project_id=project.id, check_type=scope.check_type
+        ) as pair:
+            role = await _reauthorise(
+                session,
+                actor,
+                pair,
+                project,
+                role,
+                deny=hidden,
+                resource_id=finding_id,
+                deciding=False,
+            )
+            if pair.cut_over:
+                # Again: the pair may have been cut over while this waited.
+                _assert_grade(actor, pair.group_id, target_status, role=role)
+                if pair.archived_at is not None:
+                    raise _archived()
+            subject = (await pair.load([finding_id])).get(finding_id)
+            if subject is None:
+                raise hidden()  # gone while the request waited
 
-    _assert_can_transition(
-        actor,
-        current_status=finding.status,
-        target_status=target_status,
-        team_id=project.team_id,
-    )
-    _assert_justification_sufficient(target_status, justification)
+            if target_status not in await statuses_requiring_approval(session, project.id):
+                # Nothing to review. Writing a request here would leave a row
+                # nobody is obliged to answer, and the caller can make this
+                # change themselves.
+                raise ApprovalNotRequired(
+                    f"status {target_status!r} does not need a second person for this project"
+                )
+            if pair.cut_over and await has_open_snapshot_request(session, subject.row_id):
+                raise ApprovalAlreadyOpen(
+                    f"finding {finding_id} already has a request waiting for a decision"
+                )
+            # The value read under the lock: the scan row's status, or the
+            # person's verdict on a cut-over pair (D2b-23).
+            _assert_can_transition(
+                actor,
+                current_status=subject.current,
+                target_status=target_status,
+                team_id=pair.group_id,
+                role=role,
+            )
+            _assert_justification_sufficient(target_status, justification)
 
-    return await open_request(
-        session,
-        actor,
-        finding_id=finding_id,
-        team_id=project.team_id,
-        target_status=target_status,
-        justification=justification,
-    )
+            return await open_request(
+                session,
+                actor,
+                finding_id=None if pair.cut_over else finding_id,
+                security_finding_id=subject.row_id if pair.cut_over else None,
+                team_id=pair.group_id,
+                target_status=target_status,
+                justification=justification,
+            )
+    except VulnerabilityBusy as exc:
+        raise ApprovalSubjectBusy(_BUSY) from exc
+    except VulnerabilityNotFound as exc:
+        # The project went while the call waited.
+        await session.rollback()
+        raise hidden() from exc
+    except BaseException:
+        # Release the pair's lock now rather than when the session closes.
+        await session.rollback()
+        raise
 
 
 async def decide_and_apply(
@@ -339,7 +528,12 @@ async def decide_and_apply(
     shortcut, so an approved change is audited, mirrored into the VEX analysis
     state, and validated against the matrix exactly like a direct one. A
     shortcut here would be a second place where a status change means something
-    slightly different.
+    slightly different. That path writes through the verdict accessor: the
+    scan row on a pair not cut over, the identity row on a cut-over one.
+
+    The pair's judgment lock is taken before the decision and held until the
+    commit, so the finding's verdict is read once, under it, for the check
+    and for the write.
     """
     row = (
         await session.execute(
@@ -353,73 +547,129 @@ async def decide_and_apply(
         # the row did not exist.
         raise ApprovalNotFound(f"approval {approval_id} not found")
     sca_finding_id = row.finding_id
+    target_status = row.target_status
+    requester = row.requested_by_user_id
+
+    def hidden() -> Exception:
+        return ApprovalNotFound(f"approval {approval_id} not found")
 
     # The group comes from the finding's project as it is now, not from the
     # row's ``team_id``, which was copied when the request was opened: a
     # project moved to another group since then is decided by that group's
     # administrators, and the old group learns nothing about it.
-    scope = await _load_finding_scope(session, sca_finding_id, hold_group=True)
-    if scope is None:
-        raise ApprovalNotFound(f"approval {approval_id} not found")
-    finding, project = scope
-    group_id = project.team_id
+    scope = await _load_finding_scope(session, sca_finding_id)
+    if scope is None or scope.check_type is None:
+        raise hidden()
+    project = scope.project
 
     await assert_team_access(
         session,
         actor,
-        group_id,
+        project.team_id,
         log=log,
         resource="transition_approval",
         resource_id=str(approval_id),
-        deny=lambda: ApprovalNotFound(f"approval {approval_id} not found"),
+        deny=hidden,
     )
-    if not _has_team_admin(actor, group_id):
-        raise ApprovalForbidden(
-            "deciding a transition request requires role >= team_admin in the project's team"
-        )
+    role = await assert_may_decide(session, actor, project.team_id)
     # Also checked inside ``decide``; here so the requester hears that they
     # are the wrong person before anything about the finding's state.
-    if row.requested_by_user_id is not None and row.requested_by_user_id == actor.id:
+    if requester is not None and requester == actor.id:
         raise ApprovalSelfDecision(
             "the person who asked for this change cannot be the one who approves it"
         )
 
-    if approve and finding.status != row.target_status:
-        # Check the transition before recording the agreement, not after: a
-        # finding that moved while the request waited would otherwise be found
-        # out only once the decision was written. The apply below runs in the
-        # same transaction, so a late failure rolls the decision back too, but
-        # failing here gives the caller the real reason instead of a rollback.
-        _assert_can_transition(
-            actor,
-            current_status=finding.status,
-            target_status=row.target_status,
-            team_id=group_id,
-        )
+    try:
+        async with _verdict_write(
+            session, project_id=project.id, check_type=scope.check_type
+        ) as pair:
+            role = await _reauthorise(
+                session,
+                actor,
+                pair,
+                project,
+                role,
+                deny=hidden,
+                resource_id=approval_id,
+                deciding=True,
+            )
+            subject = (await pair.load([sca_finding_id])).get(sca_finding_id)
+            if subject is None:
+                raise hidden()
+            if approve:
+                # A request opened before the pair was cut over: the stage 2a
+                # rule holds on the cut-over pair. Rejecting stays possible.
+                if pair.cut_over and pair.archived_at is not None:
+                    raise _archived()
+                if subject.current != target_status:
+                    # Check the transition before recording the agreement:
+                    # a finding that moved while the request waited would
+                    # otherwise be found out only once the decision was
+                    # written. Read under the lock (the person's verdict on a
+                    # cut-over pair), so it holds for the write below.
+                    _assert_can_transition(
+                        actor,
+                        current_status=subject.current,
+                        target_status=target_status,
+                        team_id=pair.group_id,
+                        role=role,
+                    )
 
-    bind_audit_team(group_id)
-    decided = await decide(session, actor, approval_id=approval_id, approve=approve, note=note)
-    if decided.state == "approved":
-        # The justification travels with the request: the reason the approver
-        # agreed to is the reason recorded on the finding, not a new one typed
-        # at apply time.
-        #
-        # One transaction covers the decision and the change. Two would leave a
-        # window where the row says approved and the finding never moved, and
-        # the request could not be decided again to fix it.
-        await update_vulnerability_status(
-            session,
-            finding_id=sca_finding_id,
-            actor=actor,
-            target_status=decided.target_status,
-            justification=decided.justification,
-            approved_request_id=decided.id,
-            commit=False,
-        )
-        # Stamped after, not before: the check inside reads this column to see
-        # whether the agreement has already been used, so setting it first
-        # would make every approval look spent and refuse its own transition.
-        decided.applied_at = datetime.now(tz=UTC)
-    await session.commit()
+            bind_audit_team(pair.group_id)
+            decided = await decide(
+                session, actor, approval_id=approval_id, approve=approve, note=note
+            )
+            if decided.state == "approved":
+                # The justification travels with the request: the reason the
+                # approver agreed to is the reason recorded on the finding,
+                # not a new one typed at apply time.
+                #
+                # One transaction covers the decision and the change. Two
+                # would leave a window where the row says approved and the
+                # finding never moved, and the request could not be decided
+                # again to fix it.
+                await update_vulnerability_status(
+                    session,
+                    finding_id=sca_finding_id,
+                    actor=actor,
+                    target_status=decided.target_status,
+                    justification=decided.justification,
+                    approved_request_id=decided.id,
+                    commit=False,
+                )
+                # Stamped after, not before: the check inside reads this
+                # column to see whether the agreement has already been used,
+                # so setting it first would make every approval look spent and
+                # refuse its own transition.
+                decided.applied_at = datetime.now(tz=UTC)
+            await session.commit()
+    except VulnerabilityBusy as exc:
+        raise ApprovalSubjectBusy(_BUSY) from exc
+    except VulnerabilityNotFound as exc:
+        # The project went while the call waited.
+        await session.rollback()
+        raise hidden() from exc
+    except BaseException:
+        await session.rollback()
+        raise
     await session.refresh(decided)
     return decided
+
+
+__all__ = [
+    "ApprovalAlreadyDecided",
+    "ApprovalAlreadyOpen",
+    "ApprovalForbidden",
+    "ApprovalNotFound",
+    "ApprovalNotRequired",
+    "ApprovalSelfDecision",
+    "ApprovalSubjectBusy",
+    "TransitionApprovalError",
+    "assert_may_decide",
+    "assert_may_request",
+    "decide",
+    "decide_and_apply",
+    "has_open_snapshot_request",
+    "open_request",
+    "request_transition",
+]
