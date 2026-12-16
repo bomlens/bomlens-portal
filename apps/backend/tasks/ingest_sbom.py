@@ -75,9 +75,12 @@ from tasks._progress import (
     reset_log_counter,
 )
 from tasks._scan_pipeline import (
+    ScanSaveDeferred,
     mark_failed,
     mark_succeeded,
     record_terminal_failure,
+    retry_deferred_save,
+    run_save_step,
     set_stage,
 )
 from tasks._trivy_input import prepare_trivy_sbom
@@ -164,8 +167,12 @@ def ingest_sbom_task(self: Any, scan_id: str) -> None:
             if scan is None:
                 log.warning("ingest_sbom_missing_scan_row")
                 return
-            if scan.status == "succeeded":
-                log.info("ingest_sbom_already_succeeded")
+            # Only a queued scan, or a running one Celery runs again (a
+            # redelivery, or the retry of a deferred save), is (re)started: a
+            # scan that ended meanwhile keeps its ending (cancelled, failed or
+            # succeeded), as in the source and container tasks.
+            if scan.status not in ("queued", "running"):
+                log.info("ingest_sbom_not_restartable", status=scan.status)
                 return
 
             project = session.get(Project, scan.project_id)
@@ -208,6 +215,10 @@ def ingest_sbom_task(self: Any, scan_id: str) -> None:
         # Catch-all for any other Trivy adapter subclass added later.
         log.error("ingest_sbom_trivy_error", error=str(exc))
         record_terminal_failure(scan_uuid, f"Trivy error: {exc}")
+    except ScanSaveDeferred as exc:
+        # The pair's judgment lock stayed busy (stage 2b, plan 4.4): the scan
+        # stays running and Celery runs this task again later.
+        retry_deferred_save(self, scan_uuid, exc)
     except SoftTimeLimitExceeded:
         # Mirrors scan_source: a timed-out ingest is terminal, not retryable.
         # Caught BEFORE the bare Exception handler so the message stays
@@ -358,13 +369,19 @@ def _run_pipeline(
     _persist_artifact(
         scan_uuid, kind="trivy_sbom_report", path=trivy_result.report_path
     )
-    with sync_session_scope() as session:
-        inserted = persist_trivy_findings(
-            session,
-            scan_uuid=scan_uuid,
-            trivy_report=trivy_result.report,
-        )
-        session.commit()
+    def save_findings() -> int:
+        with sync_session_scope() as session:
+            inserted = persist_trivy_findings(
+                session,
+                scan_uuid=scan_uuid,
+                trivy_report=trivy_result.report,
+            )
+            session.commit()
+        return inserted
+
+    # A cut-over pair whose judgment lock is busy refuses the save; it runs
+    # again from the start (stage 2b, plan 4.4).
+    inserted = run_save_step(scan_uuid, save_findings)
     log.info(
         "ingest_sbom_trivy_done",
         scan_id=str(scan_uuid),

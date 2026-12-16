@@ -41,8 +41,11 @@ module or ``tasks.scan_source`` at module top, so importing this from
 
 from __future__ import annotations
 
+import time
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
+from typing import Any, TypeVar
 
 import structlog
 from sqlalchemy import select, update
@@ -52,6 +55,8 @@ from sqlalchemy.orm import Session
 from core.db import sync_session_scope
 from models import Membership, Project, Scan, User
 from services import scan_outcome
+from services.sca_identity_link import ScanIdentityLinkBusy, acquire_pair_lock, link_after_commit
+from services.sca_portal_judgment import judge_scan_safely, wants_judgment
 from services.security_check_self_scan import record_self_scan_run
 from tasks._progress import publish_log, publish_progress
 from tasks.scan_retention import (
@@ -211,7 +216,14 @@ def claim_success(session: Session, scan: Scan) -> bool:
     cancelled after the pipeline's last status check must stay cancelled rather
     than be reported as succeeded. Nothing is written when the row is no longer
     ``running``; the session is left clean. On success the row is refreshed.
+
+    A scan of a pair the portal judges (stage 2b-09a) is judged in the same
+    transaction, under the pair's judgment lock taken before the scan row is
+    written (lock, then rows). When the lock is not free within
+    :data:`SUCCESS_JUDGMENT_LOCK_SECONDS` the success is recorded without the
+    judgment and the link task judges the scan after the commit.
     """
+    judgment_lock = _portal_judgment_lock(session, scan)
     completed_at = datetime.now(UTC)
     closed = scan_outcome.close_stage_timings(scan.scan_metadata, now=completed_at)
     changed = session.execute(
@@ -232,7 +244,124 @@ def claim_success(session: Session, scan: Scan) -> bool:
         return False
     session.refresh(scan)
     _record_security_check_run(session, scan)
+    if judgment_lock == "held":
+        judge_scan_safely(session, scan.id, trigger="success")
+    elif judgment_lock == "busy":
+        link_after_commit(session, scan.id)
     return True
+
+
+#: How long a scan's success waits for its pair's judgment lock. Short: past
+#: it the link task judges the scan, with Celery's backoff doing the waiting.
+SUCCESS_JUDGMENT_LOCK_SECONDS = 2
+
+
+def _portal_judgment_lock(session: Session, scan: Scan) -> str | None:
+    """``held`` or ``busy`` for a scan the portal judges, else ``None``.
+
+    Read before the lock, so a scan of any other pair never waits for one;
+    :func:`services.sca_portal_judgment.judge_scan` reads it again under it.
+    """
+    try:
+        if not wants_judgment(session, scan):
+            return None
+        acquire_pair_lock(
+            session,
+            scan.id,
+            defer_on_busy=False,
+            timeout_seconds=SUCCESS_JUDGMENT_LOCK_SECONDS,
+        )
+    except ScanIdentityLinkBusy:
+        log.warning("scan_success_judgment_lock_busy", scan_id=str(scan.id))
+        return "busy"
+    return "held"
+
+
+#: Attempts of a save step whose pair's judgment lock was busy, and the waits
+#: between them (plan 4.4, D2b-20). Short: about twenty seconds in all; past
+#: them the scan task is retried later by Celery (:func:`retry_deferred_save`).
+SAVE_STEP_ATTEMPTS = 3
+SAVE_STEP_BACKOFF_SECONDS: tuple[float, ...] = (5.0, 15.0)
+#: When the scan task runs again after its save step was deferred, and how
+#: many times before the scan is recorded as failed (about two hours).
+SAVE_RETRY_COUNTDOWN_SECONDS = 300
+SAVE_RETRY_MAX_RETRIES = 24
+
+_T = TypeVar("_T")
+
+
+class ScanSaveDeferred(Exception):
+    """A cut-over pair's judgment lock stayed busy through every attempt of
+    the save step. The scan task catches it and has Celery run it again."""
+
+    def __init__(self, scan_id: uuid.UUID) -> None:
+        super().__init__(f"the judgment lock stayed busy while scan {scan_id} saved its findings")
+        self.scan_id = scan_id
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return (type(self), (self.scan_id,))
+
+
+def run_save_step(scan_uuid: uuid.UUID, step: Callable[[], _T]) -> _T:
+    """Run a scan's save step, again from the start while the judgment lock
+    of a cut-over pair is busy (:class:`ScanIdentityLinkBusy`).
+
+    ``step`` opens, writes and commits its own transaction, so a refused
+    attempt leaves nothing behind and the next one saves the whole report
+    again (the reconciler makes that idempotent). After the last attempt
+    :class:`ScanSaveDeferred` is raised: the scan does not fail, its task is
+    retried later (:func:`retry_deferred_save`).
+    """
+    for attempt in range(1, SAVE_STEP_ATTEMPTS + 1):
+        started = time.monotonic()
+        try:
+            return step()
+        except ScanIdentityLinkBusy as exc:
+            elapsed = round(time.monotonic() - started, 2)
+            if attempt == SAVE_STEP_ATTEMPTS:
+                log.warning(
+                    "scan_save_step_deferred",
+                    scan_id=str(scan_uuid),
+                    attempt=attempt,
+                    attempt_seconds=elapsed,
+                )
+                raise ScanSaveDeferred(scan_uuid) from exc
+            wait = SAVE_STEP_BACKOFF_SECONDS[min(attempt, len(SAVE_STEP_BACKOFF_SECONDS)) - 1]
+            log.warning(
+                "scan_save_step_lock_busy_retry",
+                scan_id=str(scan_uuid),
+                attempt=attempt,
+                attempt_seconds=elapsed,
+                wait_seconds=wait,
+            )
+            time.sleep(wait)
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
+def retry_deferred_save(task: Any, scan_uuid: uuid.UUID, exc: ScanSaveDeferred) -> None:
+    """Have Celery run the scan task again later; the scan stays ``running``.
+
+    A task that ran out of retries records the scan as failed instead. Called
+    from the scan tasks' ``except ScanSaveDeferred``: ``task.retry`` raises,
+    so the caller's ``finally`` still cleans the workspace and the next run
+    starts over (a redelivered scan does the same).
+    """
+    retries = int(getattr(task.request, "retries", 0) or 0)
+    if retries >= SAVE_RETRY_MAX_RETRIES:
+        log.error("scan_save_step_gave_up", scan_id=str(scan_uuid), retries=retries)
+        record_terminal_failure(
+            scan_uuid, "the scan's findings could not be saved: the project stayed busy"
+        )
+        return
+    log.warning(
+        "scan_save_step_retry_later",
+        scan_id=str(scan_uuid),
+        retries=retries,
+        countdown_seconds=SAVE_RETRY_COUNTDOWN_SECONDS,
+    )
+    raise task.retry(
+        exc=exc, countdown=SAVE_RETRY_COUNTDOWN_SECONDS, max_retries=SAVE_RETRY_MAX_RETRIES
+    )
 
 
 def _record_security_check_run(session: Session, scan: Scan) -> None:
@@ -341,10 +470,13 @@ def record_stage_outcome(scan_uuid: uuid.UUID, stage: str, reason: str = "failed
 
 
 __all__ = [
+    "ScanSaveDeferred",
     "claim_success",
     "mark_failed",
     "record_stage_outcome",
     "mark_succeeded",
+    "retry_deferred_save",
+    "run_save_step",
     "record_terminal_failure",
     "set_stage",
 ]

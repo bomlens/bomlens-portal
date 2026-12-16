@@ -533,6 +533,15 @@ def _after_commit(session: Session, scan_uuid: uuid.UUID) -> None:
     event.listen(session, "after_commit", send, once=True)
 
 
+def link_after_commit(session: Session, scan_uuid: uuid.UUID) -> None:
+    """Send the link task for ``scan_uuid`` once this transaction commits.
+
+    Also how a scan's success hands its judgment (unit 2b-09a) to the task
+    when the pair's judgment lock was busy: the task links what is left and
+    judges the succeeded scan under the lock."""
+    _after_commit(session, scan_uuid)
+
+
 @dataclass(frozen=True)
 class PairLock:
     """The pair's judgment lock as a save holds it, or the decision to defer."""
@@ -704,6 +713,7 @@ __all__ = [
     "acquire_pair_lock",
     "identities_of",
     "identity_purl",
+    "link_after_commit",
     "link_scan_findings",
     "portal_identity",
     "reported_purl",

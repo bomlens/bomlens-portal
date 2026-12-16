@@ -176,10 +176,13 @@ from tasks._progress import (
     reset_log_counter,
 )
 from tasks._scan_pipeline import (
+    ScanSaveDeferred,
     mark_failed,
     mark_succeeded,
     record_stage_outcome,
     record_terminal_failure,
+    retry_deferred_save,
+    run_save_step,
     set_stage,
 )
 from tasks._trivy_input import prepare_trivy_sbom
@@ -378,6 +381,10 @@ def _run_source_task(self: Any, scan_id: str, *, engine: str) -> None:
         # to send outside BomLens Portal as it is.
         log.error("scan_source_engine_failed", engine="bomlens", error=str(exc)[:300])
         _record_terminal_failure(scan_uuid, f"scan engine: {exc}")
+    except ScanSaveDeferred as exc:
+        # The pair's judgment lock stayed busy (stage 2b, plan 4.4): the scan
+        # stays running and Celery runs this task again later.
+        retry_deferred_save(self, scan_uuid, exc)
     except SoftTimeLimitExceeded:
         # PR-A1: the scan exceeded SCAN_SOFT_TIME_LIMIT_SECONDS. Celery raised
         # this inside the worker thread; we mark the scan failed with a clear
@@ -818,13 +825,17 @@ def _run_pipeline(
     # diff what Trivy actually consumed against what we matched. Same pattern
     # as the ``scancode_result`` artifact above.
     _persist_artifact(scan_uuid, kind="trivy_sbom_report", path=trivy_result.report_path)
-    with sync_session_scope() as session:
-        inserted = persist_trivy_findings(
-            session,
-            scan_uuid=scan_uuid,
-            trivy_report=trivy_result.report,
-        )
-        session.commit()
+    def save_findings() -> int:
+        with sync_session_scope() as session:
+            inserted = persist_trivy_findings(
+                session,
+                scan_uuid=scan_uuid,
+                trivy_report=trivy_result.report,
+            )
+            session.commit()
+        return inserted
+
+    inserted = run_save_step(scan_uuid, save_findings)
     log.info(
         "trivy_stage_done",
         scan_id=str(scan_uuid),

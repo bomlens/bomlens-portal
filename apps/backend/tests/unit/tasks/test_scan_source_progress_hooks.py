@@ -92,6 +92,9 @@ def patch_session(monkeypatch: pytest.MonkeyPatch) -> Any:
     # The fake session cannot hold the security check record; it has its own
     # tests against Postgres (test_security_check_self_scan).
     monkeypatch.setattr("tasks._scan_pipeline._record_security_check_run", lambda *_: None)
+    # Nor the portal judgment of a success (stage 2b-09a), tested on Postgres
+    # in test_sca_portal_judgment_db.
+    monkeypatch.setattr("tasks._scan_pipeline._portal_judgment_lock", lambda *_: None)
     return scan
 
 

@@ -53,6 +53,11 @@
       "unit": "2b-04"
     },
     {
+      "module": "services/sca_portal_judgment.py",
+      "reason": "The portal's own scan judgment of a cut-over self_scan pair: its lifecycle goes through security_finding_ingest.write_finding_transitions; it writes verdict_status only to clear a person's fixed that a baseline scan sees again (R10).",
+      "unit": "2b-09a"
+    },
+    {
       "module": "services/security_check_ingest_service.py",
       "reason": "SARIF upsert: the set_ of the conflict update and the id map are dict comprehensions over observation column names and fingerprints, which the scan cannot resolve (DYNAMIC); no status column is among them.",
       "unit": "2b-04"

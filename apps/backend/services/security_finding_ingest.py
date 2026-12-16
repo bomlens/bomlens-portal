@@ -82,6 +82,12 @@ BATCH_SIZE = 1000
 
 SECRET_CHECK_TYPE = "secret_detection"  # noqa: S105 - a gate name
 
+#: The ``tool_family`` of the portal's own verdict units
+#: (``services.sca_portal_judgment.TOOL_FAMILY``, which imports this module).
+#: Upper case on purpose: :func:`integrations.sarif.targets.normalize_tool_family`
+#: lower-cases every upload's family, so no upload can land in these units.
+PORTAL_TOOL_FAMILY = "BomLens Portal"
+
 #: ``request_id`` of the audit rows written here.
 AUDIT_REQUEST_ID = "security_finding_judgment"
 
@@ -379,6 +385,9 @@ def _seen_in_other_active_units(
                 unit.check_type == run.check_type,
                 unit.id != unit_id,
                 unit.retired_at.is_(None),
+                # A unit of the portal's own scans (stage 2b-09a) is judged
+                # by its own path; it never holds an upload's resolution.
+                unit.tool_family.is_distinct_from(PORTAL_TOOL_FAMILY),
                 target.state.in_((judgment.STATE_PRESENT, judgment.STATE_HELD)),
             )
             .distinct()

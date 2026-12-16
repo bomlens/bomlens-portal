@@ -71,7 +71,7 @@ from models import Scan
 from services import sbom_component_walk, scan_outcome
 from services.purl_build import purl_without_qualifiers
 from services.vulnerability_matching import persist_trivy_findings
-from tasks._scan_pipeline import record_stage_outcome
+from tasks._scan_pipeline import record_stage_outcome, run_save_step
 from tasks.scan_container import extract_os_metadata
 from tasks.scan_source import (
     _persist_artifact,
@@ -581,16 +581,25 @@ def apply_bomlens_result(
     trivy_report = trivy.document
     trivy_path = _keep_verified(keep_dir, trivy)
     _persist_artifact(scan_uuid, kind="trivy_sbom_report", path=trivy_path, sha256=trivy.sha256)
-    with sync_session_scope() as session:
-        inserted = persist_trivy_findings(session, scan_uuid=scan_uuid, trivy_report=trivy_report)
-        os_meta = extract_os_metadata(trivy_report)
-        if os_meta is not None:
-            scan = session.get(Scan, scan_uuid)
-            if scan is not None:
-                merged = dict(scan.scan_metadata or {})
-                merged["os"] = os_meta
-                scan.scan_metadata = merged
-        session.commit()
+
+    def save_findings() -> int:
+        with sync_session_scope() as session:
+            inserted = persist_trivy_findings(
+                session, scan_uuid=scan_uuid, trivy_report=trivy_report
+            )
+            os_meta = extract_os_metadata(trivy_report)
+            if os_meta is not None:
+                scan = session.get(Scan, scan_uuid)
+                if scan is not None:
+                    merged = dict(scan.scan_metadata or {})
+                    merged["os"] = os_meta
+                    scan.scan_metadata = merged
+            session.commit()
+        return inserted
+
+    # A cut-over pair whose judgment lock is busy refuses the save; it runs
+    # again from the start (stage 2b, plan 4.4).
+    inserted = run_save_step(scan_uuid, save_findings)
     log.info("bomlens_findings_persisted", stage="persist", findings_persisted=inserted)
     return AppliedBomLensResult(
         result=result,
