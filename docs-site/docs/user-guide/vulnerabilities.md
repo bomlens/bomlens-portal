@@ -138,6 +138,13 @@ what it is about in `subject_kind`. Today that is always `sca_finding`; the
 other kinds belong to the security check findings workflow, which is not
 switched on yet.
 
+Asking for an approval and deciding one wait while a scan of the same project
+and kind is being saved, up to 10 seconds, like a direct status change. If the
+save takes longer, the request answers `503` with a `Retry-After` header and
+nothing is recorded; retry after that many seconds. The approver needs the
+team administrator role on the finding's own project group, or on a group
+above it; the same role held in another group does not count.
+
 ## The findings table
 
 Columns:
