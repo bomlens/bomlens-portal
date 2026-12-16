@@ -1226,6 +1226,13 @@ class VulnerabilityFinding(Base):
             "security_finding_id",
             postgresql_where=text("security_finding_id IS NOT NULL"),
         ),
+        # Migration 0111: the rows not linked yet, which the SCA verdict
+        # cutover's pair state asks about at every metrics scrape.
+        Index(
+            "ix_vuln_findings_unlinked",
+            "scan_id",
+            postgresql_where=text("security_finding_id IS NULL"),
+        ),
         # ER28a. Partial like the reachable index below and like
         # ``ix_obligation_fulfilments_assignee``: most findings are unassigned,
         # so indexing only the assigned ones keeps the structure small while

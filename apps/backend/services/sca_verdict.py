@@ -35,7 +35,8 @@ The read mode is a required argument (:data:`VERDICT_READ_MODES`):
   (:func:`services.baseline_scan.baseline_scan_condition`). A person who
   fixed the package on the default branch has said nothing about a pull
   request or release branch that still has the old version, so its gate and
-  exports keep the finding open there, as a version bump does.
+  exports keep the finding open there, as a version bump does. Its
+  ``analysis_state`` and ``analysis_justification`` read NULL there.
 * ``current``: the lifecycle ``status`` of the identity row, automatic
   resolution included; for a row outside the workflow (status NULL, a
   pull-request-only finding) the person's verdict, else ``new``.
@@ -298,6 +299,10 @@ def scan_gate(scan_kind: Any) -> ColumnElement[Any]:
     )
 
 
+#: The analysis columns that explain a person's ``fixed``.
+_FIXED_ANALYSIS = frozenset({"analysis_state", "analysis_justification"})
+
+
 def verdict_select(mode: ReadMode) -> Select[Any]:
     """The statement behind :func:`verdict_view`, for a caller that wants to
     add its own ``WHERE`` before making it a subquery."""
@@ -305,10 +310,12 @@ def verdict_select(mode: ReadMode) -> Select[Any]:
     gate = scan_gate(Scan.kind)
     cut: ColumnElement[bool] = J.sca_verdict_cutover_at.is_not(None)
 
-    def pick(name: str) -> ColumnElement[Any]:
-        return case((cut, getattr(F, FINDING_COLUMN_OF[name])), else_=getattr(VF, name))
-
     new = _new_status()
+    #: A person's ``fixed`` read as ``new`` on a scan that is not a baseline
+    #: scan (module docstring): its analysis is the reason for ``fixed`` and
+    #: does not go out with ``new`` (an export would state a fix beside an
+    #: open finding), so it reads NULL there too.
+    overridden: ColumnElement[bool] | None = None
     if mode == VERDICT_READ_SCAN_PINNED:
         baseline = baseline_scan_condition(
             kind=Scan.kind,
@@ -316,8 +323,17 @@ def verdict_select(mode: ReadMode) -> Select[Any]:
             scan_ref=Scan.ref,
             default_branch=Project.default_branch,
         )
+        overridden = and_(F.verdict_status == RESOLVED_STATUS, not_(baseline))
+
+    def pick(name: str) -> ColumnElement[Any]:
+        on_identity: ColumnElement[Any] = getattr(F, FINDING_COLUMN_OF[name])
+        if overridden is not None and name in _FIXED_ANALYSIS:
+            on_identity = case((overridden, null()), else_=on_identity)
+        return case((cut, on_identity), else_=getattr(VF, name))
+
+    if overridden is not None:
         on_finding: ColumnElement[Any] = case(
-            (and_(F.verdict_status == RESOLVED_STATUS, not_(baseline)), new),
+            (overridden, new),
             else_=func.coalesce(F.verdict_status, new),
         )
         resolved_at: ColumnElement[Any] = cast(null(), DateTime(timezone=True))

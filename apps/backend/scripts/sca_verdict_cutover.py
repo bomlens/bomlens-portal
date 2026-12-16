@@ -15,11 +15,21 @@ changes nothing: it prints the pairs not moved yet and why, and exits 1 while
 any is left. ``--project`` (repeatable) narrows any of the three to projects.
 
     docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run
-    docker-compose exec backend python -m scripts.sca_verdict_cutover
     docker-compose exec backend python -m scripts.sca_verdict_cutover --check
+    docker-compose exec backend python -m scripts.sca_verdict_cutover --force
+
+A run that moves anything needs ``--force`` until unit 2b-10c lands: the
+first resolution of a cut-over pair (``initial_calc``) is not written by the
+cutover yet, so a pair moved now has no resolution until its next baseline
+scan. ``--dry-run`` and ``--check`` need nothing.
 
 Exit codes: 0 when nothing is left (``--check``, a run) or the preview ran
-(``--dry-run``); 1 when a pair is left or a pair failed; 2 on a usage error.
+(``--dry-run``); 1 when a pair is left or a pair failed; 2 on a usage error,
+and for a run without ``--force``. ``--check`` exits 1 for as long as any
+pair is left, a pair with no default branch scan (``no_baseline_scan``)
+included, which only setting the default branch ends: automation that waits
+for the cutover should read the ``pairs_left_<reason>`` lines, not the exit
+code alone.
 """
 
 from __future__ import annotations
@@ -61,13 +71,28 @@ def _print_left(project_ids: Sequence[uuid.UUID] | None) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m scripts.sca_verdict_cutover")
+    parser = argparse.ArgumentParser(
+        prog="python -m scripts.sca_verdict_cutover",
+        description=(
+            "Move SCA and container verdicts to the finding layer. --check exits 1 while "
+            "any pair is left, no_baseline_scan pairs included; automation should read "
+            "the pairs_left_<reason> lines."
+        ),
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--check", action="store_true", help="report the pairs left and change nothing"
     )
     mode.add_argument(
         "--dry-run", action="store_true", help="show what a run would move and change nothing"
+    )
+    # Unit 2b-10c (the first resolution of a cut-over pair) removes this:
+    # until it lands a moved pair has no resolution until its next baseline
+    # scan, so moving is an explicit choice.
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="needed to move anything until the first resolution (unit 2b-10c) ships",
     )
     parser.add_argument(
         "--project",
@@ -80,6 +105,11 @@ def main(argv: list[str] | None = None) -> int:
     project_ids: list[uuid.UUID] | None = args.project
     if args.check:
         return _print_left(project_ids)
+    if not args.dry_run and not args.force:
+        parser.error(
+            "moving verdicts needs --force until the first resolution of a cut-over "
+            "pair (unit 2b-10c) ships; --dry-run and --check need nothing"
+        )
     summary = run_cutover(project_ids=project_ids, dry_run=args.dry_run)
     _print_summary(summary)
     if args.dry_run:

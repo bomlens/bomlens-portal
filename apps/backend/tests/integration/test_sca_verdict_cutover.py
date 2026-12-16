@@ -76,6 +76,7 @@ T1 = datetime(2026, 10, 1, 8, tzinfo=UTC)
 T2 = datetime(2026, 11, 1, 8, tzinfo=UTC)
 T3 = datetime(2026, 12, 1, 8, tzinfo=UTC)
 ASSIGNEE_TICKET = "https://tracker.example.com/browse/SEC-1"
+CHECK_ERROR = "HTTP 401 from https://bob:s3cret@tracker.example.com/rest/api/2/issue/SEC-1"
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -235,6 +236,7 @@ def test_the_rules_row_by_row(world: World) -> None:
         ticket_status="Open",
         ticket_resolved=False,
         ticket_checked_at=T2,
+        ticket_check_error=CHECK_ERROR,
     )
     # lo2: only the identity row holds an assignment: kept.
     world.set_finding(two.fid(lo[2]), assignee_user_id=world.stranger.id, ticket_key="SEC-2")
@@ -291,6 +293,8 @@ def test_the_rules_row_by_row(world: World) -> None:
         "Open",
     )
     assert r[lo[1]].ticket_resolved is False and r[lo[1]].ticket_checked_at == T2
+    # The column keeps what the tracker said; the audit row never the credential.
+    assert r[lo[1]].ticket_check_error == CHECK_ERROR
     assert (r[lo[2]].assignee_user_id, r[lo[2]].ticket_key) == (world.stranger.id, "SEC-2")
     assert r[lo[3]].assignee_user_id == world.member.id
 
@@ -313,6 +317,14 @@ def test_the_rules_row_by_row(world: World) -> None:
     a1 = audits[str(two.fid(a[1]))]
     assert a1["verdict_status"] == "exploitable" and a1["previous_verdict_status"] is None
     assert [loser["status"] for loser in a1["conflict"]["losers"]] == ["analyzing"]
+    # A verdict with no analysed time outranks a later analysed one (the
+    # inheritance's order, kept), and the loser is on record (N2).
+    a2 = audits[str(two.fid(a[2]))]
+    assert a2["verdict_status"] == "false_positive"
+    assert [
+        (x["status"], datetime.fromisoformat(x["analyzed_at"]))
+        for x in a2["conflict"]["losers"]
+    ] == [("not_affected", T3)]
     assert audits[str(two.fid(a[4]))]["verdict_status"] == "fixed"
     assert audits[str(two.fid(a[6]))]["status"] == "not_affected"
     assert "verdict_status" not in audits[str(two.fid(lo[3]))]
@@ -320,8 +332,16 @@ def test_the_rules_row_by_row(world: World) -> None:
         world.stranger.id
     )
     assert str(two.fid(a[5])) in audits and "status" not in audits[str(two.fid(a[5]))]
+    lo1 = audits[str(two.fid(lo[1]))]["ownership"]
+    assert lo1["ticket_check_error"] == (
+        "HTTP 401 from https://***@tracker.example.com/rest/api/2/issue/SEC-1"
+    )
+    assert "s3cret" not in str(audits)
+    # Every row of the cutover is a system action; the summary says who ran it.
+    assert all(d.get("system_action") is True for d in audits.values())
     (summary,) = summary_audits(world)
     diff = summary.diff or {}
+    assert diff["system_action"] is True and diff["invoked_by"] == "script"
     assert diff["event"] == "pair_cut_over"
     assert diff["verdicts_transferred"] == outcome.verdicts_transferred
     assert diff["conflicts"] == 3
@@ -572,7 +592,12 @@ def test_the_script_moves_checks_and_previews(
     assert main(["--dry-run", "--project", project]) == 0
     assert "verdicts_transferred: 1" in capsys.readouterr().out
     assert cutover_at(world) is None
-    assert main(["--project", project]) == 0
+    # Moving needs --force until 2b-10c ships.
+    with pytest.raises(SystemExit) as refused:
+        main(["--project", project])
+    assert refused.value.code == 2 and "2b-10c" in capsys.readouterr().err
+    assert cutover_at(world) is None
+    assert main(["--force", "--project", project]) == 0
     assert "pairs_cut_over: 1" in capsys.readouterr().out
     # Committed: read on another connection.
     assert cutover_at(world) is not None
@@ -588,7 +613,7 @@ def test_the_script_check_reports_a_pair_without_a_baseline_scan(
 
     world.persist(world.scan(ref="feature/x"))
     project = str(world.project.id)
-    assert main(["--project", project]) == 1
+    assert main(["--force", "--project", project]) == 1
     out = capsys.readouterr().out
     assert "pairs_left_no_baseline_scan: 1" in out and "reason=no_baseline_scan" in out
     with pytest.raises(SystemExit) as usage:
@@ -1070,3 +1095,253 @@ def test_a_pair_under_package_rule_1_is_recomputed_first(world: World) -> None:
     assert outcome.verdicts_transferred == 1
     world.s.expire_all()
     assert not backfill.pair_pending(world.s, world.project.id, "sca")
+
+
+# ---------------------------------------------------------------------------
+# Security review of 2b-10a
+# ---------------------------------------------------------------------------
+
+
+def test_the_time_budget_is_checked_between_the_scans_it_links(world: World) -> None:
+    """N1: the budget is checked before each scan the cutover links, so a
+    pair with many unlinked scans stops at the scan that ran over."""
+    for _ in range(3):
+        scan = world.scan(ref=None)
+        world.persist(scan)
+        world.s.execute(sa.update(VF).where(VF.scan_id == scan).values(security_finding_id=None))
+    world.s.commit()
+    ticks = iter(range(10_000))
+    # 0 start, 1 before the recompute, 2 after it, 3 and 4 before scans 1, 2.
+    outcome = run(world, budget_seconds=3.5, clock=lambda: float(next(ticks)))
+    assert (outcome.outcome, outcome.reason) == ("skipped", "time_budget")
+    assert outcome.scans_linked == 1
+
+
+def test_the_time_budget_is_checked_before_the_recompute(world: World) -> None:
+    world.persist(world.scan(ref=None))
+    world.s.execute(
+        sa.update(F).where(F.project_id == world.project.id).values(fingerprint_version=1)
+    )
+    world.s.commit()
+    ticks = iter(range(10_000))
+    outcome = run(world, budget_seconds=0.5, clock=lambda: float(next(ticks)))
+    assert (outcome.reason, outcome.recomputed) == ("time_budget", False)
+
+
+def test_every_lock_after_the_judgment_lock_is_bounded(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """N1: a row another transaction holds (here the project row, which the
+    cutover reads FOR SHARE) leaves the pair busy instead of hanging."""
+    world.persist(world.scan(ref=None))
+    monkeypatch.setattr(cutover, "ROW_LOCK_TIMEOUT_SECONDS", 1)
+    with sync_session_scope() as holder:
+        holder.execute(select(Project.id).where(Project.id == world.project.id).with_for_update())
+        import time
+
+        started = time.monotonic()
+        with pytest.raises(cutover.CutoverBusy):
+            run(world)
+        assert time.monotonic() - started < 10
+        holder.rollback()
+    assert run(world).outcome == "cut_over"
+
+
+def test_a_dry_run_waits_for_a_row_lock_as_briefly_as_for_the_pair_lock(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """N6: a preview gives up on a held row after LOCK_TIMEOUT_SECONDS, not
+    after the run's longer row wait (raised here so the two differ)."""
+    import time
+
+    world.persist(world.scan(ref=None))
+    monkeypatch.setattr(cutover, "ROW_LOCK_TIMEOUT_SECONDS", 30)
+    with sync_session_scope() as holder:
+        holder.execute(select(Project.id).where(Project.id == world.project.id).with_for_update())
+        started = time.monotonic()
+        with pytest.raises(cutover.CutoverBusy):
+            run(world, dry_run=True)
+        assert time.monotonic() - started < cutover.LOCK_TIMEOUT_SECONDS + 5
+        holder.rollback()
+    assert cutover_at(world) is None
+
+
+def test_the_exception_rows_a_cutover_causes_are_system_actions(world: World) -> None:
+    """N5: apply_exceptions runs inside the cutover; the rows it writes are
+    the cutover's and carry system_action."""
+    from models import FindingException
+
+    scan = world.scan(ref=None)
+    rows = world.persist(scan)
+    fid = world.s.execute(
+        select(VF.security_finding_id).where(VF.id == rows[keys_of(rows, AXIOS)[0]])
+    ).scalar_one()
+    stale = FindingException(
+        scope_kind="finding",
+        project_id=world.project.id,
+        check_type="sca",
+        security_finding_id=fid,
+        justification="Recorded exception past its last day, for this test.",
+        decision_kind="accept",
+        requested_by_user_id=world.member.id,
+        approver_user_id=world.stranger.id,
+        status="approved",
+        requested_at=datetime.now(tz=UTC) - timedelta(days=20),
+        approved_at=datetime.now(tz=UTC) - timedelta(days=10),
+        expires_on=datetime.now(tz=UTC).date() - timedelta(days=1),
+    )
+    world.s.add(stale)
+    world.s.commit()
+    world.set_finding(fid, active_exception_id=stale.id)
+    assert run(world).outcome == "cut_over"
+    assert finding(world, fid).active_exception_id is None
+    world.s.expire_all()
+    caused = (
+        world.s.execute(
+            select(AuditLog).where(
+                AuditLog.target_id == str(fid),
+                AuditLog.diff["cause"].astext == cutover.AUDIT_REASON,
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert caused and all((row.diff or {}).get("system_action") is True for row in caused)
+
+
+def test_a_save_that_gives_up_while_a_cutover_runs_retries_instead_of_deferring(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S2: the save's wait (1 s here) is shorter than the cutover. Without
+    the cutover lock the save would defer its link and commit unlinked rows
+    next to a pair cut over a moment later; it raises ScanIdentityLinkBusy
+    (the save step is retried) and commits nothing."""
+    from services import security_check_ingest_service
+    from services.sca_identity_link import ScanIdentityLinkBusy
+    from services.vulnerability_matching import persist_trivy_findings
+    from tasks import sca_identity_link as link_task
+
+    monkeypatch.setattr(link_task, "enqueue_link", lambda scan_id: None)
+    monkeypatch.setattr(
+        security_check_ingest_service, "security_check_ingest_lock_timeout_seconds", lambda: 1
+    )
+    world.persist(world.scan(ref=None, created_at=datetime.now(tz=UTC) - timedelta(days=1)))
+    second = world.scan(ref=None)
+    world.persist(second)
+    world.s.execute(sa.delete(VF).where(VF.scan_id == second))
+    world.s.commit()
+
+    locked = threading.Event()
+    go = threading.Event()
+    real = cutover._link_unlinked
+
+    def held(*args: Any, **kwargs: Any) -> None:
+        locked.set()
+        assert go.wait(30)
+        real(*args, **kwargs)
+
+    monkeypatch.setattr(cutover, "_link_unlinked", held)
+    bind = world.s.get_bind()
+    outcomes: list[Any] = []
+    errors: list[BaseException] = []
+
+    def do_cutover() -> None:
+        outcomes.append(run(world))
+
+    mover = threading.Thread(target=do_cutover)
+    mover.start()
+    assert locked.wait(30)
+    with Session(bind=bind) as other:
+        try:
+            persist_trivy_findings(other, scan_uuid=second, trivy_report=world.report)
+            other.commit()
+        except BaseException as exc:  # noqa: BLE001 - asserted below
+            errors.append(exc)
+            other.rollback()
+    go.set()
+    mover.join(60)
+    assert outcomes[0].outcome == "cut_over"
+    assert [type(e) for e in errors] == [ScanIdentityLinkBusy]
+    world.s.expire_all()
+    assert (
+        world.s.execute(
+            select(func.count()).select_from(VF).where(VF.scan_id == second)
+        ).scalar_one()
+        == 0
+    )
+
+
+def test_a_save_that_gives_up_on_another_holder_still_defers(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The cutover lock is asked only to tell a cutover from any other
+    holder: a save behind an upload of the pair defers its link as before."""
+    from services import security_check_ingest_service
+    from services.vulnerability_matching import persist_trivy_findings
+    from tasks import sca_identity_link as link_task
+
+    monkeypatch.setattr(link_task, "enqueue_link", lambda scan_id: None)
+    monkeypatch.setattr(
+        security_check_ingest_service, "security_check_ingest_lock_timeout_seconds", lambda: 1
+    )
+    scan = world.scan(ref=None)
+    world.persist(scan)
+    world.s.execute(sa.delete(VF).where(VF.scan_id == scan))
+    world.s.commit()
+    with sync_session_scope() as holder:
+        acquire_judgment_lock(holder, world.project.id, "sca")
+        with Session(bind=world.s.get_bind()) as other:
+            persist_trivy_findings(other, scan_uuid=scan, trivy_report=world.report)
+            other.commit()
+        holder.rollback()
+    world.s.expire_all()
+    saved = world.s.execute(select(VF.security_finding_id).where(VF.scan_id == scan)).all()
+    assert saved and all(row[0] is None for row in saved)
+
+
+async def test_a_vex_export_of_a_pull_request_scan_drops_the_fixed_justification(
+    world: World, session: AsyncSession
+) -> None:
+    """N7: a person's fixed reads new on a scan that is not a baseline scan;
+    its justification is the reason for fixed and is not exported beside
+    new."""
+    from services import vex_export
+
+    two = Two(world)
+    key = two.axios[0]
+    reason = "Upgraded on the default branch."
+    for rows in (two.base_rows, two.pr_rows):
+        decide(world, rows[key], "fixed", T1, analysis_justification=reason)
+    assert run(world).outcome == "cut_over"
+    base = {r["finding_id"]: r for r in await vex_export._load_findings(session, scan_id=two.base)}
+    pr = {r["finding_id"]: r for r in await vex_export._load_findings(session, scan_id=two.pr)}
+    assert (base[two.base_rows[key]]["status"], base[two.base_rows[key]]["justification"]) == (
+        "fixed",
+        reason,
+    )
+    assert (pr[two.pr_rows[key]]["status"], pr[two.pr_rows[key]]["justification"]) == (
+        "new",
+        None,
+    )
+
+
+def test_the_unlinked_question_uses_its_partial_index(world: World) -> None:
+    """S1: the pair state's "any unlinked row" probe reads
+    ``ix_vuln_findings_unlinked``, not every snapshot row of the pair."""
+    scan_id = world.scan(ref=None)
+    _large_scan(world, scan_id)
+    world.s.execute(sa.text("ANALYZE vulnerability_findings"))
+    statement = cutover.pair_states_select(states_enabled=True, project_ids=[world.project.id])
+    # Bound, not rendered literally: a NULL rendered as a literal would let
+    # the planner fold away the branches it compares.
+    compiled = statement.compile(
+        bind=world.s.get_bind(), compile_kwargs={"render_postcompile": True}
+    )
+    plan = "\n".join(
+        row[0]
+        for row in world.s.connection().exec_driver_sql(
+            "EXPLAIN " + str(compiled), compiled.params
+        )
+    )
+    world.s.rollback()
+    assert "ix_vuln_findings_unlinked" in plan, plan

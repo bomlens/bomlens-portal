@@ -50,7 +50,9 @@ deadlock):
   Nothing reads the link of such a pair yet (an unlinked row reads as
   ``new``);
 * a cut-over pair must not commit unlinked rows (plan 4.3, L3), so
-  :class:`ScanIdentityLinkBusy` is raised and the save rolls back.
+  :class:`ScanIdentityLinkBusy` is raised and the save rolls back;
+* so is a pair whose cutover is running (its cutover lock is taken), which
+  will be cut over the moment it commits.
 
 Tenant safety: every read is scoped to the scan's project, the upsert writes
 the scan's project and gate, and the link statement names the scan. The
@@ -76,6 +78,7 @@ from sqlalchemy import (
     literal_column,
     or_,
     select,
+    text,
     update,
 )
 from sqlalchemy import values as sql_values
@@ -554,6 +557,26 @@ class PairLock:
     status: Literal["held", "deferred"]
 
 
+#: The "cutover in progress" lock of a pair: the cutover
+#: (:mod:`services.sca_verdict_cutover`) holds it exclusively for its whole
+#: transaction, after the judgment lock; a save whose wait for the judgment
+#: lock ran out asks for it shared without waiting (:func:`acquire_pair_lock`).
+_CUTOVER_LOCK_SQL = text("SELECT pg_advisory_xact_lock(:class_id, hashtext(:key))")
+_CUTOVER_TRY_SHARED_SQL = text("SELECT pg_try_advisory_xact_lock_shared(:class_id, hashtext(:key))")
+
+
+def cutover_lock_params(project_id: uuid.UUID, check_type: str) -> dict[str, object]:
+    """The pair's cutover lock: the judgment lock's class, its own key."""
+    params = _judgment_lock_params(project_id, check_type)
+    return {**params, "key": f"{params['key']}:cutover"}
+
+
+def acquire_cutover_lock(session: Session, project_id: uuid.UUID, check_type: str) -> None:
+    """Take the pair's cutover lock until the transaction ends (the caller
+    holds the judgment lock and has set its ``lock_timeout``)."""
+    session.execute(_CUTOVER_LOCK_SQL, cutover_lock_params(project_id, check_type))
+
+
 def acquire_pair_lock(
     session: Session,
     scan_uuid: uuid.UUID,
@@ -603,6 +626,17 @@ def acquire_pair_lock(
         savepoint.rollback()
         if not _is_busy(exc):
             raise
+        # A cutover of the pair holds its "cutover in progress" lock for as
+        # long as it runs: the lock that timed out may be the cutover's, and
+        # a save that deferred now would commit carried, unlinked rows next
+        # to a pair that is cut over the moment the cutover commits. Taken
+        # shared here (and kept to the end of this transaction, so no cutover
+        # of the pair starts under this save), it says whether one runs; it
+        # is asked before the cutover state is read, so a cutover that
+        # committed in between is seen as cut over.
+        cutover_running = not session.execute(
+            _CUTOVER_TRY_SHARED_SQL, cutover_lock_params(project_id, check_type)
+        ).scalar()
         cut_over = bool(
             session.execute(select(cut_over_condition(project_id, check_type))).scalar()
         )
@@ -612,9 +646,10 @@ def acquire_pair_lock(
             project_id=str(project_id),
             check_type=check_type,
             cut_over=cut_over,
-            deferred=defer_on_busy and not cut_over,
+            cutover_running=cutover_running,
+            deferred=defer_on_busy and not cut_over and not cutover_running,
         )
-        if cut_over or not defer_on_busy:
+        if cut_over or cutover_running or not defer_on_busy:
             raise ScanIdentityLinkBusy(scan_uuid, project_id, check_type) from exc
         _after_commit(session, scan_uuid)
         return PairLock(scan_uuid, project_id, check_type, "deferred")
@@ -710,7 +745,9 @@ __all__ = [
     "PairLock",
     "PortalIdentity",
     "ScanIdentityLinkBusy",
+    "acquire_cutover_lock",
     "acquire_pair_lock",
+    "cutover_lock_params",
     "identities_of",
     "identity_purl",
     "link_after_commit",

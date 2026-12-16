@@ -80,6 +80,15 @@ CASES: list[Case] = [
     ("source", {"ref": ["main"]}, "main", None),
     ("source", {"ref": {"name": "main"}}, "main", None),
     ("source", {"ref": True}, "main", None),
+    # Only ASCII whitespace is trimmed, in both forms: a no-break space
+    # (U+00A0) or an em space (U+2003) is part of the value.
+    ("source", {"ref": "\u00a0main"}, "main", None),
+    ("source", {"ref": "main\u2003"}, "main", None),
+    ("source", {"ref": "\tmain\n"}, "main", None),
+    ("source", {"ref": "master"}, "master", "\u00a0master"),
+    ("source", {"ref": "master"}, "master", "master\u2003"),
+    ("source", {"source_type": "\u00a0git"}, None, None),
+    ("source", {"source_type": "git\u2003"}, None, None),
     # Other keys do not matter.
     ("source", {"release": "1.0", "seeded": True}, None, None),
     ("sbom", {"release": "1.0", "ref": "main"}, "main", None),

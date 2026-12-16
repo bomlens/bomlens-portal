@@ -50,17 +50,21 @@ from sqlalchemy.sql.elements import ColumnElement
 #: Scan kinds whose content the worker fetches from git.
 _GIT_SOURCE_KINDS = frozenset({"source"})
 _HEADS = "refs/heads/"
+#: The whitespace both forms trim around a ref, a source type and a default
+#: branch: ASCII only, as ``btrim`` with this set does in SQL. A no-break or
+#: em space is part of the value in both (security review of 2b-10a, N3).
+_WHITESPACE = " \t\n\r\x0b\x0c"
 _REFS = "refs/"
 
 
 def main_line_ref(default_branch: str | None) -> str:
     """The project's main line, as ``_project_main_line_ref`` computes it."""
-    return (default_branch or "").strip() or "main"
+    return (default_branch or "").strip(_WHITESPACE) or "main"
 
 
 def _requested_branch(raw: str) -> str | None:
     """The branch a raw requested ref names, or None when it names no branch."""
-    value = raw.strip()
+    value = raw.strip(_WHITESPACE)
     if value.startswith(_HEADS):
         value = value[len(_HEADS) :]
     elif value.startswith(_REFS):
@@ -78,7 +82,7 @@ def is_baseline_scan(
     """Whether a scan is a baseline scan of its project (module docstring)."""
     meta = metadata or {}
     if kind in _GIT_SOURCE_KINDS:
-        source_type = str(meta.get("source_type", "git")).strip().lower()
+        source_type = str(meta.get("source_type", "git")).strip(_WHITESPACE).lower()
         if source_type != "git":
             return False
     if meta.get("ref_fallback") is not None:
@@ -92,11 +96,6 @@ def is_baseline_scan(
     main = main_line_ref(default_branch)
     # ``scan_ref`` is the stored retention key of ``raw`` (normalize_ref).
     return branch is not None and branch == main and scan_ref == main
-
-
-#: The characters ``str.strip()`` removes from a ref that a ref can carry
-#: (ASCII whitespace); the SQL form trims the same set.
-_WHITESPACE = " \t\n\r\x0b\x0c"
 
 
 def _trim(value: Any, characters: str = _WHITESPACE) -> ColumnElement[Any]:

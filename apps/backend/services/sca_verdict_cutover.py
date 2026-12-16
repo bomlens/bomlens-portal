@@ -92,15 +92,27 @@ preview (``--dry-run``) shows them. :func:`cutover_pair` leaves seams for
 both: it returns the identity rows it wrote, and both run in this
 transaction once they exist.
 
-A dry run does the whole cutover and rolls it back: the counts are those of
-a real run, and nothing is written. Running a cut-over pair again does
-nothing (``already``).
+A dry run does the cutover up to its audit rows and rolls it back, and waits
+for every lock :data:`LOCK_TIMEOUT_SECONDS` at most: the counts are those of
+a real run, and nothing is written. Running a cut-over pair again does nothing
+(``already``).
+
+Every audit row a cutover writes, the exception rows it causes included,
+carries ``system_action: true``; the summary row names what invoked it.
+
+Locks: the judgment lock, then the pair's cutover lock (a scan save that
+gives up waiting while a cutover runs retries instead of committing unlinked
+rows, :func:`services.sca_identity_link.acquire_pair_lock`), both waited for
+:data:`LOCK_TIMEOUT_SECONDS`; every lock after them
+:data:`ROW_LOCK_TIMEOUT_SECONDS`; the whole pair :data:`PAIR_SECONDS`, checked
+between steps and between the scans it links.
 """
 
 from __future__ import annotations
 
 import json
 import math
+import re
 import time
 import uuid
 from collections.abc import Callable, Iterable, Sequence
@@ -139,6 +151,7 @@ from sqlalchemy.sql import Select
 from core.audit import mask_sensitive_columns
 from core.config import security_finding_states_enabled
 from core.db import sync_session_scope
+from core.pii_mask import mask_git_url
 from models import (
     Project,
     Scan,
@@ -177,10 +190,18 @@ LOCK_TIMEOUT_SECONDS: Final = 2
 #: Scans with unlinked rows the cutover links itself; more and the pair waits
 #: for the link backfill (:mod:`tasks.sca_identity_backfill`).
 LINK_SCAN_CAP: Final = 50
+#: Every other lock the cutover waits for after the judgment lock (the
+#: project row ``FOR SHARE``, the identity rows ``FOR UPDATE``): the whole
+#: transaction waits a bounded time, and a wait that runs out leaves the pair
+#: busy for the next pass.
+ROW_LOCK_TIMEOUT_SECONDS: Final = 10
 #: Default time one pair may take; past it the pair is rolled back and left
-#: (``time_budget``). A scan save of the pair waits for the lock that long at
-#: most, and retries after (plan 4.4).
-PAIR_SECONDS: Final = 120.0
+#: (``time_budget``). Kept well under the wait of a scan save for the
+#: judgment lock (``security_check_ingest_lock_timeout_seconds``, 120 s), so a
+#: save that waits behind a cutover gets the lock once the cutover ends
+#: instead of timing out while it commits (security review of 2b-10a, S2;
+#: ``tests/unit/test_sca_verdict_cutover_bounds.py``).
+PAIR_SECONDS: Final = 60.0
 #: Losing candidates listed in one conflict audit row; the row counts the rest.
 CONFLICT_LOSERS_LISTED: Final = 20
 #: ``vex_origin`` limits of the identity row (migration 0110, VEX import).
@@ -822,10 +843,10 @@ def _plan(
             if theirs != mine:
                 values.update(theirs)
                 # Nested, so masked here: the batch masks top-level keys only.
-                audit["ownership"] = mask_sensitive_columns(theirs)
+                audit["ownership"] = _masked_ownership(theirs)
                 outcome.ownership_transferred += 1
                 if mine_holds:
-                    audit["ownership_previous"] = mask_sensitive_columns(mine)
+                    audit["ownership_previous"] = _masked_ownership(mine)
                     outcome.ownership_conflicts += 1
 
     # The first detection.
@@ -908,6 +929,22 @@ def _write(
             raise RuntimeError("an identity row changed under the judgment lock")
 
 
+_URL_TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://\S+")
+
+
+def _masked_ownership(values: dict[str, Any]) -> dict[str, Any]:
+    """Ownership values for an audit diff: ``ticket_url`` as every audit row
+    masks it, and each URL inside the free-text ``ticket_check_error`` (an
+    error a tracker returned may quote the URL it was asked) the same way."""
+    masked = mask_sensitive_columns(values)
+    error = masked.get("ticket_check_error")
+    if isinstance(error, str):
+        masked["ticket_check_error"] = _URL_TOKEN.sub(
+            lambda m: mask_git_url(m.group(0)) or "", error
+        )
+    return masked
+
+
 def _jsonable(value: Any) -> Any:
     """Audit diff values as JSON (nested ones too)."""
     if isinstance(value, uuid.UUID):
@@ -933,26 +970,40 @@ def _text(value: Any) -> str | None:
     return str(value)
 
 
-def _lock(session: Session, project_id: uuid.UUID, check_type: str) -> None:
+def _is_busy(exc: BaseException) -> bool:
+    orig = getattr(exc, "orig", None)
+    code = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+    return isinstance(exc, DBAPIError) and code in ("55P03", "40P01")
+
+
+def _lock(
+    session: Session, project_id: uuid.UUID, check_type: str, *, dry_run: bool = False
+) -> None:
+    """The pair's judgment lock, then its cutover lock (a save whose wait
+    for the judgment lock runs out while this cutover runs reads it and
+    retries instead of deferring its link, :func:`services.sca_identity_link.
+    acquire_pair_lock`). Both waits are :data:`LOCK_TIMEOUT_SECONDS`; every
+    lock after them waits :data:`ROW_LOCK_TIMEOUT_SECONDS` to the end of the
+    transaction, or :data:`LOCK_TIMEOUT_SECONDS` in a dry run (a preview
+    should not hold up the pair's scan saves)."""
+    from services.sca_identity_link import acquire_cutover_lock
     from services.security_check_ingest_service import (
         _JUDGMENT_LOCK_SQL,
         _judgment_lock_params,
     )
 
-    previous = session.execute(select(func.current_setting("lock_timeout"))).scalar_one()
     try:
         session.execute(
             select(func.set_config("lock_timeout", f"{LOCK_TIMEOUT_SECONDS * 1000}ms", True))
         )
         session.execute(_JUDGMENT_LOCK_SQL, _judgment_lock_params(project_id, check_type))
+        acquire_cutover_lock(session, project_id, check_type)
     except DBAPIError as exc:
-        code = getattr(getattr(exc, "orig", None), "sqlstate", None) or getattr(
-            getattr(exc, "orig", None), "pgcode", None
-        )
-        if code in ("55P03", "40P01"):
+        if _is_busy(exc):
             raise CutoverBusy(f"{project_id}:{check_type}") from exc
         raise
-    session.execute(select(func.set_config("lock_timeout", str(previous), True)))
+    rows = LOCK_TIMEOUT_SECONDS if dry_run else ROW_LOCK_TIMEOUT_SECONDS
+    session.execute(select(func.set_config("lock_timeout", f"{rows * 1000}ms", True)))
 
 
 def _has_baseline_scan(session: Session, project_id: uuid.UUID, check_type: str) -> bool:
@@ -976,7 +1027,11 @@ def _has_baseline_scan(session: Session, project_id: uuid.UUID, check_type: str)
 
 
 def _link_unlinked(
-    session: Session, project_id: uuid.UUID, check_type: str, outcome: PairCutover
+    session: Session,
+    project_id: uuid.UUID,
+    check_type: str,
+    outcome: PairCutover,
+    in_time: Callable[[], None],
 ) -> None:
     """Link the pair's unlinked rows here, or refuse the pair (2b-02 hand-off)."""
     from services.sca_identity_backfill import _scan_time
@@ -994,6 +1049,7 @@ def _link_unlinked(
     if len(scans) > LINK_SCAN_CAP:
         raise CutoverRefused("unlinked_rows", f"{len(scans)} scans hold unlinked rows")
     for scan_id in scans:
+        in_time()
         result = link_scan_findings(
             session,
             scan_uuid=scan_id,
@@ -1072,8 +1128,13 @@ def cutover_pair(
     dry_run: bool = False,
     budget_seconds: float = PAIR_SECONDS,
     clock: Callable[[], float] = time.monotonic,
+    invoked_by: str = "script",
 ) -> PairCutover:
     """Cut one pair over (module docstring), in the session's transaction.
+
+    ``invoked_by`` names what started it (``script``; the beat of 2b-12 will
+    pass its own) in the summary audit row. Every audit row of a cutover is a
+    system action: no person decided it.
 
     Takes the pair's judgment lock (:class:`CutoverBusy` when it is not free
     in :data:`LOCK_TIMEOUT_SECONDS`) and commits, or with ``dry_run`` rolls
@@ -1093,7 +1154,7 @@ def cutover_pair(
     try:
         if not security_finding_states_enabled():
             raise CutoverRefused("states_disabled")
-        _lock(session, project_id, check_type)
+        _lock(session, project_id, check_type, dry_run=dry_run)
         state = session.execute(
             select(Project.archived_at, Project.team_id, J.sca_verdict_cutover_at)
             .select_from(Project)
@@ -1115,12 +1176,13 @@ def cutover_pair(
         audit = ingest.AuditBatch(team_id)
 
         # 1. Package rule 2 first.
+        in_time()
         if pair_pending(session, project_id, check_type):
             recompute_pair(session, project_id, check_type, audit, link_scans_here=True)
             outcome.recomputed = True
         in_time()
         # 2. Every snapshot row linked, or refuse.
-        _link_unlinked(session, project_id, check_type, outcome)
+        _link_unlinked(session, project_id, check_type, outcome, in_time)
         in_time()
 
         # 3. The move.
@@ -1163,11 +1225,23 @@ def cutover_pair(
             )
             .returning(J.sca_verdict_cutover_at)
         ).scalar_one()
+        before = len(audit.rows)
         ingest.apply_exceptions(session, project_id, check_type, audit, cause=AUDIT_REASON)
+        # The exception rows the cutover caused are the cutover's too.
+        for caused in audit.rows[before:]:
+            caused["diff"] = {**(caused.get("diff") or {}), "system_action": True}
         outcome.fixed_to_reopen = _fixed_to_reopen(session, project_id, check_type, fixed)
 
+        if dry_run:
+            # The counts are known: let the lock go without building the
+            # audit rows a run would write (it would write these many).
+            outcome.audit_rows = len(audit.rows) + sum(1 for i in planned if i.audit) + 1
+            session.rollback()
+            log.info("sca_verdict_cutover.pair", **outcome.as_dict())
+            return outcome
+
         # 5. Audit.
-        system = {"system_action": True} if outcome.archived else {}
+        system = {"system_action": True}
         for item in planned:
             if item.audit:
                 audit.add(
@@ -1189,6 +1263,7 @@ def cutover_pair(
             {
                 "reason": AUDIT_REASON,
                 "event": "pair_cut_over",
+                "invoked_by": invoked_by,
                 "sca_verdict_cutover_at": outcome.cutover_at,
                 **{
                     k: v
@@ -1205,13 +1280,12 @@ def cutover_pair(
         outcome.outcome = "skipped"
         outcome.reason = refused.reason
         return outcome
-    except BaseException:
+    except BaseException as exc:
         session.rollback()
+        if _is_busy(exc):
+            raise CutoverBusy(f"{project_id}:{check_type}") from exc
         raise
-    if dry_run:
-        session.rollback()
-    else:
-        session.commit()
+    session.commit()
     log.info("sca_verdict_cutover.pair", **outcome.as_dict())
     return outcome
 
@@ -1229,6 +1303,7 @@ def run_cutover(
     pair_seconds: float = PAIR_SECONDS,
     reraise: tuple[type[BaseException], ...] = (),
     clock: Callable[[], float] = time.monotonic,
+    invoked_by: str = "script",
 ) -> CutoverSummary:
     """Cut over every pair that can be (``project_ids`` narrows the pass).
 
@@ -1264,6 +1339,7 @@ def run_cutover(
                     dry_run=dry_run,
                     budget_seconds=pair_seconds,
                     clock=clock,
+                    invoked_by=invoked_by,
                 )
         except reraise:
             raise
