@@ -326,6 +326,9 @@ def _cyclonedx_summary(doc: dict[str, Any]) -> dict[str, Any]:
         "serial_number": _clip(doc.get("serialNumber")),
         "subject": _clip(component.get("name")),
         "subject_version": _clip(component.get("version")),
+        # Not shown; the portal's verdict unit of an SBOM upload is its
+        # subject package (stage 2b-09a, ``services.sca_portal_judgment``).
+        "subject_purl": _clip(component.get("purl")),
         "created": _clip(metadata.get("timestamp")),
         "tools": _cdx_tools(metadata),
         "authors": authors[:_MAX_TOOLS],

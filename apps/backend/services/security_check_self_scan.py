@@ -5,8 +5,11 @@
 A succeeded scan leaves one ``security_check_runs`` row: source and SBOM scans
 for the ``sca`` check, container scans for ``container``. The row holds the
 open finding counts at that moment and nothing else. The findings themselves
-stay in ``vulnerability_findings``, and the row is never baseline evidence.
-Failed and cancelled scans leave none.
+stay in ``vulnerability_findings``. The row is never a baseline run of an
+upload's verdict unit (``baseline_eligible`` is false); a pair the portal
+judges (stage 2b-09a) uses it as the run of the portal's own verdict unit,
+and :mod:`services.sca_portal_judgment` then sets its ``tool_family`` and
+``scan_target``. Failed and cancelled scans leave none.
 
 Writing the same scan twice is a no-op (partial unique index on ``scan_id``).
 

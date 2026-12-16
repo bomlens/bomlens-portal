@@ -78,6 +78,7 @@ from tasks._scan_pipeline import (
     mark_failed,
     mark_succeeded,
     record_terminal_failure,
+    run_save_step,
     set_stage,
 )
 from tasks._trivy_input import prepare_trivy_sbom
@@ -358,13 +359,19 @@ def _run_pipeline(
     _persist_artifact(
         scan_uuid, kind="trivy_sbom_report", path=trivy_result.report_path
     )
-    with sync_session_scope() as session:
-        inserted = persist_trivy_findings(
-            session,
-            scan_uuid=scan_uuid,
-            trivy_report=trivy_result.report,
-        )
-        session.commit()
+    def save_findings() -> int:
+        with sync_session_scope() as session:
+            inserted = persist_trivy_findings(
+                session,
+                scan_uuid=scan_uuid,
+                trivy_report=trivy_result.report,
+            )
+            session.commit()
+        return inserted
+
+    # A cut-over pair whose judgment lock is busy refuses the save; it runs
+    # again from the start (stage 2b, plan 4.4).
+    inserted = run_save_step(scan_uuid, save_findings)
     log.info(
         "ingest_sbom_trivy_done",
         scan_id=str(scan_uuid),

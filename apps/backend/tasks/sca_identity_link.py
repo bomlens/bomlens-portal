@@ -22,7 +22,12 @@ from typing import Any
 import structlog
 
 from core.db import sync_session_scope
-from services.sca_identity_link import ScanIdentityLinkBusy, link_scan_findings
+from services.sca_identity_link import (
+    ScanIdentityLinkBusy,
+    acquire_pair_lock,
+    link_scan_findings,
+)
+from services.sca_portal_judgment import judge_scan_safely
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.sca_identity_link")
@@ -43,16 +48,22 @@ LOCK_TIMEOUT_SECONDS = 2
 
 
 def run_link(scan_id: uuid.UUID) -> dict[str, Any]:
-    """One attempt. Raises :class:`ScanIdentityLinkBusy` when the lock is busy."""
+    """One attempt. Raises :class:`ScanIdentityLinkBusy` when the lock is busy.
+
+    Under the same lock, a succeeded scan of a pair the portal judges is then
+    judged (unit 2b-09a): its save could not link it, or its success could not
+    get the lock in time."""
     with sync_session_scope() as session:
-        result = link_scan_findings(
-            session,
-            scan_uuid=scan_id,
-            defer_on_busy=False,
-            lock_timeout_seconds=LOCK_TIMEOUT_SECONDS,
+        lock = acquire_pair_lock(
+            session, scan_id, defer_on_busy=False, timeout_seconds=LOCK_TIMEOUT_SECONDS
         )
+        result = link_scan_findings(session, scan_uuid=scan_id, lock=lock)
+        summary = result.as_log()
+        if lock is not None:
+            judged = judge_scan_safely(session, scan_id, trigger="link_task")
+            summary["judgment"] = judged.reason or judged.status if judged else "failed"
         session.commit()
-    return result.as_log()
+    return summary
 
 
 @celery_app.task(  # type: ignore[misc]

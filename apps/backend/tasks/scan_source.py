@@ -180,6 +180,7 @@ from tasks._scan_pipeline import (
     mark_succeeded,
     record_stage_outcome,
     record_terminal_failure,
+    run_save_step,
     set_stage,
 )
 from tasks._trivy_input import prepare_trivy_sbom
@@ -818,13 +819,17 @@ def _run_pipeline(
     # diff what Trivy actually consumed against what we matched. Same pattern
     # as the ``scancode_result`` artifact above.
     _persist_artifact(scan_uuid, kind="trivy_sbom_report", path=trivy_result.report_path)
-    with sync_session_scope() as session:
-        inserted = persist_trivy_findings(
-            session,
-            scan_uuid=scan_uuid,
-            trivy_report=trivy_result.report,
-        )
-        session.commit()
+    def save_findings() -> int:
+        with sync_session_scope() as session:
+            inserted = persist_trivy_findings(
+                session,
+                scan_uuid=scan_uuid,
+                trivy_report=trivy_result.report,
+            )
+            session.commit()
+        return inserted
+
+    inserted = run_save_step(scan_uuid, save_findings)
     log.info(
         "trivy_stage_done",
         scan_id=str(scan_uuid),

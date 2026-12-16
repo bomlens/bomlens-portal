@@ -80,7 +80,12 @@ from tasks._progress import (
     reset_log_counter,
 )
 from tasks._registry_auth import registry_auth_dir, sweep_stale_auth_dirs
-from tasks._scan_pipeline import claim_success, mark_failed, publish_failure_log_line
+from tasks._scan_pipeline import (
+    claim_success,
+    mark_failed,
+    publish_failure_log_line,
+    run_save_step,
+)
 from tasks.celery_app import celery_app
 from tasks.scan_source import _extract_spdx_ids, _get_or_create_license
 
@@ -335,9 +340,15 @@ def _run_pipeline(
     _persist_artifact(scan_uuid, kind="trivy_json", path=trivy_result.report_path)
 
     _set_stage(scan_uuid, "persist")
-    with sync_session_scope() as session:
-        _persist_trivy_report(session, scan_uuid=scan_uuid, report=trivy_result.report)
-        session.commit()
+
+    def save_findings() -> None:
+        with sync_session_scope() as session:
+            _persist_trivy_report(session, scan_uuid=scan_uuid, report=trivy_result.report)
+            session.commit()
+
+    # A cut-over pair whose judgment lock is busy refuses the save; it runs
+    # again from the start (stage 2b, plan 4.4).
+    run_save_step(scan_uuid, save_findings)
 
     # K-f1: the OS/EOSL block is optional telemetry — record it in its OWN
     # best-effort transaction so a malformed report shape never rolls back the
