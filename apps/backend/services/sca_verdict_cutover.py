@@ -43,8 +43,12 @@ What one cutover does, in order:
    same transaction as its first snapshot row holds the same ``now()`` in
    both, so a drawer opened before the move could otherwise save against a
    verdict the move just replaced;
-5. ``sca_verdict_cutover_at`` is set, and the pair's exceptions and SLA are
-   recomputed under the same lock (:func:`services.security_finding_ingest.
+5. ``sca_verdict_cutover_at`` is set, the pair gets its first resolution
+   (:mod:`services.sca_cutover_first_resolution`, unit 2b-10c: per verdict
+   unit with a current baseline scan, what it shows opens, a person's
+   ``fixed`` it still shows is reopened, the rest resolves as
+   ``initial_calc``), and then the pair's exceptions and SLA are recomputed
+   under the same lock (:func:`services.security_finding_ingest.
    apply_exceptions`, which runs :func:`services.security_finding_sla.
    refresh_pair`), so the first read after the commit sees the deadline the
    finding layer gives it;
@@ -105,11 +109,10 @@ The rules (plan 4.2, decisions recorded in the stage 2b plan, section 13):
   where they are. One audit row per moved or closed request; the summary
   counts them (``approvals_moved``, ``approvals_rejected``).
 
-Not here: the first resolution of the pair (2b-10c). The summary counts the
-persons' ``fixed`` verdicts the first resolution will reopen
-(``fixed_to_reopen``), so the preview (``--dry-run``) shows them.
-:func:`cutover_pair` leaves a seam for it: it returns the identity rows it
-wrote, and it runs in this transaction once it exists.
+The summary row also carries the first resolution's counts
+(``first_resolution_*``, and ``fixed_reopened`` for the persons' ``fixed``
+verdicts it reopened), so the preview (``--dry-run``) shows them too; its
+audit rows are its own (:mod:`services.sca_cutover_first_resolution`).
 
 A dry run does the cutover up to its audit rows and rolls it back, and waits
 for every lock :data:`LOCK_TIMEOUT_SECONDS` at most: the counts are those of
@@ -186,7 +189,7 @@ from models.security_finding_vocab import (
     VERDICT_READ_SCAN_PINNED,
 )
 from services.baseline_scan import baseline_scan_condition
-from services.portal_unit_key import unit_scan_target
+from services.sca_cutover_first_resolution import FirstResolution, resolve_first
 from services.sca_verdict import (
     is_auto_resolved,
     lifecycle_resolution,
@@ -260,6 +263,11 @@ _ATTEMPTED_STATES: Final = frozenset({"pending", "unlinked_rows"})
 Outcome = Literal["cut_over", "already", "skipped", "busy", "failed"]
 SkipReason = Literal["states_disabled", "no_baseline_scan", "unlinked_rows", "time_budget"]
 
+#: The first resolution's counts a pass sums (:class:`CutoverSummary`).
+_FIRST_RESOLUTION_TOTALS: Final = tuple(
+    name for name, value in FirstResolution().counts().items() if isinstance(value, int)
+)
+
 #: Statuses only a person sets on a finding of a pair not cut over.
 _PERSON_SET_STATUSES: Final = frozenset({"analyzing", "exploitable", *HUMAN_CLOSED_STATUSES})
 
@@ -321,9 +329,8 @@ class PairCutover:
     ownership_transferred: int = 0
     ownership_conflicts: int = 0
     first_detection_written: int = 0
-    #: Identity rows with a person's ``fixed`` that a baseline unit's current
-    #: scan still has: the first resolution (2b-10c) reopens them.
-    fixed_to_reopen: int = 0
+    #: The first resolution (2b-10c): what it did, or why it did nothing.
+    first_resolution: FirstResolution = field(default_factory=FirstResolution)
     scans_linked: int = 0
     rows_linked: int = 0
     recomputed: bool = False
@@ -333,7 +340,7 @@ class PairCutover:
     #: identity row (moved ones included).
     approvals_rejected: int = 0
     audit_rows: int = 0
-    #: The identity rows the move wrote (the seam for 2b-10c).
+    #: The identity rows the verdict move wrote (step 3).
     written_ids: list[uuid.UUID] = field(default_factory=list, repr=False)
 
     def as_dict(self) -> dict[str, Any]:
@@ -351,7 +358,7 @@ class PairCutover:
             "ownership_transferred": self.ownership_transferred,
             "ownership_conflicts": self.ownership_conflicts,
             "first_detection_written": self.first_detection_written,
-            "fixed_to_reopen": self.fixed_to_reopen,
+            **self.first_resolution.counts(),
             "scans_linked": self.scans_linked,
             "rows_linked": self.rows_linked,
             "recomputed": self.recomputed,
@@ -373,7 +380,9 @@ class CutoverSummary:
     conflicts: int = 0
     ownership_transferred: int = 0
     ownership_conflicts: int = 0
-    fixed_to_reopen: int = 0
+    #: The first resolution's counts, summed (``first_resolution_*`` and
+    #: ``fixed_reopened``, as :meth:`FirstResolution.counts` names them).
+    first_resolution: dict[str, int] = field(default_factory=dict)
     approvals_moved: int = 0
     approvals_rejected: int = 0
     #: The pass ran out of its budget before every pair.
@@ -396,7 +405,9 @@ class CutoverSummary:
         self.conflicts += outcome.conflicts
         self.ownership_transferred += outcome.ownership_transferred
         self.ownership_conflicts += outcome.ownership_conflicts
-        self.fixed_to_reopen += outcome.fixed_to_reopen
+        for name, value in outcome.first_resolution.counts().items():
+            if isinstance(value, int):
+                self.first_resolution[name] = self.first_resolution.get(name, 0) + value
         self.approvals_moved += outcome.approvals_moved
         self.approvals_rejected += outcome.approvals_rejected
 
@@ -412,7 +423,7 @@ class CutoverSummary:
             "conflicts": self.conflicts,
             "ownership_transferred": self.ownership_transferred,
             "ownership_conflicts": self.ownership_conflicts,
-            "fixed_to_reopen": self.fixed_to_reopen,
+            **{name: self.first_resolution.get(name, 0) for name in _FIRST_RESOLUTION_TOTALS},
             "approvals_moved": self.approvals_moved,
             "approvals_rejected": self.approvals_rejected,
             "unfinished": self.unfinished,
@@ -1123,57 +1134,6 @@ def _link_unlinked(
         raise CutoverRefused("unlinked_rows", f"{left} rows could not be linked")
 
 
-def _fixed_to_reopen(
-    session: Session, project_id: uuid.UUID, check_type: str, fixed: set[uuid.UUID]
-) -> int:
-    """How many of ``fixed`` (identity rows with a person's ``fixed``) the
-    current scan of a baseline unit still has: the first resolution
-    (2b-10c) reopens them (R10). The unit is the portal unit key
-    (:func:`services.portal_unit_key.unit_scan_target`); a scan with no
-    readable target is no unit's."""
-    if not fixed:
-        return 0
-    scans = session.execute(
-        select(
-            Scan.id,
-            cast(Scan.kind, String),
-            Scan.scan_metadata,
-            Scan.input_document,
-            func.coalesce(Scan.completed_at, Scan.created_at),
-        )
-        .join(Project, Project.id == Scan.project_id)
-        .where(
-            _pair_scans(project_id, check_type),
-            Scan.status == "succeeded",
-            baseline_scan_condition(
-                kind=Scan.kind,
-                metadata=Scan.scan_metadata,
-                scan_ref=Scan.ref,
-                default_branch=Project.default_branch,
-            ),
-        )
-    ).all()
-    latest: dict[str, tuple[datetime, uuid.UUID]] = {}
-    for scan_id, kind, metadata, input_document, at in scans:
-        target = unit_scan_target(kind, scan_metadata=metadata, input_document=input_document)
-        if target is None:
-            continue
-        seen = latest.get(target)
-        if seen is None or (at, scan_id) > seen:
-            latest[target] = (at, scan_id)
-    current = [scan_id for _, scan_id in latest.values()]
-    if not current:
-        return 0
-    held = set(
-        session.execute(
-            select(VF.security_finding_id)
-            .where(VF.scan_id.in_(current), VF.security_finding_id.is_not(None))
-            .distinct()
-        ).scalars()
-    )
-    return len(held & fixed)
-
-
 @dataclass(frozen=True)
 class _WaitingRequest:
     approval_id: uuid.UUID
@@ -1366,7 +1326,6 @@ def cutover_pair(
         identities = _identity_rows(session, project_id, check_type)
         outcome.identities = len(identities)
         planned: list[_Planned] = []
-        fixed: set[uuid.UUID] = set()
         for row in identities:
             item = _plan(
                 row,
@@ -1376,9 +1335,6 @@ def cutover_pair(
                 now=moment,
                 outcome=outcome,
             )
-            verdict = item.values["verdict_status"] if item is not None else row.verdict_status
-            if verdict == RESOLVED_STATUS:
-                fixed.add(row.id)
             if item is not None:
                 planned.append(item)
         changed = [item for item in planned if item.writes]
@@ -1400,12 +1356,17 @@ def cutover_pair(
             )
             .returning(J.sca_verdict_cutover_at)
         ).scalar_one()
+        # 5. The first resolution (2b-10c), before the SLA reads the statuses.
+        in_time()
+        outcome.first_resolution = resolve_first(
+            session, project_id, check_type, audit, now=moment, in_time=in_time
+        )
+        in_time()
         before = len(audit.rows)
         ingest.apply_exceptions(session, project_id, check_type, audit, cause=AUDIT_REASON)
         # The exception rows the cutover caused are the cutover's too.
         for caused in audit.rows[before:]:
             caused["diff"] = {**(caused.get("diff") or {}), "system_action": True}
-        outcome.fixed_to_reopen = _fixed_to_reopen(session, project_id, check_type, fixed)
 
         if dry_run:
             # The counts are known: let the lock go without building the
@@ -1417,7 +1378,7 @@ def cutover_pair(
             log.info("sca_verdict_cutover.pair", **outcome.as_dict())
             return outcome
 
-        # 5. Audit.
+        # 6. Audit.
         system = {"system_action": True}
         for item in planned:
             if item.audit:

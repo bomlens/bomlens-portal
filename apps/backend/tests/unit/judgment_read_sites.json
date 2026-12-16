@@ -32,6 +32,11 @@
       "unit": "2b-04"
     },
     {
+      "module": "services/sca_cutover_first_resolution.py",
+      "reason": "The first resolution of a cut-over self_scan pair, inside the cutover's transaction: its lifecycle goes through security_finding_ingest.write_finding_transitions; it writes verdict_status only to clear a person's fixed that a unit's current baseline scan still shows (R10), moving the row's token.",
+      "unit": "2b-10c"
+    },
+    {
       "module": "services/sca_portal_judgment.py",
       "reason": "The portal's own scan judgment of a cut-over self_scan pair: its lifecycle goes through security_finding_ingest.write_finding_transitions; it writes verdict_status only to clear a person's fixed that a baseline scan sees again (R10).",
       "unit": "2b-09a"
