@@ -151,7 +151,7 @@ from sqlalchemy.sql import Select
 from core.audit import mask_sensitive_columns
 from core.config import security_finding_states_enabled
 from core.db import sync_session_scope
-from core.pii_mask import mask_git_url
+from core.pii_mask import redact_url_userinfo
 from models import (
     Project,
     Scan,
@@ -940,7 +940,7 @@ def _masked_ownership(values: dict[str, Any]) -> dict[str, Any]:
     error = masked.get("ticket_check_error")
     if isinstance(error, str):
         masked["ticket_check_error"] = _URL_TOKEN.sub(
-            lambda m: mask_git_url(m.group(0)) or "", error
+            lambda m: redact_url_userinfo(m.group(0)), error
         )
     return masked
 

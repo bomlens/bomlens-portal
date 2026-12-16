@@ -322,8 +322,7 @@ def test_the_rules_row_by_row(world: World) -> None:
     a2 = audits[str(two.fid(a[2]))]
     assert a2["verdict_status"] == "false_positive"
     assert [
-        (x["status"], datetime.fromisoformat(x["analyzed_at"]))
-        for x in a2["conflict"]["losers"]
+        (x["status"], datetime.fromisoformat(x["analyzed_at"])) for x in a2["conflict"]["losers"]
     ] == [("not_affected", T3)]
     assert audits[str(two.fid(a[4]))]["verdict_status"] == "fixed"
     assert audits[str(two.fid(a[6]))]["status"] == "not_affected"
@@ -1325,6 +1324,36 @@ async def test_a_vex_export_of_a_pull_request_scan_drops_the_fixed_justification
     )
 
 
+def test_every_analysis_column_of_an_overridden_fixed_reads_null(world: World) -> None:
+    """N7: on a scan that is not a baseline scan a person's fixed reads new,
+    and none of the analysis that explains it (source, origin, analyst, time)
+    goes out beside new."""
+    from services.sca_verdict import VERDICT_COLUMNS, verdict_select
+
+    two = Two(world)
+    key = two.axios[0]
+    for rows in (two.base_rows, two.pr_rows):
+        decide(world, rows[key], "fixed", T1, analysis_justification="Upgraded.")
+    assert run(world).outcome == "cut_over"
+    view = verdict_select("scan_pinned").subquery()
+    analysis = [name for name in VERDICT_COLUMNS if name != "status"]
+
+    def read(finding_id: uuid.UUID) -> sa.Row[Any]:
+        return world.s.execute(
+            sa.select(view.c.status, *(view.c[name] for name in analysis)).where(
+                view.c.vulnerability_finding_id == finding_id
+            )
+        ).one()
+
+    base = read(two.base_rows[key])
+    pr = read(two.pr_rows[key])
+    world.s.rollback()
+    assert base.status == "fixed"
+    assert base.analyzed_at is not None and base.analysis_justification == "Upgraded."
+    assert pr.status == "new"
+    assert {name: getattr(pr, name) for name in analysis} == dict.fromkeys(analysis)
+
+
 def test_the_unlinked_question_uses_its_partial_index(world: World) -> None:
     """S1: the pair state's "any unlinked row" probe reads
     ``ix_vuln_findings_unlinked``, not every snapshot row of the pair."""
@@ -1339,9 +1368,7 @@ def test_the_unlinked_question_uses_its_partial_index(world: World) -> None:
     )
     plan = "\n".join(
         row[0]
-        for row in world.s.connection().exec_driver_sql(
-            "EXPLAIN " + str(compiled), compiled.params
-        )
+        for row in world.s.connection().exec_driver_sql("EXPLAIN " + str(compiled), compiled.params)
     )
     world.s.rollback()
     assert "ix_vuln_findings_unlinked" in plan, plan

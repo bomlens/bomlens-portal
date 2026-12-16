@@ -300,7 +300,7 @@ def scan_gate(scan_kind: Any) -> ColumnElement[Any]:
 
 
 #: The analysis columns that explain a person's ``fixed``.
-_FIXED_ANALYSIS = frozenset({"analysis_state", "analysis_justification"})
+_FIXED_ANALYSIS = frozenset(set(VERDICT_COLUMNS) - {"status"})
 
 
 def verdict_select(mode: ReadMode) -> Select[Any]:

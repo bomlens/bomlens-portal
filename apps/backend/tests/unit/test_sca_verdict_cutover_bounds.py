@@ -38,15 +38,22 @@ def test_the_locks_after_the_judgment_lock_are_bounded_too() -> None:
     assert 0 < cutover.ROW_LOCK_TIMEOUT_SECONDS <= cutover.PAIR_SECONDS
 
 
-def test_migration_0111_takes_the_migration_lock_of_env_again() -> None:
-    """0111 commits inside its autocommit block, which releases the run's
-    migration lock; it takes the same key again (a literal there)."""
-    env = (MIGRATION.parents[1] / "env.py").read_text(encoding="utf-8")
-    key = next(
+def test_migration_0111_builds_inside_the_migration_transaction() -> None:
+    """0111 must not commit mid-run: an autocommit block (needed by
+    ``CONCURRENTLY``) releases the run's migration lock from ``alembic/env.py``
+    and lets a second migrator run the same revision."""
+    tree = ast.parse(MIGRATION.read_text(encoding="utf-8"))
+    names = {
+        node.attr if isinstance(node, ast.Attribute) else node.id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute | ast.Name)
+    }
+    assert "autocommit_block" not in names
+    strings = [
         node.value
-        for node in ast.walk(ast.parse(env))
-        if isinstance(node, ast.Assign)
-        and any(getattr(t, "id", None) == "MIGRATION_ADVISORY_LOCK_KEY" for t in node.targets)
-    )
-    assert isinstance(key, ast.Constant)
-    assert f"pg_advisory_xact_lock({key.value})" in MIGRATION.read_text(encoding="utf-8")
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+    ]
+    create = [text for text in strings if text.startswith("CREATE INDEX")]
+    assert create, "0111 builds its index"
+    assert all("CONCURRENTLY" not in text for text in create)
