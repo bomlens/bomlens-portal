@@ -188,12 +188,14 @@ def test_message_params_count_an_unexpected_severity_without_naming_it() -> None
     assert "future_sev" not in params
 
 
-def test_status_vocabulary_mirrors_gate() -> None:
-    """Contract (hardening rule #2): the sweep imports the gate's closed set;
-    assert the import identity so a future local copy cannot drift."""
-    from services.policy_gate import _CLOSED_FINDING_STATUSES
+def test_status_vocabulary_is_the_accessors() -> None:
+    """Contract (hardening rule #2): the sweep asks the verdict accessor's open
+    condition, whose open set ``test_sca_verdict_contract`` holds to the
+    complement of the gate's closed set; it keeps no copy of its own."""
+    from services import sca_verdict
 
-    assert sweep_module._CLOSED_FINDING_STATUSES is _CLOSED_FINDING_STATUSES
+    assert sweep_module.package_open_condition is sca_verdict.package_open_condition
+    assert not hasattr(sweep_module, "_CLOSED_FINDING_STATUSES")
 
 
 # ---------------------------------------------------------------------------

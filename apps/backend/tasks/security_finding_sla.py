@@ -24,10 +24,12 @@ for it. Both do nothing while ``SECURITY_FINDING_STATES_ENABLED`` is off (R8).
 Selection of the sweep
 ----------------------
 A finding is reported when it is open (``new``, ``analyzing``,
-``exploitable``), its clock is not paused by an in-force exception, its gate
-is not the secondary source (R14), its project is not archived, and its
-deadline crossed inside the window. ``due_on`` is the last day, so the
-deadline crosses at the start of the next UTC day::
+``exploitable``, and for a package gate ``suppressed`` while unresolved), its
+clock is not paused by an in-force exception, it is not the secondary
+source's (R14; in a pair the portal judges, a row only an upload reported),
+its project is not archived, and its deadline crossed inside the window.
+``due_on`` is the last day, so the deadline crosses at the start of the next
+UTC day::
 
     window_start <= (due_on + 1 day) 00:00 UTC < now
 
@@ -38,6 +40,16 @@ failed run is never an anchor, so the next run covers its span; delivery is
 at least once. Neither is a run whose refresh left a check busy or failed, or
 that could not queue every notification: its deadlines may be stale or some
 people were not told, so the next run covers the same window again.
+
+A package finding the portal's own scan judges (stage 2b-09b) came over from
+the SCA sweep (:mod:`tasks.vuln_sla_sweep`) when its pair was cut over, and
+the cutover time is the boundary (units plan 4.4). A finding whose SCA
+deadline (``services.security_finding_sla.legacy_due``, the SCA sweep's rule
+on the identity row) passed before the cutover stays with the SCA sweep and
+is never reported here. Every other one is reported here when its deadline
+crosses, or at the cutover if it crossed before: it was nobody's to report
+until then, so a deadline the SCA rule still had ahead but this one had
+already passed is reported once, not lost.
 
 A deadline that is already past when it is first computed (a finding
 reopened after a long time, a shorter window set in the environment) crosses
@@ -57,22 +69,29 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import structlog
-from sqlalchemy import DateTime, cast, func, select
+from sqlalchemy import DateTime, and_, case, cast, func, select
 from sqlalchemy.orm import Session
 
 from core.config import security_finding_states_enabled
 from core.db import sync_session_scope
-from models import Membership, Project, SecurityFinding, User
+from models import Membership, Organization, Project, SecurityFinding, Team, User
 from models.sync_state import SYNC_SKIPPED_DISABLED, unexpected_reason
 from models.task_run import TaskRun
 from services import group_inheritance
 from services.group_service import effective_role_at
 from services.security_check_alerts import KIND, SLA_BREACH
 from services.security_check_baseline_source import (
+    portal_judged_row_condition,
     portal_observation_condition,
-    secondary_condition,
+    sla_secondary_condition,
 )
-from services.security_finding_sla import open_condition, pause_in_force, refresh_all
+from services.security_finding_sla import (
+    cutover_at,
+    kept_by_sca_sweep,
+    open_condition,
+    pause_in_force,
+    refresh_all,
+)
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.security_finding_sla")
@@ -130,19 +149,27 @@ def crossed_counts(
     """``(project_id, project_name, group_id, findings)`` per project with a
     deadline that crossed in ``[start, now)``. One grouped statement."""
     crossing = func.timezone("UTC", cast(F.due_on, DateTime) + timedelta(days=1))
+    # Stage 2b-09b, plan 4.4: a row the portal's own scan judges came over
+    # from the SCA sweep at its pair's cutover. Its deadline is reported here
+    # no earlier than the cutover, unless the SCA sweep keeps it.
+    handed_over = portal_judged_row_condition()
+    reported_at = case((handed_over, func.greatest(crossing, cutover_at())), else_=crossing)
     rows = session.execute(
         select(Project.id, Project.name, Project.team_id, func.count())
         .select_from(F)
         .join(Project, Project.id == F.project_id)
+        .join(Team, Team.id == Project.team_id)
+        .join(Organization, Organization.id == Team.organization_id)
         .where(
             Project.archived_at.is_(None),
             open_condition(None),
             F.due_on.is_not(None),
             ~pause_in_force(today),
-            ~secondary_condition(F.project_id, F.check_type),
+            ~sla_secondary_condition(),
             ~portal_observation_condition(),
-            crossing >= start,
-            crossing < now,
+            ~and_(handed_over, kept_by_sca_sweep(Organization.timezone)),
+            reported_at >= start,
+            reported_at < now,
         )
         .group_by(Project.id, Project.name, Project.team_id)
         .order_by(Project.id)

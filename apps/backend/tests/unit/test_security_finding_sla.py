@@ -24,7 +24,11 @@ from models.scan import VULN_SEVERITY_VALUES
 from models.security_check_vocab import CHECK_TYPE_VALUES
 from schemas.security_finding_read import SecurityFindingItem, SlaFilter
 from services import security_finding_sla as sla
-from services.due_date import security_finding_due_on, security_finding_overdue
+from services.due_date import (
+    security_finding_committed_due_on,
+    security_finding_due_on,
+    security_finding_overdue,
+)
 from services.security_check_alerts import MESSAGE_KEYS, SLA_BREACH
 from tasks import security_finding_sla as sweep
 
@@ -252,3 +256,27 @@ def test_the_sca_fallback_has_the_same_bounds(raw: str, monkeypatch: pytest.Monk
 def test_the_sca_fallback_bounds_are_inclusive(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("VULN_SLA_DAYS_HIGH", "3650")
     assert config.security_finding_sla_days("iac", "high") == 3650
+
+
+# ---------------------------------------------------------------------------
+# The committed day of a package finding (stage 2b-09b)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("computed", "committed", "expected"),
+    [
+        (date(2026, 12, 9), date(2026, 12, 5), date(2026, 12, 5)),
+        (date(2026, 12, 9), date(2026, 12, 9), date(2026, 12, 9)),
+        (date(2026, 12, 9), date(2026, 12, 20), date(2026, 12, 9)),
+        (date(2026, 12, 9), None, date(2026, 12, 9)),
+        (None, date(2026, 12, 20), date(2026, 12, 20)),
+        (None, None, None),
+    ],
+)
+def test_the_committed_day_wins_only_when_earlier(
+    computed: date | None, committed: date | None, expected: date | None
+) -> None:
+    assert (
+        security_finding_committed_due_on(computed=computed, committed_due_on=committed) == expected
+    )

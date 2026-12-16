@@ -8,11 +8,26 @@ window. It is derived, never typed by a person, from:
 * ``sla_started_at`` (D2-8: the first baseline observation, ``first_seen_at``
   for a secret, the switch time for a finding a baseline source switch
   brought in, the start of the finding it replaced for ``superseded`` and for
-  a line-fingerprint move), falling back to ``first_detected_at``;
+  a line-fingerprint move), falling back to ``first_detected_at``; a package
+  finding (``sca``, ``container``) has no fallback, so a row only a pull
+  request scan saw never gets a deadline (stage 2b D2b-7);
 * the window of its gate and severity
-  (:func:`core.config.security_finding_sla_days`; ``info`` and ``unknown``
-  have none);
-* the pauses of approved exceptions with ``pauses_sla`` (plan UI 9).
+  (:func:`core.config.security_finding_sla_days`:
+  ``SECURITY_FINDING_SLA_DAYS_<GATE>_<SEVERITY>``, then the gate's default,
+  then ``VULN_SLA_DAYS_<SEVERITY>``; ``info`` and ``unknown`` have none);
+* the pauses of approved exceptions with ``pauses_sla`` (plan UI 9);
+* for a package finding, the day a person committed to
+  (``committed_due_on``): the earlier of it and the computed day governs, so
+  a person can bring a deadline forward and never push it back (stage 2b
+  D2b-4, D2b-19, :mod:`services.due_date`).
+
+Stage 2b-09b: this is the one deadline of a package finding whose pair is cut
+over and judged by the portal's own scan. Those rows are tracked here like an
+upload's, and only the rows an upload alone reported in such a pair stay the
+secondary source's
+(:func:`services.security_check_baseline_source.sla_secondary_condition`).
+The SCA sweep hands the pair's alerts over at the cutover time
+(:func:`legacy_due`, :func:`kept_by_sca_sweep`).
 
 A pause stops the clock. While an in-force exception that pauses the SLA
 records the finding, ``due_on`` is NULL and ``sla_paused_on`` holds the UTC
@@ -25,8 +40,8 @@ finding keeps the days it had left. Days are whole UTC days, as
 nothing.
 
 No SLA, and no pause bookkeeping, for a finding outside the workflow
-(status NULL), for a finding of a gate whose uploads are the secondary
-source (R14, :func:`services.security_check_baseline_source.secondary_condition`)
+(status NULL), for a finding the secondary source reported (R14,
+:func:`services.security_check_baseline_source.sla_secondary_condition`)
 and for an archived project's findings, which take no writes (2a-09).
 
 :func:`refresh_pair` is the one writer. It runs under the pair's judgment
@@ -50,6 +65,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from datetime import date, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import structlog
@@ -61,6 +77,7 @@ from sqlalchemy import (
     case,
     cast,
     exists,
+    false,
     func,
     literal,
     null,
@@ -72,20 +89,22 @@ from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
 from core.config import security_finding_sla_days
-from models import FindingException, Project, SecurityFinding
+from models import FindingException, Project, SecurityCheckJudgmentState, SecurityFinding
 from models.security_finding_vocab import (
     OPEN_WHILE_UNRESOLVED_STATUSES,
+    PACKAGE_CHECK_TYPES,
     SLA_OPEN_STATUSES_BY_GATE,
 )
 from services.security_check_baseline_source import (
     portal_observation_condition,
-    secondary_condition,
+    sla_secondary_condition,
 )
 
 log = structlog.get_logger("services.security_finding_sla")
 
 F = SecurityFinding
 X = FindingException
+J = SecurityCheckJudgmentState
 
 #: Severities that can carry a window (``info`` and ``unknown`` never do).
 SLA_SEVERITIES: tuple[str, ...] = ("critical", "high", "medium", "low")
@@ -225,6 +244,52 @@ def _window_days(check_type: str) -> ColumnElement[Any]:
     return case(*whens, else_=cast(null(), Integer))
 
 
+# ---------------------------------------------------------------------------
+# The hand-over at the cutover (stage 2b-09b, plan 4.4, D2b-19)
+# ---------------------------------------------------------------------------
+
+
+def cutover_at() -> ColumnElement[Any]:
+    """The cutover time of the row's own pair, NULL before the cutover."""
+    return (
+        select(J.sca_verdict_cutover_at)
+        .where(J.project_id == F.project_id, J.check_type == F.check_type)
+        .correlate(F)
+        .scalar_subquery()
+    )
+
+
+def legacy_due(timezone_expr: Any) -> ColumnElement[Any]:
+    """The deadline the SCA sweep (``tasks.vuln_sla_sweep``) gives an identity
+    row: its rule (the earlier of the first detection plus
+    ``VULN_SLA_DAYS_<SEVERITY>`` and the committed day, read in the
+    organization's ``timezone_expr``) applied to the row's own columns.
+
+    Both sweeps read it from the identity row, never from a scan's snapshot
+    row, so they split a cut-over pair's findings by the same value: the one
+    the SCA sweep keeps (:func:`kept_by_sca_sweep`) is the one the finding
+    sweep leaves.
+    """
+    from services.vulnerability_service import _sla_expressions
+
+    columns = SimpleNamespace(
+        first_detected_at=F.first_detected_at,
+        due_on=F.committed_due_on,
+        created_at=F.created_at,
+    )
+    effective: ColumnElement[Any] = _sla_expressions(
+        timezone_expr, columns, severity_expr=cast(F.severity, String)
+    )[3]
+    return effective
+
+
+def kept_by_sca_sweep(timezone_expr: Any) -> ColumnElement[bool]:
+    """A finding of a cut-over pair whose SCA deadline passed before the
+    cutover: the SCA sweep reports it, the finding sweep does not (plan 4.4).
+    Never NULL."""
+    return func.coalesce(legacy_due(timezone_expr) < cutover_at(), false())
+
+
 @dataclass(frozen=True)
 class SlaChange:
     """One finding whose SLA columns a refresh rewrote."""
@@ -250,9 +315,10 @@ def refresh_pair(
     recorded pause has already run out that way, the old pause is closed and
     a new one starts today.
     """
+    package = check_type in PACKAGE_CHECK_TYPES
     tracked = and_(
         F.status.is_not(None),
-        ~secondary_condition(project_id, check_type),
+        ~sla_secondary_condition(project_id, check_type),
         ~portal_observation_condition(project_id, check_type),
     )
     in_force_until = (
@@ -284,13 +350,19 @@ def refresh_pair(
     )
     new_until = case((pausing, in_force_until), else_=cast(null(), Date))
     new_paused_days = F.sla_paused_days + added
-    start = func.coalesce(F.sla_started_at, F.first_detected_at)
+    # A package finding's clock is its first baseline observation and nothing
+    # else (stage 2b-09b): a row only a pull request scan saw has no state and
+    # no start, and the first detection is not a substitute for one.
+    start = F.sla_started_at if package else func.coalesce(F.sla_started_at, F.first_detected_at)
     days = _window_days(check_type)
+    # NULL when the severity has no window.
+    computed = cast(func.timezone("UTC", start), Date) + days + new_paused_days
+    # D2b-4, D2b-19: a person may commit a package finding to an earlier day
+    # than the policy, never a later one. LEAST skips a NULL, so a committed
+    # day also gives a deadline to a severity without a window.
+    due_value = func.least(computed, F.committed_due_on) if package else computed
     new_due = case(
-        (
-            and_(tracked, ~pausing, start.is_not(None), days.is_not(None)),
-            cast(func.timezone("UTC", start), Date) + days + new_paused_days,
-        ),
+        (and_(tracked, ~pausing, start.is_not(None)), due_value),
         else_=cast(null(), Date),
     )
     live = exists(select(literal(1)).where(Project.id == project_id, Project.archived_at.is_(None)))
@@ -434,6 +506,9 @@ def refresh_all(*, today: date, cause: str = "sla_refresh") -> RefreshSummary:
 
 __all__ = [
     "RefreshSummary",
+    "cutover_at",
+    "kept_by_sca_sweep",
+    "legacy_due",
     "SlaChange",
     "log_pause_ends",
     "refresh_all",
