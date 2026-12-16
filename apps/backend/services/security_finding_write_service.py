@@ -30,6 +30,18 @@ change writes one explicit audit row here, through
 :func:`core.audit.mask_sensitive_columns` (which redacts ``ticket_url`` and
 ``scan_target``). A request that changes nothing writes none.
 
+Package findings (unit 2b-08a, D2b-23): once the pair ``(project, gate)`` of
+an ``sca`` or ``container`` finding is cut over, the finding carries a
+person's verdict (``verdict_status``) beside its lifecycle (``status``). A
+transition of such a row is checked from ``coalesce(verdict_status, 'new')``
+(so a pull-request-only finding and an automatically resolved one take a
+verdict too, and none is "outside the workflow"), ``expected_status`` is
+compared with that, and the write goes through the verdict accessor
+(:func:`services.sca_verdict.write_held_verdicts`): the verdict always, the
+lifecycle only on a tracked row that is not automatically resolved. The
+cutover state is read under the judgment lock. A pair not cut over is
+written as before.
+
 Statement count: a batch runs a fixed number of statements whatever its size:
 the lock keys, at most one lock per gate, the project, the rows, at most two
 updates (secrets and the rest write different revocation columns) and one
@@ -40,7 +52,7 @@ from __future__ import annotations
 
 import time
 import uuid
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Collection, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -60,15 +72,18 @@ from core.security import CurrentUser, _has_at_least
 from models import (
     AuditLog,
     Project,
+    SecurityCheckJudgmentState,
     SecurityCheckResult,
     SecurityCheckRun,
     SecurityFinding,
     Team,
 )
+from models.security_finding_vocab import PACKAGE_CHECK_TYPES
 from schemas.security_finding_read import SecurityFindingDetail
 from services import security_finding_read_service as reads
 from services.assignee import is_assignable_to_team
 from services.gate_policy_service import statuses_requiring_approval
+from services.sca_verdict import VerdictChange, current_verdict, write_held_verdicts
 from services.scan_service import normalize_ref
 from services.security_check_baseline_source import portal_observation_condition
 from services.security_check_ingest_service import (
@@ -164,6 +179,38 @@ async def secondary_gates(
     return await session.run_sync(
         lambda sync: {gate for gate in gates if is_secondary_source(sync, project_id, gate)}
     )
+
+
+async def cut_over_gates(
+    session: AsyncSession, project_id: uuid.UUID, check_types: Collection[str]
+) -> dict[str, datetime]:
+    """The package gates among ``check_types`` whose pair is cut over, with
+    the cutover time: their findings carry a person's verdict in
+    ``verdict_status`` (unit 2b-08a). A writer reads it under the judgment
+    lock (the cutover takes the same lock); an answer given before the lock
+    reads it without."""
+    gates = sorted({gate for gate in check_types if gate in PACKAGE_CHECK_TYPES})
+    if not gates:
+        return {}
+    J = SecurityCheckJudgmentState
+    rows = await session.execute(
+        select(J.check_type, J.sca_verdict_cutover_at).where(
+            J.project_id == project_id,
+            J.check_type.in_(gates),
+            J.sca_verdict_cutover_at.is_not(None),
+        )
+    )
+    return {gate: at for gate, at in rows.all()}
+
+
+def current_status(row: SecurityFinding, cut_over: Collection[str]) -> str | None:
+    """The status a person's transition of ``row`` is checked from: on a
+    package finding of a cut-over pair the person's verdict,
+    ``coalesce(verdict_status, 'new')`` (D2b-23); on any other finding its
+    status, NULL outside the workflow."""
+    if row.check_type in cut_over:
+        return current_verdict(row.verdict_status)
+    return row.status
 
 
 def _is_group_admin(access: ProjectAccess) -> bool:
@@ -382,11 +429,36 @@ async def write_transitions(
     not the one read under the lock.
 
     The direct, the bulk and the approval path all write through here, so the
-    same transition means the same columns whichever way it came.
+    same transition means the same columns whichever way it came. A package
+    finding of a cut-over pair (read under the lock the caller holds) is
+    written through the verdict accessor (module docstring); its rows are
+    checked from :func:`current_status`.
     """
     if not rows:
         return 0
     justification = spec.justification.strip() if spec.justification else None
+    cut = await cut_over_gates(session, project_id, {row.check_type for row in rows})
+    written = 0
+    for gate, cutover_at in sorted(cut.items()):
+        verdicts = await write_held_verdicts(
+            session,
+            project_id=project_id,
+            check_type=gate,
+            group_id=group_id,
+            cutover_at=cutover_at,
+            findings=[row for row in rows if row.check_type == gate],
+            change=VerdictChange(
+                target=spec.target,
+                analyst_id=spec.analyst_id,
+                justification=justification,
+                actor_id=actor_id,
+                approval_id=spec.approval_id,
+                confirmed_by=spec.confirmed_by if spec.approval_id is not None else None,
+            ),
+            now=now,
+        )
+        written += sum(1 for verdict in verdicts if verdict.changed)
+    rows = [row for row in rows if row.check_type not in cut]
     groups: dict[Any, list[SecurityFinding]] = {}
     for row in rows:
         resolution = resolution_after(
@@ -402,7 +474,7 @@ async def write_transitions(
         groups.setdefault(resolution, []).append(row)
 
     audit: list[dict[str, Any]] = []
-    written = 0
+    expected = written + len(rows)
     for resolution, members in groups.items():
         values: dict[str, Any] = {
             "status": spec.target,
@@ -464,9 +536,9 @@ async def write_transitions(
                     },
                 )
             )
-    if written != len(rows):
+    if written != expected:
         raise RuntimeError(
-            f"security finding status changed under the lock ({written} of {len(rows)} written)"
+            f"security finding status changed under the lock ({written} of {expected} written)"
         )
     await _insert_audit(session, audit)
     return written
@@ -509,6 +581,7 @@ async def transition_finding(
             justification=justification,
             expected_status=expected_status,
             revocation_confirmed=revocation_confirmed,
+            cut_over=await cut_over_gates(session, project_id, [finding.check_type]),
         )
 
     changed = False
@@ -519,20 +592,22 @@ async def transition_finding(
         if locked is None:
             # Retention removed it while the request waited.
             raise FindingNotInProject()
-        _assert_state(locked, expected_status)
+        cut = await cut_over_gates(session, project_id, [locked.check_type])
+        _assert_state(locked, expected_status, cut)
         if await secondary_gates(session, project_id, [locked.check_type]):
             raise FindingSecondarySource(locked.check_type)
         # The policy read before the lock may be stale: a status given to two
         # people meanwhile becomes a request, as if it had been so all along.
         policy_changed = target in await statuses_requiring_approval(session, project_id)
-        assert locked.status is not None
-        previous = locked.status
+        current = current_status(locked, cut)
+        assert current is not None
+        previous = current
         if policy_changed:
             await session.rollback()
-        elif locked.status != target:
+        elif current != target:
             assert_transition(
                 check_type=locked.check_type,
-                current=locked.status,
+                current=current,
                 target=target,
                 is_group_admin=_is_group_admin(access),
             )
@@ -571,6 +646,7 @@ async def transition_finding(
             justification=justification,
             expected_status=expected_status,
             revocation_confirmed=revocation_confirmed,
+            cut_over=await cut_over_gates(session, project_id, [finding.check_type]),
         )
     log.info(
         "security_finding.status.updated" if changed else "security_finding.status.noop",
@@ -583,10 +659,17 @@ async def transition_finding(
     return TransitionOutcome(detail=await reads.finding_detail(session, project_id, finding_id))
 
 
-def _assert_state(row: SecurityFinding, expected_status: str | None) -> None:
-    if expected_status is not None and row.status != expected_status:
-        raise FindingStatusChanged(row.status)
-    if row.status is None:
+def _assert_state(
+    row: SecurityFinding, expected_status: str | None, cut_over: Collection[str]
+) -> None:
+    """``expected_status`` against the status the transition is checked
+    from (:func:`current_status`), and a finding outside the workflow. A
+    package finding of a cut-over pair is never outside it: its current
+    value is the person's verdict, ``new`` when nobody decided."""
+    current = current_status(row, cut_over)
+    if expected_status is not None and current != expected_status:
+        raise FindingStatusChanged(current)
+    if current is None:
         raise FindingOutsideWorkflow()
 
 
@@ -600,6 +683,7 @@ async def _request_instead(
     justification: str | None,
     expected_status: str | None,
     revocation_confirmed: bool,
+    cut_over: Collection[str],
 ) -> TransitionOutcome:
     """The policy gives ``target`` to two people: open the request instead.
 
@@ -610,8 +694,8 @@ async def _request_instead(
     """
     from services.finding_approval_service import request_approval
 
-    _assert_state(finding, expected_status)
-    if finding.status == target:
+    _assert_state(finding, expected_status, cut_over)
+    if current_status(finding, cut_over) == target:
         return TransitionOutcome(detail=await reads.finding_detail(session, project_id, finding.id))
     if len((justification or "").strip()) < MIN_JUSTIFICATION_LEN:
         raise JustificationTooThin(
@@ -769,6 +853,7 @@ async def bulk_transition(
         rows = await _rows_for_update(session, project_id, ids)
         admin = _is_group_admin(access)
         secondary = await secondary_gates(session, project_id, check_types)
+        cut = await cut_over_gates(session, project_id, check_types)
         changing: list[SecurityFinding] = []
         for finding_id in ids:
             row = rows.get(finding_id)
@@ -780,6 +865,7 @@ async def bulk_transition(
                 justification=justification,
                 revocation_confirmed=revocation_confirmed,
                 secondary=row is not None and row.check_type in secondary,
+                cut_over=cut,
             )
             results.append(outcome)
             if outcome.success and outcome.error is None and row is not None:
@@ -820,6 +906,7 @@ def _bulk_outcome(
     justification: str | None,
     revocation_confirmed: bool,
     secondary: bool = False,
+    cut_over: Collection[str] = (),
 ) -> BulkRow:
     if row is None:
         return BulkRow(
@@ -842,13 +929,14 @@ def _bulk_outcome(
             "this check takes its baseline from the portal's own scan; its uploaded "
             "findings are not changed here",
         )
-    if row.status is None:
+    current = current_status(row, cut_over)
+    if current is None:
         return BulkRow(finding_id, False, 409, "no_status", "no baseline run has seen this finding")
-    if row.status == target:
+    if current == target:
         return BulkRow(finding_id, True, 200, "already_at_target", f"finding is already {target!r}")
     try:
         assert_transition(
-            check_type=row.check_type, current=row.status, target=target, is_group_admin=admin
+            check_type=row.check_type, current=current, target=target, is_group_admin=admin
         )
         assert_reason(
             target=target,
@@ -1075,6 +1163,8 @@ __all__ = [
     "TransitionOutcome",
     "TransitionSpec",
     "audit_row",
+    "current_status",
+    "cut_over_gates",
     "secondary_gates",
     "bulk_transition",
     "refresh_ticket",

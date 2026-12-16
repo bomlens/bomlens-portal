@@ -29,7 +29,6 @@ import pytest
 
 CONSUMERS = (
     "api.v1.policy_gate",
-    "services.vulnerability_service",
     "tasks.vuln_sla_sweep",
 )
 

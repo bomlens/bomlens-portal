@@ -33,7 +33,12 @@ from api.v1._snapshot_anchor import snapshot_anchor
 from core.config import csv_export_rate_limit
 from core.db import get_db
 from core.errors import problem_response
-from core.ratelimit import _authenticated_user_key, limiter, ticket_status_refresh_limit
+from core.ratelimit import (
+    _authenticated_user_key,
+    limiter,
+    security_finding_mutation_limit,
+    ticket_status_refresh_limit,
+)
 from core.security import CurrentUser, require_role
 from schemas.vulnerability_detail import (
     TicketStatusRefreshOut,
@@ -55,6 +60,7 @@ from services.table_export_service import stream_vulnerabilities_csv
 from services.ticket_status_service import (
     FindingNotFound,
     NoTicketConfigured,
+    TicketCheckBusy,
     TicketStatusServiceError,
     refresh_ticket_status,
 )
@@ -66,6 +72,7 @@ from services.upgrade_cluster_service import (
 from services.vulnerability_service import (
     VulnerabilityApprovalRequired,
     VulnerabilityBulkInputError,
+    VulnerabilityBusy,
     VulnerabilityConflict,
     VulnerabilityError,
     VulnerabilityInvalidTransition,
@@ -114,12 +121,41 @@ def _problem_for_vulnerability_error(request: Request, exc: ProjectError) -> Res
             instance=request.url.path,
             allowed_to=list(exc.allowed_to),
         )
-    return problem_response(
+    response = problem_response(
         status_code=exc.status_code,
         title=exc.title,
         detail=str(exc) or exc.title,
         instance=request.url.path,
     )
+    if isinstance(exc, VulnerabilityBusy):
+        # The finding's pair is held by a scan save or an upload (unit
+        # 2b-08a): the same answer the findings layer's writes give.
+        response.headers["Retry-After"] = str(exc.retry_after_seconds)
+    return response
+
+
+#: Every change here is checked against the caller's role on the finding's
+#: own group (cascade-aware), not only the highest role across groups.
+_ROLE_FLOOR_RESPONSE: dict[str, Any] = {
+    "description": "Caller's role on the project's group is below developer."
+}
+
+#: The answers every write route here can give since unit 2b-08a: each waits
+#: for the finding's judgment lock, and a pair cut over to the findings layer
+#: refuses an archived project.
+_WRITE_LOCK_RESPONSES: dict[int | str, dict[str, Any]] = {
+    429: {
+        "description": (
+            "Too many changes from this caller (the budget the findings layer's "
+            "writes share); retry after `Retry-After`."
+        )
+    },
+    503: {
+        "description": (
+            "A scan of the same check is being saved; retry after `Retry-After`."
+        )
+    },
+}
 
 
 def _problem_for_snapshot_not_found(request: Request) -> Response:
@@ -523,7 +559,8 @@ async def get_vulnerability_finding_endpoint(
         },
         403: {
             "description": (
-                "Caller's role is insufficient (e.g. developer attempting `→ suppressed`)."
+                "Caller's role on the project's group is below developer, or "
+                "insufficient for the target (e.g. developer attempting `→ suppressed`)."
             ),
         },
         404: {
@@ -532,7 +569,13 @@ async def get_vulnerability_finding_endpoint(
                 "Returned in lieu of 403 to avoid leaking existence."
             ),
         },
-        409: {"description": "if_match snapshot did not match the current updated_at."},
+        409: {
+            "description": (
+                "if_match snapshot did not match the current updated_at, the "
+                "organization asks for a second person, or the project is "
+                "archived (a finding whose verdict lives on the findings layer)."
+            )
+        },
         422: {
             "description": (
                 "Transition is not allowed by the workflow matrix. The "
@@ -540,8 +583,10 @@ async def get_vulnerability_finding_endpoint(
                 "listing the legal next states from the current status."
             ),
         },
+        **_WRITE_LOCK_RESPONSES,
     },
 )
+@security_finding_mutation_limit
 async def update_vulnerability_status_endpoint(
     request: Request,
     finding_id: uuid.UUID,
@@ -591,15 +636,24 @@ async def update_vulnerability_status_endpoint(
                 "access. Returned in lieu of 403 to avoid leaking existence."
             ),
         },
-        409: {"description": "if_match snapshot did not match the current updated_at."},
+        409: {
+            "description": (
+                "if_match snapshot did not match the current updated_at, or the "
+                "project is archived (a finding whose verdict lives on the "
+                "findings layer)."
+            )
+        },
         422: {
             "description": (
                 "No fields supplied, or the assignee is not an active person "
                 "on the project's team."
             ),
         },
+        403: _ROLE_FLOOR_RESPONSE,
+        **_WRITE_LOCK_RESPONSES,
     },
 )
+@security_finding_mutation_limit
 async def update_vulnerability_assignment_endpoint(
     request: Request,
     finding_id: uuid.UUID,
@@ -654,7 +708,15 @@ async def update_vulnerability_assignment_endpoint(
                 "access. Returned in lieu of 403 to avoid leaking existence."
             ),
         },
+        409: {
+            "description": (
+                "The ticket changed while it was being checked, or the project is "
+                "archived (a finding whose verdict lives on the findings layer)."
+            )
+        },
         422: {"description": "The finding has no ticket_url set, so there is nothing to check."},
+        503: _WRITE_LOCK_RESPONSES[503],
+        403: _ROLE_FLOOR_RESPONSE,
     },
 )
 # One call spends the org's shared tracker credential against a third-party
@@ -670,12 +732,15 @@ async def refresh_ticket_status_endpoint(
     try:
         result = await refresh_ticket_status(session, finding_id=finding_id, actor=actor)
     except (FindingNotFound, NoTicketConfigured, TicketStatusServiceError) as exc:
-        return problem_response(
+        response = problem_response(
             status_code=exc.status_code,
             title=exc.title,
             detail=str(exc) or exc.title,
             instance=request.url.path,
         )
+        if isinstance(exc, TicketCheckBusy):
+            response.headers["Retry-After"] = str(exc.retry_after_seconds)
+        return response
     out = TicketStatusRefreshOut(
         finding_id=result.finding_id,
         ticket_status=result.ticket_status,
@@ -721,8 +786,18 @@ async def refresh_ticket_status_endpoint(
                 "reported as ``results[*].status_code == 422``."
             ),
         },
+        409: {
+            "description": (
+                "The organization asks for a second person for the target, or "
+                "the project is archived and a named finding's verdict lives on "
+                "the findings layer."
+            )
+        },
+        403: _ROLE_FLOOR_RESPONSE,
+        **_WRITE_LOCK_RESPONSES,
     },
 )
+@security_finding_mutation_limit
 async def bulk_transition_vulnerabilities_endpoint(
     request: Request,
     project_id: uuid.UUID,
