@@ -82,10 +82,10 @@ The ``If-Match`` token of the SCA API is the view's ``verdict_token``: the
 snapshot row's ``updated_at`` on a pair not cut over, the identity row's
 ``verdict_changed_at`` on one that is (unit 2b-10e). Every write here that
 changes a person's verdict or ownership of an identity row moves it
-(:func:`verdict_token_bump`); a ticket check (``touch=False``) does not, nor
-does anything outside this module but the cutover and the stage 2a
-assignment write, so a scan save or a ticket check between a drawer's read
-and its save is not a conflict.
+(:func:`verdict_token_bump`). Outside this module only the cutover and the
+stage 2a assignment write move it. A ticket check (``touch=False``) and a
+scan save do not, so either one between a drawer's read and its save is not
+a conflict.
 
 Every change writes one explicit audit row. The snapshot rows' rows have the
 listener's shape (the new ``status`` at the top of ``diff``), which the
