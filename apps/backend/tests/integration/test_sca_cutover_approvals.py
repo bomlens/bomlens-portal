@@ -747,9 +747,16 @@ async def test_a_dry_run_moves_nothing_and_counts_what_a_run_moves(
 async def test_a_second_run_moves_nothing(
     world: World, db_factory: async_sessionmaker[Any]
 ) -> None:
+    """The first pass (the script's) counts the move; the second finds the
+    pair cut over and moves nothing."""
     scene = Scene(world)
-    await ask(db_factory, world.actor, scene.base_rows[scene.axios[0]])
-    assert run(world).approvals_moved == 1
+    key = scene.axios[0]
+    await ask(db_factory, world.actor, scene.base_rows[key], created_at=T0, world=world)
+    await ask(db_factory, world.actor, scene.pr_rows[key])
+    first = cutover.run_cutover(project_ids=[world.project.id])
+    assert first.pairs_cut_over == 1
+    assert (first.approvals_moved, first.approvals_rejected) == (2, 1)
+    assert first.as_dict()["approvals_moved"] == 2
     before = pair_approvals(world)
 
     second = run(world)
