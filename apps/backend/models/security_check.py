@@ -623,6 +623,17 @@ class SecurityFinding(Base):
         ),
         nullable=True,
     )
+    #: When a person's verdict or ownership (assignee, committed date,
+    #: ticket) last changed (0112, unit 2b-10e): the SCA API's ``If-Match``
+    #: token on a cut-over pair. Only the verdict accessor
+    #: (``services.sca_verdict``), the cutover and the stage 2a assignment
+    #: write move it, always forward
+    #: (``services.sca_verdict.verdict_token_bump``). A scan save, the portal
+    #: observation, the SLA refresh and a ticket check move ``updated_at``
+    #: and leave it, so they do not make an open drawer's save fail.
+    verdict_changed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=NOW
+    )
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=NOW

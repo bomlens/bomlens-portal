@@ -460,11 +460,20 @@ async def test_after_the_cutover_the_identity_rows_take_the_verdict(
     )
     snapshots_before = snapshot_state(rows)
     findings_before = finding_state(world.findings(project))
+    tokens_before = {fid: f.verdict_changed_at for fid, f in world.findings(project).items()}
 
     response = await post(client, world.admin, project, document(NPM_OPENVEX))
 
     assert response.status_code == 200, response.text
     assert response.json() == NPM_SUMMARY
+    # The SCA ``If-Match`` token (unit 2b-10e) moves on the rows the import
+    # changed, and only there.
+    moved_ids = {rows[key].security_finding_id for key in NPM_MOVES}
+    for fid, finding in world.findings(project).items():
+        if fid in moved_ids:
+            assert finding.verdict_changed_at > tokens_before[fid], fid
+        else:
+            assert finding.verdict_changed_at == tokens_before[fid], fid
     # The snapshot rows do not change on a cut-over pair.
     assert snapshot_state(world.rows(scan_id)) == snapshots_before
     findings = world.findings(project)

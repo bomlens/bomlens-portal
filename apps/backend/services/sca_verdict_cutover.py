@@ -37,12 +37,18 @@ What one cutover does, in order:
    pair for the next pass (``unlinked_rows``) and writes nothing;
 3. the verdict, the assignment and ticket and the first detection are written
    to each identity row by the rules of plan 4.2 (below);
-4. ``sca_verdict_cutover_at`` is set, and the pair's exceptions and SLA are
+4. every identity row of the pair gets a new ``If-Match`` token
+   (``verdict_changed_at``, unit 2b-10e): the SCA API's token switches from
+   the snapshot row's ``updated_at`` to it, and an identity row made in the
+   same transaction as its first snapshot row holds the same ``now()`` in
+   both, so a drawer opened before the move could otherwise save against a
+   verdict the move just replaced;
+5. ``sca_verdict_cutover_at`` is set, and the pair's exceptions and SLA are
    recomputed under the same lock (:func:`services.security_finding_ingest.
    apply_exceptions`, which runs :func:`services.security_finding_sla.
    refresh_pair`), so the first read after the commit sees the deadline the
    finding layer gives it;
-5. one audit row per identity row whose verdict or ownership changed, or
+6. one audit row per identity row whose verdict or ownership changed, or
    whose candidates disagreed, with ``verdict_status`` when it changed (the
    verdict history panel reads it, 2b-08a hand-off), and one summary row for
    the pair with the counts (D2b-14). A row whose clock columns alone moved
@@ -186,6 +192,7 @@ from services.sca_verdict import (
     lifecycle_resolution,
     scan_gate,
     verdict_select,
+    verdict_token_bump,
 )
 
 log = structlog.get_logger("services.sca_verdict_cutover")
@@ -963,6 +970,20 @@ def _write(
             raise RuntimeError("an identity row changed under the judgment lock")
 
 
+def _renew_tokens(
+    session: Session, project_id: uuid.UUID, check_type: str, moment: datetime
+) -> None:
+    """Move the ``If-Match`` token of every identity row of the pair (module
+    docstring, step 4). The rows are already locked (:func:`_identity_rows`);
+    one statement for the pair."""
+    session.execute(
+        update(F)
+        .where(F.project_id == project_id, F.check_type == check_type)
+        .values(verdict_changed_at=verdict_token_bump(moment)),
+        execution_options={"synchronize_session": False},
+    )
+
+
 _URL_TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://\S+")
 
 
@@ -1363,6 +1384,7 @@ def cutover_pair(
         changed = [item for item in planned if item.writes]
         _write(session, project_id, check_type, changed)
         outcome.written_ids = [item.finding_id for item in changed]
+        _renew_tokens(session, project_id, check_type, moment)
         in_time()
         # 3b. The two-person requests, to the identity rows.
         approvals = _transfer_approvals(session, project_id, check_type, outcome)

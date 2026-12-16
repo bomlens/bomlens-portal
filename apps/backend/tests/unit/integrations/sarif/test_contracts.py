@@ -187,6 +187,9 @@ def test_finding_columns_cover_the_table() -> None:
         "observed_by",
         "portal_last_seen_at",
         "portal_last_seen_scan_id",
+        # 2b-10e (0112): the SCA write token, moved by a person's verdict or
+        # ownership write and the cutover; a new row takes the default.
+        "verdict_changed_at",
     }
     assert not set(row.finding_columns()) & state_owned_by_judgment
     assert (

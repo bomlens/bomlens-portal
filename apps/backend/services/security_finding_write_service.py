@@ -83,7 +83,12 @@ from schemas.security_finding_read import SecurityFindingDetail
 from services import security_finding_read_service as reads
 from services.assignee import is_assignable_to_team
 from services.gate_policy_service import statuses_requiring_approval
-from services.sca_verdict import VerdictChange, current_verdict, write_held_verdicts
+from services.sca_verdict import (
+    VerdictChange,
+    current_verdict,
+    verdict_token_bump,
+    write_held_verdicts,
+)
 from services.scan_service import normalize_ref
 from services.security_check_baseline_source import portal_observation_condition
 from services.security_check_ingest_service import (
@@ -1032,10 +1037,14 @@ async def update_assignment(
             if {"ticket_url", "ticket_key"} & set(changed):
                 values.update({column: None for column in _TICKET_CHECK_COLUMNS})
             previous = {k: getattr(locked, k) for k in values}
+            now = datetime.now(tz=UTC)
             await session.execute(
                 update(F)
                 .where(F.id == finding_id, F.project_id == project_id)
-                .values(**values, updated_at=datetime.now(tz=UTC))
+                # A person's ownership change moves the SCA ``If-Match``
+                # token of a cut-over package row (unit 2b-10e); the ticket
+                # check below does not.
+                .values(**values, updated_at=now, verdict_changed_at=verdict_token_bump(now))
                 .execution_options(synchronize_session=False)
             )
             await _insert_audit(

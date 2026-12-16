@@ -55,7 +55,11 @@ from models import (
 from services import sca_verdict_cutover as cutover
 from services.security_check_ingest_service import acquire_judgment_lock
 from services.vulnerability_matching import _build_inherited_triage
-from services.vulnerability_service import get_vulnerability_detail, update_vulnerability_status
+from services.vulnerability_service import (
+    VulnerabilityConflict,
+    get_vulnerability_detail,
+    update_vulnerability_status,
+)
 from tests._db_required import migrate_to_head
 from tests.integration._sca_verdict_world import (
     AXIOS,
@@ -537,7 +541,8 @@ def _pair_snapshot(world: World) -> tuple[Any, ...]:
     findings = world.s.execute(
         sa.text(
             "SELECT id, verdict_status, status, assignee_user_id, first_detected_at, "
-            "sla_started_at, updated_at FROM security_findings WHERE project_id = :p ORDER BY id"
+            "sla_started_at, updated_at, verdict_changed_at FROM security_findings "
+            "WHERE project_id = :p ORDER BY id"
         ),
         {"p": world.project.id},
     ).all()
@@ -679,6 +684,74 @@ async def test_cutover_scan_rematch_verdict_write_scan(world: World, session: As
     assert detail["status"] == "analyzing"
     history = [h["new_status"] for h in detail["status_history"]]
     assert history == ["new", "not_affected", "analyzing"]
+
+
+def _tokens(world: World) -> dict[uuid.UUID, datetime]:
+    world.s.expire_all()
+    return dict(
+        world.s.execute(
+            select(F.id, F.verdict_changed_at).where(F.project_id == world.project.id)
+        ).all()  # type: ignore[arg-type]
+    )
+
+
+async def test_the_cutover_gives_every_identity_a_new_token(
+    world: World, session: AsyncSession
+) -> None:
+    """Unit 2b-10e: the ``If-Match`` token moves from the snapshot row's
+    ``updated_at`` to the identity row's ``verdict_changed_at``. The save
+    made both rows in one transaction, so both hold the same ``now()``: a
+    drawer opened before the cutover would match the identity row's token
+    unless the cutover moved it, on a row whose columns it changes and on
+    one whose person's columns it leaves alone alike."""
+    scan_id = world.scan(ref=None)
+    rows = world.persist(scan_id)
+    decided, untouched = keys_of(rows, AXIOS)[:2]
+    decide(world, rows[decided], "analyzing", T1)
+    held = {
+        key: (await get_vulnerability_detail(session, finding_id=rows[key], actor=world.actor))[
+            "updated_at"
+        ]
+        for key in (decided, untouched)
+    }
+    fid = world.s.execute(
+        select(VF.security_finding_id).where(VF.id == rows[untouched])
+    ).scalar_one()
+    assert fid is not None
+    before = _tokens(world)
+    # The collision the renewal is for.
+    assert before[fid] == held[untouched]
+
+    outcome = run(world)
+    assert outcome.outcome == "cut_over"
+    # No person's verdict or ownership of it moved (its clock columns did).
+    untouched_row = finding(world, fid)
+    assert (untouched_row.verdict_status, untouched_row.assignee_user_id) == (None, None)
+    after = _tokens(world)
+    assert set(after) == set(before)
+    assert all(after[f] > before[f] for f in before)
+
+    for key in (decided, untouched):
+        with pytest.raises(VulnerabilityConflict):
+            await update_vulnerability_status(
+                session,
+                finding_id=rows[key],
+                actor=world.actor,
+                target_status="analyzing" if key == untouched else "exploitable",
+                justification="A reviewer can follow this reasoning.",
+                if_match=held[key],
+            )
+        await session.rollback()
+    fresh = await get_vulnerability_detail(session, finding_id=rows[untouched], actor=world.actor)
+    assert fresh["updated_at"] == after[fid]
+    await update_vulnerability_status(
+        session,
+        finding_id=rows[untouched],
+        actor=world.actor,
+        target_status="analyzing",
+        if_match=fresh["updated_at"],
+    )
+    assert finding(world, fid).verdict_status == "analyzing"
 
 
 def test_a_cutover_waits_for_a_write_holding_the_lock_and_moves_it(world: World) -> None:
