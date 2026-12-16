@@ -181,6 +181,15 @@ class Two:
         self.minimist = keys_of(self.pr_rows, MINIMIST)
         world.s.expire_all()
 
+    def upgrade(self, *packages: str) -> uuid.UUID:
+        """A newer baseline scan once ``packages`` were upgraded: the base
+        scan is no longer the current one, so a person's ``fixed`` on those
+        packages stands through the first resolution (2b-10c)."""
+        scan = self.world.scan(ref=None, created_at=datetime.now(tz=UTC))
+        self.world.persist(scan, drop=set(packages))
+        self.world.s.expire_all()
+        return scan
+
     def fid(self, key: Any) -> uuid.UUID:
         fid = self.world.s.execute(
             select(VF.security_finding_id).where(VF.id == self.pr_rows[key])
@@ -264,7 +273,9 @@ def test_the_rules_row_by_row(world: World) -> None:
         "code_not_reachable",
     )
     assert r[a[0]].analysis_state == "not_affected" and r[a[0]].analyzed_at == T1
-    assert r[a[0]].status is None  # outside the workflow: no lifecycle
+    # Outside the workflow before the cutover; the baseline scan shows it, so
+    # the first resolution (2b-10c) opens it with the person's verdict.
+    assert r[a[0]].status == "not_affected"
     assert (r[a[1]].verdict_status, r[a[1]].analysis_justification) == (
         "exploitable",
         "Reached from the API.",
@@ -272,20 +283,22 @@ def test_the_rules_row_by_row(world: World) -> None:
     assert r[a[2]].verdict_status == "false_positive"
     assert r[a[3]].verdict_status == "not_affected" and r[a[3]].status == "not_affected"
     assert r[a[3]].analyzed_at == T3
-    assert r[a[4]].verdict_status == "fixed" and r[a[4]].status == "fixed"
-    assert r[a[4]].resolved_at == T2
+    # a4, a5 and a7 are resolved by the move (their audit rows below), and
+    # the baseline scan still shows them: the first resolution opens them
+    # again (2b-10c, R10), a person's fixed cleared, no recurrence counted.
+    assert (r[a[4]].verdict_status, r[a[4]].status, r[a[4]].resolved_at) == (None, "new", None)
+    assert r[a[4]].reopened_count == 0
     assert r[a[5]].verdict_status == "not_affected"
     assert (r[a[5]].status, r[a[5]].resolved_at, r[a[5]].resolution_context) == (
-        "fixed",
-        T2,
-        "general",
+        "not_affected",
+        None,
+        None,
     )
     assert r[a[6]].verdict_status == "not_affected" and r[a[6]].status == "not_affected"
     # The SLA of the cut-over pair was refreshed in the same transaction:
     # an open tracked row the baseline scan saw has its deadline (2b-09b).
     assert r[a[9]].sla_started_at is not None and r[a[9]].due_on is not None
-    assert r[a[7]].verdict_status == "fixed" and r[a[7]].status == "fixed"
-    assert r[a[7]].resolved_at == outcome.cutover_at
+    assert (r[a[7]].verdict_status, r[a[7]].status, r[a[7]].resolved_at) == (None, "new", None)
     assert r[a[8]].verdict_status == "not_affected"
 
     assert (r[lo[0]].assignee_user_id, r[lo[0]].ticket_key) == (None, None)
@@ -329,6 +342,8 @@ def test_the_rules_row_by_row(world: World) -> None:
         (x["status"], datetime.fromisoformat(x["analyzed_at"])) for x in a2["conflict"]["losers"]
     ] == [("not_affected", T3)]
     assert audits[str(two.fid(a[4]))]["verdict_status"] == "fixed"
+    a7 = audits[str(two.fid(a[7]))]
+    assert (a7["verdict_status"], a7["status"]) == ("fixed", "fixed")
     assert audits[str(two.fid(a[6]))]["status"] == "not_affected"
     assert "verdict_status" not in audits[str(two.fid(lo[3]))]
     assert audits[str(two.fid(lo[3]))]["ownership_previous"]["assignee_user_id"] == str(
@@ -348,6 +363,9 @@ def test_the_rules_row_by_row(world: World) -> None:
     assert diff["event"] == "pair_cut_over"
     assert diff["verdicts_transferred"] == outcome.verdicts_transferred
     assert diff["conflicts"] == 3
+    # a4 and a7: the persons' fixed the baseline scan still shows; a5: the
+    # automatic resolution it still shows.
+    assert (diff["fixed_reopened"], diff["first_resolution_reopened"]) == (2, 1)
     assert summary.actor_user_id is None
 
 
@@ -563,9 +581,11 @@ def test_a_dry_run_writes_nothing_and_counts_what_a_run_writes(world: World) -> 
     assert preview.outcome == "cut_over" and preview.dry_run
     assert _pair_snapshot(world) == before
     real = run(world)
-    for name in ("verdicts_transferred", "conflicts", "fixed_to_reopen", "identities"):
+    for name in ("verdicts_transferred", "conflicts", "identities"):
         assert getattr(preview, name) == getattr(real, name), name
-    assert real.fixed_to_reopen == 1  # the baseline scan still has axios 1
+    assert preview.first_resolution.counts() == real.first_resolution.counts()
+    assert preview.audit_rows == real.audit_rows
+    assert real.first_resolution.fixed_reopened == 1  # the baseline scan still has axios 1
 
 
 def test_a_second_run_changes_nothing(world: World) -> None:
@@ -594,15 +614,16 @@ def test_the_script_moves_checks_and_previews(
     out = capsys.readouterr().out
     assert "pairs_left: 1" in out and "reason=pending" in out
     assert main(["--dry-run", "--project", project]) == 0
-    assert "verdicts_transferred: 1" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "verdicts_transferred: 1" in out
+    # The preview shows the first resolution: every finding the baseline
+    # scan shows opens (axios and lodash; minimist only the pull request saw).
+    assert "first_resolution_opened: 32" in out
     assert cutover_at(world) is None
-    # Moving needs --force until 2b-10c ships.
-    with pytest.raises(SystemExit) as refused:
-        main(["--project", project])
-    assert refused.value.code == 2 and "2b-10c" in capsys.readouterr().err
-    assert cutover_at(world) is None
-    assert main(["--force", "--project", project]) == 0
-    assert "pairs_cut_over: 1" in capsys.readouterr().out
+    # A run needs no flag since the first resolution ships with it (2b-10c).
+    assert main(["--project", project]) == 0
+    out = capsys.readouterr().out
+    assert "pairs_cut_over: 1" in out and "first_resolution_opened: 32" in out
     # Committed: read on another connection.
     assert cutover_at(world) is not None
     assert finding(world, two.fid(two.axios[0])).verdict_status == "not_affected"
@@ -617,7 +638,7 @@ def test_the_script_check_reports_a_pair_without_a_baseline_scan(
 
     world.persist(world.scan(ref="feature/x"))
     project = str(world.project.id)
-    assert main(["--force", "--project", project]) == 1
+    assert main(["--project", project]) == 1
     out = capsys.readouterr().out
     assert "pairs_left_no_baseline_scan: 1" in out and "reason=no_baseline_scan" in out
     with pytest.raises(SystemExit) as usage:
@@ -860,6 +881,7 @@ async def test_a_persons_fixed_reads_open_on_a_pull_request_scan(
     key = two.axios[0]
     decide(world, two.base_rows[key], "fixed", T1)
     decide(world, two.pr_rows[key], "fixed", T1)
+    two.upgrade(AXIOS)
     assert run(world).outcome == "cut_over"
     view = sca_verdict.verdict_view("scan_pinned")
     pinned: dict[Any, Any] = dict(
@@ -1384,6 +1406,7 @@ async def test_a_vex_export_of_a_pull_request_scan_drops_the_fixed_justification
     reason = "Upgraded on the default branch."
     for rows in (two.base_rows, two.pr_rows):
         decide(world, rows[key], "fixed", T1, analysis_justification=reason)
+    two.upgrade(AXIOS)
     assert run(world).outcome == "cut_over"
     base = {r["finding_id"]: r for r in await vex_export._load_findings(session, scan_id=two.base)}
     pr = {r["finding_id"]: r for r in await vex_export._load_findings(session, scan_id=two.pr)}
@@ -1407,6 +1430,7 @@ def test_every_analysis_column_of_an_overridden_fixed_reads_null(world: World) -
     key = two.axios[0]
     for rows in (two.base_rows, two.pr_rows):
         decide(world, rows[key], "fixed", T1, analysis_justification="Upgraded.")
+    two.upgrade(AXIOS)
     assert run(world).outcome == "cut_over"
     view = verdict_select("scan_pinned").subquery()
     analysis = [name for name in VERDICT_COLUMNS if name != "status"]

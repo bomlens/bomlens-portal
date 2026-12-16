@@ -642,6 +642,10 @@ async def test_a_decision_waiting_while_the_cutover_moves_its_request_is_404(
         # A person fixed it on both scans' rows after the request was opened.
         for rows in (scene.base_rows, scene.pr_rows):
             world.set_snapshot(rows[key], status="fixed", analysis_state="resolved")
+        # And the default branch no longer has it: the first resolution
+        # (2b-10c) keeps the person's fixed (a current baseline scan that
+        # still showed it would reopen it).
+        world.persist(world.scan(ref=None), drop={AXIOS})
     paused, go = threading.Event(), threading.Event()
     real = cutover._transfer_approvals
 

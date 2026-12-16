@@ -161,7 +161,7 @@
       "labels": [
         "state"
       ],
-      "help": "Projects and package gates by where their SCA verdict lives: cut_over to the finding layer, or left and why (pending, unlinked_rows, no_baseline_scan, states_disabled)."
+      "help": "Projects and package gates by where their SCA verdict lives: cut_over to the finding layer, or left and why (pending, unlinked_rows, no_baseline_scan, states_disabled, unit_already_judged)."
     },
     {
       "name": "bomlens_portal_broker_queue_backlog",

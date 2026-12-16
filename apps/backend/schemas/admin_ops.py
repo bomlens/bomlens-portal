@@ -782,7 +782,12 @@ __all__ = [
 # ---------------------------------------------------------------------------
 
 ScaVerdictPairState = Literal[
-    "cut_over", "pending", "unlinked_rows", "no_baseline_scan", "states_disabled"
+    "cut_over",
+    "pending",
+    "unlinked_rows",
+    "no_baseline_scan",
+    "states_disabled",
+    "unit_already_judged",
 ]
 
 
