@@ -194,6 +194,7 @@
   "tests/integration/test_sca_verdict_reads_aggregates.py": 18.5,
   "tests/integration/test_sca_verdict_reads_lists.py": 47.1,
   "tests/integration/test_sca_verdict_schema.py": 26.1,
+  "tests/integration/test_sca_verdict_token.py": 9.5,
   "tests/integration/test_sca_verdict_vex_import.py": 33.8,
   "tests/integration/test_sca_verdict_writes.py": 62.5,
   "tests/integration/test_scan_capacity_wait_estimate.py": 2.0,

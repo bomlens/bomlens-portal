@@ -78,6 +78,15 @@ and not automatically resolved (``status = 'fixed'`` without a person's
 ``fixed``). An automatically resolved row keeps its status and resolution
 time.
 
+The ``If-Match`` token of the SCA API is the view's ``verdict_token``: the
+snapshot row's ``updated_at`` on a pair not cut over, the identity row's
+``verdict_changed_at`` on one that is (unit 2b-10e). Every write here that
+changes a person's verdict or ownership of an identity row moves it
+(:func:`verdict_token_bump`); a ticket check (``touch=False``) does not, nor
+does anything outside this module but the cutover and the stage 2a
+assignment write, so a scan save or a ticket check between a drawer's read
+and its save is not a conflict.
+
 Every change writes one explicit audit row. The snapshot rows' rows have the
 listener's shape (the new ``status`` at the top of ``diff``), which the
 status history panel reads; ``security_findings`` is outside the listener,
@@ -101,7 +110,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable, Iterable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
 
 import structlog
@@ -159,6 +168,20 @@ F = SecurityFinding
 J = SecurityCheckJudgmentState
 
 ReadMode = Literal["scan_pinned", "current"]
+
+#: The step :func:`verdict_token_bump` moves a token by at least: the
+#: smallest a ``timestamptz`` holds.
+_TOKEN_STEP = timedelta(microseconds=1)
+
+
+def verdict_token_bump(now: datetime) -> ColumnElement[datetime]:
+    """The new ``security_findings.verdict_changed_at`` of a row whose
+    person's verdict or ownership changes: ``now``, or one microsecond past
+    the old value when that is not earlier. A change always moves the token,
+    even when two writes read the same clock or a writer's clock is behind
+    the last one's, so a token read before the change never matches after.
+    """
+    return func.greatest(literal(now, DateTime(timezone=True)), F.verdict_changed_at + _TOKEN_STEP)
 
 # ---------------------------------------------------------------------------
 # The moving columns
@@ -350,10 +373,12 @@ def verdict_select(mode: ReadMode) -> Select[Any]:
             case((cut, F.id)).label("security_finding_id"),
             status.label("status"),
             resolved_at.label("resolved_at"),
-            # When the row holding the verdict last changed: the snapshot row,
-            # or the identity row of a cut-over pair. The SCA API's ``If-Match``
-            # token (``updated_at``) compares against it.
-            case((cut, F.updated_at), else_=VF.updated_at).label("verdict_updated_at"),
+            # The SCA API's ``If-Match`` token (its ``updated_at`` field): the
+            # snapshot row's ``updated_at``, or on a cut-over pair when the
+            # identity row's person-owned columns last changed (2b-10e). The
+            # identity row's ``updated_at`` also moves on a scan save and a
+            # ticket check, which must not fail an open drawer's save.
+            case((cut, F.verdict_changed_at), else_=VF.updated_at).label("verdict_token"),
             *(pick(name).label(name) for name in MOVED_SNAPSHOT_COLUMNS if name != "status"),
         )
         .select_from(VF)
@@ -380,7 +405,8 @@ def verdict_view(mode: ReadMode, *, name: str | None = None) -> Subquery:
     """One row per snapshot row: ``vulnerability_finding_id``, ``scan_id``,
     ``cut_over``, ``security_finding_id`` (the identity row, cut-over pairs
     only), ``status`` (never NULL), ``resolved_at`` (NULL in ``scan_pinned``
-    mode and on pairs not cut over), ``verdict_updated_at`` and every other
+    mode and on pairs not cut over), ``verdict_token`` (the ``If-Match``
+    token, module docstring) and every other
     column of
     :data:`MOVED_SNAPSHOT_COLUMNS` under its snapshot name.
 
@@ -728,8 +754,10 @@ class LockedRow:
     status: str | None
     #: The identity row's ``verdict_status``; None on the snapshot layer.
     verdict_status: str | None
-    #: ``updated_at`` of the row a write changes.
-    updated_at: datetime | None
+    #: The ``If-Match`` token of the row a write changes, as the view's
+    #: ``verdict_token``: the snapshot row's ``updated_at``, or the identity
+    #: row's ``verdict_changed_at``.
+    token: datetime | None
     #: :data:`OWNERSHIP_COLUMNS` by their snapshot names. ``due_on`` is the
     #: date a person committed to on both layers (``committed_due_on`` on the
     #: identity row).
@@ -816,7 +844,7 @@ class LockedPair:
                     current=row.status,
                     status=row.status,
                     verdict_status=None,
-                    updated_at=row.updated_at,
+                    token=row.updated_at,
                     ownership={name: getattr(row, name) for name in OWNERSHIP_COLUMNS},
                 )
                 for row in found
@@ -853,7 +881,7 @@ class LockedPair:
                     F.id,
                     F.status,
                     F.verdict_status,
-                    F.updated_at,
+                    F.verdict_changed_at,
                     *(
                         getattr(F, FINDING_COLUMN_OF[name]).label(name)
                         for name in OWNERSHIP_COLUMNS
@@ -876,7 +904,7 @@ class LockedPair:
                 current=current_verdict(row.verdict_status),
                 status=row.status,
                 verdict_status=row.verdict_status,
-                updated_at=row.updated_at,
+                token=row.verdict_changed_at,
                 ownership={name: getattr(row, name) for name in OWNERSHIP_COLUMNS},
             )
             for row in found
@@ -976,7 +1004,12 @@ class LockedPair:
                     F.project_id == self.project_id,
                     F.check_type == self.check_type,
                 )
-                .values(**values, **extra, updated_at=self.now)
+                .values(
+                    **values,
+                    **extra,
+                    updated_at=self.now,
+                    verdict_changed_at=verdict_token_bump(self.now),
+                )
                 .execution_options(synchronize_session=False)
             )
             if result.rowcount != len(group):
@@ -1030,9 +1063,12 @@ class LockedPair:
 
         On a cut-over pair a new ``ticket_url`` or ``ticket_key`` also clears
         the last ticket check, which was about the old ticket (the stage 2a
-        rule). ``touch`` stamps the snapshot row's ``updated_at`` as the SCA
-        assignment always has (the ticket check never did); the identity row
-        stamps its own on every update.
+        rule). ``touch`` marks a person's change, which moves the ``If-Match``
+        token: it stamps the snapshot row's ``updated_at`` as the SCA
+        assignment always has, and the ``verdict_changed_at`` of each
+        identity row whose values change (:func:`verdict_token_bump`). The
+        ticket check passes ``touch=False``: it is the tracker's answer, not a
+        person's change, and must not fail an open drawer's save.
         """
         unknown = set(values) - set(OWNERSHIP_COLUMNS)
         if unknown:
@@ -1048,6 +1084,14 @@ class LockedPair:
         }:
             written.update({name: None for name in TICKET_CHECK_COLUMNS if name not in values})
         ids = [row.row_id for row in distinct]
+        audit, changed_ids = _ownership_audit(
+            distinct,
+            written,
+            cut_over=self.cut_over,
+            actor_id=actor_id,
+            group_id=self.group_id,
+            reason=reason,
+        )
         if self.cut_over:
             stmt = (
                 update(F)
@@ -1058,6 +1102,13 @@ class LockedPair:
                 )
                 .values(_identity_names(written))
             )
+            if touch and changed_ids:
+                stmt = stmt.values(
+                    verdict_changed_at=case(
+                        (F.id.in_(changed_ids), verdict_token_bump(self.now)),
+                        else_=F.verdict_changed_at,
+                    )
+                )
         else:
             stmt = update(VF).where(VF.id.in_(ids)).values(
                 **written, **({"updated_at": self.now} if touch else {})
@@ -1065,14 +1116,6 @@ class LockedPair:
         result = await self.session.execute(stmt.execution_options(synchronize_session=False))
         if result.rowcount != len(ids):
             raise RuntimeError("a locked row changed under the judgment lock")
-        audit, changed_ids = _ownership_audit(
-            distinct,
-            written,
-            cut_over=self.cut_over,
-            actor_id=actor_id,
-            group_id=self.group_id,
-            reason=reason,
-        )
         if audit:
             await self.session.execute(insert(AuditLog), audit)
         return changed_ids
@@ -1284,7 +1327,7 @@ async def write_held_verdicts(
             current=current_verdict(finding.verdict_status),
             status=finding.status,
             verdict_status=finding.verdict_status,
-            updated_at=finding.updated_at,
+            token=finding.verdict_changed_at,
             ownership={},
         )
         for finding in findings
@@ -1364,6 +1407,7 @@ __all__ = [
     "scan_gate",
     "status_not_in",
     "verdict_select",
+    "verdict_token_bump",
     "verdict_view",
     "write_held_verdicts",
     "write_verdicts",

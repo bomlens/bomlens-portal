@@ -279,13 +279,20 @@ async def test_the_matrix_is_read_from_the_persons_verdict_not_the_lifecycle(
 
 
 @pytest.mark.parametrize("cut", [False, True])
-async def test_if_match_is_the_updated_at_of_the_row_holding_the_verdict(
+async def test_if_match_is_the_token_of_the_row_holding_the_verdict(
     world: World, session: AsyncSession, cut: bool
 ) -> None:
+    """The snapshot row's ``updated_at``, or the identity row's
+    ``verdict_changed_at`` (unit 2b-10e, ``test_sca_verdict_token``)."""
     pair = Pair(world, cut=cut)
     vid = pair.vid(pair.tracked)
+
+    def token() -> Any:
+        row = pair.layer_row(pair.tracked)
+        return row.verdict_changed_at if cut else row.updated_at
+
     detail = await get_vulnerability_detail(session, finding_id=vid, actor=world.actor)
-    assert detail["updated_at"] == pair.layer_row(pair.tracked).updated_at
+    assert detail["updated_at"] == token()
     moved = await update_vulnerability_status(
         session,
         finding_id=vid,
@@ -293,7 +300,7 @@ async def test_if_match_is_the_updated_at_of_the_row_holding_the_verdict(
         target_status="analyzing",
         if_match=detail["updated_at"],
     )
-    assert moved["updated_at"] == pair.layer_row(pair.tracked).updated_at
+    assert moved["updated_at"] == token()
     assert moved["updated_at"] != detail["updated_at"]
     with pytest.raises(VulnerabilityConflict):
         await update_vulnerability_status(

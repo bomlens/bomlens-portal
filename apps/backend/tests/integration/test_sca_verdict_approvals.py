@@ -246,8 +246,13 @@ async def test_an_approval_writes_the_layer_the_pair_names(
 ) -> None:
     scene = Scene(world, cut=cut)
     view = await ask(session, world.actor, scene.vid(scene.tracked))
+    token_before = scene.identity(scene.tracked).verdict_changed_at
     decided = await answer(db_factory, scene.admin, view.row.id, True)
     assert decided.row.state == "approved"
+    # The SCA ``If-Match`` token of a cut-over pair moves with the verdict
+    # (unit 2b-10e); before the cutover the identity row is not the layer.
+    token_after = scene.identity(scene.tracked).verdict_changed_at
+    assert (token_after > token_before) if cut else (token_after == token_before)
 
     row = scene.approval(view.row.id)
     assert (row.state, row.decided_by_user_id) == ("approved", scene.admin_user.id)
