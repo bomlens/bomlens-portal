@@ -32,8 +32,8 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Session
 
+from services import sca_verdict, ticket_status_service
 from services import security_finding_write_service as writes
-from services import ticket_status_service
 from services.ticket_status_service import TicketCheck
 from services.vulnerability_service import (
     VulnerabilityConflict,
@@ -286,6 +286,32 @@ async def test_an_assignment_moves_the_token_only_when_it_changes(
         session, finding_id=vid, actor=world.actor, changes={"ticket_url": TICKET_URL}
     )
     assert _token(pair, pair.tracked) == after
+
+
+async def test_an_ownership_write_of_several_rows_moves_only_the_changed_ones(
+    world: World, session: AsyncSession
+) -> None:
+    """The accessor's own contract: the routes write one row at a time, so
+    only a direct call can tell a row that changed from one already there."""
+    pair = Pair(world, cut=True)
+    changed, already = keys_of(pair.rows, LODASH)[:2]
+    world.set_finding(pair.fid(already), assignee_user_id=world.member.id)
+    before = {key: _token(pair, key) for key in (changed, already)}
+    async with sca_verdict.locked_pair(
+        session, project_id=world.project.id, check_type="sca"
+    ) as locked:
+        rows = await locked.load([pair.vid(changed), pair.vid(already)])
+        written = await locked.write_ownership(
+            list(rows.values()),
+            {"assignee_user_id": world.member.id},
+            actor_id=world.member.id,
+            reason="assignment",
+        )
+    await session.commit()
+    assert written == [pair.fid(changed)]
+    assert pair.identity(changed).assignee_user_id == world.member.id
+    assert _token(pair, changed) > before[changed]
+    assert _token(pair, already) == before[already]
 
 
 async def test_the_sca_ticket_check_leaves_the_token(
