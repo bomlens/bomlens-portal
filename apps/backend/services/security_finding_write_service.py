@@ -486,6 +486,9 @@ async def write_transitions(
             "analyst_user_id": spec.analyst_id,
             "analyzed_at": now,
             "updated_at": now,
+            # A person's change: the If-Match token of the finding layer moves
+            # with it (unit 2b-10e; tests/unit/test_verdict_token_sites.py).
+            "verdict_changed_at": verdict_token_bump(now),
             "resolved_at": resolution.resolved_at,
             "resolution_context": resolution.resolution_context,
             "revocation_confirmed_at": resolution.revocation_confirmed_at,

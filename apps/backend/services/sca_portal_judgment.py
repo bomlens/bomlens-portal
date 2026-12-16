@@ -67,6 +67,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from typing import Any, Final, Literal
 
 import structlog
@@ -96,6 +97,7 @@ from services import security_finding_ingest as ingest
 from services import security_finding_judgment as judgment
 from services.baseline_scan import is_baseline_scan
 from services.portal_unit_key import unit_scan_target
+from services.sca_verdict import verdict_token_bump
 from services.security_check_baseline_source import cut_over_condition, portal_judges
 from services.security_check_self_scan import SELF_SCAN
 from services.security_check_units import BaselineRun, select_current
@@ -399,10 +401,14 @@ def _clear_fixed_verdicts(
     audit: ingest.AuditBatch,
     context: Mapping[str, Any],
 ) -> int:
-    """R10: a baseline scan sees a finding a person called ``fixed``."""
+    """R10: a baseline scan sees a finding a person called ``fixed``. A
+    person-owned column changes, so the row's ``If-Match`` token moves (unit
+    2b-10e, :func:`services.sca_verdict.verdict_token_bump`): a drawer opened
+    on the ``fixed`` verdict must not save over the cleared one."""
     if not finding_ids:
         return 0
     finding = SecurityFinding
+    now = datetime.now(tz=UTC)
     cleared: list[uuid.UUID] = []
     for start in range(0, len(finding_ids), ingest.BATCH_SIZE):
         cleared.extend(
@@ -414,7 +420,11 @@ def _clear_fixed_verdicts(
                     finding.check_type == check_type,
                     finding.verdict_status == RESOLVED_STATUS,
                 )
-                .values(verdict_status=None, updated_at=func.now())
+                .values(
+                    verdict_status=None,
+                    verdict_changed_at=verdict_token_bump(now),
+                    updated_at=func.now(),
+                )
                 .returning(finding.id),
                 execution_options={"synchronize_session": False},
             ).scalars()

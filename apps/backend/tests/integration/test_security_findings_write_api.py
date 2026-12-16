@@ -491,6 +491,7 @@ async def test_the_resolution_follows_the_person(client: AsyncClient) -> None:
     scene = await _scene(client)
     finding = (await _sast(client, scene))[0]
     await _set(client, finding.id, status="analyzing")
+    token = (await _finding(client, finding.id)).verdict_changed_at
 
     fixed = await patch_status(client, scene.developer, scene, finding.id, status="fixed")
     row = await _finding(client, finding.id)
@@ -498,6 +499,8 @@ async def test_the_resolution_follows_the_person(client: AsyncClient) -> None:
     assert row.status == "fixed" and row.resolved_at is not None
     assert row.resolution_context is None
     assert row.analyst_user_id == scene.developer.id
+    # A person's change moves the finding's token (2b-10e, 2b-10d guard).
+    assert row.verdict_changed_at > token
 
     reopened = await patch_status(client, scene.developer, scene, finding.id, status="analyzing")
     row = await _finding(client, finding.id)

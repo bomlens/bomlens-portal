@@ -666,12 +666,13 @@ _SQL_WRITES = (
 )
 
 
-def sql_written_columns(sql: str) -> set[str]:
-    """The status columns ``sql`` sets on ``security_findings``."""
+def sql_written_columns(sql: str, columns: frozenset[str] = WRITTEN_COLUMNS) -> set[str]:
+    """The ``columns`` (the status columns by default) ``sql`` sets on
+    ``security_findings``."""
     found: set[str] = set()
     for pattern in _SQL_WRITES:
         for m in pattern.finditer(sql):
-            for col in WRITTEN_COLUMNS:
+            for col in columns:
                 if re.search(rf"(?<![\w.]){col}\b(?!\s*(?:IS|<>|!=))", m.group("set")):
                     found.add(col)
     return found
@@ -705,7 +706,7 @@ def _module_strings(tree: ast.Module) -> dict[str, set[str]]:
 
 
 class _WriteVisitor(_Visitor):
-    """Finds writes of :data:`WRITTEN_COLUMNS` on ``SecurityFinding``.
+    """Finds writes of :data:`WRITTEN_COLUMNS` (or ``columns``) on ``SecurityFinding``.
 
     A statement and its values are often built apart (``values = {...}`` then
     ``update(F).values(**values)``), so the unit is the function: one that
@@ -715,8 +716,11 @@ class _WriteVisitor(_Visitor):
     lookup the scan cannot resolve counts as :data:`DYNAMIC`. Reads (``F.status == x``) are neither.
     """
 
-    def __init__(self, module: str) -> None:
+    def __init__(self, module: str, columns: frozenset[str] = WRITTEN_COLUMNS) -> None:
         super().__init__(module, FINDING_MODEL)
+        #: The columns whose writes count (another guard reuses the scan
+        #: with its own set: ``test_verdict_token_sites.py``).
+        self.columns = columns
         self._frames: list[tuple[list[bool], list[tuple[ast.AST, str]]]] = []
         self.write_names: set[str] = set(_WRITE_CALLS)
         self.module_strings: dict[str, set[str]] = {}
@@ -753,20 +757,20 @@ class _WriteVisitor(_Visitor):
     def _key_columns(self, key: ast.AST) -> set[str] | None:
         """The columns a dict key names; None when it cannot be resolved."""
         if isinstance(key, ast.Constant):
-            return {key.value} & WRITTEN_COLUMNS if isinstance(key.value, str) else set()
+            return {key.value} & self.columns if isinstance(key.value, str) else set()
         if isinstance(key, ast.Attribute) and _kind_of(key.value, self.scope) == CLASS:
-            return {key.attr} & WRITTEN_COLUMNS
-        column = _table_column(key, self.scope, WRITTEN_COLUMNS)
+            return {key.attr} & self.columns
+        column = _table_column(key, self.scope, self.columns)
         if column is not None:
             return {column}
         if isinstance(key, ast.Subscript) and isinstance(key.value, ast.Name):
             strings = self.module_strings.get(key.value.id)
-            return strings & WRITTEN_COLUMNS if strings is not None else None
+            return strings & self.columns if strings is not None else None
         return None
 
     def visit_Attribute(self, node: ast.Attribute) -> None:
         if (
-            node.attr in WRITTEN_COLUMNS
+            node.attr in self.columns
             and isinstance(node.ctx, ast.Store)
             and _kind_of(node.value, self.scope) == INSTANCE
         ):
@@ -795,7 +799,7 @@ class _WriteVisitor(_Visitor):
                     and isinstance(gen.iter, ast.Name)
                     and gen.iter.id in self.module_strings
                 ):
-                    columns = self.module_strings[gen.iter.id] & WRITTEN_COLUMNS
+                    columns = self.module_strings[gen.iter.id] & self.columns
         if columns is None and isinstance(node.key, ast.Name | ast.Subscript):
             # A name or a lookup can be a column name. A key built from a
             # row (``row.id``) or a call is not taken for one.
@@ -828,20 +832,20 @@ class _WriteVisitor(_Visitor):
         if self._is_write(node, name):
             self._frames[-1][0][0] = True
         for kw in node.keywords:
-            if kw.arg in WRITTEN_COLUMNS:
+            if kw.arg in self.columns:
                 self._token(kw, kw.arg)
         if (
             name == "setattr"
             and len(node.args) >= 2
             and isinstance(node.args[1], ast.Constant)
-            and node.args[1].value in WRITTEN_COLUMNS
+            and node.args[1].value in self.columns
             and _kind_of(node.args[0], self.scope) == INSTANCE
         ):
             self._hit(node, str(node.args[1].value), "assign")
         if name in self.text_names and node.args:
             sql = _string_value(node.args[0], self.scope)
             if sql is not None:
-                for col in sorted(sql_written_columns(sql)):
+                for col in sorted(sql_written_columns(sql, self.columns)):
                     self._hit(node, col, "sql")
         ast.NodeVisitor.generic_visit(self, node)
 
@@ -1150,6 +1154,7 @@ UNITS = frozenset(
         "2b-09b",
         "2b-10a",
         "2b-10c",
+        "2b-10d",
         "2b-17",
     }
 )
