@@ -115,7 +115,9 @@ from typing import Any, Literal
 
 import structlog
 from sqlalchemy import (
+    Date,
     DateTime,
+    Integer,
     Text,
     and_,
     case,
@@ -354,15 +356,23 @@ def verdict_select(mode: ReadMode) -> Select[Any]:
             on_identity = case((overridden, null()), else_=on_identity)
         return case((cut, on_identity), else_=getattr(VF, name))
 
+    no_count = cast(null(), Integer)
     if overridden is not None:
         on_finding: ColumnElement[Any] = case(
             (overridden, new),
             else_=func.coalesce(F.verdict_status, new),
         )
         resolved_at: ColumnElement[Any] = cast(null(), DateTime(timezone=True))
+        # The lifecycle is never seen pinned to a scan (module docstring).
+        person: ColumnElement[Any] = on_finding
+        reopened: ColumnElement[Any] = no_count
+        sla_due: ColumnElement[Any] = cast(null(), Date)
     else:
         on_finding = func.coalesce(F.status, F.verdict_status, new)
         resolved_at = case((cut, F.resolved_at), else_=cast(null(), DateTime(timezone=True)))
+        person = func.coalesce(F.verdict_status, new)
+        reopened = case((cut, F.reopened_count), else_=no_count)
+        sla_due = case((cut, F.due_on), else_=cast(null(), Date))
     status = case((cut, on_finding), else_=VF.status)
 
     statement = (
@@ -373,6 +383,18 @@ def verdict_select(mode: ReadMode) -> Select[Any]:
             case((cut, F.id)).label("security_finding_id"),
             status.label("status"),
             resolved_at.label("resolved_at"),
+            # Unit 2b-14. A person's verdict beside the lifecycle ``status``:
+            # they differ on a row the default branch resolved while a
+            # person's verdict says otherwise. Equal to ``status`` pinned to
+            # a scan and on a pair not cut over.
+            case((cut, person), else_=VF.status).label("verdict_status"),
+            # How often the finding came back (``current`` on a cut-over
+            # pair only, else NULL).
+            reopened.label("reopened_count"),
+            # The identity row's SLA deadline, the last day the finding
+            # sweep alerts on (D2b-19; ``current`` on a cut-over pair only,
+            # else NULL: the reader computes the snapshot deadline).
+            sla_due.label("sla_due_on"),
             # The SCA API's ``If-Match`` token (its ``updated_at`` field): the
             # snapshot row's ``updated_at``, or on a cut-over pair when the
             # identity row's person-owned columns last changed (2b-10e). The
@@ -405,8 +427,11 @@ def verdict_view(mode: ReadMode, *, name: str | None = None) -> Subquery:
     """One row per snapshot row: ``vulnerability_finding_id``, ``scan_id``,
     ``cut_over``, ``security_finding_id`` (the identity row, cut-over pairs
     only), ``status`` (never NULL), ``resolved_at`` (NULL in ``scan_pinned``
-    mode and on pairs not cut over), ``verdict_token`` (the ``If-Match``
-    token, module docstring) and every other
+    mode and on pairs not cut over), ``verdict_status`` (a person's verdict,
+    never NULL), ``reopened_count`` and ``sla_due_on`` (the identity row's
+    recurrence count and SLA deadline, ``current`` mode on cut-over pairs
+    only), ``verdict_token`` (the ``If-Match`` token, module docstring) and
+    every other
     column of
     :data:`MOVED_SNAPSHOT_COLUMNS` under its snapshot name.
 

@@ -1403,16 +1403,20 @@ async def test_the_overdue_count_reads_the_work_owed_now(
     world: World, session: AsyncSession
 ) -> None:
     """The boot-time overdue count reads ``current``: findings the default
-    branch resolved are not overdue, however old."""
+    branch resolved are not overdue, however old. On a cut-over pair the
+    deadline is the identity row's ``due_on`` (unit 2b-14, D2b-19)."""
     state = after_cutover(world)
     before = await vulnerability_service.overdue_counts_by_severity(session)
     long_ago = datetime(2020, 1, 1, tzinfo=UTC)
+    past_due = date(2020, 1, 8)
     for key in state.axios:
-        world.set_finding(state.identities[key], first_detected_at=long_ago)
+        world.set_finding(state.identities[key], first_detected_at=long_ago, due_on=past_due)
     after = await vulnerability_service.overdue_counts_by_severity(session)
     assert after == before
     # The control: an open finding of the same pair made as old counts.
-    world.set_finding(state.identities[state.lodash[2]], first_detected_at=long_ago)
+    world.set_finding(
+        state.identities[state.lodash[2]], first_detected_at=long_ago, due_on=past_due
+    )
     grown = await vulnerability_service.overdue_counts_by_severity(session)
     assert sum(grown.values()) == sum(before.values()) + 1
 
