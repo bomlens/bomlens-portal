@@ -7,6 +7,114 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.29.3] - 2026-12-17
+
+### Upgrade notes
+
+- **Two database migrations.** Set `IMAGE_TAG=0.29.3` (or upgrade to chart
+  0.29.3), pull the new images and let the migrations run.
+  - `0111` adds the partial index `ix_vuln_findings_unlinked` on
+    `vulnerability_findings (scan_id) WHERE security_finding_id IS NULL`. It
+    is built inside the migration transaction, not concurrently, so writes
+    to `vulnerability_findings` wait while it builds. The index holds only
+    unlinked rows, so the wait is short; scans that finish during it save
+    when it ends.
+  - `0112` adds `security_findings.verdict_changed_at` (`TIMESTAMPTZ NOT NULL
+    DEFAULT now()`). A column with a constant default does not rewrite the
+    table.
+- **Nothing moves on its own.** No project's SCA or container verdicts move
+  to the findings layer during the upgrade, and no scheduled task moves
+  them. The changes below that apply to "cut-over" pairs take effect only
+  for a project and package gate an operator moves with
+  `python -m scripts.sca_verdict_cutover`. Until then the portal reads and
+  writes the same data as in 0.29.2.
+
+### Added
+
+- The `python -m scripts.sca_verdict_cutover` script, which moves the SCA and
+  container verdicts of each project and package gate (a "pair") that has a
+  scan of its default branch to the findings layer. Under the pair's
+  judgment lock it moves a person's verdict, the assignment, the ticket and
+  the first detection from the scan rows to the finding they belong to,
+  writes an audit row per changed finding and a summary row, and moves every
+  waiting two-person request to the finding (the most recent open request
+  per finding is kept, the rest are rejected with a note and an audit row).
+  It then gives the pair its first resolution from the current scan of each
+  default branch verdict unit: what that scan shows is open (a person's
+  `fixed` it still shows is reopened), what it no longer shows is resolved
+  as `initial_calc` and left out of mean time to remediate. A unit whose
+  current scan links nothing or would resolve past the drop thresholds is
+  left alone and named in the summary. `--dry-run` runs the whole move and
+  rolls it back, printing what a run would write per pair and per unit;
+  `--check` changes nothing, lists the pairs not moved yet and why, and
+  exits 1 while any is left; `--project` (repeatable) narrows either.
+  Running it again leaves a moved pair as it is.
+- The `python -m scripts.sca_verdict_reverse_sync` script, the way back. For
+  the named projects (`--project`, repeatable, or `--all`, optionally
+  `--check-type`) it writes each finding's verdict, assignment, ticket and
+  committed date back to its scan rows, moves waiting requests back, undoes
+  the default branch judgment and the first resolution, and marks the pair
+  as not cut over, so a later cutover starts fresh. `--dry-run` previews,
+  `--check` reports the pairs still cut over and the consistency counts, and
+  `--operator NAME` records who ran it in the summary audit row.
+- The `trustedoss.sca_verdict_consistency` task, a read-only check that
+  counts consistency defects between the two verdict layers per pair
+  (`unlinked_rows`, `identity_verdict_not_cut_over`, `open_conflicts`,
+  `old_kind_pending_approvals`, `unjudged_scans`, `untargeted_rows`). It is
+  meant to run daily; its schedule arrives with the automatic cutover in a
+  later release, so run it by hand for now with
+  `celery -A tasks.celery_app call trustedoss.sca_verdict_consistency`.
+- `GET /v1/admin/sca-verdict-cutover` (super admin) shows the pairs by
+  state, the projects that need their default branch set before they can
+  move, and the last consistency check. `GET /v1/projects/{id}` gains
+  `verdict_cutover`, per package gate the state and `needs_default_branch`.
+- The metrics `bomlens_portal_sca_verdict_pairs{state}`,
+  `bomlens_portal_sca_verdict_consistency_defects{check_type,kind}` and
+  `bomlens_portal_sca_verdict_consistency_checked_timestamp_seconds`. See
+  [Disk and system health](docs-site/docs/admin-guide/disk-and-health.md).
+
+### Changed
+
+- On a cut-over pair, a succeeded portal scan of the default branch resolves and reopens the pair's findings per verdict unit
+  (gate, BomLens Portal, scan kind, target). A rematch that drops a finding
+  records `advisory_withdrawn`; a rematch only resolves and opens, never
+  reopens, keeps a person's `fixed` and holds a sharp drop. Scan saves of a
+  cut-over pair no longer carry verdicts, and a person's `fixed` reads as
+  open on scans other than the baseline.
+- On a cut-over pair, a finding has one SLA: its due date comes from the SCA
+  or container window counted in UTC days from `sla_started_at`, with
+  exception pauses, and never later than its committed date. At the cutover
+  the SCA overdue sweep keeps the findings whose old deadline had already
+  passed and the finding sweep takes the rest, so each finding's alerts come
+  from one sweep.
+  The SCA sweep reads through the verdict accessor.
+- The SCA `If-Match` token of a cut-over pair is `verdict_changed_at`, which
+  only a person's verdict or ownership change, the cutover and the stage 2a
+  assignment move. An open drawer's save no longer fails with `409` after an
+  unrelated scan save or ticket check. Pairs not cut over keep their token.
+- A scan whose save finds the pair's judgment lock busy runs its save step
+  again, and after three attempts retries the scan task later instead of
+  failing it.
+- The SBOM ingest records the ref as sent, and its task restarts only a
+  queued or running scan, so a scan cancelled while its save waits stays
+  cancelled.
+- The commit-pinned scan action example in the GitHub Actions guide and the
+  action README names the 0.29.2 release commit.
+- Backend integration tests in CI run in five shards instead of four.
+
+### Security
+
+- The worker image moves to Go 1.26.12 and the docker CLI 29.10.2 and picks
+  up the `shadow` update from bookworm-security (CVE-2026-97044, 97047,
+  97048, 97049, 97053 and CVE-2026-150246). The Go standard library CVEs on
+  `cosign` are accepted in `.trivyignore` with a reach analysis and a
+  180-day expiry until a cosign release built with a fixed Go exists.
+
+### Fixed
+
+- The account menu tests wait for the projects page before opening the
+  menu, so they no longer hold rows that a re-render replaced.
+
 ## [0.29.2] - 2026-12-16
 
 ### Upgrade notes
