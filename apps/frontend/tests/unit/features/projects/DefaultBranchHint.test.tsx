@@ -7,13 +7,26 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { DefaultBranchHint } from "@/features/projects/components/DefaultBranchHint";
-import { gatesNeedingDefaultBranch } from "@/features/projects/lib/verdictView";
+import {
+  gatesNeedingDefaultBranch,
+  gatesWithStaleDefaultBranchScan,
+} from "@/features/projects/lib/verdictView";
 import type { ProjectVerdictCutover } from "@/lib/projectsApi";
 
 const needs = (check_type: "sca" | "container"): ProjectVerdictCutover => ({
   check_type,
   state: "no_baseline_scan",
   needs_default_branch: true,
+});
+const stale = (check_type: "sca" | "container"): ProjectVerdictCutover => ({
+  check_type,
+  state: "stale_baseline_scan",
+  needs_default_branch: true,
+});
+const uploads = (check_type: "sca" | "container"): ProjectVerdictCutover => ({
+  check_type,
+  state: "upload_only",
+  needs_default_branch: false,
 });
 const moved = (check_type: "sca" | "container"): ProjectVerdictCutover => ({
   check_type,
@@ -64,6 +77,35 @@ describe("DefaultBranchHint", () => {
       />,
     );
     expect(screen.getByTestId("default-branch-hint").textContent).toContain("(main)");
+  });
+
+  it("asks for a new scan where the default branch scans are only stale", () => {
+    expect(
+      gatesWithStaleDefaultBranchScan({ verdict_cutover: [stale("container"), needs("sca")] }),
+    ).toEqual(["container"]);
+    render(
+      <DefaultBranchHint
+        project={{ verdict_cutover: [needs("sca"), stale("container")], default_branch: "trunk" }}
+        variant="inline"
+      />,
+    );
+    const hint = screen.getByTestId("default-branch-hint");
+    expect(hint).toHaveAttribute("data-gates", "sca container");
+    const text = hint.textContent ?? "";
+    // One sentence per kind: the missing gate's, then the stale gate's.
+    expect(text).toContain("No scan of the default branch (trunk) exists for source and SBOM scans");
+    expect(text).toContain("(trunk) scans of container scans are out of date");
+    expect(text.indexOf("No scan")).toBeLessThan(text.indexOf("out of date"));
+  });
+
+  it("says nothing for a gate scanned only from uploaded archives", () => {
+    const { container } = render(
+      <DefaultBranchHint
+        project={{ verdict_cutover: [uploads("sca")], default_branch: "main" }}
+        variant="banner"
+      />,
+    );
+    expect(container).toBeEmptyDOMElement();
   });
 
   it("renders nothing when no gate needs it", () => {

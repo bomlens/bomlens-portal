@@ -30,6 +30,10 @@ function status(overrides: Partial<ScaVerdictCutoverStatus> = {}): ScaVerdictCut
       pending: 2,
       unlinked_rows: 0,
       no_baseline_scan: 1,
+      stale_baseline_scan: 1,
+      upload_only: 2,
+      no_unit_target: 0,
+      units_held: 1,
       states_disabled: 0,
       unit_already_judged: 0,
     },
@@ -40,9 +44,18 @@ function status(overrides: Partial<ScaVerdictCutoverStatus> = {}): ScaVerdictCut
         team_id: "t",
         check_type: "sca",
         default_branch: null,
+        state: "no_baseline_scan",
+      },
+      {
+        project_id: OTHER,
+        project_name: "Ledger",
+        team_id: "t",
+        check_type: "container",
+        default_branch: "trunk",
+        state: "stale_baseline_scan",
       },
     ],
-    default_branch_needed_total: 1,
+    default_branch_needed_total: 2,
     consistency: {
       checked_at: "2026-12-17T03:25:00Z",
       defects: {
@@ -61,6 +74,8 @@ function status(overrides: Partial<ScaVerdictCutoverStatus> = {}): ScaVerdictCut
       { project_id: PROJECT, check_type: "container", passes: 1 },
     ],
     time_budget_streak_limit: 4,
+    armed: true,
+    arming: { armed_at: "2026-12-17T09:00:00Z", operator: "ops-on-call", pair_counts: {} },
     ...overrides,
   };
 }
@@ -91,15 +106,36 @@ describe("ScaVerdictCutoverPanel", () => {
       "data-count",
       "1",
     );
+    for (const [state, count] of [
+      ["stale_baseline_scan", "1"],
+      ["upload_only", "2"],
+      ["no_unit_target", "0"],
+      ["units_held", "1"],
+    ]) {
+      const row = screen.getByTestId(`sca-verdict-pair-${state}`);
+      expect(row).toHaveAttribute("data-count", count);
+      // A label of its own, not the key.
+      expect(row.textContent).not.toContain(state);
+    }
     expect(screen.getByTestId("sca-verdict-pairs-subtitle").textContent).toBe(
-      "3 project gates left",
+      "7 project gates left",
     );
     expect(screen.queryByTestId("sca-verdict-states-disabled")).toBeNull();
   });
 
+  it("says whether the beat is armed, and by whom", () => {
+    renderWith(status());
+    expect(screen.getByTestId("sca-verdict-armed").textContent).toContain("ops-on-call");
+    expect(screen.queryByTestId("sca-verdict-not-armed")).toBeNull();
+    renderWith(status({ armed: false, arming: null }));
+    expect(screen.getByTestId("sca-verdict-not-armed").textContent).toContain("--dry-run");
+  });
+
   it("opens each project that needs a default branch at its Settings", () => {
     renderWith(status());
-    const row = screen.getByTestId("sca-verdict-default-branch-row");
+    const [row, stale] = screen.getAllByTestId("sca-verdict-default-branch-row");
+    expect(stale.textContent).toContain("Ledger");
+    expect(stale.textContent).toContain("scans of trunk are out of date");
     expect(row.textContent).toContain("Payments");
     expect(row.textContent).toContain("no scan of main");
     expect(within(row).getByRole("link")).toHaveAttribute(

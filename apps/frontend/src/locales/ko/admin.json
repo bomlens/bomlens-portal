@@ -584,6 +584,8 @@
       "subtitle_other": "남은 프로젝트 게이트 {{count}}개",
       "source": "출처: 프로젝트마다 SCA·컨테이너 게이트의 전환 상태. 전환 스크립트 --check와 같은 수입니다.",
       "states_disabled": "결과 워크플로(SECURITY_FINDING_STATES_ENABLED)가 꺼져 있어서 판정을 결과 층으로 옮기지 않습니다.",
+      "armed": "전환 작업을 켤 수 있는 상태입니다. {{when}}에 {{operator}}이(가) 미리 보기를 실행했습니다.",
+      "not_armed": "전환 작업을 아직 켤 수 없는 상태입니다. 운영자가 모든 프로젝트를 대상으로 전환 스크립트를 --dry-run으로 실행하기 전까지는 아무것도 옮기지 않습니다.",
       "state": {
         "cut_over": {
           "label": "옮김",
@@ -600,6 +602,22 @@
         "no_baseline_scan": {
           "label": "기본 브랜치 스캔 없음",
           "description": "스캔에 쓰는 브랜치를 프로젝트의 기본 브랜치로 설정해야 합니다."
+        },
+        "stale_baseline_scan": {
+          "label": "오래된 기본 브랜치 스캔",
+          "description": "가장 최근 스캔은 다른 브랜치의 것이고 마지막 기본 브랜치 스캔이 SECURITY_CHECK_TARGET_RETIRE_DAYS보다 오래되었습니다. 기본 브랜치를 다시 스캔하세요."
+        },
+        "upload_only": {
+          "label": "업로드한 압축 파일만 있음",
+          "description": "업로드한 소스 압축 파일의 스캔은 기본 브랜치 스캔으로 치지 않습니다. git 저장소를 스캔하기 전까지 판정은 스캔에 그대로 둡니다."
+        },
+        "no_unit_target": {
+          "label": "스캔 대상 없음",
+          "description": "무엇을 스캔했는지 알 수 있는 기본 브랜치 스캔이 없습니다(주제가 없는 SBOM, 참조를 읽을 수 없는 이미지). 대상이 있는 다음 스캔에서 풀립니다."
+        },
+        "units_held": {
+          "label": "모든 대상 보류",
+          "description": "모든 이미지나 SBOM 주제의 가장 최근 기본 브랜치 스캔이 결과를 한꺼번에 너무 많이 잃었습니다. 그렇게 많이 잃지 않은 다음 스캔에서 풀립니다."
         },
         "states_disabled": {
           "label": "결과 워크플로 꺼짐",
@@ -619,6 +637,7 @@
         "subtitle": "프로젝트 게이트 {{count}}개",
         "subtitle_other": "프로젝트 게이트 {{count}}개",
         "row": "{{gate}}: {{branch}} 스캔 없음",
+        "row_stale": "{{gate}}: {{branch}} 스캔이 오래됨",
         "limit": "처음 {{shown}}개만 보입니다."
       },
       "time_budget": {

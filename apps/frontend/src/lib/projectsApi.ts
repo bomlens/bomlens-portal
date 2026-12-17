@@ -169,6 +169,10 @@ export interface ProjectVerdictCutover {
     | "pending"
     | "unlinked_rows"
     | "no_baseline_scan"
+    | "stale_baseline_scan"
+    | "upload_only"
+    | "no_unit_target"
+    | "units_held"
     | "states_disabled"
     | "unit_already_judged";
   needs_default_branch: boolean;

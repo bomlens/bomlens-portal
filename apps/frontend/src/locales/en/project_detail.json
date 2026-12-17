@@ -1661,6 +1661,7 @@
   "default_branch_hint": {
     "title": "Set the default branch",
     "body": "No scan of the default branch ({{branch}}) exists for {{gates}}, so findings that disappear are not resolved automatically and the person's verdicts stay on each scan. Set the default branch to the branch your scans use.",
+    "body_stale": "The default branch ({{branch}}) scans of {{gates}} are out of date: newer scans are of other branches. Scan the default branch again, or set the default branch to the branch your scans use.",
     "open_settings": "Open Settings",
     "gate": {
       "sca": "source and SBOM scans",

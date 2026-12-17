@@ -471,7 +471,7 @@ def _narrow_script_to(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     tests' projects; here it covers this world's."""
     from scripts import sca_verdict_cutover as script
 
-    real = script.pair_states
+    real = cutover.pair_states
     monkeypatch.setattr(script, "pair_states", lambda s, ids=None: real(s, [world.project.id]))
 
 
@@ -548,7 +548,7 @@ def test_the_beat_moves_nothing_until_armed(
     report = load(NPM)
     world.run("source", report)
     world.run("source", without(report, "minimist"))
-    real = task.run_cutover
+    real = cutover.run_cutover
     monkeypatch.setattr(
         task, "run_cutover", lambda **kw: real(project_ids=[world.project.id], **kw)
     )
@@ -608,6 +608,9 @@ async def test_the_current_list_shows_the_lifecycle_only_on_a_baseline_scan(
     )
     minimist = [i for i in items if i["affected_component_name"] == "minimist"]
     assert minimist and {i["status"] for i in minimist} == {"new"}
+    # Read as a pinned scan, its deadline is the snapshot rule's (a pinned
+    # view carries no identity deadline to read).
+    assert all(i["sla_due_date"] is not None for i in minimist)
     assert modes == [True]
 
     # A baseline scan as the newest: the lifecycle again.

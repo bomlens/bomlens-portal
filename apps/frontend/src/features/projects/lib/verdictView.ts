@@ -52,6 +52,20 @@ export function shownStatus(
  * no scan of the default branch exists (`verdict_cutover` of the project
  * API), in a fixed order. The "set the default branch" hint shows for these.
  */
+/**
+ * The gates of {@link gatesNeedingDefaultBranch} whose default branch scans
+ * exist but are stale (stage 2b-12b, `stale_baseline_scan`): the hint asks
+ * for a new scan there rather than for the setting.
+ */
+export function gatesWithStaleDefaultBranchScan(
+  project: Pick<ProjectPublic, "verdict_cutover"> | null | undefined,
+): Array<"sca" | "container"> {
+  const entries = project?.verdict_cutover ?? [];
+  return gatesNeedingDefaultBranch(project).filter((gate) =>
+    entries.some((entry) => entry.check_type === gate && entry.state === "stale_baseline_scan"),
+  );
+}
+
 export function gatesNeedingDefaultBranch(
   project: Pick<ProjectPublic, "verdict_cutover"> | null | undefined,
 ): Array<"sca" | "container"> {

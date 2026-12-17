@@ -19,6 +19,10 @@ export const SCA_VERDICT_PAIR_STATES = [
   "pending",
   "unlinked_rows",
   "no_baseline_scan",
+  "stale_baseline_scan",
+  "upload_only",
+  "no_unit_target",
+  "units_held",
   "states_disabled",
   "unit_already_judged",
 ] as const;
@@ -44,6 +48,15 @@ export interface ScaVerdictDefaultBranchNeeded {
   check_type: PackageGate;
   /** The project's default branch as set now; null reads `main`. */
   default_branch: string | null;
+  /** No default branch scan, or only stale ones (stage 2b-12b). */
+  state: "no_baseline_scan" | "stale_baseline_scan";
+}
+
+/** The full preview that armed the cutover beat (stage 2b-12b). */
+export interface ScaVerdictCutoverArming {
+  armed_at: string;
+  operator: string;
+  pair_counts: Record<string, unknown>;
 }
 
 export interface ScaVerdictTimeBudgetPair {
@@ -76,6 +89,10 @@ export interface ScaVerdictCutoverStatus {
   /** Null when the count cannot be read. */
   time_budget_pairs: ScaVerdictTimeBudgetPair[] | null;
   time_budget_streak_limit: number;
+  /** False until an operator's full `--dry-run` armed the beat. */
+  armed: boolean;
+  /** The preview that armed it; null while not armed. */
+  arming: ScaVerdictCutoverArming | null;
 }
 
 export async function getScaVerdictCutoverStatus(): Promise<ScaVerdictCutoverStatus> {

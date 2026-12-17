@@ -15,7 +15,9 @@ import importlib.util
 import re
 from pathlib import Path
 from types import ModuleType
-from typing import get_args
+from typing import Any, get_args
+
+from sqlalchemy import Table
 
 from models.security_finding_state import ScaVerdictCutoverArming, SecurityCheckJudgmentState
 from models.security_finding_vocab import PACKAGE_CHECK_TYPES, SCA_VERDICT_CUTOVER_REFUSALS
@@ -32,6 +34,11 @@ def _load(revision: str) -> ModuleType:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _constraints(model: type[Any]) -> list[Any]:
+    table: Table = model.__table__
+    return list(table.constraints)
 
 
 def test_the_recorded_refusals_are_pair_states_and_skip_reasons() -> None:
@@ -83,12 +90,12 @@ def test_0115_follows_0114_and_holds_the_refusals_of_the_model() -> None:
     assert "GRANT SELECT, INSERT, UPDATE ON sca_verdict_cutover_arming TO trustedoss_app" in sql
     assert "REVOKE DELETE ON sca_verdict_cutover_arming FROM trustedoss_app" in sql
     names = {
-        c.name
-        for c in SecurityCheckJudgmentState.__table__.constraints
-        if c.name and "cutover_refus" in c.name
+        str(c.name)
+        for c in _constraints(SecurityCheckJudgmentState)
+        if c.name and "cutover_refus" in str(c.name)
     }
     for name in names:
         assert f"ADD CONSTRAINT {name}" in sql and f"VALIDATE CONSTRAINT {name}" in sql
     assert len(names) == 2
-    arming = {c.name for c in ScaVerdictCutoverArming.__table__.constraints if c.name}
+    arming = {str(c.name) for c in _constraints(ScaVerdictCutoverArming) if c.name}
     assert "ck_sca_verdict_cutover_arming_single_row" in arming
