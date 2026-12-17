@@ -3,9 +3,10 @@
 """Arming the SCA verdict cutover beat (stage 2b-12b).
 
 The cutover beat (:mod:`tasks.sca_verdict_cutover`) moves nothing until an
-operator has previewed the cutover over every project on this installation:
-``python -m scripts.sca_verdict_cutover --dry-run`` without ``--project``.
-That preview writes the one row of ``sca_verdict_cutover_arming``
+operator has previewed the cutover over every project on this installation
+and asked to arm: ``python -m scripts.sca_verdict_cutover --dry-run --arm``
+without ``--project`` (stage 2b-13 made the ``--arm`` explicit, so a preview
+read for its counts arms nothing). That preview writes the one row of ``sca_verdict_cutover_arming``
 (:func:`arm`): when, who (``--operator``), and what it counted. Until it
 exists the beat returns ``skipped_reason="not_armed"``. A preview narrowed to
 some projects does not arm: the point is to have seen every pair.
@@ -13,7 +14,7 @@ some projects does not arm: the point is to have seen every pair.
 What arming means: once per installation. Pairs that become movable later
 (a new project, a default branch set later, a new baseline scan) are moved
 without a preview of their own, as their verdict history is short; an
-operator who wants a fresh preview runs ``--dry-run`` again, which records
+operator who wants a fresh preview runs ``--dry-run --arm`` again, which records
 the marker again. A preview arms nothing while any pair was busy, ran out of
 its time budget or failed, or while ``SECURITY_FINDING_STATES_ENABLED`` is
 off (``scripts.sca_verdict_cutover``). The marker records the setting's

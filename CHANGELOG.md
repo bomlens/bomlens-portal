@@ -27,13 +27,14 @@ These notes are for 0.30.0.
   run the upgrade again at a quieter moment.
 - **The cutover beat is on by default, and waits for an operator.**
   `SCA_VERDICT_CUTOVER_ENABLED` (Helm `env.scaVerdictCutover`) defaults to
-  `true`. The beat moves nothing until an operator runs the full preview
-  once, which arms it:
-  `docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run --operator <name>`.
-  Read its counts first (`verdicts_transferred`, `conflicts`,
+  `true`. The beat moves nothing until an operator arms it. Run the full
+  preview, `docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run`,
+  and read its counts (`verdicts_transferred`, `conflicts`,
   `first_resolution_fixed`, `fixed_reopened`, `gate_read_changes`,
-  `gate_fixed_read_new`, and the per-unit lines). Set the variable to
-  `false` to keep the beat from running.
+  `gate_fixed_read_new`, and the per-unit lines); it arms nothing. Then
+  arm with `--dry-run --arm --operator <name>`; the move starts at the next
+  beat run, within 15 minutes. Set the variable to `false` and create the
+  containers again to stop the beat, before or after arming.
 
 ### Added
 
@@ -43,9 +44,11 @@ These notes are for 0.30.0.
   A pair that runs out of its time four runs in a row fails the run and is
   listed under `time_budget_pairs`; move it with the script and
   `--pair-seconds 0`.
-- Arming: a full `--dry-run` with no failed, busy or overlong pair, run while
-  the findings workflow is on, records when, who (`--operator`) and what it
-  counted, with an audit entry. The beat skips with `not_armed` until then.
+- Arming: a full `--dry-run --arm` with no failed, busy or overlong pair,
+  run while the findings workflow is on, records when, who (`--operator`)
+  and what it counted, with an audit entry. A preview without `--arm` arms
+  nothing, and `--arm` with `--project` or without `--dry-run` is a usage
+  error. The beat skips with `not_armed` until then.
 - The daily consistency check `trustedoss.sca_verdict_consistency` (03:25
   UTC) notifies every active super admin when it finds a defect.
 - **/admin/health** shows the cutover: pairs by state, whether the beat is

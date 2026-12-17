@@ -248,9 +248,13 @@ mass resolution nobody decided finding by finding.
 Defenses:
 
 - **Arming.** The beat moves nothing until someone with a shell in the
-  backend container has run the preview over every project. The marker
-  records when, the name the operator gave and what the preview counted, and
-  each arming writes an audit entry. A preview with a failed, busy or
+  backend container has armed it: a preview over every project shows the
+  counts and arms nothing, and only the same preview with `--arm` writes the
+  marker. The marker records when, the name the operator gave and what the
+  preview counted, and each arming writes an audit entry. The move starts
+  at the next beat run, within 15 minutes; setting
+  `SCA_VERDICT_CUTOVER_ENABLED=false` and creating the containers again
+  stops it before or after arming. A preview with a failed, busy or
   overlong project and check, or with the findings workflow off, does not
   arm, and a marker recorded with another workflow setting counts as not
   armed.
@@ -281,8 +285,13 @@ Accepted:
 - Arming is once per installation. A project and check that becomes movable
   later (a new project, a default branch set later) moves without a preview
   of its own.
-- Where the scans of a finding disagreed, the most recent verdict wins; the
-  others stay only in the audit log.
+- Where the scans of a finding disagreed, the most recent verdict wins. The
+  finding's audit entry lists the 20 most recent verdicts that lost and only
+  counts the rest.
+- Anyone holding the application's database credentials can write the
+  arming marker directly, and on an install where the application and the
+  migrations share one database role, delete it. The audit entry is written
+  only by the script.
 - A verdict changed after the move shows on past scans too, in their lists,
   build gate results and exports. The automatic resolution never does.
 - The write ban, like the [audit log triggers](./audit-log.md#schema), can be

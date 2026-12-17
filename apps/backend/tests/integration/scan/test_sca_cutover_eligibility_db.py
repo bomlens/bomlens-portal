@@ -504,7 +504,7 @@ def test_a_full_dry_run_arms_the_beat_and_a_narrowed_one_does_not(
     assert _arming() is None
 
     _narrow_script_to(world, monkeypatch)
-    assert main(["--dry-run", "--operator", "  ops-on-call  "]) == 0
+    assert main(["--dry-run", "--arm", "--operator", "  ops-on-call  "]) == 0
     out = capsys.readouterr().out
     assert "armed: yes" in out and "operator=ops-on-call" in out
     assert f"skipped project_id={world.project.id} check_type=container" in out
@@ -519,6 +519,47 @@ def test_a_full_dry_run_arms_the_beat_and_a_narrowed_one_does_not(
     assert counts["failed"] == 0
     # Nothing moved.
     assert state(world) == "pending"
+
+
+@pytest.mark.usefixtures("no_arming")
+def test_a_full_preview_arms_only_with_arm(
+    world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Stage 2b-13 review: reading the counts and arming are two steps. A
+    clean full preview without --arm writes no marker and no audit row."""
+    from scripts.sca_verdict_cutover import PREVIEW_ONLY, main
+
+    world.run("source", load(NPM))
+    _narrow_script_to(world, monkeypatch)
+    before = len(_arming_audits())
+    assert main(["--dry-run", "--operator", "ops"]) == 0
+    out = capsys.readouterr().out
+    assert PREVIEW_ONLY in out and "armed: yes" not in out
+    assert _arming() is None
+    assert len(_arming_audits()) == before
+    assert state(world) == "pending"
+
+    assert main(["--dry-run", "--arm", "--operator", "ops"]) == 0
+    assert "armed: yes" in capsys.readouterr().out
+    assert _arming() is not None
+
+
+@pytest.mark.usefixtures("no_arming")
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--arm"],
+        ["--check", "--arm"],
+        ["--dry-run", "--arm", "--project", "00000000-0000-0000-0000-000000000001"],
+    ],
+)
+def test_arm_outside_a_full_preview_is_a_usage_error(argv: list[str]) -> None:
+    from scripts.sca_verdict_cutover import main
+
+    with pytest.raises(SystemExit) as exit_info:
+        main(argv)
+    assert exit_info.value.code == 2
+    assert _arming() is None
 
 
 def _arming_audits() -> list[dict[str, Any]]:
@@ -544,10 +585,10 @@ def test_each_arming_writes_a_system_audit_row_with_the_previous_marker(
     world.run("source", load(NPM))
     _narrow_script_to(world, monkeypatch)
     before = len(_arming_audits())
-    assert main(["--dry-run", "--operator", "first-op"]) == 0
+    assert main(["--dry-run", "--arm", "--operator", "first-op"]) == 0
     first = _arming()
     assert first is not None
-    assert main(["--dry-run", "--operator", "second-op"]) == 0
+    assert main(["--dry-run", "--arm", "--operator", "second-op"]) == 0
     capsys.readouterr()
     rows = _arming_audits()[before:]
     assert [r["event"] for r in rows] == ["cutover_armed", "cutover_armed"]
@@ -593,7 +634,7 @@ def test_a_preview_with_a_pair_busy_or_out_of_time_does_not_arm(
 
     monkeypatch.setattr(cutover, "cutover_pair", not_looked_at)
     before = len(_arming_audits())
-    assert main(["--dry-run"]) == 1
+    assert main(["--dry-run", "--arm"]) == 1
     assert message in capsys.readouterr().out
     assert _arming() is None
     assert len(_arming_audits()) == before
@@ -609,7 +650,7 @@ def test_a_preview_with_the_finding_workflow_off_does_not_arm(
     _narrow_script_to(world, monkeypatch)
     monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "false")
     assert state(world) == "states_disabled"
-    assert main(["--dry-run"]) == 1
+    assert main(["--dry-run", "--arm"]) == 1
     assert "armed: no (SECURITY_FINDING_STATES_ENABLED is off" in capsys.readouterr().out
     assert _arming() is None
 
@@ -623,7 +664,7 @@ def test_a_marker_recorded_with_another_workflow_setting_does_not_arm_the_beat(
 
     world.run("source", load(NPM))
     _narrow_script_to(world, monkeypatch)
-    assert main(["--dry-run"]) == 0
+    assert main(["--dry-run", "--arm"]) == 0
     capsys.readouterr()
     with sync_session_scope() as s:
         assert is_armed(s)
@@ -652,7 +693,7 @@ def test_a_preview_with_a_failed_pair_does_not_arm(
         raise RuntimeError("boom")
 
     monkeypatch.setattr(cutover, "cutover_pair", broken)
-    assert main(["--dry-run"]) == 1
+    assert main(["--dry-run", "--arm"]) == 1
     assert "armed: no (1 pairs failed" in capsys.readouterr().out
     assert _arming() is None
 
@@ -678,7 +719,7 @@ def test_the_beat_moves_nothing_until_armed(
     assert state(world) == "pending"
 
     _narrow_script_to(world, monkeypatch)
-    assert main(["--dry-run"]) == 0
+    assert main(["--dry-run", "--arm"]) == 0
     capsys.readouterr()
     result = task.sca_verdict_cutover_task.run()
     assert result["pairs_cut_over"] == 1

@@ -2709,7 +2709,7 @@ def sca_verdict_cutover_enabled() -> bool:
     value but ``true`` / ``1`` / ``yes`` / ``on``, a typo included, turns it
     off, so a mistyped opt-out does not leave it running. It gates the beat
     only: the beat still moves nothing until an operator's full
-    ``--dry-run`` armed it (stage 2b-12b), the script
+    ``--dry-run --arm`` armed it (stage 2b-12b), the script
     ``python -m scripts.sca_verdict_cutover`` runs whatever this says, and a
     pair also needs ``SECURITY_FINDING_STATES_ENABLED`` and a baseline scan
     to be cut over. Read at call time (rule #11), so a change takes effect at

@@ -246,7 +246,7 @@ Bill of Materials) 스캔은 `sca` 검사에, 컨테이너 스캔은 `container`
 # Docker Compose
 docker-compose exec backend python -m scripts.backfill_self_scan_runs
 # Helm
-kubectl exec deploy/<release>-backend -- python -m scripts.backfill_self_scan_runs
+kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.backfill_self_scan_runs
 ```
 
 ## 업그레이드 뒤 패키지 식별 {#package-identity-backfill}
@@ -305,7 +305,7 @@ SARIF 업로드와 포털 자체 스캔이 패키지를 같은 방식으로 읽�
 docker-compose exec backend python -m scripts.sca_identity_backfill
 docker-compose exec backend python -m scripts.sca_identity_backfill --check
 # Helm
-kubectl exec deploy/<release>-backend -- python -m scripts.sca_identity_backfill --check
+kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_identity_backfill --check
 ```
 
 ## 취약점 판정 옮기기 {#sca-verdict-cutover}
@@ -327,28 +327,15 @@ kubectl exec deploy/<release>-backend -- python -m scripts.sca_identity_backfill
 `bomlens_portal_sca_verdict_pairs`에서 볼 수 있습니다. 스크립트
 `python -m scripts.sca_verdict_cutover`는 이 설정과 상관없이 같은 일을 바로 합니다.
 
-운영자가 이 설치에서 옮기기를 한 번 미리 보기 전에는 beat가 아무것도 옮기지 않습니다.
-모든 프로젝트를 대상으로 미리 보기를 실행하면 아무것도 바꾸지 않고 beat만 켤 수 있는
-상태로 만듭니다. 실행 시각, 실행한 사람(`--operator`, 지정하지 않으면 스크립트를
-실행한 계정), 센 건수를 기록합니다. 그 전까지는 실행할 때마다 `skipped_reason`
-`not_armed`로 건너뛴 실행으로 기록하고, 관리자 상태에는 `"armed": false`로
-나옵니다. `--project`로 범위를 좁힌 미리 보기로는 beat가 켜지지 않습니다. 프로젝트와
-검사 중 실패했거나, 잠금을 얻지 못했거나, 시간 예산을 넘긴 것이 있는 미리 보기도
-마찬가지입니다(종료 코드 1. 다시 실행하거나 `--pair-seconds 0`을 주어 실행하세요).
-`SECURITY_FINDING_STATES_ENABLED`가 꺼져 있을 때 실행한 미리 보기로도 켜지지
-않습니다. 표식에는 이 설정값도 기록하며, 다른 값으로 기록된 표식은 beat가 없는
-것으로 봅니다. 켤 때마다 감사 로그에 시스템 항목(`cutover_armed`, 이전 미리 보기의
-시각과 실행자 포함)을 남깁니다.
+운영자가 이 설치에서 beat를 켜기 전에는 beat가 아무것도 옮기지 않습니다. 켜는 일은
+두 단계입니다. 먼저 모든 프로젝트를 대상으로 미리 보기를 실행하고 건수를 확인합니다.
+미리 보기는 판정을 바꾸지 않고, 쓰는 것은 찾은 거부 사유(아래의 `no_unit_target`,
+`units_held`)뿐입니다. 끝에 `armed: no (preview only; rerun with --arm to arm)`이
+나옵니다.
 
-켜는 일은 설치마다 한 번입니다. 나중에 옮길 수 있게 된 프로젝트와 검사(새 프로젝트,
-나중에 정한 기본 브랜치, 새 기본 브랜치 스캔)는 판정 이력이 짧으므로 따로 미리 보지
-않고 옮깁니다. 다시 미리 보려면 미리 보기를 다시 실행하면 되고, 그때 표식을 새로
-기록합니다. 미리 보기가 표식 말고 쓰는 것은 찾은 거부 사유(아래의
-`no_unit_target`, `units_held`)뿐입니다.
-
-<!-- docs-uat: id=sca-verdict-cutover-arm kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
+<!-- docs-uat: id=sca-verdict-cutover-preview kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
 ```bash
-docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run --operator <your-name>
+docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run
 ```
 
 미리 보기는 프로젝트와 검사마다 옮기기가 쓸 내용을 출력합니다. `fixed_reopened`는
@@ -356,6 +343,31 @@ docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run --op
 `gate_read_changes`는 풀 리퀘스트 스캔처럼 기본 브랜치 스캔이 아닌 스캔에서 빌드
 게이트 결과가 달라지는 결과의 수이고, `gate_fixed_read_new`는 그중 그 스캔에서
 열린 것으로 읽히는 `fixed` 판정의 수입니다.
+
+그다음 같은 미리 보기를 `--arm`과 함께 실행합니다. 실행 시각, 실행한 사람
+(`--operator`, 지정하지 않으면 스크립트를 실행한 계정), 센 건수를 기록하고, 감사
+로그에 시스템 항목(`cutover_armed`, 이전 미리 보기의 시각과 실행자 포함)을 남기며,
+`armed: yes`로 끝납니다. 옮기기는 beat의 다음 실행, 곧 15분 안에 시작됩니다.
+
+<!-- docs-uat: id=sca-verdict-cutover-arm kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
+```bash
+docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run --arm --operator <your-name>
+```
+
+그 전까지는 실행할 때마다 `skipped_reason` `not_armed`로 건너뛴 실행으로 기록하고,
+관리자 상태에는 `"armed": false`로 나옵니다. `--arm`은 모든 프로젝트를 대상으로 한
+`--dry-run`에만 쓸 수 있고, `--project`와 함께 쓰거나 `--dry-run` 없이 쓰면 사용법
+오류(종료 코드 2)로 멈춥니다. 프로젝트와 검사 중 실패했거나, 잠금을 얻지 못했거나,
+시간 예산을 넘긴 것이 있으면 켜지지 않습니다(종료 코드 1. 다시 실행하거나
+`--pair-seconds 0`을 주어 실행하세요). `SECURITY_FINDING_STATES_ENABLED`가 꺼져 있을
+때도 켜지지 않습니다. 표식에는 이 설정값도 기록하며, 다른 값으로 기록된 표식은
+beat가 없는 것으로 봅니다. 켜기 전이든 뒤든 beat를 멈추려면
+`SCA_VERDICT_CUTOVER_ENABLED=false`로 설정하고 컨테이너를 다시 만듭니다.
+
+켜는 일은 설치마다 한 번입니다. 나중에 옮길 수 있게 된 프로젝트와 검사(새 프로젝트,
+나중에 정한 기본 브랜치, 새 기본 브랜치 스캔)는 판정 이력이 짧으므로 따로 미리 보지
+않고 옮깁니다. 새로 미리 본 뒤 다시 켜려면 `--dry-run --arm`을 다시 실행하면 되고,
+그때 표식을 새로 기록합니다.
 
 옮기지 않고 남은 프로젝트와 검사의 이유는 `bomlens_portal_sca_verdict_pairs`,
 관리자 상태, `--check`에서 볼 수 있습니다.

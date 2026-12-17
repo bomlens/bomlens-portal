@@ -25,12 +25,15 @@ The preview also counts what the build gate will read differently on scans
 that are not default branch scans (``gate_read_changes``, and
 ``gate_fixed_read_new`` for a person's ``fixed`` that reads ``new`` there).
 
-A ``--dry-run`` over every project (no ``--project``) arms the cutover beat
-(stage 2b-12b): it records when it ran, who ran it (``--operator``, by
-default the OS account) and what it counted, and the beat moves nothing
-until such a preview exists on the installation. It does not arm, and exits
-1, while any pair failed, was busy or ran out of its time budget, or while
-``SECURITY_FINDING_STATES_ENABLED`` is off. Arming is once per installation
+``--dry-run --arm`` over every project (no ``--project``) arms the cutover
+beat (stage 2b-12b, made explicit in 2b-13): it records when it ran, who ran
+it (``--operator``, by default the OS account) and what it counted, with an
+audit entry, and the beat moves nothing until such a marker exists on the
+installation. It does not arm, and exits 1, while any pair failed, was busy
+or ran out of its time budget, or while ``SECURITY_FINDING_STATES_ENABLED``
+is off. A ``--dry-run`` without ``--arm`` never arms, so an operator reads
+the counts first and arms deliberately; ``--arm`` with ``--project`` or
+without ``--dry-run`` is a usage error. Arming is once per installation
 (:mod:`services.sca_verdict_cutover_arming`). The only thing a dry run
 writes besides the marker is the refusals it finds (``no_unit_target``,
 ``units_held``), on each pair's state row.
@@ -49,6 +52,7 @@ the beat keeps rolling back as ``time_budget`` is moved with
 wait for it and, past their own wait, are retried later; they do not fail.
 
     docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run
+    docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run --arm
     docker-compose exec backend python -m scripts.sca_verdict_cutover --check
     docker-compose exec backend python -m scripts.sca_verdict_cutover
 
@@ -141,13 +145,20 @@ def arming_counts(
     }
 
 
-def _preview_and_arm(operator: str, pair_seconds: float) -> int:
+#: What a full preview without ``--arm`` says about arming.
+PREVIEW_ONLY = "armed: no (preview only; rerun with --arm to arm)"
+
+
+def _preview_and_arm(operator: str, pair_seconds: float, *, arm_beat: bool) -> int:
     with sync_session_scope() as session:
         states = pair_states(session)
     summary = run_cutover(
         dry_run=True, pair_seconds=pair_seconds, retry_refused=True, states=states
     )
     _print_summary(summary)
+    if not arm_beat:
+        print(PREVIEW_ONLY)
+        return 1 if summary.pairs_failed else 0
     if not security_finding_states_enabled():
         print("armed: no (SECURITY_FINDING_STATES_ENABLED is off, so no pair can move)")
         return 1
@@ -185,7 +196,15 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument(
         "--dry-run",
         action="store_true",
-        help="show what a run would move and resolve, and change nothing",
+        help=(
+            "show what a run would move and resolve; changes no verdict, records the "
+            "refusals it finds, and arms the beat only with --arm"
+        ),
+    )
+    parser.add_argument(
+        "--arm",
+        action="store_true",
+        help="with a --dry-run over every project: arm the cutover beat if the preview is clean",
     )
     parser.add_argument(
         "--project",
@@ -210,12 +229,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.pair_seconds < 0:
         parser.error("--pair-seconds must be 0 or more")
     project_ids: list[uuid.UUID] | None = args.project
+    if args.arm and (not args.dry_run or project_ids is not None):
+        parser.error("--arm needs --dry-run over every project (no --project)")
     if args.check:
         return _print_left(project_ids)
     pair_seconds = args.pair_seconds or math.inf
     if args.dry_run and project_ids is None:
         operator = (args.operator or default_operator()).strip()[:OPERATOR_MAX] or "unknown"
-        return _preview_and_arm(operator, pair_seconds)
+        return _preview_and_arm(operator, pair_seconds, arm_beat=args.arm)
     summary = run_cutover(
         project_ids=project_ids,
         dry_run=args.dry_run,

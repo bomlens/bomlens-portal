@@ -160,24 +160,30 @@ bash scripts/restore.sh "$backup"
 
 ### 옮기기를 미리 보고 beat 켜기
 
-업그레이드한 뒤 모든 프로젝트를 대상으로 미리 보기를 한 번 실행합니다.
+업그레이드한 뒤 모든 프로젝트를 대상으로 미리 보기를 실행합니다. 미리 보기만으로는
+beat가 켜지지 않습니다.
 
-<!-- docs-uat: id=upgrade-sca-cutover-arm kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+<!-- docs-uat: id=upgrade-sca-cutover-preview kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
 ```bash
 # Docker Compose
-docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run --operator <your-name>
+docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run
 # Helm
-kubectl exec deploy/<release>-backend -- python -m scripts.sca_verdict_cutover --dry-run --operator <your-name>
+kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_verdict_cutover --dry-run
 ```
 
-미리 보기는 프로젝트와 검사마다 옮기기를 끝까지 해 본 뒤 되돌립니다. beat가 옮기기
-시작하기 전에 다음 건수를 확인하십시오.
+Helm에서 배포 이름은 `<release>-trustedoss-backend`이고, 차트의
+`fullnameOverride`를 설정했으면 `<fullnameOverride>-backend`입니다.
+
+미리 보기는 프로젝트와 검사마다 옮기기를 끝까지 해 본 뒤 되돌리고,
+`armed: no (preview only; rerun with --arm to arm)`로 끝납니다. 판정은 바꾸지 않고,
+쓰는 것은 찾은 거부 사유뿐입니다. 다음 건수를 확인하십시오.
 
 - `pairs_cut_over`: 지금 실행하면 옮길 프로젝트와 검사의 수입니다. 남길 것은
   `skipped_<reason>`으로 셉니다(상태 목록은
   [취약점 판정 옮기기](../admin-guide/security-check-uploads.md#sca-verdict-cutover)에 있습니다).
 - `verdicts_transferred`와 `conflicts`: 옮길 사람의 판정 수와, 스캔마다 판정이
-  달랐던 결과의 수입니다. 가장 최근 판정을 남기고 나머지는 감사 로그에 기록합니다.
+  달랐던 결과의 수입니다. 가장 최근 판정을 남깁니다. 그런 결과의 감사 항목에는 밀린
+  판정 중 가장 최근 20개를 적고 나머지는 수만 셉니다.
 - `first_resolution_fixed`와 `fixed_reopened`: 현재 기본 브랜치 스캔이 더는
   보고하지 않아 해결할 결과의 수와, 그 스캔이 아직 보고해서 다시 열 `fixed` 판정의
   수입니다.
@@ -188,14 +194,28 @@ kubectl exec deploy/<release>-backend -- python -m scripts.sca_verdict_cutover -
   기본 브랜치 스캔이 결과를 한꺼번에 너무 많이 잃었으면 `held=empty_scan`이나
   `held=drop`이 붙고, 그 단위는 그대로 둡니다.
 
-미리 보기가 `armed: yes`로 끝나면 beat는 다음 실행(15분마다)부터 프로젝트와 검사를
-옮깁니다. 실패했거나 잠금을 얻지 못했거나 시간 예산을 넘긴 프로젝트와 검사가
-있으면(다시 실행하거나 `--pair-seconds 0`을 주어 실행합니다), 또는
-`SECURITY_FINDING_STATES_ENABLED`가 꺼져 있으면 `armed: no`로 끝나고 종료 코드
-1을 돌려줍니다. 미리 보기가 쓰는 것은 beat를 켜는 표식과 찾은 거부 사유뿐입니다.
-beat를 더 기다리게 하려면 미리 보기를 실행하지 않으면 되고, 아예 돌지 않게 하려면
-`SCA_VERDICT_CUTOVER_ENABLED=false`로 설정합니다. 어느 쪽이든 다음 릴리스 전에는
-옮기기를 끝내야 합니다(아래 참고).
+건수가 예상과 맞으면 같은 미리 보기에 `--arm`을 붙여 beat를 켭니다.
+
+<!-- docs-uat: id=upgrade-sca-cutover-arm kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
+# Docker Compose
+docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run --arm --operator <your-name>
+# Helm
+kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_verdict_cutover --dry-run --arm --operator <your-name>
+```
+
+`armed: yes`로 끝나면 beat를 켜는 표식과 감사 항목을 남깁니다. 옮기기는 beat의
+다음 실행, 곧 15분 안에 시작됩니다. 실패했거나 잠금을 얻지 못했거나 시간 예산을 넘긴
+프로젝트와 검사가 있으면(다시 실행하거나 `--pair-seconds 0`을 주어 실행합니다), 또는
+`SECURITY_FINDING_STATES_ENABLED`가 꺼져 있으면 `armed: no`로 끝나고 종료 코드 1을
+돌려줍니다. `--arm`은 모든 프로젝트를 대상으로 한 `--dry-run`에만 쓸 수 있고,
+`--project`와 함께 쓰거나 `--dry-run` 없이 쓰면 사용법 오류(종료 코드 2)로 멈춥니다.
+
+켜기 전이든 뒤든 beat를 멈추려면 `.env`에 `SCA_VERDICT_CUTOVER_ENABLED=false`를
+설정하고(Helm은 `env.scaVerdictCutover=false`) 컨테이너를 다시 만듭니다
+(`docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`.
+docker-compose 1.29는 컨테이너를 제자리에서 다시 만들지 못합니다). 어느 쪽이든 다음
+릴리스 전에는 옮기기를 끝내야 합니다(아래 참고).
 
 ### 옮기는 상황 확인하기
 

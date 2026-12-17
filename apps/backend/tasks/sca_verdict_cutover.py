@@ -15,7 +15,7 @@ returns ``skipped_reason="disabled"``, which the task run recorder stores as a
 ``skipped`` run (``bomlens_portal_task_runs_24h{outcome="skipped"}``). With
 the flag on, it also does nothing until an operator has previewed the
 cutover over every project once on this installation
-(``python -m scripts.sca_verdict_cutover --dry-run``, which arms it,
+(``python -m scripts.sca_verdict_cutover --dry-run --arm``, which arms it,
 :mod:`services.sca_verdict_cutover_arming`): it returns
 ``skipped_reason="not_armed"``, also a skipped run (stage 2b-12b); a
 marker recorded while ``SECURITY_FINDING_STATES_ENABLED`` had another value

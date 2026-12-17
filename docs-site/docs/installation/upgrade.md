@@ -159,27 +159,33 @@ what users see is in
   recorded as skipped with `not_armed`, and reads and writes stay as in
   0.29.x.
 
-### Preview the move, which arms the beat
+### Preview the move, then arm the beat
 
-Run the preview once after the upgrade, over every project:
+Run the preview after the upgrade, over every project. It arms nothing:
 
-<!-- docs-uat: id=upgrade-sca-cutover-arm kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+<!-- docs-uat: id=upgrade-sca-cutover-preview kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
 ```bash
 # Docker Compose
-docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run --operator <your-name>
+docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run
 # Helm
-kubectl exec deploy/<release>-backend -- python -m scripts.sca_verdict_cutover --dry-run --operator <your-name>
+kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_verdict_cutover --dry-run
 ```
 
-It makes the whole move for each project and check and rolls it back. Read
-these counts before the beat starts moving:
+On Helm the deployment is named `<release>-trustedoss-backend`, or
+`<fullnameOverride>-backend` when the chart's `fullnameOverride` is set.
+
+The preview makes the whole move for each project and check and rolls it
+back, and ends with `armed: no (preview only; rerun with --arm to arm)`. It
+changes no verdict; the only thing it writes is the refusals it finds. Read
+these counts:
 
 - `pairs_cut_over`: the projects and checks a run would move now, and
   `skipped_<reason>` for the ones it would leave (the states are listed in
   [Moving the vulnerability verdicts](../admin-guide/security-check-uploads.md#sca-verdict-cutover)).
 - `verdicts_transferred` and `conflicts`: the persons' verdicts it moves,
-  and the findings whose scans disagreed. The latest verdict wins, and the
-  others are kept in the audit log.
+  and the findings whose scans disagreed. The latest verdict wins. The audit
+  entry of such a finding lists the 20 most recent verdicts that lost and
+  counts the rest.
 - `first_resolution_fixed` and `fixed_reopened`: findings the current
   default branch scan no longer reports, which it resolves, and the `fixed`
   verdicts that scan still reports, which it reopens.
@@ -190,15 +196,31 @@ these counts before the beat starts moving:
   `held=empty_scan` or `held=drop` where the latest default branch scan
   dropped too many findings at once. A held one is left as it is.
 
-The preview ends with `armed: yes`, and the beat moves the projects and
-checks at its next run (every 15 minutes). It ends with `armed: no` and
-exits 1 when a project and check failed, was busy or ran out of its time
-budget (run it again, or with `--pair-seconds 0`), or when
-`SECURITY_FINDING_STATES_ENABLED` is off. The preview writes nothing but the
-arming marker and the refusals it finds. To keep the beat waiting longer,
-do not run the preview; to keep it from running at all, set
-`SCA_VERDICT_CUTOVER_ENABLED=false`. Either way the move has to be finished
-before the next release (below).
+When the counts are what you expect, arm the beat with the same preview and
+`--arm`:
+
+<!-- docs-uat: id=upgrade-sca-cutover-arm kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
+# Docker Compose
+docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run --arm --operator <your-name>
+# Helm
+kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_verdict_cutover --dry-run --arm --operator <your-name>
+```
+
+It ends with `armed: yes` and writes the arming marker and an audit entry.
+The move starts at the beat's next run, within 15 minutes. It ends with
+`armed: no` and exits 1 when a project and check failed, was busy or ran
+out of its time budget (run it again, or with `--pair-seconds 0`), or when
+`SECURITY_FINDING_STATES_ENABLED` is off. `--arm` works only with
+`--dry-run` over every project; with `--project` or without `--dry-run` the
+script stops with a usage error (exit 2).
+
+To stop the beat, before or after arming, set
+`SCA_VERDICT_CUTOVER_ENABLED=false` in `.env` (Helm:
+`env.scaVerdictCutover=false`) and create the containers again
+(`docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`;
+docker-compose 1.29 cannot recreate a container in place). Either way the
+move has to be finished before the next release (below).
 
 ### Watch the move
 

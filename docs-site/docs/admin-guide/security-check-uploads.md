@@ -244,7 +244,7 @@ yourself after the migrations. It is safe to repeat.
 # Docker Compose
 docker-compose exec backend python -m scripts.backfill_self_scan_runs
 # Helm
-kubectl exec deploy/<release>-backend -- python -m scripts.backfill_self_scan_runs
+kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.backfill_self_scan_runs
 ```
 
 ## Package identities after the upgrade {#package-identity-backfill}
@@ -310,7 +310,7 @@ conflict is open):
 docker-compose exec backend python -m scripts.sca_identity_backfill
 docker-compose exec backend python -m scripts.sca_identity_backfill --check
 # Helm
-kubectl exec deploy/<release>-backend -- python -m scripts.sca_identity_backfill --check
+kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_identity_backfill --check
 ```
 
 ## Moving the vulnerability verdicts {#sca-verdict-cutover}
@@ -335,29 +335,15 @@ the next run. One without a scan of the default branch, or any project while
 The script `python -m scripts.sca_verdict_cutover` does the same at once,
 whatever the setting says.
 
-The beat moves nothing until an operator has previewed the move once on this
-installation. The preview over every project changes nothing, but arms the
-beat: it records when it ran, who ran it (`--operator`, by default the
-account that runs the script) and what it counted. Until then each run is
-recorded as skipped with `skipped_reason` `not_armed`, and the admin status
-reads `"armed": false`. A preview narrowed with `--project` does not arm the
-beat. Neither does one in which a project and check failed, was busy or ran
-out of its time budget (it exits 1; run it again, or with
-`--pair-seconds 0`), nor one run while `SECURITY_FINDING_STATES_ENABLED` is
-off. The marker records that setting, and the beat counts a marker recorded
-with another value as not armed. Each arming writes a system entry in the
-audit log (`cutover_armed`, with the previous preview's time and operator).
+The beat moves nothing until an operator has armed it on this installation.
+Arming takes two steps. First run the preview over every project and read
+its counts: it changes no verdict, and the only thing it writes is the
+refusals it finds (`no_unit_target`, `units_held`, below). It ends with
+`armed: no (preview only; rerun with --arm to arm)`.
 
-Arming is once per installation. A project and check that can move later (a
-new project, a default branch set later, a new default branch scan) moves
-without a preview of its own, since its verdict history is short. To preview
-again, run the preview again; it records the marker anew. Besides the
-marker, the only thing a preview writes is the refusals it finds
-(`no_unit_target`, `units_held`, below).
-
-<!-- docs-uat: id=sca-verdict-cutover-arm kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
+<!-- docs-uat: id=sca-verdict-cutover-preview kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
 ```bash
-docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run --operator <your-name>
+docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run
 ```
 
 The preview prints what the move would write for each project and check.
@@ -366,6 +352,34 @@ scan still shows, which the move reopens. `gate_read_changes` counts the
 findings whose build gate result changes on scans that are not default
 branch scans, such as pull request scans, and `gate_fixed_read_new` counts
 the `fixed` verdicts among them, which read as open on those scans.
+
+Then run the same preview with `--arm`. It records when it ran, who ran it
+(`--operator`, by default the account that runs the script) and what it
+counted, writes a system entry in the audit log (`cutover_armed`, with the
+previous preview's time and operator), and ends with `armed: yes`. The move
+starts at the beat's next run, within 15 minutes.
+
+<!-- docs-uat: id=sca-verdict-cutover-arm kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
+```bash
+docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run --arm --operator <your-name>
+```
+
+Until then each run is recorded as skipped with `skipped_reason`
+`not_armed`, and the admin status reads `"armed": false`. `--arm` works only
+with a `--dry-run` over every project: with `--project` or without
+`--dry-run` the script stops with a usage error (exit 2). It does not arm
+when a project and check failed, was busy or ran out of its time budget (it
+exits 1; run it again, or with `--pair-seconds 0`), nor while
+`SECURITY_FINDING_STATES_ENABLED` is off. The marker records that setting,
+and the beat counts a marker recorded with another value as not armed. To
+stop the beat, before or after arming, set
+`SCA_VERDICT_CUTOVER_ENABLED=false` and create the containers again.
+
+Arming is once per installation. A project and check that can move later (a
+new project, a default branch set later, a new default branch scan) moves
+without a preview of its own, since its verdict history is short. To arm
+again after a fresh preview, run `--dry-run --arm` again; it records the
+marker anew.
 
 A project and check that stays where it is shows why in
 `bomlens_portal_sca_verdict_pairs`, in the admin status and in `--check`:
