@@ -93,6 +93,15 @@ def _states_on(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
 
 
+@pytest.fixture(autouse=True)
+def _no_drop_hold(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The upgrades here take most of the recorded report out at once, which
+    is a sudden drop; a pair whose every unit is held is not cut over (stage
+    2b-12b, tested with the first resolution). These tests are about the
+    move, so the drop hold is out of their way."""
+    monkeypatch.setenv("SECURITY_CHECK_DROP_HOLD_MIN", "100000")
+
+
 @pytest.fixture
 def world(sync_session: Session) -> Iterator[World]:
     yield World(sync_session)
@@ -818,8 +827,10 @@ def test_a_scan_save_waiting_for_the_cutover_carries_nothing(
     decide(world, rows[key], "not_affected", T1)
     world.set_snapshot(rows[key], assignee_user_id=world.member.id, first_detected_at=T0)
     # The second scan's components, and no findings yet: the save below
-    # inserts every row of it.
-    second = world.scan(ref=None)
+    # inserts every row of it. A branch scan: a baseline scan that shows
+    # nothing when the cutover reads it would hold its unit, and a pair whose
+    # every unit is held is not cut over (2b-12b).
+    second = world.scan(ref="feature/x")
     world.persist(second)
     world.s.execute(sa.delete(VF).where(VF.scan_id == second))
     world.s.commit()
@@ -981,7 +992,9 @@ async def test_the_admin_status_counts_pairs_and_lists_default_branches(
     with sync_session_scope() as s:
         counts = cutover.count_states(cutover.pair_states(s))
     assert body["pairs"] == counts
-    assert body["default_branch_needed_total"] == counts["no_baseline_scan"]
+    assert body["default_branch_needed_total"] == (
+        counts["no_baseline_scan"] + counts["stale_baseline_scan"]
+    )
     mine = [i for i in body["default_branch_needed"] if i["project_id"] == str(world.project.id)]
     if body["default_branch_needed_total"] <= cutover.DEFAULT_BRANCH_LISTED:
         assert mine == [
@@ -991,8 +1004,11 @@ async def test_the_admin_status_counts_pairs_and_lists_default_branches(
                 "team_id": str(world.group.id),
                 "check_type": "sca",
                 "default_branch": None,
+                "state": "no_baseline_scan",
             }
         ]
+    # Not armed on a fresh database (the arming tests arm it and say so).
+    assert body["armed"] is (body["arming"] is not None)
 
 
 async def test_the_metric_counts_the_pairs_by_state(world: World, session: AsyncSession) -> None:
@@ -1322,7 +1338,9 @@ def test_a_save_that_gives_up_while_a_cutover_runs_retries_instead_of_deferring(
         security_check_ingest_service, "security_check_ingest_lock_timeout_seconds", lambda: 1
     )
     world.persist(world.scan(ref=None, created_at=datetime.now(tz=UTC) - timedelta(days=1)))
-    second = world.scan(ref=None)
+    # A branch scan, so the cutover's first resolution does not hold the
+    # unit for an empty current scan (2b-12b).
+    second = world.scan(ref="feature/x")
     world.persist(second)
     world.s.execute(sa.delete(VF).where(VF.scan_id == second))
     world.s.commit()

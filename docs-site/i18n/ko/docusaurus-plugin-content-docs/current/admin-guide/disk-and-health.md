@@ -84,11 +84,15 @@ sidebar_position: 3
 - **결과 층으로 옮긴 취약점 판정**: 프로젝트·검사의 상태마다 건수 행이 하나씩
   있습니다(`cut_over`는 **옮김**, 나머지는 옮기지 못한 이유). `bomlens_portal_sca_verdict_pairs`
   지표와 전환 스크립트 `--check`와 같은 수입니다. 부제에 남은 수가 나옵니다.
-  `SECURITY_FINDING_STATES_ENABLED`가 꺼져 있으면 아무것도 옮기지 않으므로 그 아래에
-  안내가 나옵니다.
-- **기본 브랜치 설정이 필요한 프로젝트**: 기본 브랜치 스캔이 없는 프로젝트와 검사입니다.
-  행을 누르면 그 프로젝트의 **설정**이 열립니다. 스캔에 쓰는 브랜치를 기본 브랜치로
-  설정하세요. 프로젝트의 **개요**에도 같은 안내가 나옵니다.
+  그 아래에는 전환 작업을 켤 수 있게 된 시각과 실행한 사람이 나오고, 아직이면
+  운영자가 모든 프로젝트를 대상으로 전환 스크립트를 `--dry-run`으로 실행하기 전까지
+  아무것도 옮기지 않는다는 안내가 나옵니다. `SECURITY_FINDING_STATES_ENABLED`가 꺼져
+  있으면 아무것도 옮기지 않으므로 그 안내도 나옵니다.
+- **기본 브랜치 설정이 필요한 프로젝트**: 기본 브랜치 스캔이 없거나 기본 브랜치 스캔이
+  오래된(`stale_baseline_scan`) 프로젝트와 검사입니다. 행을 누르면 그 프로젝트의
+  **설정**이 열립니다. 스캔에 쓰는 브랜치를 기본 브랜치로 설정하거나 다시 스캔하세요.
+  프로젝트의 **개요**에도 같은 안내가 나옵니다. 업로드한 압축 파일로만 스캔한
+  프로젝트는 여기에 나오지 않습니다.
 - **시간 안에 끝나지 않는 전환**: 전환 작업이 시간 예산을 넘겨 되돌린 프로젝트와
   검사이며, 연속으로 되돌린 횟수가 함께 나옵니다. 한도(4회)에 이른 행은 전환 작업으로
   옮길 수 없으니 전환 스크립트에 `--pair-seconds 0`을 주어 옮기세요. 해당하는 것이
@@ -231,7 +235,7 @@ docker-compose -f docker-compose.yml exec backend \
 | `bomlens_portal_scan_stages_degraded_24h` | `stage`, `reason` | 최근 하루 동안 끝난 스캔 가운데 선택 단계가 열화된 스캔 수. 프로젝트 개요 탭에 나오는 목록과 같습니다. 단계와 사유 조합은 창 안의 스캔이 기록해야 나타납니다 |
 | `bomlens_portal_scan_scancode_skipped_24h` | `reason` | 최근 하루 동안 끝난 스캔 가운데 프로젝트 자체 파일의 라이선스 탐지가 실행되지 않은 스캔 수. 관리자가 일부러 끈 경우는 세지 않습니다 |
 | `bomlens_portal_scan_license_lookups_skipped_24h` | `reason` | 최근 하루 동안 끝난 스캔이 하지 못한 라이선스 조회 수의 합. 조회 300건을 건너뛴 스캔 하나는 300으로 셉니다 |
-| `bomlens_portal_sca_verdict_pairs` | `state` | 프로젝트와 패키지 게이트(SCA, 컨테이너)의 쌍 수를 취약점 판정이 어디에 있는지로 나눈 값. `cut_over`는 결과 층으로 옮겨진 쌍이고, 나머지는 아직 스캔 행에 남은 쌍과 그 이유입니다. `pending`은 다음 실행에서 옮겨지고, `unlinked_rows`는 연결 채움을 기다리며, `no_baseline_scan`은 기본 브랜치 스캔이 아직 없으므로 기본 브랜치를 정해야 하고, `states_disabled`는 결과 워크플로가 꺼져 있다는 뜻입니다. `unit_already_judged`는 옮기기 전에 그 쌍의 스캔 하나가 이미 판정 단위로 판정되어, 그 단위에 무엇이 있는지 알 수 없어 옮기지 않은 쌍입니다. 정상적으로는 생기지 않으므로 발견하면 보고해 주세요 |
+| `bomlens_portal_sca_verdict_pairs` | `state` | 프로젝트와 패키지 게이트(SCA, 컨테이너)의 쌍 수를 취약점 판정이 어디에 있는지로 나눈 값. `cut_over`는 결과 층으로 옮겨진 쌍이고, 나머지는 아직 스캔 행에 남은 쌍과 그 이유입니다. `pending`은 다음 실행에서 옮겨지고, `unlinked_rows`는 연결 채움을 기다리며, `no_baseline_scan`은 기본 브랜치 스캔이 아직 없으므로 기본 브랜치를 정해야 하고, `stale_baseline_scan`은 기본 브랜치 스캔이 `SECURITY_CHECK_TARGET_RETIRE_DAYS`보다 오래되었고 그 뒤 스캔은 다른 브랜치의 것이므로 기본 브랜치를 확인해야 하며, `upload_only`는 업로드한 소스 압축 파일만 있어 기본 브랜치를 정해도 풀리지 않고, `no_unit_target`은 무엇을 스캔했는지 알 수 있는 기본 브랜치 스캔이 없으며, `units_held`는 모든 이미지나 SBOM 주제의 가장 최근 기본 브랜치 스캔이 결과를 한꺼번에 너무 많이 잃었다는 뜻이고, `states_disabled`는 결과 워크플로가 꺼져 있다는 뜻입니다. `unit_already_judged`는 옮기기 전에 그 쌍의 스캔 하나가 이미 판정 단위로 판정되어, 그 단위에 무엇이 있는지 알 수 없어 옮기지 않은 쌍입니다. 정상적으로는 생기지 않으므로 발견하면 보고해 주세요 |
 | `bomlens_portal_sca_verdict_consistency_defects` | `check_type`, `kind` | 취약점 판정의 일일 정합 점검이 찾은 결함 수를 프로젝트 전체로 합한 값입니다. 정상 설치에서는 모두 0입니다. `unlinked_rows`는 옮겨진 쌍에서 어느 결과에도 연결되지 않은 스캔 행, `identity_verdict_not_cut_over`는 옮기지 않았거나 되돌린 쌍의 결과에 사람 판정이 남은 경우, `open_conflicts`는 식별 채움이 합치지 못한 결과, `old_kind_pending_approvals`는 옮겨진 쌍의 스캔 행에 아직 대기 중인 요청, `unjudged_scans`는 옮겨진 쌍에서 판정되지 않은 기본 브랜치 스캔, `untargeted_rows`는 단위의 현재 스캔이 보이는데 판정이 기록하지 않은 결과입니다. 점검이 한 번 돌기 전에는 값이 없고, 관리자 상태(`GET /v1/admin/sca-verdict-cutover`의 `consistency`)에 쌍 목록이 나옵니다 |
 | `bomlens_portal_sca_verdict_consistency_checked_timestamp_seconds` | 없음 | 그 점검이 마지막으로 돈 시각입니다. 점검이 돌기 전이나 결과가 사흘보다 오래되면 값이 없습니다 |
 | `bomlens_portal_sca_verdict_time_budget_pairs` | `repeated` | cutover beat가 최근 실행에서 시간 예산을 넘겨 되돌린 프로젝트와 패키지 검사입니다. 네 번 연속 되돌리면 `repeated="true"`가 되고 beat 실행도 실패로 기록됩니다. 이런 것은 cutover 스크립트로 옮기십시오([취약점 판정 옮기기](./security-check-uploads.md#sca-verdict-cutover)). 수를 읽을 수 없으면 샘플이 없습니다 |

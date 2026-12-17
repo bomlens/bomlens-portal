@@ -93,6 +93,15 @@ OPEN_WHILE_UNRESOLVED_STATUSES: tuple[str, ...] = ("suppressed",)
 #: for these gates only.
 PACKAGE_CHECK_TYPES: tuple[str, ...] = BASELINE_SOURCE_CHECK_TYPES
 
+#: Why the last cutover attempt of a pair refused it in a way that only a new
+#: scan (or a project change) can end (stage 2b-12b), kept on the pair's
+#: ``security_check_judgment_states.sca_verdict_cutover_refusal`` so the pair
+#: states read it without trying the pair again: no baseline scan of the pair
+#: has a verdict unit target (``no_unit_target``), or the first resolution
+#: held every unit for a sudden drop (``units_held``). Migration 0115 holds
+#: the same set in its CHECK.
+SCA_VERDICT_CUTOVER_REFUSALS: tuple[str, ...] = ("no_unit_target", "units_held")
+
 #: The open set for the SLA, per gate (``services.security_finding_sla.
 #: open_condition`` and the partial index ``ix_security_findings_open_due``).
 #: Every gate counts the auto-resolvable statuses; the package gates also
@@ -237,6 +246,7 @@ __all__ = [
     "OBSERVED_BY_VALUES",
     "OPEN_WHILE_UNRESOLVED_STATUSES",
     "PACKAGE_CHECK_TYPES",
+    "SCA_VERDICT_CUTOVER_REFUSALS",
     "RESOLUTION_CONTEXTS_EXCLUDED_FROM_MTTR",
     "RESOLUTION_CONTEXT_VALUES",
     "RESOLVED_STATUS",

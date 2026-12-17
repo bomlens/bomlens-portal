@@ -241,6 +241,11 @@
       "INSERT",
       "SELECT"
     ],
+    "sca_verdict_cutover_arming": [
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
     "scan_artifacts": [
       "DELETE",
       "INSERT",

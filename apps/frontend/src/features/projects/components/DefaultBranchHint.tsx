@@ -10,7 +10,8 @@
  * scanned only by CI, never has one, so its verdicts stay on the scan rows:
  * no automatic resolution, no recurrence count. The project API says so per
  * gate (`verdict_cutover[].needs_default_branch`); this tells the reader what
- * to change.
+ * to change. A gate whose default branch scans are only stale (stage 2b-12b,
+ * `stale_baseline_scan`) is asked for a new scan of that branch instead.
  *
  * The Overview shows it as a banner with a way to Settings; Settings shows
  * it beside the field. Renders nothing when no gate needs it.
@@ -19,7 +20,10 @@ import { useTranslation } from "react-i18next";
 
 import { Banner } from "@/components/primer/Banner";
 import { Notice } from "@/components/primer/Notice";
-import { gatesNeedingDefaultBranch } from "@/features/projects/lib/verdictView";
+import {
+  gatesNeedingDefaultBranch,
+  gatesWithStaleDefaultBranchScan,
+} from "@/features/projects/lib/verdictView";
 import type { ProjectPublic } from "@/lib/projectsApi";
 
 interface Props {
@@ -36,8 +40,20 @@ export function DefaultBranchHint({ project, variant, action }: Props) {
   if (gates.length === 0) return null;
 
   const branch = project?.default_branch?.trim() || "main";
-  const gateText = gates.map((gate) => t(`default_branch_hint.gate.${gate}`)).join(", ");
-  const body = t("default_branch_hint.body", { branch, gates: gateText });
+  const stale = gatesWithStaleDefaultBranchScan(project);
+  const missing = gates.filter((gate) => !stale.includes(gate));
+  const gateText = (list: string[]) =>
+    list.map((gate) => t(`default_branch_hint.gate.${gate}`)).join(", ");
+  const body = [
+    missing.length > 0
+      ? t("default_branch_hint.body", { branch, gates: gateText(missing) })
+      : null,
+    stale.length > 0
+      ? t("default_branch_hint.body_stale", { branch, gates: gateText(stale) })
+      : null,
+  ]
+    .filter((part) => part != null)
+    .join(" ");
 
   if (variant === "inline") {
     return (

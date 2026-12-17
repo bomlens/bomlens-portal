@@ -584,6 +584,8 @@
       "subtitle_other": "{{count}} project gates left",
       "source": "Source: the cutover state of each project's SCA and container gates, the same counts as the cutover script's --check.",
       "states_disabled": "The finding workflow (SECURITY_FINDING_STATES_ENABLED) is off, so no verdicts move to the finding layer.",
+      "armed": "The cutover beat is armed: previewed {{when}} by {{operator}}.",
+      "not_armed": "The cutover beat is not armed: it moves nothing until an operator runs the cutover script with --dry-run over every project.",
       "state": {
         "cut_over": {
           "label": "Moved",
@@ -600,6 +602,22 @@
         "no_baseline_scan": {
           "label": "No default branch scan",
           "description": "The project needs its default branch set to the branch its scans use."
+        },
+        "stale_baseline_scan": {
+          "label": "Default branch scans out of date",
+          "description": "The latest scan is of another branch and the latest default branch scan is older than SECURITY_CHECK_TARGET_RETIRE_DAYS. Scan the default branch again."
+        },
+        "upload_only": {
+          "label": "Uploaded archives only",
+          "description": "Scans of uploaded source archives never count as default branch scans; the verdicts stay on the scans until the repository is scanned from git."
+        },
+        "no_unit_target": {
+          "label": "No scan target",
+          "description": "No default branch scan says what it scanned (an SBOM without a subject, an image without a readable reference). The next scan with one ends it."
+        },
+        "units_held": {
+          "label": "Every target held",
+          "description": "Every image or SBOM subject dropped too many findings at once in its latest default branch scan. The next scan that is not such a drop ends it."
         },
         "states_disabled": {
           "label": "Finding workflow off",
@@ -619,6 +637,7 @@
         "subtitle": "{{count}} project gate",
         "subtitle_other": "{{count}} project gates",
         "row": "{{gate}}: no scan of {{branch}}",
+        "row_stale": "{{gate}}: scans of {{branch}} are out of date",
         "limit": "The first {{shown}} are listed."
       },
       "time_budget": {

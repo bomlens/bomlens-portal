@@ -13,7 +13,9 @@ metric and ``python -m scripts.sca_verdict_cutover --check``, and the last
 result of the daily consistency check (unit 2b-10d, kept in Redis by its
 task, the same counts as ``bomlens_portal_sca_verdict_consistency_defects``),
 and the pairs the cutover beat keeps rolling back for time (unit 2b-12, the
-same counts as ``bomlens_portal_sca_verdict_time_budget_pairs``).
+same counts as ``bomlens_portal_sca_verdict_time_budget_pairs``), and
+whether the cutover beat is armed (unit 2b-12b: an operator's full
+``--dry-run`` of the cutover script).
 The screen that shows it is unit 2b-14's.
 """
 
@@ -31,12 +33,14 @@ from core.security import CurrentUser, require_super_admin_or_404
 from schemas.admin_ops import (
     ScaVerdictConsistencyOut,
     ScaVerdictConsistencyPair,
+    ScaVerdictCutoverArmingOut,
     ScaVerdictCutoverStatusOut,
     ScaVerdictDefaultBranchNeeded,
     ScaVerdictTimeBudgetPair,
 )
 from services.sca_verdict_consistency import StoredReport, load_report
 from services.sca_verdict_cutover import cutover_status
+from services.sca_verdict_cutover_arming import load_arming_async
 from services.sca_verdict_cutover_budget import STREAK_LIMIT, load_streaks
 
 router = APIRouter(prefix="/sca-verdict-cutover", tags=["admin"])
@@ -52,6 +56,7 @@ async def get_sca_verdict_cutover_status(
     actor: CurrentUser = Depends(require_super_admin_or_404()),  # noqa: ARG001
 ) -> Response:
     counts, needed, total = await cutover_status(session)
+    armed = await load_arming_async(session)
     stored = await asyncio.to_thread(load_report)
     streaks = await asyncio.to_thread(load_streaks)
     out = ScaVerdictCutoverStatusOut(
@@ -64,10 +69,17 @@ async def get_sca_verdict_cutover_status(
                 team_id=item.team_id,
                 check_type=item.check_type,  # type: ignore[arg-type]
                 default_branch=item.default_branch,
+                state=item.state,  # type: ignore[arg-type]
             )
             for item in needed
         ],
         default_branch_needed_total=total,
+        armed=armed is not None,
+        arming=None
+        if armed is None
+        else ScaVerdictCutoverArmingOut(
+            armed_at=armed.armed_at, operator=armed.operator, pair_counts=armed.pair_counts
+        ),
         consistency=_consistency(stored),
         time_budget_pairs=_time_budget(streaks),
         time_budget_streak_limit=STREAK_LIMIT,

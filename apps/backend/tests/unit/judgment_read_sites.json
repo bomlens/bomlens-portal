@@ -33,6 +33,18 @@
       "note": "The way back before the contract (plan 4.4, D2b-16); goes with the old columns in the contract.",
       "unit": "2b-17",
       "read_modes": []
+    },
+    {
+      "module": "services/sca_verdict_cutover.py",
+      "reason": "The cutover preview counts the findings whose read pinned to a scan that is not a baseline scan changes with the move: the snapshot row's own status beside the accessor's scan_pinned read, in the move's transaction (2b-12b).",
+      "reads_security_findings_in_2b": true,
+      "pr_gate_path": false,
+      "reads_active_exception_id": false,
+      "note": "Compares the old layer with the new one while both exist; goes with the old columns in the contract.",
+      "unit": "2b-17",
+      "read_modes": [
+        "scan_pinned"
+      ]
     }
   ],
   "status_write_sites": [

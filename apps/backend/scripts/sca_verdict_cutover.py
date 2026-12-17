@@ -19,7 +19,27 @@ first resolution's counts (``first_resolution_*``, and ``fixed_reopened`` for
 the persons' ``fixed`` verdicts it reopens), and one ``unit`` line per verdict
 unit: what its current scan shows, what it would resolve, and whether a
 sudden drop holds it (``held=empty_scan`` or ``held=drop``: the unit is left
-as it is and the next scan of the unit is judged live). ``--check`` changes nothing: it
+as it is and the next scan of the unit is judged live).
+
+The preview also counts what the build gate will read differently on scans
+that are not default branch scans (``gate_read_changes``, and
+``gate_fixed_read_new`` for a person's ``fixed`` that reads ``new`` there).
+
+A ``--dry-run`` over every project (no ``--project``) arms the cutover beat
+(stage 2b-12b): it records when it ran, who ran it (``--operator``, by
+default the OS account) and what it counted, and the beat moves nothing
+until such a preview exists on the installation. It does not arm, and exits
+1, while any pair failed, was busy or ran out of its time budget, or while
+``SECURITY_FINDING_STATES_ENABLED`` is off. Arming is once per installation
+(:mod:`services.sca_verdict_cutover_arming`). The only thing a dry run
+writes besides the marker is the refusals it finds (``no_unit_target``,
+``units_held``), on each pair's state row.
+
+A pair the last attempt refused because none of its default branch scans has
+a verdict unit target (``no_unit_target``) or because every unit was held for
+a sudden drop (``units_held``) keeps that state until a scan of the pair
+finishes or the project changes; the beat does not try it again before
+that, the script always does. ``--check`` changes nothing: it
 prints the pairs not moved yet and why, and exits 1 while any is left.
 ``--project`` (repeatable) narrows any of the three to projects.
 ``--pair-seconds`` sets each pair's time budget (default
@@ -36,9 +56,10 @@ Exit codes: 0 when nothing is left (``--check``, a run) or the preview ran
 (``--dry-run``); 1 when a pair is left or a pair failed; 2 on a usage error.
 ``--check`` exits 1 for as long as any
 pair is left, a pair with no default branch scan (``no_baseline_scan``)
-included, which only setting the default branch ends: automation that waits
-for the cutover should read the ``pairs_left_<reason>`` lines, not the exit
-code alone.
+included, which only setting the default branch ends, and a source pair with
+only uploaded archives (``upload_only``), which no default branch ends:
+automation that waits for the cutover should read the
+``pairs_left_<reason>`` lines, not the exit code alone.
 """
 
 from __future__ import annotations
@@ -49,14 +70,18 @@ import sys
 import uuid
 from collections.abc import Sequence
 
+from core.config import security_finding_states_enabled
 from core.db import sync_session_scope
+from scripts.sca_verdict_reverse_sync import default_operator
 from services.sca_verdict_cutover import (
     PAIR_SECONDS,
     CutoverSummary,
+    count_states,
     pair_states,
     remaining,
     run_cutover,
 )
+from services.sca_verdict_cutover_arming import OPERATOR_MAX, arm
 
 #: Pairs listed one per line by ``--check``; the counts cover the rest.
 LISTED_PAIRS = 50
@@ -65,14 +90,24 @@ LISTED_PAIRS = 50
 def _print_summary(summary: CutoverSummary) -> None:
     for name, value in summary.as_dict().items():
         print(f"{name}: {value}")
+    skipped = 0
     for pair in summary.pairs:
         if pair.outcome in ("cut_over", "failed", "busy"):
             fields = pair.as_dict()
             line = " ".join(f"{k}={v}" for k, v in fields.items() if k not in ("dry_run",))
             print(f"pair {line}")
+        elif pair.outcome == "skipped":
+            skipped += 1
+            if skipped <= LISTED_PAIRS:
+                print(
+                    f"skipped project_id={pair.project_id} check_type={pair.check_type} "
+                    f"reason={pair.reason}"
+                )
         for unit in pair.first_resolution.by_unit:
             detail = " ".join(f"{k}={v}" for k, v in unit.as_dict().items())
             print(f"unit project_id={pair.project_id} check_type={pair.check_type} {detail}")
+    if skipped > LISTED_PAIRS:
+        print(f"skipped_not_listed: {skipped - LISTED_PAIRS}")
 
 
 def _print_left(project_ids: Sequence[uuid.UUID] | None) -> int:
@@ -87,6 +122,50 @@ def _print_left(project_ids: Sequence[uuid.UUID] | None) -> int:
     if len(rows) > LISTED_PAIRS:
         print(f"left_not_listed: {len(rows) - LISTED_PAIRS}")
     return 1 if left else 0
+
+
+def arming_counts(
+    states: Sequence[tuple[uuid.UUID, str, str]], summary: CutoverSummary
+) -> dict[str, object]:
+    """What the arming marker keeps of a full preview."""
+    return {
+        "states_enabled": security_finding_states_enabled(),
+        "states": count_states(states),
+        "would_cut_over": summary.pairs_cut_over,
+        "busy": summary.pairs_busy,
+        "failed": summary.pairs_failed,
+        "skipped": dict(sorted(summary.skipped.items())),
+        "fixed_reopened": summary.first_resolution.get("fixed_reopened", 0),
+        "gate_read_changes": summary.gate_read_changes,
+        "gate_fixed_read_new": summary.gate_fixed_read_new,
+    }
+
+
+def _preview_and_arm(operator: str, pair_seconds: float) -> int:
+    with sync_session_scope() as session:
+        states = pair_states(session)
+    summary = run_cutover(
+        dry_run=True, pair_seconds=pair_seconds, retry_refused=True, states=states
+    )
+    _print_summary(summary)
+    if not security_finding_states_enabled():
+        print("armed: no (SECURITY_FINDING_STATES_ENABLED is off, so no pair can move)")
+        return 1
+    if summary.pairs_failed:
+        print(f"armed: no ({summary.pairs_failed} pairs failed in the preview)")
+        return 1
+    over = summary.skipped.get("time_budget", 0)
+    if summary.pairs_busy or over:
+        print(
+            f"armed: no ({summary.pairs_busy} pairs busy, {over} over the time budget; "
+            "rerun, or --pair-seconds 0)"
+        )
+        return 1
+    with sync_session_scope() as session:
+        armed = arm(session, operator=operator, pair_counts=arming_counts(states, summary))
+        session.commit()
+    print(f"armed: yes armed_at={armed.armed_at.isoformat()} operator={armed.operator}")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -122,19 +201,30 @@ def main(argv: list[str] | None = None) -> int:
         metavar="SECONDS",
         help=f"each pair's time budget (default {PAIR_SECONDS:g}; 0 for none)",
     )
+    parser.add_argument(
+        "--operator",
+        metavar="NAME",
+        help="who runs the preview, recorded when it arms the beat (default: the OS user name)",
+    )
     args = parser.parse_args(argv)
     if args.pair_seconds < 0:
         parser.error("--pair-seconds must be 0 or more")
     project_ids: list[uuid.UUID] | None = args.project
     if args.check:
         return _print_left(project_ids)
+    pair_seconds = args.pair_seconds or math.inf
+    if args.dry_run and project_ids is None:
+        operator = (args.operator or default_operator()).strip()[:OPERATOR_MAX] or "unknown"
+        return _preview_and_arm(operator, pair_seconds)
     summary = run_cutover(
         project_ids=project_ids,
         dry_run=args.dry_run,
-        pair_seconds=args.pair_seconds or math.inf,
+        pair_seconds=pair_seconds,
+        retry_refused=True,
     )
     _print_summary(summary)
     if args.dry_run:
+        print("armed: no (a preview narrowed by --project does not arm the beat)")
         return 1 if summary.pairs_failed else 0
     left = _print_left(project_ids)
     return 1 if summary.pairs_failed or left else 0

@@ -87,13 +87,17 @@ It reads `GET /v1/admin/sca-verdict-cutover` and polls every minute.
 - **Vulnerability verdicts on the finding layer**: one count row per state
   of a project and check (`cut_over` as **Moved**, and why the rest are
   not), the same counts as `bomlens_portal_sca_verdict_pairs` and the
-  cutover script's `--check`. The subtitle says how many are left. A note
-  under it says when `SECURITY_FINDING_STATES_ENABLED` is off, because then
-  nothing moves.
+  cutover script's `--check`. The subtitle says how many are left. Under it,
+  a line says when the cutover beat was armed and by whom, or a note says it
+  is not armed yet and moves nothing until an operator runs the cutover
+  script's `--dry-run` over every project. Another note says when
+  `SECURITY_FINDING_STATES_ENABLED` is off, because then nothing moves.
 - **Projects that need a default branch**: the projects and checks with no
-  scan of their default branch. Each row opens the project's **Settings**;
-  set the default branch to the branch its scans use. The project's
-  **Overview** shows its owners the same request.
+  scan of their default branch, or whose default branch scans are out of
+  date (`stale_baseline_scan`). Each row opens the project's **Settings**;
+  set the default branch to the branch its scans use, or scan it again. The
+  project's **Overview** shows its owners the same request. A project
+  scanned only from uploaded archives is not listed.
 - **Cutover running out of time**: the projects and checks the cutover beat
   rolled back for running past their time budget, with the number of runs in
   a row. A row at the limit (four) will not fit the beat; move it with the
@@ -239,7 +243,7 @@ What it publishes is a fixed list of aggregate counts:
 | `bomlens_portal_scan_stages_degraded_24h` | `stage`, `reason` | Scans finished in the last day on which an optional stage degraded, the same list the project Overview shows. A stage and reason pair appears once a scan in the window records it |
 | `bomlens_portal_scan_scancode_skipped_24h` | `reason` | Scans finished in the last day on which license detection in the project's own files did not run. Turned off on purpose is not counted |
 | `bomlens_portal_scan_license_lookups_skipped_24h` | `reason` | License lookups not made by scans finished in the last day, summed, so one scan that skipped 300 lookups counts 300 |
-| `bomlens_portal_sca_verdict_pairs` | `state` | Projects and package gates (SCA, container) by where their vulnerability verdicts live: `cut_over` to the finding layer, or still on the scan rows and why: `pending` (the next run moves it), `unlinked_rows` (waiting for the link backfill), `no_baseline_scan` (no scan of the default branch yet, so set the default branch), `states_disabled` (the finding workflow is off), `unit_already_judged` (a scan of the pair was already judged as a verdict unit before the move, so the move would not know what the unit holds; report it, it is not expected) |
+| `bomlens_portal_sca_verdict_pairs` | `state` | Projects and package gates (SCA, container) by where their vulnerability verdicts live: `cut_over` to the finding layer, or still on the scan rows and why: `pending` (the next run moves it), `unlinked_rows` (waiting for the link backfill), `no_baseline_scan` (no scan of the default branch yet, so set the default branch), `stale_baseline_scan` (the default branch scans are older than `SECURITY_CHECK_TARGET_RETIRE_DAYS` and newer scans are of other branches, so check the default branch), `upload_only` (only uploaded source archives, which no default branch helps), `no_unit_target` (no default branch scan says what it scanned), `units_held` (every image or SBOM subject dropped too many findings at once in its latest default branch scan), `states_disabled` (the finding workflow is off), `unit_already_judged` (a scan of the pair was already judged as a verdict unit before the move, so the move would not know what the unit holds; report it, it is not expected) |
 | `bomlens_portal_sca_verdict_consistency_defects` | `check_type`, `kind` | What the daily consistency check of the vulnerability verdicts found, summed over projects. All zero on a healthy installation: `unlinked_rows` (scan rows of a moved pair that belong to no finding), `identity_verdict_not_cut_over` (a pair not moved, or moved back, whose findings still hold a person's verdict), `open_conflicts` (findings the identity backfill could not merge), `old_kind_pending_approvals` (requests still waiting on a scan row of a moved pair), `unjudged_scans` (default branch scans of a moved pair that were never judged), `untargeted_rows` (findings a unit's current scan shows that its judgment did not record). No samples until the check has run; the admin status (`GET /v1/admin/sca-verdict-cutover`, `consistency`) lists the pairs |
 | `bomlens_portal_sca_verdict_consistency_checked_timestamp_seconds` | none | When that check last ran. No sample until it has run, or once its result is more than three days old |
 | `bomlens_portal_sca_verdict_time_budget_pairs` | `repeated` | Projects and package gates the cutover beat rolled back for running past their time budget on its last runs: `repeated="true"` once four runs in a row did, which also fails the beat's run; move those with the cutover script ([Moving the vulnerability verdicts](./security-check-uploads.md#sca-verdict-cutover)). No samples when the count cannot be read |

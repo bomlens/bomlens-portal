@@ -786,6 +786,10 @@ ScaVerdictPairState = Literal[
     "pending",
     "unlinked_rows",
     "no_baseline_scan",
+    "stale_baseline_scan",
+    "upload_only",
+    "no_unit_target",
+    "units_held",
     "states_disabled",
     "unit_already_judged",
 ]
@@ -793,7 +797,8 @@ ScaVerdictPairState = Literal[
 
 class ScaVerdictDefaultBranchNeeded(BaseModel):
     """A project and package gate left on the scan rows because no scan of
-    its default branch exists: the project needs its default branch set."""
+    its default branch exists, or because its default branch scans are
+    stale: the project's default branch needs a look."""
 
     project_id: uuid.UUID
     project_name: str
@@ -801,6 +806,25 @@ class ScaVerdictDefaultBranchNeeded(BaseModel):
     check_type: Literal["sca", "container"]
     default_branch: str | None = Field(
         default=None, description="The project's default branch as set now (null: `main`)."
+    )
+    state: Literal["no_baseline_scan", "stale_baseline_scan"] = Field(
+        default="no_baseline_scan",
+        description="`no_baseline_scan`: no scan of the default branch exists. "
+        "`stale_baseline_scan`: the latest scan is not one, and the latest default "
+        "branch scan finished more than `SECURITY_CHECK_TARGET_RETIRE_DAYS` ago.",
+    )
+
+
+class ScaVerdictCutoverArmingOut(BaseModel):
+    """The full preview that armed the cutover beat (stage 2b-12b)."""
+
+    armed_at: datetime = Field(description="When the preview ran.")
+    operator: str = Field(description="Who ran it (the script's `--operator`).")
+    pair_counts: dict[str, Any] = Field(
+        description="What the preview counted: pairs by state before it (`states`), "
+        "pairs it would cut over, skip by reason, find busy or fail, persons' `fixed` "
+        "verdicts it would reopen, and findings whose build gate read changes on scans "
+        "that are not default branch scans."
     )
 
 
@@ -862,11 +886,21 @@ class ScaVerdictCutoverStatusOut(BaseModel):
         "`bomlens_portal_sca_verdict_pairs` metric and the cutover script's `--check`."
     )
     default_branch_needed: list[ScaVerdictDefaultBranchNeeded] = Field(
-        description="The pairs left for want of a default branch scan, oldest project "
-        "first, at most 200."
+        description="The pairs left for want of a current default branch scan "
+        "(`no_baseline_scan`, `stale_baseline_scan`), oldest project first, at most 200. "
+        "`upload_only` pairs are not listed: no default branch helps them."
     )
     default_branch_needed_total: int = Field(
-        description="How many pairs need a default branch, listed or not."
+        description="How many pairs need a look at their default branch, listed or not."
+    )
+    armed: bool = Field(
+        default=False,
+        description="Whether the cutover beat is armed: an operator ran the cutover "
+        "script's `--dry-run` over every project on this installation. Until then the "
+        "beat moves nothing (`skipped_reason=not_armed`).",
+    )
+    arming: ScaVerdictCutoverArmingOut | None = Field(
+        default=None, description="The preview that armed it; null while not armed."
     )
     consistency: ScaVerdictConsistencyOut | None = Field(
         default=None,

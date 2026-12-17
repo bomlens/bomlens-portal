@@ -13,8 +13,9 @@ What this pins:
   default queue; the admin guide says the same times (rule 4).
 * The cutover task: with the flag off it does not call the cutover and
   reports a skipped run with a reason the task run recorder accepts; with it
-  on it runs one pass with its budget, as ``beat``, and a failed pair fails
-  the run.
+  on but not armed (2b-12b) the same with ``not_armed``; with it on and
+  armed it runs one pass with its budget, as ``beat``, and a failed pair
+  fails the run.
 * The consistency task tells every active super admin when a count is not
   zero and nobody when the check is clean; its English text is the catalog's
   and the Korean text needs the same parameters.
@@ -29,6 +30,7 @@ import importlib.util
 import json
 import re
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -244,6 +246,25 @@ def _no_streaks(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     return seen
 
 
+@dataclass
+class _Arming:
+    """The arming marker, kept here instead of the database."""
+
+    armed: bool = True
+    reads: int = 0
+
+    def __call__(self) -> bool:
+        self.reads += 1
+        return self.armed
+
+
+@pytest.fixture(autouse=True)
+def arming(monkeypatch: pytest.MonkeyPatch) -> _Arming:
+    marker = _Arming()
+    monkeypatch.setattr(cutover_task, "_armed", marker)
+    return marker
+
+
 def test_flag_off_skips_without_a_pass(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[dict[str, Any]] = []
     monkeypatch.setattr(cutover_task, "run_cutover", lambda **kw: calls.append(kw))
@@ -252,6 +273,32 @@ def test_flag_off_skips_without_a_pass(monkeypatch: pytest.MonkeyPatch) -> None:
     assert result == {"skipped_reason": "disabled"}
     assert calls == []
     assert is_valid_skipped_reason(result["skipped_reason"])
+
+
+def test_flag_off_skips_before_reading_the_arming_marker(
+    monkeypatch: pytest.MonkeyPatch, arming: _Arming
+) -> None:
+    monkeypatch.delenv(FLAG, raising=False)
+    cutover_task.sca_verdict_cutover_task.run()
+    assert arming.reads == 0
+
+
+def test_flag_on_but_not_armed_skips_without_a_pass(
+    monkeypatch: pytest.MonkeyPatch, arming: _Arming
+) -> None:
+    """Stage 2b-12b: the beat moves nothing until an operator's full preview
+    armed it; the run is recorded as skipped with a reason the task run
+    recorder accepts."""
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(cutover_task, "run_cutover", lambda **kw: calls.append(kw))
+    monkeypatch.setenv(FLAG, "true")
+    arming.armed = False
+    result = cutover_task.sca_verdict_cutover_task.run()
+    assert result == {"skipped_reason": "not_armed"}
+    assert calls == []
+    assert arming.reads == 1
+    assert is_valid_skipped_reason(result["skipped_reason"])
+    assert not is_valid_skipped_reason(result["skipped_reason"], sync_only=True)
 
 
 def test_flag_on_runs_one_bounded_pass_as_the_beat(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -643,14 +643,25 @@ def test_a_pair_the_uploads_judge_gets_no_first_resolution(world: World) -> None
     assert summary(world)["first_resolution_skipped"] == "not_portal_judged"
 
 
-def test_baseline_scans_without_a_unit_target_give_none(world: World) -> None:
-    # A container scan whose image reference was not recorded has no unit.
+def test_baseline_scans_without_a_unit_target_are_not_cut_over(world: World) -> None:
+    """Stage 2b-12b, plan M1: a container scan whose image reference was not
+    recorded has no unit, so the first resolution has nothing to stand on and
+    the pair would have neither resolution nor SLA; it is rolled back."""
     world.run("container", load(ROCKY))
+    before = _state(world)
     outcome = cut(world, "container")
-    assert outcome.outcome == "cut_over"
+    assert (outcome.outcome, outcome.reason) == ("skipped", "no_unit_target")
     assert outcome.first_resolution.skipped == "no_unit_target"
+    assert _state(world) == before
     assert {row.status for rows in findings(world, "container").values() for row in rows} == {None}
     assert units(world) == []
+    with sync_session_scope() as session:
+        assert (
+            session.execute(
+                select(J.sca_verdict_cutover_at).where(J.project_id == world.project.id)
+            ).scalar_one()
+            is None
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -837,16 +848,20 @@ def test_a_drop_over_the_thresholds_holds_the_unit(
     world.run("source", report)
     world.run("source", without(report, "axios"))
     # 25 of 34 at once: over the default minimum (20) and half of 34.
+    before = _state(world)
     outcome = cut(world)
-    assert outcome.outcome == "cut_over"
     (unit_result,) = outcome.first_resolution.by_unit
     assert (unit_result.would_resolve, unit_result.shown_before) == (25, 34)
     assert unit_result.held == "drop"
     assert outcome.first_resolution.units == 0
+    # Its only unit held: not cut over (stage 2b-12b, plan M1), rolled back.
+    assert (outcome.outcome, outcome.reason) == ("skipped", "units_held")
+    assert _state(world) == before
     found = findings(world)
     assert statuses(found["axios"]) == statuses(found["lodash"]) == {None}
     assert units(world) == []
-    assert summary(world)["first_resolution_held_units"] == ["source:"]
+    with sync_session_scope() as session:
+        assert cutover.remaining(session, [world.project.id]) == {"units_held": 1}
 
 
 def test_a_drop_under_the_ratio_still_resolves(

@@ -678,14 +678,21 @@ class ProjectVerdictCutover(BaseModel):
         "pending",
         "unlinked_rows",
         "no_baseline_scan",
+        "stale_baseline_scan",
+        "upload_only",
+        "no_unit_target",
+        "units_held",
         "states_disabled",
         "unit_already_judged",
     ]
     needs_default_branch: bool = Field(
         description=(
-            "True when no scan of the project's default branch exists for this "
-            "gate, so the verdicts cannot move: set the project's default branch "
-            "to the branch its scans name (`state` is `no_baseline_scan`)."
+            "True when no current scan of the project's default branch exists for "
+            "this gate, so the verdicts cannot move: set the project's default "
+            "branch to the branch its scans name, or scan it again (`state` is "
+            "`no_baseline_scan` or `stale_baseline_scan`). False for `upload_only`: "
+            "a project scanned only from uploaded archives has no default branch "
+            "scan to find."
         )
     )
 

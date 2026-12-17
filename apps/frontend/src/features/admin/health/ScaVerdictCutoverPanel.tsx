@@ -11,8 +11,12 @@
  * 1. How many pairs are moved, and why the rest are not (one count row per
  *    state, the same counts as the `bomlens_portal_sca_verdict_pairs` metric
  *    and `--check`).
- * 2. Which projects wait for a default branch scan: the fix is a setting a
- *    person changes, so each row opens that project's Settings.
+ * 2. Which projects wait for a current default branch scan (none, or only
+ *    stale ones): the fix is a setting a person changes or a new scan, so
+ *    each row opens that project's Settings.
+ *
+ * Above the boxes after the first: whether the beat is armed (stage 2b-12b;
+ * it moves nothing until an operator's full `--dry-run`).
  * 3. Which pairs the beat keeps rolling back for running out of time: at the
  *    streak limit they need the script with `--pair-seconds 0`.
  * 4. The daily consistency check's last result: all zero on a healthy
@@ -23,7 +27,8 @@
  * nothing. Project ids are shown where the API has no name.
  *
  * e2e anchors: root `data-testid="sca-verdict-cutover-panel"` with
- * `data-states-enabled`, a count row per state `sca-verdict-pair-<state>`, a
+ * `data-states-enabled`, a count row per state `sca-verdict-pair-<state>`,
+ * `sca-verdict-armed` or `sca-verdict-not-armed`, a
  * row per kind `sca-verdict-consistency-<kind>` with raw `data-count`.
  */
 import {
@@ -34,6 +39,7 @@ import {
   ClockIcon,
   GitBranchIcon,
   type Icon,
+  UploadIcon,
 } from "@primer/octicons-react";
 import { useTranslation } from "react-i18next";
 
@@ -58,6 +64,10 @@ const STATE_ICON: Record<ScaVerdictPairState, Icon> = {
   pending: ClockIcon,
   unlinked_rows: AlertIcon,
   no_baseline_scan: GitBranchIcon,
+  stale_baseline_scan: GitBranchIcon,
+  upload_only: UploadIcon,
+  no_unit_target: AlertIcon,
+  units_held: AlertIcon,
   states_disabled: AlertIcon,
   unit_already_judged: ArrowSwitchIcon,
 };
@@ -137,6 +147,19 @@ export function CutoverBoxes({ status }: { status: ScaVerdictCutoverStatus }) {
         ))}
       </SummaryBox>
 
+      {status.arming != null ? (
+        <p className="text-xs text-muted-foreground" data-testid="sca-verdict-armed">
+          {t("admin.sca_cutover.armed", {
+            when: formatAbsoluteTime(status.arming.armed_at, i18n.language),
+            operator: status.arming.operator,
+          })}
+        </p>
+      ) : (
+        <Notice tone="warning" data-testid="sca-verdict-not-armed">
+          {t("admin.sca_cutover.not_armed")}
+        </Notice>
+      )}
+
       {!status.states_enabled ? (
         <Notice tone="warning" data-testid="sca-verdict-states-disabled">
           {t("admin.sca_cutover.states_disabled")}
@@ -172,10 +195,15 @@ export function CutoverBoxes({ status }: { status: ScaVerdictCutoverStatus }) {
                 <span className="min-w-0 flex-1">
                   <span className="block truncate">{item.project_name}</span>
                   <span className="block text-xs text-muted-foreground">
-                    {t("admin.sca_cutover.default_branch.row", {
+                    {t(
+                      item.state === "stale_baseline_scan"
+                        ? "admin.sca_cutover.default_branch.row_stale"
+                        : "admin.sca_cutover.default_branch.row",
+                      {
                       gate: t(`admin.sca_cutover.gate.${item.check_type}`),
-                      branch: item.default_branch ?? "main",
-                    })}
+                        branch: item.default_branch ?? "main",
+                      },
+                    )}
                   </span>
                 </span>
                 <span className="inline-flex shrink-0 text-muted-foreground">

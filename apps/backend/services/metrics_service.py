@@ -642,7 +642,8 @@ async def render_metrics(session: AsyncSession) -> str:
             "bomlens_portal_sca_verdict_pairs",
             "Projects and package gates by where their SCA verdict lives: cut_over to "
             "the finding layer, or left and why (pending, unlinked_rows, "
-            "no_baseline_scan, states_disabled, unit_already_judged).",
+            "no_baseline_scan, stale_baseline_scan, upload_only, no_unit_target, "
+            "units_held, states_disabled, unit_already_judged).",
             "gauge",
             [({"state": state}, float(count)) for state, count in pair_states.items()],
         )

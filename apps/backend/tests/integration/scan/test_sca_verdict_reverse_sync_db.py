@@ -470,6 +470,191 @@ async def test_cutover_reverse_sync_and_cutover_again_give_the_same_verdicts(
     assert defects(world) == {}
 
 
+async def _responses(
+    world: Scene, session: AsyncSession, scans: dict[str, uuid.UUID | None]
+) -> dict[str, dict[Any, dict[str, Any]]]:
+    """The vulnerability list as the API answers it, for the project's
+    current scan (``None``) and for named past scans, by finding row."""
+    from services.vulnerability_service import list_project_vulnerabilities
+    from tests._helpers import principal_for
+
+    actor = principal_for(world.member, team_ids=[world.team.id])
+    found: dict[str, dict[Any, dict[str, Any]]] = {}
+    for name, scan_id in scans.items():
+        await session.rollback()
+        items, _, _ = await list_project_vulnerabilities(
+            session, project_id=world.project.id, actor=actor, limit=500, snapshot_scan_id=scan_id
+        )
+        found[name] = {item["id"]: item for item in items}
+    return found
+
+
+async def test_a_round_trip_gives_back_a_fixed_the_first_resolution_reopened(
+    world: Scene, session: AsyncSession
+) -> None:
+    """Stage 2b-12b: a person's fixed on a package the current scan still
+    shows is cleared by the first resolution (R10). The reverse sync brings it
+    back from the first resolution's audit rows, and writes the scan rows of
+    findings nobody changed since the cutover not at all, so the API answers
+    for the current scan and a past one exactly as before the cutover,
+    an older scan's own conflicting verdict included."""
+    report = load(NPM)
+    older = world.run("source", report)
+    current = world.run("source", report)
+    member = world.member.id
+    for scan in (older, current):
+        world.set_snapshot(
+            scan,
+            "lodash",
+            status="fixed",
+            analysis_state="fixed",
+            analyst_user_id=member,
+            analyzed_at=T1,
+        )
+    # The older scan says otherwise about axios than the current one: the
+    # cutover keeps the latest, the older scan's own answer must survive.
+    world.set_snapshot(older, "axios", status="analyzing", analyst_user_id=member, analyzed_at=T1)
+    world.set_snapshot(
+        current,
+        "axios",
+        status="not_affected",
+        analysis_state="not_affected",
+        analysis_justification="code_not_reachable",
+        analyst_user_id=member,
+        analyzed_at=datetime(2026, 10, 2, 8, tzinfo=UTC),
+    )
+    scans: dict[str, uuid.UUID | None] = {"current": None, "older": older}
+    before = await _responses(world, session, scans)
+    lodash = set(world.identities(current, "lodash"))
+    assert {
+        i["status"]
+        for i in before["current"].values()
+        if i["id"] in set(world.rows_of(current, "lodash").values())
+    } == {"fixed"}
+
+    outcome = cut(world)
+    assert outcome.outcome == "cut_over"
+    assert outcome.first_resolution.fixed_reopened == len(lodash) > 0
+    held = identities(world)
+    assert {held[f]["verdict_status"] for f in lodash} == {None}
+
+    back_outcome = back(world)
+    assert back_outcome.outcome == "reversed", back_outcome
+    assert back_outcome.verdicts_restored == len(lodash)
+    after = await _responses(world, session, scans)
+    assert after == before
+    # The clearing audit row says which verdict went back.
+    restored = [
+        r
+        for r in audits(world)
+        if r.target_table == "security_findings"
+        and (r.diff or {}).get("first_resolution_fixed_restored") is True
+    ]
+    assert {uuid.UUID(r.target_id) for r in restored} == lodash
+    assert all((r.diff or {}).get("previous_verdict_status") == "fixed" for r in restored)
+    assert defects(world) == {}
+
+
+async def test_a_fixed_a_person_changed_after_the_cutover_is_not_restored(
+    world: Scene, session: AsyncSession
+) -> None:
+    """The first resolution cleared the fixed, then a person decided again:
+    the person's verdict goes back to every row, the cleared fixed does not."""
+    report = load(NPM)
+    older = world.run("source", report)
+    current = world.run("source", report)
+    for scan in (older, current):
+        world.set_snapshot(scan, "lodash", status="fixed", analyzed_at=T1)
+    cut(world)
+    rows = world.rows_of(current, "lodash")
+    decided = sorted(rows)[0]
+    await write_verdicts(
+        session,
+        project_id=world.project.id,
+        check_type="sca",
+        snapshot_ids=[rows[decided]],
+        change=VerdictChange(target="analyzing", analyst_id=world.member.id),
+    )
+    await session.commit()
+
+    outcome = back(world)
+    assert outcome.verdicts_restored == len(rows) - 1
+    now = snapshots(world)
+    of_decided = [r for r in now.values() if r["security_finding_id"] == decided]
+    assert len(of_decided) == 2 and {r["status"] for r in of_decided} == {"analyzing"}
+    others = [r for r in now.values() if r["security_finding_id"] in set(rows) - {decided}]
+    assert others and {r["status"] for r in others} == {"fixed"}
+
+
+async def test_a_fixed_live_judgment_cleared_again_is_not_restored(
+    world: Scene, session: AsyncSession
+) -> None:
+    """After the cutover a person says fixed again and the next baseline scan
+    still shows the package, so live judgment clears it again (R10). The row
+    holds no verdict, as after the first resolution, but its last word is
+    live judgment's: the first resolution's clearing is not undone."""
+    report = load(NPM)
+    first = world.run("source", report)
+    current = world.run("source", report)
+    world.set_snapshot(current, "lodash", status="fixed", analyzed_at=T1)
+    cut(world)
+    rows = world.rows_of(current, "lodash")
+    again = sorted(rows)[0]
+    for target in ("analyzing", "fixed"):
+        await write_verdicts(
+            session,
+            project_id=world.project.id,
+            check_type="sca",
+            snapshot_ids=[rows[again]],
+            change=VerdictChange(target=target, analyst_id=world.member.id),
+        )
+        await session.commit()
+    latest = world.run("source", report)
+    assert identities(world)[again]["verdict_status"] is None
+
+    outcome = back(world)
+    assert outcome.verdicts_restored == len(rows) - 1
+    now = snapshots(world)
+    assert {r["status"] for r in now.values() if r["security_finding_id"] == again} == {"new"}
+    others = set(rows) - {again}
+
+    def of_others(scan_id: uuid.UUID) -> set[Any]:
+        return {
+            r["status"]
+            for r in now.values()
+            if r["scan_id"] == scan_id and r["security_finding_id"] in others
+        }
+
+    # The restored fixed: on the scan that held it, and carried to the scan
+    # saved after the cutover; the first scan never held it.
+    assert (of_others(current), of_others(latest), of_others(first)) == (
+        {"fixed"},
+        {"fixed"},
+        {"new"},
+    )
+
+
+def test_the_restore_never_overwrites_a_verdict_a_row_holds(world: Scene) -> None:
+    """Without an audit row to say so (audit retention took it), a verdict
+    on the identity row still wins over the first resolution's clearing."""
+    report = load(NPM)
+    world.run("source", report)
+    current = world.run("source", report)
+    world.set_snapshot(current, "lodash", status="fixed", analyzed_at=T1)
+    cut(world)
+    rows = world.rows_of(current, "lodash")
+    kept = sorted(rows)[0]
+    world.set_finding(kept, verdict_status="not_affected")
+    outcome = back(world)
+    assert outcome.verdicts_restored == len(rows) - 1
+    restored = {
+        uuid.UUID(r.target_id)
+        for r in audits(world)
+        if (r.diff or {}).get("first_resolution_fixed_restored") is True
+    }
+    assert restored == set(rows) - {kept}
+
+
 def test_an_automatic_resolution_is_not_written_back(world: Scene) -> None:
     """Plan 4.4: the scan rows get a person's verdict, never the lifecycle's
     automatic fixed (a pull request scan would read the package as fixed)."""

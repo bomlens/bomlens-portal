@@ -413,8 +413,14 @@ def after_cutover(world: World, *, created_at: datetime | None = None) -> State:
 
     Called again on a world already cut over (a second scan), the snapshot
     decisions stand for ones made before the cutover and are written with the
-    cutover time held aside (:func:`cutover_held_aside`)."""
+    cutover time held aside (:func:`cutover_held_aside`).
+
+    The scan is a baseline scan (it asked for ``main``, as the scan service
+    records it): on a cut-over pair the current list shows the lifecycle
+    only on one (unit 2b-12b)."""
     scan_id = world.scan(ref="main", created_at=created_at)
+    world.s.execute(sa.update(Scan).where(Scan.id == scan_id).values(scan_metadata={"ref": "main"}))
+    world.s.commit()
     state = State(world, scan_id, world.persist(scan_id))
     with cutover_held_aside(world.s, world.project.id):
         _decide_snapshots(world, state)

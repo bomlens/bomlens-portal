@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
+from typing import Any
 
 from sqlalchemy import (
     Boolean,
@@ -59,12 +60,13 @@ from sqlalchemy import (
     Index,
     Integer,
     PrimaryKeyConstraint,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from . import Base
@@ -77,6 +79,7 @@ from .security_finding_vocab import (
     HOLD_REASON_VALUES,
     HOLD_STATUS_VALUES,
     PACKAGE_CHECK_TYPES,
+    SCA_VERDICT_CUTOVER_REFUSALS,
     TARGET_STATE_VALUES,
     UNIT_RETIRED_KIND_VALUES,
 )
@@ -242,6 +245,19 @@ class SecurityCheckJudgmentState(Base):
     sca_verdict_cutover_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    #: Why the pair's last cutover attempt refused it (stage 2b-12b,
+    #: migration 0115, :data:`SCA_VERDICT_CUTOVER_REFUSALS`), when (the
+    #: database's clock), and its basis: the latest finish time of the pair's
+    #: succeeded scans or change of the project the attempt saw. The pair
+    #: states read the refusal while nothing passed the basis; the cutover
+    #: clears all three.
+    sca_verdict_cutover_refusal: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    sca_verdict_cutover_refused_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    sca_verdict_cutover_refusal_basis: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=NOW
     )
@@ -252,6 +268,18 @@ class SecurityCheckJudgmentState(Base):
     __table_args__ = (
         # Leads with project_id, so it also serves the projects FK.
         PrimaryKeyConstraint("project_id", "check_type", name="pk_security_check_judgment_states"),
+        CheckConstraint(
+            "sca_verdict_cutover_refusal IS NULL OR "
+            f"({_in('sca_verdict_cutover_refusal', SCA_VERDICT_CUTOVER_REFUSALS)} "
+            f"AND {_in('check_type', PACKAGE_CHECK_TYPES)})",
+            name="ck_security_check_judgment_states_cutover_refusal",
+        ),
+        CheckConstraint(
+            "(sca_verdict_cutover_refusal IS NULL) = (sca_verdict_cutover_refused_at IS NULL) "
+            "AND (sca_verdict_cutover_refusal IS NULL) = "
+            "(sca_verdict_cutover_refusal_basis IS NULL)",
+            name="ck_security_check_judgment_states_cutover_refused_at",
+        ),
         CheckConstraint(
             _in("check_type", CHECK_TYPE_VALUES),
             name="ck_security_check_judgment_states_check_type",
@@ -612,8 +640,39 @@ class FindingException(Base):
     )
 
 
+# ---------------------------------------------------------------------------
+# sca_verdict_cutover_arming (stage 2b-12b, migration 0115)
+# ---------------------------------------------------------------------------
+
+
+class ScaVerdictCutoverArming(Base):
+    """The installation's last full preview of the SCA verdict cutover.
+
+    One row at most (``id`` is always 1). The cutover beat moves nothing until
+    an operator has run ``python -m scripts.sca_verdict_cutover --dry-run``
+    over every project once on this installation, which writes this row
+    (:mod:`services.sca_verdict_cutover_arming`): when, who (the script's
+    ``--operator``), and what the preview counted. A later full preview
+    replaces it.
+    """
+
+    __tablename__ = "sca_verdict_cutover_arming"
+
+    id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, server_default=text("1"))
+    armed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=NOW
+    )
+    operator: Mapped[str] = mapped_column(String(128), nullable=False)
+    #: The preview's counts: pairs by state before it, and what it would cut
+    #: over, skip by reason, and change in the gate's reads.
+    pair_counts: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+
+    __table_args__ = (CheckConstraint("id = 1", name="ck_sca_verdict_cutover_arming_single_row"),)
+
+
 __all__ = [
     "FindingException",
+    "ScaVerdictCutoverArming",
     "SecurityCheckJudgmentState",
     "SecurityCheckUnit",
     "SecurityFindingHold",

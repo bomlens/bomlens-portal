@@ -218,7 +218,7 @@ CI 빌드 게이트는 기본적으로 Critical CVE와 금지 라이선스에서
 | `SECURITY_CHECK_RUN_RETENTION_DAYS` | `400` | `config.py` | 보안 점검 실행 기록과 결과 행을 보존하는 일수입니다. 30에서 3650까지입니다. 0이나 더 작은 값은 무기한이 아니며 기본값을 사용합니다. |
 | `SECURITY_CHECK_RESULT_RETENTION_DAYS` | `90` | `config.py` | 업로드의 결과 행과 정리본을 보존하는 일수입니다(같은 종류의 최신 실행은 제외). 근거 실행에서 보이지 않은 결과의 보존 기간이기도 합니다. 7에서 3650까지이며 더 작은 값이면 기본값을 사용합니다. |
 | `SECURITY_CHECK_RESULT_KEEP_RUNS` | `5` | `config.py` | 도구, 검사 대상, ref마다 결과 보존 기간이 지나도 실행 보존 기간까지 결과를 남기는 최신 완료 실행 수입니다. 1에서 1000까지이며 더 작은 값이면 기본값을 사용합니다. |
-| `SECURITY_CHECK_TARGET_RETIRE_DAYS` | `90` | `config.py` | 이 기간 동안 근거 실행이 없는 검사 대상은 정리에서 보호하지 않습니다. 7에서 3650까지이며 더 작은 값이면 기본값을 사용합니다. |
+| `SECURITY_CHECK_TARGET_RETIRE_DAYS` | `90` | `config.py` | 이 기간 동안 근거 실행이 없는 검사 대상은 정리에서 보호하지 않습니다. 취약점 판정 옮기기도 기본 브랜치 스캔이 이 기간보다 오래되었고 그 뒤 스캔이 다른 브랜치의 것인 프로젝트와 검사는 옮기지 않습니다(`stale_baseline_scan`, [취약점 판정 옮기기](../admin-guide/security-check-uploads.md#sca-verdict-cutover) 참고). 7에서 3650까지이며 더 작은 값이면 기본값을 사용합니다. |
 | `SECURITY_CHECK_TARGETS_WARN` | `20` | `config.py` | 한 프로젝트와 검사의 활성 검사 대상이 이 수를 넘으면 Team Admin에게 경고합니다. [보존 기간과 경고](../admin-guide/security-check-uploads.md#retention)를 참고하십시오. |
 | `SECURITY_CHECK_DROP_HOLD_MIN` | `20` | `config.py` | 근거 실행 하나가 한 검사 대상의 보안 검사 결과를 이 수 이상 한꺼번에 해결하고, 그 수가 실행 전에 그 검사 대상에 있던 결과의 `SECURITY_CHECK_DROP_HOLD_RATIO` 이상이면 해결로 기록하지 않고 Team Admin의 판단을 기다리도록 보류합니다. 도구 버전이 바뀌어 보류됐다가 이번 실행에서 해결될 결과도 이 수에 포함합니다. 1보다 작은 값은 1로 올리고 100000보다 큰 값은 100000으로 제한합니다. `SECURITY_FINDING_STATES_ENABLED`가 켜져 있을 때만 사용합니다. 기본값은 추정치이므로 프로젝트에 맞게 조정하십시오. |
 | `SECURITY_CHECK_DROP_HOLD_RATIO` | `0.5` | `config.py` | `SECURITY_CHECK_DROP_HOLD_MIN`과 함께 보류 여부를 정하는 비율로, 검사 대상에 있던 결과(원본 결과 건수가 아닙니다) 중 한꺼번에 사라진 몫입니다. 0에서 1까지이며 범위를 벗어난 값은 범위 안으로 맞추고 숫자가 아니면 기본값을 사용합니다. |

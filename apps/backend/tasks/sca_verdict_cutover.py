@@ -12,7 +12,15 @@ not touched again, so a pass once everything is moved is one SELECT.
 
 With the flag off (the default until unit 2b-13) the task does nothing and
 returns ``skipped_reason="disabled"``, which the task run recorder stores as a
-``skipped`` run (``bomlens_portal_task_runs_24h{outcome="skipped"}``). The
+``skipped`` run (``bomlens_portal_task_runs_24h{outcome="skipped"}``). With
+the flag on, it also does nothing until an operator has previewed the
+cutover over every project once on this installation
+(``python -m scripts.sca_verdict_cutover --dry-run``, which arms it,
+:mod:`services.sca_verdict_cutover_arming`): it returns
+``skipped_reason="not_armed"``, also a skipped run (stage 2b-12b); a
+marker recorded while ``SECURITY_FINDING_STATES_ENABLED`` had another value
+counts as none. Arming is once per installation: pairs that become movable
+later are moved without a preview of their own. The
 flag is read at every run (CLAUDE.md rule 11), so turning it on takes effect
 at the next tick without restarting the beat. The pairs a pass leaves and
 why (no baseline scan, the finding workflow off, unlinked rows) are the
@@ -43,8 +51,10 @@ import structlog
 from celery.exceptions import SoftTimeLimitExceeded
 
 from core.config import sca_verdict_cutover_enabled
-from models.sync_state import SYNC_SKIPPED_DISABLED
+from core.db import sync_session_scope
+from models.sync_state import SYNC_SKIPPED_DISABLED, TASK_SKIPPED_NOT_ARMED
 from services.sca_verdict_cutover import run_cutover
+from services.sca_verdict_cutover_arming import is_armed
 from services.sca_verdict_cutover_budget import STREAK_LIMIT, record_pass
 from tasks.celery_app import celery_app
 
@@ -60,11 +70,22 @@ INVOKED_BY = "beat"
 BUDGET_SECONDS = 240.0
 
 
+def _armed() -> bool:
+    """Whether an operator's full preview armed the beat with the current
+    ``SECURITY_FINDING_STATES_ENABLED`` (module docstring), read at every
+    run."""
+    with sync_session_scope() as session:
+        return is_armed(session)
+
+
 @celery_app.task(name=TASK_NAME)  # type: ignore[misc]
 def sca_verdict_cutover_task() -> dict[str, Any]:
     if not sca_verdict_cutover_enabled():
         log.info("sca_verdict_cutover.disabled")
         return {"skipped_reason": SYNC_SKIPPED_DISABLED}
+    if not _armed():
+        log.warning("sca_verdict_cutover.not_armed")
+        return {"skipped_reason": TASK_SKIPPED_NOT_ARMED}
     summary = run_cutover(
         budget_seconds=BUDGET_SECONDS,
         reraise=(SoftTimeLimitExceeded,),

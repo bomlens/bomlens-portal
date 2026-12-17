@@ -102,6 +102,31 @@ def _trim(value: Any, characters: str = _WHITESPACE) -> ColumnElement[Any]:
     return func.btrim(value, literal(characters, String))
 
 
+def _metadata(metadata: Any) -> Any:
+    return func.coalesce(cast(metadata, JSONB), cast(literal("{}"), JSONB))
+
+
+def _source_type(meta: Any) -> ColumnElement[Any]:
+    """``str(meta.get("source_type", "git"))`` trimmed and lowered: an absent
+    key is git, a JSON null reads "none", anything else its text."""
+    return case(
+        (~meta.has_key("source_type"), literal("git")),
+        (func.jsonb_typeof(meta["source_type"]) == "null", literal("none")),
+        else_=func.lower(_trim(meta["source_type"].astext)),
+    )
+
+
+def uploaded_archive_condition(*, kind: Any, metadata: Any) -> ColumnElement[bool]:
+    """A source scan of an uploaded archive (``metadata.source_type`` other
+    than ``git``), the scans :func:`baseline_scan_condition` never counts
+    whatever ref they name. Never NULL. A pair whose succeeded scans are all
+    such scans can never get a baseline scan by setting the default branch
+    (stage 2b-12b, ``upload_only``)."""
+    kind_text = cast(kind, String)
+    fetched = or_(*(kind_text == name for name in sorted(_GIT_SOURCE_KINDS)))
+    return func.coalesce(and_(fetched, _source_type(_metadata(metadata)) != "git"), false())
+
+
 def baseline_scan_condition(
     *,
     kind: Any,
@@ -116,20 +141,13 @@ def baseline_scan_condition(
     metadata=Scan.scan_metadata, scan_ref=Scan.ref,
     default_branch=Project.default_branch)`` with the project joined.
     """
-    meta: Any = func.coalesce(cast(metadata, JSONB), cast(literal("{}"), JSONB))
-    # ``str(meta.get("source_type", "git"))``: an absent key is git, a JSON
-    # null reads "None", anything else its text.
-    source_type = case(
-        (~meta.has_key("source_type"), literal("git")),
-        (func.jsonb_typeof(meta["source_type"]) == "null", literal("none")),
-        else_=func.lower(_trim(meta["source_type"].astext)),
-    )
+    meta = _metadata(metadata)
     # One ``<>`` per kind rather than ``NOT IN``: a list parameter is
     # expanded at execution, which a caller that renders the SQL itself
     # (an ``EXPLAIN``) cannot do.
     kind_text = cast(kind, String)
     not_fetched = and_(*(kind_text != name for name in sorted(_GIT_SOURCE_KINDS)))
-    from_git = or_(not_fetched, source_type == "git")
+    from_git = or_(not_fetched, _source_type(meta) == "git")
     # ``meta.get(...) is None``: absent, or a JSON null.
     fell_back = and_(
         meta.has_key("ref_fallback"), func.jsonb_typeof(meta["ref_fallback"]) != "null"
@@ -155,4 +173,9 @@ def baseline_scan_condition(
     return func.coalesce(and_(from_git, ~fell_back, by_ref), false())
 
 
-__all__ = ["baseline_scan_condition", "is_baseline_scan", "main_line_ref"]
+__all__ = [
+    "baseline_scan_condition",
+    "is_baseline_scan",
+    "main_line_ref",
+    "uploaded_archive_condition",
+]

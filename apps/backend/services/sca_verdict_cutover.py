@@ -22,7 +22,17 @@ When a pair is cut over (plan 4.4, D2b-6, D2b-9, D2b-21):
   (:func:`services.baseline_scan.baseline_scan_condition`); a pair without
   one would have neither resolution nor SLA after the move, so it stays
   (``no_baseline_scan``) and the project API and the admin status say to set
-  the default branch;
+  the default branch. A source pair with only uploaded archives stays as
+  ``upload_only`` and is not told to (stage 2b-12b);
+* that scan is current (stage 2b-12b): the pair's latest succeeded scan is a
+  baseline scan, or its latest baseline scan finished within
+  ``SECURITY_CHECK_TARGET_RETIRE_DAYS``; else it stays as
+  ``stale_baseline_scan`` and is told to check the default branch;
+* its first resolution can stand on a unit (stage 2b-12b, plan M1): a pair
+  whose baseline scans all lack a unit target (``no_unit_target``), or whose
+  every unit the first resolution holds for a sudden drop (``units_held``),
+  is rolled back and stays; the refusal is recorded on the pair's state row
+  and holds until a scan of the pair finishes or the project changes;
 * an archived project is cut over too, as a system action (D2b-21): its
   rows take no person's write, but the move is not one.
 
@@ -114,9 +124,17 @@ The summary row also carries the first resolution's counts
 verdicts it reopened), so the preview (``--dry-run``) shows them too; its
 audit rows are its own (:mod:`services.sca_cutover_first_resolution`).
 
+Each run also counts the findings whose read pinned to a scan that is not a
+baseline scan changes (``gate_read_changes``; ``gate_fixed_read_new`` for a
+person's ``fixed`` that reads ``new`` on such a scan after the move, plan
+4.0): what a pull request's or release branch's build gate will see
+differently.
+
 A dry run does the cutover up to its audit rows and rolls it back, and waits
 for every lock :data:`LOCK_TIMEOUT_SECONDS` at most: the counts are those of
-a real run, and nothing is written. Running a cut-over pair again does nothing
+a real run, and nothing of the move is written; the one thing a dry run
+records is a refusal only a new scan ends (``no_unit_target``,
+``units_held``), on the pair's state row. Running a cut-over pair again does nothing
 (``already``).
 
 Every audit row a cutover writes, the exception rows it causes included,
@@ -141,7 +159,7 @@ import time
 import uuid
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Final, Literal
 
 import structlog
@@ -156,6 +174,7 @@ from sqlalchemy import (
     cast,
     column,
     exists,
+    false,
     func,
     literal,
     or_,
@@ -171,9 +190,10 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session, aliased
 from sqlalchemy.sql import Select
+from sqlalchemy.sql.elements import ColumnElement
 
 from core.audit import mask_sensitive_columns
-from core.config import security_finding_states_enabled
+from core.config import security_check_target_retire_days, security_finding_states_enabled
 from core.db import sync_session_scope
 from core.pii_mask import redact_url_userinfo
 from models import (
@@ -188,9 +208,10 @@ from models.security_finding_vocab import (
     HUMAN_CLOSED_STATUSES,
     INITIAL_STATUS,
     RESOLVED_STATUS,
+    SCA_VERDICT_CUTOVER_REFUSALS,
     VERDICT_READ_SCAN_PINNED,
 )
-from services.baseline_scan import baseline_scan_condition
+from services.baseline_scan import baseline_scan_condition, uploaded_archive_condition
 from services.sca_cutover_first_resolution import (
     FirstResolution,
     UnitAlreadyJudged,
@@ -255,12 +276,34 @@ _VEX_ORIGIN_KEYS: Final = (
 )
 
 #: What a pair is, as ``--check``, the metric and the admin status read it.
-#: ``cut_over`` is done; every other value is a pair left and why.
+#: ``cut_over`` is done; every other value is a pair left and why (stage
+#: 2b-12b added the last four):
+#:
+#: * ``upload_only``: a source pair whose succeeded scans are all uploaded
+#:   archives, which are never baseline scans; setting the default branch
+#:   does not help, so it is not in the default branch hints;
+#: * ``stale_baseline_scan``: the pair has a baseline scan, but its latest
+#:   succeeded scan is not one and its latest baseline scan finished more than
+#:   ``SECURITY_CHECK_TARGET_RETIRE_DAYS`` ago, so a first resolution would
+#:   stand on a scan the default branch moved past;
+#: * ``no_unit_target``: no baseline scan of the pair has a verdict unit
+#:   target (an SBOM without a subject, an image without a readable
+#:   reference), so the pair would have neither resolution nor SLA (plan M1);
+#: * ``units_held``: the first resolution held every unit for a sudden drop.
+#:
+#: The last two are known only by trying the pair; the attempt records them
+#: (:data:`models.security_finding_vocab.SCA_VERDICT_CUTOVER_REFUSALS`) and
+#: they hold until a scan of the pair finishes or the project changes
+#: (:func:`refusal_whens`).
 PAIR_STATES: Final = (
     "cut_over",
     "pending",
     "unlinked_rows",
     "no_baseline_scan",
+    "stale_baseline_scan",
+    "upload_only",
+    "no_unit_target",
+    "units_held",
     "states_disabled",
     "unit_already_judged",
 )
@@ -269,15 +312,30 @@ PairState = Literal[
     "pending",
     "unlinked_rows",
     "no_baseline_scan",
+    "stale_baseline_scan",
+    "upload_only",
+    "no_unit_target",
+    "units_held",
     "states_disabled",
     "unit_already_judged",
 ]
+#: States that tell the project to check its default branch (the project
+#: API's ``needs_default_branch`` and the admin status's list).
+DEFAULT_BRANCH_STATES: Final = ("no_baseline_scan", "stale_baseline_scan")
 #: States a pass tries to cut over.
 _ATTEMPTED_STATES: Final = frozenset({"pending", "unlinked_rows"})
 
 Outcome = Literal["cut_over", "already", "skipped", "busy", "failed"]
 SkipReason = Literal[
-    "states_disabled", "no_baseline_scan", "unlinked_rows", "time_budget", "unit_already_judged"
+    "states_disabled",
+    "no_baseline_scan",
+    "stale_baseline_scan",
+    "upload_only",
+    "no_unit_target",
+    "units_held",
+    "unlinked_rows",
+    "time_budget",
+    "unit_already_judged",
 ]
 
 #: The first resolution's counts a pass sums (:class:`CutoverSummary`).
@@ -356,6 +414,12 @@ class PairCutover:
     #: Waiting requests closed because a more recent one waits on the same
     #: identity row (moved ones included).
     approvals_rejected: int = 0
+    #: Findings whose read pinned to a scan that is not a baseline scan (the
+    #: build gate's, a pull request comment's) changes with the move, and of
+    #: those, a person's ``fixed`` that reads ``new`` there after it (stage
+    #: 2b-12b, plan 4.0).
+    gate_read_changes: int = 0
+    gate_fixed_read_new: int = 0
     audit_rows: int = 0
     #: The identity rows the verdict move wrote (step 3).
     written_ids: list[uuid.UUID] = field(default_factory=list, repr=False)
@@ -381,6 +445,8 @@ class PairCutover:
             "recomputed": self.recomputed,
             "approvals_moved": self.approvals_moved,
             "approvals_rejected": self.approvals_rejected,
+            "gate_read_changes": self.gate_read_changes,
+            "gate_fixed_read_new": self.gate_fixed_read_new,
             "audit_rows": self.audit_rows,
         }
 
@@ -402,6 +468,8 @@ class CutoverSummary:
     first_resolution: dict[str, int] = field(default_factory=dict)
     approvals_moved: int = 0
     approvals_rejected: int = 0
+    gate_read_changes: int = 0
+    gate_fixed_read_new: int = 0
     #: The pass ran out of its budget before every pair.
     unfinished: bool = False
     pairs: list[PairCutover] = field(default_factory=list, repr=False)
@@ -418,6 +486,10 @@ class CutoverSummary:
             self.pairs_failed += 1
         elif outcome.reason is not None:
             self.skipped[outcome.reason] = self.skipped.get(outcome.reason, 0) + 1
+        if outcome.outcome != "cut_over":
+            # A pair left moved nothing (a refusal rolls back): its counts
+            # stay on the pair, for the preview's lines, out of the totals.
+            return
         self.verdicts_transferred += outcome.verdicts_transferred
         self.conflicts += outcome.conflicts
         self.ownership_transferred += outcome.ownership_transferred
@@ -427,6 +499,8 @@ class CutoverSummary:
                 self.first_resolution[name] = self.first_resolution.get(name, 0) + value
         self.approvals_moved += outcome.approvals_moved
         self.approvals_rejected += outcome.approvals_rejected
+        self.gate_read_changes += outcome.gate_read_changes
+        self.gate_fixed_read_new += outcome.gate_fixed_read_new
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -446,6 +520,8 @@ class CutoverSummary:
             **{name: self.first_resolution.get(name, 0) for name in _FIRST_RESOLUTION_TOTALS},
             "approvals_moved": self.approvals_moved,
             "approvals_rejected": self.approvals_rejected,
+            "gate_read_changes": self.gate_read_changes,
+            "gate_fixed_read_new": self.gate_fixed_read_new,
             "unfinished": self.unfinished,
         }
 
@@ -457,6 +533,111 @@ class CutoverSummary:
 
 def _pair_scans(project_id: Any, check_type: Any, scan: Any = Scan) -> Any:
     return and_(scan.project_id == project_id, scan_gate(scan.kind) == check_type)
+
+
+def _baseline(scan: Any, project: Any) -> ColumnElement[bool]:
+    return baseline_scan_condition(
+        kind=scan.kind,
+        metadata=scan.scan_metadata,
+        scan_ref=scan.ref,
+        default_branch=project.default_branch,
+    )
+
+
+def baseline_whens(project_id: Any, check_type: Any) -> list[tuple[ColumnElement[bool], str]]:
+    """The pair states that come from its scans alone (:data:`PAIR_STATES`),
+    in the order they are told: ``upload_only``, ``no_baseline_scan``,
+    ``stale_baseline_scan``. Over a pair's columns (the pair states) or one
+    pair's values (the cutover's check under the lock), so both read one
+    rule. ``SECURITY_CHECK_TARGET_RETIRE_DAYS`` is read at each call."""
+    retire = timedelta(days=security_check_target_retire_days())
+    upload = aliased(Scan)
+    uploaded = exists().where(
+        _pair_scans(project_id, check_type, upload),
+        upload.status == "succeeded",
+        uploaded_archive_condition(kind=upload.kind, metadata=upload.scan_metadata),
+    )
+    other = aliased(Scan)
+    not_uploaded = exists().where(
+        _pair_scans(project_id, check_type, other),
+        other.status == "succeeded",
+        ~uploaded_archive_condition(kind=other.kind, metadata=other.scan_metadata),
+    )
+    any_scan, any_project = aliased(Scan), aliased(Project)
+    has_baseline = exists().where(
+        _pair_scans(project_id, check_type, any_scan),
+        any_scan.status == "succeeded",
+        any_project.id == any_scan.project_id,
+        _baseline(any_scan, any_project),
+    )
+    recent_scan, recent_project = aliased(Scan), aliased(Project)
+    recent_baseline = exists().where(
+        _pair_scans(project_id, check_type, recent_scan),
+        recent_scan.status == "succeeded",
+        recent_project.id == recent_scan.project_id,
+        _baseline(recent_scan, recent_project),
+        func.coalesce(recent_scan.completed_at, recent_scan.created_at) >= func.now() - retire,
+    )
+    # The pair's latest succeeded scan, ordered as the current-state resolver
+    # orders scans (services.scan_resolution), and whether it is a baseline scan.
+    latest_scan, latest_project = aliased(Scan), aliased(Project)
+    latest_is_baseline = (
+        select(_baseline(latest_scan, latest_project))
+        .where(
+            _pair_scans(project_id, check_type, latest_scan),
+            latest_scan.status == "succeeded",
+            latest_project.id == latest_scan.project_id,
+        )
+        .order_by(
+            latest_scan.created_at.desc(),
+            latest_scan.completed_at.desc().nulls_last(),
+            latest_scan.id.desc(),
+        )
+        .limit(1)
+        .scalar_subquery()
+    )
+    return [
+        (and_(uploaded, ~not_uploaded), "upload_only"),
+        (~has_baseline, "no_baseline_scan"),
+        (
+            and_(~recent_baseline, ~func.coalesce(latest_is_baseline, false())),
+            "stale_baseline_scan",
+        ),
+    ]
+
+
+def refusal_basis(project_id: Any, check_type: Any) -> ColumnElement[Any]:
+    """The latest finish time of the pair's succeeded scans or change of its
+    project: what a recorded refusal saw, and what ends it once it moves.
+    Both are written by the application, so the basis is compared with
+    itself, never with the database's clock."""
+    scan = aliased(Scan)
+    finished = (
+        select(func.max(func.coalesce(scan.completed_at, scan.created_at)))
+        .where(_pair_scans(project_id, check_type, scan), scan.status == "succeeded")
+        .scalar_subquery()
+    )
+    project = aliased(Project)
+    changed = select(project.updated_at).where(project.id == project_id).scalar_subquery()
+    return func.greatest(finished, changed)
+
+
+def refusal_whens(project_id: Any, check_type: Any) -> list[tuple[ColumnElement[bool], str]]:
+    """The recorded refusals (:data:`models.security_finding_vocab.
+    SCA_VERDICT_CUTOVER_REFUSALS`) that still hold: no succeeded scan of the
+    pair finished, and the project did not change, past the refusal's basis
+    (:func:`refusal_basis`). Reads ``security_check_judgment_states`` as
+    ``J`` joined to the pair."""
+    holds = and_(
+        J.sca_verdict_cutover_refusal_basis.is_not(None),
+        func.coalesce(
+            refusal_basis(project_id, check_type) <= J.sca_verdict_cutover_refusal_basis, false()
+        ),
+    )
+    return [
+        (and_(holds, J.sca_verdict_cutover_refusal == refusal), refusal)
+        for refusal in SCA_VERDICT_CUTOVER_REFUSALS
+    ]
 
 
 def pair_states_select(
@@ -479,19 +660,6 @@ def pair_states_select(
         pairs = pairs.where(Scan.project_id.in_(list(project_ids)))
     pair = pairs.subquery("package_pairs")
 
-    baseline_scan = aliased(Scan)
-    baseline_project = aliased(Project)
-    has_baseline = exists().where(
-        _pair_scans(pair.c.project_id, pair.c.check_type, baseline_scan),
-        baseline_scan.status == "succeeded",
-        baseline_project.id == baseline_scan.project_id,
-        baseline_scan_condition(
-            kind=baseline_scan.kind,
-            metadata=baseline_scan.scan_metadata,
-            scan_ref=baseline_scan.ref,
-            default_branch=baseline_project.default_branch,
-        ),
-    )
     unlinked_scan = aliased(Scan)
     unlinked_row = aliased(VF)
     has_unlinked = exists().where(
@@ -503,10 +671,11 @@ def pair_states_select(
     if not states_enabled:
         whens.append((true(), "states_disabled"))
     whens += [
-        (~has_baseline, "no_baseline_scan"),
+        *baseline_whens(pair.c.project_id, pair.c.check_type),
         # A run already carries a portal unit: the first resolution cannot
         # know what the unit holds (2b-10c review, N6).
         (judged_run_condition(pair.c.project_id, pair.c.check_type), "unit_already_judged"),
+        *refusal_whens(pair.c.project_id, pair.c.check_type),
         (has_unlinked, "unlinked_rows"),
     ]
     state = case(*whens, else_=literal("pending"))
@@ -568,14 +737,18 @@ class DefaultBranchNeeded:
     team_id: uuid.UUID
     check_type: str
     default_branch: str | None
+    #: One of :data:`DEFAULT_BRANCH_STATES`.
+    state: str = "no_baseline_scan"
 
 
 async def cutover_status(
     session: AsyncSession,
 ) -> tuple[dict[str, int], list[DefaultBranchNeeded], int]:
-    """The admin status: pairs by state, and the pairs that need the default
-    branch set (oldest project first, :data:`DEFAULT_BRANCH_LISTED` at most)
-    with their total."""
+    """The admin status: pairs by state, and the pairs whose default branch
+    needs a look (:data:`DEFAULT_BRANCH_STATES`: none of its scans is a
+    baseline scan, or its baseline scans are stale; oldest project first,
+    :data:`DEFAULT_BRANCH_LISTED` at most) with their total. ``upload_only``
+    pairs are not listed: no default branch makes an upload a baseline scan."""
     states = pair_states_select(states_enabled=security_finding_states_enabled()).subquery()
     counts = count_states(
         (row[0], row[1], str(row[2]))
@@ -592,15 +765,16 @@ async def cutover_status(
             Project.default_branch,
         )
         .join(states, states.c.project_id == Project.id)
-        .where(states.c.state == "no_baseline_scan")
+        .add_columns(states.c.state)
+        .where(states.c.state.in_(DEFAULT_BRANCH_STATES))
         .order_by(Project.created_at, Project.id, states.c.check_type)
         .limit(DEFAULT_BRANCH_LISTED)
     )
     listed = [
-        DefaultBranchNeeded(row[0], str(row[1]), row[2], str(row[3]), row[4])
+        DefaultBranchNeeded(row[0], str(row[1]), row[2], str(row[3]), row[4], str(row[5]))
         for row in (await session.execute(needed)).all()
     ]
-    return counts, listed, counts.get("no_baseline_scan", 0)
+    return counts, listed, sum(counts.get(name, 0) for name in DEFAULT_BRANCH_STATES)
 
 
 # ---------------------------------------------------------------------------
@@ -1118,24 +1292,89 @@ def _lock(
     session.execute(select(func.set_config("lock_timeout", f"{rows * 1000}ms", True)))
 
 
-def _has_baseline_scan(session: Session, project_id: uuid.UUID, check_type: str) -> bool:
-    return bool(
+def _scan_refusal(session: Session, project_id: uuid.UUID, check_type: str) -> SkipReason | None:
+    """The state from the pair's scans that keeps it (:func:`baseline_whens`),
+    read under the pair's lock, or None when its scans let it move."""
+    found = session.execute(
+        select(case(*baseline_whens(project_id, check_type), else_=literal(None, String)))
+    ).scalar()
+    return None if found is None else found
+
+
+def _record_refusal(session: Session, project_id: uuid.UUID, check_type: str, reason: str) -> None:
+    """Keep a refusal only a new scan ends (:data:`models.security_finding_vocab.
+    SCA_VERDICT_CUTOVER_REFUSALS`) on the pair's state row, after the
+    cutover's own transaction rolled back, in one of its own (a dry run's
+    too: it is an observation, not a move). A pair cut over meanwhile keeps
+    no record. A failure is logged: the pair is only tried again sooner."""
+    basis = refusal_basis(project_id, check_type)
+    try:
         session.execute(
-            select(
-                exists().where(
-                    _pair_scans(project_id, check_type),
-                    Scan.status == "succeeded",
-                    Project.id == Scan.project_id,
-                    baseline_scan_condition(
-                        kind=Scan.kind,
-                        metadata=Scan.scan_metadata,
-                        scan_ref=Scan.ref,
-                        default_branch=Project.default_branch,
-                    ),
-                )
+            pg_insert(J)
+            .values(
+                project_id=project_id,
+                check_type=check_type,
+                sca_verdict_cutover_refusal=reason,
+                sca_verdict_cutover_refused_at=func.now(),
+                sca_verdict_cutover_refusal_basis=basis,
             )
-        ).scalar()
+            .on_conflict_do_update(
+                constraint="pk_security_check_judgment_states",
+                set_={
+                    "sca_verdict_cutover_refusal": reason,
+                    "sca_verdict_cutover_refused_at": func.now(),
+                    "sca_verdict_cutover_refusal_basis": basis,
+                    "updated_at": func.now(),
+                },
+                where=J.sca_verdict_cutover_at.is_(None),
+            )
+        )
+        session.commit()
+    except Exception as exc:  # noqa: BLE001 - the refusal itself stands
+        session.rollback()
+        log.warning(
+            "sca_verdict_cutover.refusal_not_recorded",
+            project_id=str(project_id),
+            check_type=check_type,
+            reason=reason,
+            error_type=type(exc).__name__,
+        )
+
+
+def _gate_reads(
+    session: Session, project_id: uuid.UUID, check_type: str, outcome: PairCutover
+) -> None:
+    """Count the findings whose read pinned to a scan that is not a baseline
+    scan changes with the move (stage 2b-12b). The snapshot rows keep their
+    own columns through the move, so in the move's transaction, once the
+    cutover time is set, the accessor's ``scan_pinned`` read beside the
+    snapshot row's own ``status`` is the read before and after."""
+    view = (
+        verdict_select(VERDICT_READ_SCAN_PINNED)
+        .add_columns(
+            VF.status.label("snapshot_status"),
+            VF.security_finding_id.label("finding_id"),
+            _baseline(Scan, Project).label("in_baseline_scan"),
+        )
+        .where(_pair_scans(project_id, check_type), VF.security_finding_id.is_not(None))
+        .subquery("gate_reads")
     )
+    other = and_(
+        ~view.c.in_baseline_scan,
+        cast(view.c.status, String) != cast(view.c.snapshot_status, String),
+    )
+    changed, fixed_new = session.execute(
+        select(
+            func.count(func.distinct(view.c.finding_id)).filter(other),
+            func.count(func.distinct(view.c.finding_id)).filter(
+                other,
+                cast(view.c.snapshot_status, String) == RESOLVED_STATUS,
+                cast(view.c.status, String) == INITIAL_STATUS,
+            ),
+        )
+    ).one()
+    outcome.gate_read_changes = int(changed)
+    outcome.gate_fixed_read_new = int(fixed_new)
 
 
 def _link_unlinked(
@@ -1352,8 +1591,9 @@ def cutover_pair(
             outcome.cutover_at = cutover_at
             session.rollback()
             return outcome
-        if not _has_baseline_scan(session, project_id, check_type):
-            raise CutoverRefused("no_baseline_scan")
+        scan_refusal = _scan_refusal(session, project_id, check_type)
+        if scan_refusal is not None:
+            raise CutoverRefused(scan_refusal)
         audit = ingest.AuditBatch(team_id)
 
         # 1. Package rule 2 first.
@@ -1402,7 +1642,14 @@ def cutover_pair(
             .values(project_id=project_id, check_type=check_type, sca_verdict_cutover_at=moment)
             .on_conflict_do_update(
                 constraint="pk_security_check_judgment_states",
-                set_={"sca_verdict_cutover_at": moment, "updated_at": func.now()},
+                set_={
+                    "sca_verdict_cutover_at": moment,
+                    # A refusal an earlier attempt recorded is over.
+                    "sca_verdict_cutover_refusal": None,
+                    "sca_verdict_cutover_refused_at": None,
+                    "sca_verdict_cutover_refusal_basis": None,
+                    "updated_at": func.now(),
+                },
             )
             .returning(J.sca_verdict_cutover_at)
         ).scalar_one()
@@ -1414,12 +1661,22 @@ def cutover_pair(
             )
         except UnitAlreadyJudged as judged:
             raise CutoverRefused("unit_already_judged", str(judged)) from judged
+        resolved = outcome.first_resolution
+        # Plan M1: a pair the first resolution could not stand on (no unit
+        # target, or every unit held for a sudden drop) would be cut over with
+        # neither resolution nor SLA; it stays (stage 2b-12b).
+        if resolved.skipped == "no_unit_target":
+            raise CutoverRefused("no_unit_target")
+        if resolved.by_unit and resolved.units == 0:
+            raise CutoverRefused("units_held", ", ".join(resolved.held_units))
         in_time()
         before = len(audit.rows)
         ingest.apply_exceptions(session, project_id, check_type, audit, cause=AUDIT_REASON)
         # The exception rows the cutover caused are the cutover's too.
         for caused in audit.rows[before:]:
             caused["diff"] = {**(caused.get("diff") or {}), "system_action": True}
+        in_time()
+        _gate_reads(session, project_id, check_type, outcome)
 
         if dry_run:
             # The counts are known: let the lock go without building the
@@ -1484,6 +1741,9 @@ def cutover_pair(
         session.rollback()
         outcome.outcome = "skipped"
         outcome.reason = refused.reason
+        if refused.reason in SCA_VERDICT_CUTOVER_REFUSALS:
+            _record_refusal(session, project_id, check_type, refused.reason)
+        log.info("sca_verdict_cutover.skipped", **outcome.as_dict())
         return outcome
     except BaseException as exc:
         session.rollback()
@@ -1515,6 +1775,8 @@ def run_cutover(
     reraise: tuple[type[BaseException], ...] = (),
     clock: Callable[[], float] = time.monotonic,
     invoked_by: str = "script",
+    retry_refused: bool = False,
+    states: Sequence[tuple[uuid.UUID, str, str]] | None = None,
 ) -> CutoverSummary:
     """Cut over every pair that can be (``project_ids`` narrows the pass).
 
@@ -1522,15 +1784,23 @@ def run_cutover(
     off) is counted by its reason without a transaction; a busy pair is left
     to the next pass; a failure is logged and counted and the pass goes on.
     ``reraise`` names exceptions that must end the pass (a task's time limit).
+    ``retry_refused`` tries a pair whose recorded refusal still holds
+    (``no_unit_target``, ``units_held``) again: the script does, so an
+    operator sees what it finds now; the beat does not. ``states`` passes
+    the pair states the caller already read.
     """
     summary = CutoverSummary(dry_run=dry_run)
     deadline = clock() + budget_seconds
-    with sync_session_scope() as session:
-        states = pair_states(session, project_ids)
+    attempted = _ATTEMPTED_STATES | (
+        frozenset(SCA_VERDICT_CUTOVER_REFUSALS) if retry_refused else frozenset()
+    )
+    if states is None:
+        with sync_session_scope() as session:
+            states = pair_states(session, project_ids)
     for project_id, check_type, state in states:
         if state == "cut_over":
             continue
-        if state not in _ATTEMPTED_STATES:
+        if state not in attempted:
             reason: SkipReason = state  # type: ignore[assignment]
             summary.add(
                 PairCutover(
@@ -1591,7 +1861,11 @@ __all__ = [
     "bounded_vex_origin",
     "count_states",
     "DEFAULT_BRANCH_LISTED",
+    "DEFAULT_BRANCH_STATES",
     "DefaultBranchNeeded",
+    "refusal_basis",
+    "baseline_whens",
+    "refusal_whens",
     "cutover_pair",
     "cutover_status",
     "project_pair_states",
