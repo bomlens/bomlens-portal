@@ -131,7 +131,9 @@ ENV PYTHONUNBUFFERED=1 \
 # CVE-2026-136270.
 # 2026-12-17: login and passwd (shadow) 1:4.13+dfsg1-1+deb12u2 ->
 # 1:4.13.1+dfsg1-0+deb12u1 (bookworm-security), flagged for CVE-2026-150246.
-ARG APT_SECURITY_REFRESH=2026-12-17
+# 2026-12-18: php8.2-* 8.2.36-1~deb12u1 -> 8.2.37-1~deb12u1 (bookworm-security),
+# flagged for CVE-2024-8928.
+ARG APT_SECURITY_REFRESH=2026-12-18
 RUN echo "apt security refresh: ${APT_SECURITY_REFRESH}" \
     && apt-get update \
     && apt-get upgrade -y \
