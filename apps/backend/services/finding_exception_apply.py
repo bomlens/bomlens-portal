@@ -56,8 +56,8 @@ from models.security_finding_vocab import EXCEPTION_ACTIVE_STATUS
 from services.finding_exception_rules import Candidate, precedence, sql_regex
 from services.group_inheritance import inherited_path, reached_by
 from services.security_check_baseline_source import (
-    is_secondary_source,
     portal_observation_condition,
+    row_secondary_condition,
 )
 
 F = SecurityFinding
@@ -196,10 +196,13 @@ def recompute_pair(
     """Write ``active_exception_id`` for every finding of the pair whose answer
     changed, in one statement. The caller holds the pair's judgment lock.
 
-    A gate whose uploads are the secondary source (an SCA or container gate
-    judged on the portal's own scan, R14) records no exception: its findings
-    have no state, so nothing is accepted on them. Every finding of such a
-    pair is cleared, and recorded again if the gate becomes the baseline.
+    A finding of the secondary source (R14, by the row: unit 2b-11,
+    :func:`services.security_check_baseline_source.row_secondary_condition`)
+    records no exception: it has no state, so nothing is accepted on it. On a
+    gate whose uploads are secondary that is every upload's finding; on a
+    pair the portal's own scan judges, the rows the portal has seen record
+    exceptions like any finding (and their SLA pause follows). A cleared
+    finding is recorded again when its source becomes the baseline.
 
     An archived project's findings record none either, as they take no other
     change (2a-09): a recomputation clears them, and the next change of an
@@ -207,8 +210,7 @@ def recompute_pair(
     """
     found = (
         []
-        if is_secondary_source(session, project_id, check_type)
-        or _archived(session, project_id)
+        if _archived(session, project_id)
         else candidates(
             session,
             project_id,
@@ -224,6 +226,11 @@ def recompute_pair(
             # scan has seen while the portal does not judge the pair.
             (
                 portal_observation_condition(project_id, check_type),
+                cast(null(), PG_UUID(as_uuid=True)),
+            ),
+            # Unit 2b-11: the secondary source's rows take none.
+            (
+                row_secondary_condition(project_id, check_type),
                 cast(null(), PG_UUID(as_uuid=True)),
             ),
             *[(_covers(c), literal(c.id, PG_UUID(as_uuid=True))) for c in found],

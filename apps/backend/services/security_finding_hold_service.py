@@ -51,6 +51,7 @@ from models import (
     SecurityFindingTarget,
     TransitionApproval,
 )
+from models.security_check_vocab import BASELINE_SOURCE_CHECK_TYPES
 from models.security_finding_vocab import RESOLVED_STATUS
 from schemas.security_finding_hold import (
     HoldUnit,
@@ -62,6 +63,7 @@ from schemas.security_finding_hold import (
 )
 from services import security_finding_holds as holds
 from services.gate_policy_service import statuses_requiring_approval
+from services.security_check_baseline_source import hold_secondary_condition
 from services.security_check_project_access import (
     MANAGE_MIN_ROLE,
     VIEW_MIN_ROLE,
@@ -82,7 +84,6 @@ from services.security_finding_write_service import (
     _is_group_admin,
     _lock,
     _writing,
-    secondary_gates,
 )
 
 log = structlog.get_logger("services.security_finding_hold")
@@ -274,9 +275,6 @@ async def decide_holds(
         needs_two = action == "release" and RESOLVED_STATUS in await statuses_requiring_approval(
             session, project_id
         )
-        secondary = action == "release" and bool(
-            await secondary_gates(session, project_id, [check_type])
-        )
         audit = _audit(access.project.group_id, actor)
 
         def work(sync: Session) -> list[SecurityFindingHoldResult]:
@@ -295,6 +293,13 @@ async def decide_holds(
                 ).scalars()
             }
             holders = holds.key_holders(sync, list(found)) if action == "release" else {}
+            # Unit 2b-11: by the hold's unit, not the gate. A portal unit's
+            # hold on a pair the portal judges is released like any other.
+            secondary = (
+                secondary_holds(sync, project_id, check_type, list(found))
+                if action == "release"
+                else set()
+            )
             out = [
                 _decide_one(
                     sync,
@@ -305,7 +310,7 @@ async def decide_holds(
                     actor_id=actor.id,
                     super_admin=super_admin,
                     needs_two=needs_two,
-                    secondary=secondary,
+                    secondary=hold_id in secondary,
                     justification=reason,
                     audit=audit,
                 )
@@ -325,6 +330,30 @@ async def decide_holds(
         succeeded=sum(1 for r in results if r.success),
     )
     return results
+
+
+def secondary_holds(
+    sync: Session, project_id: uuid.UUID, check_type: str, hold_ids: Sequence[uuid.UUID]
+) -> set[uuid.UUID]:
+    """The holds among ``hold_ids`` that belong to the secondary source
+    (:func:`services.security_check_baseline_source.hold_secondary_condition`).
+    One statement. Read under the judgment lock: a change of the source or a
+    cutover takes it too."""
+    if not hold_ids or check_type not in BASELINE_SOURCE_CHECK_TYPES:
+        return set()
+    hold, unit = SecurityFindingHold, SecurityCheckUnit
+    return set(
+        sync.execute(
+            select(hold.id)
+            .join(unit, unit.id == hold.unit_id)
+            .where(
+                hold.id.in_(list(hold_ids)),
+                hold.project_id == project_id,
+                hold.check_type == check_type,
+                hold_secondary_condition(project_id, check_type, unit.tool_family),
+            )
+        ).scalars()
+    )
 
 
 def _decide_one(
@@ -376,8 +405,8 @@ def _decide_one(
             hold_id,
             409,
             "secondary_source",
-            "this check takes its baseline from the portal's own scan; the holds of "
-            "its uploaded findings are not released here",
+            "this hold belongs to the secondary source of its check (the uploads while "
+            "the portal's own scan is the baseline); it is not released here",
             hold_status=HOLD_OPEN,
         )
     if needs_two:

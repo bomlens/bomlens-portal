@@ -79,7 +79,7 @@ cursor of the next page.
 | `severity` | `critical`, `high`, `medium`, `low`, `info`, `unknown` | Findings of these severities |
 | `assignee` | `me`, `none` or a user id | Findings assigned to you, to nobody, or to that user |
 | `fingerprint_basis` | `tool`, `resource`, `line`, `package` | Findings whose fingerprint was computed from this |
-| `pr_only` | `true`, `false` | `true`: findings no baseline run has seen |
+| `pr_only` | `true`, `false` | `true`: findings no baseline run has seen (for the portal's own findings, no default branch scan) |
 | `ref` | A branch or ref, such as `main` or `refs/pull/7/merge` | Findings a run on this ref reported, among the runs retention still keeps |
 | `held` | `true`, `false` | `true`: findings whose resolution waits for a Team Admin |
 | `hold_reason` | `rules_listing`, `tool_version_changed`, `drop`, `unit_retired`, `initial_calc` | Findings held for one of these reasons |
@@ -178,6 +178,16 @@ is `true`. Such a finding has `secondary_source: true`. It may still show the
 state it had before the source changed; runs no longer move it. The portal's
 own findings of the check are on the project's Vulnerabilities tab.
 
+Once a project's vulnerability verdicts of the check have moved to the
+findings layer (`verdict_cutover` on the project) and the portal's own scan is
+the baseline, this list shows the portal's findings too: one per package and
+vulnerability, judged by the portal's default branch scans. Every finding says
+which sources reported it in `observed_by` (`sarif`, `portal`). The rule for
+the secondary source then applies per finding: a SARIF finding the portal's
+scan also reported is the portal's finding, and only the ones SARIF alone
+reported are secondary. Before the move, or while SARIF uploads are the
+baseline, the list does not show the portal's findings at all.
+
 `baseline_sources` lists both checks, always in the order `sca`, `container`:
 the source in effect (`baseline_source`), the one a Team Admin pinned
 (`configured_source`, null for the default rule), and `secondary_total`, the
@@ -210,6 +220,12 @@ See [Baseline upload keys](../admin-guide/security-check-uploads.md#baseline-key
 - `gate_baseline_source`: the baseline source of the finding's check for `sca`
   and `container`, null for the other checks. With `secondary_source` it says
   which of the two sources the finding belongs to.
+- `observations`: for `sca` and `container`, the portal's own scans that
+  reported the finding, newest first, at most 50: the scan, its kind, status
+  and ref, the package version it matched (`package`) and the fixed version.
+  `observation_total` counts all of them. Each one links to the scan's row on
+  the Vulnerabilities tab (`vulnerability_finding_id`). Empty for the other
+  checks and for a finding only SARIF uploads reported.
 
 A finding of another project gets the same 404 as one that does not exist.
 
@@ -253,7 +269,9 @@ things differ.
 An SCA or container check whose
 [baseline source](../admin-guide/security-check-uploads.md#baseline-source) is
 the portal's own scan keeps its uploaded findings as the secondary source.
-Their status is not changed here: a change gets 409 with the problem type
+Their status is not changed here (on a check whose verdicts moved to the
+findings layer, only the SARIF findings the portal's scan did not report): a
+change gets 409 with the problem type
 `security-finding-secondary-source` and `reason` `secondary_source`, a batch
 reports that per finding, and asking for a two-person approval of one, or
 approving a request opened before the source changed, gets 409 with that
@@ -436,7 +454,7 @@ check) and, after the 403s, 409 with one of these `error` values:
 | `error` | Meaning |
 |---|---|
 | `hold_closed` | The hold was released or dismissed already |
-| `secondary_source` | The check takes its baseline from the portal's own scan; its uploaded findings' holds are not released (dismissing still works, and a release request gets 409 with the problem type `security-finding-secondary-source`) |
+| `secondary_source` | The hold belongs to the secondary source: a SARIF upload's hold while the check takes its baseline from the portal's own scan, or a hold of the portal's own scan on a check that SARIF uploads judge. It is not released (dismissing still works, and a release request gets 409 with the problem type `security-finding-secondary-source`) |
 | `approval_required` | The gate policy lists `fixed` in `approval_required_statuses`. Ask for the release on `POST /v1/transition-approvals` with `hold_id` and `target_status` `fixed`; approving it records the release |
 | `findings_have_open_requests` | Every finding in the hold has a status request of its own waiting (`skipped_finding_ids`) |
 
@@ -563,7 +581,10 @@ with its `exception_id`).
 
 An SCA or container check whose baseline is the portal's own scan treats
 uploads as the [secondary source](../admin-guide/security-check-uploads.md#baseline-source):
-their findings have no state, so they take no exception. Asking for an
+their findings have no state, so they take no exception (on a check whose
+verdicts moved to the findings layer, only the SARIF findings the portal's
+scan did not report; the portal's findings take exceptions, and a pausing one
+pauses their SLA). Asking for an
 exception of one such finding gets 409 with `reason` `secondary_source` and
 the problem type `finding-exception-secondary-source`, after the project, role
 and archive answers; approving a request whose check became the secondary

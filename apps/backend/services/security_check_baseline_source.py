@@ -65,6 +65,7 @@ from models import (
     Scan,
     SecurityCheckJudgmentState,
     SecurityCheckRun,
+    SecurityCheckUnit,
     SecurityFinding,
     SecurityFindingTarget,
     User,
@@ -93,6 +94,12 @@ from services.security_check_self_scan import CHECK_TYPE_BY_SCAN_KIND, SELF_SCAN
 log = structlog.get_logger("security_check.baseline_source")
 
 SARIF_UPLOAD = "sarif_upload"
+
+#: The ``tool_family`` of the portal's own verdict units (stage 2b-09a,
+#: ``services.sca_portal_judgment.TOOL_FAMILY``). Upper case on purpose:
+#: :func:`integrations.sarif.targets.normalize_tool_family` lower-cases every
+#: upload's family, so no upload can land in these units.
+PORTAL_TOOL_FAMILY = "BomLens Portal"
 
 #: ``BASELINE_SOURCE_CHECK_TYPES`` as a type.
 PackageCheckType = Literal["sca", "container"]
@@ -256,30 +263,11 @@ def portal_observation_condition(
     )
 
 
-def row_secondary_condition(
-    project_id: ProjectArg | None = None, check_type: GateArg | None = None
-) -> ColumnElement[bool]:
-    """Row level twin of :func:`secondary_condition` (stage 2b, L2).
-
-    In a pair the portal judges, a finding only a SARIF upload has seen is the
-    secondary source's; one the portal has seen is judged by the portal. The
-    pair level :func:`secondary_condition` stays for the questions asked of a
-    pair (the source setting, whether an exception may be recorded); unit
-    2b-11 moves the lists and sweeps to this one.
-    """
-    pid, gate = _finding_gate_args(project_id, check_type)
-    return and_(
-        portal_judged_condition(pid, gate),
-        ~SecurityFinding.observed_by.contains([OBSERVED_BY_PORTAL]),
-    )
-
-
 def portal_judged_row_condition(
     project_id: ProjectArg | None = None, check_type: GateArg | None = None
 ) -> ColumnElement[bool]:
     """The row is one the portal's own scan judges: the pair is judged by the
-    portal (:func:`portal_judged_condition`) and the portal has seen the row.
-    The complement, inside such a pair, is :func:`row_secondary_condition`."""
+    portal (:func:`portal_judged_condition`) and the portal has seen the row."""
     pid, gate = _finding_gate_args(project_id, check_type)
     return and_(
         portal_judged_condition(pid, gate),
@@ -287,21 +275,54 @@ def portal_judged_row_condition(
     )
 
 
-def sla_secondary_condition(
+def row_secondary_condition(
     project_id: ProjectArg | None = None, check_type: GateArg | None = None
 ) -> ColumnElement[bool]:
-    """The row has no SLA because the secondary source reported it (R14,
-    stage 2b-09b).
+    """The row belongs to the secondary source (stage 2b, L2; unit 2b-11).
 
-    Before the pair is judged by the portal this is the pair level
-    :func:`secondary_condition`: every row of a gate whose uploads are the
-    secondary source. Once the portal judges the pair (cut over, source
-    ``self_scan``) the rows the portal has seen take its SLA and only the rows
-    an upload alone reported stay secondary, as :func:`row_secondary_condition`
-    says.
+    Row level twin of :func:`secondary_condition`. Before the portal judges
+    the pair this is the pair level rule: every row of a gate whose uploads
+    are the secondary source. Once the portal judges the pair (cut over,
+    source ``self_scan``) the rows the portal has seen are its findings, with
+    a lifecycle, an SLA, exceptions and alerts, and only the rows an upload
+    alone reported stay secondary.
+
+    Every path that asks about a row uses this one: the findings list and its
+    fold (2a-13), the SLA refresh and sweep, exception recording, the hold
+    alert, transitions and approvals. The pair level
+    :func:`secondary_condition` stays for the questions asked of a pair: the
+    source setting and whether a SARIF upload's run judges anything.
     """
     pid, gate = _finding_gate_args(project_id, check_type)
     return and_(secondary_condition(pid, gate), ~portal_judged_row_condition(pid, gate))
+
+
+def unit_judges_condition(
+    project_id: ProjectArg, check_type: GateArg, tool_family: Any
+) -> ColumnElement[bool]:
+    """A verdict unit of ``tool_family`` belongs to the path that judges the
+    pair (D2b-22, unit 2b-11): a portal unit when the portal judges the pair,
+    an upload's unit otherwise. A unit of the other path only observes: its
+    holds are the secondary source's, and it neither keeps a finding shown
+    when a judging unit lets it go, nor is it counted by the other path."""
+    portal_unit = func.coalesce(tool_family == PORTAL_TOOL_FAMILY, literal(False))
+    return case(
+        (portal_unit, portal_judged_condition(project_id, check_type)),
+        else_=~portal_judged_condition(project_id, check_type),
+    )
+
+
+def hold_secondary_condition(
+    project_id: ProjectArg, check_type: GateArg, tool_family: Any
+) -> ColumnElement[bool]:
+    """The hold of a unit of ``tool_family`` is the secondary source's
+    (unit 2b-11): an upload's hold on a gate whose uploads are secondary, or a
+    portal unit's hold on a pair the portal no longer judges."""
+    portal_unit = func.coalesce(tool_family == PORTAL_TOOL_FAMILY, literal(False))
+    return case(
+        (portal_unit, ~portal_judged_condition(project_id, check_type)),
+        else_=secondary_condition(project_id, check_type),
+    )
 
 
 def portal_judges(session: Session, project_id: uuid.UUID, check_type: str) -> bool:
@@ -316,6 +337,22 @@ def is_secondary_source(session: Session, project_id: uuid.UUID, check_type: str
     if check_type not in BASELINE_SOURCE_CHECK_TYPES:
         return False
     return bool(session.execute(select(secondary_condition(project_id, check_type))).scalar())
+
+
+def is_hold_secondary(
+    session: Session, project_id: uuid.UUID, check_type: str, unit_id: uuid.UUID
+) -> bool:
+    """:func:`hold_secondary_condition` for the hold of one unit."""
+    if check_type not in BASELINE_SOURCE_CHECK_TYPES:
+        return False
+    unit = SecurityCheckUnit
+    return bool(
+        session.execute(
+            select(hold_secondary_condition(project_id, check_type, unit.tool_family)).where(
+                unit.id == unit_id
+            )
+        ).scalar()
+    )
 
 
 def freeze_automatic(
@@ -379,7 +416,8 @@ class GateSource:
     check_type: PackageCheckType
     baseline_source: BaselineSource
     configured_source: BaselineSource | None
-    #: Findings of the gate in the finding layer while it is secondary, else 0.
+    #: Findings of the gate the list folds away as the secondary source's
+    #: (by the row, unit 2b-11), else 0.
     secondary_total: int
 
     @property
@@ -448,6 +486,8 @@ async def gate_sources(session: AsyncSession, project_id: uuid.UUID) -> list[Gat
             SecurityFinding.project_id == project_id,
             SecurityFinding.check_type == gate,
             ~portal_observation_condition(project_id, gate),
+            # Unit 2b-11: what the list folds away, by the row.
+            row_secondary_condition(project_id, gate),
         )
         .scalar_subquery()
     )
@@ -537,10 +577,18 @@ def rederive_findings(
                 target.hold_reason,
                 run.received_at,
             )
+            .join(SecurityCheckUnit, SecurityCheckUnit.id == target.unit_id)
             .outerjoin(
                 run, and_(run.id == target.evidence_run_id, run.project_id == target.project_id)
             )
-            .where(target.project_id == project_id, target.check_type == check_type)
+            .where(
+                target.project_id == project_id,
+                target.check_type == check_type,
+                # Unit 2b-11: the uploads judge from here on, on their own
+                # units' evidence. What a portal unit (stage 2b-09a) showed
+                # keeps no upload's finding open.
+                SecurityCheckUnit.tool_family.is_distinct_from(PORTAL_TOOL_FAMILY),
+            )
         ).all()
     ]
     transitions = judgment.judge_source_switch(
@@ -880,6 +928,9 @@ __all__ = [
     "effective_source",
     "freeze_automatic",
     "gate_sources",
+    "PORTAL_TOOL_FAMILY",
+    "hold_secondary_condition",
+    "is_hold_secondary",
     "is_secondary_source",
     "notify_admins",
     "portal_judged_condition",
@@ -889,6 +940,7 @@ __all__ = [
     "read_source",
     "rederive_findings",
     "row_secondary_condition",
+    "unit_judges_condition",
     "secondary_condition",
     "self_scan_history",
     "set_source",

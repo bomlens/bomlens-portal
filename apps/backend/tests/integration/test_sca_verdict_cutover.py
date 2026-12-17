@@ -1114,8 +1114,10 @@ def test_a_large_pair_takes_a_bounded_number_of_statements(world: World) -> None
     batches = -(-rows // cutover.BATCH_SIZE)
     # Fixed statements (lock, state, reads, the cutover time, exceptions and
     # the SLA, the preview) plus the batched writes: the update and the
-    # audit insert per thousand rows. Nothing per row.
-    assert counter.count <= 60 + 2 * batches, counter.count
+    # audit insert per thousand rows. Nothing per row. Unit 2b-11: the
+    # exception recomputation of a portal-judged pair reads its candidates
+    # now (the rows the portal judges take exceptions), a fixed few more.
+    assert counter.count <= 64 + 2 * batches, counter.count
     assert held < cutover.PAIR_SECONDS
     print(f"\nlarge pair: {rows} rows, {counter.count} statements, lock held {held:.2f}s")
     world.s.expire_all()

@@ -93,6 +93,7 @@ class SecurityFindingItem(BaseModel):
                     "sla_paused_days": 0,
                     "revocation_confirmed_at": None,
                     "secondary_source": False,
+                    "observed_by": ["sarif"],
                     "source_switched_at": None,
                 }
             ]
@@ -135,7 +136,10 @@ class SecurityFindingItem(BaseModel):
         )
     )
     pr_only: bool = Field(
-        description="No baseline run has seen it: it was only reported by other runs."
+        description=(
+            "No baseline run has seen it: it was only reported by other runs. For a "
+            "finding the portal's own scan judges, its baseline scans count."
+        )
     )
     assignee_user_id: uuid.UUID | None
     assignee_display_name: str | None
@@ -193,8 +197,17 @@ class SecurityFindingItem(BaseModel):
         description=(
             "An SCA or container finding from SARIF uploads while the portal's own scan "
             "is the check's baseline source. It gets no state from runs, and the list "
-            "leaves it out unless `include_secondary` is `true`."
+            "leaves it out unless `include_secondary` is `true`. Once the check's "
+            "verdicts moved to the findings layer, a finding the portal's own scan also "
+            "saw is the portal's and not secondary."
         )
+    )
+    observed_by: list[Literal["sarif", "portal"]] = Field(
+        default_factory=list,
+        description=(
+            "Which sources reported the finding: `sarif` (uploads), `portal` (the "
+            "portal's own scans, SCA and container only)."
+        ),
     )
     source_switched_at: datetime | None = Field(
         description=(
@@ -279,6 +292,22 @@ class FindingOccurrence(BaseModel):
     message: str | None = Field(description="The tool's message. Always null for a secret.")
 
 
+class FindingScanObservation(BaseModel):
+    """One portal scan that saw a package finding: the scan's own row for it."""
+
+    vulnerability_finding_id: uuid.UUID = Field(
+        description="The finding as that scan recorded it (the Vulnerabilities tab's row)."
+    )
+    scan_id: uuid.UUID
+    scan_kind: str = Field(description="`source`, `sbom` or `container`.")
+    scan_status: str
+    ref: str | None = Field(description="The branch or tag scanned, if any.")
+    scanned_at: datetime = Field(description="When the scan was created.")
+    completed_at: datetime | None
+    package: str = Field(description="The package and version that scan matched (purl).")
+    fixed_version: str | None
+
+
 class SecurityFindingDetail(SecurityFindingItem):
     """One finding with its history and its state in each verdict unit."""
 
@@ -307,6 +336,16 @@ class SecurityFindingDetail(SecurityFindingItem):
     units: list[FindingUnitState]
     occurrences: list[FindingOccurrence] = Field(description="Newest first, at most 50.")
     occurrence_total: int = Field(description="Kept runs that reported it, all of them.")
+    observations: list[FindingScanObservation] = Field(
+        default_factory=list,
+        description=(
+            "SCA and container: the portal's own scans that saw it, newest first, at most "
+            "50. Empty for the other checks and for a finding only uploads reported."
+        ),
+    )
+    observation_total: int = Field(
+        default=0, description="Kept portal scans that saw it, all of them."
+    )
 
 
 class FindingChangeItem(BaseModel):

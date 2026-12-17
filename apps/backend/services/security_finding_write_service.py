@@ -90,7 +90,10 @@ from services.sca_verdict import (
     write_held_verdicts,
 )
 from services.scan_service import normalize_ref
-from services.security_check_baseline_source import portal_observation_condition
+from services.security_check_baseline_source import (
+    portal_observation_condition,
+    row_secondary_condition,
+)
 from services.security_check_ingest_service import (
     _JUDGMENT_LOCK_SQL,
     _judgment_lock_params,
@@ -183,6 +186,32 @@ async def secondary_gates(
     gates = sorted(set(check_types))
     return await session.run_sync(
         lambda sync: {gate for gate in gates if is_secondary_source(sync, project_id, gate)}
+    )
+
+
+async def secondary_rows(
+    session: AsyncSession, project_id: uuid.UUID, finding_ids: Collection[uuid.UUID]
+) -> set[uuid.UUID]:
+    """The findings among ``finding_ids`` that belong to the secondary source,
+    by the row (unit 2b-11,
+    :func:`services.security_check_baseline_source.row_secondary_condition`):
+    on a gate whose uploads are secondary every upload's finding, and on a
+    pair the portal's own scan judges only a row no portal scan has seen. A
+    person changes neither their status nor their holds (unit 2a-10). One
+    statement, read under the judgment lock (a change of the source and a
+    cutover take it too)."""
+    if not finding_ids:
+        return set()
+    return set(
+        (
+            await session.execute(
+                select(F.id).where(
+                    F.id.in_(sorted(set(finding_ids))),
+                    F.project_id == project_id,
+                    row_secondary_condition(project_id),
+                )
+            )
+        ).scalars()
     )
 
 
@@ -602,7 +631,7 @@ async def transition_finding(
             raise FindingNotInProject()
         cut = await cut_over_gates(session, project_id, [locked.check_type])
         _assert_state(locked, expected_status, cut)
-        if await secondary_gates(session, project_id, [locked.check_type]):
+        if finding_id in await secondary_rows(session, project_id, [finding_id]):
             raise FindingSecondarySource(locked.check_type)
         # The policy read before the lock may be stale: a status given to two
         # people meanwhile becomes a request, as if it had been so all along.
@@ -860,7 +889,7 @@ async def bulk_transition(
             raise FindingApprovalRequired(target)
         rows = await _rows_for_update(session, project_id, ids)
         admin = _is_group_admin(access)
-        secondary = await secondary_gates(session, project_id, check_types)
+        secondary = await secondary_rows(session, project_id, list(rows))
         cut = await cut_over_gates(session, project_id, check_types)
         changing: list[SecurityFinding] = []
         for finding_id in ids:
@@ -872,7 +901,7 @@ async def bulk_transition(
                 admin=admin,
                 justification=justification,
                 revocation_confirmed=revocation_confirmed,
-                secondary=row is not None and row.check_type in secondary,
+                secondary=row is not None and row.id in secondary,
                 cut_over=cut,
             )
             results.append(outcome)
@@ -1178,6 +1207,7 @@ __all__ = [
     "current_status",
     "cut_over_gates",
     "secondary_gates",
+    "secondary_rows",
     "bulk_transition",
     "refresh_ticket",
     "transition_finding",

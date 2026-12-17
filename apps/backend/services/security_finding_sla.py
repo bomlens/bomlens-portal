@@ -25,7 +25,7 @@ Stage 2b-09b: this is the one deadline of a package finding whose pair is cut
 over and judged by the portal's own scan. Those rows are tracked here like an
 upload's, and only the rows an upload alone reported in such a pair stay the
 secondary source's
-(:func:`services.security_check_baseline_source.sla_secondary_condition`).
+(:func:`services.security_check_baseline_source.row_secondary_condition`).
 The SCA sweep hands the pair's alerts over at the cutover time
 (:func:`legacy_due`, :func:`kept_by_sca_sweep`).
 
@@ -41,7 +41,7 @@ nothing.
 
 No SLA, and no pause bookkeeping, for a finding outside the workflow
 (status NULL), for a finding the secondary source reported (R14,
-:func:`services.security_check_baseline_source.sla_secondary_condition`)
+:func:`services.security_check_baseline_source.row_secondary_condition`)
 and for an archived project's findings, which take no writes (2a-09).
 
 :func:`refresh_pair` is the one writer. It runs under the pair's judgment
@@ -97,7 +97,7 @@ from models.security_finding_vocab import (
 )
 from services.security_check_baseline_source import (
     portal_observation_condition,
-    sla_secondary_condition,
+    row_secondary_condition,
 )
 
 log = structlog.get_logger("services.security_finding_sla")
@@ -318,7 +318,7 @@ def refresh_pair(
     package = check_type in PACKAGE_CHECK_TYPES
     tracked = and_(
         F.status.is_not(None),
-        ~sla_secondary_condition(project_id, check_type),
+        ~row_secondary_condition(project_id, check_type),
         ~portal_observation_condition(project_id, check_type),
     )
     in_force_until = (

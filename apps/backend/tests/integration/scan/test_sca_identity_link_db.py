@@ -770,12 +770,56 @@ def test_the_portal_owns_the_row_of_a_pair_it_judges(
     _portal_log4j(world)
     owned = _shared(world)
     assert (owned.severity, owned.rule_id) == ("low", CVE)
+    portal_values = _descriptive(owned)
+    # Unit 2b-11: the package and advisory the list shows are the judging
+    # path's too. Values neither path writes show which one wrote last.
+    _set_descriptive(world, owned.id, SENTINEL)
     # The upload, now secondary for the row, records its observation only.
     second = _upload_grype(world.project.id)
     after = _shared(world)
     assert (after.severity, after.rule_id) == ("low", CVE)
+    assert _descriptive(after) == SENTINEL
     assert after.last_seen_run_id == second != run_id
     assert after.seen_run_count == 2
+    # The portal's next scan writes its own values back.
+    _portal_log4j(world)
+    assert _descriptive(_shared(world)) == portal_values
+
+
+#: Package and advisory values no path produces (unit 2b-11 ownership).
+SENTINEL = ("pkg:generic/sentinel@0", None, "SENTINEL-0")
+
+
+def _descriptive(row: SecurityFinding) -> tuple[str | None, str | None, str | None]:
+    return (row.package_purl, row.package_ref, row.vulnerability_ref)
+
+
+def _set_descriptive(
+    world: World, finding_id: uuid.UUID, values: tuple[str | None, str | None, str | None]
+) -> None:
+    world.s.execute(
+        update(SecurityFinding)
+        .where(SecurityFinding.id == finding_id)
+        .values(package_purl=values[0], package_ref=values[1], vulnerability_ref=values[2])
+    )
+    world.s.commit()
+
+
+def test_the_upload_owns_the_descriptive_columns_of_a_pair_it_judges(
+    world: World, storage: None, low_catalog_severity: None
+) -> None:
+    """Unit 2b-11: while the upload judges the pair, the portal seeing a
+    shared row leaves the package and advisory as the upload wrote them, and
+    the upload's next run writes them."""
+    _upload_grype(world.project.id)
+    _portal_log4j(world)
+    shared = _shared(world)
+    upload_values = _descriptive(shared)
+    _set_descriptive(world, shared.id, SENTINEL)
+    _portal_log4j(world)
+    assert _descriptive(_shared(world)) == SENTINEL
+    _upload_grype(world.project.id)
+    assert _descriptive(_shared(world)) == upload_values
 
 
 # ---------------------------------------------------------------------------

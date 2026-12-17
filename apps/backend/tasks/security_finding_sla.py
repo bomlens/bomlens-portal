@@ -83,7 +83,7 @@ from services.security_check_alerts import KIND, SLA_BREACH
 from services.security_check_baseline_source import (
     portal_judged_row_condition,
     portal_observation_condition,
-    sla_secondary_condition,
+    row_secondary_condition,
 )
 from services.security_finding_sla import (
     cutover_at,
@@ -165,7 +165,7 @@ def crossed_counts(
             open_condition(None),
             F.due_on.is_not(None),
             ~pause_in_force(today),
-            ~sla_secondary_condition(),
+            ~row_secondary_condition(),
             ~portal_observation_condition(),
             ~and_(handed_over, kept_by_sca_sweep(Organization.timezone)),
             reported_at >= start,
