@@ -38,6 +38,8 @@ export interface FindingsStub {
   busyOnce?: boolean;
   /** Finding ids a bulk change refuses with `invalid_transition`. */
   bulkRefuses?: string[];
+  /** Bodies of the status changes sent, oldest first (unit 2b-16). */
+  statusChanges?: Array<Record<string, unknown>>;
 }
 
 /**
@@ -194,13 +196,22 @@ export class ProjectDevSecOpsHarness extends PortalPage {
           const prOnly = search.get("pr_only") === "true";
           // `excepted`: whether an approved exception covers the finding today.
           const excepted = search.get("excepted");
+          // `source`: reported by any of these sources (`observed_by`).
+          const sources = search.getAll("source");
+          // `include_secondary`: the secondary source's findings are folded.
+          const secondary = search.get("include_secondary") === "true";
           return json(route, 200, {
             ...stub.page,
             items: stub.page.items.filter(
               (item) =>
                 item.pr_only === prOnly &&
+                (secondary || item.secondary_source !== true) &&
                 (excepted === null ||
-                  (item.active_exception_id != null) === (excepted === "true")),
+                  (item.active_exception_id != null) === (excepted === "true")) &&
+                (sources.length === 0 ||
+                  ((item.observed_by as string[] | undefined) ?? []).some((s) =>
+                    sources.includes(s),
+                  )),
             ),
           });
         }
@@ -213,6 +224,7 @@ export class ProjectDevSecOpsHarness extends PortalPage {
         if (request.method() === "PATCH" && tail.endsWith("/status")) {
           const id = tail.split("/")[1];
           const body = request.postDataJSON() as { status: string };
+          stub.statusChanges?.push({ id, ...body });
           if (busy) {
             busy = false;
             return route.fulfill({
@@ -615,6 +627,173 @@ export class ProjectDevSecOpsHarness extends PortalPage {
     });
     await expect(result).toHaveAttribute("data-failed", String(failed));
     await expect(result.getByTestId("findings-bulk-refused")).toHaveCount(failed);
+  }
+
+  // ───── SCA findings in the list (unit 2b-16) ───────────────────────────
+  /** The sources a row names, as its `data-source` (`sarif,portal`). */
+  async expectRowSources(findingId: string, sources: string[]): Promise<void> {
+    await expect(this.row(findingId)).toHaveAttribute("data-source", sources.join(","), {
+      timeout: TIMEOUT,
+    });
+  }
+
+  /** Keep the findings these sources reported; an empty list clears it. */
+  async filterSources(sources: string[]): Promise<void> {
+    await this.page.getByTestId("findings-filter-source").click();
+    for (const source of ["sarif", "portal"]) {
+      const option = this.page.locator(
+        `[data-testid="findings-filter-source-option"][data-value="${source}"]`,
+      );
+      const checked = (await option.getAttribute("aria-checked")) === "true";
+      if (checked !== sources.includes(source)) await option.click();
+    }
+    await this.page.keyboard.press("Escape");
+  }
+
+  async expectRowIds(ids: string[]): Promise<void> {
+    const rows = this.page.getByTestId("finding-row");
+    await expect(rows).toHaveCount(ids.length, { timeout: TIMEOUT });
+    const seen = await rows.evaluateAll((els) =>
+      els.map((el) => el.getAttribute("data-finding-id")),
+    );
+    expect([...seen].sort()).toEqual([...ids].sort());
+  }
+
+  /** Whether a row offers to expand: package findings of SCA and container only. */
+  async expectExpandable(findingId: string, expandable: boolean): Promise<void> {
+    await expect(this.row(findingId).getByTestId("finding-row-expand")).toHaveCount(
+      expandable ? 1 : 0,
+      { timeout: TIMEOUT },
+    );
+  }
+
+  /** Expand a package row and wait for its versions to load. */
+  async expandFinding(findingId: string): Promise<void> {
+    const toggle = this.row(findingId).getByTestId("finding-row-expand");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    const details = this.page.locator(`#${await toggle.getAttribute("aria-controls")}`);
+    await expect(details).toBeVisible({ timeout: TIMEOUT });
+    await expect(details.getByTestId("finding-package-link")).not.toHaveText("", {
+      timeout: TIMEOUT,
+    });
+  }
+
+  /** What the expanded row of `findingId` shows, as raw values. */
+  async packageDetails(findingId: string): Promise<{
+    cutOver: string | null;
+    installed: string;
+    fixed: string;
+    status: string | null;
+    verdict: string | null;
+    verdictDiffers: string | null;
+    dueSource: string | null;
+    overdue: string | null;
+    vulnerabilityHref: string | null;
+    secondary: boolean;
+  }> {
+    const toggle = this.row(findingId).getByTestId("finding-row-expand");
+    const details = this.page.locator(`#${await toggle.getAttribute("aria-controls")}`);
+    await expect(details).toBeVisible({ timeout: TIMEOUT });
+    const optional = async (testId: string, attribute: string) => {
+      const el = details.getByTestId(testId);
+      return (await el.count()) === 0 ? null : el.getAttribute(attribute);
+    };
+    const statusBadge = details
+      .getByTestId("finding-package-status")
+      .locator("[data-testid^='vulnerability-status-badge-']");
+    const deadline = details.getByTestId("finding-package-deadline").locator("[data-due-source]");
+    return {
+      cutOver: await details.getAttribute("data-verdict-cut-over"),
+      installed: (await details.getByTestId("finding-package-installed").innerText()).trim(),
+      fixed: (await details.getByTestId("finding-package-fixed").innerText()).trim(),
+      status: (await statusBadge.count()) === 0 ? null : await statusBadge.getAttribute("data-status"),
+      verdict: await optional("finding-package-verdict", "data-verdict"),
+      verdictDiffers: await optional("finding-package-verdict", "data-differs"),
+      dueSource: (await deadline.count()) === 0 ? null : await deadline.getAttribute("data-due-source"),
+      overdue: (await deadline.count()) === 0 ? null : await deadline.getAttribute("data-overdue"),
+      vulnerabilityHref: await optional("finding-package-open-vulnerability", "href"),
+      secondary: (await details.getByTestId("finding-package-secondary").count()) === 1,
+    };
+  }
+
+  /** Follow the expanded row's link to the Vulnerabilities tab drawer. */
+  async openVulnerabilityFromRow(findingId: string): Promise<void> {
+    const toggle = this.row(findingId).getByTestId("finding-row-expand");
+    const details = this.page.locator(`#${await toggle.getAttribute("aria-controls")}`);
+    await details.getByTestId("finding-package-open-vulnerability").click();
+    await expect(this.page).toHaveURL(/tab=vulnerabilities/);
+    await expect(this.page.getByTestId("vulnerability-drawer")).toBeVisible({
+      timeout: TIMEOUT,
+    });
+  }
+
+  /**
+   * Open the findings view of the project the page shows and check what the
+   * user guide promises of it: a source filter with both sources, and a
+   * source on every row (docs-uat, unit 2b-16).
+   */
+  async expectSourceShownOnOpenProject(): Promise<void> {
+    const url = new URL(this.page.url());
+    const match = /\/projects\/([^/?]+)/.exec(url.pathname);
+    expect(match, url.pathname).not.toBeNull();
+    await this.openFindings(match![1]);
+    await this.expectFindingsLoaded();
+    await this.page.getByTestId("findings-filter-source").click();
+    await expect(this.page.getByTestId("findings-filter-source-option")).toHaveCount(2);
+    await this.page.keyboard.press("Escape");
+    const rows = this.page.getByTestId("finding-row");
+    for (const source of await rows.evaluateAll((els) =>
+      els.map((el) => el.getAttribute("data-source")),
+    )) {
+      expect(source ?? "").toMatch(/^(sarif|portal|sarif,portal)$/);
+    }
+  }
+
+  /** The notice for package checks whose portal findings are not listed yet. */
+  async expectPortalFindingsElsewhere(checks: CheckKey[]): Promise<void> {
+    const notice = this.page.getByTestId("findings-portal-elsewhere");
+    if (checks.length === 0) {
+      await expect(this.page.getByTestId("findings-table")).toBeVisible({ timeout: TIMEOUT });
+      await expect(notice).toHaveCount(0);
+      return;
+    }
+    await expect(notice).toHaveAttribute("data-checks", checks.join(","), { timeout: TIMEOUT });
+  }
+
+  /** The project API says where each package check's verdicts live. */
+  async stubVerdictCutover(
+    projectId: string,
+    entries: Array<{ check_type: "sca" | "container"; state: string }>,
+  ): Promise<void> {
+    await this.page.route(new RegExp(`/v1/projects/${projectId}$`), (route) => {
+      if (route.request().method() !== "GET") return route.continue();
+      return patchJson<Record<string, unknown>>(route, (body) => ({
+        ...body,
+        verdict_cutover: entries.map((entry) => ({ ...entry, needs_default_branch: false })),
+      }));
+    });
+  }
+
+  /** The id of a real vulnerability finding of the project's latest scan. */
+  async apiFirstVulnerabilityFindingId(
+    email: string,
+    password: string,
+    projectId: string,
+  ): Promise<string> {
+    const login = await this.page.request.post(`${BACKEND_URL}/auth/login`, {
+      data: { email, password },
+    });
+    expect(login.ok(), await login.text()).toBe(true);
+    const { access_token: token } = (await login.json()) as { access_token: string };
+    const response = await this.page.request.get(
+      `${BACKEND_URL}/v1/projects/${projectId}/vulnerabilities`,
+      { headers: { Authorization: `Bearer ${token}` } },
+    );
+    expect(response.ok(), await response.text()).toBe(true);
+    const { items } = (await response.json()) as { items: Array<{ id: string }> };
+    expect(items.length).toBeGreaterThan(0);
+    return items[0].id;
   }
 
   async openEvidenceView(): Promise<void> {

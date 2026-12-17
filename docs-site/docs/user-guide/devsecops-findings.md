@@ -5,6 +5,7 @@ description: List a project's security check findings, open one in a drawer, cha
 
 # DevSecOps findings
 
+<!-- docs-uat: id=devsecops-findings-login kind=ui harness=login(dev@demo.trustedoss.dev,DemoTest2026!) tier=nightly -->
 The **Findings** view of a project's **DevSecOps** tab lists what the security
 checks found. A finding is one problem, identified by its check and its
 fingerprint, however many runs reported it. The view reads the
@@ -22,13 +23,16 @@ every upload.
 ## The list {#list}
 
 The list holds the findings that a baseline run has reported. Each row shows
-the severity, the rule, the check, the location, the status, the assignee and
-when the finding was last seen. Severity and status are written out next to
-their colour.
+the severity, the rule, the check, the source, the location, the status, the
+assignee and when the finding was last seen. Severity and status are written
+out next to their colour. The source says who reported the finding: **Upload**
+for a SARIF upload, **Portal scan** for the portal's own SCA and container
+scans, or both.
 
-The filters above the list narrow it by check, status, severity, assignee
-(anyone, you, or nobody) and exception (covered by one or not), and sort it by
-severity, last seen or first seen. A finding an approved
+<!-- docs-uat: id=devsecops-findings-source kind=ui harness=devsecopsFindingsSource(portal-web) tier=nightly -->
+The filters above the list narrow it by check, status, severity, source,
+assignee (anyone, you, or nobody) and exception (covered by one or not), and
+sort it by severity, last seen or first seen. A finding an approved
 [exception](#exceptions) covers today is marked **Excepted** next to its
 status.
 The list loads more rows as you scroll.
@@ -53,8 +57,42 @@ uploads, and one of them is the
 [baseline source](../admin-guide/security-check-uploads.md#baseline-source).
 While the portal's own scan is the baseline, the uploaded findings of that
 check are folded away. A banner above the list says how many and offers to show
-them. Their status is not changed here; the portal's own findings are on the
-Vulnerabilities tab.
+them. Their status is not changed here. Where the portal's own findings are is
+described in [SCA and container findings](#sca).
+
+## SCA and container findings {#sca}
+
+Once a project's vulnerability verdicts of the SCA or container check have
+moved to the findings layer, the list shows the portal's own findings of that
+check: one per package and vulnerability, with **Portal scan** as the source.
+Until then they are on the project's Vulnerabilities tab, and a notice above
+the list says so for each check and links to the tab. An administrator sees
+where each project stands on the
+[health page](../admin-guide/disk-and-health.md).
+
+A finding of these checks has an arrow before its rule. Select it to expand
+the row, and again to fold it. The expanded row shows:
+
+- The package, the vulnerability, the version the newest portal scan found and
+  the version that fixes it. A finding only an upload reported has no portal
+  scan, so the versions say so.
+- **Status from the scans** and **Person's verdict**. The status follows the
+  default branch: it is resolved when the finding is gone and reopened when it
+  comes back. The verdict is what a person decided, and it stays when the
+  status moves. When the two differ, the row also shows a person icon next to
+  the status. Before the check's verdicts move there is one **Status**, as on
+  the other checks.
+- When it was resolved and how often it came back.
+- The deadline, with **Set by a person** when a day committed on the
+  Vulnerabilities tab is the earlier one, and **Overdue** once it has passed.
+- A link that opens the finding's row in the Vulnerabilities tab drawer.
+
+A folded upload finding of the secondary source shows its package only, with
+no status, verdict or deadline.
+
+On a check whose verdicts moved, a status change in the drawer sets the
+person's verdict. The buttons offer the moves from the verdict, not from the
+status from the scans, and the drawer shows the verdict above them.
 
 ## One finding {#drawer}
 

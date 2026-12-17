@@ -74,6 +74,7 @@ API는 다음 중 처음 해당하는 것으로 응답합니다. 인증(401), �
 | `check_type` | `secret_detection`, `sast`, `sca`, `container`, `iac`, `dast` | 이 검사의 결과 |
 | `status` | `new`, `analyzing`, `exploitable`, `not_affected`, `false_positive`, `suppressed`, `fixed`, `none` | 이 상태의 결과. `none`은 관리 흐름 밖의 결과(상태 null)입니다 |
 | `severity` | `critical`, `high`, `medium`, `low`, `info`, `unknown` | 이 심각도의 결과 |
+| `source` | `sarif`, `portal` | 이 출처가 보고한 결과(`observed_by`). `sarif`는 업로드, `portal`은 포털 자체 스캔입니다 |
 | `assignee` | `me`, `none` 또는 사용자 id | 나에게, 아무에게도, 또는 그 사용자에게 배정된 결과 |
 | `fingerprint_basis` | `tool`, `resource`, `line`, `package` | 지문을 이것으로 계산한 결과 |
 | `pr_only` | `true`, `false` | `true`이면 근거 실행이 한 번도 보지 않은 결과(포털의 결과는 기본 브랜치 스캔이 한 번도 보지 않은 결과) |
@@ -89,7 +90,7 @@ API는 다음 중 처음 해당하는 것으로 응답합니다. 인증(401), �
 | `cursor` | 직전 페이지의 `next_cursor` | 다음 페이지 |
 
 API 스키마에서 반복 가능으로 표시된 매개변수(`check_type`, `status`, `severity`,
-`fingerprint_basis`, `hold_reason`)는 `?status=new&status=analyzing`처럼 값을 여러
+`source`, `fingerprint_basis`, `hold_reason`)는 `?status=new&status=analyzing`처럼 값을 여러
 개 받습니다. 결과는 지정한 매개변수를 모두 만족해야 목록에 남습니다.
 
 `severity`는 가장 심각한 결과부터, 심각도가 같으면 가장 최근에 보인 결과부터
@@ -173,6 +174,19 @@ SARIF 결과는 보조 출처입니다. 실행이 상태를 붙이지 않고, �
 보고한 결과만 보조 출처입니다. 판정을 옮기기 전이거나 SARIF 업로드가 기준인 동안에는
 목록에 포털의 결과가 나오지 않습니다.
 
+<!-- docs-uat: id=security-findings-source-422 kind=api auth=admin url=/v1/projects/00000000-0000-0000-0000-000000000000/findings?source=ci expect=status:422 tier=nightly -->
+- `source` 필터는 그 출처가 보고한 결과만 남깁니다. `source=ci`처럼 `sarif`나
+  `portal`이 아닌 값은 422입니다.
+
+판정을 옮긴 검사에서는 `verdict_cut_over`가 `true`이고 결과에 상태가 두 가지
+있습니다. `status`는 생명주기입니다. 기준 스캔이 더 이상 보고하지 않으면 해결되고,
+다시 나타나면 다시 열립니다. `verdict_status`는 사람이 내린 판정이고, 아무도 판정하지
+않았으면 `new`입니다. 상태 변경은 이 값에서 시작하므로 `expected_status`에도 이 값을
+적습니다. 그 밖의 결과에서는 `verdict_cut_over`가 `false`, `verdict_status`가
+null이고 `status` 하나만 있습니다. `due_source`는 `due_on`이 어느 기한인지 알려
+줍니다. 취약점 탭에서 사람이 정한 날짜가 정책 기한보다 늦지 않으면 `manual`, 아니면
+`sla`입니다.
+
 `baseline_sources`는 두 검사를 항상 `sca`, `container` 순서로 보여 줍니다. 지금
 적용되는 출처(`baseline_source`), Team Admin이 고정한 출처(`configured_source`,
 기본 규칙이면 null), 다른 필터와 관계없이 접어 둔 결과 수(`secondary_total`)를
@@ -203,8 +217,8 @@ SLA는 그때부터 셉니다.
   출처이고, 다른 검사에서는 null입니다. `secondary_source`와 함께 보면 결과가 두
   출처 중 어디에 속하는지 알 수 있습니다.
 - `observations`: `sca`와 `container`에서 결과를 보고한 포털 자체 스캔. 최신순으로
-  최대 50개이고, 스캔과 그 종류·상태·ref, 일치한 패키지 버전(`package`), 수정된
-  버전을 담습니다. `observation_total`은 전체 수입니다. 항목마다 취약점 탭의 해당
+  최대 50개이고, 스캔과 그 종류·상태·ref, 일치한 패키지 버전(`package`, 버전만은
+  `installed_version`), 수정된 버전을 담습니다. `observation_total`은 전체 수입니다. 항목마다 취약점 탭의 해당
   스캔 행(`vulnerability_finding_id`)을 가리킵니다. 다른 검사이거나 SARIF 업로드만
   보고한 결과에서는 비어 있습니다.
 

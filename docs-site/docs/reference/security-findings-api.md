@@ -77,6 +77,7 @@ cursor of the next page.
 | `check_type` | `secret_detection`, `sast`, `sca`, `container`, `iac`, `dast` | Findings of these checks |
 | `status` | `new`, `analyzing`, `exploitable`, `not_affected`, `false_positive`, `suppressed`, `fixed`, `none` | Findings in these statuses. `none` is a finding outside the workflow (status null) |
 | `severity` | `critical`, `high`, `medium`, `low`, `info`, `unknown` | Findings of these severities |
+| `source` | `sarif`, `portal` | Findings these sources reported (`observed_by`): `sarif` for uploads, `portal` for the portal's own scans |
 | `assignee` | `me`, `none` or a user id | Findings assigned to you, to nobody, or to that user |
 | `fingerprint_basis` | `tool`, `resource`, `line`, `package` | Findings whose fingerprint was computed from this |
 | `pr_only` | `true`, `false` | `true`: findings no baseline run has seen (for the portal's own findings, no default branch scan) |
@@ -92,7 +93,7 @@ cursor of the next page.
 | `cursor` | The `next_cursor` of the previous page | The next page |
 
 Parameters marked repeatable in the API schema (`check_type`, `status`,
-`severity`, `fingerprint_basis`, `hold_reason`) take several values, for
+`severity`, `source`, `fingerprint_basis`, `hold_reason`) take several values, for
 example `?status=new&status=analyzing`. A finding has to match every parameter
 you give.
 
@@ -188,6 +189,19 @@ scan also reported is the portal's finding, and only the ones SARIF alone
 reported are secondary. Before the move, or while SARIF uploads are the
 baseline, the list does not show the portal's findings at all.
 
+<!-- docs-uat: id=security-findings-source-422 kind=api auth=admin url=/v1/projects/00000000-0000-0000-0000-000000000000/findings?source=ci expect=status:422 tier=nightly -->
+- The `source` filter keeps the findings a source reported; a value other
+  than `sarif` or `portal`, such as `source=ci`, gets 422.
+
+On a check whose verdicts moved, `verdict_cut_over` is `true` and a finding
+carries two states. `status` is its lifecycle: resolved when the baseline no
+longer reports it, reopened when it comes back. `verdict_status` is the
+verdict a person gave, `new` when nobody has, and a status change starts from
+it, so `expected_status` names it. Elsewhere `verdict_cut_over` is `false`,
+`verdict_status` is null and `status` is the only state. `due_source` says
+which deadline `due_on` is: `manual` when the day a person committed to on the
+Vulnerabilities tab is not later than the policy's, `sla` otherwise.
+
 `baseline_sources` lists both checks, always in the order `sca`, `container`:
 the source in effect (`baseline_source`), the one a Team Admin pinned
 (`configured_source`, null for the default rule), and `secondary_total`, the
@@ -222,7 +236,8 @@ See [Baseline upload keys](../admin-guide/security-check-uploads.md#baseline-key
   which of the two sources the finding belongs to.
 - `observations`: for `sca` and `container`, the portal's own scans that
   reported the finding, newest first, at most 50: the scan, its kind, status
-  and ref, the package version it matched (`package`) and the fixed version.
+  and ref, the package version it matched (`package`, and the version alone
+  as `installed_version`) and the fixed version.
   `observation_total` counts all of them. Each one links to the scan's row on
   the Vulnerabilities tab (`vulnerability_finding_id`). Empty for the other
   checks and for a finding only SARIF uploads reported.
