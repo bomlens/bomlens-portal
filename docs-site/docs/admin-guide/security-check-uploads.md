@@ -334,6 +334,20 @@ the next run. One without a scan of the default branch, or any project while
 The script `python -m scripts.sca_verdict_cutover` does the same at once,
 whatever the setting says.
 
+Each project and check has 60 seconds; one that takes longer is rolled back
+and tried again at the next run (`pairs_time_budget` in the run's result).
+After four runs in a row that rolled the same one back, the run logs
+`sca_verdict_cutover.time_budget_repeated` at ERROR and is recorded as
+failed, and the admin status lists it under `time_budget_pairs`
+(`bomlens_portal_sca_verdict_time_budget_pairs{repeated="true"}`). Such a
+project and check is too large for the beat; move it with the script and no
+time limit. Its scans wait for the move and save afterwards:
+
+<!-- docs-uat: id=sca-verdict-cutover-one-pair kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
+```bash
+docker-compose exec backend python -m scripts.sca_verdict_cutover --project <project-id> --pair-seconds 0
+```
+
 Once a project and check is moved, the database refuses any write of those
 columns on its scan findings (the trigger
 `trg_vulnerability_findings_cutover_verdict_write`), because the finding

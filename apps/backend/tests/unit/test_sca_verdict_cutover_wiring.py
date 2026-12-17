@@ -204,6 +204,15 @@ def test_the_admin_guide_says_what_the_beat_does(guide: Path) -> None:
         assert "기본값은\n꺼짐" in section or "기본값은 꺼짐" in section
     assert minutes == [7, 22, 37, 52]
     assert "03:25 UTC" in section
+    from services.sca_verdict_cutover import PAIR_SECONDS
+    from services.sca_verdict_cutover_budget import STREAK_LIMIT
+
+    assert (PAIR_SECONDS, STREAK_LIMIT) == (60.0, 4)
+    if guide == GUIDE_EN:
+        assert "60 seconds" in section and "four runs in a row" in section
+    else:
+        assert "60초" in section and "네 번 연속" in section
+    assert "--pair-seconds 0" in section and "time_budget_pairs" in section
     assert FLAG in section and "env.scaVerdictCutover" in section
     assert 'outcome="skipped"' in section
 
@@ -216,9 +225,23 @@ def test_the_admin_guide_says_what_the_beat_does(guide: Path) -> None:
 class _Summary:
     def __init__(self, failed: int = 0) -> None:
         self.pairs_failed = failed
+        self.pairs: list[Any] = []
 
     def as_dict(self) -> dict[str, Any]:
         return {"pairs_cut_over": 1, "pairs_failed": self.pairs_failed}
+
+
+@pytest.fixture(autouse=True)
+def _no_streaks(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """The streak store, kept here instead of Redis."""
+    seen: list[Any] = []
+
+    def record(pairs: Any) -> dict[Any, int]:
+        seen.append(pairs)
+        return {}
+
+    monkeypatch.setattr(cutover_task, "record_pass", record)
+    return seen
 
 
 def test_flag_off_skips_without_a_pass(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -243,7 +266,7 @@ def test_flag_on_runs_one_bounded_pass_as_the_beat(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(cutover_task, "run_cutover", fake)
     monkeypatch.setenv(FLAG, "true")
     result = cutover_task.sca_verdict_cutover_task.run()
-    assert result == {"pairs_cut_over": 1, "pairs_failed": 0}
+    assert result == {"pairs_cut_over": 1, "pairs_failed": 0, "pairs_time_budget_repeated": 0}
     assert calls == [
         {
             "budget_seconds": cutover_task.BUDGET_SECONDS,
@@ -258,6 +281,42 @@ def test_a_failed_pair_fails_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(FLAG, "true")
     with pytest.raises(RuntimeError, match="failed for 2 pairs"):
         cutover_task.sca_verdict_cutover_task.run()
+
+
+def test_a_pair_at_the_streak_limit_fails_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    from services.sca_verdict_cutover_budget import STREAK_LIMIT
+
+    pair = (uuid.uuid4(), "sca")
+    monkeypatch.setattr(cutover_task, "run_cutover", lambda **kw: _Summary())
+    monkeypatch.setenv(FLAG, "true")
+    monkeypatch.setattr(cutover_task, "record_pass", lambda pairs: {pair: STREAK_LIMIT - 1})
+    assert cutover_task.sca_verdict_cutover_task.run()["pairs_time_budget_repeated"] == 0
+    monkeypatch.setattr(cutover_task, "record_pass", lambda pairs: {pair: STREAK_LIMIT})
+    with pytest.raises(RuntimeError, match="1 pairs ran out .* 4 or more passes"):
+        cutover_task.sca_verdict_cutover_task.run()
+
+
+def test_an_unreadable_streak_store_does_not_fail_the_pass(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def down(pairs: Any) -> dict[Any, int]:
+        raise ConnectionError("redis down")
+
+    monkeypatch.setattr(cutover_task, "run_cutover", lambda **kw: _Summary())
+    monkeypatch.setattr(cutover_task, "record_pass", down)
+    monkeypatch.setenv(FLAG, "true")
+    assert cutover_task.sca_verdict_cutover_task.run()["pairs_time_budget_repeated"] == 0
+
+
+def test_the_summary_always_counts_time_budget_skips() -> None:
+    from services.sca_verdict_cutover import CutoverSummary, PairCutover
+
+    summary = CutoverSummary()
+    assert summary.as_dict()["pairs_time_budget"] == 0
+    pid = uuid.uuid4()
+    summary.add(PairCutover(pid, "sca", outcome="skipped", reason="time_budget"))
+    summary.add(PairCutover(pid, "container", outcome="skipped", reason="no_baseline_scan"))
+    assert summary.as_dict()["pairs_time_budget"] == 1
 
 
 def test_the_pass_budget_leaves_room_for_the_last_pair_within_the_quarter_hour() -> None:
@@ -326,6 +385,8 @@ def test_a_defect_tells_every_super_admin_once(monkeypatch: pytest.MonkeyPatch) 
     assert [kwargs["user_id"] for _, kwargs in sent] == [str(a) for a in admins]
     for args, kwargs in sent:
         assert args[0] == "security_check" and args[2] == [] and args[3] == []
+        # The ticket webhook guide tells adapters to deduplicate on it.
+        assert args[1]["checked_at"] == report.checked_at.isoformat()
         assert kwargs["in_app_message_key"] == "sca_verdict_consistency_defects"
         assert kwargs["in_app_params"] == {"defect_count": 5, "pair_count": 2}
         assert kwargs["in_app_link"] == "/admin/health"
@@ -432,7 +493,8 @@ def test_0114_follows_0113_and_names_the_trigger_the_function_raises(
 
 def test_0114_compares_the_columns_0110_compares(m0110: ModuleType, m0114: ModuleType) -> None:
     """The same columns unchanged (the users apart), the same insert branch,
-    the same refusal; only the user deletion case is new."""
+    the same refusal; new are the user deletion case and the old scan's pair
+    on an update."""
     old, new = m0110._CUTOVER_WRITE_BAN_FUNCTION, m0114._CUTOVER_WRITE_BAN_FUNCTION
     compared = re.compile(r"NEW\.(\w+) IS NOT DISTINCT FROM OLD\.(\w+)")
     assert {a for a, _ in compared.findall(new)} == {a for a, _ in compared.findall(old)}
@@ -440,11 +502,18 @@ def test_0114_compares_the_columns_0110_compares(m0110: ModuleType, m0114: Modul
         *m0110._MOVED_SNAPSHOT_COLUMNS,
         "scan_id",
     }
-    assert new.split("ELSIF", 1)[1] == old.split("ELSIF", 1)[1]
-    assert (
-        new.replace("CREATE OR REPLACE FUNCTION", "CREATE FUNCTION").split("BEGIN", 1)[0]
-        == old.split("BEGIN", 1)[0]
-    )
+
+    def insert_branch(body: str) -> str:
+        return body.split("ELSIF", 1)[1].split("END IF;", 1)[0]
+
+    def refusal(body: str) -> str:
+        return body.split("RAISE EXCEPTION", 1)[1]
+
+    assert insert_branch(new) == insert_branch(old)
+    assert refusal(new) == refusal(old)
+    assert "WHERE s.id = NEW.scan_id\n" in old
+    assert "WHERE s.id IN (NEW.scan_id, old_scan)\n" in new
+    assert "old_scan := OLD.scan_id;" in new.split("IF TG_OP = 'UPDATE' THEN", 1)[1][:40]
     users_case = new.split("ON DELETE SET NULL", 1)[1].split("END IF;", 1)[0]
     for column in m0114._USER_COLUMNS:
         assert f"NEW.{column} IS NULL" in users_case
@@ -464,3 +533,38 @@ def test_0114_attaches_in_its_transaction_with_a_lock_timeout(m0114: ModuleType)
     assert "autocommit_block" not in source
     with pytest.raises(NotImplementedError):
         m0114.downgrade()
+
+
+# ---------------------------------------------------------------------------
+# The script's time budget
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [([], 60.0), (["--pair-seconds", "0"], float("inf")), (["--pair-seconds", "300"], 300.0)],
+)
+def test_the_script_takes_a_pair_budget(
+    monkeypatch: pytest.MonkeyPatch, argv: list[str], expected: float
+) -> None:
+    from scripts import sca_verdict_cutover as script
+    from services.sca_verdict_cutover import CutoverSummary
+
+    calls: list[dict[str, Any]] = []
+
+    def run(**kwargs: Any) -> CutoverSummary:
+        calls.append(kwargs)
+        return CutoverSummary()
+
+    monkeypatch.setattr(script, "run_cutover", run)
+    monkeypatch.setattr(script, "_print_left", lambda project_ids: 0)
+    assert script.main(["--project", str(uuid.uuid4()), *argv]) == 0
+    assert calls[0]["pair_seconds"] == expected
+
+
+def test_the_script_refuses_a_negative_budget() -> None:
+    from scripts import sca_verdict_cutover as script
+
+    with pytest.raises(SystemExit) as exit_info:
+        script.main(["--pair-seconds", "-1"])
+    assert exit_info.value.code == 2

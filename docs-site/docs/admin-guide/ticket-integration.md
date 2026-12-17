@@ -41,6 +41,15 @@ Most deployments name a few kinds. A finished scan is worth a line in a chat
 channel and is usually not worth a ticket anybody will close; a new critical
 CVE or a component waiting on review usually is.
 
+An event is posted once per notification, and some notifications go to
+several people. The daily consistency check of the vulnerability verdicts
+(`security_check` kind, see
+[Moving the vulnerability verdicts](./security-check-uploads.md#sca-verdict-cutover))
+notifies each active super admin on every day it finds a defect, so with
+`security_check` in `TICKET_WEBHOOK_EVENTS` (or the list empty) your tracker
+receives that event once per super admin each such day. Deduplicate on
+`context.checked_at` in your adapter if you want one ticket.
+
 ## The payload
 
 ```json

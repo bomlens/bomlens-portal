@@ -326,6 +326,19 @@ kubectl exec deploy/<release>-backend -- python -m scripts.sca_identity_backfill
 `bomlens_portal_sca_verdict_pairs`에서 볼 수 있습니다. 스크립트
 `python -m scripts.sca_verdict_cutover`는 이 설정과 상관없이 같은 일을 바로 합니다.
 
+프로젝트와 검사마다 60초가 주어지고, 그보다 오래 걸리면 되돌린 뒤 다음 실행에서 다시
+시도합니다(실행 결과의 `pairs_time_budget`). 같은 프로젝트와 검사를 네 번 연속
+되돌리면 그 실행은 `sca_verdict_cutover.time_budget_repeated`를 ERROR로 남기고 실패로
+기록되며, 관리자 상태의 `time_budget_pairs`에 나옵니다
+(`bomlens_portal_sca_verdict_time_budget_pairs{repeated="true"}`). 이런 프로젝트와
+검사는 beat로 옮기기에 너무 크므로 시간 제한 없이 스크립트로 옮기십시오. 그 스캔들은
+옮기기가 끝날 때까지 기다렸다가 저장합니다.
+
+<!-- docs-uat: id=sca-verdict-cutover-one-pair kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
+```bash
+docker-compose exec backend python -m scripts.sca_verdict_cutover --project <project-id> --pair-seconds 0
+```
+
 프로젝트와 검사를 옮긴 뒤에는 그 스캔 결과의 해당 열을 쓰는 일을 데이터베이스가
 거부합니다(트리거 `trg_vulnerability_findings_cutover_verdict_write`). 이제 그 값은
 결과가 가지고 있기 때문입니다. 옮기는 동안 결과를 저장하는 스캔은 기다리거나 다시

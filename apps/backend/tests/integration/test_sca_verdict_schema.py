@@ -787,6 +787,41 @@ def test_the_write_ban_refuses_a_moved_column_of_a_cut_over_pair(
     _violates(world, BAN, write)
 
 
+def test_the_write_ban_follows_a_row_out_of_a_cut_over_pair(world: World) -> None:
+    """An update is checked against the pair of the scan the row leaves too:
+    moving a row out of a cut-over pair while changing a moved column is
+    refused, the same move between pairs not cut over is not."""
+    source = world.scan()
+    # One active scan per project and ref: the first one is finished.
+    world.s.execute(sa.text("UPDATE scans SET status = 'succeeded' WHERE id = :s"), {"s": source})
+    container = world.scan("container")
+    leaving = world.snapshot(source)
+    staying = world.snapshot(source)
+    world.state("sca")
+    world.state("container")
+    vf = VulnerabilityFinding.__table__
+    world.s.execute(
+        sa.update(vf).where(vf.c.id == staying).values(scan_id=container, status="exploitable")
+    )
+    world.s.flush()
+    world.s.execute(
+        sa.text(
+            "UPDATE security_check_judgment_states SET sca_verdict_cutover_at = now() "
+            "WHERE project_id = :p AND check_type = 'sca'"
+        ),
+        {"p": world.project.id},
+    )
+    _violates(
+        world,
+        BAN,
+        lambda: world.s.execute(
+            sa.update(vf)
+            .where(vf.c.id == leaving)
+            .values(scan_id=container, status="exploitable")
+        ),
+    )
+
+
 def _person(world: World) -> uuid.UUID:
     return world._one(  # type: ignore[no-any-return]
         "INSERT INTO users (email, hashed_password, full_name) "

@@ -20,7 +20,9 @@ cut-over pair:
   (``statement_timeout``).
 
 The beat: the task moves nothing with the flag off, cuts the pair over as
-``beat`` with it on, and a second run changes nothing.
+``beat`` with it on, and a second run changes nothing. A pair rolled back for
+time four passes in a row fails the run, shows in the admin status and the
+metric, and its streak ends when a pass moves it.
 
 Scans are saved through the real persist path with recorded Trivy reports
 (hardening rule 3), on the first resolution suite's world.
@@ -255,6 +257,32 @@ def test_a_save_that_read_its_pair_as_not_cut_over_is_refused_and_saved_again(
     assert unlinked == 0
 
 
+def test_a_moved_column_write_on_a_pair_read_as_cut_over_fails_fast(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A save that read its pair as cut over writes no moved column; if one
+    is written anyway (a defect), the refusal is raised as it is, not as a
+    busy lock that would be retried for hours."""
+    report = load(NPM)
+    scan_id = world.run("source", report)
+    assert _cut(world).outcome == "cut_over"
+    real = FindingReconciler._link_identities
+    reads: list[bool] = []
+
+    def defect(self: FindingReconciler, *, keep_stale: bool) -> None:
+        reads.append(self.cut_over)
+        next(iter(self._existing.values())).status = "exploitable"
+        real(self, keep_stale=keep_stale)
+
+    monkeypatch.setattr(FindingReconciler, "_link_identities", defect)
+    with pytest.raises(sa.exc.IntegrityError) as excinfo:
+        persist_trivy_findings(world.s, scan_uuid=scan_id, trivy_report=report)
+    world.s.rollback()
+    assert reads == [True]
+    assert is_cutover_write_refused(excinfo.value)
+    assert not isinstance(excinfo.value, ScanIdentityLinkBusy)
+
+
 @pytest.mark.parametrize("save", ["new_scan", "rematch_moving_first_detection"])
 def test_a_deferred_save_that_meets_the_ban_is_refused_inside_the_save(
     world: World, monkeypatch: pytest.MonkeyPatch, save: str
@@ -452,3 +480,145 @@ def test_the_beat_cuts_over_once_with_the_flag_on(
     second = world.run("source", report)
     assert all(row == DEFAULTS for row in _moved(world, second))
     assert world.s.get(Scan, second) is not None
+
+
+# ---------------------------------------------------------------------------
+# Pairs that keep running out of time
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def streak_key() -> Iterator[None]:
+    import redis
+
+    from core.config import redis_url
+    from services import sca_verdict_cutover_budget as budget
+
+    yield
+    client = redis.Redis.from_url(redis_url())
+    client.delete(budget.REDIS_KEY)
+    client.close()
+
+
+def test_a_pair_out_of_time_four_passes_in_a_row_fails_the_run(
+    world: World, monkeypatch: pytest.MonkeyPatch, streak_key: None
+) -> None:
+    from services import sca_verdict_cutover_budget as budget
+    from tasks import sca_verdict_cutover as task_mod
+
+    world.run("source", load(NPM))
+    real_link = cutover._link_unlinked
+
+    def slow(session: Session, *args: Any) -> None:
+        session.execute(sa.text("SELECT pg_sleep(1)"))
+        real_link(session, *args)
+
+    monkeypatch.setattr(cutover, "_link_unlinked", slow)
+    real = cutover.run_cutover
+    seconds = {"pair": 0.3}
+    monkeypatch.setattr(
+        task_mod,
+        "run_cutover",
+        lambda **kw: real(project_ids=[world.project.id], pair_seconds=seconds["pair"], **kw),
+    )
+    monkeypatch.setenv("SCA_VERDICT_CUTOVER_ENABLED", "true")
+    pair = (world.project.id, "sca")
+
+    for passes in range(1, budget.STREAK_LIMIT):
+        result = task_mod.sca_verdict_cutover_task.run()
+        assert (result["pairs_time_budget"], result["pairs_time_budget_repeated"]) == (1, 0)
+        assert (budget.load_streaks() or {}).get(pair) == passes
+    with pytest.raises(RuntimeError, match="--pair-seconds 0"):
+        task_mod.sca_verdict_cutover_task.run()
+    assert (budget.load_streaks() or {}).get(pair) == budget.STREAK_LIMIT
+    assert _cutover_at(world) is None
+
+    # A pass that moves the pair ends its streak.
+    seconds["pair"] = 60.0
+    result = task_mod.sca_verdict_cutover_task.run()
+    assert result["pairs_cut_over"] == 1 and result["pairs_time_budget"] == 0
+    assert pair not in (budget.load_streaks() or {})
+
+
+def test_what_ends_a_streak_and_what_leaves_it(streak_key: None) -> None:
+    import uuid
+
+    from services import sca_verdict_cutover_budget as budget
+
+    ids = {name: uuid.uuid4() for name in ("out", "moved", "already", "other", "busy", "failed")}
+
+    def outcome(name: str, kind: str, reason: str | None = None) -> cutover.PairCutover:
+        return cutover.PairCutover(ids[name], "sca", outcome=kind, reason=reason)  # type: ignore[arg-type]
+
+    every = [outcome(n, "skipped", "time_budget") for n in ids]
+    assert budget.record_pass(every) == {(i, "sca"): 1 for i in ids.values()}
+    counts = budget.record_pass(
+        [
+            outcome("out", "skipped", "time_budget"),
+            outcome("moved", "cut_over"),
+            outcome("already", "already"),
+            outcome("other", "skipped", "no_baseline_scan"),
+            outcome("busy", "busy"),
+            outcome("failed", "failed"),
+        ]
+    )
+    assert counts == {(ids["out"], "sca"): 2}
+    assert budget.load_streaks() == {
+        (ids["out"], "sca"): 2,
+        (ids["busy"], "sca"): 1,
+        (ids["failed"], "sca"): 1,
+    }
+
+
+async def test_the_admin_status_and_the_metric_show_the_streaks(
+    world: World, streak_key: None, db_factory: Any
+) -> None:
+    import uuid
+
+    from httpx import ASGITransport, AsyncClient
+
+    from core.security import create_access_token
+    from main import app
+    from models import User
+    from services import sca_verdict_cutover_budget as budget
+    from services.metrics_service import render_metrics
+
+    stuck, slow = uuid.uuid4(), uuid.uuid4()
+    for _ in range(budget.STREAK_LIMIT):
+        budget.record_pass(
+            [cutover.PairCutover(stuck, "container", outcome="skipped", reason="time_budget")]
+        )
+    budget.record_pass([cutover.PairCutover(slow, "sca", outcome="skipped", reason="time_budget")])
+    admin = User(
+        email=f"root-{uuid.uuid4().hex[:8]}@example.com",
+        hashed_password="x",
+        full_name="Root",
+        is_superuser=True,
+    )
+    world.s.add(admin)
+    world.s.commit()
+    token = create_access_token(subject=str(admin.id), role="super_admin")
+    async with AsyncClient(
+        transport=ASGITransport(app=app, raise_app_exceptions=False), base_url="http://testserver"
+    ) as client:
+        response = await client.get(
+            "/v1/admin/sca-verdict-cutover", headers={"Authorization": f"Bearer {token}"}
+        )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["time_budget_streak_limit"] == budget.STREAK_LIMIT == 4
+    listed = {(p["project_id"], p["check_type"]): p["passes"] for p in body["time_budget_pairs"]}
+    assert listed[(str(stuck), "container")] == 4 and listed[(str(slow), "sca")] == 1
+    assert body["time_budget_pairs"][0]["passes"] >= 4
+
+    async with db_factory() as session:
+        document = await render_metrics(session)
+    lines = {
+        line.rsplit(" ", 1)[0]: float(line.rsplit(" ", 1)[1])
+        for line in document.splitlines()
+        if line.startswith("bomlens_portal_sca_verdict_time_budget_pairs{")
+    }
+    assert lines == {
+        'bomlens_portal_sca_verdict_time_budget_pairs{repeated="false"}': 1.0,
+        'bomlens_portal_sca_verdict_time_budget_pairs{repeated="true"}': 1.0,
+    }

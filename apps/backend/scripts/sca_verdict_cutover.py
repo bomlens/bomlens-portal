@@ -22,6 +22,11 @@ sudden drop holds it (``held=empty_scan`` or ``held=drop``: the unit is left
 as it is and the next scan of the unit is judged live). ``--check`` changes nothing: it
 prints the pairs not moved yet and why, and exits 1 while any is left.
 ``--project`` (repeatable) narrows any of the three to projects.
+``--pair-seconds`` sets each pair's time budget (default
+:data:`services.sca_verdict_cutover.PAIR_SECONDS`; ``0`` for none): a pair
+the beat keeps rolling back as ``time_budget`` is moved with
+``--project <id> --pair-seconds 0``. Without a budget the pair's scan saves
+wait for it and, past their own wait, are retried later; they do not fail.
 
     docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run
     docker-compose exec backend python -m scripts.sca_verdict_cutover --check
@@ -39,12 +44,19 @@ code alone.
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 import uuid
 from collections.abc import Sequence
 
 from core.db import sync_session_scope
-from services.sca_verdict_cutover import CutoverSummary, pair_states, remaining, run_cutover
+from services.sca_verdict_cutover import (
+    PAIR_SECONDS,
+    CutoverSummary,
+    pair_states,
+    remaining,
+    run_cutover,
+)
 
 #: Pairs listed one per line by ``--check``; the counts cover the rest.
 LISTED_PAIRS = 50
@@ -103,11 +115,24 @@ def main(argv: list[str] | None = None) -> int:
         metavar="PROJECT_ID",
         help="only this project (repeatable)",
     )
+    parser.add_argument(
+        "--pair-seconds",
+        type=float,
+        default=PAIR_SECONDS,
+        metavar="SECONDS",
+        help=f"each pair's time budget (default {PAIR_SECONDS:g}; 0 for none)",
+    )
     args = parser.parse_args(argv)
+    if args.pair_seconds < 0:
+        parser.error("--pair-seconds must be 0 or more")
     project_ids: list[uuid.UUID] | None = args.project
     if args.check:
         return _print_left(project_ids)
-    summary = run_cutover(project_ids=project_ids, dry_run=args.dry_run)
+    summary = run_cutover(
+        project_ids=project_ids,
+        dry_run=args.dry_run,
+        pair_seconds=args.pair_seconds or math.inf,
+    )
     _print_summary(summary)
     if args.dry_run:
         return 1 if summary.pairs_failed else 0

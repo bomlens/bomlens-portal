@@ -38,6 +38,14 @@ sidebar_position: 10
 닫을 티켓을 만들 일은 아니고, 새 critical CVE나 검토 대기 컴포넌트는 대개
 그렇습니다.
 
+사건은 알림 하나에 한 번 보내고, 어떤 알림은 여러 사람에게 갑니다. 매일 도는
+취약점 판정 정합 점검(`security_check` 종류,
+[취약점 판정 옮기기](./security-check-uploads.md#sca-verdict-cutover) 참고)은 결함을
+찾은 날마다 활성 Super Admin 한 명 한 명에게 알림을 보냅니다. 그래서
+`TICKET_WEBHOOK_EVENTS`에 `security_check`가 있거나 목록이 비어 있으면, 그런 날에는
+트래커가 이 사건을 Super Admin 수만큼 받습니다. 티켓을 하나만 만들려면 어댑터에서
+`context.checked_at`으로 중복을 거르십시오.
+
 ## 보내는 문서
 
 ```json

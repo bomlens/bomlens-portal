@@ -838,6 +838,17 @@ class ScaVerdictConsistencyOut(BaseModel):
     pairs_total: int = Field(description="How many projects and gates have a defect.")
 
 
+class ScaVerdictTimeBudgetPair(BaseModel):
+    """A project and package gate whose last cutover attempts ran out of time."""
+
+    project_id: uuid.UUID
+    check_type: Literal["sca", "container"]
+    passes: int = Field(
+        description="Cutover passes in a row that rolled this pair back for running past "
+        "its time budget."
+    )
+
+
 class ScaVerdictCutoverStatusOut(BaseModel):
     """Response of ``GET /v1/admin/sca-verdict-cutover``."""
 
@@ -862,4 +873,14 @@ class ScaVerdictCutoverStatusOut(BaseModel):
         description="The daily consistency check's last result, the same counts as the "
         "`bomlens_portal_sca_verdict_consistency_defects` metric; null until it has run "
         "(or once its result is more than three days old).",
+    )
+    time_budget_pairs: list[ScaVerdictTimeBudgetPair] | None = Field(
+        default=None,
+        description="Pairs the cutover beat rolled back for running past their time "
+        "budget, in passes in a row, most first, at most 200; null when the count cannot "
+        "be read. A pair at `time_budget_streak_limit` or more will not fit the beat's "
+        "budget: move it with the cutover script and `--pair-seconds 0`.",
+    )
+    time_budget_streak_limit: int = Field(
+        description="Passes in a row after which the beat reports a pair as failed."
     )

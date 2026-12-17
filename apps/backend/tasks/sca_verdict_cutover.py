@@ -19,6 +19,14 @@ why (no baseline scan, the finding workflow off, unlinked rows) are the
 ``bomlens_portal_sca_verdict_pairs`` metric, read from the database at every
 scrape; the pass's own summary has the pairs it found busy or failed.
 
+A pair that runs past its budget is rolled back as ``time_budget``; the
+pass counts those (``pairs_time_budget``), and each pair's passes in a row
+that ended so are kept (:mod:`services.sca_verdict_cutover_budget`). Once a
+pair reaches :data:`services.sca_verdict_cutover_budget.STREAK_LIMIT` the run
+is logged at ERROR, names the pairs and is recorded as failed: such a pair
+will not fit the beat's budget, and an operator moves it with
+``python -m scripts.sca_verdict_cutover --project <id> --pair-seconds 0``.
+
 On the security check queue, as the identity backfill: it writes the finding
 layer under the judgment lock the SARIF ingest takes, and the one-at-a-time
 worker of that queue never waits on itself for it.
@@ -37,6 +45,7 @@ from celery.exceptions import SoftTimeLimitExceeded
 from core.config import sca_verdict_cutover_enabled
 from models.sync_state import SYNC_SKIPPED_DISABLED
 from services.sca_verdict_cutover import run_cutover
+from services.sca_verdict_cutover_budget import STREAK_LIMIT, record_pass
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.sca_verdict_cutover")
@@ -62,11 +71,34 @@ def sca_verdict_cutover_task() -> dict[str, Any]:
         invoked_by=INVOKED_BY,
     )
     result = summary.as_dict()
+    try:
+        streaks = record_pass(summary.pairs)
+    except Exception as exc:  # noqa: BLE001 - the pass itself is done
+        log.warning("sca_verdict_cutover.streaks_unavailable", error_type=type(exc).__name__)
+        streaks = {}
+    stuck = sorted(
+        (str(project_id), gate, count)
+        for (project_id, gate), count in streaks.items()
+        if count >= STREAK_LIMIT
+    )
+    result["pairs_time_budget_repeated"] = len(stuck)
     log.info("sca_verdict_cutover.done", **result)
+    if stuck:
+        log.error(
+            "sca_verdict_cutover.time_budget_repeated",
+            streak_limit=STREAK_LIMIT,
+            pairs=[{"project_id": p, "check_type": g, "passes": c} for p, g, c in stuck],
+        )
     if summary.pairs_failed:
         # A failed pair rolled back and is tried again next pass; the run is
         # recorded as failed so the metric and the admin task list show it.
         raise RuntimeError(f"SCA verdict cutover failed for {summary.pairs_failed} pairs")
+    if stuck:
+        raise RuntimeError(
+            f"{len(stuck)} pairs ran out of their cutover time budget {STREAK_LIMIT} or more "
+            "passes in a row; move them with scripts.sca_verdict_cutover --project "
+            "<id> --pair-seconds 0"
+        )
     return result
 
 

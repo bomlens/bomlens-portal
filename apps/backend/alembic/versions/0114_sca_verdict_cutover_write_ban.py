@@ -18,7 +18,10 @@ What:
     and this trigger's name as the constraint. An insert must leave them at
     their defaults; an update must not change them. A pair not cut over
     writes them as before.
-  - The function is replaced with one more allowed case: a user's deletion.
+  - The function is replaced with two changes. An update is checked against
+    the pair of the row's old scan too (0110 read only the new one), so
+    moving a row out of a cut-over pair while changing a moved column is
+    refused. And one more allowed case: a user's deletion.
     ``analyst_user_id`` and ``assignee_user_id`` reference ``users`` with
     ``ON DELETE SET NULL``, and the referential action is an ``UPDATE`` this
     trigger sees. An update that only clears those two columns, each to NULL
@@ -91,16 +94,21 @@ _UNCHANGED_EXCEPT_USERS = (
 )
 _USER_COLUMNS = ("analyst_user_id", "assignee_user_id")
 
-# The function of 0110 with the user deletion case added (module docstring).
-# The rest is unchanged: an update that changes none of the moved columns
-# (nor the scan the row belongs to) and an insert at the defaults return
-# before the lookup; anything else is refused when the scan's pair is cut
-# over.
+# The function of 0110 with the user deletion case added (module docstring),
+# and an update checked against the pair of the scan the row leaves as well
+# as the one it joins, so a row cannot carry moved values out of a cut-over
+# pair by changing its scan. The rest is unchanged: an update that changes
+# none of the moved columns (nor the scan the row belongs to) and an insert
+# at the defaults return before the lookup; anything else is refused when a
+# pair it touches is cut over.
 _CUTOVER_WRITE_BAN_FUNCTION = """
 CREATE OR REPLACE FUNCTION vulnerability_findings_refuse_cutover_verdict_write()
 RETURNS trigger AS $$
+DECLARE
+  old_scan uuid;
 BEGIN
   IF TG_OP = 'UPDATE' THEN
+    old_scan := OLD.scan_id;
     IF NEW.status IS NOT DISTINCT FROM OLD.status
        AND NEW.analysis_state IS NOT DISTINCT FROM OLD.analysis_state
        AND NEW.analysis_justification IS NOT DISTINCT FROM OLD.analysis_justification
@@ -156,7 +164,7 @@ BEGIN
       JOIN public.security_check_judgment_states j
         ON j.project_id = s.project_id
        AND j.check_type = public.security_check_type_of_scan_kind(s.kind::text)
-     WHERE s.id = NEW.scan_id
+     WHERE s.id IN (NEW.scan_id, old_scan)
        AND j.sca_verdict_cutover_at IS NOT NULL
   ) THEN
     RAISE EXCEPTION 'the verdict of this project and gate is kept on the finding layer'

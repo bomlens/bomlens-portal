@@ -435,6 +435,9 @@ class CutoverSummary:
             "pairs_already": self.pairs_already,
             "pairs_busy": self.pairs_busy,
             "pairs_failed": self.pairs_failed,
+            # Always present: a pair that runs past its budget every pass is
+            # the beat's one way to never finish (tasks.sca_verdict_cutover).
+            "pairs_time_budget": self.skipped.get("time_budget", 0),
             **{f"skipped_{reason}": count for reason, count in sorted(self.skipped.items())},
             "verdicts_transferred": self.verdicts_transferred,
             "conflicts": self.conflicts,
