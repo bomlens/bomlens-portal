@@ -806,3 +806,112 @@ async def test_a_shared_row_is_alerted_through_the_judging_units_hold_only(
         alerts = await _hold_alerts(s, datetime.now(tz=UTC))
     counted = [a.params["finding_count"] for a in alerts if a.project_id == world.project.id]
     assert counted == ([1] if family else [])
+
+
+# ---------------------------------------------------------------------------
+# Settings rows for several gates of one project
+# ---------------------------------------------------------------------------
+
+
+def _settings(world: World, rows: dict[str, str | None]) -> None:
+    """One settings row per gate: a source for the package gates, none for a
+    gate with one source (it still has a row, for its other settings)."""
+    now = datetime.now(tz=UTC)
+    for gate, source in rows.items():
+        world.s.add(
+            ProjectSecurityCheckSetting(
+                project_id=world.project.id,
+                check_type=gate,
+                not_applicable=False,
+                baseline_source=source,
+                baseline_source_origin="pinned" if source else None,
+                baseline_source_reason="Pinned by the test" if source else None,
+                baseline_source_changed_at=now if source else None,
+            )
+        )
+    world.s.commit()
+
+
+async def test_every_read_answers_with_settings_rows_for_several_gates(
+    world: World, client: AsyncClient
+) -> None:
+    """Regression (PR #811 static demo capture): a project with settings rows
+    for ``sca``, ``container`` and a SARIF-only gate. Every scalar subquery of
+    the row rule must stay on its own gate, or the reads answer 500."""
+    state = _portal_world(world)
+    _settings(world, {"sca": "self_scan", "container": "sarif_upload", "sast": None})
+    upload = _upload_row(world)
+    portal = _portal_rows(world)
+    url = _url(world.project.id)
+    seen = state.identities[state.lodash[2]]
+    world.set_finding(seen, sla_started_at=datetime.now(tz=UTC) - timedelta(days=1))
+
+    for params in (
+        {"limit": 100},
+        {"limit": 100, "sort": "severity", "pr_only": "false"},
+        {"limit": 100, "sort": "severity", "pr_only": "true"},
+        {"limit": 100, "sort": "severity", "include_secondary": "true"},
+    ):
+        response = await _get(client, url, world.member, params)
+        assert response.status_code == 200, (params, response.text)
+    body = (await _get(client, url, world.member, {"limit": 100})).json()
+    assert {uuid.UUID(i["id"]) for i in body["items"]} == portal
+    assert {
+        g["check_type"]: (g["baseline_source"], g["secondary_total"])
+        for g in body["baseline_sources"]
+    } == {"sca": ("self_scan", 1), "container": ("sarif_upload", 0)}
+    only = (await _get(client, url, world.member, {"limit": 100, "pr_only": "false"})).json()
+    assert {i["id"] for i in only["items"]} == {str(seen)}
+    shown = (
+        await _get(client, url, world.member, {"limit": 100, "include_secondary": "true"})
+    ).json()
+    flags = {uuid.UUID(i["id"]): i["secondary_source"] for i in shown["items"]}
+    assert flags.pop(upload) is True and set(flags) == portal and set(flags.values()) == {False}
+    for finding_id in (seen, upload):
+        detail = await _get(client, _url(world.project.id, finding_id), world.member)
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["secondary_source"] is (finding_id == upload)
+
+
+async def test_a_gate_without_its_own_history_is_not_judged_by_another_gates(
+    world: World, client: AsyncClient
+) -> None:
+    """Container has no settings row and no scan of its kind, so the automatic
+    rule gives ``sarif_upload`` for it while ``sca`` has a source scan. Its
+    upload's finding is not secondary, counted on its own gate only."""
+    _portal_world(world)
+    _settings(world, {"sca": "self_scan", "sast": None})
+    upload = _upload_row(world)
+    world.set_finding(upload, check_type="container")
+    body = (await _get(client, _url(world.project.id), world.member, {"limit": 100})).json()
+    assert {
+        g["check_type"]: (g["baseline_source"], g["secondary_total"])
+        for g in body["baseline_sources"]
+    } == {"sca": ("self_scan", 0), "container": ("sarif_upload", 0)}
+    assert str(upload) in {i["id"] for i in body["items"]}
+
+
+async def test_the_per_gate_count_reads_each_gate_once(world: World, client: AsyncClient) -> None:
+    """Structural guard behind the two tests above: in the statement over the
+    gate list, every subquery of the rule correlates on the gate of the row
+    instead of pulling the gate list in again. A subquery that pulls it in
+    reads every gate's history, which ``secondary_total`` hides for a gate
+    whose source is the uploads (it is 0 there whatever the count says)."""
+    from main import app
+
+    _portal_world(world)
+    _settings(world, {"sca": "self_scan", "container": "sarif_upload"})
+    await _get(client, _url(world.project.id), world.member)  # the engine exists now
+    seen: list[str] = []
+
+    def record(conn: Any, cursor: Any, statement: str, *_rest: Any) -> None:
+        seen.append(statement)
+
+    event.listen(app.state.engine.sync_engine, "before_cursor_execute", record)
+    try:
+        response = await _get(client, _url(world.project.id), world.member)
+    finally:
+        event.remove(app.state.engine.sync_engine, "before_cursor_execute", record)
+    assert response.status_code == 200, response.text
+    [statement] = [s for s in seen if s.startswith("SELECT gates.check_type")]
+    assert statement.count("AS gates (check_type)") == 1, statement

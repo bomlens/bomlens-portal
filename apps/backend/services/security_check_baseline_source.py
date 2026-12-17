@@ -159,9 +159,16 @@ def self_scan_history(project_id: ProjectArg, check_type: GateArg) -> ColumnElem
     run = SecurityCheckRun
     kind = cast(Scan.kind, String)
     of_gate = or_(*(and_(gate == g, kind.in_(kinds)) for g, kinds in _scan_kinds_by_gate().items()))
+    # Correlated explicitly: the gate may be a column several levels out
+    # (a VALUES list around a count), and auto-correlation reaches only the
+    # immediately enclosing statement; the rest would be pulled in as a FROM.
     return or_(
-        exists().where(run.project_id == pid, run.check_type == gate, run.source == SELF_SCAN),
-        exists().where(Scan.project_id == pid, of_gate, cast(Scan.status, String) == "succeeded"),
+        exists()
+        .where(run.project_id == pid, run.check_type == gate, run.source == SELF_SCAN)
+        .correlate_except(run),
+        exists()
+        .where(Scan.project_id == pid, of_gate, cast(Scan.status, String) == "succeeded")
+        .correlate_except(Scan),
     )
 
 
@@ -173,6 +180,8 @@ def _setting(
     return (
         select(attribute)
         .where(S.project_id == _project(project_id), S.check_type == _gate(check_type))
+        # See :func:`self_scan_history`: the gate may be a column further out.
+        .correlate_except(S)
         .scalar_subquery()
     )
 
@@ -208,10 +217,15 @@ def cut_over_condition(project_id: ProjectArg, check_type: GateArg) -> ColumnEle
     """The pair's SCA verdict lives in the finding layer (stage 2b,
     ``security_check_judgment_states.sca_verdict_cutover_at``)."""
     state = SecurityCheckJudgmentState
-    return exists().where(
-        state.project_id == _project(project_id),
-        state.check_type == _gate(check_type),
-        state.sca_verdict_cutover_at.is_not(None),
+    # See :func:`self_scan_history`: the gate may be a column further out.
+    return (
+        exists()
+        .where(
+            state.project_id == _project(project_id),
+            state.check_type == _gate(check_type),
+            state.sca_verdict_cutover_at.is_not(None),
+        )
+        .correlate_except(state)
     )
 
 
