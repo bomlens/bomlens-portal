@@ -13,7 +13,7 @@ import {
   type Icon,
 } from "@primer/octicons-react";
 import { ActionList, ActionMenu, Button, Dialog, IconButton } from "@primer/react";
-import { Suspense, useState } from "react";
+import { Suspense, memo, useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 
@@ -655,7 +655,12 @@ function GlobalBar({
  * and it sat one careless click from the avatar; behind a menu it needs an
  * intent.
  */
-function ProfileMenu({
+// Memoised so a shell re-render does not reach the menu. Primer's
+// `ActionList.LinkItem` builds its link wrapper as a new component on every
+// render, so a re-render while the menu is open remounts the link rows and a
+// keyboard user's focus falls to <body>. The callbacks AppShell passes are
+// stable, so the menu re-renders only when what it shows changes.
+const ProfileMenu = memo(function ProfileMenu({
   initials,
   onLogout,
   onOpenShortcutHelp,
@@ -761,7 +766,7 @@ function ProfileMenu({
       </ActionMenu.Overlay>
     </ActionMenu>
   );
-}
+});
 
 export function AppShell() {
   const { t } = useTranslation();
@@ -794,10 +799,11 @@ export function AppShell() {
   const { open: shortcutHelpOpen, setOpen: setShortcutHelpOpen } =
     useShortcutHelpShortcut();
 
-  async function handleLogout() {
+  const handleLogout = useCallback(async () => {
     await logout();
     navigate("/login", { replace: true });
-  }
+  }, [logout, navigate]);
+  const openShortcutHelp = useCallback(() => setShortcutHelpOpen(true), [setShortcutHelpOpen]);
 
   return (
     <div
@@ -836,7 +842,7 @@ export function AppShell() {
       <GlobalBar
         onOpenMobileNav={() => setMobileNavOpen(true)}
         onOpenCommandMenu={() => setCommandOpen(true)}
-        onOpenShortcutHelp={() => setShortcutHelpOpen(true)}
+        onOpenShortcutHelp={openShortcutHelp}
         onLogout={handleLogout}
       />
 

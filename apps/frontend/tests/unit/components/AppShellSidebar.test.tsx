@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -253,6 +253,32 @@ describe("AppShell - skip link and profile menu (C1)", () => {
         expect(screen.getByTestId(id)).toBeInTheDocument();
       }
     });
+  });
+
+  it("keeps the open menu's link rows when the shell re-renders", async () => {
+    // Primer's ActionList.LinkItem makes a new wrapper component on every
+    // render, so a shell re-render that reached the menu replaced its link
+    // rows and dropped a keyboard user's focus to <body>. The menu is
+    // memoised; a shell re-render must leave the same nodes in place.
+    const user = userEvent.setup();
+    await renderSettledProjects();
+
+    await user.click(screen.getByTestId("header-profile-menu"));
+    const profile = await screen.findByTestId("header-profile-link");
+    profile.focus();
+    expect(document.activeElement).toBe(profile);
+
+    // Collapsing the sidebar re-renders the shell and its global bar.
+    act(() => {
+      useUIStore.setState({ sidebarCollapsedChoice: true });
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("app-sidebar")).toHaveAttribute("data-collapsed", "true"),
+    );
+
+    expect(profile.isConnected).toBe(true);
+    expect(screen.getByTestId("header-profile-link")).toBe(profile);
+    expect(document.activeElement).toBe(profile);
   });
 
   it("gives every control in the menu a menuitem role", async () => {
