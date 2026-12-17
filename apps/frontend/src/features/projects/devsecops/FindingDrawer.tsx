@@ -167,9 +167,7 @@ function Summary({ finding }: { finding: SecurityFindingDetail }) {
             {t("findings.pr_only_label")}
           </span>
         ) : null}
-        {finding.verdict_cut_over &&
-        finding.status !== null &&
-        !finding.secondary_source ? (
+        {finding.verdict_cut_over && !finding.secondary_source ? (
           <span
             className="inline-flex items-center gap-1 text-xs text-muted-foreground"
             data-testid="finding-person-verdict"

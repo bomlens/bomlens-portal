@@ -35,7 +35,11 @@ describe("findingVerdict (unit 2b-16)", () => {
     expect(changeStartsFrom(base)).toBe("exploitable");
     expect(changeStartsFrom({ ...base, verdict_status: null })).toBe("new");
     expect(changeStartsFrom({ ...base, verdict_cut_over: false })).toBe("fixed");
-    expect(changeStartsFrom({ ...base, status: null })).toBeNull();
+    // The server takes a verdict on a cut-over row without a lifecycle status.
+    expect(changeStartsFrom({ ...base, status: null })).toBe("exploitable");
+    expect(changeStartsFrom({ ...base, status: null, verdict_status: null })).toBe("new");
+    expect(changeStartsFrom({ ...base, status: null, verdict_cut_over: false })).toBeNull();
+    expect(changeStartsFrom({ ...base, secondary_source: true })).toBeNull();
   });
 
   it("shows the verdict beside the status only when it says something else", () => {
@@ -46,8 +50,8 @@ describe("findingVerdict (unit 2b-16)", () => {
   });
 
   it("opens one scan's row in the Vulnerabilities tab drawer", () => {
-    expect(vulnerabilityDrawerPath("p1", "vf/9")).toBe(
-      "/projects/p1?tab=vulnerabilities&vuln=vf%2F9",
+    expect(vulnerabilityDrawerPath("p/1", "vf/9")).toBe(
+      "/projects/p%2F1?tab=vulnerabilities&vuln=vf%2F9",
     );
   });
 });

@@ -92,7 +92,13 @@ no status, verdict or deadline.
 
 On a check whose verdicts moved, a status change in the drawer sets the
 person's verdict. The buttons offer the moves from the verdict, not from the
-status from the scans, and the drawer shows the verdict above them.
+status from the scans, and the drawer shows the verdict above them. This also
+works on a finding the scans have given no status yet, such as one only pull
+request scans reported.
+
+The status filter keeps findings by the status from the scans, not by the
+person's verdict. A finding a person called exploitable that the default
+branch no longer reports is found under Fixed.
 
 ## One finding {#drawer}
 

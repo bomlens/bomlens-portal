@@ -123,7 +123,7 @@ export function FindingPackageDetails({ projectId, finding, id }: Props) {
                 </span>
               )}
             </dd>
-            {finding.verdict_cut_over && finding.status !== null ? (
+            {finding.verdict_cut_over ? (
               <>
                 <dt className="inline-flex items-center gap-1 text-muted-foreground">
                   <PersonIcon size={12} aria-hidden />

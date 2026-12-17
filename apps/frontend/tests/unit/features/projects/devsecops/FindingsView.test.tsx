@@ -845,6 +845,32 @@ describe("SCA findings in the list (unit 2b-16)", () => {
     );
   });
 
+  it("takes a verdict on a cut-over row the lifecycle gives no status", async () => {
+    const patch = vi.spyOn(api, "patch").mockResolvedValue({ status: 200, data: detail() });
+    const prOnly = scaItem({ status: null, effective_status: null, pr_only: true, verdict_status: null });
+    scaWorld([scaItem({ id: "s9" })], { s1: detail({ ...prOnly, observations: [] }) });
+    renderTab("developer", "?tab=devsecops&view=findings&finding=s1");
+    expect(await screen.findByTestId("finding-status-form")).toBeInTheDocument();
+    expect(screen.queryByTestId("finding-status-none")).toBeNull();
+    expect(screen.getByTestId("finding-person-verdict")).toHaveAttribute("data-verdict", "new");
+    await userEvent.click(screen.getByTestId("finding-transition-analyzing"));
+    await userEvent.click(screen.getByTestId("finding-transition-submit"));
+    await waitFor(() =>
+      expect(patch).toHaveBeenCalledWith(
+        `${LIST}/s1/status`,
+        expect.objectContaining({ status: "analyzing", expected_status: "new" }),
+      ),
+    );
+  });
+
+  it("keeps a finding without status outside the workflow before the cutover", async () => {
+    const before = scaItem({ status: null, effective_status: null, pr_only: true, verdict_cut_over: false, verdict_status: null });
+    scaWorld([scaItem({ id: "s9" })], { s1: detail({ ...before, observations: [] }) });
+    renderTab("developer", "?tab=devsecops&view=findings&finding=s1");
+    expect(await screen.findByTestId("finding-status-none")).toBeInTheDocument();
+    expect(screen.queryByTestId("finding-status-form")).toBeNull();
+  });
+
   it("keeps the status as the start on a check not cut over", async () => {
     renderTab();
     await openDrawer("s2");

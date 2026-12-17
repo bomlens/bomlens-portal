@@ -39,10 +39,13 @@ export function isPackageFinding(finding: Finding): boolean {
 /**
  * The status a person's change is checked from and sent as
  * `expected_status`: the person's verdict on a cut-over check, else the
- * status. Null outside the workflow.
+ * status. On a cut-over check the server takes a verdict even when the
+ * lifecycle has no status (a row only pull requests saw), as it checks
+ * from `coalesce(verdict_status, 'new')`. Null when no change is possible:
+ * outside the workflow, or a finding of the secondary source.
  */
 export function changeStartsFrom(finding: Finding): FindingStatus | null {
-  if (finding.status === null) return null;
+  if (finding.secondary_source) return null;
   if (finding.verdict_cut_over) return finding.verdict_status ?? "new";
   return finding.status;
 }
@@ -70,5 +73,5 @@ export function vulnerabilityDrawerPath(
     tab: "vulnerabilities",
     vuln: vulnerabilityFindingId,
   });
-  return `/projects/${projectId}?${query.toString()}`;
+  return `/projects/${encodeURIComponent(projectId)}?${query.toString()}`;
 }

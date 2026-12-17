@@ -79,7 +79,10 @@ export function FindingStatusForm({
       </Notice>
     );
   }
-  if (finding.status === null) {
+  // On a cut-over package check the verdict exists without a lifecycle
+  // status, so only a finding with neither is outside the workflow.
+  const start = changeStartsFrom(finding);
+  if (start === null) {
     return (
       <Notice data-testid="finding-status-none">
         {t(
@@ -92,7 +95,7 @@ export function FindingStatusForm({
   }
   // On a cut-over package check a change sets the person's verdict and is
   // checked from it, not from the lifecycle (unit 2b-16, D2b-23).
-  const current = changeStartsFrom(finding) ?? finding.status;
+  const current: FindingStatus = start;
   const targets = allowedTargets(finding.check_type, current);
   const needs = target ? transitionNeeds(target, finding.secret) : null;
   const reasonShort =
