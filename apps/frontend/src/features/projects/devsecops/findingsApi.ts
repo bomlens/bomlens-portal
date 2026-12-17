@@ -23,12 +23,14 @@ import { ProblemError } from "@/lib/problem";
 import type { TransitionApprovalOut } from "@/lib/transitionApprovalsApi";
 
 import type {
+  DueSource,
   FindingSeverity,
   FindingSort,
   FindingStatus,
   FindingStatusFilter,
   FingerprintBasis,
   HoldReason,
+  ObservedBy,
   ResolutionContext,
   TargetState,
 } from "./findingsVocabulary";
@@ -85,6 +87,20 @@ export interface SecurityFindingItem {
   revocation_confirmed_at: string | null;
   secondary_source: boolean;
   source_switched_at: string | null;
+  /** Open, not paused, past `due_on` (UTC). */
+  overdue?: boolean;
+  /** Which sources reported it: uploads (`sarif`), the portal's own scans. */
+  observed_by?: ObservedBy[];
+  /**
+   * SCA and container: the check's verdicts moved to the findings layer
+   * (stage 2b). `status` is then the lifecycle and `verdict_status` the
+   * person's verdict, which a status change starts from.
+   */
+  verdict_cut_over?: boolean;
+  /** The person's verdict (`new` when nobody gave one); null unless cut over. */
+  verdict_status?: FindingStatus | null;
+  /** Which deadline `due_on` is: the policy's or one a person committed to. */
+  due_source?: DueSource | null;
 }
 
 export interface BaselineSourceSummary {
@@ -134,6 +150,21 @@ export interface FindingOccurrence {
   message: string | null;
 }
 
+/** A portal scan that saw a package finding: its row on the Vulnerabilities tab. */
+export interface FindingScanObservation {
+  vulnerability_finding_id: string;
+  scan_id: string;
+  scan_kind: string;
+  scan_status: string;
+  ref: string | null;
+  scanned_at: string;
+  completed_at: string | null;
+  /** The package and version that scan matched (purl). */
+  package: string;
+  installed_version?: string | null;
+  fixed_version: string | null;
+}
+
 export interface SecurityFindingDetail extends SecurityFindingItem {
   gate_baseline_source: BaselineSource | null;
   first_seen_run_id: string | null;
@@ -151,6 +182,9 @@ export interface SecurityFindingDetail extends SecurityFindingItem {
   units: FindingUnitState[];
   occurrences: FindingOccurrence[];
   occurrence_total: number;
+  /** SCA and container: the portal scans that saw it, newest first (50 at most). */
+  observations?: FindingScanObservation[];
+  observation_total?: number;
 }
 
 export interface FindingBulkResult {
@@ -183,6 +217,8 @@ export interface FindingFilters {
   check_type: CheckType[];
   status: FindingStatusFilter[];
   severity: FindingSeverity[];
+  /** Reported by any of these sources. */
+  source: ObservedBy[];
   assignee: "me" | "none" | null;
   pr_only: boolean | null;
   include_secondary: boolean;
@@ -207,6 +243,7 @@ export const DEFAULT_FILTERS: FindingFilters = {
   check_type: [],
   status: [],
   severity: [],
+  source: [],
   assignee: null,
   pr_only: false,
   include_secondary: false,
@@ -231,6 +268,7 @@ export function findingParams(
   if (filters.check_type.length > 0) params.check_type = filters.check_type;
   if (filters.status.length > 0) params.status = filters.status;
   if (filters.severity.length > 0) params.severity = filters.severity;
+  if (filters.source.length > 0) params.source = filters.source;
   if (filters.assignee) params.assignee = filters.assignee;
   if (filters.pr_only !== null) params.pr_only = String(filters.pr_only);
   if (filters.include_secondary) params.include_secondary = "true";

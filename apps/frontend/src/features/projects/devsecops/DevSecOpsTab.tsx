@@ -10,6 +10,7 @@ import type { TeamScopedRole } from "@/features/projects/api/projectDetailApi";
 import { useAbout } from "@/features/about/api/useAbout";
 import { useDemoMode } from "@/hooks/useDemoMode";
 import { problemMessage } from "@/lib/problemMessage";
+import type { ProjectVerdictCutover } from "@/lib/projectsApi";
 import { useAuthStore } from "@/stores/authStore";
 
 import { useSecuritySummary } from "./api";
@@ -35,6 +36,7 @@ export function DevSecOpsTab({
   role,
   defaultBranch,
   groupId = null,
+  verdictCutover = null,
 }: {
   projectId: string;
   /** The caller's role on this project; undefined until it is known. */
@@ -42,6 +44,8 @@ export function DevSecOpsTab({
   defaultBranch: string | null;
   /** The project's group: its Group Admins decide exceptions. */
   groupId?: string | null;
+  /** Where each package check's verdicts live (`verdict_cutover` of the project). */
+  verdictCutover?: ProjectVerdictCutover[] | null;
 }) {
   const { t } = useTranslation("devsecops");
   const [params, setParams] = useSearchParams();
@@ -130,6 +134,7 @@ export function DevSecOpsTab({
           availability={findings}
           groupId={groupId}
           currentUserId={currentUserId}
+          verdictCutover={verdictCutover}
         />
       ) : summary.isLoading ? (
         <div

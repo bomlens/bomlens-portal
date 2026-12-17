@@ -46,6 +46,17 @@ export const HOLD_REASONS = [
 ] as const;
 export type HoldReason = (typeof HOLD_REASONS)[number];
 
+/**
+ * Which sources reported a finding (`observed_by`) and the list's `source`
+ * filter: `sarif` for uploads, `portal` for the portal's own scans.
+ */
+export const OBSERVED_BY_VALUES = ["sarif", "portal"] as const;
+export type ObservedBy = (typeof OBSERVED_BY_VALUES)[number];
+
+/** Which deadline `due_on` is (`due_source`): the policy's or a person's. */
+export const DUE_SOURCES = ["sla", "manual"] as const;
+export type DueSource = (typeof DUE_SOURCES)[number];
+
 export const FINDING_SORTS = ["severity", "last_seen", "first_seen"] as const;
 export type FindingSort = (typeof FINDING_SORTS)[number];
 

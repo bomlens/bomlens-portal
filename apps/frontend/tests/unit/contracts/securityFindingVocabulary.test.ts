@@ -17,11 +17,13 @@ import {
 import {
   allowedTargets,
   bulkTargets,
+  DUE_SOURCES,
   FINDING_SEVERITIES,
   FINDING_SORTS,
   FINGERPRINT_BASES,
   GATE_FORBIDDEN_TARGETS,
   HOLD_REASONS,
+  OBSERVED_BY_VALUES,
   RESOLUTION_CONTEXTS,
   STATUS_FILTER_VALUES,
   STATUS_REQUIRES_JUSTIFICATION,
@@ -98,11 +100,14 @@ describe("security finding vocabulary", () => {
     expect(sorted(HOLD_REASONS)).toEqual(literal("HoldReason"));
     expect(sorted(FINDING_SORTS)).toEqual(literal("FindingSort"));
     expect(sorted(STATUS_FILTER_VALUES)).toEqual(literal("FindingStatusFilter"));
+    expect(sorted(OBSERVED_BY_VALUES)).toEqual(literal("ObservedBy"));
+    expect(sorted(DUE_SOURCES)).toEqual(literal("DueSource"));
   });
 
   it("mirrors the stored vocabularies", () => {
     expect(sorted(RESOLUTION_CONTEXTS)).toEqual(tuple(VOCAB, "RESOLUTION_CONTEXT_VALUES"));
     expect(sorted(TARGET_STATES)).toEqual(tuple(VOCAB, "TARGET_STATE_VALUES"));
+    expect(sorted(OBSERVED_BY_VALUES)).toEqual(tuple(VOCAB, "OBSERVED_BY_VALUES"));
     expect(sorted(HOLD_REASONS)).toEqual(tuple(VOCAB, "HOLD_REASON_VALUES"));
     expect(sorted(STATUS_REQUIRES_JUSTIFICATION)).toEqual(
       tuple(SERVICE, "STATUS_REQUIRES_JUSTIFICATION"),
@@ -148,6 +153,7 @@ describe("security finding vocabulary", () => {
     expect(sorted(Object.keys(f.resolution))).toEqual(sorted(RESOLUTION_CONTEXTS));
     expect(sorted(Object.keys(f.unit_state))).toEqual(sorted(TARGET_STATES));
     expect(sorted(Object.keys(f.sort))).toEqual(sorted(FINDING_SORTS));
+    expect(sorted(Object.keys(f.source))).toEqual(sorted(OBSERVED_BY_VALUES));
     expect(sorted(Object.keys(f.baseline_source))).toEqual(literal("BaselineSourceValue"));
     expect(sorted(Object.keys(f.errors))).toEqual(
       sorted([
