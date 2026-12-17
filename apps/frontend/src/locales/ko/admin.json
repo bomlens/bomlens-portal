@@ -577,6 +577,70 @@
       },
       "parties": "요청 {{requester}}, 승인 {{approver}}",
       "static_demo": "정적 데모에는 이 대기열을 넣지 않습니다. 개인정보 삭제를 기다리는 사람의 목록이라 사본을 공개하지 않습니다. 직접 설치한 환경에서는 승인됐지만 아직 운영자 명령을 실행하지 않은 요청이 여기에 표시됩니다."
+    },
+    "sca_cutover": {
+      "title": "결과 층으로 옮긴 취약점 판정",
+      "subtitle": "남은 프로젝트 게이트 {{count}}개",
+      "subtitle_other": "남은 프로젝트 게이트 {{count}}개",
+      "source": "출처: 프로젝트마다 SCA·컨테이너 게이트의 전환 상태. 전환 스크립트 --check와 같은 수입니다.",
+      "states_disabled": "결과 워크플로(SECURITY_FINDING_STATES_ENABLED)가 꺼져 있어서 판정을 결과 층으로 옮기지 않습니다.",
+      "state": {
+        "cut_over": {
+          "label": "옮김",
+          "description": "판정이 결과 층에 있습니다."
+        },
+        "pending": {
+          "label": "전환 대기",
+          "description": "전환 작업이 다음 실행 때 옮깁니다."
+        },
+        "unlinked_rows": {
+          "label": "연결되지 않은 스캔 행",
+          "description": "연결 채움이 먼저 끝나야 합니다."
+        },
+        "no_baseline_scan": {
+          "label": "기본 브랜치 스캔 없음",
+          "description": "스캔에 쓰는 브랜치를 프로젝트의 기본 브랜치로 설정해야 합니다."
+        },
+        "states_disabled": {
+          "label": "결과 워크플로 꺼짐",
+          "description": "SECURITY_FINDING_STATES_ENABLED가 꺼져 있는 동안은 옮기지 않습니다."
+        },
+        "unit_already_judged": {
+          "label": "포털이 이미 판정함",
+          "description": "전환 전에 포털이 이 게이트를 판정했습니다. 운영 가이드를 보세요."
+        }
+      },
+      "gate": {
+        "sca": "소스·SBOM",
+        "container": "컨테이너"
+      },
+      "default_branch": {
+        "title": "기본 브랜치 설정이 필요한 프로젝트",
+        "subtitle": "프로젝트 게이트 {{count}}개",
+        "subtitle_other": "프로젝트 게이트 {{count}}개",
+        "row": "{{gate}}: {{branch}} 스캔 없음",
+        "limit": "처음 {{shown}}개만 보입니다."
+      },
+      "time_budget": {
+        "title": "시간 안에 끝나지 않는 전환",
+        "subtitle": "연속으로 되돌린 횟수입니다. {{limit}}회가 되면 전환 작업이 그 쌍을 실패로 보고합니다.",
+        "row": "{{gate}}: 시간 예산을 넘겨 되돌림",
+        "row_stuck": "{{gate}}: 전환 작업의 시간 예산 안에 끝나지 않습니다. 전환 스크립트에 --pair-seconds 0을 주어 옮기세요."
+      },
+      "consistency": {
+        "title": "매일 정합 점검",
+        "checked_at": "{{when}} 점검",
+        "none": "최근 사흘 동안 점검이 돌지 않았습니다.",
+        "limit": "결함이 있는 프로젝트 중 처음 {{shown}}개만 보입니다.",
+        "kind": {
+          "unlinked_rows": "옮긴 게이트의 연결되지 않은 스캔 행",
+          "identity_verdict_not_cut_over": "옮기지 않은 게이트의 결과 층 판정",
+          "open_conflicts": "해결되지 않은 식별 충돌",
+          "old_kind_pending_approvals": "대기 중인 옛 종류 승인 요청",
+          "unjudged_scans": "판정되지 않은 기본 브랜치 스캔",
+          "untargeted_rows": "판정 대상이 없는 결과"
+        }
+      }
     }
   }
 }
