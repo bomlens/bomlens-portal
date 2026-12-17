@@ -427,6 +427,9 @@ def _scoped_task(world: World, monkeypatch: pytest.MonkeyPatch) -> Any:
         "run_cutover",
         lambda **kwargs: real(project_ids=[world.project.id], **kwargs),
     )
+    # Armed: the arming marker is the installation's, tested on its own
+    # (test_sca_cutover_eligibility_db.py, 2b-12b).
+    monkeypatch.setattr(task_mod, "_armed", lambda: True)
     return task_mod.sca_verdict_cutover_task
 
 
@@ -521,6 +524,7 @@ def test_a_pair_out_of_time_four_passes_in_a_row_fails_the_run(
         "run_cutover",
         lambda **kw: real(project_ids=[world.project.id], pair_seconds=seconds["pair"], **kw),
     )
+    monkeypatch.setattr(task_mod, "_armed", lambda: True)
     monkeypatch.setenv("SCA_VERDICT_CUTOVER_ENABLED", "true")
     pair = (world.project.id, "sca")
 

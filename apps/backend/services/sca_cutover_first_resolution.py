@@ -74,8 +74,10 @@ refused whole (:class:`UnitAlreadyJudged`, the pair state
 A pair whose source in effect is an upload (``sarif_upload``) is judged by
 the uploads (D2b-22) and gets no first resolution (``not_portal_judged``); a
 pair whose baseline scans all lack a unit target gets none either
-(``no_unit_target``): it is cut over all the same (it has a baseline scan,
-plan 4.4) and the next baseline scan with a target opens its findings.
+(``no_unit_target``), and neither does a pair whose every unit is held: the
+cutover refuses both and rolls them back (stage 2b-12b, plan M1), so they
+stay on the scan rows until a baseline scan with a target, or one that is
+not a sudden drop, arrives.
 
 Every change gets an audit row from the system actor; the cutover's summary
 row carries the counts (:class:`FirstResolution`).

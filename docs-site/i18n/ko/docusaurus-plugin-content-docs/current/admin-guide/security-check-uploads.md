@@ -326,6 +326,47 @@ kubectl exec deploy/<release>-backend -- python -m scripts.sca_identity_backfill
 `bomlens_portal_sca_verdict_pairs`에서 볼 수 있습니다. 스크립트
 `python -m scripts.sca_verdict_cutover`는 이 설정과 상관없이 같은 일을 바로 합니다.
 
+운영자가 이 설치에서 옮기기를 한 번 미리 보기 전에는 beat가 아무것도 옮기지 않습니다.
+모든 프로젝트를 대상으로 미리 보기를 실행하면 아무것도 바꾸지 않고 beat만 켤 수 있는
+상태로 만듭니다. 실행 시각, 실행한 사람(`--operator`, 지정하지 않으면 스크립트를
+실행한 계정), 센 건수를 기록합니다. 그 전까지는 실행할 때마다 `skipped_reason`
+`not_armed`로 건너뛴 실행으로 기록하고, 관리자 상태에는 `"armed": false`로
+나옵니다. `--project`로 범위를 좁힌 미리 보기나 실패한 프로젝트와 검사가 있는 미리
+보기로는 beat가 켜지지 않습니다.
+
+<!-- docs-uat: id=sca-verdict-cutover-arm kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
+```bash
+docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run --operator <your-name>
+```
+
+미리 보기는 프로젝트와 검사마다 옮기기가 쓸 내용을 출력합니다. `fixed_reopened`는
+현재 기본 브랜치 스캔에 아직 남아 있어 옮기면서 다시 여는 `fixed` 판정의 수입니다.
+`gate_read_changes`는 풀 리퀘스트 스캔처럼 기본 브랜치 스캔이 아닌 스캔에서 빌드
+게이트 결과가 달라지는 결과의 수이고, `gate_fixed_read_new`는 그중 그 스캔에서
+열린 것으로 읽히는 `fixed` 판정의 수입니다.
+
+옮기지 않고 남은 프로젝트와 검사의 이유는 `bomlens_portal_sca_verdict_pairs`,
+관리자 상태, `--check`에서 볼 수 있습니다.
+
+| 상태 | 남는 이유 | 풀리는 조건 |
+|------|-----------|-------------|
+| `no_baseline_scan` | 기본 브랜치 스캔이 없습니다. | 프로젝트의 기본 브랜치를 스캔이 가리키는 브랜치로 정합니다. |
+| `stale_baseline_scan` | 가장 최근 스캔이 기본 브랜치 스캔이 아니고, 마지막 기본 브랜치 스캔이 끝난 지 `SECURITY_CHECK_TARGET_RETIRE_DAYS`(기본 90일)가 넘었습니다. | 기본 브랜치를 확인하고 다시 스캔합니다. |
+| `upload_only` | 업로드한 소스 압축 파일의 스캔만 있습니다. 이런 스캔은 기본 브랜치 스캔으로 치지 않습니다. | git 저장소를 스캔합니다. 그 전까지 판정은 스캔에 그대로 둡니다. |
+| `no_unit_target` | 무엇을 스캔했는지 알 수 있는 기본 브랜치 스캔이 없습니다. 주제가 없는 SBOM이나 이미지 참조를 읽을 수 없는 이미지 스캔이 그렇습니다. | 주제나 이미지 참조가 있는 다음 업로드나 스캔입니다. 이전 SBOM 스캔은 채우지 않습니다. |
+| `units_held` | 검사의 모든 이미지나 SBOM 주제에서 가장 최근 기본 브랜치 스캔이 결과를 한꺼번에 너무 많이 잃었습니다. | 그렇게 많이 잃지 않은 다음 기본 브랜치 스캔입니다. |
+
+관리자 상태(`default_branch_needed`, 쌍마다 `state` 포함)와 프로젝트 화면은
+`no_baseline_scan`과 `stale_baseline_scan`을 기본 브랜치를 확인할 대상으로
+보여 줍니다. `upload_only`는 기본 브랜치를 정해도 풀리지 않으므로 여기에 나오지
+않습니다. `no_unit_target`과 `units_held`는 옮기기를 시도해야 알 수 있습니다.
+시도한 결과를 기록해 두고, beat는 그 프로젝트와 검사의 스캔이 새로 끝나거나
+프로젝트가 바뀌기 전까지 다시 시도하지 않습니다. 스크립트는 매번 다시 시도합니다.
+
+검사를 옮긴 뒤에는 프로젝트 현재 스캔의 취약점 목록이 그 스캔이 기본 브랜치 스캔일
+때만 기본 브랜치의 자동 해결을 보여 줍니다. 가장 최근 스캔이 풀 리퀘스트 스캔이나
+업로드한 압축 파일이면 지난 스캔처럼 사람의 판정을 보여 줍니다.
+
 프로젝트와 검사마다 60초가 주어지고, 그보다 오래 걸리면 되돌린 뒤 다음 실행에서 다시
 시도합니다(실행 결과의 `pairs_time_budget`). 같은 프로젝트와 검사를 네 번 연속
 되돌리면 그 실행은 `sca_verdict_cutover.time_budget_repeated`를 ERROR로 남기고 실패로

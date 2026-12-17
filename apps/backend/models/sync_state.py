@@ -96,6 +96,9 @@ TASK_SKIPPED_TRIVY_FAILED = "trivy_failed"
 TASK_SKIPPED_TRIVY_NOT_INSTALLED = "trivy_not_installed"
 #: Trivy exceeded its time budget.
 TASK_SKIPPED_TRIVY_TIMEOUT = "trivy_timeout"
+#: The SCA verdict cutover beat is on but no operator has previewed the
+#: cutover on this installation yet (stage 2b-12b).
+TASK_SKIPPED_NOT_ARMED = "not_armed"
 
 #: Everything a ``task_runs`` row may hold. Built from the sync-state tuple
 #: rather than repeating it, so ``SYNC_SKIPPED_REASON_VALUES`` is a subset by
@@ -110,6 +113,7 @@ SKIPPED_REASON_VALUES: tuple[str, ...] = SYNC_SKIPPED_REASON_VALUES + (
     TASK_SKIPPED_TRIVY_FAILED,
     TASK_SKIPPED_TRIVY_NOT_INSTALLED,
     TASK_SKIPPED_TRIVY_TIMEOUT,
+    TASK_SKIPPED_NOT_ARMED,
 )
 
 #: Prefix for the open-ended reason. Never write this literal at a call site;

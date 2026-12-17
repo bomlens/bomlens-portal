@@ -334,6 +334,50 @@ the next run. One without a scan of the default branch, or any project while
 The script `python -m scripts.sca_verdict_cutover` does the same at once,
 whatever the setting says.
 
+The beat moves nothing until an operator has previewed the move once on this
+installation. The preview over every project changes nothing, but arms the
+beat: it records when it ran, who ran it (`--operator`, by default the
+account that runs the script) and what it counted. Until then each run is
+recorded as skipped with `skipped_reason` `not_armed`, and the admin status
+reads `"armed": false`. A preview narrowed with `--project`, or one in which
+a project and check failed, does not arm the beat.
+
+<!-- docs-uat: id=sca-verdict-cutover-arm kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
+```bash
+docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run --operator <your-name>
+```
+
+The preview prints what the move would write for each project and check.
+`fixed_reopened` counts the `fixed` verdicts that the current default branch
+scan still shows, which the move reopens. `gate_read_changes` counts the
+findings whose build gate result changes on scans that are not default
+branch scans, such as pull request scans, and `gate_fixed_read_new` counts
+the `fixed` verdicts among them, which read as open on those scans.
+
+A project and check that stays where it is shows why in
+`bomlens_portal_sca_verdict_pairs`, in the admin status and in `--check`:
+
+| State | Why it stays | What ends it |
+|-------|--------------|--------------|
+| `no_baseline_scan` | No scan of the default branch exists. | Set the project's default branch to the branch its scans name. |
+| `stale_baseline_scan` | The latest scan is not a default branch scan, and the latest default branch scan finished more than `SECURITY_CHECK_TARGET_RETIRE_DAYS` (90 by default) ago. | Check the default branch and scan it again. |
+| `upload_only` | The check has only scans of uploaded source archives, which never count as default branch scans. | A scan of the repository from git. Until then the verdicts stay on the scans. |
+| `no_unit_target` | No default branch scan says what it scanned: an SBOM without a subject, or an image scan without a readable image reference. | The next upload or scan that has one. Earlier SBOM scans are not filled in. |
+| `units_held` | In every image or SBOM subject of the check, the latest default branch scan dropped too many findings at once. | The next default branch scan that is not such a drop. |
+
+The admin status (`default_branch_needed`, with each pair's `state`) and the
+project page list `no_baseline_scan` and `stale_baseline_scan` as needing a
+look at the default branch. `upload_only` is not listed there, because no
+default branch helps it. `no_unit_target` and `units_held` are found only by
+trying the move. The attempt records them, and the beat does not try that
+project and check again until one of its scans finishes or the project
+changes. The script tries them every time.
+
+Once a check is moved, the vulnerability list of the project's current scan
+shows the default branch's automatic resolution only when that scan is a
+default branch scan. When the newest scan is a pull request scan or an
+uploaded archive, the list shows the persons' verdicts, as for a past scan.
+
 Each project and check has 60 seconds; one that takes longer is rolled back
 and tried again at the next run (`pairs_time_budget` in the run's result).
 After four runs in a row that rolled the same one back, the run logs

@@ -19,16 +19,29 @@ What one reverse sync does, in order:
    0110) refuses a write of the moved snapshot columns while the pair's
    cutover time is set, and reads it in the same transaction, so every write
    below is one the trigger allows once it is attached.
-2. Each identity row's person's verdict goes back to every snapshot row of
+2. Each identity row's person's verdict goes back to the snapshot rows of
    the pair linked to it: the status is ``coalesce(verdict_status, 'new')``
    (a person's verdict only, never an automatic resolution), with the
    analysis columns, the analyst, the assignment, ``committed_due_on`` as
    ``due_on``, the ticket and its last check, and the first detection where
    the identity row has one. A row whose columns already hold these is not
    written; a row that is gets a new ``updated_at``, which is the ``If-Match``
-   token of a pair not cut over. Every linked row is written, the rows of
-   past and pull request scans included (plan 4.4), as the rescan
-   inheritance would have carried them.
+   token of a pair not cut over. Which rows (stage 2b-12b): every row saved
+   after the cutover (the rescan inheritance was off, so it carries
+   nothing), and, for an identity whose verdict or ownership changed after
+   the cutover (a person's write, or live judgment's R10, by its audit
+   rows), every linked row, the rows of past and pull request scans
+   included (plan 4.4), as the rescan inheritance would have carried the
+   change. A row from before the cutover of an identity nothing changed
+   keeps its own columns (the write ban kept them), so a past scan reads as
+   it did before the cutover, an older scan's conflicting verdict included.
+
+   Before that, the persons' ``fixed`` verdicts the first resolution cleared
+   (a current scan still showed the package, R10) come back on their
+   identity rows, read from its audit rows (``event: first_resolution``),
+   unless something changed the verdict since: the cutover's own clearing is
+   not a person's decision, and without this the round trip would turn a
+   past scan's ``fixed`` into ``new``.
 3. Waiting two-person requests on an identity row of the pair that the
    cutover moved there (its audit rows name them), that were opened after the
    cutover, or that name a row only the portal observes (no request can name
@@ -110,6 +123,7 @@ from sqlalchemy import (
     cast,
     column,
     delete,
+    exists,
     func,
     literal,
     or_,
@@ -117,6 +131,7 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy import values as sql_values
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Session
 
@@ -134,9 +149,9 @@ from models import (
     TransitionApproval,
     VulnerabilityFinding,
 )
-from models.security_finding_vocab import INITIAL_STATUS, OBSERVED_BY_SARIF
+from models.security_finding_vocab import INITIAL_STATUS, OBSERVED_BY_SARIF, RESOLVED_STATUS
 from services import sca_verdict_cutover as cutover
-from services.sca_portal_judgment import TOOL_FAMILY
+from services.sca_portal_judgment import TOOL_FAMILY, VERDICT_CLEARED_REASON
 from services.sca_verdict import scan_gate, verdict_token_bump
 from services.security_check_self_scan import SELF_SCAN
 
@@ -203,6 +218,24 @@ LIFECYCLE_DEFAULTS: Final[dict[str, Any]] = {
     "source_switched_at": None,
 }
 
+#: Keys of an identity row's audit diff that name a person-owned column: an
+#: audit row after the cutover carrying one means the verdict or ownership
+#: changed since (step 2). The ticket check columns are not among them: a
+#: check is not a decision, and the next check refreshes them.
+PERSON_AUDIT_KEYS: Final = (
+    "verdict_status",
+    "analysis_state",
+    "analysis_justification",
+    "analysis_source",
+    "vex_origin",
+    "analyst_user_id",
+    "analyzed_at",
+    "assignee_user_id",
+    "committed_due_on",
+    "ticket_url",
+    "ticket_key",
+)
+
 Outcome = Literal["reversed", "not_cut_over", "skipped", "busy", "failed"]
 SkipReason = Literal["hold_approval_recorded", "time_budget"]
 
@@ -226,6 +259,8 @@ class PairReverse:
     #: The cutover time the reverse sync cleared.
     cutover_at: datetime | None = None
     identities: int = 0
+    #: Persons' ``fixed`` verdicts the first resolution cleared, restored.
+    verdicts_restored: int = 0
     snapshot_rows_written: int = 0
     #: Identity rows whose person's verdict or ownership was cleared.
     verdicts_cleared: int = 0
@@ -254,6 +289,7 @@ class PairReverse:
             "dry_run": self.dry_run,
             "archived": self.archived,
             "identities": self.identities,
+            "verdicts_restored": self.verdicts_restored,
             "snapshot_rows_written": self.snapshot_rows_written,
             "verdicts_cleared": self.verdicts_cleared,
             "lifecycle_cleared": self.lifecycle_cleared,
@@ -317,9 +353,65 @@ def _pair_scans(project_id: uuid.UUID, check_type: str) -> Any:
     return and_(Scan.project_id == project_id, scan_gate(Scan.kind) == check_type)
 
 
-def _copy_back(session: Session, project_id: uuid.UUID, check_type: str, now: datetime) -> int:
-    """Step 2: the identity rows' person's verdict onto their snapshot rows.
-    One ``UPDATE ... FROM`` for the pair; returns the rows written."""
+def _changed_since(since: datetime) -> Any:
+    """An identity row (``F``) whose person-owned columns an audit row after
+    the cutover names (:data:`PERSON_AUDIT_KEYS`). Strictly after: the
+    cutover's own rows, its first resolution's included, carry its
+    transaction's time."""
+    return exists().where(
+        AuditLog.target_table == F.__tablename__,
+        AuditLog.target_id == cast(F.id, String),
+        AuditLog.created_at > since,
+        AuditLog.diff.has_any(cast(list(PERSON_AUDIT_KEYS), ARRAY(String))),
+    )
+
+
+def _restore_first_resolution(
+    session: Session,
+    project_id: uuid.UUID,
+    check_type: str,
+    since: datetime,
+    now: datetime,
+) -> list[uuid.UUID]:
+    """Step 2, first part: the persons' ``fixed`` the first resolution cleared
+    (its audit rows, ``event: first_resolution``, written with the cutover),
+    back on the identity rows nobody changed since and that hold no verdict.
+    The token moves: a person-owned column changes."""
+    cleared = select(AuditLog.target_id).where(
+        AuditLog.target_table == F.__tablename__,
+        AuditLog.diff["reason"].astext == VERDICT_CLEARED_REASON,
+        AuditLog.diff["event"].astext == "first_resolution",
+        AuditLog.diff["project_id"].astext == str(project_id),
+        AuditLog.diff["check_type"].astext == check_type,
+        AuditLog.created_at >= since,
+    )
+    restored = session.execute(
+        update(F)
+        .where(
+            cast(F.id, String).in_(cleared),
+            F.project_id == project_id,
+            F.check_type == check_type,
+            F.verdict_status.is_(None),
+            ~_changed_since(since),
+        )
+        .values(
+            verdict_status=RESOLVED_STATUS,
+            verdict_changed_at=verdict_token_bump(now),
+            updated_at=func.now(),
+        )
+        .returning(F.id),
+        execution_options={"synchronize_session": False},
+    ).scalars()
+    return sorted(restored)
+
+
+def _copy_back(
+    session: Session, project_id: uuid.UUID, check_type: str, now: datetime, since: datetime
+) -> int:
+    """Step 2: the identity rows' person's verdict onto their snapshot rows
+    (module docstring: rows saved after the cutover, and every row of an
+    identity changed since). One ``UPDATE ... FROM`` for the pair; returns
+    the rows written."""
     status_type = VF.__table__.c.status.type
     person_status = func.coalesce(F.verdict_status, cast(literal(INITIAL_STATUS), status_type))
     targets: dict[str, Any] = {
@@ -350,6 +442,7 @@ def _copy_back(session: Session, project_id: uuid.UUID, check_type: str, now: da
             VF.scan_id == Scan.id,
             _pair_scans(project_id, check_type),
             differs,
+            or_(VF.created_at > since, _changed_since(since)),
         )
         .values(**targets, updated_at=now),
         execution_options={"synchronize_session": False},
@@ -877,6 +970,11 @@ def reverse_pair(
             )
         moment = now or datetime.now(tz=UTC)
         audit = ingest.AuditBatch(team_id)
+        since = _cutover_started(session, project_id, check_type, cutover_at)
+        # 2a. The persons' fixed the first resolution cleared, back first, so
+        # the clearing below records them as the verdict it moves back.
+        restored = _restore_first_resolution(session, project_id, check_type, since, moment)
+        outcome.verdicts_restored = len(restored)
         identities = _identity_rows(session, project_id, check_type)
         outcome.identities = len(identities)
         sarif_observed = {
@@ -887,12 +985,18 @@ def reverse_pair(
         session.execute(
             update(J)
             .where(J.project_id == project_id, J.check_type == check_type)
-            .values(sca_verdict_cutover_at=None, updated_at=func.now()),
+            .values(
+                sca_verdict_cutover_at=None,
+                sca_verdict_cutover_refusal=None,
+                sca_verdict_cutover_refused_at=None,
+                sca_verdict_cutover_refusal_basis=None,
+                updated_at=func.now(),
+            ),
             execution_options={"synchronize_session": False},
         )
         in_time()
         # 2. The verdict back onto the snapshot rows.
-        outcome.snapshot_rows_written = _copy_back(session, project_id, check_type, moment)
+        outcome.snapshot_rows_written = _copy_back(session, project_id, check_type, moment, since)
         in_time()
         # 3. The two-person requests.
         approvals = _move_approvals_back(
@@ -930,8 +1034,13 @@ def reverse_pair(
             "check_type": check_type,
             "system_action": True,
         }
+        restored_ids = set(restored)
         for item in planned:
             diff: dict[str, Any] = {"event": "verdict_moved_back", "cleared": list(item.columns)}
+            if item.finding_id in restored_ids:
+                # The first resolution had cleared this person's fixed; it is
+                # the verdict that went back to the scan rows.
+                diff["first_resolution_fixed_restored"] = True
             if item.previous_verdict_status is not None:
                 # The key the verdict history panel reads.
                 diff = {

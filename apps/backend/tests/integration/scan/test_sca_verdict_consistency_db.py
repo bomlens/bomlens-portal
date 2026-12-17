@@ -336,13 +336,20 @@ def test_an_unjudged_scan_of_a_pair_the_uploads_judge_is_not_counted(world: Worl
 def test_an_unjudged_scan_without_a_unit_target_is_not_counted(world: World) -> None:
     report = load(ROCKY)
     world.run("container", report)
+    # Since 2b-12b the cutover refuses a pair without a unit target; one cut
+    # over before that is marked by hand.
     with sync_session_scope() as s:
-        assert cutover.cutover_pair(s, world.project.id, "container").outcome == "cut_over"
+        assert cutover.cutover_pair(s, world.project.id, "container").reason == "no_unit_target"
     later = world.run("container", report)
     world.s.execute(
         sa.update(J)
         .where(J.project_id == world.project.id, J.check_type == "container")
-        .values(sca_verdict_cutover_at=func_now() - timedelta(days=2))
+        .values(
+            sca_verdict_cutover_at=func_now() - timedelta(days=2),
+            sca_verdict_cutover_refusal=None,
+            sca_verdict_cutover_refused_at=None,
+            sca_verdict_cutover_refusal_basis=None,
+        )
     )
     world.s.execute(
         sa.update(Scan)

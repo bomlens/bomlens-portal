@@ -145,6 +145,7 @@ from .security_check import (  # noqa: E402,F401  (imported for metadata side ef
 )
 from .security_finding_state import (  # noqa: E402,F401  (imported for metadata side effects)
     FindingException,
+    ScaVerdictCutoverArming,
     SecurityCheckJudgmentState,
     SecurityCheckUnit,
     SecurityFindingHold,
@@ -230,6 +231,7 @@ __all__ = [
     "SecurityCheckUploadRejection",
     "SecurityFinding",
     "FindingException",
+    "ScaVerdictCutoverArming",
     "SecurityCheckJudgmentState",
     "SecurityCheckUnit",
     "SecurityFindingHold",
