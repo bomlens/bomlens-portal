@@ -579,7 +579,7 @@ async def test_evaluate_gate_epss_below_threshold_passes(
     ("epss_score", "expected_gate", "expected_count"),
     [
         # security review, low severity — pin the `>=` boundary of
-        # `_count_open_epss_findings`. The threshold is GATE_EPSS_THRESHOLD=0.5;
+        # `_verdict_counts` (`epss_above`). The threshold is GATE_EPSS_THRESHOLD=0.5;
         # the column is Numeric(6, 5) so both values below are exactly
         # representable (no float-rounding fuzz on the boundary).
         #

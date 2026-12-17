@@ -76,12 +76,12 @@ from __future__ import annotations
 import os
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Literal
 
 import structlog
-from sqlalchemy import String, case, cast, func, select
+from sqlalchemy import String, and_, case, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.selectable import Subquery
@@ -326,90 +326,124 @@ def incomplete_scan_blocks(outcome: str, on_unknown: str) -> bool:
 
 
 @dataclass(frozen=True)
-class _CriticalReachabilityCounts:
-    """Reachability breakdown of a scan's OPEN critical findings, one query.
+class VerdictCounts:
+    """Every count the gate takes over a scan's findings by their verdict,
+    from one statement (:func:`_verdict_counts`).
 
-    All four counts share the same population: open (``status NOT IN
-    _CLOSED_FINDING_STATUSES``) ``severity == 'critical'`` findings on one scan.
+    One statement is one snapshot. Under READ COMMITTED each statement sees
+    what was committed before it started, so counts taken in separate
+    statements could straddle a commit (a rematch of the scan, the pair's
+    cutover, a verdict write) and describe no state the scan was ever in: a
+    critical count from before a rematch and an EPSS count from after it
+    passed a scan that fails in both (unit 2b-13a).
 
-    * ``total`` — every open critical (the legacy blocking population).
-    * ``reachable`` — ``reachable IS TRUE`` (analyser PROVED a real call path).
-    * ``analysed`` — ``reachable IS NOT NULL`` (the analyser produced a verdict
-      either way — TRUE or FALSE). This is the safe-by-default gate: the
-      reachable-only RELAXATION only ever applies when ``analysed > 0``, i.e. the
-      scan's ecosystem was actually reachability-analysed. Reachability is
-      Go-only today, so a non-Go scan has ``analysed == 0`` and the relaxation is
-      a no-op there (the gate stays full-strength).
-    * ``unreachable`` — ``reachable IS FALSE`` (analyser PROVED no call path).
-      The ONLY findings the relaxation suppresses. NULL (not analysed) is NEVER
-      suppressed: an unanalysed finding is treated conservatively as "could be
-      reachable" and keeps blocking.
+    Every count is over the scan's OPEN findings by the gate's verdict
+    (:func:`_open` on :func:`_gate_verdict`).
 
-    Invariant: ``reachable + unreachable == analysed`` and
-    ``analysed <= total``. One round-trip via conditional aggregation — no N+1.
+    The critical breakdown:
+
+    * ``critical``: every open critical (the legacy blocking population).
+    * ``critical_reachable``: ``reachable IS TRUE`` (an analyser proved a call
+      path).
+    * ``critical_analysed``: ``reachable IS NOT NULL``. The reachable-only
+      relaxation applies only when this is above 0, that is when the scan's
+      ecosystem was actually analysed (Go only today), so the gate never
+      relaxes on a scan nobody analysed.
+    * ``critical_unreachable``: ``reachable IS FALSE``, the only findings the
+      relaxation suppresses. NULL (not analysed) is never suppressed.
+
+    Invariant: ``critical_reachable + critical_unreachable ==
+    critical_analysed <= critical``.
+
+    EPSS (0 when no threshold is set): ``epss_above`` is the open findings
+    whose CVE has ``epss_score >= threshold`` (a NULL score never trips it);
+    ``epss_open`` and ``epss_scored`` are the open findings and how many of
+    them carry a score, which tell "nothing above the threshold" from
+    "nothing scored" (``services.epss_gate_outcome``).
+
+    KEV (0 when the axis is off): ``kev_listed`` is the open findings whose
+    CVE is in the CISA KEV catalog; ``kev_open`` and ``kev_reconciled`` are
+    the open findings and how many have been through a successful KEV sync
+    (the vulnerability row was created no later than ``kev_sync_state.
+    last_synced_at``; none when the catalog never synced). ``kev`` is NOT
+    NULL and defaults to false, so only the sync time can say whether a row
+    was ever checked: a CVE first seen this morning has not been, and
+    without this the gate would call it clean.
     """
 
-    total: int
-    reachable: int
-    analysed: int
-    unreachable: int
+    critical: int
+    critical_reachable: int
+    critical_analysed: int
+    critical_unreachable: int
+    epss_above: int = 0
+    epss_open: int = 0
+    epss_scored: int = 0
+    kev_listed: int = 0
+    kev_open: int = 0
+    kev_reconciled: int = 0
 
 
-async def _critical_reachability_counts(
+async def _verdict_counts(
     session: AsyncSession,
     scan_id: uuid.UUID,
-) -> _CriticalReachabilityCounts:
-    """Compute the open-critical reachability breakdown for ``scan_id`` in ONE query.
+    *,
+    epss_threshold: float | None,
+    kev: bool,
+) -> VerdictCounts:
+    """Every count of :class:`VerdictCounts` for ``scan_id``, in ONE
+    statement over one read of the verdict view (conditional aggregation).
 
-    Uses conditional aggregation (``COUNT(*) FILTER``-style ``case`` sums) so the
-    total / reachable / analysed / unreachable counts come back from a single
-    indexed scan rather than four separate round-trips (no N+1). The base
-    predicate is the legacy open-critical population — open
-    (``status NOT IN _CLOSED_FINDING_STATUSES``) ``severity == 'critical'`` —
-    so ``total`` here is byte-for-byte the pre-r2 blocking count, keeping the
-    legacy gate population and the reachability breakdown provably consistent.
-
-    NULL handling is deliberate and tri-state-safe:
-      * ``reachable`` counts ``reachable IS TRUE`` only.
-      * ``unreachable`` counts ``reachable IS FALSE`` only.
-      * ``analysed`` counts ``reachable IS NOT NULL`` (TRUE or FALSE).
-      * NULL (not analysed) contributes to ``total`` but to NONE of the others —
-        it is never treated as reachable OR unreachable.
+    The EPSS columns are asked for only with a threshold and the KEV ones
+    only with the axis on. With neither, only critical rows are read, as the
+    gate did before either axis existed. The KEV sync time is a scalar
+    subquery of the same statement, so it belongs to the same snapshot.
     """
     verdict = _gate_verdict()
-    stmt = (
-        select(
+    vuln = VulnerabilityModel
+    finding = VulnerabilityFinding
+    is_critical = cast(vuln.severity, String) == "critical"
+
+    def count_where(condition: ColumnElement[bool]) -> ColumnElement[int]:
+        return func.count().filter(condition)
+
+    columns: list[ColumnElement[int]] = [
+        count_where(is_critical),
+        count_where(and_(is_critical, finding.reachable.is_(True))),
+        count_where(and_(is_critical, finding.reachable.isnot(None))),
+        count_where(and_(is_critical, finding.reachable.is_(False))),
+    ]
+    if epss_threshold is not None:
+        columns += [
+            count_where(vuln.epss_score >= epss_threshold),
             func.count(),
-            func.coalesce(
-                func.sum(case((VulnerabilityFinding.reachable.is_(True), 1), else_=0)),
-                0,
-            ),
-            func.coalesce(
-                func.sum(case((VulnerabilityFinding.reachable.isnot(None), 1), else_=0)),
-                0,
-            ),
-            func.coalesce(
-                func.sum(case((VulnerabilityFinding.reachable.is_(False), 1), else_=0)),
-                0,
-            ),
-        )
-        .select_from(VulnerabilityFinding)
-        .join(verdict, verdict.c.vulnerability_finding_id == VulnerabilityFinding.id)
-        .join(
-            VulnerabilityModel,
-            VulnerabilityModel.id == VulnerabilityFinding.vulnerability_id,
-        )
-        .where(VulnerabilityFinding.scan_id == scan_id)
-        .where(cast(VulnerabilityModel.severity, String) == "critical")
+            func.count(vuln.epss_score),
+        ]
+    if kev:
+        last_synced_at = select(KevSyncState.last_synced_at).limit(1).scalar_subquery()
+        columns += [
+            count_where(vuln.kev.is_(True)),
+            func.count(),
+            count_where(vuln.created_at <= last_synced_at),
+        ]
+    stmt = (
+        select(*columns)
+        .select_from(finding)
+        .join(verdict, verdict.c.vulnerability_finding_id == finding.id)
+        .join(vuln, vuln.id == finding.vulnerability_id)
+        .where(finding.scan_id == scan_id)
         .where(_open(verdict))
     )
-    row = (await session.execute(stmt)).one()
-    return _CriticalReachabilityCounts(
-        total=int(row[0]),
-        reachable=int(row[1]),
-        analysed=int(row[2]),
-        unreachable=int(row[3]),
-    )
+    if epss_threshold is None and not kev:
+        stmt = stmt.where(is_critical)
+    row = [int(value) for value in (await session.execute(stmt)).one()]
+    counts = VerdictCounts(*row[:4])
+    rest = row[4:]
+    if epss_threshold is not None:
+        counts = replace(counts, epss_above=rest[0], epss_open=rest[1], epss_scored=rest[2])
+        rest = rest[3:]
+    if kev:
+        counts = replace(counts, kev_listed=rest[0], kev_open=rest[1], kev_reconciled=rest[2])
+    return counts
 
 
 def _resolve_reachable_critical_only() -> bool:
@@ -440,7 +474,7 @@ def _resolve_reachable_critical_only() -> bool:
     blocking population. And even when it applies, ONLY proven-unreachable
     (``reachable IS FALSE``) criticals are excluded — NULL (not analysed) stays
     BLOCKING, so an unanalysed finding is never silently treated as unreachable.
-    See :class:`_CriticalReachabilityCounts` and ``evaluate_gate``.
+    See :class:`VerdictCounts` and ``evaluate_gate``.
 
     Important: this flag never STRENGTHENS the gate — it can only shrink the set
     of blocking criticals, and only by removing PROVEN-unreachable findings on a
@@ -537,155 +571,6 @@ def _resolve_axis_on_missing_data(env_name: str) -> str:
         log.warning("policy_gate.axis_on_missing_data_unrecognised", env=env_name, raw=raw)
         return ON_MISSING_ALLOW
     return raw
-
-
-async def _count_open_epss_findings(
-    session: AsyncSession,
-    scan_id: uuid.UUID,
-    threshold: float,
-) -> int:
-    """Count open findings on ``scan_id`` whose CVE has ``epss_score >= threshold``.
-
-    "Open" reuses the same status set as the critical-CVE rule so the two
-    conditions are consistent: a finding the team has already dispositioned
-    (not_affected / fixed / false_positive) does not contribute to either gate.
-    NULL ``epss_score`` is excluded by the ``>=`` comparison (NULL >= x is NULL),
-    which is the intended semantic: a CVE with no published EPSS cannot trip an
-    EPSS-probability gate.
-    """
-    verdict = _gate_verdict()
-    stmt = (
-        select(func.count())
-        .select_from(VulnerabilityFinding)
-        .join(verdict, verdict.c.vulnerability_finding_id == VulnerabilityFinding.id)
-        .join(
-            VulnerabilityModel,
-            VulnerabilityModel.id == VulnerabilityFinding.vulnerability_id,
-        )
-        .where(VulnerabilityFinding.scan_id == scan_id)
-        .where(VulnerabilityModel.epss_score >= threshold)
-        .where(_open(verdict))
-    )
-    result = await session.execute(stmt)
-    return int(result.scalar_one())
-
-
-async def _count_epss_coverage(
-    session: AsyncSession,
-    scan_id: uuid.UUID,
-) -> tuple[int, int]:
-    """``(open findings, how many of them carry an EPSS score)`` for ``scan_id``.
-
-    The EPSS count above cannot distinguish "nothing scored above the
-    threshold" from "nothing was scored at all", because ``NULL >= x`` is NULL
-    either way. This is the pair that tells them apart, so the caller can say
-    whether the axis actually judged anything (see
-    ``services.epss_gate_outcome``).
-
-    One query, two conditional counts, over exactly the row set
-    ``_count_open_epss_findings`` uses. Deriving them separately would let the
-    two drift apart, and a coverage figure computed over a different row set
-    than the count it qualifies is worse than none.
-    """
-    verdict = _gate_verdict()
-    stmt = (
-        select(
-            func.count(),
-            func.count(VulnerabilityModel.epss_score),
-        )
-        .select_from(VulnerabilityFinding)
-        .join(verdict, verdict.c.vulnerability_finding_id == VulnerabilityFinding.id)
-        .join(
-            VulnerabilityModel,
-            VulnerabilityModel.id == VulnerabilityFinding.vulnerability_id,
-        )
-        .where(VulnerabilityFinding.scan_id == scan_id)
-        .where(_open(verdict))
-    )
-    row = (await session.execute(stmt)).one()
-    return int(row[0]), int(row[1])
-
-
-async def _count_open_kev_findings(
-    session: AsyncSession,
-    scan_id: uuid.UUID,
-) -> int:
-    """Open findings on ``scan_id`` whose CVE is in the CISA KEV catalog."""
-    verdict = _gate_verdict()
-    stmt = (
-        select(func.count())
-        .select_from(VulnerabilityFinding)
-        .join(verdict, verdict.c.vulnerability_finding_id == VulnerabilityFinding.id)
-        .join(
-            VulnerabilityModel,
-            VulnerabilityModel.id == VulnerabilityFinding.vulnerability_id,
-        )
-        .where(VulnerabilityFinding.scan_id == scan_id)
-        .where(VulnerabilityModel.kev.is_(True))
-        .where(_open(verdict))
-    )
-    return int((await session.execute(stmt)).scalar_one())
-
-
-async def _count_kev_coverage(
-    session: AsyncSession,
-    scan_id: uuid.UUID,
-) -> tuple[int, int]:
-    """``(open findings, how many the KEV sync has actually reconciled)``.
-
-    ``vulnerabilities.kev`` is NOT NULL and defaults to false, so unlike EPSS
-    the row itself cannot say whether it was ever checked: "not in the catalog"
-    and "never looked" are the same false. The reconciliation is observable
-    from the other side, though. ``kev_catalog_refresh`` stamps every matching
-    row on each successful pass and records when that pass finished, so a
-    vulnerability row created AFTER the last successful sync has not been
-    through one.
-
-    That gap is real rather than theoretical: the sync runs daily, and a scan
-    that discovers a CVE this morning inserts it with ``kev = false``. If that
-    CVE is in the catalog the axis will not see it until tonight's pass, and
-    without this the gate would call that a clean result.
-
-    With no successful sync ever, ``with_data`` is 0 and the axis reports
-    ``no_data`` rather than passing quietly, which is the air-gapped
-    deployment with ``KEV_REFRESH_ENABLED=false``.
-    """
-    verdict = _gate_verdict()
-    last_synced_at = (
-        await session.execute(select(KevSyncState.last_synced_at).limit(1))
-    ).scalar_one_or_none()
-
-    open_findings = int(
-        (
-            await session.execute(
-                select(func.count())
-                .select_from(VulnerabilityFinding)
-                .join(verdict, verdict.c.vulnerability_finding_id == VulnerabilityFinding.id)
-                .where(VulnerabilityFinding.scan_id == scan_id)
-                .where(_open(verdict))
-            )
-        ).scalar_one()
-    )
-    if last_synced_at is None:
-        return open_findings, 0
-
-    reconciled = int(
-        (
-            await session.execute(
-                select(func.count())
-                .select_from(VulnerabilityFinding)
-                .join(verdict, verdict.c.vulnerability_finding_id == VulnerabilityFinding.id)
-                .join(
-                    VulnerabilityModel,
-                    VulnerabilityModel.id == VulnerabilityFinding.vulnerability_id,
-                )
-                .where(VulnerabilityFinding.scan_id == scan_id)
-                .where(_open(verdict))
-                .where(VulnerabilityModel.created_at <= last_synced_at)
-            )
-        ).scalar_one()
-    )
-    return open_findings, reconciled
 
 
 async def _count_eol_components(
@@ -1447,32 +1332,32 @@ async def evaluate_gate(
         )
         return result
 
-    # One round-trip: total / reachable / analysed / unreachable open criticals.
-    crit = await _critical_reachability_counts(session, scan_id)
-    all_critical_cve_count = crit.total
+    # ER29 KEV axis. Like EPSS, its count alone cannot say whether the
+    # catalog was ever synced, so the coverage pair comes with it.
+    kev_gate_enabled = _resolve_axis_enabled("GATE_KEV_ENABLED")
+    kev_on_missing_data = _resolve_axis_on_missing_data("GATE_KEV_ON_MISSING_DATA")
+    # Every count over the findings' verdicts in one statement, so they all
+    # describe one committed state of the scan (unit 2b-13a). The EPSS and
+    # KEV columns are asked for only when their axis is on.
+    counts = await _verdict_counts(
+        session, scan_id, epss_threshold=epss_threshold, kev=kev_gate_enabled
+    )
+    all_critical_cve_count = counts.critical
     # Always surfaced (subset signal), independent of the opt-in mode.
-    reachable_critical_cve_count = crit.reachable
+    reachable_critical_cve_count = counts.critical_reachable
     forbidden_license_count = await _resolve_forbidden_license_count(
         session, project_id=project_id, scan_id=scan_id
     )
-    epss_gate_count = (
-        await _count_open_epss_findings(session, scan_id, epss_threshold)
-        if epss_threshold is not None
-        else 0
-    )
-    # ER43: what that 0 means. Only asked when a threshold is set, so a
-    # deployment that never opted into the EPSS axis pays no extra query.
+    epss_gate_count = counts.epss_above
+    # ER43: what that count means when it is 0.
     epss_on_missing_data = _resolve_epss_on_missing_data()
     if epss_threshold is None:
         epss_outcome = EPSS_NOT_CONFIGURED
     else:
-        open_findings, findings_with_score = await _count_epss_coverage(
-            session, scan_id
-        )
         epss_outcome = classify_epss_gate_outcome(
             threshold=epss_threshold,
-            open_findings=open_findings,
-            findings_with_score=findings_with_score,
+            open_findings=counts.epss_open,
+            findings_with_score=counts.epss_scored,
         )
         if epss_outcome == EPSS_NO_DATA:
             # The operator asked this axis to block and it judged nothing.
@@ -1484,31 +1369,23 @@ async def evaluate_gate(
                 project_id=str(project_id),
                 scan_id=str(scan_id),
                 epss_threshold=epss_threshold,
-                open_findings=open_findings,
+                open_findings=counts.epss_open,
                 on_missing_data=epss_on_missing_data,
             )
-    # ER29 KEV axis. Same shape as EPSS above: the count alone cannot say
-    # whether the catalog was ever synced, so the coverage pair is asked for
-    # only when the axis is on, and a deployment that never opted in pays no
-    # extra query.
-    kev_gate_enabled = _resolve_axis_enabled("GATE_KEV_ENABLED")
-    kev_on_missing_data = _resolve_axis_on_missing_data("GATE_KEV_ON_MISSING_DATA")
-    kev_gate_count = 0
+    kev_gate_count = counts.kev_listed
     kev_outcome = AXIS_NOT_CONFIGURED
     if kev_gate_enabled:
-        kev_gate_count = await _count_open_kev_findings(session, scan_id)
-        kev_candidates, kev_reconciled = await _count_kev_coverage(session, scan_id)
         kev_outcome = classify_axis_outcome(
             configured=True,
-            candidates=kev_candidates,
-            with_data=kev_reconciled,
+            candidates=counts.kev_open,
+            with_data=counts.kev_reconciled,
         )
         if kev_outcome == AXIS_NO_DATA:
             log.warning(
                 "policy_gate.kev_no_data",
                 project_id=str(project_id),
                 scan_id=str(scan_id),
-                open_findings=kev_candidates,
+                open_findings=counts.kev_open,
                 on_missing_data=kev_on_missing_data,
             )
 
@@ -1575,16 +1452,16 @@ async def evaluate_gate(
     #
     # Opt-in (flag on) with SAFE-BY-DEFAULT FALLBACK: the relaxation applies ONLY
     # when this scan's open criticals were actually reachability-analysed
-    # (``crit.analysed > 0`` — true on Go scans, false on never-analysed
+    # (``counts.critical_analysed > 0``: true on Go scans, false on never-analysed
     # ecosystems like a pure-npm/PyPI scan whose findings are all NULL). When it
     # applies, we exclude ONLY proven-unreachable (``reachable IS FALSE``)
     # criticals; NULL (not analysed) stays blocking. When it does NOT apply
     # (analysed == 0), we fall back to the full legacy blocking population so the
     # gate is never silently disabled on an un-analysed ecosystem.
-    relaxation_applies = reachable_critical_only and crit.analysed > 0
+    relaxation_applies = reachable_critical_only and counts.critical_analysed > 0
     if relaxation_applies:
         # total - unreachable == (reachable + null). NULL kept conservatively.
-        blocking_critical_count = all_critical_cve_count - crit.unreachable
+        blocking_critical_count = all_critical_cve_count - counts.critical_unreachable
     else:
         blocking_critical_count = all_critical_cve_count
 
@@ -1603,9 +1480,9 @@ async def evaluate_gate(
             scan_id=str(scan_id),
             all_critical_cve_count=all_critical_cve_count,
             blocking_critical_count=blocking_critical_count,
-            unreachable_critical_count=crit.unreachable,
+            unreachable_critical_count=counts.critical_unreachable,
             reachable_critical_cve_count=reachable_critical_cve_count,
-            analysed_critical_count=crit.analysed,
+            analysed_critical_count=counts.critical_analysed,
         )
 
     # Reason wording reflects the narrowed population only when the relaxation is
@@ -1682,8 +1559,8 @@ async def evaluate_gate(
         critical_cve_count=blocking_critical_count,
         all_critical_cve_count=all_critical_cve_count,
         reachable_critical_cve_count=reachable_critical_cve_count,
-        analysed_critical_count=crit.analysed,
-        unreachable_critical_count=crit.unreachable,
+        analysed_critical_count=counts.critical_analysed,
+        unreachable_critical_count=counts.critical_unreachable,
         reachable_gate_enforced=reachable_critical_only,
         reachable_relaxation_applied=relaxation_applies,
         forbidden_license_count=forbidden_license_count,

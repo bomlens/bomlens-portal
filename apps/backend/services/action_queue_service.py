@@ -173,7 +173,7 @@ async def _gate_input_counts(
     verdict = _scan_verdicts(verdict_select(VERDICT_READ_SCAN_PINNED), scan_ids)
 
     # Severity lives on the vulnerability, not the finding — the same join
-    # `policy_gate._critical_reachability_counts` makes. Reading a `severity`
+    # `policy_gate._verdict_counts` makes. Reading a `severity`
     # column off the finding would silently count nothing.
     critical_stmt = (
         select(verdict.c.scan_id, func.count())

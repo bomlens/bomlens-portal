@@ -740,6 +740,15 @@ async def post_pr_comment_endpoint(
     # project-wide resolution rather than degrading to a no-signal pass. That
     # also preserves the behaviour of a caller that passes a still-running scan
     # id and expects the last known verdict.
+    #
+    # The gate and the comment's tables (severity counts, upgrade advice) are
+    # separate statements; a rematch, cutover or verdict write committing
+    # between them posted a passing gate next to a critical (unit 2b-13a).
+    # They read one snapshot: the access checks above end their transaction
+    # (nothing was written) and the reads below run in a REPEATABLE READ one,
+    # which can only be chosen before its first statement.
+    await session.commit()
+    await session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
     if scan_row.status == "succeeded":
         gate_result = await evaluate_gate(session, scan_row.project_id, scan_id=scan_row.id)
     else:
