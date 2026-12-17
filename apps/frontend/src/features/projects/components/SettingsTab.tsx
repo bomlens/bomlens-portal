@@ -31,6 +31,7 @@ import { Input } from "@/components/primer/Input";
 import { Label } from "@/components/primer/Label";
 import { Textarea } from "@/components/primer/Textarea";
 import { TabSection } from "@/features/projects/components/TabSection";
+import { DefaultBranchHint } from "@/features/projects/components/DefaultBranchHint";
 import { problemMessage } from "@/lib/problemMessage";
 import { DISTRIBUTION_MODELS } from "@/lib/projectConstants";
 import {
@@ -394,6 +395,7 @@ export function SettingsTab({ projectId, project }: SettingsTabProps) {
                 {errors.default_branch.message}
               </p>
             ) : null}
+            <DefaultBranchHint project={project} variant="inline" />
           </div>
 
           <div className="space-y-1.5">

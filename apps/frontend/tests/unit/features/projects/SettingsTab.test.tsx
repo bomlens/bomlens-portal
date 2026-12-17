@@ -347,3 +347,25 @@ describe("SettingsTab", () => {
     });
   });
 });
+
+describe("SettingsTab default branch hint (stage 2b)", () => {
+  it("shows the hint beside the field only when a gate needs a default branch", () => {
+    const { unmount } = renderTab(
+      project({
+        verdict_cutover: [
+          { check_type: "container", state: "no_baseline_scan", needs_default_branch: true },
+        ],
+      }),
+    );
+    const hint = screen.getByTestId("default-branch-hint");
+    expect(hint).toHaveAttribute("data-gates", "container");
+    expect(hint.textContent).toContain("container scans");
+    unmount();
+    renderTab(
+      project({
+        verdict_cutover: [{ check_type: "sca", state: "cut_over", needs_default_branch: false }],
+      }),
+    );
+    expect(screen.queryByTestId("default-branch-hint")).toBeNull();
+  });
+});
