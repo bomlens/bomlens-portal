@@ -73,6 +73,7 @@ from schemas.security_finding_read import (
     FindingStatusFilter,
     FingerprintBasis,
     HoldReason,
+    ObservedBy,
     RunFindingChanges,
     SecurityFindingDetail,
     SecurityFindingPage,
@@ -143,6 +144,13 @@ async def list_security_findings(
         description="Repeatable. `none` matches findings outside the workflow (status null).",
     ),
     severity: list[Severity] = Query(default=[], description="Repeatable."),
+    source: list[ObservedBy] = Query(
+        default=[],
+        description=(
+            "Repeatable. Reported by this source: `sarif` (uploads) or `portal` (the "
+            "portal's own scans, SCA and container only)."
+        ),
+    ),
     assignee: str | None = Query(
         default=None,
         pattern=_ASSIGNEE_PATTERN,
@@ -221,6 +229,7 @@ async def list_security_findings(
                 excepted=excepted,
                 sla=sla,
                 due_within_days=due_within_days,
+                sources=source,
             ),
             sort=sort,
             limit=limit,

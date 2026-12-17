@@ -433,7 +433,8 @@ async def test_the_list_and_detail_run_a_fixed_number_of_statements(
     small = await _statements(client, url, world.member, {"limit": 1})
     large = await _statements(client, url, world.member, {"limit": 100})
     folded = await _statements(client, url, world.member, {"include_secondary": "true"})
-    assert small == large == folded
+    by_source = await _statements(client, url, world.member, {"source": ["portal", "sarif"]})
+    assert small == large == folded == by_source
     one = await _statements(
         client, _url(world.project.id, state.identities[state.lodash[0]]), world.member
     )
@@ -441,6 +442,120 @@ async def test_the_list_and_detail_run_a_fixed_number_of_statements(
         client, _url(world.project.id, state.identities[state.axios[0]]), world.member
     )
     assert one == two
+
+
+# ---------------------------------------------------------------------------
+# Unit 2b-16: what the DevSecOps view's SCA rows read
+# ---------------------------------------------------------------------------
+
+
+async def test_a_cut_over_row_carries_its_lifecycle_and_the_persons_verdict(
+    world: World, client: AsyncClient
+) -> None:
+    """On a cut-over pair, ``status`` is the lifecycle and ``verdict_status``
+    the person's verdict a status change starts from: here they differ, as
+    after an automatic resolution of a finding a person called exploitable.
+    Nobody's verdict reads ``new`` (D2b-23)."""
+    state = _portal_world(world)
+    axios = state.identities[state.axios[0]]
+    world.set_finding(axios, verdict_status="exploitable")
+    untouched = state.identities[state.axios[1]]
+    world.set_finding(untouched, verdict_status=None)
+    by_id = {i["id"]: i for i in await _sca_items(client, world)}
+    mine = by_id[str(axios)]
+    assert (mine["verdict_cut_over"], mine["status"], mine["verdict_status"]) == (
+        True,
+        "fixed",
+        "exploitable",
+    )
+    assert (by_id[str(untouched)]["status"], by_id[str(untouched)]["verdict_status"]) == (
+        "fixed",
+        "new",
+    )
+    assert {i["verdict_cut_over"] for i in by_id.values()} == {True}
+
+
+async def test_a_shared_row_the_uploads_judge_still_shows_the_persons_verdict(
+    world: World, client: AsyncClient
+) -> None:
+    """With the uploads pinned as the source of a cut-over pair, a row both
+    sources saw is listed with the upload's lifecycle, and the person's
+    verdict is still the one a change starts from (D2b-10)."""
+    state = _portal_world(world)
+    _pin(world, "sarif_upload")
+    shared = state.identities[state.axios[1]]
+    world.set_finding(shared, observed_by=["portal", "sarif"], verdict_status="exploitable")
+    [item] = await _sca_items(client, world)
+    assert item["id"] == str(shared)
+    assert (item["verdict_cut_over"], item["verdict_status"], item["status"]) == (
+        True,
+        "exploitable",
+        "fixed",
+    )
+
+
+async def test_a_row_of_a_pair_not_cut_over_has_one_status(
+    world: World, client: AsyncClient
+) -> None:
+    """Before the cutover ``status`` is the verdict; what the identity row
+    holds in ``verdict_status`` is not the truth yet and is not shown."""
+    state = before_cutover(world)
+    _pin(world, "sarif_upload")
+    shared = state.identities[state.axios[1]]
+    world.set_finding(shared, observed_by=["portal", "sarif"])
+    [item] = await _sca_items(client, world)
+    assert item["id"] == str(shared)
+    assert (item["verdict_cut_over"], item["verdict_status"], item["status"]) == (
+        False,
+        None,
+        "fixed",
+    )
+
+
+async def test_the_source_filter_keeps_the_rows_a_source_reported(
+    world: World, client: AsyncClient
+) -> None:
+    _portal_world(world)
+    upload = _upload_row(world)
+    portal = {str(f) for f in _portal_rows(world)}
+
+    async def ids(source: list[str]) -> set[str]:
+        items = await _sca_items(client, world, include_secondary="true", source=source)
+        return {i["id"] for i in items}
+
+    assert await ids(["portal"]) == portal
+    assert await ids(["sarif"]) == {str(upload)}
+    assert await ids(["sarif", "portal"]) == portal | {str(upload)}
+    response = await _get(client, _url(world.project.id), world.member, {"source": "ci"})
+    assert response.status_code == 422
+
+
+async def test_a_deadline_a_person_committed_to_is_labelled_as_such(
+    world: World, client: AsyncClient
+) -> None:
+    state = _portal_world(world)
+    day = datetime.now(tz=UTC).date() + timedelta(days=9)
+    manual, policy, none = (state.identities[state.lodash[k]] for k in (2, 3, 4))
+    world.set_finding(manual, due_on=day, committed_due_on=day)
+    world.set_finding(policy, due_on=day, committed_due_on=day + timedelta(days=4))
+    world.set_finding(none, due_on=None, committed_due_on=day)
+    by_id = {i["id"]: i for i in await _sca_items(client, world)}
+    assert [by_id[str(f)]["due_source"] for f in (manual, policy, none)] == [
+        "manual",
+        "sla",
+        None,
+    ]
+
+
+async def test_an_observation_names_the_installed_version(
+    world: World, client: AsyncClient
+) -> None:
+    state = _portal_world(world)
+    axios = state.identities[state.axios[5]]
+    body = (await _get(client, _url(world.project.id, axios), world.member)).json()
+    assert {(o["package"], o["installed_version"]) for o in body["observations"]} == {
+        (AXIOS, "0.21.0")
+    }
 
 
 # ---------------------------------------------------------------------------
