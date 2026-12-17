@@ -56,6 +56,23 @@ function renderAppAt(path: string) {
   );
 }
 
+// Opens /projects and waits until the routed page has loaded and drawn its
+// first result. The lazy page arriving re-renders the shell, and Primer's
+// `ActionList.LinkItem` passes a new inline wrapper component on every render,
+// so each shell render replaces the menu's link rows with new nodes. A test
+// that opens the menu before that point can hold a row that is detached a
+// moment later: a click on it does nothing, and the ArrowDown handler focuses
+// the row it looked up at keydown, which is gone by the time its timeout runs,
+// so focus stays on the trigger. Waiting for the page removes that late render.
+//
+// The first test to wait imports the page module, which under coverage on a
+// busy runner takes longer than the default one second, so the wait allows
+// four (still inside the five-second test timeout).
+async function renderSettledProjects() {
+  renderAppAt("/projects");
+  await screen.findByTestId("project-list-empty", {}, { timeout: 4000 });
+}
+
 describe("AppShell — collapsible sidebar", () => {
   beforeEach(() => {
     window.localStorage.clear();
@@ -207,8 +224,7 @@ describe("AppShell - skip link and profile menu (C1)", () => {
 
   it("gathers profile, sign-out, theme and language behind one menu", async () => {
     const user = userEvent.setup();
-    renderAppAt("/projects");
-    await screen.findByTestId("app-shell");
+    await renderSettledProjects();
 
     for (const id of [
       "header-profile-link",
@@ -245,8 +261,7 @@ describe("AppShell - skip link and profile menu (C1)", () => {
     // reachable by mouse and by nothing else, which is how theme and language
     // came out of this change less reachable than they went in.
     const user = userEvent.setup();
-    renderAppAt("/projects");
-    await screen.findByTestId("app-shell");
+    await renderSettledProjects();
 
     await user.click(screen.getByTestId("header-profile-menu"));
     for (const id of [
@@ -272,8 +287,7 @@ describe("AppShell - skip link and profile menu (C1)", () => {
     // order), so that is asserted directly, plus one press to show the arrow
     // key reaches the menu at all.
     const user = userEvent.setup();
-    renderAppAt("/projects");
-    await screen.findByTestId("app-shell");
+    await renderSettledProjects();
 
     await user.click(screen.getByTestId("header-profile-menu"));
     const menu = await screen.findByRole("menu");
@@ -301,8 +315,7 @@ describe("AppShell - skip link and profile menu (C1)", () => {
     // by preventing). A spread that lets one declaration win drops the other,
     // so the second press is asserted here rather than only the first.
     const user = userEvent.setup();
-    renderAppAt("/projects");
-    await screen.findByTestId("app-shell");
+    await renderSettledProjects();
 
     await user.click(screen.getByTestId("header-profile-menu"));
     const language = await screen.findByTestId("language-toggle");
@@ -335,8 +348,7 @@ describe("AppShell - skip link and profile menu (C1)", () => {
     // what makes theme and language special, and a menu that never closed
     // would make that distinction meaningless.
     const user = userEvent.setup();
-    renderAppAt("/projects");
-    await screen.findByTestId("app-shell");
+    await renderSettledProjects();
 
     await user.click(screen.getByTestId("header-profile-menu"));
     await user.click(await screen.findByTestId("header-profile-link"));
@@ -348,8 +360,7 @@ describe("AppShell - skip link and profile menu (C1)", () => {
 
   it("opens the shortcut sheet from the profile menu", async () => {
     const user = userEvent.setup();
-    renderAppAt("/projects");
-    await screen.findByTestId("app-shell");
+    await renderSettledProjects();
 
     await user.click(screen.getByTestId("header-profile-menu"));
     await user.click(await screen.findByTestId("header-shortcuts-link"));
@@ -361,8 +372,7 @@ describe("AppShell - skip link and profile menu (C1)", () => {
 
   it("sends the docs link off-site with the usual new-tab hardening", async () => {
     const user = userEvent.setup();
-    renderAppAt("/projects");
-    await screen.findByTestId("app-shell");
+    await renderSettledProjects();
 
     await user.click(screen.getByTestId("header-profile-menu"));
     const docs = await screen.findByTestId("header-docs-link");
