@@ -35,7 +35,8 @@ in [Upload security check results](../ci-integration/sarif-upload.md#key-access)
 | Developer | Status of one finding or many (not Suppressed), assignee, ticket, exception requests for one finding | Reasons of at least 10 characters, two-person approval where the gate policy asks for it, the next baseline run reopens a finding marked Fixed that is still there, a rate limit per person |
 | Team Admin | Designates baseline keys, pins the baseline source, releases and dismisses holds, retires scan targets, asks for and approves exceptions | Not their own request; not the holds of a key they designated or made; not the hold of a target they retired; wide exceptions need a second Team Admin |
 | Super admin | What a Team Admin can, and releases holds whose key designation is gone | Not the holds of a key they made, nor of a portal scan they asked for |
-| Scheduled tasks and retention | First statuses, daily retirement of idle targets, exception expiry, deadlines, deletion of old data | Take the same lock as uploads and write audit entries for status changes |
+| Scheduled tasks and retention | First statuses, daily retirement of idle targets, exception expiry, deadlines, deletion of old data, the move of vulnerability verdicts | Take the same lock as uploads and write audit entries for status changes |
+| An operator with a shell in the backend container | Arms and runs the move of vulnerability verdicts, and moves them back | Audit entries for each arming, move and move back; the operator name is recorded as given |
 
 The portal identifies an upload only by the key that came with it. Who can run
 a job that reads the key is decided by your CI system, not by the portal.
@@ -233,6 +234,65 @@ Accepted: after that period a resolution and a person's verdict remain only in
 the audit log, which is never pruned automatically. The `ref` filter of the
 findings list reads the stored occurrences, so it shows less as old runs are
 removed.
+
+### Moving the vulnerability verdicts {#sca-verdict-cutover}
+
+From 0.30.0 the task `trustedoss.sca_verdict_cutover` moves each project's
+vulnerability verdicts (`sca` and `container`) from the scan findings to the
+finding layer
+([Moving the vulnerability verdicts](./security-check-uploads.md#sca-verdict-cutover)).
+It also gives every finding a first status from the current default branch
+scan, which resolves the findings that scan no longer reports. That is a
+mass resolution nobody decided finding by finding.
+
+Defenses:
+
+- **Arming.** The beat moves nothing until someone with a shell in the
+  backend container has run the preview over every project. The marker
+  records when, the name the operator gave and what the preview counted, and
+  each arming writes an audit entry. A preview with a failed, busy or
+  overlong project and check, or with the findings workflow off, does not
+  arm, and a marker recorded with another workflow setting counts as not
+  armed.
+- **The same holds as a run.** A verdict unit whose latest default branch
+  scan dropped past `SECURITY_CHECK_DROP_HOLD_MIN` and
+  `SECURITY_CHECK_DROP_HOLD_RATIO` is left as it is. A project and check
+  whose every unit is held, whose scans name no target, or whose default
+  branch scans are older than `SECURITY_CHECK_TARGET_RETIRE_DAYS` while
+  newer scans are of other branches, is not moved.
+- **A record of the move.** Each move writes an audit entry for every
+  finding whose verdict or owner changed, or whose scans disagreed, and a
+  summary entry with the counts, from the system actor.
+- **The write ban.** Once a project and check is moved, the trigger
+  `trg_vulnerability_findings_cutover_verdict_write` refuses a write of the
+  moved columns on its scan findings, so no code path can write a verdict
+  where nothing reads it any more. A daily consistency check counts what
+  should not exist and notifies every super admin.
+- **The way back.** `python -m scripts.sca_verdict_reverse_sync` needs the
+  same shell, names the projects, records the operator in the audit log and
+  restores the `fixed` verdicts the move reopened from the move's own audit
+  entries ([Moving a check back](./security-check-uploads.md#sca-verdict-reverse-sync)).
+
+Accepted:
+
+- Who may arm, move and move back is decided by who has a shell in the
+  backend container. The portal records the name the operator gives and
+  does not check it.
+- Arming is once per installation. A project and check that becomes movable
+  later (a new project, a default branch set later) moves without a preview
+  of its own.
+- Where the scans of a finding disagreed, the most recent verdict wins; the
+  others stay only in the audit log.
+- A verdict changed after the move shows on past scans too, in their lists,
+  build gate results and exports. The automatic resolution never does.
+- The write ban, like the [audit log triggers](./audit-log.md#schema), can be
+  dropped by the database role that owns the schema, which is the
+  application's role in the default install.
+- A move back cannot undo a held resolution that a two-person request
+  names; only a backup from before the move can. It gives the findings that
+  SARIF uploads also reported the status the uploads give, not the one the
+  portal's scans gave.
+- Waiting requests the move closes as duplicates notify nobody.
 
 ## See also
 

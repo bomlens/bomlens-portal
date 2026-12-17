@@ -271,6 +271,20 @@ The closed CycloneDX `analysis.justification` enum (`code_not_present`, …) is
 **never** emitted: its members have a precise meaning that cannot be inferred
 from free-form analyst prose, so the note stays in `analysis.detail`.
 
+Once a project's vulnerability verdicts are moved to the finding layer (see
+[Resolved automatically, and back again](./vulnerabilities.md#finding-lifecycle)),
+the state is read for the exported scan, the way a past scan shows it:
+
+- It is the verdict a person gave as it is now. A verdict changed after the
+  scan ran shows in a new export of that scan, so the bytes of an export
+  change when a verdict does.
+- The automatic resolution of the default branch is never exported. A
+  finding the default branch resolved on its own is exported with the
+  verdict a person gave, `in_triage` when nobody gave one, never `resolved`.
+- On a scan that is not a default branch scan, a person's `fixed` is
+  exported as `in_triage`, without its note, because the fix on the default
+  branch says nothing about that branch.
+
 ## Verify it worked
 
 <!-- docs-uat: id=sbom-cyclonedx-validate kind=manual tier=manual -->

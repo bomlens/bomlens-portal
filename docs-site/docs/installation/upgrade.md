@@ -32,6 +32,7 @@ Operators with `sudo` on the host that runs the portal. Familiarity with `docker
 
 Find a quiet moment (no scans in flight). The dashboard `/scans` view shows the global queue; wait until it drains.
 
+<!-- docs-uat: id=upgrade-compose-ps kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
 ```bash
 docker-compose -f docker-compose.yml ps
 ```
@@ -46,6 +47,7 @@ Do not upgrade while a backup or restore is running: the containers are stopped 
 
 Check out the release, set its version in `.env`, then run the wrapper. `upgrade.sh` does not change `IMAGE_TAG` for you; without this step it keeps running the old images.
 
+<!-- docs-uat: id=upgrade-run-wrapper kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
 ```bash
 git fetch --tags
 git checkout v<new-version>
@@ -82,6 +84,7 @@ Upgrade complete
 
 Migrations are forward-only, so going back means running the previous release again with the database it had before the upgrade. `upgrade.sh` took that backup. Run the following, replacing `<previous-version>` with the release you came from, for example `0.23.1`. If a scheduled backup has run since the upgrade, set `backup` to the directory `upgrade.sh` printed instead of the newest one.
 
+<!-- docs-uat: id=upgrade-rollback-restore kind=shell ctx=host tier=manual waiver=destructive-restore-on-a-production-stack -->
 ```bash
 backup="$(ls -td backups/* | head -1)"
 docker-compose -f docker-compose.yml stop
@@ -126,6 +129,127 @@ Both checks compare the running backend container's image tag against the `IMAGE
 
 For major-version hops, follow the release-notes "Migration steps" section before invoking the wrapper.
 
+Some releases are required stops, which a jump must not skip: [0.30.0](#sca-verdict-cutover-required) is one.
+
+## Upgrading to 0.30.0: the vulnerability verdicts move {#sca-verdict-cutover}
+
+Up to 0.29.x, a person's verdict on a vulnerability (status, analysis,
+assignee, ticket and first detection) is kept on the findings of each scan.
+From 0.30.0 it is kept on one finding per package and vulnerability, which
+every scan's findings link to, and scans of the default branch resolve and
+reopen that finding on their own. The move is made per project and check
+(`sca`, `container`) after the upgrade, not during it. The details are in
+[Moving the vulnerability verdicts](../admin-guide/security-check-uploads.md#sca-verdict-cutover);
+what users see is in
+[Resolved automatically, and back again](../user-guide/vulnerabilities.md#finding-lifecycle).
+
+### What the upgrade does
+
+- **Three migrations, no data migration.** `0113` records who started a
+  scan on the portal's scan records, `0114` attaches the trigger that
+  refuses a write of the moved columns on the scan findings of a moved
+  project and check, and `0115` adds the refusal record of each project and
+  check and the arming marker. Each waits at most 10 seconds for a table
+  lock and fails rather than queueing writes behind it; if one fails, run
+  `upgrade.sh` again at a quieter moment. No table is rewritten.
+- **The cutover beat is on, but moves nothing yet.**
+  `SCA_VERDICT_CUTOVER_ENABLED` (Helm: `env.scaVerdictCutover`) is `true` by
+  default from 0.30.0. The beat still waits until an operator has run the
+  preview below once on the installation: until then each of its runs is
+  recorded as skipped with `not_armed`, and reads and writes stay as in
+  0.29.x.
+
+### Preview the move, which arms the beat
+
+Run the preview once after the upgrade, over every project:
+
+<!-- docs-uat: id=upgrade-sca-cutover-arm kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
+# Docker Compose
+docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run --operator <your-name>
+# Helm
+kubectl exec deploy/<release>-backend -- python -m scripts.sca_verdict_cutover --dry-run --operator <your-name>
+```
+
+It makes the whole move for each project and check and rolls it back. Read
+these counts before the beat starts moving:
+
+- `pairs_cut_over`: the projects and checks a run would move now, and
+  `skipped_<reason>` for the ones it would leave (the states are listed in
+  [Moving the vulnerability verdicts](../admin-guide/security-check-uploads.md#sca-verdict-cutover)).
+- `verdicts_transferred` and `conflicts`: the persons' verdicts it moves,
+  and the findings whose scans disagreed. The latest verdict wins, and the
+  others are kept in the audit log.
+- `first_resolution_fixed` and `fixed_reopened`: findings the current
+  default branch scan no longer reports, which it resolves, and the `fixed`
+  verdicts that scan still reports, which it reopens.
+- `gate_read_changes` and `gate_fixed_read_new`: findings whose build gate
+  result changes on scans that are not default branch scans, such as pull
+  request scans, and among them the `fixed` verdicts that read as open there.
+- One `unit` line per image, SBOM subject or source of each project, with
+  `held=empty_scan` or `held=drop` where the latest default branch scan
+  dropped too many findings at once. A held one is left as it is.
+
+The preview ends with `armed: yes`, and the beat moves the projects and
+checks at its next run (every 15 minutes). It ends with `armed: no` and
+exits 1 when a project and check failed, was busy or ran out of its time
+budget (run it again, or with `--pair-seconds 0`), or when
+`SECURITY_FINDING_STATES_ENABLED` is off. The preview writes nothing but the
+arming marker and the refusals it finds. To keep the beat waiting longer,
+do not run the preview; to keep it from running at all, set
+`SCA_VERDICT_CUTOVER_ENABLED=false`. Either way the move has to be finished
+before the next release (below).
+
+### Watch the move
+
+**/admin/health** shows the
+[vulnerability verdicts panel](../admin-guide/disk-and-health.md#sca-verdict-cutover-panel):
+the projects and checks by state, whether and by whom the beat was armed,
+the projects that need their default branch set, the ones that keep running
+out of time, and the last daily consistency check. The same data is in the
+admin status:
+
+<!-- docs-uat: id=upgrade-sca-cutover-status-api kind=api auth=admin url=/v1/admin/sca-verdict-cutover expect=status:200 tier=nightly -->
+```
+GET /v1/admin/sca-verdict-cutover
+```
+
+`--check` lists the projects and checks still left and why, and exits 1
+while any is:
+
+<!-- docs-uat: id=upgrade-sca-cutover-check kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
+docker-compose exec backend python -m scripts.sca_verdict_cutover --check
+```
+
+A project with no scan of its default branch (`no_baseline_scan`) or only
+old ones (`stale_baseline_scan`) stays until its default branch is set and
+scanned. The project's Overview tells its members so.
+
+To move a project and check back to the scan findings, see
+[Moving a check back](../admin-guide/security-check-uploads.md#sca-verdict-reverse-sync).
+Turn the beat off first, or it moves the check again at its next run.
+
+### 0.30.0 is a required stop {#sca-verdict-cutover-required}
+
+The release after 0.30.0 removes the verdict columns of the scan findings.
+Its migration stops while any project and check, archived projects
+included, is not moved, and its `upgrade.sh` and Helm upgrade are designed
+to run `--check` against the running installation first and stop while it
+exits 1. Upgrade to 0.30.0 first, let the move finish, and continue only
+when `--check` prints `pairs_left: 0` and exits 0. Do not skip 0.30.0, even
+in a single `upgrade.sh` run over several versions. Automation that waits
+for the move should read the `pairs_left_<reason>` lines, not only the exit
+status: `no_baseline_scan` and `stale_baseline_scan` end only when someone
+sets the default branch or scans it again, and `upload_only` (a source check with
+only uploaded archives) ends only with a scan from git. The notes of the
+next release say how it treats projects and checks that nothing can move.
+
+**Air-gapped installations.** Build an [offline bundle](../admin-guide/offline-install.md)
+of 0.30.0, upgrade to it, run the preview, and wait until `--check` exits 0
+before you bring the bundle of the next release across. The move reads only
+the database, so it needs no network access.
+
 ## After upgrading past a container-scan identity fix
 
 Container scans used to record every package in every image as an Alpine package — `pkg:apk/{name}@{version}`, package type `apk` — regardless of what the image actually contained. A Rocky image's rpms, a Debian image's debs and a pip package inside a Python image were all inventoried under the wrong ecosystem. Findings were never lost, so the counts were right and only the identity was wrong.
@@ -151,12 +275,14 @@ Usually a real data issue: a NOT-NULL column was added but a row predates the de
 
 The pull may have brought down a service that needs a longer warm-up (e.g. worker after a JRE upgrade). Tail the logs:
 
+<!-- docs-uat: id=upgrade-tail-logs kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
 ```bash
 docker-compose -f docker-compose.yml logs --tail=200 backend worker-scan worker-default
 ```
 
 If the backend is up but the worker is not, scans will queue but never run. Restart the worker manually:
 
+<!-- docs-uat: id=upgrade-restart-workers kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
 ```bash
 docker-compose -f docker-compose.yml restart worker-scan worker-default beat
 ```
@@ -165,6 +291,7 @@ docker-compose -f docker-compose.yml restart worker-scan worker-default beat
 
 Your registry credentials expired. Re-authenticate:
 
+<!-- docs-uat: id=upgrade-registry-login kind=shell ctx=host tier=manual waiver=registry-credentials-placeholder -->
 ```bash
 docker login <your-registry>
 ```

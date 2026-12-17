@@ -59,6 +59,15 @@ enum(임의의 분석가 서술로는 추론할 수 없는 정확한 법적 의�
 justification 텍스트는 OpenVEX `impact_statement`와 CycloneDX `analysis.detail`에
 들어갑니다.
 
+프로젝트의 취약점 판정을 결과 층으로 옮긴 뒤에는
+([자동 해결과 재발](./vulnerabilities.md#finding-lifecycle) 참고) 지난 스캔이
+보여 주는 방식대로 내보내는 스캔 기준으로 문장을 읽습니다. 각 문장에는 사람이 내린
+지금의 판정이 들어가므로, 스캔한 뒤에 바뀐 판정은 그 스캔을 다시 내보낼 때 나옵니다.
+기본 브랜치의 자동 해결은 내보내지 않습니다. 기본 브랜치가 스스로 해결한 결과에는
+사람의 판정이, 판정이 없으면 `under_investigation`이 들어갑니다. 기본 브랜치 스캔이
+아닌 스캔에서는 사람의 `fixed`를 justification 없이 `under_investigation`으로
+내보냅니다.
+
 ### 바이트 안정 출력
 
 SBOM 내보내기와 마찬가지로 VEX 내보내기는 **바이트 안정(byte-stable)** 합니다.

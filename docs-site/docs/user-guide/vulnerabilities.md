@@ -239,6 +239,31 @@ because fixing the package on the default branch says nothing about a branch
 that still has the old version. The drawer of a past scan says so in one
 line instead of listing the resolution time.
 
+One finding has one verdict. Before the move each scan kept its own copy,
+and a new scan took over the latest one. After it, a verdict given in the
+drawer of any scan, current or past, applies to that package and
+vulnerability in every scan of the project and check. A past scan therefore
+shows the verdict as it is now, not as it was when the scan ran: change a
+verdict today and last month's release scan, its build gate and its exports
+show the change. Only the automatic resolution never reaches a past scan: a
+package upgraded on the default branch later still reads open in the release
+scan that shipped the old version.
+
+When the verdicts move, the move takes the latest verdict from each
+finding's scans, and the current default branch scan gives every finding
+its first status: a finding it still reports is open, one it no longer
+reports is resolved. A `fixed` a person gave to a finding that scan still
+reports is opened again, since the scan shows the package is still there.
+Your administrator sees these counts in the preview before the move.
+
+Findings exceptions apply as well. Where the portal's own scan is the
+check's [baseline source](../admin-guide/security-check-uploads.md#baseline-source),
+the project's vulnerabilities also appear in the
+[DevSecOps findings](./devsecops-findings.md) list, and a
+[finding exception](./devsecops-findings.md#exceptions) can cover them. An
+exception with a paused SLA stops the deadline shown here. The build gate
+does not read exceptions: an excepted finding counts as its status says.
+
 ### Set the default branch {#default-branch-hint}
 
 <!-- docs-uat: id=project-verdict-cutover-api kind=api auth=admin url=/v1/projects/${PROJECT_ID} expect=status:200 tier=nightly -->
@@ -626,6 +651,17 @@ all use this one date, so they never name different days. A finding only a
 pull request scan has seen has no deadline until a default branch scan
 reports it.
 
+What changes at the move: before it, a finding's deadline was its first
+detection, in any scan, plus the window, to the minute. After it, the window
+counts whole UTC days from the first time a default branch scan reported the
+finding. A deadline can therefore move by up to a day, or later when only
+other branches had reported the finding until then. A finding already past
+its old deadline at the move keeps getting its overdue alert from the
+vulnerability check described under [Breach alerts](#breach-alerts); the
+others are alerted by the finding layer's, so each finding gets its alerts
+from one of the two. A past scan's list keeps the deadline it had (the
+drawer always shows the finding layer's).
+
 ### Filter and sort by SLA
 
 - **Filter** — the toolbar's **SLA** control narrows the table to one state (`sla=overdue`, `sla=imminent`, or `sla=ok`). Findings without an SLA (Info / Unknown severity) never match any token.
@@ -633,7 +669,7 @@ reports it.
 
 Only **open** work ages against the clock in practice: a finding you disposition (`Not affected`, `False positive`, `Fixed`) keeps its computed dates in the API, but it is out of the build gate and out of the breach sweep below.
 
-### Breach alerts
+### Breach alerts {#breach-alerts}
 
 A daily Celery beat task (`trustedoss.vuln_sla_sweep`, 02:45 UTC) walks every project's **latest succeeded scan** and notifies the owning team when open findings have just crossed their due date:
 

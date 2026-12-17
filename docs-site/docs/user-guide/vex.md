@@ -61,6 +61,17 @@ arbitrary analyst prose).
 The justification text lands in OpenVEX `impact_statement` and in CycloneDX
 `analysis.detail`.
 
+Once a project's vulnerability verdicts are moved to the finding layer (see
+[Resolved automatically, and back again](./vulnerabilities.md#finding-lifecycle)),
+the statements are read for the exported scan, the way a past scan shows
+it. Each carries the verdict a person gave as it is now, so a verdict
+changed after the scan ran shows in a new export of that scan. The automatic
+resolution of the default branch is never exported: a finding the default
+branch resolved on its own carries the person's verdict, or
+`under_investigation` when there is none. On a scan that is not a default
+branch scan, a person's `fixed` is exported as `under_investigation`
+without its justification.
+
 ### Byte-stable output
 
 Like the SBOM export, the VEX export is **byte-stable**: re-exporting the same

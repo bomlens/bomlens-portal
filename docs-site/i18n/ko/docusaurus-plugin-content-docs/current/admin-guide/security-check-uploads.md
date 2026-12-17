@@ -374,11 +374,6 @@ docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run --op
 시도한 결과를 기록해 두고, beat는 그 프로젝트와 검사의 스캔이 새로 끝나거나
 프로젝트가 바뀌기 전까지 다시 시도하지 않습니다. 스크립트는 매번 다시 시도합니다.
 
-검사를 스캔으로 되돌릴 때(역동기화, 옛 열을 없애기 전)는 옮긴 뒤에 쓰인 감사 로그
-항목을 읽습니다. 옮기면서 다시 연 `fixed` 판정을 그 항목에서 되살리고, 그 뒤 아무도
-바꾸지 않은 결과의 지난 스캔은 그대로 둡니다. 감사 로그 보존 기간을 옮긴 시점부터
-역동기화까지의 기간보다 길게 유지하세요.
-
 검사를 옮긴 뒤에는 프로젝트 현재 스캔의 취약점 목록이 그 스캔이 기본 브랜치 스캔일
 때만 기본 브랜치의 자동 해결을 보여 줍니다. 가장 최근 스캔이 풀 리퀘스트 스캔이나
 업로드한 압축 파일이면 지난 스캔처럼 사람의 판정을 보여 줍니다.
@@ -411,6 +406,59 @@ docker-compose exec backend python -m scripts.sca_verdict_cutover --project <pro
 ```
 GET /v1/admin/sca-verdict-cutover
 ```
+
+0.30.0으로 올리는 절차와 그다음 릴리스의 조건은
+[0.30.0으로 올릴 때](../installation/upgrade.md#sca-verdict-cutover)를 보십시오.
+
+### 검사 되돌리기 {#sca-verdict-reverse-sync}
+
+0.30.0 다음 릴리스가 스캔 결과의 판정 열을 없애기 전까지는
+`python -m scripts.sca_verdict_reverse_sync`로 옮긴 프로젝트와 검사를 스캔 결과로
+되돌릴 수 있습니다. 결과마다 판정, 담당자, 티켓, 약속한 기한을 그 결과의 모든 스캔
+결과에 다시 쓰고, 기다리는 두 사람 승인 요청을 가장 최근 스캔 결과로 옮기며, 기본
+브랜치 판정과 첫 해결을 되돌리고, 프로젝트와 검사를 옮기지 않은 상태로 표시합니다.
+평소에 쓰는 단계가 아니라 되돌리기이므로 프로젝트를 지정하거나(`--project`, 여러 번
+지정 가능) `--all`을 주어야 합니다. `--check-type sca`나 `--check-type container`로
+검사 하나로 좁힐 수 있습니다.
+
+먼저 beat를 끄십시오. `SCA_VERDICT_CUTOVER_ENABLED`가 켜져 있고 beat가 켜질 수 있는
+상태로 표시되어 있으면 다음 실행에서 검사를 다시 옮깁니다. `.env`에
+`SCA_VERDICT_CUTOVER_ENABLED=false`를 설정하고(Helm은
+`env.scaVerdictCutover=false`) 컨테이너를 다시 만듭니다(`docker-compose stop`,
+`docker-compose rm -f`, `docker-compose up -d`. docker-compose 1.29는 컨테이너를
+제자리에서 다시 만들지 못합니다). 그다음 미리 보고, 실행하고, 확인합니다.
+
+<!-- docs-uat: id=sca-verdict-reverse-sync kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
+```bash
+docker-compose exec backend python -m scripts.sca_verdict_reverse_sync --project <project-id> --dry-run
+docker-compose exec backend python -m scripts.sca_verdict_reverse_sync --project <project-id> --operator <your-name>
+docker-compose exec backend python -m scripts.sca_verdict_reverse_sync --project <project-id> --check
+```
+
+`--operator`는 실행한 사람을 감사 로그의 요약 항목에 기록합니다. 컨테이너 안에서
+기본값인 스크립트 실행 계정은 사람인 경우가 드물므로 꼭 지정하십시오. 실행은 남은
+프로젝트와 검사(잠금을 얻지 못함, 실패, 거부)가 있으면 종료 코드 1을 돌려주고,
+`--check`는 지정한 프로젝트와 검사가 아직 옮긴 상태이거나 지정한 프로젝트의
+[정합 점검 수](#sca-verdict-cutover)가 0이 아니면 1을 돌려줍니다.
+
+되돌리기로 되살릴 수 없는 것은 다음과 같습니다.
+
+- **두 사람 승인 요청이 가리키는 보류.** 승인 요청이 가리키는 보류된 해결이 있는
+  프로젝트와 검사는 옮긴 상태로 남습니다(`hold_approval_recorded`). 누가 동의했는지의
+  기록을 없앨 수 없고, 보류는 그 기록 없이 없앨 수 없기 때문입니다. 이 경우는
+  옮기기 전에 만든 백업을 복원해야만 되돌릴 수 있습니다.
+- **스캔 결과가 남지 않은 요청.** 결과에 스캔 결과가 하나도 남지 않은 요청은 고아로
+  보고하고, 기다리던 요청이면 거절합니다.
+- **옮긴 뒤의 변경.** 옮기면서 다시 연 `fixed` 판정은 옮기기가 쓴 감사 로그 항목에서
+  되살리고, 그 뒤 아무도 바꾸지 않은 결과의 지난 스캔은 그대로 둡니다. 옮긴 뒤에
+  누군가 바꾼 결과는 그 변경을 유지합니다. 감사 로그는 자동으로 지우지 않습니다.
+  [직접 지우는 경우](./audit-log.md) 역동기화가 필요할 수 있는 동안에는 옮긴 뒤에
+  쓰인 항목을 남겨 두십시오.
+- **SARIF 업로드도 보고한 결과.** SARIF 업로드도 보고한 결과는 포털 스캔이 준 상태가
+  아니라 남은 업로드가 정하는 상태를 받습니다.
+
+검사를 다시 옮기려면 beat를 다시 켜거나 그 프로젝트에 옮기기 스크립트를 실행합니다.
+다음 옮기기는 처음부터 다시 시작하고 검사에 새 첫 해결을 줍니다.
 
 ## SCA와 컨테이너의 기준 출처 {#baseline-source}
 

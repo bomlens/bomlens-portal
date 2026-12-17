@@ -385,12 +385,6 @@ trying the move. The attempt records them, and the beat does not try that
 project and check again until one of its scans finishes or the project
 changes. The script tries them every time.
 
-Moving a check back to the scans (the reverse sync, before the old columns
-are removed) reads the audit log entries written since the move: it restores
-the `fixed` verdicts the move reopened from them, and leaves the past scans
-of findings nobody changed since as they were. Keep audit log retention
-longer than the time between the move and any reverse sync.
-
 Once a check is moved, the vulnerability list of the project's current scan
 shows the default branch's automatic resolution only when that scan is a
 default branch scan. When the newest scan is a pull request scan or an
@@ -428,6 +422,66 @@ by project:
 ```
 GET /v1/admin/sca-verdict-cutover
 ```
+
+For the upgrade to 0.30.0 and the release after it, see
+[Upgrading to 0.30.0](../installation/upgrade.md#sca-verdict-cutover).
+
+### Moving a check back {#sca-verdict-reverse-sync}
+
+Until the release after 0.30.0 removes the verdict columns of the scan
+findings, a moved project and check can go back to them with
+`python -m scripts.sca_verdict_reverse_sync`. It writes each finding's
+verdict, assignee, ticket and committed date back to every scan finding of
+it, moves the waiting two-person requests back to the most recent scan
+finding, undoes the default branch judgment and the first resolution, and
+marks the project and check as not moved. It is a rollback, not a routine
+step, so it needs the projects named (`--project`, repeatable) or `--all`;
+`--check-type sca` or `--check-type container` narrows it to one check.
+
+Turn the beat off first. While `SCA_VERDICT_CUTOVER_ENABLED` is on and the
+beat is armed, its next run moves the check again. Set
+`SCA_VERDICT_CUTOVER_ENABLED=false` in `.env` (Helm:
+`env.scaVerdictCutover=false`) and create the containers again
+(`docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`;
+docker-compose 1.29 cannot recreate a container in place). Then preview,
+run and check:
+
+<!-- docs-uat: id=sca-verdict-reverse-sync kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
+```bash
+docker-compose exec backend python -m scripts.sca_verdict_reverse_sync --project <project-id> --dry-run
+docker-compose exec backend python -m scripts.sca_verdict_reverse_sync --project <project-id> --operator <your-name>
+docker-compose exec backend python -m scripts.sca_verdict_reverse_sync --project <project-id> --check
+```
+
+`--operator` records who ran it in the summary entry of the audit log. Pass
+it: inside the container the default, the account that runs the script, is
+rarely a person. A run exits 1 when a project and check was left (busy,
+failed or refused); `--check` exits 1 while a named project and check is
+still moved or the [consistency counts](#sca-verdict-cutover) of the named
+projects are not zero.
+
+What the way back cannot undo:
+
+- **A hold a two-person request names.** A project and check with a held
+  resolution that an approval request names stays moved
+  (`hold_approval_recorded`): the record of who agreed must not go, and the
+  hold cannot go without it. Only restoring a backup taken before the move
+  brings that one back.
+- **Requests without a scan finding.** A request whose finding has no scan
+  finding left is reported as an orphan, and rejected if it was waiting.
+- **Changes after the move.** The `fixed` verdicts the move reopened are
+  restored from the audit log entries the move wrote, and the past scans of
+  findings nobody changed since are left as they were. A finding someone
+  changed after the move keeps that change. The audit log is never pruned
+  automatically; if you [purge it](./audit-log.md), keep the entries written
+  since the move for as long as you may need a reverse sync.
+- **What SARIF uploads also reported.** A finding that a SARIF upload
+  reported as well gets the status the remaining uploads give it, not the
+  one the portal's scans gave it.
+
+To move the check forward again, turn the beat back on or run the cutover
+script for that project. The next move starts from the beginning and gives
+the check a new first resolution.
 
 ## Baseline source of SCA and container {#baseline-source}
 
