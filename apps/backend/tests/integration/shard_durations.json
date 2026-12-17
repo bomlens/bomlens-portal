@@ -33,6 +33,7 @@
   "tests/integration/scan/test_queue_transition_consumption.py": 4.8,
   "tests/integration/scan/test_sbom_compositions.py": 45.3,
   "tests/integration/scan/test_sca_cutover_first_resolution_db.py": 33.4,
+  "tests/integration/scan/test_sca_cutover_write_ban_db.py": 40.0,
   "tests/integration/scan/test_sca_identity_backfill_db.py": 9.3,
   "tests/integration/scan/test_sca_identity_link_db.py": 19.5,
   "tests/integration/scan/test_sca_one_sla_db.py": 16.0,

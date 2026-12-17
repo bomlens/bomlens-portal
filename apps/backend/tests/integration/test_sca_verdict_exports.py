@@ -451,8 +451,9 @@ def _release_world(world: World, *, main_later: bool) -> tuple[Project, uuid.UUI
     if main_later:
         main = world.scan(project, kind="source", ref="main")
         world.persist(main, without(report, "axios"), "source")
-    world.cut_over(project, "sca")
 
+    # The old verdicts are written before the cutover: after it the write
+    # ban (migration 0114) refuses them.
     for row in rows.values():
         world.set_snapshot(
             row.id,
@@ -460,6 +461,7 @@ def _release_world(world: World, *, main_later: bool) -> tuple[Project, uuid.UUI
             analysis_state="false_positive",
             analysis_justification=_SNAPSHOT_NOTE,
         )
+    world.cut_over(project, "sca")
     axios = sorted(k for k in rows if k[1] == AXIOS)
     assert len(axios) == 25
     resolved = datetime.now(tz=UTC) - timedelta(hours=1)

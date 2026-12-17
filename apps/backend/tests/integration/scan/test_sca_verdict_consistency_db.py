@@ -381,8 +381,35 @@ def _seed_unlinked(world: World) -> None:
     world.s.commit()
 
 
+@pytest.fixture
+def sent(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """The notifications the task queues, kept here instead of the broker."""
+    import tasks.notify as notify
+
+    queued: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        notify.send_notification_task,
+        "delay",
+        lambda *args, **kwargs: queued.append({"args": args, **kwargs}),
+    )
+    return queued
+
+
+def _person(world: World, *, superuser: bool, active: bool = True) -> uuid.UUID:
+    person = User(
+        email=f"p-{uuid.uuid4().hex[:8]}@example.com",
+        hashed_password="x",
+        full_name="Person",
+        is_superuser=superuser,
+        is_active=active,
+    )
+    world.s.add(person)
+    world.s.commit()
+    return person.id
+
+
 def test_the_task_stores_what_the_check_counts(
-    world: World, stored_key: None, monkeypatch: pytest.MonkeyPatch
+    world: World, stored_key: None, monkeypatch: pytest.MonkeyPatch, sent: list[dict[str, Any]]
 ) -> None:
     from tasks.sca_verdict_consistency import sca_verdict_consistency_task
 
@@ -410,6 +437,61 @@ def test_the_task_stores_what_the_check_counts(
     # It writes nothing to the database.
     world.s.expire_all()
     assert world.s.execute(select(sa.func.count()).select_from(AuditLog)).scalar_one() == before
+
+
+def test_a_defect_tells_every_active_super_admin(
+    world: World, stored_key: None, sent: list[dict[str, Any]]
+) -> None:
+    """One in-app notification per active super admin, none to an inactive
+    one or to anyone else, with the counts the check found."""
+    from tasks.sca_verdict_consistency import MESSAGE_KEY, sca_verdict_consistency_task
+
+    admin = _person(world, superuser=True)
+    retired = _person(world, superuser=True, active=False)
+    member = _person(world, superuser=False)
+    _seed_unlinked(world)
+
+    summary = sca_verdict_consistency_task()
+
+    told = {item["user_id"] for item in sent}
+    assert str(admin) in told
+    assert str(retired) not in told and str(member) not in told
+    with sync_session_scope() as s:
+        expected = set(
+            s.execute(
+                select(User.id).where(User.is_superuser.is_(True), User.is_active.is_(True))
+            ).scalars()
+        )
+        live = consistency.check_consistency(s)
+    assert told == {str(u) for u in expected}
+    assert summary["notifications_queued"] == len(sent) == len(expected)
+    [mine] = [item for item in sent if item["user_id"] == str(admin)]
+    assert mine["in_app_message_key"] == MESSAGE_KEY
+    assert mine["in_app_params"] == {
+        "defect_count": sum(live.kind_totals().values()),
+        "pair_count": len(live.pairs),
+    }
+    assert mine["in_app_params"]["defect_count"] >= 2
+
+
+def test_a_clean_check_tells_nobody(
+    world: World, stored_key: None, monkeypatch: pytest.MonkeyPatch, sent: list[dict[str, Any]]
+) -> None:
+    """Narrowed to a healthy, cut-over project (other tests leave defects in
+    the shared database), the check is clean and nobody is told."""
+    from tasks import sca_verdict_consistency as task_mod
+
+    _person(world, superuser=True)
+    cut_world(world)
+    real = consistency.check_consistency
+    monkeypatch.setattr(task_mod, "check_consistency", lambda s: real(s, [world.project.id]))
+
+    summary = task_mod.sca_verdict_consistency_task()
+
+    assert sent == [] and summary["notifications_queued"] == 0
+    assert summary["pairs_with_defects"] == 0
+    stored = consistency.load_report()
+    assert stored is not None and stored.pairs_total == 0
 
 
 def test_the_redis_client_waits_a_bounded_time() -> None:

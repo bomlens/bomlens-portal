@@ -127,7 +127,9 @@ gives up waiting while a cutover runs retries instead of committing unlinked
 rows, :func:`services.sca_identity_link.acquire_pair_lock`), both waited for
 :data:`LOCK_TIMEOUT_SECONDS`; every lock after them
 :data:`ROW_LOCK_TIMEOUT_SECONDS`; the whole pair :data:`PAIR_SECONDS`, checked
-between steps and between the scans it links.
+between steps and between the scans it links, and every statement after the
+locks by what is left of it (``statement_timeout``): a statement past it
+rolls the pair back as ``time_budget``.
 """
 
 from __future__ import annotations
@@ -433,6 +435,9 @@ class CutoverSummary:
             "pairs_already": self.pairs_already,
             "pairs_busy": self.pairs_busy,
             "pairs_failed": self.pairs_failed,
+            # Always present: a pair that runs past its budget every pass is
+            # the beat's one way to never finish (tasks.sca_verdict_cutover).
+            "pairs_time_budget": self.skipped.get("time_budget", 0),
             **{f"skipped_{reason}": count for reason, count in sorted(self.skipped.items())},
             "verdicts_transferred": self.verdicts_transferred,
             "conflicts": self.conflicts,
@@ -1063,6 +1068,26 @@ def _is_busy(exc: BaseException) -> bool:
     return isinstance(exc, DBAPIError) and code in ("55P03", "40P01")
 
 
+def bound_statements(session: Session, remaining_seconds: float) -> None:
+    """Bound every later statement of the transaction by what is left of the
+    pair's budget (``statement_timeout``, local to the transaction). The
+    checks between steps cannot stop one long statement (a large pair's
+    snapshot read or verdict write is one statement), and the scan saves
+    waiting for the judgment lock wait for all of it. The cutover and the
+    reverse sync both bound themselves so."""
+    if math.isinf(remaining_seconds):
+        return
+    milliseconds = max(1, int(remaining_seconds * 1000))
+    session.execute(select(func.set_config("statement_timeout", f"{milliseconds}ms", True)))
+
+
+def is_statement_cancelled(exc: BaseException) -> bool:
+    """A statement cancelled by ``statement_timeout`` (57014)."""
+    orig = getattr(exc, "orig", None)
+    code = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+    return isinstance(exc, DBAPIError) and code == "57014"
+
+
 def _lock(
     session: Session, project_id: uuid.UUID, check_type: str, *, dry_run: bool = False
 ) -> None:
@@ -1284,8 +1309,8 @@ def cutover_pair(
 ) -> PairCutover:
     """Cut one pair over (module docstring), in the session's transaction.
 
-    ``invoked_by`` names what started it (``script``; the beat of 2b-12 will
-    pass its own) in the summary audit row. Every audit row of a cutover is a
+    ``invoked_by`` names what started it (``script``, or ``beat`` for
+    :mod:`tasks.sca_verdict_cutover`) in the summary audit row. Every audit row of a cutover is a
     system action: no person decided it.
 
     Takes the pair's judgment lock (:class:`CutoverBusy` when it is not free
@@ -1307,6 +1332,10 @@ def cutover_pair(
         if not security_finding_states_enabled():
             raise CutoverRefused("states_disabled")
         _lock(session, project_id, check_type, dry_run=dry_run)
+        # Each statement gets the whole budget: the locks took at most
+        # LOCK_TIMEOUT_SECONDS of it, which the save's wait already allows
+        # for, and the checks between steps keep the pair to the budget.
+        bound_statements(session, budget_seconds)
         state = session.execute(
             select(Project.archived_at, Project.team_id, J.sca_verdict_cutover_at)
             .select_from(Project)
@@ -1460,6 +1489,12 @@ def cutover_pair(
         session.rollback()
         if _is_busy(exc):
             raise CutoverBusy(f"{project_id}:{check_type}") from exc
+        if is_statement_cancelled(exc):
+            # One statement ran past what was left of the budget.
+            outcome.outcome = "skipped"
+            outcome.reason = "time_budget"
+            log.warning("sca_verdict_cutover.skipped", **outcome.as_dict())
+            return outcome
         raise
     session.commit()
     log.info("sca_verdict_cutover.pair", **outcome.as_dict())
@@ -1552,6 +1587,7 @@ __all__ = [
     "PairCutover",
     "PairState",
     "VEX_ORIGIN_MAX_BYTES",
+    "bound_statements",
     "bounded_vex_origin",
     "count_states",
     "DEFAULT_BRANCH_LISTED",
@@ -1561,6 +1597,7 @@ __all__ = [
     "project_pair_states",
     "pair_states",
     "pair_states_select",
+    "is_statement_cancelled",
     "person_verdict_of_finding",
     "remaining",
     "run_cutover",

@@ -118,7 +118,6 @@ from sqlalchemy import (
 )
 from sqlalchemy import values as sql_values
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
-from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from core.db import sync_session_scope
@@ -813,23 +812,9 @@ def _hold_requests(session: Session, project_id: uuid.UUID, check_type: str) -> 
     )
 
 
-def _bound_statements(session: Session, remaining_seconds: float) -> None:
-    """Bound every later statement of the transaction by what is left of the
-    pair's budget (``statement_timeout``, local to the transaction). The
-    checks between steps cannot stop one long statement (a pair's snapshot
-    rows are one ``UPDATE``), and the scan saves waiting for the judgment
-    lock wait for all of it."""
-    if math.isinf(remaining_seconds):
-        return
-    milliseconds = max(1, int(remaining_seconds * 1000))
-    session.execute(select(func.set_config("statement_timeout", f"{milliseconds}ms", True)))
-
-
-def _is_cancelled(exc: BaseException) -> bool:
-    """A statement cancelled by ``statement_timeout`` (57014)."""
-    orig = getattr(exc, "orig", None)
-    code = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
-    return isinstance(exc, DBAPIError) and code == "57014"
+#: Shared with the cutover (:func:`services.sca_verdict_cutover.bound_statements`).
+_bound_statements = cutover.bound_statements
+_is_cancelled = cutover.is_statement_cancelled
 
 
 # ---------------------------------------------------------------------------

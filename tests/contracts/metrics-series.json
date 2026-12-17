@@ -164,6 +164,14 @@
       "help": "Projects and package gates by where their SCA verdict lives: cut_over to the finding layer, or left and why (pending, unlinked_rows, no_baseline_scan, states_disabled, unit_already_judged)."
     },
     {
+      "name": "bomlens_portal_sca_verdict_time_budget_pairs",
+      "type": "gauge",
+      "labels": [
+        "repeated"
+      ],
+      "help": "Projects and package gates whose last cutover passes rolled them back for running past the time budget: repeated=true once the passes in a row reach the limit at which the cutover beat reports them as failed. No samples when the count cannot be read."
+    },
+    {
       "name": "bomlens_portal_sca_verdict_consistency_defects",
       "type": "gauge",
       "labels": [

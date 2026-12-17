@@ -124,6 +124,11 @@ BATCH_SIZE = 1000
 _RULE_ID_MAX = 255
 #: SQLSTATEs of a lock wait that gave up: ``lock_timeout`` and a deadlock.
 BUSY_SQLSTATES = frozenset({"55P03", "40P01"})
+#: The trigger (migration 0114) that refuses a write of a moved verdict,
+#: assignment, ticket or first detection column on a snapshot row of a
+#: cut-over pair, and the SQLSTATE it raises (``check_violation``).
+CUTOVER_WRITE_BAN = "trg_vulnerability_findings_cutover_verdict_write"
+_CHECK_VIOLATION = "23514"
 
 LinkStatus = Literal["linked", "deferred", "skipped"]
 
@@ -529,6 +534,19 @@ def _is_busy(exc: DBAPIError) -> bool:
     return code in BUSY_SQLSTATES
 
 
+def is_cutover_write_refused(exc: BaseException) -> bool:
+    """Whether ``exc`` is the cutover write ban (:data:`CUTOVER_WRITE_BAN`)
+    refusing a snapshot write, and not another check constraint."""
+    orig = getattr(exc, "orig", None)
+    code = getattr(orig, "pgcode", None) or getattr(orig, "sqlstate", None)
+    if code != _CHECK_VIOLATION:
+        return False
+    # psycopg2 names the constraint in ``diag``, asyncpg on the error itself.
+    diag = getattr(orig, "diag", None)
+    name = getattr(diag, "constraint_name", None) or getattr(orig, "constraint_name", None)
+    return name == CUTOVER_WRITE_BAN
+
+
 def _after_commit(session: Session, scan_uuid: uuid.UUID) -> None:
     """Send the link task once this transaction commits (and only then)."""
 
@@ -748,6 +766,7 @@ def scan_link_state(session: Session, scan_uuid: uuid.UUID) -> tuple[int, int]:
 __all__ = [
     "BATCH_SIZE",
     "BUSY_SQLSTATES",
+    "CUTOVER_WRITE_BAN",
     "LinkResult",
     "PairLock",
     "PortalIdentity",
@@ -757,6 +776,7 @@ __all__ = [
     "cutover_lock_params",
     "identities_of",
     "identity_purl",
+    "is_cutover_write_refused",
     "link_after_commit",
     "link_scan_findings",
     "portal_identity",

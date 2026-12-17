@@ -292,6 +292,32 @@ class World:
         self.s.commit()
 
 
+@contextmanager
+def cutover_held_aside(
+    session: Session, project_id: uuid.UUID, gate: str = "sca"
+) -> Iterator[None]:
+    """Snapshot writes made inside stand for writes made before the pair's
+    cutover, which the write ban (migration 0114) refuses after it.
+
+    The pair's cutover time is cleared for the duration and put back, the
+    way the reverse sync clears it before it writes the snapshot rows. A
+    pair not cut over is left alone. Writes inside may commit; the time is
+    restored and committed at the end."""
+    table = SecurityCheckJudgmentState.__table__
+    where = (table.c.project_id == project_id) & (table.c.check_type == gate)
+    saved = session.execute(
+        sa.select(table.c.sca_verdict_cutover_at).where(where)
+    ).scalar_one_or_none()
+    if saved is not None:
+        session.execute(sa.update(table).where(where).values(sca_verdict_cutover_at=None))
+    try:
+        yield
+    finally:
+        if saved is not None:
+            session.execute(sa.update(table).where(where).values(sca_verdict_cutover_at=saved))
+        session.commit()
+
+
 def keys_of(rows: dict[Key, uuid.UUID], purl: str) -> list[Key]:
     return sorted(k for k in rows if k[1] == purl)
 
@@ -383,12 +409,17 @@ def before_cutover(world: World, *, created_at: datetime | None = None) -> State
 def after_cutover(world: World, *, created_at: datetime | None = None) -> State:
     """The same snapshot decisions, then a cutover: axios and minimist
     resolved automatically, lodash 0 ``not_affected`` by a person, lodash 1
-    unlinked (its snapshot ``not_affected`` is not the truth any more)."""
+    unlinked (its snapshot ``not_affected`` is not the truth any more).
+
+    Called again on a world already cut over (a second scan), the snapshot
+    decisions stand for ones made before the cutover and are written with the
+    cutover time held aside (:func:`cutover_held_aside`)."""
     scan_id = world.scan(ref="main", created_at=created_at)
     state = State(world, scan_id, world.persist(scan_id))
-    _decide_snapshots(world, state)
+    with cutover_held_aside(world.s, world.project.id):
+        _decide_snapshots(world, state)
+        world.set_snapshot(state.rows[state.lodash[1]], status="not_affected")
     _signals(world, state)
-    world.set_snapshot(state.rows[state.lodash[1]], status="not_affected")
     state.identities = world.link(state.rows, skip={state.lodash[1]})
     world.cut_over()
     resolved = datetime.now(tz=UTC) - timedelta(hours=1)

@@ -308,6 +308,53 @@ docker-compose exec backend python -m scripts.sca_identity_backfill --check
 kubectl exec deploy/<release>-backend -- python -m scripts.sca_identity_backfill --check
 ```
 
+## 취약점 판정 옮기기 {#sca-verdict-cutover}
+
+프로젝트의 `sca` 또는 `container` 검사를 옮기기 전에는 취약점의 상태, 분석, 담당자,
+티켓, 처음 탐지 시각을 스캔마다 그 스캔의 결과에 둡니다. 옮긴 뒤에는 각 스캔의 결과가
+연결된 결과 하나에 둡니다.
+
+`SCA_VERDICT_CUTOVER_ENABLED`가 `true`이면(Helm은 `env.scaVerdictCutover`)
+`worker-security-check`에서 작업 `trustedoss.sca_verdict_cutover`가 15분마다(매시
+7분, 22분, 37분, 52분) 옮길 수 있는 프로젝트와 검사를 모두 옮깁니다. 기본값은
+꺼짐입니다. 꺼져 있는 동안에는 실행할 때마다 아무 일도 하지 않고 건너뛴 실행으로
+기록합니다(`bomlens_portal_task_runs_24h{task="trustedoss.sca_verdict_cutover",outcome="skipped"}`).
+프로젝트와 검사마다 [판정 잠금](#findings-workflow-lock)을 잡은 트랜잭션 하나로
+옮깁니다. 잠금을 얻지 못한 프로젝트와 검사는 다음 실행을 기다립니다. 기본 브랜치
+스캔이 없는 프로젝트와 검사는 그대로 두고, `SECURITY_FINDING_STATES_ENABLED`가
+꺼져 있으면 어느 프로젝트도 옮기지 않습니다. 상태별 수는
+`bomlens_portal_sca_verdict_pairs`에서 볼 수 있습니다. 스크립트
+`python -m scripts.sca_verdict_cutover`는 이 설정과 상관없이 같은 일을 바로 합니다.
+
+프로젝트와 검사마다 60초가 주어지고, 그보다 오래 걸리면 되돌린 뒤 다음 실행에서 다시
+시도합니다(실행 결과의 `pairs_time_budget`). 같은 프로젝트와 검사를 네 번 연속
+되돌리면 그 실행은 `sca_verdict_cutover.time_budget_repeated`를 ERROR로 남기고 실패로
+기록되며, 관리자 상태의 `time_budget_pairs`에 나옵니다
+(`bomlens_portal_sca_verdict_time_budget_pairs{repeated="true"}`). 이런 프로젝트와
+검사는 beat로 옮기기에 너무 크므로 시간 제한 없이 스크립트로 옮기십시오. 그 스캔들은
+옮기기가 끝날 때까지 기다렸다가 저장합니다.
+
+<!-- docs-uat: id=sca-verdict-cutover-one-pair kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
+```bash
+docker-compose exec backend python -m scripts.sca_verdict_cutover --project <project-id> --pair-seconds 0
+```
+
+프로젝트와 검사를 옮긴 뒤에는 그 스캔 결과의 해당 열을 쓰는 일을 데이터베이스가
+거부합니다(트리거 `trg_vulnerability_findings_cutover_verdict_write`). 이제 그 값은
+결과가 가지고 있기 때문입니다. 옮기는 동안 결과를 저장하는 스캔은 기다리거나 다시
+저장하며, 실패하지 않습니다.
+
+작업 `trustedoss.sca_verdict_consistency`는 매일 03:25 UTC에 판정이 저마다 한
+곳에만 있는지 점검합니다. 결함의 종류는 [지표 수집](./disk-and-health.md#metrics)의
+`bomlens_portal_sca_verdict_consistency_defects` 지표 설명에 있습니다. 결함을 찾은
+날에는 날마다 모든 Super Admin에게 결함 수와 프로젝트·검사 수를 담은 알림을
+보냅니다. 프로젝트별 목록은 관리자 상태에서 볼 수 있습니다.
+
+<!-- docs-uat: id=sca-verdict-cutover-status kind=api auth=admin url=/v1/admin/sca-verdict-cutover expect=status:200 tier=nightly -->
+```
+GET /v1/admin/sca-verdict-cutover
+```
+
 ## SCA와 컨테이너의 기준 출처 {#baseline-source}
 
 `sca`와 `container` 검사는 출처가 둘일 수 있습니다. 포털 자체 스캔과 SARIF

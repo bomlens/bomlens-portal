@@ -22,7 +22,8 @@ What this pins:
 * requests: an orphan is rejected or left as decided and reported, a request
   on a finding a SARIF upload observes stays, a stage 2a request from before
   the cutover stays, a hold a request names refuses the pair;
-* the write ban trigger of 2b-12 lets the reverse sync write;
+* the write ban trigger of 2b-12 (attached by 0114) lets the reverse sync
+  write and refuses a direct write before it and after a new cutover;
 * concurrency: a held lock leaves the pair busy; a scan save and a verdict
   write waiting behind a reverse sync land on the snapshot rows after it;
 * the script's modes and exit codes.
@@ -788,40 +789,42 @@ def test_a_hold_nobody_asked_about_goes_with_its_unit(world: Scene) -> None:
 
 
 # ---------------------------------------------------------------------------
-# The write ban of 2b-12
+# The write ban of 2b-12 (migration 0114, attached for every test)
 # ---------------------------------------------------------------------------
 
 
-def _attach_ban(session: Session) -> None:
-    session.execute(
-        sa.text(
-            "CREATE TRIGGER trg_test_reverse_write_ban "
-            "BEFORE INSERT OR UPDATE ON vulnerability_findings "
-            "FOR EACH ROW EXECUTE FUNCTION vulnerability_findings_refuse_cutover_verdict_write()"
-        )
+def _write_verdict(world: World) -> None:
+    world.s.execute(
+        sa.update(VF)
+        .where(VF.scan_id.in_(select(Scan.id).where(Scan.project_id == world.project.id)))
+        .values(status="exploitable")
     )
 
 
-def test_the_write_ban_trigger_lets_the_reverse_sync_write(world: Scene) -> None:
+def test_the_write_ban_lets_the_reverse_sync_write_and_holds_again_after_a_new_cutover(
+    world: Scene,
+) -> None:
+    """The trigger is attached (0114): a direct write on the cut-over pair is
+    refused; the reverse sync writes the snapshot rows in the same
+    transaction that clears the cutover time; a pair moved back takes writes;
+    a new cutover refuses them again."""
     scene = decided_world(world)
     cut(world)
     world.run("source", without(scene["report"], "minimist"))
-    # The trigger lives in this transaction only: the dry run writes every
-    # row a run writes, then rolls back, the trigger with it.
-    _attach_ban(world.s)
-    outcome = reverse.reverse_pair(world.s, world.project.id, "sca", dry_run=True)
-    assert outcome.outcome == "reversed" and outcome.snapshot_rows_written > 0
-
-    # The trigger is live: the same write while the pair is cut over fails.
-    _attach_ban(world.s)
     with pytest.raises(sa.exc.DBAPIError, match="kept on the finding layer"):
-        world.s.execute(
-            sa.update(VF)
-            .where(VF.scan_id.in_(select(Scan.id).where(Scan.project_id == world.project.id)))
-            .values(status="exploitable")
-        )
+        _write_verdict(world)
     world.s.rollback()
-    assert cutover_at(world) is not None
+
+    outcome = back(world)
+    assert outcome.outcome == "reversed" and outcome.snapshot_rows_written > 0
+    assert cutover_at(world) is None
+    _write_verdict(world)
+    world.s.rollback()
+
+    assert cut(world).outcome == "cut_over"
+    with pytest.raises(sa.exc.DBAPIError, match="kept on the finding layer"):
+        _write_verdict(world)
+    world.s.rollback()
 
 
 # ---------------------------------------------------------------------------

@@ -83,6 +83,12 @@ env:
   # not supported cleanly: see the upgrade notes in the Helm guide.
   securityFindingStates: true
 
+  # SCA_VERDICT_CUTOVER_ENABLED: whether the cutover beat moves each project's
+  # vulnerability verdicts (SCA and container) from the scan rows to the
+  # finding layer, every 15 minutes. Off by default; it needs
+  # securityFindingStates. Any value other than true turns it off.
+  scaVerdictCutover: false
+
   # ---- Anything the chart does not spell out ------------------------------
   #
   # Every other key in this file is named explicitly, which says clearly what

@@ -361,6 +361,7 @@
   "tests/unit/test_role_priority_has_one_home.py": 2.4,
   "tests/unit/test_role_priority_runtime_shape_guard.py": 0.3,
   "tests/unit/test_sca_findings_list_contract.py": 0.1,
+  "tests/unit/test_sca_verdict_cutover_wiring.py": 2.5,
   "tests/unit/test_scan_dispatcher.py": 0.0,
   "tests/unit/test_scan_engine_config.py": 0.1,
   "tests/unit/test_scan_fingerprint.py": 0.1,

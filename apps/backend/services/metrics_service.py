@@ -64,6 +64,8 @@ from services import scan_outcome
 from services.sca_verdict import package_open_condition, verdict_select
 from services.sca_verdict_consistency import load_report as load_consistency_report
 from services.sca_verdict_cutover import count_states, pair_states_select
+from services.sca_verdict_cutover_budget import STREAK_LIMIT
+from services.sca_verdict_cutover_budget import load_streaks as load_time_budget_streaks
 from services.trivy_health_service import get_trivy_db_status_cached
 
 log = structlog.get_logger("services.metrics")
@@ -643,6 +645,26 @@ async def render_metrics(session: AsyncSession) -> str:
             "no_baseline_scan, states_disabled, unit_already_judged).",
             "gauge",
             [({"state": state}, float(count)) for state, count in pair_states.items()],
+        )
+    )
+    # Stage 2b-12: pairs the cutover beat rolled back for time, by whether
+    # they reached the streak at which the beat reports them (Redis, written
+    # by the beat). No samples when it cannot be read: unknown is not zero.
+    streaks = await asyncio.to_thread(load_time_budget_streaks)
+    document.append(
+        _block(
+            "bomlens_portal_sca_verdict_time_budget_pairs",
+            "Projects and package gates whose last cutover passes rolled them back for "
+            "running past the time budget: repeated=true once the passes in a row reach "
+            "the limit at which the cutover beat reports them as failed. No samples when "
+            "the count cannot be read.",
+            "gauge",
+            []
+            if streaks is None
+            else [
+                ({"repeated": "false"}, float(sum(c < STREAK_LIMIT for c in streaks.values()))),
+                ({"repeated": "true"}, float(sum(c >= STREAK_LIMIT for c in streaks.values()))),
+            ],
         )
     )
     # Stage 2b-10d: the daily consistency check's last result (Redis, written
