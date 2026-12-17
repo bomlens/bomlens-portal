@@ -146,7 +146,7 @@ The examples above name a release tag. A tag can be moved or deleted, so pin
 the commit itself for maximum reproducibility:
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@41d7ff31238a10960336a96b84f39d6dacde9c48
+- uses: bomlens/bomlens-portal/actions/scan@03cfee637a692c6dc87d51a5e69467cb154ad3da
 ```
 
 ---
