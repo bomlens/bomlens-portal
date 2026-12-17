@@ -194,7 +194,11 @@ def _problem_for(request: Request, exc: Exception) -> Response:
 
 def _out(view: ApprovalView) -> TransitionApprovalOut:
     return TransitionApprovalOut.from_view(
-        view.row, kind=view.kind, group_id=view.group_id, project_id=view.project_id
+        view.row,
+        kind=view.kind,
+        group_id=view.group_id,
+        project_id=view.project_id,
+        details=view.details,
     )
 
 

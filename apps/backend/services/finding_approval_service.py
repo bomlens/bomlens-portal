@@ -104,7 +104,8 @@ from datetime import UTC, datetime
 from typing import Any, cast
 
 import structlog
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import Text, and_, func, or_, select
+from sqlalchemy import cast as sql_cast
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -117,12 +118,14 @@ from core.config import (
 )
 from core.security import CurrentUser
 from models import (
+    ComponentVersion,
     FindingException,
     Project,
     Scan,
     SecurityFinding,
     SecurityFindingHold,
     TransitionApproval,
+    Vulnerability,
     VulnerabilityFinding,
 )
 from models.security_finding_vocab import (
@@ -137,6 +140,7 @@ from models.transition_approval import (
 from services import transition_approval_service as sca
 from services.gate_policy_service import statuses_requiring_approval
 from services.group_service import group_scoped_subquery_predicate
+from services.sca_verdict import scan_gate
 from services.security_check_baseline_source import (
     cut_over_condition,
     portal_observation_condition,
@@ -264,6 +268,33 @@ class SubjectScope:
 
 
 @dataclass(frozen=True)
+class ApprovalSubjectDetails:
+    """What the queue shows of a request's subject (unit 2b-15).
+
+    Read for the queue only. After the SCA verdict cutover a request on a
+    package finding names the identity row (``security_finding``) where it
+    named the scan row (``sca_finding``) before; the screen lists both as one
+    kind and needs the same facts from either.
+    """
+
+    #: The check the subject belongs to (``sca``, ``container``, ``sast``,
+    #: ...). For a scan row, the gate of its scan's kind. Null for an
+    #: exception whose scope names no check.
+    check_type: str | None
+    #: The scan row the project's Vulnerabilities tab opens: the request's own
+    #: scan row, or for an identity row the row linked to it on the latest
+    #: scan that saw it. Null when no scan row stands behind the subject.
+    vulnerability_finding_id: uuid.UUID | None
+    #: The advisory id of a package finding, the rule id of any other.
+    subject_ref: str | None
+    #: The package of a package finding.
+    subject_package_purl: str | None
+    #: Where a code or configuration finding is.
+    subject_location: str | None
+    severity: str | None
+
+
+@dataclass(frozen=True)
 class ApprovalView:
     """A request with the scope derived from its subject, for the response."""
 
@@ -271,6 +302,7 @@ class ApprovalView:
     kind: ApprovalSubjectKind
     group_id: uuid.UUID
     project_id: uuid.UUID | None
+    details: ApprovalSubjectDetails | None = None
 
 
 def subject_kind_of(row: TransitionApproval) -> ApprovalSubjectKind:
@@ -1276,9 +1308,46 @@ async def list_pending(session: AsyncSession, actor: CurrentUser) -> list[Approv
         SecurityFindingHold.project_id,
         FindingException.project_id,
     )
+    # The scan row the Vulnerabilities tab opens for an identity row: the
+    # one on the latest scan that saw it (ix_vuln_findings_security_finding_id).
+    linked = aliased(VulnerabilityFinding)
+    latest_linked = (
+        select(linked.id)
+        .where(linked.security_finding_id == SecurityFinding.id)
+        .order_by(linked.created_at.desc(), linked.id.desc())
+        .limit(1)
+        .correlate(SecurityFinding)
+        .scalar_subquery()
+    )
     stmt = (
-        select(TransitionApproval, group_expr, project_expr)
+        select(
+            TransitionApproval,
+            group_expr,
+            project_expr,
+            func.coalesce(
+                scan_gate(Scan.kind),
+                SecurityFinding.check_type,
+                SecurityFindingHold.check_type,
+                FindingException.check_type,
+            ),
+            func.coalesce(VulnerabilityFinding.id, latest_linked),
+            func.coalesce(
+                Vulnerability.external_id,
+                SecurityFinding.vulnerability_ref,
+                SecurityFinding.rule_id,
+                FindingException.rule_id,
+            ),
+            func.coalesce(ComponentVersion.purl_with_version, SecurityFinding.package_purl),
+            SecurityFinding.location_uri,
+            func.coalesce(
+                sql_cast(Vulnerability.severity, Text), sql_cast(SecurityFinding.severity, Text)
+            ),
+        )
         .outerjoin(VulnerabilityFinding, VulnerabilityFinding.id == TransitionApproval.finding_id)
+        .outerjoin(Vulnerability, Vulnerability.id == VulnerabilityFinding.vulnerability_id)
+        .outerjoin(
+            ComponentVersion, ComponentVersion.id == VulnerabilityFinding.component_version_id
+        )
         .outerjoin(Scan, Scan.id == VulnerabilityFinding.scan_id)
         .outerjoin(sca_project, sca_project.id == Scan.project_id)
         .outerjoin(SecurityFinding, SecurityFinding.id == TransitionApproval.security_finding_id)
@@ -1313,8 +1382,26 @@ async def list_pending(session: AsyncSession, actor: CurrentUser) -> list[Approv
     stmt = stmt.where(visible).order_by(TransitionApproval.created_at.asc())
 
     views: list[ApprovalView] = []
-    for row, group_id, project_id in (await session.execute(stmt)).all():
-        views.append(ApprovalView(row, subject_kind_of(row), group_id, project_id))
+    for (
+        row,
+        group_id,
+        project_id,
+        check_type,
+        vulnerability_finding_id,
+        subject_ref,
+        package_purl,
+        location,
+        severity,
+    ) in (await session.execute(stmt)).all():
+        details = ApprovalSubjectDetails(
+            check_type=check_type,
+            vulnerability_finding_id=vulnerability_finding_id,
+            subject_ref=subject_ref,
+            subject_package_purl=package_purl,
+            subject_location=location,
+            severity=severity,
+        )
+        views.append(ApprovalView(row, subject_kind_of(row), group_id, project_id, details))
     return views
 
 
