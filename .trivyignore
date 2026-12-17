@@ -808,6 +808,48 @@ CVE-2026-78667 exp:2027-04-09
 CVE-2026-78669 exp:2027-04-09
 CVE-2026-97031 exp:2027-04-09
 
+# CVE-2026-97044 / CVE-2026-97047 / CVE-2026-97048 / CVE-2026-97049 /
+#   CVE-2026-97053 - Go stdlib 1.27.3 -> 1.26.12 / 1.27.5 (CVE-2026-97044
+#   also through golang.org/x/net v0.61.0 -> 0.64.0) - HIGH x5
+# Target: usr/local/bin/cosign (gobinary) ONLY. The Go fixes shipped
+#   2026-12-08. The newest cosign release (v3.1.6, 2026-11-25) is built with
+#   go1.27.3 and x/net v0.62.0 (checked with `go version -m` on the release
+#   binary), so bumping cosign from the pinned v3.1.4 does not clear them.
+#   The other binaries that carried these findings were upgraded in the same
+#   change: Go 1.26.12 for the opt/go binaries and govulncheck, Docker CLI
+#   29.10.2 (built with go1.27.5). The branch's CI run without this entry
+#   (run 49936870539) reported these IDs on cosign and nowhere else. Ignore
+#   entries match by ID across the whole image, so that run is the evidence
+#   that nothing else still needs them.
+# CVSS: HIGH x5. CVE-2026-97044: CPU exhaustion converting a long, invalid
+#   Unicode hostname to ASCII. CVE-2026-97047: trailer deduplication cost in
+#   the net/http server when a ReverseProxy backend returns many trailers.
+#   CVE-2026-97048 / CVE-2026-97049: crafted Content-Type or
+#   Content-Disposition headers. CVE-2026-97053: with an https:// proxy
+#   configured, a plain-HTTP request through the proxy pools the proxy
+#   connection under the target host, so a later HTTPS request to that host
+#   goes to the proxy unencrypted.
+# Reach: cosign runs as a CLI subprocess and never serves HTTP or runs a
+#   ReverseProxy, so CVE-2026-97047 is not reached. In the default key mode
+#   (integrations/cosign.py, `--key`) cosign signs a local file and makes no
+#   network connection, so none of the five is reached. Only the opt-in
+#   keyless mode talks to the network, over HTTPS, to the configured Sigstore
+#   endpoints and OIDC provider, not to hosts or headers a scanned repository
+#   chooses. CVE-2026-97053 additionally needs an https:// proxy and a
+#   plain-HTTP request to the same host, which keyless signing does not
+#   send. A hostile peer could at most hang or crash one subprocess, bounded
+#   by COSIGN_TIMEOUT_SECONDS (default 120s, core/config.py), after which
+#   signing is skipped and recorded.
+#   Category-2 UNRELEASED-UPSTREAM (same situation as the entry above).
+# Re-evaluate: on the next cosign release built with Go >= 1.26.12 / 1.27.5
+#   and x/net >= 0.64.0 (check `go version -m /usr/local/bin/cosign`) or
+#   2027-06-15, whichever is sooner.
+CVE-2026-97044 exp:2027-06-15
+CVE-2026-97047 exp:2027-06-15
+CVE-2026-97048 exp:2027-06-15
+CVE-2026-97049 exp:2027-06-15
+CVE-2026-97053 exp:2027-06-15
+
 # ----------------------------------------------------------------------------
 # pip's vendored dependencies (single source of truth for this class — both
 # entries below are the same finding shape and share this preamble).
