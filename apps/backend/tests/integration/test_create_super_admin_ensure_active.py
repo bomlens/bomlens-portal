@@ -47,9 +47,40 @@ async def session_factory() -> AsyncIterator[async_sessionmaker]:
 
 
 async def _delete_user(factory: async_sessionmaker, email: str) -> None:
+    """Remove the test's super admin, keeping another active one first.
+
+    The database refuses to delete the last active super admin. In a full
+    run some earlier module has usually left one behind, so this cleanup
+    passed only by test order; on a database with no other active super
+    admin it failed on the trigger. A kept super admin makes the premise
+    explicit, as test_reset_demo_scope_db does.
+    """
+    from sqlalchemy import func
+
     from models import User
 
     async with factory() as session:
+        others = await session.scalar(
+            select(func.count())
+            .select_from(User)
+            .where(
+                User.is_superuser.is_(True),
+                User.is_active.is_(True),
+                User.email != email,
+            )
+        )
+        if not others:
+            session.add(
+                User(
+                    email=f"keeper-{uuid.uuid4().hex[:8]}@example.com",
+                    hashed_password="not-a-real-hash",
+                    full_name="Kept so the test's super admin can be deleted",
+                    is_active=True,
+                    is_superuser=True,
+                    is_verified=True,
+                )
+            )
+            await session.flush()
         await session.execute(delete(User).where(User.email == email))
         await session.commit()
 
@@ -93,15 +124,13 @@ async def test_reactivates_inactive_super_admin(
         # NOT touch the password hash (CWE-521 — we only correct the deactivation,
         # we don't silently rotate the credential).
         result = _run_script(email=email, password="DifferentPasswordIgnored12")
-        assert result.returncode == 0, (
-            f"script failed: stdout={result.stdout!r} stderr={result.stderr!r}"
-        )
+        assert (
+            result.returncode == 0
+        ), f"script failed: stdout={result.stdout!r} stderr={result.stderr!r}"
         assert "reactivated" in result.stdout.lower()
 
         async with session_factory() as session:
-            row = (
-                await session.execute(select(User).where(User.email == email))
-            ).scalar_one()
+            row = (await session.execute(select(User).where(User.email == email))).scalar_one()
             assert row.is_active is True
             assert row.is_superuser is True
             # Password hash unchanged — the recovery path is non-destructive.
@@ -137,9 +166,7 @@ async def test_noop_on_already_active_super_admin(
         assert "noop" in result.stdout.lower()
 
         async with session_factory() as session:
-            row = (
-                await session.execute(select(User).where(User.email == email))
-            ).scalar_one()
+            row = (await session.execute(select(User).where(User.email == email))).scalar_one()
             assert row.is_active is True
             assert row.hashed_password == original_hash
     finally:
