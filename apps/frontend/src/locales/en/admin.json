@@ -585,7 +585,7 @@
       "source": "Source: the cutover state of each project's SCA and container gates, the same counts as the cutover script's --check.",
       "states_disabled": "The finding workflow (SECURITY_FINDING_STATES_ENABLED) is off, so no verdicts move to the finding layer.",
       "armed": "The cutover beat is armed: previewed {{when}} by {{operator}}.",
-      "not_armed": "The cutover beat is not armed: it moves nothing until an operator runs the cutover script with --dry-run over every project.",
+      "not_armed": "The cutover beat is not armed: it moves nothing until an operator has previewed every project and armed it with the cutover script (--dry-run --arm).",
       "state": {
         "cut_over": {
           "label": "Moved",
