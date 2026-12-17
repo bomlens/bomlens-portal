@@ -6,7 +6,7 @@
  */
 import { gzipSync } from "node:zlib";
 
-import { expect, type Route } from "@playwright/test";
+import { expect, type Locator, type Route } from "@playwright/test";
 
 import { PortalPage } from "./PortalPage";
 
@@ -667,12 +667,22 @@ export class ProjectDevSecOpsHarness extends PortalPage {
     );
   }
 
+  /**
+   * The region a row's toggle names in `aria-controls`. Matched as an
+   * attribute, not as a CSS `#id`: React's useId ids carry colons.
+   */
+  private async detailsOf(toggle: Locator) {
+    const id = await toggle.getAttribute("aria-controls");
+    expect(id, "the toggle names its region").not.toBeNull();
+    return this.page.locator(`[id="${id}"]`);
+  }
+
   /** Expand a package row and wait for its versions to load. */
   async expandFinding(findingId: string): Promise<void> {
     const toggle = this.row(findingId).getByTestId("finding-row-expand");
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
-    const details = this.page.locator(`#${await toggle.getAttribute("aria-controls")}`);
+    const details = await this.detailsOf(toggle);
     await expect(details).toBeVisible({ timeout: TIMEOUT });
     await expect(details.getByTestId("finding-package-link")).not.toHaveText("", {
       timeout: TIMEOUT,
@@ -693,7 +703,7 @@ export class ProjectDevSecOpsHarness extends PortalPage {
     secondary: boolean;
   }> {
     const toggle = this.row(findingId).getByTestId("finding-row-expand");
-    const details = this.page.locator(`#${await toggle.getAttribute("aria-controls")}`);
+    const details = await this.detailsOf(toggle);
     await expect(details).toBeVisible({ timeout: TIMEOUT });
     const optional = async (testId: string, attribute: string) => {
       const el = details.getByTestId(testId);
@@ -720,7 +730,7 @@ export class ProjectDevSecOpsHarness extends PortalPage {
   /** Follow the expanded row's link to the Vulnerabilities tab drawer. */
   async openVulnerabilityFromRow(findingId: string): Promise<void> {
     const toggle = this.row(findingId).getByTestId("finding-row-expand");
-    const details = this.page.locator(`#${await toggle.getAttribute("aria-controls")}`);
+    const details = await this.detailsOf(toggle);
     await details.getByTestId("finding-package-open-vulnerability").click();
     await expect(this.page).toHaveURL(/tab=vulnerabilities/);
     await expect(this.page.getByTestId("vulnerability-drawer")).toBeVisible({
