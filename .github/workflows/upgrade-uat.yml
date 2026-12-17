@@ -30,9 +30,10 @@ name: Upgrade UAT (previous release to HEAD)
 #      (scripts/ci/security-findings-smoke.sh)
 #   9. with the SCA verdict cutover beat on by its default
 #      (SCA_VERDICT_CUTOVER_ENABLED, stage 2b-13; nothing here sets it either),
-#      check that it waits for an operator's preview, run the full --dry-run
-#      that arms it, send the cutover task, and read back the person's verdict
-#      the seed gave a finding on the previous release
+#      check that it waits for an operator, that a full --dry-run arms
+#      nothing and --dry-run --arm arms it, send the cutover task, and read
+#      back the person's verdict given on the previous release to a finding
+#      the job wrote there with SQL (the mock scan matches no CVE)
 #      (scripts/ci/sca-cutover-smoke.sh). `--check` exits 1 before the move
 #      and 0 after it.
 #
@@ -265,7 +266,9 @@ jobs:
         run: scripts/ci/upgrade-smoke.sh seed http://localhost:8000 "${RUNNER_TEMP}/upgrade-state.json"
 
       # A person's verdict on the seeded scan's row, the layer every verdict
-      # lives on before the cutover. The last step reads it back after it.
+      # lives on before the cutover. The mock scan's CVE names a package its
+      # SBOM does not list, so the step writes the finding with SQL first.
+      # The last step reads the verdict back after the cutover.
       - name: Give a vulnerability finding a person's verdict
         run: scripts/ci/sca-cutover-smoke.sh judge http://localhost:8000 "${RUNNER_TEMP}/upgrade-state.json"
 
