@@ -291,6 +291,85 @@ async def test_the_pr_comment_reports_the_snapshot_its_gate_read(
     assert not [u for u in summary.recommended_upgrades if "minimist" in u.component_name]
 
 
+async def test_the_pr_comment_snapshot_ends_before_the_forge_call(
+    world: World, sync_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The REPEATABLE READ transaction covers the reads only. While the forge
+    is called no transaction of the route is open, the audit row is written
+    at READ COMMITTED, and it is committed when the route returns."""
+    from httpx import ASGITransport, AsyncClient
+
+    from main import app
+    from models import AuditLog
+
+    scan_id, _ = _rematch_world(world)
+    user = User(email=f"c-{uuid.uuid4().hex[:8]}@example.com", hashed_password="x", full_name="C")
+    sync_session.add(user)
+    sync_session.flush()
+    sync_session.add(Membership(user_id=user.id, team_id=world.group.id, role="developer"))
+    sync_session.commit()
+
+    started = sync_session.execute(sa.text("SELECT clock_timestamp()")).scalar_one()
+    sync_session.commit()
+
+    def open_transactions() -> int:
+        """Other backends idle inside a transaction begun during this test:
+        the route's, left open across the forge call."""
+        count = sync_session.execute(
+            sa.text(
+                "SELECT count(*) FROM pg_stat_activity "
+                "WHERE datname = current_database() AND pid <> pg_backend_pid() "
+                "AND state LIKE 'idle in transaction%' AND xact_start >= :started"
+            ),
+            {"started": started},
+        ).scalar_one()
+        sync_session.commit()
+        return int(count)
+
+    during_forge: list[int] = []
+
+    async def forge(**_: Any) -> sca_comment.PostedComment:
+        during_forge.append(open_transactions())
+        return sca_comment.PostedComment(
+            status="posted", comment_id=1, comment_url=None, body_preview="preview"
+        )
+
+    monkeypatch.setattr(gate_api, "post_pr_comment", forge)
+    monkeypatch.setattr(gate_api, "_resolve_comment_token", lambda _provider: "token")
+
+    audit_isolation: list[str] = []
+
+    def on_insert(conn: Any, cursor: Any, statement: str, *_: Any) -> None:
+        if statement.lstrip().upper().startswith("INSERT INTO AUDIT_LOGS"):
+            audit_isolation.append(str(conn.exec_driver_sql("SHOW transaction_isolation").scalar()))
+
+    body = {"repo_full_name": "bomlens/portal", "pr_number": 7, "dry_run": False}
+    headers = {"Authorization": f"Bearer {create_access_token(subject=str(user.id))}"}
+    event.listen(Engine, "after_cursor_execute", on_insert)
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app, raise_app_exceptions=False),
+            base_url="http://testserver",
+        ) as client:
+            response = await client.post(
+                f"/v1/scans/{scan_id}/post-pr-comment", headers=headers, json=body
+            )
+    finally:
+        event.remove(Engine, "after_cursor_execute", on_insert)
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "posted"
+
+    assert during_forge == [0]
+    assert audit_isolation == ["read committed"]
+    sync_session.rollback()
+    audited = sync_session.execute(
+        select(func.count())
+        .select_from(AuditLog)
+        .where(AuditLog.action == "sca_pr_comment.posted", AuditLog.target_id == str(scan_id))
+    ).scalar_one()
+    assert audited == 1
+
+
 # ---------------------------------------------------------------------------
 # The combined statement against the queries it replaced
 # ---------------------------------------------------------------------------
@@ -418,13 +497,25 @@ async def test_the_combined_read_answers_as_the_queries_it_replaced(
 ) -> None:
     started = datetime.now(tz=UTC)
     state = (before_cutover if pair == "before_cutover" else after_cutover)(world)
-    # Reachability on the critical and on two other rows, so the relaxation
-    # has something to count both ways.
+    # Three open criticals, one per reachability value (FALSE, TRUE, NULL),
+    # and two non-critical rows with a value, so every reachability count
+    # differs from the others and from its neighbours without the critical
+    # filter. axios 5 and 6 stay open in both pair states.
     (critical,) = [k for k in state.rows if k[0] == world.cve(CRITICAL)]
-    reach = {critical: False, state.axios[5]: True, state.lodash[4]: False}
+    for key in (state.axios[5], state.axios[6]):
+        world.set_vulnerability(key[0], severity="critical")
+    reach = {
+        critical: False,
+        state.axios[5]: True,
+        state.axios[6]: None,
+        state.axios[8]: True,
+        state.lodash[4]: False,
+    }
     for key, reachable in reach.items():
         world.s.execute(sa.update(VF).where(VF.id == state.rows[key]).values(reachable=reachable))
     world.s.commit()
+    # A score exactly at the 0.5 threshold: counted by ``>=``, not by ``>``.
+    world.set_vulnerability(state.axios[7][0], epss_score=0.5)
     kev_sync(
         None
         if sync == "never"
@@ -455,9 +546,16 @@ async def test_the_combined_read_answers_as_the_queries_it_replaced(
     assert combined == legacy_counts
     assert new == old
     # The data reaches every axis the settings turn on.
-    assert legacy_counts.critical == 1
+    assert (
+        legacy_counts.critical,
+        legacy_counts.critical_reachable,
+        legacy_counts.critical_analysed,
+        legacy_counts.critical_unreachable,
+    ) == (3, 1, 2, 1)
     if threshold is not None:
         assert legacy_counts.epss_open > legacy_counts.epss_scored > 0
+        # The row at 0.5 is the one only ``>=`` counts at that threshold.
+        assert legacy_counts.epss_above == (3 if threshold == 0.5 else 0)
     if kev:
         assert legacy_counts.kev_listed > 0
         assert legacy_counts.kev_reconciled == (legacy_counts.kev_open if sync == "after" else 0)

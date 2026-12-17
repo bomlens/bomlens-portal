@@ -758,6 +758,12 @@ async def post_pr_comment_endpoint(
         project_id=scan_row.project_id,
         scan_id=gate_result.scan_id,
     )
+    # End the snapshot here: the forge call and the audit row below run in a
+    # fresh transaction at the default isolation, not in one held open across
+    # a network call. The rollback expires the loaded rows, so the team is
+    # read first.
+    team_id = project.team_id
+    await session.rollback()
 
     # Whether the caller named a provider, as opposed to which one applies.
     # `model_fields_set` is what separates "said github" from "said nothing and
@@ -782,7 +788,7 @@ async def post_pr_comment_endpoint(
     # audit row explicitly. dry_run produces no side effect and is not
     # audited. Never put the token or the full comment body in the diff.
     if posted.status in ("posted", "updated"):
-        bind_audit_team(project.team_id)
+        bind_audit_team(team_id)
         ctx = get_audit_context()
         session.add(
             AuditLog(
@@ -794,7 +800,7 @@ async def post_pr_comment_endpoint(
                 target_table="scans",
                 target_id=str(gate_result.scan_id),
                 actor_user_id=actor.id,
-                team_id=project.team_id,
+                team_id=team_id,
                 request_id=ctx.get("request_id"),
                 ip=ctx.get("ip"),
                 user_agent=ctx.get("user_agent"),
