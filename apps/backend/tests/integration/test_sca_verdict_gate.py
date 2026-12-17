@@ -79,6 +79,7 @@ from tasks.scan_container import (
 )
 from tests._db_required import migrate_to_head
 from tests._helpers import principal_for
+from tests.integration._sca_verdict_world import cutover_held_aside
 
 pytestmark = pytest.mark.integration
 
@@ -539,8 +540,9 @@ def _branches(world: World) -> Branches:
     rows = world.persist(pr, report, "source")
     main = world.scan(project, kind="source", ref="main")
     world.persist(main, without(report, "minimist", "axios"), "source")
-    world.cut_over(project, "sca")
 
+    # The old verdicts are written before the cutover: after it the write
+    # ban (migration 0114) refuses them.
     for key, row in rows.items():
         world.set_snapshot(
             row.id,
@@ -549,6 +551,7 @@ def _branches(world: World) -> Branches:
             analysis_justification=_SNAPSHOT_NOTE,
             reachable=key[1] == MINIMIST,
         )
+    world.cut_over(project, "sca")
     critical = next(k for k, r in rows.items() if r.severity == "critical")
     assert critical[1] == MINIMIST
     lodash = sorted(k for k in rows if k[1] == LODASH)
@@ -668,8 +671,12 @@ async def test_a_persons_not_affected_is_honoured_on_every_scan_of_the_package(
     release_rows = world.persist(release, only(report, "minimist"), "source")
     assert release_rows[b.critical].security_finding_id == b.rows[b.critical].security_finding_id
     # The release snapshot row says not_affected; after the cutover that is
-    # an old verdict, and the critical still counts.
-    world.set_snapshot(release_rows[b.critical].id, status="not_affected")
+    # an old verdict, and the critical still counts. Written as from before
+    # the cutover, which the write ban would refuse after it.
+    with cutover_held_aside(world.s, b.project.id):
+        world.s.execute(
+            sa.update(VF).where(VF.id == release_rows[b.critical].id).values(status="not_affected")
+        )
 
     async def critical(scan_id: uuid.UUID) -> tuple[str, int]:
         async with db_factory() as session:

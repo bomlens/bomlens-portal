@@ -215,8 +215,11 @@ _TASK_INCLUDES = [
     # Stage 2b-03: package fingerprints to rule 2 and the links left behind.
     "tasks.sca_identity_backfill",
     # Stage 2b-10d: the daily, read-only consistency check of the SCA verdict
-    # layers. Default queue; its beat entry comes with the cutover's (2b-12).
+    # layers. Default queue; scheduled since 2b-12.
     "tasks.sca_verdict_consistency",
+    # Stage 2b-12: the cutover beat of the SCA verdict (off unless
+    # SCA_VERDICT_CUTOVER_ENABLED).
+    "tasks.sca_verdict_cutover",
 ]
 
 # S3 (concurrency-scaling-plan-2026-08-22.md §3.2/§4, S3 row): the two queue
@@ -276,6 +279,7 @@ _SECURITY_CHECK_TASK_NAMES = (
     "trustedoss.security_finding_sla_refresh",
     "trustedoss.security_finding_sla_sweep",
     "trustedoss.sca_identity_backfill",
+    "trustedoss.sca_verdict_cutover",
     "trustedoss.backup.run",
     "trustedoss.backup.restore",
 )
@@ -436,6 +440,9 @@ def _build_beat_schedule() -> dict[str, dict[str, object]]:
       - ``trustedoss.security_check_unit_retire_sweep`` : daily at 02:50 UTC
       - ``trustedoss.security_finding_initial_calc`` : every 15 minutes
       - ``trustedoss.sca_identity_backfill``        : every 15 minutes
+      - ``trustedoss.sca_verdict_cutover``          : every 15 minutes at
+        :07, :22, :37, :52 (a no-op unless SCA_VERDICT_CUTOVER_ENABLED)
+      - ``trustedoss.sca_verdict_consistency``      : daily at 03:25 UTC
       - ``trustedoss.security_finding_exception_expiry`` : daily at 02:55 UTC
       - ``trustedoss.security_finding_sla_refresh`` : hourly at :05
       - ``trustedoss.security_finding_sla_sweep``  : daily at 03:05 UTC
@@ -591,6 +598,29 @@ def _base_beat_schedule() -> dict[str, dict[str, object]]:
             "task": "trustedoss.sca_identity_backfill",
             "schedule": _schedule(timedelta(minutes=15)),
             "options": {"expires": 15 * 60},
+        },
+        # Stage 2b-12: the cutover of the SCA verdict, pair by pair, when
+        # SCA_VERDICT_CUTOVER_ENABLED is on (read by the task at every tick,
+        # so the entry is always scheduled; with the flag off a tick is one
+        # function call and a skipped task run). Quarter-hourly on minutes no
+        # other beat uses (:07, :22, :37, :52), so it never shares a tick with
+        # the :00 / :15 / :30 / :45 lanes of the 6h sweepers, the rematch and
+        # the retention beats, nor with the :05 deadline refresh; time-boxed
+        # like the identity backfill, which runs on the same worker.
+        "sca-verdict-cutover-quarter-hourly": {
+            "task": "trustedoss.sca_verdict_cutover",
+            "schedule": crontab(minute="7,22,37,52"),
+            "options": {"expires": 15 * 60},
+        },
+        # Stage 2b-12 (check of 2b-10d): the daily, read-only consistency
+        # check of the SCA verdict layers; super admins are told when it finds
+        # a defect. Whether or not the cutover beat is on: the cutover script
+        # moves pairs too. 03:25 UTC: after the 03:05 deadline sweep and the
+        # 03:10 alerts, on a minute no other beat uses.
+        "sca-verdict-consistency-daily": {
+            "task": "trustedoss.sca_verdict_consistency",
+            "schedule": crontab(hour=3, minute=25),
+            "options": {"expires": 24 * 3600},
         },
         # security_check (stage 2a, 2a-12): fill and refresh the findings'
         # deadlines, for what no write announces (a window changed in the

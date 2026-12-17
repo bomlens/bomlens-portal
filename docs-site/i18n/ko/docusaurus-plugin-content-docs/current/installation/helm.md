@@ -459,6 +459,7 @@ pre-upgrade 마이그레이션 Job이 새 파드 롤아웃 전에 새 스키마�
 | `ingress.host` | `""` | **필수.** 공개 호스트명. |
 | `env.corsAllowedOrigins` | `""` | **프로덕션 필수.** 허용 브라우저 오리진(와일드카드 금지). |
 | `env.securityFindingStates` | `true` | 보안 검사 결과 관리 기능인 `SECURITY_FINDING_STATES_ENABLED`입니다. `false`로 두면 업로드와 적용 범위만 씁니다. 운영 중인 설치에서 바꾸기 전에 [결과 관리 기능 켜기](../admin-guide/security-check-uploads.md#findings-workflow-first-boot)를 보십시오. |
+| `env.scaVerdictCutover` | `false` | 프로젝트마다 취약점 판정(SCA, 컨테이너)을 스캔 행에서 결과 층으로 15분마다 옮기는 beat인 `SCA_VERDICT_CUTOVER_ENABLED`입니다. `env.securityFindingStates`가 켜져 있어야 합니다. [취약점 판정 옮기기](../admin-guide/security-check-uploads.md#sca-verdict-cutover)을 보십시오. |
 | `env.secret.secretKey` | `""` | `SECRET_KEY`(≥32자). `existingSecret`이 없으면 필수. |
 | `env.secret.apiKeyHmacSecret` | `""` | `API_KEY_HMAC_SECRET`(≥32자), 저장된 API 키 비밀을 해시하는 전용 키. `existingSecret`이 없으면 필수이며, `secretKey`와 같은 값을 쓰면 안 됩니다. |
 | `env.secret.githubAppEncryptionKey` | `""` | `GITHUB_APP_ENCRYPTION_KEY`, 32바이트를 URL-safe base64로 인코딩한 값으로 저장된 자격증명을 암호화하는 키. `existingSecret`이 없으면 필수이며, `secretKey`와 같은 값을 쓰면 안 됩니다. |

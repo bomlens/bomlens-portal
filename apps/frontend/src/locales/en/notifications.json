@@ -117,6 +117,10 @@
       "title": "Check the scan targets of {{project_name}}",
       "body": "{{check}} has {{active}} active scan targets, {{new}} of them new in the last 7 days. A scan_target that changes between runs keeps results from being compared."
     },
+    "sca_verdict_consistency_defects": {
+      "title": "Vulnerability verdict check found defects",
+      "body": "The daily consistency check of the vulnerability verdicts found {{defect_count}} defects in {{pair_count}} projects and gates. The admin status lists them by project."
+    },
     "security_check_findings_held": {
       "title": "Findings held for review: {{project_name}}",
       "body": "{{check}} of {{project_name}} has open holds: {{hold_count}}. Findings that runs would have resolved: {{finding_count}}. A Team Admin decides whether they are fixed."

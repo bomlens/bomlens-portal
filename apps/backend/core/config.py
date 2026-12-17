@@ -2700,6 +2700,23 @@ def security_finding_states_enabled() -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
+def sca_verdict_cutover_enabled() -> bool:
+    """``SCA_VERDICT_CUTOVER_ENABLED``: whether the cutover beat moves the SCA
+    verdict of each project and package gate to the finding layer (stage 2b,
+    unit 2b-12, ``tasks.sca_verdict_cutover``).
+
+    Off by default until unit 2b-13 turns it on. Unset or empty means off,
+    and so does any value but ``true`` / ``1`` / ``yes`` / ``on``: a typo
+    must not start a data move. It gates the beat only: the script
+    ``python -m scripts.sca_verdict_cutover`` runs whatever it says, and a
+    pair also needs ``SECURITY_FINDING_STATES_ENABLED`` and a baseline scan
+    to be cut over. Read at call time (rule #11), so a change takes effect at
+    the next tick of the beat.
+    """
+    raw = os.getenv("SCA_VERDICT_CUTOVER_ENABLED", "false").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
 def security_finding_api_lock_timeout_seconds() -> int:
     """Longest wait for the judgment lock in an API request on the findings layer.
 

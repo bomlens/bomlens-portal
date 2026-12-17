@@ -313,6 +313,46 @@ docker-compose exec backend python -m scripts.sca_identity_backfill --check
 kubectl exec deploy/<release>-backend -- python -m scripts.sca_identity_backfill --check
 ```
 
+## Moving the vulnerability verdicts {#sca-verdict-cutover}
+
+Until a project's `sca` or `container` check is moved, the status, analysis,
+assignee, ticket and first detection of its vulnerabilities are kept on the
+findings of each scan. Once it is moved, they are kept on the one finding
+that each scan's findings are linked to.
+
+The task `trustedoss.sca_verdict_cutover` moves every project and check that
+can be moved, every 15 minutes (at :07, :22, :37 and :52) on
+`worker-security-check`, when `SCA_VERDICT_CUTOVER_ENABLED` is `true` (Helm:
+`env.scaVerdictCutover`). It is off by default. While it is off, each run
+does nothing and is recorded as skipped
+(`bomlens_portal_task_runs_24h{task="trustedoss.sca_verdict_cutover",outcome="skipped"}`).
+Each project and check moves in one transaction under its
+[judgment lock](#findings-workflow-lock). One whose lock is busy waits for
+the next run. One without a scan of the default branch, or any project while
+`SECURITY_FINDING_STATES_ENABLED` is off, stays where it is.
+`bomlens_portal_sca_verdict_pairs` counts the projects and checks by state.
+The script `python -m scripts.sca_verdict_cutover` does the same at once,
+whatever the setting says.
+
+Once a project and check is moved, the database refuses any write of those
+columns on its scan findings (the trigger
+`trg_vulnerability_findings_cutover_verdict_write`), because the finding
+holds them now. A scan that saves its findings while the move runs waits or
+saves again; it does not fail.
+
+The task `trustedoss.sca_verdict_consistency` checks every day at 03:25 UTC
+that each verdict is kept in one place. The kinds of defect are listed with
+the `bomlens_portal_sca_verdict_consistency_defects` metric in
+[Scraping metrics](./disk-and-health.md#metrics). When it finds a defect,
+every super admin gets a notification with the number of defects and of
+projects and checks, on each day it finds some. The admin status lists them
+by project:
+
+<!-- docs-uat: id=sca-verdict-cutover-status kind=api auth=admin url=/v1/admin/sca-verdict-cutover expect=status:200 tier=nightly -->
+```
+GET /v1/admin/sca-verdict-cutover
+```
+
 ## Baseline source of SCA and container {#baseline-source}
 
 The `sca` and `container` checks can have two sources: the portal's own scans
