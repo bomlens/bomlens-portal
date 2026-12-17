@@ -595,7 +595,9 @@
       "tooltip": "조치 SLA — 이 취약점이 프로젝트에서 처음 탐지된 시각부터 심각도별 조치 기간을 적용해 계산합니다.",
       "tooltip_with_due": "조치 SLA 기한 {{date}} — 이 취약점이 프로젝트에서 처음 탐지된 시각부터 심각도별 조치 기간을 적용해 계산합니다.",
       "tooltip_filter": "조치 SLA 상태로 취약점을 필터링합니다. SLA가 없는 취약점(Info/Unknown 심각도)은 어떤 상태에도 해당하지 않습니다.",
-      "empty": "이 심각도에는 SLA가 없습니다"
+      "empty": "이 심각도에는 SLA가 없습니다",
+      "manual": "사람이 정한 기한",
+      "manual_tooltip": "사람이 약속한 날짜이며 정책 기한보다 이릅니다."
     },
     "filter": {
       "assignee_all": "전체",
@@ -900,6 +902,15 @@
       "sla": "SLA: {{value}}",
       "assignee": "담당: {{value}}",
       "min_epss": "EPSS ≥ {{value}}"
+    },
+    "lifecycle": {
+      "resolved_label": "해결 시각",
+      "reopened_label": "재발",
+      "reopened": "{{count}}회 재발",
+      "reopened_other": "{{count}}회 재발",
+      "verdict_label": "사람의 판정",
+      "verdict_marker": "사람의 판정: {{status}}",
+      "past_scan": "지난 스캔에는 사람이 정한 상태가 보입니다. 기본 브랜치에서의 자동 해결과 재발 횟수는 현재 스캔에서만 보입니다."
     }
   },
   "licenses": {
@@ -1646,5 +1657,14 @@
       "components": "필터를 적용한 컴포넌트가 10만 행을 넘습니다. 필터를 좁힌 뒤 다시 시도해 주세요."
     },
     "unavailable_vex_filter": "“VEX로 억제됨” 필터를 해제해야 내보낼 수 있습니다. 이 필터는 브라우저에서만 행을 좁히기 때문에 파일이 화면과 달라집니다."
+  },
+  "default_branch_hint": {
+    "title": "기본 브랜치를 설정하세요",
+    "body": "{{gates}}에 기본 브랜치({{branch}}) 스캔이 없어서, 사라진 결과가 자동으로 해결되지 않고 사람의 판정도 스캔마다 따로 남습니다. 스캔에 쓰는 브랜치를 기본 브랜치로 설정하세요.",
+    "open_settings": "설정 열기",
+    "gate": {
+      "sca": "소스·SBOM 스캔",
+      "container": "컨테이너 스캔"
+    }
   }
 }

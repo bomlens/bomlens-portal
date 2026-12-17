@@ -595,7 +595,9 @@
       "tooltip": "Remediation SLA — counted from when this finding was first detected in the project, with a per-severity remediation window.",
       "tooltip_with_due": "Remediation SLA due {{date}} — counted from when this finding was first detected in the project, with a per-severity remediation window.",
       "tooltip_filter": "Filter findings by their remediation-SLA state. Findings without an SLA (Info / Unknown severity) never match.",
-      "empty": "No SLA for this severity"
+      "empty": "No SLA for this severity",
+      "manual": "Deadline set by a person",
+      "manual_tooltip": "This is the date a person committed to, earlier than the policy deadline."
     },
     "filter": {
       "assignee_all": "Anyone",
@@ -900,6 +902,15 @@
       "sla": "SLA: {{value}}",
       "assignee": "Owner: {{value}}",
       "min_epss": "EPSS ≥ {{value}}"
+    },
+    "lifecycle": {
+      "resolved_label": "Resolved",
+      "reopened_label": "Came back",
+      "reopened": "Reopened {{count}} time",
+      "reopened_other": "Reopened {{count}} times",
+      "verdict_label": "Person's verdict",
+      "verdict_marker": "Person's verdict: {{status}}",
+      "past_scan": "A past scan shows the status a person set. Automatic resolution on the default branch and how often a finding came back are shown on the current scan only."
     }
   },
   "licenses": {
@@ -1646,5 +1657,14 @@
       "components": "The filtered components exceed 100,000 rows. Narrow the filter and try again."
     },
     "unavailable_vex_filter": "Clear the “suppressed via VEX” filter to export. That filter narrows the rows here in the browser, so the file would not match what you see."
+  },
+  "default_branch_hint": {
+    "title": "Set the default branch",
+    "body": "No scan of the default branch ({{branch}}) exists for {{gates}}, so findings that disappear are not resolved automatically and the person's verdicts stay on each scan. Set the default branch to the branch your scans use.",
+    "open_settings": "Open Settings",
+    "gate": {
+      "sca": "source and SBOM scans",
+      "container": "container scans"
+    }
   }
 }

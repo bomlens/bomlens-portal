@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 BomLens Portal contributors
-import { AlertFillIcon, CheckIcon, ClockIcon } from "@primer/octicons-react";
+import { AlertFillIcon, CheckIcon, ClockIcon, PersonIcon } from "@primer/octicons-react";
 import { useTranslation } from "react-i18next";
 
 import type { SlaStatus } from "@/features/projects/api/vulnerabilitiesApi";
@@ -54,6 +54,13 @@ export interface SlaBadgeProps {
    * "due {{date}}" wording stays on the tooltip.
    */
   bareDueDate?: boolean;
+  /**
+   * Which deadline governs (the server's `due_source`). `manual` adds the
+   * person's deadline label: an icon, and the words on the tooltip and for
+   * screen readers, so a reader knows the date is one somebody committed to
+   * rather than the policy's.
+   */
+  dueSource?: "sla" | "manual" | null;
   className?: string;
 }
 
@@ -89,6 +96,7 @@ export function SlaBadge({
   dueDate,
   showDueDate = false,
   bareDueDate = false,
+  dueSource = null,
   className,
 }: SlaBadgeProps) {
   const { t } = useTranslation("project_detail");
@@ -98,15 +106,18 @@ export function SlaBadge({
   const visuals = SLA_VISUALS[status];
   const date = dueDate != null ? dateOnly(dueDate) : null;
 
-  const tooltip = date
+  const manual = dueSource === "manual";
+  const base = date
     ? t("vulnerabilities.sla.tooltip_with_due", { date })
     : t("vulnerabilities.sla.tooltip");
+  const tooltip = manual ? `${base} ${t("vulnerabilities.sla.manual_tooltip")}` : base;
 
   return (
     <span
       data-testid="sla-badge"
       data-sla-status={status}
       data-sla-due-date={date ?? undefined}
+      data-due-source={dueSource ?? undefined}
       title={tooltip}
       className={cn("inline-flex items-center gap-1 whitespace-nowrap text-xs", className)}
     >
@@ -118,6 +129,15 @@ export function SlaBadge({
           data-testid="sla-badge-due-date"
         >
           {bareDueDate ? date : t("vulnerabilities.sla.due", { date })}
+        </span>
+      ) : null}
+      {manual ? (
+        <span
+          className="inline-flex items-center text-muted-foreground"
+          data-testid="sla-badge-manual"
+        >
+          <PersonIcon size={12} aria-hidden />
+          <span className="sr-only">{t("vulnerabilities.sla.manual")}</span>
         </span>
       ) : null}
     </span>

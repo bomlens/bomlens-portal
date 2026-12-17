@@ -3,7 +3,9 @@
 import {
   ChevronDownIcon,
   ChevronRightIcon,
+  HistoryIcon,
   PackageIcon,
+  PersonIcon,
   ShieldCheckIcon,
 } from "@primer/octicons-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -77,6 +79,7 @@ import {
   epssPercentileLabel,
   formatEpssScore,
 } from "@/features/projects/lib/epss";
+import { differingVerdict } from "@/features/projects/lib/verdictView";
 import {
   VULN_DEFAULT_HIDDEN_COLUMNS,
   vulnTrackMinWidth,
@@ -1786,6 +1789,7 @@ function VulnerabilityRow({
         <SlaDueCell
           status={vulnerability.sla_status}
           dueDate={vulnerability.sla_due_date}
+          dueSource={vulnerability.due_source}
         />
       ) : null}
       {visibleColumns.has("assignee") ? (
@@ -1804,6 +1808,7 @@ function VulnerabilityRow({
       {visibleColumns.has("status") ? (
         <span className="flex w-32 items-center gap-1" role="cell">
           <VulnerabilityStatusBadge status={vulnerability.status} />
+          <LifecycleMarkers vulnerability={vulnerability} />
           {vulnerability.analysis_source === "vex_import" ? (
             <VexProvenanceMarker />
           ) : null}
@@ -1877,6 +1882,8 @@ interface SlaDueCellProps {
   status: SlaStatus | null;
   /** SLA due instant (ISO-8601) or `null` when the severity has no SLA. */
   dueDate: string | null;
+  /** Which deadline governs; `manual` shows the person's deadline label. */
+  dueSource?: "sla" | "manual" | null;
 }
 
 /**
@@ -1886,7 +1893,7 @@ interface SlaDueCellProps {
  * (info / unknown severity → `sla_status === null`) render the same em-dash
  * placeholder the CVSS / EPSS cells use, never an empty gap.
  */
-function SlaDueCell({ status, dueDate }: SlaDueCellProps) {
+function SlaDueCell({ status, dueDate, dueSource = null }: SlaDueCellProps) {
   const { t } = useTranslation("project_detail");
   return (
     <span
@@ -1899,6 +1906,7 @@ function SlaDueCell({ status, dueDate }: SlaDueCellProps) {
         <SlaBadge
           status={status}
           dueDate={dueDate}
+          dueSource={dueSource}
           showDueDate
           bareDueDate
         />
@@ -2048,6 +2056,56 @@ function ComponentColumnCell({ name, version, count }: ComponentColumnCellProps)
  * driven by a VEX import (`analysis_source === "vex_import"`). An outlined
  * label with the literal word "VEX", neutral like other data labels.
  */
+/**
+ * Stage 2b: what the current view adds beside the status in a 40 px row. A
+ * person icon when the person's verdict differs from the status (the default
+ * branch resolved a finding a person had called exploitable), a history icon
+ * when the finding came back after it was resolved. Icons only, so the
+ * column keeps its width; the words ride on the tooltip and for screen
+ * readers. A past scan's row has neither (its status is the person's verdict,
+ * and the lifecycle is not read there).
+ */
+function LifecycleMarkers({ vulnerability }: { vulnerability: VulnerabilityListItem }) {
+  const { t } = useTranslation("project_detail");
+  const verdict = differingVerdict(vulnerability);
+  const reopened = vulnerability.reopened_count ?? 0;
+  if (verdict == null && reopened === 0) return null;
+  const verdictText =
+    verdict != null
+      ? t("vulnerabilities.lifecycle.verdict_marker", {
+          status: t(`vulnerabilities.status.${verdict}`),
+        })
+      : null;
+  const reopenedText =
+    reopened > 0 ? t("vulnerabilities.lifecycle.reopened", { count: reopened }) : null;
+  return (
+    <span className="inline-flex shrink-0 items-center gap-0.5 text-muted-foreground">
+      {verdictText != null ? (
+        <span
+          data-testid="vulnerability-row-person-verdict"
+          data-verdict={verdict ?? undefined}
+          title={verdictText}
+          className="inline-flex items-center"
+        >
+          <PersonIcon size={12} aria-hidden />
+          <span className="sr-only">{verdictText}</span>
+        </span>
+      ) : null}
+      {reopenedText != null ? (
+        <span
+          data-testid="vulnerability-row-reopened"
+          data-reopened-count={reopened}
+          title={reopenedText}
+          className="inline-flex items-center"
+        >
+          <HistoryIcon size={12} aria-hidden />
+          <span className="sr-only">{reopenedText}</span>
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
 function VexProvenanceMarker() {
   const { t } = useTranslation("project_detail");
   return (
