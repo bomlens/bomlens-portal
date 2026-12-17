@@ -85,9 +85,11 @@ env:
 
   # SCA_VERDICT_CUTOVER_ENABLED: whether the cutover beat moves each project's
   # vulnerability verdicts (SCA and container) from the scan rows to the
-  # finding layer, every 15 minutes. Off by default; it needs
+  # finding layer, every 15 minutes. On by default, but it moves nothing
+  # until an operator runs the full preview once
+  # (python -m scripts.sca_verdict_cutover --dry-run), which arms it. It needs
   # securityFindingStates. Any value other than true turns it off.
-  scaVerdictCutover: false
+  scaVerdictCutover: true
 
   # ---- Anything the chart does not spell out ------------------------------
   #

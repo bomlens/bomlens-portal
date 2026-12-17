@@ -316,8 +316,9 @@ kubectl exec deploy/<release>-backend -- python -m scripts.sca_identity_backfill
 
 `SCA_VERDICT_CUTOVER_ENABLED`가 `true`이면(Helm은 `env.scaVerdictCutover`)
 `worker-security-check`에서 작업 `trustedoss.sca_verdict_cutover`가 15분마다(매시
-7분, 22분, 37분, 52분) 옮길 수 있는 프로젝트와 검사를 모두 옮깁니다. 기본값은
-꺼짐입니다. 꺼져 있는 동안에는 실행할 때마다 아무 일도 하지 않고 건너뛴 실행으로
+7분, 22분, 37분, 52분) 옮길 수 있는 프로젝트와 검사를 모두 옮깁니다. 0.30.0부터
+기본값은 켜짐이지만, 운영자가 미리 보기로 beat를 켜기(아래) 전에는 아무것도 옮기지
+않습니다. 꺼져 있는 동안에는 실행할 때마다 아무 일도 하지 않고 건너뛴 실행으로
 기록합니다(`bomlens_portal_task_runs_24h{task="trustedoss.sca_verdict_cutover",outcome="skipped"}`).
 프로젝트와 검사마다 [판정 잠금](#findings-workflow-lock)을 잡은 트랜잭션 하나로
 옮깁니다. 잠금을 얻지 못한 프로젝트와 검사는 다음 실행을 기다립니다. 기본 브랜치

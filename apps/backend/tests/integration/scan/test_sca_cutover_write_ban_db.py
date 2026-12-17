@@ -453,7 +453,7 @@ def test_the_beat_moves_nothing_while_the_flag_is_off(
 ) -> None:
     world.run("source", load(NPM))
     task = _scoped_task(world, monkeypatch)
-    monkeypatch.delenv("SCA_VERDICT_CUTOVER_ENABLED", raising=False)
+    monkeypatch.setenv("SCA_VERDICT_CUTOVER_ENABLED", "false")
     assert task.run() == {"skipped_reason": "disabled"}
     assert _cutover_at(world) is None and _summary_rows(world) == []
 

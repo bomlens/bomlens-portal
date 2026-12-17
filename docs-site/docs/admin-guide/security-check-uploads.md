@@ -323,8 +323,9 @@ that each scan's findings are linked to.
 The task `trustedoss.sca_verdict_cutover` moves every project and check that
 can be moved, every 15 minutes (at :07, :22, :37 and :52) on
 `worker-security-check`, when `SCA_VERDICT_CUTOVER_ENABLED` is `true` (Helm:
-`env.scaVerdictCutover`). It is off by default. While it is off, each run
-does nothing and is recorded as skipped
+`env.scaVerdictCutover`). It is on by default from 0.30.0, but moves
+nothing until an operator arms it with a preview (below). While it is off,
+each run does nothing and is recorded as skipped
 (`bomlens_portal_task_runs_24h{task="trustedoss.sca_verdict_cutover",outcome="skipped"}`).
 Each project and check moves in one transaction under its
 [judgment lock](#findings-workflow-lock). One whose lock is busy waits for

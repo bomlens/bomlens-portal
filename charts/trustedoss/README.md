@@ -185,7 +185,7 @@ connections before alembic runs.
 | `env.logLevel` | `INFO` | `LOG_LEVEL`. |
 | `env.corsAllowedOrigins` | `""` | `CORS_ALLOWED_ORIGINS` — **must** enumerate origins in prod (no wildcard). |
 | `env.securityFindingStates` | `true` | `SECURITY_FINDING_STATES_ENABLED`: finding statuses, held resolutions, exceptions and the Findings view. `false` keeps uploads and coverage only; turning it off and on again later is not supported cleanly (see the security check uploads admin guide). |
-| `env.scaVerdictCutover` | `false` | `SCA_VERDICT_CUTOVER_ENABLED`: the beat that moves each project's vulnerability verdicts (SCA and container) from the scan rows to the finding layer every 15 minutes. Needs `env.securityFindingStates`. |
+| `env.scaVerdictCutover` | `true` | `SCA_VERDICT_CUTOVER_ENABLED`: the beat that moves each project's vulnerability verdicts (SCA and container) from the scan rows to the finding layer every 15 minutes. It moves nothing until an operator runs the full `python -m scripts.sca_verdict_cutover --dry-run` once, which arms it. Needs `env.securityFindingStates`. |
 | `env.accessTokenExpireMinutes` | `30` | JWT access TTL. |
 | `env.refreshTokenExpireDays` | `7` | JWT refresh TTL. |
 | `env.database.url` | `""` | External runtime (app) DSN. Used when `postgres.bundled=false`. |
