@@ -474,11 +474,57 @@ export class ApprovalsHarness {
     return this.page.getByTestId(`transition-approval-${approvalId}`);
   }
 
-  /** The row names what is asked: an SCA or security finding, a hold or an exception. */
+  /**
+   * The row names what is asked: a finding's status, a hold or an
+   * exception. An SCA finding and any other security finding are one kind,
+   * `finding` (unit 2b-15), whichever row the request names.
+   */
   async expectTransitionKind(approvalId: string, kind: string): Promise<void> {
     await expect(this.transitionRow(approvalId)).toHaveAttribute("data-kind", kind, {
       timeout: DEFAULT_TIMEOUT_MS,
     });
+  }
+
+  /** The row names its check (`sca`, `container`, `sast`, ...), in words too. */
+  async expectTransitionCheck(approvalId: string, check: string, label: RegExp): Promise<void> {
+    await expect(this.transitionRow(approvalId)).toHaveAttribute("data-check", check, {
+      timeout: DEFAULT_TIMEOUT_MS,
+    });
+    await expect(this.page.getByTestId(`transition-approval-check-${approvalId}`)).toHaveText(
+      label,
+    );
+  }
+
+  /** Where the row's link goes, without following it. */
+  async expectTransitionLink(approvalId: string, href: string): Promise<void> {
+    await expect(this.page.getByTestId(`transition-approval-link-${approvalId}`)).toHaveAttribute(
+      "href",
+      href,
+      { timeout: DEFAULT_TIMEOUT_MS },
+    );
+  }
+
+  /**
+   * Follow an SCA request's link: the project's Vulnerabilities tab opens
+   * with the finding's drawer, which loads rather than failing.
+   */
+  async followTransitionLinkToVulnerability(
+    approvalId: string,
+    projectId: string,
+    vulnerabilityFindingId: string,
+  ): Promise<void> {
+    await this.page.getByTestId(`transition-approval-link-${approvalId}`).click();
+    await expect(this.page).toHaveURL(
+      new RegExp(
+        `/projects/${projectId}\\?(?=.*tab=vulnerabilities)(?=.*vuln=${vulnerabilityFindingId})`,
+      ),
+      { timeout: DEFAULT_TIMEOUT_MS },
+    );
+    await expect(this.page.getByTestId("vulnerability-drawer-loading")).toHaveCount(0, {
+      timeout: DEFAULT_TIMEOUT_MS,
+    });
+    await expect(this.page.getByTestId("vulnerability-drawer-error")).toHaveCount(0);
+    await expect(this.page.getByTestId("vulnerability-drawer-title")).toBeVisible();
   }
 
   /** An exception's scope reads in the row once its details arrive. */

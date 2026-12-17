@@ -1,7 +1,8 @@
 /**
  * Requests of the findings workflow in the approval queue: a security
  * finding's status, a hold's release and a finding exception (stage 2a,
- * unit 2a-14c), against the docker-compose dev stack.
+ * unit 2a-14c), against the docker-compose dev stack. SCA findings and
+ * other security findings are one kind with a check (unit 2b-15).
  *
  * The rows, their decisions and the exception details answer from stubs in
  * `ApprovalsHarness.stubTransitionQueue`, added to the server's own queue,
@@ -39,14 +40,14 @@ function acquireSeed(testInfo: TestInfo): SeedSummary | null {
 
 function row(
   id: string,
-  kind: "security_finding" | "hold" | "exception",
+  kind: "sca_finding" | "security_finding" | "hold" | "exception",
   seed: SeedSummary,
   patch: Record<string, unknown> = {},
 ): Record<string, unknown> {
   return {
     id,
     subject_kind: kind,
-    finding_id: null,
+    finding_id: kind === "sca_finding" ? `vf-${id}` : null,
     security_finding_id: kind === "security_finding" ? `sf-${id}` : null,
     hold_id: kind === "hold" ? `hold-${id}` : null,
     exception_id: kind === "exception" ? `exc-${id}` : null,
@@ -109,6 +110,22 @@ function queue(seed: SeedSummary, approverId: string): TransitionQueueStub {
       row("a-exc-secondary", "exception", seed),
       row("a-key", "hold", seed),
       row("a-own", "exception", seed, { requested_by_user_id: approverId }),
+      // An SCA request after the verdict cutover names the identity row; one
+      // asked before it names the scan row. Both read as a finding.
+      row("a-sca", "security_finding", seed, {
+        check_type: "sca",
+        vulnerability_finding_id: "vf-latest",
+        subject_ref: "CVE-2021-44906",
+        subject_package_purl: "pkg:npm/minimist@1.2.0",
+        severity: "critical",
+      }),
+      row("a-sca-old", "sca_finding", seed, {
+        check_type: "container",
+        vulnerability_finding_id: "vf-a-sca-old",
+        subject_ref: "CVE-2023-0464",
+        subject_package_purl: "pkg:deb/debian/openssl@1.1.1n-0+deb11u3",
+        severity: "high",
+      }),
     ],
     refusals: {
       "a-finding": { status: 503, reason: "subject_busy", type: "security-finding-busy", retryAfter: 5, once: true },
@@ -158,7 +175,7 @@ test.describe("@transition-approvals requests of the findings workflow", () => {
     await approvals.stubTransitionQueue(stub);
     await approvals.gotoApprovals();
 
-    await approvals.expectTransitionKind("a-finding", "security_finding");
+    await approvals.expectTransitionKind("a-finding", "finding");
     await approvals.expectTransitionKind("a-hold", "hold");
     await approvals.expectTransitionKind("a-exc", "exception");
     await approvals.expectTransitionSubject("a-exc", /tests\/\*\*/);
@@ -191,6 +208,36 @@ test.describe("@transition-approvals requests of the findings workflow", () => {
 
     // Their own request has no buttons.
     await approvals.expectOwnRequestNotDecidable("a-own");
+  });
+
+  test("SCA and other findings wait in one list, each with its check and its link", async ({
+    page,
+  }, testInfo) => {
+    const seed = acquireSeed(testInfo);
+    if (seed === null) return;
+    const admin = groupAdmin(seed);
+    const approvals = await signIn(page, admin.email, seed.password);
+    await approvals.stubTransitionQueue(queue(seed, admin.user_id));
+    await approvals.gotoApprovals();
+
+    const project = `/projects/${seed.project_ids[0]}`;
+    for (const id of ["a-sca", "a-sca-old", "a-finding"]) {
+      await approvals.expectTransitionKind(id, "finding");
+    }
+    await approvals.expectTransitionCheck("a-sca", "sca", /^Check: SCA$/);
+    await approvals.expectTransitionCheck("a-sca-old", "container", /^Check: Container$/);
+    // The identity row opens its scan row in the Vulnerabilities tab; the
+    // scan row of an old request opens itself; other findings open the
+    // findings view.
+    await approvals.expectTransitionLink("a-sca", `${project}?tab=vulnerabilities&vuln=vf-latest`);
+    await approvals.expectTransitionLink(
+      "a-sca-old",
+      `${project}?tab=vulnerabilities&vuln=vf-a-sca-old`,
+    );
+    await approvals.expectTransitionLink(
+      "a-finding",
+      `${project}?tab=devsecops&view=findings&finding=sf-a-finding`,
+    );
   });
 
   for (const theme of THEMES) {

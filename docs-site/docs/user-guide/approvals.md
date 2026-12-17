@@ -147,15 +147,27 @@ Only decided requests carry. One still under review is a question, not an answer
 
 ## Requests of the findings workflow {#findings-requests}
 
-Where the findings workflow is on (`SECURITY_FINDING_STATES_ENABLED`), the
-panel of status changes above the queue also lists three more kinds of
-request, each labelled with its kind:
+The panel of status changes above the queue lists every request waiting on
+you in one list. A row says its kind and, for a finding, its check:
 
-- a **security finding**'s status that the gate policy gives to two people,
+- a **finding**'s status that the gate policy gives to two people. SCA and
+  container vulnerabilities are findings like any other, so they share this
+  kind with code, secret and configuration findings and are told apart by
+  the check the row names (**Check: SCA**, **Check: Container**,
+  **Check: SAST** and so on). The row shows the finding's severity as a
+  shape and a word, its advisory or rule, and its package or file.
 - the **release of a hold** of resolutions ([held resolutions](devsecops-findings.md#holds)),
 - a **finding exception** ([exceptions](devsecops-findings.md#exceptions)),
   with its scope, decision and last day; a row says when the requester named
   you to decide.
+
+The link on a row opens the subject. A vulnerability (check SCA or
+Container) opens the project's **Vulnerabilities** tab with that
+vulnerability's drawer; any other finding opens the findings view of the
+**DevSecOps** tab with the finding's drawer. A hold opens the findings view
+and an exception its drawer. Requests on vulnerabilities the portal's own
+scans found are listed either way; the other requests only where the
+findings workflow is on (`SECURITY_FINDING_STATES_ENABLED`).
 
 A Team Admin of the subject's group other than the requester decides each
 one, with an optional note kept on the record. Rejecting an exception needs
@@ -164,15 +176,25 @@ retired the scan target or designated the baseline key behind a hold, the
 check takes its baseline from the portal's own scan, the subject changed
 meanwhile, or an upload is being processed (with the seconds to wait).
 
-Status requests on vulnerabilities join the first kind once the project's
-vulnerability verdicts are moved to the finding layer (see
-[Resolved automatically, and back again](vulnerabilities.md#finding-lifecycle)):
-the API names them `subject_kind` `security_finding` instead of
-`sca_finding`, and a request covers that package and vulnerability in every
-scan. The move takes the requests still waiting along. Where several waited
-on scans of the same finding, the most recent stays open and the others are
-closed as rejected with a note saying so. Nobody is notified of that
-closing, so a requester finds it on the request.
+Once a project's vulnerability verdicts are moved to the finding layer (see
+[Resolved automatically, and back again](vulnerabilities.md#finding-lifecycle)),
+a request on a vulnerability covers that package and vulnerability in every
+scan, and its link opens the vulnerability as the latest scan that found it
+shows it. The API names such a request `subject_kind` `security_finding`
+with `finding_id` null; a request asked before the move keeps
+`sca_finding`, and the panel shows both the same way. The move takes the
+requests still waiting along. Where several waited on scans of the same
+finding, the most recent stays open and the others are closed as rejected
+with a note saying so. Nobody is notified of that closing, so a requester
+finds it on the request.
+
+<!-- docs-uat: id=approvals-findings-queue-api kind=api auth=admin url=/v1/transition-approvals expect=status:200 tier=nightly -->
+The queue behind the panel is `GET /v1/transition-approvals`. Each item
+carries `check_type`, `vulnerability_finding_id` (the scan row the
+Vulnerabilities tab opens, null for a finding no scan row stands behind),
+`subject_ref`, `subject_package_purl`, `subject_location` and `severity`.
+The sidebar count and the project header count are component requests, not
+these status changes; the panel heading counts the rows it lists.
 
 ## Integration with external review systems
 

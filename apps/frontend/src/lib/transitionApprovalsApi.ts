@@ -42,6 +42,23 @@ export interface TransitionApprovalOut {
   decision_note: string | null;
   decided_at: string | null;
   created_at: string;
+  /*
+   * What the queue shows of the subject (unit 2b-15). Filled on the queue
+   * only; the request and decision responses carry null.
+   */
+  /** The check the subject belongs to (sca, container, sast, ...). */
+  check_type?: string | null;
+  /**
+   * The scan row the project's Vulnerabilities tab opens: the request's own
+   * for an SCA request asked before the verdict cutover, the identity row's
+   * row on the latest scan that saw it after.
+   */
+  vulnerability_finding_id?: string | null;
+  /** The advisory id of a package finding, the rule id of any other. */
+  subject_ref?: string | null;
+  subject_package_purl?: string | null;
+  subject_location?: string | null;
+  severity?: string | null;
 }
 
 export interface TransitionApprovalListOut {
