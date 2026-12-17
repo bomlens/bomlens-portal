@@ -129,7 +129,9 @@ ENV PYTHONUNBUFFERED=1 \
 # 2026-12-10: util-linux 2.38.1-5+deb12u3 -> +deb12u4, flagged for
 # CVE-2026-53613; glibc 2.36-9+deb12u14 -> +deb12u15, flagged for
 # CVE-2026-136270.
-ARG APT_SECURITY_REFRESH=2026-12-10
+# 2026-12-17: login and passwd (shadow) 1:4.13+dfsg1-1+deb12u2 ->
+# 1:4.13.1+dfsg1-0+deb12u1 (bookworm-security), flagged for CVE-2026-150246.
+ARG APT_SECURITY_REFRESH=2026-12-17
 RUN echo "apt security refresh: ${APT_SECURITY_REFRESH}" \
     && apt-get update \
     && apt-get upgrade -y \
@@ -580,12 +582,18 @@ RUN set -eux; \
 # carries a go1.26.9 stdlib, flagged for CVE-2026-111943 (crypto/x509,
 # fixed 1.26.10 / 1.27.3); 29.9.2 is built with go1.26.10 (verified via
 # `go version` on both extracted binaries). Hashes self-computed the same way.
-ENV DOCKER_CLI_VERSION=29.9.2
+# CVE triage 2026-12-17 (image-scan gate): bumped 29.9.2 -> 29.10.2. 29.9.2
+# carries a go1.26.10 stdlib, flagged for CVE-2026-97044 / CVE-2026-97047 /
+# CVE-2026-97048 / CVE-2026-97049 / CVE-2026-97053 (fixed 1.26.12 / 1.27.5).
+# The newest 29.9.x (29.9.3) is still built with go1.26.10; 29.10.2
+# (2026-12-10) is built with go1.27.5 (verified via `go version` on both
+# extracted binaries). Hashes self-computed the same way.
+ENV DOCKER_CLI_VERSION=29.10.2
 RUN set -eux; \
     arch="$(dpkg --print-architecture)"; \
     case "$arch" in \
-        amd64)  docker_arch="x86_64";  docker_sha="9ac225999fd5e863f7694c728ef23d480616b1e5639328fa309befd4243d69eb" ;; \
-        arm64)  docker_arch="aarch64"; docker_sha="873b3e0207857c3b2f28392fb922f3ea6efe37620c16d4d4aaf2fef409c90b73" ;; \
+        amd64)  docker_arch="x86_64";  docker_sha="6813af07af22b513006ef8c5a06ce9de8e19342274fdd300999ebd11ef5501d9" ;; \
+        arm64)  docker_arch="aarch64"; docker_sha="99b00c61e432feedd1c723fb95c9d8b639e7d46948d527346764f467611d205f" ;; \
         *) echo "Unsupported arch: $arch" >&2; exit 1 ;; \
     esac; \
     curl -fsSL -o /tmp/docker.tgz \
@@ -711,7 +719,7 @@ RUN set -eux; \
     ln -s "${GRADLE_HOME}/bin/gradle" /usr/local/bin/gradle; \
     gradle --version
 
-# ---- Go 1.26.9 (BSD-3-Clause). --------------------------------------------
+# ---- Go 1.26.12 (BSD-3-Clause). -------------------------------------------
 # Debian bookworm Go is 1.19 — go.mod files since Go 1.21 declare
 # `toolchain go1.22.x` and refuse to build on older runtimes. Install the
 # upstream tarball with arch detection (linux-amd64 / linux-arm64). Hashes
@@ -765,10 +773,17 @@ RUN set -eux; \
 # stdlib CVE-2026-111943 (crypto/x509, untrusted intermediate certificates,
 # HIGH) was flagged on the nine opt/go binaries and govulncheck. Fixed in
 # 1.26.10 / 1.27.3.
-# Hashes from https://go.dev/dl/?mode=json (the `files` array of go1.26.10).
-ENV GO_VERSION=1.26.10 \
-    GO_SHA256_AMD64=ccfe7ae822d2c2f41f4fe7c956199967a4dac22d0ee0d2b2bfdb440aab3b20c5 \
-    GO_SHA256_ARM64=3f4227ce7b206a513e794f1393adb473a07b46e94d18bd15d1c684bbb7319797 \
+# CVE triage 2026-12-17 (image-scan gate): bumped 1.26.10 -> 1.26.12. Go
+# stdlib CVE-2026-97044 (Unicode hostname to ASCII conversion), CVE-2026-97047,
+# CVE-2026-97048, CVE-2026-97049 and CVE-2026-97053 (net/http, HIGH) were
+# flagged on the nine opt/go binaries and govulncheck. Fixed in 1.26.12 /
+# 1.27.5.
+# Hashes from https://go.dev/dl/?mode=json&include=all (the `files` array of
+# go1.26.12), matching dl.google.com's .sha256 files and self-computed from
+# the downloaded tarballs.
+ENV GO_VERSION=1.26.12 \
+    GO_SHA256_AMD64=625e6b3f7170876645a980a9c5813c1bba8b3182ba2d06f002b8dcbb599b9f1f \
+    GO_SHA256_ARM64=f9d17b1a3568a74cf5ff519f43de64dd6b90460fb0fc875324b3df8aba991428 \
     GOROOT=/opt/go
 RUN set -eux; \
     arch="$(dpkg --print-architecture)"; \
