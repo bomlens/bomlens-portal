@@ -163,6 +163,7 @@
   "tests/integration/test_password_reset_races_session_creation.py": 17.7,
   "tests/integration/test_permission_cache.py": 9.4,
   "tests/integration/test_policy_gate_api.py": 19.8,
+  "tests/integration/test_portal_hold_designator.py": 28.2,
   "tests/integration/test_portal_observation_matrix.py": 71.0,
   "tests/integration/test_principal_construction_parity.py": 1.4,
   "tests/integration/test_principal_single_statement.py": 1.9,

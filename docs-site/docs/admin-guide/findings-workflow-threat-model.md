@@ -34,7 +34,7 @@ in [Upload security check results](../ci-integration/sarif-upload.md#key-access)
 | A CI job holding another key | Adds findings that only pull request or other runs reported. They get no status and resolve nothing | Cannot resolve or reopen anything |
 | Developer | Status of one finding or many (not Suppressed), assignee, ticket, exception requests for one finding | Reasons of at least 10 characters, two-person approval where the gate policy asks for it, the next baseline run reopens a finding marked Fixed that is still there, a rate limit per person |
 | Team Admin | Designates baseline keys, pins the baseline source, releases and dismisses holds, retires scan targets, asks for and approves exceptions | Not their own request; not the holds of a key they designated or made; not the hold of a target they retired; wide exceptions need a second Team Admin |
-| Super admin | What a Team Admin can, and releases holds whose key designation is gone | Not the holds of a key they made |
+| Super admin | What a Team Admin can, and releases holds whose key designation is gone | Not the holds of a key they made, nor of a portal scan they asked for |
 | Scheduled tasks and retention | First statuses, daily retirement of idle targets, exception expiry, deadlines, deletion of old data | Take the same lock as uploads and write audit entries for status changes |
 
 The portal identifies an upload only by the key that came with it. Who can run
@@ -142,7 +142,12 @@ Releasing a hold records resolutions that no run proved on its own, so the
 portal keeps the people behind that run out of it: the person who designated
 the key and the person who made it. The person who retired a scan target
 cannot release its hold. Where the key designation is gone, only a super admin
-who did not make the key can release it.
+who did not make the key can release it. A hold of the portal's own scan has
+no key, so the person who asked for that scan stands in for the designator.
+The portal records that person on its run when the run is stored, with no
+link to the account or the scan, so neither retention nor removing the
+account lifts the exclusion. A portal run stored before this was recorded is
+a super admin's to release.
 
 Accepted:
 
@@ -150,6 +155,15 @@ Accepted:
   a Team Admin who can read the CI secret or changed the pipeline, because it
   cannot know who that is. When the key's maker is not recorded, only the
   designator is excluded.
+- A scan a webhook started has no requester, so any Team Admin of the
+  project can release its holds, including the person whose push it
+  scanned. Any Team Admin who can issue the project's webhook secret can
+  start such a scan and then release its holds. This is accepted on the same
+  basis as the CI secret above: the portal cannot tell who sent a signed
+  delivery. The scan keeps the pushing account (`vcs_sender`) in its
+  metadata so a reviewer can see it; the release does not use it. A
+  scheduled scan is not in this group: it counts as asked for by the
+  schedule's last editor, who is then excluded.
 - Dismissing a hold resolves nothing and has none of these limits. A dismissal
   closes a release request another Team Admin sent, as rejected and with no
   decider. The screen warns before the dismissal, and the request's note says

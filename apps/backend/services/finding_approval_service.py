@@ -649,12 +649,14 @@ class _HoldSubject(_Subject):
         holders = (await session.run_sync(lambda sync: key_holders(sync, [scope.subject_id]))).get(
             scope.subject_id
         )
-        # Only baseline runs make holds, and every baseline run had a
+        # Only baseline runs make holds, and every upload's baseline run had a
         # designation. When the designator cannot be named (the designation
         # went with its key, or the account was deleted) nobody can be shown
         # not to be that person: only a super admin decides then (unit
         # 2a-10), and never the key's maker. A key whose maker is unknown
-        # excludes the designator only, as contract 4.5 allows.
+        # excludes the designator only, as contract 4.5 allows. A portal
+        # run's designator is the person who asked for its scan, as pinned
+        # on the run (unit 2b-11b); the same function as the direct release.
         refusal = (
             release_refusal(holders, actor.id, super_admin=is_super_admin(actor))
             if holders is not None
@@ -667,8 +669,8 @@ class _HoldSubject(_Subject):
             )
         if refusal == REFUSAL_KEY_HOLDER:
             raise ApprovalKeyHolder(
-                "the person who designated or made the baseline key behind this hold "
-                "cannot agree to release it"
+                "the person who designated or made the baseline key behind this hold, "
+                "or who asked for the portal scan behind it, cannot agree to release it"
             )
         if refusal is not None:
             raise ApprovalKeyHolder(

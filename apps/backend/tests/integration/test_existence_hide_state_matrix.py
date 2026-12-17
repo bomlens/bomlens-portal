@@ -81,6 +81,13 @@ reach a state-derived 409:
                                           (not FindingSecondarySource /
                                           ApprovalSecondarySource / the
                                           per-hold ``secondary_source`` row)
+  - hold release of a portal unit's hold × pair an upload judges (2b-11b)
+                                       → ProjectNotVisible (stranger) /
+                                          RoleInsufficient (developer) / the
+                                          per-hold ``baseline_key_holder`` row
+                                          (the scan's requester)
+                                          (not the per-hold ``secondary_source``
+                                          row another Team Admin gets)
   - hold release × the caller retired the scan target by hand (2a-10)
                                        → ProjectNotVisible (stranger) /
                                           RoleInsufficient (developer)
@@ -2010,6 +2017,87 @@ async def test_a_secondary_gate_s_hold_release_hides_the_state_from_strangers(
     root = await make_user(db_session, is_superuser=True)
     [row] = await attempt(await principal_loaded_from_db(db_session, user=root))
     assert (row.status_code, row.error) == (409, "secondary_source")
+
+
+@pytest.mark.parametrize(
+    ("caller", "expected"),
+    [
+        ("stranger", "ProjectNotVisible"),
+        ("developer", "RoleInsufficient"),
+        ("admin", (403, "baseline_key_holder")),
+        ("other_admin", (409, "secondary_source")),
+    ],
+)
+async def test_a_portal_hold_on_a_sarif_judged_pair_answers_who_before_what(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, caller: str, expected: Any
+) -> None:
+    """Unit 2b-11b: a portal unit's hold whose run pins the Team Admin who
+    asked for the scan, on a pair an upload judges (no cutover, so the hold
+    is the secondary source's, 409). The requester hears the 403 row before
+    the 409; another Team Admin reaches the state; strangers and developers
+    hear the project's 404 and the role's 403 first."""
+    from models import Scan, SecurityCheckRun, SecurityCheckUnit, SecurityFindingHold
+    from services import security_check_project_errors as errors
+    from services import security_finding_hold_service as hold_service
+    from services.security_check_baseline_source import PORTAL_TOOL_FAMILY
+
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    _team, actors, ids = await _subjects(db_session, closed=False)
+    sast_hold = await db_session.get(SecurityFindingHold, ids["hold"])
+    assert sast_hold is not None
+    project_id = sast_hold.project_id
+    scan = Scan(
+        project_id=project_id,
+        kind="source",
+        status="succeeded",
+        progress_percent=100,
+        requested_by_user_id=actors["admin"].id,
+        scan_metadata={"ref": "main"},
+    )
+    db_session.add(scan)
+    await db_session.flush()
+    run = SecurityCheckRun(
+        project_id=project_id,
+        check_type="sca",
+        source="self_scan",
+        scan_id=scan.id,
+        processing_status="completed",
+        baseline_eligible=False,
+        baseline_ineligible_reasons=["self_scan"],
+        scan_starter="user",
+        scan_requester_id=actors["admin"].id,
+    )
+    unit = SecurityCheckUnit(
+        project_id=project_id,
+        check_type="sca",
+        tool_family=PORTAL_TOOL_FAMILY,
+        scan_target="source:",
+    )
+    db_session.add_all([run, unit])
+    await db_session.flush()
+    hold = SecurityFindingHold(
+        project_id=project_id, check_type="sca", unit_id=unit.id, run_id=run.id, reason="drop"
+    )
+    db_session.add(hold)
+    await db_session.commit()
+
+    async def attempt(actor: CurrentUser) -> Any:
+        return await hold_service.decide_holds(
+            db_session,
+            actor,
+            project_id,
+            "sca",
+            action="release",
+            hold_ids=[hold.id],
+            justification="the reason a reviewer can judge",
+        )
+
+    if isinstance(expected, str):
+        with pytest.raises(getattr(errors, expected)):
+            await attempt(actors[caller])
+        return
+    [row] = await attempt(actors[caller])
+    assert (row.status_code, row.error) == expected
 
 
 async def test_a_retirer_s_release_refusal_stays_behind_the_permission_gate(

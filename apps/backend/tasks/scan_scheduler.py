@@ -141,6 +141,11 @@ def poll_due_schedules(now_utc: datetime | None = None) -> dict[str, Any]:
                 log.warning("scan_schedule.disk_full_stop")
                 break
 
+            # Unit 2b-11b: the schedule's last editor stands behind the scan
+            # (its requester), so they do not release the holds its run
+            # opens. With neither editor nor creator known (accounts gone),
+            # nobody is pinned and only a super admin releases.
+            editor = schedule.last_edited_by_user_id or schedule.created_by_user_id
             scan_id = enqueue_system_triggered_scan_sync(
                 session,
                 project,
@@ -149,6 +154,8 @@ def poll_due_schedules(now_utc: datetime | None = None) -> dict[str, Any]:
                     "source": "scheduled-scan",
                     "schedule_id": str(schedule.id),
                 },
+                requested_by_user_id=editor,
+                started_by_system=False,
             )
             if scan_id is None:
                 # A scan is already queued/running for this project, so do NOT

@@ -264,6 +264,8 @@ async def _upsert(
         )
         session.add(existing)
 
+    # Unit 2b-11b: a scheduled scan names this person as its requester.
+    existing.last_edited_by_user_id = actor_id
     existing.is_active = payload.is_active
     existing.cadence = payload.cadence
     existing.hour = payload.hour

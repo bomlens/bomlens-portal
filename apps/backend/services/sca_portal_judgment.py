@@ -99,7 +99,7 @@ from services.baseline_scan import is_baseline_scan
 from services.portal_unit_key import unit_scan_target
 from services.sca_verdict import verdict_token_bump
 from services.security_check_baseline_source import cut_over_condition, portal_judges
-from services.security_check_self_scan import SELF_SCAN
+from services.security_check_self_scan import SELF_SCAN, pin_scan_starter
 from services.security_check_units import BaselineRun, select_current
 
 log = structlog.get_logger("services.sca_portal_judgment")
@@ -248,7 +248,11 @@ def _run_of(session: Session, scan_uuid: uuid.UUID) -> SecurityCheckRun | None:
 
 
 def _mark_run(session: Session, run: SecurityCheckRun, scan_target: str) -> str:
-    """Give the run its unit; a run judged before keeps the unit it had."""
+    """Give the run its unit; a run judged before keeps the unit it had.
+
+    A run recorded before 0113 gets who started its scan pinned here, while
+    the scan row is still read under the lock (unit 2b-11b)."""
+    pin_scan_starter(session, run)
     if run.tool_family == TOOL_FAMILY:
         return run.scan_target
     session.execute(

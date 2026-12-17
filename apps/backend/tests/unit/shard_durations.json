@@ -156,6 +156,7 @@
   "tests/unit/services/test_policy_gate_malicious.py": 3.2,
   "tests/unit/services/test_policy_gate_reachability.py": 6.2,
   "tests/unit/services/test_policy_group_chain_resolution.py": 6.8,
+  "tests/unit/services/test_portal_hold_release_refusal.py": 0.1,
   "tests/unit/services/test_project_list_enrichment.py": 3.0,
   "tests/unit/services/test_purl_build.py": 0.1,
   "tests/unit/services/test_refresh_row_producers_take_the_lock.py": 11.7,

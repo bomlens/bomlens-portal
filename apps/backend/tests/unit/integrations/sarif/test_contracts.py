@@ -217,6 +217,10 @@ def test_run_columns_are_the_ones_the_normalizer_owns() -> None:
         "ci_run_url",
         "run_key",
         "run_key_principal",
+        # 2b-11b (0113): who started a portal run's scan, pinned by the
+        # self-scan link; an upload never has one.
+        "scan_starter",
+        "scan_requester_id",
         "reported_outcome",
         "executed_at",
         "received_at",

@@ -1125,3 +1125,47 @@ async def test_replay_of_a_scanned_delivery_is_duplicate_even_at_capacity(
             )
         ).scalar_one()
     assert row.outcome == "enqueued", "a replay must not rewrite the original ending"
+
+
+@pytest.mark.parametrize(
+    ("sender", "recorded"),
+    [
+        ({"login": "octocat"}, "octocat"),
+        ({"login": "bad\x01name"}, None),
+        ({"login": "x" * 256}, None),
+        ("octocat", None),
+    ],
+    ids=["login", "control-byte", "too-long", "not-an-object"],
+)
+async def test_a_push_records_its_sender_on_a_system_scan(
+    client: AsyncClient,
+    captured_dispatches: list[str],
+    sender: object,
+    recorded: str | None,
+) -> None:
+    """Unit 2b-11b: the sender's login is kept in the scan's metadata so a
+    hold of its run can say whose push it followed. Nobody is the scan's
+    requester, and the scan is marked as the system's."""
+    project, secret = await _make_github_project(client)
+    payload = {**_push_payload(project.git_url), "sender": sender}
+    body = json.dumps(payload).encode()
+    response = await client.post(
+        "/v1/webhooks/github",
+        content=body,
+        headers={
+            "Content-Type": "application/json",
+            "X-Hub-Signature-256": _sign(body, secret),
+            "X-GitHub-Event": "push",
+            "X-GitHub-Delivery": str(uuid.uuid4()),
+        },
+    )
+    assert response.status_code == 200, response.text
+    scan_id = uuid.UUID(str(response.json()["scan_id"]))
+    factory = await _factory(client)
+    async with factory() as session:
+        from models import Scan
+
+        scan = (await session.execute(select(Scan).where(Scan.id == scan_id))).scalar_one()
+    assert scan.scan_metadata.get("vcs_sender") == recorded
+    assert ("vcs_sender" in scan.scan_metadata) == (recorded is not None)
+    assert (scan.started_by_system, scan.requested_by_user_id) == (True, None)

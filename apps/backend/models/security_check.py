@@ -197,6 +197,15 @@ class SecurityCheckRun(Base):
     #: No foreign key on purpose, so deleting either cannot change it, and the
     #: database refuses an UPDATE (0096). NULL for ``self_scan`` rows.
     run_key_principal: Mapped[uuid.UUID | None] = mapped_column(UUID_PK, nullable=True)
+    #: Who started the scan behind a ``self_scan`` run (unit 2b-11b, 0113):
+    #: ``user`` with :attr:`scan_requester_id`, ``system`` for a scan the
+    #: server started on its own, NULL when nothing was pinned (a run recorded
+    #: before 0113 and not marked since). The person who asked for the scan
+    #: may not release a hold the run opened (contract 4.5). No foreign key:
+    #: the copy outlives the scan row and the account. Pinned once; a
+    #: trigger refuses a change after that.
+    scan_starter: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    scan_requester_id: Mapped[uuid.UUID | None] = mapped_column(UUID_PK, nullable=True)
     reported_outcome: Mapped[str] = mapped_column(
         String(16), nullable=False, server_default=text("'unknown'")
     )
@@ -423,6 +432,16 @@ class SecurityCheckRun(Base):
         CheckConstraint(
             "run_key IS NULL OR run_key_principal IS NOT NULL",
             name="ck_security_check_runs_run_key_has_principal",
+        ),
+        CheckConstraint(
+            "scan_starter IS NULL AND scan_requester_id IS NULL "
+            "OR scan_starter = 'user' AND scan_requester_id IS NOT NULL "
+            "OR scan_starter = 'system' AND scan_requester_id IS NULL",
+            name="ck_security_check_runs_scan_starter",
+        ),
+        CheckConstraint(
+            "scan_starter IS NULL OR source = 'self_scan'",
+            name="ck_security_check_runs_starter_self_scan",
         ),
         # Replay detection (spec 3.3), per uploader.
         Index(
