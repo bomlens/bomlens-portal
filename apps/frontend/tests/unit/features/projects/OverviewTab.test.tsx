@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectOverviewResponse } from "@/features/projects/api/projectDetailApi";
 import { OverviewTab } from "@/features/projects/components/OverviewTab";
 import { ProblemError } from "@/lib/problem";
+import type { ProjectPublic } from "@/lib/projectsApi";
 
 vi.mock("@/features/projects/api/projectDetailApi", async () => {
   return {
@@ -159,6 +160,48 @@ describe("OverviewTab", () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("asks for a default branch when a gate's verdicts cannot move, and opens Settings (stage 2b)", async () => {
+    mockedGet.mockResolvedValue(overview());
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const project = {
+      default_branch: null,
+      verdict_cutover: [
+        { check_type: "sca", state: "no_baseline_scan", needs_default_branch: true },
+      ],
+    } as unknown as ProjectPublic;
+    const view = (scanId?: string) => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/projects/p1"]}>
+          <Routes>
+            <Route
+              path="/projects/p1"
+              element={
+                <>
+                  <OverviewTab
+                    projectId="11111111-1111-1111-1111-111111111111"
+                    project={project}
+                    scanId={scanId}
+                  />
+                  <LocationProbe />
+                </>
+              }
+            />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view());
+    const hint = await screen.findByTestId("default-branch-hint");
+    expect(hint).toHaveAttribute("data-gates", "sca");
+    await userEvent.click(within(hint).getByTestId("default-branch-hint-settings"));
+    expect(screen.getByTestId("location-probe").getAttribute("data-search")).toContain(
+      "tab=settings",
+    );
+    // A past scan's view does not change by setting a branch now.
+    rerender(view("scan-1"));
+    await waitFor(() => expect(screen.queryByTestId("default-branch-hint")).toBeNull());
   });
 
   it("places the governance boxes only when asked, for the live project (DA-2)", async () => {

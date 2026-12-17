@@ -74,6 +74,31 @@ sidebar_position: 3
 실시간 갱신은 **기본 꺼짐**입니다 — [환경변수](../reference/env-variables.md)의
 `EOL_REFRESH_ENABLED`를 참고하십시오.
 
+### 결과 층으로 옮긴 취약점 판정 {#sca-verdict-cutover-panel}
+
+<!-- docs-uat: id=health-sca-verdict-cutover-api kind=api auth=admin url=/v1/admin/sca-verdict-cutover expect=status:200 tier=nightly -->
+**/admin/health**의 익명화 대기 목록 아래에는 프로젝트마다 `sca`·`container` 검사의
+취약점 판정이 어디에 있는지 나옵니다([취약점 판정 옮기기](./security-check-uploads.md#sca-verdict-cutover)).
+`GET /v1/admin/sca-verdict-cutover`를 읽고 1분마다 다시 읽습니다.
+
+- **결과 층으로 옮긴 취약점 판정**: 프로젝트·검사의 상태마다 건수 행이 하나씩
+  있습니다(`cut_over`는 **옮김**, 나머지는 옮기지 못한 이유). `bomlens_portal_sca_verdict_pairs`
+  지표와 전환 스크립트 `--check`와 같은 수입니다. 부제에 남은 수가 나옵니다.
+  `SECURITY_FINDING_STATES_ENABLED`가 꺼져 있으면 아무것도 옮기지 않으므로 그 아래에
+  안내가 나옵니다.
+- **기본 브랜치 설정이 필요한 프로젝트**: 기본 브랜치 스캔이 없는 프로젝트와 검사입니다.
+  행을 누르면 그 프로젝트의 **설정**이 열립니다. 스캔에 쓰는 브랜치를 기본 브랜치로
+  설정하세요. 프로젝트의 **개요**에도 같은 안내가 나옵니다.
+- **시간 안에 끝나지 않는 전환**: 전환 작업이 시간 예산을 넘겨 되돌린 프로젝트와
+  검사이며, 연속으로 되돌린 횟수가 함께 나옵니다. 한도(4회)에 이른 행은 전환 작업으로
+  옮길 수 없으니 전환 스크립트에 `--pair-seconds 0`을 주어 옮기세요. 해당하는 것이
+  없으면 이 상자는 나오지 않습니다.
+- **매일 정합 점검**: 마지막 점검 시각, 결함 종류마다 건수 행(정상 설치에서는 모두 0),
+  결함이 있는 프로젝트가 나옵니다. 최근 사흘 동안 점검이 돌지 않았으면 그렇게
+  알려 줍니다.
+
+정적 데모에는 이 패널이 없습니다.
+
 ## 디스크 대시보드 {#disk}
 
 <!-- docs-uat: id=disk-api kind=api auth=admin url=/v1/admin/disk expect=status:200 tier=nightly -->

@@ -972,6 +972,47 @@ describe("VulnerabilitiesTab", () => {
     expect(cells[1].textContent).toContain("—");
   });
 
+  it("marks a row whose person's verdict differs, that came back, or whose deadline a person set (stage 2b)", async () => {
+    mockedList.mockResolvedValue(
+      listResponse([
+        vuln("CVE-2026-0001", {
+          status: "fixed",
+          verdict_status: "exploitable",
+          verdict_cut_over: true,
+          resolved_at: "2026-05-02T00:00:00Z",
+          reopened_count: 2,
+          due_source: "manual",
+        }),
+        // Same values on a gate not cut over: nothing to mark.
+        vuln("CVE-2026-0002", {
+          status: "fixed",
+          verdict_status: "exploitable",
+          verdict_cut_over: false,
+          reopened_count: 0,
+        }),
+      ]),
+    );
+    renderTab();
+    await waitFor(() =>
+      expect(screen.getAllByTestId("vulnerability-row")).toHaveLength(2),
+    );
+    const [first, second] = screen.getAllByTestId("vulnerability-row");
+    const verdict = within(first).getByTestId("vulnerability-row-person-verdict");
+    expect(verdict).toHaveAttribute("data-verdict", "exploitable");
+    expect(verdict).toHaveAttribute("title", "Person's verdict: Exploitable");
+    expect(within(first).getByTestId("vulnerability-row-reopened")).toHaveAttribute(
+      "data-reopened-count",
+      "2",
+    );
+    expect(within(first).getByTestId("sla-badge")).toHaveAttribute("data-due-source", "manual");
+    expect(within(first).getByTestId("sla-badge-manual").textContent).toContain(
+      "Deadline set by a person",
+    );
+    expect(within(second).queryByTestId("vulnerability-row-person-verdict")).toBeNull();
+    expect(within(second).queryByTestId("vulnerability-row-reopened")).toBeNull();
+    expect(within(second).queryByTestId("sla-badge-manual")).toBeNull();
+  });
+
   it("selecting the SLA filter forwards ?sla=overdue at offset 0", async () => {
     mockedList.mockResolvedValue(listResponse([vuln("CVE-2024-1111")]));
     renderTab();

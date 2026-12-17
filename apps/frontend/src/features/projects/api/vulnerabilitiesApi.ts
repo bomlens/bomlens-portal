@@ -191,6 +191,20 @@ export interface VulnerabilityListItem {
   fixed_version?: string | null;
   status: VulnFindingStatus;
   /**
+   * A person's verdict (stage 2b). Equal to `status` except on the current
+   * scan of a gate whose verdicts moved to the finding layer, where `status`
+   * is the lifecycle: a finding the default branch no longer reports reads
+   * `fixed` while a person's verdict stays as it was. Optional: absent on a
+   * backend older than the field.
+   */
+  verdict_status?: VulnFindingStatus | null;
+  /** When the finding was resolved; current scan of a cut-over gate only. */
+  resolved_at?: string | null;
+  /** How often it came back after it was resolved; same scope as `resolved_at`. */
+  reopened_count?: number | null;
+  /** The gate's verdicts live on the finding layer (stage 2b cutover). */
+  verdict_cut_over?: boolean;
+  /**
    * Provenance of the row's current status (v2.1 A2). `vex_import` when an
    * uploaded VEX document drove the transition; `manual` / `null` otherwise.
    * Backs the "suppressed via VEX" inline filter and the row's VEX marker.
@@ -432,6 +446,26 @@ export interface VulnerabilityDetail {
   } | null;
   published_at: string | null;
   status: VulnFindingStatus;
+  /**
+   * A person's verdict (stage 2b). Equal to `status` except on the current
+   * scan of a gate whose verdicts moved to the finding layer, where `status`
+   * is the lifecycle: a finding the default branch no longer reports reads
+   * `fixed` while a person's verdict stays as it was. Optional: absent on a
+   * backend older than the field.
+   */
+  verdict_status?: VulnFindingStatus | null;
+  /** When the finding was resolved; current scan of a cut-over gate only. */
+  resolved_at?: string | null;
+  /** How often it came back after it was resolved; same scope as `resolved_at`. */
+  reopened_count?: number | null;
+  /** The gate's verdicts live on the finding layer (stage 2b cutover). */
+  verdict_cut_over?: boolean;
+  /**
+   * The status as the finding's own scan reads it (the build gate's reading):
+   * a person's verdict, never the automatic resolution. A past scan's view
+   * shows this as the status.
+   */
+  pinned_status?: VulnFindingStatus | null;
   analysis_state: string | null;
   analysis_justification: string | null;
   /** Provenance of the current status (v2.1 A2): `vex_import` | `manual` | null. */

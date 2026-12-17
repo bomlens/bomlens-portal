@@ -23,11 +23,13 @@ import type {
 } from "@/features/projects/api/projectDetailApi";
 import { useProjectOverview } from "@/features/projects/api/useProjectOverview";
 import { AxisPill } from "@/features/projects/components/AxisPill";
+import { DefaultBranchHint } from "@/features/projects/components/DefaultBranchHint";
 import { GateResultCard } from "@/features/projects/components/GateResultCard";
 import { GovernanceSummary } from "@/features/projects/components/GovernanceSummary";
 import { LicenseDistributionChart } from "@/features/projects/components/LicenseDistributionChart";
 import { RecentScansTable } from "@/features/projects/components/RecentScansTable";
 import { SeverityDistributionChart } from "@/features/projects/components/SeverityDistributionChart";
+import { gatesNeedingDefaultBranch } from "@/features/projects/lib/verdictView";
 import { problemMessage } from "@/lib/problemMessage";
 import type { ProjectPublic } from "@/lib/projectsApi";
 import { toggleSearchParam } from "@/lib/searchParamsToggle";
@@ -445,11 +447,42 @@ export function OverviewTab({
     );
   }
 
+  // Stage 2b: a package gate whose verdicts cannot move to the finding layer
+  // because no scan of the default branch exists. Live project only: a past
+  // scan's view does not change by setting a branch now.
+  const defaultBranchNotice: ReactNode =
+    !scanId && gatesNeedingDefaultBranch(project).length > 0 ? (
+      <DefaultBranchHint
+        project={project}
+        variant="banner"
+        action={
+          <button
+            type="button"
+            className="rounded-sm underline underline-offset-2 hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            data-testid="default-branch-hint-settings"
+            onClick={() =>
+              setSearchParams(
+                (prev) => {
+                  const next = new URLSearchParams(prev);
+                  next.set("tab", "settings");
+                  return next;
+                },
+                { replace: false },
+              )
+            }
+          >
+            {t("default_branch_hint.open_settings")}
+          </button>
+        }
+      />
+    ) : null;
+
   const notices = [
     maliciousNotice,
     emptyNotice,
     scanGapNotice,
     maintenanceNotice,
+    defaultBranchNotice,
   ].filter((n) => n !== null);
 
   return (

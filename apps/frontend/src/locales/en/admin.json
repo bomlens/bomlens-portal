@@ -577,6 +577,70 @@
       },
       "parties": "Requested by {{requester}}, approved by {{approver}}",
       "static_demo": "The static demo leaves this queue out. It lists people waiting for their data to be erased, so no copy of it is published. On your own installation this panel lists approved requests that still need the operator command."
+    },
+    "sca_cutover": {
+      "title": "Vulnerability verdicts on the finding layer",
+      "subtitle": "{{count}} project gate left",
+      "subtitle_other": "{{count}} project gates left",
+      "source": "Source: the cutover state of each project's SCA and container gates, the same counts as the cutover script's --check.",
+      "states_disabled": "The finding workflow (SECURITY_FINDING_STATES_ENABLED) is off, so no verdicts move to the finding layer.",
+      "state": {
+        "cut_over": {
+          "label": "Moved",
+          "description": "Verdicts live on the finding layer."
+        },
+        "pending": {
+          "label": "Waiting for the cutover",
+          "description": "The cutover beat moves these on its next passes."
+        },
+        "unlinked_rows": {
+          "label": "Scan rows not linked yet",
+          "description": "The link backfill has to finish first."
+        },
+        "no_baseline_scan": {
+          "label": "No default branch scan",
+          "description": "The project needs its default branch set to the branch its scans use."
+        },
+        "states_disabled": {
+          "label": "Finding workflow off",
+          "description": "Nothing moves while SECURITY_FINDING_STATES_ENABLED is off."
+        },
+        "unit_already_judged": {
+          "label": "Already judged by the portal",
+          "description": "The portal judged this gate before its cutover; see the operations guide."
+        }
+      },
+      "gate": {
+        "sca": "Source and SBOM",
+        "container": "Container"
+      },
+      "default_branch": {
+        "title": "Projects that need a default branch",
+        "subtitle": "{{count}} project gate",
+        "subtitle_other": "{{count}} project gates",
+        "row": "{{gate}}: no scan of {{branch}}",
+        "limit": "The first {{shown}} are listed."
+      },
+      "time_budget": {
+        "title": "Cutover running out of time",
+        "subtitle": "Rolled back passes in a row; at {{limit}} the beat reports the pair as failed.",
+        "row": "{{gate}}: rolled back for running past its time budget",
+        "row_stuck": "{{gate}}: will not fit the beat's budget. Move it with the cutover script and --pair-seconds 0."
+      },
+      "consistency": {
+        "title": "Daily consistency check",
+        "checked_at": "Checked {{when}}",
+        "none": "The check has not run in the last three days.",
+        "limit": "The first {{shown}} projects with a defect are listed.",
+        "kind": {
+          "unlinked_rows": "Scan rows not linked on moved gates",
+          "identity_verdict_not_cut_over": "Finding layer verdicts on gates not moved",
+          "open_conflicts": "Open identity conflicts",
+          "old_kind_pending_approvals": "Old-kind approval requests still pending",
+          "unjudged_scans": "Default branch scans not judged",
+          "untargeted_rows": "Findings without a judged target"
+        }
+      }
     }
   }
 }

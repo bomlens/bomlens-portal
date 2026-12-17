@@ -34,6 +34,7 @@ import {
 } from "@/features/admin/health/AnonymisationBacklogPanel";
 import { EolPanel } from "@/features/admin/health/EolPanel";
 import { MaliciousPanel } from "@/features/admin/health/MaliciousPanel";
+import { ScaVerdictCutoverPanel } from "@/features/admin/health/ScaVerdictCutoverPanel";
 import { KevFeedPanel } from "@/features/admin/health/KevFeedPanel";
 import { TrivyDBPanel } from "@/features/admin/health/TrivyDBPanel";
 import { useAdminHealth } from "@/features/admin/health/api/useAdminHealth";
@@ -211,6 +212,10 @@ export function AdminHealthPage() {
         </SummaryBox>
 
         {isStaticDemo() ? <AnonymisationBacklogStaticDemo /> : <AnonymisationBacklogPanel />}
+
+        {/* Stage 2b: where the vulnerability verdicts live. Not captured for
+            the static demo, whose installation has no cutover to report. */}
+        {isStaticDemo() ? null : <ScaVerdictCutoverPanel />}
 
         <div
           className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3"

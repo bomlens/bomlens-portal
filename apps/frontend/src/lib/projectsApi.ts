@@ -150,8 +150,28 @@ export interface ProjectPublic {
    * Drives the per-row relative-time label (W3 #30).
    */
   last_scan_at: string | null;
+  /**
+   * Per package gate the project has scans of, where its vulnerability
+   * verdicts live (stage 2b). `needs_default_branch` is true when no scan of
+   * the default branch exists for that gate, so the verdicts cannot move to
+   * the finding layer until the default branch names the branch the scans
+   * use. Populated only on `GET /v1/projects/{id}`; absent or null elsewhere.
+   */
+  verdict_cutover?: ProjectVerdictCutover[] | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface ProjectVerdictCutover {
+  check_type: "sca" | "container";
+  state:
+    | "cut_over"
+    | "pending"
+    | "unlinked_rows"
+    | "no_baseline_scan"
+    | "states_disabled"
+    | "unit_already_judged";
+  needs_default_branch: boolean;
 }
 
 /**

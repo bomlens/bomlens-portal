@@ -134,9 +134,16 @@ A request follows its finding's project. If the project moves to another
 group, the requests waiting on it move to that group's **Approvals** page and
 its administrators decide them; the group a request shows (`team_id` in the
 API) is always the project's current group. Each request the API returns names
-what it is about in `subject_kind`. Today that is always `sca_finding`; the
-other kinds belong to the security check findings workflow, which is not
-switched on yet.
+what it is about in `subject_kind`. On a project whose vulnerability
+verdicts are still kept on each scan it is `sca_finding`, with the scan's
+finding in `finding_id`. Once they are moved to the finding layer (see
+[Resolved automatically, and back again](#finding-lifecycle)) a new request
+is `security_finding`, with the finding in `security_finding_id` and
+`finding_id` null, and it covers that package and vulnerability on every
+scan. The move takes the requests still waiting along. If several were
+waiting on the same finding, the latest one stays and the others are closed
+as rejected with a note saying so; nobody is notified of that closing, so
+the person who asked sees it on the request.
 
 Asking for an approval and deciding one wait while a scan of the same project
 and kind is being saved, up to 10 seconds, like a direct status change. If the
@@ -196,6 +203,54 @@ Click any row to open:
 - **History** — VEX status-transition timeline (who changed the status, when, with what justification).
 
 ![Vulnerability drawer — Analysis section with VEX action buttons and justification textarea](/img/screenshots/user-vulns-drawer-vex.png)
+
+## Resolved automatically, and back again {#finding-lifecycle}
+
+Once the portal has moved a project's vulnerability verdicts to the finding
+layer (your administrator sees this on **/admin/health**), each finding has
+two states:
+
+- the **status** of the finding, which the scans of the
+  [default branch](./projects.md) move: a finding the latest default branch
+  scan no longer reports is **resolved automatically** (`fixed`), and it
+  opens again when a later scan reports it again;
+- the **verdict a person gave** (`exploitable`, `not_affected` and so on),
+  which only a person changes.
+
+On the project's current scan the **Status** column shows the status. When
+the verdict a person gave says something else (the default branch resolved a
+finding a person had called exploitable), a person icon follows the badge,
+and its tooltip names the verdict. A history icon means the finding came
+back after it was resolved; its tooltip says how often. The drawer lists the
+same under the status badges: **Resolved** (when), **Came back** (how
+often) and **Person's verdict**.
+
+<!-- docs-uat: id=vulns-list-lifecycle-api kind=api auth=admin url=/v1/projects/${PROJECT_ID}/vulnerabilities expect=status:200 tier=nightly -->
+The list and the drawer carry the two states as `status` and
+`verdict_status`, with `resolved_at`, `reopened_count` and
+`verdict_cut_over` (whether the project's verdicts were moved). The drawer
+also carries `pinned_status`, the status as the finding's own scan reads it.
+
+A **past scan** (opened from **Scans** or the release switcher) shows the
+verdict a person gave, never the automatic resolution: the build gate, the
+pull request comment and the exports of that scan read it the same way. A
+person's `fixed` reads `new` on a scan that is not of the default branch,
+because fixing the package on the default branch says nothing about a branch
+that still has the old version. The drawer of a past scan says so in one
+line instead of listing the resolution time.
+
+### Set the default branch {#default-branch-hint}
+
+<!-- docs-uat: id=project-verdict-cutover-api kind=api auth=admin url=/v1/projects/${PROJECT_ID} expect=status:200 tier=nightly -->
+A project's findings are resolved automatically only by scans of its
+default branch. When no scan of the default branch exists (the main line is
+`master` while the default branch is left at `main`, and only CI scans it),
+the verdicts stay on each scan and nothing is resolved automatically. The
+**Overview** then shows **Set the default branch**, with a link to
+**Settings**, where the same note sits under the **Default branch** field.
+Set it to the branch your scans use; the next scan of that branch lets the
+verdicts move. The project API reports this per check as
+`verdict_cutover[].needs_default_branch`.
 
 ## Bulk-transition findings {#bulk-transition}
 
@@ -555,6 +610,21 @@ The **SLA due** column and the drawer's SLA chip grade the due date into three s
 | **On track** | Due more than 7 days out | Grey check icon, with the due date |
 
 The 7-day "due soon" window is fixed, the same grading the [KEV due-date status](#kev-due-date-status) uses. As everywhere in the portal, the state is carried by the label, not by color alone; only the icon is coloured, so the column does not fill the table with colour.
+
+### When the deadline is a person's {#person-deadline}
+
+When the deadline in force is the date a person set under
+[Owning a finding](#assignment) rather than the policy's, a person icon
+follows the date in the **SLA due** column and in the drawer, and the
+tooltip says the date was set by a person.
+
+Once a project's verdicts are on the finding layer, the deadline is the
+finding layer's: the last day of the window in UTC, paused while an
+exception with a paused SLA covers the finding, and the person's date when
+it is earlier. The column, the drawer, the CSV export and the overdue alert
+all use this one date, so they never name different days. A finding only a
+pull request scan has seen has no deadline until a default branch scan
+reports it.
 
 ### Filter and sort by SLA
 

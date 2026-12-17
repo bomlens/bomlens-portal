@@ -660,6 +660,7 @@ CAPTURES: tuple[Capture, ...] = (
     Capture("/v1/admin/users/{user_id}", {"explore": 200}, source="admin_user"),
     Capture("/v1/admin/audit", ADMIN, queries=("page=1&page_size=50",)),
     Capture("/v1/admin/backup", DEMO_HIDDEN),
+    Capture("/v1/admin/sca-verdict-cutover", DEMO_HIDDEN),
 )
 
 # GET paths the app calls that the bundle deliberately leaves out. Paths are
