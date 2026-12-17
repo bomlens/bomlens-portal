@@ -5,9 +5,7 @@ All notable changes to BomLens Portal are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
-
-These notes are for 0.30.0.
+## [0.30.0] - 2026-12-18
 
 ### Upgrade notes
 
@@ -89,12 +87,21 @@ These notes are for 0.30.0.
   approve the release of its holds; a webhook scan's holds are a Team
   Admin's, a scheduled scan counts as requested by the schedule's last
   editor, and a run with nothing pinned stays a super admin's.
+- The commit-pinned scan action example in the GitHub Actions guide and the
+  action README names the 0.29.3 release commit.
+- The weights of the backend integration test shards in CI follow measured
+  run times.
 
 ### Fixed
 
 - The findings list no longer answers `500` for a project with settings for
   both package gates.
 - The account menu keeps keyboard focus when the shell renders again.
+- The pull request gate counts criticals, EPSS and KEV findings in one
+  statement, so a rematch, cutover or verdict write that commits during the
+  gate can no longer pass a scan that fails before and after it. The pull
+  request comment reads the gate and its tables from one snapshot, so the
+  posted counts match the verdict.
 
 ## [0.29.3] - 2026-12-17
 
