@@ -11,7 +11,9 @@ agreed, from one row, without joining the audit log.
 from __future__ import annotations
 
 import uuid
+from dataclasses import asdict
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -20,6 +22,9 @@ from models.transition_approval import (
     TRANSITION_APPROVAL_TARGET_STATUSES,
     ApprovalSubjectKind,
 )
+
+if TYPE_CHECKING:
+    from services.finding_approval_service import ApprovalSubjectDetails
 
 #: The shortest justification a request may carry. Matches the bar the direct
 #: VEX transitions already hold callers to, so routing through an approval is
@@ -140,6 +145,35 @@ class TransitionApprovalOut(BaseModel):
     decision_note: str | None
     decided_at: datetime | None
     created_at: datetime
+    # What the queue shows of the subject (unit 2b-15). Filled on the queue
+    # (``GET``) only; the request and decision responses leave them null.
+    check_type: str | None = Field(
+        default=None,
+        description=(
+            "The check the subject belongs to (sca, container, sast, ...). An SCA "
+            "request reads the same whether it names the scan row (sca_finding, "
+            "before the verdict cutover) or the identity row (security_finding)."
+        ),
+    )
+    vulnerability_finding_id: uuid.UUID | None = Field(
+        default=None,
+        description=(
+            "The scan row the project's Vulnerabilities tab opens for a package "
+            "finding: the request's own, or the one linked to the identity row on "
+            "the latest scan that saw it. Null when no scan row stands behind it."
+        ),
+    )
+    subject_ref: str | None = Field(
+        default=None,
+        description="The advisory id of a package finding, the rule id of any other.",
+    )
+    subject_package_purl: str | None = Field(
+        default=None, description="The package of a package finding."
+    )
+    subject_location: str | None = Field(
+        default=None, description="Where a code or configuration finding is."
+    )
+    severity: str | None = Field(default=None, description="The subject finding's severity.")
 
     @classmethod
     def from_view(
@@ -149,6 +183,7 @@ class TransitionApprovalOut(BaseModel):
         kind: ApprovalSubjectKind,
         group_id: uuid.UUID,
         project_id: uuid.UUID | None,
+        details: ApprovalSubjectDetails | None = None,
     ) -> TransitionApprovalOut:
         names = (
             "id",
@@ -170,6 +205,7 @@ class TransitionApprovalOut(BaseModel):
             subject_kind=kind,
             team_id=group_id,
             project_id=project_id,
+            **(asdict(details) if details is not None else {}),
         )
 
 

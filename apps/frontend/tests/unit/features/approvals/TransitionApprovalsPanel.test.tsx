@@ -139,7 +139,7 @@ describe("TransitionApprovalsPanel", () => {
     expect(await screen.findByTestId("transition-approval-h")).toHaveAttribute("data-kind", "hold");
     expect(screen.getByTestId("transition-approval-kind-h")).toHaveTextContent("Held resolutions");
     expect(screen.getByTestId("transition-approval-status-h")).toHaveTextContent("Release the hold");
-    expect(screen.getByTestId("transition-approval-s")).toHaveAttribute("data-kind", "security_finding");
+    expect(screen.getByTestId("transition-approval-s")).toHaveAttribute("data-kind", "finding");
     expect(screen.getByTestId("transition-approval-status-s")).toHaveTextContent(/^False positive$/);
   });
 

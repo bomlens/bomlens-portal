@@ -284,7 +284,7 @@ describe("the refusal vocabulary", () => {
     for (const token of ["subject_busy", "rate_limited"]) {
       expect(toast[`failed_${token}_after`], token).toContain("{{count}}");
     }
-    for (const kind of ["sca_finding", "security_finding", "hold", "exception"]) {
+    for (const kind of ["finding", "hold", "exception"]) {
       expect(toast[`approved_${kind}`]).toBeTruthy();
       expect(toast[`rejected_${kind}`]).toBeTruthy();
       expect((bundle.transitions.kind as Record<string, string>)[kind]).toBeTruthy();

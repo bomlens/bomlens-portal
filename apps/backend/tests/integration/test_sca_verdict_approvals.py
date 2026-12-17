@@ -66,7 +66,7 @@ from services.vulnerability_service import (
 )
 from tests._db_required import migrate_to_head
 from tests._helpers import principal_for
-from tests.integration._sca_verdict_world import AXIOS, World, keys_of
+from tests.integration._sca_verdict_world import AXIOS, World, cutover_held_aside, keys_of
 
 pytestmark = pytest.mark.integration
 
@@ -912,3 +912,123 @@ async def test_a_busy_pair_answers_503_with_retry_after(
             ).scalar_one()
             == 0
         )
+
+
+# ---------------------------------------------------------------------------
+# The queue names the finding the same way on either layer (unit 2b-15)
+# ---------------------------------------------------------------------------
+
+
+async def _queued(client: AsyncClient, user: User, approval_id: uuid.UUID) -> dict[str, Any]:
+    response = await client.get("/v1/transition-approvals", headers=_auth(user))
+    assert response.status_code == 200, response.text
+    [item] = [i for i in response.json()["items"] if i["id"] == str(approval_id)]
+    return dict(item)
+
+
+@pytest.mark.parametrize("cut", [False, True])
+async def test_the_queue_names_an_sca_request_the_same_on_either_layer(
+    world: World, db_factory: async_sessionmaker[Any], client: AsyncClient, cut: bool
+) -> None:
+    """A request on the scan row (before the cutover) and one on the identity
+    row (after it) read as the same finding: the check, the scan row the
+    Vulnerabilities tab opens, the advisory, the package and the severity."""
+    scene = Scene(world, cut=cut)
+    # Severities that differ per layer, so a read of the wrong one shows.
+    cve, purl = scene.tracked
+    world.set_vulnerability(cve, severity="medium")
+    world.set_finding(scene.fid(scene.tracked), severity="critical")
+    async with db_factory() as s:
+        view = await ask(s, world.actor, scene.vid(scene.tracked))
+    item = await _queued(client, scene.admin_user, view.row.id)
+    assert item["subject_kind"] == ("security_finding" if cut else "sca_finding")
+    assert item["check_type"] == "sca"
+    assert item["vulnerability_finding_id"] == str(scene.vid(scene.tracked))
+    assert item["subject_ref"] == cve
+    assert item["subject_package_purl"] == purl
+    assert item["subject_location"] is None
+    assert item["severity"] == ("critical" if cut else "medium")
+    assert item["project_id"] == str(world.project.id)
+
+
+async def test_the_queue_names_the_container_gate_of_a_container_scan_row(
+    world: World, db_factory: async_sessionmaker[Any], client: AsyncClient
+) -> None:
+    """The check of a scan row is its scan's gate, not a fixed ``sca``."""
+    scan_id = world.scan(ref="main", kind="container")
+    rows = world.persist(scan_id)
+    world.s.add(
+        GatePolicy(
+            organization_id=world.group.organization_id,
+            team_id=None,
+            approval_required_statuses=[TARGET],
+        )
+    )
+    world.s.commit()
+    key = keys_of(rows, AXIOS)[0]
+    world.set_snapshot(rows[key], status="analyzing", analysis_state="analyzing")
+    admin = member(world, "group_admin")
+    async with db_factory() as s:
+        view = await ask(s, world.actor, rows[key])
+    item = await _queued(client, admin, view.row.id)
+    assert (item["subject_kind"], item["check_type"]) == ("sca_finding", "container")
+
+
+async def test_the_queue_opens_the_identity_rows_latest_scan_row(
+    world: World, db_factory: async_sessionmaker[Any], client: AsyncClient
+) -> None:
+    """After a later scan sees the finding again, the link opens that scan's
+    row, not the one the request was asked from."""
+    scene = Scene(world, cut=True)
+    async with db_factory() as s:
+        view = await ask(s, world.actor, scene.vid(scene.tracked))
+    with cutover_held_aside(world.s, world.project.id):
+        later = world.scan(ref="main")
+        later_rows = world.persist(later)
+        world.link(later_rows)
+    assert later_rows[scene.tracked] != scene.vid(scene.tracked)
+    item = await _queued(client, scene.admin_user, view.row.id)
+    assert item["vulnerability_finding_id"] == str(later_rows[scene.tracked])
+
+
+async def test_the_queue_names_a_code_finding_by_its_rule_and_place(
+    world: World, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A finding no scan row stands behind opens no Vulnerabilities tab row."""
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    admin = member(world, "group_admin")
+    table = F.__table__
+    fid = world.s.execute(
+        sa.insert(table)
+        .values(
+            project_id=world.project.id,
+            check_type="sast",
+            fingerprint=uuid.uuid4().hex * 2,
+            fingerprint_version=1,
+            rule_id="py/sql-injection",
+            location_uri="app/db.py",
+            fingerprint_basis="line",
+            tool_family="CodeQL",
+            severity="high",
+            status="new",
+            first_seen_at=sa.func.now(),
+            last_seen_at=sa.func.now(),
+        )
+        .returning(table.c.id)
+    ).scalar_one()
+    approval = TA(
+        security_finding_id=fid,
+        team_id=world.group.id,
+        target_status=TARGET,
+        justification=REASON,
+        requested_by_user_id=world.member.id,
+    )
+    world.s.add(approval)
+    world.s.commit()
+    item = await _queued(client, admin, approval.id)
+    assert item["subject_kind"] == "security_finding"
+    assert item["check_type"] == "sast"
+    assert item["vulnerability_finding_id"] is None
+    assert (item["subject_ref"], item["subject_location"]) == ("py/sql-injection", "app/db.py")
+    assert item["subject_package_purl"] is None
+    assert item["severity"] == "high"

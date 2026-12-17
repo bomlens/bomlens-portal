@@ -120,6 +120,16 @@ test.describe("@transition-approvals a status change two people have to agree on
     await approvals.gotoApprovals();
     await approvals.expectTransitionApproval(request.id);
     await approvals.expectOwnRequestNotDecidable(request.id);
+    // An SCA request reads as a finding with its check, before the verdict
+    // cutover and after it, and opens the finding in the Vulnerabilities tab
+    // (unit 2b-15).
+    await approvals.expectTransitionKind(request.id, "finding");
+    await approvals.expectTransitionCheck(request.id, "sca", /^Check: SCA$/);
+    await approvals.followTransitionLinkToVulnerability(
+      request.id,
+      seed.project_ids[0],
+      findingId,
+    );
 
     // The colleague decides it, and the finding moves.
     await auth.clearAuthState();

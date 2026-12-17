@@ -109,12 +109,10 @@
       "failed_note_required": "Refusing this needs a reason.",
       "failed_subject_busy": "Results are being processed. Try again in a moment.",
       "failed_apply_unavailable": "This kind of request cannot be approved yet. You can reject it.",
-      "approved_sca_finding": "Approved. The finding has moved.",
-      "approved_security_finding": "Approved. The finding has moved.",
+      "approved_finding": "Approved. The finding has moved.",
       "approved_hold": "Approved. The held resolutions are recorded.",
       "approved_exception": "Approved. The exception applies now.",
-      "rejected_sca_finding": "Rejected. The finding stays where it was.",
-      "rejected_security_finding": "Rejected. The finding stays where it was.",
+      "rejected_finding": "Rejected. The finding stays where it was.",
       "rejected_hold": "Rejected. The findings stay held.",
       "rejected_exception": "Rejected. The exception does not apply.",
       "failed_subject_busy_after": "Results are being processed. Try again in {{count}} second.",
@@ -142,11 +140,11 @@
     },
     "count": "{{count}} waiting",
     "kind": {
-      "sca_finding": "SCA finding",
-      "security_finding": "Security finding",
+      "finding": "Finding",
       "hold": "Held resolutions",
       "exception": "Exception"
     },
+    "check": "Check: {{check}}",
     "target": {
       "hold": "Release the hold",
       "exception": "Approve the exception"
@@ -156,6 +154,7 @@
     "note_exception": "Note (needed to reject: the reason)",
     "exception_summary": "{{scope}}: {{subject}}, last day {{date}} (UTC)",
     "open_finding": "Open the finding",
+    "open_vulnerability": "Open the vulnerability",
     "open_findings": "Open the findings view",
     "open_exception": "Open the exception",
     "exception_pauses_sla": "Pauses the SLA while it applies.",
