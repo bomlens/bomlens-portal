@@ -76,7 +76,7 @@ API는 다음 중 처음 해당하는 것으로 응답합니다. 인증(401), �
 | `severity` | `critical`, `high`, `medium`, `low`, `info`, `unknown` | 이 심각도의 결과 |
 | `assignee` | `me`, `none` 또는 사용자 id | 나에게, 아무에게도, 또는 그 사용자에게 배정된 결과 |
 | `fingerprint_basis` | `tool`, `resource`, `line`, `package` | 지문을 이것으로 계산한 결과 |
-| `pr_only` | `true`, `false` | `true`이면 근거 실행이 한 번도 보지 않은 결과 |
+| `pr_only` | `true`, `false` | `true`이면 근거 실행이 한 번도 보지 않은 결과(포털의 결과는 기본 브랜치 스캔이 한 번도 보지 않은 결과) |
 | `ref` | `main`, `refs/pull/7/merge` 같은 브랜치나 ref | 보관 기간이 남은 실행 가운데 이 ref의 실행이 보고한 결과 |
 | `held` | `true`, `false` | `true`이면 해결 처리가 Team Admin을 기다리는 결과 |
 | `hold_reason` | `rules_listing`, `tool_version_changed`, `drop`, `unit_retired`, `initial_calc` | 이 이유로 보류된 결과 |
@@ -165,6 +165,14 @@ SARIF 결과는 보조 출처입니다. 실행이 상태를 붙이지 않고, �
 있지만, 실행이 그 상태를 더 바꾸지는 않습니다. 그 검사에 대한 포털 자체 스캔의
 결과는 프로젝트의 취약점 탭에 있습니다.
 
+프로젝트에서 그 검사의 취약점 판정이 결과 층으로 옮겨졌고(프로젝트의
+`verdict_cutover`) 포털 자체 스캔이 기준이면, 이 목록에 포털의 결과도 나옵니다.
+패키지와 취약점마다 결과가 하나이고, 포털의 기본 브랜치 스캔이 판정합니다. 결과마다
+어느 출처가 보고했는지 `observed_by`(`sarif`, `portal`)에 적힙니다. 이때 보조 출처
+규칙은 결과마다 적용됩니다. 포털 스캔도 보고한 SARIF 결과는 포털의 결과이고, SARIF만
+보고한 결과만 보조 출처입니다. 판정을 옮기기 전이거나 SARIF 업로드가 기준인 동안에는
+목록에 포털의 결과가 나오지 않습니다.
+
 `baseline_sources`는 두 검사를 항상 `sca`, `container` 순서로 보여 줍니다. 지금
 적용되는 출처(`baseline_source`), Team Admin이 고정한 출처(`configured_source`,
 기본 규칙이면 null), 다른 필터와 관계없이 접어 둔 결과 수(`secondary_total`)를
@@ -194,6 +202,11 @@ SLA는 그때부터 셉니다.
 - `gate_baseline_source`: `sca`와 `container`에서는 결과가 속한 검사의 기준
   출처이고, 다른 검사에서는 null입니다. `secondary_source`와 함께 보면 결과가 두
   출처 중 어디에 속하는지 알 수 있습니다.
+- `observations`: `sca`와 `container`에서 결과를 보고한 포털 자체 스캔. 최신순으로
+  최대 50개이고, 스캔과 그 종류·상태·ref, 일치한 패키지 버전(`package`), 수정된
+  버전을 담습니다. `observation_total`은 전체 수입니다. 항목마다 취약점 탭의 해당
+  스캔 행(`vulnerability_finding_id`)을 가리킵니다. 다른 검사이거나 SARIF 업로드만
+  보고한 결과에서는 비어 있습니다.
 
 다른 프로젝트의 결과는 없는 결과와 같은 404입니다.
 
@@ -232,7 +245,8 @@ ref가 모두 같은 실행입니다.
   기록하고, `fixed`에서 벗어나면 이 기록을 지웁니다.
 
 [기준 출처](../admin-guide/security-check-uploads.md#baseline-source)가 포털 자체
-스캔인 SCA·컨테이너 검사는 업로드한 결과를 보조 출처로 둡니다. 이런 결과의 상태는
+스캔인 SCA·컨테이너 검사는 업로드한 결과를 보조 출처로 둡니다(판정이 결과 층으로
+옮겨진 검사에서는 포털 스캔이 보고하지 않은 SARIF 결과만). 이런 결과의 상태는
 여기서 바꾸지 않습니다. 변경 요청은 문제 유형 `security-finding-secondary-source`와
 `reason` `secondary_source`인 409를 받고, 일괄 변경은 결과마다 같은 이유를 알립니다.
 두 사람 승인을 요청하거나, 출처가 바뀌기 전에 열린 요청을 승인해도 같은 문제 유형과
@@ -397,7 +411,7 @@ Team Admin 역할이 필요합니다. 응답은 일괄 상태 변경처럼 요�
 | `error` | 뜻 |
 |---|---|
 | `hold_closed` | 이미 해제되었거나 기각된 보류 |
-| `secondary_source` | 기준 출처가 포털 자체 스캔인 검사. 업로드한 결과의 보류는 해제하지 않습니다(기각은 가능하고, 해제 요청은 문제 유형 `security-finding-secondary-source`인 409를 받습니다) |
+| `secondary_source` | 보조 출처의 보류. 기준 출처가 포털 자체 스캔인 검사에서 SARIF 업로드가 만든 보류이거나, SARIF 업로드가 판정하는 검사에서 포털 자체 스캔이 만든 보류입니다. 해제하지 않습니다(기각은 가능하고, 해제 요청은 문제 유형 `security-finding-secondary-source`인 409를 받습니다) |
 | `approval_required` | 게이트 정책의 `approval_required_statuses`에 `fixed`가 있음. `POST /v1/transition-approvals`에 `hold_id`와 `target_status` `fixed`로 해제를 요청하고, 그 요청을 승인하면 해제가 기록됩니다 |
 | `findings_have_open_requests` | 보류의 모든 결과에 각자의 상태 변경 요청이 기다리는 중(`skipped_finding_ids`) |
 
@@ -515,7 +529,9 @@ Developer가 요청하면 `reason`이 `wide_scope_needs_group_admin`인 403을 �
 
 기준이 포털 자체 스캔인 SCA·컨테이너 검사에서는 업로드가
 [보조 출처](../admin-guide/security-check-uploads.md#baseline-source)이며, 그 결과에는
-상태가 없으므로 예외도 둘 수 없습니다. 그런 결과 하나의 예외를 요청하면 프로젝트,
+상태가 없으므로 예외도 둘 수 없습니다(판정이 결과 층으로 옮겨진 검사에서는 포털
+스캔이 보고하지 않은 SARIF 결과만 해당합니다. 포털의 결과에는 예외를 둘 수 있고, SLA를
+멈추는 예외는 그 결과의 SLA를 멈춥니다). 그런 결과 하나의 예외를 요청하면 프로젝트,
 역할, 보관 여부에 대한 응답 다음에 `reason`이 `secondary_source`이고 문제 유형이
 `finding-exception-secondary-source`인 409를 받습니다. 요청이 기다리는 동안 검사가 보조
 출처로 바뀌었으면 승인도 같은 문제 유형의 409를 받습니다. 더 넓은 범위의 예외는 요청할

@@ -8,14 +8,20 @@ here still filters on ``project_id``, so a finding or run id of another project
 finds nothing.
 
 Each read runs a fixed number of statements whatever the page size or the
-number of findings, targets and occurrences: the list is one statement plus one
-for the baseline key signal and one for the baseline source of the SCA and
-container checks, the detail four, the run changes at most four.
+number of findings, targets, occurrences and observations: the list is one
+statement plus one for the baseline key signal and one for the baseline source
+of the SCA and container checks, the detail five, the run changes at most four.
+``tests/integration/test_security_findings_read_api.py`` and
+``tests/integration/test_sca_findings_list.py`` count them.
 
 The SCA and container checks have two sources (contract 10, D1-3): only the
 baseline source is listed unless the caller asks for the secondary one
-(``include_secondary``), and every finding says which of the two it is.
-``tests/integration/test_security_findings_read_api.py`` counts them.
+(``include_secondary``), and every finding says which of the two it is. The
+rule is by the row (unit 2b-11): once a pair is cut over to the finding layer
+with the portal's own scan as its source, the portal's identity rows are this
+list's SCA findings and only the rows an upload alone reported are secondary.
+A package finding's detail lists the portal scans that saw it
+(``observations``: the snapshot rows linked to it).
 
 Nothing here returns a stored value a secret could hide in: ``raw_inputs`` and
 ``tool_fingerprints`` are never selected, and an occurrence's message is
@@ -56,9 +62,11 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from core.security import CurrentUser
 from models import (
+    ComponentVersion,
     FindingException,
     Project,
     ProjectSecurityCheckBaselineKey,
+    Scan,
     SecurityCheckResult,
     SecurityCheckRule,
     SecurityCheckRun,
@@ -66,13 +74,16 @@ from models import (
     SecurityFinding,
     SecurityFindingTarget,
     User,
+    VulnerabilityFinding,
 )
 from models.scan import VULN_SEVERITY_VALUES
-from models.security_check_vocab import CHECK_TYPE_VALUES
+from models.security_check_vocab import BASELINE_SOURCE_CHECK_TYPES, CHECK_TYPE_VALUES
+from models.security_finding_vocab import OBSERVED_BY_PORTAL
 from schemas.security_finding_read import (
     BaselineSourceSummary,
     FindingChangeItem,
     FindingOccurrence,
+    FindingScanObservation,
     FindingUnitState,
     RunFindingChanges,
     SecurityFindingDetail,
@@ -87,6 +98,7 @@ from services.security_check_baseline_source import (
     GateSource,
     gate_sources,
     portal_observation_condition,
+    row_secondary_condition,
 )
 from services.security_check_project_errors import (
     FindingNotInProject,
@@ -98,6 +110,8 @@ from services.security_check_project_errors import (
 SECRET_CHECK_TYPE = "secret_detection"  # noqa: S105 - a gate name
 #: Occurrences shown in a finding's detail; the total is always given.
 OCCURRENCE_LIMIT = 50
+#: Portal scans shown in a package finding's detail; the total is always given.
+OBSERVATION_LIMIT = 50
 LIST_LIMIT_DEFAULT = 50
 LIST_LIMIT_MAX = 100
 CHANGES_LIMIT_DEFAULT = 50
@@ -199,6 +213,27 @@ def is_secret(row: SecurityFinding) -> bool:
     return row.check_type == SECRET_CHECK_TYPE or bool(row.secret_category)
 
 
+def is_pr_only(row: SecurityFinding) -> bool:
+    """No baseline run has seen it. An upload's baseline run records
+    ``first_seen_baseline_at``; the portal's own baseline scan, which judges a
+    cut-over pair (stage 2b-09a), starts the SLA clock instead and leaves that
+    column to the uploads (D2b-22). So a portal row with an SLA start is not
+    pull request only (unit 2b-11). Only the portal's rows: a secret's SLA
+    starts at its first sighting, baseline or not."""
+    if row.first_seen_baseline_at is not None:
+        return False
+    portal_seen = OBSERVED_BY_PORTAL in (row.observed_by or [])
+    return not (portal_seen and row.sla_started_at is not None)
+
+
+def _pr_only() -> ColumnElement[bool]:
+    """:func:`is_pr_only` in SQL."""
+    return and_(
+        F.first_seen_baseline_at.is_(None),
+        ~and_(F.observed_by.contains([OBSERVED_BY_PORTAL]), F.sla_started_at.is_not(None)),
+    )
+
+
 def _target_summary() -> Any:
     """Per finding: whether any target is held, the hold reasons, and whether
     every target is absent. Correlated, so a page reads only its own rows."""
@@ -229,6 +264,8 @@ class _Extras:
     exception_expires_on: date | None = None
     #: The project is archived: nothing in it is overdue (unit 2a-12).
     project_archived: bool = False
+    #: The row belongs to the secondary source (unit 2b-11, by the row).
+    secondary: bool = False
 
 
 def _in_force(row: SecurityFinding, extras: _Extras) -> bool:
@@ -241,9 +278,7 @@ def _in_force(row: SecurityFinding, extras: _Extras) -> bool:
     )
 
 
-def _item_fields(
-    row: SecurityFinding, extras: _Extras, secondary_gates: frozenset[str]
-) -> dict[str, Any]:
+def _item_fields(row: SecurityFinding, extras: _Extras) -> dict[str, Any]:
     secret = is_secret(row)
     excepted = _in_force(row, extras)
     return {
@@ -264,7 +299,7 @@ def _item_fields(
         "effective_status": effective_status(
             row.status, excepted=excepted
         ),
-        "pr_only": row.first_seen_baseline_at is None,
+        "pr_only": is_pr_only(row),
         "assignee_user_id": row.assignee_user_id,
         "assignee_display_name": extras.assignee_name if row.assignee_user_id else None,
         "due_on": row.due_on,
@@ -301,16 +336,28 @@ def _item_fields(
         ),
         "sla_paused_days": row.sla_paused_days,
         "revocation_confirmed_at": row.revocation_confirmed_at,
-        "secondary_source": row.check_type in secondary_gates and not secret,
+        "secondary_source": extras.secondary and not secret,
+        "observed_by": sorted(row.observed_by or []),
         "source_switched_at": row.source_switched_at,
     }
 
 
-def _secondary(sources: list[GateSource]) -> frozenset[str]:
-    return frozenset(g.check_type for g in sources if g.secondary)
+def _secondary_row(project_id: uuid.UUID) -> ColumnElement[bool]:
+    """The row belongs to the secondary source (2a-13, R14), by the row (unit
+    2b-11, :func:`services.security_check_baseline_source.row_secondary_condition`).
+
+    One branch per gate with two sources, each with the gate as a literal, so
+    the pair's source and cutover are read once per statement rather than once
+    per row."""
+    return or_(
+        *(
+            and_(F.check_type == gate, row_secondary_condition(project_id, gate))
+            for gate in BASELINE_SOURCE_CHECK_TYPES
+        )
+    )
 
 
-def _finding_select() -> tuple[Any, Any]:
+def _finding_select(project_id: uuid.UUID) -> tuple[Any, Any]:
     assignee = aliased(User)
     targets = _target_summary()
     query = (
@@ -327,6 +374,7 @@ def _finding_select() -> tuple[Any, Any]:
             .where(Project.id == F.project_id)
             .correlate(F)
             .scalar_subquery(),
+            _secondary_row(project_id),
         )
         .outerjoin(assignee, assignee.id == F.assignee_user_id)
         .outerjoin(FindingException, FindingException.id == F.active_exception_id)
@@ -345,6 +393,7 @@ def _extras(row: Any) -> _Extras:
         exception_pauses_sla=row[6],
         exception_expires_on=row[7],
         project_archived=bool(row[8]),
+        secondary=bool(row[9]),
     )
 
 
@@ -398,18 +447,20 @@ def _conditions(
     project_id: uuid.UUID,
     actor: CurrentUser,
     filters: FindingFilters,
-    secondary_gates: frozenset[str] = frozenset(),
 ) -> list[ColumnElement[bool]]:
     where: list[ColumnElement[bool]] = [
         F.project_id == project_id,
         # Stage 2b-02: a row only the portal's own scan has seen is not a
-        # finding of this list until the portal judges the pair.
+        # finding of this list until the portal judges the pair. Once it does
+        # (cut over, source ``self_scan``), the portal's rows are listed.
         ~portal_observation_condition(project_id),
     ]
-    if secondary_gates and not filters.include_secondary:
-        # Folded away (contract 10). A secret is never secondary; the SCA and
-        # container checks classify none as one today, but the rule says so.
-        where.append(or_(F.check_type.notin_(sorted(secondary_gates)), F.secret_category.is_(True)))
+    if not filters.include_secondary:
+        # Folded away (contract 10), by the row (unit 2b-11): on a pair the
+        # portal's own scan judges only the rows an upload alone reported. A
+        # secret is never secondary; the SCA and container checks classify
+        # none as one today, but the rule says so.
+        where.append(or_(~_secondary_row(project_id), F.secret_category.is_(True)))
     if filters.check_types:
         where.append(F.check_type.in_(list(filters.check_types)))
     if filters.statuses:
@@ -431,11 +482,7 @@ def _conditions(
     if filters.fingerprint_bases:
         where.append(F.fingerprint_basis.in_(list(filters.fingerprint_bases)))
     if filters.pr_only is not None:
-        where.append(
-            F.first_seen_baseline_at.is_(None)
-            if filters.pr_only
-            else F.first_seen_baseline_at.is_not(None)
-        )
+        where.append(_pr_only() if filters.pr_only else ~_pr_only())
     if filters.ref is not None:
         ref = normalize_ref(filters.ref)
         if ref is None:
@@ -509,13 +556,12 @@ async def list_findings(
     cursor: str | None = None,
 ) -> SecurityFindingPage:
     sources = await gate_sources(session, project_id)
-    secondary = _secondary(sources)
-    where = _conditions(project_id, actor, filters, secondary)
+    where = _conditions(project_id, actor, filters)
     keys = _sort_keys(sort)
     if cursor is not None:
         bound = decode_cursor(sort, cursor)
         where.append(tuple_(*keys) < tuple_(*bound))
-    query, _ = _finding_select()
+    query, _ = _finding_select(project_id)
     rows = list(
         (
             await session.execute(
@@ -526,7 +572,7 @@ async def list_findings(
     page = rows[:limit]
     next_cursor = encode_cursor(sort, page[-1][0]) if len(rows) > limit else None
     return SecurityFindingPage(
-        items=[SecurityFindingItem(**_item_fields(r[0], _extras(r), secondary)) for r in page],
+        items=[SecurityFindingItem(**_item_fields(r[0], _extras(r))) for r in page],
         next_cursor=next_cursor,
         baseline_key_missing_check_types=await _baseline_key_missing(session, project_id),
         baseline_sources=[
@@ -634,10 +680,59 @@ async def _occurrences_of(
     return items, total
 
 
+async def _observations_of(
+    session: AsyncSession, project_id: uuid.UUID, finding_id: uuid.UUID
+) -> tuple[list[FindingScanObservation], int]:
+    """The portal's own scans that saw a package finding (stage 2b): the
+    snapshot rows linked to it (``vulnerability_findings.security_finding_id``),
+    newest scan first, at most :data:`OBSERVATION_LIMIT`, with the total.
+
+    One statement. Scoped by the scan's project as well as the finding's, so
+    a link can never show another project's scan."""
+    vf, scan, version = VulnerabilityFinding, Scan, ComponentVersion
+    rows = await session.execute(
+        select(
+            vf.id,
+            vf.scan_id,
+            scan.kind,
+            scan.status,
+            scan.ref,
+            scan.created_at,
+            scan.completed_at,
+            version.purl_with_version,
+            vf.fixed_version,
+            func.count().over().label("total"),
+        )
+        .join(scan, scan.id == vf.scan_id)
+        .join(version, version.id == vf.component_version_id)
+        .where(vf.security_finding_id == finding_id, scan.project_id == project_id)
+        .order_by(scan.created_at.desc(), scan.id.desc(), vf.id)
+        .limit(OBSERVATION_LIMIT)
+    )
+    items: list[FindingScanObservation] = []
+    total = 0
+    for row in rows.all():
+        total = int(row.total)
+        items.append(
+            FindingScanObservation(
+                vulnerability_finding_id=row[0],
+                scan_id=row[1],
+                scan_kind=row[2],
+                scan_status=row[3],
+                ref=row[4],
+                scanned_at=row[5],
+                completed_at=row[6],
+                package=row[7],
+                fixed_version=row[8],
+            )
+        )
+    return items, total
+
+
 async def finding_detail(
     session: AsyncSession, project_id: uuid.UUID, finding_id: uuid.UUID
 ) -> SecurityFindingDetail:
-    query, _ = _finding_select()
+    query, _ = _finding_select(project_id)
     found = (
         await session.execute(
             query.where(
@@ -657,9 +752,14 @@ async def finding_detail(
     occurrences, total = await _occurrences_of(
         session, project_id, finding_id, secret=is_secret(row)
     )
+    observations, observation_total = (
+        await _observations_of(session, project_id, finding_id)
+        if row.check_type in BASELINE_SOURCE_CHECK_TYPES
+        else ([], 0)
+    )
     gate = sources.get(row.check_type)
     return SecurityFindingDetail(
-        **_item_fields(row, _extras(found), _secondary(list(sources.values()))),
+        **_item_fields(row, _extras(found)),
         gate_baseline_source=gate.baseline_source if gate is not None else None,
         first_seen_run_id=row.first_seen_run_id,
         last_seen_run_id=row.last_seen_run_id,
@@ -676,6 +776,8 @@ async def finding_detail(
         units=units,
         occurrences=occurrences,
         occurrence_total=total,
+        observations=observations,
+        observation_total=observation_total,
     )
 
 

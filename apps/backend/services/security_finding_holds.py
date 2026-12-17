@@ -59,6 +59,7 @@ from models import (
 )
 from models.security_finding_vocab import HOLD_REASON_RESOLUTION_CONTEXT
 from services import security_finding_judgment as judgment
+from services.security_check_baseline_source import is_hold_secondary, unit_judges_condition
 from services.security_finding_ingest import (
     HOLD_DISMISSED,
     HOLD_EMPTIED_NOTE,
@@ -66,7 +67,6 @@ from services.security_finding_ingest import (
     HOLD_RELEASED,
     AuditBatch,
     _finding_rows,
-    is_secondary_source,
     reject_pending_hold_approvals,
     unit_diff,
     write_finding_transitions,
@@ -363,7 +363,9 @@ def release_hold(
             hold.project_id,
             hold.check_type,
             finding_ids,
-            secondary=is_secondary_source(session, hold.project_id, hold.check_type),
+            # Unit 2b-11: by the hold's unit. A portal unit's hold on a pair
+            # the portal judges resolves the portal's rows.
+            secondary=is_hold_secondary(session, hold.project_id, hold.check_type, hold.unit_id),
         )
         transitions = judgment.judge_hold_release(
             finding_ids=finding_ids,
@@ -445,7 +447,12 @@ def _resolution_time(session: Session, hold: SecurityFindingHold) -> datetime:
 def _shown_elsewhere(
     session: Session, hold: SecurityFindingHold, finding_ids: list[uuid.UUID]
 ) -> frozenset[uuid.UUID]:
-    """Findings another active unit of the pair still shows or holds."""
+    """Findings another active unit of the pair still shows or holds.
+
+    Only units of the path that judges the pair count (D2b-22, unit 2b-11):
+    on a pair the portal's own scan judges, an upload's unit is the secondary
+    source's and keeps nothing open; elsewhere a portal unit is not counted,
+    as the upload's own judgment does not count it."""
     target, unit = SecurityFindingTarget, SecurityCheckUnit
     return frozenset(
         session.execute(
@@ -457,6 +464,7 @@ def _shown_elsewhere(
                 unit.check_type == hold.check_type,
                 unit.id != hold.unit_id,
                 unit.retired_at.is_(None),
+                unit_judges_condition(hold.project_id, hold.check_type, unit.tool_family),
                 target.state.in_((judgment.STATE_PRESENT, judgment.STATE_HELD)),
             )
             .distinct()

@@ -201,6 +201,26 @@ async def _refuse_secondary(session: AsyncSession, scope: SubjectScope) -> None:
         )
 
 
+async def _refuse_secondary_hold(
+    session: AsyncSession, scope: SubjectScope, hold: SecurityFindingHold
+) -> None:
+    """409 for a hold of the secondary source, by the hold's unit (unit
+    2b-11): an upload's hold on a gate whose uploads are secondary, or a
+    portal unit's hold on a pair the portal no longer judges. A portal unit's
+    hold on a pair the portal judges is released like any other."""
+    from services.security_check_baseline_source import is_hold_secondary
+
+    assert scope.project_id is not None and scope.check_type is not None
+    project_id, check_type, unit_id = scope.project_id, scope.check_type, hold.unit_id
+    if await session.run_sync(
+        lambda sync: is_hold_secondary(sync, project_id, check_type, unit_id)
+    ):
+        raise ApprovalSecondarySource(
+            "this hold belongs to the secondary source of its check; its findings "
+            "and their holds are not changed here"
+        )
+
+
 class ApprovalKeyHolder(ApprovalForbidden):
     """The caller designated or made the baseline key behind this hold (contract 4.5)."""
 
@@ -614,7 +634,7 @@ class _HoldSubject(_Subject):
             )
         if cast(SecurityFindingHold, subject).status != "open":
             raise ApprovalSubjectState("this hold has already been released or dismissed")
-        await _refuse_secondary(session, scope)
+        await _refuse_secondary_hold(session, scope, cast(SecurityFindingHold, subject))
 
     async def check_decider(
         self, session: AsyncSession, actor: CurrentUser, scope: SubjectScope
@@ -683,7 +703,7 @@ class _HoldSubject(_Subject):
     ) -> None:
         if not approve:
             return
-        await _refuse_secondary(session, scope)
+        await _refuse_secondary_hold(session, scope, cast(SecurityFindingHold, subject))
         from services.security_finding_holds import release_hold
         from services.security_finding_ingest import AuditBatch
 
@@ -723,9 +743,9 @@ async def _refuse_secondary_exception(
     """An exception of one finding of a secondary-source gate is refused (409)."""
     if exception.scope_kind != "finding" or scope.project_id is None:
         return
-    from services.finding_exception_service import secondary_source
+    from services.finding_exception_service import secondary_finding
 
-    if await secondary_source(session, scope.project_id, scope.check_type):
+    if await secondary_finding(session, scope.project_id, exception.security_finding_id):
         raise ApprovalExceptionSecondarySource(
             "this finding comes from uploads the portal's own scan supersedes; "
             "it takes no exception while the gate's baseline is the portal's scan"

@@ -36,6 +36,7 @@ from models import (
     SecurityFindingTarget,
 )
 from services import security_finding_judgment as judgment
+from services.security_check_baseline_source import PORTAL_TOOL_FAMILY
 from services.security_check_ingest_service import acquire_judgment_lock
 from services.security_finding_ingest import (
     HOLD_OPEN,
@@ -161,6 +162,50 @@ def _decided_retirement_holds(
     return {(unit_id, run_id) for unit_id, run_id in rows}
 
 
+def _is_portal_unit(row: SecurityCheckUnit) -> bool:
+    return row.tool_family == PORTAL_TOOL_FAMILY
+
+
+def _sweep_by_path(
+    session: Session,
+    project_id: uuid.UUID,
+    check_type: str,
+    units: list[SecurityCheckUnit],
+    retiring: list[SecurityCheckUnit],
+) -> judgment.RetirementSweep:
+    """:func:`services.security_finding_judgment.sweep_retired_units` once per
+    path (unit 2b-11): a retiring portal unit counts only the portal's other
+    active units as showing a finding elsewhere, an upload's unit only the
+    uploads' units. Each path judges its own units (D2b-22): the upload's
+    judgment never counts a portal unit, nor the portal's an upload's, so
+    neither does a retirement."""
+    targets = _targets(session, project_id, check_type)
+    retiring_ids = {row.id for row in retiring}
+    changes: list[judgment.TargetChange] = []
+    holds: list[judgment.HoldToOpen] = []
+    for portal in (False, True):
+        mine = [row for row in retiring if _is_portal_unit(row) == portal]
+        if not mine:
+            continue
+        part = judgment.sweep_retired_units(
+            retiring=[
+                judgment.UnitInfo(id=row.id, retired=False, current_run_id=row.current_run_id)
+                for row in mine
+            ],
+            active_unit_ids=frozenset(
+                row.id
+                for row in units
+                if row.retired_at is None
+                and row.id not in retiring_ids
+                and _is_portal_unit(row) == portal
+            ),
+            targets=targets,
+        )
+        changes.extend(part.target_changes)
+        holds.extend(part.holds)
+    return judgment.RetirementSweep(tuple(changes), tuple(holds))
+
+
 def retire_units(
     session: Session,
     project_id: uuid.UUID,
@@ -187,16 +232,7 @@ def retire_units(
     decision, instead of a generation in the hold key).
     """
     retiring = [row for row in units if row.id in retiring_ids]
-    sweep = judgment.sweep_retired_units(
-        retiring=[
-            judgment.UnitInfo(id=row.id, retired=False, current_run_id=row.current_run_id)
-            for row in retiring
-        ],
-        active_unit_ids=frozenset(
-            row.id for row in units if row.retired_at is None and row.id not in retiring_ids
-        ),
-        targets=_targets(session, project_id, check_type),
-    )
+    sweep = _sweep_by_path(session, project_id, check_type, units, retiring)
     decided = _decided_retirement_holds(session, retiring)
     holds_to_open = [h for h in sweep.holds if (h.unit_id, h.run_id) not in decided]
     changes = [c for c in sweep.target_changes if (c.unit_id, c.evidence_run_id) not in decided]

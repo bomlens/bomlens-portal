@@ -413,7 +413,8 @@ def _identity_upsert(*, portal_judged: bool) -> Any:
     new = statement.excluded
     current = table.c
     portal_seen = current.observed_by.contains([OBSERVED_BY_PORTAL])
-    # D2b-22: the severity and rule belong to the path that judges the row.
+    # D2b-22: the severity, rule, package and advisory belong to the path
+    # that judges the row.
     # The upload's stay while it judges; a row no upload has seen has no
     # other value to keep.
     owned = or_(literal(portal_judged), ~current.observed_by.contains([OBSERVED_BY_SARIF]))
@@ -441,6 +442,12 @@ def _identity_upsert(*, portal_judged: bool) -> Any:
             ),
             "severity": case((owned, new.severity), else_=current.severity),
             "rule_id": case((owned, new.rule_id), else_=current.rule_id),
+            # Unit 2b-11: so are the package and advisory the list shows.
+            "package_purl": case((owned, new.package_purl), else_=current.package_purl),
+            "package_ref": case((owned, new.package_ref), else_=current.package_ref),
+            "vulnerability_ref": case(
+                (owned, new.vulnerability_ref), else_=current.vulnerability_ref
+            ),
             "updated_at": func.now(),
         },
     ).returning(current.id, current.fingerprint, literal_column("xmax = 0"))

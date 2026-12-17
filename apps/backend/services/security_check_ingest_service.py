@@ -540,7 +540,18 @@ def order_key_time(run: SecurityCheckRun) -> datetime:
 
 #: Columns of a package finding whose value belongs to the path that judges
 #: it (D2b-22): the portal's own scan in a pair it judges, else the upload.
-_JUDGE_OWNED_COLUMNS = ("severity", "rule_id")
+#: Unit 2b-11 adds the descriptive columns the findings list shows for the
+#: row (package and advisory): on a row the portal judges they are the
+#: portal's. ``location_uri``, ``raw_inputs`` and ``tool_fingerprints`` are
+#: the upload's own observation (the portal has none of them) and stay the
+#: upload's to write.
+_JUDGE_OWNED_COLUMNS = (
+    "severity",
+    "rule_id",
+    "package_purl",
+    "package_ref",
+    "vulnerability_ref",
+)
 
 
 def _finding_upsert(

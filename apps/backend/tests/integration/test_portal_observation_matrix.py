@@ -24,12 +24,16 @@ Two groups of paths:
   portal row only when the portal judges the pair; the approval lookup also
   shows it on any cut-over pair (unit 2b-08c: its verdict is the SCA
   finding's);
-* the exception and hold-alert paths also skip every finding of a pair
-  whose uploads are secondary (2a-13, R14), so they show the portal row in no
-  case until unit 2b-11 moves them to the row level rule;
-* the SLA paths (the refresh and the crossed-deadline alert) moved to the row
-  level rule in unit 2b-09b: they show the portal row when the portal judges
-  the pair, and the upload's row only when the uploads are not secondary.
+* the row level paths skip the secondary source's rows by the row
+  (``row_secondary_condition``): the SLA refresh and crossed-deadline alert
+  (unit 2b-09b), and since unit 2b-11 the folded list, the exception
+  recording, the hold alert, transitions and finding exceptions. They show
+  the portal row when the portal judges the pair, and the upload's row only
+  when the uploads are not secondary;
+* the hold paths (release, the release request, the hold alert) decide by the
+  hold's unit (unit 2b-11): an upload's hold is the secondary source's on a
+  gate whose uploads are secondary, a portal unit's hold on a pair the portal
+  does not judge.
 """
 
 from __future__ import annotations
@@ -54,7 +58,10 @@ from models import (
     SecurityFinding,
     SecurityFindingHold,
     SecurityFindingTarget,
+    Team,
+    User,
 )
+from services.security_check_baseline_source import PORTAL_TOOL_FAMILY
 from tests._db_required import migrate_to_head
 from tests._helpers import (
     make_membership,
@@ -209,16 +216,11 @@ def _approval_paths(case: Case) -> dict[str, bool]:
     return {"portal": case.portal_judges or case.cut_over, "upload": True}
 
 
-def _sla_paths(case: Case) -> dict[str, bool]:
-    """What an SLA path must show (unit 2b-09b): the portal row when the portal
-    judges the pair, the upload's row when the uploads are not secondary."""
+def _row_paths(case: Case) -> dict[str, bool]:
+    """What a row level path must show (units 2b-09b, 2b-11): the portal row
+    when the portal judges the pair, the upload's row when the uploads are not
+    secondary."""
     return {"portal": case.portal_judges, "upload": not case.secondary}
-
-
-def _secondary_paths(case: Case) -> dict[str, bool]:
-    """What an SLA, exception or hold-alert path must show: nothing of a
-    secondary pair, and never the portal row before unit 2b-11."""
-    return {"portal": False, "upload": not case.secondary}
 
 
 # ---------------------------------------------------------------------------
@@ -419,14 +421,146 @@ def test_first_calculation(case: Case) -> None:
 
 
 async def test_secondary_count(case: Case, db_factory: async_sessionmaker[Any]) -> None:
+    """What the list folds away, counted by the row (unit 2b-11): the upload's
+    row of a secondary gate, never the portal row the portal judges."""
     from services.security_check_baseline_source import gate_sources
 
     async with db_factory() as s:
         sources = {g.check_type: g for g in await gate_sources(s, case.project_id)}
-    expected = 0
-    if case.secondary:
-        expected = 1 + (1 if case.portal_judges else 0)
-    assert sources["sca"].secondary_total == expected
+    assert sources["sca"].secondary_total == (1 if case.secondary else 0)
+
+
+# ---------------------------------------------------------------------------
+# Row level paths (unit 2b-11)
+# ---------------------------------------------------------------------------
+
+
+async def test_list_folded(case: Case, db_factory: async_sessionmaker[Any]) -> None:
+    """The default list folds the secondary source away by the row: on a pair
+    the portal judges it lists the portal row and folds the upload's."""
+    from services.security_finding_read_service import FindingFilters, list_findings
+
+    async with db_factory() as s:
+        page = await list_findings(s, case.actor(), case.project_id, filters=FindingFilters())
+    assert _shown(case, [item.id for item in page.items]) == _row_paths(case)
+
+
+async def test_list_secondary_flag(case: Case, db_factory: async_sessionmaker[Any]) -> None:
+    """Every listed row says whether it is the secondary source's, by the row."""
+    from services.security_finding_read_service import FindingFilters, finding_detail, list_findings
+
+    async with db_factory() as s:
+        page = await list_findings(
+            s, case.actor(), case.project_id, filters=FindingFilters(include_secondary=True)
+        )
+        flags = {item.id: item.secondary_source for item in page.items}
+        details = {i: (await finding_detail(s, case.project_id, i)).secondary_source for i in flags}
+    expected = {case.upload_id: case.secondary}
+    if case.portal_judges:
+        expected[case.portal_id] = False
+    assert flags == expected
+    assert details == expected
+
+
+async def test_transition(case: Case, db_factory: async_sessionmaker[Any]) -> None:
+    """A person's change of a finding is refused (409) on the secondary
+    source's rows only; the others are written and committed."""
+    from services.security_check_project_errors import FindingSecondarySource
+    from services.security_finding_write_service import transition_finding
+
+    refused = []
+    for finding_id in (case.portal_id, case.upload_id):
+        if finding_id == case.portal_id and not case.portal_judges:
+            continue  # hidden: test_write_lookup
+        async with db_factory() as s:
+            try:
+                await transition_finding(
+                    s,
+                    case.actor(),
+                    case.project_id,
+                    finding_id,
+                    target="analyzing",
+                    justification="Matrix probe of the row level rule",
+                    expected_status=None,
+                    revocation_confirmed=False,
+                )
+            except FindingSecondarySource:
+                refused.append(finding_id)
+            await s.rollback()
+    written = _analyzing(case)
+    allowed = _row_paths(case)
+    assert _shown(case, written) == allowed
+    assert _shown(case, refused) == {
+        "portal": False,
+        "upload": not allowed["upload"],
+    }
+
+
+def _analyzing(case: Case) -> list[uuid.UUID]:
+    """Rows a person moved to ``analyzing``, read on a connection of its own:
+    the verdict on a cut-over package pair, the status otherwise."""
+    with sync_session_scope() as session:
+        rows = session.execute(
+            select(SecurityFinding.id).where(
+                SecurityFinding.project_id == case.project_id,
+                (SecurityFinding.verdict_status == "analyzing")
+                | (SecurityFinding.status == "analyzing"),
+            )
+        ).scalars()
+        return list(rows)
+
+
+async def test_bulk_transition(case: Case, db_factory: async_sessionmaker[Any]) -> None:
+    """The batch answers 409 ``secondary_source`` per row, by the row."""
+    from services.security_finding_write_service import bulk_transition
+
+    ids = [case.upload_id] + ([case.portal_id] if case.portal_judges else [])
+    async with db_factory() as s:
+        rows = await bulk_transition(
+            s,
+            case.actor(),
+            case.project_id,
+            finding_ids=ids,
+            secret=None,
+            target="analyzing",
+            justification="Matrix probe of the row level rule",
+            revocation_confirmed=False,
+        )
+    codes = {row.finding_id: (row.status_code, row.error) for row in rows}
+    expected = {case.upload_id: (409, "secondary_source") if case.secondary else (200, None)}
+    if case.portal_judges:
+        expected[case.portal_id] = (200, None)
+    assert codes == expected
+    assert _shown(case, _analyzing(case)) == _row_paths(case)
+
+
+async def test_exception_secondary(case: Case, db_factory: async_sessionmaker[Any]) -> None:
+    """A finding exception is refused (409) on the secondary source's rows
+    only; on a pair the portal judges the portal row takes one."""
+    from schemas.finding_exception import ProjectExceptionCreate
+    from services.finding_exception_errors import ExceptionSecondarySource
+    from services.finding_exception_service import create_project_exception
+
+    accepted, refused = [], []
+    for finding_id in (case.portal_id, case.upload_id):
+        if finding_id == case.portal_id and not case.portal_judges:
+            continue  # hidden: test_exception_request
+        body = ProjectExceptionCreate(
+            scope_kind="finding",
+            security_finding_id=finding_id,
+            justification="Matrix probe of the row level rule",
+            decision_kind="accept",
+            expires_on=date.today() + timedelta(days=30),
+        )
+        async with db_factory() as s:
+            try:
+                await create_project_exception(s, case.actor(), case.project_id, body)
+                accepted.append(finding_id)
+            except ExceptionSecondarySource:
+                refused.append(finding_id)
+            await s.rollback()
+    assert _shown(case, accepted) == _row_paths(case)
+    assert _shown(case, refused) == {"portal": False, "upload": case.secondary}
 
 
 # ---------------------------------------------------------------------------
@@ -456,7 +590,7 @@ def test_sla_refresh(case: Case) -> None:
         refresh_pair(session, case.project_id, "sca", today=datetime.now(tz=UTC).date())
         session.commit()
     due = _due(case)
-    assert _shown(case, [i for i, d in due.items() if d is not None]) == _sla_paths(case)
+    assert _shown(case, [i for i, d in due.items() if d is not None]) == _row_paths(case)
 
 
 def test_sla_crossed_alert(case: Case) -> None:
@@ -476,7 +610,7 @@ def test_sla_crossed_alert(case: Case) -> None:
         counts = crossed_counts(session, start=now - timedelta(days=3), now=now, today=now.date())
     mine = [c for c in counts if c[0] == case.project_id]
     count = mine[0][3] if mine else 0
-    expected = _sla_paths(case)
+    expected = _row_paths(case)
     assert count == int(expected["portal"]) + int(expected["upload"])
 
 
@@ -511,13 +645,14 @@ def test_exception_recompute(case: Case) -> None:
         ).scalars()
         shown = list(recorded)
         session.rollback()
-    assert _shown(case, shown) == _secondary_paths(case)
+    assert _shown(case, shown) == _row_paths(case)
 
 
-async def test_hold_alert(case: Case, db_factory: async_sessionmaker[Any]) -> None:
-    """A held finding of an open hold is counted in the team admins' alert."""
-    from services.security_check_alerts import _hold_alerts
-
+def _hold(case: Case, family: str | None) -> tuple[uuid.UUID, uuid.UUID]:
+    """An open drop hold of a unit of ``family`` (``None``: an upload's unit)
+    holding the row that unit's path observed, as a judgment leaves it: an
+    upload's unit the upload's row, a portal unit the portal row. Returns
+    ``(unit_id, hold_id)``."""
     run_id = seed_upload(
         case.project_id,
         b"{}",
@@ -528,7 +663,11 @@ async def test_hold_alert(case: Case, db_factory: async_sessionmaker[Any]) -> No
     )
     with sync_session_scope() as session:
         unit = SecurityCheckUnit(
-            project_id=case.project_id, check_type="sca", current_run_id=run_id
+            project_id=case.project_id,
+            check_type="sca",
+            current_run_id=run_id,
+            tool_family=family,
+            scan_target="source:" if family else "",
         )
         session.add(unit)
         session.flush()
@@ -538,11 +677,11 @@ async def test_hold_alert(case: Case, db_factory: async_sessionmaker[Any]) -> No
             unit_id=unit.id,
             run_id=run_id,
             reason="drop",
-            finding_count=2,
+            finding_count=1,
         )
         session.add(hold)
         session.flush()
-        for finding_id in (case.portal_id, case.upload_id):
+        for finding_id in (case.portal_id if family else case.upload_id,):
             session.add(
                 SecurityFindingTarget(
                     finding_id=finding_id,
@@ -555,11 +694,172 @@ async def test_hold_alert(case: Case, db_factory: async_sessionmaker[Any]) -> No
                 )
             )
         session.commit()
+        return unit.id, hold.id
+
+
+FAMILIES = (None, PORTAL_TOOL_FAMILY)
+
+
+def _hold_secondary(case: Case, family: str | None) -> bool:
+    """An upload's hold is the secondary source's on a gate whose uploads are
+    secondary; a portal unit's hold on a pair the portal does not judge."""
+    return not case.portal_judges if family else case.secondary
+
+
+@pytest.mark.parametrize("family", FAMILIES, ids=["upload_unit", "portal_unit"])
+async def test_hold_alert(
+    case: Case, db_factory: async_sessionmaker[Any], family: str | None
+) -> None:
+    """A held finding of an open hold is counted in the team admins' alert,
+    unless the hold or the finding is the secondary source's."""
+    from services.security_check_alerts import _hold_alerts
+
+    _hold(case, family)
     async with db_factory() as s:
         alerts = await _hold_alerts(s, datetime.now(tz=UTC))
     counted = {
         alert.params["finding_count"] for alert in alerts if alert.project_id == case.project_id
     }
-    expected = _secondary_paths(case)
-    total = int(expected["portal"]) + int(expected["upload"])
-    assert counted == ({total} if total else set())
+    held = "portal" if family else "upload"
+    reported = not _hold_secondary(case, family) and _row_paths(case)[held]
+    assert counted == ({1} if reported else set())
+
+
+@pytest.mark.parametrize("family", FAMILIES, ids=["upload_unit", "portal_unit"])
+async def test_hold_release(
+    case: Case, db_factory: async_sessionmaker[Any], family: str | None
+) -> None:
+    """Releasing a hold is refused (409 ``secondary_source``) by the hold's
+    unit; a released hold resolves the rows it holds that have a state and
+    are not the secondary source's, committed."""
+    from services.security_finding_hold_service import decide_holds
+
+    _, hold_id = _hold(case, family)
+    async with db_factory() as s:
+        [result] = await decide_holds(
+            s,
+            case.actor(),
+            case.project_id,
+            "sca",
+            action="release",
+            hold_ids=[hold_id],
+            justification="Matrix probe of the hold rule",
+        )
+    with sync_session_scope() as session:
+        fixed = list(
+            session.execute(
+                select(SecurityFinding.id).where(
+                    SecurityFinding.project_id == case.project_id,
+                    SecurityFinding.status == "fixed",
+                )
+            ).scalars()
+        )
+        status = session.execute(
+            select(SecurityFindingHold.status).where(SecurityFindingHold.id == hold_id)
+        ).scalar_one()
+    if _hold_secondary(case, family):
+        assert (result.status_code, result.error, status) == (409, "secondary_source", "open")
+        assert fixed == []
+        return
+    assert (result.status_code, status) == (200, "released"), result
+    held = case.portal_id if family else case.upload_id
+    assert fixed == [held]
+
+
+def _set_source(case: Case, source: str) -> None:
+    with sync_session_scope() as session:
+        session.execute(
+            update(ProjectSecurityCheckSetting)
+            .where(ProjectSecurityCheckSetting.project_id == case.project_id)
+            .values(baseline_source=source)
+        )
+        session.commit()
+
+
+async def test_exception_approval(case: Case, db_factory: async_sessionmaker[Any]) -> None:
+    """Approving a finding exception is refused (409) on the secondary
+    source's rows only, by the row: on a pair the portal judges a request on
+    the portal row is approved and the exception recorded (committed), while
+    one on the upload's row, asked for before the source changed, is not."""
+    from schemas.finding_exception import ProjectExceptionCreate
+    from services.finding_approval_service import ApprovalExceptionSecondarySource, decide_approval
+    from services.finding_exception_service import create_project_exception
+
+    async with db_factory() as s:
+        await make_membership(
+            s,
+            user=await s.get(User, case.approver_id),
+            team=await s.get(Team, case.team_id),
+            role="group_admin",
+        )
+    approver = CurrentUser(
+        id=case.approver_id,
+        email="approver@example.invalid",
+        role="developer",
+        team_ids=[case.team_id],
+        team_roles={case.team_id: "group_admin"},
+    )
+    outcome: dict[uuid.UUID, str] = {}
+    for finding_id in (case.portal_id, case.upload_id):
+        if finding_id == case.portal_id and not case.portal_judges:
+            continue  # hidden: test_exception_request
+        body = ProjectExceptionCreate(
+            scope_kind="finding",
+            security_finding_id=finding_id,
+            justification="Matrix probe of the row level rule",
+            decision_kind="accept",
+            expires_on=date.today() + timedelta(days=30),
+        )
+        secondary_row = finding_id == case.upload_id and case.secondary
+        if secondary_row:
+            _set_source(case, "sarif_upload")  # asked for while not secondary
+        async with db_factory() as s:
+            created = await create_project_exception(s, case.actor(), case.project_id, body)
+        if secondary_row:
+            _set_source(case, "self_scan")
+        async with db_factory() as s:
+            try:
+                await decide_approval(
+                    s, approver, approval_id=created.approval_id, approve=True, note=None
+                )
+                outcome[finding_id] = "approved"
+            except ApprovalExceptionSecondarySource:
+                outcome[finding_id] = "refused"
+                await s.rollback()
+    expected = {case.upload_id: "refused" if case.secondary else "approved"}
+    if case.portal_judges:
+        expected[case.portal_id] = "approved"
+    assert outcome == expected
+    recorded = [i for i in outcome if outcome[i] == "approved"]
+    with sync_session_scope() as session:
+        stored = set(
+            session.execute(
+                select(SecurityFinding.id).where(
+                    SecurityFinding.project_id == case.project_id,
+                    SecurityFinding.active_exception_id.is_not(None),
+                )
+            ).scalars()
+        )
+    assert stored == set(recorded)
+
+
+async def test_hold_release_request(case: Case, db_factory: async_sessionmaker[Any]) -> None:
+    """The release request of a hold is refused (409) by the hold's unit."""
+    from services.finding_approval_service import (
+        ApprovalSecondarySource,
+        SubjectScope,
+        _refuse_secondary_hold,
+    )
+
+    for unit_family in FAMILIES:
+        _, hold_id = _hold(case, unit_family)
+        async with db_factory() as s:
+            hold = await s.get(SecurityFindingHold, hold_id)
+            assert hold is not None
+            scope = SubjectScope("hold", hold_id, case.team_id, case.project_id, "sca")
+            try:
+                await _refuse_secondary_hold(s, scope, hold)
+                refused = False
+            except ApprovalSecondarySource:
+                refused = True
+        assert refused == _hold_secondary(case, unit_family), unit_family

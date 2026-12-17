@@ -42,6 +42,7 @@ from models import (
     Notification,
     Project,
     ProjectSecurityCheckBaselineKey,
+    SecurityCheckUnit,
     SecurityFinding,
     SecurityFindingHold,
     SecurityFindingTarget,
@@ -51,8 +52,9 @@ from services import group_inheritance
 from services.group_service import effective_role_at
 from services.security_check_access import key_meets_baseline_conditions
 from services.security_check_baseline_source import (
+    hold_secondary_condition,
     portal_observation_condition,
-    secondary_condition,
+    row_secondary_condition,
 )
 from services.security_check_units import (
     NEW_UNITS_WINDOW_DAYS,
@@ -332,14 +334,21 @@ async def _hold_alerts(session: AsyncSession, now: datetime) -> list[Alert]:
                 ),
             )
             .join(Project, Project.id == hold.project_id)
+            .join(SecurityCheckUnit, SecurityCheckUnit.id == hold.unit_id)
             .where(
                 hold.status == "open",
                 Project.archived_at.is_(None),
                 ~_alerted_recently(now),
-                # R14: a finding of a gate whose uploads are the secondary
-                # source keeps the state it had before the switch (2a-13),
-                # so the status alone does not leave it out.
-                ~secondary_condition(hold.project_id, hold.check_type),
+                # Unit 2b-11: a hold of the secondary source is not released
+                # here, so nobody is asked to look at it.
+                ~hold_secondary_condition(
+                    hold.project_id, hold.check_type, SecurityCheckUnit.tool_family
+                ),
+                # R14: a finding of the secondary source keeps the state it
+                # had before the switch (2a-13), so the status alone does not
+                # leave it out. By the row (unit 2b-11): on a pair the
+                # portal's own scan judges, the portal's rows are reported.
+                ~row_secondary_condition(hold.project_id, hold.check_type),
             )
             .group_by(hold.project_id, hold.check_type)
             .order_by(hold.project_id, hold.check_type)
