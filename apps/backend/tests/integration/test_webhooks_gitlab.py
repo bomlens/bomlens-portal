@@ -737,3 +737,47 @@ async def test_source_ip_over_the_rate_limit_gets_429(
     assert seen[:2] == [401, 401], seen
     assert seen[2] == 429, seen
     assert captured_dispatches == []
+
+
+async def test_a_push_hook_records_its_sender_on_a_system_scan(
+    client: AsyncClient, captured_dispatches: list[str]
+) -> None:
+    """Unit 2b-11b: ``user_username`` of a push hook is kept in the scan's
+    metadata; nobody is the scan's requester and it is the system's."""
+    project, secret = await _make_gitlab_project(client)
+    payload = {**_push_payload(project.git_url), "user_username": "gl-dev"}
+    response = await client.post(
+        "/v1/webhooks/gitlab",
+        content=json.dumps(payload).encode(),
+        headers={
+            "Content-Type": "application/json",
+            "X-Gitlab-Token": secret,
+            "X-Gitlab-Event": "Push Hook",
+            "X-Gitlab-Webhook-UUID": str(uuid.uuid4()),
+        },
+    )
+    assert response.status_code == 200, response.text
+    scan = await _scan_of(client, response.json()["scan_id"])
+    assert scan.scan_metadata["vcs_sender"] == "gl-dev"
+    assert (scan.started_by_system, scan.requested_by_user_id) == (True, None)
+
+
+async def test_a_merge_request_hook_records_its_sender(
+    client: AsyncClient, captured_dispatches: list[str]
+) -> None:
+    """A merge request hook names its account under ``user.username``."""
+    project, secret = await _make_gitlab_project(client)
+    result = await _post_mr(client, project, secret, action="open")
+    assert result["status"] == "enqueued"
+    scan = await _scan_of(client, result["scan_id"])
+    assert scan.scan_metadata["vcs_sender"] == "dortiz"
+
+
+async def _scan_of(client: AsyncClient, scan_id: object) -> Any:
+    from models import Scan
+
+    factory = await _factory(client)
+    async with factory() as session:
+        return (
+            await session.execute(select(Scan).where(Scan.id == uuid.UUID(str(scan_id))))
+        ).scalar_one()

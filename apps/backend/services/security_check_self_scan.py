@@ -32,6 +32,7 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+import structlog
 from sqlalchemy import String, case, cast, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
@@ -42,6 +43,8 @@ from models.scan import VULN_SEVERITY_VALUES
 from models.security_check_vocab import CHECK_TYPE_BY_SCAN_KIND
 from models.security_finding_vocab import VERDICT_READ_SCAN_PINNED
 from services.sca_verdict import open_condition, verdict_view
+
+log = structlog.get_logger("services.security_check_self_scan")
 
 #: Both the ``source`` of the row and its one ineligibility reason code.
 SELF_SCAN = "self_scan"
@@ -92,7 +95,23 @@ def pin_scan_starter(session: Session, run: SecurityCheckRun) -> bool:
         return False
     for name, value in values.items():
         set_committed_value(run, name, value)  # type: ignore[no-untyped-call]
+    _log_pinned(run.id, run.scan_id, values, at="mark")
     return True
+
+
+def _log_pinned(
+    run_id: uuid.UUID, scan_id: uuid.UUID | None, values: dict[str, Any], *, at: str
+) -> None:
+    """One event per pin, ids only."""
+    requester = values["scan_requester_id"]
+    log.info(
+        "security_check_run.scan_starter_pinned",
+        run_id=str(run_id),
+        scan_id=str(scan_id) if scan_id else None,
+        scan_starter=values["scan_starter"],
+        scan_requester_id=str(requester) if requester else None,
+        pinned_at=at,
+    )
 
 
 def _open_finding_counts(session: Session, scan: Scan) -> dict[str, int]:
@@ -118,6 +137,7 @@ def record_self_scan_run(session: Session, scan: Scan) -> bool:
     """
     check_type = CHECK_TYPE_BY_SCAN_KIND[scan.kind]
     counts = _open_finding_counts(session, scan)
+    starter = starter_columns(scan.requested_by_user_id, scan.started_by_system)
     statement = (
         insert(SecurityCheckRun)
         .values(
@@ -135,7 +155,7 @@ def record_self_scan_run(session: Session, scan: Scan) -> bool:
             baseline_ineligible_reasons=[SELF_SCAN],
             result_count=sum(counts.values()),
             uploaded_by_user_id=scan.requested_by_user_id,
-            **starter_columns(scan.requested_by_user_id, scan.started_by_system),
+            **starter,
             **{f"{severity}_count": counts.get(severity, 0) for severity in VULN_SEVERITY_VALUES},
         )
         .on_conflict_do_nothing(
@@ -144,7 +164,12 @@ def record_self_scan_run(session: Session, scan: Scan) -> bool:
         )
         .returning(SecurityCheckRun.id)
     )
-    return session.execute(statement).first() is not None
+    written = session.execute(statement).first()
+    if written is None:
+        return False
+    if starter["scan_starter"] is not None:
+        _log_pinned(written[0], scan.id, starter, at="record")
+    return True
 
 
 def _latest_succeeded_scan_ids(session: Session) -> list[uuid.UUID]:

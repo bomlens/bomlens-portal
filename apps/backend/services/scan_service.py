@@ -1490,6 +1490,8 @@ def enqueue_system_triggered_scan_sync(
     project: Project,
     *,
     metadata: dict[str, object],
+    requested_by_user_id: uuid.UUID | None = None,
+    started_by_system: bool = True,
 ) -> uuid.UUID | None:
     """Sync twin of :func:`enqueue_system_triggered_scan_async`, for Celery.
 
@@ -1498,7 +1500,15 @@ def enqueue_system_triggered_scan_sync(
     ``core.db.sync_session_scope`` (CLAUDE.md: no asyncpg engine inside a
     Celery worker). Kept in this module rather than local to the task so
     "the existing scan service path" names one place, not two.
+
+    Unit 2b-11b: the scheduled-scan poller names the schedule's last editor
+    as ``requested_by_user_id`` and passes ``started_by_system=False``, so the
+    scan's run excludes that person from releasing its holds. The webhook
+    capacity retry keeps the defaults: nobody behind the scan, marked as the
+    system's.
     """
+    if requested_by_user_id is not None and started_by_system:
+        raise ValueError("a scan with a requester is not started by the system")
     _bind_audit_team(project.team_id)
     project_id_str = str(project.id)
 
@@ -1509,8 +1519,8 @@ def enqueue_system_triggered_scan_sync(
         progress_percent=0,
         current_step=None,
         celery_task_id=None,
-        requested_by_user_id=None,
-        started_by_system=True,
+        requested_by_user_id=requested_by_user_id,
+        started_by_system=started_by_system,
         scan_metadata=metadata,
         ref=normalize_ref(metadata.get("ref")),  # type: ignore[arg-type]
     )

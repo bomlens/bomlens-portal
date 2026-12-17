@@ -446,8 +446,10 @@ account was deleted, only a super admin who did not make the key may release
 person who asked for the scan, recorded on the portal's run when the run is
 stored, takes the designator's place (`baseline_key_holder`, 403, a super
 admin too). The record has no link to the account or the scan, so it holds
-after retention deletes the scan and after the account is removed. A scan the
-portal started by itself (a webhook or a scheduled scan) excludes nobody, and
+after retention deletes the scan and after the account is removed. A
+scheduled scan's requester is the schedule's last editor (its creator when
+nobody has edited it since). A scan a webhook started excludes nobody (its
+metadata keeps the pushing account as `vcs_sender`, for reading only), and
 a portal run stored before the portal kept who started its scan is treated
 as an unknown designator (`designator_unknown`). For such a hold,
 `designator_known` in the list says whether the starter was recorded. The

@@ -174,9 +174,11 @@ Each hold is answered on its own, with what happened or why it was refused:
 A hold of the portal's own scan has no baseline key. The person who asked
 for that scan takes the designator's place: they cannot release the hold or
 approve its release, even as a super admin, and this stays true after
-retention deletes the scan or the account is removed. A scan the portal
-started by itself, from a webhook or a schedule, has nobody behind it, so any
-Team Admin of the project can release its holds. A portal run recorded before
+retention deletes the scan or the account is removed. A scheduled scan
+counts as asked for by the person who last edited the schedule (or created
+it, when nobody has edited it since). A scan a webhook started has nobody
+behind it, so any Team Admin of the project can release its holds; the scan
+keeps the account name of whoever pushed in its metadata. A portal run recorded before
 the portal kept who started its scan does not say so, and only a super admin
 releases its holds.
 

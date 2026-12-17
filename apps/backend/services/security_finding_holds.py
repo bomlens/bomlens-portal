@@ -111,7 +111,7 @@ class KeyHolders:
     #: For a retired scan target's hold: the person who retired the target
     #: by hand (``retired_kind = 'manual'``), while it stays retired.
     retirer_id: uuid.UUID | None = None
-    #: A portal run whose scan the server started (webhook, poller): no
+    #: A portal run whose scan the server started (a webhook): no
     #: person stands behind it, so nobody is excluded as its designator.
     started_by_system: bool = False
 
@@ -130,9 +130,12 @@ def designator_known_condition(run: Any = SecurityCheckRun) -> ColumnElement[boo
             key.id == run.baseline_designation_id, key.designated_by_user_id.is_not(None)
         )
     ).correlate(run)
-    return case(
-        (run.source == SELF_SCAN, run.scan_starter.in_((STARTER_USER, STARTER_SYSTEM))),
-        else_=designated,
+    return func.coalesce(
+        case(
+            (run.source == SELF_SCAN, run.scan_starter.in_((STARTER_USER, STARTER_SYSTEM))),
+            else_=designated,
+        ),
+        literal(False),
     )
 
 

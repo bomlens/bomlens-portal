@@ -155,9 +155,15 @@ Accepted:
   a Team Admin who can read the CI secret or changed the pipeline, because it
   cannot know who that is. When the key's maker is not recorded, only the
   designator is excluded.
-- A scan the portal started by itself, from a webhook or a schedule, has no
-  requester, so any Team Admin of the project can release its holds,
-  including the person whose push the webhook scanned.
+- A scan a webhook started has no requester, so any Team Admin of the
+  project can release its holds, including the person whose push it
+  scanned. Any Team Admin who can issue the project's webhook secret can
+  start such a scan and then release its holds. This is accepted on the same
+  basis as the CI secret above: the portal cannot tell who sent a signed
+  delivery. The scan keeps the pushing account (`vcs_sender`) in its
+  metadata so a reviewer can see it; the release does not use it. A
+  scheduled scan is not in this group: it counts as asked for by the
+  schedule's last editor, who is then excluded.
 - Dismissing a hold resolves nothing and has none of these limits. A dismissal
   closes a release request another Team Admin sent, as rejected and with no
   decider. The screen warns before the dismissal, and the request's note says

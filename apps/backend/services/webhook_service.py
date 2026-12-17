@@ -793,6 +793,9 @@ async def process_github_webhook(
         "delivery_id": delivery_id,
         "ref": _github_ref(payload, event_type),
     }
+    sender = _github_sender(payload)
+    if sender is not None:
+        scan_metadata["vcs_sender"] = sender
 
     # Step 6: capacity guards. Asked only for events that would actually scan,
     # so a `ping` is never reported as "skipped because the disk is full". The
@@ -870,6 +873,40 @@ def _gitlab_ref(payload: dict[str, Any], event_header: str) -> str | None:
         return None
     ref = payload.get("ref")
     return ref if isinstance(ref, str) else None
+
+
+#: Longest VCS account name kept (GitLab allows 255, GitHub 39).
+_SENDER_MAX = 255
+
+
+def _clean_sender(value: Any) -> str | None:
+    """A VCS account name as sent, or None when it is not a plain name."""
+    if not isinstance(value, str):
+        return None
+    name = value.strip()
+    if not name or len(name) > _SENDER_MAX or any(ord(c) < 32 or ord(c) == 127 for c in name):
+        return None
+    return name
+
+
+def _github_sender(payload: dict[str, Any]) -> str | None:
+    """The GitHub account that caused the delivery (``sender.login``).
+
+    Unit 2b-11b: kept in the scan's metadata so a hold of the scan's run can
+    show whose push it followed. Not used to refuse a release: the payload
+    is signed by the webhook secret, not by that account."""
+    sender = payload.get("sender")
+    return _clean_sender(sender.get("login")) if isinstance(sender, dict) else None
+
+
+def _gitlab_sender(payload: dict[str, Any]) -> str | None:
+    """GitLab's counterpart to :func:`_github_sender`: ``user_username`` on a
+    push or tag hook, ``user.username`` on a merge request hook."""
+    name = _clean_sender(payload.get("user_username"))
+    if name is not None:
+        return name
+    user = payload.get("user")
+    return _clean_sender(user.get("username")) if isinstance(user, dict) else None
 
 
 def _github_event_is_scannable(payload: dict[str, Any], event_type: str) -> bool:
@@ -1055,6 +1092,9 @@ async def process_gitlab_webhook(
         "delivery_id": delivery_id,
         "ref": _gitlab_ref(payload, event_header),
     }
+    sender = _gitlab_sender(payload)
+    if sender is not None:
+        scan_metadata["vcs_sender"] = sender
 
     # Capacity guards. See the GitHub twin: the row is written first and a
     # redelivery supersedes it once capacity frees up - as does the

@@ -6,9 +6,10 @@ A portal run has no baseline key designation. The person who asked for its
 scan, pinned on the run when the self-scan link records it (or when the run
 is first given its unit), takes the designator's place (contract 4.5): they
 may not release a hold the run opened, nor agree to its release. A scan the
-server started (webhook, poller) excludes nobody, so a Team Admin releases.
+server started (a webhook) excludes nobody, so a Team Admin releases.
 A run with nothing pinned leaves the release to a super admin, as an unknown
-designator does. The pin is read from the run, never from ``scans``: the
+designator does. A scheduled scan names the schedule's last editor as its
+requester. The pin is read from the run, never from ``scans``: the
 exclusion survives retention deleting the scan row and the requester column
 going NULL.
 
@@ -163,8 +164,8 @@ def _user_scan(scene: Scene, requester: str | None, metadata: dict[str, Any]) ->
 
 
 def _system_scan(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> uuid.UUID:
-    """A scan through the server's own path (the scheduled poller's), then
-    finished as the pipeline finishes it."""
+    """A scan through the server's own path (the webhook capacity retry's),
+    then finished as the pipeline finishes it."""
     from services import scan_service
 
     monkeypatch.setattr(scan_service, "enqueue_scan", lambda _scan: "task-2b11b")
@@ -172,7 +173,7 @@ def _system_scan(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> uuid.UUID:
         project = session.get(Project, scene.project_id)
         assert project is not None
         scan_id = scan_service.enqueue_system_triggered_scan_sync(
-            session, project, metadata={"ref": "main", "trigger": "schedule"}
+            session, project, metadata={"ref": "main", "trigger": "webhook"}
         )
         assert scan_id is not None
         session.execute(
@@ -187,6 +188,8 @@ def _system_scan(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> uuid.UUID:
 def _scan(scene: Scene, starter: str, monkeypatch: pytest.MonkeyPatch) -> uuid.UUID:
     if starter == "user":
         return _user_scan(scene, "requester", {"ref": "main"})
+    if starter == "user_super":
+        return _user_scan(scene, "super_admin", {"ref": "main"})
     if starter == "system":
         return _system_scan(scene, monkeypatch)
     # Nobody pinned: the requester's account went before the run was
@@ -218,7 +221,8 @@ def _hold(scene: Scene, run_id: uuid.UUID) -> uuid.UUID:
             check_type="sca",
             current_run_id=run_id,
             tool_family=PORTAL_TOOL_FAMILY,
-            scan_target="source:",
+            # One unit per hold, so a test can open several.
+            scan_target=f"source:{run_id.hex[:12]}",
         )
         session.add(unit)
         session.flush()
@@ -293,7 +297,11 @@ def _committed(scene: Scene, hold_id: uuid.UUID) -> tuple[str, str | None]:
 def test_the_self_scan_link_pins_who_started_the_scan(
     scene: Scene, monkeypatch: pytest.MonkeyPatch, starter: str, expected: str | None
 ) -> None:
-    run_id = _record_run(_scan(scene, starter, monkeypatch))
+    import structlog
+
+    scan_id = _scan(scene, starter, monkeypatch)
+    with structlog.testing.capture_logs() as captured:
+        run_id = _record_run(scan_id)
     with sync_session_scope() as session:
         pinned = session.execute(
             select(SecurityCheckRun.scan_starter, SecurityCheckRun.scan_requester_id).where(
@@ -302,30 +310,84 @@ def test_the_self_scan_link_pins_who_started_the_scan(
         ).one()
     requester = scene.actors["requester"].id if expected == "user" else None
     assert tuple(pinned) == (expected, requester)
+    # One event per pin, ids only (no address, no name).
+    events = [e for e in captured if e["event"] == "security_check_run.scan_starter_pinned"]
+    if expected is None:
+        assert events == []
+        return
+    [event] = events
+    assert {k: v for k, v in event.items() if k not in ("log_level",)} == {
+        "event": "security_check_run.scan_starter_pinned",
+        "run_id": str(run_id),
+        "scan_id": str(scan_id),
+        "scan_starter": expected,
+        "scan_requester_id": str(requester) if requester else None,
+        "pinned_at": "record",
+    }
 
 
-def test_a_person_s_scan_request_never_marks_the_scan_as_the_system_s(
-    scene: Scene, monkeypatch: pytest.MonkeyPatch
+async def test_a_person_s_scan_request_never_marks_the_scan_as_the_system_s(
+    scene: Scene, db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Only the server's own paths set the marker; a person's scan carries
-    the column's default whatever its metadata says."""
-    user_scan = _user_scan(scene, "requester", {"ref": "main", "started_by_system": True})
-    system_scan = _system_scan(scene, monkeypatch)
-    with sync_session_scope() as session:
-        marked: dict[uuid.UUID, bool] = dict(
-            session.execute(
-                select(Scan.id, Scan.started_by_system).where(Scan.id.in_([user_scan, system_scan]))
-            )
-            .tuples()
-            .all()
+    """Through the real route: a top-level ``started_by_system`` is refused
+    (the body forbids unknown fields) and creates no scan; the same claim in
+    ``metadata`` is stored as metadata only. The column stays false and the
+    run pins the person who asked."""
+    from httpx import ASGITransport, AsyncClient
+
+    from core.security import create_access_token
+    from main import app
+    from services import scan_service
+
+    monkeypatch.setattr(scan_service, "enqueue_scan", lambda _scan: "task-2b11b")
+    requester = scene.actors["requester"]
+    headers = {"Authorization": f"Bearer {create_access_token(subject=str(requester.id))}"}
+    url = f"/v1/projects/{scene.project_id}/scans"
+    transport = ASGITransport(app=app, raise_app_exceptions=False)
+    async with AsyncClient(transport=transport, base_url="http://testserver") as client:
+        refused = await client.post(
+            url,
+            headers=headers,
+            json={"kind": "source", "started_by_system": True, "metadata": {"ref": "main"}},
         )
-    assert marked == {user_scan: False, system_scan: True}
+        accepted = await client.post(
+            url,
+            headers=headers,
+            json={"kind": "source", "metadata": {"ref": "main", "started_by_system": True}},
+        )
+    assert refused.status_code == 422, refused.text
+    assert accepted.status_code == 202, accepted.text
+    scan_id = uuid.UUID(accepted.json()["id"])
+    with sync_session_scope() as session:
+        rows = session.execute(
+            select(Scan.id, Scan.started_by_system, Scan.scan_metadata).where(
+                Scan.project_id == scene.project_id
+            )
+        ).all()
+        assert [(r[0], r[1]) for r in rows] == [(scan_id, False)]
+        assert rows[0][2]["started_by_system"] is True
+        session.execute(
+            update(Scan)
+            .where(Scan.id == scan_id)
+            .values(status="succeeded", completed_at=datetime.now(tz=UTC))
+        )
+        session.commit()
+    run_id = _record_run(scan_id)
+    with sync_session_scope() as session:
+        pinned = session.execute(
+            select(SecurityCheckRun.scan_starter, SecurityCheckRun.scan_requester_id).where(
+                SecurityCheckRun.id == run_id
+            )
+        ).one()
+    assert tuple(pinned) == ("user", requester.id)
 
 
 def test_marking_a_run_recorded_before_the_pin_pins_it_once(scene: Scene) -> None:
     """A run recorded before 0113 has nothing pinned; the first marking with
     the portal unit pins the scan's requester, and the database then refuses
     any change of it."""
+    import structlog
+
     from services.sca_portal_judgment import _mark_run
 
     scan_id = _user_scan(scene, "requester", {"ref": "main"})
@@ -347,9 +409,13 @@ def test_marking_a_run_recorded_before_the_pin_pins_it_once(scene: Scene) -> Non
             select(SecurityCheckRun).where(SecurityCheckRun.scan_id == scan_id)
         ).scalar_one()
         assert run.scan_starter is None
-        _mark_run(session, run, "source:")
+        with structlog.testing.capture_logs() as captured:
+            _mark_run(session, run, "source:")
         session.commit()
         run_id = run.id
+    assert [
+        e["pinned_at"] for e in captured if e["event"] == "security_check_run.scan_starter_pinned"
+    ] == ["mark"]
     with sync_session_scope() as session:
         pinned = session.execute(
             select(SecurityCheckRun.scan_starter, SecurityCheckRun.scan_requester_id).where(
@@ -379,6 +445,8 @@ def test_marking_a_run_recorded_before_the_pin_pins_it_once(scene: Scene) -> Non
         ("user", "requester", (403, "baseline_key_holder")),
         ("user", "other_admin", (200, None)),
         ("user", "super_admin", (200, None)),
+        ("user_super", "super_admin", (403, "baseline_key_holder")),
+        ("user_super", "other_admin", (200, None)),
         ("system", "other_admin", (200, None)),
         ("unpinned", "other_admin", (403, "designator_unknown")),
         ("unpinned", "super_admin", (200, None)),
@@ -442,6 +510,160 @@ async def test_the_requester_stays_excluded_when_the_scan_side_is_gone(
     row = await _release(db_factory, scene, "requester", hold_id)
     assert (row.status_code, row.error) == (403, "baseline_key_holder"), row
     assert _committed(scene, hold_id) == ("open", "new")
+
+
+# ---------------------------------------------------------------------------
+# Scheduled scans name the schedule's last editor
+# ---------------------------------------------------------------------------
+
+#: A poll time no other test's schedule is due at: a Sunday hour in 2031.
+_POLL = datetime(2031, 3, 2, 3, 5, tzinfo=UTC)
+
+
+async def _write_schedule(db_factory: async_sessionmaker[Any], scene: Scene, editor: str) -> None:
+    """The project's daily schedule at the poll hour, written through the
+    service as ``editor`` would write it."""
+    from schemas.scan_schedule import ScanScheduleUpsertIn
+    from services.scan_schedule_service import upsert_project_schedule
+
+    async with db_factory() as s:
+        await upsert_project_schedule(
+            s,
+            scene.actors[editor],
+            project_id=scene.project_id,
+            payload=ScanScheduleUpsertIn(
+                is_active=True, cadence="daily", hour=_POLL.hour, timezone="UTC"
+            ),
+        )
+
+
+def _scheduled_hold(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, now: datetime
+) -> tuple[uuid.UUID, uuid.UUID]:
+    """Poll the schedules at ``now``, finish the project's new scan, record
+    its run and open a hold on it. Returns ``(scan_id, hold_id)``."""
+    from services import scan_service
+    from tasks.scan_scheduler import poll_due_schedules
+
+    monkeypatch.setattr(scan_service, "enqueue_scan", lambda _scan: "task-2b11b")
+    with sync_session_scope() as session:
+        before = set(
+            session.execute(select(Scan.id).where(Scan.project_id == scene.project_id)).scalars()
+        )
+    poll_due_schedules(now_utc=now)
+    with sync_session_scope() as session:
+        [scan_id] = [
+            scan_id
+            for scan_id in session.execute(
+                select(Scan.id).where(Scan.project_id == scene.project_id)
+            ).scalars()
+            if scan_id not in before
+        ]
+        session.execute(
+            update(Scan)
+            .where(Scan.id == scan_id)
+            .values(status="succeeded", completed_at=datetime.now(tz=UTC))
+        )
+        session.commit()
+    return scan_id, _hold(scene, _record_run(scan_id))
+
+
+def _starter_of(scan_id: uuid.UUID) -> tuple[Any, ...]:
+    with sync_session_scope() as session:
+        return tuple(
+            session.execute(
+                select(
+                    Scan.started_by_system,
+                    Scan.requested_by_user_id,
+                    SecurityCheckRun.scan_starter,
+                    SecurityCheckRun.scan_requester_id,
+                )
+                .join(SecurityCheckRun, SecurityCheckRun.scan_id == Scan.id)
+                .where(Scan.id == scan_id)
+            ).one()
+        )
+
+
+async def test_a_scheduled_scan_excludes_the_schedule_s_editor(
+    scene: Scene, db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _write_schedule(db_factory, scene, "requester")
+    scan_id, hold_id = _scheduled_hold(scene, monkeypatch, _POLL)
+    editor = scene.actors["requester"].id
+    assert _starter_of(scan_id) == (False, editor, "user", editor)
+
+    row = await _release(db_factory, scene, "requester", hold_id)
+    assert (row.status_code, row.error) == (403, "baseline_key_holder"), row
+    assert _committed(scene, hold_id) == ("open", "new")
+    row = await _release(db_factory, scene, "other_admin", hold_id)
+    assert (row.status_code, row.error) == (200, None), row
+    assert _committed(scene, hold_id) == ("released", "fixed")
+
+
+async def test_editing_the_schedule_moves_the_exclusion_for_later_scans(
+    scene: Scene, db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first scan's run keeps its editor; after another Team Admin edits
+    the schedule, the next scan names them instead."""
+    await _write_schedule(db_factory, scene, "requester")
+    first_scan, first_hold = _scheduled_hold(scene, monkeypatch, _POLL)
+    await _write_schedule(db_factory, scene, "other_admin")
+    later_scan, later_hold = _scheduled_hold(scene, monkeypatch, _POLL + timedelta(days=1))
+    requester, other = scene.actors["requester"].id, scene.actors["other_admin"].id
+    assert _starter_of(first_scan)[2:] == ("user", requester)
+    assert _starter_of(later_scan)[2:] == ("user", other)
+
+    row = await _release(db_factory, scene, "other_admin", later_hold)
+    assert (row.status_code, row.error) == (403, "baseline_key_holder"), row
+    row = await _release(db_factory, scene, "requester", first_hold)
+    assert (row.status_code, row.error) == (403, "baseline_key_holder"), row
+    row = await _release(db_factory, scene, "requester", later_hold)
+    assert (row.status_code, row.error) == (200, None), row
+    assert _committed(scene, later_hold)[0] == "released"
+    assert _committed(scene, first_hold)[0] == "open"
+
+
+async def test_a_schedule_never_edited_since_0113_names_its_creator(
+    scene: Scene, db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A schedule row written before 0113 has no last editor yet; its creator
+    stands behind the scan."""
+    from models import ScanSchedule
+
+    await _write_schedule(db_factory, scene, "requester")
+    with sync_session_scope() as session:
+        session.execute(
+            update(ScanSchedule)
+            .where(ScanSchedule.project_id == scene.project_id)
+            .values(last_edited_by_user_id=None)
+        )
+        session.commit()
+    scan_id, hold_id = _scheduled_hold(scene, monkeypatch, _POLL)
+    creator = scene.actors["requester"].id
+    assert _starter_of(scan_id) == (False, creator, "user", creator)
+    row = await _release(db_factory, scene, "requester", hold_id)
+    assert (row.status_code, row.error) == (403, "baseline_key_holder"), row
+
+
+async def test_a_schedule_with_no_known_editor_pins_nothing(
+    scene: Scene, db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Editor and creator both gone (accounts removed): the scan names
+    nobody and is not the system's, so only a super admin releases."""
+    from models import ScanSchedule
+
+    await _write_schedule(db_factory, scene, "requester")
+    with sync_session_scope() as session:
+        session.execute(
+            update(ScanSchedule)
+            .where(ScanSchedule.project_id == scene.project_id)
+            .values(last_edited_by_user_id=None, created_by_user_id=None)
+        )
+        session.commit()
+    scan_id, hold_id = _scheduled_hold(scene, monkeypatch, _POLL)
+    assert _starter_of(scan_id) == (False, None, None, None)
+    row = await _release(db_factory, scene, "other_admin", hold_id)
+    assert (row.status_code, row.error) == (403, "designator_unknown"), row
 
 
 @pytest.mark.parametrize(
@@ -533,5 +755,13 @@ async def test_the_list_reads_the_designator_as_the_release_does(
         )
     with sync_session_scope() as session:
         holders = holds.key_holders(session, [hold_id])[hold_id]
+        # The SQL itself answers true or false, never NULL (an unpinned
+        # run's ``scan_starter IN (...)`` is NULL without the coalesce).
+        raw = session.execute(
+            select(holds.designator_known_condition())
+            .join(SecurityFindingHold, SecurityFindingHold.run_id == SecurityCheckRun.id)
+            .where(SecurityFindingHold.id == hold_id)
+        ).scalar_one()
     [item] = [i for i in page.items if i.id == hold_id]
     assert item.designator_known == holders.designator_known == (starter != "unpinned")
+    assert raw is (starter != "unpinned")

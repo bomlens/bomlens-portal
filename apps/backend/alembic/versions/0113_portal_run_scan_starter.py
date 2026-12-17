@@ -5,14 +5,18 @@ Revises: 0112
 Create Date: 2026-12-17
 
 Phase: DevSecOps stage 2b, unit 2b-11b
-Kind: schema (three columns, two CHECKs, one trigger; no data migration)
+Kind: schema (four columns, two CHECKs, one trigger; no data migration)
 Forward-only: yes
 
 What:
   - ``scans.started_by_system BOOLEAN NOT NULL DEFAULT false``: set to true
     only by the server's own scan paths with no person behind them (webhook
-    receiver, scheduled poller, webhook capacity retry). No API field
-    writes it, and nothing reads it from ``scan_metadata``.
+    receiver, webhook capacity retry). No API field writes it, and nothing
+    reads it from ``scan_metadata``.
+  - ``scan_schedules.last_edited_by_user_id``: who last wrote the schedule.
+    A scheduled scan names that person (falling back to
+    ``created_by_user_id``) as its requester, so they do not release the
+    holds its run opens.
   - ``security_check_runs.scan_starter VARCHAR(8)`` (``user`` | ``system``)
     and ``security_check_runs.scan_requester_id UUID``, deliberately WITHOUT
     a foreign key: who started the scan behind a ``self_scan`` run, pinned
@@ -20,6 +24,9 @@ What:
   - CHECKs: the requester is set exactly when the starter is ``user``; only
     a ``self_scan`` run has a starter.
   - A trigger refuses to change either column once ``scan_starter`` is set.
+    It fires on every UPDATE (no column list), so an UPDATE that names
+    neither column but rewrites the row through a rule or a later trigger
+    is caught too; the WHEN clause keeps it free for every other write.
     NULL to a value is allowed once, so a run recorded before this revision
     can still be pinned when it is first marked.
 
@@ -44,6 +51,9 @@ Notes:
     before.
   - ``ADD COLUMN`` with a constant default is a catalog-only change on
     PostgreSQL 11 and later; ``lock_timeout`` is 10 seconds as in 0112.
+  - The CHECKs are added ``NOT VALID`` and then validated, so the table is
+    scanned under ``SHARE UPDATE EXCLUSIVE`` rather than the ``ACCESS
+    EXCLUSIVE`` of the ``ADD``. Both run in the migration's transaction.
   - No GRANT changes: privileges on both tables are table-level.
   - Forward-only per CLAUDE.md section 6: ``downgrade()`` raises.
 """
@@ -63,12 +73,17 @@ _STATEMENTS = (
     "ALTER TABLE scans ADD COLUMN started_by_system BOOLEAN NOT NULL DEFAULT false",
     "ALTER TABLE security_check_runs ADD COLUMN scan_starter VARCHAR(8)",
     "ALTER TABLE security_check_runs ADD COLUMN scan_requester_id UUID",
+    "ALTER TABLE scan_schedules ADD COLUMN last_edited_by_user_id UUID "
+    "REFERENCES users(id) ON DELETE SET NULL",
     "ALTER TABLE security_check_runs ADD CONSTRAINT ck_security_check_runs_scan_starter "
     "CHECK (scan_starter IS NULL AND scan_requester_id IS NULL "
     "OR scan_starter = 'user' AND scan_requester_id IS NOT NULL "
-    "OR scan_starter = 'system' AND scan_requester_id IS NULL)",
+    "OR scan_starter = 'system' AND scan_requester_id IS NULL) NOT VALID",
     "ALTER TABLE security_check_runs ADD CONSTRAINT ck_security_check_runs_starter_self_scan "
-    "CHECK (scan_starter IS NULL OR source = 'self_scan')",
+    "CHECK (scan_starter IS NULL OR source = 'self_scan') NOT VALID",
+    "ALTER TABLE security_check_runs VALIDATE CONSTRAINT ck_security_check_runs_scan_starter",
+    "ALTER TABLE security_check_runs VALIDATE CONSTRAINT "
+    "ck_security_check_runs_starter_self_scan",
     # The function reads no table; the search_path is pinned with pg_temp
     # last so a temporary object cannot shadow anything it names.
     """
@@ -86,7 +101,7 @@ $$
 """,
     """
 CREATE TRIGGER tr_security_check_runs_scan_starter_pinned
-BEFORE UPDATE OF scan_starter, scan_requester_id ON security_check_runs
+BEFORE UPDATE ON security_check_runs
 FOR EACH ROW
 WHEN (
     OLD.scan_starter IS NOT NULL

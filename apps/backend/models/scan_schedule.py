@@ -110,6 +110,15 @@ class ScanSchedule(Base):
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
     )
+    #: Who last wrote the schedule (unit 2b-11b, 0113). A scheduled scan
+    #: names this person, else ``created_by_user_id``, as its requester, so
+    #: they do not release the holds its run opens. NULL on rows written
+    #: before 0113 until their next write.
+    last_edited_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID_PK,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=NOW
     )

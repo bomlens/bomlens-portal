@@ -377,7 +377,8 @@ class Scan(Base):
         nullable=True,
     )
     #: The server started this scan with no person behind it (webhook,
-    #: scheduled poller, capacity retry; unit 2b-11b, 0113). Set only by
+    #: webhook capacity retry; unit 2b-11b, 0113). A scheduled scan is not:
+    #: it names the schedule's last editor as its requester. Set only by
     #: ``services.scan_service.enqueue_system_triggered_scan_*``; never read
     #: from ``scan_metadata``, which a person's request writes.
     started_by_system: Mapped[bool] = mapped_column(
