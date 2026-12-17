@@ -850,6 +850,36 @@ CVE-2026-97048 exp:2027-06-15
 CVE-2026-97049 exp:2027-06-15
 CVE-2026-97053 exp:2027-06-15
 
+# CVE-2026-97050 - Go stdlib encoding/json 1.27.3 -> 1.27.5 - HIGH
+# Target: usr/local/bin/cosign (gobinary) ONLY. The newest cosign release
+#   (v3.1.7, 2026-12-17) is still built with go1.27.3 (checked with
+#   `go version -m` on both release binaries after verifying them against
+#   cosign_checksums.txt), so bumping cosign from the pinned v3.1.4 does not
+#   clear it. A local Trivy scan of v3.1.7 reports the same six stdlib IDs
+#   as v3.1.4 (this one plus the five in the entry above). CI run
+#   50139671875 on main reported this ID on cosign and nowhere else, so this
+#   image-wide ID match currently masks only cosign.
+# CVSS: HIGH (denial of service: with the legacy error semantics that
+#   encoding/json always uses, crafted JSON makes the decoder build a large
+#   number of error values, costing CPU and memory out of proportion to the
+#   input size).
+# Reach: the JSON cosign decodes in our usage is not attacker-controlled.
+#   sign-blob only digests the SBOM, it does not parse it. attest-blob reads
+#   a predicate the worker itself serialised with json.dumps from a
+#   portal-built dict (integrations/cosign.py, sbom.predicate.json).
+#   verify-blob reads a local key and a signature file. In the default key
+#   mode no network response is decoded at all. Only the opt-in keyless mode
+#   decodes JSON from the configured Sigstore endpoints and OIDC provider,
+#   not from anything a scanned repository chooses. Even granting a hostile
+#   peer there, the result is one slow or killed subprocess bounded by
+#   COSIGN_TIMEOUT_SECONDS (default 120s, core/config.py), after which
+#   signing is skipped and recorded.
+#   Category-2 UNRELEASED-UPSTREAM (same situation as the entries above).
+# Re-evaluate: on the next cosign release built with Go >= 1.27.5 (check
+#   `go version -m /usr/local/bin/cosign`) or 2027-06-15, whichever is
+#   sooner.
+CVE-2026-97050 exp:2027-06-15
+
 # ----------------------------------------------------------------------------
 # pip's vendored dependencies (single source of truth for this class — both
 # entries below are the same finding shape and share this preamble).
