@@ -25,10 +25,15 @@ The preview also counts what the build gate will read differently on scans
 that are not default branch scans (``gate_read_changes``, and
 ``gate_fixed_read_new`` for a person's ``fixed`` that reads ``new`` there).
 
-A ``--dry-run`` over every project (no ``--project``) with no pair failing
-arms the cutover beat (stage 2b-12b): it records when it ran, who ran it
-(``--operator``, by default the OS account) and what it counted, and the
-beat moves nothing until such a preview exists on the installation.
+A ``--dry-run`` over every project (no ``--project``) arms the cutover beat
+(stage 2b-12b): it records when it ran, who ran it (``--operator``, by
+default the OS account) and what it counted, and the beat moves nothing
+until such a preview exists on the installation. It does not arm, and exits
+1, while any pair failed, was busy or ran out of its time budget, or while
+``SECURITY_FINDING_STATES_ENABLED`` is off. Arming is once per installation
+(:mod:`services.sca_verdict_cutover_arming`). The only thing a dry run
+writes besides the marker is the refusals it finds (``no_unit_target``,
+``units_held``), on each pair's state row.
 
 A pair the last attempt refused because none of its default branch scans has
 a verdict unit target (``no_unit_target``) or because every unit was held for
@@ -65,6 +70,7 @@ import sys
 import uuid
 from collections.abc import Sequence
 
+from core.config import security_finding_states_enabled
 from core.db import sync_session_scope
 from scripts.sca_verdict_reverse_sync import default_operator
 from services.sca_verdict_cutover import (
@@ -123,6 +129,7 @@ def arming_counts(
 ) -> dict[str, object]:
     """What the arming marker keeps of a full preview."""
     return {
+        "states_enabled": security_finding_states_enabled(),
         "states": count_states(states),
         "would_cut_over": summary.pairs_cut_over,
         "busy": summary.pairs_busy,
@@ -141,8 +148,18 @@ def _preview_and_arm(operator: str, pair_seconds: float) -> int:
         dry_run=True, pair_seconds=pair_seconds, retry_refused=True, states=states
     )
     _print_summary(summary)
+    if not security_finding_states_enabled():
+        print("armed: no (SECURITY_FINDING_STATES_ENABLED is off, so no pair can move)")
+        return 1
     if summary.pairs_failed:
         print(f"armed: no ({summary.pairs_failed} pairs failed in the preview)")
+        return 1
+    over = summary.skipped.get("time_budget", 0)
+    if summary.pairs_busy or over:
+        print(
+            f"armed: no ({summary.pairs_busy} pairs busy, {over} over the time budget; "
+            "rerun, or --pair-seconds 0)"
+        )
         return 1
     with sync_session_scope() as session:
         armed = arm(session, operator=operator, pair_counts=arming_counts(states, summary))

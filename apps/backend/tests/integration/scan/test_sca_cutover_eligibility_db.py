@@ -47,6 +47,7 @@ from sqlalchemy.orm import Session
 
 from core.db import sync_session_scope
 from models import (
+    AuditLog,
     Membership,
     Project,
     Scan,
@@ -518,6 +519,124 @@ def test_a_full_dry_run_arms_the_beat_and_a_narrowed_one_does_not(
     assert counts["failed"] == 0
     # Nothing moved.
     assert state(world) == "pending"
+
+
+def _arming_audits() -> list[dict[str, Any]]:
+    with sync_session_scope() as s:
+        rows = s.execute(
+            select(AuditLog.diff, AuditLog.actor_user_id)
+            .where(
+                AuditLog.target_table == "sca_verdict_cutover_arming",
+                AuditLog.target_id == "1",
+            )
+            .order_by(AuditLog.created_at, AuditLog.id)
+        ).all()
+    assert all(actor is None for _, actor in rows)
+    return [dict(diff or {}) for diff, _ in rows]
+
+
+@pytest.mark.usefixtures("no_arming")
+def test_each_arming_writes_a_system_audit_row_with_the_previous_marker(
+    world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from scripts.sca_verdict_cutover import main
+
+    world.run("source", load(NPM))
+    _narrow_script_to(world, monkeypatch)
+    before = len(_arming_audits())
+    assert main(["--dry-run", "--operator", "first-op"]) == 0
+    first = _arming()
+    assert first is not None
+    assert main(["--dry-run", "--operator", "second-op"]) == 0
+    capsys.readouterr()
+    rows = _arming_audits()[before:]
+    assert [r["event"] for r in rows] == ["cutover_armed", "cutover_armed"]
+    assert (rows[0]["operator"], rows[0]["previous_operator"]) == ("first-op", None)
+    assert rows[0]["previous_armed_at"] is None
+    assert (rows[1]["operator"], rows[1]["previous_operator"]) == ("second-op", "first-op")
+    assert rows[1]["previous_armed_at"] == first[0].isoformat()
+    assert all(r["system_action"] is True for r in rows)
+    assert rows[1]["pair_counts"]["states_enabled"] is True
+    assert rows[1]["pair_counts"]["would_cut_over"] == 1
+
+
+@pytest.mark.usefixtures("no_arming")
+@pytest.mark.parametrize(
+    ("outcome", "message"),
+    [
+        ("busy", "armed: no (1 pairs busy, 0 over the time budget; rerun, or --pair-seconds 0)"),
+        (
+            "time_budget",
+            "armed: no (0 pairs busy, 1 over the time budget; rerun, or --pair-seconds 0)",
+        ),
+    ],
+)
+def test_a_preview_with_a_pair_busy_or_out_of_time_does_not_arm(
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    outcome: str,
+    message: str,
+) -> None:
+    """A pair the preview could not look at was not previewed."""
+    from scripts.sca_verdict_cutover import main
+
+    world.run("source", load(NPM))
+    _narrow_script_to(world, monkeypatch)
+
+    def not_looked_at(session: Session, project_id: Any, check_type: str, **kw: Any) -> Any:
+        if outcome == "busy":
+            raise cutover.CutoverBusy(f"{project_id}:{check_type}")
+        return cutover.PairCutover(
+            project_id, check_type, outcome="skipped", reason="time_budget", dry_run=True
+        )
+
+    monkeypatch.setattr(cutover, "cutover_pair", not_looked_at)
+    before = len(_arming_audits())
+    assert main(["--dry-run"]) == 1
+    assert message in capsys.readouterr().out
+    assert _arming() is None
+    assert len(_arming_audits()) == before
+
+
+@pytest.mark.usefixtures("no_arming")
+def test_a_preview_with_the_finding_workflow_off_does_not_arm(
+    world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from scripts.sca_verdict_cutover import main
+
+    world.run("source", load(NPM))
+    _narrow_script_to(world, monkeypatch)
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "false")
+    assert state(world) == "states_disabled"
+    assert main(["--dry-run"]) == 1
+    assert "armed: no (SECURITY_FINDING_STATES_ENABLED is off" in capsys.readouterr().out
+    assert _arming() is None
+
+
+@pytest.mark.usefixtures("no_arming")
+def test_a_marker_recorded_with_another_workflow_setting_does_not_arm_the_beat(
+    world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from scripts.sca_verdict_cutover import main
+    from services.sca_verdict_cutover_arming import is_armed
+
+    world.run("source", load(NPM))
+    _narrow_script_to(world, monkeypatch)
+    assert main(["--dry-run"]) == 0
+    capsys.readouterr()
+    with sync_session_scope() as s:
+        assert is_armed(s)
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "false")
+    with sync_session_scope() as s:
+        assert not is_armed(s)
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    # A marker without the setting (or with the other value) is not one.
+    for recorded in ({"would_cut_over": 1}, {"states_enabled": False}):
+        with sync_session_scope() as s:
+            s.execute(sa.update(ScaVerdictCutoverArming).values(pair_counts=recorded))
+            s.commit()
+            assert not is_armed(s), recorded
 
 
 @pytest.mark.usefixtures("no_arming")

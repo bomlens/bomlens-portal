@@ -339,8 +339,20 @@ installation. The preview over every project changes nothing, but arms the
 beat: it records when it ran, who ran it (`--operator`, by default the
 account that runs the script) and what it counted. Until then each run is
 recorded as skipped with `skipped_reason` `not_armed`, and the admin status
-reads `"armed": false`. A preview narrowed with `--project`, or one in which
-a project and check failed, does not arm the beat.
+reads `"armed": false`. A preview narrowed with `--project` does not arm the
+beat. Neither does one in which a project and check failed, was busy or ran
+out of its time budget (it exits 1; run it again, or with
+`--pair-seconds 0`), nor one run while `SECURITY_FINDING_STATES_ENABLED` is
+off. The marker records that setting, and the beat counts a marker recorded
+with another value as not armed. Each arming writes a system entry in the
+audit log (`cutover_armed`, with the previous preview's time and operator).
+
+Arming is once per installation. A project and check that can move later (a
+new project, a default branch set later, a new default branch scan) moves
+without a preview of its own, since its verdict history is short. To preview
+again, run the preview again; it records the marker anew. Besides the
+marker, the only thing a preview writes is the refusals it finds
+(`no_unit_target`, `units_held`, below).
 
 <!-- docs-uat: id=sca-verdict-cutover-arm kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
 ```bash
@@ -372,6 +384,12 @@ default branch helps it. `no_unit_target` and `units_held` are found only by
 trying the move. The attempt records them, and the beat does not try that
 project and check again until one of its scans finishes or the project
 changes. The script tries them every time.
+
+Moving a check back to the scans (the reverse sync, before the old columns
+are removed) reads the audit log entries written since the move: it restores
+the `fixed` verdicts the move reopened from them, and leaves the past scans
+of findings nobody changed since as they were. Keep audit log retention
+longer than the time between the move and any reverse sync.
 
 Once a check is moved, the vulnerability list of the project's current scan
 shows the default branch's automatic resolution only when that scan is a

@@ -17,7 +17,10 @@ the flag on, it also does nothing until an operator has previewed the
 cutover over every project once on this installation
 (``python -m scripts.sca_verdict_cutover --dry-run``, which arms it,
 :mod:`services.sca_verdict_cutover_arming`): it returns
-``skipped_reason="not_armed"``, also a skipped run (stage 2b-12b). The
+``skipped_reason="not_armed"``, also a skipped run (stage 2b-12b); a
+marker recorded while ``SECURITY_FINDING_STATES_ENABLED`` had another value
+counts as none. Arming is once per installation: pairs that become movable
+later are moved without a preview of their own. The
 flag is read at every run (CLAUDE.md rule 11), so turning it on takes effect
 at the next tick without restarting the beat. The pairs a pass leaves and
 why (no baseline scan, the finding workflow off, unlinked rows) are the
@@ -51,7 +54,7 @@ from core.config import sca_verdict_cutover_enabled
 from core.db import sync_session_scope
 from models.sync_state import SYNC_SKIPPED_DISABLED, TASK_SKIPPED_NOT_ARMED
 from services.sca_verdict_cutover import run_cutover
-from services.sca_verdict_cutover_arming import load_arming
+from services.sca_verdict_cutover_arming import is_armed
 from services.sca_verdict_cutover_budget import STREAK_LIMIT, record_pass
 from tasks.celery_app import celery_app
 
@@ -68,10 +71,11 @@ BUDGET_SECONDS = 240.0
 
 
 def _armed() -> bool:
-    """Whether an operator's full preview armed the beat (module docstring),
-    read at every run."""
+    """Whether an operator's full preview armed the beat with the current
+    ``SECURITY_FINDING_STATES_ENABLED`` (module docstring), read at every
+    run."""
     with sync_session_scope() as session:
-        return load_arming(session) is not None
+        return is_armed(session)
 
 
 @celery_app.task(name=TASK_NAME)  # type: ignore[misc]

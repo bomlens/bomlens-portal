@@ -331,8 +331,19 @@ kubectl exec deploy/<release>-backend -- python -m scripts.sca_identity_backfill
 상태로 만듭니다. 실행 시각, 실행한 사람(`--operator`, 지정하지 않으면 스크립트를
 실행한 계정), 센 건수를 기록합니다. 그 전까지는 실행할 때마다 `skipped_reason`
 `not_armed`로 건너뛴 실행으로 기록하고, 관리자 상태에는 `"armed": false`로
-나옵니다. `--project`로 범위를 좁힌 미리 보기나 실패한 프로젝트와 검사가 있는 미리
-보기로는 beat가 켜지지 않습니다.
+나옵니다. `--project`로 범위를 좁힌 미리 보기로는 beat가 켜지지 않습니다. 프로젝트와
+검사 중 실패했거나, 잠금을 얻지 못했거나, 시간 예산을 넘긴 것이 있는 미리 보기도
+마찬가지입니다(종료 코드 1. 다시 실행하거나 `--pair-seconds 0`을 주어 실행하세요).
+`SECURITY_FINDING_STATES_ENABLED`가 꺼져 있을 때 실행한 미리 보기로도 켜지지
+않습니다. 표식에는 이 설정값도 기록하며, 다른 값으로 기록된 표식은 beat가 없는
+것으로 봅니다. 켤 때마다 감사 로그에 시스템 항목(`cutover_armed`, 이전 미리 보기의
+시각과 실행자 포함)을 남깁니다.
+
+켜는 일은 설치마다 한 번입니다. 나중에 옮길 수 있게 된 프로젝트와 검사(새 프로젝트,
+나중에 정한 기본 브랜치, 새 기본 브랜치 스캔)는 판정 이력이 짧으므로 따로 미리 보지
+않고 옮깁니다. 다시 미리 보려면 미리 보기를 다시 실행하면 되고, 그때 표식을 새로
+기록합니다. 미리 보기가 표식 말고 쓰는 것은 찾은 거부 사유(아래의
+`no_unit_target`, `units_held`)뿐입니다.
 
 <!-- docs-uat: id=sca-verdict-cutover-arm kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
 ```bash
@@ -362,6 +373,11 @@ docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run --op
 않습니다. `no_unit_target`과 `units_held`는 옮기기를 시도해야 알 수 있습니다.
 시도한 결과를 기록해 두고, beat는 그 프로젝트와 검사의 스캔이 새로 끝나거나
 프로젝트가 바뀌기 전까지 다시 시도하지 않습니다. 스크립트는 매번 다시 시도합니다.
+
+검사를 스캔으로 되돌릴 때(역동기화, 옛 열을 없애기 전)는 옮긴 뒤에 쓰인 감사 로그
+항목을 읽습니다. 옮기면서 다시 연 `fixed` 판정을 그 항목에서 되살리고, 그 뒤 아무도
+바꾸지 않은 결과의 지난 스캔은 그대로 둡니다. 감사 로그 보존 기간을 옮긴 시점부터
+역동기화까지의 기간보다 길게 유지하세요.
 
 검사를 옮긴 뒤에는 프로젝트 현재 스캔의 취약점 목록이 그 스캔이 기본 브랜치 스캔일
 때만 기본 브랜치의 자동 해결을 보여 줍니다. 가장 최근 스캔이 풀 리퀘스트 스캔이나

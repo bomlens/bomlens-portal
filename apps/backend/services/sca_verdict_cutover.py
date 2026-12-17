@@ -132,7 +132,9 @@ differently.
 
 A dry run does the cutover up to its audit rows and rolls it back, and waits
 for every lock :data:`LOCK_TIMEOUT_SECONDS` at most: the counts are those of
-a real run, and nothing is written. Running a cut-over pair again does nothing
+a real run, and nothing of the move is written; the one thing a dry run
+records is a refusal only a new scan ends (``no_unit_target``,
+``units_held``), on the pair's state row. Running a cut-over pair again does nothing
 (``already``).
 
 Every audit row a cutover writes, the exception rows it causes included,
