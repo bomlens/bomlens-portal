@@ -363,22 +363,23 @@ async def answer(
     comment's severity numbers and its upgrade advice."""
     async with factory() as session:
         gate = await evaluate_gate(session, project_id, scan_id=scan_id)
-        crit = await policy_gate._critical_reachability_counts(session, scan_id)
-        epss = await policy_gate._count_open_epss_findings(session, scan_id, 0.5)
-        epss_coverage = await policy_gate._count_epss_coverage(session, scan_id)
-        kev = await policy_gate._count_open_kev_findings(session, scan_id)
-        kev_coverage = await policy_gate._count_kev_coverage(session, scan_id)
+        counts = await policy_gate._verdict_counts(session, scan_id, epss_threshold=0.5, kev=True)
         sarif = await gate_api._open_findings_for_sarif(session, scan_id=scan_id)
         summary = await gate_api._build_summary_for_scan(
             session, project_id=project_id, scan_id=scan_id
         )
     return Answer(
         gate=dataclasses.replace(gate, evaluated_at=_EPOCH),
-        critical=(crit.total, crit.reachable, crit.analysed, crit.unreachable),
-        epss=epss,
-        epss_coverage=epss_coverage,
-        kev=kev,
-        kev_coverage=kev_coverage,
+        critical=(
+            counts.critical,
+            counts.critical_reachable,
+            counts.critical_analysed,
+            counts.critical_unreachable,
+        ),
+        epss=counts.epss_above,
+        epss_coverage=(counts.epss_open, counts.epss_scored),
+        kev=counts.kev_listed,
+        kev_coverage=(counts.kev_open, counts.kev_reconciled),
         sarif=tuple(
             sorted((f["cve_id"], f["component_name"], f["component_version"]) for f in sarif)
         ),
@@ -491,10 +492,10 @@ async def test_before_the_cutover_the_gate_path_is_the_snapshot_in_both_modes(
     _use_view(monkeypatch, _snapshot_view, calls)
     today = await answer(db_factory, project.id, scan_id)
     # Every reading went through the view, always asking for scan_pinned:
-    # four in evaluate_gate (critical, EPSS count and coverage, KEV count, KEV
-    # coverage), the same five helpers again, SARIF, the comment's severity
-    # numbers and its upgrade advice.
-    assert calls == ["scan_pinned"] * 13 * 3
+    # one in evaluate_gate (every verdict count in one statement, unit
+    # 2b-13a), the same counts again, SARIF, the comment's severity numbers
+    # and its upgrade advice.
+    assert calls == ["scan_pinned"] * 5 * 3
 
     assert pinned == today
     assert current == today
