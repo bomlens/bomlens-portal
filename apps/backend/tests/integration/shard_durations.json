@@ -38,6 +38,8 @@
   "tests/integration/scan/test_sca_one_sla_db.py": 16.0,
   "tests/integration/scan/test_sca_portal_judgment_db.py": 48.6,
   "tests/integration/scan/test_sca_portal_judgment_sbom_ingest_db.py": 9.9,
+  "tests/integration/scan/test_sca_verdict_consistency_db.py": 450.0,
+  "tests/integration/scan/test_sca_verdict_reverse_sync_db.py": 650.0,
   "tests/integration/scan/test_scan_container_load_test_delay.py": 2.1,
   "tests/integration/scan/test_scan_input_manifests.py": 2.4,
   "tests/integration/scan/test_scan_rerun_reset.py": 0.1,

@@ -829,11 +829,19 @@ def test_a_persons_fixed_seen_again_reopens_and_is_cleared(world: World) -> None
         .values(status="fixed", resolved_at=func.now(), resolution_context="general")
     )
     world.s.commit()
+    tokens = {r.id: r.verdict_changed_at for r in of(findings(world.project.id), "minimist")}
+    untouched = {r.id: r.verdict_changed_at for r in of(findings(world.project.id), "axios")}
 
     world.run("source", report)
     minimist = of(findings(world.project.id), "minimist")
     assert {(r.status, r.verdict_status, r.reopened_count) for r in minimist} == {("new", None, 1)}
     assert audit_reasons(world.project.id)["sca_portal_fixed_verdict_cleared"] == len(ids)
+    # The cleared verdict moves the If-Match token (2b-10e): a drawer opened
+    # on "fixed" must not save over it. A row whose verdict stayed keeps it.
+    assert all(r.verdict_changed_at > tokens[r.id] for r in minimist)
+    assert {
+        r.id: r.verdict_changed_at for r in of(findings(world.project.id), "axios")
+    } == untouched
 
 
 def test_a_pull_request_fixed_is_cleared_at_the_first_baseline_sighting(world: World) -> None:

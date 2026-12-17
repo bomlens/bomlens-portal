@@ -62,6 +62,7 @@ from models.security_finding_vocab import VERDICT_READ_CURRENT
 from models.task_run import TaskRun
 from services import scan_outcome
 from services.sca_verdict import package_open_condition, verdict_select
+from services.sca_verdict_consistency import load_report as load_consistency_report
 from services.sca_verdict_cutover import count_states, pair_states_select
 from services.trivy_health_service import get_trivy_db_status_cached
 
@@ -642,6 +643,34 @@ async def render_metrics(session: AsyncSession) -> str:
             "no_baseline_scan, states_disabled, unit_already_judged).",
             "gauge",
             [({"state": state}, float(count)) for state, count in pair_states.items()],
+        )
+    )
+    # Stage 2b-10d: the daily consistency check's last result (Redis, written
+    # by its task; a scrape never runs the check). No samples until a check
+    # has run, or once its result has expired: unknown is not zero.
+    consistency = await asyncio.to_thread(load_consistency_report)
+    document.append(
+        _block(
+            "bomlens_portal_sca_verdict_consistency_defects",
+            "Defects the daily SCA verdict consistency check found, summed over projects, "
+            "by package gate and kind (unlinked_rows, identity_verdict_not_cut_over, "
+            "open_conflicts, old_kind_pending_approvals, unjudged_scans, untargeted_rows). "
+            "No samples until the check has run.",
+            "gauge",
+            [
+                ({"check_type": gate, "kind": kind}, float(count))
+                for gate, counts in sorted((consistency.totals if consistency else {}).items())
+                for kind, count in counts.items()
+            ],
+        )
+    )
+    document.append(
+        _block(
+            "bomlens_portal_sca_verdict_consistency_checked_timestamp_seconds",
+            "When the daily SCA verdict consistency check last ran, in Unix seconds. No "
+            "sample until it has run.",
+            "gauge",
+            [({}, consistency.checked_at.timestamp())] if consistency else [],
         )
     )
 

@@ -214,6 +214,9 @@ _TASK_INCLUDES = [
     "tasks.sca_identity_link",
     # Stage 2b-03: package fingerprints to rule 2 and the links left behind.
     "tasks.sca_identity_backfill",
+    # Stage 2b-10d: the daily, read-only consistency check of the SCA verdict
+    # layers. Default queue; its beat entry comes with the cutover's (2b-12).
+    "tasks.sca_verdict_consistency",
 ]
 
 # S3 (concurrency-scaling-plan-2026-08-22.md §3.2/§4, S3 row): the two queue
