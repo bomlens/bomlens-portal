@@ -160,15 +160,25 @@ characters (blanks at either end do not count), and choose:
 
 Each hold is answered on its own, with what happened or why it was refused:
 
-- You designated or made the baseline key behind the hold's run. Somebody
-  else releases it.
-- The key designation behind the run is gone. Only a super admin who did not
-  make the key releases it.
+- You designated or made the baseline key behind the hold's run, or you
+  asked for the portal scan behind it. Somebody else releases it.
+- The key designation behind the run is gone, or the portal's run does not
+  record who started its scan. Only a super admin who did not make the key
+  releases it.
 - You retired the scan target yourself. Somebody else releases its hold.
 - The hold was already released or dismissed.
 - The check takes its baseline from the portal's own scan, so the holds of
   its uploaded findings are not released. Dismissing still works.
 - Every finding in the hold has its own open request. Decide those first.
+
+A hold of the portal's own scan has no baseline key. The person who asked
+for that scan takes the designator's place: they cannot release the hold or
+approve its release, even as a super admin, and this stays true after
+retention deletes the scan or the account is removed. A scan the portal
+started by itself, from a webhook or a schedule, has nobody behind it, so any
+Team Admin of the project can release its holds. A portal run recorded before
+the portal kept who started its scan does not say so, and only a super admin
+releases its holds.
 
 None of these limits apply to a dismissal, because it resolves nothing.
 Dismissing a hold that has a release request waiting closes the request as

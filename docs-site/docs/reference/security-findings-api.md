@@ -442,7 +442,16 @@ baseline upload key behind the hold's run, and not the person who made that
 key (`error` `baseline_key_holder`, 403). When the designation no longer says
 who designated it, because the key was removed with its designation or the
 account was deleted, only a super admin who did not make the key may release
-(`designator_unknown`, 403). The person who retired a scan target by hand does
+(`designator_unknown`, 403). A hold of the portal's own scan has no key: the
+person who asked for the scan, recorded on the portal's run when the run is
+stored, takes the designator's place (`baseline_key_holder`, 403, a super
+admin too). The record has no link to the account or the scan, so it holds
+after retention deletes the scan and after the account is removed. A scan the
+portal started by itself (a webhook or a scheduled scan) excludes nobody, and
+a portal run stored before the portal kept who started its scan is treated
+as an unknown designator (`designator_unknown`). For such a hold,
+`designator_known` in the list says whether the starter was recorded. The
+person who retired a scan target by hand does
 not release the hold that retirement opened (`target_retirer`, 403; on
 `/v1/transition-approvals` the decision gets 403 with `reason`
 `self_decision` and the problem type `security-finding-hold-target-retirer`). Dismissing has no such limit, because it

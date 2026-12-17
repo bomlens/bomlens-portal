@@ -19,7 +19,10 @@ finding, and resolving it would answer that request's question for it); the
 hold then stays open with what is left, and closes once a later release
 empties it. Contract 4.5 names who may not release: the designator of the
 baseline key behind the run and the person who made the key
-(:func:`release_refusal`).
+(:func:`release_refusal`). A portal run (``self_scan``) has no designation;
+the person who asked for its scan, pinned on the run, takes the designator's
+place, and a scan the server started on its own excludes nobody (unit
+2b-11b, :func:`key_holders`).
 
 Dismissal. The findings stay open: the held targets go back to ``present`` in
 their unit, so the next current run of the unit judges them again. Dismissing
@@ -45,8 +48,9 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import exists, func, select, update
+from sqlalchemy import case, exists, func, literal, select, update
 from sqlalchemy.orm import Session
+from sqlalchemy.sql.elements import ColumnElement
 
 from models import (
     ProjectSecurityCheckBaselineKey,
@@ -60,6 +64,7 @@ from models import (
 from models.security_finding_vocab import HOLD_REASON_RESOLUTION_CONTEXT
 from services import security_finding_judgment as judgment
 from services.security_check_baseline_source import is_hold_secondary, unit_judges_condition
+from services.security_check_self_scan import SELF_SCAN, STARTER_SYSTEM, STARTER_USER
 from services.security_finding_ingest import (
     HOLD_DISMISSED,
     HOLD_EMPTIED_NOTE,
@@ -89,28 +94,59 @@ REFUSAL_TARGET_RETIRER = "target_retirer"
 
 @dataclass(frozen=True)
 class KeyHolders:
-    """Who stands behind the baseline run of a hold (contract 4.5)."""
+    """Who stands behind the baseline run of a hold (contract 4.5).
 
-    #: The run's baseline key designation still exists.
+    For a portal run (``self_scan``, unit 2b-11b) the pinned starter of its
+    scan stands in for the designation: a person's scan names that person as
+    the designator, a scan the server started names nobody and is known all
+    the same, and a run with nothing pinned is not found."""
+
+    #: The run's baseline key designation still exists (a portal run: who
+    #: started its scan is pinned).
     designation_found: bool
     designator_id: uuid.UUID | None
-    #: NULL when the key's maker is not known (a key made before 0096).
+    #: NULL when the key's maker is not known (a key made before 0096), and
+    #: always for a portal run, which has no key.
     minter_id: uuid.UUID | None
     #: For a retired scan target's hold: the person who retired the target
     #: by hand (``retired_kind = 'manual'``), while it stays retired.
     retirer_id: uuid.UUID | None = None
+    #: A portal run whose scan the server started (webhook, poller): no
+    #: person stands behind it, so nobody is excluded as its designator.
+    started_by_system: bool = False
 
     @property
     def designator_known(self) -> bool:
-        return self.designation_found and self.designator_id is not None
+        return self.designation_found and (self.designator_id is not None or self.started_by_system)
+
+
+def designator_known_condition(run: Any = SecurityCheckRun) -> ColumnElement[bool]:
+    """SQL twin of :attr:`KeyHolders.designator_known` for a hold's run, for
+    the hold list. A portal run: who started its scan is pinned. Any other:
+    its designation still exists and still names its designator."""
+    key = ProjectSecurityCheckBaselineKey
+    designated = exists(
+        select(literal(1)).where(
+            key.id == run.baseline_designation_id, key.designated_by_user_id.is_not(None)
+        )
+    ).correlate(run)
+    return case(
+        (run.source == SELF_SCAN, run.scan_starter.in_((STARTER_USER, STARTER_SYSTEM))),
+        else_=designated,
+    )
 
 
 def key_holders(session: Session, hold_ids: list[uuid.UUID]) -> dict[uuid.UUID, KeyHolders]:
-    """The designation behind each hold's run, by hold id."""
+    """The designation behind each hold's run, by hold id.
+
+    The one reading of who stands behind a hold: the direct release and the
+    two-person decision both call it. A portal run reads only what is pinned
+    on the run row, never ``scans`` (unit 2b-11b): the scan row goes with
+    retention and its requester with the account."""
     if not hold_ids:
         return {}
     key = ProjectSecurityCheckBaselineKey
-    hold, unit = SecurityFindingHold, SecurityCheckUnit
+    hold, unit, run = SecurityFindingHold, SecurityCheckUnit, SecurityCheckRun
     rows = session.execute(
         select(
             hold.id,
@@ -120,25 +156,38 @@ def key_holders(session: Session, hold_ids: list[uuid.UUID]) -> dict[uuid.UUID, 
             hold.reason,
             unit.retired_kind,
             unit.retired_by_user_id,
+            run.source,
+            run.scan_starter,
+            run.scan_requester_id,
         )
-        .join(SecurityCheckRun, SecurityCheckRun.id == hold.run_id)
+        .join(run, run.id == hold.run_id)
         .join(unit, unit.id == hold.unit_id)
-        .outerjoin(key, key.id == SecurityCheckRun.baseline_designation_id)
+        .outerjoin(key, key.id == run.baseline_designation_id)
         .where(hold.id.in_(hold_ids))
     ).all()
-    return {
-        hold_id: KeyHolders(
-            designation_found=designation_id is not None,
-            designator_id=designator,
-            minter_id=minter,
-            retirer_id=(
-                retired_by
-                if reason == judgment.HOLD_UNIT_RETIRED and retired_kind == "manual"
-                else None
-            ),
+    out: dict[uuid.UUID, KeyHolders] = {}
+    for row in rows:
+        retirer = (
+            row.retired_by_user_id
+            if row.reason == judgment.HOLD_UNIT_RETIRED and row.retired_kind == "manual"
+            else None
         )
-        for hold_id, designation_id, designator, minter, reason, retired_kind, retired_by in rows
-    }
+        if row.source == SELF_SCAN:
+            out[row[0]] = KeyHolders(
+                designation_found=row.scan_starter in (STARTER_USER, STARTER_SYSTEM),
+                designator_id=row.scan_requester_id if row.scan_starter == STARTER_USER else None,
+                minter_id=None,
+                retirer_id=retirer,
+                started_by_system=row.scan_starter == STARTER_SYSTEM,
+            )
+            continue
+        out[row[0]] = KeyHolders(
+            designation_found=row[1] is not None,
+            designator_id=row.designated_by_user_id,
+            minter_id=row.key_minted_by_user_id,
+            retirer_id=retirer,
+        )
+    return out
 
 
 def release_refusal(holders: KeyHolders, actor_id: uuid.UUID, *, super_admin: bool) -> str | None:
@@ -151,6 +200,11 @@ def release_refusal(holders: KeyHolders, actor_id: uuid.UUID, *, super_admin: bo
     release, and still not the key's maker when that is known (unit 2a-10;
     the plan's proposal, decision recorded in the PR). A key whose maker is
     unknown excludes the designator only, as contract 4.5 allows.
+
+    A portal run (unit 2b-11b): the person who asked for its scan is the
+    designator, a super admin included; a scan the server started excludes
+    nobody; a run with nothing pinned (recorded before 0113) is a super
+    admin's, as an unknown designator is.
 
     Separation of duties for a retired scan target: the person who retired
     it by hand does not also release the hold the retirement opened, or one
@@ -557,6 +611,7 @@ __all__ = [
     "REFUSAL_TARGET_RETIRER",
     "HoldNotOpen",
     "KeyHolders",
+    "designator_known_condition",
     "ReleaseResult",
     "close_empty_holds",
     "dismiss_hold",

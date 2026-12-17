@@ -376,6 +376,13 @@ class Scan(Base):
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
     )
+    #: The server started this scan with no person behind it (webhook,
+    #: scheduled poller, capacity retry; unit 2b-11b, 0113). Set only by
+    #: ``services.scan_service.enqueue_system_triggered_scan_*``; never read
+    #: from ``scan_metadata``, which a person's request writes.
+    started_by_system: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
     progress_percent: Mapped[int] = mapped_column(
         SmallInteger, nullable=False, server_default=text("0")
     )

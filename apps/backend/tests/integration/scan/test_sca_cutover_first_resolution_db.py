@@ -526,6 +526,38 @@ def test_scans_that_are_not_baseline_scans_drive_nothing(
     assert not any(fid == row.id for row in found["minimist"] for fid, _ in shown)
 
 
+def test_a_row_only_a_pull_request_scan_saw_keeps_no_sla_start(world: World) -> None:
+    """2b-11 review follow-up: a portal row's ``pr_only`` reads its SLA start
+    (unit 2b-11), so the first resolution fills ``sla_started_at`` only from
+    a baseline scan. A legacy row seen only by a pull request scan keeps it
+    NULL after the cutover and still reads as pull request only; a row the
+    baseline scan showed gets one and does not."""
+    from services.security_finding_read_service import _pr_only, is_pr_only
+
+    report = load(NPM)
+    world.run("source", without(report, "minimist"))
+    world.run("source", report, ref="refs/merge-requests/7/head")
+
+    cut(world)
+    found = findings(world)
+    assert found["minimist"] and found["lodash"]
+    for row in found["minimist"]:
+        assert (row.status, row.sla_started_at) == (None, None)
+        assert is_pr_only(row)
+    for row in found["lodash"]:
+        assert row.sla_started_at is not None
+        assert not is_pr_only(row)
+    # The list filter reads the same rule in SQL.
+    with sync_session_scope() as session:
+        pr_only = set(
+            session.execute(
+                select(F.id).where(F.project_id == world.project.id, _pr_only())
+            ).scalars()
+        )
+    assert {row.id for row in found["minimist"]} <= pr_only
+    assert not pr_only & {row.id for row in found["lodash"]}
+
+
 def test_two_images_are_resolved_each_by_its_own_current_scan(world: World) -> None:
     report = load(ROCKY)
     app_old = world.run("container", report, image=f"{APP}:1.0")

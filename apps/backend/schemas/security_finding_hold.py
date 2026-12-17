@@ -100,8 +100,9 @@ class SecurityFindingHoldItem(BaseModel):
     designator_known: bool = Field(
         description=(
             "Whether the baseline key designation behind the run still names who "
-            "designated it. When it does not, only a super admin who did not make the "
-            "key may release the hold."
+            "designated it; for a run of the portal's own scan, whether who started "
+            "the scan was recorded on the run. When it does not, only a super admin "
+            "who did not make the key may release the hold."
         )
     )
     decided_by_user_id: uuid.UUID | None = Field(

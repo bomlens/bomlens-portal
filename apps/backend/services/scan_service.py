@@ -1439,6 +1439,8 @@ async def enqueue_system_triggered_scan_async(
         current_step=None,
         celery_task_id=None,
         requested_by_user_id=None,  # system-triggered, no user actor
+        # Unit 2b-11b: a hold its run opens is a Team Admin's to release.
+        started_by_system=True,
         scan_metadata=metadata,
         ref=normalize_ref(metadata.get("ref")),  # type: ignore[arg-type]
     )
@@ -1508,6 +1510,7 @@ def enqueue_system_triggered_scan_sync(
         current_step=None,
         celery_task_id=None,
         requested_by_user_id=None,
+        started_by_system=True,
         scan_metadata=metadata,
         ref=normalize_ref(metadata.get("ref")),  # type: ignore[arg-type]
     )

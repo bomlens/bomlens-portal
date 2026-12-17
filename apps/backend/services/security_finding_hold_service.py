@@ -15,8 +15,10 @@ archived project (409); then, under the ``(project_id, check_type)`` judgment
 lock with its bounded wait (503 with ``Retry-After``) and the project row
 ``FOR SHARE``, the rows named. Per hold, in this order: not in the project's
 check (404), the caller may not release it (403: the designator or maker of
-the baseline key behind its run, contract 4.5, or anyone but a super admin
-when the designator is no longer known), the hold is no longer open (409),
+the baseline key behind its run, contract 4.5, or the person who asked for
+the portal scan behind a portal unit's run, unit 2b-11b; anyone but a super
+admin when the designator is no longer known or nothing was pinned on the
+portal run), the hold is no longer open (409),
 the gate's uploads are the secondary source (409, unit 2a-13's rule), the
 policy gives ``fixed`` to two people (409, ask through
 ``/v1/transition-approvals`` with ``hold_id``), every finding in it has an
@@ -36,7 +38,7 @@ from collections.abc import Sequence
 from typing import Any, Literal
 
 import structlog
-from sqlalchemy import and_, exists, func, literal, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
@@ -44,7 +46,6 @@ from core.authz import is_super_admin
 from core.config import security_finding_states_enabled
 from core.security import CurrentUser
 from models import (
-    ProjectSecurityCheckBaselineKey,
     SecurityCheckRun,
     SecurityCheckUnit,
     SecurityFindingHold,
@@ -150,7 +151,6 @@ async def list_holds(
         SecurityCheckRun,
         SecurityFindingTarget,
     )
-    key = ProjectSecurityCheckBaselineKey
     held_count = (
         select(func.count(target.id))
         .where(target.hold_id == hold.id, target.state == "held")
@@ -164,11 +164,8 @@ async def list_holds(
         .limit(1)
         .scalar_subquery()
     )
-    designator_known = exists(
-        select(literal(1)).where(
-            key.id == run.baseline_designation_id, key.designated_by_user_id.is_not(None)
-        )
-    ).correlate(run)
+    # The same reading as the release (holds.key_holders), portal runs too.
+    designator_known = holds.designator_known_condition(run)
     statement = (
         select(
             hold,
@@ -240,7 +237,8 @@ def _refused(
 
 _REFUSAL_DETAIL = {
     holds.REFUSAL_KEY_HOLDER: (
-        "the person who designated or made the baseline key behind this hold cannot release it"
+        "the person who designated or made the baseline key behind this hold, or who "
+        "asked for the portal scan behind it, cannot release it"
     ),
     holds.REFUSAL_TARGET_RETIRER: (
         "you retired the scan target behind this hold; somebody else releases it"
