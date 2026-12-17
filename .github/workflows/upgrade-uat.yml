@@ -28,6 +28,14 @@ name: Upgrade UAT (previous release to HEAD)
 #      SARIF document with a designated baseline key and read the findings, a
 #      finding's detail and an exception request back
 #      (scripts/ci/security-findings-smoke.sh)
+#   9. with the SCA verdict cutover beat on by its default
+#      (SCA_VERDICT_CUTOVER_ENABLED, stage 2b-13; nothing here sets it either),
+#      check that it waits for an operator, that a full --dry-run arms
+#      nothing and --dry-run --arm arms it, send the cutover task, and read
+#      back the person's verdict given on the previous release to a finding
+#      the job wrote there with SQL (the mock scan matches no CVE)
+#      (scripts/ci/sca-cutover-smoke.sh). `--check` exits 1 before the move
+#      and 0 after it.
 #
 # IMAGE_REGISTRY is never set in the environment of an upgrade.sh run. The
 # operator's .env carries it, as install.sh wrote it from the previous
@@ -66,6 +74,10 @@ on:
       - "scripts/ci/upgrade-smoke.sh"
       - "scripts/ci/assert-engine-upgrade.sh"
       - "scripts/ci/security-findings-smoke.sh"
+      - "scripts/ci/sca-cutover-smoke.sh"
+      - "apps/backend/scripts/sca_verdict_cutover.py"
+      - "apps/backend/services/sca_verdict_cutover*.py"
+      - "apps/backend/tasks/sca_verdict_cutover.py"
       - "docker-compose.yml"
       - "docker-compose.smoke.yml"
       - ".github/workflows/upgrade-uat.yml"
@@ -252,6 +264,13 @@ jobs:
 
       - name: Seed data through the previous release's API
         run: scripts/ci/upgrade-smoke.sh seed http://localhost:8000 "${RUNNER_TEMP}/upgrade-state.json"
+
+      # A person's verdict on the seeded scan's row, the layer every verdict
+      # lives on before the cutover. The mock scan's CVE names a package its
+      # SBOM does not list, so the step writes the finding with SQL first.
+      # The last step reads the verdict back after the cutover.
+      - name: Give a vulnerability finding a person's verdict
+        run: scripts/ci/sca-cutover-smoke.sh judge http://localhost:8000 "${RUNNER_TEMP}/upgrade-state.json"
 
       - name: Record the pre-upgrade alembic revision
         id: before
@@ -533,6 +552,13 @@ jobs:
       # upgraded stack judges a baseline upload and reads its findings back.
       - name: Upload SARIF with a baseline key and read the findings
         run: scripts/ci/security-findings-smoke.sh "${RUNNER_TEMP}/upgrade-state.json"
+
+      # The cutover beat is on by default since stage 2b-13 and waits for an
+      # operator's full preview. Runs after the two smokes above, whose
+      # checks count the scan's records before the cutover adds to them.
+      - name: Arm and run the SCA verdict cutover
+        timeout-minutes: 10
+        run: scripts/ci/sca-cutover-smoke.sh cutover "${RUNNER_TEMP}/upgrade-state.json"
 
       - name: Dump compose logs on failure
         if: failure()

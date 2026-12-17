@@ -164,6 +164,16 @@ retired the scan target or designated the baseline key behind a hold, the
 check takes its baseline from the portal's own scan, the subject changed
 meanwhile, or an upload is being processed (with the seconds to wait).
 
+Status requests on vulnerabilities join the first kind once the project's
+vulnerability verdicts are moved to the finding layer (see
+[Resolved automatically, and back again](vulnerabilities.md#finding-lifecycle)):
+the API names them `subject_kind` `security_finding` instead of
+`sca_finding`, and a request covers that package and vulnerability in every
+scan. The move takes the requests still waiting along. Where several waited
+on scans of the same finding, the most recent stays open and the others are
+closed as rejected with a note saying so. Nobody is notified of that
+closing, so a requester finds it on the request.
+
 ## Integration with external review systems
 
 The portal can post approval requests to an external system (e.g., Jira) via webhooks. See [admin notifications](../admin-guide/vulnerability-data.md#notifications) — the **approval requested** trigger wires the same event to email, Slack, Teams, and an outbound HTTP POST.

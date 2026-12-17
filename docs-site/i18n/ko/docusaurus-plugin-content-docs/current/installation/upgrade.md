@@ -32,6 +32,7 @@ sidebar_position: 2
 
 조용한 시점을 선택합니다(진행 중인 스캔 없는 시점). 대시보드 `/scans`에서 전역 큐가 모두 비기를 기다리세요.
 
+<!-- docs-uat: id=upgrade-compose-ps kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
 ```bash
 docker-compose -f docker-compose.yml ps
 ```
@@ -46,6 +47,7 @@ docker-compose -f docker-compose.yml ps
 
 릴리스를 체크아웃하고 `.env`에 버전을 적은 다음 래퍼를 실행합니다. `upgrade.sh`는 `IMAGE_TAG`를 바꾸지 않으므로 이 단계를 빼면 이전 이미지가 계속 실행됩니다.
 
+<!-- docs-uat: id=upgrade-run-wrapper kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
 ```bash
 git fetch --tags
 git checkout v<새-버전>
@@ -82,6 +84,7 @@ Upgrade complete
 
 마이그레이션은 forward-only이므로, 되돌리려면 업그레이드 전의 데이터베이스로 이전 릴리스를 다시 실행해야 합니다. 그 백업은 `upgrade.sh`가 만들어 둡니다. 아래 `<previous-version>`은 업그레이드 전에 쓰던 버전(예: `0.23.1`)으로 바꿔 실행합니다. 업그레이드 뒤에 예약 백업이 실행됐다면 `backup`에는 가장 최근 디렉터리 대신 `upgrade.sh`가 출력한 디렉터리를 지정합니다.
 
+<!-- docs-uat: id=upgrade-rollback-restore kind=shell ctx=host tier=manual waiver=destructive-restore-on-a-production-stack -->
 ```bash
 backup="$(ls -td backups/* | head -1)"
 docker-compose -f docker-compose.yml stop
@@ -126,6 +129,142 @@ bash scripts/restore.sh "$backup"
 
 메이저 점프는 래퍼 호출 전에 릴리스 노트의 "Migration steps" 섹션을 따르세요.
 
+건너뛸 수 없는 릴리스도 있습니다. [0.30.0](#sca-verdict-cutover-required)이 그렇습니다.
+
+## 0.30.0으로 올릴 때: 취약점 판정 옮기기 {#sca-verdict-cutover}
+
+0.29.x까지는 취약점에 대한 사람의 판정(상태, 분석, 담당자, 티켓, 최초 발견)을
+스캔마다 그 스캔의 결과에 저장합니다. 0.30.0부터는 패키지와 취약점마다 결과 하나에
+저장하고, 각 스캔의 결과는 그 결과에 연결됩니다. 기본 브랜치 스캔은 그 결과를 스스로
+해결하고 다시 엽니다. 옮기는 일은 업그레이드 중이 아니라 업그레이드 뒤에 프로젝트와
+검사(`sca`, `container`)마다 이루어집니다. 자세한 내용은
+[취약점 판정 옮기기](../admin-guide/security-check-uploads.md#sca-verdict-cutover)에,
+사용자에게 보이는 변화는
+[자동 해결과 재발](../user-guide/vulnerabilities.md#finding-lifecycle)에
+있습니다.
+
+### 업그레이드가 하는 일
+
+- **마이그레이션 세 개, 데이터 마이그레이션은 없습니다.** `0113`은 포털 스캔
+  기록에 스캔을 시작한 사람을 기록하고, `0114`는 옮긴 프로젝트와 검사의 스캔
+  결과에서 옮긴 열을 쓰는 일을 거부하는 트리거를 붙이며, `0115`는 프로젝트와
+  검사마다 거부 기록과 beat를 켜는 표식을 추가합니다. 각각 테이블 잠금을 최대
+  10초까지 기다리고, 그 안에 얻지 못하면 쓰기를 뒤에 쌓아 두지 않고 실패합니다.
+  실패하면 덜 바쁜 시간에 `upgrade.sh`를 다시 실행하십시오. 다시 쓰는 테이블은
+  없습니다.
+- **옮기기 beat는 켜져 있지만 아직 아무것도 옮기지 않습니다.**
+  0.30.0부터 `SCA_VERDICT_CUTOVER_ENABLED`(Helm은 `env.scaVerdictCutover`)의
+  기본값은 `true`입니다. 그래도 운영자가 이 설치에서 아래 미리 보기를 한 번
+  실행하기 전까지 beat는 기다립니다. 그때까지 beat는 실행할 때마다 `not_armed`로
+  건너뛴 실행으로 기록되고, 읽기와 쓰기는 0.29.x와 같습니다.
+
+### 옮기기를 미리 보고 beat 켜기
+
+업그레이드한 뒤 모든 프로젝트를 대상으로 미리 보기를 실행합니다. 미리 보기만으로는
+beat가 켜지지 않습니다.
+
+<!-- docs-uat: id=upgrade-sca-cutover-preview kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
+# Docker Compose
+docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run
+# Helm
+kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_verdict_cutover --dry-run
+```
+
+Helm에서 배포 이름은 `<release>-trustedoss-backend`이고, 차트의
+`fullnameOverride`를 설정했으면 `<fullnameOverride>-backend`입니다.
+
+미리 보기는 프로젝트와 검사마다 옮기기를 끝까지 해 본 뒤 되돌리고,
+`armed: no (preview only; rerun with --arm to arm)`로 끝납니다. 판정은 바꾸지 않고,
+쓰는 것은 찾은 거부 사유뿐입니다. 다음 건수를 확인하십시오.
+
+- `pairs_cut_over`: 지금 실행하면 옮길 프로젝트와 검사의 수입니다. 남길 것은
+  `skipped_<reason>`으로 셉니다(상태 목록은
+  [취약점 판정 옮기기](../admin-guide/security-check-uploads.md#sca-verdict-cutover)에 있습니다).
+- `verdicts_transferred`와 `conflicts`: 옮길 사람의 판정 수와, 스캔마다 판정이
+  달랐던 결과의 수입니다. 가장 최근 판정을 남깁니다. 그런 결과의 감사 항목에는 밀린
+  판정 중 가장 최근 20개를 적고 나머지는 수만 셉니다.
+- `first_resolution_fixed`와 `fixed_reopened`: 현재 기본 브랜치 스캔이 더는
+  보고하지 않아 해결할 결과의 수와, 그 스캔이 아직 보고해서 다시 열 `fixed` 판정의
+  수입니다.
+- `gate_read_changes`와 `gate_fixed_read_new`: 풀 리퀘스트 스캔처럼 기본 브랜치
+  스캔이 아닌 스캔에서 빌드 게이트 결과가 달라지는 결과의 수와, 그중 그 스캔에서
+  열린 것으로 읽히는 `fixed` 판정의 수입니다.
+- 프로젝트의 이미지, SBOM 주제, 소스마다 `unit` 줄이 하나씩 나옵니다. 가장 최근
+  기본 브랜치 스캔이 결과를 한꺼번에 너무 많이 잃었으면 `held=empty_scan`이나
+  `held=drop`이 붙고, 그 단위는 그대로 둡니다.
+
+건수가 예상과 맞으면 같은 미리 보기에 `--arm`을 붙여 beat를 켭니다.
+
+<!-- docs-uat: id=upgrade-sca-cutover-arm kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
+# Docker Compose
+docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run --arm --operator <your-name>
+# Helm
+kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_verdict_cutover --dry-run --arm --operator <your-name>
+```
+
+`armed: yes`로 끝나면 beat를 켜는 표식과 감사 항목을 남깁니다. 옮기기는 beat의
+다음 실행, 곧 15분 안에 시작됩니다. 실패했거나 잠금을 얻지 못했거나 시간 예산을 넘긴
+프로젝트와 검사가 있으면(다시 실행하거나 `--pair-seconds 0`을 주어 실행합니다), 또는
+`SECURITY_FINDING_STATES_ENABLED`가 꺼져 있으면 `armed: no`로 끝나고 종료 코드 1을
+돌려줍니다. `--arm`은 모든 프로젝트를 대상으로 한 `--dry-run`에만 쓸 수 있고,
+`--project`와 함께 쓰거나 `--dry-run` 없이 쓰면 사용법 오류(종료 코드 2)로 멈춥니다.
+
+켜기 전이든 뒤든 beat를 멈추려면 `.env`에 `SCA_VERDICT_CUTOVER_ENABLED=false`를
+설정하고(Helm은 `env.scaVerdictCutover=false`) 컨테이너를 다시 만듭니다
+(`docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`.
+docker-compose 1.29는 컨테이너를 제자리에서 다시 만들지 못합니다). 어느 쪽이든 다음
+릴리스 전에는 옮기기를 끝내야 합니다(아래 참고).
+
+### 옮기는 상황 확인하기
+
+**/admin/health**의
+[취약점 판정 패널](../admin-guide/disk-and-health.md#sca-verdict-cutover-panel)에서
+상태별 프로젝트와 검사의 수, beat를 켰는지와 누가 켰는지, 기본 브랜치를 정해야 하는
+프로젝트, 시간을 계속 넘기는 프로젝트, 마지막 일일 정합 점검 결과를 볼 수 있습니다.
+같은 내용이 관리자 상태에도 있습니다.
+
+<!-- docs-uat: id=upgrade-sca-cutover-status-api kind=api auth=admin url=/v1/admin/sca-verdict-cutover expect=status:200 tier=nightly -->
+```
+GET /v1/admin/sca-verdict-cutover
+```
+
+`--check`는 아직 남은 프로젝트와 검사와 그 이유를 보여 주고, 하나라도 남아 있으면
+종료 코드 1을 돌려줍니다.
+
+<!-- docs-uat: id=upgrade-sca-cutover-check kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
+docker-compose exec backend python -m scripts.sca_verdict_cutover --check
+```
+
+기본 브랜치 스캔이 없거나(`no_baseline_scan`) 오래된 것만 있는(`stale_baseline_scan`)
+프로젝트는 기본 브랜치를 정하고 스캔할 때까지 남습니다. 프로젝트 개요 화면이
+구성원에게 이를 알립니다.
+
+프로젝트와 검사를 스캔 결과로 되돌리려면
+[검사 되돌리기](../admin-guide/security-check-uploads.md#sca-verdict-reverse-sync)를
+보십시오. 먼저 beat를 꺼야 합니다. 그러지 않으면 다음 실행에서 다시 옮깁니다.
+
+### 0.30.0은 반드시 거쳐야 하는 버전입니다 {#sca-verdict-cutover-required}
+
+0.30.0 다음 릴리스는 스캔 결과의 판정 열을 없앱니다. 보관된 프로젝트를 포함해
+옮기지 않은 프로젝트와 검사가 하나라도 있으면 그 릴리스의 마이그레이션은 멈추고,
+그 릴리스의 `upgrade.sh`와 Helm 업그레이드는 먼저 실행 중인 설치에서 `--check`를
+돌려 종료 코드가 1이면 멈추도록 설계되어 있습니다. 먼저 0.30.0으로 올리고, 옮기기가
+끝나 `--check`가 `pairs_left: 0`을 출력하고 0으로 끝난 뒤에 다음으로 넘어가십시오.
+여러 버전을 한 번의 `upgrade.sh`로 건너뛸 때도 0.30.0을 빠뜨리지 마십시오.
+옮기기를 기다리는 자동화는 종료 코드만 보지 말고 `pairs_left_<reason>` 줄을
+읽어야 합니다. `no_baseline_scan`과 `stale_baseline_scan`은 누군가 기본 브랜치를
+정하거나 다시 스캔해야 풀리고, `upload_only`(업로드한 압축 파일만 있는 소스 검사)는
+git 스캔이 있어야 풀립니다. 아무것도 옮길 수 없는 프로젝트와 검사를 다음 릴리스가
+어떻게 다루는지는 그 릴리스 노트에 적습니다.
+
+**에어갭 설치.** 0.30.0의 [오프라인 번들](../admin-guide/offline-install.md)을 만들어
+업그레이드하고, 미리 보기를 실행한 뒤, `--check`가 0으로 끝날 때까지 기다렸다가
+다음 릴리스의 번들을 들여오십시오. 옮기기는 데이터베이스만 읽으므로 네트워크
+접근이 필요 없습니다.
+
 ## 컨테이너 스캔 식별자 교정 이후
 
 지금까지 컨테이너 스캔은 이미지에 무엇이 들어 있든 모든 패키지를 Alpine 패키지로 기록했습니다. `pkg:apk/{이름}@{버전}`에 패키지 타입 `apk` 였습니다. Rocky 이미지의 rpm도, Debian 이미지의 deb도, Python 이미지 안의 pip도 모두 잘못된 생태계로 목록에 올랐습니다. 취약점을 놓치지는 않았기 때문에 개수는 맞고 값만 틀린 상태였습니다.
@@ -151,12 +290,14 @@ docker-compose 1.29가 Docker Engine 26 이상에서 컨테이너를 재생성�
 
 풀이 더 긴 워밍업이 필요한 서비스를 다운시켰을 수 있습니다(예: JRE 업그레이드 후 워커). 로그를 확인하세요.
 
+<!-- docs-uat: id=upgrade-tail-logs kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
 ```bash
 docker-compose -f docker-compose.yml logs --tail=200 backend worker-scan worker-default
 ```
 
 backend는 떠 있는데 worker가 떠 있지 않으면 스캔이 큐에 쌓이기만 합니다. 워커를 수동으로 재시작:
 
+<!-- docs-uat: id=upgrade-restart-workers kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
 ```bash
 docker-compose -f docker-compose.yml restart worker-scan worker-default beat
 ```
@@ -165,6 +306,7 @@ docker-compose -f docker-compose.yml restart worker-scan worker-default beat
 
 레지스트리 자격증명이 만료되었습니다. 재인증:
 
+<!-- docs-uat: id=upgrade-registry-login kind=shell ctx=host tier=manual waiver=registry-credentials-placeholder -->
 ```bash
 docker login <your-registry>
 ```

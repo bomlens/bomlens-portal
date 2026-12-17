@@ -244,7 +244,7 @@ yourself after the migrations. It is safe to repeat.
 # Docker Compose
 docker-compose exec backend python -m scripts.backfill_self_scan_runs
 # Helm
-kubectl exec deploy/<release>-backend -- python -m scripts.backfill_self_scan_runs
+kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.backfill_self_scan_runs
 ```
 
 ## Package identities after the upgrade {#package-identity-backfill}
@@ -310,7 +310,7 @@ conflict is open):
 docker-compose exec backend python -m scripts.sca_identity_backfill
 docker-compose exec backend python -m scripts.sca_identity_backfill --check
 # Helm
-kubectl exec deploy/<release>-backend -- python -m scripts.sca_identity_backfill --check
+kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_identity_backfill --check
 ```
 
 ## Moving the vulnerability verdicts {#sca-verdict-cutover}
@@ -323,8 +323,9 @@ that each scan's findings are linked to.
 The task `trustedoss.sca_verdict_cutover` moves every project and check that
 can be moved, every 15 minutes (at :07, :22, :37 and :52) on
 `worker-security-check`, when `SCA_VERDICT_CUTOVER_ENABLED` is `true` (Helm:
-`env.scaVerdictCutover`). It is off by default. While it is off, each run
-does nothing and is recorded as skipped
+`env.scaVerdictCutover`). It is on by default from 0.30.0, but moves
+nothing until an operator arms it with a preview (below). While it is off,
+each run does nothing and is recorded as skipped
 (`bomlens_portal_task_runs_24h{task="trustedoss.sca_verdict_cutover",outcome="skipped"}`).
 Each project and check moves in one transaction under its
 [judgment lock](#findings-workflow-lock). One whose lock is busy waits for
@@ -334,29 +335,15 @@ the next run. One without a scan of the default branch, or any project while
 The script `python -m scripts.sca_verdict_cutover` does the same at once,
 whatever the setting says.
 
-The beat moves nothing until an operator has previewed the move once on this
-installation. The preview over every project changes nothing, but arms the
-beat: it records when it ran, who ran it (`--operator`, by default the
-account that runs the script) and what it counted. Until then each run is
-recorded as skipped with `skipped_reason` `not_armed`, and the admin status
-reads `"armed": false`. A preview narrowed with `--project` does not arm the
-beat. Neither does one in which a project and check failed, was busy or ran
-out of its time budget (it exits 1; run it again, or with
-`--pair-seconds 0`), nor one run while `SECURITY_FINDING_STATES_ENABLED` is
-off. The marker records that setting, and the beat counts a marker recorded
-with another value as not armed. Each arming writes a system entry in the
-audit log (`cutover_armed`, with the previous preview's time and operator).
+The beat moves nothing until an operator has armed it on this installation.
+Arming takes two steps. First run the preview over every project and read
+its counts: it changes no verdict, and the only thing it writes is the
+refusals it finds (`no_unit_target`, `units_held`, below). It ends with
+`armed: no (preview only; rerun with --arm to arm)`.
 
-Arming is once per installation. A project and check that can move later (a
-new project, a default branch set later, a new default branch scan) moves
-without a preview of its own, since its verdict history is short. To preview
-again, run the preview again; it records the marker anew. Besides the
-marker, the only thing a preview writes is the refusals it finds
-(`no_unit_target`, `units_held`, below).
-
-<!-- docs-uat: id=sca-verdict-cutover-arm kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
+<!-- docs-uat: id=sca-verdict-cutover-preview kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
 ```bash
-docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run --operator <your-name>
+docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run
 ```
 
 The preview prints what the move would write for each project and check.
@@ -365,6 +352,34 @@ scan still shows, which the move reopens. `gate_read_changes` counts the
 findings whose build gate result changes on scans that are not default
 branch scans, such as pull request scans, and `gate_fixed_read_new` counts
 the `fixed` verdicts among them, which read as open on those scans.
+
+Then run the same preview with `--arm`. It records when it ran, who ran it
+(`--operator`, by default the account that runs the script) and what it
+counted, writes a system entry in the audit log (`cutover_armed`, with the
+previous preview's time and operator), and ends with `armed: yes`. The move
+starts at the beat's next run, within 15 minutes.
+
+<!-- docs-uat: id=sca-verdict-cutover-arm kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
+```bash
+docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run --arm --operator <your-name>
+```
+
+Until then each run is recorded as skipped with `skipped_reason`
+`not_armed`, and the admin status reads `"armed": false`. `--arm` works only
+with a `--dry-run` over every project: with `--project` or without
+`--dry-run` the script stops with a usage error (exit 2). It does not arm
+when a project and check failed, was busy or ran out of its time budget (it
+exits 1; run it again, or with `--pair-seconds 0`), nor while
+`SECURITY_FINDING_STATES_ENABLED` is off. The marker records that setting,
+and the beat counts a marker recorded with another value as not armed. To
+stop the beat, before or after arming, set
+`SCA_VERDICT_CUTOVER_ENABLED=false` and create the containers again.
+
+Arming is once per installation. A project and check that can move later (a
+new project, a default branch set later, a new default branch scan) moves
+without a preview of its own, since its verdict history is short. To arm
+again after a fresh preview, run `--dry-run --arm` again; it records the
+marker anew.
 
 A project and check that stays where it is shows why in
 `bomlens_portal_sca_verdict_pairs`, in the admin status and in `--check`:
@@ -384,12 +399,6 @@ default branch helps it. `no_unit_target` and `units_held` are found only by
 trying the move. The attempt records them, and the beat does not try that
 project and check again until one of its scans finishes or the project
 changes. The script tries them every time.
-
-Moving a check back to the scans (the reverse sync, before the old columns
-are removed) reads the audit log entries written since the move: it restores
-the `fixed` verdicts the move reopened from them, and leaves the past scans
-of findings nobody changed since as they were. Keep audit log retention
-longer than the time between the move and any reverse sync.
 
 Once a check is moved, the vulnerability list of the project's current scan
 shows the default branch's automatic resolution only when that scan is a
@@ -428,6 +437,66 @@ by project:
 ```
 GET /v1/admin/sca-verdict-cutover
 ```
+
+For the upgrade to 0.30.0 and the release after it, see
+[Upgrading to 0.30.0](../installation/upgrade.md#sca-verdict-cutover).
+
+### Moving a check back {#sca-verdict-reverse-sync}
+
+Until the release after 0.30.0 removes the verdict columns of the scan
+findings, a moved project and check can go back to them with
+`python -m scripts.sca_verdict_reverse_sync`. It writes each finding's
+verdict, assignee, ticket and committed date back to every scan finding of
+it, moves the waiting two-person requests back to the most recent scan
+finding, undoes the default branch judgment and the first resolution, and
+marks the project and check as not moved. It is a rollback, not a routine
+step, so it needs the projects named (`--project`, repeatable) or `--all`;
+`--check-type sca` or `--check-type container` narrows it to one check.
+
+Turn the beat off first. While `SCA_VERDICT_CUTOVER_ENABLED` is on and the
+beat is armed, its next run moves the check again. Set
+`SCA_VERDICT_CUTOVER_ENABLED=false` in `.env` (Helm:
+`env.scaVerdictCutover=false`) and create the containers again
+(`docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`;
+docker-compose 1.29 cannot recreate a container in place). Then preview,
+run and check:
+
+<!-- docs-uat: id=sca-verdict-reverse-sync kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
+```bash
+docker-compose exec backend python -m scripts.sca_verdict_reverse_sync --project <project-id> --dry-run
+docker-compose exec backend python -m scripts.sca_verdict_reverse_sync --project <project-id> --operator <your-name>
+docker-compose exec backend python -m scripts.sca_verdict_reverse_sync --project <project-id> --check
+```
+
+`--operator` records who ran it in the summary entry of the audit log. Pass
+it: inside the container the default, the account that runs the script, is
+rarely a person. A run exits 1 when a project and check was left (busy,
+failed or refused); `--check` exits 1 while a named project and check is
+still moved or the [consistency counts](#sca-verdict-cutover) of the named
+projects are not zero.
+
+What the way back cannot undo:
+
+- **A hold a two-person request names.** A project and check with a held
+  resolution that an approval request names stays moved
+  (`hold_approval_recorded`): the record of who agreed must not go, and the
+  hold cannot go without it. Only restoring a backup taken before the move
+  brings that one back.
+- **Requests without a scan finding.** A request whose finding has no scan
+  finding left is reported as an orphan, and rejected if it was waiting.
+- **Changes after the move.** The `fixed` verdicts the move reopened are
+  restored from the audit log entries the move wrote, and the past scans of
+  findings nobody changed since are left as they were. A finding someone
+  changed after the move keeps that change. The audit log is never pruned
+  automatically; if you [purge it](./audit-log.md), keep the entries written
+  since the move for as long as you may need a reverse sync.
+- **What SARIF uploads also reported.** A finding that a SARIF upload
+  reported as well gets the status the remaining uploads give it, not the
+  one the portal's scans gave it.
+
+To move the check forward again, turn the beat back on or run the cutover
+script for that project. The next move starts from the beginning and gives
+the check a new first resolution.
 
 ## Baseline source of SCA and container {#baseline-source}
 

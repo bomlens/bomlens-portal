@@ -89,8 +89,8 @@ It reads `GET /v1/admin/sca-verdict-cutover` and polls every minute.
   not), the same counts as `bomlens_portal_sca_verdict_pairs` and the
   cutover script's `--check`. The subtitle says how many are left. Under it,
   a line says when the cutover beat was armed and by whom, or a note says it
-  is not armed yet and moves nothing until an operator runs the cutover
-  script's `--dry-run` over every project. Another note says when
+  is not armed yet and moves nothing until an operator arms it with the
+  cutover script's `--dry-run --arm` over every project. Another note says when
   `SECURITY_FINDING_STATES_ENABLED` is off, because then nothing moves.
 - **Projects that need a default branch**: the projects and checks with no
   scan of their default branch, or whose default branch scans are out of

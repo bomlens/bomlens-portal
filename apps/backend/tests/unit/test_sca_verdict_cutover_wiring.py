@@ -4,10 +4,11 @@
 
 What this pins:
 
-* ``SCA_VERDICT_CUTOVER_ENABLED``: off when unset or empty, on only for an
-  explicit true token, read at every call; docker-compose, Helm,
-  ``.env.example`` and the env reference (EN and KO) carry the same default
-  (hardening rule 2: one setting in five places).
+* ``SCA_VERDICT_CUTOVER_ENABLED``: on when unset (stage 2b-13), off when
+  empty or anything but an explicit true token, read at every call;
+  docker-compose, Helm, ``.env.example`` and the env reference (EN and KO)
+  carry the same default (hardening rule 2: one setting in five places).
+  On by default still moves nothing before an operator arms the beat.
 * The beat: the cutover every 15 minutes on minutes no other beat uses, on the
   security check queue; the consistency check daily at 03:25 UTC on the
   default queue; the admin guide says the same times (rule 4).
@@ -64,9 +65,9 @@ PLACEHOLDER = re.compile(r"{{(\w+)}}")
 # ---------------------------------------------------------------------------
 
 
-def test_off_when_unset(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_on_when_unset(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(FLAG, raising=False)
-    assert sca_verdict_cutover_enabled() is False
+    assert sca_verdict_cutover_enabled() is True
 
 
 @pytest.mark.parametrize("raw", ["true", "TRUE", "1", "yes", "on", " true "])
@@ -102,15 +103,16 @@ def _compose_entry() -> tuple[str, str]:
 
 @pytest.mark.parametrize(
     ("env", "enabled"),
-    [({}, False), ({FLAG: ""}, False), ({FLAG: "false"}, False), ({FLAG: "true"}, True)],
+    [({}, True), ({FLAG: ""}, False), ({FLAG: "false"}, False), ({FLAG: "true"}, True)],
 )
-def test_compose_renders_unset_and_empty_as_off(
+def test_compose_renders_unset_as_on_and_empty_as_off(
     monkeypatch: pytest.MonkeyPatch, env: dict[str, str], enabled: bool
 ) -> None:
-    """``${VAR-false}``: unset takes the default, an empty value reaches the
-    backend as empty, and both read as off (compose interpolation spec)."""
+    """``${VAR-true}``: unset takes the default and reads as on, an empty
+    value reaches the backend as empty and reads as off, so an operator's
+    ``SCA_VERDICT_CUTOVER_ENABLED=`` opts out (compose interpolation spec)."""
     op, default = _compose_entry()
-    assert (op, default) == ("-", "false")
+    assert (op, default) == ("-", "true")
     if FLAG not in env:
         rendered = default
     elif op == ":-" and env[FLAG] == "":
@@ -124,25 +126,30 @@ def test_compose_renders_unset_and_empty_as_off(
 def test_the_compose_line_is_in_the_backend_environment_every_worker_shares() -> None:
     compose = yaml.safe_load((REPO / "docker-compose.yml").read_text())
     shared = compose["x-backend-env"]
-    assert shared[FLAG] == "${SCA_VERDICT_CUTOVER_ENABLED-false}"
+    assert shared[FLAG] == "${SCA_VERDICT_CUTOVER_ENABLED-true}"
 
 
-def test_helm_passes_the_flag_off_by_default() -> None:
+def test_helm_passes_the_flag_on_by_default() -> None:
     chart = REPO / "charts" / "trustedoss"
     values = yaml.safe_load((chart / "values.yaml").read_text())
-    assert values["env"]["scaVerdictCutover"] is False
+    assert values["env"]["scaVerdictCutover"] is True
     configmap = (chart / "templates" / "configmap-env.yaml").read_text()
     assert f"{FLAG}: {{{{ .Values.env.scaVerdictCutover | quote }}}}" in configmap
     readme = (chart / "README.md").read_text()
-    assert "| `env.scaVerdictCutover` | `false` |" in readme
+    assert "| `env.scaVerdictCutover` | `true` |" in readme
+    for helm_guide in (
+        REPO / "docs-site" / "docs" / "installation" / "helm.md",
+        KO_ROOT / "installation" / "helm.md",
+    ):
+        assert "| `env.scaVerdictCutover` | `true` |" in helm_guide.read_text(), helm_guide
 
 
-def test_env_example_and_reference_say_off() -> None:
-    assert f"# {FLAG}=false\n" in (REPO / ".env.example").read_text()
+def test_env_example_and_reference_say_on() -> None:
+    assert f"# {FLAG}=true\n" in (REPO / ".env.example").read_text()
     reference = Path("reference") / "env-variables.md"
     for root in (REPO / "docs-site" / "docs", KO_ROOT):
         text = (root / reference).read_text()
-        assert f"| `{FLAG}` | `false` | `config.py` |" in text, root
+        assert f"| `{FLAG}` | `true` | `config.py` |" in text, root
 
 
 # ---------------------------------------------------------------------------
@@ -197,13 +204,16 @@ def test_the_admin_guide_says_what_the_beat_does(guide: Path) -> None:
     """Rule 4: the guide promises the times, the flag and its default."""
     text = guide.read_text()
     section = text.split("{#sca-verdict-cutover}", 1)[1].split("\n## ", 1)[0]
+    words = " ".join(section.split())
     minutes = sorted(_entry_of(cutover_task.TASK_NAME)["schedule"].minute)
     if guide == GUIDE_EN:
         assert ":07, :22, :37 and :52" in section
-        assert "off by default" in section
+        assert (
+            "It is on by default from 0.30.0, but moves nothing until an operator arms it"
+        ) in words
     else:
         assert "7분, 22분, 37분, 52분" in section
-        assert "기본값은\n꺼짐" in section or "기본값은 꺼짐" in section
+        assert "0.30.0부터 기본값은 켜짐이지만, 운영자가 미리 보기로 beat를 켜기" in words
     assert minutes == [7, 22, 37, 52]
     assert "03:25 UTC" in section
     from services.sca_verdict_cutover import PAIR_SECONDS
@@ -268,7 +278,7 @@ def arming(monkeypatch: pytest.MonkeyPatch) -> _Arming:
 def test_flag_off_skips_without_a_pass(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[dict[str, Any]] = []
     monkeypatch.setattr(cutover_task, "run_cutover", lambda **kw: calls.append(kw))
-    monkeypatch.delenv(FLAG, raising=False)
+    monkeypatch.setenv(FLAG, "false")
     result = cutover_task.sca_verdict_cutover_task.run()
     assert result == {"skipped_reason": "disabled"}
     assert calls == []
@@ -278,9 +288,22 @@ def test_flag_off_skips_without_a_pass(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_flag_off_skips_before_reading_the_arming_marker(
     monkeypatch: pytest.MonkeyPatch, arming: _Arming
 ) -> None:
-    monkeypatch.delenv(FLAG, raising=False)
+    monkeypatch.setenv(FLAG, "false")
     cutover_task.sca_verdict_cutover_task.run()
     assert arming.reads == 0
+
+
+def test_the_default_runs_the_beat_but_waits_for_the_arming_marker(
+    monkeypatch: pytest.MonkeyPatch, arming: _Arming
+) -> None:
+    """Stage 2b-13: an installation that never set the flag gets the beat,
+    and the beat still moves nothing until an operator's preview armed it."""
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(cutover_task, "run_cutover", lambda **kw: calls.append(kw))
+    monkeypatch.delenv(FLAG, raising=False)
+    arming.armed = False
+    assert cutover_task.sca_verdict_cutover_task.run() == {"skipped_reason": "not_armed"}
+    assert calls == [] and arming.reads == 1
 
 
 def test_flag_on_but_not_armed_skips_without_a_pass(

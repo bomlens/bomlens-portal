@@ -10,12 +10,12 @@ under its judgment lock, a pair whose lock is busy left to the next pass, a
 pass that starts no pair after :data:`BUDGET_SECONDS`. A cut-over pair is
 not touched again, so a pass once everything is moved is one SELECT.
 
-With the flag off (the default until unit 2b-13) the task does nothing and
+With the flag off (on by default since unit 2b-13) the task does nothing and
 returns ``skipped_reason="disabled"``, which the task run recorder stores as a
 ``skipped`` run (``bomlens_portal_task_runs_24h{outcome="skipped"}``). With
 the flag on, it also does nothing until an operator has previewed the
 cutover over every project once on this installation
-(``python -m scripts.sca_verdict_cutover --dry-run``, which arms it,
+(``python -m scripts.sca_verdict_cutover --dry-run --arm``, which arms it,
 :mod:`services.sca_verdict_cutover_arming`): it returns
 ``skipped_reason="not_armed"``, also a skipped run (stage 2b-12b); a
 marker recorded while ``SECURITY_FINDING_STATES_ENABLED`` had another value

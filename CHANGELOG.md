@@ -7,6 +7,95 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+These notes are for 0.30.0.
+
+### Upgrade notes
+
+- **0.30.0 is a required stop.** The next release removes the verdict
+  columns of the scan findings and is designed to stop while any project
+  and package gate (archived projects included) has not moved. Upgrade to
+  0.30.0, let the move finish, and continue only when
+  `python -m scripts.sca_verdict_cutover --check` prints `pairs_left: 0` and
+  exits 0. Air-gapped installations bring the 0.30.0 bundle across first.
+  See [Upgrade](docs-site/docs/installation/upgrade.md#sca-verdict-cutover).
+- **Three database migrations, no data migration.** `0113` adds who started
+  a scan (`scans.started_by_system`, `scan_schedules.last_edited_by_user_id`,
+  and the requester pinned on portal scan records), `0114` attaches the
+  trigger that refuses writes of moved columns on the scan findings of a
+  moved pair, and `0115` adds the refusal record per pair and the arming
+  marker. Each waits at most 10 seconds for its table lock; if one fails,
+  run the upgrade again at a quieter moment.
+- **The cutover beat is on by default, and waits for an operator.**
+  `SCA_VERDICT_CUTOVER_ENABLED` (Helm `env.scaVerdictCutover`) defaults to
+  `true`. The beat moves nothing until an operator arms it. Run the full
+  preview, `docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run`,
+  and read its counts (`verdicts_transferred`, `conflicts`,
+  `first_resolution_fixed`, `fixed_reopened`, `gate_read_changes`,
+  `gate_fixed_read_new`, and the per-unit lines); it arms nothing. Then
+  arm with `--dry-run --arm --operator <name>`; the move starts at the next
+  beat run, within 15 minutes. Set the variable to `false` and create the
+  containers again to stop the beat, before or after arming.
+
+### Added
+
+- The beat `trustedoss.sca_verdict_cutover` (every 15 minutes at :07, :22,
+  :37 and :52 on `worker-security-check`, 240 seconds per run and 60 per
+  pair) moves the SCA and container verdicts of every pair that can move.
+  A pair that runs out of its time four runs in a row fails the run and is
+  listed under `time_budget_pairs`; move it with the script and
+  `--pair-seconds 0`.
+- Arming: a full `--dry-run --arm` with no failed, busy or overlong pair,
+  run while the findings workflow is on, records when, who (`--operator`)
+  and what it counted, with an audit entry. A preview without `--arm` arms
+  nothing, and `--arm` with `--project` or without `--dry-run` is a usage
+  error. The beat skips with `not_armed` until then.
+- The daily consistency check `trustedoss.sca_verdict_consistency` (03:25
+  UTC) notifies every active super admin when it finds a defect.
+- **/admin/health** shows the cutover: pairs by state, whether the beat is
+  armed, projects that need a default branch, pairs that keep running out of
+  time and the last consistency check. A project's Overview and Settings ask
+  for the default branch when a package gate cannot move. The metric
+  `bomlens_portal_sca_verdict_time_budget_pairs{repeated}`.
+- The Vulnerabilities tab shows a finding's lifecycle beside the person's
+  verdict on a moved gate: resolution time, recurrence count and person's
+  verdict in the list and the drawer, the status pinned to a past scan, and
+  a label on a deadline a person set. The list and detail APIs add
+  `verdict_status`, `resolved_at`, `reopened_count`, `verdict_cut_over` and,
+  on the detail, `pinned_status`.
+- On a moved pair whose baseline source is the portal's own scan, the
+  findings list includes the portal's findings, and the detail lists the
+  scans that saw each one.
+- `upgrade-uat` arms and runs the cutover after upgrading a populated
+  installation and reads a person's verdict back from the finding layer.
+
+### Changed
+
+- A pair moves only when its default branch scans are current, at least
+  one names what it scanned, and not every unit is held for a sudden drop.
+  Otherwise it stays with its own state: `stale_baseline_scan`,
+  `upload_only`, `no_unit_target` or `units_held`. A refusal is recorded and
+  the beat does not try the pair again until a scan of it finishes or the
+  project changes.
+- The reverse sync restores the persons' `fixed` verdicts the first
+  resolution reopened, from its audit entries, and leaves past scan
+  findings nobody changed since as they were.
+- On a moved gate, the vulnerability list, drawer, CSV export and overdue
+  census read the finding's deadline. The current list shows the automatic
+  resolution only when the current scan is a default branch scan.
+- Only rows that SARIF alone reported are secondary on a moved pair whose
+  source is the portal's own scan, so transitions, exceptions, SLA pauses
+  and hold release work on the portal's findings.
+- A portal run pins who requested its scan. That person may not release or
+  approve the release of its holds; a webhook scan's holds are a Team
+  Admin's, a scheduled scan counts as requested by the schedule's last
+  editor, and a run with nothing pinned stays a super admin's.
+
+### Fixed
+
+- The findings list no longer answers `500` for a project with settings for
+  both package gates.
+- The account menu keeps keyboard focus when the shell renders again.
+
 ## [0.29.3] - 2026-12-17
 
 ### Upgrade notes
