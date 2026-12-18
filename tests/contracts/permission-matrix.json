@@ -1054,6 +1054,41 @@
     },
     {
       "method": "GET",
+      "path": "/v1/services",
+      "gate": "role>=viewer"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/services",
+      "gate": "role>=viewer"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/services/{service_id}",
+      "gate": "role>=viewer"
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/services/{service_id}",
+      "gate": "role>=viewer"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/services/{service_id}/history",
+      "gate": "role>=viewer"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/services/{service_id}/projects",
+      "gate": "role>=viewer"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/services/{service_id}/projects/{project_id}",
+      "gate": "role>=viewer"
+    },
+    {
+      "method": "GET",
       "path": "/v1/transition-approvals",
       "gate": "role>=viewer"
     },

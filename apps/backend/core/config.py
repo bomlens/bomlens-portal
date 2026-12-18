@@ -1093,6 +1093,19 @@ def intake_requests_enabled() -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
+def services_enabled() -> bool:
+    """``SERVICES_ENABLED``: the services API of DevSecOps stage 3 (unit 3-05).
+
+    Off by default until 0.31.0 is tagged: before that only code that changes
+    no behaviour may ship, so the routes exist but every one of them answers
+    404, the same answer as a route that is not there (``api.v1.services``).
+    Only an explicit true token turns it on; a typo leaves it off. Read at
+    call time (rule #11) so a test can flip it around a single request.
+    """
+    raw = os.getenv("SERVICES_ENABLED", "false").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
 def demo_read_only() -> bool:
     """v2.1 Track B (B5) — live-demo read-only guard.
 

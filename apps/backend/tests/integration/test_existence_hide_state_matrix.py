@@ -149,6 +149,15 @@ reach a state-derived 409:
                                           (not ApprovalSubjectState /
                                           ApprovalAlreadyOpen /
                                           ApprovalSecondarySource)
+  - service project link (3-05) × project in another organization, project
+    in another subtree, archived project, project already linked
+                                       → ServiceNotFound (stranger, outsider)
+                                          / ServiceProjectNotFound (a member
+                                          who cannot read the project, or a
+                                          project outside the owner group's
+                                          tree, admin included) /
+                                          ServiceForbidden (viewer, developer)
+                                          (not ServiceConflict)
 
 The two sbom-ingest rows pin the NEW 409 surfaces this feature introduces
 (``POST /v1/projects/{id}/sbom-ingest``): the endpoint reuses
@@ -3084,3 +3093,95 @@ async def test_sca_approvals_on_a_cut_over_pair_hide_the_state_from_strangers(
     ).all()
     expected = [] if old_request is None else [(old_request.id, "pending")]
     assert [tuple(r) for r in pending] == expected
+
+
+# ---------------------------------------------------------------------------
+# service project links (stage 3, unit 3-05)
+# ---------------------------------------------------------------------------
+
+_LINK_STATES = ("other_org", "other_subtree", "archived", "already_linked")
+_LINK_ROLES = ("stranger", "outsider", "viewer", "developer", "admin", "admin_both")
+
+
+def _expected_link_error(state: str, role: str) -> tuple[str, str | None]:
+    """(exception name, conflict type) a caller gets; the conflict only for
+    the admin, after every visibility and grade check passed."""
+    if role in ("stranger", "outsider"):
+        return "ServiceNotFound", None
+    if state in ("other_org", "other_subtree"):
+        return "ServiceProjectNotFound", None
+    if role in ("viewer", "developer"):
+        return "ServiceForbidden", None
+    kind = {"archived": "archived", "already_linked": "already-linked"}[state]
+    return "ServiceConflict", kind
+
+
+@pytest.mark.parametrize("state", _LINK_STATES)
+@pytest.mark.parametrize("role", _LINK_ROLES)
+async def test_service_link_answers_visibility_then_grade_then_state(
+    db_session: AsyncSession, state: str, role: str
+) -> None:
+    from services import service_catalog as catalog
+
+    org = await make_organization(db_session)
+    owner = await make_team(db_session, organization=org)
+    child = await make_team(db_session, organization=org, parent=owner)
+    sibling = await make_team(db_session, organization=org)
+    other_org = await make_organization(db_session)
+    other_group = await make_team(db_session, organization=other_org)
+    project = {
+        "other_org": lambda: make_project(db_session, team=other_group),
+        "other_subtree": lambda: make_project(db_session, team=sibling),
+        "archived": lambda: make_project(db_session, team=child, archived=True),
+        "already_linked": lambda: make_project(db_session, team=child),
+    }[state]
+    target = await project()
+    memberships = {
+        "stranger": [(other_group, "group_admin")],
+        "outsider": [(sibling, "group_admin")],
+        "viewer": [(owner, "viewer")],
+        "developer": [(owner, "developer")],
+        "admin": [(owner, "group_admin")],
+        # Reads the sibling's project too, so only the tree check stops it.
+        "admin_both": [(owner, "group_admin"), (sibling, "viewer"), (other_group, "viewer")],
+    }[role]
+    user = await make_user(db_session)
+    for group, grade in memberships:
+        await make_membership(db_session, user=user, team=group, role=grade)
+    actor = await principal_loaded_from_db(db_session, user=user)
+    root = CurrentUser(
+        id=uuid.uuid4(), email="r@example.com", role="super_admin", is_superuser=True
+    )
+    view = await catalog.create_service(
+        db_session,
+        root,
+        owner_group_id=owner.id,
+        name=f"svc-{uuid.uuid4().hex[:8]}",
+        owner_team=None,
+        exposure="unknown",
+        environment="unknown",
+        data_classification="unknown",
+    )
+    # A refused write rolls the session back and expires these rows.
+    service_id, target_id = view.service.id, target.id
+    if state == "already_linked":
+        await catalog.link_project(db_session, root, service_id, target_id)
+
+    name, kind = _expected_link_error(state, role)
+    with pytest.raises(catalog.ServiceCatalogError) as caught:
+        await catalog.link_project(db_session, actor, service_id, target_id)
+    assert type(caught.value).__name__ == name, caught.value
+    if kind is not None:
+        assert caught.value.type_.endswith(f"service-project-{kind}")
+
+    # Nothing was written by the refused request.
+    from models.service import ServiceProject
+
+    links = (
+        await db_session.execute(
+            sa_select(ServiceProject.project_id).where(
+                ServiceProject.service_id == service_id
+            )
+        )
+    ).scalars().all()
+    assert list(links) == ([target_id] if state == "already_linked" else [])

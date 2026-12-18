@@ -83,6 +83,11 @@ env:
   # not supported cleanly: see the upgrade notes in the Helm guide.
   securityFindingStates: true
 
+  # SERVICES_ENABLED: the services API (deployable units that bundle a group's
+  # projects, with exposure and environment). Off by default; off means every
+  # /v1/services route answers 404. Not supported before 0.31.0.
+  services: false
+
   # ---- Anything the chart does not spell out ------------------------------
   #
   # Every other key in this file is named explicitly, which says clearly what

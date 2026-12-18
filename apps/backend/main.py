@@ -78,6 +78,7 @@ from api.v1.project_evidence import router as project_evidence_router
 from api.v1.security_check_projects import router as security_check_projects_router
 from api.v1.security_checks import router as security_checks_router
 from api.v1.security_findings import router as security_findings_router
+from api.v1.services import router as services_router
 from core.audit import install_audit_listeners
 from core.config import (
     api_key_hmac_secret,
@@ -472,6 +473,9 @@ app.include_router(security_check_projects_router)
 # Stage 2a findings of those checks. Off with SECURITY_FINDING_STATES_ENABLED,
 # when every route answers 404.
 app.include_router(security_findings_router)
+# Services (stage 3, unit 3-05). Off with SERVICES_ENABLED (the default),
+# when every route answers 404 like a path that is not there.
+app.include_router(services_router)
 # Their exceptions (unit 2a-11), off with the same flag.
 app.include_router(finding_exceptions_project_router)
 app.include_router(finding_exceptions_group_router)

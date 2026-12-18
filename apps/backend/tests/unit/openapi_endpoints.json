@@ -71,6 +71,10 @@
   "DELETE /v1/service-accounts/{service_account_id}": [
     "service_account_id"
   ],
+  "DELETE /v1/services/{service_id}/projects/{project_id}": [
+    "project_id",
+    "service_id"
+  ],
   "DELETE /v1/user-anonymisation/{request_id}": [
     "request_id"
   ],
@@ -748,6 +752,19 @@
   "GET /v1/service-accounts": [
     "team_id"
   ],
+  "GET /v1/services": [
+    "owner_group_id",
+    "page",
+    "page_size"
+  ],
+  "GET /v1/services/{service_id}": [
+    "service_id"
+  ],
+  "GET /v1/services/{service_id}/history": [
+    "page",
+    "page_size",
+    "service_id"
+  ],
   "GET /v1/transition-approvals": [],
   "GET /v1/user-anonymisation/awaiting-execution": [],
   "GET /v1/users/me/export": [],
@@ -795,6 +812,9 @@
   "PATCH /v1/projects/{project_id}/findings/{finding_id}/status": [
     "finding_id",
     "project_id"
+  ],
+  "PATCH /v1/services/{service_id}": [
+    "service_id"
   ],
   "PATCH /v1/vulnerability_findings/{finding_id}/assignment": [
     "finding_id"
@@ -945,6 +965,10 @@
   ],
   "POST /v1/scans:batch": [],
   "POST /v1/service-accounts": [],
+  "POST /v1/services": [],
+  "POST /v1/services/{service_id}/projects": [
+    "service_id"
+  ],
   "POST /v1/transition-approvals": [],
   "POST /v1/transition-approvals/{approval_id}/decision": [
     "approval_id"
