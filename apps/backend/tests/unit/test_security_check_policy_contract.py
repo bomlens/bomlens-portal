@@ -19,6 +19,7 @@ import ast
 import dataclasses
 import importlib.util
 import re
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 
@@ -152,43 +153,132 @@ def test_every_gate_but_sca_is_observe_only_on_commit_statuses() -> None:
 #: evaluation module here when it wires the resolver in.
 ALLOWED_IMPORTERS: frozenset[str] = frozenset()
 
+#: Modules allowed to reach the ``SecurityCheckPolicy`` model: the resolver,
+#: and the package that re-exports it. A gate path reading the table directly
+#: would bypass the fold. Unit 4-05a adds its writer here.
+ALLOWED_MODEL_IMPORTERS: frozenset[str] = frozenset(
+    {"services/security_check_policy.py", "models/__init__.py"}
+)
+
+RESOLVER = "services.security_check_policy"
+MODEL_MODULE = "models.security_check_policy"
+MODEL_NAME = "SecurityCheckPolicy"
+
 _SKIP_DIRS = {"tests", "alembic", ".venv", "venv", "node_modules", "__pycache__"}
 
 
-def _imports_resolver(tree: ast.AST) -> bool:
+def _package_of(rel: str) -> str:
+    """The package a module's relative imports resolve against."""
+    parts = rel.removesuffix(".py").split("/")
+    return ".".join(parts[:-1])
+
+
+def _referenced(tree: ast.AST, package: str) -> set[str]:
+    """Every dotted name an import (absolute or relative) or a string literal
+    (``importlib.import_module``, ``__import__``) in ``tree`` refers to."""
+    names: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            if any(a.name == "services.security_check_policy" for a in node.names):
-                return True
+            names.update(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
-            if node.module == "services.security_check_policy":
-                return True
-            if node.module == "services" and any(
-                a.name == "security_check_policy" for a in node.names
-            ):
-                return True
-    return False
+            if node.level:
+                base_parts = package.split(".") if package else []
+                base_parts = base_parts[: len(base_parts) - (node.level - 1)]
+                module = ".".join([*base_parts, *([node.module] if node.module else [])])
+            else:
+                module = node.module or ""
+            names.add(module)
+            names.update(f"{module}.{alias.name}" for alias in node.names)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if re.fullmatch(r"[A-Za-z_][\w.]*", node.value):
+                names.add(node.value)
+    return names
 
 
-def test_no_existing_path_imports_the_resolver() -> None:
-    importers: list[str] = []
+def _reaches(names: set[str], target: str) -> bool:
+    return any(n == target or n.startswith(target + ".") for n in names)
+
+
+def _imports_resolver(tree: ast.AST, package: str = "") -> bool:
+    return _reaches(_referenced(tree, package), RESOLVER)
+
+
+def _imports_model(tree: ast.AST, package: str = "") -> bool:
+    names = _referenced(tree, package)
+    return _reaches(names, MODEL_MODULE) or f"models.{MODEL_NAME}" in names
+
+
+def _scan(check: Callable[[ast.AST, str], bool]) -> tuple[int, list[str]]:
+    hits: list[str] = []
     scanned = 0
     for path in BACKEND.rglob("*.py"):
         rel = path.relative_to(BACKEND)
-        if rel.parts[0] in _SKIP_DIRS or any(p in _SKIP_DIRS for p in rel.parts):
+        if any(p in _SKIP_DIRS for p in rel.parts):
             continue
         scanned += 1
-        if _imports_resolver(ast.parse(path.read_text(encoding="utf-8"))):
-            importers.append(rel.as_posix())
+        posix = rel.as_posix()
+        if check(ast.parse(path.read_text(encoding="utf-8")), _package_of(posix)):
+            hits.append(posix)
+    return scanned, hits
+
+
+def test_no_existing_path_imports_the_resolver() -> None:
+    scanned, importers = _scan(_imports_resolver)
     assert scanned > 200, f"scanned only {scanned} modules; the walk is broken"
     assert set(importers) <= ALLOWED_IMPORTERS, importers
 
 
-def test_the_guard_sees_each_import_shape() -> None:
-    for source in (
-        "import services.security_check_policy",
-        "from services.security_check_policy import resolve_check_policy",
-        "from services import security_check_policy",
-    ):
-        assert _imports_resolver(ast.parse(source)), source
-    assert not _imports_resolver(ast.parse("from services import policy_strictness"))
+def test_only_the_resolver_reaches_the_model() -> None:
+    scanned, importers = _scan(_imports_model)
+    assert scanned > 200, f"scanned only {scanned} modules; the walk is broken"
+    assert set(importers) == ALLOWED_MODEL_IMPORTERS, importers
+
+
+@pytest.mark.parametrize(
+    ("source", "package"),
+    [
+        ("import services.security_check_policy", ""),
+        ("from services.security_check_policy import resolve_check_policy", ""),
+        ("from services import security_check_policy", ""),
+        ("from .security_check_policy import resolve_check_policy", "services"),
+        ("from . import security_check_policy", "services"),
+        ("from ..services import security_check_policy", "api"),
+        ("from ..security_check_policy import fold_check_policy", "services.sub"),
+        ("importlib.import_module('services.security_check_policy')", ""),
+        ("__import__('services.security_check_policy')", ""),
+    ],
+)
+def test_the_guard_sees_each_resolver_import_shape(source: str, package: str) -> None:
+    assert _imports_resolver(ast.parse(source), package), source
+
+
+@pytest.mark.parametrize(
+    ("source", "package"),
+    [
+        ("from models import SecurityCheckPolicy", ""),
+        ("from models.security_check_policy import SecurityCheckPolicy", ""),
+        ("import models.security_check_policy", ""),
+        ("from .security_check_policy import SecurityCheckPolicy", "models"),
+        ("from . import SecurityCheckPolicy", "models"),
+        ("from ..models import SecurityCheckPolicy", "services"),
+        ("importlib.import_module('models.security_check_policy')", ""),
+    ],
+)
+def test_the_guard_sees_each_model_import_shape(source: str, package: str) -> None:
+    assert _imports_model(ast.parse(source), package), source
+
+
+@pytest.mark.parametrize(
+    ("source", "package"),
+    [
+        ("from services import policy_strictness", ""),
+        ("from .policy_strictness import stricter", "services"),
+        ("from models import GatePolicy", ""),
+        ("x = 'services.security_check_policy is not imported here'", ""),
+        ("from .security_check_policy import x", "api"),
+    ],
+)
+def test_the_guard_ignores_other_imports(source: str, package: str) -> None:
+    tree = ast.parse(source)
+    assert not _imports_resolver(tree, package), source
+    assert not _imports_model(tree, package), source
