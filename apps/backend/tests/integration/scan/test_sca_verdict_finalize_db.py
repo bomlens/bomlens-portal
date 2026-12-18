@@ -268,6 +268,37 @@ def test_a_dry_run_counts_and_writes_nothing(world: World) -> None:
     assert state(world) == "upload_only"
 
 
+def test_a_finalize_counts_the_gate_reads_that_change_on_branch_scans(world: World) -> None:
+    """A person's fixed reads open on a scan that is not a default branch
+    scan once the pair is finalized; the preview says how many."""
+    scan = world.run("source", load(NPM), metadata=UPLOAD)
+    world.set_snapshot(scan, "minimist", status="fixed", analyzed_at=T1)
+    outcome = finalize(world, dry_run=True)
+    assert (outcome.gate_read_changes, outcome.gate_fixed_read_new) == (2, 2)
+    assert pair_row(world) is None
+
+
+def test_a_reverse_sync_reads_when_the_finalize_ran(world: World) -> None:
+    """The reverse sync dates the move from its summary audit row; a
+    finalize's row is one too."""
+    from datetime import UTC, datetime
+
+    from services.sca_verdict_reverse_sync import _cutover_started
+
+    world.run("source", load(NPM), metadata=UPLOAD)
+    assert finalize(world).outcome == "finalized"
+    with sync_session_scope() as s:
+        written = s.execute(
+            select(AuditLog.created_at).where(
+                AuditLog.target_table == "security_check_judgment_states",
+                AuditLog.target_id == f"{world.project.id}:sca",
+                AuditLog.diff["event"].astext == "pair_finalized",
+            )
+        ).scalar_one()
+        fallback = datetime(2000, 1, 1, tzinfo=UTC)
+        assert _cutover_started(s, world.project.id, "sca", fallback) == written
+
+
 def test_a_pending_pair_is_the_cutovers(world: World) -> None:
     report = load(NPM)
     world.run("source", report)
@@ -732,14 +763,50 @@ def test_zero_days_turns_the_beats_finalize_off(
 # ---------------------------------------------------------------------------
 
 
-def _converge() -> None:
+def _converge(states_enabled: bool = True) -> None:
     with sync_session_scope() as s:
         s.execute(
             sa.insert(ScaVerdictCutoverArming).values(
-                id=1, operator="test", pair_counts={"states_enabled": True}, converged_at=func.now()
+                id=1,
+                operator="test",
+                pair_counts={"states_enabled": states_enabled},
+                converged_at=func.now(),
             )
         )
         s.commit()
+
+
+@pytest.mark.usefixtures("no_arming")
+@pytest.mark.parametrize("case", ["flag_off", "armed_with_another_setting"])
+def test_a_new_pair_starts_on_the_scan_rows_unless_the_cutover_is_on_and_armed(
+    world: World, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """Security review of 2b-16b: convergence alone does not finalize a new
+    pair; the cutover must be on and armed with the finding workflow setting
+    in force, as the beat requires."""
+    if case == "flag_off":
+        monkeypatch.setenv("SCA_VERDICT_CUTOVER_ENABLED", "false")
+        _converge()
+    else:
+        monkeypatch.setenv("SCA_VERDICT_CUTOVER_ENABLED", "true")
+        _converge(states_enabled=False)
+    world.run("container", load(ROCKY), image="registry.example.com/team/app:1")
+    assert pair_row(world, "container") is None
+    assert state(world, "container") == "pending"
+
+
+@pytest.mark.usefixtures("no_arming")
+def test_a_reverse_sync_ends_convergence(world: World) -> None:
+    from services.sca_verdict_reverse_sync import reverse_pair
+
+    world.run("source", load(NPM), metadata=UPLOAD)
+    assert finalize(world).outcome == "finalized"
+    _converge()
+    with sync_session_scope() as s:
+        assert reverse_pair(s, world.project.id, "sca").outcome == "reversed"
+    with sync_session_scope() as s:
+        assert s.execute(select(ScaVerdictCutoverArming.converged_at)).scalar_one() is None
+        assert cutover.converged(s) is False
 
 
 @pytest.mark.usefixtures("no_arming")

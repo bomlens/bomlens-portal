@@ -699,7 +699,8 @@ class ScaVerdictCutoverArming(Base):
     #: When a pass of the cutover beat or script first found every pair cut
     #: over or finalized (stage 2b-16b, migration 0116). From then on a pair
     #: with nothing on the scan rows starts finalized
-    #: (:mod:`services.sca_verdict_new_pair`). A later full preview keeps it.
+    #: (:mod:`services.sca_verdict_new_pair`). A later full preview keeps
+    #: it; a reverse sync clears it.
     converged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (CheckConstraint("id = 1", name="ck_sca_verdict_cutover_arming_single_row"),)

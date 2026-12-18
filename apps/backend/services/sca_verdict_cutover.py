@@ -2127,6 +2127,11 @@ def finalize_pair(
             .returning(J.sca_verdict_cutover_at)
         ).scalar_one()
         in_time()
+        # What the build gate reads differently on scans that are not
+        # baseline scans (a person's fixed reads open there), as a cutover
+        # counts it, so --finalize --dry-run shows it too.
+        _gate_reads(session, project_id, check_type, outcome)
+        in_time()
         if security_finding_states_enabled():
             before = len(audit.rows)
             ingest.apply_exceptions(session, project_id, check_type, audit, cause=AUDIT_REASON)
@@ -2481,7 +2486,8 @@ def converged(session: Session) -> bool:
 
 def mark_converged(session: Session) -> bool:
     """Record that the installation converged, when it is armed (the marker
-    row exists) and no pair is left (:func:`remaining`); kept from then on.
+    row exists) and no pair is left (:func:`remaining`); kept until a reverse
+    sync moves a pair back (:mod:`services.sca_verdict_reverse_sync`).
     Returns whether it is converged now. The caller commits."""
     from models import ScaVerdictCutoverArming
 

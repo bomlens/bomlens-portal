@@ -390,7 +390,7 @@ A project and check that stays where it is shows why in
 | `stale_baseline_scan` | The latest scan is not a default branch scan, and the latest default branch scan finished more than `SECURITY_CHECK_TARGET_RETIRE_DAYS` (90 by default) ago. | Check the default branch and scan it again. |
 | `upload_only` | The check has only scans of uploaded source archives, which never count as default branch scans. | A scan of the repository from git. Until then the verdicts stay on the scans. |
 | `no_unit_target` | No default branch scan says what it scanned: an SBOM without a subject, or an image scan without a readable image reference. | The next upload or scan that has one. Earlier SBOM scans are not filled in. |
-| `units_held` | In every image or SBOM subject of the check, the latest default branch scan dropped too many findings at once, compared with the default branch scan just before it. | The next default branch scan that is not such a drop. |
+| `units_held` | In every image or SBOM subject of the check, the latest default branch scan dropped too many findings at once, compared with what the default branch scans before it reported within `SECURITY_CHECK_TARGET_RETIRE_DAYS`. | The next default branch scan that is not such a drop. |
 
 The admin status (`default_branch_needed`, with each pair's `state`) and the
 project page list `no_baseline_scan` and `stale_baseline_scan` as needing a
@@ -460,7 +460,10 @@ What finalizing does not do:
   branch scans, so a finding that had no status keeps none, the same as a
   finding only a pull request scan reported. The vulnerability list, the
   finding drawer, the CSV export and the build gate show the person's
-  verdict, or `new` where nobody decided.
+  verdict, or `new` where nobody decided. As after a move, a person's
+  `fixed` reads as open on scans that are not default branch scans, such as
+  pull request scans; the preview counts them (`gate_read_changes`,
+  `gate_fixed_read_new`).
 - **No deadline.** No remediation deadline starts, so these findings are not
   in the overdue counts or the deadline alerts, and the drawer shows no
   deadline. The vulnerability list of a scan that is not a default branch
@@ -496,9 +499,12 @@ resolution. `0` turns this off. The beat does not run while
 `--finalize` yourself on such an installation.
 
 Once a run finds every project and check moved or finalized, it records
-that the installation has converged. From then on a project and check with
-nothing on its scan findings yet, such as a new project's first scan, starts
-finalized (`new_pair`) and its first default branch scan is judged at once.
+that the installation has converged. From then on, while
+`SCA_VERDICT_CUTOVER_ENABLED` is on and the beat is armed with the current
+`SECURITY_FINDING_STATES_ENABLED` value, a project and check with nothing on
+its scan findings yet, such as a new project's first scan, starts finalized
+(`new_pair`) and its first default branch scan is judged at once. A reverse
+sync of any project and check clears the record.
 
 A run, `--finalize` and the beat also move the decided two-person requests
 that still name a scan finding to the finding it links to, with their

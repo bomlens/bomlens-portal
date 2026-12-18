@@ -37,7 +37,7 @@ import copy
 import json
 import uuid
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -821,15 +821,61 @@ def test_an_empty_current_scan_holds_its_unit_while_another_proceeds(
     assert diff["first_resolution_units"] == 1
 
 
-def test_a_unit_that_fixed_everything_scans_ago_is_not_held(world: World) -> None:
-    """Stage 2b-16b: the drop is measured against the unit's baseline scan
-    just before its current one, as live judgment measures it. Counted over
-    every earlier scan, a project that fixed every finding was held as an
-    empty scan at every attempt, for ever."""
+def _age_scan(world: World, scan_id: uuid.UUID, days: int) -> None:
+    """Move a scan, its run and its findings ``days`` into the past."""
+    by = timedelta(days=days)
+    world.s.execute(
+        sa.update(VF)
+        .where(VF.scan_id == scan_id)
+        .values(
+            created_at=VF.created_at - by,
+            first_detected_at=func.coalesce(VF.first_detected_at, VF.created_at) - by,
+        )
+    )
+    world.s.execute(
+        sa.update(Scan)
+        .where(Scan.id == scan_id)
+        .values(created_at=Scan.created_at - by, completed_at=Scan.completed_at - by)
+    )
+    world.s.execute(
+        sa.update(SecurityCheckRun)
+        .where(SecurityCheckRun.scan_id == scan_id)
+        .values(
+            received_at=SecurityCheckRun.received_at - by,
+            executed_at=SecurityCheckRun.executed_at - by,
+        )
+    )
+    world.s.commit()
+
+
+def test_two_empty_scans_after_a_full_one_within_the_window_are_held(world: World) -> None:
+    """Stage 2b-16b security review: what the unit showed before is every
+    baseline scan before the current one within
+    ``SECURITY_CHECK_TARGET_RETIRE_DAYS``, so a second empty scan does not
+    hide the sudden drop of the first one."""
     report = load(ALPINE)
     world.run("container", report, image=f"{APP}:1.0")
+    world.run("container", emptied(report), image=f"{APP}:1.1")
+    world.run("container", emptied(report), image=f"{APP}:1.2")
+    outcome = cut(world, "container")
+    (unit_result,) = outcome.first_resolution.by_unit
+    assert (unit_result.shows, unit_result.shown_before, unit_result.dropped) == (0, 10, 10)
+    assert unit_result.held == "empty_scan"
+    assert (outcome.outcome, outcome.reason) == ("skipped", "units_held")
+    every = [row for rows in findings(world, "container").values() for row in rows]
+    assert statuses(every) == {None}
+
+
+def test_a_unit_that_fixed_everything_before_the_window_is_not_held(world: World) -> None:
+    """Counted over every earlier scan, a project that fixed every finding
+    was held as an empty scan at every attempt, for ever. Its last scan with
+    findings older than the window no longer counts."""
+    report = load(ALPINE)
+    full = world.run("container", report, image=f"{APP}:1.0")
     fixed_at = world.run("container", emptied(report), image=f"{APP}:1.1")
     current = world.run("container", emptied(report), image=f"{APP}:1.2")
+    _age_scan(world, full, 100)
+    _age_scan(world, fixed_at, 95)
 
     outcome = cut(world, "container")
 
@@ -844,6 +890,33 @@ def test_a_unit_that_fixed_everything_scans_ago_is_not_held(world: World) -> Non
     assert {r.resolved_at for r in every} == {run_of(fixed_at).received_at}
     (unit,) = units(world)
     assert unit.current_run_id == run_of(current).id
+
+
+def test_a_drop_followed_by_a_repeat_within_the_window_is_held(world: World) -> None:
+    report = load(NPM)
+    world.run("source", report)
+    world.run("source", without(report, "axios"))
+    world.run("source", without(report, "axios"))
+    outcome = cut(world)
+    (unit_result,) = outcome.first_resolution.by_unit
+    assert (unit_result.shown_before, unit_result.dropped, unit_result.held) == (34, 25, "drop")
+    assert (outcome.outcome, outcome.reason) == ("skipped", "units_held")
+
+
+def test_a_drop_before_the_window_is_not_held(world: World) -> None:
+    report = load(NPM)
+    full = world.run("source", report)
+    middle = world.run("source", without(report, "axios"))
+    world.run("source", without(report, "axios"))
+    _age_scan(world, full, 100)
+    _age_scan(world, middle, 1)
+    outcome = cut(world)
+    (unit_result,) = outcome.first_resolution.by_unit
+    assert (unit_result.shown_before, unit_result.dropped, unit_result.held) == (9, 0, None)
+    assert outcome.outcome == "cut_over"
+    assert {(r.status, r.resolution_context) for r in findings(world)["axios"]} == {
+        ("fixed", "initial_calc")
+    }
 
 
 def test_the_scan_just_after_a_unit_fixed_everything_is_still_held(world: World) -> None:

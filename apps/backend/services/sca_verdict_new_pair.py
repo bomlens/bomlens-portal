@@ -10,8 +10,11 @@ pairs that exist; a pair that appears later (a new project, a first
 container scan of an old one) would otherwise start on the scan rows and
 need the old path again.
 
-The rule: once a pass has found every pair cut over or finalized
-(``sca_verdict_cutover_arming.converged_at``), a pair whose scans hold no
+The rule: while the cutover is on (``SCA_VERDICT_CUTOVER_ENABLED``), the
+installation is armed with the ``SECURITY_FINDING_STATES_ENABLED`` value in
+force, and a pass has found every pair cut over or finalized
+(``sca_verdict_cutover_arming.converged_at``, which a reverse sync clears),
+a pair whose scans hold no
 snapshot row yet starts finalized, ``sca_verdict_finalized_reason =
 'new_pair'``, at the first save of one of its scans
 (:meth:`services.vulnerability_matching.FindingReconciler._pair_cut_over`),
@@ -42,6 +45,7 @@ from sqlalchemy import exists, func, insert, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
+from core.config import sca_verdict_cutover_enabled, security_finding_states_enabled
 from models import (
     AuditLog,
     Project,
@@ -67,12 +71,18 @@ def start_finalized(session: Session, project_id: uuid.UUID, check_type: str) ->
     row of the pair in this transaction. Returns whether the pair is now
     finalized (False: the rule does not hold, or the pair was cut over or
     finalized already, which the caller reads itself)."""
-    if check_type not in PACKAGE_CHECK_TYPES:
+    if check_type not in PACKAGE_CHECK_TYPES or not sca_verdict_cutover_enabled():
         return False
-    converged = session.execute(
-        select(ScaVerdictCutoverArming.converged_at).where(ScaVerdictCutoverArming.id == 1)
-    ).scalar()
-    if converged is None:
+    marker = session.execute(
+        select(ScaVerdictCutoverArming.converged_at, ScaVerdictCutoverArming.pair_counts).where(
+            ScaVerdictCutoverArming.id == 1
+        )
+    ).one_or_none()
+    if marker is None or marker[0] is None:
+        return False
+    # Armed with the finding workflow setting in force now, as the beat
+    # requires (services.sca_verdict_cutover_arming.is_armed).
+    if (marker[1] or {}).get("states_enabled") is not security_finding_states_enabled():
         return False
     holds_rows = session.execute(
         select(

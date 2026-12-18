@@ -54,12 +54,13 @@ A resolution time is never earlier than the row's first detection.
 
 A sudden drop holds the unit (security review of 2b-10c, S1), with the
 thresholds live judgment uses (``SECURITY_CHECK_DROP_HOLD_MIN`` and
-``_RATIO``, plan D2-11), measured as live judgment measures it, against the
-unit's baseline scan just before its current one (stage 2b-16b; counted over
-every earlier scan, a project that fixed everything long ago was held for
-ever): when the current scan links no row while that scan linked some, or
-when the rows of that scan no current scan shows reach both thresholds
-against the rows it showed. A held unit is left alone: its run is not marked, it gets no unit row
+``_RATIO``, plan D2-11), measured against what the unit's baseline scans
+before its current one showed within ``SECURITY_CHECK_TARGET_RETIRE_DAYS``
+of it (stage 2b-16b; counted over every earlier scan, a project that fixed
+everything long ago was held for ever): when the current scan links no row
+while those scans linked some, or when the rows they showed that no current
+scan shows reach both thresholds against the rows they showed. A held unit
+is left alone: its run is not marked, it gets no unit row
 and no target, and no row it shows or showed is opened or resolved through it
 (a row another unit's current scan shows still opens through that unit). The
 other units proceed. The summary names the held units; the next baseline scan
@@ -90,7 +91,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Final, Literal
 
 from sqlalchemy import Integer, String, cast, column, exists, func, select, update
@@ -99,7 +100,11 @@ from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
-from core.config import security_check_drop_hold_min, security_check_drop_hold_ratio
+from core.config import (
+    security_check_drop_hold_min,
+    security_check_drop_hold_ratio,
+    security_check_target_retire_days,
+)
 from models import Project, Scan, SecurityCheckRun, SecurityFinding, VulnerabilityFinding
 from models.security_finding_vocab import (
     AUTO_RESOLVABLE_STATUSES,
@@ -161,8 +166,9 @@ class UnitResult:
     scan_id: uuid.UUID
     #: Rows the unit's current scan links.
     shows: int
-    #: Rows the unit's baseline scan just before the current one linked
-    #: (stage 2b-16b: not every earlier scan's, see :func:`unit_hold`).
+    #: Rows the unit's baseline scans before the current one linked within
+    #: ``SECURITY_CHECK_TARGET_RETIRE_DAYS`` of it (stage 2b-16b, see
+    #: :func:`unit_hold`).
     shown_before: int
     #: Rows some baseline scan of the unit showed that no current scan
     #: shows: what it would resolve.
@@ -385,11 +391,11 @@ def unit_hold(
 ) -> HoldReason | None:
     """Whether a unit's first resolution is held (module docstring, S1).
 
-    ``shown_before`` is what the unit's baseline scan just before its
-    current one showed and ``would_resolve`` the part of it no current scan
-    shows, as live judgment compares a run with the previous one: a unit
-    whose findings were all fixed some scans ago is not a sudden drop now
-    (stage 2b-16b)."""
+    ``shown_before`` is what the unit's baseline scans before its current
+    one showed within ``SECURITY_CHECK_TARGET_RETIRE_DAYS`` of it and
+    ``would_resolve`` the part of it no current scan shows: a unit whose
+    findings were all fixed longer ago than that is not a sudden drop now,
+    and two empty scans in a row do not hide one (stage 2b-16b)."""
     if shows == 0 and shown_before > 0:
         return "empty_scan"
     if judgment._drop_triggered(would_resolve, shown_before, thresholds):
@@ -579,6 +585,7 @@ def resolve_first(
     thresholds = judgment.DropHoldThresholds(
         min_count=security_check_drop_hold_min(), ratio=security_check_drop_hold_ratio()
     )
+    retire = timedelta(days=security_check_target_retire_days())
     held: set[str] = set()
     for target, unit in units.items():
         would_resolve = 0
@@ -589,14 +596,19 @@ def resolve_first(
                 and finding_id not in every_shown
             ):
                 would_resolve += 1
-        # The drop is the one live judgment would see: from the unit's
-        # baseline scan just before its current one (stage 2b-16b). Counted
-        # over every earlier scan, a unit whose findings were all fixed long
-        # ago would be held as a sudden drop at every attempt, for ever.
-        previous = (
-            _observed(session, unit.scans[unit.position - 1].scan_id)
-            if unit.position > 0
-            else frozenset()
+        # What the unit showed before: every finding its baseline scans
+        # ordered before the current one linked, within
+        # SECURITY_CHECK_TARGET_RETIRE_DAYS of the current scan (stage 2b-16b,
+        # security review). Unbounded, a unit that fixed everything long ago
+        # was held for ever; only the previous scan, a large scan followed
+        # by two empty ones would resolve everything at the cutover.
+        window_start = unit.current.received_at - retire
+        previous: frozenset[uuid.UUID] = frozenset().union(
+            *(
+                _observed(session, scan.scan_id)
+                for scan in unit.scans[: unit.position]
+                if scan.received_at >= window_start
+            )
         )
         dropped = len(previous - every_shown)
         result = UnitResult(
