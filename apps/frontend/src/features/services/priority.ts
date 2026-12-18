@@ -6,8 +6,10 @@
  * The findings API orders one project's list by the stored priority and adds
  * each item's tier for every visible service (`service_priorities`). The
  * service screen merges its projects' lists and orders them by the tier for
- * this service: tier, then known exploitation, then severity, then the order
- * the server gave (which carries the EPSS order).
+ * this service: tier, then known exploitation, then severity, then each
+ * item's position in its project's list. Inside one project that position
+ * carries the server's EPSS order; between projects it does not compare EPSS
+ * scores, which the list does not send.
  */
 import type { SecurityFindingItem } from "@/features/projects/devsecops/findingsApi";
 
@@ -41,7 +43,8 @@ export interface ProjectFindings {
   partial: boolean;
 }
 
-const SEVERITY_ORDER = ["critical", "high", "medium", "low", "info", "unknown"];
+/** Mirrors `PRIORITY_SEVERITY_ORDER`: unknown ranks above medium. */
+export const SEVERITY_ORDER = ["critical", "high", "unknown", "medium", "low", "info"];
 
 function tierRank(tier: PriorityTier): number {
   return PRIORITY_TIERS.indexOf(tier);
@@ -91,11 +94,17 @@ export async function collectServiceFindings(
     }
     cursor = result.next_cursor;
     if (cursor === null || lastStored === null) return { findings, partial: false };
-    // Nothing further down can have a tier more urgent than `lastStored`.
+    // Nothing further down can have a tier more urgent than `lastStored`. An
+    // item counts only if no unread one can outrank it: it is more urgent
+    // than that bound, or it sits at the bound and the server already ordered
+    // it there. An item lowered to the bound from a more urgent stored tier
+    // can still be outranked within the tier.
     const bound = tierRank(lastStored);
-    if (findings.filter((f) => tierRank(f.tier) <= bound).length >= limit) {
-      return { findings, partial: false };
-    }
+    const settled = findings.filter((f) => {
+      const rank = tierRank(f.tier);
+      return rank < bound || (rank === bound && f.item.priority_tier === lastStored);
+    });
+    if (settled.length >= limit) return { findings, partial: false };
   }
   return { findings, partial: true };
 }

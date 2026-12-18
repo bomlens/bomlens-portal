@@ -28,7 +28,7 @@ import { ChecksMatrix } from "./ChecksMatrix";
 import { serviceErrorMessage, serviceErrorToken } from "./errors";
 import { History } from "./History";
 import { LinkProjectDialog } from "./LinkProjectDialog";
-import { canManageService } from "./permissions";
+import { canManageService, directRole } from "./permissions";
 import { ServiceFormDialog } from "./ServiceFormDialog";
 import { TopFindings } from "./TopFindings";
 
@@ -97,19 +97,19 @@ function Detail({ service }: { service: ServiceDetail }) {
   const { t } = useTranslation("services");
   const user = useAuthStore((s) => s.user);
   const cascade = useDeploymentFeatures().group_cascade === true;
-  const isDirectAdmin = canManageService(user, service.owner_group_id, []);
-  // Only a Team Admin somewhere else needs the parents looked up.
+  // Parents matter only for a Team Admin elsewhere with no role on the owner.
   const ancestors = useOwnerAncestors(
     service.owner_group_id,
-    cascade && !isDirectAdmin && !!user?.teams?.some((team) => team.role === "group_admin"),
+    cascade &&
+      !!user &&
+      !directRole(user, service.owner_group_id) &&
+      !!user.teams?.some((team) => team.role === "group_admin"),
   );
-  const canManage =
-    isDirectAdmin ||
-    canManageService(
-      user,
-      service.owner_group_id,
-      cascade ? (ancestors.data?.ancestors ?? []).map((a) => a.id) : [],
-    );
+  const canManage = canManageService(
+    user,
+    service.owner_group_id,
+    cascade ? (ancestors.data?.ancestors ?? []).map((a) => a.id) : [],
+  );
   const [editing, setEditing] = useState(false);
   const [linking, setLinking] = useState(false);
   const [unlinking, setUnlinking] = useState<LinkedProject | null>(null);

@@ -54,6 +54,21 @@ describe("collectServiceFindings", () => {
     expect(topFindings([result], 1).map((f) => f.item.id)).toEqual(["c"]);
   });
 
+  it("does not count an item lowered to the bound as settled", async () => {
+    // "a" was stored urgent and is high here: an unread stored-high item can
+    // still be more severe than it within the high tier.
+    const fetch = pages(
+      [item("a", "urgent", "high", { severity: "low" }), item("b", "high", "low")],
+      [item("c", "high", "high", { severity: "critical" })],
+    );
+    const result = await collectServiceFindings(PROJECT, SERVICE, fetch, {
+      limit: 1,
+      maxPages: 5,
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(topFindings([result], 1).map((f) => f.item.id)).toEqual(["c"]);
+  });
+
   it("stops once nothing further down can be more urgent", async () => {
     const fetch = pages([item("a", "urgent", "urgent")], [item("b", "low", "low")]);
     await collectServiceFindings(PROJECT, SERVICE, fetch, { limit: 1, maxPages: 5 });
@@ -81,6 +96,24 @@ describe("collectServiceFindings", () => {
 });
 
 describe("topFindings", () => {
+  it("ranks an unknown severity below high and above medium", async () => {
+    const result = await collectServiceFindings(
+      PROJECT,
+      SERVICE,
+      pages([
+        item("medium", "high", "high", { severity: "medium" }),
+        item("unknown", "high", "high", { severity: "unknown" }),
+        item("high", "high", "high"),
+      ]),
+      { limit: 10, maxPages: 1 },
+    );
+    expect(topFindings([result], 10).map((f) => f.item.id)).toEqual([
+      "high",
+      "unknown",
+      "medium",
+    ]);
+  });
+
   it("orders by the service tier, then known exploitation, then severity", async () => {
     const result = await collectServiceFindings(
       PROJECT,
