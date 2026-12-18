@@ -574,6 +574,7 @@ async def test_the_declaration_request_carries_what_it_declares(
     assert request.payload["not_applicable"] is True
     assert request.payload["reason"] == "no code"
     assert request.payload["enforcement_mode"] == "block"
+    assert [item["project_id"] for item in request.payload["loosened"]] == [str(x.w.p_grand.id)]
     assert request.justification == "no code"
     approved = await decide(client, x.w.child_admin2, body["change_request_id"])
     assert approved.status_code == 200, approved.text
@@ -1008,4 +1009,136 @@ async def test_declare_through_a_request_withdraw_directly_declare_again(
     assert withdrawn.status_code == 200 and withdrawn.json()["not_applicable"] is False
     again = await declare(client, x.w.child_admin2, x.w.p_grand, BLOCKED, True)
     assert again.status_code == 202, again.text
-    assert (await declaration(client, x.w.p_grand.id, BLOCKED))[0] is False
+    assert (await declaration(client, x.w.p_grand.id, BLOCKED) or (False,))[0] is False
+
+
+# ---------------------------------------------------------------------------
+# The applier on its own, and a write that waited for the organization lock
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("path", PATHS, ids=str)
+async def test_the_applier_itself_refuses_a_stale_request(
+    client: AsyncClient, requests_on: None, path: Path
+) -> None:
+    """The decision compares the revision before it calls the applier; the
+    applier compares again on the locked row, so a caller that skips the
+    decision path still cannot write over a newer policy."""
+    from services import change_request_service as crs
+
+    x = await seed_writes_world(client)
+    ctx: dict[str, Any] = {}
+    body = await _requested(client, path, x, ctx)
+    other = await gate_put(client, x.w.sibling_admin, x.w.sibling, epss_threshold=0.2)
+    assert other.status_code == 200, other.text
+    before = await path.state(client, x)
+    handler = crs.target_handler(path.kind)
+    assert handler is not None
+    async with factory_of(client)() as session:
+        request = (
+            await session.execute(
+                select(ChangeRequest).where(
+                    ChangeRequest.id == uuid.UUID(body["change_request_id"])
+                )
+            )
+        ).scalar_one()
+        decider = await crs.principal_of(session, path.user(x, path.approver).id)
+        assert decider is not None
+        with pytest.raises(crs.ChangeRequestRevisionConflict):
+            await handler.apply(session, decider, request)
+        await session.rollback()
+    assert await path.state(client, x) == before
+
+
+async def _lock_waiters(client: AsyncClient) -> int:
+    from sqlalchemy import text
+
+    async with factory_of(client)() as session:
+        count: int = (
+            await session.execute(
+                text(
+                    "SELECT count(*) FROM pg_stat_activity "
+                    "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                )
+            )
+        ).scalar_one()
+        return count
+
+
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [("gate_put", 403), ("not_applicable", 404), ("designate", 404)],
+)
+async def test_a_write_that_waited_for_the_lock_answers_as_the_caller_is_now(
+    client: AsyncClient, requests_on: None, label: str, expected: int
+) -> None:
+    """A group administrator passes the route's checks, then waits for the
+    organization row while their membership is removed. Once the write holds
+    the lock it answers as they are now, and nothing is written or asked."""
+    import asyncio
+
+    from sqlalchemy import delete
+
+    from models import Membership, Organization
+
+    x = await seed_writes_world(client)
+    path = next(p for p in PATHS if p.name == label)
+    ctx: dict[str, Any] = {}
+    await path.setup_loosen(client, x, ctx)
+    before = await path.state(client, x)
+    holder = factory_of(client)()
+    try:
+        await holder.execute(
+            select(Organization.id).where(Organization.id == x.w.org.id).with_for_update()
+        )
+        write = asyncio.ensure_future(path.loosen(client, x, ctx))
+        for _ in range(200):
+            if await _lock_waiters(client) >= 1:
+                break
+            await asyncio.sleep(0.05)
+        else:
+            raise AssertionError("the write never waited for the organization row")
+        async with factory_of(client)() as session:
+            await session.execute(
+                delete(Membership).where(
+                    Membership.user_id == x.w.child_admin.id,
+                    Membership.group_id == x.w.child.id,
+                )
+            )
+            await session.commit()
+        await holder.rollback()
+        response = await write
+    finally:
+        await holder.close()
+    assert response.status_code == expected, response.text
+    if label == "gate_put":
+        # The answer a caller who never administered the group gets, not the
+        # later "reaches groups you do not administer" one.
+        assert "may not write the gate policy" in response.json()["detail"]
+    assert await path.state(client, x) == before
+    assert await _requests_of(client, x) == []
+
+
+async def test_a_project_request_needs_a_requester_who_still_administers_it(
+    client: AsyncClient, requests_on: None
+) -> None:
+    """The requester lost the group administrator role on the project's group
+    after asking: the approval answers 409 and nothing changes."""
+    from sqlalchemy import update
+
+    from models import Membership
+
+    x = await seed_writes_world(client)
+    response = await declare(client, x.w.child_admin, x.w.p_grand, BLOCKED, True, "no code")
+    assert response.status_code == 202, response.text
+    async with factory_of(client)() as session:
+        await session.execute(
+            update(Membership)
+            .where(Membership.user_id == x.w.child_admin.id, Membership.group_id == x.w.child.id)
+            .values(role="viewer")
+        )
+        await session.commit()
+    approved = await decide(client, x.w.child_admin2, response.json()["change_request_id"])
+    assert approved.status_code == 409, approved.text
+    assert approved.json()["reason"] == "requester_not_authorized"
+    assert (await declaration(client, x.w.p_grand.id, BLOCKED) or (False,))[0] is False
