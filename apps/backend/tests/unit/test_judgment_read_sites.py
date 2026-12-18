@@ -1778,7 +1778,11 @@ def priority_uses(source: str) -> list[str]:
             if module.startswith(PRIORITY_MODULE):
                 found.append(module)
             elif module == "services":
-                found += [f"services.{a.name}" for a in node.names if a.name == "finding_priority"]
+                found += [
+                    f"services.{a.name}"
+                    for a in node.names
+                    if a.name.startswith("finding_priority")
+                ]
             found += [a.name for a in node.names if a.name.startswith("PRIORITY_")]
         elif isinstance(node, ast.Attribute):
             if node.attr.startswith("PRIORITY_") or node.attr in PRIORITY_COLUMNS:
@@ -1818,6 +1822,7 @@ def test_the_gate_path_does_not_use_a_finding_priority() -> None:
         "x = row['priority_model']\n",
         "x = F.priority_computed_at\n",
         "from services.finding_priority_store import recompute_pair\n",
+        "from services import finding_priority_store\n",
         "import importlib\nm = importlib.import_module('services.finding_priority')\n",
     ],
 )
