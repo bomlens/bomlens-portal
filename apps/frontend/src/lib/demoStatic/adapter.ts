@@ -55,6 +55,8 @@ import {
 import { shiftDates, shiftSince } from "@/lib/demoStatic/timeShift";
 import {
   answerDemoServices,
+  demoOwnerGroupIds,
+  demoServicesStorageKey,
   type DemoProject,
 } from "@/lib/demoStatic/services";
 import {
@@ -471,6 +473,7 @@ export function createStaticDemoAdapter(
         return (full?.body as { items?: DemoProject[] } | undefined)?.items ?? [];
       },
       storage,
+      storageKey: demoServicesStorageKey(role),
       now,
     });
     return {
@@ -537,7 +540,9 @@ export function createStaticDemoAdapter(
       return shifted(path === "/v1/about" ? withServices(stored) : stored);
     }
     // Names for the history of a demo service, when the capture has none.
-    if (/^\/v1\/groups\/[^/]+\/members$/.test(path)) {
+    // Any other group's missing members are still reported.
+    const members = /^\/v1\/groups\/([^/]+)\/members$/.exec(path);
+    if (members && demoOwnerGroupIds(storage, demoServicesStorageKey(role)).has(members[1])) {
       return { status: 200, headers: JSON_HEADERS, body: { direct: [], inherited: [] } };
     }
     reportMissing(key);

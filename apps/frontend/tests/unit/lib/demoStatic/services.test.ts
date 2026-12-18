@@ -75,6 +75,23 @@ describe("static demo services", () => {
     expect((await call("GET", "/v1/services/nope")).status).toBe(404);
   });
 
+  it("changes only the fields the screen edits", async () => {
+    const example = ((await call("GET", "/v1/services")).body as Body).items[0];
+    await call("PATCH", `/v1/services/${example.id}`, {
+      owner_team: "Payments",
+      id: "other",
+      owner_group_id: "g2",
+      projects: [],
+    });
+    const detail = (await call("GET", `/v1/services/${example.id}`)).body as Body;
+    expect([detail.id, detail.owner_group_id, detail.owner_team]).toEqual([
+      example.id,
+      "g1",
+      "Payments",
+    ]);
+    expect(detail.projects).toHaveLength(2);
+  });
+
   it("only reads for the developer role", async () => {
     context.actor = { id: "u2", isSuperuser: false, teams: [] };
     const example = ((await call("GET", "/v1/services")).body as Body).items[0];

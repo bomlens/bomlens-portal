@@ -64,7 +64,30 @@ export interface DemoServicesContext {
   actor: DemoActor;
   projects: () => Promise<DemoProject[]>;
   storage: Storage | null;
+  /** Each demo role keeps its own services; see `demoServicesStorageKey`. */
+  storageKey?: string;
   now: () => number;
+}
+
+/**
+ * A role keeps its own copy, as each is seeded from the projects that role
+ * can see: a shared copy would show one role another role's projects.
+ */
+export function demoServicesStorageKey(role: string): string {
+  return `${DEMO_SERVICES_STORAGE_KEY}-${role}`;
+}
+
+/** The owner groups of the services kept under `storageKey`. */
+export function demoOwnerGroupIds(
+  storage: Storage | null,
+  storageKey: string,
+): Set<string> {
+  try {
+    const services = JSON.parse(storage?.getItem(storageKey) ?? "[]") as StoredService[];
+    return new Set(services.map((s) => s.owner_group_id));
+  } catch {
+    return new Set();
+  }
 }
 
 /** The id of the example service; the demo walk opens it. */
@@ -141,7 +164,7 @@ async function seed(context: DemoServicesContext): Promise<StoredService[]> {
 }
 
 async function load(context: DemoServicesContext): Promise<StoredService[]> {
-  const raw = context.storage?.getItem(DEMO_SERVICES_STORAGE_KEY);
+  const raw = context.storage?.getItem(context.storageKey ?? DEMO_SERVICES_STORAGE_KEY);
   if (raw) {
     try {
       return JSON.parse(raw) as StoredService[];
@@ -156,7 +179,10 @@ async function load(context: DemoServicesContext): Promise<StoredService[]> {
 
 function save(context: DemoServicesContext, services: StoredService[]): void {
   try {
-    context.storage?.setItem(DEMO_SERVICES_STORAGE_KEY, JSON.stringify(services));
+    context.storage?.setItem(
+      context.storageKey ?? DEMO_SERVICES_STORAGE_KEY,
+      JSON.stringify(services),
+    );
   } catch {
     // Without storage the changes last until the page reloads.
   }
@@ -294,7 +320,12 @@ export async function answerDemoServices(
       return problem(409, "Conflict", "service-name-taken");
     }
     const before = { exposure: service.exposure, environment: service.environment };
-    Object.assign(service, body, { name, updated_at: stamp });
+    // Only what the screen edits; anything else in the body is ignored.
+    const editable = ["owner_team", "exposure", "environment", "data_classification"] as const;
+    for (const field of editable) {
+      if (body[field] !== undefined) Object.assign(service, { [field]: body[field] });
+    }
+    Object.assign(service, { name, updated_at: stamp });
     const exposureChanged = before.exposure !== service.exposure;
     const environmentChanged = before.environment !== service.environment;
     if (exposureChanged || environmentChanged) {
