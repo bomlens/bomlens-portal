@@ -30,9 +30,10 @@ number of linked projects you can see.
 
 ## Creating and changing a service {#manage}
 
-A Team Admin of the owner group (with the group cascade on, also of a group
-above it) and super admins see **New service**, **Edit**, **Link project** and
-**Unlink**. Everyone else reads the same pages without them.
+A Team Admin of the owner group and super admins see **New service**, **Edit**, **Link project** and
+**Unlink**. Everyone else reads the same pages without them. With the group
+cascade on, a Team Admin of a group above the owner group counts too: the
+nearest group on the way up where you are a direct member decides your role.
 
 1. Choose **New service**, pick the owner group, and give the service a name.
    Exposure, environment and data classification start as **Unknown**.
@@ -68,7 +69,8 @@ say so when there are more.
 ## In the static demo {#demo}
 
 The public demo has one example service. The super admin role can create,
-edit, link and unlink; the changes stay in your browser session.
+edit, link and unlink; the changes stay in your browser session, and each demo
+role keeps its own copy.
 
 ## See also
 
