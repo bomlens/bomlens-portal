@@ -147,6 +147,9 @@ from .security_check import (  # noqa: E402,F401  (imported for metadata side ef
     SecurityCheckUploadRejection,
     SecurityFinding,
 )
+from .security_check_policy import (  # noqa: E402,F401  (imported for metadata side effects)
+    SecurityCheckPolicy,
+)
 from .security_finding_state import (  # noqa: E402,F401  (imported for metadata side effects)
     FindingException,
     ScaVerdictCutoverArming,
@@ -234,6 +237,7 @@ __all__ = [
     "SbomConformance",
     "ProjectSecurityCheckBaselineKey",
     "ProjectSecurityCheckSetting",
+    "SecurityCheckPolicy",
     "SecurityCheckResult",
     "SecurityCheckRule",
     "SecurityCheckRun",

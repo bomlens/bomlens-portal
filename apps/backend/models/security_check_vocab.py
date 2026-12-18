@@ -180,6 +180,19 @@ BASELINE_KEY_REVOKE_REASON_VALUES: tuple[str, ...] = (
     "key_narrowed_read_only",
 )
 
+#: ``security_check_policies`` (migration 0121, stage 4-04). Each list is
+#: loosest first, the order ``services.policy_strictness`` folds by; a test
+#: holds the two together (hardening rule 2).
+#:
+#: The severity at or above which a finding counts against a gate. ``unknown``
+#: has no place on the scale, so it is not a threshold one can choose.
+CHECK_POLICY_BLOCK_SEVERITY_VALUES: tuple[str, ...] = ("critical", "high", "medium", "low", "info")
+#: observe records the verdict, warn adds a note, block fails the status.
+CHECK_POLICY_ENFORCEMENT_MODE_VALUES: tuple[str, ...] = ("observe", "warn", "block")
+#: What a gate reports when the run it needs is missing (D4-4). There is no
+#: value that passes.
+CHECK_POLICY_MISSING_RUN_MODE_VALUES: tuple[str, ...] = ("pending", "failed")
+
 
 def sql_in_list(values: tuple[str, ...]) -> str:
     """Render ``values`` as a SQL ``('a', 'b')`` list for a CHECK clause.
@@ -212,6 +225,9 @@ __all__ = [
     "BASELINE_SOURCE_ORIGIN_VALUES",
     "BASELINE_SOURCE_VALUES",
     "BASELINE_STATE_VALUES",
+    "CHECK_POLICY_BLOCK_SEVERITY_VALUES",
+    "CHECK_POLICY_ENFORCEMENT_MODE_VALUES",
+    "CHECK_POLICY_MISSING_RUN_MODE_VALUES",
     "CHECK_TYPE_VALUES",
     "DEFAULT_PROCESSING_STATUS",
     "DEFAULT_REPORTED_OUTCOME",
