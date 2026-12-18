@@ -129,7 +129,7 @@ bash scripts/restore.sh "$backup"
 
 메이저 점프는 래퍼 호출 전에 릴리스 노트의 "Migration steps" 섹션을 따르세요.
 
-건너뛸 수 없는 릴리스도 있습니다. [0.30.0](#sca-verdict-cutover-required)이 그렇습니다.
+건너뛸 수 없는 릴리스도 있습니다. [0.30.1](#sca-verdict-cutover-required)이 그렇습니다.
 
 ## 0.30.0으로 올릴 때: 취약점 판정 옮기기 {#sca-verdict-cutover}
 
@@ -246,30 +246,28 @@ docker-compose exec backend python -m scripts.sca_verdict_cutover --check
 [검사 되돌리기](../admin-guide/security-check-uploads.md#sca-verdict-reverse-sync)를
 보십시오. 먼저 beat를 꺼야 합니다. 그러지 않으면 다음 실행에서 다시 옮깁니다.
 
-### 0.30.0은 반드시 거쳐야 하는 버전입니다 {#sca-verdict-cutover-required}
+### 0.30.1은 반드시 거쳐야 하는 버전입니다 {#sca-verdict-cutover-required}
 
-0.30.0 다음 릴리스는 스캔 결과의 판정 열을 없앱니다. 보관된 프로젝트를 포함해
-옮기지 않은 프로젝트와 검사가 하나라도 있으면 그 릴리스의 마이그레이션은 멈추고,
-그 릴리스의 `upgrade.sh`와 Helm 업그레이드는 먼저 실행 중인 설치에서 `--check`를
-돌려 종료 코드가 1이면 멈추도록 설계되어 있습니다. 먼저 0.30.0으로 올리고, 옮기기가
-끝나 `--check`가 `pairs_left: 0`을 출력하고 0으로 끝난 뒤에 다음으로 넘어가십시오.
-여러 버전을 한 번의 `upgrade.sh`로 건너뛸 때도 0.30.0을 빠뜨리지 마십시오.
-옮기기를 기다리는 자동화는 종료 코드만 보지 말고 `pairs_left_<reason>` 줄을
-읽어야 합니다. `no_baseline_scan`과 `stale_baseline_scan`은 누군가 기본 브랜치를
-정하거나 다시 스캔해야 풀리고, `upload_only`(업로드한 압축 파일만 있는 소스 검사)는
-git 스캔이 있어야 풀립니다.
+0.30.1 다음 릴리스는 스캔 결과의 판정 열을 없앱니다. 보관된 프로젝트를 포함해
+옮기지도 마감하지도 않은 프로젝트와 검사가 남아 있거나, 아직 스캔 결과를 가리키는
+두 사람 승인 요청이 있으면 그 릴리스의 마이그레이션은 멈춥니다. 그 릴리스의
+`upgrade.sh`와 Helm 업그레이드는 먼저 실행 중인 설치에서 `--check`를 돌려 종료
+코드가 1이면 멈추도록 설계되어 있습니다. 0.30.0만으로는 부족합니다. 0.30.1로 올리고
+옮기기와 마감이 끝나 `--check`가 `pairs_left: 0`과 `approvals_left_finding_id: 0`을
+출력하고 0으로 끝난 뒤에 다음으로 넘어가십시오. 여러 버전을 한 번의 `upgrade.sh`로
+건너뛸 때도 0.30.1을 빠뜨리지 마십시오.
 
-아무것도 옮길 수 없는 프로젝트와 검사는 대신 마감합니다. 마이그레이션 `0116`을 더하는
-0.30 패치 릴리스가 `python -m scripts.sca_verdict_cutover --finalize`를 더합니다. 이
-명령은 첫 해결과 기한 없이 판정을 옮기고, 켜진 beat는 같은 상태로
-`SCA_VERDICT_FINALIZE_AFTER_DAYS`(기본 30일) 동안 남은 프로젝트와 검사를 마감합니다.
-마감한 프로젝트와 검사는 옮긴 것으로 셉니다. 그 릴리스의 `--check`는 아직 스캔 결과를
-가리키는 두 사람 승인 요청(`approvals_left_finding_id`)이 있어도 1로 끝나며, 일반
-실행이나 `--finalize`가 이 요청을 옮깁니다.
+아무것도 옮길 수 없는 프로젝트와 검사는 마감합니다. 0.30.1의
+`python -m scripts.sca_verdict_cutover --finalize`는 첫 해결과 기한 없이 판정을
+옮기고, 켜진 beat는 같은 상태로 `SCA_VERDICT_FINALIZE_AFTER_DAYS`(기본 30일) 동안
+남은 프로젝트와 검사를 마감합니다. 마감한 프로젝트와 검사는 옮긴 것으로 세므로
+`upload_only`, `no_baseline_scan`, `stale_baseline_scan`이 더는 업그레이드를 막지
+않습니다. 일반 실행이나 `--finalize`가 두 사람 승인 요청도 옮깁니다. beat의 대기보다
+빨리 끝내려면 미리 보기 뒤 `--finalize`를 한 번 실행하십시오.
 [옮기지 못한 검사 마감하기](../admin-guide/security-check-uploads.md#sca-verdict-finalize)를
 보십시오.
 
-**에어갭 설치.** 0.30.0의 [오프라인 번들](../admin-guide/offline-install.md)을 만들어
+**에어갭 설치.** 0.30.1의 [오프라인 번들](../admin-guide/offline-install.md)을 만들어
 업그레이드하고, 미리 보기를 실행한 뒤, `--check`가 0으로 끝날 때까지 기다렸다가
 다음 릴리스의 번들을 들여오십시오. 옮기기는 데이터베이스만 읽으므로 네트워크
 접근이 필요 없습니다.
