@@ -43,8 +43,10 @@ from sqlalchemy.orm import Session
 
 from models import (
     Base,
+    ComponentVersion,
     Organization,
     Project,
+    ScanComponent,
     SecurityCheckPolicy,
     Team,
     Vulnerability,
@@ -597,6 +599,49 @@ def _normalised(result: GateResult) -> dict[str, Any]:
     return values
 
 
+#: The malicious verdict columns on the shared catalog row. The gate reports
+#: ``malicious_scan_assessed`` from them, and the rows are keyed by purl, so a
+#: scan earlier in the same run (a real ``scan_source_task`` over the same npm
+#: report stamps them ``clear``) would change the answer here.
+_MALICIOUS_COLUMNS = (
+    ComponentVersion.malicious_state,
+    ComponentVersion.malicious_id,
+    ComponentVersion.malicious_source,
+    ComponentVersion.malicious_evaluated_at,
+)
+
+
+def _pin_unassessed(session: Session, scan_ids: list[uuid.UUID]) -> list[Any]:
+    """Clear the malicious verdict on the scans' catalog rows; return what was there.
+
+    The golden values were captured with these rows never assessed, so the
+    test sets that state itself rather than inherit whatever ran before it.
+    """
+    on_scans = select(ScanComponent.component_version_id).where(ScanComponent.scan_id.in_(scan_ids))
+    saved = list(
+        session.execute(
+            select(ComponentVersion.id, *_MALICIOUS_COLUMNS).where(
+                ComponentVersion.id.in_(on_scans)
+            )
+        ).all()
+    )
+    session.execute(
+        sa.update(ComponentVersion)
+        .where(ComponentVersion.id.in_(on_scans))
+        .values({column.key: None for column in _MALICIOUS_COLUMNS})
+    )
+    return saved
+
+
+def _restore_malicious(session: Session, saved: list[Any]) -> None:
+    for row in saved:
+        session.execute(
+            sa.update(ComponentVersion)
+            .where(ComponentVersion.id == row.id)
+            .values({column.key: row._mapping[column.key] for column in _MALICIOUS_COLUMNS})
+        )
+
+
 def _bytes(result: GateResult) -> bytes:
     return json.dumps(dataclasses.asdict(result), default=str, sort_keys=True).encode()
 
@@ -662,6 +707,7 @@ async def test_golden_sca_gate_matches_the_default_and_ignores_policy_rows(
     org_id = sync_session.execute(
         select(Team.organization_id).where(Team.id == sca.group.id)
     ).scalar_one()
+    saved: list[Any] = []
     try:
         with_critical = sca.scan(ref="main")
         sca.persist(with_critical)
@@ -669,6 +715,7 @@ async def test_golden_sca_gate_matches_the_default_and_ignores_policy_rows(
         sca.persist(below_critical, drop={MINIMIST})
         high_only = sca.scan(ref="main")
         sca.persist(high_only, drop={MINIMIST, AXIOS})
+        saved = _pin_unassessed(sync_session, [with_critical, below_critical, high_only])
         sync_session.commit()
 
         async with db_factory() as session:
@@ -704,5 +751,6 @@ async def test_golden_sca_gate_matches_the_default_and_ignores_policy_rows(
         assert _bytes(await _gate(db_factory, sca.project.id, high_only)) == _bytes(high_passing)
     finally:
         sync_session.rollback()
+        _restore_malicious(sync_session, saved)
         sync_session.execute(sa.delete(Organization).where(Organization.id == org_id))
         sync_session.commit()
