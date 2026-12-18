@@ -160,6 +160,7 @@ from services.transition_approval_service import (
 from services.vulnerability_service import (
     STATUS_REQUIRES_TEAM_ADMIN,
     VulnerabilityForbidden,
+    _assert_can_transition,
     _has_team_admin,
 )
 
@@ -416,6 +417,32 @@ def _verdict_of(finding: SecurityFinding) -> str | None:
     return current_verdict(finding.verdict_status) if _is_package(finding) else finding.status
 
 
+def _assert_move(
+    finding: SecurityFinding,
+    *,
+    current: str,
+    target: str,
+    actor: CurrentUser,
+    group_id: uuid.UUID,
+    role: str,
+) -> None:
+    """The move a person could make directly. A package finding takes the SCA
+    vocabulary, the matrix the Vulnerabilities PATCH route checks (a Team
+    Admin may choose ``suppressed``); any other gate its own rules, with the
+    gate's ban list (an exception instead of ``suppressed``)."""
+    if _is_package(finding):
+        _assert_can_transition(
+            actor, current_status=current, target_status=target, team_id=group_id, role=role
+        )
+        return
+    assert_transition(
+        check_type=finding.check_type,
+        current=current,
+        target=target,
+        is_group_admin=_has_team_admin(actor, group_id, role=role),
+    )
+
+
 async def _refuse_secondary_finding(
     session: AsyncSession, scope: SubjectScope, finding: SecurityFinding
 ) -> None:
@@ -502,13 +529,15 @@ class _SecurityFindingSubject(_Subject):
             raise ApprovalSubjectState(
                 "this finding has no status yet: no baseline run has seen it"
             )
-        # The rules of a direct transition: the matrix, the gate's ban list,
-        # the justification, and a secret's revocation confirmation.
-        assert_transition(
-            check_type=finding.check_type,
+        # The rules of a direct transition: the matrix (and a gate's ban
+        # list), the justification, and a secret's revocation confirmation.
+        _assert_move(
+            finding,
             current=current,
             target=target_status,
-            is_group_admin=_has_team_admin(actor, scope.group_id, role=role),
+            actor=actor,
+            group_id=scope.group_id,
+            role=role,
         )
         assert_reason(
             target=target_status,
@@ -535,11 +564,13 @@ class _SecurityFindingSubject(_Subject):
             # Moved while the request waited: the change must still be one a
             # person could make directly now. The revocation was confirmed
             # when the request was opened (``check_request``).
-            assert_transition(
-                check_type=finding.check_type,
+            _assert_move(
+                finding,
                 current=current,
                 target=row.target_status,
-                is_group_admin=_has_team_admin(actor, scope.group_id, role=role),
+                actor=actor,
+                group_id=scope.group_id,
+                role=role,
             )
             assert_reason(
                 target=row.target_status,

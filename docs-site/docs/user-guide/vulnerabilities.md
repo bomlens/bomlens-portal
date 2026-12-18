@@ -102,10 +102,7 @@ Once a status is listed:
    reports those statements as skipped with reason `approval_required` and
    applies the rest of the document normally.
 2. Write the justification and choose **Request approval**. This records a
-   request and leaves the finding where it is. A request for **Suppressed** is
-   refused with `422`: a finding is suppressed through an
-   [exception](./devsecops-findings.md#exceptions), which has its own approval, so no
-   decision could apply that request.
+   request and leaves the finding where it is.
 3. The request appears on the **Approvals** page for everyone in the team who
    administers it. The person who asked sees their own request listed as
    waiting, without buttons.

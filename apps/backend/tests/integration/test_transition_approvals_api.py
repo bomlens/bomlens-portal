@@ -421,38 +421,52 @@ async def test_an_approval_moves_only_the_finding_it_was_granted_for(client) -> 
     assert await _status_of(client, other["finding_id"]) == "analyzing"
 
 
-async def test_a_request_for_a_target_no_decision_can_apply_is_refused(client) -> None:
-    """``suppressed`` on a gate finding goes through an exception: the
-    decision would refuse it, so the request is refused first (422), and no
-    request is left that nobody can answer."""
-    from models import TransitionApproval
-
+async def test_suppressed_takes_the_two_person_route_end_to_end(client) -> None:
+    """Stage 2b-17: SCA findings keep the SCA vocabulary, where a Team Admin
+    may move a finding into ``suppressed``. With the policy naming it, the
+    PATCH answers 409 ``approval_required``, the request opens, the person who
+    asked cannot decide it, and a second Team Admin's approval lands on the
+    identity row (lifecycle sequence, hardening rule 5)."""
     seed = await _seed(client, approval_statuses=["suppressed"])
-    refused = await client.post(
+    finding = str(seed["finding_id"])
+    reason = "compensating control in front of it"
+
+    patched = await client.patch(
+        f"/v1/vulnerability_findings/{finding}/status",
+        headers=_bearer_for(seed["requester"]),
+        json={"status": "suppressed", "justification": reason},
+    )
+    assert patched.status_code == 409, patched.text
+    assert patched.json()["approval_required"] is True
+
+    opened = await client.post(
         "/v1/transition-approvals",
         headers=_bearer_for(seed["requester"]),
-        json={
-            "finding_id": str(seed["finding_id"]),
-            "target_status": "suppressed",
-            "justification": "accepted for this release",
-        },
+        json={"finding_id": finding, "target_status": "suppressed", "justification": reason},
     )
-    assert refused.status_code == 422, refused.text
-    assert refused.headers["content-type"].startswith(PROBLEM_JSON)
-    assert "exception" in refused.json()["detail"]
-    factory = await _factory(client)
-    async with factory() as session:
-        from sqlalchemy import func, select
+    assert opened.status_code == 201, opened.text
+    approval_id = opened.json()["id"]
+    assert await _status_of(client, finding) == "analyzing"
 
-        opened = (
-            await session.execute(
-                select(func.count())
-                .select_from(TransitionApproval)
-                .where(TransitionApproval.requested_by_user_id == seed["requester"].id)
-            )
-        ).scalar_one()
-    assert opened == 0
-    assert await _status_of(client, seed["finding_id"]) == "analyzing"
+    own = await client.post(
+        f"/v1/transition-approvals/{approval_id}/decision",
+        headers=_bearer_for(seed["requester"]),
+        json={"approve": True, "note": None},
+    )
+    assert own.status_code == 403, own.text
+    assert own.json()["reason"] == "self_decision"
+    assert await _approval_state(client, approval_id) == "pending"
+    assert await _status_of(client, finding) == "analyzing"
+
+    decided = await client.post(
+        f"/v1/transition-approvals/{approval_id}/decision",
+        headers=_bearer_for(seed["approver"]),
+        json={"approve": True, "note": "agreed"},
+    )
+    assert decided.status_code == 200, decided.text
+    assert decided.json()["state"] == "approved"
+    assert await _approval_state(client, approval_id) == "approved"
+    assert await _status_of(client, finding) == "suppressed"
 
 
 # ---------------------------------------------------------------------------
@@ -741,8 +755,6 @@ async def test_a_developer_learns_nothing_about_a_security_finding_request(
 
     assert decided.status_code == 404, decided.text
     assert await _approval_state(client, other) == "pending"
-
-
 
 
 # ---------------------------------------------------------------------------

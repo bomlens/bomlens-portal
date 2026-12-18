@@ -54,7 +54,6 @@ from models.security_check_vocab import CHECK_TYPE_BY_SCAN_KIND
 from services.gate_policy_service import statuses_requiring_approval
 from services.sca_verdict import LockedPair
 from services.security_check_access import effective_project_role
-from services.security_finding_transition import GATE_FORBIDDEN_TARGETS, TransitionInvalid
 from services.vulnerability_service import (
     VulnerabilityBusy,
     VulnerabilityNotFound,
@@ -375,17 +374,10 @@ async def request_transition(
                 raise ApprovalNotRequired(
                     f"status {target_status!r} does not need a second person for this project"
                 )
-            # The decision is applied by the finding layer, whose rules ban
-            # some targets on a gate (``suppressed``: an exception is the way).
-            # Refused here, so no request is opened that no decision can
-            # apply; until 0.31.0 a pair not cut over took these.
-            banned = GATE_FORBIDDEN_TARGETS.get(scope.check_type, frozenset())
-            if target_status in banned:
-                raise TransitionInvalid(
-                    f"a {scope.check_type} finding cannot be moved to {target_status!r} "
-                    "through a request; ask for an exception instead"
-                )
-            # The person's verdict, read under the lock (D2b-23).
+            # The person's verdict, read under the lock (D2b-23), against the
+            # SCA matrix the PATCH route uses: a Team Admin may ask for
+            # ``suppressed`` here, and the decision applies it
+            # (``finding_approval_service``, package findings).
             _assert_can_transition(
                 actor,
                 current_status=subject.current,

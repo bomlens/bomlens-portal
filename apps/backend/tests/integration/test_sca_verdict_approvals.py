@@ -51,7 +51,6 @@ from services.finding_approval_service import (
     list_pending,
     request_approval,
 )
-from services.security_finding_transition import TransitionRefused
 from services.transition_approval_service import (
     ApprovalAlreadyDecided,
     ApprovalAlreadyOpen,
@@ -311,9 +310,9 @@ async def test_a_decision_is_checked_from_the_verdict_read_under_the_lock(
             target_status="exploitable",
             justification=REASON,
         )
-    # The stage 2a decision path answers the matrix with its own refusal.
-    refusal = TransitionRefused
-    with pytest.raises(refusal):
+    # A package finding's decision answers from the SCA matrix, as its
+    # request does (stage 2b-17).
+    with pytest.raises(VulnerabilityInvalidTransition):
         await answer(db_factory, scene.admin, view.row.id, True)
     assert scene.approval(view.row.id).state == "pending"
     assert scene.verdict(scene.tracked) == "exploitable"

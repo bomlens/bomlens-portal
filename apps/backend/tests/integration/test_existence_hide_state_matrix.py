@@ -1687,21 +1687,29 @@ async def test_a_viewer_of_the_group_cannot_ask_as_a_developer_elsewhere(
 
 
 @pytest.mark.parametrize("archived", [False, True])
-async def test_a_banned_sca_request_target_answers_after_access_and_state(
+async def test_an_sca_suppressed_request_answers_after_access_and_state(
     db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, archived: bool
 ) -> None:
-    """Stage 2b-17: a request for ``suppressed`` on an SCA finding is refused
-    with 422 (no decision could apply it), and only after the caller's access
-    and the project's state: a stranger hears 404, a developer 403 for the
-    grade, a project archived 409, and only a caller who passed all of those
-    learns the target is banned (rule 1)."""
+    """Stage 2b-17: an SCA finding keeps the SCA vocabulary, so a Team Admin's
+    request for ``suppressed`` opens and its approval applies. Access and
+    state still answer first: a stranger hears 404, a developer 403 for the
+    grade, a project archived 409 (rule 1). On the decision, a stranger 404
+    before the asker's 403, and a second Team Admin moves the identity row."""
     from sqlalchemy import select
 
     from models import GatePolicy, SecurityFinding
-    from services.finding_approval_service import ApprovalSubjectState, request_approval
-    from services.security_finding_transition import TransitionInvalid
-    from services.transition_approval_service import ApprovalForbidden, ApprovalNotFound
+    from services.finding_approval_service import (
+        ApprovalSubjectState,
+        decide_approval,
+        request_approval,
+    )
+    from services.transition_approval_service import (
+        ApprovalForbidden,
+        ApprovalNotFound,
+        ApprovalSelfDecision,
+    )
     from services.vulnerability_service import VulnerabilityForbidden
+    from tests._verdicts import identity_of
 
     monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
     team, actors, ids = await _subjects(db_session, closed=False)
@@ -1731,8 +1739,8 @@ async def test_a_banned_sca_request_target_answers_after_access_and_state(
         )
         await db_session.commit()
 
-    async def ask(actor: CurrentUser) -> None:
-        await request_approval(
+    async def ask(actor: CurrentUser) -> Any:
+        return await request_approval(
             db_session,
             actor,
             kind="sca_finding",
@@ -1749,10 +1757,22 @@ async def test_a_banned_sca_request_target_answers_after_access_and_state(
         with pytest.raises(ApprovalSubjectState) as state:
             await ask(actors["admin"])
         assert "archived" in str(state.value)
-    else:
-        with pytest.raises(TransitionInvalid) as banned:
-            await ask(actors["admin"])
-        assert "exception" in str(banned.value)
+        return
+    opened = await ask(actors["admin"])
+    approval_id = opened.row.id
+
+    async def decide(actor: CurrentUser) -> Any:
+        return await decide_approval(
+            db_session, actor, approval_id=approval_id, approve=True, note=None
+        )
+
+    with pytest.raises(ApprovalNotFound):
+        await decide(actors["stranger"])
+    with pytest.raises(ApprovalSelfDecision):
+        await decide(actors["admin"])
+    decided = await decide(actors["other_admin"])
+    assert decided.row.state == "approved"
+    assert (await identity_of(db_session, finding_id)).verdict_status == "suppressed"
 
 
 async def _org_of(db_session: AsyncSession, team: Any) -> Any:
