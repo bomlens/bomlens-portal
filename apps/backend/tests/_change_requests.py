@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.security import CurrentUser
@@ -98,10 +98,15 @@ async def open_request(
     organization_wide: bool = False,
     target_id: uuid.UUID | None = None,
     payload: dict[str, Any] | None = None,
+    base_revision: int | None = None,
 ) -> ChangeRequest:
-    """A pending loosening request on the group's gate policy (by default)."""
+    """A pending loosening request on the group's gate policy (by default),
+    computed against the organization's revision now unless ``base_revision``
+    says which one the writer read."""
     group = group or world.group
     actor = await principal(session, requester or world.requester)
+    if base_revision is None:
+        base_revision = await current_revision(session, world.org.id)
     return await crs.create_request(
         session,
         actor,
@@ -111,8 +116,19 @@ async def open_request(
         target_id=target_id or (world.org.id if organization_wide else group.id),
         payload=payload or {"epss_threshold": 0.9},
         classification="loosening",
+        base_revision=base_revision,
         justification="release freeze",
     )
+
+
+async def current_revision(session: AsyncSession, organization_id: uuid.UUID) -> int:
+    """What a writer reads before it computes a change."""
+    revision: int = (
+        await session.execute(
+            select(Organization.policy_revision).where(Organization.id == organization_id)
+        )
+    ).scalar_one()
+    return revision
 
 
 async def make_due(session: AsyncSession, request_id: uuid.UUID) -> None:
@@ -143,9 +159,7 @@ class RecordingApplier:
 
     calls: list[uuid.UUID] = field(default_factory=list)
 
-    async def __call__(
-        self, session: AsyncSession, actor: CurrentUser, row: ChangeRequest
-    ) -> None:
+    async def __call__(self, session: AsyncSession, actor: CurrentUser, row: ChangeRequest) -> None:
         organization = await session.get(Organization, row.organization_id)
         assert organization is not None
         organization.settings = {**organization.settings, f"probe_{row.id}": row.payload}
@@ -169,6 +183,7 @@ __all__ = [
     "RecordingApplier",
     "World",
     "bump_revision",
+    "current_revision",
     "make_due",
     "open_request",
     "principal",

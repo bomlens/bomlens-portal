@@ -154,9 +154,16 @@ DECIDE_PATHS: dict[str, frozenset[str]] = {
         }
     ),
     # The requester's withdrawal takes the same lock, so it cannot race a
-    # decision into a request that is both cancelled and applied.
+    # decision into a request that is both cancelled and applied, and checks
+    # again where the target is when it moved.
     "services/change_request_service.py::cancel_request": frozenset(
-        {"lock_request", "refuse_unless_pending", "has_expired", "is_lock_busy"}
+        {
+            "lock_request",
+            "refuse_unless_pending",
+            "has_expired",
+            "is_lock_busy",
+            "reauthorise_if_moved",
+        }
     ),
 }
 

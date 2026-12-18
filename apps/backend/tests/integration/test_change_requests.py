@@ -29,13 +29,14 @@ import asyncio
 import json
 import re
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 from pydantic import BaseModel
-from sqlalchemy import select, text
+from sqlalchemy import event, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.security import CurrentUser, create_access_token
@@ -52,6 +53,8 @@ from services import change_request_service as crs
 from tests._change_requests import (
     RecordingApplier,
     World,
+    bump_revision,
+    current_revision,
     make_due,
     open_request,
     principal,
@@ -244,15 +247,11 @@ async def test_switched_on_the_approvals_queue_lists_pending_change_requests(
     assert str(row.id) in ids
     assert str(decided.id) not in ids  # pending only
 
-    stranger = await client.get(
-        "/v1/transition-approvals", headers=_bearer(world.sibling_admin)
-    )
+    stranger = await client.get("/v1/transition-approvals", headers=_bearer(world.sibling_admin))
     assert str(row.id) not in [i["id"] for i in stranger.json()["change_requests"]]
 
 
-async def test_switched_off_the_sweep_does_nothing(
-    client: AsyncClient, disabled: None
-) -> None:
+async def test_switched_off_the_sweep_does_nothing(client: AsyncClient, disabled: None) -> None:
     from tasks.change_request_expiry import change_request_expiry_task
 
     world = await _world(client)
@@ -299,14 +298,18 @@ async def test_approval_applies_raises_the_revision_and_tells_the_requester(
         assert note.kind == "change_request_decided"
         assert note.message_key == "change_request_applied"
         audit = (
-            await session.execute(
-                select(AuditLog).where(
-                    AuditLog.target_table == "change_requests",
-                    AuditLog.target_id == str(row.id),
-                    AuditLog.action == "update",
+            (
+                await session.execute(
+                    select(AuditLog).where(
+                        AuditLog.target_table == "change_requests",
+                        AuditLog.target_id == str(row.id),
+                        AuditLog.action == "update",
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         assert audit and all(a.group_id == world.group.id for a in audit)
 
 
@@ -427,8 +430,10 @@ async def test_an_approval_commits_when_the_requester_is_not_notified(
     assert (await _fresh(client, row.id)).state == "applied"
     async with _factory(client)() as session:
         told = (
-            await session.execute(select(Notification).where(Notification.target_id == row.id))
-        ).scalars().all()
+            (await session.execute(select(Notification).where(Notification.target_id == row.id)))
+            .scalars()
+            .all()
+        )
     assert told == []
 
 
@@ -511,33 +516,216 @@ async def test_two_deciders_at_once_end_with_one_decision(
     assert await _revision(client, world.org.id) == before + 1
 
 
+@contextmanager
+def target_in(
+    where: Callable[[], uuid.UUID | None], kind: str = "not_applicable"
+) -> Iterator[tuple[RecordingApplier, list[uuid.UUID]]]:
+    """A test-only handler for ``kind`` whose target is in ``where()`` now."""
+    applier = RecordingApplier()
+    reads: list[uuid.UUID] = []
+
+    async def current_group(session: AsyncSession, request: ChangeRequest) -> uuid.UUID | None:
+        reads.append(request.id)
+        return where()
+
+    crs.register_target_handler(kind, crs.TargetHandler(apply=applier, current_group=current_group))
+    try:
+        yield applier, reads
+    finally:
+        crs.unregister_target_handler(kind)
+
+
+async def _listed(client: AsyncClient, user: User) -> tuple[list[str], list[str]]:
+    """The ids ``user`` sees in the change request list and the approvals queue."""
+    listed = await client.get("/v1/change-requests", headers=_bearer(user))
+    queue = await client.get("/v1/transition-approvals", headers=_bearer(user))
+    return (
+        [i["id"] for i in listed.json()["items"]],
+        [i["id"] for i in queue.json()["change_requests"]],
+    )
+
+
 async def test_a_target_that_moved_is_authorized_where_it_is_now(
     client: AsyncClient, enabled: None
 ) -> None:
-    """A project-like target that moves to another group while the decision
-    waits is decided by that group's administrators, read again under the
-    lock: the approver of the old group gets the 404 of a stranger."""
+    """A project-like target that moved to another group is decided by that
+    group's administrators, read under the lock: the approver of the old group
+    gets the 404 of a stranger, and the stored group follows the target (kept,
+    audited) so the lists show the request where it is now."""
     world = await _world(client)
     row = await _open(client, world, target_kind="not_applicable", target_id=uuid.uuid4())
-    reads: list[uuid.UUID] = []
-
-    async def where_now(session: AsyncSession, request: ChangeRequest) -> uuid.UUID:
-        # The first read (before the lock) sees the old group, the next the new.
-        reads.append(request.id)
-        return world.group.id if len(reads) == 1 else world.sibling.id
-
-    applier = RecordingApplier()
-    crs.register_target_handler(
-        "not_applicable", crs.TargetHandler(apply=applier, current_group=where_now)
-    )
-    try:
+    assert str(row.id) in (await _listed(client, world.approver))[0]
+    with target_in(lambda: world.sibling.id) as (applier, reads):
         response = await _decide(client, world.approver, row.id)
-    finally:
-        crs.unregister_target_handler("not_applicable")
-    assert len(reads) == 2
+        assert reads == [row.id]  # under the lock only
+        assert response.status_code == 404
+        assert applier.calls == []
+        fresh = await _fresh(client, row.id)
+        assert fresh.state == "pending"
+        assert fresh.group_id == world.sibling.id
+        async with _factory(client)() as session:
+            audit = (
+                await session.execute(
+                    select(AuditLog).where(
+                        AuditLog.target_table == "change_requests",
+                        AuditLog.target_id == str(row.id),
+                        AuditLog.action == "update",
+                    )
+                )
+            ).scalar_one()
+        assert audit.group_id == world.sibling.id
+        assert audit.diff["group_id"] == str(world.sibling.id)
+        for ids in await _listed(client, world.approver):
+            assert str(row.id) not in ids
+        for ids in await _listed(client, world.sibling_admin):
+            assert str(row.id) in ids
+        # The old group's approver no longer reads it; the new group's decides.
+        stale = await client.get(f"/v1/change-requests/{row.id}", headers=_bearer(world.approver))
+        assert stale.status_code == 404
+        assert (await _decide(client, world.sibling_admin, row.id)).status_code == 200
+    assert applier.calls == [row.id]
+
+
+async def test_a_group_admin_does_not_decide_a_request_that_became_organization_wide(
+    client: AsyncClient, enabled: None
+) -> None:
+    world = await _world(client)
+    row = await _open(client, world, target_kind="not_applicable", target_id=uuid.uuid4())
+    with target_in(lambda: None) as (applier, _reads):
+        response = await _decide(client, world.approver, row.id)
+        assert response.status_code == 403
+        assert response.json()["reason"] == "not_group_admin"
+        assert applier.calls == []
+        fresh = await _fresh(client, row.id)
+        assert fresh.state == "pending" and fresh.group_id is None
+        assert (await _decide(client, world.super_admin, row.id)).status_code == 200
+    assert applier.calls == [row.id]
+
+
+async def test_the_requester_does_not_cancel_where_they_no_longer_see_the_target(
+    client: AsyncClient, enabled: None
+) -> None:
+    world = await _world(client)
+    row = await _open(client, world, target_kind="not_applicable", target_id=uuid.uuid4())
+    with target_in(lambda: world.sibling.id):
+        response = await client.post(
+            f"/v1/change-requests/{row.id}/cancel", headers=_bearer(world.requester)
+        )
     assert response.status_code == 404
+    fresh = await _fresh(client, row.id)
+    assert fresh.state == "pending" and fresh.group_id == world.sibling.id
+
+
+async def test_the_requester_cancels_their_own_organization_wide_request(
+    client: AsyncClient, enabled: None
+) -> None:
+    """Without being a super admin, and without seeing it any other way."""
+    world = await _world(client)
+    row = await _open(client, world, organization_wide=True)
+    path = f"/v1/change-requests/{row.id}"
+    assert (await client.get(path, headers=_bearer(world.requester))).status_code == 404
+    for ids in await _listed(client, world.requester):
+        assert str(row.id) not in ids
+    assert (await _decide(client, world.requester, row.id)).status_code == 404
+    other = await client.post(f"{path}/cancel", headers=_bearer(world.approver))
+    assert other.status_code == 404
+    own = await client.post(f"{path}/cancel", headers=_bearer(world.requester))
+    assert own.status_code == 200, own.text
+    assert own.json()["state"] == "cancelled"
+    assert (await _fresh(client, row.id)).state == "cancelled"
+
+
+async def test_a_change_computed_before_another_approval_is_refused(
+    client: AsyncClient, enabled: None
+) -> None:
+    """The writer computed the change at one revision and saved it after an
+    approval moved the revision: the request carries the revision it was
+    computed against, and approving it is refused."""
+    world = await _world(client)
+    async with _factory(client)() as session:
+        computed_at = await current_revision(session, world.org.id)
+        await bump_revision(session, world.org.id)
+    row = await _open(client, world, base_revision=computed_at)
+    assert row.base_revision == computed_at
+    with registered("gate_policy") as applier:
+        response = await _decide(client, world.approver, row.id)
+    assert response.status_code == 409
+    assert response.json()["reason"] == "revision_conflict"
     assert applier.calls == []
     assert (await _fresh(client, row.id)).state == "pending"
+
+
+async def test_a_negative_base_revision_is_invalid(client: AsyncClient) -> None:
+    world = await _world(client)
+    with pytest.raises(crs.ChangeRequestInvalid):
+        await _open(client, world, base_revision=-1)
+
+
+async def test_a_failing_notification_leaves_the_decision_and_its_answer(
+    client: AsyncClient, enabled: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from services import notification_service
+
+    async def refuse(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("notification store down")
+
+    monkeypatch.setattr(notification_service, "create_notification", refuse)
+    world = await _world(client)
+    row = await _open(client, world)
+    with registered("gate_policy"):
+        response = await _decide(client, world.approver, row.id)
+    assert response.status_code == 200, response.text
+    assert response.json()["state"] == "applied"
+    assert response.json()["decided_by_user_id"] == str(world.approver.id)
+    assert (await _fresh(client, row.id)).state == "applied"
+
+
+async def test_a_request_expired_by_the_next_create_tells_its_requester(
+    client: AsyncClient, enabled: None
+) -> None:
+    world = await _world(client)
+    first = await _open(client, world)
+    async with _factory(client)() as session:
+        await make_due(session, first.id)
+    await _open(client, world, requester=world.approver)
+    async with _factory(client)() as session:
+        note = (
+            await session.execute(
+                select(Notification).where(
+                    Notification.user_id == world.requester.id,
+                    Notification.target_id == first.id,
+                )
+            )
+        ).scalar_one()
+    assert note.message_key == "change_request_expired"
+
+
+async def test_a_hidden_and_a_missing_request_take_the_same_queries(client: AsyncClient) -> None:
+    """The visibility is in the query that fetches the request, so a caller
+    cannot tell a request it may not see from one that does not exist by
+    what the server does for it."""
+    world = await _world(client)
+    row = await _open(client, world)
+    statements: list[str] = []
+
+    def count(conn: Any, cursor: Any, statement: str, *args: Any) -> None:
+        statements.append(statement)
+
+    async with _factory(client)() as session:
+        actor = await principal(session, world.sibling_admin)
+        engine = session.bind.sync_engine  # type: ignore[union-attr]
+        event.listen(engine, "before_cursor_execute", count)
+        try:
+            shapes = []
+            for request_id in (row.id, uuid.uuid4()):
+                statements.clear()
+                with pytest.raises(crs.ChangeRequestNotFound):
+                    await crs.get_request(session, actor, request_id)
+                shapes.append(list(statements))
+        finally:
+            event.remove(engine, "before_cursor_execute", count)
+    assert len(shapes[0]) == 1
+    assert shapes[0] == shapes[1]
 
 
 # ---------------------------------------------------------------------------
@@ -616,9 +804,7 @@ async def test_create_expire_create_through_the_next_create(
     assert (await _fresh(client, second.id)).state == "pending"
 
 
-async def test_create_expire_create_through_the_sweep(
-    client: AsyncClient, enabled: None
-) -> None:
+async def test_create_expire_create_through_the_sweep(client: AsyncClient, enabled: None) -> None:
     from tasks.change_request_expiry import change_request_expiry_task
 
     world = await _world(client)
@@ -748,6 +934,7 @@ async def test_a_group_of_another_organization_is_refused(client: AsyncClient) -
                 target_id=world.other_org_group.id,
                 payload={},
                 classification="loosening",
+                base_revision=0,
             )
 
 

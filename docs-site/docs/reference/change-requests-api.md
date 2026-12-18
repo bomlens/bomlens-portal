@@ -39,7 +39,7 @@ Every endpoint needs a signed-in user. Errors are Problem Details
 | `target_id`, `target_key` | The group, project, service or organization the change is on, and the part of it (a check type, a setting) when one target has several. |
 | `group_id` | The group whose administrators decide. Null for an organization-wide change, which super admins decide. |
 | `payload` | The requested change. |
-| `base_revision` | The organization's policy revision when the request was made. |
+| `base_revision` | The organization's policy revision the change was worked out against. If another policy change lands in between, approving the request answers 409 (`revision_conflict`). |
 | `classification` | `loosening` when the change weakens enforcement anywhere, otherwise `other`. |
 | `state` | `pending`, `applied`, `rejected`, `cancelled` or `expired`. |
 | `expires_at` | 14 days after the request. A pending request past this time is closed as `expired` within the hour and cannot be decided. |
@@ -53,6 +53,14 @@ A request is visible to members of its group, members of the groups above it
 when nested groups reach down, and super admins. Group administrators of the
 request's group decide it, and so do super admins. When the only group
 administrator is the requester, a super admin decides.
+
+When the target of a request moves to another group (a project moved under
+another group, say), the request follows it. The next decision or withdrawal
+checks the caller against the group the target is in now and records the new
+group on the request, so the lists and the approvals queue show it to that
+group from then on. This holds for a move to or from organization-wide too: a
+group administrator cannot decide a request whose target has become
+organization-wide.
 
 The requester never decides their own request, a super admin included. A
 deployment whose only administrator is one super admin therefore cannot
@@ -91,7 +99,10 @@ you may decide it, then its state.
 
 `POST /v1/change-requests/{change_request_id}/cancel` withdraws a pending
 request. Only the requester can withdraw (403 `not_requester` for anybody
-else). A closed or expired request answers 409.
+else). A closed or expired request answers 409. The requester can withdraw
+their own organization-wide request without being a super admin, although
+they cannot read or decide it. A requester who can no longer see the group the
+target is in gets 404.
 
 ## In the approvals queue {#queue}
 

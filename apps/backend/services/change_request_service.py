@@ -19,14 +19,22 @@ What this module guarantees, whatever the request is about:
   the requester never decides, the request row is locked and read fresh, a
   closed request is not decided again, a request whose requester is gone is
   not decided, and the decider is authorized on the group the target is in
-  now, again under the lock when it moved.
+  now, again under the lock when it is in another group than the one checked
+  (organization-wide, a group of ``None``, included).
+* One visibility basis. A request is visible by its stored ``group_id``, in
+  the single query that fetches it (a missing and a hidden request take the
+  same path) and in every list. When a decision or a cancellation finds under
+  the lock that the target moved, the stored group follows it there (an
+  audited write that is kept even when the caller is then refused), so the
+  lists and the next read see the request where its target is.
 * D4-6: the deciders are the administrators of the request's group, cascade
   included, and super admins, who are therefore the deciders when the only
   group administrator is the requester. A super admin's own request is
   refused like anybody else's: a deployment with one super admin and no
   other administrator cannot loosen alone, by design.
-* ``base_revision``: a request records ``organizations.policy_revision`` when
-  it is made. Approving takes the organization row ``FOR UPDATE`` and refuses
+* ``base_revision``: a request records the ``organizations.policy_revision``
+  its writer computed the change against (an argument, not read at save
+  time). Approving takes the organization row ``FOR UPDATE`` and refuses
   (409) when the counter moved, so a change worked out against an older
   policy is never applied over a newer one. Applying raises the counter.
 * Fail closed: approving a kind nobody has registered an applier for is
@@ -34,6 +42,9 @@ What this module guarantees, whatever the request is about:
   without the change it approves.
 * Every write goes through the ORM so the audit listener records it, with
   the request's group bound first (``bind_audit_team``).
+* The requester is told how a request ended in a session of its own, after
+  the change committed: a notification that fails changes neither the
+  outcome nor the row returned to the caller.
 
 Appliers. :func:`register_target_handler` binds a target kind to the code that
 makes the change (and, for a target that can move between groups, to where it
@@ -54,7 +65,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
-from sqlalchemy import insert, select, update
+from sqlalchemy import ColumnElement, and_, insert, or_, select, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
@@ -248,20 +259,6 @@ def classify(target_kind: str, changes: Mapping[str, tuple[object, object]]) -> 
 # ---------------------------------------------------------------------------
 
 
-async def _role(
-    session: AsyncSession, actor: CurrentUser, group_id: uuid.UUID | None
-) -> str | None:
-    """The caller's role where the request is, or None when it is not theirs to see.
-
-    An organization-wide request (no group) is a super admin's.
-    """
-    if group_id is None:
-        return "super_admin" if await super_admin_reaches(session, actor, None) else None
-    from services.security_check_access import effective_project_role
-
-    return await effective_project_role(session, actor, group_id)
-
-
 async def _current_group(session: AsyncSession, row: ChangeRequest) -> uuid.UUID | None:
     handler = _HANDLERS.get(row.target_kind)
     if handler is not None and handler.current_group is not None:
@@ -269,19 +266,93 @@ async def _current_group(session: AsyncSession, row: ChangeRequest) -> uuid.UUID
     return row.group_id
 
 
+def _visibility(
+    actor: CurrentUser, *, own_organization_wide: bool = False
+) -> ColumnElement[bool] | None:
+    """``WHERE`` clause of the requests ``actor`` sees, or None for all.
+
+    By the stored group: a membership of it or, with the cascade, of a group
+    above it; super admins per their reach, organization-wide requests
+    (``group_id`` NULL) included. ``own_organization_wide`` adds the caller's
+    own organization-wide requests, for withdrawing one without being a super
+    admin; it opens nothing else.
+    """
+    visible = group_visibility_filter(actor, ChangeRequest.group_id)
+    if not own_organization_wide or visible is None:
+        return visible
+    return or_(
+        visible,
+        and_(
+            ChangeRequest.group_id.is_(None),
+            ChangeRequest.requested_by_user_id == actor.id,
+        ),
+    )
+
+
 async def _visible(
-    session: AsyncSession, actor: CurrentUser, request_id: uuid.UUID
-) -> tuple[ChangeRequest, uuid.UUID | None]:
-    """The request and its group, or 404 when the caller cannot see it."""
-    row = (
-        await session.execute(select(ChangeRequest).where(ChangeRequest.id == request_id))
-    ).scalar_one_or_none()
+    session: AsyncSession,
+    actor: CurrentUser,
+    request_id: uuid.UUID,
+    *,
+    own_organization_wide: bool = False,
+) -> ChangeRequest:
+    """The request, or 404 when it does not exist or the caller cannot see it.
+
+    One query with the visibility in it, so both cases take the same path.
+    """
+    stmt = select(ChangeRequest).where(ChangeRequest.id == request_id)
+    visible = _visibility(actor, own_organization_wide=own_organization_wide)
+    if visible is not None:
+        stmt = stmt.where(visible)
+    row = (await session.execute(stmt)).scalar_one_or_none()
     if row is None:
         raise ChangeRequestNotFound(f"change request {request_id} not found")
-    group_id = await _current_group(session, row)
-    if await _role(session, actor, group_id) is None:
-        raise ChangeRequestNotFound(f"change request {request_id} not found")
-    return row, group_id
+    return row
+
+
+async def _follow_target(
+    session: AsyncSession, locked: ChangeRequest
+) -> tuple[uuid.UUID | None, bool]:
+    """The group the locked request's target is in now, and whether it moved.
+
+    A moved target takes the stored ``group_id`` with it (flushed, so the
+    audit listener records the change under the new group), which keeps the
+    lists, filtered by the stored group, where :func:`_visible` and the
+    deciders are.
+    """
+    fresh = await _current_group(session, locked)
+    if fresh is not None:
+        bind_audit_team(fresh)
+    if fresh == locked.group_id:
+        return fresh, False
+    previous = locked.group_id
+    locked.group_id = fresh
+    await session.flush()
+    log.info(
+        "change_request.group_followed",
+        change_request_id=str(locked.id),
+        previous_group_id=str(previous) if previous else None,
+        group_id=str(fresh) if fresh else None,
+    )
+    return fresh, True
+
+
+async def _recheck_after_lock(
+    session: AsyncSession,
+    checked_group: uuid.UUID | None,
+    fresh_group: uuid.UUID | None,
+    moved: bool,
+    recheck: Callable[[], Awaitable[None]],
+) -> None:
+    """Authorize again when the group differs from the one checked before the
+    lock (to or from organization-wide included). A refusal keeps the stored
+    group's move: it is committed before the refusal is raised."""
+    try:
+        await approval_core.reauthorise_if_moved(checked_group, fresh_group, recheck)
+    except ChangeRequestError:
+        if moved:
+            await session.commit()
+        raise
 
 
 async def _authorize_decider(
@@ -293,9 +364,9 @@ async def _authorize_decider(
     """404 when the caller cannot see the group, 403 when they do not administer it."""
     missing = f"change request {request_id} not found"
     if group_id is None:
-        # Organization-wide: a super admin's decision. ``_visible`` already
-        # hides these requests from everybody else; this holds on its own if
-        # that visibility ever widens.
+        # Organization-wide: a super admin's decision. The requester sees
+        # their own to withdraw it (``own_organization_wide``); this refuses
+        # them, and anybody else a wider visibility ever lets through.
         if not await super_admin_reaches(session, actor, None):
             raise ChangeRequestForbidden("only a super admin decides an organization-wide request")
         return
@@ -313,6 +384,19 @@ async def _authorize_decider(
     )
 
 
+async def _authorize_canceller(
+    session: AsyncSession, actor: CurrentUser, group_id: uuid.UUID | None, request_id: uuid.UUID
+) -> None:
+    """The requester withdraws from where the request is: 404 when they no
+    longer see its group. Their own organization-wide request is theirs."""
+    if group_id is None:
+        return
+    from services.security_check_access import effective_project_role
+
+    if await effective_project_role(session, actor, group_id) is None:
+        raise ChangeRequestNotFound(f"change request {request_id} not found")
+
+
 # ---------------------------------------------------------------------------
 # Create
 # ---------------------------------------------------------------------------
@@ -328,6 +412,7 @@ async def create_request(
     target_id: uuid.UUID,
     payload: dict[str, Any],
     classification: str,
+    base_revision: int,
     target_key: str = "",
     justification: str | None = None,
     now: datetime | None = None,
@@ -335,10 +420,12 @@ async def create_request(
     """Open a request and commit it.
 
     The writer has authorized ``actor`` for the change and derived the group
-    and organization from the target; this records the request against the
-    organization's current ``policy_revision``. A pending request on the same
-    target is refused (409) unless it is past its expiry, in which case it is
-    closed as expired first.
+    and organization from the target. ``base_revision`` is the organization's
+    ``policy_revision`` the writer read when it computed the change; it is
+    recorded as given, so a policy change that lands between the computation
+    and this call makes the approval refuse (409). A pending request on the
+    same target is refused (409) unless it is past its expiry, in which case
+    it is closed as expired first and its requester is told after the commit.
     """
     if target_kind not in CHANGE_REQUEST_TARGET_KINDS:
         raise ChangeRequestInvalid(f"unknown target kind {target_kind!r}")
@@ -346,17 +433,15 @@ async def create_request(
         raise ChangeRequestInvalid(f"unknown classification {classification!r}")
     if not isinstance(payload, dict):
         raise ChangeRequestInvalid("payload must be an object")
+    if isinstance(base_revision, bool) or not isinstance(base_revision, int) or base_revision < 0:
+        raise ChangeRequestInvalid("base_revision must be a non-negative integer")
     if justification is not None and not justification.strip():
         justification = None
     now = now or datetime.now(tz=UTC)
     if group_id is not None:
         bind_audit_team(group_id)
+    expired: list[Outcome] = []
     try:
-        revision = (
-            await session.execute(
-                select(Organization.policy_revision).where(Organization.id == organization_id)
-            )
-        ).scalar_one()
         open_rows = (
             (
                 await session.execute(
@@ -379,6 +464,7 @@ async def create_request(
                 raise ChangeRequestAlreadyOpen("a change request on this target is already open")
             existing.state = "expired"
             existing.closed_at = now
+            expired.append(Outcome.of(existing))
         if open_rows:
             # Out of the one-pending index before the new row goes in.
             await session.flush()
@@ -389,7 +475,7 @@ async def create_request(
             target_id=target_id,
             target_key=target_key,
             payload=payload,
-            base_revision=revision,
+            base_revision=base_revision,
             classification=classification,
             state=approval_core.PENDING,
             justification=justification,
@@ -417,6 +503,8 @@ async def create_request(
         target_kind=target_kind,
         classification=classification,
     )
+    for outcome in expired:
+        await _notify(session, outcome)
     return row
 
 
@@ -428,8 +516,7 @@ async def create_request(
 async def get_request(
     session: AsyncSession, actor: CurrentUser, request_id: uuid.UUID
 ) -> ChangeRequest:
-    row, _group = await _visible(session, actor, request_id)
-    return row
+    return await _visible(session, actor, request_id)
 
 
 async def list_requests(
@@ -438,18 +525,14 @@ async def list_requests(
     *,
     states: tuple[str, ...] | None = None,
 ) -> list[ChangeRequest]:
-    """The requests the caller can see, oldest first.
-
-    Visibility is the stored group's (a membership of it or, with the cascade,
-    of a group above it; super admins per their reach). Organization-wide
-    requests are a super admin's.
-    """
+    """The requests the caller can see, oldest first, on the same basis as a
+    single read (:func:`_visibility`)."""
     if states is not None:
         unknown = set(states) - set(CHANGE_REQUEST_STATES)
         if unknown:
             raise ChangeRequestInvalid(f"unknown states {sorted(unknown)}")
     stmt = select(ChangeRequest)
-    visible = group_visibility_filter(actor, ChangeRequest.group_id)
+    visible = _visibility(actor)
     if visible is not None:
         stmt = stmt.where(visible)
     if states is not None:
@@ -466,15 +549,27 @@ async def list_requests(
 async def cancel_request(
     session: AsyncSession, actor: CurrentUser, request_id: uuid.UUID
 ) -> ChangeRequest:
-    """The requester withdraws a pending request."""
-    row, group_id = await _visible(session, actor, request_id)
+    """The requester withdraws a pending request.
+
+    Their own organization-wide request too, without being a super admin.
+    """
+    row = await _visible(session, actor, request_id, own_organization_wide=True)
     if row.requested_by_user_id != actor.id:
         raise ChangeRequestNotRequester("only the person who asked can cancel a change request")
-    if group_id is not None:
-        bind_audit_team(group_id)
+    checked_group = row.group_id
+    if checked_group is not None:
+        bind_audit_team(checked_group)
     try:
         locked = await approval_core.lock_request(
             session, ChangeRequest, request_id, lock_timeout_seconds=LOCK_TIMEOUT_SECONDS
+        )
+        fresh_group, moved = await _follow_target(session, locked)
+        await _recheck_after_lock(
+            session,
+            checked_group,
+            fresh_group,
+            moved,
+            lambda: _authorize_canceller(session, actor, fresh_group, request_id),
         )
         approval_core.refuse_unless_pending(
             locked.state,
@@ -515,8 +610,9 @@ async def decide_request(
     note: str | None = None,
 ) -> ChangeRequest:
     """Apply or reject a request somebody else opened."""
-    row, group_id = await _visible(session, actor, request_id)
-    await _authorize_decider(session, actor, group_id, request_id)
+    row = await _visible(session, actor, request_id)
+    checked_group = row.group_id
+    await _authorize_decider(session, actor, checked_group, request_id)
     approval_core.refuse_self_decision(
         actor.id,
         [row.requested_by_user_id],
@@ -528,16 +624,15 @@ async def decide_request(
         locked = await approval_core.lock_request(
             session, ChangeRequest, request_id, lock_timeout_seconds=LOCK_TIMEOUT_SECONDS
         )
-        fresh_group = await _current_group(session, locked)
-        if group_id is not None and fresh_group is not None:
-            await approval_core.reauthorise_if_moved(
-                group_id,
-                fresh_group,
-                lambda: _authorize_decider(session, actor, fresh_group, request_id),
-            )
-        if fresh_group is not None:
-            # The group the target is in now, before anything is written.
-            bind_audit_team(fresh_group)
+        # The group the target is in now, bound before anything is written.
+        fresh_group, moved = await _follow_target(session, locked)
+        await _recheck_after_lock(
+            session,
+            checked_group,
+            fresh_group,
+            moved,
+            lambda: _authorize_decider(session, actor, fresh_group, request_id),
+        )
         approval_core.refuse_unless_pending(
             locked.state,
             refuse=lambda state: ChangeRequestClosed(f"change request is already {state}"),
@@ -657,20 +752,25 @@ def _in_app_statement(user_id: uuid.UUID) -> Any:
 
 
 async def _notify(session: AsyncSession, outcome: Outcome) -> None:
-    """Tell the requester; after the decision committed, never instead of it."""
+    """Tell the requester, after the change committed and never instead of it.
+
+    In a session of its own on the caller's engine: a failure is rolled back
+    there and logged, and the caller's session and the row it returns are
+    not touched (a rollback on them would expire the row the API serializes).
+    """
     from services.notification_service import create_notification
 
     if outcome.requester_id is None:
         return
     try:
-        in_app = (await session.execute(_in_app_statement(outcome.requester_id))).scalar()
-        if in_app is False:
-            return
-        await create_notification(
-            session, user_id=outcome.requester_id, **_notification_fields(outcome)
-        )
-    except Exception as exc:  # noqa: BLE001 - the decision is already committed
-        await session.rollback()
+        async with AsyncSession(session.bind, expire_on_commit=False) as own:
+            in_app = (await own.execute(_in_app_statement(outcome.requester_id))).scalar()
+            if in_app is False:
+                return
+            await create_notification(
+                own, user_id=outcome.requester_id, **_notification_fields(outcome)
+            )
+    except Exception as exc:  # noqa: BLE001 - the change is already committed
         log.warning("change_request.notify_failed", error_type=type(exc).__name__)
 
 
