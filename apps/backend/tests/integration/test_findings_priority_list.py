@@ -60,6 +60,7 @@ from core.db import sync_session_scope
 from core.security import CurrentUser, hash_password
 from models import SecurityFinding, User
 from models.security_check_vocab import CHECK_TYPE_VALUES
+from models.security_finding_vocab import PRIORITY_REASON_CODES, PRIORITY_TIER_VALUES
 from schemas.security_finding_read import PRIORITY_ITEM_FIELDS, SecurityFindingItem
 from services import finding_priority_store as store
 from services import security_finding_read_service as reads
@@ -493,6 +494,23 @@ async def test_a_filter_value_outside_its_list_is_422(
     assert (error["type"], error["loc"]) == ("literal_error", ["query", name, 1])
 
 
+@pytest.mark.parametrize(
+    ("name", "values"),
+    [("priority_tier", PRIORITY_TIER_VALUES), ("priority_reason", PRIORITY_REASON_CODES)],
+)
+async def test_a_filter_repeated_past_its_list_is_422(
+    client: AsyncClient, world: World, name: str, values: tuple[str, ...]
+) -> None:
+    """One repeat per value of the closed list is the cap: every value at
+    once still answers, one more is refused as ``max_length`` refuses."""
+    every = [(name, v) for v in values]
+    assert (await get(client, world, every)).status_code == 200
+    response = await get(client, world, [*every, (name, values[0])])
+    assert response.status_code == 422
+    [error] = response.json()["errors"]
+    assert (error["type"], error["loc"]) == ("too_long", ["query", name])
+
+
 # ---------------------------------------------------------------------------
 # Item fields and service tiers
 # ---------------------------------------------------------------------------
@@ -701,6 +719,17 @@ async def test_switched_off_the_filters_are_ignored_and_the_fields_absent(
         world,
         [("limit", "100"), ("priority_tier", "urgent"), ("priority_reason", "not-a-code")],
     )
+    # Past the cap of the switched-on parameters: still an unknown parameter.
+    repeated = await get(
+        client,
+        world,
+        [
+            ("limit", "100"),
+            *[("priority_tier", "urgent")] * (len(PRIORITY_TIER_VALUES) + 1),
+            *[("priority_reason", "kev")] * (len(PRIORITY_REASON_CODES) + 1),
+        ],
+    )
+    assert repeated.content == plain.content
     assert plain.status_code == with_filters.status_code == 200
     assert plain.content == with_filters.content
     body = plain.json()

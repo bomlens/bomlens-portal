@@ -172,7 +172,8 @@ reach a state-derived 409:
                                           / ServiceProjectNotFound (admin,
                                           for a missing or stale link)
   - finding tier per service (3-07) × service the reader cannot see, project
-    moved to another subtree, project moved to another organization
+    moved to another subtree, project moved to another organization,
+    archived project
                                        → ProjectNotVisible (stranger) /
                                           no service named (a reader of the
                                           project; the visible, current link
@@ -3322,10 +3323,10 @@ async def test_service_unlink_answers_visibility_then_grade_then_link(
 
 # ---------------------------------------------------------------------------
 # finding tier per service (stage 3, unit 3-07) × hidden service, project in
-# another subtree, project in another organization
+# another subtree, project in another organization, archived project
 # ---------------------------------------------------------------------------
 
-_SERVICE_TIER_STATES = ("visible", "hidden_service", "other_subtree", "other_org")
+_SERVICE_TIER_STATES = ("visible", "hidden_service", "other_subtree", "other_org", "archived")
 
 
 @pytest.mark.parametrize("state", _SERVICE_TIER_STATES)
@@ -3334,7 +3335,8 @@ async def test_service_tiers_name_only_services_the_reader_can_see(
 ) -> None:
     """No 409 here, but a probe all the same: a finding's tier for a service
     must not name a service the caller cannot see, nor one whose link went
-    stale (the project left the owner group's tree or organization). A
+    stale (the project left the owner group's tree or organization, or was
+    archived). A
     stranger gets the hidden project before any of it."""
     from datetime import UTC, datetime
 
@@ -3405,11 +3407,18 @@ async def test_service_tiers_name_only_services_the_reader_can_see(
             sa_update(Project).where(Project.id == project_id).values(group_id=moved_to)
         )
         await db_session.commit()
+    if state == "archived":
+        # The link row stays; an archived project no longer counts.
+        await db_session.execute(
+            sa_update(Project).where(Project.id == project_id).values(archived_at=now)
+        )
+        await db_session.commit()
     reads_from = {
         "visible": [(owner, "viewer")],
         "hidden_service": [(child, "developer")],
         "other_subtree": [(owner, "viewer"), (sibling, "viewer")],
         "other_org": [(owner, "viewer"), (foreign, "viewer")],
+        "archived": [(owner, "viewer")],
     }[state]
     reader, stranger = await make_user(db_session), await make_user(db_session)
     for group, grade in reads_from:
