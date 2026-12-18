@@ -498,8 +498,10 @@ async def test_only_the_4_05a_appliers_are_registered_outside_tests() -> None:
 async def test_two_deciders_at_once_end_with_one_decision(
     client: AsyncClient, enabled: None
 ) -> None:
-    """The first decision holds the request row while it applies; the second
-    is shown to be waiting on that lock before the first is let go."""
+    """The first decision holds the organization and request rows while it
+    applies; the second is shown to be waiting on the organization row, which
+    every decision takes first (unit 4-05a lock order), before the first is
+    let go."""
     world = await _world(client)
     async with _factory(client)() as session:
         second_admin = await make_user(session)
@@ -518,7 +520,7 @@ async def test_two_deciders_at_once_end_with_one_decision(
                     await probe.execute(
                         text(
                             "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
-                            " AND query ILIKE '%FROM change_requests%FOR UPDATE%'"
+                            " AND query ILIKE '%FROM organizations%FOR UPDATE%'"
                             " AND datname = current_database()"
                         )
                     )
@@ -544,7 +546,7 @@ async def test_two_deciders_at_once_end_with_one_decision(
     with registered("gate_policy", applier=slow_apply):
         results = await asyncio.gather(decide(world.approver, False), decide(second_admin, True))
 
-    assert observed_waiter, "the second decision never waited on the row lock"
+    assert observed_waiter, "the second decision never waited on the organization lock"
     applied = [r for r in results if isinstance(r, ChangeRequest)]
     refused = [r for r in results if isinstance(r, crs.ChangeRequestError)]
     assert len(applied) == 1 and len(refused) == 1

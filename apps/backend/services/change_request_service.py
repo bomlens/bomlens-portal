@@ -32,6 +32,9 @@ What this module guarantees, whatever the request is about:
   group administrator is the requester. A super admin's own request is
   refused like anybody else's: a deployment with one super admin and no
   other administrator cannot loosen alone, by design.
+* Lock order: the organization row, then the request row, on every path
+  that takes both (policy writes, decisions, withdrawals), so a write and a
+  decision on the same target wait for each other instead of deadlocking.
 * ``base_revision``: a request records the ``organizations.policy_revision``
   its writer computed the change against (an argument, not read at save
   time). Approving takes the organization row ``FOR UPDATE`` and refuses
@@ -68,7 +71,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
-from sqlalchemy import ColumnElement, and_, insert, or_, select, update
+from sqlalchemy import ColumnElement, and_, func, insert, or_, select, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
@@ -562,6 +565,24 @@ async def list_requests(
     return list((await session.execute(stmt)).scalars().all())
 
 
+async def _lock_organization_first(session: AsyncSession, organization_id: uuid.UUID) -> None:
+    """Take the organization row before the request row.
+
+    Every path that locks both takes them in this order: a policy write
+    (``services.check_policy_service``) locks the organization, then, opening
+    a request, the pending requests on its target. A decision that took the
+    request first and the organization second could deadlock against it.
+    A request never changes organization, so the id read before the lock is
+    the one to lock. The wait is bounded like the request's.
+    """
+    await session.execute(
+        select(func.set_config("lock_timeout", f"{LOCK_TIMEOUT_SECONDS * 1000}ms", True))
+    )
+    await session.execute(
+        select(Organization.id).where(Organization.id == organization_id).with_for_update()
+    )
+
+
 # ---------------------------------------------------------------------------
 # Cancel
 # ---------------------------------------------------------------------------
@@ -581,6 +602,7 @@ async def cancel_request(
     if checked_group is not None:
         bind_audit_team(checked_group)
     try:
+        await _lock_organization_first(session, row.organization_id)
         locked = await approval_core.lock_request(
             session, ChangeRequest, request_id, lock_timeout_seconds=LOCK_TIMEOUT_SECONDS
         )
@@ -642,6 +664,7 @@ async def decide_request(
         ),
     )
     try:
+        await _lock_organization_first(session, row.organization_id)
         locked = await approval_core.lock_request(
             session, ChangeRequest, request_id, lock_timeout_seconds=LOCK_TIMEOUT_SECONDS
         )

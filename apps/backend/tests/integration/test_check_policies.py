@@ -26,6 +26,7 @@ The 404, 403, 409 order is in ``test_existence_hide_state_matrix.py``.
 
 from __future__ import annotations
 
+import asyncio
 import re
 import uuid
 from collections.abc import AsyncIterator
@@ -848,3 +849,66 @@ async def test_the_applier_compares_the_revision_itself(client: AsyncClient, ena
             await cps.apply_check_policy_request(session, actor, request)
         await session.rollback()
     assert (await _row(client, world.org.id, world.child, "sast"))["enforcement_mode"] == "block"
+
+
+async def _lock_waiters(client: AsyncClient) -> int:
+    async with _factory(client)() as session:
+        count: int = (
+            await session.execute(
+                text(
+                    "SELECT count(*) FROM pg_stat_activity "
+                    "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                )
+            )
+        ).scalar_one()
+        return count
+
+
+async def _until_waiters(client: AsyncClient, expected: int) -> None:
+    for _ in range(200):
+        if await _lock_waiters(client) >= expected:
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError(f"never saw {expected} lock waiter(s)")
+
+
+async def test_a_write_and_a_decision_on_one_target_do_not_deadlock(
+    client: AsyncClient, enabled: None
+) -> None:
+    """Both take the organization row before the request row. A third session
+    holds the organization; the write queues on it first, then the decision.
+    Had the decision locked the request first, the write (holding the
+    organization next) would wait on the request the decision holds while the
+    decision waits on the organization: a deadlock, answered 503. Now the write
+    meets the pending request (409) and the decision applies (200)."""
+    world = await _world(client)
+    await _put_row(client, world, world.child, "sast", enforcement_mode="block")
+    requested = await client.put(
+        _group_path(world.child, "sast"),
+        json={"enforcement_mode": "observe"},
+        headers=_bearer(world.child_admin),
+    )
+    request_id = requested.json()["change_request_id"]
+    holder = _factory(client)()
+    try:
+        await holder.execute(
+            select(Organization.id).where(Organization.id == world.org.id).with_for_update()
+        )
+        write = asyncio.ensure_future(
+            client.put(
+                _group_path(world.child, "sast"),
+                json={"enforcement_mode": "warn"},
+                headers=_bearer(world.child_admin),
+            )
+        )
+        await _until_waiters(client, 1)
+        decide = asyncio.ensure_future(_decide(client, world.child_admin2, request_id))
+        await _until_waiters(client, 2)
+        await holder.rollback()
+        written, decided = await asyncio.gather(write, decide)
+    finally:
+        await holder.close()
+    assert written.status_code == 409, written.text
+    assert written.json()["reason"] == "already_open"
+    assert decided.status_code == 200, decided.text
+    assert (await _row(client, world.org.id, world.child, "sast"))["enforcement_mode"] == "observe"
