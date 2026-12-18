@@ -77,6 +77,7 @@ export const AUDIT_ACTIONS = [
   "oauth.identity.unlinked",
   "sca_pr_comment.posted",
   "sca_pr_comment.updated",
+  "service.moved_in",
   "source_archive.uploaded",
   "user.mfa_cleared",
   "user.sign_in_unlocked",
