@@ -91,6 +91,9 @@ env:
   # waits for a second person's approval. Off by default; while off the
   # change request API answers 404 and the approvals queue is unchanged.
   changeRequests: false
+  # CHECK_POLICIES_WRITE_ENABLED: the per-gate check policy API. Off by
+  # default; while off every /v1/check-policies route answers 404.
+  checkPoliciesWrite: false
 
   # PRIORITY_STORAGE_ENABLED: stored finding priorities, recomputed when an
   # input changes and backfilled daily. Off by default; off means nothing

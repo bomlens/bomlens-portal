@@ -49,7 +49,7 @@ import sqlalchemy as sa
 import structlog
 from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 from sqlalchemy.sql.elements import ColumnElement
@@ -61,6 +61,9 @@ from models import Project
 from models.auth import Group
 
 log = structlog.get_logger("group.service")
+
+# How long a move waits for the organization row or a group row (seconds).
+_LOCK_TIMEOUT_SECONDS = 10
 
 __all__ = [
     "GroupCrossOrganizationNotAllowed",
@@ -380,6 +383,15 @@ class GroupCrossOrganizationNotAllowed(GroupHierarchyError):
         self.extensions = {"cross_organization_move": True}
 
 
+class GroupHierarchyBusy(GroupHierarchyError):
+    """503: the organization or a group of the move is locked by another
+    change (a policy write, a decision, another move) past the wait limit,
+    or the database broke a deadlock. Nothing was changed; try again."""
+
+    status_code = 503
+    title = "Group Hierarchy Busy"
+
+
 class GroupSlugConflict(GroupHierarchyError):
     """409: a sibling of the target parent already uses this slug.
 
@@ -608,7 +620,47 @@ async def reparent(
     move (*group_id* -> *new_parent_id*) already says what happened; an
     audit trail entry per incidentally-repathed descendant would be noise
     that implies each of those groups was itself edited, which is not true.
+
+    Lock order: the organization row first, then the groups. Every path that
+    changes check policy takes the organization first (unit 4-05a); a move
+    that took the groups first could deadlock against a policy insert, whose
+    foreign key waits on the moved group. A wait past the limit, or a
+    deadlock, answers :class:`GroupHierarchyBusy` (503).
     """
+    organization_id = (
+        await session.execute(select(Group.organization_id).where(Group.id == group_id))
+    ).scalar_one_or_none()
+    if organization_id is None:
+        raise GroupHierarchyNotFound(f"group {group_id} not found")
+    try:
+        wait = f"{int(_LOCK_TIMEOUT_SECONDS * 1000)}ms"
+        await session.execute(select(sa.func.set_config("lock_timeout", wait, True)))
+        await session.execute(
+            text("SELECT id FROM organizations WHERE id = :org FOR UPDATE"),
+            {"org": organization_id},
+        )
+        return await _reparent_locked(
+            session, actor=actor, group_id=group_id, new_parent_id=new_parent_id
+        )
+    except DBAPIError as exc:
+        from services.approval_core import is_lock_busy
+
+        if not is_lock_busy(exc):
+            raise
+        await session.rollback()
+        raise GroupHierarchyBusy(
+            "another change to this organization's groups or policies is in progress; try again"
+        ) from exc
+
+
+async def _reparent_locked(
+    session: AsyncSession,
+    *,
+    actor: CurrentUser,
+    group_id: uuid.UUID,
+    new_parent_id: uuid.UUID | None,
+) -> Group:
+    """:func:`reparent` once the organization row is held."""
     # Unlocked read, on purpose: this only WIDENS the lock set below to
     # include every current descendant, so this call's own bulk descendant
     # UPDATE (step 4) never has to acquire a NEW lock Postgres would have to
@@ -667,6 +719,16 @@ async def reparent(
     await session.flush()
 
     await session.execute(_DESCENDANT_PATH_PROPAGATION_SQL, {"moved": group_id})
+
+    # A move changes the group chain every project in the subtree resolves
+    # its check policy along, so it is a policy change: a change request
+    # judged against the old tree must not apply over the new one (unit
+    # 4-05a, 4-03 hand-off). Core UPDATE: the move's own audit row says what
+    # happened, and the counter is bookkeeping.
+    await session.execute(
+        text("UPDATE organizations SET policy_revision = policy_revision + 1 WHERE id = :org"),
+        {"org": moved.organization_id},
+    )
 
     await session.commit()
     await session.refresh(moved)

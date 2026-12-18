@@ -265,6 +265,18 @@
     ],
     [
       "GET",
+      "/v1/check-policies/projects/{project_id}"
+    ],
+    [
+      "GET",
+      "/v1/check-policies/groups/{group_id}"
+    ],
+    [
+      "GET",
+      "/v1/check-policies/organizations/{organization_id}"
+    ],
+    [
+      "GET",
       "/v1/organization-verdicts/effective/{project_id}/{component_id}"
     ],
     [
@@ -604,6 +616,26 @@
     [
       "POST",
       "/v1/change-requests/{change_request_id}/cancel"
+    ],
+    [
+      "PUT",
+      "/v1/check-policies/groups/{group_id}/gates/{check_type}"
+    ],
+    [
+      "DELETE",
+      "/v1/check-policies/groups/{group_id}/gates/{check_type}"
+    ],
+    [
+      "PUT",
+      "/v1/check-policies/organizations/{organization_id}/settings"
+    ],
+    [
+      "PUT",
+      "/v1/check-policies/organizations/{organization_id}/gates/{check_type}"
+    ],
+    [
+      "DELETE",
+      "/v1/check-policies/organizations/{organization_id}/gates/{check_type}"
     ],
     [
       "PATCH",

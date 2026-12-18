@@ -131,6 +131,7 @@ const sidebars: SidebarsConfig = {
         "reference/security-findings-api",
         "reference/services-api",
         "reference/change-requests-api",
+        "reference/check-policies-api",
         "reference/postman-collection",
         "reference/python-sdk",
         "reference/data-sources",

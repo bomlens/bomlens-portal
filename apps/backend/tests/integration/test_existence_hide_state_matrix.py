@@ -27,6 +27,12 @@ reach a state-derived 409:
                                           ServiceAccountUnowned)
   - approval      × terminal state     → ApprovalNotFound (not ApprovalTerminalState /
                                           ApprovalInvalidTransition)
+  - check policy write (group, organization, settings) × not set, request
+    already open, change requests off
+                                       → CheckPolicyNotFound / CheckPolicyForbidden /
+                                          CheckPolicyNotSuperAdmin (not
+                                          CheckPolicyNotSet / ChangeRequestAlreadyOpen /
+                                          CheckPolicyRequestsDisabled)
   - gate policy write × stale If-Match / If-None-Match on a row
                                        → GatePolicyForbidden / GatePolicyScopeNotFound
                                           (not GatePolicyConflict)
@@ -3385,4 +3391,148 @@ async def test_change_request_cancel_answers_permission_before_state(
         actor = await principal(db_session, getattr(world, person))
         with pytest.raises(crs.ChangeRequestError) as raised:
             await crs.cancel_request(db_session, actor, row.id)
+        assert type(raised.value) is error, (person, state, type(raised.value))
+
+
+# ---------------------------------------------------------------------------
+# check policy writes (unit 4-05a) × not set, request open, requests off
+# ---------------------------------------------------------------------------
+
+_CP_STATES = ("not_set", "already_open", "requests_off")
+
+
+async def _check_policy_in_state(
+    db_session: AsyncSession, state: str, monkeypatch: pytest.MonkeyPatch
+) -> Any:
+    """A world whose next group write (by ``_CP_WRITE``) meets ``state``."""
+    from services import check_policy_service as cps
+    from tests._check_policies import principal, put_row, seed_policy_world, set_mode
+
+    world = await seed_policy_world(db_session)
+    await set_mode(db_session, world.org.id, "loosening_only")
+    monkeypatch.setenv("CHANGE_REQUESTS_ENABLED", "true")
+    if state in ("already_open", "requests_off"):
+        await put_row(db_session, world.org.id, world.child.id, "sast", enforcement_mode="block")
+        # warn, not block: a block floor would hide the group's loosening.
+        await put_row(db_session, world.org.id, None, "sast", enforcement_mode="warn")
+    if state == "already_open":
+        await cps.write_group_policy(
+            db_session,
+            await principal(db_session, world.child_admin2),
+            group_id=world.child.id,
+            check_type="sast",
+            values={"enforcement_mode": "observe"},
+        )
+        await cps.write_organization_policy(
+            db_session,
+            await principal(db_session, world.super_admin2),
+            organization_id=world.org.id,
+            check_type="sast",
+            values={"enforcement_mode": "observe"},
+        )
+    if state == "requests_off":
+        monkeypatch.setenv("CHANGE_REQUESTS_ENABLED", "false")
+    return world
+
+
+def _cp_state_error(state: str) -> Any:
+    from services import change_request_service as crs
+    from services import check_policy_service as cps
+
+    return {
+        "not_set": cps.CheckPolicyNotSet,
+        "already_open": crs.ChangeRequestAlreadyOpen,
+        "requests_off": cps.CheckPolicyRequestsDisabled,
+    }[state]
+
+
+@pytest.mark.parametrize("state", _CP_STATES)
+async def test_check_policy_group_write_answers_permission_before_state(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    from services import check_policy_service as cps
+    from tests._check_policies import principal, stored_row
+
+    world = await _check_policy_in_state(db_session, state, monkeypatch)
+    values = None if state == "not_set" else {"enforcement_mode": "observe"}
+    expected = {
+        "outsider": cps.CheckPolicyNotFound,
+        "sibling_admin": cps.CheckPolicyNotFound,
+        "viewer": cps.CheckPolicyForbidden,
+        "developer": cps.CheckPolicyForbidden,
+        # The control: an administrator who may write meets the state.
+        "child_admin": _cp_state_error(state),
+    }
+    org_id, child_id = world.org.id, world.child.id
+    before = await stored_row(db_session, org_id, child_id, "sast")
+    for person, error in expected.items():
+        actor = await principal(db_session, getattr(world, person))
+        with pytest.raises(Exception) as raised:
+            await cps.write_group_policy(
+                db_session, actor, group_id=world.child.id, check_type="sast", values=values
+            )
+        assert type(raised.value) is error, (person, state, type(raised.value))
+    assert await stored_row(db_session, org_id, child_id, "sast") == before
+
+
+@pytest.mark.parametrize("state", _CP_STATES)
+async def test_check_policy_organization_write_answers_permission_before_state(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    from services import check_policy_service as cps
+    from tests._check_policies import principal, stored_row
+
+    world = await _check_policy_in_state(db_session, state, monkeypatch)
+    values = None if state == "not_set" else {"enforcement_mode": "observe"}
+    expected = {
+        "outsider": cps.CheckPolicyNotFound,
+        "root_admin": cps.CheckPolicyNotSuperAdmin,
+        "viewer": cps.CheckPolicyNotSuperAdmin,
+        "super_admin": _cp_state_error(state),
+    }
+    org_id = world.org.id
+    before = await stored_row(db_session, org_id, None, "sast")
+    for person, error in expected.items():
+        actor = await principal(db_session, getattr(world, person))
+        with pytest.raises(Exception) as raised:
+            await cps.write_organization_policy(
+                db_session, actor, organization_id=world.org.id, check_type="sast", values=values
+            )
+        assert type(raised.value) is error, (person, state, type(raised.value))
+    assert await stored_row(db_session, org_id, None, "sast") == before
+
+
+@pytest.mark.parametrize("state", ("already_open", "requests_off"))
+async def test_check_policy_settings_write_answers_permission_before_state(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    from services import check_policy_service as cps
+    from tests._check_policies import principal, seed_policy_world, set_mode
+
+    world = await seed_policy_world(db_session)
+    await set_mode(db_session, world.org.id, "all")
+    monkeypatch.setenv("CHANGE_REQUESTS_ENABLED", "true")
+    if state == "already_open":
+        await cps.write_settings(
+            db_session,
+            await principal(db_session, world.super_admin2),
+            organization_id=world.org.id,
+            changes={"policy_change_approval": "off"},
+        )
+    else:
+        monkeypatch.setenv("CHANGE_REQUESTS_ENABLED", "false")
+    expected = {
+        "outsider": cps.CheckPolicyNotFound,
+        "root_admin": cps.CheckPolicyNotSuperAdmin,
+        "super_admin": _cp_state_error(state),
+    }
+    for person, error in expected.items():
+        actor = await principal(db_session, getattr(world, person))
+        with pytest.raises(Exception) as raised:
+            await cps.write_settings(
+                db_session,
+                actor,
+                organization_id=world.org.id,
+                changes={"policy_change_approval": "loosening_only"},
+            )
         assert type(raised.value) is error, (person, state, type(raised.value))

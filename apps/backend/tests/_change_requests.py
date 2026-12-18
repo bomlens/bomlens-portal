@@ -170,13 +170,21 @@ class RecordingApplier:
 def registered(*kinds: str, applier: Any = None) -> Iterator[RecordingApplier]:
     """Register a recording applier for ``kinds`` for the duration of the block."""
     recording = applier or RecordingApplier()
+    # The real appliers (unit 4-05a) are registered at import; the recording
+    # one stands in for them here and they come back afterwards.
+    crs.load_appliers()
+    previous = {kind: crs.target_handler(kind) for kind in kinds}
     for kind in kinds:
+        crs.unregister_target_handler(kind)
         crs.register_target_handler(kind, crs.TargetHandler(apply=recording))
     try:
         yield recording
     finally:
         for kind in kinds:
             crs.unregister_target_handler(kind)
+            handler = previous[kind]
+            if handler is not None:
+                crs.register_target_handler(kind, handler)
 
 
 __all__ = [

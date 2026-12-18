@@ -23,6 +23,14 @@
   "DELETE /v1/approvals/{approval_id}": [
     "approval_id"
   ],
+  "DELETE /v1/check-policies/groups/{group_id}/gates/{check_type}": [
+    "check_type",
+    "group_id"
+  ],
+  "DELETE /v1/check-policies/organizations/{organization_id}/gates/{check_type}": [
+    "check_type",
+    "organization_id"
+  ],
   "DELETE /v1/gate-policies/teams/{team_id}": [
     "team_id"
   ],
@@ -208,6 +216,15 @@
   ],
   "GET /v1/change-requests/{change_request_id}": [
     "change_request_id"
+  ],
+  "GET /v1/check-policies/groups/{group_id}": [
+    "group_id"
+  ],
+  "GET /v1/check-policies/organizations/{organization_id}": [
+    "organization_id"
+  ],
+  "GET /v1/check-policies/projects/{project_id}": [
+    "project_id"
   ],
   "GET /v1/components/{component_id}": [
     "component_id"
@@ -1009,6 +1026,17 @@
     "organization_id"
   ],
   "PUT /v1/admin/organizations/{organization_id}/ticket-credentials": [
+    "organization_id"
+  ],
+  "PUT /v1/check-policies/groups/{group_id}/gates/{check_type}": [
+    "check_type",
+    "group_id"
+  ],
+  "PUT /v1/check-policies/organizations/{organization_id}/gates/{check_type}": [
+    "check_type",
+    "organization_id"
+  ],
+  "PUT /v1/check-policies/organizations/{organization_id}/settings": [
     "organization_id"
   ],
   "PUT /v1/gate-policies/org/{organization_id}": [

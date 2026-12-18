@@ -19,8 +19,9 @@ field too.
 A change request is a policy change that waits for a second person. When a
 change would weaken enforcement, the policy write records a request instead of
 changing the policy, and an administrator other than the requester applies or
-rejects it. The policy writes that open requests arrive in later releases;
-this page covers reading and deciding them.
+rejects it. The [check policies API](check-policies-api.md) opens requests
+for per-gate policies and the organization's change settings; other policy
+writes follow in later releases. This page covers reading and deciding them.
 
 ```
 GET   /v1/change-requests
@@ -60,8 +61,8 @@ another group, say), the request follows it. The next decision or withdrawal
 checks the caller against the group the target is in now and records the new
 group on the request, so the lists and the approvals queue show it to that
 group from then on. This holds for a move to or from organization-wide too: a
-group administrator cannot decide a request whose target has become
-organization-wide.
+group administrator gets 404 for a request whose target has become
+organization-wide, as for a request in a group they cannot see.
 
 The requester never decides their own request, a super admin included. A
 deployment whose only administrator is one super admin therefore cannot
@@ -81,19 +82,30 @@ On approval the change is applied in the same transaction, the organization's
 policy revision goes up by one, the request becomes `applied`, and the
 requester gets a notification. A rejection changes only the request.
 
+Approving a policy change needs the decider to administer every group whose
+value it changes, not only the request's group (403 `not_group_admin`). The
+requester must still administer them too when the request is approved; if
+they no longer do, the approval answers 409 `requester_not_authorized` and the
+request stays pending until the requester cancels it or it expires. Both are
+checked on the groups and memberships as they are when the decision holds the
+organization's lock, so a group moved or a membership removed while the
+decision waited is answered as it is now.
+
 The answers come in this order: whether you can see the request, then whether
 you may decide it, then its state.
 
 | Status | `reason` | When |
 |---|---|---|
 | 404 | `not_found` | No such request, or you cannot see its group. |
-| 403 | `not_group_admin` | You can see the request but do not administer its group. |
+| 403 | `not_group_admin` | You can see the request but do not administer its group, or, approving, every group the change reaches. |
 | 403 | `self_decision` | You asked for the change. |
 | 409 | `already_closed` | The request is no longer pending. |
 | 409 | `expired` | The request is past `expires_at`. |
 | 409 | `requester_gone` | The requester's account was deleted. Ask again. |
 | 409 | `revision_conflict` | The policy changed after the request was made. The request stays pending; cancel it and ask again against the current policy. |
-| 409 | `apply_unavailable` | This kind of request cannot be applied yet. The request stays pending; nothing changes. |
+| 409 | `requester_not_authorized` | The requester no longer administers every group the change reaches. The request stays pending; nothing changes. |
+| 409 | `apply_unavailable` | This kind of request cannot be applied yet, the [check policies API](check-policies-api.md) is switched off, or the group cascade setting changed since the request was made. The request stays pending; nothing changes. |
+| 429 | | Too many decisions and withdrawals in a short time. They share the budget of the other approval and finding changes (`SECURITY_FINDING_MUTATION_RATE_LIMIT`). |
 | 503 | `busy` | Another decision holds the request. Retry after `Retry-After`. |
 
 ## Withdrawing {#cancel}

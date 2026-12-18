@@ -102,6 +102,12 @@ def _role_enum() -> PG_ENUM:
 # ---------------------------------------------------------------------------
 
 
+#: ``organizations.policy_change_approval`` values, loosest first (migration
+#: 0124). The strictness order in ``services.policy_strictness`` and the live
+#: CHECK are held to this tuple by a contract test.
+POLICY_CHANGE_APPROVAL_VALUES: tuple[str, ...] = ("off", "loosening_only", "all")
+
+
 class Organization(Base):
     """A deployment-level tenant. Most installs have exactly one row."""
 
@@ -145,6 +151,18 @@ class Organization(Base):
     policy_revision: Mapped[int] = mapped_column(
         BigInteger, nullable=False, default=0, server_default="0"
     )
+    #: Which per-gate policy writes wait for a second person (migration 0124,
+    #: unit 4-05a): ``off``, ``loosening_only`` or ``all``. ``off`` during the
+    #: 0.31.x patch series. Lowering it is itself a change request.
+    policy_change_approval: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="off", server_default="off"
+    )
+    #: Whether the organization's ``gate_policies`` row is a floor groups
+    #: cannot go below (D4-5, migration 0124). Stored only; turning it off is
+    #: a change request.
+    gate_policy_floor: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=NOW
     )
@@ -164,6 +182,12 @@ class Organization(Base):
         # GIN on settings supports `settings @> '{...}'` lookups in admin UI.
         Index("ix_organizations_settings_gin", "settings", postgresql_using="gin"),
         CheckConstraint("policy_revision >= 0", name="ck_organizations_policy_revision"),
+        CheckConstraint(
+            "policy_change_approval IN ("
+            + ", ".join(f"'{v}'" for v in POLICY_CHANGE_APPROVAL_VALUES)
+            + ")",
+            name="ck_organizations_policy_change_approval",
+        ),
     )
 
 

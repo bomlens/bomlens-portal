@@ -475,11 +475,12 @@ async def test_only_a_super_admin_decides_an_organization_wide_request(
     client: AsyncClient,
 ) -> None:
     """The decider check of an organization-wide request on its own, without
-    the visibility check in front of it (hardening rule 8)."""
+    the visibility check in front of it (hardening rule 8). Anybody else gets
+    the 404 the visibility check gives (unit 4-05a, 4-03 review)."""
     world = await _world(client)
     async with _factory(client)() as session:
         for user in (world.approver, world.viewer):
-            with pytest.raises(crs.ChangeRequestForbidden):
+            with pytest.raises(crs.ChangeRequestNotFound):
                 await crs._authorize_decider(
                     session, await principal(session, user), None, uuid.uuid4()
                 )
@@ -488,16 +489,19 @@ async def test_only_a_super_admin_decides_an_organization_wide_request(
         )
 
 
-async def test_no_applier_is_registered_outside_tests() -> None:
-    """Units 4-05a and later register the real appliers; until then none."""
-    assert crs.registered_target_kinds() == frozenset()
+async def test_only_the_4_05a_appliers_are_registered_outside_tests() -> None:
+    """Unit 4-05a registers check_policy and org_setting; the other kinds wait
+    for their units (4-05b and later) and stay unappliable."""
+    assert crs.registered_target_kinds() == frozenset({"check_policy", "org_setting"})
 
 
 async def test_two_deciders_at_once_end_with_one_decision(
     client: AsyncClient, enabled: None
 ) -> None:
-    """The first decision holds the request row while it applies; the second
-    is shown to be waiting on that lock before the first is let go."""
+    """The first decision holds the organization and request rows while it
+    applies; the second is shown to be waiting on the organization row, which
+    every decision takes first (unit 4-05a lock order), before the first is
+    let go."""
     world = await _world(client)
     async with _factory(client)() as session:
         second_admin = await make_user(session)
@@ -516,7 +520,7 @@ async def test_two_deciders_at_once_end_with_one_decision(
                     await probe.execute(
                         text(
                             "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
-                            " AND query ILIKE '%FROM change_requests%FOR UPDATE%'"
+                            " AND query ILIKE '%FROM organizations%FOR UPDATE%'"
                             " AND datname = current_database()"
                         )
                     )
@@ -542,7 +546,7 @@ async def test_two_deciders_at_once_end_with_one_decision(
     with registered("gate_policy", applier=slow_apply):
         results = await asyncio.gather(decide(world.approver, False), decide(second_admin, True))
 
-    assert observed_waiter, "the second decision never waited on the row lock"
+    assert observed_waiter, "the second decision never waited on the organization lock"
     applied = [r for r in results if isinstance(r, ChangeRequest)]
     refused = [r for r in results if isinstance(r, crs.ChangeRequestError)]
     assert len(applied) == 1 and len(refused) == 1
@@ -623,12 +627,15 @@ async def test_a_target_that_moved_is_authorized_where_it_is_now(
 async def test_a_group_admin_does_not_decide_a_request_that_became_organization_wide(
     client: AsyncClient, enabled: None
 ) -> None:
+    """A move to organization-wide answers the 404 of a move to a group the
+    caller cannot see (unit 4-05a, 4-03 review), not a 403 that would say the
+    request is still there."""
     world = await _world(client)
     row = await _open(client, world, target_kind="not_applicable", target_id=uuid.uuid4())
     with target_in(lambda: None) as (applier, _reads):
         response = await _decide(client, world.approver, row.id)
-        assert response.status_code == 403
-        assert response.json()["reason"] == "not_group_admin"
+        assert response.status_code == 404
+        assert response.json()["reason"] == "not_found"
         assert applier.calls == []
         fresh = await _fresh(client, row.id)
         assert fresh.state == "pending" and fresh.group_id is None

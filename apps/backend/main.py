@@ -31,6 +31,7 @@ from api.v1 import (
     audit_router,
     auth_router,
     change_requests_router,
+    check_policies_router,
     client_errors_router,
     compliance_router,
     component_intake_router,
@@ -457,6 +458,9 @@ app.include_router(transition_approvals_router)
 # Stage 4 (unit 4-03): policy change requests. The routes match only while
 # CHANGE_REQUESTS_ENABLED is on.
 app.include_router(change_requests_router)
+# Stage 4 (unit 4-05a): per-gate check policies. The routes match only while
+# CHECK_POLICIES_WRITE_ENABLED is on.
+app.include_router(check_policies_router)
 app.include_router(user_anonymisation_router)
 app.include_router(obligations_router)
 # W9-#58: Compliance unified grid (licenses × obligations in one view). The

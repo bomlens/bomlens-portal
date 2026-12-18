@@ -46,6 +46,8 @@ data:
   # Policy change requests (stage 4). Read by backend and beat: the API and
   # the expiry sweep have to agree.
   CHANGE_REQUESTS_ENABLED: {{ .Values.env.changeRequests | quote }}
+  # Per-gate check policy API (stage 4). Off by default: every route is 404.
+  CHECK_POLICIES_WRITE_ENABLED: {{ .Values.env.checkPoliciesWrite | quote }}
 
   # Stored finding priorities (stage 3). Read by the backend, the security
   # check worker and beat. Off by default: nothing writes them.

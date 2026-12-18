@@ -2741,6 +2741,19 @@ def change_requests_enabled() -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
+def check_policies_write_enabled() -> bool:
+    """``CHECK_POLICIES_WRITE_ENABLED``: the per-gate policy API (unit 4-05a).
+
+    Off by default: while off, the ``/v1/check-policies`` routes answer
+    exactly like a route that does not exist and leave the OpenAPI document.
+    The rows they write are not read by any gate yet (unit 4-08), so turning
+    it on changes no verdict. Only ``true`` / ``1`` / ``yes`` / ``on`` turn it
+    on. Read at call time (rule #11).
+    """
+    raw = os.getenv("CHECK_POLICIES_WRITE_ENABLED", "false").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
 def security_finding_api_lock_timeout_seconds() -> int:
     """Longest wait for the judgment lock in an API request on the findings layer.
 

@@ -32,6 +32,9 @@ What this module guarantees, whatever the request is about:
   group administrator is the requester. A super admin's own request is
   refused like anybody else's: a deployment with one super admin and no
   other administrator cannot loosen alone, by design.
+* Lock order: the organization row, then the request row, on every path
+  that takes both (policy writes, decisions, withdrawals), so a write and a
+  decision on the same target wait for each other instead of deadlocking.
 * ``base_revision``: a request records the ``organizations.policy_revision``
   its writer computed the change against (an argument, not read at save
   time). Approving takes the organization row ``FOR UPDATE`` and refuses
@@ -48,8 +51,11 @@ What this module guarantees, whatever the request is about:
 
 Appliers. :func:`register_target_handler` binds a target kind to the code that
 makes the change (and, for a target that can move between groups, to where it
-is now). This unit registers none; units 4-05a and later register theirs at
-import of their own module.
+is now). Units 4-05a and later register theirs at import of their own module,
+which :func:`load_appliers` imports: ``check_policy`` and ``org_setting``
+(``services.check_policy_service``). Neither target moves: a check policy
+request names the group whose own row it changes (a reparent moves the group
+with its row and id), and an organization setting is organization-wide.
 
 The routes are behind ``CHANGE_REQUESTS_ENABLED`` (``api/v1/change_requests``);
 the writers check the same switch before they open a request, and the expiry
@@ -65,7 +71,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
-from sqlalchemy import ColumnElement, and_, insert, or_, select, update
+from sqlalchemy import ColumnElement, and_, func, insert, or_, select, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
@@ -172,6 +178,13 @@ class ChangeRequestApplyUnavailable(ChangeRequestError):
     reason = "apply_unavailable"
 
 
+class ChangeRequestRequesterUnauthorized(ChangeRequestError):
+    """The requester no longer administers every group the change reaches.
+    The request stays pending: the requester cancels it or it expires."""
+
+    reason = "requester_not_authorized"
+
+
 class ChangeRequestAlreadyOpen(ChangeRequestError):
     reason = "already_open"
 
@@ -192,6 +205,9 @@ class ChangeRequestBusy(ChangeRequestError):
 
 Applier = Callable[[AsyncSession, CurrentUser, ChangeRequest], Awaitable[None]]
 GroupOf = Callable[[AsyncSession, ChangeRequest], Awaitable[uuid.UUID | None]]
+#: Whether a principal may make the whole change, every group it reaches
+#: included, judged on the rows as they are now.
+Authority = Callable[[AsyncSession, CurrentUser, ChangeRequest], Awaitable[bool]]
 
 
 @dataclass(frozen=True)
@@ -202,10 +218,14 @@ class TargetHandler:
     request's lock and the organization's; it must not commit. ``current_group``
     answers the group the target is in now, for a target that can move (a
     project); without it the group stored on the request is used.
+    ``authority`` answers whether a principal may make the whole change: an
+    approval needs it from the decider (403) and, still, from the requester
+    (409, the request stays pending).
     """
 
     apply: Applier
     current_group: GroupOf | None = None
+    authority: Authority | None = None
 
 
 _HANDLERS: dict[str, TargetHandler] = {}
@@ -225,8 +245,24 @@ def unregister_target_handler(kind: str) -> None:
     _HANDLERS.pop(kind, None)
 
 
+def target_handler(kind: str) -> TargetHandler | None:
+    """The handler registered for ``kind``, if any."""
+    return _HANDLERS.get(kind)
+
+
 def registered_target_kinds() -> frozenset[str]:
+    load_appliers()
     return frozenset(_HANDLERS)
+
+
+def load_appliers() -> None:
+    """Import the modules that register the real appliers.
+
+    The routes import them too; this makes a decision taken through this
+    module alone (a test, a script) see the same registry. Units 4-05a
+    (``check_policy``, ``org_setting``) and later add their module here.
+    """
+    import services.check_policy_service  # noqa: F401
 
 
 # ---------------------------------------------------------------------------
@@ -344,11 +380,14 @@ async def _recheck_after_lock(
     moved: bool,
     recheck: Callable[[], Awaitable[None]],
 ) -> None:
-    """Authorize again when the group differs from the one checked before the
-    lock (to or from organization-wide included). A refusal keeps the stored
-    group's move: it is committed before the refusal is raised."""
+    """Authorize again under the lock, always: a membership revoked or a group
+    moved while the call waited is answered as it is now. A refusal keeps the
+    stored group's move: it is committed before the refusal is raised."""
     try:
-        await approval_core.reauthorise_if_moved(checked_group, fresh_group, recheck)
+        if fresh_group == checked_group:
+            await recheck()
+        else:
+            await approval_core.reauthorise_if_moved(checked_group, fresh_group, recheck)
     except ChangeRequestError:
         if moved:
             await session.commit()
@@ -364,11 +403,13 @@ async def _authorize_decider(
     """404 when the caller cannot see the group, 403 when they do not administer it."""
     missing = f"change request {request_id} not found"
     if group_id is None:
-        # Organization-wide: a super admin's decision. The requester sees
-        # their own to withdraw it (``own_organization_wide``); this refuses
-        # them, and anybody else a wider visibility ever lets through.
+        # Organization-wide: a super admin's decision. Anybody else does not
+        # see an organization-wide request (``_visibility``), so a target that
+        # moved there under the lock answers the 404 a move to a group the
+        # caller cannot see answers (unit 4-05a, from the 4-03 review). The
+        # requester sees their own only to withdraw it.
         if not await super_admin_reaches(session, actor, None):
-            raise ChangeRequestForbidden("only a super admin decides an organization-wide request")
+            raise ChangeRequestNotFound(missing)
         return
     from services.security_check_access import effective_project_role
 
@@ -541,6 +582,104 @@ async def list_requests(
     return list((await session.execute(stmt)).scalars().all())
 
 
+async def principal_of(session: AsyncSession, user_id: uuid.UUID) -> CurrentUser | None:
+    """The principal of a stored user as the database has it now, or None for
+    a user who is gone or inactive. Authority re-checked under a lock is
+    judged on this, not on the principal the request was signed in with,
+    whose roles may have changed while it waited."""
+    from core.security import highest_role
+    from models.auth import Membership, User
+
+    # populate_existing: the session may already hold this User from sign-in,
+    # read before the lock wait; the flags must be the ones committed now.
+    user = (
+        await session.execute(
+            select(User).where(User.id == user_id).execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if user is None or not user.is_active:
+        return None
+    memberships = (
+        await session.execute(
+            select(Membership.team_id, Membership.role).where(Membership.user_id == user_id)
+        )
+    ).all()
+    return CurrentUser(
+        id=user.id,
+        email=user.email,
+        role=highest_role([m.role for m in memberships], is_superuser=bool(user.is_superuser)),
+        team_ids=[m.team_id for m in memberships],
+        team_roles={m.team_id: m.role for m in memberships},
+        is_active=True,
+        is_superuser=bool(user.is_superuser),
+    )
+
+
+async def _fresh_principal(
+    session: AsyncSession, actor: CurrentUser, request_id: uuid.UUID
+) -> CurrentUser:
+    """The caller as the database has them once the organization is held:
+    every re-check under the lock uses this, so a membership removed or a
+    super admin demoted while the call waited answers 404 like any other
+    request the caller cannot see."""
+    fresh = await principal_of(session, actor.id)
+    if fresh is None:
+        raise ChangeRequestNotFound(f"change request {request_id} not found")
+    return fresh
+
+
+async def _refuse_decider_without_authority(
+    session: AsyncSession, decider: CurrentUser, locked: ChangeRequest
+) -> TargetHandler | None:
+    """An approval needs the decider to be allowed to make the whole change,
+    every group it reaches included (403). Checked before the state, so an
+    approval answers 404, then 403, then 409. Returns the handler."""
+    load_appliers()
+    handler = _HANDLERS.get(locked.target_kind)
+    if handler is None or handler.authority is None:
+        return handler
+    if not await handler.authority(session, decider, locked):
+        raise ChangeRequestForbidden(
+            "approving this change needs administration of every group it changes"
+        )
+    return handler
+
+
+async def _refuse_requester_without_authority(
+    session: AsyncSession, locked: ChangeRequest, handler: TargetHandler
+) -> None:
+    """Before applying, the requester must still be allowed to make the whole
+    change; if not, 409 and the request stays pending until they cancel it
+    or it expires."""
+    if handler.authority is None:
+        return
+    requester_id = locked.requested_by_user_id
+    requester = await principal_of(session, requester_id) if requester_id else None
+    if requester is None or not await handler.authority(session, requester, locked):
+        raise ChangeRequestRequesterUnauthorized(
+            "the person who asked no longer administers every group this change "
+            "reaches; the request stays pending until they cancel it or it expires"
+        )
+
+
+async def _lock_organization_first(session: AsyncSession, organization_id: uuid.UUID) -> None:
+    """Take the organization row before the request row.
+
+    Every path that locks both takes them in this order: a policy write
+    (``services.check_policy_service``) locks the organization, then, opening
+    a request, the pending requests on its target. A decision that took the
+    request first and the organization second could deadlock against it.
+    A request never changes organization, so the id read before the lock is
+    the one to lock. The wait is bounded like the request's.
+    """
+    await session.execute(
+        select(func.set_config("lock_timeout", f"{LOCK_TIMEOUT_SECONDS * 1000}ms", True))
+    )
+    await session.execute(
+        select(Organization.id).where(Organization.id == organization_id).with_for_update()
+    )
+
+
 # ---------------------------------------------------------------------------
 # Cancel
 # ---------------------------------------------------------------------------
@@ -560,6 +699,8 @@ async def cancel_request(
     if checked_group is not None:
         bind_audit_team(checked_group)
     try:
+        await _lock_organization_first(session, row.organization_id)
+        canceller = await _fresh_principal(session, actor, request_id)
         locked = await approval_core.lock_request(
             session, ChangeRequest, request_id, lock_timeout_seconds=LOCK_TIMEOUT_SECONDS
         )
@@ -569,7 +710,7 @@ async def cancel_request(
             checked_group,
             fresh_group,
             moved,
-            lambda: _authorize_canceller(session, actor, fresh_group, request_id),
+            lambda: _authorize_canceller(session, canceller, fresh_group, request_id),
         )
         approval_core.refuse_unless_pending(
             locked.state,
@@ -621,6 +762,8 @@ async def decide_request(
         ),
     )
     try:
+        await _lock_organization_first(session, row.organization_id)
+        decider = await _fresh_principal(session, actor, request_id)
         locked = await approval_core.lock_request(
             session, ChangeRequest, request_id, lock_timeout_seconds=LOCK_TIMEOUT_SECONDS
         )
@@ -631,7 +774,10 @@ async def decide_request(
             checked_group,
             fresh_group,
             moved,
-            lambda: _authorize_decider(session, actor, fresh_group, request_id),
+            lambda: _authorize_decider(session, decider, fresh_group, request_id),
+        )
+        handler = (
+            await _refuse_decider_without_authority(session, decider, locked) if approve else None
         )
         approval_core.refuse_unless_pending(
             locked.state,
@@ -647,7 +793,6 @@ async def decide_request(
         if approval_core.has_expired(locked.expires_at, now):
             raise ChangeRequestExpired("change request has expired")
         if approve:
-            handler = _HANDLERS.get(locked.target_kind)
             if handler is None:
                 raise ChangeRequestApplyUnavailable(
                     f"{locked.target_kind} change requests cannot be applied yet"
@@ -664,7 +809,8 @@ async def decide_request(
                 raise ChangeRequestRevisionConflict(
                     "the policy changed after this request was made; ask again"
                 )
-            await handler.apply(session, actor, locked)
+            await _refuse_requester_without_authority(session, locked, handler)
+            await handler.apply(session, decider, locked)
             organization.policy_revision = organization.policy_revision + 1
             locked.state = "applied"
         else:
@@ -868,6 +1014,8 @@ __all__ = [
     "Outcome",
     "ChangeRequestAlreadyOpen",
     "ChangeRequestApplyUnavailable",
+    "ChangeRequestRequesterUnauthorized",
+    "principal_of",
     "ChangeRequestBusy",
     "ChangeRequestClosed",
     "ChangeRequestError",
@@ -888,9 +1036,11 @@ __all__ = [
     "expire_one",
     "get_request",
     "list_requests",
+    "load_appliers",
     "notification_text",
     "notify_sync",
     "register_target_handler",
     "registered_target_kinds",
+    "target_handler",
     "unregister_target_handler",
 ]

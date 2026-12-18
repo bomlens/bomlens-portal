@@ -378,6 +378,8 @@ If either guardrail is somehow bypassed and the request reaches the API directly
 <!-- docs-uat: id=groups-move-cross-org-422 kind=manual tier=manual -->
 Moving a group under a group in a different organization returns `422` (`Cross-Organization Move Not Allowed`, extension `cross_organization_move: true`). A standard deployment has exactly one organization, so there is nowhere else for a target group to belong; this check is a structural safety net, not something a normal admin workflow can trigger.
 
+A move waits while a check policy change or a change request decision in the same organization is being written, because a move changes which policies the subtree resolves to. If that wait runs past 10 seconds, the move returns `503` (`Group Hierarchy Busy`) and nothing moves; try again.
+
 ### Creating a subgroup
 
 1. **/admin/teams** → open the parent group → **Add subgroup**.
@@ -409,6 +411,10 @@ Turning `GROUP_CASCADE_ENABLED` off returns every check to exactly the flat beha
 
 :::note A separate mechanism resolves license and gate policy
 A project's effective license/gate policy already walks up its group's ancestors to the nearest one with a policy set (the same nearest-wins shape as the cascade above), but that resolution is unconditional and does not depend on `GROUP_CASCADE_ENABLED`. Turning the flag off changes who can see a group's contents; it does not change which policy applies to a project. See [Policy design](../best-practices/policy-design.md).
+:::
+
+:::caution Per-gate check policies do follow the setting
+The per-gate [check policies](../reference/check-policies-api.md) are the exception: while `GROUP_CASCADE_ENABLED` is off, a group's check policy row applies to that group only, and a change to it is judged, and approved where approval is required, for that group alone. Turning the setting on makes every such row apply to the group's subgroups too, including rows approved while it was off, without a new approval. Before turning it on, read the effective policy of the subgroups (`GET /v1/check-policies/groups/{group_id}` or `GET /v1/check-policies/projects/{project_id}`) and review the group rows that would spread. A change request worked out while the setting was the other way is not applied after the change: its approval answers 409 `apply_unavailable`, and the requester asks again.
 :::
 
 ### Where /groups fits
