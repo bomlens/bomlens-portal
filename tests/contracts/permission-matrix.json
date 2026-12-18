@@ -250,6 +250,16 @@
       "gate": "super_admin_404"
     },
     {
+      "method": "GET",
+      "path": "/v1/admin/teams/{group_id}/reparent-preview",
+      "gate": "super_admin_404"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/admin/teams/{team_id}/delete-preview",
+      "gate": "super_admin_404"
+    },
+    {
       "method": "POST",
       "path": "/v1/admin/teams/{parent_group_id}/subgroups",
       "gate": "super_admin_404"

@@ -37,13 +37,14 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 import structlog
 from sqlalchemy import and_, exists, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.audit import audit_context
+from core.audit import audit_context, set_audit_extras
 from core.config import demo_read_only
 from core.plural import count_noun, noun
 from core.security import CurrentUser, forget_principal
@@ -61,6 +62,9 @@ from schemas.admin import (
     AdminTeamUpdate,
 )
 from services import demo_scope
+
+if TYPE_CHECKING:
+    from services.policy_loosening_preview import LooseningPreview
 
 log = structlog.get_logger("admin.team.service")
 
@@ -707,6 +711,16 @@ async def delete_team(
         .all()
     )
 
+    # Unit 4-05b (stage 3 plan revision 1): the delete's audit row records the
+    # live projects whose resolved policy loosens when the group's policy rows
+    # go with it. Always none while the checks above refuse a group with a
+    # live project or a child group; recorded so that stays visible.
+    from services.policy_loosening_preview import preview_delete
+
+    preview = await preview_delete(
+        session, organization_id=team.organization_id, group_id=team.id
+    )
+    set_audit_extras(team, preview.audit_extras())
     await session.delete(team)
     await session.commit()
     for member_id in member_ids:
@@ -716,6 +730,20 @@ async def delete_team(
         actor_id=str(actor.id),
         team_id=str(team_id),
     )
+
+
+async def delete_preview(session: AsyncSession, *, team_id: uuid.UUID) -> LooseningPreview:
+    """The live projects whose resolved policy would loosen if the group and
+    its policy rows were deleted (unit 4-05b). Read-only; 404 for a group that
+    does not exist. Says nothing about whether the delete would be refused."""
+    from services.policy_loosening_preview import preview_delete
+
+    organization_id = (
+        await session.execute(select(Team.organization_id).where(Team.id == team_id))
+    ).scalar_one_or_none()
+    if organization_id is None:
+        raise AdminTeamNotFound(f"team {team_id} not found")
+    return await preview_delete(session, organization_id=organization_id, group_id=team_id)
 
 
 # ---------------------------------------------------------------------------

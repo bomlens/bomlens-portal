@@ -307,7 +307,7 @@ async def test_approval_applies_raises_the_revision_and_tells_the_requester(
     world = await _world(client)
     row = await _open(client, world)
     before = await _revision(client, world.org.id)
-    with registered("gate_policy") as applier:
+    with registered("service_attribute") as applier:
         response = await _decide(client, world.approver, row.id)
     assert response.status_code == 200, response.text
     assert response.json()["state"] == "applied"
@@ -351,7 +351,7 @@ async def test_rejection_changes_only_the_request(client: AsyncClient, enabled: 
     world = await _world(client)
     row = await _open(client, world)
     before = await _revision(client, world.org.id)
-    with registered("gate_policy") as applier:
+    with registered("service_attribute") as applier:
         response = await _decide(client, world.approver, row.id, approve=False)
     assert response.status_code == 200
     assert (await _fresh(client, row.id)).state == "rejected"
@@ -362,7 +362,7 @@ async def test_rejection_changes_only_the_request(client: AsyncClient, enabled: 
 async def test_the_requester_cannot_decide(client: AsyncClient, enabled: None) -> None:
     world = await _world(client)
     row = await _open(client, world)
-    with registered("gate_policy") as applier:
+    with registered("service_attribute") as applier:
         for approve in (True, False):
             response = await _decide(client, world.requester, row.id, approve=approve)
             assert response.status_code == 403
@@ -380,7 +380,7 @@ async def test_a_super_admin_decides_when_the_requester_is_the_only_group_admin(
         await make_membership(session, user=world.requester, team=lone, role="group_admin")
         await make_membership(session, user=world.developer, team=lone, role="developer")
     row = await _open(client, world, group=lone)
-    with registered("gate_policy"):
+    with registered("service_attribute"):
         assert (await _decide(client, world.developer, row.id)).status_code == 403
         response = await _decide(client, world.super_admin, row.id)
     assert response.status_code == 200, response.text
@@ -419,7 +419,7 @@ async def test_an_approval_after_the_revision_moved_is_refused_and_changes_nothi
     first = await _open(client, world)
     second = await _open(client, world, target_id=uuid.uuid4())
     assert first.base_revision == second.base_revision
-    with registered("gate_policy") as applier:
+    with registered("service_attribute") as applier:
         assert (await _decide(client, world.approver, first.id)).status_code == 200
         revision = await _revision(client, world.org.id)
         response = await _decide(client, world.approver, second.id)
@@ -434,9 +434,9 @@ async def test_a_kind_without_an_applier_is_never_marked_applied(
     client: AsyncClient, enabled: None
 ) -> None:
     world = await _world(client)
-    row = await _open(client, world, target_kind="baseline_key", target_id=uuid.uuid4())
+    row = await _open(client, world, target_kind="service_attribute", target_id=uuid.uuid4())
     before = await _revision(client, world.org.id)
-    assert "baseline_key" not in crs.registered_target_kinds()
+    assert "service_attribute" not in crs.registered_target_kinds()
     response = await _decide(client, world.approver, row.id)
     assert response.status_code == 409
     assert response.json()["reason"] == "apply_unavailable"
@@ -459,7 +459,7 @@ async def test_an_approval_commits_when_the_requester_is_not_notified(
         session.add(NotificationPreferences(user_id=world.requester.id, in_app_enabled=False))
         await session.commit()
     row = await _open(client, world)
-    with registered("gate_policy"):
+    with registered("service_attribute"):
         assert (await _decide(client, world.approver, row.id)).status_code == 200
     assert (await _fresh(client, row.id)).state == "applied"
     async with _factory(client)() as session:
@@ -489,10 +489,13 @@ async def test_only_a_super_admin_decides_an_organization_wide_request(
         )
 
 
-async def test_only_the_4_05a_appliers_are_registered_outside_tests() -> None:
-    """Unit 4-05a registers check_policy and org_setting; the other kinds wait
-    for their units (4-05b and later) and stay unappliable."""
-    assert crs.registered_target_kinds() == frozenset({"check_policy", "org_setting"})
+async def test_only_the_stage_4_policy_appliers_are_registered_outside_tests() -> None:
+    """Unit 4-05a registers check_policy and org_setting, unit 4-05b
+    gate_policy, not_applicable and baseline_key; service_attribute waits for
+    its unit and stays unappliable."""
+    assert crs.registered_target_kinds() == frozenset(
+        {"check_policy", "org_setting", "gate_policy", "not_applicable", "baseline_key"}
+    )
 
 
 async def test_two_deciders_at_once_end_with_one_decision(
@@ -543,7 +546,7 @@ async def test_two_deciders_at_once_end_with_one_decision(
             except crs.ChangeRequestError as exc:
                 return exc
 
-    with registered("gate_policy", applier=slow_apply):
+    with registered("service_attribute", applier=slow_apply):
         results = await asyncio.gather(decide(world.approver, False), decide(second_admin, True))
 
     assert observed_waiter, "the second decision never waited on the organization lock"
@@ -556,7 +559,7 @@ async def test_two_deciders_at_once_end_with_one_decision(
 
 @contextmanager
 def target_in(
-    where: Callable[[], uuid.UUID | None], kind: str = "not_applicable"
+    where: Callable[[], uuid.UUID | None], kind: str = "service_attribute"
 ) -> Iterator[tuple[RecordingApplier, list[uuid.UUID]]]:
     """A test-only handler for ``kind`` whose target is in ``where()`` now."""
     applier = RecordingApplier()
@@ -591,7 +594,7 @@ async def test_a_target_that_moved_is_authorized_where_it_is_now(
     gets the 404 of a stranger, and the stored group follows the target (kept,
     audited) so the lists show the request where it is now."""
     world = await _world(client)
-    row = await _open(client, world, target_kind="not_applicable", target_id=uuid.uuid4())
+    row = await _open(client, world, target_kind="service_attribute", target_id=uuid.uuid4())
     assert str(row.id) in (await _listed(client, world.approver))[0]
     with target_in(lambda: world.sibling.id) as (applier, reads):
         response = await _decide(client, world.approver, row.id)
@@ -631,7 +634,7 @@ async def test_a_group_admin_does_not_decide_a_request_that_became_organization_
     caller cannot see (unit 4-05a, 4-03 review), not a 403 that would say the
     request is still there."""
     world = await _world(client)
-    row = await _open(client, world, target_kind="not_applicable", target_id=uuid.uuid4())
+    row = await _open(client, world, target_kind="service_attribute", target_id=uuid.uuid4())
     with target_in(lambda: None) as (applier, _reads):
         response = await _decide(client, world.approver, row.id)
         assert response.status_code == 404
@@ -647,7 +650,7 @@ async def test_the_requester_does_not_cancel_where_they_no_longer_see_the_target
     client: AsyncClient, enabled: None
 ) -> None:
     world = await _world(client)
-    row = await _open(client, world, target_kind="not_applicable", target_id=uuid.uuid4())
+    row = await _open(client, world, target_kind="service_attribute", target_id=uuid.uuid4())
     with target_in(lambda: world.sibling.id):
         response = await client.post(
             f"/v1/change-requests/{row.id}/cancel", headers=_bearer(world.requester)
@@ -688,7 +691,7 @@ async def test_a_change_computed_before_another_approval_is_refused(
         await bump_revision(session, world.org.id)
     row = await _open(client, world, base_revision=computed_at)
     assert row.base_revision == computed_at
-    with registered("gate_policy") as applier:
+    with registered("service_attribute") as applier:
         response = await _decide(client, world.approver, row.id)
     assert response.status_code == 409
     assert response.json()["reason"] == "revision_conflict"
@@ -713,7 +716,7 @@ async def test_a_failing_notification_leaves_the_decision_and_its_answer(
     monkeypatch.setattr(notification_service, "create_notification", refuse)
     world = await _world(client)
     row = await _open(client, world)
-    with registered("gate_policy"):
+    with registered("service_attribute"):
         response = await _decide(client, world.approver, row.id)
     assert response.status_code == 200, response.text
     assert response.json()["state"] == "applied"
@@ -971,7 +974,7 @@ async def test_a_group_of_another_organization_is_refused(client: AsyncClient) -
                 actor,
                 organization_id=world.org.id,
                 group_id=world.other_org_group.id,
-                target_kind="gate_policy",
+                target_kind="service_attribute",
                 target_id=world.other_org_group.id,
                 payload={},
                 classification="loosening",

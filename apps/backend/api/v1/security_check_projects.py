@@ -22,6 +22,11 @@ Every route has two gates: ``require_role`` sets the floor, and
 ``authorize_project`` judges the role on this project (404 when the project is
 not visible, then 403). Resource and state answers (404, 409, 422) come after
 both.
+
+Stage 4 (unit 4-05b): designating, replacing or revoking a baseline key, and
+declaring a check not applicable, on a check the project resolves to
+``block`` can answer 202 with a change request under the organization's
+``policy_change_approval``. Under ``off`` every answer is the old one.
 """
 
 from __future__ import annotations
@@ -33,6 +38,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from api.v1.policy_write_response import REQUESTED_RESPONSE, policy_problem, write_response
 from core.db import get_db
 from core.errors import problem_response
 from core.openapi import PROBLEM_SCHEMA_NAME
@@ -59,6 +65,8 @@ from services import security_check_baseline_service as baseline
 from services import security_check_baseline_source as sources
 from services import security_check_read_service as reads
 from services import security_check_settings_service as settings
+from services.change_request_service import ChangeRequestError
+from services.check_policy_service import CheckPolicyError, WriteResult
 from services.security_check_project_access import (
     EVIDENCE_MIN_ROLE,
     MANAGE_MIN_ROLE,
@@ -68,6 +76,11 @@ from services.security_check_project_access import (
 from services.security_check_project_errors import SecurityCheckProblem
 
 router = APIRouter(prefix="/v1/projects/{project_id}/security-checks", tags=["security-checks"])
+
+_BUSY = (
+    "Another policy change holds the project's organization (``reason``: ``busy``). "
+    "Sent with ``Retry-After``."
+)
 
 _RUN_LIMIT_DEFAULT = 50
 _RUN_LIMIT_MAX = 100
@@ -270,11 +283,16 @@ async def list_baseline_keys(
     summary="Designate or replace a baseline upload key",
     responses={
         404: _described("Project, API key or the designation to replace not found."),
+        202: REQUESTED_RESPONSE,
         409: _described(
             "The project is archived, the key is already designated for this check, "
-            "or the designation to replace was already revoked."
+            "or the designation to replace was already revoked. When the organization "
+            "asks for approval: a change request on this gate's key is already open "
+            "(``reason``: ``already_open``), or change requests are switched off "
+            "(``change_requests_disabled``)."
         ),
         422: _described("A declaration is false, or the key does not qualify."),
+        503: _described(_BUSY),
     },
 )
 async def create_baseline_key(
@@ -284,12 +302,17 @@ async def create_baseline_key(
     request: Request,
     session: AsyncSession = Depends(get_db),
     actor: CurrentUser = Depends(require_role(MANAGE_MIN_ROLE)),
-) -> BaselineKeyRead | JSONResponse:
+) -> BaselineKeyRead | Response:
     try:
         access = await authorize_project(session, actor, project_id, minimum_role=MANAGE_MIN_ROLE)
-        return await baseline.designate(session, actor, access.project, check_type, payload)
+        result = await baseline.designate(session, actor, access.project, check_type, payload)
     except SecurityCheckProblem as exc:
         return _problem(request, exc)
+    except (CheckPolicyError, ChangeRequestError) as exc:
+        return policy_problem(request, exc)
+    if isinstance(result, WriteResult):
+        return write_response(result)
+    return result
 
 
 @router.post(
@@ -297,7 +320,15 @@ async def create_baseline_key(
     status_code=status.HTTP_204_NO_CONTENT,
     response_class=Response,
     summary="Revoke a baseline upload key designation",
-    responses={409: _described("The designation was already revoked.")},
+    responses={
+        202: REQUESTED_RESPONSE,
+        409: _described(
+            "The designation was already revoked. When the organization asks for "
+            "approval: a change request on this gate's key is already open, or change "
+            "requests are switched off."
+        ),
+        503: _described(_BUSY),
+    },
 )
 async def revoke_baseline_key(
     project_id: uuid.UUID,
@@ -310,11 +341,15 @@ async def revoke_baseline_key(
 ) -> Response:
     try:
         access = await authorize_project(session, actor, project_id, minimum_role=MANAGE_MIN_ROLE)
-        await baseline.revoke_designation(
+        result = await baseline.revoke_designation(
             session, actor, access.project, check_type, designation_id, note=payload.reason
         )
     except SecurityCheckProblem as exc:
         return _problem(request, exc)
+    except (CheckPolicyError, ChangeRequestError) as exc:
+        return policy_problem(request, exc)
+    if result is not None:
+        return write_response(result)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -323,7 +358,13 @@ async def revoke_baseline_key(
     response_model=SecurityCheckSettingRead,
     summary="Declare a check not applicable to a project, or withdraw it",
     responses={
-        409: _described("The project is archived."),
+        202: REQUESTED_RESPONSE,
+        409: _described(
+            "The project is archived. When the organization asks for approval: a "
+            "change request on this declaration is already open, or change requests "
+            "are switched off."
+        ),
+        503: _described(_BUSY),
         422: _described("Secret detection and SCA always apply, or the body is invalid."),
     },
 )
@@ -334,14 +375,19 @@ async def set_check_applicability(
     request: Request,
     session: AsyncSession = Depends(get_db),
     actor: CurrentUser = Depends(require_role(MANAGE_MIN_ROLE)),
-) -> SecurityCheckSettingRead | JSONResponse:
+) -> SecurityCheckSettingRead | Response:
     try:
         access = await authorize_project(session, actor, project_id, minimum_role=MANAGE_MIN_ROLE)
-        return await settings.set_applicability(
+        result = await settings.set_applicability(
             session, actor, access.project, check_type, payload
         )
     except SecurityCheckProblem as exc:
         return _problem(request, exc)
+    except (CheckPolicyError, ChangeRequestError) as exc:
+        return policy_problem(request, exc)
+    if isinstance(result, WriteResult):
+        return write_response(result)
+    return result
 
 
 @router.get(

@@ -23,6 +23,7 @@ from datetime import UTC, datetime
 
 import structlog
 from sqlalchemy import func, select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.audit import bind_audit_team
@@ -30,7 +31,9 @@ from core.pagination import PageParams
 from core.security import CurrentUser
 from models import APIKey, AuditLog, Project, ProjectSecurityCheckBaselineKey, User
 from schemas.security_check_read import BaselineKeyCreate, BaselineKeyRead
+from services import project_check_changes as changes
 from services.api_key_service import _can_view_key
+from services.policy_change_gate import WriteResult
 from services.security_check_access import (
     key_meets_baseline_conditions,
     key_scope_covers,
@@ -206,8 +209,13 @@ async def designate(
     project: Project,
     check_type: str,
     payload: BaselineKeyCreate,
-) -> BaselineKeyRead:
-    """Designate a key, revoking ``payload.replaces`` in the same transaction."""
+) -> BaselineKeyRead | WriteResult:
+    """Designate a key, revoking ``payload.replaces`` in the same transaction.
+
+    Stage 4 (unit 4-05b): on a gate the project resolves to ``block`` this is
+    a loosening change, which the organization's ``policy_change_approval``
+    may turn into a change request (returned instead; nothing changes).
+    """
     missing = [name for name in _DECLARATIONS if not getattr(payload, name)]
     if missing:
         raise DeclarationIncomplete(missing)
@@ -221,46 +229,33 @@ async def designate(
     if project.archived_at is not None:
         raise DesignationProjectArchived()
 
-    key = (
-        await session.execute(
-            select(APIKey)
-            .where(APIKey.id == payload.api_key_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
+    try:
+        # The organization before the key row: every policy write takes it
+        # first, so this and an approval of a request cannot deadlock.
+        gate = await changes.open_project_gate(session, actor, project)
+        if gate.gated:
+            requested = await _request_designation(
+                session, actor, gate, project, check_type, payload
+            )
+            if requested is not None:
+                return requested
+        row, key = await designate_locked(
+            session,
+            actor,
+            project,
+            check_type,
+            api_key_id=payload.api_key_id,
+            replaces=payload.replaces,
+            declaration_note=payload.declaration_note,
+            check_visibility=False,
         )
-    ).scalar_one()
-    reason = await baseline_ineligibility(session, key, project)
-    if reason is not None:
-        raise BaselineKeyIneligible(reason)
-
-    replaced: Designation | None = None
-    if payload.replaces is not None:
-        replaced = await _locked_designation(session, project.id, check_type, payload.replaces)
-    existing = await _active_id(session, project.id, check_type, key.id)
-    if existing is not None and (replaced is None or existing != replaced.id):
-        raise BaselineKeyAlreadyDesignated(str(existing))
-
-    kind, minted_by = await _minted_by(session, key)
-    if replaced is not None:
-        _revoke(replaced, by=actor.id, reason="replaced")
-        # Out of the partial unique index before the new row goes in.
-        await session.flush()
-    row = Designation(
-        project_id=project.id,
-        check_type=check_type,
-        api_key_id=key.id,
-        declared_default_branch=True,
-        declared_full_scope=True,
-        declared_unfiltered=True,
-        declaration_note=payload.declaration_note,
-        key_kind=kind,
-        key_minted_by_user_id=minted_by,
-        designated_by_user_id=actor.id,
-    )
-    session.add(row)
-    # No unique violation to catch: the lock on the key row, held to here,
-    # makes a second designation of this key wait and then find this one.
-    await session.commit()
+        await changes.applied(session, gate)
+        # No unique violation to catch: the lock on the key row, held to here,
+        # makes a second designation of this key wait and then find this one.
+        await session.commit()
+    except DBAPIError as exc:
+        await session.rollback()
+        raise changes.busy(exc) from exc
     await session.refresh(row)
     log.info(
         "security_check.baseline_key.designated",
@@ -273,6 +268,142 @@ async def designate(
     return await _read(session, row, key, project)
 
 
+async def _checked_designation(
+    session: AsyncSession,
+    actor: CurrentUser,
+    project: Project,
+    check_type: str,
+    *,
+    api_key_id: uuid.UUID,
+    replaces: uuid.UUID | None,
+    check_visibility: bool,
+) -> tuple[APIKey, Designation | None]:
+    """The key, locked and eligible, and the designation it replaces, locked
+    and active; the refusals of a designation in their order."""
+    if check_visibility:
+        visible = (
+            await session.execute(select(APIKey).where(APIKey.id == api_key_id))
+        ).scalar_one_or_none()
+        if visible is None or not await _can_view_key(session, actor, visible):
+            raise ApiKeyNotFound()
+        if project.archived_at is not None:
+            raise DesignationProjectArchived()
+    key = (
+        await session.execute(
+            select(APIKey)
+            .where(APIKey.id == api_key_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if key is None:
+        raise ApiKeyNotFound()
+    reason = await baseline_ineligibility(session, key, project)
+    if reason is not None:
+        raise BaselineKeyIneligible(reason)
+
+    replaced: Designation | None = None
+    if replaces is not None:
+        replaced = await _locked_designation(session, project.id, check_type, replaces)
+    existing = await _active_id(session, project.id, check_type, key.id)
+    if existing is not None and (replaced is None or existing != replaced.id):
+        raise BaselineKeyAlreadyDesignated(str(existing))
+    return key, replaced
+
+
+async def designate_locked(
+    session: AsyncSession,
+    actor: CurrentUser,
+    project: Project,
+    check_type: str,
+    *,
+    api_key_id: uuid.UUID,
+    replaces: uuid.UUID | None,
+    declaration_note: str | None,
+    check_visibility: bool = True,
+) -> tuple[Designation, APIKey]:
+    """Designate under the organization's lock, ``actor`` as the designator.
+    Does not commit. ``check_visibility`` repeats the key visibility and the
+    archived check, for an approval applied after the request was made."""
+    key, replaced = await _checked_designation(
+        session,
+        actor,
+        project,
+        check_type,
+        api_key_id=api_key_id,
+        replaces=replaces,
+        check_visibility=check_visibility,
+    )
+    kind, minted_by = await _minted_by(session, key)
+    if replaced is not None:
+        _revoke(replaced, by=actor.id, reason="replaced")
+        # Out of the partial unique index before the new row goes in.
+        await session.flush()
+    row = Designation(
+        project_id=project.id,
+        check_type=check_type,
+        api_key_id=key.id,
+        declared_default_branch=True,
+        declared_full_scope=True,
+        declared_unfiltered=True,
+        declaration_note=declaration_note,
+        key_kind=kind,
+        key_minted_by_user_id=minted_by,
+        designated_by_user_id=actor.id,
+    )
+    session.add(row)
+    await session.flush()
+    return row, key
+
+
+async def _request_designation(
+    session: AsyncSession,
+    actor: CurrentUser,
+    gate: changes.ProjectGate,
+    project: Project,
+    check_type: str,
+    payload: BaselineKeyCreate,
+) -> WriteResult | None:
+    """Every refusal a direct designation would give, then the request the
+    organization asks for, if any."""
+    key, replaced = await _checked_designation(
+        session,
+        gate.principal,
+        project,
+        check_type,
+        api_key_id=payload.api_key_id,
+        replaces=payload.replaces,
+        check_visibility=False,
+    )
+    judgment, mode = await changes.judge(
+        session,
+        project,
+        check_type,
+        lowers=True,
+        field="baseline_key",
+        before=str(replaced.api_key_id) if replaced is not None else None,
+        after=str(key.id),
+    )
+    return await changes.request_if_asked(
+        session,
+        actor,
+        gate,
+        project,
+        kind=changes.BASELINE_KEY,
+        check_type=check_type,
+        judgment=judgment,
+        mode=mode,
+        change={
+            "operation": "designate",
+            "api_key_id": str(key.id),
+            "replaces": str(replaced.id) if replaced is not None else None,
+            "previous_api_key_id": str(replaced.api_key_id) if replaced is not None else None,
+            "declaration_note": payload.declaration_note,
+        },
+        justification=payload.declaration_note,
+    )
+
+
 async def revoke_designation(
     session: AsyncSession,
     actor: CurrentUser,
@@ -281,11 +412,53 @@ async def revoke_designation(
     designation_id: uuid.UUID,
     *,
     note: str,
-) -> None:
-    """Revoke by hand. Earlier runs keep the eligibility they were given."""
-    row = await _locked_designation(session, project.id, check_type, designation_id)
-    _revoke(row, by=actor.id, reason="manual", note=note)
-    await session.commit()
+) -> WriteResult | None:
+    """Revoke by hand. Earlier runs keep the eligibility they were given.
+
+    Stage 4 (unit 4-05b): on a gate the project resolves to ``block`` this is
+    a loosening change; the change request the organization asks for, if
+    any, is returned instead (nothing changes).
+    """
+    try:
+        gate = await changes.open_project_gate(session, actor, project)
+        if gate.gated:
+            row = await _locked_designation(session, project.id, check_type, designation_id)
+            judgment, mode = await changes.judge(
+                session,
+                project,
+                check_type,
+                lowers=True,
+                field="baseline_key",
+                before=str(row.api_key_id),
+                after=None,
+            )
+            requested = await changes.request_if_asked(
+                session,
+                actor,
+                gate,
+                project,
+                kind=changes.BASELINE_KEY,
+                check_type=check_type,
+                judgment=judgment,
+                mode=mode,
+                change={
+                    "operation": "revoke",
+                    "designation_id": str(designation_id),
+                    "previous_api_key_id": str(row.api_key_id),
+                    "note": note,
+                },
+                justification=note,
+            )
+            if requested is not None:
+                return requested
+        await revoke_locked(
+            session, project, check_type, designation_id, by_user_id=actor.id, note=note
+        )
+        await changes.applied(session, gate)
+        await session.commit()
+    except DBAPIError as exc:
+        await session.rollback()
+        raise changes.busy(exc) from exc
     log.info(
         "security_check.baseline_key.revoked",
         actor_id=str(actor.id),
@@ -293,6 +466,23 @@ async def revoke_designation(
         check_type=check_type,
         designation_id=str(designation_id),
     )
+    return None
+
+
+async def revoke_locked(
+    session: AsyncSession,
+    project: Project,
+    check_type: str,
+    designation_id: uuid.UUID,
+    *,
+    by_user_id: uuid.UUID,
+    note: str,
+) -> Designation:
+    """Revoke by hand under the organization's lock. Does not commit."""
+    row = await _locked_designation(session, project.id, check_type, designation_id)
+    _revoke(row, by=by_user_id, reason="manual", note=note)
+    await session.flush()
+    return row
 
 
 async def revoke_designations_of_key(
@@ -324,6 +514,8 @@ async def revoke_designations_of_key(
 __all__ = [
     "baseline_ineligibility",
     "designate",
+    "designate_locked",
+    "revoke_locked",
     "list_designations",
     "revoke_designation",
     "revoke_designations_of_key",

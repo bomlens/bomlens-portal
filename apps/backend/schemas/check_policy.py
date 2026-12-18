@@ -136,9 +136,14 @@ class LoosenedFieldOut(BaseModel):
         description="The group whose effective value loosens; null for the "
         "organization's floor itself."
     )
+    project_id: uuid.UUID | None = Field(
+        default=None,
+        description="The project, for a change that belongs to one project "
+        "(a not-applicable declaration or a baseline key).",
+    )
     field: str
-    before: str | bool | None
-    after: str | bool | None
+    before: str | bool | float | list[str] | None
+    after: str | bool | float | list[str] | None
     hidden: bool = Field(
         default=False,
         description="True when the group's own value loosens but the organization "

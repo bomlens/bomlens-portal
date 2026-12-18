@@ -512,6 +512,29 @@ def _augment_declared_changes(instance: object, diff: dict[str, Any]) -> dict[st
     return {**extras, **diff}
 
 
+#: Instance attribute a service sets to add keys to the audit row of that
+#: instance's next write (any action). Read once: the listener removes it, so
+#: a later write of the same instance in the session does not repeat it.
+AUDIT_EXTRAS_ATTRIBUTE = "_audit_extras"
+
+
+def set_audit_extras(instance: object, extras: dict[str, Any]) -> None:
+    """Add ``extras`` to the audit row the next flush writes for ``instance``.
+
+    For a fact the service knows at the time of the write and the row's own
+    columns do not hold, such as how many projects a group move loosens
+    (unit 4-05b). Additive: a key that names a column never replaces it.
+    """
+    setattr(instance, AUDIT_EXTRAS_ATTRIBUTE, dict(extras))
+
+
+def _augment_one_shot_extras(instance: object, diff: dict[str, Any]) -> dict[str, Any]:
+    extras = instance.__dict__.pop(AUDIT_EXTRAS_ATTRIBUTE, None)
+    if not isinstance(extras, dict):
+        return diff
+    return {**extras, **diff}
+
+
 def _serialize_value(value: Any) -> Any:
     """Make a value JSON-safe for the JSONB diff column."""
     if isinstance(value, uuid.UUID):
@@ -529,6 +552,10 @@ def _serialize_value(value: Any) -> Any:
         return float(value) if value.is_finite() else str(value)
     if hasattr(value, "isoformat"):  # datetime/date
         return value.isoformat()
+    if isinstance(value, list | tuple):
+        # An array column, such as ``groups.path`` (UUIDs): deleting a nested
+        # group failed its own audit INSERT, and with it the delete (500).
+        return [_serialize_value(item) for item in value]
     return value
 
 
@@ -558,6 +585,7 @@ def _build_audit_row(*, op: str, instance: object, ctx: dict[str, Any]) -> dict[
 
     else:
         diff = _column_dict(instance)
+    diff = _augment_one_shot_extras(instance, diff)
 
     diff = mask_sensitive_columns(diff)
     diff = _serialize_dict(diff)

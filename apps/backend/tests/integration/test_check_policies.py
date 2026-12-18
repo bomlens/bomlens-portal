@@ -499,6 +499,7 @@ async def test_an_organization_row_below_the_built_in_default_is_a_loosening(
     assert body["loosened"] == [
         {
             "group_id": None,
+            "project_id": None,
             "field": "enforcement_mode",
             "before": "block",
             "after": "observe",
@@ -624,6 +625,7 @@ async def test_lowering_the_approval_setting_waits_for_another_super_admin(
     assert body["loosened"] == [
         {
             "group_id": None,
+            "project_id": None,
             "field": "policy_change_approval",
             "before": "loosening_only",
             "after": "off",

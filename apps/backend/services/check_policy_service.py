@@ -235,6 +235,9 @@ class FieldLoosening:
     #: built-in default hides it) but the group's own value loosens, so a later
     #: change of the floor would bring it into force unapproved.
     hidden: bool = False
+    #: The project, for a change that belongs to one project (unit 4-05b: a
+    #: not-applicable declaration or a baseline key).
+    project_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -256,20 +259,24 @@ class Judgment:
 
     def payload(self) -> dict[str, Any]:
         return {
-            "loosened": [
-                {
-                    "group_id": str(item.group_id) if item.group_id else None,
-                    "field": item.field,
-                    "before": item.before,
-                    "after": item.after,
-                    "hidden": item.hidden,
-                }
-                for item in self.loosened
-            ],
+            "loosened": [_loosened_entry(item) for item in self.loosened],
             "loosened_count": self.loosened_count,
             "affected_project_count": self.affected_project_count,
             "loosened_project_count": self.loosened_project_count,
         }
+
+
+def _loosened_entry(item: FieldLoosening) -> dict[str, Any]:
+    entry: dict[str, Any] = {
+        "group_id": str(item.group_id) if item.group_id else None,
+        "field": item.field,
+        "before": item.before,
+        "after": item.after,
+        "hidden": item.hidden,
+    }
+    if item.project_id is not None:
+        entry["project_id"] = str(item.project_id)
+    return entry
 
 
 def _chain(group_id: uuid.UUID, stored_path: Sequence[uuid.UUID] | None) -> tuple[uuid.UUID, ...]:

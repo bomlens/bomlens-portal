@@ -13,6 +13,11 @@ The effective endpoint answers a different question from the row endpoints. A
 row says what one scope decided; the effective view says what a project will
 actually be judged by, and which scope each value came from. Operators ask the
 second question and the first is only useful for editing.
+
+Stage 4 (unit 4-05b): under the organization's ``policy_change_approval`` a
+write that weakens the gate answers 202 with a change request (the 4-05a
+``PolicyWriteOut`` shape) and changes nothing. Under ``off`` every answer is
+the one this module gave before.
 """
 
 from __future__ import annotations
@@ -25,6 +30,7 @@ from fastapi import APIRouter, Depends, Header, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from api.v1.policy_write_response import REQUESTED_RESPONSE, policy_problem, write_response
 from core.authz import can_access_group
 from core.db import get_db
 from core.errors import problem_response
@@ -39,6 +45,8 @@ from schemas.gate_policy import (
     GatePolicySourceLegacy,
     GatePolicyUpsertIn,
 )
+from services.change_request_service import ChangeRequestError
+from services.check_policy_service import CheckPolicyError, WriteResult
 from services.epss_availability import get_epss_availability
 from services.gate_policy_service import (
     GATE_POLICY_CONFLICT_TYPE,
@@ -221,7 +229,10 @@ _CONFLICT_RESPONSE = {
         "If-Match no longer matches the row (somebody saved in between, or the "
         "row was removed), or If-None-Match: * was sent and a row already "
         f"exists. Problem type {GATE_POLICY_CONFLICT_TYPE}. Read the policy "
-        "again and reapply the edit."
+        "again and reapply the edit. When the organization asks for approval of "
+        "this change: a change request on this row is already open (``reason``: "
+        "``already_open``), or change requests are switched off "
+        "(``change_requests_disabled``)."
     ),
     "content": {
         "application/problem+json": {
@@ -274,6 +285,21 @@ _DELETE_NOT_FOUND_RESPONSE = {
     ),
 }
 
+_FORBIDDEN_WRITE = (
+    "Caller does not administer this team; or, when the organization asks for "
+    "approval of policy changes, the write changes the resolved policy of a group "
+    "the caller does not administer (``reason``: ``not_group_admin``)."
+)
+_REQUEST_CONFLICT = (
+    "The organization asks for approval of this change and a change request on "
+    "this row is already open (``already_open``), or change requests are switched "
+    "off (``change_requests_disabled``)."
+)
+_BUSY_RESPONSE = {
+    "description": "Another policy change holds the organization (``reason``: "
+    "``busy``). Sent with ``Retry-After``."
+}
+
 _IF_MATCH_DESCRIPTION = (
     "Entity tag from the last GET or PUT. When present and stale the write is "
     "refused with 409. When absent the write replaces the row unconditionally, "
@@ -294,9 +320,11 @@ _IF_NONE_MATCH_DESCRIPTION = (
             "description": "Policy created or replaced (idempotent on the scope).",
             "headers": _ETAG_HEADER,
         },
-        403: {"description": "Caller does not administer this team."},
+        202: REQUESTED_RESPONSE,
+        403: {"description": _FORBIDDEN_WRITE},
         404: {"description": "Team not found."},
         409: _CONFLICT_RESPONSE,
+        503: _BUSY_RESPONSE,
     },
 )
 async def upsert_team_policy_endpoint(
@@ -322,6 +350,10 @@ async def upsert_team_policy_endpoint(
         )
     except (GatePolicyForbidden, GatePolicyScopeNotFound, GatePolicyConflict) as exc:
         return _problem_for(request, exc)
+    except (CheckPolicyError, ChangeRequestError) as exc:
+        return policy_problem(request, exc)
+    if isinstance(row, WriteResult):
+        return write_response(row)
     return _row_response(row)
 
 
@@ -334,9 +366,11 @@ async def upsert_team_policy_endpoint(
             "description": "Organization default created or replaced.",
             "headers": _ETAG_HEADER,
         },
+        202: REQUESTED_RESPONSE,
         403: {"description": "Only a super admin may set the organization default."},
         404: {"description": "Organization not found."},
         409: _CONFLICT_RESPONSE,
+        503: _BUSY_RESPONSE,
     },
 )
 async def upsert_org_policy_endpoint(
@@ -362,6 +396,10 @@ async def upsert_org_policy_endpoint(
         )
     except (GatePolicyForbidden, GatePolicyScopeNotFound, GatePolicyConflict) as exc:
         return _problem_for(request, exc)
+    except (CheckPolicyError, ChangeRequestError) as exc:
+        return policy_problem(request, exc)
+    if isinstance(row, WriteResult):
+        return write_response(row)
     return _row_response(row)
 
 
@@ -398,8 +436,11 @@ async def get_team_policy_endpoint(
     summary="Drop a team's policy so it follows its organization again",
     responses={
         204: {"description": "Row removed."},
-        403: {"description": "Caller does not administer this team."},
+        202: REQUESTED_RESPONSE,
+        403: {"description": _FORBIDDEN_WRITE},
         404: _DELETE_NOT_FOUND_RESPONSE,
+        409: {"description": _REQUEST_CONFLICT},
+        503: _BUSY_RESPONSE,
     },
 )
 async def delete_team_policy_endpoint(
@@ -412,6 +453,10 @@ async def delete_team_policy_endpoint(
         removed = await delete_team_policy(session, actor, team_id=team_id)
     except (GatePolicyForbidden, GatePolicyScopeNotFound) as exc:
         return _problem_for(request, exc)
+    except (CheckPolicyError, ChangeRequestError) as exc:
+        return policy_problem(request, exc)
+    if isinstance(removed, WriteResult):
+        return write_response(removed)
     if not removed:
         return _not_set_problem(request, team_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

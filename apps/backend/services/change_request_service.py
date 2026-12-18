@@ -53,9 +53,13 @@ Appliers. :func:`register_target_handler` binds a target kind to the code that
 makes the change (and, for a target that can move between groups, to where it
 is now). Units 4-05a and later register theirs at import of their own module,
 which :func:`load_appliers` imports: ``check_policy`` and ``org_setting``
-(``services.check_policy_service``). Neither target moves: a check policy
-request names the group whose own row it changes (a reparent moves the group
-with its row and id), and an organization setting is organization-wide.
+(``services.check_policy_service``), ``gate_policy``
+(``services.gate_policy_service``), ``not_applicable`` and ``baseline_key``
+(``services.project_check_changes``). A policy row request names the group
+whose own row it changes (a reparent moves the group with its row and id),
+and an organization setting is organization-wide. A project's declaration or
+baseline key request follows the project's group (``current_group``); no
+write path moves a project between groups today.
 
 The routes are behind ``CHANGE_REQUESTS_ENABLED`` (``api/v1/change_requests``);
 the writers check the same switch before they open a request, and the expiry
@@ -108,9 +112,11 @@ LOCK_TIMEOUT_SECONDS = 10
 #: The policy fields each field-valued target kind changes. A request of one
 #: of these kinds is classified by :func:`classify` from the fields' before and
 #: after values. The other kinds (a not-applicable declaration, a baseline
-#: key, a service attribute) are opened only for the lowering their writer
-#: detects, so they are loosening by construction. A contract test holds the
-#: union of these sets to the strictness table's keys.
+#: key, a service attribute) have no field order: :func:`classify` calls them
+#: loosening, and their writer passes the classification it judged (unit
+#: 4-05b: ``other`` for a change it opens only because the organization asks
+#: for approval of every change). A contract test holds the union of these
+#: sets to the strictness table's keys.
 FIELDS_BY_KIND: Mapping[str, frozenset[str]] = {
     "gate_policy": GATE_POLICY_FIELDS,
     "check_policy": SECURITY_CHECK_POLICY_FIELDS,
@@ -260,9 +266,12 @@ def load_appliers() -> None:
 
     The routes import them too; this makes a decision taken through this
     module alone (a test, a script) see the same registry. Units 4-05a
-    (``check_policy``, ``org_setting``) and later add their module here.
+    (``check_policy``, ``org_setting``), 4-05b (``gate_policy``,
+    ``not_applicable``, ``baseline_key``) and later add their module here.
     """
     import services.check_policy_service  # noqa: F401
+    import services.gate_policy_service  # noqa: F401
+    import services.project_check_changes  # noqa: F401
 
 
 # ---------------------------------------------------------------------------
