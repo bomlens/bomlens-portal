@@ -17,18 +17,40 @@ ones it calls:
   counts when the function makes it or a function of the same module it
   calls makes it (``decide_approval`` reaches ``decider_role`` through
   ``_decider_role``).
-* Any function under ``services/``, ``api/``, ``tasks/`` or ``core/`` that
-  records who decided (sets ``decided_by_user_id``, ``approved_by_user_id``
-  or ``approver_user_id`` on a row, by attribute, ``setattr``, a dict key or
-  an ``update().values()`` keyword) must be a listed decide path, be reached from one
-  (:data:`DECIDED_UNDER`), or be listed in :data:`ONE_PERSON` with the
-  reason it is not a two-person decision. A new two-person path is not
-  missed by being new.
+* Any function anywhere in ``apps/backend`` except ``tests/`` and
+  ``alembic/`` that records who decided (sets ``decided_by_user_id``,
+  ``approved_by_user_id`` or ``approver_user_id``: by attribute,
+  ``setattr``, a dict key, a ``dict(...)`` or ``update().values()`` keyword,
+  a keyword of an ORM model's constructor, or SQL handed to ``text()`` or
+  ``exec_driver_sql()`` that inserts or updates one) must be a listed decide
+  path, be reached from one (:data:`DECIDED_UNDER`), or be listed in
+  :data:`ONE_PERSON` with the reason it is not a two-person decision. A new
+  two-person path is not missed by being new.
+* Every table that looks like a request someone decides (a
+  ``requested_by_user_id`` column, a decider column, or a state column whose
+  values include ``'pending'``) names the function that decides it
+  (:data:`TABLE_DECIDERS`, a key of the three lists above) or why nothing
+  does (:data:`NOT_DECIDED`). A new request table is not missed either.
 * The core imports nothing about any subject, so a change request (unit 4-03)
   can use it as it is.
 
 Found on the syntax tree, not by text: a comment or a docstring naming a
 rule is not a call.
+
+What this guard does not prove
+------------------------------
+It proves that each path calls each rule, not the order of the calls nor
+what is passed to them. ``refuse_self_decision(actor.id, [], ...)`` or a
+self check placed after the write would pass here. Order and arguments are
+held by behaviour tests: permission before state in
+``tests/integration/test_existence_hide_state_matrix.py`` and
+``test_finding_approvals_api.py::test_the_wrong_person_hears_so_before_the_state``;
+the requester refused in ``test_transition_approvals_api.py``,
+``test_sca_verdict_approvals.py`` and ``test_user_anonymisation_api.py``
+(requester and subject, decided once, approve against cancel, busy); the
+lock and the fresh read alone in ``test_approval_core_db.py``; the moved
+group in the ``*_move_*`` tests of the queue and SCA files. The unit 4-01
+mutation run recorded which of these fail when each rule is removed.
 
 Where the paths differ on purpose
 ---------------------------------
@@ -59,15 +81,27 @@ did not keep the same rules before, and still do not:
 from __future__ import annotations
 
 import ast
+import re
 from collections.abc import Iterator
 from pathlib import Path
 
+import sqlalchemy as sa
+
 BACKEND = Path(__file__).resolve().parents[2]
 CORE_MODULE = "approval_core"
-SCANNED_DIRS = ("services", "api", "tasks", "core")
+#: Top-level directories of ``apps/backend`` the scan skips.
+SKIPPED_DIRS = frozenset({"tests", "alembic"})
 
 #: Who-decided columns: writing one records a decision.
 DECIDER_COLUMNS = frozenset({"decided_by_user_id", "approved_by_user_id", "approver_user_id"})
+#: Column names that look like a decider, for the table inventory: the three
+#: above and the shapes a new table would likely use.
+DECIDER_COLUMN_SHAPE = re.compile(
+    r"^(decided|approved|approver|rejected|reviewed|reviewer|decider)(_by)?_user_id$"
+)
+#: SQL calls whose string argument the scan reads.
+SQL_CALLS = frozenset({"text", "exec_driver_sql"})
+_SQL_WRITE = re.compile(r"\b(update|insert)\b", re.IGNORECASE)
 
 #: ``module::function`` (``Class.method`` for a method) -> the core rules it
 #: must reach. Held both ways: a listed function that is gone fails too.
@@ -131,9 +165,37 @@ ONE_PERSON: dict[str, str] = {
     "services/component_approval_service.py::apply_intake_decisions": (
         "carries an intake request's answer onto a scan's approval; records no decider"
     ),
+    "scripts/anonymise_user.py::anonymise": (
+        "the operator command copies who approved into its audit row; decides nothing"
+    ),
+    "scripts/seed_demo.py::_seed_verify_baseline": (
+        "demo seed: writes an already decided component approval for the screens"
+    ),
     "services/security_finding_holds.py::_close": (
         "closes a hold: the direct release or dismissal (one person, with the hold's "
         "own exclusions), or the release of an approved request decide_approval checked"
+    ),
+}
+
+#: Tables that look like a request, and the function that decides each (a
+#: key of DECIDE_PATHS, DECIDED_UNDER or ONE_PERSON).
+TABLE_DECIDERS: dict[str, str] = {
+    "transition_approvals": "services/finding_approval_service.py::decide_approval",
+    "finding_exceptions": "services/finding_approval_service.py::_ExceptionSubject.apply",
+    "security_finding_holds": "services/security_finding_holds.py::_close",
+    "user_anonymisation_requests": "services/user_anonymisation_service.py::approve",
+    "component_approvals": "services/component_approval_service.py::transition_approval",
+    "component_intake_requests": "services/component_intake_service.py::transition_request",
+    "organization_component_verdicts": (
+        "services/organization_verdict_service.py::transition_verdict"
+    ),
+}
+
+#: Tables that match the shape and are not a request anybody decides.
+NOT_DECIDED: dict[str, str] = {
+    "scans": "requested_by_user_id is who started the scan; nothing approves a scan",
+    "security_check_judgment_states": (
+        "'pending' is a pair's SCA cutover state (sca_verdict_left_state), not a request"
     ),
 }
 
@@ -208,7 +270,33 @@ def core_rules_reached(tree: ast.Module, qualname: str) -> set[str]:
     return rules
 
 
-def _writes_decider(fn: ast.AST) -> bool:
+def _model_names() -> frozenset[str]:
+    """Class names of every ORM model."""
+    import models
+
+    return frozenset(m.class_.__name__ for m in models.Base.registry.mappers)
+
+
+def _called_name(func: ast.expr) -> str | None:
+    if isinstance(func, ast.Name):
+        return func.id
+    if isinstance(func, ast.Attribute):
+        return func.attr
+    return None
+
+
+def _sql_sets_decider(call: ast.Call) -> bool:
+    for arg in call.args:
+        if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+            sql = arg.value
+            if _SQL_WRITE.search(sql) and any(
+                re.search(rf"\b{column}\b", sql) for column in DECIDER_COLUMNS
+            ):
+                return True
+    return False
+
+
+def _writes_decider(fn: ast.AST, model_names: frozenset[str] = frozenset()) -> bool:
     for node in ast.walk(fn):
         targets: list[ast.expr] = []
         if isinstance(node, ast.Assign):
@@ -220,11 +308,15 @@ def _writes_decider(fn: ast.AST) -> bool:
         if isinstance(node, ast.Call):
             # ``update(...).values(decided_by_user_id=...)``. Other calls with
             # the keyword build read models (responses), which decide nothing.
-            if (
-                isinstance(node.func, ast.Attribute)
-                and node.func.attr == "values"
-                and any(kw.arg in DECIDER_COLUMNS for kw in node.keywords)
+            called = _called_name(node.func)
+            keyword = any(kw.arg in DECIDER_COLUMNS for kw in node.keywords)
+            if keyword and (
+                (isinstance(node.func, ast.Attribute) and called == "values")
+                or (isinstance(node.func, ast.Name) and called == "dict")
+                or called in model_names
             ):
+                return True
+            if called in SQL_CALLS and _sql_sets_decider(node):
                 return True
             if (
                 isinstance(node.func, ast.Name)
@@ -242,19 +334,58 @@ def _writes_decider(fn: ast.AST) -> bool:
 
 
 def _modules(root: Path) -> Iterator[tuple[str, ast.Module]]:
-    for directory in SCANNED_DIRS:
-        for path in sorted((root / directory).rglob("*.py")):
-            yield path.relative_to(root).as_posix(), ast.parse(path.read_text(encoding="utf-8"))
+    for path in sorted(root.rglob("*.py")):
+        parts = path.relative_to(root).parts
+        if parts[0] in SKIPPED_DIRS or any(p.startswith(".") for p in parts):
+            continue
+        yield path.relative_to(root).as_posix(), ast.parse(path.read_text(encoding="utf-8"))
 
 
-def decider_writers(root: Path = BACKEND) -> set[str]:
-    """Every function that records who decided something."""
+def _module_level(tree: ast.Module) -> ast.Module:
+    """The module's statements outside any function or class."""
+    body = [
+        node
+        for node in tree.body
+        if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
+    ]
+    return ast.Module(body=body, type_ignores=[])
+
+
+def decider_writers(root: Path = BACKEND, model_names: frozenset[str] | None = None) -> set[str]:
+    """Every function (or module body, ``<module>``) that records who decided something."""
+    names = _model_names() if model_names is None else model_names
     found: set[str] = set()
     for rel, tree in _modules(root):
-        for qualname, fn in _functions(tree).items():
-            if _writes_decider(fn):
+        units: dict[str, ast.AST] = dict(_functions(tree))
+        units["<module>"] = _module_level(tree)
+        for qualname, fn in units.items():
+            if _writes_decider(fn, names):
                 found.add(f"{rel}::{qualname}")
     return found
+
+
+def _looks_like_a_request(table: sa.Table) -> bool:
+    for column in table.columns:
+        if column.name == "requested_by_user_id" or DECIDER_COLUMN_SHAPE.match(column.name):
+            return True
+        if isinstance(column.type, sa.Enum) and "pending" in (column.type.enums or ()):
+            return True
+        default = getattr(column.server_default, "arg", None)
+        if default is not None and "'pending'" in str(getattr(default, "text", default)):
+            return True
+    return any(
+        isinstance(c, sa.CheckConstraint) and "'pending'" in str(c.sqltext)
+        for c in table.constraints
+    )
+
+
+def request_like_tables(metadata: sa.MetaData | None = None) -> set[str]:
+    """Every table that looks like a request somebody decides."""
+    if metadata is None:
+        import models
+
+        metadata = models.Base.metadata
+    return {t.name for t in metadata.tables.values() if _looks_like_a_request(t)}
 
 
 def _parse(key: str) -> tuple[ast.Module, str]:
@@ -290,6 +421,21 @@ def test_every_function_that_records_a_decider_is_accounted_for() -> None:
     # Both ways: a listed writer that stopped writing leaves the list.
     stale = (set(DECIDED_UNDER) | set(ONE_PERSON)) - writers
     assert not stale, f"listed but no longer recording a decider: {sorted(stale)}"
+
+
+def test_every_request_table_names_its_decider() -> None:
+    tables = request_like_tables()
+    unlisted = tables - set(TABLE_DECIDERS) - set(NOT_DECIDED)
+    assert not unlisted, (
+        f"tables that look like a request but name no decider: {sorted(unlisted)}. "
+        "Add the function that decides it to TABLE_DECIDERS (and DECIDE_PATHS or "
+        "ONE_PERSON), or the reason nothing does to NOT_DECIDED."
+    )
+    stale = (set(TABLE_DECIDERS) | set(NOT_DECIDED)) - tables
+    assert not stale, f"listed but no longer shaped like a request: {sorted(stale)}"
+    known = set(DECIDE_PATHS) | set(DECIDED_UNDER) | set(ONE_PERSON)
+    wrong = {table: key for table, key in TABLE_DECIDERS.items() if key not in known}
+    assert not wrong, f"deciders not in DECIDE_PATHS, DECIDED_UNDER or ONE_PERSON: {wrong}"
 
 
 def test_what_is_decided_under_a_path_is_reached_from_it() -> None:
@@ -346,8 +492,22 @@ def response(actor):
 def keyed(actor):
     return {"decided_by_user_id": actor.id}
 
+def built(actor):
+    return Approval(decided_by_user_id=actor.id)
+
+def through_dict(actor):
+    return dict(approver_user_id=actor.id)
+
+def raw(session, actor):
+    session.execute(text("UPDATE approvals SET approved_by_user_id = :a"), {"a": actor.id})
+
+def raw_read(session):
+    return session.execute(text("SELECT approved_by_user_id FROM approvals"))
+
 def unrelated(row):
     row.decided_at = None
+
+STAMPED = Approval(decided_by_user_id=None)
 '''
 
 
@@ -357,13 +517,52 @@ def test_the_guard_follows_local_calls_and_ignores_text(tmp_path: Path) -> None:
 
 
 def test_the_guard_sees_each_way_of_recording_a_decider(tmp_path: Path) -> None:
-    (tmp_path / "services").mkdir()
-    for directory in SCANNED_DIRS[1:]:
+    for directory in ("services", "scripts", "tests", "alembic"):
         (tmp_path / directory).mkdir()
-    (tmp_path / "services" / "sample.py").write_text(_SAMPLE, encoding="utf-8")
-    assert decider_writers(tmp_path) == {
-        "services/sample.py::decide",
-        "services/sample.py::Kind.apply",
-        "services/sample.py::stamp",
-        "services/sample.py::keyed",
+        (tmp_path / directory / "sample.py").write_text(_SAMPLE, encoding="utf-8")
+    found = decider_writers(tmp_path, model_names=frozenset({"Approval"}))
+    expected = {
+        "decide",
+        "Kind.apply",
+        "stamp",
+        "keyed",
+        "built",
+        "through_dict",
+        "raw",
+        "<module>",
+    }
+    # Every directory but tests/ and alembic/, and nothing else in them.
+    assert found == {f"{d}/sample.py::{name}" for d in ("services", "scripts") for name in expected}
+
+
+def test_the_inventory_sees_each_shape_of_a_request_table() -> None:
+    metadata = sa.MetaData()
+    uid = sa.Uuid()
+    sa.Table("asked", metadata, sa.Column("requested_by_user_id", uid))
+    sa.Table("decided", metadata, sa.Column("reviewed_by_user_id", uid))
+    sa.Table("enum_state", metadata, sa.Column("state", sa.Enum("pending", "done", name="s")))
+    sa.Table(
+        "checked_state",
+        metadata,
+        sa.Column("state", sa.String()),
+        sa.CheckConstraint("state IN ('pending', 'done')"),
+    )
+    sa.Table(
+        "defaulted_state",
+        metadata,
+        sa.Column("state", sa.String(), server_default=sa.text("'pending'")),
+    )
+    sa.Table(
+        "plain",
+        metadata,
+        sa.Column("created_by_user_id", uid),
+        sa.Column("state", sa.String(), server_default="pending_review"),
+        sa.CheckConstraint("state IN ('pending_review', 'done')"),
+    )
+    assert request_like_tables(metadata) == {
+        "asked",
+        "decided",
+        "enum_state",
+        "checked_state",
+        "defaulted_state",
     }
