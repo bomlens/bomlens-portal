@@ -26,6 +26,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response, status
 from fastapi.routing import APIRoute
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.routing import Match
 from starlette.types import Receive, Scope, Send
 
 from core.config import services_enabled
@@ -48,12 +49,34 @@ from services import service_catalog as catalog
 class _ServicesRoute(APIRoute):
     """A route that is not there while ``SERVICES_ENABLED`` is off.
 
-    ``handle`` runs for a full path match and also for a path match with the
-    wrong method (which would otherwise be a 405 naming the route), and before
-    the request is parsed, authenticated or validated. Raising Starlette's 404
-    here goes through the same exception handler as an unknown path, so the
-    two answers are the same byte for byte apart from ``instance``.
+    Three places, each reading the flag when it is asked:
+
+    - :meth:`matches` answers ``Match.NONE``, so routing treats the path as
+      unknown: no 405 for a wrong method, and no 307 from the trailing-slash
+      redirect, which asks every route whether the other spelling matches.
+    - :meth:`handle` raises Starlette's 404 as a second layer, through the
+      same exception handler as an unknown path.
+    - :attr:`include_in_schema` is false, so the OpenAPI document leaves the
+      routes out. FastAPI builds the document once and caches it;
+      ``core.openapi.install_openapi`` keys that cache on this flag, so the
+      document is rebuilt when the flag reads differently.
     """
+
+    @property
+    def include_in_schema(self) -> bool:
+        return services_enabled()
+
+    @include_in_schema.setter
+    def include_in_schema(self, value: bool) -> None:
+        # Ignored: ``include_router`` copies each route with the value this
+        # property had at import time, which would freeze the flag's state.
+        # Every route here is in the schema exactly when the flag is on.
+        del value
+
+    def matches(self, scope: Scope) -> tuple[Match, Scope]:
+        if not services_enabled():
+            return Match.NONE, {}
+        return super().matches(scope)
 
     async def handle(self, scope: Scope, receive: Receive, send: Send) -> None:
         if not services_enabled():
