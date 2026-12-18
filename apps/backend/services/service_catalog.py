@@ -44,7 +44,8 @@ from datetime import datetime
 from typing import Any
 
 import structlog
-from sqlalchemy import Select, and_, func, or_, select
+from sqlalchemy import Select, and_, exists, func, literal, or_, select, union_all
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
@@ -308,6 +309,52 @@ def _visible_services(actor: CurrentUser) -> Select[tuple[Service]]:
     if clause is not None:
         stmt = stmt.where(clause)
     return stmt
+
+
+async def visible_services_of_project(
+    session: AsyncSession, actor: CurrentUser, project_id: uuid.UUID
+) -> list[Service]:
+    """The services *actor* can see that hold *project_id* as a linked project
+    now, by name (stage 3 plan, revision 1: a finding's tier for a service
+    names only services the caller can see).
+
+    The same two filters as the service detail: the service is visible
+    (:func:`_visible_services`) and the link is not stale for this caller
+    (:func:`linked_project_scope`), so a service the caller cannot see, a
+    project moved out of the owner group's tree, another organization's
+    service and an archived project all leave nothing. Two statements
+    whatever the number of services; one when the project has no visible
+    link. The caller has authorized the project already.
+    """
+    candidates = list(
+        (
+            await session.execute(
+                _visible_services(actor)
+                .join(ServiceProject, ServiceProject.service_id == Service.id)
+                .where(ServiceProject.project_id == project_id)
+                .order_by(Service.name, Service.id)
+            )
+        ).scalars()
+    )
+    if not candidates:
+        return []
+    checks = [
+        select(literal(service.id, PG_UUID(as_uuid=True)).label("service_id")).where(
+            exists(
+                select(literal(1)).where(
+                    Project.id == project_id,
+                    linked_project_scope(
+                        actor,
+                        owner_group_id=service.owner_group_id,
+                        organization_id=service.organization_id,
+                    ),
+                )
+            )
+        )
+        for service in candidates
+    ]
+    kept = set((await session.execute(union_all(*checks))).scalars())
+    return [service for service in candidates if service.id in kept]
 
 
 async def list_services(
@@ -741,4 +788,5 @@ __all__ = [
     "service_history",
     "unlink_project",
     "update_service",
+    "visible_services_of_project",
 ]

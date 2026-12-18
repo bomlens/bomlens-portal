@@ -694,7 +694,9 @@ async def transition_finding(
         actor_id=str(actor.id),
     )
     session.expire_all()
-    return TransitionOutcome(detail=await reads.finding_detail(session, project_id, finding_id))
+    return TransitionOutcome(
+        detail=await reads.finding_detail(session, project_id, finding_id, actor)
+    )
 
 
 def _assert_state(
@@ -734,7 +736,9 @@ async def _request_instead(
 
     _assert_state(finding, expected_status, cut_over)
     if current_status(finding, cut_over) == target:
-        return TransitionOutcome(detail=await reads.finding_detail(session, project_id, finding.id))
+        return TransitionOutcome(
+            detail=await reads.finding_detail(session, project_id, finding.id, actor)
+        )
     if len((justification or "").strip()) < MIN_JUSTIFICATION_LEN:
         raise JustificationTooThin(
             f"moving a finding to {target!r} needs a second person, and the request "
@@ -1106,7 +1110,7 @@ async def update_assignment(
         actor_id=str(actor.id),
     )
     session.expire_all()
-    return await reads.finding_detail(session, project_id, finding_id)
+    return await reads.finding_detail(session, project_id, finding_id, actor)
 
 
 async def refresh_ticket(

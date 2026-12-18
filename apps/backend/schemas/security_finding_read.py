@@ -15,7 +15,9 @@ import uuid
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, model_serializer
+
+from core.config import priority_storage_enabled
 
 #: Mirrors of the stored vocabularies, as query parameter types. A unit test
 #: holds each to its tuple (hardening rule 2).
@@ -38,7 +40,45 @@ FingerprintBasis = Literal["tool", "resource", "line", "package"]
 HoldReason = Literal[
     "rules_listing", "tool_version_changed", "drop", "unit_retired", "initial_calc"
 ]
-FindingSort = Literal["severity", "last_seen", "first_seen"]
+#: ``priority`` answers only while ``PRIORITY_STORAGE_ENABLED`` is on; with it
+#: off the route refuses it exactly as it refuses a value outside this list
+#: (``api.v1.security_findings``).
+FindingSort = Literal["severity", "last_seen", "first_seen", "priority"]
+#: The ``sort`` parameter's description, and the sentence on ``priority`` the
+#: API document carries only while ``PRIORITY_STORAGE_ENABLED`` is on
+#: (``core.openapi.SWITCHED_QUERY_VALUES``).
+SORT_DESCRIPTION = (
+    "`severity` (worst first, then most recently seen), `last_seen` or "
+    "`first_seen`, newest first."
+)
+SORT_DESCRIPTION_PRIORITY = (
+    " `priority`: the stored priority, most urgent first, then first seen, oldest "
+    "first; findings with no stored priority last."
+)
+#: Mirrors ``models.security_finding_vocab.PRIORITY_TIER_VALUES``.
+PriorityTier = Literal["urgent", "high", "medium", "low"]
+#: Mirrors ``models.security_finding_vocab.PRIORITY_REASON_CODES``.
+PriorityReason = Literal[
+    "kev",
+    "secret",
+    "epss_high",
+    "reachable",
+    "internet_exposed",
+    "exposure_unknown",
+    "production",
+    "environment_unknown",
+    "unreachable",
+    "severity_unknown",
+    "kev_unknown",
+    "epss_unknown",
+    "reachability_unknown",
+    "fix_available",
+    "fix_unknown",
+]
+#: Mirrors ``models.security_finding_vocab.SERVICE_EXPOSURE_VALUES`` and
+#: ``SERVICE_ENVIRONMENT_VALUES``.
+ServiceExposure = Literal["internet", "internal", "unknown"]
+ServiceEnvironment = Literal["production", "non_production", "unknown"]
 #: Mirrors ``services.security_finding_sla.SLA_FILTER_VALUES``.
 SlaFilter = Literal["overdue", "due_soon", "paused", "none"]
 #: Mirrors ``models.security_check_vocab.BASELINE_SOURCE_VALUES``.
@@ -47,6 +87,33 @@ BaselineSourceValue = Literal["sarif_upload", "self_scan"]
 ObservedBy = Literal["sarif", "portal"]
 #: Mirrors ``services.due_date.DUE_SOURCE_SLA`` and ``DUE_SOURCE_MANUAL``.
 DueSource = Literal["sla", "manual"]
+
+
+class ServicePriority(BaseModel):
+    """The tier of a finding for one service its project belongs to, computed
+    when it is read from the stored reason codes and what the service
+    declares (stage 3 plan, revision 1). Only services the caller can see."""
+
+    service_id: uuid.UUID
+    service_name: str
+    exposure: ServiceExposure
+    environment: ServiceEnvironment
+    priority_tier: PriorityTier
+    priority_reasons: list[PriorityReason] = Field(
+        description="The reason codes for this service, in rule order."
+    )
+
+
+#: The item fields that exist only while ``PRIORITY_STORAGE_ENABLED`` is on.
+#: With it off they are left out of the response and of the API document, so
+#: both read as they did before the switch existed.
+PRIORITY_ITEM_FIELDS: tuple[str, ...] = (
+    "priority_tier",
+    "priority_reasons",
+    "priority_model",
+    "priority_computed_at",
+    "service_priorities",
+)
 
 
 class SecurityFindingItem(BaseModel):
@@ -257,6 +324,51 @@ class SecurityFindingItem(BaseModel):
             "Its SLA starts then."
         )
     )
+    priority_tier: PriorityTier | None = Field(
+        default=None,
+        description=(
+            "The stored tier, computed without a service (exposure and environment "
+            "unknown). Null until the portal first computes it. Present only while "
+            "`PRIORITY_STORAGE_ENABLED` is on."
+        ),
+    )
+    priority_reasons: list[PriorityReason] | None = Field(
+        default=None,
+        description="The reason codes of `priority_tier`, in rule order. Null with it.",
+    )
+    priority_model: str | None = Field(
+        default=None, description="The priority model that computed it, such as `p1`."
+    )
+    priority_computed_at: datetime | None = Field(
+        default=None,
+        description=(
+            "When the stored priority last changed. A computation that finds the same "
+            "value does not move it."
+        ),
+    )
+    service_priorities: list[ServicePriority] | None = Field(
+        default=None,
+        description=(
+            "The tier for each service the finding's project belongs to that you can "
+            "see, by service name. Empty when there is none; null while the finding has "
+            "no stored priority. Present only while `PRIORITY_STORAGE_ENABLED` is on."
+        ),
+    )
+
+    @model_serializer(mode="wrap")
+    def _without_switched_off_fields(  # type: ignore[no-untyped-def]
+        self, handler: SerializerFunctionWrapHandler
+    ):
+        """Leave the priority fields out while ``PRIORITY_STORAGE_ENABLED`` is
+        off, so the list, the detail and every write that answers with the
+        detail read byte for byte as before the switch (unit 3-07). The API
+        document drops them the same way (``core.openapi.SWITCHED_FIELDS``).
+        No return annotation: one would replace the model's schema."""
+        data = handler(self)
+        if isinstance(data, dict) and not priority_storage_enabled():
+            for name in PRIORITY_ITEM_FIELDS:
+                data.pop(name, None)
+        return data
 
 
 class BaselineSourceSummary(BaseModel):
@@ -443,6 +555,14 @@ __all__ = [
     "FindingStatusFilter",
     "FindingUnitState",
     "FingerprintBasis",
+    "PRIORITY_ITEM_FIELDS",
+    "SORT_DESCRIPTION",
+    "SORT_DESCRIPTION_PRIORITY",
+    "PriorityReason",
+    "PriorityTier",
+    "ServiceEnvironment",
+    "ServiceExposure",
+    "ServicePriority",
     "HoldReason",
     "ObservedBy",
     "RunFindingChanges",

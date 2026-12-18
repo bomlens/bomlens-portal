@@ -171,6 +171,12 @@ reach a state-derived 409:
                                           developer, before the link lookup)
                                           / ServiceProjectNotFound (admin,
                                           for a missing or stale link)
+  - finding tier per service (3-07) × service the reader cannot see, project
+    moved to another subtree, project moved to another organization
+                                       → ProjectNotVisible (stranger) /
+                                          no service named (a reader of the
+                                          project; the visible, current link
+                                          is the control)
   - policy change request decision (4-03) × decided, expired, policy revision
     moved, kind without an applier
                                        → ChangeRequestNotFound (a group admin
@@ -3312,6 +3318,118 @@ async def test_service_unlink_answers_visibility_then_grade_then_link(
     )
     kept = state != "missing" and expected is not None
     assert list(links) == ([target_id] if kept else [])
+
+
+# ---------------------------------------------------------------------------
+# finding tier per service (stage 3, unit 3-07) × hidden service, project in
+# another subtree, project in another organization
+# ---------------------------------------------------------------------------
+
+_SERVICE_TIER_STATES = ("visible", "hidden_service", "other_subtree", "other_org")
+
+
+@pytest.mark.parametrize("state", _SERVICE_TIER_STATES)
+async def test_service_tiers_name_only_services_the_reader_can_see(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    """No 409 here, but a probe all the same: a finding's tier for a service
+    must not name a service the caller cannot see, nor one whose link went
+    stale (the project left the owner group's tree or organization). A
+    stranger gets the hidden project before any of it."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy import update as sa_update
+
+    from models import Project, SecurityFinding
+    from services import security_finding_read_service as reads
+    from services import service_catalog as catalog
+    from services.finding_priority import PriorityInputs, compute_priority
+    from services.finding_priority_store import encode_priority_key
+    from services.security_check_project_access import VIEW_MIN_ROLE, authorize_project
+    from services.security_check_project_errors import ProjectNotVisible
+
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "true")
+    monkeypatch.setenv("SERVICES_ENABLED", "true")
+    org = await make_organization(db_session)
+    owner = await make_team(db_session, organization=org)
+    child = await make_team(db_session, organization=org, parent=owner)
+    sibling = await make_team(db_session, organization=org)
+    other_org = await make_organization(db_session)
+    other_group = await make_team(db_session, organization=other_org)
+    # Below the owner group by path, in another organization.
+    foreign = await make_team(db_session, organization=other_org, parent=owner)
+    project = await make_project(db_session, team=child)
+    root = CurrentUser(
+        id=uuid.uuid4(), email="r@example.com", role="super_admin", is_superuser=True
+    )
+    view = await catalog.create_service(
+        db_session,
+        root,
+        owner_group_id=owner.id,
+        name=f"svc-{uuid.uuid4().hex[:8]}",
+        owner_team=None,
+        exposure="internal",
+        environment="non_production",
+        data_classification="unknown",
+    )
+    service_id, project_id = view.service.id, project.id
+    await catalog.link_project(db_session, root, service_id, project_id)
+    stored = compute_priority(PriorityInputs(check_type="sast", severity="high"))
+    now = datetime.now(tz=UTC)
+    db_session.add(
+        SecurityFinding(
+            project_id=project_id,
+            check_type="sast",
+            fingerprint=uuid.uuid4().hex * 2,
+            fingerprint_version=1,
+            tool_family="semgrep",
+            rule_id="rule",
+            fingerprint_basis="tool",
+            severity="high",
+            first_seen_at=now,
+            last_seen_at=now,
+            status="new",
+            priority_tier=stored.tier,
+            priority_key=encode_priority_key(stored),
+            priority_reasons=list(stored.reasons),
+            priority_model=stored.model,
+            priority_computed_at=now,
+        )
+    )
+    await db_session.commit()
+    moved_to = {"other_subtree": sibling.id, "other_org": foreign.id}.get(state)
+    if moved_to is not None:
+        # The link row stays; the project is no longer in the owner's tree.
+        await db_session.execute(
+            sa_update(Project).where(Project.id == project_id).values(group_id=moved_to)
+        )
+        await db_session.commit()
+    reads_from = {
+        "visible": [(owner, "viewer")],
+        "hidden_service": [(child, "developer")],
+        "other_subtree": [(owner, "viewer"), (sibling, "viewer")],
+        "other_org": [(owner, "viewer"), (foreign, "viewer")],
+    }[state]
+    reader, stranger = await make_user(db_session), await make_user(db_session)
+    for group, grade in reads_from:
+        await make_membership(db_session, user=reader, team=group, role=grade)
+    await make_membership(db_session, user=stranger, team=other_group, role="group_admin")
+
+    outsider = await principal_loaded_from_db(db_session, user=stranger)
+    with pytest.raises(ProjectNotVisible):
+        await authorize_project(db_session, outsider, project_id, minimum_role=VIEW_MIN_ROLE)
+
+    actor = await principal_loaded_from_db(db_session, user=reader)
+    await authorize_project(db_session, actor, project_id, minimum_role=VIEW_MIN_ROLE)
+    page = await reads.list_findings(
+        db_session, actor, project_id, filters=reads.FindingFilters(), sort="priority"
+    )
+    [item] = page.items
+    assert item.priority_tier == "high"
+    named = [(s.service_id, s.priority_tier) for s in item.service_priorities or []]
+    # The control: the one state with a visible, current link names it.
+    assert named == ([(service_id, "medium")] if state == "visible" else []), state
 
 
 # ---------------------------------------------------------------------------

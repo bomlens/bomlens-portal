@@ -34,6 +34,14 @@ status or an assignment are limited per person
 seconds for the judgment lock while holding a database connection; the ticket
 check keeps the ticket check limit of the SCA route.
 
+The list orders by the stored priority (``sort=priority``), filters by tier
+and reason code, and shows each finding's tier per visible service (unit
+3-07, :mod:`services.finding_priority_read`). With
+``PRIORITY_STORAGE_ENABLED`` off, before 0.31.0, none of it exists:
+``sort=priority`` gets the 422 an unknown value gets, byte for byte, the two
+filters are ignored as an unknown parameter is, and the item fields are left
+out of every answer that carries a finding, the writes included.
+
 Holds and scan target retirement (unit 2a-10) follow the same order with a
 Team Admin floor; their per-hold answers are in
 :mod:`services.security_finding_hold_service`. They share the per-person
@@ -43,22 +51,26 @@ limit, since each waits for the judgment lock too.
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 from fastapi.responses import JSONResponse
+from pydantic import AfterValidator, WithJsonSchema
+from pydantic_core import PydanticCustomError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.v1.security_check_projects import _described, _problem
 from api.v1.transition_approvals import _out as _approval_out
 from api.v1.transition_approvals import _problem_for as _approval_problem
 from core.config import (
+    priority_storage_enabled,
     security_finding_states_enabled,
 )
 from core.db import get_db
 from core.errors import problem_response
 from core.ratelimit import security_finding_mutation_limit, ticket_status_refresh_limit
 from core.security import CurrentUser, require_role
+from models.security_finding_vocab import PRIORITY_REASON_CODES, PRIORITY_TIER_VALUES
 from schemas.security_check_read import CheckType
 from schemas.security_finding_hold import (
     HoldStatus,
@@ -69,6 +81,8 @@ from schemas.security_finding_hold import (
     SecurityFindingHoldPage,
 )
 from schemas.security_finding_read import (
+    SORT_DESCRIPTION,
+    SORT_DESCRIPTION_PRIORITY,
     FindingSort,
     FindingStatusFilter,
     FingerprintBasis,
@@ -117,6 +131,49 @@ _COMMON_RESPONSES: dict[int | str, dict[str, Any]] = {
         "enabled on this server (`security-findings-disabled`)."
     ),
 }
+
+
+def _refused_like_an_unknown_value(expected: str) -> PydanticCustomError:
+    """The error a value outside a ``Literal`` raises. The validation handler
+    replaces its message, input and context with a fixed sentinel, so the
+    answer is byte for byte the one an unknown value gets."""
+    return PydanticCustomError(
+        "literal_error", "Input should be {expected}", {"expected": expected}
+    )
+
+
+def _sort_switch(value: str) -> str:
+    """``sort=priority`` while ``PRIORITY_STORAGE_ENABLED`` is off answers as
+    ``sort=bogus`` does: 422 with the same problem body (unit 3-07, release
+    rule: nothing changes before 0.31.0). Read per request (rule #11)."""
+    if value == "priority" and not priority_storage_enabled():
+        raise _refused_like_an_unknown_value("'severity', 'last_seen' or 'first_seen'")
+    return value
+
+
+def _closed_value(values: tuple[str, ...]) -> Any:
+    """A value of *values* while ``PRIORITY_STORAGE_ENABLED`` is on, anything
+    while it is off: the parameter does not exist then, and an unknown
+    parameter is ignored, whatever its value."""
+
+    def check(value: str) -> str:
+        if priority_storage_enabled() and value not in values:
+            raise _refused_like_an_unknown_value(", ".join(repr(v) for v in values))
+        return value
+
+    return check
+
+
+PriorityTierParam = Annotated[
+    str,
+    AfterValidator(_closed_value(PRIORITY_TIER_VALUES)),
+    WithJsonSchema({"type": "string", "enum": list(PRIORITY_TIER_VALUES)}),
+]
+PriorityReasonParam = Annotated[
+    str,
+    AfterValidator(_closed_value(PRIORITY_REASON_CODES)),
+    WithJsonSchema({"type": "string", "enum": list(PRIORITY_REASON_CODES)}),
+]
 
 
 async def _authorize(session: AsyncSession, actor: CurrentUser, project_id: uuid.UUID) -> None:
@@ -197,13 +254,25 @@ async def list_security_findings(
         le=sla_service.DUE_SOON_DAYS_MAX,
         description="The `due_soon` window in days.",
     ),
-    sort: FindingSort = Query(
-        default="severity",
+    priority_tier: list[PriorityTierParam] = Query(
+        default=[],
         description=(
-            "`severity` (worst first, then most recently seen), `last_seen` or "
-            "`first_seen`, newest first."
+            "Repeatable. The stored priority tier is one of these. Only while "
+            "`PRIORITY_STORAGE_ENABLED` is on; a finding with no stored priority matches none."
         ),
     ),
+    priority_reason: list[PriorityReasonParam] = Query(
+        default=[],
+        description=(
+            "Repeatable. The stored reason codes hold any of these. Only while "
+            "`PRIORITY_STORAGE_ENABLED` is on."
+        ),
+    ),
+    sort: Annotated[
+        FindingSort,
+        AfterValidator(_sort_switch),
+        Query(description=SORT_DESCRIPTION + SORT_DESCRIPTION_PRIORITY),
+    ] = "severity",
     cursor: str | None = Query(default=None, max_length=512),
     limit: int = Query(default=reads.LIST_LIMIT_DEFAULT, ge=1, le=reads.LIST_LIMIT_MAX),
     session: AsyncSession = Depends(get_db),
@@ -230,6 +299,9 @@ async def list_security_findings(
                 sla=sla,
                 due_within_days=due_within_days,
                 sources=source,
+                # Ignored while the switch is off, as an unknown parameter is.
+                priority_tiers=priority_tier if priority_storage_enabled() else [],
+                priority_reasons=priority_reason if priority_storage_enabled() else [],
             ),
             sort=sort,
             limit=limit,
@@ -260,7 +332,7 @@ async def get_security_finding(
 ) -> SecurityFindingDetail | JSONResponse:
     try:
         await _authorize(session, actor, project_id)
-        return await reads.finding_detail(session, project_id, finding_id)
+        return await reads.finding_detail(session, project_id, finding_id, actor)
     except SecurityCheckProblem as exc:
         return _problem(request, exc)
 
