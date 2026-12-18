@@ -37,7 +37,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete, select, text, update
 
 from core.security import create_access_token
-from models import AuditLog, Organization, User
+from models import AuditLog, Organization, Team, User
 from models.auth import POLICY_CHANGE_APPROVAL_VALUES
 from models.change_request import ChangeRequest
 from services import check_policy_service as cps
@@ -1361,3 +1361,24 @@ async def test_a_super_admin_demoted_during_the_wait_does_not_write_the_settings
     async with _factory(client)() as session:
         org = await session.get(Organization, world.org.id)
         assert org is not None and org.gate_policy_floor is False
+
+
+async def test_a_group_deleted_during_the_wait_is_404_even_for_a_super_admin(
+    client: AsyncClient, enabled: None
+) -> None:
+    """A super admin reaches any group, so only the group's own row, read
+    under the lock, tells that it is gone: 404, not a failed insert."""
+    world = await _world(client)
+
+    async def call():
+        return await client.put(
+            _group_path(world.empty, "sast"),
+            json={"enforcement_mode": "block"},
+            headers=_bearer(world.super_admin),
+        )
+
+    async def remove(holder: Any) -> None:
+        await holder.execute(delete(Team).where(Team.id == world.empty.id))
+
+    answered = await _while_holding_the_organization(client, world, call, remove)
+    assert answered.status_code == 404, answered.text
