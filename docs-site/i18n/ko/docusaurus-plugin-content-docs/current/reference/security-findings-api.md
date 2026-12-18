@@ -85,12 +85,14 @@ API는 다음 중 처음 해당하는 것으로 응답합니다. 인증(401), �
 | `excepted` | `true`, `false` | `true`이면 승인된 예외가 적용되는 결과 |
 | `sla` | `overdue`, `due_soon`, `paused`, `none` | 조치 기한에 따른 결과. [조치 기한](#sla)에서 설명합니다 |
 | `due_within_days` | 1~365, 기본값 7 | `sla=due_soon`의 기간 |
-| `sort` | `severity`(기본값), `last_seen`, `first_seen` | 정렬 순서. 아래에서 설명합니다 |
+| `priority_tier` | `urgent`, `high`, `medium`, `low` | 저장된 우선순위 등급이 이 가운데 하나인 결과. [우선순위 정렬](#priority)에서 설명합니다 |
+| `priority_reason` | `kev`, `secret` 같은 [근거 코드](../user-guide/devsecops-findings.md#priority-rules) | 저장된 근거 코드에 이 가운데 하나라도 있는 결과 |
+| `sort` | `severity`(기본값), `last_seen`, `first_seen`, `priority` | 정렬 순서. 아래에서 설명합니다 |
 | `limit` | 1~100, 기본값 50 | 한 페이지의 결과 수 |
 | `cursor` | 직전 페이지의 `next_cursor` | 다음 페이지 |
 
 API 스키마에서 반복 가능으로 표시된 매개변수(`check_type`, `status`, `severity`,
-`source`, `fingerprint_basis`, `hold_reason`)는 `?status=new&status=analyzing`처럼 값을 여러
+`source`, `fingerprint_basis`, `hold_reason`, `priority_tier`, `priority_reason`)는 `?status=new&status=analyzing`처럼 값을 여러
 개 받습니다. 결과는 지정한 매개변수를 모두 만족해야 목록에 남습니다.
 
 `severity`는 가장 심각한 결과부터, 심각도가 같으면 가장 최근에 보인 결과부터
@@ -112,6 +114,47 @@ API 스키마에서 반복 가능으로 표시된 매개변수(`check_type`, `st
 결과의 `status`가 null이면 관리 흐름 밖의 결과입니다. 근거 실행이 한 번도 보지
 않았거나(`pr_only`가 `true`), 보조 출처의 SCA·컨테이너 업로드 결과이거나, 그
 검사의 첫 상태 계산이 아직 돌지 않은 경우입니다.
+
+### 우선순위 정렬 {#priority}
+
+`sort=priority`, `priority_tier`, `priority_reason`과 결과의 우선순위 필드는
+`PRIORITY_STORAGE_ENABLED`가 켜져 있을 때만 있습니다(기본값은 꺼짐.
+[환경 변수](./env-variables.md) 참고). 꺼져 있으면 `sort=priority`는 목록에 없는 값과
+같은 422를 받고, 두 필터는 모르는 매개변수처럼 무시되며, 목록과 상세와 변경 응답
+어디에도 아래 필드가 없습니다.
+
+`sort=priority`는 저장된 우선순위([계산 방법](../user-guide/devsecops-findings.md#priority))로
+가장 급한 결과부터 나열합니다. 등급, 등급 안의 순서, 처음 발견한 시각
+(`first_seen_at`, 오래된 순), 결과 id 순입니다. 포털이 아직 계산하지 않은 결과(예를
+들어 마지막 계산 뒤에 들어온 결과)는 값이 있는 결과 모두의 뒤에 처음 발견한 시각과
+id 순으로 놓이고, 계산되면 앞으로 올라갑니다. 어떤 결과를 나열할지는 다른 정렬과
+마찬가지로 상태 필터가 정합니다. 닫힌 결과에도 우선순위가 있습니다.
+
+이 정렬의 쪽은 계산이 돌지 않는 동안 빠지거나 겹치지 않습니다. 두 쪽 사이에
+계산(업로드, 스캔, 판정, EPSS나 KEV 갱신, 매일 계산)이 돌면 결과가 쪽 경계를 넘어
+두 쪽에 모두 나오거나 어느 쪽에도 나오지 않을 수 있습니다. 목록이 빠짐없이 필요하면
+첫 쪽부터 다시 읽습니다. 커서는 어느 경우에도 계속 쓸 수 있습니다. 커서는 한
+프로젝트에 묶여 있어서, 다른 프로젝트 목록의 커서는 다른 정렬의 커서처럼 422입니다.
+
+이때 결과마다 다음 필드가 붙습니다.
+
+| 필드 | 뜻 |
+|---|---|
+| `priority_tier` | 서비스 없이 계산해 저장한 등급. 포털이 처음 계산하기 전에는 null |
+| `priority_reasons` | 근거 코드. 규칙 순서입니다 |
+| `priority_model` | 계산한 모델. 예: `p1` |
+| `priority_computed_at` | 저장된 값이 마지막으로 바뀐 시각. 같은 값이 나온 계산은 이 시각을 바꾸지 않습니다 |
+| `service_priorities` | 프로젝트가 속한 서비스 가운데 내가 볼 수 있는 서비스마다, 서비스 이름 순으로 `service_id`, `service_name`, 서비스의 `exposure`와 `environment`, 그 서비스 기준의 `priority_tier`와 `priority_reasons`. 해당 서비스가 없으면 빈 목록이고, 결과에 현재 모델의 저장값이 없으면 null |
+
+결과에 저장된 등급은 노출과 환경을 모름으로 보고 계산하므로 등급이 올라가 있습니다.
+서비스 기준의 등급은 목록을 읽을 때마다 저장된 근거 코드와 서비스가 선언한 값으로
+계산하므로, 서비스의 노출을 바꾸면 다음에 읽을 때 반영됩니다. 내가 볼 수 없는
+서비스는 나오지 않고, 연결이 더는 유효하지 않은 서비스(프로젝트가 서비스 소유 그룹이나
+조직 밖으로 옮겨졌거나 보관된 경우)도 나오지 않습니다. 목록은 쪽 길이와 관계없이
+문장 두 개를 더 실행해 서비스를 읽습니다.
+
+이 등급은 무엇을 먼저 고칠지 정하는 사람을 위한 값입니다. 빌드 게이트 조건이
+아니며 게이트는 이 값을 읽지 않습니다.
 
 ### 조치 기한 {#sla}
 
@@ -204,7 +247,8 @@ SLA는 그때부터 셉니다.
 
 ## 결과 하나 {#detail}
 
-`GET /v1/projects/{project_id}/findings/{finding_id}`는 결과와 함께 다음을 돌려줍니다.
+`GET /v1/projects/{project_id}/findings/{finding_id}`는 결과를 돌려줍니다. 우선순위 필드가
+켜져 있으면 목록과 같은 [우선순위 필드](#priority)도 함께 돌려주고, 다음을 돌려줍니다.
 
 - `occurrences`: 결과를 보고한 실행. 최신순으로 최대 50개이고,
   `occurrence_total`은 전체 수입니다. 보관 정책이 지운 실행은 나오지 않습니다.
