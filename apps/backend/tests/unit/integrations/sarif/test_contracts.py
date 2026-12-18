@@ -190,6 +190,12 @@ def test_finding_columns_cover_the_table() -> None:
         # 2b-10e (0112): the SCA write token, moved by a person's verdict or
         # ownership write and the cutover; a new row takes the default.
         "verdict_changed_at",
+        # 3-06 (0123): the stored priority, written by the recompute only.
+        "priority_tier",
+        "priority_key",
+        "priority_reasons",
+        "priority_model",
+        "priority_computed_at",
     }
     assert not set(row.finding_columns()) & state_owned_by_judgment
     assert (

@@ -187,6 +187,7 @@ connections before alembic runs.
 | `env.changeRequests` | `false` | `CHANGE_REQUESTS_ENABLED`: policy change requests, a policy change that waits for a second person's approval. While `false` the change request API answers 404 and the approvals queue is unchanged. |
 | `env.securityFindingStates` | `true` | `SECURITY_FINDING_STATES_ENABLED`: finding statuses, held resolutions, exceptions and the Findings view. `false` keeps uploads and coverage only; turning it off and on again later is not supported cleanly (see the security check uploads admin guide). |
 | `env.services` | `false` | `SERVICES_ENABLED`: the services API (`/v1/services`). Off means every route answers 404. Not supported before 0.31.0. |
+| `env.priorityStorage` | `false` | `PRIORITY_STORAGE_ENABLED`: stored finding priorities, recomputed when an input changes and backfilled daily. Off means nothing writes them. Not supported before 0.31.0. |
 | `env.accessTokenExpireMinutes` | `30` | JWT access TTL. |
 | `env.refreshTokenExpireDays` | `7` | JWT refresh TTL. |
 | `env.database.url` | `""` | External runtime (app) DSN. Used when `postgres.bundled=false`. |

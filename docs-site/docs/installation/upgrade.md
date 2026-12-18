@@ -204,6 +204,22 @@ A backup taken before 0.31.0 is restored on the release it was taken with,
 or on 0.30.1, and finalized there before upgrading
 ([After a restore](../admin-guide/security-check-uploads.md#after-a-restore)).
 
+## Upgrading past migration 0123: stored finding priorities {#priority-columns}
+
+Migration `0123` adds five priority columns, four checks and one index to
+`security_findings`. It changes no data, and nothing writes the columns
+until `PRIORITY_STORAGE_ENABLED` is turned on
+([When the priority is computed](../user-guide/devsecops-findings.md#priority-storage)).
+
+The migration locks `security_findings` against reads and writes from its
+first statement until it commits, because building the index scans the
+table under that lock. On a table of 1,000,000 findings (587 MB) it held
+the lock for about 0.11 seconds in a local measurement with a warm cache;
+a cold cache adds one read of the table. It runs in the upgrade window,
+with the workers stopped, as `upgrade.sh` runs it. It waits at most 10
+seconds for the lock and fails rather than queueing behind a long read;
+run the upgrade again at a quieter moment if it does.
+
 ## Upgrading to 0.30.0: the vulnerability verdicts move {#sca-verdict-cutover}
 
 Up to 0.29.x, a person's verdict on a vulnerability (status, analysis,

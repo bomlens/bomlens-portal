@@ -431,3 +431,43 @@ threshold, then the findings with no EPSS as a group of their own, then the
 findings below the threshold, each group by EPSS score, highest first. A
 finding with no EPSS is not put at the bottom, because a missing score is not
 a low one.
+
+### When the priority is computed {#priority-storage}
+
+With `PRIORITY_STORAGE_ENABLED` on (off by default, see
+[Environment variables](../reference/env-variables.md)), each finding keeps
+its tier, its order and its reason codes, and the portal computes them again
+when an input changes:
+
+- an upload of the check is processed, or a portal scan of the project is saved;
+- a person changes a finding's status or verdict;
+- the check's baseline source changes;
+- the daily EPSS or KEV refresh changes a score or a listing;
+- reachability analysis finishes;
+- a scan is deleted, by hand or by scan retention, so the inputs it gave are gone.
+
+A daily pass at 03:35 UTC computes every finding of every project that is not
+archived, which covers the first values after the setting is turned on and
+any change the steps above could not finish (for example because an upload
+held the check at that moment). Every finding is computed, open or closed,
+so a finding that is opened again has its priority at once. An archived
+project keeps the values it had; once it is no longer archived, the next
+daily pass brings them up to date.
+
+The order is stored as one number per finding (`priority_key`), so a list
+sorts on a single column; a lower number comes first. Its bits, from the most
+significant:
+
+| Bits | Field |
+|---|---|
+| 26-27 | Tier: 0 `urgent`, 1 `high`, 2 `medium`, 3 `low` |
+| 25 | KEV: 0 listed, 1 not listed or unknown |
+| 22-24 | Severity: 0 critical to 5 info |
+| 20-21 | EPSS group: 0 at or above the threshold, 1 no EPSS, 2 below |
+| 0-19 | 1,000,000 minus the EPSS score in millionths (1,000,000 with no score) |
+
+Findings with the same number are ordered by first seen, then by id.
+
+A list ordered by priority pages without gaps or repeats only while no
+computation runs. If one runs between two pages, a finding whose tier moved
+can show up on both pages or on neither.

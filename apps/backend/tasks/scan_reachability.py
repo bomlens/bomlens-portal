@@ -53,7 +53,7 @@ import structlog
 from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import select, update
 
-from core.config import workspace_root
+from core.config import priority_storage_enabled, workspace_root
 from core.db import sync_session_scope
 from integrations import govulncheck as gv
 from integrations.scan_executor.docker_guard import (
@@ -68,6 +68,7 @@ from models import (
     Vulnerability,
     VulnerabilityFinding,
 )
+from services.finding_priority_store import request_recompute
 from services.source_preservation_service import scan_source_tarball_path
 from tasks.celery_app import celery_app
 
@@ -180,6 +181,8 @@ def _run(*, scan_uuid: uuid.UUID, workspace: Path) -> None:
 
     # 5. Map verdicts onto this scan's Go findings.
     updated, reachable = _apply_verdicts(scan_uuid=scan_uuid, verdicts=result.verdicts)
+    if updated:
+        _recompute_priorities(project_id)
     log.info(
         "reachability_applied",
         scan_id=str(scan_uuid),
@@ -249,6 +252,24 @@ def _apply_verdicts(
                 reachable_count += 1
         session.commit()
     return updated, reachable_count
+
+
+def _recompute_priorities(project_id: uuid.UUID) -> None:
+    """Stage 3-06: reachability is a priority input of the scan's findings.
+    After the verdicts committed, for the project ``_run`` already read.
+    Nothing while PRIORITY_STORAGE_ENABLED is off; a failure here is logged
+    and never fails the analysis (its verdicts are stored, and the daily
+    backfill catches the priorities up)."""
+    if not priority_storage_enabled():
+        return
+    try:
+        request_recompute(project_ids=[project_id], cause="reachability")
+    except Exception as exc:  # noqa: BLE001 - the analysis already succeeded
+        log.warning(
+            "reachability_priority_request_failed",
+            project_id=str(project_id),
+            error_type=type(exc).__name__,
+        )
 
 
 def _lookup_verdict(external_id: object, verdicts: dict[str, bool]) -> bool | None:

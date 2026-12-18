@@ -1748,11 +1748,27 @@ PRIORITY_FREE_GATE_MODULES = PR_GATE_PATH_MODULES | {
     "services/epss_gate_outcome.py",
     "services/gate_sarif.py",
     "services/gate_policy_service.py",
+    # Stage 4 (4-02, 4-04): the per-gate policy and its strictness order.
+    "services/security_check_policy.py",
+    "services/policy_strictness.py",
 }
 PRIORITY_MODULE = "services.finding_priority"
-#: The priority columns unit 3-06 adds to ``security_findings``.
+#: The priority columns unit 3-06 adds to ``security_findings`` (0123).
 PRIORITY_COLUMNS = frozenset(
-    {"priority_tier", "priority_key", "priority_reasons", "priority_model"}
+    {
+        "priority_tier",
+        "priority_key",
+        "priority_reasons",
+        "priority_model",
+        "priority_computed_at",
+    }
+)
+
+
+#: A priority column as a whole SQL word. ``\b`` counts ``_`` as a word
+#: character, so ``x_priority_key`` and ``priority_tiers`` are other names.
+PRIORITY_COLUMN_WORD = re.compile(
+    r"\b(" + "|".join(sorted(PRIORITY_COLUMNS, key=len, reverse=True)) + r")\b"
 )
 
 
@@ -1769,7 +1785,11 @@ def priority_uses(source: str) -> list[str]:
             if module.startswith(PRIORITY_MODULE):
                 found.append(module)
             elif module == "services":
-                found += [f"services.{a.name}" for a in node.names if a.name == "finding_priority"]
+                found += [
+                    f"services.{a.name}"
+                    for a in node.names
+                    if a.name.startswith("finding_priority")
+                ]
             found += [a.name for a in node.names if a.name.startswith("PRIORITY_")]
         elif isinstance(node, ast.Attribute):
             if node.attr.startswith("PRIORITY_") or node.attr in PRIORITY_COLUMNS:
@@ -1777,8 +1797,12 @@ def priority_uses(source: str) -> list[str]:
         elif isinstance(node, ast.Name) and node.id in PRIORITY_COLUMNS:
             found.append(node.id)
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-            if node.value.startswith(PRIORITY_MODULE) or node.value in PRIORITY_COLUMNS:
+            if node.value.startswith(PRIORITY_MODULE):
                 found.append(node.value)
+            else:
+                # A column named anywhere in a string: ``text("... ORDER BY
+                # priority_key")`` as much as ``row["priority_tier"]``.
+                found += PRIORITY_COLUMN_WORD.findall(node.value)
     return found
 
 
@@ -1807,11 +1831,34 @@ def test_the_gate_path_does_not_use_a_finding_priority() -> None:
         "x = F.priority_tier\n",
         "x = table.c.priority_reasons\n",
         "x = row['priority_model']\n",
+        "x = F.priority_computed_at\n",
+        "from services.finding_priority_store import recompute_pair\n",
+        "from services import finding_priority_store\n",
+        "q = text('SELECT id FROM security_findings ORDER BY priority_key, id')\n",
+        'q = text("""\n  SELECT f.priority_tier\n  FROM security_findings f\n""")\n',
+        "q = 'WHERE priority_reasons @> :r'\n",
+        "q = f'SELECT {col} FROM t WHERE priority_computed_at > now()'\n",
         "import importlib\nm = importlib.import_module('services.finding_priority')\n",
     ],
 )
 def test_priority_use_scanner_sees_each_form(source: str) -> None:
     assert priority_uses(source) != []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "q = text('SELECT id FROM security_findings ORDER BY priority_rank')\n",
+        "q = text('SELECT x_priority_key, priority_tiers FROM t')\n",
+        "msg = 'the priority tier and key are not gate inputs'\n",
+        "q = text('SELECT severity FROM security_findings')\n",
+        "# ORDER BY priority_key\nx = 1\n",
+    ],
+)
+def test_priority_use_scanner_ignores_other_words(source: str) -> None:
+    """Counterexamples: other names that contain a column's letters, the
+    words in prose, and a comment (not a string) stay allowed."""
+    assert priority_uses(source) == []
 
 
 def test_priority_use_scanner_ignores_the_upgrade_rank() -> None:

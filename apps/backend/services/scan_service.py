@@ -26,7 +26,7 @@ import uuid
 
 import structlog
 from sqlalchemy import delete, func, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session, selectinload
 
@@ -1132,6 +1132,34 @@ async def delete_scan(
     actor: CurrentUser,
     force: bool = False,
 ) -> None:
+    """:func:`_delete_scan_once`, once more after a deadlock.
+
+    Stage 3-06: the delete sets ``portal_last_seen_scan_id`` to NULL on the
+    finding rows this scan was the last portal scan of (ON DELETE SET NULL)
+    without the pair's judgment lock, so it can meet a writer holding that
+    lock and those rows in the other order; PostgreSQL then fails one of the
+    two. Everything is rolled back and done again from the first read; a
+    second deadlock propagates.
+    """
+    from services.finding_priority_store import is_deadlock
+
+    try:
+        await _delete_scan_once(session, scan_id=scan_id, actor=actor, force=force)
+    except DBAPIError as exc:
+        if not is_deadlock(exc):
+            raise
+        await session.rollback()
+        log.warning("scan_delete_deadlock_retry", scan_id=str(scan_id))
+        await _delete_scan_once(session, scan_id=scan_id, actor=actor, force=force)
+
+
+async def _delete_scan_once(
+    session: AsyncSession,
+    *,
+    scan_id: uuid.UUID,
+    actor: CurrentUser,
+    force: bool = False,
+) -> None:
     """Hard-delete a scan and (via cascade) its components / findings / artifacts.
 
     DT-style retention reclaims most stale scans automatically; this is the
@@ -1217,6 +1245,12 @@ async def delete_scan(
     # single audit record — DB cascade reclaims the children either way.
     await session.execute(delete(Scan).where(Scan.id == scan_id))
     await session.commit()
+    # Stage 3-06: a finding whose last portal scan this was lost its
+    # reachability and fixed-version inputs (no-op while
+    # PRIORITY_STORAGE_ENABLED is off; never raises).
+    from services.finding_priority_store import request_recompute
+
+    request_recompute(project_ids=[project.id], cause="scan_deleted")
 
     log.warning(
         "scan_deleted",

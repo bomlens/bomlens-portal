@@ -70,6 +70,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session, aliased
 
 from core.config import (
+    priority_storage_enabled,
     security_check_document_max_bytes,
     security_check_ingest_lock_timeout_seconds,
     security_check_ingest_max_attempts,
@@ -801,6 +802,20 @@ def _complete(
         cleaned_document_sha256=cleaned_document_sha256,
     )
     judged = finding_states.apply_run(session, run, plan) if plan is not None else None
+    # Stage 3-06: the stored priorities of the rows this upload saw (the
+    # only rows whose inputs it moved), under the lock it holds and in its
+    # transaction; a pair with no stored value yet or a large upload goes to
+    # the task after the commit instead (no-op while PRIORITY_STORAGE_ENABLED
+    # is off).
+    if priority_storage_enabled():
+        from services.finding_priority_store import recompute_touched
+
+        seen = session.execute(
+            select(SecurityCheckResult.finding_id)
+            .where(SecurityCheckResult.run_id == run.id)
+            .distinct()
+        ).scalars()
+        recompute_touched(session, run.project_id, run.check_type, seen, cause="upload_ingest")
     _add_audit(session, run, previous_status=previous)
     session.commit()
     if judged is not None and judged.baseline_source_recorded == SELF_SCAN:

@@ -97,6 +97,8 @@ from .security_finding_vocab import (
     OBSERVED_BY_VALUES,
     OPEN_WHILE_UNRESOLVED_STATUSES,
     PACKAGE_CHECK_TYPES,
+    PRIORITY_REASON_CODES,
+    PRIORITY_TIER_VALUES,
     RESOLUTION_CONTEXT_VALUES,
 )
 
@@ -654,6 +656,22 @@ class SecurityFinding(Base):
         DateTime(timezone=True), nullable=False, server_default=NOW
     )
 
+    # Stage 3 (0123, unit 3-06): the stored priority of the finding, the
+    # service-independent base tier of :mod:`services.finding_priority`.
+    # Derived columns: only :mod:`services.finding_priority_store` writes
+    # them, never with a person-owned column, the token or ``updated_at``.
+    # All five are NULL until the first recompute, or all set. The build
+    # gate never reads them (``tests/unit/test_judgment_read_sites.py``).
+    priority_tier: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    #: Orders findings across tiers, ascending; layout in
+    #: :func:`services.finding_priority_store.encode_priority_key`.
+    priority_key: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    priority_reasons: Mapped[list[str] | None] = mapped_column(ARRAY(String(32)), nullable=True)
+    priority_model: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    priority_computed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=NOW
     )
@@ -798,6 +816,40 @@ class SecurityFinding(Base):
         # The composite FK from security_check_results points here.
         UniqueConstraint(
             "id", "project_id", "check_type", name="uq_security_findings_id_project_check_type"
+        ),
+        # Stage 3 (0123): the stored priority. The CHECKs are NOT VALID in
+        # the database (every row was NULL when they were added).
+        CheckConstraint(
+            "num_nulls(priority_tier, priority_key, priority_reasons, priority_model, "
+            "priority_computed_at) IN (0, 5)",
+            name="ck_security_findings_priority_all_or_none",
+        ),
+        CheckConstraint(
+            _nullable_in("priority_tier", PRIORITY_TIER_VALUES),
+            name="ck_security_findings_priority_tier",
+        ),
+        CheckConstraint(
+            "priority_reasons IS NULL OR priority_reasons <@ ARRAY["
+            + ", ".join(f"'{v}'" for v in PRIORITY_REASON_CODES)
+            + "]::varchar[]",
+            name="ck_security_findings_priority_reasons",
+        ),
+        CheckConstraint(
+            "priority_key IS NULL OR priority_key >= 0",
+            name="ck_security_findings_priority_key",
+        ),
+        # The keyset page of the findings list sorted by priority (3-07).
+        Index(
+            "ix_security_findings_open_priority",
+            "project_id",
+            "priority_key",
+            "first_seen_at",
+            "id",
+            # nosemgrep: avoid-sqlalchemy-text
+            postgresql_where=text(
+                f"priority_key IS NOT NULL AND ({_in('status', AUTO_RESOLVABLE_STATUSES)} OR "
+                f"({_in('status', OPEN_WHILE_UNRESOLVED_STATUSES)} AND resolved_at IS NULL))"
+            ),
         ),
         Index("ix_security_findings_first_seen_run_id", "first_seen_run_id"),
         Index("ix_security_findings_last_seen_baseline_run_id", "last_seen_baseline_run_id"),

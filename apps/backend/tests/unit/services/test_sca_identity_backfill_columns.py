@@ -59,6 +59,14 @@ OBSERVATION_COLUMNS = frozenset(
         # the survivor then holds the survivor's token, a different row's,
         # and an open drawer's save is refused once, as it should be.
         "verdict_changed_at",
+        # The stored priority (3-06, 0123): derived, so the survivor keeps
+        # its own until the next recompute of the pair rewrites it (in the
+        # same transaction on the ingest path, else the daily backfill).
+        "priority_tier",
+        "priority_key",
+        "priority_reasons",
+        "priority_model",
+        "priority_computed_at",
     }
 )
 #: Read by the condition as a count or by the recompute itself.

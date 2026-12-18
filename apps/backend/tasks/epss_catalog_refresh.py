@@ -73,6 +73,7 @@ from models.sync_state import (
     SYNC_SKIPPED_FEED_UNAVAILABLE,
     unexpected_reason,
 )
+from services.finding_priority_store import request_recompute
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.epss_catalog_refresh")
@@ -280,6 +281,10 @@ def refresh_epss_scores(self: Any) -> dict[str, Any]:
 
         with sync_session_scope() as session:
             summary["updated"] = _apply_scores(session, feed)
+        if summary["updated"]:
+            # Stage 3-06: EPSS is a priority input (no-op while
+            # PRIORITY_STORAGE_ENABLED is off; never raises).
+            request_recompute(naming_a_vulnerability=True, cause="epss_refresh")
         return _finish(summary, started)
     except Exception as exc:  # noqa: BLE001 - the beat must survive anything
         summary["skipped"] = True
