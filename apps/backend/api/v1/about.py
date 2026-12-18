@@ -27,8 +27,11 @@ from fastapi.responses import PlainTextResponse
 
 from core.config import (
     external_package_lookup_enabled,
+    group_cascade_enabled,
     intake_requests_enabled,
+    priority_storage_enabled,
     security_finding_states_enabled,
+    services_enabled,
 )
 from core.errors import problem_response
 from core.security import CurrentUser, get_current_user
@@ -78,6 +81,14 @@ async def get_about(
             # The DevSecOps tab offers its Findings view only when the
             # findings API answers (stage 2a).
             "security_finding_states": security_finding_states_enabled(),
+            # The Services screens exist only while the services API answers.
+            "services": services_enabled(),
+            # The services screen orders findings by priority only while the
+            # list takes `sort=priority`.
+            "finding_priority": priority_storage_enabled(),
+            # Whether a Team Admin of a parent group also manages the groups
+            # below it; the services screen offers its write controls by it.
+            "group_cascade": group_cascade_enabled(),
         },
     )
 
