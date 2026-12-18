@@ -168,6 +168,17 @@ script() {
   return "$code"
 }
 
+# How many backups upgrade.sh has taken. The directory exists only after the
+# first one, and under pipefail a find over a missing directory would end
+# the script, so a missing directory counts as none.
+backup_count() {
+  if [ -d backups ]; then
+    find backups -mindepth 1 -maxdepth 1 | wc -l | tr -d ' '
+  else
+    echo 0
+  fi
+}
+
 # Every container with its id, image and state: what `refused` compares.
 container_snapshot() {
   docker ps -a --no-trunc \
@@ -229,7 +240,7 @@ refused() {
     return 1
   fi
   before="$(container_snapshot)"
-  backups_before="$(find backups -mindepth 1 -maxdepth 1 2>/dev/null | wc -l | tr -d ' ')"
+  backups_before="$(backup_count)"
   code=0
   bash scripts/upgrade.sh > "$WORK_DIR/upgrade.log" 2>&1 || code=$?
   cat "$WORK_DIR/upgrade.log"
@@ -257,7 +268,7 @@ refused() {
     echo "::error::the schema moved although upgrade.sh refused"
     return 1
   fi
-  backups_after="$(find backups -mindepth 1 -maxdepth 1 2>/dev/null | wc -l | tr -d ' ')"
+  backups_after="$(backup_count)"
   if [ "$backups_after" != "$backups_before" ]; then
     echo "::error::upgrade.sh took a backup (${backups_before} -> ${backups_after}) although it refused"
     return 1
