@@ -129,7 +129,66 @@ bash scripts/restore.sh "$backup"
 
 메이저 점프는 래퍼 호출 전에 릴리스 노트의 "Migration steps" 섹션을 따르세요.
 
-건너뛸 수 없는 릴리스도 있습니다. [0.30.1](#sca-verdict-cutover-required)이 그렇습니다.
+건너뛸 수 없는 릴리스도 있습니다. [0.30.1](#sca-verdict-cutover-required)이 그렇고, [0.31.0이 이를 확인합니다](#sca-verdict-contract).
+
+## 0.31.0으로 올릴 때: 스캔 결과의 판정 열 삭제 {#sca-verdict-contract}
+
+0.31.0은 스캔 결과의 판정, 담당자, 티켓, 처음 탐지 열을 지웁니다(마이그레이션
+0117). 판정은 0.30.0부터 결과 층에 있습니다. 0.30.1이 보관된 프로젝트를 포함해
+결과가 있는 모든 프로젝트와 검사를 옮기거나 마감했고, 스캔 결과를 가리키는 두
+사람 승인 요청이 더는 없는 데이터베이스에만 설치할 수 있습니다. 이것은 0.30.1의
+`python -m scripts.sca_verdict_cutover --check`가 알려 주므로 먼저 그곳에서
+확인하십시오.
+
+<!-- docs-uat: id=upgrade-sca-contract-check kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
+# Docker Compose, 0.30.1에서
+docker-compose exec backend python -m scripts.sca_verdict_cutover --check
+# Helm, 0.30.1에서
+kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_verdict_cutover --check
+```
+
+`pairs_left: 0`과 `approvals_left_finding_id: 0`을 출력하고 0으로 끝나면
+진행하십시오. 1로 끝나면 그곳에서 `--finalize`를 실행하고
+([0.30.1은 반드시 거쳐야 하는 버전입니다](#sca-verdict-cutover-required)) 다시
+확인하십시오. 0.30.1보다 오래된 설치는 먼저 0.30.1로 올립니다.
+
+끝나지 않은 데이터베이스에서 업그레이드가 진행되지 않도록 세 곳에서 확인합니다.
+
+- **`upgrade.sh`**는 백업과 이미지 받기 전에 데이터베이스의 스키마 리비전을
+  읽습니다. `0117` 이상이면 확인할 것이 없습니다. `0116` 미만(0.30.1보다 오래됨)이면
+  바로 멈춥니다. 그 밖에는 실행 중인 백엔드에서, 스택이 내려가 있으면 멈춘 백엔드의
+  이미지로 한 번 `--check`를 실행하고, 0이 아닌 값으로 끝나면 할 일을 알리고
+  멈춥니다. 스크립트가 없는 릴리스는 0.30.1보다 오래된 것이므로 역시 멈춥니다.
+  멈출 때는 백업도, 이미지 받기도, 변경도 하지 않습니다.
+- **Helm**은 같은 `--check`를 새 백엔드 이미지로, 마이그레이션 Job 전에
+  pre-upgrade 훅 Job `<release>-trustedoss-sca-verdict-check`에서 실행합니다. 위와
+  같이 스키마 리비전으로 판단하고, 이유를 로그에 남기며 릴리스를 실패시킵니다
+  (`kubectl logs job/<release>-trustedoss-sca-verdict-check`). 새 설치에는 옮길 것이
+  없으므로 pre-install 훅이 아닙니다.
+- **마이그레이션**은 무엇이든 바꾸기 전에 같은 조건을 확인하고,
+  `the SCA verdict cutover is not finished`와 같은 안내로 실패합니다. 스키마는
+  `0116`에 그대로 있으므로 0.30.1을 다시 시작할 수 있습니다.
+
+업그레이드가 하는 일은 다음과 같습니다.
+
+- 스캔 결과에 있던 값을 `vulnerability_finding_verdict_archive`에 복사하고(상태가
+  `new`가 아니거나 분석, 담당자, 기한, 티켓이 있던 스캔 결과마다 한 행) 그 열과
+  색인, 0.30.0의 쓰기 금지 트리거, `transition_approvals.finding_id`를 지웁니다. 테이블
+  잠금마다 최대 10초만 기다리고 스캔 저장을 뒤에 줄 세우지 않고 실패합니다.
+  실패하면 덜 바쁜 때에 `upgrade.sh`를 다시 실행하십시오.
+- 전환 beat, 전환 스크립트의 `--dry-run`, `--arm`, `--finalize`(`--check`는
+  남습니다), 되돌리기 스크립트, 설정 `SCA_VERDICT_CUTOVER_ENABLED`와
+  `SCA_VERDICT_FINALIZE_AFTER_DAYS`(Helm은 `env.scaVerdictCutover`,
+  `env.scaVerdictFinalizeAfterDays`)를 없앱니다. `.env`와 values 파일에서
+  지우십시오. 남아 있어도 읽지 않습니다.
+- 처음 보는 프로젝트와 검사는 설정과 상관없이 첫 스캔에서 마감한 상태로
+  시작합니다. 취약점의 두 사람 승인 요청은 여전히 스캔 결과의 id(`finding_id`)를
+  받습니다. 요청은 그 스캔 결과가 연결된 결과에 저장하고, 응답에는
+  `security_finding_id`가 채워져 돌아옵니다.
+
+0.31.0 전에 받은 백업은 백업을 받은 릴리스나 0.30.1에서 복원하고 그곳에서 마감한
+뒤에 올립니다([복원 직후](../admin-guide/security-check-uploads.md#after-a-restore)).
 
 ## 0.30.0으로 올릴 때: 취약점 판정 옮기기 {#sca-verdict-cutover}
 
@@ -242,17 +301,18 @@ docker-compose exec backend python -m scripts.sca_verdict_cutover --check
 프로젝트는 기본 브랜치를 정하고 스캔할 때까지 남습니다. 프로젝트 개요 화면이
 구성원에게 이를 알립니다.
 
-프로젝트와 검사를 스캔 결과로 되돌리려면
-[검사 되돌리기](../admin-guide/security-check-uploads.md#sca-verdict-reverse-sync)를
-보십시오. 먼저 beat를 꺼야 합니다. 그러지 않으면 다음 실행에서 다시 옮깁니다.
+0.30.x에서는 `python -m scripts.sca_verdict_reverse_sync`로 프로젝트와 검사를
+스캔 결과로 되돌릴 수 있었습니다(먼저 beat를 꺼야 합니다. 그러지 않으면 다음
+실행에서 다시 옮깁니다). 0.31.0은 이 기능을 없앴습니다
+([없어진 되돌리기 기능](../admin-guide/security-check-uploads.md#sca-verdict-reverse-sync)).
 
 ### 0.30.1은 반드시 거쳐야 하는 버전입니다 {#sca-verdict-cutover-required}
 
 0.30.1 다음 릴리스는 스캔 결과의 판정 열을 없앱니다. 보관된 프로젝트를 포함해
 옮기지도 마감하지도 않은 프로젝트와 검사가 남아 있거나, 아직 스캔 결과를 가리키는
 두 사람 승인 요청이 있으면 그 릴리스의 마이그레이션은 멈춥니다. 그 릴리스의
-`upgrade.sh`와 Helm 업그레이드는 먼저 실행 중인 설치에서 `--check`를 돌려 종료
-코드가 1이면 멈추도록 설계되어 있습니다. 0.30.0만으로는 부족합니다. 0.30.1로 올리고
+`upgrade.sh`와 Helm 업그레이드는 먼저 설치에서 `--check`를 돌려 종료 코드가
+1이면 멈춥니다([0.31.0으로 올릴 때](#sca-verdict-contract)). 0.30.0만으로는 부족합니다. 0.30.1로 올리고
 옮기기와 마감이 끝나 `--check`가 `pairs_left: 0`과 `approvals_left_finding_id: 0`을
 출력하고 0으로 끝난 뒤에 다음으로 넘어가십시오. 여러 버전을 한 번의 `upgrade.sh`로
 건너뛸 때도 0.30.1을 빠뜨리지 마십시오.
@@ -264,7 +324,7 @@ docker-compose exec backend python -m scripts.sca_verdict_cutover --check
 `upload_only`, `no_baseline_scan`, `stale_baseline_scan`이 더는 업그레이드를 막지
 않습니다. 일반 실행이나 `--finalize`가 두 사람 승인 요청도 옮깁니다. beat의 대기보다
 빨리 끝내려면 미리 보기 뒤 `--finalize`를 한 번 실행하십시오.
-[옮기지 못한 검사 마감하기](../admin-guide/security-check-uploads.md#sca-verdict-finalize)를
+[마감한 검사](../admin-guide/security-check-uploads.md#sca-verdict-finalize)를
 보십시오.
 
 **에어갭 설치.** 0.30.1의 [오프라인 번들](../admin-guide/offline-install.md)을 만들어

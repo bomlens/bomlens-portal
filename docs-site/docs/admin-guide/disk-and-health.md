@@ -83,6 +83,10 @@ Below the anonymisation backlog, **/admin/health** shows where the
 vulnerability verdicts of each project's `sca` and `container` checks are
 kept ([Moving the vulnerability verdicts](./security-check-uploads.md#sca-verdict-cutover)).
 It reads `GET /v1/admin/sca-verdict-cutover` and polls every minute.
+Since 0.31.0 every project and check reads its verdicts from the finding
+layer, so the counts show them as moved and no request names a scan
+finding. The arming line and the time budget box below belonged to the
+cutover beat of 0.30.x, which 0.31.0 removed.
 
 - **Vulnerability verdicts on the finding layer**: one count row per state
   of a project and check (`cut_over` as **Moved**, and why the rest are

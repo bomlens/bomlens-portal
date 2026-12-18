@@ -647,12 +647,20 @@ The SCA verdict (`status`, the `analysis_*` columns, `vex_origin`,
 `analyst_user_id`, `analyzed_at`), the assignment and deadline (`assignee_user_id`,
 `due_on`, `ticket_url`, `ticket_key`), the last ticket check (`ticket_status`,
 `ticket_resolved`, `ticket_checked_at`, `ticket_check_error`) and
-`first_detected_at` live on the per-scan `vulnerability_findings` rows today
-and will move to `security_findings`. `analysis_response` is not among them:
-it is Trivy's own entry for the match and stays on the scan.
-`apps/backend/services/sca_verdict.py` is where they move to: one SQL view
-that reads either layer, with a required read mode (`scan_pinned` or
+`first_detected_at` lived on the per-scan `vulnerability_findings` rows and
+moved to `security_findings` during stage 2b; migration 0117 (0.31.0) dropped
+them from the scan rows. `analysis_response` is not among them: it is Trivy's
+own entry for the match and stays on the scan.
+`apps/backend/services/sca_verdict.py` reads and writes them: one SQL view
+over the identity rows, with a required read mode (`scan_pinned` or
 `current`), and one write entry point.
+
+Since 0.31.0 the list below is empty, and the test fails on any read or
+write of one of those columns on `VulnerabilityFinding`: an attribute, a
+constructor keyword (`VulnerabilityFinding(status=...)`), a `.values()`
+keyword on a statement of the class, an attribute store on a row, or SQL
+naming the table and the column. A second test asserts that the model has
+none of them, which catches what the scan cannot resolve.
 
 `apps/backend/tests/unit/judgment_read_sites.json` lists every backend module
 that reads those columns, with a one-line reason, three flags (whether the
@@ -698,15 +706,11 @@ Known limits: a column name computed at run time (`getattr(VF, name)`, SQL
 built from variables), a row reached through an unannotated name, and a write
 made by a helper in another module are not seen.
 
-When the test fails on your change, add the module with its reason, flags,
-unit and read modes, or route the read through a module already listed. When
-it reports a stale entry, delete the entry. A 2b unit that moves a site onto
-the view deletes its entry the same way and keeps its row in
-`SITE_READ_MODES`, which the test then holds to the module's view calls. The
-guarded column set must equal
-`_TRIAGE_FIELDS` without `analysis_response`, plus `_ASSIGNMENT_FIELDS`, the
-four ticket check columns and `first_detected_at`, so a new verdict or
-assignment column fails the test until the accessor moves it as well.
+When the test fails on your change, read the verdict through
+`services/sca_verdict.py` instead; the scan row has no such column. A module
+that calls the view keeps its row in `SITE_READ_MODES`, which the test holds
+to the module's view calls. The guarded column set must equal migration
+0117's `DROPPED_COLUMNS`.
 
 ### Two regression nets, on purpose
 

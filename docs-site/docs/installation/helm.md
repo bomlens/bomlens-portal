@@ -49,6 +49,7 @@ The worker pod ships with the Trivy DB and downloads / refreshes it from `ghcr.i
 | postgres | StatefulSet | Optional bundle (`postgres.bundled`). |
 | redis | Deployment | Optional bundle (`redis.bundled`). |
 | migrate | Job (pre-install / pre-upgrade hook) | `alembic upgrade head` as the owner role. |
+| sca-verdict-check | Job (pre-upgrade hook) | `python -m scripts.sca_verdict_cutover --check` before `migrate`: stops an upgrade to 0.31.0 or later over a database 0.30.1 did not finish. See [Upgrading to 0.31.0](./upgrade.md#sca-verdict-contract). |
 | ingress | Ingress | cert-manager TLS; API + SPA routing. |
 | worker-security-check | Deployment | Processes SARIF uploads and runs backup and restore. See [Security check uploads](../admin-guide/security-check-uploads.md). |
 | security-checks | PersistentVolumeClaim | Uploaded security check files, shared by the backend and `worker-security-check`. |
@@ -440,7 +441,11 @@ helm upgrade trustedoss ./bomlens-portal/charts/trustedoss \
 ```
 
 The pre-upgrade migration Job applies any new schema before the new pods roll
-out. Because migrations are forward-only, take a database backup before
+out. Before it, the pre-upgrade Job `<release>-trustedoss-sca-verdict-check`
+checks that the database may take migration 0117 of 0.31.0 and fails the
+release with the reason in its log when 0.30.1 has not moved or finalized
+every project's vulnerability verdicts
+([Upgrading to 0.31.0](./upgrade.md#sca-verdict-contract)). Because migrations are forward-only, take a database backup before
 upgrading — see [Backup & restore](../admin-guide/backup-and-restore.md).
 
 :::warning Upgrading an existing release to the default engine
@@ -470,8 +475,6 @@ The values you most often set:
 | `ingress.host` | `""` | **Required.** Public hostname. |
 | `env.corsAllowedOrigins` | `""` | **Required in prod.** Allowed browser origins (no wildcard). |
 | `env.securityFindingStates` | `true` | `SECURITY_FINDING_STATES_ENABLED`, the findings workflow of the security checks. `false` keeps uploads and coverage only. See [Turning on the findings workflow](../admin-guide/security-check-uploads.md#findings-workflow-first-boot) before you change it on a running install. |
-| `env.scaVerdictCutover` | `true` | `SCA_VERDICT_CUTOVER_ENABLED`, the beat that moves each project's vulnerability verdicts (SCA and container) from the scan rows to the finding layer every 15 minutes. It moves nothing until an operator arms it with `kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_verdict_cutover --dry-run --arm` (the deployment is `<fullnameOverride>-backend` when `fullnameOverride` is set). It needs `env.securityFindingStates`. See [Moving the vulnerability verdicts](../admin-guide/security-check-uploads.md#sca-verdict-cutover). |
-| `env.scaVerdictFinalizeAfterDays` | `30` | `SCA_VERDICT_FINALIZE_AFTER_DAYS`, the days a project's gate must stay left by the cutover in the same state before the armed beat finalizes it, moving its verdicts without a first resolution or a deadline. `0` turns the beat's finalize off; `python -m scripts.sca_verdict_cutover --finalize` still works. See [Finalizing what the move leaves](../admin-guide/security-check-uploads.md#sca-verdict-finalize). |
 | `env.secret.secretKey` | `""` | `SECRET_KEY` (≥32 chars). Required unless `existingSecret`. |
 | `env.secret.apiKeyHmacSecret` | `""` | `API_KEY_HMAC_SECRET` (≥32 chars), a dedicated key for hashing stored API-key secrets. Required unless `existingSecret`; never the same value as `secretKey`. |
 | `env.secret.githubAppEncryptionKey` | `""` | `GITHUB_APP_ENCRYPTION_KEY`, URL-safe base64 of 32 bytes, the key that encrypts stored credentials. Required unless `existingSecret`; never the same value as `secretKey`. |

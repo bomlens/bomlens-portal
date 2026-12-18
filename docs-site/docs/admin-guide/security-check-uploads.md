@@ -315,115 +315,46 @@ kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_identi
 
 ## Moving the vulnerability verdicts {#sca-verdict-cutover}
 
-Until a project's `sca` or `container` check is moved, the status, analysis,
-assignee, ticket and first detection of its vulnerabilities are kept on the
-findings of each scan. Once it is moved, they are kept on the one finding
-that each scan's findings are linked to.
+The status, analysis, assignee, ticket and first detection of a project's
+`sca` and `container` vulnerabilities are kept on the one finding that each
+scan's findings are linked to. Until 0.30.x they were kept on the findings of
+each scan until the check was moved there (the cutover of 0.30.0) or
+finalized (0.30.1). 0.31.0 removes those columns from the scan findings
+(migration 0117), and with them the move: the beat
+`trustedoss.sca_verdict_cutover`, the arming preview, `--finalize`, the
+reverse sync script, and the settings `SCA_VERDICT_CUTOVER_ENABLED` and
+`SCA_VERDICT_FINALIZE_AFTER_DAYS`. The upgrade to 0.31.0 checks that every
+project and check was moved or finalized first
+([Upgrading to 0.31.0](../installation/upgrade.md#sca-verdict-contract)).
 
-The task `trustedoss.sca_verdict_cutover` moves every project and check that
-can be moved, every 15 minutes (at :07, :22, :37 and :52) on
-`worker-security-check`, when `SCA_VERDICT_CUTOVER_ENABLED` is `true` (Helm:
-`env.scaVerdictCutover`). It is on by default from 0.30.0, but moves
-nothing until an operator arms it with a preview (below). While it is off,
-each run does nothing and is recorded as skipped
-(`bomlens_portal_task_runs_24h{task="trustedoss.sca_verdict_cutover",outcome="skipped"}`).
-Each project and check moves in one transaction under its
-[judgment lock](#findings-workflow-lock). One whose lock is busy waits for
-the next run. One without a scan of the default branch, or any project while
-`SECURITY_FINDING_STATES_ENABLED` is off, stays where it is.
-`bomlens_portal_sca_verdict_pairs` counts the projects and checks by state.
-The script `python -m scripts.sca_verdict_cutover` does the same at once,
-whatever the setting says.
+A project and check seen for the first time, such as a new project's first
+scan or an old project's first container scan, starts finalized
+(`new_pair`) when its first scan saves its findings. Its first default
+branch scan then opens what it reports and starts the deadline
+([Finalized checks](#sca-verdict-finalize)).
 
-The beat moves nothing until an operator has armed it on this installation.
-Arming takes two steps. First run the preview over every project and read
-its counts: it changes no verdict, and the only thing it writes is the
-refusals it finds (`no_unit_target`, `units_held`, below). It ends with
-`armed: no (preview only; rerun with --arm to arm)`.
+What the scan findings held when 0.31.0 removed the columns is kept in the
+table `vulnerability_finding_verdict_archive`, one row per scan finding
+whose status was not `new` or that had an analysis, assignee, deadline or
+ticket: the scan finding, its scan and project, the finding it is linked to,
+and every removed column. The move's audit entries list at most twenty
+differing verdicts per finding and leave out the analysis source and the
+VEX provenance; the table has them all. Nothing in the portal reads it; it
+is there for an audit. A project's deletion removes its rows, and a deleted
+user's name is cleared there as everywhere else.
 
-<!-- docs-uat: id=sca-verdict-cutover-preview kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
+`bomlens_portal_sca_verdict_pairs`, the admin status and the project page
+still read where each project and check stands. Every one with a scan reads
+`cut_over`; one also finalized is counted under `finalized` by the state it
+was finalized for.
+
+The only mode left of the script is `--check`, which an upgrade runs (see
+the upgrade guide). On 0.31.0 it exits 0, since the columns are gone:
+
+<!-- docs-uat: id=sca-verdict-contract-check kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
 ```bash
-docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run
+docker-compose exec backend python -m scripts.sca_verdict_cutover --check
 ```
-
-The preview prints what the move would write for each project and check.
-`fixed_reopened` counts the `fixed` verdicts that the current default branch
-scan still shows, which the move reopens. `gate_read_changes` counts the
-findings whose build gate result changes on scans that are not default
-branch scans, such as pull request scans, and `gate_fixed_read_new` counts
-the `fixed` verdicts among them, which read as open on those scans.
-
-Then run the same preview with `--arm`. It records when it ran, who ran it
-(`--operator`, by default the account that runs the script) and what it
-counted, writes a system entry in the audit log (`cutover_armed`, with the
-previous preview's time and operator), and ends with `armed: yes`. The move
-starts at the beat's next run, within 15 minutes.
-
-<!-- docs-uat: id=sca-verdict-cutover-arm kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
-```bash
-docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run --arm --operator <your-name>
-```
-
-Until then each run is recorded as skipped with `skipped_reason`
-`not_armed`, and the admin status reads `"armed": false`. `--arm` works only
-with a `--dry-run` over every project: with `--project` or without
-`--dry-run` the script stops with a usage error (exit 2). It does not arm
-when a project and check failed, was busy or ran out of its time budget (it
-exits 1; run it again, or with `--pair-seconds 0`), nor while
-`SECURITY_FINDING_STATES_ENABLED` is off. The marker records that setting,
-and the beat counts a marker recorded with another value as not armed. To
-stop the beat, before or after arming, set
-`SCA_VERDICT_CUTOVER_ENABLED=false` and create the containers again.
-
-Arming is once per installation. A project and check that can move later (a
-new project, a default branch set later, a new default branch scan) moves
-without a preview of its own, since its verdict history is short. To arm
-again after a fresh preview, run `--dry-run --arm` again; it records the
-marker anew.
-
-A project and check that stays where it is shows why in
-`bomlens_portal_sca_verdict_pairs`, in the admin status and in `--check`:
-
-| State | Why it stays | What ends it |
-|-------|--------------|--------------|
-| `no_baseline_scan` | No scan of the default branch exists. | Set the project's default branch to the branch its scans name. |
-| `stale_baseline_scan` | The latest scan is not a default branch scan, and the latest default branch scan finished more than `SECURITY_CHECK_TARGET_RETIRE_DAYS` (90 by default) ago. | Check the default branch and scan it again. |
-| `upload_only` | The check has only scans of uploaded source archives, which never count as default branch scans. | A scan of the repository from git. Until then the verdicts stay on the scans. |
-| `no_unit_target` | No default branch scan says what it scanned: an SBOM without a subject, or an image scan without a readable image reference. | The next upload or scan that has one. Earlier SBOM scans are not filled in. |
-| `units_held` | In every image or SBOM subject of the check, the latest default branch scan dropped too many findings at once, compared with what the default branch scans before it reported within `SECURITY_CHECK_TARGET_RETIRE_DAYS`. | The next default branch scan that is not such a drop. |
-
-The admin status (`default_branch_needed`, with each pair's `state`) and the
-project page list `no_baseline_scan` and `stale_baseline_scan` as needing a
-look at the default branch. `upload_only` is not listed there, because no
-default branch helps it. `no_unit_target` and `units_held` are found only by
-trying the move. The attempt records them, and the beat does not try that
-project and check again until one of its scans finishes or the project
-changes. The script tries them every time.
-
-Once a check is moved, the vulnerability list of the project's current scan
-shows the default branch's automatic resolution only when that scan is a
-default branch scan. When the newest scan is a pull request scan or an
-uploaded archive, the list shows the persons' verdicts, as for a past scan.
-
-Each project and check has 60 seconds; one that takes longer is rolled back
-and tried again at the next run (`pairs_time_budget` in the run's result).
-After four runs in a row that rolled the same one back, the run logs
-`sca_verdict_cutover.time_budget_repeated` at ERROR and is recorded as
-failed, and the admin status lists it under `time_budget_pairs`
-(`bomlens_portal_sca_verdict_time_budget_pairs{repeated="true"}`). Such a
-project and check is too large for the beat; move it with the script and no
-time limit. Its scans wait for the move and save afterwards:
-
-<!-- docs-uat: id=sca-verdict-cutover-one-pair kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
-```bash
-docker-compose exec backend python -m scripts.sca_verdict_cutover --project <project-id> --pair-seconds 0
-```
-
-Once a project and check is moved, the database refuses any write of those
-columns on its scan findings (the trigger
-`trg_vulnerability_findings_cutover_verdict_write`), because the finding
-holds them now. A scan that saves its findings while the move runs waits or
-saves again; it does not fail.
 
 The task `trustedoss.sca_verdict_consistency` checks every day at 03:25 UTC
 that each verdict is kept in one place. The kinds of defect are listed with
@@ -438,137 +369,43 @@ by project:
 GET /v1/admin/sca-verdict-cutover
 ```
 
-For the upgrade to 0.30.0 and the release after it, see
-[Upgrading to 0.30.0](../installation/upgrade.md#sca-verdict-cutover).
+The vulnerability list of a project's current scan shows the default
+branch's automatic resolution only when that scan is a default branch scan.
+When the newest scan is a pull request scan or an uploaded archive, the list
+shows the persons' verdicts, as for a past scan.
 
-### Finalizing what the move leaves {#sca-verdict-finalize}
+### Finalized checks {#sca-verdict-finalize}
 
-The release after 0.30.0 removes the verdict columns of the scan findings,
-so every project and check must be moved or finalized before it. Finalizing
-is for the ones the move keeps leaving: `upload_only`, `no_baseline_scan`,
-`stale_baseline_scan`, `no_unit_target`, `units_held`, `states_disabled`
-and `unit_already_judged`, in archived projects too. It links the scan
-findings and moves the verdict, assignee, ticket, first detection and the
-two-person requests as the move does, and marks the project and check as
-moved, with the state it was finalized for. From then on it counts as moved
-in `--check` and in `bomlens_portal_sca_verdict_pairs`, and the admin status
-counts it under `finalized` by that state.
+A finalized project and check (by `--finalize` or the beat on 0.30.1, or a
+new one, `new_pair`) has its verdicts on the finding layer like a moved one,
+without what the move added:
 
-What finalizing does not do:
-
-- **No first resolution.** Nothing is opened or resolved from the default
+- **No first resolution.** Nothing was opened or resolved from the default
   branch scans, so a finding that had no status keeps none, the same as a
   finding only a pull request scan reported. The vulnerability list, the
   finding drawer, the CSV export and the build gate show the person's
-  verdict, or `new` where nobody decided. As after a move, a person's
-  `fixed` reads as open on scans that are not default branch scans, such as
-  pull request scans; the preview counts them (`gate_read_changes`,
-  `gate_fixed_read_new`).
-- **No deadline.** No remediation deadline starts, so these findings are not
-  in the overdue counts or the deadline alerts, and the drawer shows no
+  verdict, or `new` where nobody decided. A person's `fixed` reads as open
+  on scans that are not default branch scans, such as pull request scans.
+- **No deadline.** No remediation deadline started, so these findings are
+  not in the overdue counts or the deadline alerts, and the drawer shows no
   deadline. The vulnerability list of a scan that is not a default branch
-  scan keeps the deadline it shows for a past scan.
+  scan shows the deadline the first detection and the committed date give,
+  as for a past scan.
 
 The next default branch scan of a finalized check is judged as any moved
 check's: it opens what it reports, with the person's verdict where there is
 one, and starts the deadline; the scans after it resolve what they no longer
-report. What it does not report keeps no status. If you can still end the
-reason (set the default branch, scan from git), do that instead: the check
-is then moved with a first resolution. Finalize when the reason will not go
-away. Preview it, run it, then check:
+report. A check whose project has no default branch scan stays finalized
+until it has one: set the project's default branch to the branch its scans
+name, or scan the repository from git.
 
-<!-- docs-uat: id=sca-verdict-finalize kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
-```bash
-docker-compose exec backend python -m scripts.sca_verdict_cutover --finalize --dry-run
-docker-compose exec backend python -m scripts.sca_verdict_cutover --finalize
-docker-compose exec backend python -m scripts.sca_verdict_cutover --check
-```
+### No way back {#sca-verdict-reverse-sync}
 
-The preview prints `finalized_<state>` for what it would finalize and
-changes nothing. `--project` narrows both. Projects and checks still
-`pending` or `unlinked_rows` are left to the move. `--finalize` with
-`--check` or `--arm` is a usage error (exit 2).
-
-The armed beat also finalizes, after a wait: a project and check left in
-one of those states, unchanged, for `SCA_VERDICT_FINALIZE_AFTER_DAYS` days
-(30 by default) is finalized at its next run. The wait starts at the first
-run that sees the state, and a change of state starts it again, so a
-default branch set in the meantime gives the check a move with a first
-resolution. `0` turns this off. The beat does not run while
-`SECURITY_FINDING_STATES_ENABLED` is off (it cannot be armed), so run
-`--finalize` yourself on such an installation.
-
-Once a run finds every project and check moved or finalized, it records
-that the installation has converged. From then on, while
-`SCA_VERDICT_CUTOVER_ENABLED` is on and the beat is armed with the current
-`SECURITY_FINDING_STATES_ENABLED` value, a project and check with nothing on
-its scan findings yet, such as a new project's first scan, starts finalized
-(`new_pair`) and its first default branch scan is judged at once. A reverse
-sync of any project and check clears the record.
-
-A run, `--finalize` and the beat also move the decided two-person requests
-that still name a scan finding to the finding it links to, with their
-decision unchanged (`approvals_decided_moved`); a scan's retention used to
-remove them with the scan. `--check` exits 1 while any project and check is
-neither moved nor finalized, or while any request still names a scan finding
-(`approvals_left_finding_id`).
-
-### Moving a check back {#sca-verdict-reverse-sync}
-
-Until the release after 0.30.0 removes the verdict columns of the scan
-findings, a moved project and check can go back to them with
-`python -m scripts.sca_verdict_reverse_sync`. It writes each finding's
-verdict, assignee, ticket and committed date back to every scan finding of
-it, moves the waiting two-person requests back to the most recent scan
-finding, undoes the default branch judgment and the first resolution, and
-marks the project and check as not moved (a finalized one too). It is a rollback, not a routine
-step, so it needs the projects named (`--project`, repeatable) or `--all`;
-`--check-type sca` or `--check-type container` narrows it to one check.
-
-Turn the beat off first. While `SCA_VERDICT_CUTOVER_ENABLED` is on and the
-beat is armed, its next run moves the check again. Set
-`SCA_VERDICT_CUTOVER_ENABLED=false` in `.env` (Helm:
-`env.scaVerdictCutover=false`) and create the containers again
-(`docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`;
-docker-compose 1.29 cannot recreate a container in place). Then preview,
-run and check:
-
-<!-- docs-uat: id=sca-verdict-reverse-sync kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
-```bash
-docker-compose exec backend python -m scripts.sca_verdict_reverse_sync --project <project-id> --dry-run
-docker-compose exec backend python -m scripts.sca_verdict_reverse_sync --project <project-id> --operator <your-name>
-docker-compose exec backend python -m scripts.sca_verdict_reverse_sync --project <project-id> --check
-```
-
-`--operator` records who ran it in the summary entry of the audit log. Pass
-it: inside the container the default, the account that runs the script, is
-rarely a person. A run exits 1 when a project and check was left (busy,
-failed or refused); `--check` exits 1 while a named project and check is
-still moved or the [consistency counts](#sca-verdict-cutover) of the named
-projects are not zero.
-
-What the way back cannot undo:
-
-- **A hold a two-person request names.** A project and check with a held
-  resolution that an approval request names stays moved
-  (`hold_approval_recorded`): the record of who agreed must not go, and the
-  hold cannot go without it. Only restoring a backup taken before the move
-  brings that one back.
-- **Requests without a scan finding.** A request whose finding has no scan
-  finding left is reported as an orphan, and rejected if it was waiting.
-- **Changes after the move.** The `fixed` verdicts the move reopened are
-  restored from the audit log entries the move wrote, and the past scans of
-  findings nobody changed since are left as they were. A finding someone
-  changed after the move keeps that change. The audit log is never pruned
-  automatically; if you [purge it](./audit-log.md), keep the entries written
-  since the move for as long as you may need a reverse sync.
-- **What SARIF uploads also reported.** A finding that a SARIF upload
-  reported as well gets the status the remaining uploads give it, not the
-  one the portal's scans gave it.
-
-To move the check forward again, turn the beat back on or run the cutover
-script for that project. The next move starts from the beginning and gives
-the check a new first resolution.
+0.30.x could move a project and check back to the scan findings
+(`python -m scripts.sca_verdict_reverse_sync`). 0.31.0 removed the columns
+that held them, and the script with them. To go back to a state before the
+move, restore a backup taken before it on the release it was taken with
+([After a restore](#after-a-restore)).
 
 ## Baseline source of SCA and container {#baseline-source}
 
@@ -893,8 +730,15 @@ backlog alert uses `QUEUE_BACKLOG_ALERT_SECURITY_CHECK_QUEUE_THRESHOLD`.
 New uploads are refused with 503 when a guarded disk, including this volume,
 is past `DISK_HARD_LIMIT_PCT`.
 
-## After a restore
+## After a restore {#after-a-restore}
 
 Uploads that were still waiting when the backup was taken have no original in
 it. Those runs end as failed, and their CI jobs have to upload again. See
 [Backup & restore](./backup-and-restore.md).
+
+A backup taken before 0.31.0 holds the vulnerability verdicts the way that
+release kept them. Restore it on the release it was taken with, or at least
+on 0.30.1, run `python -m scripts.sca_verdict_cutover --finalize` there until
+`--check` exits 0, and upgrade from there. Started on 0.31.0 directly, its
+migration refuses while a project and check was neither moved nor finalized
+([Upgrading to 0.31.0](../installation/upgrade.md#sca-verdict-contract)).

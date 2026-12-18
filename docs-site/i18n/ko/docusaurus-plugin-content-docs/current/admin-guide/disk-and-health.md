@@ -80,6 +80,9 @@ sidebar_position: 3
 **/admin/health**의 익명화 대기 목록 아래에는 프로젝트마다 `sca`·`container` 검사의
 취약점 판정이 어디에 있는지 나옵니다([취약점 판정 옮기기](./security-check-uploads.md#sca-verdict-cutover)).
 `GET /v1/admin/sca-verdict-cutover`를 읽고 1분마다 다시 읽습니다.
+0.31.0부터는 모든 프로젝트와 검사가 결과 층에서 판정을 읽으므로, 건수는 모두 옮긴
+것으로 나오고 스캔 결과를 가리키는 승인 요청도 없습니다. 아래의 beat 켜기 줄과 시간
+예산 상자는 0.31.0이 없앤 0.30.x의 전환 beat에 해당합니다.
 
 - **결과 층으로 옮긴 취약점 판정**: 프로젝트·검사의 상태마다 건수 행이 하나씩
   있습니다(`cut_over`는 **옮김**, 나머지는 옮기지 못한 이유). `bomlens_portal_sca_verdict_pairs`

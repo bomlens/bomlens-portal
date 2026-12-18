@@ -129,7 +129,71 @@ Both checks compare the running backend container's image tag against the `IMAGE
 
 For major-version hops, follow the release-notes "Migration steps" section before invoking the wrapper.
 
-Some releases are required stops, which a jump must not skip: [0.30.1](#sca-verdict-cutover-required) is one.
+Some releases are required stops, which a jump must not skip: [0.30.1](#sca-verdict-cutover-required) is one, and [0.31.0 checks for it](#sca-verdict-contract).
+
+## Upgrading to 0.31.0: the scan findings' verdict columns go {#sca-verdict-contract}
+
+0.31.0 removes the verdict, assignee, ticket and first detection columns of
+the scan findings (migration 0117); the verdicts have lived on the finding
+layer since 0.30.0. It can only be installed over a database on which
+0.30.1 moved or finalized every project and check with findings, archived
+projects included, and on which no two-person request names a scan finding
+any more. That is what `python -m scripts.sca_verdict_cutover --check` of
+0.30.1 reports, so check there first:
+
+<!-- docs-uat: id=upgrade-sca-contract-check kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
+# Docker Compose, on 0.30.1
+docker-compose exec backend python -m scripts.sca_verdict_cutover --check
+# Helm, on 0.30.1
+kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_verdict_cutover --check
+```
+
+Continue when it prints `pairs_left: 0` and `approvals_left_finding_id: 0`
+and exits 0. If it exits 1, run `--finalize` there
+([0.30.1 is a required stop](#sca-verdict-cutover-required)) and check
+again. An installation older than 0.30.1 upgrades to 0.30.1 first.
+
+Three checks stop an upgrade that would meet an unfinished database:
+
+- **`upgrade.sh`** reads the database's schema revision before the backup
+  and the image pull. At or past `0117` there is nothing to check. Below
+  `0116` (older than 0.30.1) it stops at once. Otherwise it runs `--check`
+  in the running backend, or, when the stack is down, once on the stopped
+  backend's image, and stops on a non-zero exit with what to do. A release
+  without the script is older than 0.30.1 and stops too. Nothing is backed
+  up, pulled or changed when it stops.
+- **Helm** runs the same `--check`, from the new backend image, as the
+  pre-upgrade hook Job `<release>-trustedoss-sca-verdict-check` before the
+  migration Job. It decides by the schema revision as above and fails the
+  release with the reason in its log (`kubectl logs job/<release>-trustedoss-sca-verdict-check`).
+  It is not a pre-install hook: a new installation has nothing to move.
+- **The migration** checks the same conditions before it changes anything,
+  and fails with `the SCA verdict cutover is not finished` and the same hint.
+  The schema stays at `0116`, so 0.30.1 can be started on it again.
+
+What the upgrade does:
+
+- Copies what the scan findings held into
+  `vulnerability_finding_verdict_archive` (one row per scan finding that had
+  a status other than `new`, an analysis, an assignee, a deadline or a
+  ticket) and then drops the columns, their indexes, the write ban trigger
+  of 0.30.0, and `transition_approvals.finding_id`. It waits at most 10
+  seconds for each table lock and fails rather than queueing scan saves
+  behind it; run `upgrade.sh` again at a quieter moment if it does.
+- Removes the cutover beat, `--dry-run`, `--arm` and `--finalize` of the
+  cutover script (`--check` stays), the reverse sync script, and the
+  settings `SCA_VERDICT_CUTOVER_ENABLED` and `SCA_VERDICT_FINALIZE_AFTER_DAYS`
+  (Helm: `env.scaVerdictCutover`, `env.scaVerdictFinalizeAfterDays`). Remove
+  them from `.env` and your values file; they are ignored.
+- Starts a project and check seen for the first time finalized at its first
+  scan, whatever the settings say. Two-person requests on a vulnerability
+  still accept the scan finding's id (`finding_id`); the request is stored
+  on the finding it links to and comes back with `security_finding_id` set.
+
+A backup taken before 0.31.0 is restored on the release it was taken with,
+or on 0.30.1, and finalized there before upgrading
+([After a restore](../admin-guide/security-check-uploads.md#after-a-restore)).
 
 ## Upgrading to 0.30.0: the vulnerability verdicts move {#sca-verdict-cutover}
 
@@ -248,18 +312,19 @@ A project with no scan of its default branch (`no_baseline_scan`) or only
 old ones (`stale_baseline_scan`) stays until its default branch is set and
 scanned. The project's Overview tells its members so.
 
-To move a project and check back to the scan findings, see
-[Moving a check back](../admin-guide/security-check-uploads.md#sca-verdict-reverse-sync).
-Turn the beat off first, or it moves the check again at its next run.
+On 0.30.x a project and check could be moved back to the scan findings with
+`python -m scripts.sca_verdict_reverse_sync` (turn the beat off first, or it
+moves the check again at its next run); 0.31.0 removes it
+([No way back](../admin-guide/security-check-uploads.md#sca-verdict-reverse-sync)).
 
 ### 0.30.1 is a required stop {#sca-verdict-cutover-required}
 
 The release after 0.30.1 removes the verdict columns of the scan findings.
 Its migration stops while any project and check, archived projects
 included, is neither moved nor finalized, or while a two-person request
-still names a scan finding, and its `upgrade.sh` and Helm upgrade are
-designed to run `--check` against the running installation first and stop
-while it exits 1. 0.30.0 alone is not enough: upgrade to 0.30.1, let the
+still names a scan finding, and its `upgrade.sh` and Helm upgrade run
+`--check` against the installation first and stop while it exits 1
+([Upgrading to 0.31.0](#sca-verdict-contract)). 0.30.0 alone is not enough: upgrade to 0.30.1, let the
 move and the finalize finish, and continue only when `--check` prints
 `pairs_left: 0` and `approvals_left_finding_id: 0` and exits 0. Do not skip
 0.30.1, even in a single `upgrade.sh` run over several versions.
@@ -273,7 +338,7 @@ finalizes one left in the same state for `SCA_VERDICT_FINALIZE_AFTER_DAYS`
 the upgrade back. A run or `--finalize` also moves the two-person requests.
 To finish sooner than the beat's wait, run `--finalize` once after the
 preview. See
-[Finalizing what the move leaves](../admin-guide/security-check-uploads.md#sca-verdict-finalize).
+[Finalized checks](../admin-guide/security-check-uploads.md#sca-verdict-finalize).
 
 **Air-gapped installations.** Build an [offline bundle](../admin-guide/offline-install.md)
 of 0.30.1, upgrade to it, run the preview, and wait until `--check` exits 0

@@ -310,233 +310,83 @@ kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_identi
 
 ## 취약점 판정 옮기기 {#sca-verdict-cutover}
 
-프로젝트의 `sca` 또는 `container` 검사를 옮기기 전에는 취약점의 상태, 분석, 담당자,
-티켓, 처음 탐지 시각을 스캔마다 그 스캔의 결과에 둡니다. 옮긴 뒤에는 각 스캔의 결과가
-연결된 결과 하나에 둡니다.
+프로젝트의 `sca`, `container` 취약점의 상태, 분석, 담당자, 티켓, 처음 탐지 시각은
+각 스캔의 결과가 연결된 결과 하나에 둡니다. 0.30.x까지는 검사를 그곳으로
+옮기거나(0.30.0의 전환) 마감하기(0.30.1) 전까지 스캔마다 그 스캔의 결과에
+두었습니다. 0.31.0은 스캔 결과에서 그 열을 지우고(마이그레이션 0117), 옮기는 기능도
+함께 없앴습니다. beat `trustedoss.sca_verdict_cutover`, 켜기 전 미리 보기,
+`--finalize`, 되돌리기 스크립트, 설정 `SCA_VERDICT_CUTOVER_ENABLED`와
+`SCA_VERDICT_FINALIZE_AFTER_DAYS`가 없어졌습니다. 0.31.0으로 올릴 때는 모든
+프로젝트와 검사를 먼저 옮기거나 마감했는지 확인합니다
+([0.31.0으로 올릴 때](../installation/upgrade.md#sca-verdict-contract)).
 
-`SCA_VERDICT_CUTOVER_ENABLED`가 `true`이면(Helm은 `env.scaVerdictCutover`)
-`worker-security-check`에서 작업 `trustedoss.sca_verdict_cutover`가 15분마다(매시
-7분, 22분, 37분, 52분) 옮길 수 있는 프로젝트와 검사를 모두 옮깁니다. 0.30.0부터
-기본값은 켜짐이지만, 운영자가 미리 보기로 beat를 켜기(아래) 전에는 아무것도 옮기지
-않습니다. 꺼져 있는 동안에는 실행할 때마다 아무 일도 하지 않고 건너뛴 실행으로
-기록합니다(`bomlens_portal_task_runs_24h{task="trustedoss.sca_verdict_cutover",outcome="skipped"}`).
-프로젝트와 검사마다 [판정 잠금](#findings-workflow-lock)을 잡은 트랜잭션 하나로
-옮깁니다. 잠금을 얻지 못한 프로젝트와 검사는 다음 실행을 기다립니다. 기본 브랜치
-스캔이 없는 프로젝트와 검사는 그대로 두고, `SECURITY_FINDING_STATES_ENABLED`가
-꺼져 있으면 어느 프로젝트도 옮기지 않습니다. 상태별 수는
-`bomlens_portal_sca_verdict_pairs`에서 볼 수 있습니다. 스크립트
-`python -m scripts.sca_verdict_cutover`는 이 설정과 상관없이 같은 일을 바로 합니다.
+새 프로젝트의 첫 스캔이나 기존 프로젝트의 첫 컨테이너 스캔처럼 처음 보는
+프로젝트와 검사는 첫 스캔이 결과를 저장할 때 마감한 상태(`new_pair`)로
+시작합니다. 그 뒤 첫 기본 브랜치 스캔이 보고한 결과를 열고 기한을 시작합니다
+([마감한 검사](#sca-verdict-finalize)).
 
-운영자가 이 설치에서 beat를 켜기 전에는 beat가 아무것도 옮기지 않습니다. 켜는 일은
-두 단계입니다. 먼저 모든 프로젝트를 대상으로 미리 보기를 실행하고 건수를 확인합니다.
-미리 보기는 판정을 바꾸지 않고, 쓰는 것은 찾은 거부 사유(아래의 `no_unit_target`,
-`units_held`)뿐입니다. 끝에 `armed: no (preview only; rerun with --arm to arm)`이
-나옵니다.
+0.31.0이 열을 지울 때 스캔 결과에 있던 값은 테이블
+`vulnerability_finding_verdict_archive`에 남깁니다. 상태가 `new`가 아니거나 분석,
+담당자, 기한, 티켓 중 하나라도 있던 스캔 결과마다 한 행이며, 스캔 결과와 그
+스캔, 프로젝트, 연결된 결과, 지운 열을 모두 담습니다. 옮길 때 남긴 감사 로그
+항목은 결과마다 서로 다른 판정을 20개까지만 적고 분석 출처와 VEX 출처를 빼지만, 이
+테이블에는 모두 있습니다. 포털은 이 테이블을 읽지 않으며 감사를 위해 둡니다.
+프로젝트를 지우면 그 행도 지우고, 사용자를 지우면 다른 곳과 같이 이름을 비웁니다.
 
-<!-- docs-uat: id=sca-verdict-cutover-preview kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
+`bomlens_portal_sca_verdict_pairs`, 관리자 상태, 프로젝트 페이지는 지금도
+프로젝트와 검사마다 어디에 있는지 읽습니다. 스캔이 있는 프로젝트와 검사는 모두
+`cut_over`이고, 마감한 것은 마감한 이유가 된 상태별로 `finalized`에도 셉니다.
+
+스크립트에 남은 동작은 업그레이드가 실행하는 `--check` 하나입니다(업그레이드
+안내 참고). 0.31.0에서는 열이 이미 없으므로 0으로 끝납니다.
+
+<!-- docs-uat: id=sca-verdict-contract-check kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
 ```bash
-docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run
+docker-compose exec backend python -m scripts.sca_verdict_cutover --check
 ```
 
-미리 보기는 프로젝트와 검사마다 옮기기가 쓸 내용을 출력합니다. `fixed_reopened`는
-현재 기본 브랜치 스캔에 아직 남아 있어 옮기면서 다시 여는 `fixed` 판정의 수입니다.
-`gate_read_changes`는 풀 리퀘스트 스캔처럼 기본 브랜치 스캔이 아닌 스캔에서 빌드
-게이트 결과가 달라지는 결과의 수이고, `gate_fixed_read_new`는 그중 그 스캔에서
-열린 것으로 읽히는 `fixed` 판정의 수입니다.
-
-그다음 같은 미리 보기를 `--arm`과 함께 실행합니다. 실행 시각, 실행한 사람
-(`--operator`, 지정하지 않으면 스크립트를 실행한 계정), 센 건수를 기록하고, 감사
-로그에 시스템 항목(`cutover_armed`, 이전 미리 보기의 시각과 실행자 포함)을 남기며,
-`armed: yes`로 끝납니다. 옮기기는 beat의 다음 실행, 곧 15분 안에 시작됩니다.
-
-<!-- docs-uat: id=sca-verdict-cutover-arm kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
-```bash
-docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run --arm --operator <your-name>
-```
-
-그 전까지는 실행할 때마다 `skipped_reason` `not_armed`로 건너뛴 실행으로 기록하고,
-관리자 상태에는 `"armed": false`로 나옵니다. `--arm`은 모든 프로젝트를 대상으로 한
-`--dry-run`에만 쓸 수 있고, `--project`와 함께 쓰거나 `--dry-run` 없이 쓰면 사용법
-오류(종료 코드 2)로 멈춥니다. 프로젝트와 검사 중 실패했거나, 잠금을 얻지 못했거나,
-시간 예산을 넘긴 것이 있으면 켜지지 않습니다(종료 코드 1. 다시 실행하거나
-`--pair-seconds 0`을 주어 실행하세요). `SECURITY_FINDING_STATES_ENABLED`가 꺼져 있을
-때도 켜지지 않습니다. 표식에는 이 설정값도 기록하며, 다른 값으로 기록된 표식은
-beat가 없는 것으로 봅니다. 켜기 전이든 뒤든 beat를 멈추려면
-`SCA_VERDICT_CUTOVER_ENABLED=false`로 설정하고 컨테이너를 다시 만듭니다.
-
-켜는 일은 설치마다 한 번입니다. 나중에 옮길 수 있게 된 프로젝트와 검사(새 프로젝트,
-나중에 정한 기본 브랜치, 새 기본 브랜치 스캔)는 판정 이력이 짧으므로 따로 미리 보지
-않고 옮깁니다. 새로 미리 본 뒤 다시 켜려면 `--dry-run --arm`을 다시 실행하면 되고,
-그때 표식을 새로 기록합니다.
-
-옮기지 않고 남은 프로젝트와 검사의 이유는 `bomlens_portal_sca_verdict_pairs`,
-관리자 상태, `--check`에서 볼 수 있습니다.
-
-| 상태 | 남는 이유 | 풀리는 조건 |
-|------|-----------|-------------|
-| `no_baseline_scan` | 기본 브랜치 스캔이 없습니다. | 프로젝트의 기본 브랜치를 스캔이 가리키는 브랜치로 정합니다. |
-| `stale_baseline_scan` | 가장 최근 스캔이 기본 브랜치 스캔이 아니고, 마지막 기본 브랜치 스캔이 끝난 지 `SECURITY_CHECK_TARGET_RETIRE_DAYS`(기본 90일)가 넘었습니다. | 기본 브랜치를 확인하고 다시 스캔합니다. |
-| `upload_only` | 업로드한 소스 압축 파일의 스캔만 있습니다. 이런 스캔은 기본 브랜치 스캔으로 치지 않습니다. | git 저장소를 스캔합니다. 그 전까지 판정은 스캔에 그대로 둡니다. |
-| `no_unit_target` | 무엇을 스캔했는지 알 수 있는 기본 브랜치 스캔이 없습니다. 주제가 없는 SBOM이나 이미지 참조를 읽을 수 없는 이미지 스캔이 그렇습니다. | 주제나 이미지 참조가 있는 다음 업로드나 스캔입니다. 이전 SBOM 스캔은 채우지 않습니다. |
-| `units_held` | 검사의 모든 이미지나 SBOM 주제에서 가장 최근 기본 브랜치 스캔이 `SECURITY_CHECK_TARGET_RETIRE_DAYS` 안의 앞선 기본 브랜치 스캔들이 보고한 결과와 비교해 결과를 한꺼번에 너무 많이 잃었습니다. | 그렇게 많이 잃지 않은 다음 기본 브랜치 스캔입니다. |
-
-관리자 상태(`default_branch_needed`, 쌍마다 `state` 포함)와 프로젝트 화면은
-`no_baseline_scan`과 `stale_baseline_scan`을 기본 브랜치를 확인할 대상으로
-보여 줍니다. `upload_only`는 기본 브랜치를 정해도 풀리지 않으므로 여기에 나오지
-않습니다. `no_unit_target`과 `units_held`는 옮기기를 시도해야 알 수 있습니다.
-시도한 결과를 기록해 두고, beat는 그 프로젝트와 검사의 스캔이 새로 끝나거나
-프로젝트가 바뀌기 전까지 다시 시도하지 않습니다. 스크립트는 매번 다시 시도합니다.
-
-검사를 옮긴 뒤에는 프로젝트 현재 스캔의 취약점 목록이 그 스캔이 기본 브랜치 스캔일
-때만 기본 브랜치의 자동 해결을 보여 줍니다. 가장 최근 스캔이 풀 리퀘스트 스캔이나
-업로드한 압축 파일이면 지난 스캔처럼 사람의 판정을 보여 줍니다.
-
-프로젝트와 검사마다 60초가 주어지고, 그보다 오래 걸리면 되돌린 뒤 다음 실행에서 다시
-시도합니다(실행 결과의 `pairs_time_budget`). 같은 프로젝트와 검사를 네 번 연속
-되돌리면 그 실행은 `sca_verdict_cutover.time_budget_repeated`를 ERROR로 남기고 실패로
-기록되며, 관리자 상태의 `time_budget_pairs`에 나옵니다
-(`bomlens_portal_sca_verdict_time_budget_pairs{repeated="true"}`). 이런 프로젝트와
-검사는 beat로 옮기기에 너무 크므로 시간 제한 없이 스크립트로 옮기십시오. 그 스캔들은
-옮기기가 끝날 때까지 기다렸다가 저장합니다.
-
-<!-- docs-uat: id=sca-verdict-cutover-one-pair kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
-```bash
-docker-compose exec backend python -m scripts.sca_verdict_cutover --project <project-id> --pair-seconds 0
-```
-
-프로젝트와 검사를 옮긴 뒤에는 그 스캔 결과의 해당 열을 쓰는 일을 데이터베이스가
-거부합니다(트리거 `trg_vulnerability_findings_cutover_verdict_write`). 이제 그 값은
-결과가 가지고 있기 때문입니다. 옮기는 동안 결과를 저장하는 스캔은 기다리거나 다시
-저장하며, 실패하지 않습니다.
-
-작업 `trustedoss.sca_verdict_consistency`는 매일 03:25 UTC에 판정이 저마다 한
-곳에만 있는지 점검합니다. 결함의 종류는 [지표 수집](./disk-and-health.md#metrics)의
-`bomlens_portal_sca_verdict_consistency_defects` 지표 설명에 있습니다. 결함을 찾은
-날에는 날마다 모든 Super Admin에게 결함 수와 프로젝트·검사 수를 담은 알림을
-보냅니다. 프로젝트별 목록은 관리자 상태에서 볼 수 있습니다.
+작업 `trustedoss.sca_verdict_consistency`는 매일 03:25 UTC에 판정마다 한 곳에만
+있는지 점검합니다. 결함 종류는 [메트릭 수집](./disk-and-health.md#metrics)의
+`bomlens_portal_sca_verdict_consistency_defects` 설명에 있습니다. 결함을 찾은
+날에는 모든 super admin이 결함 수와 프로젝트·검사 수를 알림으로 받습니다. 관리자
+상태는 프로젝트별로 보여 줍니다.
 
 <!-- docs-uat: id=sca-verdict-cutover-status kind=api auth=admin url=/v1/admin/sca-verdict-cutover expect=status:200 tier=nightly -->
 ```
 GET /v1/admin/sca-verdict-cutover
 ```
 
-0.30.0으로 올리는 절차와 그다음 릴리스의 조건은
-[0.30.0으로 올릴 때](../installation/upgrade.md#sca-verdict-cutover)를 보십시오.
+프로젝트의 현재 스캔 취약점 목록은 그 스캔이 기본 브랜치 스캔일 때만 기본
+브랜치의 자동 해결을 보여 줍니다. 가장 최근 스캔이 풀 리퀘스트 스캔이나 업로드한
+압축 파일이면 지난 스캔처럼 사람의 판정을 보여 줍니다.
 
-### 옮기지 못한 검사 마감하기 {#sca-verdict-finalize}
+### 마감한 검사 {#sca-verdict-finalize}
 
-0.30.0 다음 릴리스는 스캔 결과의 판정 열을 없애므로, 그 전에 모든 프로젝트와 검사를
-옮기거나 마감해야 합니다. 마감은 옮기기가 계속 남겨 두는 프로젝트와 검사를 위한
-것입니다. 대상 상태는 `upload_only`, `no_baseline_scan`, `stale_baseline_scan`,
-`no_unit_target`, `units_held`, `states_disabled`, `unit_already_judged`이고, 보관한
-프로젝트도 포함합니다. 마감은 옮기기와 같은 방식으로 스캔 결과를 연결하고 판정,
-담당자, 티켓, 처음 탐지 시각, 두 사람 승인 요청을 옮긴 뒤, 프로젝트와 검사를 옮긴
-상태로 표시하면서 마감할 때의 상태를 함께 기록합니다. 그 뒤로는 `--check`와
-`bomlens_portal_sca_verdict_pairs`에서 옮긴 것으로 세고, 관리자 상태는 `finalized`
-아래에 그 상태별로 셉니다.
+마감한 프로젝트와 검사(0.30.1의 `--finalize`나 beat가 마감한 것, 또는 새로 생긴
+`new_pair`)는 옮긴 검사처럼 판정을 결과 층에 두지만, 옮길 때 더하던 일은
+없습니다.
 
-마감이 하지 않는 일은 다음과 같습니다.
+- **첫 해결이 없습니다.** 기본 브랜치 스캔으로 열거나 해결한 것이 없으므로, 상태가
+  없던 결과는 풀 리퀘스트 스캔만 보고한 결과처럼 계속 상태가 없습니다. 취약점
+  목록, 결과 드로어, CSV 내보내기, 빌드 게이트는 사람의 판정을 보여 주고, 아무도
+  정하지 않은 결과는 `new`로 보여 줍니다. 사람이 정한 `fixed`는 풀 리퀘스트
+  스캔처럼 기본 브랜치가 아닌 스캔에서 열림으로 읽힙니다.
+- **기한이 없습니다.** 조치 기한이 시작되지 않았으므로 기한 초과 수와 기한 알림에
+  들어가지 않고, 드로어에도 기한이 없습니다. 기본 브랜치가 아닌 스캔의 취약점
+  목록은 지난 스캔처럼 처음 탐지 시각과 약속한 날짜로 계산한 기한을 보여 줍니다.
 
-- **첫 해결을 하지 않습니다.** 기본 브랜치 스캔을 근거로 결과를 열거나 해결하지
-  않으므로, 상태가 없던 결과는 계속 상태가 없습니다. 풀 리퀘스트 스캔만 보고한
-  결과와 같습니다. 취약점 목록, 결과 드로어, CSV 내보내기, 빌드 게이트는 사람의
-  판정을 보여 주고, 아무도 판정하지 않은 결과는 `new`로 보여 줍니다. 옮긴
-  뒤와 마찬가지로, 풀 리퀘스트 스캔처럼 기본 브랜치 스캔이 아닌 스캔에서는 사람의
-  `fixed` 판정을 열린 것으로 읽습니다. 미리 보기가 그 수를 셉니다
-  (`gate_read_changes`, `gate_fixed_read_new`).
-- **기한을 시작하지 않습니다.** 조치 기한이 시작되지 않으므로 이 결과들은 기한 초과
-  집계와 기한 알림에 들어가지 않고, 드로어에도 기한이 나오지 않습니다. 기본 브랜치
-  스캔이 아닌 스캔의 취약점 목록은 지난 스캔에 보여 주는 기한을 그대로 보여 줍니다.
+마감한 검사의 다음 기본 브랜치 스캔은 옮긴 검사와 같이 판정합니다. 보고한
+결과를 사람의 판정이 있으면 그 판정으로 열고 기한을 시작하며, 그 뒤 스캔이 더는
+보고하지 않는 결과는 해결합니다. 기본 브랜치 스캔이 없는 프로젝트의 검사는 그런
+스캔이 생길 때까지 마감한 상태로 있습니다. 프로젝트의 기본 브랜치를 스캔이
+가리키는 브랜치로 정하거나 저장소를 git으로 스캔하십시오.
 
-마감한 검사의 다음 기본 브랜치 스캔은 옮긴 검사와 똑같이 판정합니다. 그 스캔이
-보고한 결과를 열고(사람의 판정이 있으면 그 판정으로) 기한을 시작하며, 그 뒤의
-스캔은 더 이상 보고하지 않는 결과를 해결합니다. 그 스캔이 보고하지 않은 결과는
-상태가 없는 채로 남습니다. 남는 이유를 아직 없앨 수 있다면(기본 브랜치를 정하거나
-git에서 스캔하기) 그쪽을 먼저 하십시오. 그러면 첫 해결까지 하는 옮기기가 됩니다.
-이유가 없어지지 않을 때 마감합니다. 미리 보고, 실행하고, 확인합니다.
+### 없어진 되돌리기 기능 {#sca-verdict-reverse-sync}
 
-<!-- docs-uat: id=sca-verdict-finalize kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
-```bash
-docker-compose exec backend python -m scripts.sca_verdict_cutover --finalize --dry-run
-docker-compose exec backend python -m scripts.sca_verdict_cutover --finalize
-docker-compose exec backend python -m scripts.sca_verdict_cutover --check
-```
-
-미리 보기는 마감할 대상을 `finalized_<상태>`로 출력하고 아무것도 바꾸지 않습니다.
-`--project`로 둘 다 좁힐 수 있습니다. 아직 `pending`이나 `unlinked_rows`인 프로젝트와
-검사는 옮기기에 맡기고 마감하지 않습니다. `--finalize`를 `--check`나 `--arm`과 함께
-쓰면 사용법 오류(종료 코드 2)입니다.
-
-켜진 beat도 기다린 뒤에 마감합니다. 대상 상태 중 하나에 바뀌지 않고
-`SCA_VERDICT_FINALIZE_AFTER_DAYS`일(기본 30일) 동안 머문 프로젝트와 검사는 다음
-실행에서 마감합니다. 기다리는 기간은 그 상태를 처음 본 실행부터 세고, 상태가 바뀌면
-처음부터 다시 셉니다. 그래서 그사이에 기본 브랜치를 정하면 첫 해결까지 하는 옮기기가
-됩니다. `0`이면 beat는 마감하지 않습니다. `SECURITY_FINDING_STATES_ENABLED`가 꺼진
-설치에서는 beat를 켤 수 없으므로 `--finalize`를 직접 실행하십시오.
-
-어느 실행이 모든 프로젝트와 검사가 옮겨졌거나 마감된 것을 확인하면, 설치가 전환을
-마쳤다고 기록합니다. 그 뒤로는 `SCA_VERDICT_CUTOVER_ENABLED`가 켜져 있고 지금의
-`SECURITY_FINDING_STATES_ENABLED` 값으로 beat를 켜 둔 동안, 스캔 결과에 아직 아무것도
-없는 프로젝트와 검사(새 프로젝트의 첫 스캔 등)가 처음부터 마감된 상태(`new_pair`)로
-시작하고, 첫 기본 브랜치 스캔을 바로 판정합니다. 어느 프로젝트와 검사든 되돌리기를
-하면 이 기록은 지워집니다.
-
-일반 실행, `--finalize`, beat는 아직 스캔 결과를 가리키는 결정된 두 사람 승인 요청도
-그 스캔 결과가 연결된 결과로 옮기며, 결정 내용은 바꾸지 않습니다
-(`approvals_decided_moved`). 전에는 스캔의 보존 기간이 지나 스캔을 지울 때 이 요청도
-함께 지워졌습니다. `--check`는 옮기지도 마감하지도 않은 프로젝트와 검사가 있거나,
-아직 스캔 결과를 가리키는 요청(`approvals_left_finding_id`)이 있으면 1로 끝납니다.
-
-### 검사 되돌리기 {#sca-verdict-reverse-sync}
-
-0.30.0 다음 릴리스가 스캔 결과의 판정 열을 없애기 전까지는
-`python -m scripts.sca_verdict_reverse_sync`로 옮긴 프로젝트와 검사를 스캔 결과로
-되돌릴 수 있습니다. 결과마다 판정, 담당자, 티켓, 약속한 기한을 그 결과의 모든 스캔
-결과에 다시 쓰고, 기다리는 두 사람 승인 요청을 가장 최근 스캔 결과로 옮기며, 기본
-브랜치 판정과 첫 해결을 되돌리고, 프로젝트와 검사를 옮기지 않은 상태로 표시합니다(마감한
-것도 같습니다).
-평소에 쓰는 단계가 아니라 되돌리기이므로 프로젝트를 지정하거나(`--project`, 여러 번
-지정 가능) `--all`을 주어야 합니다. `--check-type sca`나 `--check-type container`로
-검사 하나로 좁힐 수 있습니다.
-
-먼저 beat를 끄십시오. `SCA_VERDICT_CUTOVER_ENABLED`가 켜져 있고 beat가 켜질 수 있는
-상태로 표시되어 있으면 다음 실행에서 검사를 다시 옮깁니다. `.env`에
-`SCA_VERDICT_CUTOVER_ENABLED=false`를 설정하고(Helm은
-`env.scaVerdictCutover=false`) 컨테이너를 다시 만듭니다(`docker-compose stop`,
-`docker-compose rm -f`, `docker-compose up -d`. docker-compose 1.29는 컨테이너를
-제자리에서 다시 만들지 못합니다). 그다음 미리 보고, 실행하고, 확인합니다.
-
-<!-- docs-uat: id=sca-verdict-reverse-sync kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
-```bash
-docker-compose exec backend python -m scripts.sca_verdict_reverse_sync --project <project-id> --dry-run
-docker-compose exec backend python -m scripts.sca_verdict_reverse_sync --project <project-id> --operator <your-name>
-docker-compose exec backend python -m scripts.sca_verdict_reverse_sync --project <project-id> --check
-```
-
-`--operator`는 실행한 사람을 감사 로그의 요약 항목에 기록합니다. 컨테이너 안에서
-기본값인 스크립트 실행 계정은 사람인 경우가 드물므로 꼭 지정하십시오. 실행은 남은
-프로젝트와 검사(잠금을 얻지 못함, 실패, 거부)가 있으면 종료 코드 1을 돌려주고,
-`--check`는 지정한 프로젝트와 검사가 아직 옮긴 상태이거나 지정한 프로젝트의
-[정합 점검 수](#sca-verdict-cutover)가 0이 아니면 1을 돌려줍니다.
-
-되돌리기로 되살릴 수 없는 것은 다음과 같습니다.
-
-- **두 사람 승인 요청이 가리키는 보류.** 승인 요청이 가리키는 보류된 해결이 있는
-  프로젝트와 검사는 옮긴 상태로 남습니다(`hold_approval_recorded`). 누가 동의했는지의
-  기록을 없앨 수 없고, 보류는 그 기록 없이 없앨 수 없기 때문입니다. 이 경우는
-  옮기기 전에 만든 백업을 복원해야만 되돌릴 수 있습니다.
-- **스캔 결과가 남지 않은 요청.** 결과에 스캔 결과가 하나도 남지 않은 요청은 고아로
-  보고하고, 기다리던 요청이면 거절합니다.
-- **옮긴 뒤의 변경.** 옮기면서 다시 연 `fixed` 판정은 옮기기가 쓴 감사 로그 항목에서
-  되살리고, 그 뒤 아무도 바꾸지 않은 결과의 지난 스캔은 그대로 둡니다. 옮긴 뒤에
-  누군가 바꾼 결과는 그 변경을 유지합니다. 감사 로그는 자동으로 지우지 않습니다.
-  [직접 지우는 경우](./audit-log.md) 역동기화가 필요할 수 있는 동안에는 옮긴 뒤에
-  쓰인 항목을 남겨 두십시오.
-- **SARIF 업로드도 보고한 결과.** SARIF 업로드도 보고한 결과는 포털 스캔이 준 상태가
-  아니라 남은 업로드가 정하는 상태를 받습니다.
-
-검사를 다시 옮기려면 beat를 다시 켜거나 그 프로젝트에 옮기기 스크립트를 실행합니다.
-다음 옮기기는 처음부터 다시 시작하고 검사에 새 첫 해결을 줍니다.
+0.30.x에서는 프로젝트와 검사를 스캔 결과로 되돌릴 수 있었습니다
+(`python -m scripts.sca_verdict_reverse_sync`). 0.31.0은 판정을 담던 열을 지웠고 그
+스크립트도 함께 없앴습니다. 옮기기 전 상태로 돌아가려면 옮기기 전에 받은 백업을
+그 백업을 받은 릴리스에서 복원하십시오([복원 직후](#after-a-restore)).
 
 ## SCA와 컨테이너의 기준 출처 {#baseline-source}
 
@@ -830,8 +680,15 @@ Admin 두 사람이 합의하게 됩니다. 필드와 응답은
 삼습니다. 이 볼륨을 포함해 감시하는 디스크가 `DISK_HARD_LIMIT_PCT`를 넘으면 새
 업로드를 503으로 거절합니다.
 
-## 복원 직후
+## 복원 직후 {#after-a-restore}
 
 백업 시점에 처리를 기다리던 업로드의 원본은 백업에 없습니다. 해당 실행은
 실패로 끝나므로 CI 작업이 다시 업로드해야 합니다.
 [백업과 복원](./backup-and-restore.md)을 참고하십시오.
+
+0.31.0 전에 받은 백업에는 그 릴리스가 두던 방식으로 취약점 판정이 들어 있습니다.
+백업을 받은 릴리스나 적어도 0.30.1에서 복원하고, 그곳에서 `--check`가 0으로 끝날
+때까지 `python -m scripts.sca_verdict_cutover --finalize`를 실행한 뒤 올리십시오.
+0.31.0에서 바로 시작하면 옮기지도 마감하지도 않은 프로젝트와 검사가 남은 동안
+마이그레이션이 거절합니다
+([0.31.0으로 올릴 때](../installation/upgrade.md#sca-verdict-contract)).

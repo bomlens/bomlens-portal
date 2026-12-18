@@ -176,17 +176,14 @@ retired the scan target or designated the baseline key behind a hold, the
 check takes its baseline from the portal's own scan, the subject changed
 meanwhile, or an upload is being processed (with the seconds to wait).
 
-Once a project's vulnerability verdicts are moved to the finding layer (see
+A request on a vulnerability covers that package and vulnerability in every
+scan of the project (see
 [Resolved automatically, and back again](vulnerabilities.md#finding-lifecycle)),
-a request on a vulnerability covers that package and vulnerability in every
-scan, and its link opens the vulnerability as the latest scan that found it
-shows it. The API names such a request `subject_kind` `security_finding`
-with `finding_id` null; a request asked before the move keeps
-`sca_finding`, and the panel shows both the same way. The move takes the
-requests still waiting along. Where several waited on scans of the same
-finding, the most recent stays open and the others are closed as rejected
-with a note saying so. Nobody is notified of that closing, so a requester
-finds it on the request.
+and its link opens the vulnerability as the latest scan that found it shows
+it. The API names such a request `subject_kind` `security_finding` with
+`finding_id` null. Since 0.31.0 there are no `sca_finding` requests: the
+upgrade requires every one to be decided or moved first (see
+[Upgrading](../installation/upgrade.md#sca-verdict-contract)).
 
 <!-- docs-uat: id=approvals-findings-queue-api kind=api auth=admin url=/v1/transition-approvals expect=status:200 tier=nightly -->
 The queue behind the panel is `GET /v1/transition-approvals`. Each item
