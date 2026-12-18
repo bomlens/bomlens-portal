@@ -299,9 +299,9 @@ async def list_security_findings(
                 sla=sla,
                 due_within_days=due_within_days,
                 sources=source,
-                # Ignored while the switch is off, as an unknown parameter is.
-                priority_tiers=priority_tier if priority_storage_enabled() else [],
-                priority_reasons=priority_reason if priority_storage_enabled() else [],
+                # The read service ignores these while the switch is off.
+                priority_tiers=priority_tier,
+                priority_reasons=priority_reason,
             ),
             sort=sort,
             limit=limit,
