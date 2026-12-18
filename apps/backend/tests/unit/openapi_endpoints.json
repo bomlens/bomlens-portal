@@ -203,6 +203,12 @@
     "target_table",
     "to"
   ],
+  "GET /v1/change-requests": [
+    "state"
+  ],
+  "GET /v1/change-requests/{change_request_id}": [
+    "change_request_id"
+  ],
   "GET /v1/components/{component_id}": [
     "component_id"
   ],
@@ -865,6 +871,12 @@
   ],
   "POST /v1/api-keys": [],
   "POST /v1/approvals": [],
+  "POST /v1/change-requests/{change_request_id}/cancel": [
+    "change_request_id"
+  ],
+  "POST /v1/change-requests/{change_request_id}/decision": [
+    "change_request_id"
+  ],
   "POST /v1/client-errors": [],
   "POST /v1/github-app-credentials": [
     "team_id"

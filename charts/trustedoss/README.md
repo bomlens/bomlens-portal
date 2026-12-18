@@ -184,6 +184,7 @@ connections before alembic runs.
 | `env.appEnv` | `prod` | `APP_ENV`. |
 | `env.logLevel` | `INFO` | `LOG_LEVEL`. |
 | `env.corsAllowedOrigins` | `""` | `CORS_ALLOWED_ORIGINS` — **must** enumerate origins in prod (no wildcard). |
+| `env.changeRequests` | `false` | `CHANGE_REQUESTS_ENABLED`: policy change requests, a policy change that waits for a second person's approval. While `false` the change request API answers 404 and the approvals queue is unchanged. |
 | `env.securityFindingStates` | `true` | `SECURITY_FINDING_STATES_ENABLED`: finding statuses, held resolutions, exceptions and the Findings view. `false` keeps uploads and coverage only; turning it off and on again later is not supported cleanly (see the security check uploads admin guide). |
 | `env.services` | `false` | `SERVICES_ENABLED`: the services API (`/v1/services`). Off means every route answers 404. Not supported before 0.31.0. |
 | `env.accessTokenExpireMinutes` | `30` | JWT access TTL. |

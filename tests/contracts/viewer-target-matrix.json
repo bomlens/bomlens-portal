@@ -257,6 +257,14 @@
     ],
     [
       "GET",
+      "/v1/change-requests"
+    ],
+    [
+      "GET",
+      "/v1/change-requests/{change_request_id}"
+    ],
+    [
+      "GET",
       "/v1/organization-verdicts/effective/{project_id}/{component_id}"
     ],
     [
@@ -588,6 +596,14 @@
     [
       "POST",
       "/v1/transition-approvals/{approval_id}/decision"
+    ],
+    [
+      "POST",
+      "/v1/change-requests/{change_request_id}/decision"
+    ],
+    [
+      "POST",
+      "/v1/change-requests/{change_request_id}/cancel"
     ],
     [
       "PATCH",

@@ -23,6 +23,7 @@ from models.transition_approval import (
     ApprovalRequestKind,
     ApprovalSubjectKind,
 )
+from schemas.change_request import ChangeRequestOut
 
 if TYPE_CHECKING:
     from services.finding_approval_service import ApprovalSubjectDetails
@@ -225,3 +226,11 @@ class TransitionApprovalListOut(BaseModel):
 
     items: list[TransitionApprovalOut]
     total: int
+    change_requests: list[ChangeRequestOut] | None = Field(
+        default=None,
+        description=(
+            "Pending policy change requests the caller can see, oldest first "
+            "(stage 4). Present only while change requests are switched on "
+            "(``CHANGE_REQUESTS_ENABLED``); ``total`` counts ``items`` only."
+        ),
+    )

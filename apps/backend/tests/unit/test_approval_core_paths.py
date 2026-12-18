@@ -139,6 +139,25 @@ DECIDE_PATHS: dict[str, frozenset[str]] = {
     ),
     # Cancelling takes the same row lock, so it cannot race an approval.
     "services/user_anonymisation_service.py::cancel": frozenset({"lock_request", "is_lock_busy"}),
+    # Policy change requests (unit 4-03): every rule, the expiry included,
+    # and the group read again under the lock for a target that moved.
+    "services/change_request_service.py::decide_request": frozenset(
+        {
+            "decider_role",
+            "refuse_self_decision",
+            "lock_request",
+            "refuse_unless_pending",
+            "refuse_vanished_requester",
+            "reauthorise_if_moved",
+            "has_expired",
+            "is_lock_busy",
+        }
+    ),
+    # The requester's withdrawal takes the same lock, so it cannot race a
+    # decision into a request that is both cancelled and applied.
+    "services/change_request_service.py::cancel_request": frozenset(
+        {"lock_request", "refuse_unless_pending", "has_expired", "is_lock_busy"}
+    ),
 }
 
 #: Functions that record a decision and are reached only from a listed
@@ -181,6 +200,7 @@ ONE_PERSON: dict[str, str] = {
 #: key of DECIDE_PATHS, DECIDED_UNDER or ONE_PERSON).
 TABLE_DECIDERS: dict[str, str] = {
     "transition_approvals": "services/finding_approval_service.py::decide_approval",
+    "change_requests": "services/change_request_service.py::decide_request",
     "finding_exceptions": "services/finding_approval_service.py::_ExceptionSubject.apply",
     "security_finding_holds": "services/security_finding_holds.py::_close",
     "user_anonymisation_requests": "services/user_anonymisation_service.py::approve",

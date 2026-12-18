@@ -480,6 +480,7 @@ The values you most often set:
 | `image.tag` | `0.30.1` | Image tag for backend / worker / frontend (never `:latest`). |
 | `ingress.host` | `""` | **Required.** Public hostname. |
 | `env.corsAllowedOrigins` | `""` | **Required in prod.** Allowed browser origins (no wildcard). |
+| `env.changeRequests` | `false` | `CHANGE_REQUESTS_ENABLED`, policy change requests. While `false` the [change requests API](../reference/change-requests-api.md) answers 404 and the approvals queue is unchanged. |
 | `env.securityFindingStates` | `true` | `SECURITY_FINDING_STATES_ENABLED`, the findings workflow of the security checks. `false` keeps uploads and coverage only. See [Turning on the findings workflow](../admin-guide/security-check-uploads.md#findings-workflow-first-boot) before you change it on a running install. |
 | `env.services` | `false` | `SERVICES_ENABLED`, the [services API](../reference/services-api.md). Off means every `/v1/services` route answers 404. Not supported before 0.31.0. |
 | `env.secret.secretKey` | `""` | `SECRET_KEY` (≥32 chars). Required unless `existingSecret`. |

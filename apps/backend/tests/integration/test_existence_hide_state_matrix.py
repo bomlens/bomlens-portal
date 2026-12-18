@@ -165,6 +165,25 @@ reach a state-derived 409:
                                           developer, before the link lookup)
                                           / ServiceProjectNotFound (admin,
                                           for a missing or stale link)
+  - policy change request decision (4-03) × decided, expired, policy revision
+    moved, kind without an applier
+                                       → ChangeRequestNotFound (a group admin
+                                          of another subtree or another
+                                          organization) /
+                                          ChangeRequestForbidden (viewer,
+                                          developer) /
+                                          ChangeRequestSelfDecision (the asker)
+                                          (not ChangeRequestClosed /
+                                          ChangeRequestExpired /
+                                          ChangeRequestRevisionConflict /
+                                          ChangeRequestApplyUnavailable)
+  - policy change request cancel (4-03) × decided, expired
+                                       → ChangeRequestNotFound (other subtree,
+                                          other organization) /
+                                          ChangeRequestNotRequester (a member
+                                          who did not ask)
+                                          (not ChangeRequestClosed /
+                                          ChangeRequestExpired)
 
 The two sbom-ingest rows pin the NEW 409 surfaces this feature introduces
 (``POST /v1/projects/{id}/sbom-ingest``): the endpoint reuses
@@ -3287,3 +3306,83 @@ async def test_service_unlink_answers_visibility_then_grade_then_link(
     )
     kept = state != "missing" and expected is not None
     assert list(links) == ([target_id] if kept else [])
+
+
+# ---------------------------------------------------------------------------
+# policy change requests (unit 4-03) × decided, expired, revision, no applier
+# ---------------------------------------------------------------------------
+
+_CR_STATES = ("decided", "expired", "revision_conflict", "no_applier")
+
+
+async def _change_request_in_state(db_session: AsyncSession, state: str) -> tuple[Any, Any]:
+    """A world and a change request in ``state`` (see ``_CR_STATES``)."""
+    from services import change_request_service as crs
+    from tests._change_requests import bump_revision, make_due, open_request, principal, seed_world
+
+    world = await seed_world(db_session)
+    kind = "baseline_key" if state == "no_applier" else "gate_policy"
+    row = await open_request(db_session, world, target_kind=kind)
+    if state == "decided":
+        approver = await principal(db_session, world.approver)
+        await crs.decide_request(db_session, approver, row.id, approve=False)
+    elif state == "expired":
+        await make_due(db_session, row.id)
+    elif state == "revision_conflict":
+        await bump_revision(db_session, world.org.id)
+    return world, row
+
+
+@pytest.mark.parametrize("state", _CR_STATES)
+async def test_change_request_decision_answers_permission_before_state(
+    db_session: AsyncSession, state: str
+) -> None:
+    from services import change_request_service as crs
+    from tests._change_requests import principal, registered
+
+    world, row = await _change_request_in_state(db_session, state)
+    state_error = {
+        "decided": crs.ChangeRequestClosed,
+        "expired": crs.ChangeRequestExpired,
+        "revision_conflict": crs.ChangeRequestRevisionConflict,
+        "no_applier": crs.ChangeRequestApplyUnavailable,
+    }[state]
+    expected = {
+        "sibling_admin": crs.ChangeRequestNotFound,
+        "other_org_admin": crs.ChangeRequestNotFound,
+        "viewer": crs.ChangeRequestForbidden,
+        "developer": crs.ChangeRequestForbidden,
+        "requester": crs.ChangeRequestSelfDecision,
+        # The control: a decider who may act meets the state.
+        "approver": state_error,
+    }
+    kinds = () if state == "no_applier" else ("gate_policy",)
+    with registered(*kinds) as applier:
+        for person, error in expected.items():
+            actor = await principal(db_session, getattr(world, person))
+            with pytest.raises(crs.ChangeRequestError) as raised:
+                await crs.decide_request(db_session, actor, row.id, approve=True)
+            assert type(raised.value) is error, (person, state, type(raised.value))
+    assert applier.calls == []
+
+
+@pytest.mark.parametrize("state", ("decided", "expired"))
+async def test_change_request_cancel_answers_permission_before_state(
+    db_session: AsyncSession, state: str
+) -> None:
+    from services import change_request_service as crs
+    from tests._change_requests import principal
+
+    world, row = await _change_request_in_state(db_session, state)
+    expected = {
+        "sibling_admin": crs.ChangeRequestNotFound,
+        "other_org_admin": crs.ChangeRequestNotFound,
+        "approver": crs.ChangeRequestNotRequester,
+        "viewer": crs.ChangeRequestNotRequester,
+        "requester": crs.ChangeRequestClosed if state == "decided" else crs.ChangeRequestExpired,
+    }
+    for person, error in expected.items():
+        actor = await principal(db_session, getattr(world, person))
+        with pytest.raises(crs.ChangeRequestError) as raised:
+            await crs.cancel_request(db_session, actor, row.id)
+        assert type(raised.value) is error, (person, state, type(raised.value))

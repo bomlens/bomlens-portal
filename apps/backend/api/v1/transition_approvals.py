@@ -27,16 +27,19 @@ import structlog
 from fastapi import APIRouter, Depends, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.config import change_requests_enabled
 from core.db import get_db
 from core.errors import problem_response
 from core.ratelimit import security_finding_mutation_limit
 from core.security import CurrentUser, require_role
+from schemas.change_request import ChangeRequestOut
 from schemas.transition_approval import (
     TransitionApprovalDecisionIn,
     TransitionApprovalListOut,
     TransitionApprovalOut,
     TransitionApprovalRequestIn,
 )
+from services.change_request_service import list_requests as list_change_requests
 from services.finding_approval_service import (
     ApprovalApplyUnavailable,
     ApprovalExceptionSecondarySource,
@@ -359,4 +362,14 @@ async def list_pending_endpoint(
     """
     views = await list_pending(session, actor)
     items = [_out(view) for view in views]
-    return _json(TransitionApprovalListOut(items=items, total=len(items)), status.HTTP_200_OK)
+    body = TransitionApprovalListOut(items=items, total=len(items))
+    if not change_requests_enabled():
+        # The queue as it was before change requests, byte for byte.
+        return Response(
+            content=body.model_dump_json(exclude={"change_requests"}),
+            media_type="application/json",
+            status_code=status.HTTP_200_OK,
+        )
+    pending = await list_change_requests(session, actor, states=("pending",))
+    body.change_requests = [ChangeRequestOut.model_validate(row) for row in pending]
+    return _json(body, status.HTTP_200_OK)

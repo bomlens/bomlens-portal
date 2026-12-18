@@ -2713,6 +2713,19 @@ def security_finding_states_enabled() -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
+def change_requests_enabled() -> bool:
+    """``CHANGE_REQUESTS_ENABLED``: policy change requests of stage 4 (unit 4-03).
+
+    Off by default until the release that turns them on: while off, the
+    ``/v1/change-requests`` routes answer exactly like a route that does not
+    exist, the approvals queue lists what it listed before, and the expiry
+    sweep does nothing. Only ``true`` / ``1`` / ``yes`` / ``on`` turn it on.
+    Read at call time (rule #11).
+    """
+    raw = os.getenv("CHANGE_REQUESTS_ENABLED", "false").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
 def security_finding_api_lock_timeout_seconds() -> int:
     """Longest wait for the judgment lock in an API request on the findings layer.
 

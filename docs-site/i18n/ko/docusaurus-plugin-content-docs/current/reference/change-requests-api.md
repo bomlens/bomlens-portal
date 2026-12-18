@@ -1,0 +1,95 @@
+---
+id: change-requests-api
+title: 변경 요청 API
+description: 정책 변경 요청을 읽고, 다른 사람이 낸 요청을 적용하거나 거절하고, 내가 낸 요청을 철회합니다.
+sidebar_label: 변경 요청 API
+---
+
+# 변경 요청 API
+
+:::note 설정으로 켭니다
+변경 요청은 기본적으로 꺼져 있습니다. `CHANGE_REQUESTS_ENABLED=true`(Helm은
+`env.changeRequests=true`)로 켭니다. 꺼져 있는 동안 아래 경로는 모두 없는 경로와
+똑같이 404로 응답하고, 승인 대기열(`GET /v1/transition-approvals`)에는
+`change_requests` 필드가 없습니다.
+:::
+
+변경 요청은 두 번째 사람의 결정을 기다리는 정책 변경입니다. 변경이 차단을
+약하게 만들면 정책 쓰기는 정책을 바꾸는 대신 요청을 기록하고, 요청자가 아닌
+관리자가 그 요청을 적용하거나 거절합니다. 요청을 만드는 정책 쓰기는 이후
+릴리스에서 추가됩니다. 이 문서는 요청을 읽고 결정하는 방법을 다룹니다.
+
+```
+GET   /v1/change-requests
+GET   /v1/change-requests/{change_request_id}
+POST  /v1/change-requests/{change_request_id}/decision
+POST  /v1/change-requests/{change_request_id}/cancel
+```
+
+모든 엔드포인트는 로그인한 사용자가 필요합니다. 오류는 Problem Details
+(`application/problem+json`) 형식이며 `reason` 값을 함께 보냅니다.
+
+## 요청에 기록되는 내용 {#fields}
+
+| 필드 | 뜻 |
+|---|---|
+| `target_kind` | 무엇을 바꾸는 요청인지 나타냅니다. `gate_policy`, `check_policy`, `not_applicable`, `baseline_key`, `org_setting`, `service_attribute` 중 하나입니다. |
+| `target_id`, `target_key` | 변경 대상인 그룹, 프로젝트, 서비스 또는 조직입니다. 대상 하나에 여러 부분이 있으면 `target_key`가 그 부분(검사 종류, 설정 이름)을 가리킵니다. |
+| `group_id` | 결정하는 관리자가 속한 그룹입니다. 조직 전체에 걸친 변경이면 비어 있고 super admin이 결정합니다. |
+| `payload` | 요청한 변경 내용입니다. |
+| `base_revision` | 요청을 만들 때의 조직 정책 리비전입니다. |
+| `classification` | 변경이 어디서든 차단을 약하게 만들면 `loosening`, 아니면 `other`입니다. |
+| `state` | `pending`, `applied`, `rejected`, `cancelled`, `expired` 중 하나입니다. |
+| `expires_at` | 요청 후 14일입니다. 이 시각이 지난 대기 요청은 한 시간 안에 `expired`로 닫히고 결정할 수 없습니다. |
+
+대상 하나에는 대기 중인 요청이 하나만 있을 수 있습니다. 대기 중인 요청이 있을 때
+새 요청을 열면 409(`already_open`)로 응답합니다.
+
+## 보는 사람과 결정하는 사람 {#who-decides}
+
+요청은 그 그룹의 구성원, 중첩 그룹이 아래로 이어질 때 상위 그룹의 구성원,
+super admin이 볼 수 있습니다. 요청 그룹의 그룹 관리자와 super admin이 결정합니다.
+그룹 관리자가 요청자 한 명뿐이면 super admin이 결정합니다.
+
+요청자는 super admin이라도 자기 요청을 결정할 수 없습니다. 그래서 관리자가 super
+admin 한 명뿐인 배포에서는 혼자서 정책을 완화할 수 없습니다. 그룹에 관리자를 한 명
+더 두거나 super admin을 한 명 더 두고, 그 사람이 결정하게 하십시오.
+
+## 결정하기 {#decide}
+
+```http
+POST /v1/change-requests/{change_request_id}/decision
+Content-Type: application/json
+
+{"approve": true, "note": "Agreed for the release freeze"}
+```
+
+승인하면 같은 트랜잭션 안에서 변경이 적용되고, 조직의 정책 리비전이 1 올라가며,
+요청은 `applied`가 되고, 요청자에게 알림이 갑니다. 거절은 요청만 바꿉니다.
+
+응답은 다음 순서로 정해집니다. 먼저 요청을 볼 수 있는지, 다음으로 결정할 수
+있는지, 마지막으로 요청의 상태를 봅니다.
+
+| 상태 코드 | `reason` | 경우 |
+|---|---|---|
+| 404 | `not_found` | 요청이 없거나 그 그룹을 볼 수 없습니다. |
+| 403 | `not_group_admin` | 요청은 보이지만 그 그룹의 관리자가 아닙니다. |
+| 403 | `self_decision` | 내가 낸 요청입니다. |
+| 409 | `already_closed` | 요청이 이미 대기 상태가 아닙니다. |
+| 409 | `expired` | `expires_at`이 지났습니다. |
+| 409 | `requester_gone` | 요청자 계정이 삭제되었습니다. 다시 요청하십시오. |
+| 409 | `revision_conflict` | 요청 이후 정책이 바뀌었습니다. 요청은 대기 상태로 남습니다. 요청을 철회하고 현재 정책을 기준으로 다시 요청하십시오. |
+| 409 | `apply_unavailable` | 이 종류의 요청은 아직 적용할 수 없습니다. 요청은 대기 상태로 남고 아무것도 바뀌지 않습니다. |
+| 503 | `busy` | 다른 결정이 요청을 잡고 있습니다. `Retry-After` 뒤에 다시 시도하십시오. |
+
+## 철회하기 {#cancel}
+
+`POST /v1/change-requests/{change_request_id}/cancel`은 대기 중인 요청을
+철회합니다. 요청자만 철회할 수 있고, 다른 사람은 403(`not_requester`)을 받습니다.
+닫혔거나 만료된 요청은 409로 응답합니다.
+
+## 승인 대기열에서 {#queue}
+
+변경 요청이 켜져 있으면 `GET /v1/transition-approvals`가 볼 수 있는 대기 중
+변경 요청을 `change_requests` 목록에 오래된 순서로 함께 돌려줍니다. `total`은
+여전히 `items`의 상태 변경 요청만 셉니다.

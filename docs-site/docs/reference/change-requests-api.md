@@ -1,0 +1,100 @@
+---
+id: change-requests-api
+title: Change requests API
+description: Read policy change requests, apply or reject one somebody else asked for, and withdraw your own.
+sidebar_label: Change requests API
+---
+
+# Change requests API
+
+:::note Switched by a setting
+Change requests are off by default. `CHANGE_REQUESTS_ENABLED=true`
+(`env.changeRequests=true` for Helm) turns them on. While the setting is off,
+every path below answers 404 exactly as a path that does not exist, and the
+approvals queue (`GET /v1/transition-approvals`) has no `change_requests`
+field.
+:::
+
+A change request is a policy change that waits for a second person. When a
+change would weaken enforcement, the policy write records a request instead of
+changing the policy, and an administrator other than the requester applies or
+rejects it. The policy writes that open requests arrive in later releases;
+this page covers reading and deciding them.
+
+```
+GET   /v1/change-requests
+GET   /v1/change-requests/{change_request_id}
+POST  /v1/change-requests/{change_request_id}/decision
+POST  /v1/change-requests/{change_request_id}/cancel
+```
+
+Every endpoint needs a signed-in user. Errors are Problem Details
+(`application/problem+json`) with a `reason` token.
+
+## What a request records {#fields}
+
+| Field | Meaning |
+|---|---|
+| `target_kind` | What the change is about: `gate_policy`, `check_policy`, `not_applicable`, `baseline_key`, `org_setting` or `service_attribute`. |
+| `target_id`, `target_key` | The group, project, service or organization the change is on, and the part of it (a check type, a setting) when one target has several. |
+| `group_id` | The group whose administrators decide. Null for an organization-wide change, which super admins decide. |
+| `payload` | The requested change. |
+| `base_revision` | The organization's policy revision when the request was made. |
+| `classification` | `loosening` when the change weakens enforcement anywhere, otherwise `other`. |
+| `state` | `pending`, `applied`, `rejected`, `cancelled` or `expired`. |
+| `expires_at` | 14 days after the request. A pending request past this time is closed as `expired` within the hour and cannot be decided. |
+
+Only one request per target can be pending. Opening another while one waits
+answers 409 (`already_open`).
+
+## Who sees and who decides {#who-decides}
+
+A request is visible to members of its group, members of the groups above it
+when nested groups reach down, and super admins. Group administrators of the
+request's group decide it, and so do super admins. When the only group
+administrator is the requester, a super admin decides.
+
+The requester never decides their own request, a super admin included. A
+deployment whose only administrator is one super admin therefore cannot
+loosen a policy alone. Add a second administrator to the group, or a second
+super admin, and let that person decide.
+
+## Deciding {#decide}
+
+```http
+POST /v1/change-requests/{change_request_id}/decision
+Content-Type: application/json
+
+{"approve": true, "note": "Agreed for the release freeze"}
+```
+
+On approval the change is applied in the same transaction, the organization's
+policy revision goes up by one, the request becomes `applied`, and the
+requester gets a notification. A rejection changes only the request.
+
+The answers come in this order: whether you can see the request, then whether
+you may decide it, then its state.
+
+| Status | `reason` | When |
+|---|---|---|
+| 404 | `not_found` | No such request, or you cannot see its group. |
+| 403 | `not_group_admin` | You can see the request but do not administer its group. |
+| 403 | `self_decision` | You asked for the change. |
+| 409 | `already_closed` | The request is no longer pending. |
+| 409 | `expired` | The request is past `expires_at`. |
+| 409 | `requester_gone` | The requester's account was deleted. Ask again. |
+| 409 | `revision_conflict` | The policy changed after the request was made. The request stays pending; cancel it and ask again against the current policy. |
+| 409 | `apply_unavailable` | This kind of request cannot be applied yet. The request stays pending; nothing changes. |
+| 503 | `busy` | Another decision holds the request. Retry after `Retry-After`. |
+
+## Withdrawing {#cancel}
+
+`POST /v1/change-requests/{change_request_id}/cancel` withdraws a pending
+request. Only the requester can withdraw (403 `not_requester` for anybody
+else). A closed or expired request answers 409.
+
+## In the approvals queue {#queue}
+
+While change requests are on, `GET /v1/transition-approvals` also returns the
+pending change requests you can see in a `change_requests` list, oldest first.
+`total` still counts the status requests in `items` only.

@@ -209,6 +209,8 @@ _TASK_INCLUDES = [
     "tasks.security_finding_exception_expiry",
     # Stage 2a: finding deadlines and the overdue alerts (2a-12).
     "tasks.security_finding_sla",
+    # Stage 4 (4-03): close policy change requests nobody decided in time.
+    "tasks.change_request_expiry",
     # Stage 2b-02: a scan's findings linked to their identities after a save
     # that found the judgment lock busy. Default queue, not a beat entry.
     "tasks.sca_identity_link",
@@ -440,6 +442,7 @@ def _build_beat_schedule() -> dict[str, dict[str, object]]:
       - ``trustedoss.security_finding_exception_expiry`` : daily at 02:55 UTC
       - ``trustedoss.security_finding_sla_refresh`` : hourly at :05
       - ``trustedoss.security_finding_sla_sweep``  : daily at 03:05 UTC
+      - ``trustedoss.change_request_expiry``       : hourly at :35
       - ``trustedoss.backup.run``                   — daily at 00:00 UTC
       - ``trustedoss.vulnerability_rematch_enqueue`` — every 6h at :15
       - ``trustedoss.kev_catalog_refresh``          — daily at 01:45 UTC
@@ -570,6 +573,14 @@ def _base_beat_schedule() -> dict[str, dict[str, object]]:
         # day has passed and tell the people who asked, agreed and decide.
         # After the unit retirement, before the alerts. A no-op while
         # SECURITY_FINDING_STATES_ENABLED is off.
+        # Stage 4 (4-03): close pending policy change requests past their
+        # expiry and tell the requester. Default queue; one indexed SELECT
+        # when nothing is due, and a no-op while CHANGE_REQUESTS_ENABLED is off.
+        "change-request-expiry-hourly": {
+            "task": "trustedoss.change_request_expiry",
+            "schedule": crontab(minute=35),
+            "options": {"expires": 3600},
+        },
         "security-finding-exception-expiry-daily": {
             "task": "trustedoss.security_finding_exception_expiry",
             "schedule": crontab(hour=2, minute=55),
