@@ -454,6 +454,20 @@ so a finding that is opened again has its priority at once. An archived
 project keeps the values it had; once it is no longer archived, the next
 daily pass brings them up to date.
 
+The order is stored as one number per finding (`priority_key`), so a list
+sorts on a single column; a lower number comes first. Its bits, from the most
+significant:
+
+| Bits | Field |
+|---|---|
+| 26-27 | Tier: 0 `urgent`, 1 `high`, 2 `medium`, 3 `low` |
+| 25 | KEV: 0 listed, 1 not listed or unknown |
+| 22-24 | Severity: 0 critical to 5 info |
+| 20-21 | EPSS group: 0 at or above the threshold, 1 no EPSS, 2 below |
+| 0-19 | 1,000,000 minus the EPSS score in millionths (1,000,000 with no score) |
+
+Findings with the same number are ordered by first seen, then by id.
+
 A list ordered by priority pages without gaps or repeats only while no
 computation runs. If one runs between two pages, a finding whose tier moved
 can show up on both pages or on neither.
