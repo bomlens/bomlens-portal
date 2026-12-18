@@ -218,7 +218,6 @@ def install_openapi(app: FastAPI) -> None:
         key = (services_enabled(),)
         if app.openapi_schema and getattr(app.state, "openapi_schema_key", None) == key:
             return app.openapi_schema
-        app.state.openapi_schema_key = key
         schema = get_openapi(
             title=app.title,
             version=app.version,
@@ -227,6 +226,9 @@ def install_openapi(app: FastAPI) -> None:
         )
         schema = describe_error_responses(schema)
         app.openapi_schema = describe_security(schema)
+        # Store the key only after a successful build, so a build that
+        # raises never leaves the old document under the new key.
+        app.state.openapi_schema_key = key
         return app.openapi_schema
 
     app.openapi = _openapi  # type: ignore[method-assign]
