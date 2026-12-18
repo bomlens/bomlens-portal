@@ -481,6 +481,7 @@ The values you most often set:
 | `ingress.host` | `""` | **Required.** Public hostname. |
 | `env.corsAllowedOrigins` | `""` | **Required in prod.** Allowed browser origins (no wildcard). |
 | `env.changeRequests` | `false` | `CHANGE_REQUESTS_ENABLED`, policy change requests. While `false` the [change requests API](../reference/change-requests-api.md) answers 404 and the approvals queue is unchanged. |
+| `env.checkPoliciesWrite` | `false` | `CHECK_POLICIES_WRITE_ENABLED`, the per-gate policy API. While `false` the [check policies API](../reference/check-policies-api.md) answers 404. |
 | `env.securityFindingStates` | `true` | `SECURITY_FINDING_STATES_ENABLED`, the findings workflow of the security checks. `false` keeps uploads and coverage only. See [Turning on the findings workflow](../admin-guide/security-check-uploads.md#findings-workflow-first-boot) before you change it on a running install. |
 | `env.services` | `false` | `SERVICES_ENABLED`, the [services API](../reference/services-api.md). Off means every `/v1/services` route answers 404. Not supported before 0.31.0. |
 | `env.priorityStorage` | `false` | `PRIORITY_STORAGE_ENABLED`, stored [finding priorities](../user-guide/devsecops-findings.md#priority-storage). Off means nothing writes them. Not supported before 0.31.0. |

@@ -149,15 +149,20 @@ def test_every_gate_but_sca_is_observe_only_on_commit_statuses() -> None:
 # Nothing calls the resolver yet (release rule: behaviour-neutral)
 # ---------------------------------------------------------------------------
 
-#: Modules allowed to import the resolver. Unit 4-08 adds the gate
-#: evaluation module here when it wires the resolver in.
-ALLOWED_IMPORTERS: frozenset[str] = frozenset()
+#: Modules allowed to import the resolver. The policy API (unit 4-05a) reads
+#: and judges writes with it; it is not a gate path and changes no verdict.
+#: Unit 4-08 adds the gate evaluation module here when it wires the resolver in.
+ALLOWED_IMPORTERS: frozenset[str] = frozenset({"services/check_policy_service.py"})
 
 #: Modules allowed to reach the ``SecurityCheckPolicy`` model: the resolver,
-#: and the package that re-exports it. A gate path reading the table directly
-#: would bypass the fold. Unit 4-05a adds its writer here.
+#: the package that re-exports it, and the writer of unit 4-05a. A gate path
+#: reading the table directly would bypass the fold.
 ALLOWED_MODEL_IMPORTERS: frozenset[str] = frozenset(
-    {"services/security_check_policy.py", "models/__init__.py"}
+    {
+        "services/security_check_policy.py",
+        "services/check_policy_service.py",
+        "models/__init__.py",
+    }
 )
 
 RESOLVER = "services.security_check_policy"

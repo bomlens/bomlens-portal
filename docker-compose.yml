@@ -611,6 +611,9 @@ x-backend-env: &backend-env
   CHANGE_REQUESTS_ENABLED: ${CHANGE_REQUESTS_ENABLED:-false}
   # Stored finding priorities (stage 3). Off until 0.31.0; off writes nothing.
   PRIORITY_STORAGE_ENABLED: ${PRIORITY_STORAGE_ENABLED:-false}
+  # Per-gate check policy API (stage 4, unit 4-05a). Off by default; off
+  # means every /v1/check-policies route is 404.
+  CHECK_POLICIES_WRITE_ENABLED: ${CHECK_POLICIES_WRITE_ENABLED:-false}
   SECURITY_FINDING_RESOLVED_RETENTION_DAYS: ${SECURITY_FINDING_RESOLVED_RETENTION_DAYS:-730}
   SECURITY_FINDING_EXCEPTION_MAX_DAYS: ${SECURITY_FINDING_EXCEPTION_MAX_DAYS:-180}
   # Remediation window per security check and severity (unit 2a-12). Empty

@@ -1,0 +1,144 @@
+---
+id: check-policies-api
+title: Check policies API
+description: Read and write how each security check gate is enforced, per group and for the organization, and which changes wait for a second person.
+sidebar_label: Check policies API
+---
+
+# Check policies API
+
+:::note Switched by a setting
+The check policies API is off by default. `CHECK_POLICIES_WRITE_ENABLED=true`
+(`env.checkPoliciesWrite=true` for Helm) turns it on. While the setting is off,
+every path below answers 404 exactly as a path that does not exist, and the
+OpenAPI document (`/openapi.json`) leaves the paths out. No gate reads these
+policies yet, so turning the API on changes no build result.
+:::
+
+A check policy says how one gate (`sca`, `sast`, `secret_detection`, `iac`,
+`container`, `dast`) is enforced: from which severity it blocks
+(`block_severity`), whether it blocks, warns or only observes
+(`enforcement_mode`), and what it reports when the run it needs is missing
+(`missing_run_mode`). The organization and each group can set a row per gate.
+
+```
+GET    /v1/check-policies/projects/{project_id}
+GET    /v1/check-policies/groups/{group_id}
+PUT    /v1/check-policies/groups/{group_id}/gates/{check_type}
+DELETE /v1/check-policies/groups/{group_id}/gates/{check_type}
+GET    /v1/check-policies/organizations/{organization_id}
+PUT    /v1/check-policies/organizations/{organization_id}/gates/{check_type}
+DELETE /v1/check-policies/organizations/{organization_id}/gates/{check_type}
+PUT    /v1/check-policies/organizations/{organization_id}/settings
+```
+
+Every endpoint needs a signed-in user. Errors are Problem Details
+(`application/problem+json`) with a `reason` token.
+
+## How a project's policy is worked out {#resolution}
+
+Each field is resolved on its own. The group value is the nearest group along
+the project's group chain that set the field (only the project's own group
+while nested groups do not inherit, `GROUP_CASCADE_ENABLED=false`). The
+organization row is a floor: the effective value is the stricter of the group
+value and the organization's. Where the organization set nothing, the
+built-in default is the floor: SCA blocks at `critical`, every other gate
+observes, and a missing run is `failed`.
+
+`GET /v1/check-policies/projects/{project_id}` returns the effective policy of
+every gate and, per field, where it came from (`origin`: `group`,
+`organization` or `default`). `floored_group_id` names a group whose looser
+value the floor overrode. `GET .../groups/{group_id}` returns the group's own
+rows and what a project in that group resolves to.
+`GET .../organizations/{organization_id}` returns the organization's rows, its
+floor per gate, its change settings and its `policy_revision`.
+
+## Writing {#write}
+
+```http
+PUT /v1/check-policies/groups/{group_id}/gates/sast
+Content-Type: application/json
+
+{"enforcement_mode": "warn", "justification": "Rolling out SAST to this group"}
+```
+
+A field you leave out is stored as null, so the group stops deciding it and
+inherits it again. `DELETE` removes the row; an optional body carries a
+`justification`.
+
+Group rows are written by administrators of that group, or of a group above
+it while nested groups inherit, and by super admins. Organization rows and
+settings are written by super admins.
+
+A write answers in one of two ways:
+
+| Status | `outcome` | Meaning |
+|---|---|---|
+| 200 | `applied` | The change is in force. `policy_revision` is the organization's new revision. |
+| 202 | `requested` | Nothing changed yet. A [change request](change-requests-api.md) (`change_request_id`) waits for a second person to approve it. |
+
+Both answers carry `classification` (`loosening` or `other`), `loosened` (the
+fields that would resolve weaker, per group, at most 100), `loosened_count`,
+`affected_project_count` and `loosened_project_count`.
+
+## Which writes wait for approval {#approval}
+
+A write loosens when any field of any group of the organization would resolve
+weaker afterwards: a lower blocking severity (`critical` blocks less than
+`high`), a weaker mode (`observe` is weaker than `warn`, which is weaker than
+`block`), or `pending` instead of `failed`. Every group is compared, including
+groups without projects yet, so a project created later does not inherit an
+unapproved loosening. A write to an organization row also loosens when the
+organization's floor itself goes down, for example below the built-in SCA
+default.
+
+The organization setting `policy_change_approval` decides what happens:
+
+| Value | A write that loosens | Any other write |
+|---|---|---|
+| `off` (default during 0.31.x) | applied | applied |
+| `loosening_only` | change request | applied |
+| `all` | change request | change request |
+
+Change requests need `CHANGE_REQUESTS_ENABLED=true`. While that setting is off,
+a write that needs a request answers 409 `change_requests_disabled` and
+changes nothing.
+
+Every applied change, direct or approved, raises the organization's
+`policy_revision` by one. A request records the revision it was worked out
+against, so a direct change that lands before the approval makes the approval
+answer 409 `revision_conflict`. Moving a group under another parent raises the
+revision too, because it changes the chain its projects resolve along.
+
+## Change settings {#settings}
+
+```http
+PUT /v1/check-policies/organizations/{organization_id}/settings
+Content-Type: application/json
+
+{"policy_change_approval": "loosening_only"}
+```
+
+`policy_change_approval` is `off`, `loosening_only` or `all`.
+`gate_policy_floor` (boolean, off by default) is stored for the gate policy
+floor of a later release. Lowering `policy_change_approval` and turning
+`gate_policy_floor` off are loosening changes: under `loosening_only` or `all`
+they become a change request that another super admin decides. The rule uses
+the setting as it is before the write.
+
+## Errors {#errors}
+
+The answers come in this order: whether you can see the group or
+organization, then whether you may write it, then the state.
+
+| Status | `reason` | When |
+|---|---|---|
+| 404 | `not_found` | No such group, organization or project, or you cannot see it. |
+| 403 | `not_group_admin` | You can see the group but do not administer it. |
+| 403 | `not_super_admin` | Only a super admin writes organization rows and settings. |
+| 404 | `not_set` | `DELETE` of a gate that has no row here. |
+| 409 | `already_open` | A change request on the same row (or the settings) is already pending. |
+| 409 | `change_requests_disabled` | The write needs a change request and `CHANGE_REQUESTS_ENABLED` is off. |
+| 422 | | An unknown gate, field or value. |
+| 429 | | Too many changes in a short time (`SECURITY_FINDING_MUTATION_RATE_LIMIT`). |
+| 503 | `busy` | Another policy change holds the organization. Retry after `Retry-After`. |

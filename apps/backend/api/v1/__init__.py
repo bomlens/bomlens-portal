@@ -12,6 +12,7 @@ from .approvals import router as approvals_router
 from .audit import router as audit_router
 from .auth import router as auth_router
 from .change_requests import router as change_requests_router
+from .check_policies import router as check_policies_router
 from .client_errors import router as client_errors_router
 from .compliance import router as compliance_router
 from .component_intake import router as component_intake_router
@@ -62,6 +63,7 @@ __all__ = [
     "audit_router",
     "auth_router",
     "change_requests_router",
+    "check_policies_router",
     "client_errors_router",
     "compliance_router",
     "component_intake_router",

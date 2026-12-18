@@ -54,7 +54,11 @@ from typing import Any
 from fastapi import FastAPI
 from fastapi.openapi.utils import get_openapi
 
-from core.config import change_requests_enabled, services_enabled
+from core.config import (
+    change_requests_enabled,
+    check_policies_write_enabled,
+    services_enabled,
+)
 from core.errors import PROBLEM_CONTENT_TYPE
 
 PROBLEM_SCHEMA_NAME = "ProblemDetail"
@@ -250,9 +254,10 @@ def install_openapi(app: FastAPI) -> None:
         # The cache is keyed on the settings that decide which routes and
         # fields are in the document (``SERVICES_ENABLED``, see
         # ``api.v1.services``; ``CHANGE_REQUESTS_ENABLED``, see
-        # ``api.v1.change_requests`` and :data:`SWITCHED_FIELDS`), so a
-        # document built under one value is not served under the other.
-        key = (services_enabled(), change_requests_enabled())
+        # ``api.v1.change_requests`` and :data:`SWITCHED_FIELDS`;
+        # ``CHECK_POLICIES_WRITE_ENABLED``, see ``api.v1.check_policies``), so
+        # a document built under one value is not served under the other.
+        key = (services_enabled(), change_requests_enabled(), check_policies_write_enabled())
         if app.openapi_schema and getattr(app.state, "openapi_schema_key", None) == key:
             return app.openapi_schema
         schema = get_openapi(

@@ -48,8 +48,11 @@ What this module guarantees, whatever the request is about:
 
 Appliers. :func:`register_target_handler` binds a target kind to the code that
 makes the change (and, for a target that can move between groups, to where it
-is now). This unit registers none; units 4-05a and later register theirs at
-import of their own module.
+is now). Units 4-05a and later register theirs at import of their own module,
+which :func:`load_appliers` imports: ``check_policy`` and ``org_setting``
+(``services.check_policy_service``). Neither target moves: a check policy
+request names the group whose own row it changes (a reparent moves the group
+with its row and id), and an organization setting is organization-wide.
 
 The routes are behind ``CHANGE_REQUESTS_ENABLED`` (``api/v1/change_requests``);
 the writers check the same switch before they open a request, and the expiry
@@ -225,8 +228,24 @@ def unregister_target_handler(kind: str) -> None:
     _HANDLERS.pop(kind, None)
 
 
+def target_handler(kind: str) -> TargetHandler | None:
+    """The handler registered for ``kind``, if any."""
+    return _HANDLERS.get(kind)
+
+
 def registered_target_kinds() -> frozenset[str]:
+    load_appliers()
     return frozenset(_HANDLERS)
+
+
+def load_appliers() -> None:
+    """Import the modules that register the real appliers.
+
+    The routes import them too; this makes a decision taken through this
+    module alone (a test, a script) see the same registry. Units 4-05a
+    (``check_policy``, ``org_setting``) and later add their module here.
+    """
+    import services.check_policy_service  # noqa: F401
 
 
 # ---------------------------------------------------------------------------
@@ -364,11 +383,13 @@ async def _authorize_decider(
     """404 when the caller cannot see the group, 403 when they do not administer it."""
     missing = f"change request {request_id} not found"
     if group_id is None:
-        # Organization-wide: a super admin's decision. The requester sees
-        # their own to withdraw it (``own_organization_wide``); this refuses
-        # them, and anybody else a wider visibility ever lets through.
+        # Organization-wide: a super admin's decision. Anybody else does not
+        # see an organization-wide request (``_visibility``), so a target that
+        # moved there under the lock answers the 404 a move to a group the
+        # caller cannot see answers (unit 4-05a, from the 4-03 review). The
+        # requester sees their own only to withdraw it.
         if not await super_admin_reaches(session, actor, None):
-            raise ChangeRequestForbidden("only a super admin decides an organization-wide request")
+            raise ChangeRequestNotFound(missing)
         return
     from services.security_check_access import effective_project_role
 
@@ -647,6 +668,7 @@ async def decide_request(
         if approval_core.has_expired(locked.expires_at, now):
             raise ChangeRequestExpired("change request has expired")
         if approve:
+            load_appliers()
             handler = _HANDLERS.get(locked.target_kind)
             if handler is None:
                 raise ChangeRequestApplyUnavailable(
@@ -888,9 +910,11 @@ __all__ = [
     "expire_one",
     "get_request",
     "list_requests",
+    "load_appliers",
     "notification_text",
     "notify_sync",
     "register_target_handler",
     "registered_target_kinds",
+    "target_handler",
     "unregister_target_handler",
 ]
