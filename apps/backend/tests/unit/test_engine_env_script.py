@@ -159,4 +159,8 @@ def test_install_and_upgrade_both_call_it_before_the_stack_starts() -> None:
     upgrade = (REPO_ROOT / "scripts" / "upgrade.sh").read_text()
     assert install.index("engine_env_prepare") < install.index("up -d postgres redis backend")
     assert 'engine_env_prepare offline' in install
-    assert upgrade.index("engine_env_prepare") < upgrade.index('"${COMPOSE_ARGS[@]}" up -d')
+    # The whole stack's start. The SCA verdict check of 0.31.0 may start
+    # postgres alone earlier to read the schema revision; postgres uses
+    # nothing the engine needs.
+    assert upgrade.index("engine_env_prepare") < upgrade.index('"${COMPOSE_ARGS[@]}" up -d\n')
+    assert '"${COMPOSE_ARGS[@]}" up -d postgres\n' in upgrade
