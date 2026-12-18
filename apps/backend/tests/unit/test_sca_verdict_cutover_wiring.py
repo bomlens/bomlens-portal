@@ -41,7 +41,7 @@ import pytest
 import yaml
 from celery.schedules import crontab
 
-from core.config import sca_verdict_cutover_enabled
+from core.config import sca_verdict_cutover_enabled, sca_verdict_finalize_after_days
 from models.sync_state import is_valid_skipped_reason
 from services import sca_identity_link
 from services.sca_verdict_consistency import ConsistencyReport
@@ -652,3 +652,33 @@ def test_the_script_refuses_a_negative_budget() -> None:
     with pytest.raises(SystemExit) as exit_info:
         script.main(["--pair-seconds", "-1"])
     assert exit_info.value.code == 2
+
+
+FINALIZE = "SCA_VERDICT_FINALIZE_AFTER_DAYS"
+
+
+def test_the_finalize_wait_reaches_every_workload_with_the_code_default() -> None:
+    """Compose, the env example, Helm values, the configmap and both Helm
+    guides carry the same default as ``sca_verdict_finalize_after_days``
+    (stage 2b-16b), so an operator can change it on either install."""
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.delenv(FINALIZE, raising=False)
+    try:
+        default = sca_verdict_finalize_after_days()
+    finally:
+        monkeypatch.undo()
+    compose = yaml.safe_load((REPO / "docker-compose.yml").read_text())
+    assert compose["x-backend-env"][FINALIZE] == f"${{{FINALIZE}:-{default}}}"
+    assert f"# {FINALIZE}={default}\n" in (REPO / ".env.example").read_text()
+    chart = REPO / "charts" / "trustedoss"
+    values = yaml.safe_load((chart / "values.yaml").read_text())
+    assert values["env"]["scaVerdictFinalizeAfterDays"] == default
+    configmap = (chart / "templates" / "configmap-env.yaml").read_text()
+    assert f"{FINALIZE}: {{{{ .Values.env.scaVerdictFinalizeAfterDays | quote }}}}" in configmap
+    row = f"| `env.scaVerdictFinalizeAfterDays` | `{default}` |"
+    for page in (
+        chart / "README.md",
+        REPO / "docs-site" / "docs" / "installation" / "helm.md",
+        KO_ROOT / "installation" / "helm.md",
+    ):
+        assert row in page.read_text(), page

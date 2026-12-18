@@ -608,6 +608,9 @@ x-backend-env: &backend-env
   # 2b-13; it moves nothing until an operator's full --dry-run arms it. `-`
   # as above: an empty value reaches the backend, which reads it as off.
   SCA_VERDICT_CUTOVER_ENABLED: ${SCA_VERDICT_CUTOVER_ENABLED-true}
+  # Days a pair the cutover leaves in one state waits before the armed beat
+  # finalizes it (stage 2b-16b); 0 leaves it to the script's --finalize.
+  SCA_VERDICT_FINALIZE_AFTER_DAYS: ${SCA_VERDICT_FINALIZE_AFTER_DAYS:-30}
   SECURITY_FINDING_RESOLVED_RETENTION_DAYS: ${SECURITY_FINDING_RESOLVED_RETENTION_DAYS:-730}
   SECURITY_FINDING_EXCEPTION_MAX_DAYS: ${SECURITY_FINDING_EXCEPTION_MAX_DAYS:-180}
   # Remediation window per security check and severity (unit 2a-12). Empty

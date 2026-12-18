@@ -43,6 +43,7 @@ data:
   # The cutover beat of the SCA verdict (stage 2b-12). The beat pod runs it;
   # backend and workers read it too, so every workload agrees.
   SCA_VERDICT_CUTOVER_ENABLED: {{ .Values.env.scaVerdictCutover | quote }}
+  SCA_VERDICT_FINALIZE_AFTER_DAYS: {{ .Values.env.scaVerdictFinalizeAfterDays | quote }}
 
   # B3: AUTO_MIGRATE=false on every workload — the Helm migration Job (a
   # pre-install/pre-upgrade hook) is the SOLE migrator. The advisory lock in
