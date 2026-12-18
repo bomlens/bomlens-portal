@@ -203,11 +203,60 @@ def compute_priority(inputs: PriorityInputs) -> PriorityResult:
     )
 
 
+#: The service attributes the model reads, with the values each may take.
+SERVICE_CONTEXT_VALUES: dict[str, tuple[str, ...]] = {
+    "exposure": PRIORITY_EXPOSURE_VALUES,
+    "environment": PRIORITY_ENVIRONMENT_VALUES,
+}
+
+
+def service_change_lowers_priority(attribute: str, old: str, new: str) -> bool:
+    """Whether changing one service attribute from *old* to *new* lowers a tier.
+
+    The definition of "lowering" for the history of a service (D3-9): the
+    change lowers priority when there is a finding, of any gate and severity
+    and under any value of the other attribute, whose tier under *new* is
+    below its tier under *old*. It is read off :func:`compute_priority`, not
+    written out, so it follows the rules when they change. Under model p1 an
+    unknown value raises like an exposed one, so ``internet`` to ``unknown``
+    is not lowering, while ``internet`` or ``unknown`` to ``internal`` (and
+    ``production`` or ``unknown`` to ``non_production``) is.
+    """
+    values = SERVICE_CONTEXT_VALUES[attribute]
+    if old not in values or new not in values:
+        raise ValueError(f"unknown {attribute} value {old!r} or {new!r}")
+    if old == new:
+        return False
+    [other] = [name for name in SERVICE_CONTEXT_VALUES if name != attribute]
+    for check_type in CHECK_TYPE_VALUES:
+        for severity in PRIORITY_SEVERITY_ORDER:
+            for other_value in SERVICE_CONTEXT_VALUES[other]:
+                before = compute_priority(
+                    PriorityInputs(
+                        check_type=check_type,
+                        severity=severity,
+                        **{attribute: old, other: other_value},  # type: ignore[arg-type]
+                    )
+                )
+                after = compute_priority(
+                    PriorityInputs(
+                        check_type=check_type,
+                        severity=severity,
+                        **{attribute: new, other: other_value},  # type: ignore[arg-type]
+                    )
+                )
+                if PRIORITY_TIER_VALUES.index(after.tier) > PRIORITY_TIER_VALUES.index(before.tier):
+                    return True
+    return False
+
+
 __all__ = [
     "EPSS_GROUP_AT_OR_ABOVE_THRESHOLD",
     "EPSS_GROUP_BELOW_THRESHOLD",
     "EPSS_GROUP_MISSING",
+    "SERVICE_CONTEXT_VALUES",
     "PriorityInputs",
     "PriorityResult",
     "compute_priority",
+    "service_change_lowers_priority",
 ]

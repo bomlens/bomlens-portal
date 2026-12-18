@@ -110,6 +110,39 @@ class Service(Base):
         Index("ix_services_organization_name", "organization_id", "name"),
     )
 
+    def audit_update_extras(self, previous: dict[str, object]) -> dict[str, object]:
+        """Extra keys for this row's update audit diff (D3-9, read by
+        :func:`core.audit._augment_declared_changes`).
+
+        For a changed ``exposure`` or ``environment``: the prior value
+        (``previous_exposure``), whether the change lowers priority
+        (``exposure_lowered``, by
+        :func:`services.finding_priority.service_change_lowers_priority`),
+        and ``lowered`` when either did. The history endpoint and the stage 4
+        change requests (``service_attribute``) read these. A prior value the
+        session never loaded counts as lowering, so an unknown step is
+        flagged rather than hidden.
+        """
+        # Imported here: the model layer does not depend on services at import.
+        from services.finding_priority import service_change_lowers_priority
+
+        extras: dict[str, object] = {}
+        lowered = False
+        for attribute in ("exposure", "environment"):
+            if attribute not in previous:
+                continue
+            old = previous[attribute]
+            new = getattr(self, attribute)
+            attribute_lowered = old is None or service_change_lowers_priority(
+                attribute, str(old), str(new)
+            )
+            extras[f"previous_{attribute}"] = old
+            extras[f"{attribute}_lowered"] = attribute_lowered
+            lowered = lowered or attribute_lowered
+        if extras:
+            extras["lowered"] = lowered
+        return extras
+
 
 class ServiceProject(Base):
     """A project bundled into a service."""

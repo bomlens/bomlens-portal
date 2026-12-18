@@ -488,6 +488,30 @@ def _augment_status_transition(instance: object, diff: dict[str, Any]) -> dict[s
     return out
 
 
+def _augment_declared_changes(instance: object, diff: dict[str, Any]) -> dict[str, Any]:
+    """Let a model add its own keys to an update diff (``audit_update_extras``).
+
+    A model that defines ``audit_update_extras(previous)`` receives the prior
+    value of each changed column and returns extra keys for the diff, such as
+    whether a change lowered something (``models.service.Service``, D3-9).
+    Additive like :func:`_augment_status_transition`: a key the hook returns
+    never replaces a column key. A prior value the session never loaded is
+    passed as None.
+    """
+    hook = getattr(instance, "audit_update_extras", None)
+    if hook is None:
+        return diff
+    state: InstanceState[Any] = inspect(instance)  # type: ignore[assignment]
+    previous: dict[str, Any] = {}
+    for key in diff:
+        if key not in state.mapper.column_attrs:
+            continue
+        history = state.attrs[key].history
+        previous[key] = history.deleted[0] if history.deleted else None
+    extras = hook(previous)
+    return {**extras, **diff}
+
+
 def _serialize_value(value: Any) -> Any:
     """Make a value JSON-safe for the JSONB diff column."""
     if isinstance(value, uuid.UUID):
@@ -526,6 +550,7 @@ def _build_audit_row(*, op: str, instance: object, ctx: dict[str, Any]) -> dict[
     if op == "update":
         diff = {**_composite_key(instance), **_changed_columns(instance)}
         diff = _augment_status_transition(instance, diff)
+        diff = _augment_declared_changes(instance, diff)
         # M-5: a soft delete (archived_at NULL→ts) is semantically a delete;
         # record it as ``archive`` (and the reverse as ``unarchive``) so the
         # "who deleted this project" audit query has a row to find.
