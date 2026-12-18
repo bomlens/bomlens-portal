@@ -51,11 +51,13 @@ from __future__ import annotations
 
 import os
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
 from sqlalchemy import String, cast, delete, func, or_, select, update
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from core.db import sync_session_scope
@@ -68,7 +70,7 @@ from models import (
     ScanComponent,
     VulnerabilityFinding,
 )
-from services.finding_priority_store import request_recompute
+from services.finding_priority_store import is_deadlock, request_recompute
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.scan_retention")
@@ -333,14 +335,16 @@ def scan_retention_task() -> dict[str, Any]:
     reclaimed_superseded = 0
     reclaimed_aged = 0
     try:
-        with sync_session_scope() as session:
-            reclaimed_superseded = _reclaim_superseded(
-                session, now=now, grace_days=grace_days
-            )
-        with sync_session_scope() as session:
-            reclaimed_aged = _reclaim_aged(
+        reclaimed_superseded = _retry_once_on_deadlock(
+            "superseded",
+            lambda session: _reclaim_superseded(session, now=now, grace_days=grace_days),
+        )
+        reclaimed_aged = _retry_once_on_deadlock(
+            "aged",
+            lambda session: _reclaim_aged(
                 session, now=now, keep_last=keep_last, max_age_days=max_age_days
-            )
+            ),
+        )
     finally:
         structlog.contextvars.unbind_contextvars("task_name")
 
@@ -353,6 +357,28 @@ def scan_retention_task() -> dict[str, Any]:
         "reclaimed_superseded": reclaimed_superseded,
         "reclaimed_aged": reclaimed_aged,
     }
+
+
+def _retry_once_on_deadlock(step: str, work: Callable[[Session], int]) -> int:
+    """Run one reclaim step in its own session; on a deadlock, once more.
+
+    Stage 3-06: deleting a scan sets ``portal_last_seen_scan_id`` to NULL on
+    the finding rows it was the last portal scan of (ON DELETE SET NULL),
+    without the pair's judgment lock. A writer that holds that lock and
+    those rows (a portal save, a priority recompute) can meet it in the
+    other order, and PostgreSQL fails one of the two. The step is
+    idempotent (it re-reads what is still to reclaim), so a second try is
+    safe; a second deadlock propagates.
+    """
+    try:
+        with sync_session_scope() as session:
+            return work(session)
+    except DBAPIError as exc:
+        if not is_deadlock(exc):
+            raise
+        log.warning("scan_retention_deadlock_retry", step=step)
+    with sync_session_scope() as session:
+        return work(session)
 
 
 def _reclaim_superseded(session: Session, *, now: datetime, grace_days: int) -> int:
