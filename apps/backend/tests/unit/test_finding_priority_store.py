@@ -19,8 +19,10 @@ import importlib.util
 import itertools
 from pathlib import Path
 from types import ModuleType
+from typing import cast
 
 import pytest
+from sqlalchemy import CheckConstraint, Table
 
 from models import SecurityFinding
 from models.security_finding_vocab import (
@@ -146,11 +148,13 @@ def test_the_frozen_vocabularies_are_the_models() -> None:
 
 def test_the_migration_checks_are_the_models() -> None:
     m = _migration()
-    table = SecurityFinding.__table__
+    table = cast(Table, SecurityFinding.__table__)
     model_checks = {
         c.name: str(c.sqltext)
         for c in table.constraints
-        if c.name and str(c.name).startswith("ck_security_findings_priority")
+        if isinstance(c, CheckConstraint)
+        and c.name
+        and str(c.name).startswith("ck_security_findings_priority")
     }
     assert set(model_checks) == set(m.CHECKS)
     for name, condition in m.CHECKS.items():
@@ -161,7 +165,7 @@ def test_the_index_predicate_is_the_models() -> None:
     m = _migration()
     [index] = [
         i
-        for i in SecurityFinding.__table__.indexes
+        for i in cast(Table, SecurityFinding.__table__).indexes
         if i.name == "ix_security_findings_open_priority"
     ]
     assert [c.name for c in index.columns] == ["project_id", "priority_key", "first_seen_at", "id"]
