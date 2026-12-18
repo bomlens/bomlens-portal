@@ -81,7 +81,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.audit import bind_audit_team
 from core.authz import can_access_group, super_admin_reaches
-from core.config import change_requests_enabled
+from core.config import (
+    change_requests_enabled,
+    check_policies_write_enabled,
+    group_cascade_enabled,
+)
 from core.security import CurrentUser
 from models import Organization, Project, SecurityCheckPolicy, Team
 from models.auth import POLICY_CHANGE_APPROVAL_VALUES
@@ -227,6 +231,10 @@ class FieldLoosening:
     field: str
     before: object
     after: object
+    #: True when the effective value does not change today (a floor or the
+    #: built-in default hides it) but the group's own value loosens, so a later
+    #: change of the floor would bring it into force unapproved.
+    hidden: bool = False
 
 
 @dataclass(frozen=True)
@@ -238,6 +246,9 @@ class Judgment:
     loosened_count: int = 0
     affected_project_count: int = 0
     loosened_project_count: int = 0
+    #: Groups whose effective value, or whose own (unfloored) group value,
+    #: changes in any field. Writing and deciding need authority over each.
+    changed_groups: tuple[uuid.UUID, ...] = ()
 
     @property
     def is_loosening(self) -> bool:
@@ -251,6 +262,7 @@ class Judgment:
                     "field": item.field,
                     "before": item.before,
                     "after": item.after,
+                    "hidden": item.hidden,
                 }
                 for item in self.loosened
             ],
@@ -283,6 +295,7 @@ def judge(
     ``target_group_id``, or always for an organization write.
     """
     loosened: list[FieldLoosening] = []
+    changed: list[uuid.UUID] = []
     affected_projects = 0
     loosened_projects = 0
     org_before, org_after = before.get(None), after.get(None)
@@ -296,11 +309,22 @@ def judge(
         old = fold_check_policy(check_type, chain, groups_before, org_before)
         new = fold_check_policy(check_type, chain, groups_after, org_after)
         group_loosened = False
+        group_changed = False
         for name in CHECK_POLICY_FIELDS:
             was, now = getattr(old, name), getattr(new, name)
+            own_was = _group_value(chain, groups_before, name)
+            own_now = _group_value(chain, groups_after, name)
+            if was != now or own_was != own_now:
+                group_changed = True
             if loosens(name, was, now):
                 group_loosened = True
                 loosened.append(FieldLoosening(group_id, name, was, now))
+            elif _own_value_loosens(name, own_was, own_now):
+                # Hidden today by the floor; still a loosening (see FieldLoosening).
+                group_loosened = True
+                loosened.append(FieldLoosening(group_id, name, own_was, own_now, hidden=True))
+        if group_changed:
+            changed.append(group_id)
         if group_loosened:
             loosened_projects += projects
     if target_group_id is None:
@@ -316,7 +340,31 @@ def judge(
         loosened_count=len(loosened),
         affected_project_count=affected_projects,
         loosened_project_count=loosened_projects,
+        changed_groups=tuple(changed),
     )
+
+
+def _group_value(
+    chain: Sequence[uuid.UUID], rows: Mapping[uuid.UUID, RowValues], name: str
+) -> object:
+    """The nearest group value along ``chain``, without the floor; None when
+    no group decides the field."""
+    for group_id in chain:
+        row = rows.get(group_id)
+        value = getattr(row, name) if row is not None else None
+        if value is not None:
+            return value
+    return None
+
+
+def _own_value_loosens(name: str, before: object, after: object) -> bool:
+    """``loosens`` on group values, where None (no group decides it) is the
+    loosest: the floor it falls back to can itself be lowered later."""
+    if before is None:
+        return False
+    if after is None:
+        return True
+    return loosens(name, before, after)
 
 
 def _group_rows(rows: Mapping[uuid.UUID | None, RowValues]) -> dict[uuid.UUID, RowValues]:
@@ -447,6 +495,71 @@ async def _see_organization(
 async def _authorize_super_admin(session: AsyncSession, actor: CurrentUser) -> None:
     if not await super_admin_reaches(session, actor, None):
         raise CheckPolicyNotSuperAdmin("only a super admin writes organization policy")
+
+
+async def _administers(session: AsyncSession, actor: CurrentUser, group_id: uuid.UUID) -> bool:
+    """Whether ``actor`` administers ``group_id`` now: the nearest membership
+    on its path, read from the database, or a super admin's reach."""
+    from services.group_role import is_group_admin
+    from services.security_check_access import effective_project_role
+
+    role = await effective_project_role(session, actor, group_id)
+    return role is not None and is_group_admin(actor, group_id, role=role)
+
+
+async def _administers_every(
+    session: AsyncSession, actor: CurrentUser, group_ids: Sequence[uuid.UUID]
+) -> bool:
+    """Whether ``actor`` administers every group in ``group_ids``. A parent's
+    administrator who is a direct viewer of a child does not administer the
+    child (nearest membership first), so a parent write that changes the
+    child is not theirs alone to make."""
+    for group_id in group_ids:
+        if not await _administers(session, actor, group_id):
+            return False
+    return True
+
+
+async def _reauthorize_under_lock(
+    session: AsyncSession,
+    actor: CurrentUser,
+    *,
+    organization_id: uuid.UUID,
+    group_id: uuid.UUID | None,
+) -> CurrentUser:
+    """Visibility and authority again, read under the organization's lock: a
+    group moved, a membership revoked or a super admin demoted while the
+    write waited is answered as it is now (404 hidden, 403 not an
+    administrator). Returns the principal as the database has it now, for
+    the checks that follow under the same lock."""
+    missing = CheckPolicyNotFound(
+        f"group {group_id} not found"
+        if group_id is not None
+        else f"organization {organization_id} not found"
+    )
+    fresh = await crs.principal_of(session, actor.id)
+    if fresh is None:
+        raise missing
+    if group_id is None:
+        await _see_organization(session, fresh, organization_id)
+        await _authorize_super_admin(session, fresh)
+        return fresh
+    from services.security_check_access import effective_project_role
+
+    still_here = (
+        await session.execute(
+            select(Team.organization_id).where(
+                Team.id == group_id, Team.organization_id == organization_id
+            )
+        )
+    ).scalar_one_or_none()
+    if still_here is None:
+        raise missing
+    if await effective_project_role(session, fresh, group_id) is None:
+        raise missing
+    if not await _administers(session, fresh, group_id):
+        raise CheckPolicyForbidden("only an administrator of the group writes its check policy")
+    return fresh
 
 
 # ---------------------------------------------------------------------------
@@ -628,6 +741,9 @@ async def _write_policy(
         bind_audit_team(group_id)
     try:
         organization = await _lock_organization(session, organization_id)
+        fresh = await _reauthorize_under_lock(
+            session, actor, organization_id=organization_id, group_id=group_id
+        )
         revision = organization.policy_revision
         judgment, previous = await judge_write(
             session,
@@ -638,6 +754,11 @@ async def _write_policy(
         )
         if values is None and previous is None:
             raise CheckPolicyNotSet(f"no {check_type} policy is set here")
+        if not await _administers_every(session, fresh, judgment.changed_groups):
+            raise CheckPolicyForbidden(
+                "this change reaches groups you do not administer; an administrator "
+                "of every group it changes writes it"
+            )
         if _needs_request(organization.policy_change_approval, judgment.is_loosening):
             _refuse_unless_requests_enabled()
             payload = {
@@ -646,6 +767,9 @@ async def _write_policy(
                 "operation": "delete" if values is None else "upsert",
                 "values": values.as_dict() if values is not None else None,
                 "previous": previous.as_dict() if previous is not None else None,
+                # What the judgment depended on besides the rows; an approval
+                # under different settings is refused (see _refuse_if_judged_otherwise).
+                "judged_with": _judged_with(),
                 **judgment.payload(),
             }
             # Commits; the organization's lock is held until then, so the
@@ -739,6 +863,9 @@ async def write_settings(
     clean = validate_settings(changes)
     try:
         organization = await _lock_organization(session, organization_id)
+        await _reauthorize_under_lock(
+            session, actor, organization_id=organization_id, group_id=None
+        )
         revision = organization.policy_revision
         before = _settings_of(organization)
         diff = {
@@ -819,6 +946,30 @@ def _unappliable(message: str) -> crs.ChangeRequestApplyUnavailable:
     return crs.ChangeRequestApplyUnavailable(message)
 
 
+def _refuse_unless_writes_enabled() -> None:
+    """With the API switched off no policy write happens, an approved one
+    included: the approval is refused (409) and the request stays pending."""
+    if not check_policies_write_enabled():
+        raise _unappliable(
+            "check policy writes are switched off (CHECK_POLICIES_WRITE_ENABLED); "
+            "the request stays pending"
+        )
+
+
+def _judged_with() -> dict[str, Any]:
+    """The settings, besides the stored rows, a loosening judgment depends on."""
+    return {"group_cascade_enabled": group_cascade_enabled()}
+
+
+def _refuse_if_judged_otherwise(payload: Mapping[str, Any]) -> None:
+    """A request reviewed with the cascade off never reached the children; it
+    must not apply to them with the cascade on (nor the other way round)."""
+    if payload.get("judged_with") != _judged_with():
+        raise crs.ChangeRequestApplyUnavailable(
+            "the group cascade setting changed after this request was made; ask again"
+        )
+
+
 async def _recheck_revision(session: AsyncSession, request: ChangeRequest) -> None:
     """The decision path compared the revision under the organization's lock;
     compare again here, on the same locked row, so this applier never writes
@@ -836,11 +987,15 @@ async def _recheck_revision(session: AsyncSession, request: ChangeRequest) -> No
         )
 
 
-async def apply_check_policy_request(
-    session: AsyncSession, actor: CurrentUser, request: ChangeRequest
-) -> None:
-    """Make the row write a ``check_policy`` request asked for."""
-    await _recheck_revision(session, request)
+@dataclass(frozen=True)
+class _RowChange:
+    group_id: uuid.UUID | None
+    check_type: str
+    values: RowValues | None
+
+
+def _row_change(request: ChangeRequest) -> _RowChange:
+    """What a ``check_policy`` request writes, or 409 when it does not say."""
     payload = request.payload if isinstance(request.payload, dict) else {}
     check_type = request.target_key
     if check_type not in CHECK_TYPE_VALUES or payload.get("check_type") != check_type:
@@ -866,12 +1021,51 @@ async def apply_check_policy_request(
             raise _unappliable(str(exc)) from exc
     else:
         raise _unappliable("the request does not say what to write")
+    return _RowChange(group_id, check_type, values)
+
+
+async def check_policy_authority(
+    session: AsyncSession, principal: CurrentUser, request: ChangeRequest
+) -> bool:
+    """Whether ``principal`` may make the change a ``check_policy`` request
+    asks for: a super admin for the organization's row; for a group's row an
+    administrator of that group and of every group whose value it changes,
+    judged on the rows as they are now."""
+    change = _row_change(request)
+    if change.group_id is None:
+        return await super_admin_reaches(session, principal, None)
+    judgment, _previous = await judge_write(
+        session,
+        organization_id=request.organization_id,
+        group_id=change.group_id,
+        check_type=change.check_type,
+        values=change.values,
+    )
+    return await _administers_every(session, principal, (change.group_id, *judgment.changed_groups))
+
+
+async def org_setting_authority(
+    session: AsyncSession, principal: CurrentUser, request: ChangeRequest
+) -> bool:
+    """Organization settings are a super admin's."""
+    return await super_admin_reaches(session, principal, None)
+
+
+async def apply_check_policy_request(
+    session: AsyncSession, actor: CurrentUser, request: ChangeRequest
+) -> None:
+    """Make the row write a ``check_policy`` request asked for."""
+    _refuse_unless_writes_enabled()
+    await _recheck_revision(session, request)
+    payload = request.payload if isinstance(request.payload, dict) else {}
+    change = _row_change(request)
+    _refuse_if_judged_otherwise(payload)
     await _write_row(
         session,
         organization_id=request.organization_id,
-        group_id=group_id,
-        check_type=check_type,
-        values=values,
+        group_id=change.group_id,
+        check_type=change.check_type,
+        values=change.values,
         created_by_user_id=request.requested_by_user_id,
     )
 
@@ -880,6 +1074,7 @@ async def apply_org_setting_request(
     session: AsyncSession, actor: CurrentUser, request: ChangeRequest
 ) -> None:
     """Set the organization settings an ``org_setting`` request asked for."""
+    _refuse_unless_writes_enabled()
     await _recheck_revision(session, request)
     payload = request.payload if isinstance(request.payload, dict) else {}
     changes = payload.get("changes")
@@ -906,8 +1101,14 @@ async def apply_org_setting_request(
     await session.flush()
 
 
-crs.register_target_handler("check_policy", crs.TargetHandler(apply=apply_check_policy_request))
-crs.register_target_handler("org_setting", crs.TargetHandler(apply=apply_org_setting_request))
+crs.register_target_handler(
+    "check_policy",
+    crs.TargetHandler(apply=apply_check_policy_request, authority=check_policy_authority),
+)
+crs.register_target_handler(
+    "org_setting",
+    crs.TargetHandler(apply=apply_org_setting_request, authority=org_setting_authority),
+)
 
 
 # ---------------------------------------------------------------------------

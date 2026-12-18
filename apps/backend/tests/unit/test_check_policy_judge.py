@@ -147,3 +147,49 @@ def test_values_outside_the_domain_are_refused() -> None:
     with pytest.raises(CheckPolicyInvalid):
         validate_values({"severity": "high"})
     assert validate_values({"block_severity": "info"}) == RowValues(block_severity="info")
+
+
+def test_a_group_value_the_default_hides_still_loosens() -> None:
+    """SCA blocks by default: a group's own block going to observe, or away,
+    resolves the same today, but a lowered floor would let it through."""
+    before = {CHILD: RowValues(enforcement_mode="block")}
+    for after in ({CHILD: RowValues(enforcement_mode="observe")}, {}):
+        judgment = _judge(before, after, CHILD, "sca")
+        assert judgment.classification == "loosening"
+        assert {(i.group_id, i.field, i.before, i.hidden) for i in judgment.loosened} == {
+            (group, "enforcement_mode", "block", True) for group in (CHILD, GRAND, EMPTY)
+        }
+        assert judgment.loosened_project_count == 2
+
+
+def test_a_hidden_value_that_tightens_does_not_loosen() -> None:
+    judgment = _judge(
+        {CHILD: RowValues(enforcement_mode="observe")},
+        {CHILD: RowValues(enforcement_mode="warn")},
+        CHILD,
+        "sca",
+    )
+    assert judgment.classification == "other"
+
+
+def test_the_changed_groups_are_those_whose_value_moves() -> None:
+    """A nearer row shields the grandchild: its value does not move, so the
+    write needs no authority there. A floored value still moves the group
+    value of every group under it."""
+    shielded = _judge(
+        {CHILD: RowValues(enforcement_mode="block"), GRAND: RowValues(enforcement_mode="block")},
+        {CHILD: RowValues(enforcement_mode="warn"), GRAND: RowValues(enforcement_mode="block")},
+        CHILD,
+    )
+    assert set(shielded.changed_groups) == {CHILD, EMPTY}
+    floored = _judge({}, {CHILD: RowValues(enforcement_mode="observe")}, CHILD, "sca")
+    assert floored.classification == "other"
+    assert set(floored.changed_groups) == {CHILD, GRAND, EMPTY}
+    unchanged = _judge(
+        {CHILD: RowValues(enforcement_mode="block")},
+        {CHILD: RowValues(enforcement_mode="block")},
+        CHILD,
+    )
+    assert unchanged.changed_groups == ()
+    organization = _judge({}, {None: RowValues(block_severity="low")}, None)
+    assert set(organization.changed_groups) == {ROOT, CHILD, GRAND, EMPTY, SIBLING}

@@ -368,6 +368,8 @@ UI에서 *마지막* 관리자를 재활성화하면 부트스트랩 역설이 �
 <!-- docs-uat: id=groups-move-cross-org-422 kind=manual tier=manual -->
 다른 조직에 속한 그룹 밑으로 이동하면 `422`(`Cross-Organization Move Not Allowed`, 확장 필드 `cross_organization_move: true`)가 반환됩니다. 일반적인 배포에는 조직이 정확히 하나뿐이므로 대상 그룹이 속할 다른 조직 자체가 없습니다. 이 검사는 일반적인 관리 작업으로는 걸릴 일이 없는 구조적 안전장치입니다.
 
+이동은 하위 트리가 따르는 정책을 바꾸므로, 같은 조직에서 검사 정책 변경이나 변경 요청 결정이 기록되는 동안에는 기다립니다. 10초를 넘게 기다리면 `503`(`Group Hierarchy Busy`)을 반환하고 아무것도 옮기지 않습니다. 다시 시도하십시오.
+
 ### 하위 그룹 만들기
 
 1. **/admin/teams** → 부모 그룹 열기 → **하위 그룹 추가**.
@@ -402,7 +404,7 @@ UI에서 *마지막* 관리자를 재활성화하면 부트스트랩 역설이 �
 :::
 
 :::caution 게이트별 검사 정책은 이 설정을 따릅니다
-게이트별 [검사 정책](../reference/check-policies-api.md)은 예외입니다. `GROUP_CASCADE_ENABLED`가 꺼져 있는 동안 그룹의 검사 정책 행은 그 그룹에만 적용되고, 행을 바꿀 때의 판정과 승인도 그 그룹만 보고 이루어집니다. 설정을 켜면 이런 행이 모두 하위 그룹에도 적용되며, 꺼져 있을 때 승인된 행도 새 승인 없이 하위 그룹으로 퍼집니다. 켜기 전에 하위 그룹의 적용 정책(`GET /v1/check-policies/groups/{group_id}` 또는 `GET /v1/check-policies/projects/{project_id}`)을 읽고, 퍼지게 될 그룹 행을 검토하십시오.
+게이트별 [검사 정책](../reference/check-policies-api.md)은 예외입니다. `GROUP_CASCADE_ENABLED`가 꺼져 있는 동안 그룹의 검사 정책 행은 그 그룹에만 적용되고, 행을 바꿀 때의 판정과 승인도 그 그룹만 보고 이루어집니다. 설정을 켜면 이런 행이 모두 하위 그룹에도 적용되며, 꺼져 있을 때 승인된 행도 새 승인 없이 하위 그룹으로 퍼집니다. 켜기 전에 하위 그룹의 적용 정책(`GET /v1/check-policies/groups/{group_id}` 또는 `GET /v1/check-policies/projects/{project_id}`)을 읽고, 퍼지게 될 그룹 행을 검토하십시오. 설정이 반대였을 때 계산된 변경 요청은 설정을 바꾼 뒤 적용되지 않습니다. 승인은 409 `apply_unavailable`로 응답하므로 요청자가 다시 요청해야 합니다.
 :::
 
 ### /groups 화면의 위치

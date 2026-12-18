@@ -171,6 +171,7 @@ def _write_out(result: WriteResult) -> Response:
                 field=item.field,
                 before=item.before,  # type: ignore[arg-type]
                 after=item.after,  # type: ignore[arg-type]
+                hidden=item.hidden,
             )
             for item in judgment.loosened
         ],

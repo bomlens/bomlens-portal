@@ -70,7 +70,17 @@ inherits it again. `DELETE` removes the row; an optional body carries a
 
 Group rows are written by administrators of that group, or of a group above
 it while nested groups inherit, and by super admins. Organization rows and
-settings are written by super admins.
+settings are written by super admins. A row on a group reaches its subgroups,
+so a write that changes the value of other groups also needs administration
+of each of them: an administrator of a parent who is a direct viewer of a
+subgroup (the nearest membership decides the role) gets 403
+`not_group_admin` for a parent write that changes that subgroup, whether it
+would apply at once or open a change request.
+
+Visibility and authority are checked again once the write holds the
+organization's lock. A group moved, or a membership removed, while the write
+waited is answered as it is now: 404 for a group you no longer see, 403 for
+one you no longer administer, and nothing is written or requested.
 
 A write answers in one of two ways:
 
@@ -94,6 +104,12 @@ unapproved loosening. A write to an organization row also loosens when the
 organization's floor itself goes down, for example below the built-in SCA
 default.
 
+A group's own value counts even when it does not decide the result today. A
+group value that goes weaker, or is removed, is a loosening although the
+organization floor or the built-in default keeps the effective value where it
+is (its entry in `loosened` has `hidden: true`): a later lower floor would
+otherwise bring the weaker value into force without anybody approving it.
+
 The organization setting `policy_change_approval` decides what happens:
 
 | Value | A write that loosens | Any other write |
@@ -111,6 +127,17 @@ Every applied change, direct or approved, raises the organization's
 against, so a direct change that lands before the approval makes the approval
 answer 409 `revision_conflict`. Moving a group under another parent raises the
 revision too, because it changes the chain its projects resolve along.
+
+A request also records whether nested groups inherited
+(`GROUP_CASCADE_ENABLED`) when it was worked out. If the setting is different
+when the request is approved, the approval answers 409 `apply_unavailable`
+and the request stays pending, so a change reviewed for one group never
+applies to subgroups nobody reviewed. Cancel it and ask again.
+
+While `CHECK_POLICIES_WRITE_ENABLED` is off, approving a pending check policy
+or settings request answers 409 `apply_unavailable`, nothing changes, and the
+request stays pending. Once the setting is on again it can be approved, or
+the requester cancels it, or it expires.
 
 ## Change settings {#settings}
 
@@ -136,7 +163,7 @@ organization, then whether you may write it, then the state.
 | Status | `reason` | When |
 |---|---|---|
 | 404 | `not_found` | No such group, organization or project, or you cannot see it. |
-| 403 | `not_group_admin` | You can see the group but do not administer it. |
+| 403 | `not_group_admin` | You can see the group but do not administer it, or the write changes another group you do not administer. |
 | 403 | `not_super_admin` | Only a super admin writes organization rows and settings. |
 | 404 | `not_set` | `DELETE` of a gate that has no row here. |
 | 409 | `already_open` | A change request on the same row (or the settings) is already pending. |

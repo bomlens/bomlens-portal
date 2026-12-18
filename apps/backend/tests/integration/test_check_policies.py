@@ -34,7 +34,7 @@ from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text, update
 
 from core.security import create_access_token
 from models import AuditLog, Organization, User
@@ -497,7 +497,13 @@ async def test_an_organization_row_below_the_built_in_default_is_a_loosening(
     assert response.status_code == 202, response.text
     body = response.json()
     assert body["loosened"] == [
-        {"group_id": None, "field": "enforcement_mode", "before": "block", "after": "observe"}
+        {
+            "group_id": None,
+            "field": "enforcement_mode",
+            "before": "block",
+            "after": "observe",
+            "hidden": False,
+        }
     ]
     assert await _row(client, bare.id, None, "sca") is None
     own = await _decide(client, world.super_admin, body["change_request_id"])
@@ -621,6 +627,7 @@ async def test_lowering_the_approval_setting_waits_for_another_super_admin(
             "field": "policy_change_approval",
             "before": "loosening_only",
             "after": "off",
+            "hidden": False,
         }
     ]
     async with _factory(client)() as session:
@@ -912,3 +919,445 @@ async def test_a_write_and_a_decision_on_one_target_do_not_deadlock(
     assert written.json()["reason"] == "already_open"
     assert decided.status_code == 200, decided.text
     assert (await _row(client, world.org.id, world.child, "sast"))["enforcement_mode"] == "observe"
+
+
+# ---------------------------------------------------------------------------
+# Authority over every group a change reaches (PR #840 review)
+# ---------------------------------------------------------------------------
+
+
+async def _parent_admins_who_view_the_child(client: AsyncClient, world: PolicyWorld) -> list[User]:
+    """Two administrators of the root who are direct viewers of the child: the
+    nearest membership answers, so they administer the root and the sibling
+    but only view the child and its subtree."""
+    from tests._helpers import make_membership, make_user
+
+    people = []
+    async with _factory(client)() as session:
+        for _ in range(2):
+            user = await make_user(session)
+            await make_membership(session, user=user, team=world.root, role="group_admin")
+            await make_membership(session, user=user, team=world.child, role="viewer")
+            people.append(user)
+    return people
+
+
+@pytest.mark.parametrize("path", ["direct", "request", "decision"])
+async def test_a_parent_administrator_who_views_a_child_cannot_change_the_child_through_the_parent(
+    client: AsyncClient, enabled: None, path: str
+) -> None:
+    """A root row reaches the child; writing it, asking for it, or approving
+    it needs administration of every group whose value changes."""
+    world = await _world(client, mode="off" if path == "direct" else "loosening_only")
+    await _put_row(client, world, world.root, "sast", enforcement_mode="block")
+    first, second = await _parent_admins_who_view_the_child(client, world)
+    before = await _revision(client, world.org.id)
+    if path == "decision":
+        requested = await client.put(
+            _group_path(world.root, "sast"),
+            json={"enforcement_mode": "observe"},
+            headers=_bearer(world.root_admin),
+        )
+        assert requested.status_code == 202, requested.text
+        request_id = requested.json()["change_request_id"]
+        refused = await _decide(client, first, request_id)
+        assert refused.status_code == 403, refused.text
+        assert refused.json()["reason"] == "not_group_admin"
+        async with _factory(client)() as session:
+            request = await session.get(ChangeRequest, uuid.UUID(request_id))
+            assert request is not None and request.state == "pending"
+        # An administrator of every group it reaches approves it.
+        assert (await _decide(client, world.super_admin, request_id)).status_code == 200
+        return
+    refused = await client.put(
+        _group_path(world.root, "sast"),
+        json={"enforcement_mode": "observe"},
+        headers=_bearer(first),
+    )
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["reason"] == "not_group_admin"
+    assert (await _row(client, world.org.id, world.root, "sast"))["enforcement_mode"] == "block"
+    assert await _revision(client, world.org.id) == before
+    async with _factory(client)() as session:
+        opened = (
+            await session.execute(
+                select(ChangeRequest.id).where(ChangeRequest.organization_id == world.org.id)
+            )
+        ).all()
+    assert opened == []
+    # A write that reaches only groups they administer is theirs.
+    allowed = await client.put(
+        _group_path(world.sibling, "sast"),
+        json={"enforcement_mode": "block"},
+        headers=_bearer(second),
+    )
+    assert allowed.status_code == 200, allowed.text
+
+
+async def test_a_loosening_the_floor_hides_today_is_still_a_loosening(
+    client: AsyncClient, enabled: None
+) -> None:
+    """SCA blocks by default: a group's own block going to observe, or away,
+    changes nothing a project resolves to today, but a later change of the
+    floor would bring it into force unapproved."""
+    world = await _world(client)
+    await _put_row(client, world, world.child, "sca", enforcement_mode="block")
+    loosened = await client.put(
+        _group_path(world.child, "sca"),
+        json={"enforcement_mode": "observe"},
+        headers=_bearer(world.child_admin),
+    )
+    assert loosened.status_code == 202, loosened.text
+    body = loosened.json()
+    assert body["classification"] == "loosening"
+    hidden = {
+        (item["group_id"], item["field"], item["before"], item["after"], item["hidden"])
+        for item in body["loosened"]
+    }
+    assert (str(world.child.id), "enforcement_mode", "block", "observe", True) in hidden
+    assert (await _row(client, world.org.id, world.child, "sca"))["enforcement_mode"] == "block"
+    await _decide(client, world.child_admin2, body["change_request_id"], approve=False)
+    deleted = await client.delete(
+        _group_path(world.child, "sca"), headers=_bearer(world.child_admin)
+    )
+    assert deleted.status_code == 202, deleted.text
+    assert any(
+        item["hidden"] and item["before"] == "block" and item["after"] is None
+        for item in deleted.json()["loosened"]
+    )
+
+
+async def test_a_request_judged_with_the_cascade_off_does_not_apply_with_it_on(
+    client: AsyncClient, enabled: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = await _world(client)
+    await _put_row(client, world, world.child, "sast", enforcement_mode="block")
+    monkeypatch.setenv("GROUP_CASCADE_ENABLED", "false")
+    requested = await client.put(
+        _group_path(world.child, "sast"),
+        json={"enforcement_mode": "observe"},
+        headers=_bearer(world.child_admin),
+    )
+    assert requested.status_code == 202, requested.text
+    request_id = requested.json()["change_request_id"]
+    monkeypatch.setenv("GROUP_CASCADE_ENABLED", "true")
+    refused = await _decide(client, world.child_admin2, request_id)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["reason"] == "apply_unavailable"
+    assert "cascade" in refused.json()["detail"]
+    assert (await _row(client, world.org.id, world.child, "sast"))["enforcement_mode"] == "block"
+    async with _factory(client)() as session:
+        request = await session.get(ChangeRequest, uuid.UUID(request_id))
+        assert request is not None and request.state == "pending"
+        assert request.payload["judged_with"] == {"group_cascade_enabled": False}
+    monkeypatch.setenv("GROUP_CASCADE_ENABLED", "false")
+    assert (await _decide(client, world.child_admin2, request_id)).status_code == 200
+
+
+async def test_with_writes_switched_off_an_approval_leaves_the_request_pending(
+    client: AsyncClient, enabled: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = await _world(client)
+    await _put_row(client, world, world.child, "sast", enforcement_mode="block")
+    policy = await client.put(
+        _group_path(world.child, "sast"),
+        json={"enforcement_mode": "observe"},
+        headers=_bearer(world.child_admin),
+    )
+    setting = await client.put(
+        f"/v1/check-policies/organizations/{world.org.id}/settings",
+        json={"policy_change_approval": "off"},
+        headers=_bearer(world.super_admin),
+    )
+    assert policy.status_code == 202 and setting.status_code == 202
+    monkeypatch.setenv("CHECK_POLICIES_WRITE_ENABLED", "false")
+    for request_id, decider in (
+        (policy.json()["change_request_id"], world.child_admin2),
+        (setting.json()["change_request_id"], world.super_admin2),
+    ):
+        refused = await _decide(client, decider, request_id)
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["reason"] == "apply_unavailable"
+        assert "CHECK_POLICIES_WRITE_ENABLED" in refused.json()["detail"]
+        async with _factory(client)() as session:
+            request = await session.get(ChangeRequest, uuid.UUID(request_id))
+            assert request is not None and request.state == "pending"
+    assert (await _row(client, world.org.id, world.child, "sast"))["enforcement_mode"] == "block"
+    async with _factory(client)() as session:
+        org = await session.get(Organization, world.org.id)
+        assert org is not None and org.policy_change_approval == "loosening_only"
+    monkeypatch.setenv("CHECK_POLICIES_WRITE_ENABLED", "true")
+    applied = await _decide(client, world.child_admin2, policy.json()["change_request_id"])
+    assert applied.status_code == 200, applied.text
+
+
+async def test_a_requester_who_lost_authority_leaves_the_request_pending(
+    client: AsyncClient, enabled: None
+) -> None:
+    from models.auth import Membership
+
+    world = await _world(client)
+    await _put_row(client, world, world.child, "sast", enforcement_mode="block")
+    requested = await client.put(
+        _group_path(world.child, "sast"),
+        json={"enforcement_mode": "observe"},
+        headers=_bearer(world.child_admin),
+    )
+    request_id = requested.json()["change_request_id"]
+    async with _factory(client)() as session:
+        await session.execute(
+            update(Membership)
+            .where(Membership.user_id == world.child_admin.id, Membership.team_id == world.child.id)
+            .values(role="viewer")
+        )
+        await session.commit()
+    refused = await _decide(client, world.child_admin2, request_id)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["reason"] == "requester_not_authorized"
+    async with _factory(client)() as session:
+        request = await session.get(ChangeRequest, uuid.UUID(request_id))
+        assert request is not None and request.state == "pending"
+    assert (await _row(client, world.org.id, world.child, "sast"))["enforcement_mode"] == "block"
+
+
+# ---------------------------------------------------------------------------
+# Re-checked after the organization lock (PR #840 review)
+# ---------------------------------------------------------------------------
+
+
+async def _while_holding_the_organization(
+    client: AsyncClient, world: PolicyWorld, call: Any, change: Any
+) -> Any:
+    """Hold the organization row in a third session, start ``call`` (it queues
+    on the row), run ``change(holder)`` in the holding session and commit it,
+    then return what ``call`` answered."""
+    holder = _factory(client)()
+    try:
+        await holder.execute(
+            select(Organization.id).where(Organization.id == world.org.id).with_for_update()
+        )
+        pending = asyncio.ensure_future(call())
+        await _until_waiters(client, 1)
+        await change(holder)
+        await holder.commit()
+        return await pending
+    finally:
+        await holder.close()
+
+
+def _move_grand_to_sibling(world: PolicyWorld):
+    from services import group_service
+
+    async def change(holder: Any) -> None:
+        actor = await principal(holder, world.super_admin)
+        await group_service.reparent(
+            holder, actor=actor, group_id=world.grand.id, new_parent_id=world.sibling.id
+        )
+
+    return change
+
+
+def _revoke(world: PolicyWorld, user: User, group: Any):
+    from models.auth import Membership
+
+    async def change(holder: Any) -> None:
+        await holder.execute(
+            delete(Membership).where(Membership.user_id == user.id, Membership.team_id == group.id)
+        )
+
+    return change
+
+
+@pytest.mark.parametrize("path", ["direct", "request"])
+async def test_a_group_moved_during_the_wait_is_not_written_by_its_old_administrator(
+    client: AsyncClient, enabled: None, path: str
+) -> None:
+    """The child's administrator reaches the grandchild only through the
+    child. Moved under the sibling while the write waits, the grandchild is
+    hidden from them: 404, nothing written, no request."""
+    world = await _world(client)
+    if path == "request":
+        await _put_row(client, world, world.grand, "sast", enforcement_mode="block")
+    value = "observe" if path == "request" else "block"
+    before = await _row(client, world.org.id, world.grand, "sast")
+
+    async def call():
+        return await client.put(
+            _group_path(world.grand, "sast"),
+            json={"enforcement_mode": value},
+            headers=_bearer(world.child_admin),
+        )
+
+    answered = await _while_holding_the_organization(
+        client, world, call, _move_grand_to_sibling(world)
+    )
+    assert answered.status_code == 404, answered.text
+    assert await _row(client, world.org.id, world.grand, "sast") == before
+    async with _factory(client)() as session:
+        opened = (
+            await session.execute(
+                select(ChangeRequest.id).where(ChangeRequest.organization_id == world.org.id)
+            )
+        ).all()
+    assert opened == []
+
+
+async def test_a_membership_revoked_during_the_wait_refuses_the_write(
+    client: AsyncClient, enabled: None
+) -> None:
+    world = await _world(client)
+
+    async def call():
+        return await client.put(
+            _group_path(world.child, "sast"),
+            json={"enforcement_mode": "block"},
+            headers=_bearer(world.child_admin),
+        )
+
+    answered = await _while_holding_the_organization(
+        client, world, call, _revoke(world, world.child_admin, world.child)
+    )
+    assert answered.status_code == 404, answered.text
+    assert await _row(client, world.org.id, world.child, "sast") is None
+
+
+@pytest.mark.parametrize("change", ["move", "revoke"])
+async def test_a_decider_who_lost_the_group_during_the_wait_is_refused(
+    client: AsyncClient, enabled: None, change: str
+) -> None:
+    """Without the re-check the decision would compare the revision (the move
+    raises it: 409) or apply (the revocation): it answers 404, as the
+    decider's view is now, and the request stays pending."""
+    world = await _world(client)
+    await _put_row(client, world, world.grand, "sast", enforcement_mode="block")
+    requested = await client.put(
+        _group_path(world.grand, "sast"),
+        json={"enforcement_mode": "observe"},
+        headers=_bearer(world.child_admin),
+    )
+    assert requested.status_code == 202, requested.text
+    request_id = requested.json()["change_request_id"]
+    holder_change = (
+        _move_grand_to_sibling(world)
+        if change == "move"
+        else _revoke(world, world.child_admin2, world.child)
+    )
+
+    async def call():
+        return await _decide(client, world.child_admin2, request_id)
+
+    answered = await _while_holding_the_organization(client, world, call, holder_change)
+    assert answered.status_code == 404, answered.text
+    async with _factory(client)() as session:
+        request = await session.get(ChangeRequest, uuid.UUID(request_id))
+        assert request is not None and request.state == "pending"
+    assert (await _row(client, world.org.id, world.grand, "sast"))["enforcement_mode"] == "block"
+
+
+# ---------------------------------------------------------------------------
+# Group moves take the organization first (PR #840 review)
+# ---------------------------------------------------------------------------
+
+
+async def test_a_group_move_and_a_policy_insert_for_the_group_do_not_deadlock(
+    client: AsyncClient, enabled: None
+) -> None:
+    """A third session holds the organization; a policy insert for the
+    grandchild queues on it, then a move of the grandchild. Had the move
+    locked the groups first, the insert (holding the organization next) would
+    wait on the grandchild's row for its foreign key while the move waits on
+    the organization: a deadlock. Both take the organization first now."""
+    from services import group_service
+
+    world = await _world(client)
+    holder = _factory(client)()
+
+    async def move() -> None:
+        async with _factory(client)() as session:
+            actor = await principal(session, world.super_admin)
+            await group_service.reparent(
+                session, actor=actor, group_id=world.grand.id, new_parent_id=world.sibling.id
+            )
+
+    try:
+        await holder.execute(
+            select(Organization.id).where(Organization.id == world.org.id).with_for_update()
+        )
+        write = asyncio.ensure_future(
+            client.put(
+                _group_path(world.grand, "sast"),
+                json={"enforcement_mode": "block"},
+                headers=_bearer(world.child_admin),
+            )
+        )
+        await _until_waiters(client, 1)
+        moved = asyncio.ensure_future(move())
+        await _until_waiters(client, 2)
+        await holder.rollback()
+        written, _ = await asyncio.gather(write, moved)
+    finally:
+        await holder.close()
+    assert written.status_code == 200, written.text
+    assert (await _row(client, world.org.id, world.grand, "sast"))["enforcement_mode"] == "block"
+    async with _factory(client)() as session:
+        from models.auth import Group
+
+        parent = (
+            await session.execute(select(Group.parent_group_id).where(Group.id == world.grand.id))
+        ).scalar_one()
+    assert parent == world.sibling.id
+
+
+async def test_a_group_move_that_waits_too_long_is_busy(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from services import group_service
+
+    monkeypatch.setattr(group_service, "_LOCK_TIMEOUT_SECONDS", 0.2)
+    world = await _world(client)
+    holder = _factory(client)()
+    try:
+        await holder.execute(
+            select(Organization.id).where(Organization.id == world.org.id).with_for_update()
+        )
+        response = await client.post(
+            f"/v1/admin/teams/{world.grand.id}/reparent",
+            json={"new_parent_id": str(world.sibling.id)},
+            headers=_bearer(world.super_admin),
+        )
+    finally:
+        await holder.rollback()
+        await holder.close()
+    assert response.status_code == 503, response.text
+    assert response.headers["content-type"].startswith(PROBLEM_JSON)
+    async with _factory(client)() as session:
+        from models.auth import Group
+
+        parent = (
+            await session.execute(select(Group.parent_group_id).where(Group.id == world.grand.id))
+        ).scalar_one()
+    assert parent == world.child.id
+
+
+async def test_a_super_admin_demoted_during_the_wait_does_not_write_the_settings(
+    client: AsyncClient, enabled: None
+) -> None:
+    world = await _world(client)
+
+    async def call():
+        return await client.put(
+            f"/v1/check-policies/organizations/{world.org.id}/settings",
+            json={"gate_policy_floor": True},
+            headers=_bearer(world.super_admin),
+        )
+
+    async def demote(holder: Any) -> None:
+        await holder.execute(
+            update(User).where(User.id == world.super_admin.id).values(is_superuser=False)
+        )
+
+    answered = await _while_holding_the_organization(client, world, call, demote)
+    assert answered.status_code == 404, answered.text
+    async with _factory(client)() as session:
+        org = await session.get(Organization, world.org.id)
+        assert org is not None and org.gate_policy_floor is False

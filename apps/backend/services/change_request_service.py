@@ -178,6 +178,13 @@ class ChangeRequestApplyUnavailable(ChangeRequestError):
     reason = "apply_unavailable"
 
 
+class ChangeRequestRequesterUnauthorized(ChangeRequestError):
+    """The requester no longer administers every group the change reaches.
+    The request stays pending: the requester cancels it or it expires."""
+
+    reason = "requester_not_authorized"
+
+
 class ChangeRequestAlreadyOpen(ChangeRequestError):
     reason = "already_open"
 
@@ -198,6 +205,9 @@ class ChangeRequestBusy(ChangeRequestError):
 
 Applier = Callable[[AsyncSession, CurrentUser, ChangeRequest], Awaitable[None]]
 GroupOf = Callable[[AsyncSession, ChangeRequest], Awaitable[uuid.UUID | None]]
+#: Whether a principal may make the whole change, every group it reaches
+#: included, judged on the rows as they are now.
+Authority = Callable[[AsyncSession, CurrentUser, ChangeRequest], Awaitable[bool]]
 
 
 @dataclass(frozen=True)
@@ -208,10 +218,14 @@ class TargetHandler:
     request's lock and the organization's; it must not commit. ``current_group``
     answers the group the target is in now, for a target that can move (a
     project); without it the group stored on the request is used.
+    ``authority`` answers whether a principal may make the whole change: an
+    approval needs it from the decider (403) and, still, from the requester
+    (409, the request stays pending).
     """
 
     apply: Applier
     current_group: GroupOf | None = None
+    authority: Authority | None = None
 
 
 _HANDLERS: dict[str, TargetHandler] = {}
@@ -366,11 +380,14 @@ async def _recheck_after_lock(
     moved: bool,
     recheck: Callable[[], Awaitable[None]],
 ) -> None:
-    """Authorize again when the group differs from the one checked before the
-    lock (to or from organization-wide included). A refusal keeps the stored
-    group's move: it is committed before the refusal is raised."""
+    """Authorize again under the lock, always: a membership revoked or a group
+    moved while the call waited is answered as it is now. A refusal keeps the
+    stored group's move: it is committed before the refusal is raised."""
     try:
-        await approval_core.reauthorise_if_moved(checked_group, fresh_group, recheck)
+        if fresh_group == checked_group:
+            await recheck()
+        else:
+            await approval_core.reauthorise_if_moved(checked_group, fresh_group, recheck)
     except ChangeRequestError:
         if moved:
             await session.commit()
@@ -565,6 +582,55 @@ async def list_requests(
     return list((await session.execute(stmt)).scalars().all())
 
 
+async def principal_of(session: AsyncSession, user_id: uuid.UUID) -> CurrentUser | None:
+    """The principal of a stored user as the database has it now, or None for
+    a user who is gone or inactive. Authority re-checked under a lock is
+    judged on this, not on the principal the request was signed in with,
+    whose roles may have changed while it waited."""
+    from core.security import highest_role
+    from models.auth import Membership, User
+
+    user = (await session.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+    if user is None or not user.is_active:
+        return None
+    memberships = (
+        await session.execute(
+            select(Membership.team_id, Membership.role).where(Membership.user_id == user_id)
+        )
+    ).all()
+    return CurrentUser(
+        id=user.id,
+        email=user.email,
+        role=highest_role([m.role for m in memberships], is_superuser=bool(user.is_superuser)),
+        team_ids=[m.team_id for m in memberships],
+        team_roles={m.team_id: m.role for m in memberships},
+        is_active=True,
+        is_superuser=bool(user.is_superuser),
+    )
+
+
+async def _refuse_without_authority(
+    session: AsyncSession, actor: CurrentUser, locked: ChangeRequest, handler: TargetHandler
+) -> None:
+    """Before applying: the decider (403) and the requester (409, the request
+    stays pending) must each be allowed to make the whole change, every group
+    it reaches included, as the rows and memberships are now."""
+    if handler.authority is None:
+        return
+    decider = await principal_of(session, actor.id)
+    if decider is None or not await handler.authority(session, decider, locked):
+        raise ChangeRequestForbidden(
+            "approving this change needs administration of every group it changes"
+        )
+    requester_id = locked.requested_by_user_id
+    requester = await principal_of(session, requester_id) if requester_id else None
+    if requester is None or not await handler.authority(session, requester, locked):
+        raise ChangeRequestRequesterUnauthorized(
+            "the person who asked no longer administers every group this change "
+            "reaches; the request stays pending until they cancel it or it expires"
+        )
+
+
 async def _lock_organization_first(session: AsyncSession, organization_id: uuid.UUID) -> None:
     """Take the organization row before the request row.
 
@@ -709,6 +775,7 @@ async def decide_request(
                 raise ChangeRequestRevisionConflict(
                     "the policy changed after this request was made; ask again"
                 )
+            await _refuse_without_authority(session, actor, locked, handler)
             await handler.apply(session, actor, locked)
             organization.policy_revision = organization.policy_revision + 1
             locked.state = "applied"
@@ -913,6 +980,8 @@ __all__ = [
     "Outcome",
     "ChangeRequestAlreadyOpen",
     "ChangeRequestApplyUnavailable",
+    "ChangeRequestRequesterUnauthorized",
+    "principal_of",
     "ChangeRequestBusy",
     "ChangeRequestClosed",
     "ChangeRequestError",

@@ -139,6 +139,12 @@ class LoosenedFieldOut(BaseModel):
     field: str
     before: str | bool | None
     after: str | bool | None
+    hidden: bool = Field(
+        default=False,
+        description="True when the group's own value loosens but the organization "
+        "floor or the built-in default keeps the effective value today; a later "
+        "floor change would bring it into force, so it is a loosening.",
+    )
 
 
 class PolicyWriteOut(BaseModel):
