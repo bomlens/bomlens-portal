@@ -18,10 +18,20 @@ import os
 import re
 from pathlib import Path
 
+import pytest
+
 from main import app
 
 SNAPSHOT = Path(__file__).parent / "openapi_endpoints.json"
 _METHODS = {"get", "post", "put", "patch", "delete"}
+
+
+@pytest.fixture(autouse=True)
+def _flagged_routes_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Routes behind a feature flag leave the schema while the flag is off
+    (``SERVICES_ENABLED``). The gates here cover the whole surface, so they
+    build the schema with the flag on; the cache is keyed on the flag."""
+    monkeypatch.setenv("SERVICES_ENABLED", "true")
 
 
 def _signature() -> dict[str, list[str]]:

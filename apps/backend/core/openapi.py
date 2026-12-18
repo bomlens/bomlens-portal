@@ -53,6 +53,7 @@ from typing import Any
 from fastapi import FastAPI
 from fastapi.openapi.utils import get_openapi
 
+from core.config import services_enabled
 from core.errors import PROBLEM_CONTENT_TYPE
 
 PROBLEM_SCHEMA_NAME = "ProblemDetail"
@@ -211,7 +212,11 @@ def install_openapi(app: FastAPI) -> None:
     """Replace `app.openapi` so the served spec carries the error responses."""
 
     def _openapi() -> dict[str, Any]:
-        if app.openapi_schema:
+        # The cache is keyed on the settings that decide which routes are in
+        # the document (``SERVICES_ENABLED``, see ``api.v1.services``), so a
+        # document built under one value is not served under the other.
+        key = (services_enabled(),)
+        if app.openapi_schema and getattr(app.state, "openapi_schema_key", None) == key:
             return app.openapi_schema
         schema = get_openapi(
             title=app.title,
@@ -221,6 +226,9 @@ def install_openapi(app: FastAPI) -> None:
         )
         schema = describe_error_responses(schema)
         app.openapi_schema = describe_security(schema)
+        # Store the key only after a successful build, so a build that
+        # raises never leaves the old document under the new key.
+        app.state.openapi_schema_key = key
         return app.openapi_schema
 
     app.openapi = _openapi  # type: ignore[method-assign]

@@ -604,6 +604,8 @@ x-backend-env: &backend-env
   # `-`, not `:-`: an empty value in .env reaches the backend, which reads
   # it as off; only an unset variable takes the default.
   SECURITY_FINDING_STATES_ENABLED: ${SECURITY_FINDING_STATES_ENABLED-true}
+  # Services API (stage 3). Off until 0.31.0; off means every route is 404.
+  SERVICES_ENABLED: ${SERVICES_ENABLED:-false}
   SECURITY_FINDING_RESOLVED_RETENTION_DAYS: ${SECURITY_FINDING_RESOLVED_RETENTION_DAYS:-730}
   SECURITY_FINDING_EXCEPTION_MAX_DAYS: ${SECURITY_FINDING_EXCEPTION_MAX_DAYS:-180}
   # Remediation window per security check and severity (unit 2a-12). Empty
