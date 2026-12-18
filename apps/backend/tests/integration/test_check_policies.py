@@ -1359,9 +1359,11 @@ async def _demoted_during_the_wait(client: AsyncClient, world: PolicyWorld, user
     ``call`` raised, or None."""
     holder = _factory(client)()
     async with _factory(client)() as session:
+        # Held and not committed: the User stays in the identity map with the
+        # flags read here, as the request's own session holds it after sign-in.
+        held = (await session.execute(select(User).where(User.id == user.id))).scalar_one()
         actor = await principal(session, user)
-        assert actor.is_superuser
-        await session.commit()
+        assert actor.is_superuser and held.is_superuser
         try:
             await holder.execute(
                 select(Organization.id).where(Organization.id == world.org.id).with_for_update()
@@ -1382,7 +1384,9 @@ async def _demoted_during_the_wait(client: AsyncClient, world: PolicyWorld, user
                 )
                 await other.commit()
             await holder.commit()
-            return await pending
+            result = await pending
+            del held
+            return result
         finally:
             await holder.close()
 
@@ -1477,3 +1481,34 @@ async def test_a_group_deleted_during_the_wait_is_404_even_for_a_super_admin(
 
     answered = await _while_holding_the_organization(client, world, call, remove)
     assert answered.status_code == 404, answered.text
+
+
+async def test_a_demoted_super_admin_who_administers_the_group_still_needs_every_group(
+    client: AsyncClient, enabled: None
+) -> None:
+    """Administrator of the child, direct viewer of the grandchild, and a
+    super admin until the wait: the re-check passes on the child, so only
+    the authority check, judged on the principal as committed, refuses."""
+    from services import change_request_service as crs
+    from tests._helpers import make_membership
+
+    world = await _world(client)
+    async with _factory(client)() as session:
+        await make_membership(
+            session, user=world.super_admin2, team=world.child, role="group_admin"
+        )
+        await make_membership(session, user=world.super_admin2, team=world.grand, role="viewer")
+    await _put_row(client, world, world.child, "sast", enforcement_mode="block")
+    requested = await client.put(
+        _group_path(world.child, "sast"),
+        json={"enforcement_mode": "observe"},
+        headers=_bearer(world.child_admin),
+    )
+    request_id = uuid.UUID(requested.json()["change_request_id"])
+
+    async def call(session: Any, actor: Any) -> None:
+        await crs.decide_request(session, actor, request_id, approve=True)
+
+    refused = await _demoted_during_the_wait(client, world, world.super_admin2, call)
+    assert isinstance(refused, crs.ChangeRequestForbidden), refused
+    assert (await _row(client, world.org.id, world.child, "sast"))["enforcement_mode"] == "block"
