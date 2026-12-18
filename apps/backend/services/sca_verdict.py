@@ -1045,6 +1045,8 @@ class LockedPair:
             raise RuntimeError("a locked row changed under the judgment lock")
         if audit:
             await self.session.execute(insert(AuditLog), audit)
+        # "due_on" here is the snapshot name of committed_due_on (the
+        # person's day); the refresh then derives the due_on column itself.
         if "due_on" in written:
             await self._refresh_deadlines(
                 [row.row_id for row in distinct if row.ownership["due_on"] != written["due_on"]]

@@ -333,6 +333,9 @@ def refresh_pair(
     recorded pause has already run out that way, the old pause is closed and
     a new one starts today.
     """
+    # Before anything is built: an empty list must never widen to the pair.
+    if finding_ids is not None and not finding_ids:
+        return []
     package = check_type in PACKAGE_CHECK_TYPES
     tracked = and_(
         F.status.is_not(None),
@@ -383,8 +386,6 @@ def refresh_pair(
         (and_(tracked, ~pausing, start.is_not(None)), due_value),
         else_=cast(null(), Date),
     )
-    if finding_ids is not None and not finding_ids:
-        return []
     live = exists(select(literal(1)).where(Project.id == project_id, Project.archived_at.is_(None)))
     only = F.id.in_(list(finding_ids)) if finding_ids is not None else true()
     desired = (
