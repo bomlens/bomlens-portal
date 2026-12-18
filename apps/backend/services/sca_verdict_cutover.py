@@ -115,9 +115,12 @@ The rules (plan 4.2, decisions recorded in the stage 2b plan, section 13):
   several scans, or one already on the identity row), the most recent by
   ``created_at`` stays open and the others are closed as ``rejected`` with
   nobody as the decider and :data:`DUPLICATE_REQUEST_NOTE` as the reason,
-  as a hold that closes rejects its requests (2a-10). Decided requests stay
-  where they are. One audit row per moved or closed request; the summary
-  counts them (``approvals_moved``, ``approvals_rejected``).
+  as a hold that closes rejects its requests (2a-10). Decided requests move
+  too (stage 2b-16b, ``approvals_decided_moved``), state and decider kept:
+  on the snapshot row the scan's retention removed them with it
+  (``ON DELETE CASCADE``), and the contract drops ``finding_id``. One audit
+  row per moved or closed request; the summary counts them
+  (``approvals_moved``, ``approvals_rejected``).
 
 The summary row also carries the first resolution's counts
 (``first_resolution_*``, and ``fixed_reopened`` for the persons' ``fixed``
@@ -136,6 +139,16 @@ a real run, and nothing of the move is written; the one thing a dry run
 records is a refusal only a new scan ends (``no_unit_target``,
 ``units_held``), on the pair's state row. Running a cut-over pair again does nothing
 (``already``).
+
+**Finalize** (stage 2b-16b, :func:`finalize_pair`). A pair the cutover
+refuses for a reason a pass cannot end by itself (:data:`FINALIZABLE_STATES`)
+gets steps 1 to 4 and the requests, and ``sca_verdict_cutover_at`` with
+``sca_verdict_finalized_reason``; no first resolution and no SLA start. It
+counts as cut over from then on, and its next baseline scan is judged live.
+The script runs it on demand (``--finalize``); the beat runs it for a pair
+left for the same reason for ``SCA_VERDICT_FINALIZE_AFTER_DAYS``
+(:func:`run_finalize`), and :mod:`services.sca_verdict_new_pair` starts a new
+pair finalized once the installation has converged.
 
 Every audit row a cutover writes, the exception rows it causes included,
 carries ``system_action: true``; the summary row names what invoked it.
@@ -209,6 +222,7 @@ from models.security_finding_vocab import (
     INITIAL_STATUS,
     RESOLVED_STATUS,
     SCA_VERDICT_CUTOVER_REFUSALS,
+    SCA_VERDICT_NEW_PAIR,
     VERDICT_READ_SCAN_PINNED,
 )
 from services.baseline_scan import baseline_scan_condition, uploaded_archive_condition
@@ -324,9 +338,22 @@ PairState = Literal[
 DEFAULT_BRANCH_STATES: Final = ("no_baseline_scan", "stale_baseline_scan")
 #: States a pass tries to cut over.
 _ATTEMPTED_STATES: Final = frozenset({"pending", "unlinked_rows"})
+#: States a finalize takes (stage 2b-16b): every state that keeps a pair from
+#: the cutover for a reason a pass cannot end by itself. ``pending`` and
+#: ``unlinked_rows`` are the cutover's own; the link backfill ends the second.
+FINALIZABLE_STATES: Final = (
+    "upload_only",
+    "no_baseline_scan",
+    "stale_baseline_scan",
+    "no_unit_target",
+    "units_held",
+    "states_disabled",
+    "unit_already_judged",
+)
 
-Outcome = Literal["cut_over", "already", "skipped", "busy", "failed"]
+Outcome = Literal["cut_over", "finalized", "already", "skipped", "busy", "failed"]
 SkipReason = Literal[
+    "pending",
     "states_disabled",
     "no_baseline_scan",
     "stale_baseline_scan",
@@ -414,6 +441,11 @@ class PairCutover:
     #: Waiting requests closed because a more recent one waits on the same
     #: identity row (moved ones included).
     approvals_rejected: int = 0
+    #: Decided requests moved from a snapshot row to its identity row (stage
+    #: 2b-16b), so no record is lost with the scan row.
+    approvals_decided_moved: int = 0
+    #: Why the pair was finalized (``outcome == "finalized"``).
+    finalized_reason: str | None = None
     #: Findings whose read pinned to a scan that is not a baseline scan (the
     #: build gate's, a pull request comment's) changes with the move, and of
     #: those, a person's ``fixed`` that reads ``new`` there after it (stage
@@ -445,6 +477,8 @@ class PairCutover:
             "recomputed": self.recomputed,
             "approvals_moved": self.approvals_moved,
             "approvals_rejected": self.approvals_rejected,
+            "approvals_decided_moved": self.approvals_decided_moved,
+            "finalized_reason": self.finalized_reason,
             "gate_read_changes": self.gate_read_changes,
             "gate_fixed_read_new": self.gate_fixed_read_new,
             "audit_rows": self.audit_rows,
@@ -455,6 +489,9 @@ class PairCutover:
 class CutoverSummary:
     dry_run: bool = False
     pairs_cut_over: int = 0
+    #: Pairs finalized (stage 2b-16b), and by the state they were left in.
+    pairs_finalized: int = 0
+    finalized: dict[str, int] = field(default_factory=dict)
     pairs_already: int = 0
     pairs_busy: int = 0
     pairs_failed: int = 0
@@ -468,6 +505,7 @@ class CutoverSummary:
     first_resolution: dict[str, int] = field(default_factory=dict)
     approvals_moved: int = 0
     approvals_rejected: int = 0
+    approvals_decided_moved: int = 0
     gate_read_changes: int = 0
     gate_fixed_read_new: int = 0
     #: The pass ran out of its budget before every pair.
@@ -478,6 +516,10 @@ class CutoverSummary:
         self.pairs.append(outcome)
         if outcome.outcome == "cut_over":
             self.pairs_cut_over += 1
+        elif outcome.outcome == "finalized":
+            self.pairs_finalized += 1
+            reason = outcome.finalized_reason or "unknown"
+            self.finalized[reason] = self.finalized.get(reason, 0) + 1
         elif outcome.outcome == "already":
             self.pairs_already += 1
         elif outcome.outcome == "busy":
@@ -486,7 +528,7 @@ class CutoverSummary:
             self.pairs_failed += 1
         elif outcome.reason is not None:
             self.skipped[outcome.reason] = self.skipped.get(outcome.reason, 0) + 1
-        if outcome.outcome != "cut_over":
+        if outcome.outcome not in ("cut_over", "finalized"):
             # A pair left moved nothing (a refusal rolls back): its counts
             # stay on the pair, for the preview's lines, out of the totals.
             return
@@ -499,6 +541,7 @@ class CutoverSummary:
                 self.first_resolution[name] = self.first_resolution.get(name, 0) + value
         self.approvals_moved += outcome.approvals_moved
         self.approvals_rejected += outcome.approvals_rejected
+        self.approvals_decided_moved += outcome.approvals_decided_moved
         self.gate_read_changes += outcome.gate_read_changes
         self.gate_fixed_read_new += outcome.gate_fixed_read_new
 
@@ -506,6 +549,8 @@ class CutoverSummary:
         return {
             "dry_run": self.dry_run,
             "pairs_cut_over": self.pairs_cut_over,
+            "pairs_finalized": self.pairs_finalized,
+            **{f"finalized_{reason}": count for reason, count in sorted(self.finalized.items())},
             "pairs_already": self.pairs_already,
             "pairs_busy": self.pairs_busy,
             "pairs_failed": self.pairs_failed,
@@ -520,6 +565,7 @@ class CutoverSummary:
             **{name: self.first_resolution.get(name, 0) for name in _FIRST_RESOLUTION_TOTALS},
             "approvals_moved": self.approvals_moved,
             "approvals_rejected": self.approvals_rejected,
+            "approvals_decided_moved": self.approvals_decided_moved,
             "gate_read_changes": self.gate_read_changes,
             "gate_fixed_read_new": self.gate_fixed_read_new,
             "unfinished": self.unfinished,
@@ -712,6 +758,43 @@ def remaining(session: Session, project_ids: Sequence[uuid.UUID] | None = None) 
     """What ``--check`` reports: the pairs left, by why. Empty when none is."""
     counts = count_states(pair_states(session, project_ids))
     return {state: count for state, count in counts.items() if state != "cut_over" and count}
+
+
+def _finalized_select(project_ids: Sequence[uuid.UUID] | None = None) -> Select[Any]:
+    statement = (
+        select(J.sca_verdict_finalized_reason, func.count())
+        .where(J.sca_verdict_finalized_reason.is_not(None))
+        .group_by(J.sca_verdict_finalized_reason)
+    )
+    if project_ids is not None:
+        statement = statement.where(J.project_id.in_(list(project_ids)))
+    return statement
+
+
+def finalized_counts(
+    session: Session, project_ids: Sequence[uuid.UUID] | None = None
+) -> dict[str, int]:
+    """Finalized pairs by the reason they were finalized for (stage 2b-16b).
+    They are ``cut_over`` in :func:`pair_states`: their verdict reads from
+    the finding layer like any cut-over pair's."""
+    return {str(row[0]): int(row[1]) for row in session.execute(_finalized_select(project_ids))}
+
+
+async def finalized_counts_async(session: AsyncSession) -> dict[str, int]:
+    """:func:`finalized_counts` for the admin status."""
+    rows = (await session.execute(_finalized_select())).all()
+    return {str(row[0]): int(row[1]) for row in rows}
+
+
+async def old_kind_approvals_async(session: AsyncSession) -> int:
+    """:func:`old_kind_approvals` for the admin status."""
+    return int(
+        (
+            await session.execute(
+                select(func.count()).select_from(TA).where(TA.finding_id.is_not(None))
+            )
+        ).scalar_one()
+    )
 
 
 #: Pairs the admin status lists by name; the total counts the rest.
@@ -1022,9 +1105,12 @@ def _plan(
     *,
     now: datetime,
     outcome: PairCutover,
+    start_sla: bool = True,
 ) -> _Planned | None:
     """The new columns of one identity row, and its audit diff. None when
-    nothing changes and nothing disagreed."""
+    nothing changes and nothing disagreed. ``start_sla`` False (a finalize,
+    stage 2b-16b) leaves ``sla_started_at`` as it is: the pair's SLA starts
+    at its first live baseline judgment."""
     current = {column.key: getattr(row, column.key) for column in _FINDING_COLUMNS}
     values = dict(current)
     audit: dict[str, Any] = {}
@@ -1107,7 +1193,7 @@ def _plan(
         if detected is not None and detected != current["first_detected_at"]:
             values["first_detected_at"] = detected
         starts = [t for t in (baseline, current["sla_started_at"]) if t is not None]
-        if starts:
+        if starts and start_sla:
             values["sla_started_at"] = min(starts)
         if (
             values["first_detected_at"] != current["first_detected_at"]
@@ -1438,20 +1524,36 @@ class _ApprovalChange:
     kept: uuid.UUID | None
 
 
+def _old_kind_requests(session: Session, project_id: uuid.UUID, check_type: str) -> list[Any]:
+    """Every request on a snapshot row of the pair, waiting or decided, locked:
+    ``(id, identity row, created_at, snapshot row, state)``. One read for
+    both moves (:func:`_transfer_approvals`, :func:`_move_decided_approvals`)."""
+    return list(
+        session.execute(
+            select(TA.id, VF.security_finding_id, TA.created_at, TA.finding_id, TA.state)
+            .join(VF, VF.id == TA.finding_id)
+            .join(Scan, Scan.id == VF.scan_id)
+            .where(_pair_scans(project_id, check_type))
+            .order_by(TA.id)
+            .with_for_update(of=TA)
+        ).all()
+    )
+
+
 def _transfer_approvals(
-    session: Session, project_id: uuid.UUID, check_type: str, outcome: PairCutover
+    session: Session,
+    project_id: uuid.UUID,
+    check_type: str,
+    outcome: PairCutover,
+    requests: Sequence[Any] | None = None,
 ) -> list[_ApprovalChange]:
     """Move the requests waiting on the pair's snapshot rows to the identity
     rows, one open request per identity (module docstring). Runs after every
-    snapshot row is linked; returns what changed, for the audit rows."""
-    waiting = session.execute(
-        select(TA.id, VF.security_finding_id, TA.created_at, TA.finding_id)
-        .join(VF, VF.id == TA.finding_id)
-        .join(Scan, Scan.id == VF.scan_id)
-        .where(_pair_scans(project_id, check_type), TA.state == "pending")
-        .order_by(TA.id)
-        .with_for_update(of=TA)
-    ).all()
+    snapshot row is linked; returns what changed, for the audit rows.
+    ``requests`` are the pair's :func:`_old_kind_requests` when read already."""
+    if requests is None:
+        requests = _old_kind_requests(session, project_id, check_type)
+    waiting = [row for row in requests if str(row[4]) == "pending"]
     if not waiting:
         return []
     old = [_WaitingRequest(row[0], row[1], row[2], row[3]) for row in waiting]
@@ -1535,6 +1637,213 @@ def _approval_audit(change: _ApprovalChange) -> dict[str, Any]:
     return diff
 
 
+@dataclass(frozen=True)
+class _DecidedMove:
+    approval_id: uuid.UUID
+    identity_id: uuid.UUID
+    snapshot_id: uuid.UUID
+    state: str
+
+
+def _move_decided_approvals(
+    session: Session,
+    project_id: uuid.UUID,
+    check_type: str,
+    outcome: PairCutover,
+    requests: Sequence[Any] | None = None,
+) -> list[_DecidedMove]:
+    """Move the decided requests on the pair's snapshot rows to the identity
+    rows those rows link to (stage 2b-16b). A decided request named only its
+    snapshot row (``finding_id``, ``ON DELETE CASCADE``), so the scan's
+    retention removed the record of who agreed with the row; on the identity
+    row (``RESTRICT``, kept by the finding retention while a request names
+    it) it stays, and nothing is left for the contract to drop. Nothing else
+    of the request changes: its state, decider, note and times are the
+    record. A request on a row with no identity row yet is left (the pair is
+    then not cut over: every row is linked by the cutover and the finalize,
+    and a cut-over pair's saves link theirs). Idempotent: a moved request
+    names no snapshot row. The caller holds the pair's judgment lock;
+    ``requests`` are the pair's :func:`_old_kind_requests` when read already."""
+    if requests is None:
+        requests = _old_kind_requests(session, project_id, check_type)
+    moves = [
+        _DecidedMove(row[0], row[1], row[3], str(row[4]))
+        for row in requests
+        if str(row[4]) != "pending" and row[1] is not None
+    ]
+    for start in range(0, len(moves), BATCH_SIZE):
+        batch = moves[start : start + BATCH_SIZE]
+        values = sql_values(
+            column("approval_id", PG_UUID(as_uuid=True)),
+            column("identity_id", PG_UUID(as_uuid=True)),
+            name="moved_decided_approvals",
+        ).data([(move.approval_id, move.identity_id) for move in batch])
+        result = session.execute(
+            update(TA)
+            .where(TA.id == values.c.approval_id, TA.finding_id.is_not(None))
+            .values(finding_id=None, security_finding_id=values.c.identity_id),
+            execution_options={"synchronize_session": False},
+        )
+        if result.rowcount != len(batch):
+            raise RuntimeError("a decided request changed under the judgment lock")
+    outcome.approvals_decided_moved = len(moves)
+    return moves
+
+
+def _decided_audit(move: _DecidedMove) -> dict[str, Any]:
+    return {
+        "event": "approval_moved",
+        "security_finding_id": move.identity_id,
+        "previous_finding_id": move.snapshot_id,
+        "finding_id": None,
+        "state": move.state,
+    }
+
+
+def old_kind_approvals(session: Session, project_ids: Sequence[uuid.UUID] | None = None) -> int:
+    """Requests that still name a snapshot row (``finding_id``): what
+    ``--check`` counts beside the pairs left (stage 2b-16b). The contract
+    drops the column, so each must be on its identity row first."""
+    statement = select(func.count()).select_from(TA).where(TA.finding_id.is_not(None))
+    if project_ids is not None:
+        statement = (
+            statement.join(VF, VF.id == TA.finding_id)
+            .join(Scan, Scan.id == VF.scan_id)
+            .where(Scan.project_id.in_(list(project_ids)))
+        )
+    return int(session.execute(statement).scalar_one())
+
+
+def _move(
+    session: Session,
+    project_id: uuid.UUID,
+    check_type: str,
+    outcome: PairCutover,
+    audit: Any,
+    in_time: Callable[[], None],
+    moment: datetime,
+    *,
+    start_sla: bool,
+) -> tuple[list[_Planned], list[_ApprovalChange], list[_DecidedMove]]:
+    """Steps 1 to 4 of the module docstring and the requests, shared by the
+    cutover and the finalize (stage 2b-16b): package rule 2, every snapshot
+    row linked (or :class:`CutoverRefused`), the verdict, assignment, ticket
+    and first detection written to the identity rows, their ``If-Match``
+    tokens moved, and the waiting and decided requests moved to them. The
+    caller holds the pair's locks."""
+    from services.sca_identity_backfill import pair_pending, recompute_pair
+
+    # 1. Package rule 2 first.
+    in_time()
+    if pair_pending(session, project_id, check_type):
+        recompute_pair(session, project_id, check_type, audit, link_scans_here=True)
+        outcome.recomputed = True
+    in_time()
+    # 2. Every snapshot row linked, or refuse.
+    _link_unlinked(session, project_id, check_type, outcome, in_time)
+    in_time()
+
+    # 3. The move.
+    view = _pair_view(project_id, check_type)
+    candidates = _snapshot_candidates(session, view)
+    ownership = _latest_ownership(session, view)
+    detection = _first_detection(session, view)
+    in_time()
+    identities = _identity_rows(session, project_id, check_type)
+    outcome.identities = len(identities)
+    planned: list[_Planned] = []
+    for row in identities:
+        item = _plan(
+            row,
+            candidates.get(row.id, ()),
+            ownership.get(row.id),
+            detection.get(row.id),
+            now=moment,
+            outcome=outcome,
+            start_sla=start_sla,
+        )
+        if item is not None:
+            planned.append(item)
+    changed = [item for item in planned if item.writes]
+    _write(session, project_id, check_type, changed)
+    outcome.written_ids = [item.finding_id for item in changed]
+    _renew_tokens(session, project_id, check_type, moment)
+    in_time()
+    # 3b. The two-person requests, to the identity rows: the waiting ones
+    # (2b-10b) and the decided ones (2b-16b).
+    requests = _old_kind_requests(session, project_id, check_type)
+    approvals = _transfer_approvals(session, project_id, check_type, outcome, requests)
+    decided = _move_decided_approvals(session, project_id, check_type, outcome, requests)
+    in_time()
+    return planned, approvals, decided
+
+
+def _audit_move(
+    audit: Any,
+    project_id: uuid.UUID,
+    check_type: str,
+    planned: Sequence[_Planned],
+    approvals: Sequence[_ApprovalChange],
+    decided: Sequence[_DecidedMove],
+    *,
+    invoked_by: str,
+    event: str,
+    outcome: PairCutover,
+) -> None:
+    """The audit rows of a cutover or a finalize (module docstring, step 6):
+    one per identity row with a change or a disagreement, one per moved or
+    closed request, and the pair's summary row (``event``)."""
+    system = {"system_action": True}
+    for item in planned:
+        if item.audit:
+            audit.add(
+                "update",
+                F.__tablename__,
+                item.finding_id,
+                {
+                    **_jsonable(item.audit),
+                    "reason": AUDIT_REASON,
+                    "project_id": project_id,
+                    "check_type": check_type,
+                    **system,
+                },
+            )
+    for diff, approval_id in (
+        *((_approval_audit(c), c.request.approval_id) for c in approvals),
+        *((_decided_audit(m), m.approval_id) for m in decided),
+    ):
+        audit.add(
+            "update",
+            TA.__tablename__,
+            approval_id,
+            {
+                **_jsonable(diff),
+                "reason": AUDIT_REASON,
+                "project_id": project_id,
+                "check_type": check_type,
+                "invoked_by": invoked_by,
+                **system,
+            },
+        )
+    audit.add(
+        "update",
+        J.__tablename__,
+        f"{project_id}:{check_type}",
+        {
+            "reason": AUDIT_REASON,
+            "event": event,
+            "invoked_by": invoked_by,
+            "sca_verdict_cutover_at": outcome.cutover_at,
+            **{
+                k: v
+                for k, v in outcome.as_dict().items()
+                if k not in ("outcome", "reason", "audit_rows")
+            },
+            **system,
+        },
+    )
+
+
 def cutover_pair(
     session: Session,
     project_id: uuid.UUID,
@@ -1558,7 +1867,6 @@ def cutover_pair(
     a pair is moved whole or not at all.
     """
     from services import security_finding_ingest as ingest
-    from services.sca_identity_backfill import pair_pending, recompute_pair
 
     started = clock()
     outcome = PairCutover(project_id, check_type, dry_run=dry_run)
@@ -1595,46 +1903,10 @@ def cutover_pair(
         if scan_refusal is not None:
             raise CutoverRefused(scan_refusal)
         audit = ingest.AuditBatch(team_id)
-
-        # 1. Package rule 2 first.
-        in_time()
-        if pair_pending(session, project_id, check_type):
-            recompute_pair(session, project_id, check_type, audit, link_scans_here=True)
-            outcome.recomputed = True
-        in_time()
-        # 2. Every snapshot row linked, or refuse.
-        _link_unlinked(session, project_id, check_type, outcome, in_time)
-        in_time()
-
-        # 3. The move.
         moment = now or datetime.now(tz=UTC)
-        view = _pair_view(project_id, check_type)
-        candidates = _snapshot_candidates(session, view)
-        ownership = _latest_ownership(session, view)
-        detection = _first_detection(session, view)
-        in_time()
-        identities = _identity_rows(session, project_id, check_type)
-        outcome.identities = len(identities)
-        planned: list[_Planned] = []
-        for row in identities:
-            item = _plan(
-                row,
-                candidates.get(row.id, ()),
-                ownership.get(row.id),
-                detection.get(row.id),
-                now=moment,
-                outcome=outcome,
-            )
-            if item is not None:
-                planned.append(item)
-        changed = [item for item in planned if item.writes]
-        _write(session, project_id, check_type, changed)
-        outcome.written_ids = [item.finding_id for item in changed]
-        _renew_tokens(session, project_id, check_type, moment)
-        in_time()
-        # 3b. The two-person requests, to the identity rows.
-        approvals = _transfer_approvals(session, project_id, check_type, outcome)
-        in_time()
+        planned, approvals, decided = _move(
+            session, project_id, check_type, outcome, audit, in_time, moment, start_sla=True
+        )
 
         # 4. The cutover time, then exceptions and the SLA of the cut-over pair.
         outcome.cutover_at = session.execute(
@@ -1648,6 +1920,8 @@ def cutover_pair(
                     "sca_verdict_cutover_refusal": None,
                     "sca_verdict_cutover_refused_at": None,
                     "sca_verdict_cutover_refusal_basis": None,
+                    "sca_verdict_left_state": None,
+                    "sca_verdict_left_since": None,
                     "updated_at": func.now(),
                 },
             )
@@ -1682,58 +1956,27 @@ def cutover_pair(
             # The counts are known: let the lock go without building the
             # audit rows a run would write (it would write these many).
             outcome.audit_rows = (
-                len(audit.rows) + sum(1 for i in planned if i.audit) + len(approvals) + 1
+                len(audit.rows)
+                + sum(1 for i in planned if i.audit)
+                + len(approvals)
+                + len(decided)
+                + 1
             )
             session.rollback()
             log.info("sca_verdict_cutover.pair", **outcome.as_dict())
             return outcome
 
         # 6. Audit.
-        system = {"system_action": True}
-        for item in planned:
-            if item.audit:
-                audit.add(
-                    "update",
-                    F.__tablename__,
-                    item.finding_id,
-                    {
-                        **_jsonable(item.audit),
-                        "reason": AUDIT_REASON,
-                        "project_id": project_id,
-                        "check_type": check_type,
-                        **system,
-                    },
-                )
-        for change in approvals:
-            audit.add(
-                "update",
-                TA.__tablename__,
-                change.request.approval_id,
-                {
-                    **_jsonable(_approval_audit(change)),
-                    "reason": AUDIT_REASON,
-                    "project_id": project_id,
-                    "check_type": check_type,
-                    "invoked_by": invoked_by,
-                    **system,
-                },
-            )
-        audit.add(
-            "update",
-            J.__tablename__,
-            f"{project_id}:{check_type}",
-            {
-                "reason": AUDIT_REASON,
-                "event": "pair_cut_over",
-                "invoked_by": invoked_by,
-                "sca_verdict_cutover_at": outcome.cutover_at,
-                **{
-                    k: v
-                    for k, v in outcome.as_dict().items()
-                    if k not in ("outcome", "reason", "audit_rows")
-                },
-                **system,
-            },
+        _audit_move(
+            audit,
+            project_id,
+            check_type,
+            planned,
+            approvals,
+            decided,
+            invoked_by=invoked_by,
+            event="pair_cut_over",
+            outcome=outcome,
         )
         outcome.audit_rows = audit.flush(session)
         in_time()
@@ -1759,6 +2002,498 @@ def cutover_pair(
     session.commit()
     log.info("sca_verdict_cutover.pair", **outcome.as_dict())
     return outcome
+
+
+# ---------------------------------------------------------------------------
+# The finalize (stage 2b-16b)
+# ---------------------------------------------------------------------------
+
+
+def _pair_state(session: Session, project_id: uuid.UUID, check_type: str) -> str | None:
+    """The pair's state (:data:`PAIR_STATES`) read now, or None when the
+    project has no such pair."""
+    for _, gate, state in session.execute(
+        pair_states_select(
+            states_enabled=security_finding_states_enabled(), project_ids=[project_id]
+        )
+    ).all():
+        if str(gate) == check_type:
+            return str(state)
+    return None
+
+
+def finalize_pair(
+    session: Session,
+    project_id: uuid.UUID,
+    check_type: str,
+    *,
+    now: datetime | None = None,
+    dry_run: bool = False,
+    budget_seconds: float = PAIR_SECONDS,
+    clock: Callable[[], float] = time.monotonic,
+    invoked_by: str = "script",
+    reason: str | None = None,
+) -> PairCutover:
+    """Finalize one pair the cutover refuses (module docstring of the
+    script, stage 2b-16b), in the session's transaction.
+
+    Under the same locks as :func:`cutover_pair`, and only while the pair's
+    state read under them is one of :data:`FINALIZABLE_STATES` (else the
+    pair is ``skipped`` with that state as its reason, ``pending`` included:
+    that pair is the cutover's). It does steps 1 to 4 of the cutover
+    (package rule 2, the link, the verdict, assignment, ticket and first
+    detection, the ``If-Match`` tokens) and moves the waiting and decided
+    two-person requests, then sets ``sca_verdict_cutover_at`` with
+    ``sca_verdict_finalized_reason``. It does not:
+
+    * give the pair a first resolution: no unit, no target, no run marked,
+      nothing opened or resolved, so an identity row without a lifecycle
+      keeps ``status`` NULL, the meaning of a pull-request-only finding
+      (D2b-7), and every read takes ``coalesce(status, verdict_status,
+      'new')``;
+    * start an SLA: ``sla_started_at`` stays as it is.
+
+    The pair counts as cut over from then on: its next baseline scan is
+    judged live (2b-09a) as a unit's first run, which opens what it shows
+    and starts its SLA. With the finding workflow on, the pair's exceptions
+    are recomputed as the cutover does (``security_finding_ingest.
+    apply_exceptions``), since its portal rows now count as findings; the
+    SLA refresh in it only touches rows that already have a status.
+
+    ``reason`` is recorded as the finalized reason instead of the state
+    (``new_pair``, :mod:`services.sca_verdict_new_pair`). An archived project
+    is finalized too, as a system action (D2b-21). A dry run does all of it
+    and rolls back.
+    """
+    from services import security_finding_ingest as ingest
+
+    started = clock()
+    outcome = PairCutover(project_id, check_type, dry_run=dry_run)
+
+    def in_time() -> None:
+        if clock() - started > budget_seconds:
+            raise CutoverRefused("time_budget", f"over {budget_seconds} seconds")
+
+    try:
+        _lock(session, project_id, check_type, dry_run=dry_run)
+        bound_statements(session, budget_seconds)
+        state = session.execute(
+            select(Project.archived_at, Project.team_id, J.sca_verdict_cutover_at)
+            .select_from(Project)
+            .outerjoin(J, and_(J.project_id == Project.id, J.check_type == check_type))
+            .where(Project.id == project_id)
+            .with_for_update(read=True, of=Project)
+        ).one_or_none()
+        if state is None:
+            raise CutoverRefused("no_baseline_scan", "the project is gone")
+        archived_at, team_id, cutover_at = state
+        outcome.archived = archived_at is not None
+        if cutover_at is not None:
+            outcome.outcome = "already"
+            outcome.cutover_at = cutover_at
+            session.rollback()
+            return outcome
+        pair_state = _pair_state(session, project_id, check_type)
+        if pair_state not in FINALIZABLE_STATES:
+            left = pair_state if pair_state is not None else "no_baseline_scan"
+            raise CutoverRefused(left, "not a state a finalize takes")  # type: ignore[arg-type]
+        outcome.finalized_reason = reason or pair_state
+        audit = ingest.AuditBatch(team_id)
+        moment = now or datetime.now(tz=UTC)
+        planned, approvals, decided = _move(
+            session, project_id, check_type, outcome, audit, in_time, moment, start_sla=False
+        )
+        outcome.cutover_at = session.execute(
+            pg_insert(J)
+            .values(
+                project_id=project_id,
+                check_type=check_type,
+                sca_verdict_cutover_at=moment,
+                sca_verdict_finalized_reason=outcome.finalized_reason,
+            )
+            .on_conflict_do_update(
+                constraint="pk_security_check_judgment_states",
+                set_={
+                    "sca_verdict_cutover_at": moment,
+                    "sca_verdict_finalized_reason": outcome.finalized_reason,
+                    "sca_verdict_cutover_refusal": None,
+                    "sca_verdict_cutover_refused_at": None,
+                    "sca_verdict_cutover_refusal_basis": None,
+                    "sca_verdict_left_state": None,
+                    "sca_verdict_left_since": None,
+                    "updated_at": func.now(),
+                },
+            )
+            .returning(J.sca_verdict_cutover_at)
+        ).scalar_one()
+        in_time()
+        if security_finding_states_enabled():
+            before = len(audit.rows)
+            ingest.apply_exceptions(session, project_id, check_type, audit, cause=AUDIT_REASON)
+            for caused in audit.rows[before:]:
+                caused["diff"] = {**(caused.get("diff") or {}), "system_action": True}
+            in_time()
+        outcome.outcome = "finalized"
+        if dry_run:
+            outcome.audit_rows = (
+                len(audit.rows)
+                + sum(1 for i in planned if i.audit)
+                + len(approvals)
+                + len(decided)
+                + 1
+            )
+            session.rollback()
+            log.info("sca_verdict_cutover.finalized", **outcome.as_dict())
+            return outcome
+        _audit_move(
+            audit,
+            project_id,
+            check_type,
+            planned,
+            approvals,
+            decided,
+            invoked_by=invoked_by,
+            event="pair_finalized",
+            outcome=outcome,
+        )
+        outcome.audit_rows = audit.flush(session)
+        in_time()
+    except CutoverRefused as refused:
+        session.rollback()
+        outcome.outcome = "skipped"
+        outcome.reason = refused.reason
+        outcome.finalized_reason = None
+        log.info("sca_verdict_cutover.finalize_skipped", **outcome.as_dict())
+        return outcome
+    except BaseException as exc:
+        session.rollback()
+        if _is_busy(exc):
+            raise CutoverBusy(f"{project_id}:{check_type}") from exc
+        if is_statement_cancelled(exc):
+            outcome.outcome = "skipped"
+            outcome.reason = "time_budget"
+            outcome.finalized_reason = None
+            log.warning("sca_verdict_cutover.finalize_skipped", **outcome.as_dict())
+            return outcome
+        raise
+    session.commit()
+    log.info("sca_verdict_cutover.finalized", **outcome.as_dict())
+    return outcome
+
+
+def record_left_states(session: Session, states: Sequence[tuple[uuid.UUID, str, str]]) -> None:
+    """Keep the state each pair is left in and since when it has been in it
+    unchanged (``sca_verdict_left_state``, ``sca_verdict_left_since``, the
+    database's clock), for the beat's finalize. A pair whose state changed
+    starts again; a cut-over pair is not touched. One statement per
+    :data:`BATCH_SIZE` pairs; the caller commits."""
+    left = [(p, g, s) for p, g, s in states if s != "cut_over"]
+    for start in range(0, len(left), BATCH_SIZE):
+        batch = left[start : start + BATCH_SIZE]
+        insert = pg_insert(J).values(
+            [
+                {
+                    "project_id": project_id,
+                    "check_type": check_type,
+                    "sca_verdict_left_state": state,
+                    "sca_verdict_left_since": func.now(),
+                }
+                for project_id, check_type, state in batch
+            ]
+        )
+        changed = J.sca_verdict_left_state.is_distinct_from(insert.excluded.sca_verdict_left_state)
+        session.execute(
+            insert.on_conflict_do_update(
+                constraint="pk_security_check_judgment_states",
+                set_={
+                    "sca_verdict_left_state": insert.excluded.sca_verdict_left_state,
+                    "sca_verdict_left_since": case(
+                        (changed, func.now()), else_=J.sca_verdict_left_since
+                    ),
+                    "updated_at": case((changed, func.now()), else_=J.updated_at),
+                },
+                where=J.sca_verdict_cutover_at.is_(None),
+            )
+        )
+
+
+def _settled_pairs(session: Session, after_days: int) -> set[tuple[uuid.UUID, str]]:
+    """Pairs left in the same finalizable state for ``after_days`` or more."""
+    rows = session.execute(
+        select(J.project_id, J.check_type).where(
+            J.sca_verdict_cutover_at.is_(None),
+            J.sca_verdict_left_state.in_(FINALIZABLE_STATES),
+            J.sca_verdict_left_since <= func.now() - timedelta(days=after_days),
+        )
+    ).all()
+    return {(row[0], str(row[1])) for row in rows}
+
+
+def _empty_pairs(
+    session: Session, project_ids: Sequence[uuid.UUID] | None
+) -> set[tuple[uuid.UUID, str]]:
+    """Pairs of a package gate none of whose scans holds a snapshot row:
+    nothing on the scan rows to move."""
+    gate = scan_gate(Scan.kind)
+    holds = exists().where(VF.scan_id == Scan.id)
+    statement = (
+        select(Scan.project_id, gate)
+        .where(gate.is_not(None))
+        .group_by(Scan.project_id, gate)
+        .having(~func.bool_or(holds))
+    )
+    if project_ids is not None:
+        statement = statement.where(Scan.project_id.in_(list(project_ids)))
+    return {(row[0], str(row[1])) for row in session.execute(statement).all()}
+
+
+def run_finalize(
+    *,
+    project_ids: Sequence[uuid.UUID] | None = None,
+    dry_run: bool = False,
+    after_days: int | None = None,
+    budget_seconds: float = math.inf,
+    pair_seconds: float = PAIR_SECONDS,
+    reraise: tuple[type[BaseException], ...] = (),
+    clock: Callable[[], float] = time.monotonic,
+    invoked_by: str = "script",
+    states: Sequence[tuple[uuid.UUID, str, str]] | None = None,
+) -> CutoverSummary:
+    """Finalize every pair left in one of :data:`FINALIZABLE_STATES`
+    (``project_ids`` narrows the pass). The script passes no ``after_days``
+    and takes every such pair; the beat passes
+    ``SCA_VERDICT_FINALIZE_AFTER_DAYS`` and takes the pairs left in the same
+    state that long (:func:`record_left_states`), and, once the installation
+    has converged (:func:`converged`), a pair with nothing on the scan rows
+    at once (recorded as ``new_pair``). Pairs in other states are counted as
+    skipped by their state; ``cut_over`` ones not at all."""
+    summary = CutoverSummary(dry_run=dry_run)
+    deadline = clock() + budget_seconds
+    with sync_session_scope() as session:
+        if states is None:
+            states = pair_states(session, project_ids)
+        settled: set[tuple[uuid.UUID, str]] | None = None
+        empty: set[tuple[uuid.UUID, str]] = set()
+        if after_days is not None:
+            settled = _settled_pairs(session, after_days)
+            if converged(session):
+                empty = _empty_pairs(session, project_ids)
+    for project_id, check_type, state in states:
+        if state == "cut_over":
+            continue
+        if state not in FINALIZABLE_STATES:
+            if settled is not None:
+                # The beat: the cutover half of its run reported this pair.
+                continue
+            reason: SkipReason = state  # type: ignore[assignment]
+            summary.add(
+                PairCutover(
+                    project_id, check_type, outcome="skipped", reason=reason, dry_run=dry_run
+                )
+            )
+            continue
+        new_pair = (project_id, check_type) in empty
+        if settled is not None and (project_id, check_type) not in settled and not new_pair:
+            continue
+        if clock() >= deadline:
+            summary.unfinished = True
+            break
+        try:
+            with sync_session_scope() as session:
+                outcome = finalize_pair(
+                    session,
+                    project_id,
+                    check_type,
+                    dry_run=dry_run,
+                    budget_seconds=pair_seconds,
+                    clock=clock,
+                    invoked_by=invoked_by,
+                    reason=SCA_VERDICT_NEW_PAIR if new_pair else None,
+                )
+        except reraise:
+            raise
+        except CutoverBusy:
+            outcome = PairCutover(project_id, check_type, outcome="busy", dry_run=dry_run)
+            log.warning(
+                "sca_verdict_cutover.finalize_busy",
+                project_id=str(project_id),
+                check_type=check_type,
+            )
+        except Exception as exc:  # noqa: BLE001 - counted, the pass goes on
+            outcome = PairCutover(project_id, check_type, outcome="failed", dry_run=dry_run)
+            log.error(
+                "sca_verdict_cutover.finalize_failed",
+                project_id=str(project_id),
+                check_type=check_type,
+                error_type=type(exc).__name__,
+                exc_info=True,
+            )
+        summary.add(outcome)
+    return summary
+
+
+@dataclass
+class ApprovalMoves:
+    """What :func:`run_approval_moves` did."""
+
+    pairs: int = 0
+    moved: int = 0
+    busy: int = 0
+    failed: int = 0
+
+    def as_dict(self) -> dict[str, int]:
+        return {
+            "approval_move_pairs": self.pairs,
+            "approvals_decided_moved": self.moved,
+            "approval_move_busy": self.busy,
+            "approval_move_failed": self.failed,
+        }
+
+
+def _pairs_with_old_kind_approvals(
+    session: Session, project_ids: Sequence[uuid.UUID] | None
+) -> list[tuple[uuid.UUID, str]]:
+    """Cut-over pairs with a request still naming a snapshot row."""
+    gate = scan_gate(Scan.kind)
+    statement = (
+        select(Scan.project_id, gate)
+        .select_from(TA)
+        .join(VF, VF.id == TA.finding_id)
+        .join(Scan, Scan.id == VF.scan_id)
+        .join(
+            J,
+            and_(
+                J.project_id == Scan.project_id,
+                J.check_type == gate,
+                J.sca_verdict_cutover_at.is_not(None),
+            ),
+        )
+        .distinct()
+        .order_by(Scan.project_id, gate)
+    )
+    if project_ids is not None:
+        statement = statement.where(Scan.project_id.in_(list(project_ids)))
+    return [(row[0], str(row[1])) for row in session.execute(statement).all()]
+
+
+def move_pair_approvals(
+    session: Session,
+    project_id: uuid.UUID,
+    check_type: str,
+    *,
+    invoked_by: str = "script",
+) -> int:
+    """The one-off over a pair cut over before stage 2b-16b: move its decided
+    requests to the identity rows (:func:`_move_decided_approvals`) under the
+    pair's locks, with an audit row each, and commit. A pair not cut over is
+    left to its cutover or finalize, which move them too. Returns how many
+    moved; raises :class:`CutoverBusy` when the lock is not free."""
+    from services import security_finding_ingest as ingest
+
+    try:
+        _lock(session, project_id, check_type)
+        row = session.execute(
+            select(Project.team_id, J.sca_verdict_cutover_at)
+            .select_from(Project)
+            .outerjoin(J, and_(J.project_id == Project.id, J.check_type == check_type))
+            .where(Project.id == project_id)
+        ).one_or_none()
+        if row is None or row[1] is None:
+            session.rollback()
+            return 0
+        outcome = PairCutover(project_id, check_type)
+        moves = _move_decided_approvals(session, project_id, check_type, outcome)
+        if not moves:
+            session.rollback()
+            return 0
+        audit = ingest.AuditBatch(row[0])
+        for move in moves:
+            audit.add(
+                "update",
+                TA.__tablename__,
+                move.approval_id,
+                {
+                    **_jsonable(_decided_audit(move)),
+                    "reason": AUDIT_REASON,
+                    "project_id": project_id,
+                    "check_type": check_type,
+                    "invoked_by": invoked_by,
+                    "system_action": True,
+                },
+            )
+        audit.flush(session)
+    except BaseException as exc:
+        session.rollback()
+        if _is_busy(exc):
+            raise CutoverBusy(f"{project_id}:{check_type}") from exc
+        raise
+    session.commit()
+    return len(moves)
+
+
+def run_approval_moves(
+    *,
+    project_ids: Sequence[uuid.UUID] | None = None,
+    reraise: tuple[type[BaseException], ...] = (),
+    invoked_by: str = "script",
+) -> ApprovalMoves:
+    """:func:`move_pair_approvals` over every cut-over pair that still has a
+    request naming a snapshot row. Once none is left this is one SELECT."""
+    result = ApprovalMoves()
+    with sync_session_scope() as session:
+        targets = _pairs_with_old_kind_approvals(session, project_ids)
+    for project_id, check_type in targets:
+        result.pairs += 1
+        try:
+            with sync_session_scope() as session:
+                result.moved += move_pair_approvals(
+                    session, project_id, check_type, invoked_by=invoked_by
+                )
+        except reraise:
+            raise
+        except CutoverBusy:
+            result.busy += 1
+        except Exception as exc:  # noqa: BLE001 - counted, the pass goes on
+            result.failed += 1
+            log.error(
+                "sca_verdict_cutover.approval_move_failed",
+                project_id=str(project_id),
+                check_type=check_type,
+                error_type=type(exc).__name__,
+                exc_info=True,
+            )
+    return result
+
+
+def converged(session: Session) -> bool:
+    """Whether a pass has found every pair cut over or finalized
+    (``sca_verdict_cutover_arming.converged_at``, stage 2b-16b)."""
+    from models import ScaVerdictCutoverArming
+
+    return bool(
+        session.execute(
+            select(ScaVerdictCutoverArming.converged_at.is_not(None)).where(
+                ScaVerdictCutoverArming.id == 1
+            )
+        ).scalar()
+    )
+
+
+def mark_converged(session: Session) -> bool:
+    """Record that the installation converged, when it is armed (the marker
+    row exists) and no pair is left (:func:`remaining`); kept from then on.
+    Returns whether it is converged now. The caller commits."""
+    from models import ScaVerdictCutoverArming
+
+    if remaining(session):
+        return converged(session)
+    result = session.execute(
+        update(ScaVerdictCutoverArming)
+        .where(ScaVerdictCutoverArming.id == 1)
+        .values(converged_at=func.coalesce(ScaVerdictCutoverArming.converged_at, func.now()))
+        .returning(ScaVerdictCutoverArming.converged_at)
+    ).first()
+    return result is not None
 
 
 # ---------------------------------------------------------------------------
@@ -1844,6 +2579,19 @@ def run_cutover(
 
 __all__ = [
     "AUDIT_REASON",
+    "ApprovalMoves",
+    "FINALIZABLE_STATES",
+    "converged",
+    "finalize_pair",
+    "finalized_counts",
+    "finalized_counts_async",
+    "mark_converged",
+    "move_pair_approvals",
+    "old_kind_approvals",
+    "old_kind_approvals_async",
+    "record_left_states",
+    "run_approval_moves",
+    "run_finalize",
     "BATCH_SIZE",
     "CONFLICT_LOSERS_LISTED",
     "Candidate",

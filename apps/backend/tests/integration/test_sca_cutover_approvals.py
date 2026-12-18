@@ -417,11 +417,13 @@ async def test_a_refused_link_moves_no_request(
     assert approval_audits(world, approval_id) == []
 
 
-async def test_decided_requests_stay_where_they_are(
+async def test_decided_requests_move_with_their_decision(
     world: World, db_factory: async_sessionmaker[Any]
 ) -> None:
-    """A rejected and an approved request keep their scan row and decision.
-    A decided request newer than a waiting one on the same finding does not
+    """A rejected and an approved request move to the identity row with
+    their decision unchanged (stage 2b-16b: on the scan row the scan's
+    retention removed them, and the contract drops ``finding_id``). A
+    decided request newer than a waiting one on the same finding does not
     compete with it: the waiting one moves and stays open."""
     scene = Scene(world)
     key, other = scene.axios[0], scene.axios[1]
@@ -433,37 +435,40 @@ async def test_decided_requests_stay_where_they_are(
     async with db_factory() as s:
         await decide_approval(s, scene.admin, approval_id=approved, approve=True, note=None)
     world.s.expire_all()
+    columns = (
+        "SELECT finding_id, security_finding_id, state, decided_by_user_id, "
+        "decision_note, decided_at, applied_at FROM transition_approvals WHERE id = :i"
+    )
     before = {
-        approval_id: tuple(
-            world.s.execute(
-                sa.text(
-                    "SELECT finding_id, security_finding_id, state, decided_by_user_id, "
-                    "decision_note, decided_at, applied_at FROM transition_approvals "
-                    "WHERE id = :i"
-                ),
-                {"i": approval_id},
-            ).one()
-        )
+        approval_id: tuple(world.s.execute(sa.text(columns), {"i": approval_id}).one())
         for approval_id in (rejected, approved)
     }
     assert before[rejected][2] == "rejected" and before[approved][2] == "approved"
+    snapshot = {rejected: scene.pr_rows[key], approved: scene.base_rows[other]}
+    identity = {rejected: scene.fid(key), approved: scene.fid(other)}
 
     outcome = run(world)
 
     assert (outcome.approvals_moved, outcome.approvals_rejected) == (1, 0)
+    assert outcome.approvals_decided_moved == 2
     world.s.expire_all()
-    for approval_id, columns in before.items():
-        after = world.s.execute(
-            sa.text(
-                "SELECT finding_id, security_finding_id, state, decided_by_user_id, "
-                "decision_note, decided_at, applied_at FROM transition_approvals WHERE id = :i"
-            ),
-            {"i": approval_id},
-        ).one()
-        assert tuple(after) == columns
-        assert approval_audits(world, approval_id) == []
+    for approval_id, was in before.items():
+        after = tuple(world.s.execute(sa.text(columns), {"i": approval_id}).one())
+        assert was[:2] == (snapshot[approval_id], None)
+        assert after[:2] == (None, identity[approval_id])
+        # The decision is the record: none of it changes.
+        assert after[2:] == was[2:]
+        (audit,) = approval_audits(world, approval_id)
+        diff = _diff(audit)
+        assert diff["event"] == "approval_moved" and diff["system_action"] is True
+        assert diff["previous_finding_id"] == str(snapshot[approval_id])
+        assert diff["security_finding_id"] == str(identity[approval_id])
+        assert diff["state"] == was[2]
+    assert _diff(summary_audit(world))["approvals_decided_moved"] == 2
     row = scene.approval(waiting)
     assert (row.state, row.security_finding_id) == ("pending", scene.fid(key))
+    with sync_session_scope() as s:
+        assert cutover.old_kind_approvals(s, [world.project.id]) == 0
 
 
 # ---------------------------------------------------------------------------

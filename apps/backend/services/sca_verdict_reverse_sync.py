@@ -987,6 +987,8 @@ def reverse_pair(
             .where(J.project_id == project_id, J.check_type == check_type)
             .values(
                 sca_verdict_cutover_at=None,
+                # A finalized pair (stage 2b-16b) is moved back the same way.
+                sca_verdict_finalized_reason=None,
                 sca_verdict_cutover_refusal=None,
                 sca_verdict_cutover_refused_at=None,
                 sca_verdict_cutover_refusal_basis=None,

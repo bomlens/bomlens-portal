@@ -56,6 +56,33 @@ wait for it and, past their own wait, are retried later; they do not fail.
     docker-compose exec backend python -m scripts.sca_verdict_cutover --check
     docker-compose exec backend python -m scripts.sca_verdict_cutover
 
+``--finalize`` (stage 2b-16b) ends the pairs the cutover keeps refusing:
+every pair left as ``upload_only``, ``no_baseline_scan``,
+``stale_baseline_scan``, ``no_unit_target``, ``units_held``,
+``states_disabled`` or ``unit_already_judged`` (an archived project's too)
+gets the cutover's link and its moves of the verdict, the assignment and
+ticket, the first detection and the two-person requests, and counts as cut
+over from then on, with the reason it was finalized for. It does not give
+the pair a first resolution or start an SLA: a finding without a lifecycle
+stays without one (as a finding only a pull request scan saw), and the
+pair's next default branch scan is judged live, which opens what it shows
+and starts its SLA. ``--finalize --dry-run`` prints what it would finalize,
+by reason (``finalized_<reason>``), and changes nothing; ``--project``
+narrows either. Pairs still ``pending`` or ``unlinked_rows`` are the
+cutover's and are left. The cutover beat finalizes on its own a pair left
+for the same reason for ``SCA_VERDICT_FINALIZE_AFTER_DAYS`` (30 by default,
+``0`` for never), once it is armed.
+
+A run and ``--finalize`` also move the decided two-person requests that
+still name a scan's finding row to the finding they belong to, in the pairs
+already cut over (``approvals_decided_moved``), so no record of who agreed
+goes with a scan's rows. ``--check`` exits 1 while any pair is neither cut
+over nor finalized, or while any request still names a scan's finding row
+(``approvals_left_finding_id``): the next release drops those columns.
+
+    docker-compose exec backend python -m scripts.sca_verdict_cutover --finalize --dry-run
+    docker-compose exec backend python -m scripts.sca_verdict_cutover --finalize
+
 Exit codes: 0 when nothing is left (``--check``, a run) or the preview ran
 (``--dry-run``); 1 when a pair is left or a pair failed; 2 on a usage error.
 ``--check`` exits 1 for as long as any
@@ -81,9 +108,14 @@ from services.sca_verdict_cutover import (
     PAIR_SECONDS,
     CutoverSummary,
     count_states,
+    finalized_counts,
+    mark_converged,
+    old_kind_approvals,
     pair_states,
     remaining,
+    run_approval_moves,
     run_cutover,
+    run_finalize,
 )
 from services.sca_verdict_cutover_arming import OPERATOR_MAX, arm
 
@@ -96,7 +128,7 @@ def _print_summary(summary: CutoverSummary) -> None:
         print(f"{name}: {value}")
     skipped = 0
     for pair in summary.pairs:
-        if pair.outcome in ("cut_over", "failed", "busy"):
+        if pair.outcome in ("cut_over", "finalized", "failed", "busy"):
             fields = pair.as_dict()
             line = " ".join(f"{k}={v}" for k, v in fields.items() if k not in ("dry_run",))
             print(f"pair {line}")
@@ -118,6 +150,8 @@ def _print_left(project_ids: Sequence[uuid.UUID] | None) -> int:
     with sync_session_scope() as session:
         left = remaining(session, project_ids)
         rows = [r for r in pair_states(session, project_ids) if r[2] != "cut_over"]
+        finalized = finalized_counts(session, project_ids)
+        approvals = old_kind_approvals(session, project_ids)
     print(f"pairs_left: {sum(left.values())}")
     for state, count in sorted(left.items()):
         print(f"pairs_left_{state}: {count}")
@@ -125,7 +159,43 @@ def _print_left(project_ids: Sequence[uuid.UUID] | None) -> int:
         print(f"left project_id={project_id} check_type={check_type} reason={state}")
     if len(rows) > LISTED_PAIRS:
         print(f"left_not_listed: {len(rows) - LISTED_PAIRS}")
-    return 1 if left else 0
+    # Finalized pairs count as cut over; how many and why, for the record.
+    print(f"pairs_finalized: {sum(finalized.values())}")
+    for reason, count in sorted(finalized.items()):
+        print(f"pairs_finalized_{reason}: {count}")
+    print(f"approvals_left_finding_id: {approvals}")
+    return 1 if left or approvals else 0
+
+
+def _move_approvals(project_ids: Sequence[uuid.UUID] | None) -> int:
+    """The decided requests of cut-over pairs to their findings; failed
+    pairs counted for the exit code."""
+    moves = run_approval_moves(project_ids=project_ids)
+    for name, value in moves.as_dict().items():
+        print(f"{name}: {value}")
+    return moves.failed
+
+
+def _converge(project_ids: Sequence[uuid.UUID] | None) -> None:
+    """After a full run: record that every pair is cut over or finalized."""
+    if project_ids is not None:
+        return
+    with sync_session_scope() as session:
+        done = mark_converged(session)
+        session.commit()
+    print(f"converged: {'yes' if done else 'no'}")
+
+
+def _finalize(project_ids: Sequence[uuid.UUID] | None, dry_run: bool, pair_seconds: float) -> int:
+    summary = run_finalize(project_ids=project_ids, dry_run=dry_run, pair_seconds=pair_seconds)
+    _print_summary(summary)
+    if dry_run:
+        print("finalized: no (preview only)")
+        return 1 if summary.pairs_failed else 0
+    failed = summary.pairs_failed + _move_approvals(project_ids)
+    _converge(project_ids)
+    left = _print_left(project_ids)
+    return 1 if failed or left else 0
 
 
 def arming_counts(
@@ -202,6 +272,14 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     parser.add_argument(
+        "--finalize",
+        action="store_true",
+        help=(
+            "finalize the pairs the cutover keeps refusing: move their verdicts without a "
+            "first resolution or an SLA start (with --dry-run: count only)"
+        ),
+    )
+    parser.add_argument(
         "--arm",
         action="store_true",
         help="with a --dry-run over every project: arm the cutover beat if the preview is clean",
@@ -231,9 +309,13 @@ def main(argv: list[str] | None = None) -> int:
     project_ids: list[uuid.UUID] | None = args.project
     if args.arm and (not args.dry_run or project_ids is not None):
         parser.error("--arm needs --dry-run over every project (no --project)")
+    if args.finalize and (args.check or args.arm):
+        parser.error("--finalize does not go with --check or --arm")
     if args.check:
         return _print_left(project_ids)
     pair_seconds = args.pair_seconds or math.inf
+    if args.finalize:
+        return _finalize(project_ids, args.dry_run, pair_seconds)
     if args.dry_run and project_ids is None:
         operator = (args.operator or default_operator()).strip()[:OPERATOR_MAX] or "unknown"
         return _preview_and_arm(operator, pair_seconds, arm_beat=args.arm)
@@ -247,8 +329,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.dry_run:
         print("armed: no (a preview narrowed by --project does not arm the beat)")
         return 1 if summary.pairs_failed else 0
+    failed = summary.pairs_failed + _move_approvals(project_ids)
+    _converge(project_ids)
     left = _print_left(project_ids)
-    return 1 if summary.pairs_failed or left else 0
+    return 1 if failed or left else 0
 
 
 if __name__ == "__main__":

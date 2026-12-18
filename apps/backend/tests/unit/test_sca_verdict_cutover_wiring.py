@@ -269,6 +269,20 @@ class _Arming:
 
 
 @pytest.fixture(autouse=True)
+def no_finalize_pass(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """The finalize half of a run (stage 2b-16b) reads the database; its
+    own tests are below and in the integration suite."""
+    budgets: list[float] = []
+
+    def fake(budget_seconds: float) -> dict[str, Any]:
+        budgets.append(budget_seconds)
+        return {}
+
+    monkeypatch.setattr(cutover_task, "_finalize_pass", fake)
+    return budgets
+
+
+@pytest.fixture(autouse=True)
 def arming(monkeypatch: pytest.MonkeyPatch) -> _Arming:
     marker = _Arming()
     monkeypatch.setattr(cutover_task, "_armed", marker)

@@ -2719,6 +2719,18 @@ def sca_verdict_cutover_enabled() -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
+def sca_verdict_finalize_after_days() -> int:
+    """``SCA_VERDICT_FINALIZE_AFTER_DAYS``: how long a project and package gate
+    must stay left by the cutover for the same reason (no or a stale default
+    branch scan, uploads only, no unit target, every unit held, an earlier
+    unit marking) before the armed cutover beat finalizes it (stage 2b-16b,
+    ``services.sca_verdict_cutover.run_finalize``). 30 days by default; ``0``
+    turns the beat's finalize off, and the pairs then wait for
+    ``python -m scripts.sca_verdict_cutover --finalize``. At most ten years.
+    Read at call time (rule #11)."""
+    return _int_env("SCA_VERDICT_FINALIZE_AFTER_DAYS", 30, minimum=0, maximum=3650)
+
+
 def security_finding_api_lock_timeout_seconds() -> int:
     """Longest wait for the judgment lock in an API request on the findings layer.
 
