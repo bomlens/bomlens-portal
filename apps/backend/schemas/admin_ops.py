@@ -489,7 +489,8 @@ class KevFeedStatusOut(BaseModel):
         description=(
             "Why the most recent tick skipped, when ``last_result`` is "
             "``skipped``: ``disabled`` / ``feed_unavailable`` / "
-            "``feed_below_sanity_floor`` / ``unexpected:<ExceptionName>``."
+            "``feed_below_sanity_floor`` / ``below_relative_floor`` / "
+            "``unexpected:<ExceptionName>``."
         ),
     )
     feed_count: int | None = Field(

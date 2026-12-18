@@ -78,6 +78,31 @@ def test_parse_keys_are_uppercased(fixture_payload: dict[str, Any]) -> None:
     assert catalog["CVE-2099-0001"].date_added == date(2026, 1, 1)
 
 
+def test_parse_fixture_ransomware_use(fixture_payload: dict[str, Any]) -> None:
+    """The recorded feed carries both words; each maps to its own value."""
+    catalog = parse_kev_catalog(fixture_payload)
+    words = {
+        e["cveID"]: e["knownRansomwareCampaignUse"] for e in fixture_payload["vulnerabilities"]
+    }
+    assert {"Known", "Unknown"} <= set(words.values())
+    for cve_id, word in words.items():
+        assert catalog[cve_id].known_ransomware_use is (word == "Known")
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [(" known ", True), ("UNKNOWN", False), ("Maybe", None), (1, None), (None, None)],
+)
+def test_parse_ransomware_use_words(
+    fixture_payload: dict[str, Any], raw: Any, expected: bool | None
+) -> None:
+    entry: dict[str, Any] = {"cveID": "CVE-2099-0004"}
+    if raw is not None:
+        entry["knownRansomwareCampaignUse"] = raw
+    fixture_payload["vulnerabilities"].append(entry)
+    assert parse_kev_catalog(fixture_payload)["CVE-2099-0004"].known_ransomware_use is expected
+
+
 # ---------------------------------------------------------------------------
 # parse_kev_catalog — adversarial / malformed input defence
 # ---------------------------------------------------------------------------
