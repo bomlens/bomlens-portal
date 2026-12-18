@@ -1741,6 +1741,86 @@ def test_the_gate_list_covers_the_recorded_gate_path() -> None:
         assert (BACKEND / module).is_file(), module
 
 
+#: Modules that decide a build gate result, the PR gate path and the helpers
+#: that judge its axes. None may use a finding priority.
+PRIORITY_FREE_GATE_MODULES = PR_GATE_PATH_MODULES | {
+    "services/gate_axis_outcome.py",
+    "services/epss_gate_outcome.py",
+    "services/gate_sarif.py",
+    "services/gate_policy_service.py",
+}
+PRIORITY_MODULE = "services.finding_priority"
+#: The priority columns unit 3-06 adds to ``security_findings``.
+PRIORITY_COLUMNS = frozenset(
+    {"priority_tier", "priority_key", "priority_reasons", "priority_model"}
+)
+
+
+def priority_uses(source: str) -> list[str]:
+    """How a module reaches a finding priority: an import of the priority
+    module (any form, inside a function too), a name of its rule table, or a
+    priority column."""
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            found += [a.name for a in node.names if a.name.startswith(PRIORITY_MODULE)]
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if module.startswith(PRIORITY_MODULE):
+                found.append(module)
+            elif module == "services":
+                found += [f"services.{a.name}" for a in node.names if a.name == "finding_priority"]
+            found += [a.name for a in node.names if a.name.startswith("PRIORITY_")]
+        elif isinstance(node, ast.Attribute):
+            if node.attr.startswith("PRIORITY_") or node.attr in PRIORITY_COLUMNS:
+                found.append(node.attr)
+        elif isinstance(node, ast.Name) and node.id in PRIORITY_COLUMNS:
+            found.append(node.id)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if node.value.startswith(PRIORITY_MODULE) or node.value in PRIORITY_COLUMNS:
+                found.append(node.value)
+    return found
+
+
+def test_the_gate_path_does_not_use_a_finding_priority() -> None:
+    """Stage 3 revision 1 (D4-2): a priority tier is never a build gate
+    condition. A tier moves with the model and with EPSS, and a scan-pinned
+    gate result must not. Direct uses only: the gate path imports the
+    judgment modules that will recompute priorities (unit 3-06), so the
+    transitive closure would hold the priority module by design."""
+    for module in sorted(PRIORITY_FREE_GATE_MODULES):
+        path = BACKEND / module
+        assert path.is_file(), module
+        assert priority_uses(path.read_text(encoding="utf-8")) == [], module
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import services.finding_priority\n",
+        "import services.finding_priority as fp\n",
+        "from services import finding_priority\n",
+        "from services.finding_priority import compute_priority\n",
+        "def f():\n    from services.finding_priority import compute_priority\n",
+        "from models.security_finding_vocab import PRIORITY_TIER_VALUES\n",
+        "from models import security_finding_vocab as v\nx = v.PRIORITY_RULES\n",
+        "x = F.priority_tier\n",
+        "x = table.c.priority_reasons\n",
+        "x = row['priority_model']\n",
+        "import importlib\nm = importlib.import_module('services.finding_priority')\n",
+    ],
+)
+def test_priority_use_scanner_sees_each_form(source: str) -> None:
+    assert priority_uses(source) != []
+
+
+def test_priority_use_scanner_ignores_the_upgrade_rank() -> None:
+    """The PR gate already sorts upgrade advice by ``priority_rank``; that is
+    a different ranking and stays allowed."""
+    source = "from services.upgrade_recommendation import priority_rank\nk = priority_rank(r)\n"
+    assert priority_uses(source) == []
+
+
 @pytest.mark.parametrize(
     ("source", "expected"),
     [

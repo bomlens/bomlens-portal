@@ -16,6 +16,9 @@ Nothing here imports SQLAlchemy. Migration 0110 (stage 2b) adds the
 resolution context ``advisory_withdrawn``, the observation sources and the
 per-gate SLA open set; its literals are held to these tuples by
 ``tests/unit/test_sca_verdict_schema_contract.py``.
+
+The priority rule table at the end (stage 3) is not stored by any migration;
+``tests/unit/test_finding_priority.py`` holds it to the user guide.
 """
 
 from __future__ import annotations
@@ -257,6 +260,101 @@ EXCEPTION_WIDE_SCOPES: tuple[str, ...] = ("project_rule", "path_pattern", "group
 EXCEPTION_EFFECTIVE_STATUS = "suppressed"
 
 
+# ---------------------------------------------------------------------------
+# Finding priority, model p1 (stage 3, unit 3-02, decisions D3-2 and D3-4)
+# ---------------------------------------------------------------------------
+#
+# The rule table of :mod:`services.finding_priority`, kept as data so the
+# module, the user guide and the guard tests read one table. Nothing here is
+# stored yet (unit 3-06 adds the columns), and the build gate never reads a
+# priority (revision 1 of the stage 3 plan, D4-2): the gate path guard in
+# ``tests/unit/test_judgment_read_sites.py`` keeps it that way. Changing a
+# value below changes the model, so it needs a new model version.
+
+#: The version every priority computed from this table carries.
+PRIORITY_MODEL_VERSION: Final = "p1"
+
+#: Tiers, most urgent first.
+PRIORITY_TIER_VALUES: tuple[str, ...] = ("urgent", "high", "medium", "low")
+
+#: A service's exposure, as a person declares it (D3-8). A finding row has no
+#: service of its own, so its stored tier is computed with ``unknown``.
+PRIORITY_EXPOSURE_VALUES: tuple[str, ...] = ("internet", "internal", "unknown")
+
+#: A service's environment, as a person declares it.
+PRIORITY_ENVIRONMENT_VALUES: tuple[str, ...] = ("production", "non_production", "unknown")
+
+#: An EPSS percentile at or above this raises the tier (rule ``epss_high``).
+PRIORITY_EPSS_PERCENTILE_THRESHOLD: Final = 0.95
+
+#: Severities in the order a tier lists them (the second part of the in-tier
+#: sort key). ``unknown`` sits after ``high`` and before ``medium``: a finding
+#: whose severity nobody normalised is not the least severe one. A permutation
+#: of ``models.scan.VULN_SEVERITY_VALUES`` (contract test).
+PRIORITY_SEVERITY_ORDER: tuple[str, ...] = ("critical", "high", "unknown", "medium", "low", "info")
+
+#: The tier a finding starts from, by severity, before any rule applies.
+PRIORITY_BASE_TIER_BY_SEVERITY: dict[str, str] = {
+    "critical": "high",
+    "high": "medium",
+    "unknown": "medium",
+    "medium": "low",
+    "low": "low",
+    "info": "low",
+}
+
+#: What a rule does when its condition holds.
+#:
+#: * ``floor``: the tier is at least the rule's tier. Floors apply last, so a
+#:   lowering rule does not take a finding below them.
+#: * ``raise``: one tier up. Each raise group counts once, however many of its
+#:   rules hold.
+#: * ``lower``: one tier down. Only an analyser's proof of unreachability
+#:   lowers (D3-4); an unknown input never does.
+#: * ``none``: the reason is recorded and the tier does not move.
+PRIORITY_EFFECT_FLOOR: Final = "floor"
+PRIORITY_EFFECT_RAISE: Final = "raise"
+PRIORITY_EFFECT_LOWER: Final = "lower"
+PRIORITY_EFFECT_NONE: Final = "none"
+PRIORITY_EFFECT_VALUES: tuple[str, ...] = ("floor", "raise", "lower", "none")
+
+#: Raise groups. ``exploitability`` is evidence about the vulnerability,
+#: ``context`` is where the code runs. An unknown exposure or environment
+#: raises like a declared internet-facing production service (revision 1,
+#: D3-4: unknown is not zero), so declaring a service internal and
+#: non-production is what takes the context raise away.
+PRIORITY_RAISE_GROUPS: tuple[str, ...] = ("exploitability", "context")
+
+#: The rule table: ``(reason code, effect, argument)``. The argument is the
+#: tier of a ``floor`` and the group of a ``raise``, and None otherwise. The
+#: order is the order of a result's reason codes.
+PRIORITY_RULES: tuple[tuple[str, str, str | None], ...] = (
+    ("kev", "floor", "urgent"),
+    ("secret", "floor", "high"),
+    ("epss_high", "raise", "exploitability"),
+    ("reachable", "raise", "exploitability"),
+    ("internet_exposed", "raise", "context"),
+    ("exposure_unknown", "raise", "context"),
+    ("production", "raise", "context"),
+    ("environment_unknown", "raise", "context"),
+    ("unreachable", "lower", None),
+    ("severity_unknown", "none", None),
+    ("kev_unknown", "none", None),
+    ("epss_unknown", "none", None),
+    ("reachability_unknown", "none", None),
+    ("fix_available", "none", None),
+    ("fix_unknown", "none", None),
+)
+
+#: The closed vocabulary of reason codes.
+PRIORITY_REASON_CODES: tuple[str, ...] = tuple(code for code, _effect, _arg in PRIORITY_RULES)
+
+#: Gates whose findings name a vulnerability, so KEV, EPSS, reachability and a
+#: fixed version are expected and their absence is reported as unknown. On the
+#: other gates these inputs do not apply and no unknown code is added.
+PRIORITY_VULNERABILITY_CHECK_TYPES: tuple[str, ...] = PACKAGE_CHECK_TYPES
+
+
 __all__ = [
     "AUTO_RESOLVABLE_STATUSES",
     "EXCEPTION_ACTIVE_STATUS",
@@ -279,6 +377,22 @@ __all__ = [
     "OBSERVED_BY_VALUES",
     "OPEN_WHILE_UNRESOLVED_STATUSES",
     "PACKAGE_CHECK_TYPES",
+    "PRIORITY_BASE_TIER_BY_SEVERITY",
+    "PRIORITY_EFFECT_FLOOR",
+    "PRIORITY_EFFECT_LOWER",
+    "PRIORITY_EFFECT_NONE",
+    "PRIORITY_EFFECT_RAISE",
+    "PRIORITY_EFFECT_VALUES",
+    "PRIORITY_ENVIRONMENT_VALUES",
+    "PRIORITY_EPSS_PERCENTILE_THRESHOLD",
+    "PRIORITY_EXPOSURE_VALUES",
+    "PRIORITY_MODEL_VERSION",
+    "PRIORITY_RAISE_GROUPS",
+    "PRIORITY_REASON_CODES",
+    "PRIORITY_RULES",
+    "PRIORITY_SEVERITY_ORDER",
+    "PRIORITY_TIER_VALUES",
+    "PRIORITY_VULNERABILITY_CHECK_TYPES",
     "SCA_VERDICT_CUTOVER_REFUSALS",
     "SCA_VERDICT_FINALIZE_REASONS",
     "SCA_VERDICT_LEFT_STATES",
