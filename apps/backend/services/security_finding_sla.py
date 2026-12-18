@@ -48,7 +48,9 @@ and for an archived project's findings, which take no writes (2a-09).
 lock wherever the inputs change: after every ``active_exception_id``
 recomputation (:func:`services.finding_exception_apply.recompute_pair`: the
 ingest, a baseline source switch, an exception approved, revoked or
-expired, a project restored), after the first state calculation, and from
+expired, a project restored), after the first state calculation, for the
+rows whose committed day a person changed
+(:meth:`services.sca_verdict.LockedPair.write_ownership`), and from
 the hourly beat for what nothing else announces (a window changed in the
 environment, an exception whose last day passed before its expiry sweep).
 It writes only rows whose value changes, so a rerun is a no-op. These are
@@ -63,6 +65,7 @@ has not closed yet never reads as overdue.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from types import SimpleNamespace
@@ -83,6 +86,7 @@ from sqlalchemy import (
     null,
     or_,
     select,
+    true,
     update,
 )
 from sqlalchemy.orm import Session
@@ -302,12 +306,24 @@ class SlaChange:
 
 
 def refresh_pair(
-    session: Session, project_id: uuid.UUID, check_type: str, *, today: date
+    session: Session,
+    project_id: uuid.UUID,
+    check_type: str,
+    *,
+    today: date,
+    finding_ids: Sequence[uuid.UUID] | None = None,
 ) -> list[SlaChange]:
     """Bring ``due_on`` and the pause columns of one pair up to date.
 
     One statement. The caller holds the pair's judgment lock and commits, and
     passes the result to :func:`log_pause_ends`.
+
+    ``finding_ids`` narrows the refresh to those rows of the pair (stage 3,
+    unit 3-01): a person's committed day is written under the pair's lock and
+    refreshed in the same transaction, so the deadline it brings forward is
+    read at once rather than after the hourly beat. The rules are the same;
+    only the rows differ. ``None`` refreshes the whole pair; an empty list
+    refreshes nothing.
 
     A pause ends on the day it is seen to have ended, but never later than
     the day after ``sla_paused_until``, the last day of the exception that
@@ -367,7 +383,10 @@ def refresh_pair(
         (and_(tracked, ~pausing, start.is_not(None)), due_value),
         else_=cast(null(), Date),
     )
+    if finding_ids is not None and not finding_ids:
+        return []
     live = exists(select(literal(1)).where(Project.id == project_id, Project.archived_at.is_(None)))
+    only = F.id.in_(list(finding_ids)) if finding_ids is not None else true()
     desired = (
         select(
             F.id.label("finding_id"),
@@ -380,6 +399,7 @@ def refresh_pair(
         .where(
             F.project_id == project_id,
             F.check_type == check_type,
+            only,
             live,
             or_(
                 F.due_on.is_distinct_from(new_due),

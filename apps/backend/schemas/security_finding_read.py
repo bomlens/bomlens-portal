@@ -101,6 +101,7 @@ class SecurityFindingItem(BaseModel):
                     "verdict_cut_over": False,
                     "verdict_status": None,
                     "due_source": "sla",
+                    "manual_due_on": None,
                     "source_switched_at": None,
                 }
             ]
@@ -237,6 +238,17 @@ class SecurityFindingItem(BaseModel):
         description=(
             "Which deadline `due_on` is: `manual` when the day a person committed to "
             "is not later than the policy's, `sla` otherwise. Null without `due_on`."
+        ),
+    )
+    manual_due_on: date | None = Field(
+        default=None,
+        description=(
+            "SCA and container: the day a person committed to while the finding has no "
+            "`due_on` (status null, the secondary source, or paused by an exception). A "
+            "date a person set, not an SLA: never `overdue`, and SLA alerts, the `sla` "
+            "filter, overdue counts, compliance metrics and the build gate do not count "
+            "it. Null when `due_on` is set (the person's day then competes in it) or "
+            "nobody set a day."
         ),
     )
     source_switched_at: datetime | None = Field(

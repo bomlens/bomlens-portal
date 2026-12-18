@@ -184,6 +184,7 @@ def _full_detail_payload() -> dict[str, object]:
         "effective_due_date": now,
         "due_source": "sla",
         "manual_due_ignored": False,
+        "manual_due_on": None,
         "verdict_status": "not_affected",
         "pinned_status": "analyzing",
         "resolved_at": now,
