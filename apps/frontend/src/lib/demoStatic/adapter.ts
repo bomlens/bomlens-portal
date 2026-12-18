@@ -19,6 +19,8 @@
  *   - `POST /auth/logout`: forgets the role, 204.
  *   - `GET /auth/oauth/providers`: none configured.
  *   - `POST /v1/client-errors`: dropped, 204.
+ *   - `/v1/services*`: imitated in the session (`services.ts`), so creating,
+ *     editing and linking work; `GET /v1/about` gets `features.services`.
  *   - any other write: the read-only demo 403 the live demo's middleware sent.
  *
  * Every other GET is looked up in the bundle under the role's folder. A stored
@@ -51,6 +53,10 @@ import {
   listFor,
 } from "@/lib/demoStatic/lists/index";
 import { shiftDates, shiftSince } from "@/lib/demoStatic/timeShift";
+import {
+  answerDemoServices,
+  type DemoProject,
+} from "@/lib/demoStatic/services";
 import {
   STATIC_DEMO_ROLE_STORAGE_KEY,
   isStaticDemoRole,
@@ -432,6 +438,58 @@ export function createStaticDemoAdapter(
     };
   }
 
+  async function demoServices(
+    role: StaticDemoRole,
+    method: string,
+    pathAndQuery: string,
+    body: Record<string, unknown>,
+  ): Promise<StoredResponse> {
+    const me = await lookupOrMissing(
+      role,
+      canonicalRequestKey("GET", "/auth/me"),
+      "/auth/me",
+    );
+    const user = me.body as {
+      id?: string;
+      is_superuser?: boolean;
+      memberships?: { team_id: string; team_name: string }[];
+    };
+    const reply = await answerDemoServices(method, pathAndQuery, body, {
+      actor: {
+        id: user.id ?? "",
+        isSuperuser: user.is_superuser === true,
+        teams: (user.memberships ?? []).map((m) => ({
+          id: m.team_id,
+          name: m.team_name,
+        })),
+      },
+      projects: async () => {
+        const full = await lookup(
+          role,
+          canonicalRequestKey("GET", fullListRequest("/v1/projects")),
+        );
+        return (full?.body as { items?: DemoProject[] } | undefined)?.items ?? [];
+      },
+      storage,
+      now,
+    });
+    return {
+      status: reply.status,
+      headers: reply.status < 400 ? JSON_HEADERS : PROBLEM_HEADERS,
+      body: reply.body,
+    };
+  }
+
+  /** `GET /v1/about` with the services screens turned on. */
+  function withServices(stored: StoredResponse): StoredResponse {
+    const body = stored.body as { features?: Record<string, boolean> } | undefined;
+    if (stored.status !== 200 || !body) return stored;
+    return {
+      ...stored,
+      body: { ...body, features: { ...body.features, services: true } },
+    };
+  }
+
   async function answer(config: InternalAxiosRequestConfig): Promise<StoredResponse> {
     const method = (config.method ?? "get").toUpperCase();
     const pathAndQuery = requestPathAndQuery(config);
@@ -460,6 +518,9 @@ export function createStaticDemoAdapter(
     if (method === "POST" && path === "/v1/client-errors") {
       return { status: 204 };
     }
+    if (role && (path === "/v1/services" || path.startsWith("/v1/services/"))) {
+      return demoServices(role, method, pathAndQuery, readJsonBody(config));
+    }
     if (method !== "GET") {
       return demoReadOnlyProblem(path);
     }
@@ -472,7 +533,13 @@ export function createStaticDemoAdapter(
     const key = canonicalRequestKey(method, pathAndQuery);
     const stored =
       (await lookup(role, key)) ?? (await fromList(role, pathAndQuery));
-    if (stored) return shifted(stored);
+    if (stored) {
+      return shifted(path === "/v1/about" ? withServices(stored) : stored);
+    }
+    // Names for the history of a demo service, when the capture has none.
+    if (/^\/v1\/groups\/[^/]+\/members$/.test(path)) {
+      return { status: 200, headers: JSON_HEADERS, body: { direct: [], inherited: [] } };
+    }
     reportMissing(key);
     return notStored(path);
   }
