@@ -73,7 +73,8 @@ Notes:
     constant default does not rewrite ``organizations``; it and the FKs take
     short ``ACCESS EXCLUSIVE`` / ``SHARE ROW EXCLUSIVE`` locks on
     ``organizations``, ``groups`` and ``users``. ``lock_timeout`` is set to
-    10 seconds first, as in 0119, so an upgrade that meets a running worker
+    10 seconds first, as in 0119 (the enum ``ADD VALUE`` in its autocommit
+    step included), so an upgrade that meets a running worker
     fails fast and can be retried instead of queueing everything behind it.
   - Numbered 0122 on 0120: 0121 is taken by a unit in flight; the two are
     renumbered at merge if they land in the other order.
@@ -164,9 +165,7 @@ def _create_change_requests() -> None:
             name=f"fk_{t}_group",
         ),
         sa.CheckConstraint(_in("target_kind", _TARGET_KINDS), name=f"ck_{t}_target_kind"),
-        sa.CheckConstraint(
-            _in("classification", _CLASSIFICATIONS), name=f"ck_{t}_classification"
-        ),
+        sa.CheckConstraint(_in("classification", _CLASSIFICATIONS), name=f"ck_{t}_classification"),
         sa.CheckConstraint(_in("state", _STATES), name=f"ck_{t}_state"),
         sa.CheckConstraint("jsonb_typeof(payload) = 'object'", name=f"ck_{t}_payload_object"),
         sa.CheckConstraint("base_revision >= 0", name=f"ck_{t}_base_revision"),
@@ -235,6 +234,10 @@ def _grant() -> None:
 
 def upgrade() -> None:
     with op.get_context().autocommit_block():
+        # ADD VALUE takes a lock on the type and runs outside the revision's
+        # transaction, so it gets its own (session) lock_timeout; the RESET
+        # at the end clears it.
+        op.execute("SET lock_timeout = '10s'")
         op.execute("ALTER TYPE notification_kind ADD VALUE IF NOT EXISTS 'change_request_decided'")
     # Fail fast rather than queue behind a running worker (see Notes).
     op.execute("SET LOCAL lock_timeout = '10s'")
