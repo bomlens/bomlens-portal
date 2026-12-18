@@ -23,11 +23,16 @@ What this pins:
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import subprocess
+import time
 import uuid
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 import pytest
 import sqlalchemy as sa
@@ -199,9 +204,44 @@ def _columns(engine: sa.Engine, table: str) -> set[str]:
         )
 
 
-def _check(engine: sa.Engine) -> script.CheckResult:
+def _check(engine: sa.Engine, *, role: str | None = None) -> script.CheckResult:
     with engine.connect() as conn:
-        return script.check(conn)
+        if role is None:
+            return script.check(conn)
+        conn.execute(sa.text(f'SET ROLE "{role}"'))
+        conn.commit()
+        try:
+            return script.check(conn)
+        finally:
+            conn.rollback()
+            conn.execute(sa.text("RESET ROLE"))
+            conn.commit()
+
+
+@contextmanager
+def _role(engine: sa.Engine, grants: str | None = None) -> Iterator[str]:
+    """A throwaway NOLOGIN role, granted ``grants`` (``"SELECT ON t"``)."""
+    name = f"bp_mig0117_{uuid.uuid4().hex[:10]}"
+    with engine.begin() as conn:
+        conn.execute(sa.text(f'CREATE ROLE "{name}" NOLOGIN'))
+        conn.execute(sa.text(f'GRANT USAGE ON SCHEMA public TO "{name}"'))
+        if grants:
+            conn.execute(sa.text(f'GRANT {grants} TO "{name}"'))
+    try:
+        yield name
+    finally:
+        with engine.begin() as conn:
+            conn.execute(sa.text(f'DROP OWNED BY "{name}"'))
+            conn.execute(sa.text(f'DROP ROLE "{name}"'))
+
+
+def _migration(number: str) -> Any:
+    (path,) = (BACKEND_ROOT / "alembic" / "versions").glob(f"{number}_*.py")
+    spec = importlib.util.spec_from_file_location(f"rev_{number}", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 # ---------------------------------------------------------------------------
@@ -222,6 +262,9 @@ def test_a_pair_neither_cut_over_nor_finalized_is_refused(
     assert result.returncode != 0
     assert "the SCA verdict cutover is not finished: 1 project and gate pairs" in result.stderr
     assert "Upgrade to 0.30.1 first" in result.stderr
+    # The move before --finalize: --finalize of 0.30.1 leaves pending pairs.
+    hint = result.stderr[result.stderr.index("Upgrade to 0.30.1 first") :]
+    assert hint.index("sca_verdict_cutover' (the move)") < hint.index("--finalize")
     assert _revision(engine) == "0116"
     assert set(DROPPED) <= _columns(engine, "vulnerability_findings")
     assert "finding_id" in _columns(engine, "transition_approvals")
@@ -244,6 +287,8 @@ def test_a_request_still_naming_a_scan_row_is_refused(
         )
     result = _check(engine)
     assert (result.exit_code, "approvals_left_finding_id: 1" in result.lines) == (1, True)
+    advice = result.lines[-1]
+    assert advice.index("sca_verdict_cutover' (the move)") < advice.index("--finalize")
 
     refused = upgrade("0117")
 
@@ -343,8 +388,40 @@ def test_a_finished_database_is_archived_then_contracted(
             conn.execute(sa.text(bad), {"f": finding, "g": group})
 
     # A user's deletion clears the name; the project's removes the record.
+    # Both by a role that holds no privilege on the archive, as the
+    # application role does not: the referential actions run as the owner.
     with engine.begin() as conn:
         conn.execute(sa.text("DELETE FROM transition_approvals"))
+    with _role(engine, "SELECT, DELETE ON users, projects") as role, engine.begin() as conn:
+        assert not conn.execute(
+            sa.text(
+                "SELECT has_table_privilege(:r, 'vulnerability_finding_verdict_archive', "
+                "'SELECT')"
+            ),
+            {"r": role},
+        ).scalar_one()
+        conn.execute(sa.text(f'SET LOCAL ROLE "{role}"'))
+        conn.execute(sa.text("DELETE FROM users WHERE id = :u"), {"u": person})
+        conn.execute(sa.text("DELETE FROM projects WHERE id = :p"), {"p": project})
+    with engine.begin() as conn:
+        assert (
+            conn.execute(
+                sa.text("SELECT count(*) FROM vulnerability_finding_verdict_archive")
+            ).scalar_one()
+            == 0
+        )
+    assert _check(engine).exit_code == 0
+    assert "contract: applied, nothing to check" in _check(engine).lines
+
+
+def test_a_user_deletion_clears_the_archived_names(
+    scratch: Callable[[str], tuple[sa.Engine, Upgrade]],
+) -> None:
+    engine, upgrade = scratch("0116")
+    project, _scan, _finding, person, _group, decided, _checked, _plain = _seed(engine)
+    _cut_over(engine, project)
+    assert upgrade("0117").returncode == 0
+    with engine.begin() as conn:
         conn.execute(sa.text("DELETE FROM users WHERE id = :u"), {"u": person})
         names = conn.execute(
             sa.text(
@@ -354,13 +431,6 @@ def test_a_finished_database_is_archived_then_contracted(
             {"v": decided},
         ).one()
         assert tuple(names) == (None, None)
-        conn.execute(sa.text("DELETE FROM projects WHERE id = :p"), {"p": project})
-        left = conn.execute(
-            sa.text("SELECT count(*) FROM vulnerability_finding_verdict_archive")
-        ).scalar_one()
-        assert left == 0
-    assert _check(engine).exit_code == 0
-    assert "contract: applied, nothing to check" in _check(engine).lines
 
 
 def test_an_empty_database_passes_the_contract(
@@ -387,6 +457,7 @@ def test_the_check_answers_by_the_revision(
     result = _check(old)
     assert result.exit_code == 1
     assert "older than 0.30.1" in result.lines[-1]
+    assert result.lines[-1].index("(the move)") < result.lines[-1].index("--finalize")
 
     with old.begin() as conn:
         conn.execute(sa.text("UPDATE alembic_version SET version_num = 'nonsense'"))
@@ -397,3 +468,187 @@ def test_the_script_takes_check_only() -> None:
     with pytest.raises(SystemExit) as usage:
         script.main([])
     assert usage.value.code == 2
+
+
+def test_no_readable_revision_passes_only_an_empty_database(
+    scratch: Callable[[str], tuple[sa.Engine, Upgrade]],
+) -> None:
+    # An empty version table on a database without the application's tables.
+    empty, _ = scratch("empty")
+    with empty.begin() as conn:
+        conn.execute(sa.text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)"))
+    assert _check(empty).exit_code == 0
+    with _role(empty) as role:
+        unreadable = _check(empty, role=role)
+    assert unreadable.exit_code == 0, unreadable.lines
+
+    # The application's tables, and a version table that is unreadable,
+    # empty, or missing.
+    engine, _ = scratch("0116")
+    with _role(engine, "SELECT ON vulnerability_findings") as role:
+        refused = _check(engine, role=role)
+    assert refused.exit_code == 1
+    assert refused.lines[0].startswith("revision: unreadable (")
+    assert "no readable Alembic revision" in refused.lines[-1]
+    with engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM alembic_version"))
+    assert _check(engine).lines == (
+        "revision: none",
+        f"contract: refused. {script.GUIDANCE_NO_REVISION}",
+    )
+    assert _check(engine).exit_code == 1
+    with engine.begin() as conn:
+        conn.execute(sa.text("DROP TABLE alembic_version"))
+    assert _check(engine).exit_code == 1
+
+
+# ---------------------------------------------------------------------------
+# The locks (security review of 2b-17, S1)
+# ---------------------------------------------------------------------------
+
+
+def test_the_tables_are_locked_before_the_pre_check(
+    scratch: Callable[[str], tuple[sa.Engine, Upgrade]],
+) -> None:
+    """Under Helm the migration runs while 0.30.1 pods still serve. It holds
+    the scan rows and the requests exclusively, and the judgment states
+    against writes, from before the pre-check until it commits: a pre-check
+    held up on ``scans`` (locked here by a second session) already holds
+    them."""
+    engine, upgrade = scratch("0116")
+    project, *_ = _seed(engine)
+    _cut_over(engine, project)
+    wanted = {
+        ("vulnerability_findings", "AccessExclusiveLock"),
+        ("transition_approvals", "AccessExclusiveLock"),
+        ("security_check_judgment_states", "ShareLock"),
+    }
+    held: set[tuple[str, str]] = set()
+    with ThreadPoolExecutor(max_workers=1) as pool, engine.connect() as blocker:
+        blocker.execute(sa.text("LOCK TABLE scans IN ACCESS EXCLUSIVE MODE"))
+        running = pool.submit(upgrade, "0117")
+        try:
+            with engine.connect() as watcher:
+                deadline = time.monotonic() + 8
+                pid = None
+                while pid is None and time.monotonic() < deadline and not running.done():
+                    pid = watcher.execute(
+                        sa.text(
+                            "SELECT pid FROM pg_locks WHERE NOT granted "
+                            "AND relation = 'scans'::regclass AND database = "
+                            "(SELECT oid FROM pg_database WHERE datname = current_database())"
+                        )
+                    ).scalar()
+                    watcher.rollback()
+                    if pid is None:
+                        time.sleep(0.1)
+                assert pid is not None, "the migration never waited on scans"
+                held = {
+                    (row.relname, row.mode)
+                    for row in watcher.execute(
+                        sa.text(
+                            "SELECT c.relname, l.mode FROM pg_locks l "
+                            "JOIN pg_class c ON c.oid = l.relation "
+                            "WHERE l.pid = :p AND l.granted"
+                        ),
+                        {"p": pid},
+                    )
+                }
+        finally:
+            blocker.rollback()
+        result = running.result()
+    assert wanted <= held, held
+    assert result.returncode == 0, result.stderr[-2000:]
+
+
+# ---------------------------------------------------------------------------
+# 0118: waiting requests for suppressed (security review of 2b-17, L1)
+# ---------------------------------------------------------------------------
+
+
+def test_waiting_suppressed_requests_are_rejected_once(
+    scratch: Callable[[str], tuple[sa.Engine, Upgrade]],
+) -> None:
+    engine, upgrade = scratch("0116")
+    project, _scan, finding, person, group, _decided, _checked, _plain = _seed(engine)
+    _cut_over(engine, project)
+    with engine.begin() as conn:
+        other = conn.execute(
+            sa.text(
+                "INSERT INTO security_findings (project_id, check_type, fingerprint, "
+                "fingerprint_version, rule_id, fingerprint_basis, severity, first_seen_at, "
+                "last_seen_at, verdict_status) VALUES (:p, 'sca', repeat('f', 64), 1, "
+                "'CVE-2026-1002', 'package', 'low', now(), now(), 'new') RETURNING id"
+            ),
+            {"p": project},
+        ).scalar_one()
+        insert = sa.text(
+            "INSERT INTO transition_approvals (security_finding_id, team_id, target_status, "
+            "justification, requested_by_user_id, state, decision_note) "
+            "VALUES (:f, :g, :t, 'reason enough', :u, :s, :n) RETURNING id"
+        )
+        earlier = conn.execute(
+            insert,
+            {"f": finding, "g": group, "t": "suppressed", "u": person, "s": "rejected", "n": "no"},
+        ).scalar_one()
+        waiting = conn.execute(
+            insert,
+            {"f": finding, "g": group, "t": "suppressed", "u": person, "s": "pending", "n": None},
+        ).scalar_one()
+        kept = conn.execute(
+            insert,
+            {"f": other, "g": group, "t": "exploitable", "u": person, "s": "pending", "n": None},
+        ).scalar_one()
+
+    result = upgrade("0118")
+    assert result.returncode == 0, result.stderr[-2000:]
+
+    m0118 = _migration("0118")
+    audit = sa.text(
+        "SELECT target_id, group_id, actor_user_id, action, target_table, diff "
+        "FROM audit_logs WHERE request_id = :r"
+    )
+    with engine.begin() as conn:
+        rows = {
+            row.id: row
+            for row in conn.execute(
+                sa.text(
+                    "SELECT id, state, decision_note, decided_by_user_id, decided_at "
+                    "FROM transition_approvals"
+                )
+            )
+        }
+        assert (rows[waiting].state, rows[waiting].decision_note) == (
+            "rejected",
+            m0118.DECISION_NOTE,
+        )
+        assert rows[waiting].decided_by_user_id is None
+        assert rows[waiting].decided_at is not None
+        assert (rows[kept].state, rows[kept].decision_note) == ("pending", None)
+        assert (rows[earlier].state, rows[earlier].decision_note) == ("rejected", "no")
+        (logged,) = conn.execute(audit, {"r": m0118.AUDIT_REQUEST_ID}).all()
+        assert (logged.target_id, logged.group_id, logged.actor_user_id) == (
+            str(waiting),
+            group,
+            None,
+        )
+        assert (logged.action, logged.target_table) == ("update", "transition_approvals")
+        assert logged.diff["state"] == "rejected"
+        assert logged.diff["security_finding_id"] == str(finding)
+
+        # Idempotent: a second run closes nothing and writes nothing.
+        conn.execute(sa.text(m0118.REJECT))
+        assert len(conn.execute(audit, {"r": m0118.AUDIT_REQUEST_ID}).all()) == 1
+        # The finding takes a new request again.
+        conn.execute(
+            insert,
+            {"f": finding, "g": group, "t": "exploitable", "u": person, "s": "pending", "n": None},
+        )
+
+
+def test_0118_is_a_forward_only_data_revision() -> None:
+    m0118 = _migration("0118")
+    assert (m0118.revision, m0118.down_revision) == ("0118", "0117")
+    assert "Kind: data" in (m0118.__doc__ or "")
+    with pytest.raises(NotImplementedError):
+        m0118.downgrade()

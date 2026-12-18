@@ -17,12 +17,15 @@ release is installed:
   (``security_check_judgment_states.sca_verdict_cutover_at`` is NULL;
   archived projects included), or a two-person request still names a scan
   finding row (``transition_approvals.finding_id``). These are the
-  conditions migration 0117 refuses on; the fix is
-  ``python -m scripts.sca_verdict_cutover --finalize`` of 0.30.1;
+  conditions migration 0117 refuses on; the fix, on 0.30.1, is a plain
+  ``python -m scripts.sca_verdict_cutover`` (the move) and then ``--finalize``
+  (which leaves ``pending`` pairs to the move);
 * before 0116, or a schema without the columns 0.30.1 added: exit 1, the
   installation has to go through 0.30.1 first;
-* no ``alembic_version`` table at all (an empty database): exit 0, a fresh
-  install has nothing to move.
+* no revision to read (no ``alembic_version`` table, an empty one, or one
+  this role may not read): exit 0 only when the application's tables do not
+  exist either (an empty database, a fresh install has nothing to move);
+  with them, exit 1, since nothing tells which release left the database.
 
 It reads with plain SQL and needs nothing of the application's models, so
 the 0.31.0 image can run it against a 0.30.1 schema: the Helm chart's
@@ -39,6 +42,7 @@ from dataclasses import dataclass
 
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
+from sqlalchemy.exc import DBAPIError
 
 from core.db import build_sync_engine
 
@@ -47,14 +51,20 @@ CONTRACT_REVISION = 117
 #: Migration 0116, the schema of 0.30.1 (the finalize). Required before it.
 FINALIZE_REVISION = 116
 
+#: The order on 0.30.1: ``--finalize`` leaves the pairs still ``pending``
+#: to the move, so the move runs first (a plain run needs no arming).
+STEPS_ON_0301 = (
+    "'python -m scripts.sca_verdict_cutover' (the move), then "
+    "'python -m scripts.sca_verdict_cutover --finalize', then "
+    "'python -m scripts.sca_verdict_cutover --check'"
+)
 GUIDANCE_OLD = (
     "This database is older than 0.30.1. Upgrade to 0.30.1 first, run "
-    "'python -m scripts.sca_verdict_cutover --finalize' there until "
-    "'--check' exits 0, then upgrade to this release."
+    f"{STEPS_ON_0301} there until --check exits 0, then upgrade to this release."
 )
 GUIDANCE_LEFT = (
-    "Run 'python -m scripts.sca_verdict_cutover --finalize' on 0.30.1 (the "
-    "running release) until '--check' exits 0, then upgrade again."
+    f"On 0.30.1 (the running release) run {STEPS_ON_0301} until --check exits 0, "
+    "then upgrade again."
 )
 
 #: The pairs migration 0117 refuses on: a project and package gate whose
@@ -82,7 +92,24 @@ class CheckResult:
     lines: tuple[str, ...]
 
 
+GUIDANCE_NO_REVISION = (
+    "The database holds the application's tables but no readable Alembic "
+    "revision (alembic_version is missing, empty or not readable by this "
+    "role). Run this check with the role the migrations use, or restore the "
+    "revision, before upgrading."
+)
+
+
+def _has_application_tables(conn: Connection) -> bool:
+    return (
+        conn.execute(text("SELECT to_regclass('public.vulnerability_findings')")).scalar()
+        is not None
+    )
+
+
 def _revision(conn: Connection) -> str | None:
+    """The revision, or None when there is none to read. A read the role is
+    refused raises (``DBAPIError``)."""
     exists = conn.execute(text("SELECT to_regclass('public.alembic_version')")).scalar()
     if exists is None:
         return None
@@ -104,9 +131,22 @@ def _has_column(conn: Connection, table: str, column: str) -> bool:
 
 def check(conn: Connection) -> CheckResult:
     """The decision of the module docstring, for one connection."""
-    revision = _revision(conn)
+    application = _has_application_tables(conn)
+    try:
+        revision = _revision(conn)
+        shown = "none"
+    except DBAPIError as exc:
+        conn.rollback()
+        revision = None
+        shown = f"unreadable ({str(getattr(exc, 'orig', exc)).splitlines()[0]})"
     if revision is None:
-        return CheckResult(0, ("revision: none", "contract: nothing to check (empty database)"))
+        if application:
+            return CheckResult(
+                1, (f"revision: {shown}", f"contract: refused. {GUIDANCE_NO_REVISION}")
+            )
+        return CheckResult(
+            0, (f"revision: {shown}", "contract: nothing to check (empty database)")
+        )
     try:
         number = int(revision)
     except ValueError:

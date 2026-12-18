@@ -17,7 +17,9 @@ What:
      - a ``transition_approvals`` row still names a scan finding row
        (``finding_id``).
      Both are what ``python -m scripts.sca_verdict_cutover --check`` of
-     0.30.1 reports; ``--finalize`` of 0.30.1 ends both.
+     0.30.1 reports; on 0.30.1 a plain run (the move) and then
+     ``--finalize`` end both (``--finalize`` leaves ``pending`` pairs to the
+     move).
   2. ``vulnerability_finding_verdict_archive``: one row per scan finding row
      whose verdict, assignment or ticket columns hold anything (a status
      other than ``new``, or any of the other columns set), with the scan
@@ -58,14 +60,27 @@ Notes:
     refused upgrade leaves the database at 0116 and 0.30.1 can be started
     again on it.
   - Plain DDL inside the revision's transaction, ``lock_timeout`` 10 seconds
-    as in 0114 to 0116: ``DROP COLUMN`` takes ``ACCESS EXCLUSIVE`` on
-    ``vulnerability_findings`` and ``transition_approvals`` until the upgrade
-    commits. ``DROP COLUMN`` is a catalog change (no rewrite); the archive
-    copy reads the table once. No ``CONCURRENTLY``, no autocommit block.
-  - GRANT: SELECT on the new table to ``trustedoss_app``. Nothing in the
-    application writes it; the project's deletion (``ON DELETE CASCADE``)
-    and a user's deletion (``ON DELETE SET NULL``) are referential actions,
-    which run with the table owner's rights.
+    as in 0114 to 0116. The revision first takes ``ACCESS EXCLUSIVE`` on
+    ``vulnerability_findings`` and ``transition_approvals`` and ``SHARE`` on
+    ``security_check_judgment_states`` (``LOCKS``), before the pre-check, and
+    holds them until the upgrade commits: under Helm the migration runs as a
+    pre-upgrade hook while 0.30.1 pods still serve, and without the locks a
+    verdict one of them wrote after the archive copy read the table would be
+    dropped with the column, unarchived. ``DROP COLUMN`` is a catalog
+    change (no rewrite); the archive copy reads the table once. No
+    ``CONCURRENTLY``, no autocommit block.
+  - GRANT: none. ``trustedoss_app`` holds no privilege on the new table
+    (the default SELECT and INSERT of 0014 are revoked): nothing in the
+    application reads or writes it, and it keeps ``ticket_url`` and
+    ``analysis_justification`` in plain text. The project's deletion
+    (``ON DELETE CASCADE``) and a user's deletion (``ON DELETE SET NULL``)
+    are referential actions, which run with the table owner's rights.
+  - User anonymisation (ER32, ``scripts.anonymise_user``) does not touch the
+    table, as it does not touch the other tables naming a user by id: it
+    keeps the ``users`` row and erases its email and name, so
+    ``analyst_user_id`` and ``assignee_user_id`` name an anonymised account.
+    Free text (``analysis_justification``) is kept as the identity row's
+    justification and the audit diffs are.
   - ``security_check_judgment_states.sca_verdict_cutover_at`` stays: it is
     when a pair's verdict moved (or was finalized), which the SLA hand-over
     and the portal judgment still read.
@@ -114,9 +129,10 @@ ARCHIVE = "vulnerability_finding_verdict_archive"
 
 #: The guidance both refusals carry.
 GUIDANCE = (
-    "Upgrade to 0.30.1 first, run "
-    "'python -m scripts.sca_verdict_cutover --finalize' there, and continue "
-    "once 'python -m scripts.sca_verdict_cutover --check' exits 0."
+    "Upgrade to 0.30.1 first and run there, in this order, "
+    "'python -m scripts.sca_verdict_cutover' (the move), "
+    "'python -m scripts.sca_verdict_cutover --finalize', and "
+    "'python -m scripts.sca_verdict_cutover --check'; continue once --check exits 0."
 )
 
 #: The refusal; each ``%`` is a count.
@@ -152,6 +168,18 @@ BEGIN
 END
 $$;
 """
+
+#: Taken first, in this order, and held until the upgrade commits. A 0.30.1
+#: pod still serving during a Helm pre-upgrade hook could otherwise write a
+#: verdict to a scan finding row after the archive copy read the table, and
+#: ``DROP COLUMN`` would drop it with no trace; or open a request on a scan
+#: row, or clear a pair's cutover time, after the pre-check counted them.
+#: ``SHARE`` on the judgment states lets the pre-check read them and keeps
+#: every write out.
+LOCKS: tuple[str, ...] = (
+    "LOCK TABLE vulnerability_findings, transition_approvals IN ACCESS EXCLUSIVE MODE",
+    "LOCK TABLE security_check_judgment_states IN SHARE MODE",
+)
 
 _CHANGED = " OR ".join(
     ["vf.status <> 'new'"]
@@ -226,8 +254,7 @@ STATEMENTS: tuple[str, ...] = (
     DO $$
     BEGIN
         IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'trustedoss_app') THEN
-            GRANT SELECT ON {ARCHIVE} TO trustedoss_app;
-            REVOKE INSERT, UPDATE, DELETE ON {ARCHIVE} FROM trustedoss_app;
+            REVOKE ALL ON {ARCHIVE} FROM trustedoss_app;
         ELSE
             RAISE NOTICE 'trustedoss_app role not found - single-role legacy mode (no-op)';
         END IF;
@@ -263,6 +290,10 @@ STATEMENTS: tuple[str, ...] = (
 def upgrade() -> None:
     # Fail fast rather than queue behind a running worker (see Notes).
     op.execute("SET LOCAL lock_timeout = '10s'")
+    # Before the pre-check: nothing may write what it and the archive read
+    # until the columns are gone (see Notes).
+    for statement in LOCKS:
+        op.execute(statement)
     op.execute(PRE_CHECK)
     for statement in STATEMENTS:
         op.execute(statement)
