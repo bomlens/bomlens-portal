@@ -143,3 +143,53 @@ export function SlaBadge({
     </span>
   );
 }
+
+export interface PersonDueDateProps {
+  /** The server's `manual_due_on`: a calendar day (`YYYY-MM-DD`) or `null`. */
+  date: string | null | undefined;
+  /**
+   * List cells: the icon and the bare date, with the words on the tooltip
+   * and for screen readers. Default `false`: the label is written out.
+   */
+  compact?: boolean;
+  className?: string;
+}
+
+/**
+ * PersonDueDate: a date a person set on a finding that has no SLA deadline
+ * (stage 3, unit 3-01): outside the workflow, only the secondary source
+ * reported it, or an exception paused its SLA. It is not an SLA, so it has
+ * no state word, no state colour and no SLA badge: a person icon, the date
+ * and the label that says so. The server decides when it applies
+ * (`manual_due_on` is `null` whenever an SLA deadline exists); nothing is
+ * worked out here. Renders nothing without a date.
+ */
+export function PersonDueDate({ date, compact = false, className }: PersonDueDateProps) {
+  const { t } = useTranslation("project_detail");
+  if (date == null) return null;
+  const day = dateOnly(date);
+  return (
+    <span
+      data-testid="person-due-date"
+      data-person-due-on={day}
+      title={t("vulnerabilities.sla.person_date_tooltip")}
+      className={cn(
+        "inline-flex items-center gap-1 whitespace-nowrap text-xs text-muted-foreground",
+        className,
+      )}
+    >
+      <PersonIcon size={12} aria-hidden className="shrink-0" />
+      {compact ? (
+        <>
+          <span className="font-mono tabular-nums">{day}</span>
+          <span className="sr-only">{t("vulnerabilities.sla.person_date_label")}</span>
+        </>
+      ) : (
+        <span>
+          {t("vulnerabilities.sla.person_date_label")}{" "}
+          <span className="font-mono tabular-nums">{day}</span>
+        </span>
+      )}
+    </span>
+  );
+}

@@ -213,16 +213,36 @@ export function FindingPackageDetails({ projectId, finding, id }: Props) {
  */
 function Deadline({ finding }: { finding: SecurityFindingItem }) {
   const { t } = useTranslation("devsecops");
+  // Stage 3-01: a date a person set while no SLA deadline applies (no
+  // status, the secondary source, or a pause). Not an SLA: no overdue mark.
+  const personDay =
+    finding.manual_due_on != null ? (
+      <span
+        className="inline-flex items-center gap-1 text-muted-foreground"
+        data-testid="finding-package-person-due"
+        data-person-due-on={finding.manual_due_on}
+        title={t("findings.package.person_due_tooltip")}
+      >
+        <PersonIcon size={12} aria-hidden />
+        {t("findings.package.person_due")}{" "}
+        <span className="font-mono">{finding.manual_due_on}</span>
+      </span>
+    ) : null;
   if (finding.sla_paused) {
     return (
-      <span className="text-muted-foreground">
-        {t("findings.package.paused")}
+      <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="text-muted-foreground">
+          {t("findings.package.paused")}
+        </span>
+        {personDay}
       </span>
     );
   }
   if (finding.due_on == null) {
     return (
-      <span className="text-muted-foreground">{t("findings.drawer.none")}</span>
+      personDay ?? (
+        <span className="text-muted-foreground">{t("findings.drawer.none")}</span>
+      )
     );
   }
   return (

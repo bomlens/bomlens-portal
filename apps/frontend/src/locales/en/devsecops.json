@@ -485,6 +485,8 @@
       "secondary": "Only an upload reported it, and the portal's own scan is this check's baseline source, so it has no status here.",
       "deadline": "Deadline",
       "due_manual": "Set by a person",
+      "person_due": "Set by a person, not an SLA:",
+      "person_due_tooltip": "No SLA applies to this finding, so this date is not tracked as a deadline: it never turns overdue and sends no alert.",
       "overdue": "Overdue",
       "paused": "Paused by an exception",
       "open_vulnerability": "Open it on the Vulnerabilities tab",

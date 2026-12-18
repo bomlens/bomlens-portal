@@ -294,6 +294,17 @@ def due_source(row: SecurityFinding) -> str | None:
     return DUE_SOURCE_SLA
 
 
+def manual_due_on(row: SecurityFinding) -> date | None:
+    """The day a person committed a package finding to, when the SLA gives
+    the row no ``due_on`` (D3-13, unit 3-01): status NULL, the secondary
+    source, or a pause. A date a person set, not an SLA; nothing that counts
+    deadlines reads it. ``vulnerability_service.manual_due_without_sla`` says
+    the same on the Vulnerabilities tab."""
+    if row.check_type not in PACKAGE_CHECK_TYPES or row.due_on is not None:
+        return None
+    return row.committed_due_on
+
+
 def _item_fields(row: SecurityFinding, extras: _Extras) -> dict[str, Any]:
     secret = is_secret(row)
     excepted = _in_force(row, extras)
@@ -360,6 +371,7 @@ def _item_fields(row: SecurityFinding, extras: _Extras) -> dict[str, Any]:
         # reader to compare two values that cannot differ.
         "verdict_status": current_verdict(row.verdict_status) if extras.verdict_cut_over else None,
         "due_source": due_source(row),
+        "manual_due_on": manual_due_on(row),
         "source_switched_at": row.source_switched_at,
     }
 

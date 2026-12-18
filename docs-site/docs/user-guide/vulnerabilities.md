@@ -648,6 +648,33 @@ all use this one date, so they never name different days. A finding only a
 pull request scan has seen has no deadline until a default branch scan
 reports it.
 
+A date you save takes effect at once. The save's response and the next time
+the list or the drawer loads show the deadline it gives, without waiting for
+the hourly refresh of the finding layer.
+
+Some findings have no SLA deadline: one no default branch scan has given a
+status yet (only pull request scans reported it, or its project's verdicts
+moved and no default branch scan has run since), one only the secondary
+source reported, and one an exception with a paused SLA covers. A date a
+person sets on such a finding is still shown, with a person icon and the
+label **Set by a person, not an SLA**, in the drawer and in the **SLA due**
+column of the default branch list. It is not a deadline: it has no SLA
+state, never turns overdue, is not matched by the SLA filter or counted as
+overdue, sends no breach alert, and the build gate does not read it. The API
+returns it as `manual_due_on`, which is `null` whenever an SLA deadline
+applies (the person's date then takes part in that deadline).
+
+<!-- docs-uat: id=vulns-person-date-not-a-deadline kind=sql ctx=postgres expect=rows:0 tier=nightly -->
+A package finding with no status never holds an SLA deadline, whatever date a
+person set on it:
+
+   ```sql
+   SELECT id FROM security_findings
+    WHERE check_type IN ('sca', 'container')
+      AND status IS NULL
+      AND due_on IS NOT NULL;
+   ```
+
 What changes at the move: before it, a finding's deadline was its first
 detection, in any scan, plus the window, to the minute. After it, the window
 counts whole UTC days from the first time a default branch scan reported the

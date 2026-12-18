@@ -1045,7 +1045,39 @@ class LockedPair:
             raise RuntimeError("a locked row changed under the judgment lock")
         if audit:
             await self.session.execute(insert(AuditLog), audit)
+        # "due_on" here is the snapshot name of committed_due_on (the
+        # person's day); the refresh then derives the due_on column itself.
+        if "due_on" in written:
+            await self._refresh_deadlines(
+                [row.row_id for row in distinct if row.ownership["due_on"] != written["due_on"]]
+            )
         return changed_ids
+
+    async def _refresh_deadlines(self, finding_ids: Sequence[uuid.UUID]) -> None:
+        """Derive the SLA deadline of the rows whose committed day changed,
+        in this transaction and under the lock already held (stage 3, unit
+        3-01), so the PATCH response and the next read show the deadline the
+        person's day brings forward instead of waiting for the hourly beat.
+
+        The rules are :func:`services.security_finding_sla.refresh_pair`'s,
+        narrowed to these rows; an untracked, secondary or paused row gets no
+        deadline from it, as before. The refresh writes derived columns only,
+        so it moves no token and writes no audit row. A pause it finds ended
+        is logged as the other refresh callers log it.
+        """
+        if not finding_ids:
+            return
+        from services.security_finding_sla import log_pause_ends, refresh_pair
+
+        today = self.now.astimezone(UTC).date()
+        project_id, check_type = self.project_id, self.check_type
+        ids = sorted(set(finding_ids))
+        changes = await self.session.run_sync(
+            lambda sync: refresh_pair(
+                sync, project_id, check_type, today=today, finding_ids=ids
+            )
+        )
+        log_pause_ends(changes, cause="committed_due_change")
 
 
 def _ownership_audit(

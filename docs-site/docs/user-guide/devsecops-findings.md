@@ -85,6 +85,9 @@ the row, and again to fold it. The expanded row shows:
 - When it was resolved and how often it came back.
 - The deadline, with **Set by a person** when a day committed on the
   Vulnerabilities tab is the earlier one, and **Overdue** once it has passed.
+  A finding with no deadline (no status, the secondary source, or paused by
+  an exception) shows the day a person set on it as **Set by a person, not
+  an SLA**. That day is never overdue and sends no alert.
 - A link that opens the finding's row in the Vulnerabilities tab drawer.
 
 A folded upload finding of the secondary source shows its package only, with

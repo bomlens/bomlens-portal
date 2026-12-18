@@ -101,6 +101,12 @@ export interface SecurityFindingItem {
   verdict_status?: FindingStatus | null;
   /** Which deadline `due_on` is: the policy's or one a person committed to. */
   due_source?: DueSource | null;
+  /**
+   * SCA and container: the day a person committed to while the finding has
+   * no `due_on` (no status, the secondary source, or paused). A date a person
+   * set, not an SLA: never overdue. `null` when `due_on` is set.
+   */
+  manual_due_on?: string | null;
 }
 
 export interface BaselineSourceSummary {

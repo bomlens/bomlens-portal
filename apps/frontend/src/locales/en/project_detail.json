@@ -597,7 +597,9 @@
       "tooltip_filter": "Filter findings by their remediation-SLA state. Findings without an SLA (Info / Unknown severity) never match.",
       "empty": "No SLA for this severity",
       "manual": "Deadline set by a person",
-      "manual_tooltip": "This is the date a person committed to, earlier than the policy deadline."
+      "manual_tooltip": "This is the date a person committed to, earlier than the policy deadline.",
+      "person_date_label": "Set by a person, not an SLA",
+      "person_date_tooltip": "A person set this date. No SLA applies to this finding (it is outside the workflow, only the secondary source reported it, or an exception paused its SLA), so the date is not tracked as a deadline: it never turns overdue and sends no alert."
     },
     "filter": {
       "assignee_all": "Anyone",
