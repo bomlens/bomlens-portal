@@ -147,3 +147,4 @@ Both lists take `page` and `page_size` (default 50, at most 200) and return
 
 - [Environment variables](env-variables.md): `SERVICES_ENABLED`
 - [API overview](api-overview.md)
+- [Services](../user-guide/services.md): the screens

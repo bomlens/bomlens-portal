@@ -129,3 +129,4 @@ DELETE /v1/services/{service_id}/projects/{project_id}
 
 - [환경 변수](env-variables.md): `SERVICES_ENABLED`
 - [API 개요](api-overview.md)
+- [서비스](../user-guide/services.md): 화면 안내

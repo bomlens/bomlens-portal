@@ -38,6 +38,7 @@ const sidebars: SidebarsConfig = {
         "user-guide/devsecops",
         "user-guide/devsecops-findings",
         "user-guide/devsecops-overview",
+        "user-guide/services",
         "user-guide/triage",
         "user-guide/sbom",
         "user-guide/ai-sbom-conformance",
