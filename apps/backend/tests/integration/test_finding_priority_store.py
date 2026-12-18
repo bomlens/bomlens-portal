@@ -20,7 +20,14 @@ a session that did not write them (hardening rule 6). What it pins:
   wait on either ends at the workers' ``lock_timeout`` as busy;
 * lifecycle: an archived project keeps its values, a project live again
   is brought up to date by the backfill, a reclaimed scan's inputs become
-  unknown.
+  unknown;
+* review fixes: an inline recompute waits a bounded time on a row outside
+  the pair's lock order; a real SQL failure inside it leaves the writer's
+  change and audit row committed and queues the pair once, after the
+  top-level commit; a released savepoint, a rollback or a close sends
+  nothing; a request path recomputes only the rows it touched, and a pair
+  with no stored value goes to the task; a package status write
+  recomputes once, in the verdict accessor.
 """
 
 from __future__ import annotations
@@ -268,6 +275,25 @@ def _recompute(project_id: uuid.UUID, check_type: str) -> store.RecomputeSummary
     return store.recompute_pairs([(project_id, check_type)], cause="test")
 
 
+def _store_only(project_id: uuid.UUID, check_type: str, finding_id: uuid.UUID) -> None:
+    """Store one row's value under the pair lock, so the pair has one."""
+    with sync_session_scope() as s:
+        acquire_judgment_lock(s, project_id, check_type)
+        store.recompute_pair(s, project_id, check_type, finding_ids=[finding_id])
+        s.commit()
+
+
+def _rows_seen_by(run_id: uuid.UUID) -> set[uuid.UUID]:
+    from models import SecurityCheckResult
+
+    with sync_session_scope() as s:
+        return set(
+            s.execute(
+                select(SecurityCheckResult.finding_id).where(SecurityCheckResult.run_id == run_id)
+            ).scalars()
+        )
+
+
 # ---------------------------------------------------------------------------
 # What is stored
 # ---------------------------------------------------------------------------
@@ -468,9 +494,24 @@ def test_the_sarif_ingest_stores_its_pairs_priorities(
 
     assert ingest_run(run_id)["status"] == "completed"
 
+    # The pair had no stored value: its first computation is the task's.
+    assert [c["cause"] for c in on] == ["upload_ingest"]
     total, stored = _all_stored(project_id, "sca")
     assert total > 0 and stored == total
-    assert on == []  # in the upload's own transaction, not through the task
+
+    # Stored now: the next upload recomputes the rows it saw, inline, and
+    # leaves a row it did not see to the task.
+    anchor = _finding(project_id, ref=_cve())  # keeps a stored value in the pair
+    untouched = _finding(project_id, ref=_cve())
+    _clear(project_id)
+    _store_only(project_id, "sca", anchor)
+    seen = _rows_seen_by(run_id)
+    run_id = seed_upload(project_id, (fx.FIXTURES / fx.GRYPE_CVE).read_bytes(), check_type="sca")
+    assert ingest_run(run_id)["status"] == "completed"
+
+    assert [c["cause"] for c in on] == ["upload_ingest"]  # no second task
+    assert all(_stored(f)[0] is not None for f in seen)
+    assert _stored(untouched) == (None, None, None, None)
 
 
 def test_the_portal_scan_save_stores_its_pairs_priorities(
@@ -618,14 +659,17 @@ def test_the_reachability_analysis_recomputes_the_scans_project(on: list[dict[st
 
     updated, reachable = scan_reachability._apply_verdicts(scan_uuid=scan_id, verdicts={cve: True})
     assert (updated, reachable) == (1, 1)
-    scan_reachability._recompute_priorities(scan_id)
+    scan_reachability._recompute_priorities(project_id)
 
     assert [c["cause"] for c in on] == ["reachability"]
     assert "reachable" in _stored(finding_id)[2]
 
 
 async def test_a_baseline_source_switch_stores_the_rederived_rows(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Any, db_factory: async_sessionmaker[Any]
+    sent: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+    db_factory: async_sessionmaker[Any],
 ) -> None:
     from httpx import ASGITransport, AsyncClient
 
@@ -663,6 +707,8 @@ async def test_a_baseline_source_switch_stores_the_rederived_rows(
     assert response.status_code == 200, response.text
     assert response.json()["switched_at"] is not None
 
+    # The pair had no stored value: the task computed it after the commit.
+    assert [c["cause"] for c in sent] == ["baseline_source"]
     total, stored = _all_stored(project_id, "sca")
     assert total > 0 and stored == total
 
@@ -914,3 +960,287 @@ def test_the_10000_row_pair_timing(
     with capsys.disabled():
         print(f"\n10,000-row pair: first {timings[0]}, second {timings[1]} (changed, lock held ms)")
     assert timings[0][0] == 10_000 and timings[1][0] == 0
+
+
+# ---------------------------------------------------------------------------
+# Review fixes: bounded inline wait, savepoint fallback, after-commit dispatch
+# ---------------------------------------------------------------------------
+
+
+class Queued:
+    """The recompute task as a trigger sends it, recorded and not run. Each
+    call records what :attr:`probe` (a fresh-session read) saw at that
+    moment, to tell a send after the writer's commit from one before."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+        self.probe: Any = None
+
+    def __call__(self, **kwargs: Any) -> None:
+        self.calls.append({**kwargs, "committed": self.probe() if self.probe else None})
+
+    @property
+    def causes(self) -> list[tuple[str, Any]]:
+        return [(c["cause"], c["committed"]) for c in self.calls]
+
+
+@pytest.fixture
+def queued(monkeypatch: pytest.MonkeyPatch) -> Queued:
+    import tasks.finding_priority as task
+
+    monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "true")
+    recorder = Queued()
+    monkeypatch.setattr(task, "enqueue_recompute", recorder)
+    return recorder
+
+
+def _fail_in_sql(monkeypatch: pytest.MonkeyPatch, *, gate: str | None = None) -> None:
+    """Make :func:`recompute_pair` fail on a real SQL error (division by
+    zero) inside its savepoint, for every gate or for ``gate`` only."""
+    real = store._snapshot_facts
+
+    def failing(session: Session, project_id: Any, check_type: str, ids: Any) -> Any:
+        if gate is None or check_type == gate:
+            session.execute(sa.text("SELECT 1 / 0"))
+        return real(session, project_id, check_type, ids)
+
+    monkeypatch.setattr(store, "_snapshot_facts", failing)
+
+
+def _scan_rows_committed(scan_id: uuid.UUID) -> bool:
+    with sync_session_scope() as s:
+        return bool(s.execute(select(sa.func.count()).where(VF.scan_id == scan_id)).scalar_one())
+
+
+def test_an_inline_recompute_waits_a_bounded_time_on_a_row_outside_the_save(
+    queued: Queued, sync_session: Session
+) -> None:
+    """Review item 1: the portal save restores its own (here unbounded) wait
+    after the pair lock. A pair row the save does not touch, held by a
+    session that takes no pair lock, holds the inline recompute only for
+    INLINE_LOCK_TIMEOUT_MS; the save commits and the pair goes to the task."""
+    world = World(sync_session)
+    world.persist(world.scan())
+    outside = _finding(world.project.id, ref=_cve())
+    _clear(world.project.id)
+    holder = get_sync_session_factory()()
+    holder.execute(select(F.id).where(F.id == outside).with_for_update()).all()
+    second = world.scan()
+    queued.probe = lambda: _scan_rows_committed(second)
+    try:
+        started = time.monotonic()
+        rows = world.persist(second)
+        elapsed = time.monotonic() - started
+    finally:
+        holder.rollback()
+        holder.close()
+
+    bound = store.INLINE_LOCK_TIMEOUT_MS / 1000
+    assert bound <= elapsed < bound + 8, elapsed
+    assert rows and _scan_rows_committed(second)
+    assert queued.causes == [("portal_scan", True)]
+    assert _stored(outside) == (None, None, None, None)
+    _recompute(world.project.id, "sca")
+    total, stored = _all_stored(world.project.id, "sca")
+    assert stored == total
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_the_inline_wait_is_restored_after_the_recompute(
+    queued: Queued, monkeypatch: pytest.MonkeyPatch, fail: bool
+) -> None:
+    """The bounded wait is the recompute's only: the writer's own setting is
+    back afterwards, whether the recompute stored or failed."""
+    if fail:
+        _fail_in_sql(monkeypatch)
+    project_id, _, _ = _project()
+    _finding(project_id, ref=_cve())
+    with sync_session_scope() as s:
+        acquire_judgment_lock(s, project_id, "sca")
+        s.execute(select(sa.func.set_config("lock_timeout", "7s", True)))
+        result = store.recompute_in_transaction(s, project_id, "sca", cause="test")
+        setting = s.execute(select(sa.func.current_setting("lock_timeout"))).scalar_one()
+        s.rollback()
+    assert (result is None) is fail
+    assert setting == "7s"
+
+
+def test_an_ingest_whose_recompute_fails_in_sql_commits_and_queues_once(
+    queued: Queued, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    """Review item 2, the ingest: the upload and its audit row commit, the
+    pair is queued once and only after the commit, nothing is stored."""
+    from models import AuditLog, SecurityCheckRun
+
+    monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path / "workspace"))
+    monkeypatch.setenv("SECURITY_CHECK_STORAGE_PATH", str(tmp_path / "security-checks"))
+    project_id, _, _ = _project()
+    document = (fx.FIXTURES / fx.GRYPE_CVE).read_bytes()
+    first = seed_upload(project_id, document, check_type="sca")
+    assert ingest_run(first)["status"] == "completed"
+    anchor = _finding(project_id, ref=_cve())
+    _clear(project_id)
+    _store_only(project_id, "sca", anchor)
+    queued.calls.clear()
+    _fail_in_sql(monkeypatch)
+    run_id = seed_upload(project_id, document, check_type="sca")
+
+    def committed() -> bool:
+        with sync_session_scope() as s:
+            run = s.get(SecurityCheckRun, run_id)
+            audit = s.execute(
+                select(sa.func.count()).where(
+                    AuditLog.target_table == "security_check_runs",
+                    AuditLog.target_id == str(run_id),
+                )
+            ).scalar_one()
+            return run is not None and run.processing_status == "completed" and audit > 0
+
+    queued.probe = committed
+    assert ingest_run(run_id)["status"] == "completed"
+
+    assert committed()
+    assert queued.causes == [("upload_ingest", True)]
+    seen = _rows_seen_by(run_id)
+    assert seen and all(_stored(f) == (None, None, None, None) for f in seen)
+
+
+async def test_a_verdict_write_whose_recompute_fails_in_sql_commits_and_queues_once(
+    queued: Queued,
+    monkeypatch: pytest.MonkeyPatch,
+    sync_session: Session,
+    db_factory: async_sessionmaker[Any],
+) -> None:
+    """Review item 2, the async verdict write: the verdict and its audit row
+    commit, the pair is queued once after the commit, nothing is stored,
+    and the session's loaded objects stay readable (no MissingGreenlet)."""
+    from models import AuditLog
+    from services import sca_verdict
+
+    world = World(sync_session)
+    snapshot = world.persist(world.scan())
+    _clear(world.project.id)
+    queued.calls.clear()
+    _fail_in_sql(monkeypatch)
+    first = sorted(snapshot.values())[0]
+    with sync_session_scope() as s:
+        moved = s.execute(select(VF.security_finding_id).where(VF.id == first)).scalar_one()
+
+    def committed() -> bool:
+        with sync_session_scope() as s:
+            status = s.execute(select(F.verdict_status).where(F.id == moved)).scalar_one()
+            audit = s.execute(
+                select(sa.func.count()).where(
+                    AuditLog.target_table == F.__tablename__, AuditLog.target_id == str(moved)
+                )
+            ).scalar_one()
+            return status == "analyzing" and audit > 0
+
+    queued.probe = committed
+    async with db_factory() as session:
+        loaded = await session.get(F, moved)
+        assert loaded is not None
+        written = await sca_verdict.write_verdicts(
+            session,
+            project_id=world.project.id,
+            check_type="sca",
+            snapshot_ids=[first],
+            change=sca_verdict.VerdictChange(target="analyzing", analyst_id=world.member.id),
+        )
+        # Plain attribute reads after the rolled back savepoint: an expired
+        # attribute would need a lazy load, which fails here.
+        assert loaded.id == moved and loaded.project_id == world.project.id
+        assert [w.snapshot_id for w in written] == [first]
+        assert queued.calls == []  # not before the commit
+        await session.commit()
+
+    assert committed()
+    assert queued.causes == [("verdict_write", True)]
+    assert _stored(moved) == (None, None, None, None)
+
+
+def test_a_released_savepoint_after_a_failed_gate_sends_nothing(
+    queued: Queued, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review item 3: the first gate fails, the next gate's savepoint is
+    released (``after_commit`` fires for it); only the top-level commit
+    sends, and sends the failed gate once."""
+    _fail_in_sql(monkeypatch, gate="sast")
+    project_id, _, _ = _project()
+    _finding(project_id, check_type="sast")
+    ok = _finding(project_id, check_type="iac")
+    with sync_session_scope() as s:
+        acquire_judgment_lock(s, project_id, "iac")
+        assert store.recompute_in_transaction(s, project_id, "sast", cause="test") is None
+        assert store.recompute_in_transaction(s, project_id, "iac", cause="test") is not None
+        assert queued.calls == []
+        s.commit()
+    assert [(c["check_types"], c["cause"]) for c in queued.calls] == [(["sast"], "test")]
+    assert _stored(ok)[0] is not None
+
+
+@pytest.mark.parametrize("end", ["rollback", "close"])
+def test_a_transaction_that_does_not_commit_drops_its_requests(
+    queued: Queued, monkeypatch: pytest.MonkeyPatch, end: str
+) -> None:
+    """Review item 3: a rolled back (or closed) top-level transaction drops
+    what it queued; a later commit on the same session sends nothing."""
+    _fail_in_sql(monkeypatch)
+    project_id, _, _ = _project()
+    _finding(project_id, check_type="sast")
+    factory = get_sync_session_factory()
+    s = factory()
+    try:
+        assert store.recompute_in_transaction(s, project_id, "sast", cause="test") is None
+        if end == "rollback":
+            s.rollback()
+        else:
+            s.close()
+        s.execute(select(1))
+        s.commit()
+    finally:
+        s.close()
+    assert queued.calls == []
+
+
+async def test_a_package_status_write_recomputes_once_in_the_verdict_accessor(
+    on: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    sync_session: Session,
+    db_factory: async_sessionmaker[Any],
+) -> None:
+    """Review item 9: a status write of a package finding goes through the
+    verdict accessor, which recomputes its rows; the status write's own
+    hook skips them."""
+    from services.security_finding_write_service import transition_finding
+
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    world = World(sync_session)
+    snapshot = world.persist(world.scan())
+    with sync_session_scope() as s:
+        moved = s.execute(
+            select(VF.security_finding_id).where(VF.id == sorted(snapshot.values())[0])
+        ).scalar_one()
+    causes: list[str] = []
+    real = store.recompute_in_transaction
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        causes.append(kwargs["cause"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(store, "recompute_in_transaction", spy)
+    actor = principal_for(world.member, team_ids=[world.group.id], role="group_admin")
+    async with db_factory() as session:
+        await transition_finding(
+            session,
+            actor,
+            world.project.id,
+            moved,
+            target="analyzing",
+            justification=None,
+            expected_status=None,
+            revocation_confirmed=False,
+        )
+        await session.commit()
+
+    assert causes == ["verdict_write"]

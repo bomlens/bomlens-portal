@@ -40,16 +40,32 @@ reopens has its value at once.
 
 Locks and transactions
 ----------------------
-A recompute holds the pair's judgment lock, the lock every writer of the
-pair takes first (the SARIF ingest, the portal scan save, a verdict write),
-and only then takes row locks, on the changed rows only, in id order. So it
-never waits for a row in the opposite order to another writer. A caller that
-already holds the lock (the ingest, the scan save, a verdict write) calls
-:func:`recompute_pair` inside its transaction and commits with its own work;
-the task path (:func:`recompute_pairs`) takes the lock itself with the
-workers' bounded wait (``lock_timeout``) and commits each pair on its own,
-so one busy or failing pair never holds the others. A pair whose wait runs
-out is counted as busy and left to the next trigger or the daily backfill.
+A recompute holds the pair's judgment lock, the lock the pair's writers
+take first (the SARIF ingest, the portal scan save, a verdict write, a
+status write, a baseline source switch), and only then takes row locks, on
+the changed rows only, in id order. Against those writers it never waits
+for a row in the opposite order.
+
+One writer of finding rows does not take the pair lock: deleting a scan
+(retention or by hand) sets ``portal_last_seen_scan_id`` to NULL on the
+rows it was the last portal scan of (ON DELETE SET NULL), and so locks
+those rows with no pair lock at all. A recompute can therefore wait on a
+row such a delete holds, or deadlock with it. Both sides are bounded: an
+inline recompute waits at most :data:`INLINE_LOCK_TIMEOUT_MS` for a row
+and then hands the pair to the task, the task waits at most the workers'
+``lock_timeout``, and the delete (``tasks.scan_retention``,
+``services.scan_service.delete_scan``) tries once more after a deadlock.
+
+A caller that already holds the lock calls :func:`recompute_in_transaction`
+(the portal scan save, a verdict write, a status write) or, on a request
+path, :func:`recompute_touched` (the ingest, a baseline source switch), so
+the work runs in a savepoint of its transaction and commits with its own;
+a failure there rolls back the savepoint only, and the pair goes to the
+task once the writer's top-level transaction commits. The task path
+(:func:`recompute_pairs`) takes the lock itself with the workers' bounded
+wait (``lock_timeout``) and commits each pair on its own, so one busy or
+failing pair never holds the others. A pair whose wait runs out is counted
+as busy and left to the next trigger or the daily backfill.
 
 An archived project is read-only history: nothing recomputes it, and its
 stored values stay as they were. The daily backfill brings a project that
@@ -66,6 +82,7 @@ tier moves with EPSS and the model; a scan-pinned gate verdict must not
 
 from __future__ import annotations
 
+import time
 import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
@@ -109,6 +126,27 @@ VF = VulnerabilityFinding
 
 #: Rows per lock statement and per UPDATE statement.
 BATCH_SIZE = 1000
+
+#: How long a recompute inside a writer's transaction waits for one row lock
+#: before it gives up and hands the pair to the task. The writer already
+#: holds the pair lock, so the only rows it can wait on are held by a
+#: session outside the pair's lock order; two seconds keeps the writer's own
+#: request short and leaves the work to the task.
+INLINE_LOCK_TIMEOUT_MS = 2000
+
+#: The most rows a request-path writer recomputes inline
+#: (:func:`recompute_touched`). Measured on PostgreSQL 16 (3-06 report):
+#: 10,000 changed rows took 0.80 s under the pair lock, so 1,000 rows add
+#: about 0.1 s to the writer's transaction, one write batch. More than that
+#: goes to the task, which holds the pair lock in its own short transaction.
+INLINE_ROW_LIMIT = 1000
+
+LOCK_NOT_AVAILABLE_SQLSTATE = "55P03"
+DEADLOCK_SQLSTATE = "40P01"
+
+#: ``session.info`` key of the recompute requests waiting for the session's
+#: top-level transaction to commit (:func:`request_recompute_after_commit`).
+_PENDING_KEY = "finding_priority.pending"
 
 # ---------------------------------------------------------------------------
 # The key
@@ -399,7 +437,17 @@ def recompute_in_transaction(
         return None
     savepoint = session.begin_nested()
     try:
+        # The writer may have restored its own (possibly unbounded) wait
+        # after taking the pair lock, and a row outside its write can be held
+        # by a session that does not take the pair lock (a scan delete's
+        # ON DELETE SET NULL). Bound the row lock wait here; a timeout rolls
+        # back this savepoint, and with it this setting.
+        previous = session.execute(select(func.current_setting("lock_timeout"))).scalar_one()
+        session.execute(
+            select(func.set_config("lock_timeout", f"{INLINE_LOCK_TIMEOUT_MS}ms", True))
+        )
         result = recompute_pair(session, project_id, check_type, finding_ids=finding_ids)
+        session.execute(select(func.set_config("lock_timeout", str(previous), True)))
         savepoint.commit()
         return result
     except Exception as exc:  # noqa: BLE001 - the writer's change goes on
@@ -410,11 +458,76 @@ def recompute_in_transaction(
             check_type=check_type,
             cause=cause,
             error_type=type(exc).__name__,
+            busy=_is_busy(exc),
         )
         request_recompute_after_commit(
             session, project_ids=[project_id], check_types=[check_type], cause=cause
         )
         return None
+
+
+def recompute_touched(
+    session: Session,
+    project_id: uuid.UUID,
+    check_type: str,
+    finding_ids: Iterable[uuid.UUID],
+    *,
+    cause: str,
+) -> PairRecompute | None:
+    """The request-path form of :func:`recompute_in_transaction`: only the
+    rows the writer touched, inline.
+
+    The pair goes to the recompute task after the writer commits instead,
+    with no inline work, when the pair has no stored value yet (its first
+    computation is the whole pair, which is the backfill's work, not a
+    request's) or when the writer touched more than
+    :data:`INLINE_ROW_LIMIT` rows. ``None`` when nothing ran inline.
+    """
+    if not priority_storage_enabled():
+        return None
+    ids = sorted(set(finding_ids))
+    if not ids:
+        return None
+    if len(ids) > INLINE_ROW_LIMIT or not _pair_has_stored_values(session, project_id, check_type):
+        request_recompute_after_commit(
+            session, project_ids=[project_id], check_types=[check_type], cause=cause
+        )
+        return None
+    return recompute_in_transaction(session, project_id, check_type, finding_ids=ids, cause=cause)
+
+
+def _pair_has_stored_values(session: Session, project_id: uuid.UUID, check_type: str) -> bool:
+    return bool(
+        session.execute(
+            select(
+                select(F.id)
+                .where(
+                    F.project_id == project_id,
+                    F.check_type == check_type,
+                    F.priority_key.is_not(None),
+                )
+                .exists()
+            )
+        ).scalar_one()
+    )
+
+
+def _sqlstate(exc: BaseException) -> str | None:
+    return getattr(getattr(exc, "orig", None), "sqlstate", None) or getattr(
+        getattr(exc, "orig", None), "pgcode", None
+    )
+
+
+def _is_busy(exc: BaseException) -> bool:
+    return _sqlstate(exc) in {LOCK_NOT_AVAILABLE_SQLSTATE, DEADLOCK_SQLSTATE}
+
+
+def is_deadlock(exc: BaseException) -> bool:
+    """A PostgreSQL deadlock (``40P01``). A scan delete's cascade sets
+    ``portal_last_seen_scan_id`` to NULL on finding rows without the pair's
+    judgment lock, so it can meet a writer that holds that lock and those
+    rows in the other order; the database picks one of the two to fail."""
+    return _sqlstate(exc) == DEADLOCK_SQLSTATE
 
 
 # ---------------------------------------------------------------------------
@@ -431,6 +544,8 @@ class RecomputeSummary:
     busy: int = 0
     failed: int = 0
     busy_pairs: list[tuple[uuid.UUID, str]] = field(default_factory=list)
+    #: Pairs not started because the deadline passed, in lock order.
+    remaining: list[tuple[uuid.UUID, str]] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, int]:
         return {
@@ -440,6 +555,7 @@ class RecomputeSummary:
             "skipped": self.skipped,
             "busy": self.busy,
             "failed": self.failed,
+            "remaining": len(self.remaining),
         }
 
 
@@ -465,25 +581,52 @@ def pairs_to_recompute(
         query = query.where(F.check_type.in_(list(check_types)))
     if naming_a_vulnerability:
         query = query.where(F.vulnerability_ref.is_not(None))
-    return sorted(session.execute(query).tuples(), key=lambda p: (str(p[0]), p[1]))
+    return sorted(session.execute(query).tuples(), key=pair_order)
 
 
-def recompute_pairs(pairs: Sequence[tuple[uuid.UUID, str]], *, cause: str) -> RecomputeSummary:
+def pair_order(pair: tuple[uuid.UUID, str]) -> tuple[str, str]:
+    """The order pairs are locked and recomputed in, and the backfill's
+    cursor order: project id as text, then gate."""
+    return (str(pair[0]), pair[1])
+
+
+def recompute_pairs(
+    pairs: Sequence[tuple[uuid.UUID, str]],
+    *,
+    cause: str,
+    deadline: float | None = None,
+) -> RecomputeSummary:
     """Recompute each pair in its own transaction under its judgment lock,
     with the workers' bounded wait. A busy or failing pair is counted and
-    left to the next trigger or the daily backfill."""
+    left to the next trigger or the daily backfill.
+
+    ``deadline`` (a :func:`time.monotonic` value): no pair but the first
+    starts after it;
+    the pairs not started are in ``summary.remaining``, in lock order, for
+    the caller to send on. A Celery soft time limit is never counted as a
+    failing pair: it propagates.
+    """
+    from celery.exceptions import SoftTimeLimitExceeded
+
     from core.db import sync_session_scope
     from services.finding_exception_expiry import _worker_lock, is_busy
 
     summary = RecomputeSummary()
     if not priority_storage_enabled():
         return summary
-    for project_id, check_type in sorted(pairs, key=lambda p: (str(p[0]), p[1])):
+    ordered = sorted(pairs, key=pair_order)
+    for index, (project_id, check_type) in enumerate(ordered):
+        # The first pair always runs, so a chain of chunks always moves on.
+        if deadline is not None and index > 0 and time.monotonic() >= deadline:
+            summary.remaining = ordered[index:]
+            break
         try:
             with sync_session_scope() as session:
                 _worker_lock(session, project_id, check_type)
                 result = recompute_pair(session, project_id, check_type)
                 session.commit()
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as exc:  # noqa: BLE001 - one pair must not stop the rest
             if is_busy(exc):
                 summary.busy += 1
@@ -545,31 +688,77 @@ def request_recompute_after_commit(
     check_types: Iterable[str] | None = None,
     cause: str,
 ) -> None:
-    """Send the recompute task once ``session``'s transaction commits, and
-    only then (a rolled back change needs none)."""
+    """Send the recompute task once ``session``'s top-level transaction
+    commits, and only then.
+
+    The request waits in a list kept on the session. A released savepoint
+    is not that commit (``after_commit`` fires for a savepoint too, so it is
+    told apart by the nested transaction still being open), and a rolled
+    back or closed top-level transaction drops the list, so a later,
+    unrelated commit on the same session never sends it.
+    """
     if not priority_storage_enabled():
         return
-    projects = list(project_ids) if project_ids is not None else None
-    gates = list(check_types) if check_types is not None else None
+    pending: list[dict[str, Any]] | None = session.info.get(_PENDING_KEY)
+    if pending is None:
+        pending = session.info[_PENDING_KEY] = []
+        event.listen(session, "after_commit", _send_pending)
+        event.listen(session, "after_rollback", _drop_pending)
+        event.listen(session, "after_transaction_end", _drop_on_end)
+    pending.append(
+        {
+            "project_ids": list(project_ids) if project_ids is not None else None,
+            "check_types": list(check_types) if check_types is not None else None,
+            "cause": cause,
+        }
+    )
 
-    def send(_session: Session) -> None:
-        request_recompute(project_ids=projects, check_types=gates, cause=cause)
 
-    event.listen(session, "after_commit", send, once=True)
+def _send_pending(session: Session) -> None:
+    if session.in_nested_transaction():
+        return  # a savepoint was released; the transaction goes on
+    pending: list[dict[str, Any]] = session.info.get(_PENDING_KEY) or []
+    requests = list(pending)
+    pending.clear()
+    for request in requests:
+        request_recompute(**request)
+
+
+def _drop_pending(session: Session) -> None:
+    if session.in_nested_transaction():
+        return  # a savepoint rolled back; the transaction goes on
+    pending = session.info.get(_PENDING_KEY)
+    if pending:
+        pending.clear()
+
+
+def _drop_on_end(session: Session, transaction: Any) -> None:
+    # A top-level transaction that ends without a commit (a close, an
+    # error during commit) leaves nothing behind for the next one.
+    if transaction.parent is None and not transaction.nested:
+        pending = session.info.get(_PENDING_KEY)
+        if pending:
+            pending.clear()
 
 
 __all__ = [
     "BATCH_SIZE",
+    "DEADLOCK_SQLSTATE",
+    "INLINE_LOCK_TIMEOUT_MS",
+    "INLINE_ROW_LIMIT",
     "PairRecompute",
     "RecomputeSummary",
     "SnapshotFacts",
     "StoredPriority",
     "decode_priority_key",
     "encode_priority_key",
+    "is_deadlock",
+    "pair_order",
     "pairs_to_recompute",
     "recompute_in_transaction",
     "recompute_pair",
     "recompute_pairs",
+    "recompute_touched",
     "request_recompute",
     "request_recompute_after_commit",
     "stored_priority",

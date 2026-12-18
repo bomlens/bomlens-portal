@@ -559,11 +559,15 @@ async def write_transitions(
         )
     await _insert_audit(session, audit)
     # Stage 3-06: the stage 2a gates' moved rows get their stored priority
-    # now if they had none (a package gate's did in the verdict accessor).
+    # now if they had none. A package gate's rows were recomputed in the
+    # verdict accessor (write_held_verdicts above) and are skipped here; the
+    # ``rows`` left at this point hold none, and the check keeps it so.
     from services.finding_priority_store import recompute_in_transaction
 
     moved: dict[str, list[uuid.UUID]] = {}
     for row in rows:
+        if row.check_type in PACKAGE_CHECK_TYPES:
+            continue
         moved.setdefault(row.check_type, []).append(row.id)
     for gate, ids in sorted(moved.items()):
         await session.run_sync(

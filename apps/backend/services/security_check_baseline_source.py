@@ -42,7 +42,7 @@ from __future__ import annotations
 import uuid
 from collections import defaultdict
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
 from typing import cast as cast_type
@@ -536,6 +536,8 @@ class SwitchCounts:
     rederived: bool = False
     opened: int = 0
     changed: int = 0
+    #: The findings the switch moved (stage 3-06 recomputes their priority).
+    finding_ids: list[uuid.UUID] = field(default_factory=list)
 
 
 def rederive_findings(
@@ -633,6 +635,7 @@ def rederive_findings(
         )
     counts.opened = len(opened)
     counts.changed = len(transitions) - len(opened)
+    counts.finding_ids = [t.finding_id for t in transitions]
     return counts
 
 
@@ -762,12 +765,15 @@ async def set_source(
                         },
                     )
                     audit.flush(sync)
-                    # Stage 3-06: the rederived rows' stored priorities, under
-                    # the lock this change holds (no-op while
-                    # PRIORITY_STORAGE_ENABLED is off).
-                    from services.finding_priority_store import recompute_in_transaction
+                    # Stage 3-06: a switch moves statuses, which are no
+                    # priority input; the rows it moved get a stored value
+                    # now if they had none, the rest of the pair is the
+                    # task's (no-op while PRIORITY_STORAGE_ENABLED is off).
+                    from services.finding_priority_store import recompute_touched
 
-                    recompute_in_transaction(sync, project.id, check_type, cause="baseline_source")
+                    recompute_touched(
+                        sync, project.id, check_type, result.finding_ids, cause="baseline_source"
+                    )
                     return result
 
                 counts = await session.run_sync(_switch)
