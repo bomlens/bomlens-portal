@@ -383,15 +383,20 @@
       "text": "이 서버는 결과 상태 관리가 꺼져 있습니다(SECURITY_FINDING_STATES_ENABLED). 현황 보기와 CI 연동 보기에서는 업로드를 모두 볼 수 있습니다."
     },
     "secondary": {
-      "text": "{{checks}} 업로드 결과 {{count}}건을 접어 두었습니다. 이 게이트들은 포털 자체 스캔이 기준 출처라서 업로드한 결과에는 여기서 상태를 붙이지 않습니다. 포털 자체 스캔 결과는 취약점 탭에서 볼 수 있습니다.",
+      "text": "{{checks}} 업로드 결과 {{count}}건을 접어 두었습니다. 이 게이트들은 포털 자체 스캔이 기준 출처라서 업로드만 보고한 결과에는 여기서 상태를 붙이지 않습니다.",
       "show": "펼쳐 보기",
       "hide": "다시 접기"
+    },
+    "portal_elsewhere": {
+      "text": "포털 자체 스캔의 {{checks}} 결과는 취약점 탭에 있습니다. 이 프로젝트에서 그 게이트의 판정이 결과 층으로 옮겨지면 이 목록에 나옵니다.",
+      "link": "취약점 탭 열기"
     },
     "filters": {
       "label": "결과 필터",
       "check": "게이트",
       "status": "상태",
       "severity": "심각도",
+      "source": "출처",
       "assignee": "담당자",
       "anyone": "전체",
       "me": "나",
@@ -415,6 +420,7 @@
       "severity": "심각도",
       "rule": "규칙",
       "check": "게이트",
+      "source": "출처",
       "location": "위치",
       "status": "상태",
       "assignee": "담당자",
@@ -422,6 +428,10 @@
       "secret": "시크릿",
       "secondary": "보조 출처",
       "excepted": "예외"
+    },
+    "source": {
+      "sarif": "업로드",
+      "portal": "포털 스캔"
     },
     "empty": {
       "none": "아직 결과가 없습니다. 근거 실행이 보고하면 여기에 나타납니다.",
@@ -460,6 +470,27 @@
       "reload": "결과 다시 불러오기",
       "show_hold": "보류 보기"
     },
+    "package": {
+      "expand": "{{rule}}의 패키지 정보 펼치기",
+      "collapse": "{{rule}}의 패키지 정보 접기",
+      "package": "패키지",
+      "installed": "설치된 버전",
+      "fixed": "수정된 버전",
+      "no_fix": "알려진 수정 버전 없음",
+      "not_scanned": "포털 스캔이 보고하지 않음",
+      "status": "상태",
+      "lifecycle": "스캔 기준 상태",
+      "verdict": "사람의 판정",
+      "verdict_differs": "사람의 판정: {{status}}",
+      "secondary": "업로드만 보고한 결과이고 이 게이트는 포털 자체 스캔이 기준 출처라서, 여기서는 상태가 없습니다.",
+      "deadline": "기한",
+      "due_manual": "사람이 정한 기한",
+      "overdue": "기한 지남",
+      "paused": "예외로 기한 멈춤",
+      "open_vulnerability": "취약점 탭에서 열기",
+      "no_portal_row": "포털 스캔이 보고하지 않은 결과라서 취약점 탭에는 이 결과의 행이 없습니다.",
+      "load_failed": "패키지 정보를 불러오지 못했습니다."
+    },
     "baseline_source": {
       "sarif_upload": "SARIF 업로드",
       "self_scan": "포털 자체 스캔"
@@ -488,6 +519,7 @@
     },
     "status_form": {
       "title": "상태",
+      "verdict_note": "상태를 바꾸면 사람의 판정이 바뀝니다. 스캔 기준 상태는 기본 브랜치를 따릅니다. 결과가 사라지면 해결되고 다시 나타나면 다시 열립니다.",
       "secondary": "이 게이트는 포털 자체 스캔이 기준 출처라서 업로드한 결과의 상태는 여기서 바꾸지 않습니다.",
       "none": "아직 상태가 없습니다. 이 게이트의 첫 상태 계산이 실행되지 않았습니다.",
       "none_pr_only": "근거 실행이 보고한 적이 없어 상태가 없습니다.",

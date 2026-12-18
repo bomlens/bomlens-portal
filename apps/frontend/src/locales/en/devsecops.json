@@ -383,15 +383,20 @@
       "text": "Finding statuses are turned off on this server (SECURITY_FINDING_STATES_ENABLED). The status view and the CI integration still show every upload."
     },
     "secondary": {
-      "text": "Findings of {{checks}} uploads folded away: {{count}}. The portal's own scan is the baseline source of these checks, so their uploaded findings get no status here. The portal's own findings are on the Vulnerabilities tab.",
+      "text": "Findings of {{checks}} uploads folded away: {{count}}. The portal's own scan is the baseline source of these checks, so findings only uploads reported get no status here.",
       "show": "Show them",
       "hide": "Fold them again"
+    },
+    "portal_elsewhere": {
+      "text": "The {{checks}} findings of the portal's own scans are on the Vulnerabilities tab. They move to this list once the project's verdicts of the check move to the findings layer.",
+      "link": "Open the Vulnerabilities tab"
     },
     "filters": {
       "label": "Filter the findings",
       "check": "Check",
       "status": "Status",
       "severity": "Severity",
+      "source": "Source",
       "assignee": "Assignee",
       "anyone": "Anyone",
       "me": "Me",
@@ -415,6 +420,7 @@
       "severity": "Severity",
       "rule": "Rule",
       "check": "Check",
+      "source": "Source",
       "location": "Location",
       "status": "Status",
       "assignee": "Assignee",
@@ -422,6 +428,10 @@
       "secret": "Secret",
       "secondary": "Secondary source",
       "excepted": "Excepted"
+    },
+    "source": {
+      "sarif": "Upload",
+      "portal": "Portal scan"
     },
     "empty": {
       "none": "No findings yet. A finding appears here once a baseline run reports it.",
@@ -460,6 +470,27 @@
       "reload": "Load the finding again",
       "show_hold": "Show the hold"
     },
+    "package": {
+      "expand": "Show the package details of {{rule}}",
+      "collapse": "Hide the package details of {{rule}}",
+      "package": "Package",
+      "installed": "Installed version",
+      "fixed": "Fixed version",
+      "no_fix": "No fixed version known",
+      "not_scanned": "No portal scan reported it",
+      "status": "Status",
+      "lifecycle": "Status from the scans",
+      "verdict": "Person's verdict",
+      "verdict_differs": "Person's verdict: {{status}}",
+      "secondary": "Only an upload reported it, and the portal's own scan is this check's baseline source, so it has no status here.",
+      "deadline": "Deadline",
+      "due_manual": "Set by a person",
+      "overdue": "Overdue",
+      "paused": "Paused by an exception",
+      "open_vulnerability": "Open it on the Vulnerabilities tab",
+      "no_portal_row": "No portal scan reported this finding, so the Vulnerabilities tab has no row for it.",
+      "load_failed": "Could not load the package details."
+    },
     "baseline_source": {
       "sarif_upload": "SARIF uploads",
       "self_scan": "The portal's own scan"
@@ -488,6 +519,7 @@
     },
     "status_form": {
       "title": "Status",
+      "verdict_note": "A change sets the person's verdict. The status from the scans follows the default branch: it is resolved when the finding is gone and reopened when it comes back.",
       "secondary": "The check takes its baseline from the portal's own scan, so the status of its uploaded findings is not changed here.",
       "none": "This finding has no status yet: the first state calculation of its check has not run.",
       "none_pr_only": "This finding has no status: no baseline run has reported it.",

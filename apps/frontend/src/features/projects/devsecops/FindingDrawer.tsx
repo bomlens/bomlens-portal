@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 BomLens Portal contributors
+import { PersonIcon } from "@primer/octicons-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -164,6 +165,17 @@ function Summary({ finding }: { finding: SecurityFindingDetail }) {
         {finding.pr_only ? (
           <span className="text-xs text-muted-foreground">
             {t("findings.pr_only_label")}
+          </span>
+        ) : null}
+        {finding.verdict_cut_over && !finding.secondary_source ? (
+          <span
+            className="inline-flex items-center gap-1 text-xs text-muted-foreground"
+            data-testid="finding-person-verdict"
+            data-verdict={finding.verdict_status ?? "new"}
+          >
+            <PersonIcon size={12} aria-hidden />
+            {t("findings.package.verdict")}
+            <VulnerabilityStatusBadge status={finding.verdict_status ?? "new"} />
           </span>
         ) : null}
         {finding.status !== null && finding.active_exception_id !== null ? (

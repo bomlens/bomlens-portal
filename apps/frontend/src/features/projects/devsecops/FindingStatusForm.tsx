@@ -22,6 +22,7 @@ import {
   transitionNeeds,
   type FindingStatus,
 } from "./findingsVocabulary";
+import { changeStartsFrom } from "./findingVerdict";
 
 /**
  * The status change of one finding, inside the drawer.
@@ -65,7 +66,7 @@ export function FindingStatusForm({
     setRevoked(false);
     change.reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [finding.id, finding.status]);
+  }, [finding.id, finding.status, finding.verdict_status]);
 
   useEffect(() => {
     setOutcome(null);
@@ -78,7 +79,10 @@ export function FindingStatusForm({
       </Notice>
     );
   }
-  if (finding.status === null) {
+  // On a cut-over package check the verdict exists without a lifecycle
+  // status, so only a finding with neither is outside the workflow.
+  const start = changeStartsFrom(finding);
+  if (start === null) {
     return (
       <Notice data-testid="finding-status-none">
         {t(
@@ -89,7 +93,9 @@ export function FindingStatusForm({
       </Notice>
     );
   }
-  const current = finding.status;
+  // On a cut-over package check a change sets the person's verdict and is
+  // checked from it, not from the lifecycle (unit 2b-16, D2b-23).
+  const current: FindingStatus = start;
   const targets = allowedTargets(finding.check_type, current);
   const needs = target ? transitionNeeds(target, finding.secret) : null;
   const reasonShort =
@@ -118,6 +124,14 @@ export function FindingStatusForm({
       <h3 className="text-sm font-semibold">
         {t("findings.status_form.title")}
       </h3>
+      {finding.verdict_cut_over ? (
+        <p
+          className="text-xs text-muted-foreground"
+          data-testid="finding-status-verdict-note"
+        >
+          {t("findings.status_form.verdict_note")}
+        </p>
+      ) : null}
       {outcome?.kind === "approval_requested" ? (
         <Notice tone="success" data-testid="finding-approval-requested">
           {t("findings.status_form.approval_requested", {

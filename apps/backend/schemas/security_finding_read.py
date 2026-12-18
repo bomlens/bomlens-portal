@@ -43,6 +43,10 @@ FindingSort = Literal["severity", "last_seen", "first_seen"]
 SlaFilter = Literal["overdue", "due_soon", "paused", "none"]
 #: Mirrors ``models.security_check_vocab.BASELINE_SOURCE_VALUES``.
 BaselineSourceValue = Literal["sarif_upload", "self_scan"]
+#: Mirrors ``models.security_finding_vocab.OBSERVED_BY_VALUES``.
+ObservedBy = Literal["sarif", "portal"]
+#: Mirrors ``services.due_date.DUE_SOURCE_SLA`` and ``DUE_SOURCE_MANUAL``.
+DueSource = Literal["sla", "manual"]
 
 
 class SecurityFindingItem(BaseModel):
@@ -94,6 +98,9 @@ class SecurityFindingItem(BaseModel):
                     "revocation_confirmed_at": None,
                     "secondary_source": False,
                     "observed_by": ["sarif"],
+                    "verdict_cut_over": False,
+                    "verdict_status": None,
+                    "due_source": "sla",
                     "source_switched_at": None,
                 }
             ]
@@ -202,11 +209,34 @@ class SecurityFindingItem(BaseModel):
             "saw is the portal's and not secondary."
         )
     )
-    observed_by: list[Literal["sarif", "portal"]] = Field(
+    observed_by: list[ObservedBy] = Field(
         default_factory=list,
         description=(
             "Which sources reported the finding: `sarif` (uploads), `portal` (the "
             "portal's own scans, SCA and container only)."
+        ),
+    )
+    verdict_cut_over: bool = Field(
+        default=False,
+        description=(
+            "SCA and container: the check's verdicts moved to the findings layer. "
+            "`status` is then the lifecycle (resolved when the baseline no longer "
+            "reports it, reopened when it comes back) and `verdict_status` the verdict "
+            "a person gave, which a status change starts from."
+        ),
+    )
+    verdict_status: FindingStatus | None = Field(
+        default=None,
+        description=(
+            "The verdict a person (or a VEX import) gave, `new` when nobody has, while "
+            "`verdict_cut_over` is true. Null elsewhere: there `status` is the verdict."
+        ),
+    )
+    due_source: DueSource | None = Field(
+        default=None,
+        description=(
+            "Which deadline `due_on` is: `manual` when the day a person committed to "
+            "is not later than the policy's, `sla` otherwise. Null without `due_on`."
         ),
     )
     source_switched_at: datetime | None = Field(
@@ -305,6 +335,9 @@ class FindingScanObservation(BaseModel):
     scanned_at: datetime = Field(description="When the scan was created.")
     completed_at: datetime | None
     package: str = Field(description="The package and version that scan matched (purl).")
+    installed_version: str | None = Field(
+        default=None, description="The version of the package that scan found."
+    )
     fixed_version: str | None
 
 
@@ -390,6 +423,7 @@ class RunFindingChanges(BaseModel):
 __all__ = [
     "BaselineSourceSummary",
     "BaselineSourceValue",
+    "DueSource",
     "FindingChangeItem",
     "FindingOccurrence",
     "FindingSort",
@@ -398,6 +432,7 @@ __all__ = [
     "FindingUnitState",
     "FingerprintBasis",
     "HoldReason",
+    "ObservedBy",
     "RunFindingChanges",
     "SecurityFindingDetail",
     "SecurityFindingItem",

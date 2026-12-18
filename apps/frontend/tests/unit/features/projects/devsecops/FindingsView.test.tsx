@@ -11,6 +11,7 @@ import type {
   SecurityFindingPage,
 } from "@/features/projects/devsecops/findingsApi";
 import { api } from "@/lib/api";
+import type { ProjectVerdictCutover } from "@/lib/projectsApi";
 import i18n from "@/lib/i18n";
 import { ProblemError } from "@/lib/problem";
 
@@ -225,12 +226,18 @@ function Where() {
 function renderTab(
   role: "viewer" | "developer" | "group_admin" = "developer",
   search = "?tab=devsecops&view=findings",
+  verdictCutover: ProjectVerdictCutover[] | null = null,
 ) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[`/projects/p1${search}`]}>
-        <DevSecOpsTab projectId="p1" role={role} defaultBranch="main" />
+        <DevSecOpsTab
+          projectId="p1"
+          role={role}
+          defaultBranch="main"
+          verdictCutover={verdictCutover}
+        />
         <Where />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -599,5 +606,309 @@ describe("bulk changes", () => {
     expect(await screen.findByTestId("findings-bulk-error")).toHaveTextContent(
       "one at a time",
     );
+  });
+});
+
+/** An SCA finding of the portal's own scan on a cut-over check (unit 2b-16). */
+function scaItem(patch: Partial<SecurityFindingItem> = {}): SecurityFindingItem {
+  return item({
+    id: "s1",
+    check_type: "sca",
+    tool_family: null,
+    rule_id: "CVE-2026-1001",
+    fingerprint_basis: "package",
+    location_uri: null,
+    start_line: null,
+    package_purl: "pkg:npm/axios",
+    vulnerability_ref: "CVE-2026-1001",
+    status: "fixed",
+    effective_status: "fixed",
+    resolved_at: "2026-12-10T09:00:00Z",
+    reopened_count: 2,
+    due_on: "2026-12-15",
+    due_source: "manual",
+    overdue: true,
+    observed_by: ["portal"],
+    verdict_cut_over: true,
+    verdict_status: "exploitable",
+    ...patch,
+  });
+}
+
+const OBSERVATION = {
+  vulnerability_finding_id: "vf9",
+  scan_id: "scan9",
+  scan_kind: "source",
+  scan_status: "succeeded",
+  ref: "main",
+  scanned_at: "2026-12-09T09:00:00Z",
+  completed_at: "2026-12-09T09:10:00Z",
+  package: "pkg:npm/axios@0.21.0",
+  installed_version: "0.21.0",
+  fixed_version: "0.21.1",
+};
+
+function scaWorld(items: SecurityFindingItem[], detailOf: Record<string, SecurityFindingDetail>) {
+  const fallback = getHandler;
+  getHandler = (url, config) => {
+    if (url === LIST) {
+      listCalls.push(config?.params ?? {});
+      return page({ items });
+    }
+    const id = url.startsWith(`${LIST}/`) ? url.slice(LIST.length + 1) : null;
+    if (id !== null && detailOf[id]) return detailOf[id];
+    return fallback(url, config);
+  };
+}
+
+async function rowOf(id: string) {
+  const rows = await screen.findAllByTestId("finding-row");
+  const row = rows.find((el) => el.getAttribute("data-finding-id") === id);
+  expect(row, id).toBeDefined();
+  return row!;
+}
+
+async function expand(id: string) {
+  await userEvent.click(within(await rowOf(id)).getByTestId("finding-row-expand"));
+  return screen.findByTestId("finding-package-details");
+}
+
+const S2 = scaItem({
+  id: "s2",
+  rule_id: "CVE-2026-1002",
+  package_purl: "pkg:npm/lodash",
+  status: "analyzing",
+  effective_status: "analyzing",
+  verdict_cut_over: false,
+  verdict_status: null,
+  observed_by: ["portal", "sarif"],
+  resolved_at: null,
+  // The uploads' lifecycle: it came back once.
+  reopened_count: 1,
+  due_source: "sla",
+  overdue: false,
+});
+const S3 = scaItem({
+  id: "s3",
+  rule_id: "CVE-2026-1003",
+  // The state it had before the source changed; runs no longer move it.
+  status: "new",
+  effective_status: "new",
+  secondary_source: true,
+  verdict_status: "not_affected",
+  observed_by: ["sarif"],
+});
+
+describe("SCA findings in the list (unit 2b-16)", () => {
+  beforeEach(() => {
+    scaWorld([item({ observed_by: ["sarif"] }), scaItem(), S2, S3], {
+      s1: detail({ ...scaItem(), observations: [OBSERVATION], observation_total: 1 }),
+      s2: detail({ ...S2, observations: [], observation_total: 0 }),
+      s3: detail({ ...S3, observations: [], observation_total: 0 }),
+    });
+  });
+
+  it("names each row's source and filters by it", async () => {
+    renderTab();
+    expect(within(await rowOf("f1")).getByTestId("finding-row-source")).toHaveTextContent(/^Upload$/);
+    expect(within(await rowOf("s1")).getByTestId("finding-row-source")).toHaveTextContent(/^Portal scan$/);
+    expect(within(await rowOf("s2")).getByTestId("finding-row-source")).toHaveTextContent(
+      /^Upload, Portal scan$/,
+    );
+    await userEvent.click(screen.getByTestId("findings-filter-source"));
+    const portal = (await screen.findAllByTestId("findings-filter-source-option")).find(
+      (el) => el.getAttribute("data-value") === "portal",
+    )!;
+    await userEvent.click(portal);
+    await waitFor(() =>
+      expect(listCalls.some((p) => JSON.stringify(p.source) === '["portal"]')).toBe(true),
+    );
+    expect(listCalls[0].source).toBeUndefined();
+  });
+
+  it("expands a package row only, and folds it again", async () => {
+    renderTab();
+    expect(within(await rowOf("f1")).queryByTestId("finding-row-expand")).toBeNull();
+    const toggle = within(await rowOf("s1")).getByTestId("finding-row-expand");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveAccessibleName("Show the package details of CVE-2026-1001");
+    const details = await expand("s1");
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(toggle).toHaveAttribute("aria-controls", details.id);
+    await userEvent.click(toggle);
+    expect(screen.queryByTestId("finding-package-details")).toBeNull();
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("shows the versions, both states, the deadline and the Vulnerabilities tab link", async () => {
+    renderTab();
+    const details = await expand("s1");
+    expect(within(details).getByTestId("finding-package-purl")).toHaveTextContent("pkg:npm/axios");
+    expect(await within(details).findByText("0.21.0")).toBeInTheDocument();
+    expect(within(details).getByTestId("finding-package-fixed")).toHaveTextContent("0.21.1");
+    expect(details).toHaveTextContent("Status from the scans");
+    expect(within(details).getByTestId("finding-package-status")).toHaveTextContent("Fixed");
+    const verdict = within(details).getByTestId("finding-package-verdict");
+    expect(verdict).toHaveTextContent("Exploitable");
+    expect(verdict).toHaveAttribute("data-differs", "true");
+    expect(within(details).getByTestId("finding-package-reopened")).toHaveTextContent("2 times");
+    const deadline = within(details).getByTestId("finding-package-deadline");
+    expect(deadline).toHaveTextContent("2026-12-15");
+    expect(within(deadline).getByTestId("finding-package-due-manual")).toHaveTextContent("Set by a person");
+    expect(within(deadline).getByTestId("finding-package-overdue")).toHaveTextContent("Overdue");
+    expect(within(details).getByTestId("finding-package-open-vulnerability")).toHaveAttribute(
+      "href",
+      "/projects/p1?tab=vulnerabilities&vuln=vf9",
+    );
+  });
+
+  it("marks a row whose person's verdict differs from its status", async () => {
+    renderTab();
+    const marker = within(await rowOf("s1")).getByTestId("finding-row-verdict-differs");
+    expect(marker).toHaveAttribute("data-verdict", "exploitable");
+    expect(marker).toHaveTextContent("Person's verdict: Exploitable");
+    expect(within(await rowOf("s2")).queryByTestId("finding-row-verdict-differs")).toBeNull();
+    // The secondary row has no state here, whatever its stored verdict says.
+    expect(within(await rowOf("s3")).queryByTestId("finding-row-verdict-differs")).toBeNull();
+  });
+
+  it("shows one status, and no portal row, before a check's verdicts move", async () => {
+    renderTab();
+    const details = await expand("s2");
+    expect(details).toHaveAttribute("data-verdict-cut-over", "false");
+    expect(details).not.toHaveTextContent("Status from the scans");
+    expect(within(details).getByTestId("finding-package-status")).toHaveTextContent("Analyzing");
+    expect(within(details).queryByTestId("finding-package-verdict")).toBeNull();
+    expect(within(details).getByTestId("finding-package-reopened")).toHaveTextContent("1 time");
+    expect(within(details).getByTestId("finding-package-deadline")).not.toHaveTextContent("Set by a person");
+    expect(await within(details).findByText(/the Vulnerabilities tab has no row/)).toBeInTheDocument();
+    expect(within(details).getByTestId("finding-package-installed")).toHaveTextContent(
+      "No portal scan reported it",
+    );
+  });
+
+  it("shows no state for a finding of the secondary source", async () => {
+    renderTab();
+    await userEvent.click(await screen.findByTestId("findings-secondary-toggle"));
+    const details = await expand("s3");
+    expect(within(details).getByTestId("finding-package-secondary")).toHaveTextContent(
+      "Only an upload reported it",
+    );
+    for (const id of [
+      "finding-package-status",
+      "finding-package-verdict",
+      "finding-package-reopened",
+      "finding-package-deadline",
+    ]) {
+      expect(within(details).queryByTestId(id)).toBeNull();
+    }
+  });
+
+  it("changes a cut-over finding from the person's verdict, not the lifecycle", async () => {
+    const patch = vi.spyOn(api, "patch").mockResolvedValue({
+      status: 200,
+      data: detail({ ...scaItem({ verdict_status: "exploitable" }) }),
+    });
+    const analyzing = scaItem({ verdict_status: "analyzing" });
+    scaWorld([analyzing], { s1: detail({ ...analyzing, observations: [] }) });
+    renderTab();
+    await openDrawer("s1");
+    expect(screen.getByTestId("finding-status-verdict-note")).toBeInTheDocument();
+    expect(screen.getByTestId("finding-person-verdict")).toHaveAttribute("data-verdict", "analyzing");
+    // The targets of analyzing; from the lifecycle's fixed only analyzing is.
+    expect(screen.queryByTestId("finding-transition-analyzing")).toBeNull();
+    await userEvent.click(screen.getByTestId("finding-transition-exploitable"));
+    await userEvent.type(screen.getByTestId("finding-transition-justification"), "Reachable from the API");
+    await userEvent.click(screen.getByTestId("finding-transition-submit"));
+    await waitFor(() =>
+      expect(patch).toHaveBeenCalledWith(
+        `${LIST}/s1/status`,
+        expect.objectContaining({ status: "exploitable", expected_status: "analyzing" }),
+      ),
+    );
+  });
+
+  it("starts from new when nobody gave a verdict", async () => {
+    const patch = vi.spyOn(api, "patch").mockResolvedValue({ status: 200, data: detail() });
+    scaWorld([scaItem({ verdict_status: null })], {
+      s1: detail({ ...scaItem({ verdict_status: null }), observations: [] }),
+    });
+    renderTab();
+    await openDrawer("s1");
+    await userEvent.click(screen.getByTestId("finding-transition-analyzing"));
+    await userEvent.click(screen.getByTestId("finding-transition-submit"));
+    await waitFor(() =>
+      expect(patch).toHaveBeenCalledWith(
+        `${LIST}/s1/status`,
+        expect.objectContaining({ status: "analyzing", expected_status: "new" }),
+      ),
+    );
+  });
+
+  it("takes a verdict on a cut-over row the lifecycle gives no status", async () => {
+    const patch = vi.spyOn(api, "patch").mockResolvedValue({ status: 200, data: detail() });
+    const prOnly = scaItem({ status: null, effective_status: null, pr_only: true, verdict_status: null });
+    scaWorld([scaItem({ id: "s9" })], { s1: detail({ ...prOnly, observations: [] }) });
+    renderTab("developer", "?tab=devsecops&view=findings&finding=s1");
+    expect(await screen.findByTestId("finding-status-form")).toBeInTheDocument();
+    expect(screen.queryByTestId("finding-status-none")).toBeNull();
+    expect(screen.getByTestId("finding-person-verdict")).toHaveAttribute("data-verdict", "new");
+    await userEvent.click(screen.getByTestId("finding-transition-analyzing"));
+    await userEvent.click(screen.getByTestId("finding-transition-submit"));
+    await waitFor(() =>
+      expect(patch).toHaveBeenCalledWith(
+        `${LIST}/s1/status`,
+        expect.objectContaining({ status: "analyzing", expected_status: "new" }),
+      ),
+    );
+  });
+
+  it("keeps a finding without status outside the workflow before the cutover", async () => {
+    const before = scaItem({ status: null, effective_status: null, pr_only: true, verdict_cut_over: false, verdict_status: null });
+    scaWorld([scaItem({ id: "s9" })], { s1: detail({ ...before, observations: [] }) });
+    renderTab("developer", "?tab=devsecops&view=findings&finding=s1");
+    expect(await screen.findByTestId("finding-status-none")).toBeInTheDocument();
+    expect(screen.queryByTestId("finding-status-form")).toBeNull();
+  });
+
+  it("keeps the status as the start on a check not cut over", async () => {
+    renderTab();
+    await openDrawer("s2");
+    expect(screen.queryByTestId("finding-status-verdict-note")).toBeNull();
+    expect(screen.queryByTestId("finding-person-verdict")).toBeNull();
+  });
+});
+
+describe("portal findings not on the list yet (unit 2b-16)", () => {
+  const cutover = (state: ProjectVerdictCutover["state"]): ProjectVerdictCutover[] => [
+    { check_type: "sca", state, needs_default_branch: false },
+  ];
+
+  it("says where a self-scan check's portal findings are while its verdicts wait", async () => {
+    renderTab("developer", undefined, cutover("pending"));
+    const notice = await screen.findByTestId("findings-portal-elsewhere");
+    expect(notice).toHaveAttribute("data-checks", "sca");
+    expect(notice).toHaveTextContent("The SCA findings of the portal's own scans are on the Vulnerabilities tab");
+    expect(within(notice).getByTestId("findings-portal-elsewhere-link")).toHaveAttribute(
+      "href",
+      "/projects/p1?tab=vulnerabilities",
+    );
+  });
+
+  it.each([
+    ["the check is cut over", cutover("cut_over")],
+    ["the project has no portal scans", null],
+  ])("says nothing when %s", async (_name, entries) => {
+    renderTab("developer", undefined, entries);
+    await screen.findAllByTestId("finding-row");
+    expect(screen.queryByTestId("findings-portal-elsewhere")).toBeNull();
+  });
+
+  it("says nothing for a check whose uploads are the baseline", async () => {
+    renderTab("developer", undefined, [
+      { check_type: "container", state: "pending", needs_default_branch: false },
+    ]);
+    await screen.findAllByTestId("finding-row");
+    expect(screen.queryByTestId("findings-portal-elsewhere")).toBeNull();
   });
 });

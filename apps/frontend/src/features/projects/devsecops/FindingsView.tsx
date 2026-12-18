@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 BomLens Portal contributors
 import { Select } from "@primer/react";
-import { ChevronDownIcon, ChevronRightIcon } from "@primer/octicons-react";
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  PersonIcon,
+} from "@primer/octicons-react";
 import { useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Virtuoso } from "react-virtuoso";
 
 import RelativeTime from "@/components/RelativeTime";
@@ -17,6 +21,7 @@ import { Skeleton } from "@/components/primer/Skeleton";
 import { VIRTUOSO_TABLE_BODY } from "@/components/primer/virtuoso-table-body";
 import { SeverityBadge } from "@/features/projects/components/SeverityBadge";
 import { VulnerabilityStatusBadge } from "@/features/projects/components/VulnerabilityStatusBadge";
+import type { ProjectVerdictCutover } from "@/lib/projectsApi";
 
 import { BaselineKeyBanner } from "./BaselineKeyBanner";
 import { ExceptionDrawer } from "./ExceptionDrawer";
@@ -24,6 +29,7 @@ import { ExceptionsPanel } from "./ExceptionsPanel";
 import { EXCEPTION_PARAM, EXCEPTIONS_PARAM } from "./exceptionsApi";
 import { FindingDrawer } from "./FindingDrawer";
 import { findingErrorMessage } from "./findingErrors";
+import { FindingPackageDetails } from "./FindingPackageDetails";
 import {
   DEFAULT_FILTERS,
   FINDING_PARAM,
@@ -40,11 +46,14 @@ import { HoldsPanel } from "./HoldsPanel";
 import {
   FINDING_SEVERITIES,
   FINDING_SORTS,
+  OBSERVED_BY_VALUES,
   STATUS_FILTER_VALUES,
   type FindingSeverity,
   type FindingSort,
   type FindingStatusFilter,
+  type ObservedBy,
 } from "./findingsVocabulary";
+import { isPackageFinding, verdictBesideStatus } from "./findingVerdict";
 import { CHECK_TYPES, type CheckType } from "./vocabulary";
 
 /**
@@ -60,6 +69,12 @@ import { CHECK_TYPES, type CheckType } from "./vocabulary";
  * exceptions: the `excepted` filter and badge, the exception panel, the
  * request form in the finding drawer and the exception drawer
  * (`?exception=<id>`).
+ *
+ * Unit 2b-16 lists the SCA and container findings of the portal's own scans
+ * here once a check's verdicts moved to the findings layer: a source column
+ * and filter tell them from uploads, a package row expands to its versions,
+ * its two states and a link to the Vulnerabilities tab, and a notice says
+ * where a check's portal findings are while its verdicts have not moved.
  */
 export function FindingsView({
   projectId,
@@ -69,6 +84,7 @@ export function FindingsView({
   availability,
   groupId,
   currentUserId,
+  verdictCutover = null,
 }: {
   projectId: string;
   canWrite: boolean;
@@ -80,6 +96,8 @@ export function FindingsView({
   /** The project's group: its Group Admins decide exceptions. */
   groupId: string | null;
   currentUserId: string | null;
+  /** Where each package check's verdicts live (`verdict_cutover` of the project). */
+  verdictCutover?: ProjectVerdictCutover[] | null;
 }) {
   const { t } = useTranslation("devsecops");
   const [params, setParams] = useSearchParams();
@@ -200,6 +218,13 @@ export function FindingsView({
         />
       ) : null}
       {firstPage ? (
+        <PortalFindingsElsewhere
+          projectId={projectId}
+          page={firstPage}
+          verdictCutover={verdictCutover}
+        />
+      ) : null}
+      {firstPage ? (
         <SecondaryBanner
           page={firstPage}
           shown={filters.include_secondary}
@@ -233,6 +258,7 @@ export function FindingsView({
         />
       ) : null}
       <FindingsTable
+        projectId={projectId}
         query={findings}
         label={t("findings.table.caption")}
         testId="findings-table"
@@ -323,6 +349,7 @@ function filtersAreDefault(filters: FindingFilters): boolean {
     filters.check_type.length === 0 &&
     filters.status.length === 0 &&
     filters.severity.length === 0 &&
+    filters.source.length === 0 &&
     filters.assignee === null &&
     filters.excepted === null
   );
@@ -346,6 +373,7 @@ function PrOnlyList({
   });
   return (
     <FindingsTable
+      projectId={projectId}
       query={query}
       label={t("findings.pr_only.title")}
       testId="findings-pr-only-table"
@@ -353,6 +381,53 @@ function PrOnlyList({
       selection={null}
       onOpen={onOpen}
     />
+  );
+}
+
+/**
+ * A package check whose portal findings are not on this list yet: its source
+ * in effect is the portal's own scan, but its verdicts have not moved to the
+ * findings layer, so the API keeps those findings on the Vulnerabilities tab
+ * (unit 2b-11). Without the note the check would look as if the portal found
+ * nothing.
+ */
+function PortalFindingsElsewhere({
+  projectId,
+  page,
+  verdictCutover,
+}: {
+  projectId: string;
+  page: SecurityFindingPage;
+  verdictCutover: ProjectVerdictCutover[] | null;
+}) {
+  const { t } = useTranslation("devsecops");
+  const waiting = page.baseline_sources
+    .filter((source) => source.baseline_source === "self_scan")
+    .map((source) => source.check_type)
+    .filter((check) =>
+      (verdictCutover ?? []).some(
+        (entry) => entry.check_type === check && entry.state !== "cut_over",
+      ),
+    );
+  if (waiting.length === 0) return null;
+  return (
+    <Notice
+      data-testid="findings-portal-elsewhere"
+      data-checks={waiting.join(",")}
+    >
+      <span className="block">
+        {t("findings.portal_elsewhere.text", {
+          checks: waiting.map((check) => t(`check.${check}`)).join(", "),
+        })}
+      </span>
+      <Link
+        to={`/projects/${projectId}?tab=vulnerabilities`}
+        className="text-sm text-brand hover:underline focus-visible:underline focus-visible:outline-none"
+        data-testid="findings-portal-elsewhere-link"
+      >
+        {t("findings.portal_elsewhere.link")}
+      </Link>
+    </Notice>
   );
 }
 
@@ -453,6 +528,18 @@ function Filters({
           }))}
           selected={filters.severity}
           onChange={(next) => onChange({ severity: next as FindingSeverity[] })}
+        />
+      </FilterField>
+      <FilterField label={t("findings.filters.source")}>
+        <MultiSelect
+          label={t("findings.filters.source")}
+          testId="findings-filter-source"
+          options={OBSERVED_BY_VALUES.map((value) => ({
+            value,
+            label: t(`findings.source.${value}`),
+          }))}
+          selected={filters.source}
+          onChange={(next) => onChange({ source: next as ObservedBy[] })}
         />
       </FilterField>
       <div className="space-y-1">
@@ -574,6 +661,7 @@ function selectable(item: SecurityFindingItem): boolean {
 }
 
 function FindingsTable({
+  projectId,
   query,
   label,
   testId,
@@ -581,6 +669,7 @@ function FindingsTable({
   selection,
   onOpen,
 }: {
+  projectId: string;
   query: ReturnType<typeof useFindings>;
   label: string;
   testId: string;
@@ -594,6 +683,23 @@ function FindingsTable({
     [query.data],
   );
   const choosable = items.filter(selectable);
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  // Rows that expanded are taller than 40 px; Virtuoso reports the real
+  // height, so a short list grows to show an opened row instead of hiding it
+  // behind a scroll bar.
+  const [listHeight, setListHeight] = useState<number | null>(null);
+  const baseId = useId();
+
+  function toggle(id: string) {
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
 
   if (query.isLoading) {
     return (
@@ -637,10 +743,10 @@ function FindingsTable({
       data-testid={testId}
       data-loaded={items.length}
     >
-      {/* Wide enough for the fixed columns, their gaps and padding (980 px)
+      {/* Wide enough for the fixed columns, their gaps and padding (1104 px)
           plus the rule column's minimum. Below it the rule column, whose
           basis is zero, was squeezed to no width and its open button hidden. */}
-      <div className="min-w-[1152px]">
+      <div className="min-w-[1276px]">
         <div
           className="flex items-center gap-3 border-b bg-muted/30 px-3 text-xs font-semibold text-muted-foreground"
           style={{ height: "32px" }}
@@ -669,6 +775,9 @@ function FindingsTable({
           <span className="w-28 shrink-0" role="columnheader">
             {t("findings.table.check")}
           </span>
+          <span className="w-28 shrink-0" role="columnheader">
+            {t("findings.table.source")}
+          </span>
           <span className="w-56 shrink-0" role="columnheader">
             {t("findings.table.location")}
           </span>
@@ -686,8 +795,9 @@ function FindingsTable({
           components={VIRTUOSO_TABLE_BODY}
           data={items}
           style={{
-            height: `min(${Math.max(items.length, 1) * 40}px, calc(100vh - 360px))`,
+            height: `min(${listHeight ?? Math.max(items.length, 1) * 40}px, calc(100vh - 360px))`,
           }}
+          totalListHeightChanged={setListHeight}
           endReached={() => {
             if (query.hasNextPage && !query.isFetchingNextPage) {
               void query.fetchNextPage();
@@ -695,10 +805,14 @@ function FindingsTable({
           }}
           itemContent={(index, item) => (
             <FindingRow
+              projectId={projectId}
               item={item}
               rowIndex={index}
               selection={selection}
               onOpen={() => onOpen(item.id)}
+              expanded={expanded.has(item.id)}
+              onToggle={() => toggle(item.id)}
+              detailsId={`${baseId}-details-${item.id}`}
             />
           )}
         />
@@ -709,104 +823,197 @@ function FindingsTable({
 }
 
 function FindingRow({
+  projectId,
   item,
   rowIndex,
   selection,
   onOpen,
+  expanded,
+  onToggle,
+  detailsId,
 }: {
+  projectId: string;
   item: SecurityFindingItem;
   rowIndex: number;
   selection: Selection | null;
   onOpen: () => void;
+  expanded: boolean;
+  onToggle: () => void;
+  detailsId: string;
 }) {
   const { t } = useTranslation("devsecops");
   const location = item.location_uri
     ? `${item.location_uri}${item.start_line ? `:${item.start_line}` : ""}`
     : (item.package_purl ?? "");
+  const expandable = isPackageFinding(item);
+  const verdict = verdictBesideStatus(item);
+  // In the vocabulary's order, whatever order the server listed them in.
+  const sources = OBSERVED_BY_VALUES.filter((source) =>
+    (item.observed_by ?? []).includes(source),
+  );
   return (
-    <div
-      role="row"
-      aria-rowindex={rowIndex + 2}
-      className="flex items-center gap-3 border-b px-3 text-sm hover:bg-muted/50"
-      style={{ height: "var(--table-row)" }}
-      data-testid="finding-row"
-      data-finding-id={item.id}
-      data-status={item.status ?? "none"}
-      data-effective-status={item.effective_status ?? "none"}
-      data-excepted={String(item.active_exception_id !== null)}
-      data-severity={item.severity}
-      data-check={item.check_type}
-    >
-      <span className="w-6 shrink-0" role="cell">
-        {selection && selectable(item) ? (
-          <Checkbox
-            checked={selection.selected.has(item.id)}
-            onChange={() => selection.onToggle(item)}
-            aria-label={t("findings.table.select_row", { rule: item.rule_id })}
-            data-testid="finding-row-select"
-          />
-        ) : null}
-      </span>
-      <span className="w-28 shrink-0" role="cell">
-        <SeverityBadge severity={item.severity} />
-      </span>
-      <span className="min-w-40 flex-1 truncate" role="cell">
-        <button
-          type="button"
-          onClick={onOpen}
-          title={item.rule_id}
-          className="max-w-full truncate rounded-sm text-left font-mono text-xs hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
-          data-testid="finding-row-open"
-        >
-          {item.rule_id}
-        </button>
-        {item.secret ? (
-          <span className="ml-2 text-xs text-muted-foreground">
-            {t("findings.table.secret")}
-          </span>
-        ) : null}
-      </span>
-      <span className="w-28 shrink-0 truncate text-xs" role="cell">
-        {t(`check.${item.check_type}`)}
-      </span>
-      <span
-        className="w-56 shrink-0 truncate font-mono text-xs"
-        role="cell"
-        title={location}
+    <>
+      <div
+        role="row"
+        aria-rowindex={rowIndex + 2}
+        className="flex items-center gap-3 border-b px-3 text-sm hover:bg-muted/50"
+        style={{ height: "var(--table-row)" }}
+        data-testid="finding-row"
+        data-finding-id={item.id}
+        data-status={item.status ?? "none"}
+        data-effective-status={item.effective_status ?? "none"}
+        data-excepted={String(item.active_exception_id !== null)}
+        data-severity={item.severity}
+        data-check={item.check_type}
+        data-source={sources.join(",")}
+        data-verdict-cut-over={String(item.verdict_cut_over === true)}
+        data-expanded={expandable ? String(expanded) : undefined}
       >
-        {location}
-      </span>
-      <span className="flex w-40 shrink-0 items-center gap-1" role="cell">
-        {item.status ? (
-          <>
-            <VulnerabilityStatusBadge status={item.status} />
-            {item.active_exception_id !== null ? (
-              <Badge
-                variant="outline"
-                title={t("findings.exceptions.finding.covered", {
-                  date: item.exception_expires_on ?? "",
-                })}
-                data-testid="finding-row-excepted"
-              >
-                {t("findings.table.excepted")}
-              </Badge>
-            ) : null}
-          </>
-        ) : (
-          <span className="text-xs text-muted-foreground">
-            {item.secondary_source
-              ? t("findings.table.secondary")
-              : t("findings.status_none")}
-          </span>
-        )}
-      </span>
-      <span className="w-32 shrink-0 truncate text-xs" role="cell">
-        {item.assignee_display_name ??
-          (item.assignee_user_id ? t("findings.assignment.unnamed") : "")}
-      </span>
-      <span className="w-28 shrink-0 text-xs" role="cell">
-        <RelativeTime value={item.last_seen_at} />
-      </span>
-    </div>
+        <span className="w-6 shrink-0" role="cell">
+          {selection && selectable(item) ? (
+            <Checkbox
+              checked={selection.selected.has(item.id)}
+              onChange={() => selection.onToggle(item)}
+              aria-label={t("findings.table.select_row", {
+                rule: item.rule_id,
+              })}
+              data-testid="finding-row-select"
+            />
+          ) : null}
+        </span>
+        <span className="w-28 shrink-0" role="cell">
+          <SeverityBadge severity={item.severity} />
+        </span>
+        <span
+          className="flex min-w-40 flex-1 items-center gap-1 truncate"
+          role="cell"
+        >
+          {expandable ? (
+            <button
+              type="button"
+              onClick={onToggle}
+              aria-expanded={expanded}
+              aria-controls={expanded ? detailsId : undefined}
+              aria-label={t(
+                expanded
+                  ? "findings.package.collapse"
+                  : "findings.package.expand",
+                { rule: item.rule_id },
+              )}
+              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              data-testid="finding-row-expand"
+            >
+              {expanded ? (
+                <ChevronDownIcon size={16} />
+              ) : (
+                <ChevronRightIcon size={16} />
+              )}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={onOpen}
+            title={item.rule_id}
+            className="max-w-full truncate rounded-sm text-left font-mono text-xs hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
+            data-testid="finding-row-open"
+          >
+            {item.rule_id}
+          </button>
+          {item.secret ? (
+            <span className="ml-2 text-xs text-muted-foreground">
+              {t("findings.table.secret")}
+            </span>
+          ) : null}
+        </span>
+        <span className="w-28 shrink-0 truncate text-xs" role="cell">
+          {t(`check.${item.check_type}`)}
+        </span>
+        <span
+          className="w-28 shrink-0 truncate text-xs"
+          role="cell"
+          data-testid="finding-row-source"
+        >
+          {sources.map((source) => t(`findings.source.${source}`)).join(", ")}
+        </span>
+        <span
+          className="w-56 shrink-0 truncate font-mono text-xs"
+          role="cell"
+          title={location}
+        >
+          {location}
+        </span>
+        <span className="flex w-40 shrink-0 items-center gap-1" role="cell">
+          {item.status ? (
+            <>
+              <VulnerabilityStatusBadge status={item.status} />
+              {verdict !== null ? (
+                <span
+                  className="inline-flex items-center"
+                  title={t("findings.package.verdict_differs", {
+                    status: t(
+                      `project_detail:vulnerabilities.status.${verdict}`,
+                    ),
+                  })}
+                  data-testid="finding-row-verdict-differs"
+                  data-verdict={verdict}
+                >
+                  <PersonIcon
+                    size={12}
+                    aria-hidden
+                    className="text-muted-foreground"
+                  />
+                  <span className="sr-only">
+                    {t("findings.package.verdict_differs", {
+                      status: t(
+                        `project_detail:vulnerabilities.status.${verdict}`,
+                      ),
+                    })}
+                  </span>
+                </span>
+              ) : null}
+              {item.active_exception_id !== null ? (
+                <Badge
+                  variant="outline"
+                  title={t("findings.exceptions.finding.covered", {
+                    date: item.exception_expires_on ?? "",
+                  })}
+                  data-testid="finding-row-excepted"
+                >
+                  {t("findings.table.excepted")}
+                </Badge>
+              ) : null}
+            </>
+          ) : (
+            <span className="text-xs text-muted-foreground">
+              {item.secondary_source
+                ? t("findings.table.secondary")
+                : t("findings.status_none")}
+            </span>
+          )}
+        </span>
+        <span className="w-32 shrink-0 truncate text-xs" role="cell">
+          {item.assignee_display_name ??
+            (item.assignee_user_id ? t("findings.assignment.unnamed") : "")}
+        </span>
+        <span className="w-28 shrink-0 text-xs" role="cell">
+          <RelativeTime value={item.last_seen_at} />
+        </span>
+      </div>
+      {expandable && expanded ? (
+        <div
+          role="row"
+          className="border-b bg-muted/20"
+          data-testid="finding-row-expansion"
+        >
+          <div role="cell" aria-colspan={9}>
+            <FindingPackageDetails
+              projectId={projectId}
+              finding={item}
+              id={detailsId}
+            />
+          </div>
+        </div>
+      ) : null}
+    </>
   );
 }

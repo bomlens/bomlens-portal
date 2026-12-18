@@ -91,11 +91,13 @@ from schemas.security_finding_read import (
     SecurityFindingPage,
 )
 from services import security_finding_sla as sla_service
-from services.due_date import security_finding_overdue
+from services.due_date import DUE_SOURCE_MANUAL, DUE_SOURCE_SLA, security_finding_overdue
 from services.finding_exception_rules import effective_status
+from services.sca_verdict import current_verdict
 from services.scan_service import normalize_ref
 from services.security_check_baseline_source import (
     GateSource,
+    cut_over_condition,
     gate_sources,
     portal_observation_condition,
     row_secondary_condition,
@@ -266,6 +268,9 @@ class _Extras:
     project_archived: bool = False
     #: The row belongs to the secondary source (unit 2b-11, by the row).
     secondary: bool = False
+    #: The row's package gate is cut over (unit 2b-16): ``status`` is its
+    #: lifecycle and ``verdict_status`` the person's verdict.
+    verdict_cut_over: bool = False
 
 
 def _in_force(row: SecurityFinding, extras: _Extras) -> bool:
@@ -276,6 +281,18 @@ def _in_force(row: SecurityFinding, extras: _Extras) -> bool:
         and extras.exception_expires_on is not None
         and extras.exception_expires_on >= datetime.now(tz=UTC).date()
     )
+
+
+def due_source(row: SecurityFinding) -> str | None:
+    """Which deadline ``due_on`` is (unit 2b-16): the day a person committed
+    to when it is not later than the window, so it won the earlier-of rule
+    (D2b-19); the policy's otherwise. The cut-over branch of the
+    Vulnerabilities tab says the same (``vulnerability_service.identity_deadline``)."""
+    if row.due_on is None:
+        return None
+    if row.committed_due_on is not None and row.committed_due_on <= row.due_on:
+        return DUE_SOURCE_MANUAL
+    return DUE_SOURCE_SLA
 
 
 def _item_fields(row: SecurityFinding, extras: _Extras) -> dict[str, Any]:
@@ -338,6 +355,12 @@ def _item_fields(row: SecurityFinding, extras: _Extras) -> dict[str, Any]:
         "revocation_confirmed_at": row.revocation_confirmed_at,
         "secondary_source": extras.secondary and not secret,
         "observed_by": sorted(row.observed_by or []),
+        "verdict_cut_over": extras.verdict_cut_over,
+        # What a person's transition is checked from (D2b-23). Elsewhere
+        # ``status`` is the verdict, and a second copy would only invite a
+        # reader to compare two values that cannot differ.
+        "verdict_status": current_verdict(row.verdict_status) if extras.verdict_cut_over else None,
+        "due_source": due_source(row),
         "source_switched_at": row.source_switched_at,
     }
 
@@ -352,6 +375,19 @@ def _secondary_row(project_id: uuid.UUID) -> ColumnElement[bool]:
     return or_(
         *(
             and_(F.check_type == gate, row_secondary_condition(project_id, gate))
+            for gate in BASELINE_SOURCE_CHECK_TYPES
+        )
+    )
+
+
+def _verdict_cut_over(project_id: uuid.UUID) -> ColumnElement[bool]:
+    """The row's package gate is cut over to the finding layer (unit 2b-16,
+    :func:`services.security_check_baseline_source.cut_over_condition`): its
+    person's verdict is ``verdict_status``, whichever source judges the
+    lifecycle. One branch per gate as in :func:`_secondary_row`."""
+    return or_(
+        *(
+            and_(F.check_type == gate, cut_over_condition(project_id, gate))
             for gate in BASELINE_SOURCE_CHECK_TYPES
         )
     )
@@ -375,6 +411,7 @@ def _finding_select(project_id: uuid.UUID) -> tuple[Any, Any]:
             .correlate(F)
             .scalar_subquery(),
             _secondary_row(project_id),
+            _verdict_cut_over(project_id),
         )
         .outerjoin(assignee, assignee.id == F.assignee_user_id)
         .outerjoin(FindingException, FindingException.id == F.active_exception_id)
@@ -394,6 +431,7 @@ def _extras(row: Any) -> _Extras:
         exception_expires_on=row[7],
         project_archived=bool(row[8]),
         secondary=bool(row[9]),
+        verdict_cut_over=bool(row[10]),
     )
 
 
@@ -422,6 +460,8 @@ class FindingFilters:
     sla: str | None = None
     #: The ``due_soon`` window in days.
     due_within_days: int = sla_service.DUE_SOON_DAYS_DEFAULT
+    #: Reported by any of these sources (``sarif``, ``portal``; unit 2b-16).
+    sources: Sequence[str] = ()
 
 
 def _excepted_now() -> ColumnElement[bool]:
@@ -473,6 +513,8 @@ def _conditions(
         where.append(or_(*either))
     if filters.severities:
         where.append(F.severity.in_(list(filters.severities)))
+    if filters.sources:
+        where.append(F.observed_by.overlap(cast(list(filters.sources), F.observed_by.type)))
     if filters.assignee == "me":
         where.append(F.assignee_user_id == actor.id)
     elif filters.assignee == "none":
@@ -701,6 +743,7 @@ async def _observations_of(
             scan.completed_at,
             version.purl_with_version,
             vf.fixed_version,
+            version.version,
             func.count().over().label("total"),
         )
         .join(scan, scan.id == vf.scan_id)
@@ -723,6 +766,7 @@ async def _observations_of(
                 scanned_at=row[5],
                 completed_at=row[6],
                 package=row[7],
+                installed_version=row[9],
                 fixed_version=row[8],
             )
         )

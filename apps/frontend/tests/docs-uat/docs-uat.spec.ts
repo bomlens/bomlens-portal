@@ -24,6 +24,7 @@ import { AuthHarness } from "../_harness/auth";
 import { DevSecOpsDashboardHarness } from "../_harness/DevSecOpsDashboardHarness";
 import { NotificationsHarness } from "../_harness/NotificationsHarness";
 import { PortalPage } from "../_harness/PortalPage";
+import { ProjectDevSecOpsHarness } from "../_harness/ProjectDevSecOpsHarness";
 import { ProfileHarness } from "../_harness/ProfileHarness";
 
 interface Step {
@@ -179,6 +180,13 @@ const VERBS: Record<string, (ctx: Ctx, args: string[]) => Promise<void>> = {
     const dashboard = new DevSecOpsDashboardHarness(portal.page, portal.baseUrl);
     await dashboard.open();
     await dashboard.expectLevelThreeSplit();
+  },
+  // devsecops-findings.md: the source filter and column (unit 2b-16).
+  async devsecopsFindingsSource({ portal }, [projectName]) {
+    await portal.gotoProjects();
+    await portal.openProjectDetail(projectName);
+    const findings = new ProjectDevSecOpsHarness(portal.page, portal.baseUrl);
+    await findings.expectSourceShownOnOpenProject();
   },
   async devsecopsEvidenceNotice({ portal }) {
     const dashboard = new DevSecOpsDashboardHarness(portal.page, portal.baseUrl);

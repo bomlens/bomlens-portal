@@ -450,6 +450,7 @@
     "severity",
     "sla",
     "sort",
+    "source",
     "status"
   ],
   "GET /v1/projects/{project_id}/findings/{finding_id}": [
