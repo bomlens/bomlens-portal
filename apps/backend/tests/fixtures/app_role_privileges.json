@@ -23,6 +23,11 @@
       "INSERT",
       "SELECT"
     ],
+    "change_requests": [
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
     "component_approvals": [
       "DELETE",
       "INSERT",
