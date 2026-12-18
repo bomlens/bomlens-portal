@@ -1244,3 +1244,76 @@ async def test_a_package_status_write_recomputes_once_in_the_verdict_accessor(
         await session.commit()
 
     assert causes == ["verdict_write"]
+
+
+def test_an_upload_past_the_inline_bound_goes_to_the_task(
+    queued: Queued, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    """Review item 4: more touched rows than INLINE_ROW_LIMIT are not
+    recomputed in the upload's transaction; the pair goes to the task."""
+    monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path / "workspace"))
+    monkeypatch.setenv("SECURITY_CHECK_STORAGE_PATH", str(tmp_path / "security-checks"))
+    project_id, _, _ = _project()
+    anchor = _finding(project_id, ref=_cve())
+    _store_only(project_id, "sca", anchor)
+    document = (fx.FIXTURES / fx.GRYPE_CVE).read_bytes()
+    run_id = seed_upload(project_id, document, check_type="sca")
+    monkeypatch.setattr(store, "INLINE_ROW_LIMIT", 0)
+
+    assert ingest_run(run_id)["status"] == "completed"
+
+    assert [cause for cause, _ in queued.causes] == ["upload_ingest"]
+    seen = _rows_seen_by(run_id)
+    assert seen and all(_stored(f) == (None, None, None, None) for f in seen)
+
+
+async def test_a_baseline_source_switch_on_a_stored_pair_recomputes_its_moved_rows(
+    sent: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+    db_factory: async_sessionmaker[Any],
+) -> None:
+    """Review item 4: with values stored in the pair, the switch recomputes
+    the rows it moved inline and sends no task."""
+    from httpx import ASGITransport, AsyncClient
+
+    from api.v1.security_check_projects import router as projects_router
+    from tests._helpers import make_scan
+    from tests._security_check_upload import build_app, jwt_for
+
+    monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path / "workspace"))
+    monkeypatch.setenv("SECURITY_CHECK_STORAGE_PATH", str(tmp_path / "security-checks"))
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    import tasks.notify
+
+    monkeypatch.setattr(tasks.notify.send_notification_task, "delay", lambda *a, **k: None)
+    project_id, _, admin = _project()
+    async with db_factory() as session:
+        project = await session.get(Project, project_id)
+        assert project is not None
+        await make_scan(session, project=project, kind="source", status="succeeded")
+    run_id = seed_upload(project_id, (fx.FIXTURES / fx.GRYPE_CVE).read_bytes(), check_type="sca")
+    assert ingest_run(run_id)["status"] == "completed"
+    monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "true")
+    anchor = _finding(project_id, ref=_cve())
+    _store_only(project_id, "sca", anchor)
+    seen = _rows_seen_by(run_id)
+    assert seen and all(_stored(f)[0] is None for f in seen)
+
+    app = build_app()
+    app.include_router(projects_router)
+    async with AsyncClient(
+        transport=ASGITransport(app=app, raise_app_exceptions=False), base_url="http://testserver"
+    ) as client:
+        response = await client.put(
+            f"/v1/projects/{project_id}/security-checks/sca/baseline-source",
+            json={"baseline_source": "sarif_upload", "reason": "the team triages in CI"},
+            headers={"authorization": f"Bearer {jwt_for(admin)}"},
+        )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["findings_opened"] + body["findings_changed"] > 0
+
+    assert sent == []
+    stored = [f for f in seen if _stored(f)[0] is not None]
+    assert len(stored) == body["findings_opened"] + body["findings_changed"]
