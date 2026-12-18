@@ -679,6 +679,12 @@ def link_scan_findings(
         result=result,
         observed_at=observed_at,
     )
+    # Stage 3-06: the portal's observation moved the pair's priority inputs
+    # (severity, the last scan's reachability and fixed version). Under the
+    # lock this save holds, in its transaction.
+    from services.finding_priority_store import recompute_in_transaction
+
+    recompute_in_transaction(session, project_id, check_type, cause="portal_scan")
     log.info(
         "sca_identity_link.linked",
         scan_id=str(scan_uuid),

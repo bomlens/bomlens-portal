@@ -68,6 +68,7 @@ from models import (
     Vulnerability,
     VulnerabilityFinding,
 )
+from services.finding_priority_store import request_recompute
 from services.source_preservation_service import scan_source_tarball_path
 from tasks.celery_app import celery_app
 
@@ -180,6 +181,8 @@ def _run(*, scan_uuid: uuid.UUID, workspace: Path) -> None:
 
     # 5. Map verdicts onto this scan's Go findings.
     updated, reachable = _apply_verdicts(scan_uuid=scan_uuid, verdicts=result.verdicts)
+    if updated:
+        _recompute_priorities(scan_uuid)
     log.info(
         "reachability_applied",
         scan_id=str(scan_uuid),
@@ -249,6 +252,18 @@ def _apply_verdicts(
                 reachable_count += 1
         session.commit()
     return updated, reachable_count
+
+
+def _recompute_priorities(scan_uuid: uuid.UUID) -> None:
+    """Stage 3-06: reachability is a priority input of the scan's findings.
+    After the verdicts committed; a no-op while PRIORITY_STORAGE_ENABLED is
+    off, and never raises."""
+    with sync_session_scope() as session:
+        project_id = session.execute(
+            select(Scan.project_id).where(Scan.id == scan_uuid)
+        ).scalar_one_or_none()
+    if project_id is not None:
+        request_recompute(project_ids=[project_id], cause="reachability")
 
 
 def _lookup_verdict(external_id: object, verdicts: dict[str, bool]) -> bool | None:

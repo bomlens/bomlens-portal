@@ -68,6 +68,7 @@ from models import (
     ScanComponent,
     VulnerabilityFinding,
 )
+from services.finding_priority_store import request_recompute
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.scan_retention")
@@ -409,6 +410,7 @@ def _reclaim_superseded(session: Session, *, now: datetime, grace_days: int) -> 
         )
         log.info("scan_retention_reclaimed", scan_id=str(sid), reason="superseded")
     session.commit()
+    _recompute_priorities({pid for sid, _ref, pid in pre if sid in deleted_ids})
     return len(deleted_ids)
 
 
@@ -508,8 +510,18 @@ def _reclaim_aged(
             )
         session.commit()
         reclaimed += len(deleted)
+        if deleted:
+            _recompute_priorities({pid})
 
     return reclaimed
+
+
+def _recompute_priorities(project_ids: set[uuid.UUID]) -> None:
+    """Stage 3-06: a finding whose last portal scan was reclaimed lost its
+    reachability and fixed-version inputs. After the commit; a no-op while
+    PRIORITY_STORAGE_ENABLED is off, and never raises."""
+    if project_ids:
+        request_recompute(project_ids=sorted(project_ids), cause="scan_retention")
 
 
 __all__ = [

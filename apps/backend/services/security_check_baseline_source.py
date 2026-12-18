@@ -762,6 +762,12 @@ async def set_source(
                         },
                     )
                     audit.flush(sync)
+                    # Stage 3-06: the rederived rows' stored priorities, under
+                    # the lock this change holds (no-op while
+                    # PRIORITY_STORAGE_ENABLED is off).
+                    from services.finding_priority_store import recompute_in_transaction
+
+                    recompute_in_transaction(sync, project.id, check_type, cause="baseline_source")
                     return result
 
                 counts = await session.run_sync(_switch)

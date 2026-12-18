@@ -47,6 +47,10 @@ data:
   # the expiry sweep have to agree.
   CHANGE_REQUESTS_ENABLED: {{ .Values.env.changeRequests | quote }}
 
+  # Stored finding priorities (stage 3). Read by the backend, the security
+  # check worker and beat. Off by default: nothing writes them.
+  PRIORITY_STORAGE_ENABLED: {{ .Values.env.priorityStorage | quote }}
+
   # B3: AUTO_MIGRATE=false on every workload — the Helm migration Job (a
   # pre-install/pre-upgrade hook) is the SOLE migrator. The advisory lock in
   # alembic/env.py remains a safety net, but pods never run alembic on start.

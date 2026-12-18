@@ -99,6 +99,7 @@ from models.sync_state import (
     SYNC_SKIPPED_FEED_UNAVAILABLE,
     unexpected_reason,
 )
+from services.finding_priority_store import request_recompute
 from services.vulnerability_ref_resolution import CVE_ID_PATTERN, resolve_vulnerability_ref
 from tasks.celery_app import celery_app
 
@@ -516,6 +517,17 @@ def refresh_kev_catalog(self: Any) -> dict[str, Any]:
             ) = _unresolved_alias_counts()
         except Exception as exc:  # noqa: BLE001 (a count for the log only)
             log.warning("kev_unresolved_alias_count_failed", error=str(exc)[:300])
+
+        # Stage 3-06: KEV membership is a priority input. Every pair naming a
+        # vulnerability, when the catalogue flags or the full list moved
+        # (no-op while PRIORITY_STORAGE_ENABLED is off; never raises).
+        if (
+            summary["listed"]
+            or summary["delisted"]
+            or summary.get("kev_list_added")
+            or summary.get("kev_list_removed")
+        ):
+            request_recompute(naming_a_vulnerability=True, cause="kev_refresh")
 
         summary["duration_seconds"] = time.monotonic() - started
         log.info("kev_catalog_refresh_complete", **summary)

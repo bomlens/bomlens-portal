@@ -967,6 +967,18 @@ class LockedPair:
         ]
         if audit:
             await self.session.execute(insert(AuditLog), audit)
+        if moving:
+            # Stage 3-06: a verdict is no priority input, but the rows it
+            # reopens or closes get their stored value now if they had none.
+            from services.finding_priority_store import recompute_in_transaction
+
+            project_id, check_type = self.project_id, self.check_type
+            moved = sorted(row.row_id for row in moving)
+            await self.session.run_sync(
+                lambda sync: recompute_in_transaction(
+                    sync, project_id, check_type, finding_ids=moved, cause="verdict_write"
+                )
+            )
         return [
             VerdictWritten(
                 snapshot_id=row.snapshot_id,

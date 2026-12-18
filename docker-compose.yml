@@ -609,6 +609,8 @@ x-backend-env: &backend-env
   # Policy change requests (stage 4, unit 4-03). Off until the release that
   # turns them on; only true/1/yes/on turns them on.
   CHANGE_REQUESTS_ENABLED: ${CHANGE_REQUESTS_ENABLED:-false}
+  # Stored finding priorities (stage 3). Off until 0.31.0; off writes nothing.
+  PRIORITY_STORAGE_ENABLED: ${PRIORITY_STORAGE_ENABLED:-false}
   SECURITY_FINDING_RESOLVED_RETENTION_DAYS: ${SECURITY_FINDING_RESOLVED_RETENTION_DAYS:-730}
   SECURITY_FINDING_EXCEPTION_MAX_DAYS: ${SECURITY_FINDING_EXCEPTION_MAX_DAYS:-180}
   # Remediation window per security check and severity (unit 2a-12). Empty

@@ -53,6 +53,7 @@ from collections.abc import AsyncIterator, Collection, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 
 import structlog
@@ -557,6 +558,23 @@ async def write_transitions(
             f"security finding status changed under the lock ({written} of {expected} written)"
         )
     await _insert_audit(session, audit)
+    # Stage 3-06: the stage 2a gates' moved rows get their stored priority
+    # now if they had none (a package gate's did in the verdict accessor).
+    from services.finding_priority_store import recompute_in_transaction
+
+    moved: dict[str, list[uuid.UUID]] = {}
+    for row in rows:
+        moved.setdefault(row.check_type, []).append(row.id)
+    for gate, ids in sorted(moved.items()):
+        await session.run_sync(
+            partial(
+                recompute_in_transaction,
+                project_id=project_id,
+                check_type=gate,
+                finding_ids=sorted(ids),
+                cause="status_write",
+            )
+        )
     return written
 
 

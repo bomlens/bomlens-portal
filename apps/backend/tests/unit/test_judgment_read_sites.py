@@ -1748,11 +1748,20 @@ PRIORITY_FREE_GATE_MODULES = PR_GATE_PATH_MODULES | {
     "services/epss_gate_outcome.py",
     "services/gate_sarif.py",
     "services/gate_policy_service.py",
+    # Stage 4 (4-02, 4-04): the per-gate policy and its strictness order.
+    "services/security_check_policy.py",
+    "services/policy_strictness.py",
 }
 PRIORITY_MODULE = "services.finding_priority"
-#: The priority columns unit 3-06 adds to ``security_findings``.
+#: The priority columns unit 3-06 adds to ``security_findings`` (0123).
 PRIORITY_COLUMNS = frozenset(
-    {"priority_tier", "priority_key", "priority_reasons", "priority_model"}
+    {
+        "priority_tier",
+        "priority_key",
+        "priority_reasons",
+        "priority_model",
+        "priority_computed_at",
+    }
 )
 
 
@@ -1807,6 +1816,8 @@ def test_the_gate_path_does_not_use_a_finding_priority() -> None:
         "x = F.priority_tier\n",
         "x = table.c.priority_reasons\n",
         "x = row['priority_model']\n",
+        "x = F.priority_computed_at\n",
+        "from services.finding_priority_store import recompute_pair\n",
         "import importlib\nm = importlib.import_module('services.finding_priority')\n",
     ],
 )

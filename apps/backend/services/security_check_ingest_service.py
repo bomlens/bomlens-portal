@@ -801,6 +801,11 @@ def _complete(
         cleaned_document_sha256=cleaned_document_sha256,
     )
     judged = finding_states.apply_run(session, run, plan) if plan is not None else None
+    # Stage 3-06: the pair's stored priorities, under the lock this upload
+    # holds and in its transaction (no-op while PRIORITY_STORAGE_ENABLED is off).
+    from services.finding_priority_store import recompute_in_transaction
+
+    recompute_in_transaction(session, run.project_id, run.check_type, cause="upload_ingest")
     _add_audit(session, run, previous_status=previous)
     session.commit()
     if judged is not None and judged.baseline_source_recorded == SELF_SCAN:

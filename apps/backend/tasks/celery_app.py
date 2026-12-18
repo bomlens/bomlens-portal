@@ -219,6 +219,10 @@ _TASK_INCLUDES = [
     # Stage 2b-10d: the daily, read-only consistency check of the SCA verdict
     # layers. Default queue; scheduled since 2b-12.
     "tasks.sca_verdict_consistency",
+    # Stage 3-06: stored finding priorities, recomputed on a trigger and
+    # backfilled daily. Security check queue; no-ops while
+    # PRIORITY_STORAGE_ENABLED is off.
+    "tasks.finding_priority",
 ]
 
 # S3 (concurrency-scaling-plan-2026-08-22.md §3.2/§4, S3 row): the two queue
@@ -278,6 +282,8 @@ _SECURITY_CHECK_TASK_NAMES = (
     "trustedoss.security_finding_sla_refresh",
     "trustedoss.security_finding_sla_sweep",
     "trustedoss.sca_identity_backfill",
+    "trustedoss.finding_priority_recompute",
+    "trustedoss.finding_priority_backfill",
     "trustedoss.backup.run",
     "trustedoss.backup.restore",
 )
@@ -439,6 +445,7 @@ def _build_beat_schedule() -> dict[str, dict[str, object]]:
       - ``trustedoss.security_finding_initial_calc`` : every 15 minutes
       - ``trustedoss.sca_identity_backfill``        : every 15 minutes
       - ``trustedoss.sca_verdict_consistency``      : daily at 03:25 UTC
+      - ``trustedoss.finding_priority_backfill``    : daily at 03:35 UTC
       - ``trustedoss.security_finding_exception_expiry`` : daily at 02:55 UTC
       - ``trustedoss.security_finding_sla_refresh`` : hourly at :05
       - ``trustedoss.security_finding_sla_sweep``  : daily at 03:05 UTC
@@ -611,6 +618,16 @@ def _base_beat_schedule() -> dict[str, dict[str, object]]:
         "sca-verdict-consistency-daily": {
             "task": "trustedoss.sca_verdict_consistency",
             "schedule": crontab(hour=3, minute=25),
+            "options": {"expires": 24 * 3600},
+        },
+        # Stage 3-06: every pair's stored finding priority, after the day's
+        # KEV (01:45) and EPSS (02:20) refreshes. Covers the first values
+        # once PRIORITY_STORAGE_ENABLED is on, a project that is live again
+        # and a pair a trigger found busy. Returns at once while the setting
+        # is off. :35 is unused by every other beat.
+        "finding-priority-backfill-daily": {
+            "task": "trustedoss.finding_priority_backfill",
+            "schedule": crontab(hour=3, minute=35),
             "options": {"expires": 24 * 3600},
         },
         # security_check (stage 2a, 2a-12): fill and refresh the findings'

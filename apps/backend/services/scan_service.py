@@ -1217,6 +1217,12 @@ async def delete_scan(
     # single audit record — DB cascade reclaims the children either way.
     await session.execute(delete(Scan).where(Scan.id == scan_id))
     await session.commit()
+    # Stage 3-06: a finding whose last portal scan this was lost its
+    # reachability and fixed-version inputs (no-op while
+    # PRIORITY_STORAGE_ENABLED is off; never raises).
+    from services.finding_priority_store import request_recompute
+
+    request_recompute(project_ids=[project.id], cause="scan_deleted")
 
     log.warning(
         "scan_deleted",
