@@ -19,7 +19,7 @@ import importlib.util
 import itertools
 import uuid
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -414,8 +414,10 @@ def chunked(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setattr("core.db.sync_session_scope", store_scope)
     monkeypatch.setattr("services.finding_exception_expiry._worker_lock", lambda *_a, **_k: None)
     monkeypatch.setattr(store, "recompute_pair", recompute)
-    monkeypatch.setattr(store.time, "monotonic", lambda: world["now"][0])
-    monkeypatch.setattr(task.time, "monotonic", lambda: world["now"][0])
+    # Each module's own ``time`` name, so the process clock stays real.
+    clock = SimpleNamespace(monotonic=lambda: world["now"][0])
+    monkeypatch.setattr(store, "time", clock)
+    monkeypatch.setattr(task, "time", clock)
     monkeypatch.setattr(task, "_send", lambda name, **kw: world["sent"].append((name, kw)))
     return world
 
