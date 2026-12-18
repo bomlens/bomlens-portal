@@ -48,6 +48,8 @@ from .security_finding_vocab import (
 UUID_PK = UUID(as_uuid=True)
 GEN_UUID = text("gen_random_uuid()")
 NOW = text("now()")
+# The server default is a vocabulary constant, never outside input.
+# nosemgrep: avoid-sqlalchemy-text
 UNKNOWN = text(f"'{SERVICE_ATTRIBUTE_UNKNOWN}'")
 
 
