@@ -311,6 +311,32 @@ def test_columns_match_the_model(sync_session: Session) -> None:
     assert live == declared
 
 
+def test_indexes_match_the_model(sync_session: Session) -> None:
+    """Names, columns, uniqueness and the partial predicate, so a model edit
+    that the migration did not make (or the reverse) is caught."""
+    rows = sync_session.execute(
+        sa.text(
+            "SELECT i.relname, ix.indisunique, pg_get_expr(ix.indpred, ix.indrelid), "
+            "array(SELECT a.attname FROM unnest(ix.indkey) WITH ORDINALITY k(n, o) "
+            "JOIN pg_attribute a ON a.attrelid = ix.indrelid AND a.attnum = k.n ORDER BY k.o) "
+            "FROM pg_index ix JOIN pg_class i ON i.oid = ix.indexrelid "
+            "WHERE ix.indrelid = CAST(:t AS regclass) AND NOT ix.indisprimary "
+            "AND NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conindid = ix.indexrelid)"
+        ),
+        {"t": TABLE},
+    ).all()
+    live = {name: (unique, pred, tuple(cols)) for name, unique, pred, cols in rows}
+    declared = {}
+    for index in Base.metadata.tables[TABLE].indexes:
+        where = index.dialect_options["postgresql"]["where"]
+        declared[index.name] = (
+            bool(index.unique),
+            f"({where.text})" if where is not None else None,
+            tuple(c.name for c in index.columns),
+        )
+    assert live == declared
+
+
 def test_every_foreign_key_has_a_leading_index(sync_session: Session) -> None:
     inspector = sa.inspect(sync_session.connection())
     leading = {tuple(i["column_names"][:1]) for i in inspector.get_indexes(TABLE)}
