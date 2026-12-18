@@ -410,7 +410,7 @@ As everywhere in the portal, color is never the only signal — the state is car
 
 The top of the table is therefore always the confirmed-exploited, most severe, most-likely-attacked slice of the backlog. Pick any other option in the sort control to override it — the single-key sorts (severity, EPSS, discovered) are unchanged.
 
-With `PRIORITY_STORAGE_ENABLED` on, each row of the API answer also carries the stored [priority tier](./devsecops-findings.md#priority) of its finding: `priority_tier`, `priority_reasons`, `priority_model` and `priority_computed_at`, null until the portal first computes it. The tier does not change this sort's order.
+With `PRIORITY_STORAGE_ENABLED` on, each row of the API answer also carries the stored [priority tier](./devsecops-findings.md#priority) of its finding: `priority_tier`, `priority_reasons`, `priority_model` and `priority_computed_at`, null until the portal first computes it. The tier does not change this sort's order. The table shows it in a [Priority column](./devsecops-findings.md#priority-screens) with its reasons.
 
 ### Where the data comes from
 

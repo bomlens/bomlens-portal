@@ -196,6 +196,13 @@ const VERBS: Record<string, (ctx: Ctx, args: string[]) => Promise<void>> = {
     const findings = new ProjectDevSecOpsHarness(portal.page, portal.baseUrl);
     await findings.expectSourceShownOnOpenProject();
   },
+  // devsecops-findings.md: priority on the findings list (unit 3-11).
+  async devsecopsFindingsPriority({ portal }, [projectName]) {
+    await portal.gotoProjects();
+    await portal.openProjectDetail(projectName);
+    const findings = new ProjectDevSecOpsHarness(portal.page, portal.baseUrl);
+    await findings.expectPriorityFollowsDeploymentOnOpenProject();
+  },
   async devsecopsEvidenceNotice({ portal }) {
     const dashboard = new DevSecOpsDashboardHarness(portal.page, portal.baseUrl);
     await dashboard.openEvidence();

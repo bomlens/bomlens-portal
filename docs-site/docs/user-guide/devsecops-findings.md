@@ -30,12 +30,13 @@ for a SARIF upload, **Portal scan** for the portal's own SCA and container
 scans, or both.
 
 <!-- docs-uat: id=devsecops-findings-source kind=ui harness=devsecopsFindingsSource(portal-web) tier=nightly -->
-The filters above the list narrow it by check, status, severity, source,
-assignee (anyone, you, or nobody) and exception (covered by one or not), and
-sort it by severity, last seen or first seen. A finding an approved
-[exception](#exceptions) covers today is marked **Excepted** next to its
-status.
-The list loads more rows as you scroll.
+The filters above the list narrow it by check, status and severity, and the sort
+control orders it by severity, last seen or first seen. Source, assignee (anyone,
+you, or nobody) and exception (covered by one or not) are under **Add filter**. A
+finding covered by an approved [exception](#exceptions) today says **Excepted**
+next to its status. More rows load as you scroll. A deployment that stores
+[priorities](#priority) also has a priority column, a tier filter, a reason filter
+and a priority sort.
 
 A finding has no status when no baseline run has reported it, when it is an
 SCA or container upload of the secondary source, or while the first state
@@ -357,18 +358,38 @@ the requester named you to decide.
 
 ## Priority {#priority}
 
-:::note Shown in a later release
-This release does not show a priority anywhere yet. The model is described
-here ahead of the screens that use it, so the rules are known before the
-findings list starts ordering by them. A priority is never a build gate
-condition: the gate keeps its own conditions, and a change of priority does
-not change a gate result.
-:::
+A priority is never a build gate condition: the gate keeps its own
+conditions, and a change of priority does not change a gate result.
 
 The priority answers "what should be fixed first". Each finding gets one of
 four tiers, `urgent`, `high`, `medium` and `low`, and a list of reason codes
 that say which inputs moved it. The model is versioned; this page describes
 model `p1`.
+
+### Priority on the screens {#priority-screens}
+
+<!-- docs-uat: id=devsecops-findings-priority kind=ui harness=devsecopsFindingsPriority(portal-web) tier=nightly -->
+Priority is shown only where `PRIORITY_STORAGE_ENABLED` is on. With it off, the
+findings list and the Vulnerabilities tab have no priority column, filter or sort.
+
+On the findings list the **Priority** column says the tier and, on a second line,
+the main reasons, with a count of the rest. Unknown inputs are listed after known
+ones. Select the cell to open the row and read every reason code with its
+explanation, and the tier per service when there is one. **Not computed** means
+the portal has not computed that finding yet.
+
+**Sort by** **Priority** puts the most urgent findings first. If you have not
+chosen a status, the list also narrows to New, Analyzing and Exploitable, and
+drops that narrowing when you leave the sort. The **Tier** filter is next to
+**Severity**, and the **Reason** filter is under **Add filter**. Several values of
+one filter match any of them.
+
+The project's Vulnerabilities tab has the same column and row explanation. Its
+**Priority** sort keeps [its own order](./vulnerabilities.md#priority-sort), and
+it has no tier or reason filter. While priority is on, the CVSS, EPSS and
+reachability columns start hidden there so the column fits; turn them on from
+**View**, **Columns**. If you have already chosen your columns, turn **Priority**
+on in the same place.
 
 ### Base tier {#priority-base}
 

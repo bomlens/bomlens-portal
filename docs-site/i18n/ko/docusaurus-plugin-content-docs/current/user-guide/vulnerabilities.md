@@ -377,7 +377,7 @@ KEV 배지는 CISA 대응 기한을 세 단계로 구분해 표시하므로, 날
 
 따라서 테이블 상단에는 항상 악용이 확인되고, 가장 심각하며, 공격 가능성이 가장 높은 결과가 모입니다. 다른 기준이 필요하면 정렬 컨트롤에서 선택하십시오 — 기존 단일 키 정렬(심각도, EPSS, 발견 시각)은 그대로입니다.
 
-`PRIORITY_STORAGE_ENABLED`가 켜져 있으면 API 응답의 각 행에 그 결과의 저장된 [우선순위 등급](./devsecops-findings.md#priority)도 붙습니다. `priority_tier`, `priority_reasons`, `priority_model`, `priority_computed_at`이며, 포털이 처음 계산하기 전에는 null입니다. 등급은 이 정렬의 순서를 바꾸지 않습니다.
+`PRIORITY_STORAGE_ENABLED`가 켜져 있으면 API 응답의 각 행에 그 결과의 저장된 [우선순위 등급](./devsecops-findings.md#priority)도 붙습니다. `priority_tier`, `priority_reasons`, `priority_model`, `priority_computed_at`이며, 포털이 처음 계산하기 전에는 null입니다. 등급은 이 정렬의 순서를 바꾸지 않습니다. 표에서는 [우선순위 열](./devsecops-findings.md#priority-screens)에 근거와 함께 보입니다.
 
 ### 데이터 출처
 
