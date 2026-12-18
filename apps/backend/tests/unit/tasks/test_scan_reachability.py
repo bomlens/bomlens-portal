@@ -278,6 +278,7 @@ def test_run_full_path_invokes_govulncheck_and_apply(
     """A Go source scan with a preserved tarball runs gv and applies verdicts."""
     from models import Project, Scan
 
+    monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "true")
     scan_id = uuid.uuid4()
     proj_id = uuid.uuid4()
 
@@ -325,8 +326,86 @@ def test_run_full_path_invokes_govulncheck_and_apply(
 
     assert applied["scan_uuid"] == scan_id
     assert applied["verdicts"] == {"CVE-2023-1234": True}
-    # Stage 3-06: the verdicts are a priority input of the scan's project.
+    # Stage 3-06: the verdicts are a priority input of the scan's project,
+    # taken from the project _run read (no second read of the scan).
     assert requested == [{"project_ids": [proj_id], "cause": "reachability"}]
+
+
+def _patch_full_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> uuid.UUID:
+    """The full path of the test above, with gv and the apply patched;
+    returns the scan id."""
+    from models import Project, Scan
+
+    scan_id = uuid.uuid4()
+    proj_id = uuid.uuid4()
+
+    class _Scan:
+        kind = "source"
+        project_id = proj_id
+
+    class _Project:
+        id = proj_id
+
+    _patch_session(
+        monkeypatch,
+        _FakeSession({(Scan, scan_id): _Scan(), (Project, proj_id): _Project()}),
+    )
+    tarball = tmp_path / f"{scan_id}.tar.gz"
+    _make_tarball(tarball, {"go.mod": "module x\n", "main.go": "package main\n"})
+    monkeypatch.setattr(
+        "tasks.scan_reachability.scan_source_tarball_path", lambda pid, sid: tarball
+    )
+    monkeypatch.setattr(
+        gv,
+        "run_govulncheck",
+        lambda **_k: gv.ReachabilityResult(verdicts={"CVE-2023-1234": True}, analysed=True),
+    )
+    monkeypatch.setattr("tasks.scan_reachability._apply_verdicts", lambda **_kw: (1, 1))
+    return scan_id
+
+
+def test_run_requests_no_priority_while_the_setting_is_off(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Stage 3-06: with PRIORITY_STORAGE_ENABLED off the hook returns before
+    it calls anything."""
+    monkeypatch.delenv("PRIORITY_STORAGE_ENABLED", raising=False)
+    scan_id = _patch_full_path(monkeypatch, tmp_path)
+    requested: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        "tasks.scan_reachability.request_recompute", lambda **kw: requested.append(kw)
+    )
+
+    sr._run(scan_uuid=scan_id, workspace=tmp_path / "ws")
+
+    assert requested == []
+
+
+def test_a_priority_failure_never_fails_the_analysis(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Stage 3-06: the verdicts are stored; a failing priority request is
+    logged and _run still finishes (it logs ``reachability_applied``)."""
+    monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "true")
+    scan_id = _patch_full_path(monkeypatch, tmp_path)
+
+    def boom(**_kw: object) -> None:
+        raise RuntimeError("broker down")
+
+    monkeypatch.setattr("tasks.scan_reachability.request_recompute", boom)
+    logged: list[str] = []
+    monkeypatch.setattr(
+        sr.log, "info", lambda event, **_kw: logged.append(event), raising=False
+    )
+    warned: list[str] = []
+    monkeypatch.setattr(
+        sr.log, "warning", lambda event, **_kw: warned.append(event), raising=False
+    )
+
+    sr._run(scan_uuid=scan_id, workspace=tmp_path / "ws")
+
+    assert "reachability_applied" in logged
+    assert warned == ["reachability_priority_request_failed"]
 
 
 def test_run_skips_apply_when_not_analysed(
