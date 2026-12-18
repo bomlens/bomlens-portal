@@ -21,11 +21,11 @@ export function ChecksMatrix({ projects }: { projects: LinkedProject[] }) {
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b text-left text-xs text-muted-foreground">
-            <th scope="col" className="px-3 py-2 font-medium">
+            <th scope="col" className="px-3 py-2 font-semibold">
               {t("field.project")}
             </th>
             {CHECK_TYPES.map((check) => (
-              <th key={check} scope="col" className="px-3 py-2 font-medium">
+              <th key={check} scope="col" className="px-3 py-2 font-semibold">
                 {tc(`check.${check}`)}
               </th>
             ))}
@@ -40,7 +40,7 @@ export function ChecksMatrix({ projects }: { projects: LinkedProject[] }) {
                 className="h-10 border-b last:border-b-0"
                 data-testid={`service-checks-row-${project.id}`}
               >
-                <th scope="row" className="px-3 py-1 text-left font-medium">
+                <th scope="row" className="px-3 py-1 text-left font-semibold">
                   <Link
                     to={`/projects/${project.id}?tab=devsecops`}
                     className="text-brand hover:underline"

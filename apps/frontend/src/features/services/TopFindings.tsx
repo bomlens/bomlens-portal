@@ -74,12 +74,12 @@ export function TopFindings({
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b text-left text-xs text-muted-foreground">
-                <th scope="col" className="px-3 py-2 font-medium">{t("findings.tier")}</th>
-                <th scope="col" className="px-3 py-2 font-medium">{t("findings.severity")}</th>
-                <th scope="col" className="px-3 py-2 font-medium">{t("findings.finding")}</th>
-                <th scope="col" className="px-3 py-2 font-medium">{t("findings.check")}</th>
-                <th scope="col" className="px-3 py-2 font-medium">{t("field.project")}</th>
-                <th scope="col" className="px-3 py-2 font-medium">{t("findings.reasons")}</th>
+                <th scope="col" className="px-3 py-2 font-semibold">{t("findings.tier")}</th>
+                <th scope="col" className="px-3 py-2 font-semibold">{t("findings.severity")}</th>
+                <th scope="col" className="px-3 py-2 font-semibold">{t("findings.finding")}</th>
+                <th scope="col" className="px-3 py-2 font-semibold">{t("findings.check")}</th>
+                <th scope="col" className="px-3 py-2 font-semibold">{t("field.project")}</th>
+                <th scope="col" className="px-3 py-2 font-semibold">{t("findings.reasons")}</th>
               </tr>
             </thead>
             <tbody>

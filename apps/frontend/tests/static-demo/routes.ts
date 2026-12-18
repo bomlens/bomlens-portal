@@ -19,6 +19,8 @@ const SRC = join(dirname(fileURLToPath(import.meta.url)), "../../src");
 export const ROUTER_FILE = join(SRC, "router.tsx");
 export const PROJECT_DETAIL_FILE = join(SRC, "features/projects/ProjectDetailPage.tsx");
 
+import { DEMO_SERVICE_ID } from "../../src/lib/demoStatic/services";
+
 /** Route templates the walk does not visit, each with the reason. */
 export const NOT_WALKED: Readonly<Record<string, string>> = {
   "/*": "the not-found page; any unknown path reaches it",
@@ -147,6 +149,10 @@ export function routesToWalk(
       case "/projects/:projectId/components/:componentId":
         if (ids.component) paths.push(`/projects/${ids.component.project}/components/${ids.component.id}`);
         else missing.push(template);
+        break;
+      // The adapter keeps its own example service (the capture has none).
+      case "/services/:serviceId":
+        paths.push(`/services/${DEMO_SERVICE_ID}`);
         break;
       default:
         throw new Error(

@@ -67,7 +67,8 @@ export interface DemoServicesContext {
   now: () => number;
 }
 
-const SEED_ID = "00000000-0000-4000-8000-000000000310";
+/** The id of the example service; the demo walk opens it. */
+export const DEMO_SERVICE_ID = "00000000-0000-4000-8000-000000000310";
 
 function iso(ms: number): string {
   return new Date(ms).toISOString();
@@ -108,7 +109,7 @@ async function seed(context: DemoServicesContext): Promise<StoredService[]> {
   const at = iso(context.now() - 30 * 24 * 3600 * 1000);
   return [
     {
-      id: SEED_ID,
+      id: DEMO_SERVICE_ID,
       owner_group_id: team[0].team_id,
       owner_group_name: team[0].team_name ?? "",
       name: "Customer portal",
@@ -165,7 +166,7 @@ function out(service: StoredService) {
   const { projects, history: _history, ...fields } = service;
   return {
     ...fields,
-    organization_id: SEED_ID,
+    organization_id: DEMO_SERVICE_ID,
     linked_project_count: projects.length,
   };
 }

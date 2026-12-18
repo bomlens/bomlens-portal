@@ -81,7 +81,7 @@
     "save": "저장"
   },
   "history": {
-    "changed": "{{from}}에서 {{to}}(으)로",
+    "changed": "{{from}}에서 {{to}} 값으로",
     "created": "처음 값",
     "effect": "영향",
     "empty": "표시할 이력이 없습니다.",

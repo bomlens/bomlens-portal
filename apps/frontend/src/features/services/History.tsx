@@ -89,12 +89,12 @@ export function History({
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b text-left text-xs text-muted-foreground">
-              <th scope="col" className="px-3 py-2 font-medium">{t("history.when")}</th>
-              <th scope="col" className="px-3 py-2 font-medium">{t("field.exposure")}</th>
-              <th scope="col" className="px-3 py-2 font-medium">{t("field.environment")}</th>
-              <th scope="col" className="px-3 py-2 font-medium">{t("history.effect")}</th>
+              <th scope="col" className="px-3 py-2 font-semibold">{t("history.when")}</th>
+              <th scope="col" className="px-3 py-2 font-semibold">{t("field.exposure")}</th>
+              <th scope="col" className="px-3 py-2 font-semibold">{t("field.environment")}</th>
+              <th scope="col" className="px-3 py-2 font-semibold">{t("history.effect")}</th>
               {showActor ? (
-                <th scope="col" className="px-3 py-2 font-medium">{t("history.who")}</th>
+                <th scope="col" className="px-3 py-2 font-semibold">{t("history.who")}</th>
               ) : null}
             </tr>
           </thead>

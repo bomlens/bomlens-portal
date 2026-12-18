@@ -79,12 +79,12 @@ export function ServicesPage() {
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b text-left text-xs text-muted-foreground">
-                    <th scope="col" className="px-3 py-2 font-medium">{t("field.name")}</th>
-                    <th scope="col" className="px-3 py-2 font-medium">{t("field.owner_group")}</th>
-                    <th scope="col" className="px-3 py-2 font-medium">{t("field.owner_team")}</th>
-                    <th scope="col" className="px-3 py-2 font-medium">{t("field.exposure")}</th>
-                    <th scope="col" className="px-3 py-2 font-medium">{t("field.environment")}</th>
-                    <th scope="col" className="px-3 py-2 text-right font-medium">
+                    <th scope="col" className="px-3 py-2 font-semibold">{t("field.name")}</th>
+                    <th scope="col" className="px-3 py-2 font-semibold">{t("field.owner_group")}</th>
+                    <th scope="col" className="px-3 py-2 font-semibold">{t("field.owner_team")}</th>
+                    <th scope="col" className="px-3 py-2 font-semibold">{t("field.exposure")}</th>
+                    <th scope="col" className="px-3 py-2 font-semibold">{t("field.environment")}</th>
+                    <th scope="col" className="px-3 py-2 text-right font-semibold">
                       {t("field.projects")}
                     </th>
                   </tr>
@@ -100,7 +100,7 @@ export function ServicesPage() {
                       <td className="px-3 py-1">
                         <Link
                           to={`/services/${service.id}`}
-                          className="font-medium text-brand hover:underline"
+                          className="font-semibold text-brand hover:underline"
                         >
                           {service.name}
                         </Link>
