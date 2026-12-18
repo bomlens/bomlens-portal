@@ -51,6 +51,28 @@ run; this module does not see runs.
 
 No existing gate path calls this module (a guard test holds that until
 unit 4-08 wires it in), so adding it changes no verdict.
+
+What callers must keep:
+
+* The resolver only adds conditions to ``evaluate_gate``. It never replaces
+  that function's other blockers: forbidden licences, KEV, EPSS, malicious
+  packages, end of life and incomplete scans keep failing the build as
+  they do now. ``block_severity`` decides which vulnerability severities
+  count; it is not a way to switch the gate off. Unit 4-08 must keep every
+  existing blocker when it wires this in.
+* It does not authorise and does not hide existence. It answers for any
+  project id: the result carries the project's group chain and which rows
+  decided each field, and a project that does not exist comes back with an
+  empty chain. Callers check the caller's access to the project first, as
+  for ``evaluate_gate``, and must not pass a result to someone who could
+  not see the project.
+* The organization row is the floor, so it may set a value looser than the
+  built-in default (an organization that turns SCA down to ``observe``).
+  That is by design: the default stands in for an organization that has
+  decided nothing. Unit 4-05a must judge every write with
+  ``policy_strictness.loosens`` against the effective values before and
+  after, and send a loosening through a change request, so such a value
+  never takes effect without a second person.
 """
 
 from __future__ import annotations
