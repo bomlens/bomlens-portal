@@ -5,6 +5,57 @@ All notable changes to BomLens Portal are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.30.1] - 2026-12-18
+
+### Upgrade notes
+
+- **0.30.1 replaces 0.30.0 as the required stop.** The next release removes
+  the verdict columns of the scan findings and is designed to stop while any
+  project and package gate is neither moved nor finalized, or while a
+  two-person request still names a scan finding. Upgrade to 0.30.1 and
+  continue only when `python -m scripts.sca_verdict_cutover --check` prints
+  `pairs_left: 0` and `approvals_left_finding_id: 0` and exits 0. See
+  [Upgrade](docs-site/docs/installation/upgrade.md#sca-verdict-cutover-required).
+- **One database migration, no data migration.** `0116` adds the finalize
+  record per pair and the convergence time on the arming marker. It waits
+  at most 10 seconds for its table lock; if it fails, run the upgrade again
+  at a quieter moment.
+
+### Added
+
+- Finalize: `python -m scripts.sca_verdict_cutover --finalize` (with
+  `--dry-run` for counts per reason, and `--project`) moves the verdicts,
+  assignees, tickets and two-person requests of a pair the cutover refuses
+  (uploads only, no or a stale default branch scan, no scan target, every
+  target held, the findings workflow off, archived projects included)
+  without a first resolution or a deadline. The next default branch scan
+  judges it as usual. The armed beat finalizes a pair left in the same state
+  for `SCA_VERDICT_FINALIZE_AFTER_DAYS` (Helm
+  `env.scaVerdictFinalizeAfterDays`, 30 by default, `0` turns it off). Once
+  every pair has moved, a new pair starts finalized while the beat is on and
+  armed with the current findings workflow setting.
+- Decided two-person requests on the old finding kind move to the finding
+  with their decision, decider and note. `--check` reports
+  `approvals_left_finding_id` and exits 1 while any is left.
+- **/admin/health** counts finalized pairs by reason and warns while
+  requests are left on scan findings.
+- The approvals panel lists SCA and security check finding requests as one
+  kind, with the check name, severity and target on each row.
+- The DevSecOps findings view lists SCA and container findings with a
+  source column and filter; a package row expands to installed and fixed
+  versions, status and person's verdict, resolution and recurrence, the
+  deadline label and a link to the Vulnerabilities tab.
+
+### Fixed
+
+- The first resolution's empty-scan and sudden-drop holds compare against
+  the default branch scans within `SECURITY_CHECK_TARGET_RETIRE_DAYS`, so a
+  project that fixed every vulnerability is no longer held forever, while a
+  large scan followed by empty ones inside that window is still held.
+- The status form in the findings drawer starts from the person's verdict on
+  a moved package finding, which could otherwise be refused with 409.
+- The commit-pinned scan action example names the 0.30.0 release commit.
+
 ## [0.30.0] - 2026-12-18
 
 ### Upgrade notes

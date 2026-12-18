@@ -129,7 +129,7 @@ Both checks compare the running backend container's image tag against the `IMAGE
 
 For major-version hops, follow the release-notes "Migration steps" section before invoking the wrapper.
 
-Some releases are required stops, which a jump must not skip: [0.30.0](#sca-verdict-cutover-required) is one.
+Some releases are required stops, which a jump must not skip: [0.30.1](#sca-verdict-cutover-required) is one.
 
 ## Upgrading to 0.30.0: the vulnerability verdicts move {#sca-verdict-cutover}
 
@@ -252,33 +252,31 @@ To move a project and check back to the scan findings, see
 [Moving a check back](../admin-guide/security-check-uploads.md#sca-verdict-reverse-sync).
 Turn the beat off first, or it moves the check again at its next run.
 
-### 0.30.0 is a required stop {#sca-verdict-cutover-required}
+### 0.30.1 is a required stop {#sca-verdict-cutover-required}
 
-The release after 0.30.0 removes the verdict columns of the scan findings.
+The release after 0.30.1 removes the verdict columns of the scan findings.
 Its migration stops while any project and check, archived projects
-included, is not moved, and its `upgrade.sh` and Helm upgrade are designed
-to run `--check` against the running installation first and stop while it
-exits 1. Upgrade to 0.30.0 first, let the move finish, and continue only
-when `--check` prints `pairs_left: 0` and exits 0. Do not skip 0.30.0, even
-in a single `upgrade.sh` run over several versions. Automation that waits
-for the move should read the `pairs_left_<reason>` lines, not only the exit
-status: `no_baseline_scan` and `stale_baseline_scan` end only when someone
-sets the default branch or scans it again, and `upload_only` (a source check with
-only uploaded archives) ends only with a scan from git.
+included, is neither moved nor finalized, or while a two-person request
+still names a scan finding, and its `upgrade.sh` and Helm upgrade are
+designed to run `--check` against the running installation first and stop
+while it exits 1. 0.30.0 alone is not enough: upgrade to 0.30.1, let the
+move and the finalize finish, and continue only when `--check` prints
+`pairs_left: 0` and `approvals_left_finding_id: 0` and exits 0. Do not skip
+0.30.1, even in a single `upgrade.sh` run over several versions.
 
-Projects and checks that nothing can move are finalized instead: the 0.30
-patch release that adds migration `0116` adds
+Projects and checks that nothing can move are finalized: 0.30.1 adds
 `python -m scripts.sca_verdict_cutover --finalize`, which moves their
 verdicts without a first resolution or a deadline, and the armed beat
 finalizes one left in the same state for `SCA_VERDICT_FINALIZE_AFTER_DAYS`
-(30 days by default). A finalized project and check counts as moved. That
-release's `--check` also exits 1 while a two-person request still names a
-scan finding (`approvals_left_finding_id`); a run or `--finalize` moves
-them. See
+(30 days by default). A finalized project and check counts as moved, so
+`upload_only`, `no_baseline_scan` and `stale_baseline_scan` no longer hold
+the upgrade back. A run or `--finalize` also moves the two-person requests.
+To finish sooner than the beat's wait, run `--finalize` once after the
+preview. See
 [Finalizing what the move leaves](../admin-guide/security-check-uploads.md#sca-verdict-finalize).
 
 **Air-gapped installations.** Build an [offline bundle](../admin-guide/offline-install.md)
-of 0.30.0, upgrade to it, run the preview, and wait until `--check` exits 0
+of 0.30.1, upgrade to it, run the preview, and wait until `--check` exits 0
 before you bring the bundle of the next release across. The move reads only
 the database, so it needs no network access.
 
