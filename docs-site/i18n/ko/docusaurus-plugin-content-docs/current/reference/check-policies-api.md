@@ -141,6 +141,50 @@ Content-Type: application/json
 완화입니다. `loosening_only`나 `all`에서는 변경 요청이 되고, 다른 super admin이
 결정합니다. 판단에는 쓰기 전의 설정 값을 씁니다.
 
+## 게이트 정책, 적용 제외 선언, 기준 업로드 키 {#other-writes}
+
+`policy_change_approval`은 기존의 쓰기 세 가지에도 적용됩니다. `off`에서는 지금까지와
+똑같이 응답합니다. `loosening_only`나 `all`에서는 위 표를 따르고, 검사 정책 쓰기와 같은
+200 또는 202 본문으로 응답하며, 바로 적용된 쓰기는 모두 `policy_revision`을 1 올립니다.
+202 응답에는 `ETag`가 없습니다. 행이 바뀌지 않았기 때문입니다.
+
+- 빌드 게이트 정책(`PUT`·`DELETE /v1/gate-policies/teams/{team_id}`,
+  `PUT /v1/gate-policies/org/{organization_id}`). 행이 미치는 그룹의 게이트가 약해지면
+  완화입니다. `epss_threshold`가 높아지거나 지워지는 경우, `reachable_critical_only`가
+  켜지는 경우, `malicious_blocks`가 꺼지는 경우, `approval_required_statuses`에서 상태가
+  빠지는 경우가 해당합니다. 빌드 게이트는 `GROUP_CASCADE_ENABLED`와 관계없이 그룹 경로
+  전체를 읽으므로, 그룹 행은 언제나 하위 그룹에도 미칩니다. `PUT`은 선택 항목
+  `justification`을 받습니다. 이 값은 행이 아니라 변경 요청에 남습니다. `If-Match`와
+  `If-None-Match`는 쓰기를 판단하기 전에 확인합니다.
+- 프로젝트의 해당 검사 정책이 `block`일 때 검사를 적용 제외로 선언하는 쓰기(`PUT
+  /v1/projects/{project_id}/security-checks/{check_type}/settings`). 선언을 거두거나
+  사유만 바꾸는 쓰기는 완화가 아니고, 아무것도 바꾸지 않는 쓰기는 요청을 열지 않습니다.
+- 프로젝트의 해당 검사 정책이 `block`일 때 기준 업로드 키를 지정하거나 교체하거나
+  해제하는 쓰기(`.../security-checks/{check_type}/baseline-keys`). 세 가지 모두 막는
+  게이트의 증거로 인정되는 업로드를 바꾸므로 완화입니다.
+
+`loosening_only`나 `all`에서 게이트 정책 쓰기는 게이트가 바뀌는 모든 그룹의 관리 권한도
+필요합니다(403 `not_group_admin`). 두 종류의 쓰기 모두 조직 잠금을 잡은 뒤 조회 권한과
+역할을 다시 확인합니다. 승인하면 변경은 요청자 이름으로 적용됩니다. 선언, 지정, 해제의
+작성자로 요청자가 기록됩니다. 요청 뒤에 키가 읽기 전용으로 좁혀진 경우처럼 변경을 더는
+할 수 없으면 승인은 409 `apply_unavailable`로 응답합니다. `off`에서는 이 내용이 적용되지
+않고 기존 확인만 합니다.
+
+그룹 이동과 삭제는 승인을 기다리지 않습니다. 이동이나 삭제의 감사 기록에는 게이트가
+약해지는 활성 프로젝트 수(`policy_loosened_project_count`)와 ID(`policy_loosened_project_ids`,
+최대 100개)가 남습니다. super admin은 실행 전에 같은 값을 볼 수 있습니다.
+
+```
+GET /v1/admin/teams/{group_id}/reparent-preview?new_parent_id={parent_id}
+GET /v1/admin/teams/{team_id}/delete-preview
+```
+
+두 API는 `affected_project_count`, `loosened_project_count`, `loosened_project_ids`로
+응답하고, 이동이나 삭제가 거부할 요청은 똑같이 거부합니다(404, 순환이면 409, 다른 조직이면
+422). 조직 최상위로 옮기는 경우를 미리 보려면 `new_parent_id`를 빼면 됩니다. 그룹은 활성
+프로젝트와 하위 그룹이 없어야 삭제할 수 있으므로, 지금은 삭제 미리보기가 언제나 비어
+있습니다.
+
 ## 오류 {#errors}
 
 응답은 다음 순서로 정해집니다. 먼저 그룹이나 조직을 볼 수 있는지, 다음으로 쓸 수

@@ -380,6 +380,8 @@ Moving a group under a group in a different organization returns `422` (`Cross-O
 
 A move waits while a check policy change or a change request decision in the same organization is being written, because a move changes which policies the subtree resolves to. If that wait runs past 10 seconds, the move returns `503` (`Group Hierarchy Busy`) and nothing moves; try again.
 
+A move can put projects under a weaker build gate or check policy, since they resolve along their new chain. The move is not held for approval, but its audit row records how many live projects it loosens and which ones. `GET /v1/admin/teams/{group_id}/reparent-preview?new_parent_id=...` shows the same before you move ([details](../reference/check-policies-api.md#other-writes)).
+
 ### Creating a subgroup
 
 1. **/admin/teams** → open the parent group → **Add subgroup**.
