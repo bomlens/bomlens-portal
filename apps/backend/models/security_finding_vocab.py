@@ -303,10 +303,11 @@ PRIORITY_TIER_VALUES: tuple[str, ...] = ("urgent", "high", "medium", "low")
 
 #: A service's exposure, as a person declares it (D3-8). A finding row has no
 #: service of its own, so its stored tier is computed with ``unknown``.
-PRIORITY_EXPOSURE_VALUES: tuple[str, ...] = ("internet", "internal", "unknown")
+#: The same words as ``services.exposure``: priority reads what a service declares.
+PRIORITY_EXPOSURE_VALUES: tuple[str, ...] = SERVICE_EXPOSURE_VALUES
 
 #: A service's environment, as a person declares it.
-PRIORITY_ENVIRONMENT_VALUES: tuple[str, ...] = ("production", "non_production", "unknown")
+PRIORITY_ENVIRONMENT_VALUES: tuple[str, ...] = SERVICE_ENVIRONMENT_VALUES
 
 #: An EPSS percentile at or above this raises the tier (rule ``epss_high``).
 PRIORITY_EPSS_PERCENTILE_THRESHOLD: Final = 0.95

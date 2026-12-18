@@ -73,3 +73,12 @@ def test_service_writes_are_audited(table: str) -> None:
     """D3-9: a change of exposure or environment leaves an audit row; the ORM
     flush listener writes it for every table it does not skip."""
     assert is_audited_table(table)
+
+
+def test_priority_reads_the_service_words() -> None:
+    """The priority model takes exposure and environment from a service, so
+    both vocabularies are one object, not two lists kept equal by hand."""
+    from models import security_finding_vocab as vocab
+
+    assert vocab.PRIORITY_EXPOSURE_VALUES is vocab.SERVICE_EXPOSURE_VALUES
+    assert vocab.PRIORITY_ENVIRONMENT_VALUES is vocab.SERVICE_ENVIRONMENT_VALUES
