@@ -39,6 +39,19 @@ export const SCA_VERDICT_CONSISTENCY_KINDS = [
 ] as const;
 export type ScaVerdictConsistencyKind = (typeof SCA_VERDICT_CONSISTENCY_KINDS)[number];
 
+/** Why a pair was finalized instead of cut over (stage 2b-16b). */
+export const SCA_VERDICT_FINALIZE_REASONS = [
+  "upload_only",
+  "no_baseline_scan",
+  "stale_baseline_scan",
+  "no_unit_target",
+  "units_held",
+  "states_disabled",
+  "unit_already_judged",
+  "new_pair",
+] as const;
+export type ScaVerdictFinalizeReason = (typeof SCA_VERDICT_FINALIZE_REASONS)[number];
+
 export type PackageGate = "sca" | "container";
 
 export interface ScaVerdictDefaultBranchNeeded {
@@ -82,6 +95,10 @@ export interface ScaVerdictConsistency {
 export interface ScaVerdictCutoverStatus {
   states_enabled: boolean;
   pairs: Record<ScaVerdictPairState, number>;
+  /** Of the `cut_over` pairs, the finalized ones, by reason (stage 2b-16b). */
+  finalized: Record<ScaVerdictFinalizeReason, number>;
+  /** Two-person requests still naming a scan's finding row (the next release drops it). */
+  old_kind_approvals: number;
   default_branch_needed: ScaVerdictDefaultBranchNeeded[];
   default_branch_needed_total: number;
   /** Null until the check has run, or once its result is three days old. */

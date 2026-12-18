@@ -37,6 +37,17 @@ function status(overrides: Partial<ScaVerdictCutoverStatus> = {}): ScaVerdictCut
       states_disabled: 0,
       unit_already_judged: 0,
     },
+    finalized: {
+      upload_only: 2,
+      no_baseline_scan: 0,
+      stale_baseline_scan: 1,
+      no_unit_target: 0,
+      units_held: 0,
+      states_disabled: 0,
+      unit_already_judged: 0,
+      new_pair: 1,
+    },
+    old_kind_approvals: 0,
     default_branch_needed: [
       {
         project_id: PROJECT,
@@ -121,6 +132,18 @@ describe("ScaVerdictCutoverPanel", () => {
       "7 project gates left",
     );
     expect(screen.queryByTestId("sca-verdict-states-disabled")).toBeNull();
+  });
+
+  it("counts the finalized pairs and warns while a request names a scan row", () => {
+    renderWith(status());
+    const row = screen.getByTestId("sca-verdict-finalized");
+    expect(row).toHaveAttribute("data-count", "4");
+    expect(row.textContent).not.toContain("finalized.label");
+    expect(screen.queryByTestId("sca-verdict-old-kind-approvals")).toBeNull();
+    renderWith(status({ old_kind_approvals: 3 }));
+    const notice = screen.getByTestId("sca-verdict-old-kind-approvals");
+    expect(notice.textContent).toContain("3");
+    expect(notice.textContent).toContain("--check");
   });
 
   it("says whether the beat is armed, and by whom", () => {

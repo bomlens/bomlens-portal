@@ -257,8 +257,17 @@ docker-compose exec backend python -m scripts.sca_verdict_cutover --check
 옮기기를 기다리는 자동화는 종료 코드만 보지 말고 `pairs_left_<reason>` 줄을
 읽어야 합니다. `no_baseline_scan`과 `stale_baseline_scan`은 누군가 기본 브랜치를
 정하거나 다시 스캔해야 풀리고, `upload_only`(업로드한 압축 파일만 있는 소스 검사)는
-git 스캔이 있어야 풀립니다. 아무것도 옮길 수 없는 프로젝트와 검사를 다음 릴리스가
-어떻게 다루는지는 그 릴리스 노트에 적습니다.
+git 스캔이 있어야 풀립니다.
+
+아무것도 옮길 수 없는 프로젝트와 검사는 대신 마감합니다. 마이그레이션 `0116`을 더하는
+0.30 패치 릴리스가 `python -m scripts.sca_verdict_cutover --finalize`를 더합니다. 이
+명령은 첫 해결과 기한 없이 판정을 옮기고, 켜진 beat는 같은 상태로
+`SCA_VERDICT_FINALIZE_AFTER_DAYS`(기본 30일) 동안 남은 프로젝트와 검사를 마감합니다.
+마감한 프로젝트와 검사는 옮긴 것으로 셉니다. 그 릴리스의 `--check`는 아직 스캔 결과를
+가리키는 두 사람 승인 요청(`approvals_left_finding_id`)이 있어도 1로 끝나며, 일반
+실행이나 `--finalize`가 이 요청을 옮깁니다.
+[옮기지 못한 검사 마감하기](../admin-guide/security-check-uploads.md#sca-verdict-finalize)를
+보십시오.
 
 **에어갭 설치.** 0.30.0의 [오프라인 번들](../admin-guide/offline-install.md)을 만들어
 업그레이드하고, 미리 보기를 실행한 뒤, `--check`가 0으로 끝날 때까지 기다렸다가
