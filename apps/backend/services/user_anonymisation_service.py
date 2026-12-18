@@ -32,7 +32,7 @@ from datetime import UTC, datetime, timedelta
 
 import structlog
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
@@ -54,6 +54,11 @@ log = structlog.get_logger("services.user_anonymisation")
 #: to something enormous would have a permanent standing approval nobody
 #: remembers granting.
 REQUEST_TTL = timedelta(days=7)
+
+#: Longest wait for another decision on the same request before answering
+#: "busy, try again" (503 with ``Retry-After``). A decision holds the row for
+#: one short transaction, so a wait this long means something is stuck.
+LOCK_TIMEOUT_SECONDS = 10
 
 
 class AnonymisationError(Exception):
@@ -87,6 +92,36 @@ class RequestExpired(NotApprovable):
 
 class SelfApproval(NotApprovable):
     """The actor may not approve this: they opened it, or they are the subject."""
+
+
+class RequestBusy(AnonymisationError):
+    """Another decision on this request held its row too long; try again."""
+
+
+async def _locked(session: AsyncSession, request_id: uuid.UUID) -> UserAnonymisationRequest | None:
+    """The request row under ``FOR UPDATE``, read fresh, or None.
+
+    An approval and a cancellation racing for the same request take turns
+    here, and the second one sees the state the first committed: without the
+    lock an approval that read ``pending`` before a cancel committed would
+    write ``approved`` over ``cancelled``.
+    """
+    try:
+        row: UserAnonymisationRequest | None = await approval_core.lock_request(
+            session,
+            UserAnonymisationRequest,
+            request_id,
+            missing_ok=True,
+            lock_timeout_seconds=LOCK_TIMEOUT_SECONDS,
+        )
+    except DBAPIError as exc:
+        await session.rollback()
+        if approval_core.is_lock_busy(exc):
+            raise RequestBusy(
+                "another decision on this request is in progress; try again shortly"
+            ) from exc
+        raise
+    return row
 
 
 @dataclass(frozen=True)
@@ -179,11 +214,10 @@ async def approve(
 
     The three-party separation is enforced by CHECK constraints as well as
     here, so a future second call site cannot skip it by forgetting to. The
-    rules are :mod:`services.approval_core`'s. Unlike the approval queue,
-    the request row is read without a lock (unit 4-01 kept that as it was).
+    rules are :mod:`services.approval_core`'s, the request row locked first.
     """
     moment = now or datetime.now(tz=UTC)
-    row = await session.get(UserAnonymisationRequest, request_id)
+    row = await _locked(session, request_id)
     if row is None:
         raise RequestNotFound(str(request_id))
     approval_core.refuse_unless_pending(
@@ -225,8 +259,9 @@ async def approve(
 async def cancel(
     session: AsyncSession, *, request_id: uuid.UUID, now: datetime | None = None
 ) -> UserAnonymisationRequest:
-    """Withdraw a request that has not been executed."""
-    row = await session.get(UserAnonymisationRequest, request_id)
+    """Withdraw a request that has not been executed. The row is locked as
+    for an approval, so the two cannot both win."""
+    row = await _locked(session, request_id)
     if row is None or row.state not in (ANONYMISATION_PENDING, ANONYMISATION_APPROVED):
         raise RequestNotFound(str(request_id))
     row.state = ANONYMISATION_CANCELLED
@@ -460,6 +495,7 @@ __all__ = [
     "NotApprovable",
     "RequestExpired",
     "RequestNotFound",
+    "RequestBusy",
     "SelfApproval",
     "RequestConflict",
     "SubjectNotFound",

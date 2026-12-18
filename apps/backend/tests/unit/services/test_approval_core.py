@@ -138,6 +138,9 @@ class _Result:
     def scalar_one(self) -> object:
         return self.value
 
+    def scalar_one_or_none(self) -> object:
+        return self.value
+
 
 class _Session:
     def __init__(self) -> None:
@@ -160,6 +163,34 @@ async def test_the_request_is_read_for_update_and_fresh() -> None:
     assert "transition_approvals.id = " in sql
     # Without it the session hands back the row it read before the lock.
     assert stmt.get_execution_options().get("populate_existing") is True
+
+
+async def test_a_missing_request_is_none_only_when_asked() -> None:
+    session = _Session()
+    session.row = None  # type: ignore[assignment]
+    assert (
+        await approval_core.lock_request(
+            session,  # type: ignore[arg-type]
+            TransitionApproval,
+            uuid.uuid4(),
+            missing_ok=True,
+        )
+        is None
+    )
+
+
+async def test_a_bounded_wait_sets_the_lock_timeout_before_the_lock() -> None:
+    session = _Session()
+    await approval_core.lock_request(
+        session,  # type: ignore[arg-type]
+        TransitionApproval,
+        uuid.uuid4(),
+        lock_timeout_seconds=3,
+    )
+    first, second = session.statements
+    sql = str(first.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
+    assert "set_config('lock_timeout', '3000ms', true)" in sql, sql
+    assert str(second.compile(dialect=postgresql.dialect())).rstrip().endswith("FOR UPDATE")
 
 
 # ---------------------------------------------------------------------------

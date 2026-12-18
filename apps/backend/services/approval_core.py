@@ -44,7 +44,7 @@ from collections.abc import Awaitable, Callable, Iterable
 from datetime import datetime
 from typing import Any, TypeVar
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -110,21 +110,38 @@ def has_expired(expires_at: datetime | None, now: datetime) -> bool:
     return expires_at is not None and expires_at <= now
 
 
-async def lock_request(session: AsyncSession, model: type[Any], request_id: uuid.UUID) -> Any:
+async def lock_request(
+    session: AsyncSession,
+    model: type[Any],
+    request_id: uuid.UUID,
+    *,
+    missing_ok: bool = False,
+    lock_timeout_seconds: int | None = None,
+) -> Any:
     """The request row, locked ``FOR UPDATE`` and read again from the database.
 
     ``populate_existing`` replaces whatever the session read before the lock:
     the state and the requester the checks then read are the ones nobody else
-    can change until this transaction ends. Raises when the row is gone.
+    can change until this transaction ends. A missing row raises, or with
+    ``missing_ok`` returns None (for a path that reads the request first under
+    the lock and answers a missing one itself).
+
+    ``lock_timeout_seconds`` bounds the wait (``lock_timeout`` for the rest of
+    the transaction); a wait that runs out raises a ``DBAPIError`` that
+    :func:`is_lock_busy` recognises. Without it the caller's own setting
+    applies.
     """
-    return (
+    if lock_timeout_seconds is not None:
         await session.execute(
-            select(model)
-            .where(model.id == request_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
+            select(func.set_config("lock_timeout", f"{lock_timeout_seconds * 1000}ms", True))
         )
-    ).scalar_one()
+    result = await session.execute(
+        select(model)
+        .where(model.id == request_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return result.scalar_one_or_none() if missing_ok else result.scalar_one()
 
 
 async def decider_role(

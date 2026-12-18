@@ -35,11 +35,12 @@ Where the paths differ on purpose
 Unit 4-01 moved the rules without changing what any path answers. The paths
 did not keep the same rules before, and still do not:
 
-* The anonymisation approval (``user_anonymisation_service.approve``) reads
-  its request without a lock, has no group to authorize against (the route
-  requires a super admin), checks the window before the deciders, and answers
-  the requester or the subject deciding with 409, where the queue answers 403.
-  Its requester cannot vanish (``ON DELETE RESTRICT``).
+* The anonymisation approval (``user_anonymisation_service.approve``) has no
+  group to authorize against (the route requires a super admin), checks the
+  window before the deciders, and answers the requester or the subject
+  deciding with 409, where the queue answers 403. Its requester cannot vanish
+  (``ON DELETE RESTRICT``). It and its cancellation lock the request row
+  with a bounded wait (503 ``request_busy`` when it runs out).
 * The queue checks the requester on the unlocked row before the lock and
   does not check it again under the lock; the row's requester can only
   become NULL meanwhile, which the locked check refuses.
@@ -94,8 +95,16 @@ DECIDE_PATHS: dict[str, frozenset[str]] = {
     "services/transition_approval_service.py::_reauthorise": frozenset({"reauthorise_if_moved"}),
     # Anonymisation of a user (ER32): the requester and the subject excluded.
     "services/user_anonymisation_service.py::approve": frozenset(
-        {"refuse_unless_pending", "has_expired", "refuse_self_decision"}
+        {
+            "lock_request",
+            "is_lock_busy",
+            "refuse_unless_pending",
+            "has_expired",
+            "refuse_self_decision",
+        }
     ),
+    # Cancelling takes the same row lock, so it cannot race an approval.
+    "services/user_anonymisation_service.py::cancel": frozenset({"lock_request", "is_lock_busy"}),
 }
 
 #: Functions that record a decision and are reached only from a listed
