@@ -54,10 +54,12 @@ A resolution time is never earlier than the row's first detection.
 
 A sudden drop holds the unit (security review of 2b-10c, S1), with the
 thresholds live judgment uses (``SECURITY_CHECK_DROP_HOLD_MIN`` and
-``_RATIO``, plan D2-11): when the unit's current scan links no row while an
-earlier baseline scan of the unit linked some, or when the rows it would
-resolve reach both thresholds against the rows its earlier baseline scans
-showed. A held unit is left alone: its run is not marked, it gets no unit row
+``_RATIO``, plan D2-11), measured as live judgment measures it, against the
+unit's baseline scan just before its current one (stage 2b-16b; counted over
+every earlier scan, a project that fixed everything long ago was held for
+ever): when the current scan links no row while that scan linked some, or
+when the rows of that scan no current scan shows reach both thresholds
+against the rows it showed. A held unit is left alone: its run is not marked, it gets no unit row
 and no target, and no row it shows or showed is opened or resolved through it
 (a row another unit's current scan shows still opens through that unit). The
 other units proceed. The summary names the held units; the next baseline scan
@@ -159,11 +161,16 @@ class UnitResult:
     scan_id: uuid.UUID
     #: Rows the unit's current scan links.
     shows: int
-    #: Rows the unit's earlier baseline scans showed.
+    #: Rows the unit's baseline scan just before the current one linked
+    #: (stage 2b-16b: not every earlier scan's, see :func:`unit_hold`).
     shown_before: int
-    #: Rows it showed before, no current scan shows: what it would resolve.
+    #: Rows some baseline scan of the unit showed that no current scan
+    #: shows: what it would resolve.
     would_resolve: int
     held: HoldReason | None = None
+    #: Of ``shown_before``, rows no current scan shows: the sudden drop
+    #: :func:`unit_hold` weighs.
+    dropped: int = 0
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -173,6 +180,7 @@ class UnitResult:
             "shown_before": self.shown_before,
             "would_resolve": self.would_resolve,
             "held": self.held,
+            "dropped": self.dropped,
         }
 
 
@@ -375,7 +383,13 @@ def unit_hold(
     would_resolve: int,
     thresholds: judgment.DropHoldThresholds,
 ) -> HoldReason | None:
-    """Whether a unit's first resolution is held (module docstring, S1)."""
+    """Whether a unit's first resolution is held (module docstring, S1).
+
+    ``shown_before`` is what the unit's baseline scan just before its
+    current one showed and ``would_resolve`` the part of it no current scan
+    shows, as live judgment compares a run with the previous one: a unit
+    whose findings were all fixed some scans ago is not a sudden drop now
+    (stage 2b-16b)."""
     if shows == 0 and shown_before > 0:
         return "empty_scan"
     if judgment._drop_triggered(would_resolve, shown_before, thresholds):
@@ -567,30 +581,37 @@ def resolve_first(
     )
     held: set[str] = set()
     for target, unit in units.items():
-        shown_before = 0
         would_resolve = 0
         for finding_id, by_unit in sightings.items():
-            span = by_unit.get(target)
-            if span is None:
-                continue
-            first, last = span
-            in_current = finding_id in observed[target]
-            if not in_current or first != unit.position or last != unit.position:
-                shown_before += 1
-            if not in_current and finding_id not in every_shown:
+            if (
+                target in by_unit
+                and finding_id not in observed[target]
+                and finding_id not in every_shown
+            ):
                 would_resolve += 1
+        # The drop is the one live judgment would see: from the unit's
+        # baseline scan just before its current one (stage 2b-16b). Counted
+        # over every earlier scan, a unit whose findings were all fixed long
+        # ago would be held as a sudden drop at every attempt, for ever.
+        previous = (
+            _observed(session, unit.scans[unit.position - 1].scan_id)
+            if unit.position > 0
+            else frozenset()
+        )
+        dropped = len(previous - every_shown)
         result = UnitResult(
             target,
             unit.current.scan_id,
             len(observed[target]),
-            shown_before,
+            len(previous),
             would_resolve,
             unit_hold(
                 shows=len(observed[target]),
-                shown_before=shown_before,
-                would_resolve=would_resolve,
+                shown_before=len(previous),
+                would_resolve=dropped,
                 thresholds=thresholds,
             ),
+            dropped=dropped,
         )
         outcome.by_unit.append(result)
         if result.held is not None:

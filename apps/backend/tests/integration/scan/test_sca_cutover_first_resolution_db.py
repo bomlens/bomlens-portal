@@ -821,6 +821,48 @@ def test_an_empty_current_scan_holds_its_unit_while_another_proceeds(
     assert diff["first_resolution_units"] == 1
 
 
+def test_a_unit_that_fixed_everything_scans_ago_is_not_held(world: World) -> None:
+    """Stage 2b-16b: the drop is measured against the unit's baseline scan
+    just before its current one, as live judgment measures it. Counted over
+    every earlier scan, a project that fixed every finding was held as an
+    empty scan at every attempt, for ever."""
+    report = load(ALPINE)
+    world.run("container", report, image=f"{APP}:1.0")
+    fixed_at = world.run("container", emptied(report), image=f"{APP}:1.1")
+    current = world.run("container", emptied(report), image=f"{APP}:1.2")
+
+    outcome = cut(world, "container")
+
+    assert (outcome.outcome, outcome.reason) == ("cut_over", None)
+    (unit_result,) = outcome.first_resolution.by_unit
+    assert (unit_result.shows, unit_result.shown_before, unit_result.dropped) == (0, 0, 0)
+    assert unit_result.would_resolve == 10 and unit_result.held is None
+    every = [row for rows in findings(world, "container").values() for row in rows]
+    assert len(every) == 10
+    assert {(r.status, r.resolution_context) for r in every} == {("fixed", "initial_calc")}
+    # Resolved at the first baseline scan after the last one that showed them.
+    assert {r.resolved_at for r in every} == {run_of(fixed_at).received_at}
+    (unit,) = units(world)
+    assert unit.current_run_id == run_of(current).id
+
+
+def test_the_scan_just_after_a_unit_fixed_everything_is_still_held(world: World) -> None:
+    """The bound does not loosen the hold itself: an empty scan right after
+    one that showed findings is the sudden drop it was."""
+    report = load(ALPINE)
+    world.run("container", emptied(report), image=f"{APP}:0.9")
+    world.run("container", report, image=f"{APP}:1.0")
+    world.run("container", emptied(report), image=f"{APP}:1.1")
+    outcome = cut(world, "container")
+    (unit_result,) = outcome.first_resolution.by_unit
+    assert (unit_result.shown_before, unit_result.dropped, unit_result.held) == (
+        10,
+        10,
+        "empty_scan",
+    )
+    assert (outcome.outcome, outcome.reason) == ("skipped", "units_held")
+
+
 def test_rows_another_unit_still_shows_do_not_count_toward_a_drop(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
