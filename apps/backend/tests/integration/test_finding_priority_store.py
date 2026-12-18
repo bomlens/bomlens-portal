@@ -161,7 +161,9 @@ def _finding(
         return row.id
 
 
-def _catalogue(external_id: str, *, score: str | None, percentile: str | None, kev: bool = False) -> uuid.UUID:
+def _catalogue(
+    external_id: str, *, score: str | None, percentile: str | None, kev: bool = False
+) -> uuid.UUID:
     with sync_session_scope() as s:
         row = Vulnerability(
             external_id=external_id,
@@ -257,9 +259,7 @@ def _backfill() -> dict[str, Any]:
 def _clear(project_id: uuid.UUID) -> None:
     with sync_session_scope() as s:
         s.execute(
-            sa.update(F)
-            .where(F.project_id == project_id)
-            .values(**{c: None for c in ALL_PRIORITY})
+            sa.update(F).where(F.project_id == project_id).values(**{c: None for c in ALL_PRIORITY})
         )
         s.commit()
 
@@ -433,9 +433,14 @@ def test_with_the_setting_off_nothing_writes(
     assert sent == []
     assert _stored(finding_id) == (None, None, None, None)
     with sync_session_scope() as s:
-        assert s.execute(
-            select(sa.func.count()).where(F.project_id == project_id, F.priority_model.is_not(None))
-        ).scalar_one() == 0
+        assert (
+            s.execute(
+                select(sa.func.count()).where(
+                    F.project_id == project_id, F.priority_model.is_not(None)
+                )
+            ).scalar_one()
+            == 0
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -478,9 +483,11 @@ def test_the_portal_scan_save_stores_its_pairs_priorities(
     assert total > 0 and stored == total
     # The world's advisory ids carry a suffix, so they are aliases: unknown.
     with sync_session_scope() as s:
-        reasons = s.execute(
-            select(F.priority_reasons).where(F.project_id == world.project.id)
-        ).scalars().all()
+        reasons = (
+            s.execute(select(F.priority_reasons).where(F.project_id == world.project.id))
+            .scalars()
+            .all()
+        )
     assert all({"kev_unknown", "epss_unknown"} <= set(r) for r in reasons)
 
 
@@ -496,11 +503,7 @@ async def test_a_verdict_write_stores_the_rows_it_moved(
     with sync_session_scope() as s:
         moved, others = (
             s.execute(select(VF.security_finding_id).where(VF.id == first)).scalar_one(),
-            set(
-                s.execute(
-                    select(VF.security_finding_id).where(VF.id.in_(rest))
-                ).scalars()
-            ),
+            set(s.execute(select(VF.security_finding_id).where(VF.id.in_(rest))).scalars()),
         )
     others.discard(moved)
 
@@ -624,8 +627,9 @@ def test_the_reachability_analysis_recomputes_the_scans_project(on: list[dict[st
 async def test_a_baseline_source_switch_stores_the_rederived_rows(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Any, db_factory: async_sessionmaker[Any]
 ) -> None:
-    from api.v1.security_check_projects import router as projects_router
     from httpx import ASGITransport, AsyncClient
+
+    from api.v1.security_check_projects import router as projects_router
     from tests._helpers import make_scan
     from tests._security_check_upload import build_app, jwt_for
 
@@ -741,13 +745,17 @@ def test_the_pair_lock_comes_before_any_row_lock(on: list[dict[str, Any]]) -> No
                 break
             time.sleep(0.05)
         assert waiting_pid is not None, "the recompute never waited for the pair lock"
-        table_locks = holder.execute(
-            sa.text(
-                "SELECT mode FROM pg_locks WHERE pid = :pid AND relation = "
-                "'security_findings'::regclass"
-            ),
-            {"pid": waiting_pid},
-        ).scalars().all()
+        table_locks = (
+            holder.execute(
+                sa.text(
+                    "SELECT mode FROM pg_locks WHERE pid = :pid AND relation = "
+                    "'security_findings'::regclass"
+                ),
+                {"pid": waiting_pid},
+            )
+            .scalars()
+            .all()
+        )
         assert table_locks == []
     finally:
         holder.rollback()
@@ -772,7 +780,9 @@ def test_an_archived_project_keeps_its_values_until_it_is_live_again(
     _recompute(project_id, "sca")
     before = _row(finding_id)
     with sync_session_scope() as s:
-        s.execute(sa.update(Project).where(Project.id == project_id).values(archived_at=sa.func.now()))
+        s.execute(
+            sa.update(Project).where(Project.id == project_id).values(archived_at=sa.func.now())
+        )
         s.execute(
             sa.update(Vulnerability)
             .where(Vulnerability.external_id == cve)
@@ -829,6 +839,31 @@ def test_a_reclaimed_scan_takes_its_inputs_with_it(on: list[dict[str, Any]]) -> 
         assert s.get(Scan, scan_id) is None
 
 
+async def test_a_deleted_scan_takes_its_inputs_with_it(
+    on: list[dict[str, Any]], db_factory: async_sessionmaker[Any]
+) -> None:
+    from services.scan_service import delete_scan
+
+    project_id, group_id, admin = _project()
+    cve = _cve()
+    vuln = _catalogue(cve, score=None, percentile=None)
+    finding_id = _finding(project_id, ref=cve)
+    scan_id = _portal_observation(
+        project_id, finding_id, vuln, reachable=True, fixed_version="2.0.0"
+    )
+    _recompute(project_id, "sca")
+    assert {"reachable", "fix_available"} <= set(_stored(finding_id)[2])
+
+    async with db_factory() as session:
+        actor = principal_for(admin, team_ids=[group_id], role="group_admin")
+        await delete_scan(session, scan_id=scan_id, actor=actor)
+
+    assert "scan_deleted" in [c["cause"] for c in on]
+    reasons = set(_stored(finding_id)[2])
+    assert {"reachability_unknown", "fix_unknown"} <= reasons
+    assert not {"reachable", "fix_available"} & reasons
+
+
 def test_an_empty_id_list_never_widens_to_the_pair(on: list[dict[str, Any]]) -> None:
     project_id, _, _ = _project()
     finding_id = _finding(project_id, ref=_cve())
@@ -839,7 +874,9 @@ def test_an_empty_id_list_never_widens_to_the_pair(on: list[dict[str, Any]]) -> 
     assert _stored(finding_id) == (None, None, None, None)
 
 
-def test_the_10000_row_pair_timing(on: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]) -> None:
+def test_the_10000_row_pair_timing(
+    on: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+) -> None:
     """The figure the PR records: one pair of 10,000 findings, first run and
     a run with nothing to change, and how long the pair's lock is held."""
     project_id, _, _ = _project()

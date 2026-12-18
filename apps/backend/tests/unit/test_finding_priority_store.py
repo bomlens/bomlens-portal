@@ -159,7 +159,11 @@ def test_the_migration_checks_are_the_models() -> None:
 
 def test_the_index_predicate_is_the_models() -> None:
     m = _migration()
-    [index] = [i for i in SecurityFinding.__table__.indexes if i.name == "ix_security_findings_open_priority"]
+    [index] = [
+        i
+        for i in SecurityFinding.__table__.indexes
+        if i.name == "ix_security_findings_open_priority"
+    ]
     assert [c.name for c in index.columns] == ["project_id", "priority_key", "first_seen_at", "id"]
     where = str(index.dialect_options["postgresql"]["where"])
     assert " ".join(where.split()) == " ".join(m.INDEX_PREDICATE.split())
@@ -247,8 +251,16 @@ def test_the_guard_scan_sees_a_write_in_the_store_shape() -> None:
 
 @pytest.mark.parametrize(
     ("raw", "on"),
-    [(None, False), ("false", False), ("ture", False), ("", False), ("true", True),
-     ("1", True), ("ON", True), (" yes ", True)],
+    [
+        (None, False),
+        ("false", False),
+        ("ture", False),
+        ("", False),
+        ("true", True),
+        ("1", True),
+        ("ON", True),
+        (" yes ", True),
+    ],
 )
 def test_the_setting_is_off_unless_a_true_token(
     monkeypatch: pytest.MonkeyPatch, raw: str | None, on: bool
