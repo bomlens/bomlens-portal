@@ -47,6 +47,7 @@ from tests._helpers import (
     principal_for,
     unique_suffix,
 )
+from tests._verdicts import give_verdict
 
 pytestmark = pytest.mark.integration
 
@@ -129,15 +130,14 @@ async def _attach_finding(
 ) -> None:
     from models import VulnerabilityFinding
 
-    session.add(
-        VulnerabilityFinding(
-            scan_id=scan_id,
-            component_version_id=cv_id,
-            vulnerability_id=vulnerability_id,
-            status=status,
-        )
+    finding = VulnerabilityFinding(
+        scan_id=scan_id,
+        component_version_id=cv_id,
+        vulnerability_id=vulnerability_id,
     )
+    session.add(finding)
     await session.commit()
+    await give_verdict(session, finding, status=status)
 
 
 async def _member_of_new_team(session: AsyncSession):
@@ -402,12 +402,15 @@ async def test_the_next_scan_reports_only_what_changed(
     assert trends.totals.resolved_findings == 1
 
 
-async def test_triaged_away_counts_as_resolved(db_session: AsyncSession) -> None:
-    """``not_affected`` is the answer to "am I exposed", which is the question.
-
-    The finding row is still attached to the component in the newer scan, so a
-    diff that keyed on rows rather than open state would report nothing.
-    """
+async def test_a_persons_not_affected_reads_on_every_scan_of_the_finding(
+    db_session: AsyncSession,
+) -> None:
+    """``not_affected`` is the answer to "am I exposed", and since stage 2b it
+    is one answer per finding, on the identity row every scan's row links to
+    (D2b-12): the trend reads it on the older scan too, so the finding never
+    counted as open there and there is nothing to resolve on the newer one.
+    Until 0.31.0 each scan row held its own verdict and the newer scan's
+    ``not_affected`` counted as a resolution."""
     team, actor = await _member_of_new_team(db_session)
     project = await make_project(db_session, team=team)
     cv_id = await _make_component_version(db_session)
@@ -432,9 +435,10 @@ async def test_triaged_away_counts_as_resolved(db_session: AsyncSession) -> None
 
     trends = await get_dashboard_trends(db_session, actor=actor, days=7, now=NOW)
 
-    point = _point_on(trends, days_ago=1)
-    assert (point.new_findings, point.resolved_findings) == (0, 1)
-    assert point.critical_open == 0
+    for days_ago in (5, 1):
+        point = _point_on(trends, days_ago=days_ago)
+        assert (point.new_findings, point.resolved_findings) == (0, 0), days_ago
+        assert point.critical_open == 0
 
 
 async def test_one_cve_on_two_packages_is_two_exposures(

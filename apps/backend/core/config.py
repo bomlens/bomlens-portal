@@ -2700,37 +2700,6 @@ def security_finding_states_enabled() -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
-def sca_verdict_cutover_enabled() -> bool:
-    """``SCA_VERDICT_CUTOVER_ENABLED``: whether the cutover beat moves the SCA
-    verdict of each project and package gate to the finding layer (stage 2b,
-    unit 2b-12, ``tasks.sca_verdict_cutover``).
-
-    On by default since unit 2b-13. Unset means on; an empty value, and any
-    value but ``true`` / ``1`` / ``yes`` / ``on``, a typo included, turns it
-    off, so a mistyped opt-out does not leave it running. It gates the beat
-    only: the beat still moves nothing until an operator's full
-    ``--dry-run --arm`` armed it (stage 2b-12b), the script
-    ``python -m scripts.sca_verdict_cutover`` runs whatever this says, and a
-    pair also needs ``SECURITY_FINDING_STATES_ENABLED`` and a baseline scan
-    to be cut over. Read at call time (rule #11), so a change takes effect at
-    the next tick of the beat.
-    """
-    raw = os.getenv("SCA_VERDICT_CUTOVER_ENABLED", "true").strip().lower()
-    return raw in ("1", "true", "yes", "on")
-
-
-def sca_verdict_finalize_after_days() -> int:
-    """``SCA_VERDICT_FINALIZE_AFTER_DAYS``: how long a project and package gate
-    must stay left by the cutover for the same reason (no or a stale default
-    branch scan, uploads only, no unit target, every unit held, an earlier
-    unit marking) before the armed cutover beat finalizes it (stage 2b-16b,
-    ``services.sca_verdict_cutover.run_finalize``). 30 days by default; ``0``
-    turns the beat's finalize off, and the pairs then wait for
-    ``python -m scripts.sca_verdict_cutover --finalize``. At most ten years.
-    Read at call time (rule #11)."""
-    return _int_env("SCA_VERDICT_FINALIZE_AFTER_DAYS", 30, minimum=0, maximum=3650)
-
-
 def security_finding_api_lock_timeout_seconds() -> int:
     """Longest wait for the judgment lock in an API request on the findings layer.
 

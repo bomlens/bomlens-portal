@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field, model_validator
 from models.transition_approval import (
     TRANSITION_APPROVAL_SUBJECT_COLUMNS,
     TRANSITION_APPROVAL_TARGET_STATUSES,
+    ApprovalRequestKind,
     ApprovalSubjectKind,
 )
 
@@ -37,12 +38,24 @@ MIN_JUSTIFICATION_LEN = 10
 MAX_TEXT_LEN = 4000
 
 
+#: The subject a request may name on the way in, by kind: the stored kinds,
+#: and ``finding_id``, a scan finding row, which the server resolves to the
+#: identity row it links to (stage 2b-17, D2b-12: the API keeps its shape).
+REQUEST_SUBJECT_COLUMNS: dict[str, str] = {
+    "sca_finding": "finding_id",
+    **TRANSITION_APPROVAL_SUBJECT_COLUMNS,
+}
+
+
 class TransitionApprovalRequestIn(BaseModel):
     """Ask for a change that needs a second person, on exactly one subject.
 
-    ``finding_id`` names an SCA finding, as it always has. The other three
+    ``finding_id`` names an SCA or container finding by its scan finding
+    row, as it always has; the request is stored on the finding's identity
+    row and comes back with ``security_finding_id`` set. The other three
     subjects (a security finding, a hold, an exception) are part of the
-    findings workflow and answer 404 while it is switched off.
+    findings workflow and answer 404 while it is switched off, except a
+    package finding's.
     """
 
     finding_id: uuid.UUID | None = Field(default=None, description="An SCA finding.")
@@ -81,7 +94,7 @@ class TransitionApprovalRequestIn(BaseModel):
     def _one_subject(self) -> TransitionApprovalRequestIn:
         named = [
             kind
-            for kind, column in TRANSITION_APPROVAL_SUBJECT_COLUMNS.items()
+            for kind, column in REQUEST_SUBJECT_COLUMNS.items()
             if getattr(self, column) is not None
         ]
         if len(named) != 1:
@@ -99,8 +112,8 @@ class TransitionApprovalRequestIn(BaseModel):
         return self
 
     @property
-    def subject(self) -> tuple[ApprovalSubjectKind, uuid.UUID]:
-        for kind, column in TRANSITION_APPROVAL_SUBJECT_COLUMNS.items():
+    def subject(self) -> tuple[ApprovalRequestKind, uuid.UUID]:
+        for kind, column in REQUEST_SUBJECT_COLUMNS.items():
             value = getattr(self, column)
             if value is not None:
                 return kind, value  # type: ignore[return-value]
@@ -123,8 +136,8 @@ class TransitionApprovalOut(BaseModel):
 
     ``team_id`` is the group of the subject as it is now (the project's group,
     or an exception's own group), not the group recorded when the request was
-    opened. The SCA fields keep their names; ``finding_id`` is null for the
-    other kinds.
+    opened. ``finding_id`` is always null since 0.31.0: a request on an SCA
+    finding is stored on its identity row (``security_finding_id``).
     """
 
     id: uuid.UUID
@@ -150,17 +163,15 @@ class TransitionApprovalOut(BaseModel):
     check_type: str | None = Field(
         default=None,
         description=(
-            "The check the subject belongs to (sca, container, sast, ...). An SCA "
-            "request reads the same whether it names the scan row (sca_finding, "
-            "before the verdict cutover) or the identity row (security_finding)."
+            "The check the subject belongs to (sca, container, sast, ...)."
         ),
     )
     vulnerability_finding_id: uuid.UUID | None = Field(
         default=None,
         description=(
             "The scan row the project's Vulnerabilities tab opens for a package "
-            "finding: the request's own, or the one linked to the identity row on "
-            "the latest scan that saw it. Null when no scan row stands behind it."
+            "finding: the one linked to the identity row on the latest scan that "
+            "saw it. Null when no scan row stands behind it."
         ),
     )
     subject_ref: str | None = Field(
@@ -187,7 +198,6 @@ class TransitionApprovalOut(BaseModel):
     ) -> TransitionApprovalOut:
         names = (
             "id",
-            "finding_id",
             "security_finding_id",
             "hold_id",
             "exception_id",
@@ -202,6 +212,7 @@ class TransitionApprovalOut(BaseModel):
         )
         return cls(
             **{name: getattr(row, name) for name in names},
+            finding_id=None,
             subject_kind=kind,
             team_id=group_id,
             project_id=project_id,

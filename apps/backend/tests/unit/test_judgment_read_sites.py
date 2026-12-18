@@ -1,22 +1,30 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 BomLens Portal contributors
-"""Every module that reads the SCA judgment columns is on a recorded list.
+"""No module reads the SCA judgment columns migration 0117 dropped.
 
 Why this file exists
 --------------------
-Stage 2b moves the SCA verdict (``status``, the ``analysis_*`` columns and
+Stage 2b moved the SCA verdict (``status``, the ``analysis_*`` columns and
 the analyst stamp), the assignment and deadline, the ticket and its last
 check, and ``first_detected_at`` from the per-scan ``vulnerability_findings``
-rows into the findings layer (``security_findings``). Every query that reads
-those columns has to be rewritten or deliberately left on the snapshot; the
-verdict accessor (``services/sca_verdict.py``) is the reader they move to. A list in a planning
-document goes stale the day a new query lands, so the list lives in
-``judgment_read_sites.json`` next to this file and this test keeps it exact:
+rows to the findings layer (``security_findings``), and migration 0117 (unit
+2b-17) dropped them from the scan rows. The verdict accessor
+(``services/sca_verdict.py``) reads them from the identity row, under the
+same names. During the move ``judgment_read_sites.json`` listed every module
+that still read the snapshot columns; the contract emptied the list, and
+this test keeps it empty:
 
-* a module that reads a judgment column and is not listed fails, with the
-  module, line and column in the message;
-* a listed module that no longer reads one fails as a stale entry, so the list
-  never claims more work than there is.
+* any read of one of those columns on ``VulnerabilityFinding`` (or its table,
+  or SQL naming the table and the column) fails, with the module, line and
+  column in the message;
+* the model has none of them as an attribute or a column
+  (:func:`test_the_model_has_none_of_the_dropped_columns`), which also
+  catches what the scan cannot see: an instance reached through a name the
+  scan cannot resolve, a column name computed at run time.
+
+A bare name is no evidence: the identity row has columns of the same names
+(``status``, ``due_on``, ``ticket_url``), so the scan resolves the owner of
+every access and only reports ``VulnerabilityFinding``'s.
 
 What counts as a read
 ---------------------
@@ -97,16 +105,16 @@ from typing import Any
 import pytest
 
 from services.sca_verdict import MOVED_SNAPSHOT_COLUMNS, SITE_READ_MODES
-from services.vulnerability_matching import _ASSIGNMENT_FIELDS, _TRIAGE_FIELDS
 
 BACKEND = pathlib.Path(__file__).resolve().parents[2]
 SITES_FILE = pathlib.Path(__file__).with_name("judgment_read_sites.json")
 
-#: The snapshot columns 2b moves (plan 4.3): the verdict, the assignment and
-#: deadline, the ticket and its last check, and ``first_detected_at``. The
-#: accessor's tuple; the test below pins it to the rescan inheritance's
-#: ``_TRIAGE_FIELDS`` and ``_ASSIGNMENT_FIELDS``. ``analysis_response`` is not
-#: here: it is Trivy's own entry for the match, which the rematch refreshes.
+#: The snapshot columns 2b moved and 0117 dropped (plan 4.3): the verdict, the
+#: assignment and deadline, the ticket and its last check, and
+#: ``first_detected_at``. The accessor's tuple; the test below pins it to
+#: migration 0117's ``DROPPED_COLUMNS``. ``analysis_response`` is not here: it
+#: is Trivy's own entry for the match, which the rematch refreshes and which
+#: stays on the scan row.
 JUDGMENT_COLUMNS: frozenset[str] = frozenset(MOVED_SNAPSHOT_COLUMNS)
 
 #: The ticket check columns ``services.ticket_status_service`` writes.
@@ -560,6 +568,13 @@ class _Visitor(ast.NodeVisitor):
                 self._hit(node, node.attr, "instance")
             elif _table_column(node, self.scope, JUDGMENT_COLUMNS) is not None:
                 self._hit(node, node.attr, "table")
+        elif (
+            node.attr in JUDGMENT_COLUMNS
+            and isinstance(node.ctx, ast.Store)
+            and _kind_of(node.value, self.scope) == INSTANCE
+        ):
+            # Stage 2b-17: a write is as wrong as a read once the column is gone.
+            self._hit(node, node.attr, "assign")
         self.generic_visit(node)
 
     def visit_Subscript(self, node: ast.Subscript) -> None:
@@ -589,6 +604,18 @@ class _Visitor(ast.NodeVisitor):
                 and _kind_of(target, self.scope) in {CLASS, INSTANCE}
             ):
                 self._hit(node, str(name.value), "getattr")
+        elif _is_class_expr(func, self.scope):
+            # ``VulnerabilityFinding(status=...)``: a row built with a column
+            # the table no longer has.
+            for kw in node.keywords:
+                if kw.arg in JUDGMENT_COLUMNS:
+                    self._hit(node, kw.arg, "constructor")
+        elif fname == "values" and isinstance(func, ast.Attribute):
+            # ``update(VulnerabilityFinding).values(due_on=...)`` and inserts.
+            if self._statement_mentions_model(func.value):
+                for kw in node.keywords:
+                    if kw.arg in JUDGMENT_COLUMNS:
+                        self._hit(node, kw.arg, "values")
         self.generic_visit(node)
 
     def _statement_mentions_model(self, node: ast.AST) -> bool:
@@ -869,37 +896,55 @@ def scan_backend_writes() -> list[Hit]:
 # ---------------------------------------------------------------------------
 
 
-def test_the_column_set_is_every_column_that_moves() -> None:
-    """The guarded set is what the rescan inheritance carries, without
-    ``analysis_response``, plus the ticket check and the first detection.
+def _migration_0117() -> Any:
+    import importlib.util
 
-    A column added to the verdict (and so to ``_TRIAGE_FIELDS``) or to the
-    assignment is a column 2b has to move; leaving it out here would let its
-    readers grow unseen. Migration 0110's write ban names the same set
-    (``tests/unit/test_sca_verdict_schema_contract.py``).
-    """
-    expected = (
-        (set(_TRIAGE_FIELDS) - {"analysis_response"})
-        | set(_ASSIGNMENT_FIELDS)
-        | TICKET_CHECK_COLUMNS
-        | {"first_detected_at"}
-    )
-    assert expected == JUDGMENT_COLUMNS
-    assert len(MOVED_SNAPSHOT_COLUMNS) == len(JUDGMENT_COLUMNS)
-    assert "analysis_response" in _TRIAGE_FIELDS
+    (path,) = (BACKEND / "alembic" / "versions").glob("0117_*.py")
+    spec = importlib.util.spec_from_file_location("rev_0117", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_column_set_is_every_column_0117_dropped() -> None:
+    """The guarded set is the accessor's moved columns and the contract
+    migration's dropped ones, and ``analysis_response`` is in neither."""
+    dropped = _migration_0117().DROPPED_COLUMNS
+    assert set(dropped) == JUDGMENT_COLUMNS
+    assert len(dropped) == len(MOVED_SNAPSHOT_COLUMNS) == len(JUDGMENT_COLUMNS)
+    assert TICKET_CHECK_COLUMNS <= JUDGMENT_COLUMNS
     assert "analysis_response" not in JUDGMENT_COLUMNS
 
 
-def test_every_module_reading_judgment_columns_is_listed() -> None:
-    listed = set(load_sites())
-    unlisted = [h for h in scan_backend() if h.module not in listed]
-    assert not unlisted, (
-        "These modules read SCA judgment columns of vulnerability_findings "
-        "but are not in tests/unit/judgment_read_sites.json:\n  "
-        + "\n  ".join(str(h) for h in unlisted)
-        + "\nStage 2b moves these columns to security_findings. Add the module "
-        "with a one-line reason, or read the verdict through a listed module."
+def test_the_model_has_none_of_the_dropped_columns() -> None:
+    """What the scan cannot resolve (an unannotated instance, a name built at
+    run time) still fails at run time if the model keeps nothing to read."""
+    from models import VulnerabilityFinding
+
+    table = VulnerabilityFinding.__table__
+    assert not JUDGMENT_COLUMNS & set(table.columns.keys())
+    assert not [name for name in JUDGMENT_COLUMNS if hasattr(VulnerabilityFinding, name)]
+    # Still the right table: the scan rows' own columns are there.
+    assert {"analysis_response", "fixed_version", "security_finding_id"} <= set(
+        table.columns.keys()
     )
+
+
+def test_no_module_reads_a_dropped_column() -> None:
+    hits = scan_backend()
+    assert not hits, (
+        "These modules read columns migration 0117 dropped from "
+        "vulnerability_findings:\n  "
+        + "\n  ".join(str(h) for h in hits)
+        + "\nA finding's verdict, assignment, ticket and first detection live on "
+        "its identity row: read them through services/sca_verdict.py."
+    )
+
+
+def test_the_read_list_is_empty() -> None:
+    """The move is over: nothing is waiting to leave the snapshot columns."""
+    assert load_sites() == {}
 
 
 def test_no_listed_module_is_stale() -> None:
@@ -995,6 +1040,21 @@ def test_active_exception_id_flag_matches_the_code() -> None:
             "from models import VulnerabilityFinding\n"
             "q = select(VulnerabilityFinding).filter_by(status='new')\n",
             [("status", "filter_by", 2)],
+        ),
+        (
+            "from models import VulnerabilityFinding\n"
+            "row = VulnerabilityFinding(scan_id=s, status='new', fixed_version=v)\n",
+            [("status", "constructor", 2)],
+        ),
+        (
+            "from models import VulnerabilityFinding as VF\n"
+            "q = update(VF).where(VF.id == i).values(due_on=d, fixed_version=v)\n",
+            [("due_on", "values", 2)],
+        ),
+        (
+            "from models import VulnerabilityFinding\n"
+            "def f(row: VulnerabilityFinding):\n    row.ticket_url = None\n",
+            [("ticket_url", "assign", 3)],
         ),
         (
             "SQL = 'SELECT vf.ticket_key FROM vulnerability_findings vf'\nq = text(SQL)\n",
@@ -1105,9 +1165,9 @@ def test_scanner_finds_each_kind_of_read(source: str, expected: list[tuple[str, 
         # A parameter named like the class shadows the import.
         "from models import VulnerabilityFinding\n"
         "def f(VulnerabilityFinding):\n    return VulnerabilityFinding.status\n",
-        # Writes are not reads.
-        "from models import VulnerabilityFinding\n"
-        "def f(vf: VulnerabilityFinding):\n    vf.status = 'fixed'\n",
+        # A write to another model's column of the same name.
+        "from models import SecurityFinding\n"
+        "def f(sf: SecurityFinding):\n    sf.status = 'fixed'\n",
         # SQL against the table that qualifies the column with another table.
         "q = text('SELECT s.status FROM scans s '\n"
         "         'JOIN vulnerability_findings vf ON vf.scan_id = s.id')\n",
@@ -1296,12 +1356,6 @@ def test_the_gate_path_does_not_read_the_applied_exception() -> None:
     them, so the gate path list holds it from here."""
     for module in sorted(PR_GATE_PATH_MODULES):
         assert not _module_reads_active_exception_id(BACKEND / module), module
-
-
-def test_the_accessor_is_a_listed_reader() -> None:
-    sites = load_sites()
-    assert "services/sca_verdict.py" in sites
-    assert {h.module for h in scan_backend()} >= {"services/sca_verdict.py"}
 
 
 def test_the_gate_path_reads_scan_pinned() -> None:

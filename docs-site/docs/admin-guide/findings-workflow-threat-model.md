@@ -245,6 +245,20 @@ It also gives every finding a first status from the current default branch
 scan, which resolves the findings that scan no longer reports. That is a
 mass resolution nobody decided finding by finding.
 
+0.31.0 ends the move (migration 0117): the scan findings no longer have the
+verdict columns, so no code path can write a verdict where nothing reads
+it, and the beat, the arming, `--finalize` and the way back are gone. What
+the columns held is kept in `vulnerability_finding_verdict_archive`, on
+which the application role holds no privilege at all (it keeps ticket links
+and analysis text, and nothing in the portal reads it). The upgrade refuses a database
+0.30.1 did not finish (the upgrade script, the Helm pre-upgrade hook and the
+migration's own check), so no verdict is dropped unmoved. A two-person
+request may still name a scan finding (`finding_id`); the server resolves it
+to the finding it links to under the judgment lock, after the same
+existence check (404 for a project the caller cannot see), grade (403) and
+archive (409) answers as a direct change. The defenses below are those of
+0.30.x, while the move ran.
+
 Defenses:
 
 - **Arming.** The beat moves nothing until someone with a shell in the

@@ -30,17 +30,14 @@ change writes one explicit audit row here, through
 :func:`core.audit.mask_sensitive_columns` (which redacts ``ticket_url`` and
 ``scan_target``). A request that changes nothing writes none.
 
-Package findings (unit 2b-08a, D2b-23): once the pair ``(project, gate)`` of
-an ``sca`` or ``container`` finding is cut over, the finding carries a
-person's verdict (``verdict_status``) beside its lifecycle (``status``). A
+Package findings (units 2b-08a, 2b-17, D2b-23): an ``sca`` or ``container``
+finding carries a person's verdict (``verdict_status``) beside its lifecycle (``status``). A
 transition of such a row is checked from ``coalesce(verdict_status, 'new')``
 (so a pull-request-only finding and an automatically resolved one take a
 verdict too, and none is "outside the workflow"), ``expected_status`` is
 compared with that, and the write goes through the verdict accessor
 (:func:`services.sca_verdict.write_held_verdicts`): the verdict always, the
-lifecycle only on a tracked row that is not automatically resolved. The
-cutover state is read under the judgment lock. A pair not cut over is
-written as before.
+lifecycle only on a tracked row that is not automatically resolved.
 
 Statement count: a batch runs a fixed number of statements whatever its size:
 the lock keys, at most one lock per gate, the project, the rows, at most two
@@ -72,7 +69,6 @@ from core.security import CurrentUser, _has_at_least
 from models import (
     AuditLog,
     Project,
-    SecurityCheckJudgmentState,
     SecurityCheckResult,
     SecurityCheckRun,
     SecurityFinding,
@@ -215,31 +211,16 @@ async def secondary_rows(
     )
 
 
-async def cut_over_gates(
-    session: AsyncSession, project_id: uuid.UUID, check_types: Collection[str]
-) -> dict[str, datetime]:
-    """The package gates among ``check_types`` whose pair is cut over, with
-    the cutover time: their findings carry a person's verdict in
-    ``verdict_status`` (unit 2b-08a). A writer reads it under the judgment
-    lock (the cutover takes the same lock); an answer given before the lock
-    reads it without."""
-    gates = sorted({gate for gate in check_types if gate in PACKAGE_CHECK_TYPES})
-    if not gates:
-        return {}
-    J = SecurityCheckJudgmentState
-    rows = await session.execute(
-        select(J.check_type, J.sca_verdict_cutover_at).where(
-            J.project_id == project_id,
-            J.check_type.in_(gates),
-            J.sca_verdict_cutover_at.is_not(None),
-        )
-    )
-    return {gate: at for gate, at in rows.all()}
+def package_gates(check_types: Collection[str]) -> frozenset[str]:
+    """The package gates among ``check_types``: their findings carry a
+    person's verdict in ``verdict_status`` (units 2b-08a, 2b-17), written
+    through the verdict accessor."""
+    return frozenset(gate for gate in check_types if gate in PACKAGE_CHECK_TYPES)
 
 
 def current_status(row: SecurityFinding, cut_over: Collection[str]) -> str | None:
     """The status a person's transition of ``row`` is checked from: on a
-    package finding of a cut-over pair the person's verdict,
+    package finding the person's verdict,
     ``coalesce(verdict_status, 'new')`` (D2b-23); on any other finding its
     status, NULL outside the workflow."""
     if row.check_type in cut_over:
@@ -464,22 +445,20 @@ async def write_transitions(
 
     The direct, the bulk and the approval path all write through here, so the
     same transition means the same columns whichever way it came. A package
-    finding of a cut-over pair (read under the lock the caller holds) is
-    written through the verdict accessor (module docstring); its rows are
+    finding is written through the verdict accessor (module docstring); its rows are
     checked from :func:`current_status`.
     """
     if not rows:
         return 0
     justification = spec.justification.strip() if spec.justification else None
-    cut = await cut_over_gates(session, project_id, {row.check_type for row in rows})
+    cut = package_gates({row.check_type for row in rows})
     written = 0
-    for gate, cutover_at in sorted(cut.items()):
+    for gate in sorted(cut):
         verdicts = await write_held_verdicts(
             session,
             project_id=project_id,
             check_type=gate,
             group_id=group_id,
-            cutover_at=cutover_at,
             findings=[row for row in rows if row.check_type == gate],
             change=VerdictChange(
                 target=spec.target,
@@ -618,7 +597,7 @@ async def transition_finding(
             justification=justification,
             expected_status=expected_status,
             revocation_confirmed=revocation_confirmed,
-            cut_over=await cut_over_gates(session, project_id, [finding.check_type]),
+            cut_over=package_gates([finding.check_type]),
         )
 
     changed = False
@@ -629,7 +608,7 @@ async def transition_finding(
         if locked is None:
             # Retention removed it while the request waited.
             raise FindingNotInProject()
-        cut = await cut_over_gates(session, project_id, [locked.check_type])
+        cut = package_gates([locked.check_type])
         _assert_state(locked, expected_status, cut)
         if finding_id in await secondary_rows(session, project_id, [finding_id]):
             raise FindingSecondarySource(locked.check_type)
@@ -683,7 +662,7 @@ async def transition_finding(
             justification=justification,
             expected_status=expected_status,
             revocation_confirmed=revocation_confirmed,
-            cut_over=await cut_over_gates(session, project_id, [finding.check_type]),
+            cut_over=package_gates([finding.check_type]),
         )
     log.info(
         "security_finding.status.updated" if changed else "security_finding.status.noop",
@@ -890,7 +869,7 @@ async def bulk_transition(
         rows = await _rows_for_update(session, project_id, ids)
         admin = _is_group_admin(access)
         secondary = await secondary_rows(session, project_id, list(rows))
-        cut = await cut_over_gates(session, project_id, check_types)
+        cut = package_gates(check_types)
         changing: list[SecurityFinding] = []
         for finding_id in ids:
             row = rows.get(finding_id)
@@ -1205,7 +1184,7 @@ __all__ = [
     "TransitionSpec",
     "audit_row",
     "current_status",
-    "cut_over_gates",
+    "package_gates",
     "secondary_gates",
     "secondary_rows",
     "bulk_transition",

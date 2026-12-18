@@ -41,6 +41,7 @@ from tests._helpers import (
     make_user,
     unique_suffix,
 )
+from tests._verdicts import give_verdict
 
 pytestmark = pytest.mark.integration
 
@@ -126,8 +127,6 @@ async def _seed_critical_finding(
         scan_id=scan_id,
         component_version_id=cv.id,
         vulnerability_id=vuln.id,
-        status=status,
-        analysis_state=status,
         reachable=reachable,
         reachability_source="govulncheck" if reachable is not None else None,
         reachability_analyzed_at=(
@@ -136,6 +135,7 @@ async def _seed_critical_finding(
     )
     session.add(finding)
     await session.commit()
+    await give_verdict(session, finding, status=status)
     await session.refresh(finding)
     return finding
 

@@ -21,9 +21,6 @@ the result still leaves the admins told (the broker permitting).
 From a shell, read-only:
 
     docker-compose exec worker celery -A tasks.celery_app call trustedoss.sca_verdict_consistency
-
-or ``python -m scripts.sca_verdict_reverse_sync --check`` for the counts of
-chosen projects without storing them.
 """
 
 from __future__ import annotations

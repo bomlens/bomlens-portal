@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 BomLens Portal contributors
-"""Only the cutover writes ``sca_verdict_cutover_at`` (stage 2b).
+"""Only the start of a new pair writes ``sca_verdict_cutover_at`` (stage 2b).
 
-A pair reads its SCA verdict from the scan snapshot rows until the column is
-set, and from the finding layer after. Everything that branches on it (the
-link of a busy cut-over pair refuses to commit, a cut-over pair's portal rows
-become findings, the verdict accessor reads the identity rows) assumes the
-verdict moved when the column was written, so the one writer is the cutover
-of unit 2b-10a (:mod:`services.sca_verdict_cutover`), which moves the verdict
-in the same transaction. The reverse sync of 2b-10d adds itself here. This
-test fails when any other application code gains a write.
+The column says since when a pair's verdict lives on the finding layer, and
+the portal's live judgment and the SLA hand-over read it. Until 0.31.0 the
+cutover (2b-10a), the finalize (2b-16b) and the reverse sync (2b-10d) wrote
+it while they moved the verdict; migration 0117 dropped the scan rows'
+verdict columns and those writers with them (2b-17). What is left is a new
+pair, which starts finalized at its first save with nothing to move
+(:mod:`services.sca_verdict_new_pair`). This test fails when any other
+application code gains a write.
 
 The detector reads the syntax tree, not the text, so a read such as
 ``state.sca_verdict_cutover_at.is_not(None)`` is not a write, and it is shown
@@ -83,13 +83,10 @@ def test_the_scan_covers_the_application() -> None:
     assert not any(name.startswith(("tests/", "alembic/")) for name in names)
 
 
-#: The modules allowed to write the column: the cutover sets it, the reverse
-#: sync (2b-10d) clears it, each moving the verdict in the same transaction,
-#: and a new pair with nothing on the scan rows starts finalized at its first
-#: save once the installation converged (2b-16b), when there is nothing to move.
+#: The modules allowed to write the column: a new pair starts finalized at
+#: its first save (2b-16b, unconditional since 2b-17, when the cutover, the
+#: finalize and the reverse sync went with the scan rows' verdict columns).
 WRITERS = {
-    "services/sca_verdict_cutover.py",
-    "services/sca_verdict_reverse_sync.py",
     "services/sca_verdict_new_pair.py",
 }
 
@@ -101,7 +98,6 @@ def test_only_the_cutover_writes_the_cutover_column() -> None:
         if writes_in(path.read_text(encoding="utf-8"))
     }
     assert writers == WRITERS, (
-        "sca_verdict_cutover_at is written only by the cutover and the reverse sync, "
-        "which move the verdict in the same transaction, and by the start of a new "
-        "pair with nothing to move"
+        "sca_verdict_cutover_at is written only by the start of a new pair, which "
+        "has nothing to move (stage 2b-17)"
     )

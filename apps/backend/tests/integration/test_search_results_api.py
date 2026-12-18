@@ -221,7 +221,6 @@ async def _seed_vuln(
                 scan_id=scan_id,
                 component_version_id=cv_id,
                 vulnerability_id=vuln.id,
-                status="new",
             )
         )
         await session.commit()

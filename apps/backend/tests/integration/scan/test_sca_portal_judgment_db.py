@@ -884,14 +884,25 @@ def test_a_reappearance_takes_the_persons_open_verdict(world: World) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_a_pair_not_cut_over_is_never_judged(world: World) -> None:
+def test_a_new_pair_is_judged_from_its_first_scan(world: World) -> None:
+    """Since stage 2b-17 no pair stays on the scan rows: the first save
+    starts the pair finalized (``new_pair``), so its first default branch
+    scan is judged live and opens what it shows."""
     report = load(NPM)
-    world.run("source", report)
-    latest = world.run("source", without(report, "lodash"))
-    world.save(latest, without(report, "minimist"), "source")  # the rematch
-    assert {r.status for r in everything(findings(world.project.id))} == {None}
-    assert units(world.project.id) == []
-    assert run_of(world.run("source", report)).tool_family is None
+    first = world.run("source", report)
+    state = world.s.execute(
+        select(
+            SecurityCheckJudgmentState.sca_verdict_cutover_at,
+            SecurityCheckJudgmentState.sca_verdict_finalized_reason,
+        ).where(
+            SecurityCheckJudgmentState.project_id == world.project.id,
+            SecurityCheckJudgmentState.check_type == "sca",
+        )
+    ).one()
+    assert state[0] is not None and state[1] == "new_pair"
+    assert {r.status for r in everything(findings(world.project.id))} == {"new"}
+    assert units(world.project.id) != []
+    assert run_of(first).tool_family is not None
 
 
 def test_a_pair_whose_source_is_the_upload_is_never_judged(world: World) -> None:
@@ -1088,7 +1099,20 @@ def test_a_busy_lock_at_success_hands_the_judgment_to_the_link_task(
 def test_a_pair_the_portal_does_not_judge_never_waits_for_the_lock(
     world: World, sent: list[uuid.UUID]
 ) -> None:
+    """The uploads are the pair's baseline source (D2b-22), so the portal's
+    own scan does not judge it, and its success does not wait for the lock."""
     report = load(NPM)
+    world.s.add(
+        ProjectSecurityCheckSetting(
+            project_id=world.project.id,
+            check_type="sca",
+            baseline_source="sarif_upload",
+            baseline_source_origin="pinned",
+            baseline_source_reason="CI uploads are the baseline",
+            baseline_source_changed_at=datetime.now(tz=UTC),
+        )
+    )
+    world.s.commit()
     scan_id = world.scan("source")
     world.components(scan_id, report)
     world.save(scan_id, report, "source")
@@ -1105,6 +1129,11 @@ def test_the_success_asks_for_the_lock_only_where_the_portal_may_judge(world: Wo
     scan_id = world.scan("source")
     scan = world.s.get(Scan, scan_id)
     assert scan is not None
+    world.s.execute(
+        update(SecurityCheckJudgmentState)
+        .where(SecurityCheckJudgmentState.project_id == world.project.id)
+        .values(sca_verdict_cutover_at=None, sca_verdict_finalized_reason=None)
+    )
     assert not portal.wants_judgment(world.s, scan)
     world.cut_over("sca")
     assert portal.wants_judgment(world.s, scan)
@@ -1123,22 +1152,6 @@ def test_the_success_asks_for_the_lock_only_where_the_portal_may_judge(world: Wo
     world.s.rollback()
 
 
-def test_the_link_task_judges_a_scan_linked_late(world: World, short_lock: None) -> None:
-    """The pair cut over while its rows waited for the link task: the success
-    skipped the judgment (unlinked rows) and the task links and judges."""
-    from tasks import sca_identity_link as task_mod
-
-    report = load(NPM)
-    scan_id = world.scan("source")
-    world.components(scan_id, report)
-    with Holder(world.project.id, "sca"):
-        world.save(scan_id, report, "source")  # deferred: not cut over yet
-    world.cut_over("sca")
-    world.succeed(scan_id)
-    assert everything(findings(world.project.id)) == []
-    assert task_mod.run_link(scan_id)["judgment"] == "judged"
-    found = everything(findings(world.project.id))
-    assert found and {r.status for r in found} == {"new"}
 
 
 async def test_a_verdict_write_waits_for_the_judgment_and_lands_on_it(

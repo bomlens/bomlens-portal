@@ -1,52 +1,6 @@
 {
-  "_comment": "Modules that read the moving SCA columns of vulnerability_findings (verdict, assignment, deadline, ticket, ticket check, first_detected_at), with the read modes each will use through services/sca_verdict.py and the 2b unit that moves it; and the modules that write security_findings.status or verdict_status. Kept exact by tests/unit/test_judgment_read_sites.py; see docs-site contributor-guide testing-guide.",
-  "sites": [
-    {
-      "module": "services/sca_verdict.py",
-      "reason": "The verdict accessor: reads the snapshot columns of a pair not cut over, the identity row of one that is.",
-      "reads_security_findings_in_2b": true,
-      "pr_gate_path": false,
-      "reads_active_exception_id": false,
-      "note": "The allowed reader. Stays until the contract (2b-17) removes its snapshot branch.",
-      "unit": "2b-17",
-      "read_modes": [
-        "current",
-        "scan_pinned"
-      ]
-    },
-    {
-      "module": "services/vulnerability_matching.py",
-      "reason": "FindingReconciler carries verdicts, assignments and the first detection across rescans of a pair not cut over yet.",
-      "reads_security_findings_in_2b": false,
-      "pr_gate_path": false,
-      "reads_active_exception_id": false,
-      "note": "Bypassed on a cut-over pair since 2b-10a (nothing is carried; the moved columns stay at their defaults); the inheritance code goes with the contract.",
-      "unit": "2b-17",
-      "read_modes": []
-    },
-    {
-      "module": "services/sca_verdict_reverse_sync.py",
-      "reason": "The reverse sync: writes each identity row's person's verdict back onto the snapshot rows of a pair it moves back, comparing the moved columns so an unchanged row is not written.",
-      "reads_security_findings_in_2b": true,
-      "pr_gate_path": false,
-      "reads_active_exception_id": false,
-      "note": "The way back before the contract (plan 4.4, D2b-16); goes with the old columns in the contract.",
-      "unit": "2b-17",
-      "read_modes": []
-    },
-    {
-      "module": "services/sca_verdict_cutover.py",
-      "reason": "The cutover preview counts the findings whose read pinned to a scan that is not a baseline scan changes with the move: the snapshot row's own status beside the accessor's scan_pinned read, in the move's transaction (2b-12b).",
-      "reads_security_findings_in_2b": true,
-      "pr_gate_path": false,
-      "reads_active_exception_id": false,
-      "note": "Compares the old layer with the new one while both exist; goes with the old columns in the contract.",
-      "unit": "2b-17",
-      "read_modes": [
-        "scan_pinned"
-      ]
-    }
-  ],
+  "_comment": "Since migration 0117 (stage 2b-17) no module reads the dropped SCA columns of vulnerability_findings (verdict, assignment, deadline, ticket, ticket check, first_detected_at): 'sites' stays empty and tests/unit/test_judgment_read_sites.py fails on any read. 'status_write_sites' lists the modules that write security_findings.status or verdict_status. See docs-site contributor-guide testing-guide.",
+  "sites": [],
   "status_write_sites": [
     {
       "module": "services/sca_verdict.py",
@@ -54,19 +8,9 @@
       "unit": "2b-04"
     },
     {
-      "module": "services/sca_cutover_first_resolution.py",
-      "reason": "The first resolution of a cut-over self_scan pair, inside the cutover's transaction: its lifecycle goes through security_finding_ingest.write_finding_transitions; it writes verdict_status only to clear a person's fixed that a unit's current baseline scan still shows (R10), moving the row's token.",
-      "unit": "2b-10c"
-    },
-    {
       "module": "services/sca_portal_judgment.py",
       "reason": "The portal's own scan judgment of a cut-over self_scan pair: its lifecycle goes through security_finding_ingest.write_finding_transitions; it writes verdict_status only to clear a person's fixed that a baseline scan sees again (R10).",
       "unit": "2b-09a"
-    },
-    {
-      "module": "services/sca_verdict_cutover.py",
-      "reason": "The cutover: moves each pair's verdict to its identity rows (verdict_status, and status on a tracked row that is not automatically resolved) once, under the judgment lock, in one UPDATE from VALUES per batch.",
-      "unit": "2b-10a"
     },
     {
       "module": "services/security_check_ingest_service.py",
@@ -80,13 +24,13 @@
     },
     {
       "module": "services/security_finding_write_service.py",
-      "reason": "Stage 2a person's transitions (direct, bulk, approval) write status for every gate not cut over; a package finding of a cut-over pair goes through the accessor (write_held_verdicts), so the status this module writes is never a package verdict.",
+      "reason": "Stage 2a person's transitions (direct, bulk, approval) write status for every gate but the package gates; a package finding goes through the accessor (write_held_verdicts), so the status this module writes is never a package verdict.",
       "unit": "2b-08a"
     },
     {
-      "module": "services/sca_verdict_reverse_sync.py",
-      "reason": "The reverse sync: clears verdict_status on every identity row of a pair it moves back, and the lifecycle status of a row the portal alone observes or judged, under the judgment lock, moving the token of a row whose person-owned columns change.",
-      "unit": "2b-10d"
+      "module": "services/sca_verdict_seed.py",
+      "reason": "The demo and end-to-end seeds' verdicts: writes verdict_status (and the other verdict columns) of the identity rows seeded scan rows link to, moving the token; never the lifecycle status.",
+      "unit": "2b-17"
     }
   ]
 }

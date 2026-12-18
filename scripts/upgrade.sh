@@ -4,6 +4,8 @@
 # BomLens Portal - upgrade the running stack to a newer image set.
 #
 # Flow:
+#   0.6 SCA verdict contract check: the running release's --check must pass
+#       unless the schema already includes migration 0117 (0.31.0).
 #   0.7 Image registry: rewrite the pre-move default ghcr.io/trustedoss to
 #      ghcr.io/bomlens; check that a custom registry has the new image names.
 #   1. Take a pre-upgrade backup (always — safety net).
@@ -136,6 +138,122 @@ else
     note "already at ${target_version} - continuing (image digests may still differ)."
   fi
   ok "version check passed"
+fi
+
+# ---------------------------------------------------------------------------
+# 0.6 SCA verdict contract check - the installation went through 0.30.1
+# ---------------------------------------------------------------------------
+# 0.31.0 drops the scan rows' verdict columns (migration 0117, stage 2b-17).
+# That is only safe once every project and gate with findings was cut over or
+# finalized on 0.30.1 and no two-person request still names a scan row. The
+# migration refuses otherwise, but by then the new images are pulled and the
+# containers recreated, so the check runs here first, before the backup and
+# the pull, with the RUNNING release's own script:
+#   python -m scripts.sca_verdict_cutover --check
+# It is decided by the database's Alembic revision, not by the version tag:
+# at or past the contract (0117) there is nothing to check; an empty database
+# has nothing to move; anything else runs the check and stops on a non-zero
+# exit. A release older than 0.30.1 has no such script, and that is a stop
+# too: upgrade to 0.30.1 first. There is no bypass; the migration's own check
+# would refuse the same database a few steps later.
+title "SCA verdict contract check"
+sca_contract_revision=117
+sca_finalize_revision=116
+sca_guidance="Upgrade to 0.30.1 first (IMAGE_TAG=0.30.1 bash scripts/upgrade.sh). There, run 'docker-compose exec backend python -m scripts.sca_verdict_cutover' to move what can be moved, then '... --finalize' for what the move refuses, until '--check' exits 0. Then upgrade to this release."
+sca_started_postgres=false
+# What the stop left behind. Nothing is backed up, pulled or recreated before
+# this step; the only thing it may have done is start postgres to read from.
+sca_fail() {
+  if [ "$sca_started_postgres" = "true" ]; then
+    fail "$1 Nothing was backed up or pulled; postgres was started to read the schema and is still running."
+  fi
+  fail "$1 Nothing was backed up, pulled or changed."
+}
+
+sca_pg_cid="$(docker-compose "${COMPOSE_ARGS[@]}" ps -q postgres 2>/dev/null || true)"
+if [ -z "$sca_pg_cid" ] || \
+   [ "$(docker inspect -f '{{.State.Running}}' "$sca_pg_cid" 2>/dev/null || echo false)" != "true" ]; then
+  note "postgres is not running; starting it to read the schema revision."
+  sca_started_postgres=true
+  docker-compose "${COMPOSE_ARGS[@]}" up -d postgres
+  for _ in $(seq 1 30); do
+    if docker-compose "${COMPOSE_ARGS[@]}" exec -T postgres \
+         sh -c 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"' >/dev/null 2>&1; then
+      break
+    fi
+    sleep 2
+  done
+fi
+
+sca_psql() {
+  # The container's own POSTGRES_USER / POSTGRES_DB (single quotes: expanded inside).
+  docker-compose "${COMPOSE_ARGS[@]}" exec -T postgres \
+    sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "$1"' _ "$1"
+}
+
+if ! sca_has_version="$(sca_psql "SELECT to_regclass('public.alembic_version') IS NOT NULL")"; then
+  sca_fail "could not read the database to check the SCA verdict contract. Start postgres and re-run. ${sca_guidance}"
+fi
+sca_revision=""
+if [ "$sca_has_version" = "t" ]; then
+  if ! sca_revision="$(sca_psql "SELECT version_num FROM alembic_version")"; then
+    sca_fail "could not read the schema revision. ${sca_guidance}"
+  fi
+fi
+
+if [ "$sca_has_version" != "t" ] || [ -z "$sca_revision" ]; then
+  note "the database has no schema yet; nothing to check."
+elif [[ "$sca_revision" =~ ^[0-9]+$ ]] && [ "$((10#$sca_revision))" -ge "$sca_contract_revision" ]; then
+  ok "schema revision ${sca_revision} already includes the contract; nothing to check"
+elif [[ "$sca_revision" =~ ^[0-9]+$ ]] && [ "$((10#$sca_revision))" -lt "$sca_finalize_revision" ]; then
+  # Below 0116 the release has no finalize and its --check (if any) does not
+  # look at the two-person requests the contract drops.
+  sca_fail "schema revision ${sca_revision} is older than 0.30.1 (0116). ${sca_guidance}"
+else
+  note "schema revision ${sca_revision:-unknown}: checking the running release with --check"
+  sca_backend_cid="$(docker-compose "${COMPOSE_ARGS[@]}" ps -q backend 2>/dev/null || true)"
+  sca_status=0
+  if [ -n "$sca_backend_cid" ] && \
+     [ "$(docker inspect -f '{{.State.Running}}' "$sca_backend_cid" 2>/dev/null || echo false)" = "true" ]; then
+    sca_output="$(docker-compose "${COMPOSE_ARGS[@]}" exec -T backend \
+      python -m scripts.sca_verdict_cutover --check 2>&1)" || sca_status=$?
+  elif [ -n "${running_image:-}" ] && [ -n "$running_version" ]; then
+    # The stack is down: the same check, one-off, on the OLD image (the tag
+    # and registry of the stopped backend, read before .env is changed).
+    # This compose file has to name that same image, and it has to be on
+    # this host; otherwise docker-compose would pull something else, or
+    # fail, and that is not the check's answer.
+    note "the backend is not running; checking with its stopped image ${running_image}"
+    sca_compose_image="$(IMAGE_TAG="$running_version" IMAGE_REGISTRY="${running_image%/*}" \
+      docker-compose "${COMPOSE_ARGS[@]}" config 2>/dev/null \
+      | awk '/^  backend:/ {in_backend=1; next} /^  [^ ]/ {in_backend=0} in_backend && $1 == "image:" {print $2; exit}' || true)"
+    if [ "$sca_compose_image" != "$running_image" ]; then
+      sca_fail "the backend is not running, and this compose file names its image ${sca_compose_image:-unknown}, not the stopped backend's ${running_image}, so the old release's check cannot run from here. Start the stack on its current release with its own compose files (docker-compose up -d) and re-run. ${sca_guidance}"
+    fi
+    if ! docker image inspect "$running_image" >/dev/null 2>&1; then
+      sca_fail "the backend is not running and its image ${running_image} is not on this host, so the old release's check cannot run. Start the stack on its current release (docker-compose up -d) and re-run. ${sca_guidance}"
+    fi
+    sca_output="$(IMAGE_TAG="$running_version" IMAGE_REGISTRY="${running_image%/*}" \
+      docker-compose "${COMPOSE_ARGS[@]}" run --rm --no-deps -e AUTO_MIGRATE=false backend \
+      python -m scripts.sca_verdict_cutover --check 2>&1)" || sca_status=$?
+  else
+    sca_fail "the backend is not running and its image is unknown, so the SCA verdict check cannot run. Start the stack on its current release (docker-compose up -d) and re-run. ${sca_guidance}"
+  fi
+  printf '%s\n' "$sca_output" | sed 's/^/  /'
+  if [ "$sca_status" -ne 0 ]; then
+    # Here-strings, not pipes: under pipefail an early `grep -q` exit can
+    # fail the printf with SIGPIPE and read as "not found".
+    if grep -q "No module named" <<<"$sca_output"; then
+      sca_fail "the running release is older than 0.30.1 (it has no SCA verdict check). ${sca_guidance}"
+    fi
+    # The check always prints its counts. Without them the exit code is the
+    # container's or docker-compose's, not the check's answer.
+    if ! grep -q '^pairs_left: ' <<<"$sca_output"; then
+      sca_fail "the SCA verdict check could not run (exit ${sca_status}, see the lines above), so whether the cutover is finished is unknown. Fix that and re-run. ${sca_guidance}"
+    fi
+    sca_fail "the SCA verdict cutover is not finished on this installation (see the lines above). ${sca_guidance}"
+  fi
+  ok "SCA verdict contract check passed"
 fi
 
 # ---------------------------------------------------------------------------
@@ -514,6 +632,15 @@ ok "containers running"
 # ---------------------------------------------------------------------------
 # 6. alembic upgrade head
 # ---------------------------------------------------------------------------
+# Runs after `up -d`, and no new container serves before the schema is at
+# HEAD: with AUTO_MIGRATE=true the backend entrypoint migrates before uvicorn
+# starts; with AUTO_MIGRATE=false the backend stays `health: starting`
+# (/health/ready is 503 until the schema is at HEAD), Traefik routes no
+# traffic to a container that is not healthy, and workers and beat wait for
+# `backend: service_healthy`. A contract migration (0117) that refuses leaves
+# the schema at 0116 and the new backend unhealthy; set IMAGE_TAG back to the
+# previous release and `up -d` to return to it (section 0.6 is there so this
+# does not happen).
 title "Database migration"
 docker-compose "${COMPOSE_ARGS[@]}" exec -T backend alembic upgrade head
 ok "schema is at HEAD"

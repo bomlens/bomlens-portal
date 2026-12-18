@@ -78,7 +78,7 @@ from models import (
 )
 from models.scan import VULN_SEVERITY_VALUES
 from models.security_check_vocab import BASELINE_SOURCE_CHECK_TYPES, CHECK_TYPE_VALUES
-from models.security_finding_vocab import OBSERVED_BY_PORTAL
+from models.security_finding_vocab import OBSERVED_BY_PORTAL, PACKAGE_CHECK_TYPES
 from schemas.security_finding_read import (
     BaselineSourceSummary,
     FindingChangeItem,
@@ -97,7 +97,6 @@ from services.sca_verdict import current_verdict
 from services.scan_service import normalize_ref
 from services.security_check_baseline_source import (
     GateSource,
-    cut_over_condition,
     gate_sources,
     portal_observation_condition,
     row_secondary_condition,
@@ -380,17 +379,11 @@ def _secondary_row(project_id: uuid.UUID) -> ColumnElement[bool]:
     )
 
 
-def _verdict_cut_over(project_id: uuid.UUID) -> ColumnElement[bool]:
-    """The row's package gate is cut over to the finding layer (unit 2b-16,
-    :func:`services.security_check_baseline_source.cut_over_condition`): its
-    person's verdict is ``verdict_status``, whichever source judges the
-    lifecycle. One branch per gate as in :func:`_secondary_row`."""
-    return or_(
-        *(
-            and_(F.check_type == gate, cut_over_condition(project_id, gate))
-            for gate in BASELINE_SOURCE_CHECK_TYPES
-        )
-    )
+def _verdict_cut_over() -> ColumnElement[bool]:
+    """The row is a package finding (unit 2b-16): its person's verdict is
+    ``verdict_status``, whichever source judges the lifecycle. Every package
+    pair reads its verdict from the finding layer since migration 0117."""
+    return F.check_type.in_(PACKAGE_CHECK_TYPES)
 
 
 def _finding_select(project_id: uuid.UUID) -> tuple[Any, Any]:
@@ -411,7 +404,7 @@ def _finding_select(project_id: uuid.UUID) -> tuple[Any, Any]:
             .correlate(F)
             .scalar_subquery(),
             _secondary_row(project_id),
-            _verdict_cut_over(project_id),
+            _verdict_cut_over(),
         )
         .outerjoin(assignee, assignee.id == F.assignee_user_id)
         .outerjoin(FindingException, FindingException.id == F.active_exception_id)

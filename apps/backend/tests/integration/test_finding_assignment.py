@@ -32,6 +32,7 @@ from tests._helpers import (
     make_team,
     make_user,
 )
+from tests._verdicts import give_verdict
 
 PROBLEM_JSON = "application/problem+json"
 pytestmark = pytest.mark.integration
@@ -40,6 +41,19 @@ pytestmark = pytest.mark.integration
 @pytest.fixture(scope="module", autouse=True)
 def _migrate_once() -> None:
     migrate_to_head()
+
+
+@pytest.fixture(autouse=True)
+def _sca_deadline_rule(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The deadline these tests compute is the SCA rule (the first detection
+    plus the severity's window, or the written date when earlier, in the
+    organization's zone). Since stage 2b-17 every finding reads its
+    deadline from its identity row; with the findings workflow on that is
+    the finding layer's own deadline, which starts at the first baseline
+    judgment these fixtures do not run. With the workflow off the SCA rule
+    is the deadline, read from the identity row's first detection and
+    committed date, which is what this file pins."""
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "false")
 
 
 @pytest.fixture
@@ -51,17 +65,13 @@ async def app():  # noqa: ANN201
 
 @pytest.fixture
 async def client(app) -> AsyncIterator[AsyncClient]:  # noqa: ANN001
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as c:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
         yield c
 
 
 def _bearer(user: User, role: str = "developer") -> dict[str, str]:
     actual = "super_admin" if user.is_superuser else role
-    return {
-        "Authorization": f"Bearer {create_access_token(subject=str(user.id), role=actual)}"
-    }
+    return {"Authorization": f"Bearer {create_access_token(subject=str(user.id), role=actual)}"}
 
 
 async def _factory(client: AsyncClient):  # noqa: ANN202
@@ -117,9 +127,7 @@ async def _seed_finding(  # noqa: ANN202
         await session.commit()
         await session.refresh(cv)
         session.add(
-            ScanComponent(
-                scan_id=scan.id, component_version_id=cv.id, direct=True, raw_data={}
-            )
+            ScanComponent(scan_id=scan.id, component_version_id=cv.id, direct=True, raw_data={})
         )
         vuln = Vulnerability(
             external_id=f"CVE-2026-{suffix}",
@@ -135,6 +143,8 @@ async def _seed_finding(  # noqa: ANN202
         )
         session.add(finding)
         await session.commit()
+        # Linked to its identity row, as a scan save links it (stage 2b-17).
+        await give_verdict(session, finding)
         await session.refresh(finding)
         return finding, project, team, dev
 
@@ -227,7 +237,8 @@ async def test_a_ticket_url_that_is_not_a_link_is_refused(client, hostile) -> No
         stored = (
             await session.execute(
                 text(
-                    "SELECT ticket_url FROM vulnerability_findings WHERE id = :i"
+                    "SELECT f.ticket_url FROM security_findings f JOIN vulnerability_findings v "
+                    "ON v.security_finding_id = f.id WHERE v.id = :i"
                 ),
                 {"i": str(finding.id)},
             )
@@ -338,7 +349,11 @@ async def _principal(user: User, team_id: uuid.UUID):  # noqa: ANN202
     ["UTC", "Asia/Seoul", "America/New_York"],
 )
 async def test_sql_and_python_agree_on_the_effective_deadline(
-    client, severity, written_date, org_timezone, session_timezone  # noqa: ANN001
+    client,
+    severity,
+    written_date,
+    org_timezone,
+    session_timezone,  # noqa: ANN001
 ) -> None:
     """The four NULL combinations, through the real list query and the real
     drawer path.
@@ -378,9 +393,7 @@ async def test_sql_and_python_agree_on_the_effective_deadline(
         )
         in_force = (await session.execute(text("SHOW TIME ZONE"))).scalar_one()
         row = next(r for r in items if r["id"] == finding.id)
-        detail = await get_vulnerability_detail(
-            session, finding_id=finding.id, actor=actor
-        )
+        detail = await get_vulnerability_detail(session, finding_id=finding.id, actor=actor)
     assert in_force == session_timezone
 
     # The SQL row and the Python drawer must agree with each other...
@@ -396,7 +409,8 @@ async def test_sql_and_python_agree_on_the_effective_deadline(
 
 @pytest.mark.parametrize("session_timezone", ["UTC", "America/New_York"])
 async def test_the_imminent_boundary_does_not_move_across_dst(
-    client, session_timezone  # noqa: ANN001
+    client,
+    session_timezone,  # noqa: ANN001
 ) -> None:
     """A pinned clock whose 7-day imminent window crosses the end of daylight
     saving time in New York (1 Nov 2026).
@@ -407,6 +421,8 @@ async def test_the_imminent_boundary_does_not_move_across_dst(
     more than seven days of 24 hours away) and a calendar-day window says
     ``imminent``. The Python twin adds a fixed ``timedelta``.
     """
+    from types import SimpleNamespace
+
     from sqlalchemy import String, cast, literal, select, text, update
     from sqlalchemy.types import DateTime
 
@@ -414,6 +430,7 @@ async def test_the_imminent_boundary_does_not_move_across_dst(
         Organization,
         Project,
         Scan,
+        SecurityFinding,
         Team,
         Vulnerability,
         VulnerabilityFinding,
@@ -427,23 +444,33 @@ async def test_the_imminent_boundary_does_not_move_across_dst(
     finding, _project, _team, _dev = await _seed_finding(client, severity="high")
     factory = await _factory(client)
     async with factory() as session:
+        # The first detection and the person's date are the identity row's
+        # (stage 2b-17); the rule reads them under the snapshot names.
         await session.execute(
-            update(VulnerabilityFinding)
-            .where(VulnerabilityFinding.id == finding.id)
-            .values(first_detected_at=first_detected, due_on=None)
+            update(SecurityFinding)
+            .where(SecurityFinding.id == finding.security_finding_id)
+            .values(first_detected_at=first_detected, committed_due_on=None)
         )
         await session.commit()
 
         await session.execute(text(f"SET LOCAL TIME ZONE '{session_timezone}'"))
+        columns = SimpleNamespace(
+            first_detected_at=SecurityFinding.first_detected_at,
+            due_on=SecurityFinding.committed_due_on,
+            created_at=VulnerabilityFinding.created_at,
+        )
         (_fd, _sla_due, sla_status, effective, _src) = _sla_expressions(
             Organization.timezone,
-            VulnerabilityFinding,
+            columns,
             now_expr=literal(now, DateTime(timezone=True)),
         )
         row = (
             await session.execute(
                 select(effective, sla_status, cast(Vulnerability.severity, String))
                 .select_from(VulnerabilityFinding)
+                .join(
+                    SecurityFinding, SecurityFinding.id == VulnerabilityFinding.security_finding_id
+                )
                 .join(Vulnerability, Vulnerability.id == VulnerabilityFinding.vulnerability_id)
                 .join(Scan, Scan.id == VulnerabilityFinding.scan_id)
                 .join(Project, Project.id == Scan.project_id)
@@ -471,19 +498,13 @@ async def test_a_written_date_gives_an_info_finding_a_deadline(client) -> None: 
     factory = await _factory(client)
     async with factory() as session:
         actor = await _principal(dev, team.id)
-        before = await get_vulnerability_detail(
-            session, finding_id=finding.id, actor=actor
-        )
+        before = await get_vulnerability_detail(session, finding_id=finding.id, actor=actor)
     assert before["sla_status"] is None
 
-    await client.patch(
-        _url(finding.id), headers=_bearer(dev), json={"due_on": "2020-01-02"}
-    )
+    await client.patch(_url(finding.id), headers=_bearer(dev), json={"due_on": "2020-01-02"})
     async with factory() as session:
         actor = await _principal(dev, team.id)
-        after = await get_vulnerability_detail(
-            session, finding_id=finding.id, actor=actor
-        )
+        after = await get_vulnerability_detail(session, finding_id=finding.id, actor=actor)
     assert after["sla_status"] == "overdue"
     assert after["due_source"] == "manual"
 
@@ -542,7 +563,9 @@ async def test_deactivating_the_assignee_keeps_the_assignment_and_shows_it(
         row = (
             await session.execute(
                 text(
-                    "SELECT assignee_user_id FROM vulnerability_findings WHERE id=:i"
+                    "SELECT f.assignee_user_id FROM security_findings f "
+                    "JOIN vulnerability_findings v "
+                    "ON v.security_finding_id = f.id WHERE v.id = :i"
                 ),
                 {"i": str(finding.id)},
             )
@@ -566,15 +589,15 @@ async def test_removing_the_assignee_from_the_team_keeps_the_assignment(
     factory = await _factory(client)
     async with factory() as session:
         await session.execute(
-            delete(Membership).where(
-                Membership.user_id == dev.id, Membership.team_id == team.id
-            )
+            delete(Membership).where(Membership.user_id == dev.id, Membership.team_id == team.id)
         )
         await session.commit()
         row = (
             await session.execute(
                 text(
-                    "SELECT assignee_user_id FROM vulnerability_findings WHERE id=:i"
+                    "SELECT f.assignee_user_id FROM security_findings f "
+                    "JOIN vulnerability_findings v "
+                    "ON v.security_finding_id = f.id WHERE v.id = :i"
                 ),
                 {"i": str(finding.id)},
             )
@@ -603,15 +626,15 @@ async def test_deleting_the_assignee_unassigns_rather_than_blocking(client) -> N
 
     factory = await _factory(client)
     async with factory() as session:
-        await session.execute(
-            delete(Membership).where(Membership.user_id == dev.id)
-        )
+        await session.execute(delete(Membership).where(Membership.user_id == dev.id))
         await session.execute(delete(UserModel).where(UserModel.id == dev.id))
         await session.commit()
         row = (
             await session.execute(
                 text(
-                    "SELECT assignee_user_id FROM vulnerability_findings WHERE id=:i"
+                    "SELECT f.assignee_user_id FROM security_findings f "
+                    "JOIN vulnerability_findings v "
+                    "ON v.security_finding_id = f.id WHERE v.id = :i"
                 ),
                 {"i": str(finding.id)},
             )
@@ -698,8 +721,9 @@ async def test_the_overdue_count_moves_when_a_window_narrows(client) -> None:  #
     async with factory() as session:
         await session.execute(
             text(
-                "UPDATE vulnerability_findings SET first_detected_at = "
-                "now() - interval '10 days' WHERE id = :fid"
+                "UPDATE security_findings SET first_detected_at = now() - interval '10 days' "
+                "WHERE id = (SELECT security_finding_id FROM vulnerability_findings "
+                "WHERE id = :fid)"
             ),
             {"fid": finding.id},
         )
@@ -743,8 +767,9 @@ async def test_the_overdue_count_leaves_out_findings_nobody_owes_work_on(
     async with factory() as session:
         await session.execute(
             text(
-                "UPDATE vulnerability_findings SET first_detected_at = "
-                "now() - interval '400 days' WHERE id = :fid"
+                "UPDATE security_findings SET first_detected_at = now() - interval '400 days' "
+                "WHERE id = (SELECT security_finding_id FROM vulnerability_findings "
+                "WHERE id = :fid)"
             ),
             {"fid": finding.id},
         )
@@ -755,7 +780,11 @@ async def test_the_overdue_count_leaves_out_findings_nobody_owes_work_on(
 
     async with factory() as session:
         await session.execute(
-            text("UPDATE vulnerability_findings SET status = :s WHERE id = :fid"),
+            text(
+                "UPDATE security_findings SET verdict_status = CAST(:s AS vuln_finding_status) "
+                "WHERE id = (SELECT security_finding_id FROM vulnerability_findings "
+                "WHERE id = :fid)"
+            ),
             {"s": _CLOSED_FINDING_STATUSES[0], "fid": finding.id},
         )
         await session.commit()
@@ -766,7 +795,6 @@ async def test_the_overdue_count_leaves_out_findings_nobody_owes_work_on(
     assert after.get("high", 0) == before.get("high", 0) - 1
 
 
-
 # --- the ownership filter (ER28b) -------------------------------------------
 
 
@@ -774,9 +802,7 @@ async def test_the_assignee_filter_returns_only_my_findings(client) -> None:  # 
     from services.vulnerability_service import list_project_vulnerabilities
 
     mine, project, team, dev = await _seed_finding(client)
-    await client.patch(
-        _url(mine.id), headers=_bearer(dev), json={"assignee_user_id": str(dev.id)}
-    )
+    await client.patch(_url(mine.id), headers=_bearer(dev), json={"assignee_user_id": str(dev.id)})
 
     factory = await _factory(client)
     async with factory() as session:
@@ -842,14 +868,12 @@ async def test_the_inactive_filter_finds_work_that_cannot_move(client) -> None: 
     await client.patch(
         _url(finding.id), headers=_bearer(dev), json={"assignee_user_id": str(dev.id)}
     )
-    assert finding.id not in await _inactive(), (
-        "a finding owned by an active person matched the inactive filter"
-    )
+    assert (
+        finding.id not in await _inactive()
+    ), "a finding owned by an active person matched the inactive filter"
 
     async with factory() as session:
-        await session.execute(
-            update(User).where(User.id == dev.id).values(is_active=False)
-        )
+        await session.execute(update(User).where(User.id == dev.id).values(is_active=False))
         await session.commit()
 
     assert finding.id in await _inactive(), (
@@ -885,9 +909,9 @@ async def test_the_join_does_not_change_what_an_unfiltered_list_returns(
     )
     assert total == len(ids)
     row = next(r for r in rows if r["id"] == finding.id)
-    assert row["assignee_is_active"] is None, (
-        "unassigned has to read as None; False would say the owner cannot act"
-    )
+    assert (
+        row["assignee_is_active"] is None
+    ), "unassigned has to read as None; False would say the owner cannot act"
 
 
 async def test_an_unknown_assignee_token_is_refused(client) -> None:  # noqa: ANN001
@@ -976,18 +1000,17 @@ async def test_the_csv_export_resolves_me_to_the_exporting_user(client) -> None:
         from models import VulnerabilityFinding as VF
 
         # Put the second finding in THIS project's latest scan so both are in
-        # the same export, then give it to the other developer.
+        # the same export (unlinked first: a link stays in its project), then
+        # link it there and give it to the other developer.
         await session.execute(
-            update(VF).where(VF.id == theirs.id).values(scan_id=mine.scan_id)
-        )
-        await session.execute(
-            update(VF).where(VF.id == theirs.id).values(assignee_user_id=other.id)
+            update(VF)
+            .where(VF.id == theirs.id)
+            .values(scan_id=mine.scan_id, security_finding_id=None)
         )
         await session.commit()
+        await give_verdict(session, theirs.id, assignee_user_id=other.id)
 
-    await client.patch(
-        _url(mine.id), headers=_bearer(dev), json={"assignee_user_id": str(dev.id)}
-    )
+    await client.patch(_url(mine.id), headers=_bearer(dev), json={"assignee_user_id": str(dev.id)})
 
     async with factory() as session:
         from sqlalchemy import select

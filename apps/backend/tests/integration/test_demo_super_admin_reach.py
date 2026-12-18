@@ -43,6 +43,7 @@ from tests._helpers import (
     principal_for,
     unique_suffix,
 )
+from tests._verdicts import give_verdict
 
 pytestmark = pytest.mark.integration
 
@@ -111,11 +112,11 @@ async def _finding(session: AsyncSession, project: Any) -> uuid.UUID:
         scan_id=scan.id,
         component_version_id=version.id,
         vulnerability_id=vulnerability.id,
-        status="new",
     )
     session.add(finding)
     await session.commit()
-    return finding.id
+    # A request on it names its identity row (stage 2b-17).
+    return await give_verdict(session, finding)
 
 
 @pytest.fixture
@@ -242,7 +243,7 @@ async def world(
                 team_id=team.id, app_id=str(100000 + len(rows)), private_key_encrypted="x"
             )
             transition = TransitionApproval(
-                finding_id=await _finding(session, project),
+                security_finding_id=await _finding(session, project),
                 team_id=team.id,
                 target_status="suppressed",
                 justification="fixture justification text",

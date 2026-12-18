@@ -83,6 +83,9 @@ Below the anonymisation backlog, **/admin/health** shows where the
 vulnerability verdicts of each project's `sca` and `container` checks are
 kept ([Moving the vulnerability verdicts](./security-check-uploads.md#sca-verdict-cutover)).
 It reads `GET /v1/admin/sca-verdict-cutover` and polls every minute.
+Since 0.31.0 every project and check reads its verdicts from the finding
+layer, so the counts show them as moved. The panel has nothing to arm or
+start: the cutover beat of 0.30.x is gone.
 
 - **Vulnerability verdicts on the finding layer**: one count row per state
   of a project and check (`cut_over` as **Moved**, and why the rest are
@@ -90,22 +93,13 @@ It reads `GET /v1/admin/sca-verdict-cutover` and polls every minute.
   cutover script's `--check`. The subtitle says how many are left. A last
   row, **Of these, finalized**, counts the moved ones that were
   [finalized](./security-check-uploads.md#sca-verdict-finalize). A note
-  under the box says how many two-person requests still name a scan finding,
-  while any does: the next release needs none. Under it,
-  a line says when the cutover beat was armed and by whom, or a note says it
-  is not armed yet and moves nothing until an operator arms it with the
-  cutover script's `--dry-run --arm` over every project. Another note says when
-  `SECURITY_FINDING_STATES_ENABLED` is off, because then nothing moves.
+  under the box says when `SECURITY_FINDING_STATES_ENABLED` is off.
 - **Projects that need a default branch**: the projects and checks with no
   scan of their default branch, or whose default branch scans are out of
   date (`stale_baseline_scan`). Each row opens the project's **Settings**;
   set the default branch to the branch its scans use, or scan it again. The
   project's **Overview** shows its owners the same request. A project
   scanned only from uploaded archives is not listed.
-- **Cutover running out of time**: the projects and checks the cutover beat
-  rolled back for running past their time budget, with the number of runs in
-  a row. A row at the limit (four) will not fit the beat; move it with the
-  cutover script and `--pair-seconds 0`. The box is absent when none did.
 - **Daily consistency check**: when the check last ran, one count row per
   kind of defect (all zero on a healthy installation), and the projects
   with a defect. When it has not run in the last three days the box says so.

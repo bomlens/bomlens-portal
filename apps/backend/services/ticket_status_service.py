@@ -26,10 +26,10 @@ already there.
 
 Where the answer is written (unit 2b-08a): the ticket and its last check
 move with the verdict, so the finding's ticket is read and the answer
-written through the verdict accessor (``services.sca_verdict``): on the scan
-snapshot row of a pair not cut over, on the identity row of one that is. The
-outbound call holds no lock; the answer is written under the pair's judgment
-lock, and only if the ticket is still the one that was asked about (409
+written through the verdict accessor (``services.sca_verdict``), on the
+identity row the scan finding row links to (stage 2b-17). The outbound
+call holds no lock; the answer is written under the pair's judgment lock,
+and only if the ticket is still the one that was asked about (409
 otherwise, as the findings layer's own ticket check answers).
 """
 
@@ -50,14 +50,13 @@ from core.authz import assert_team_access
 from core.security import CurrentUser, _has_at_least
 from core.url_guard import TicketUrlValidationError, validate_http_url
 from integrations.ticket_status import TicketStatusError, fetch_ticket_status
-from models import Project, Scan, SecurityCheckJudgmentState, Team, VulnerabilityFinding
+from models import Project, Scan, Team, VulnerabilityFinding
 from models.security_check_vocab import CHECK_TYPE_BY_SCAN_KIND
 from models.security_finding_vocab import VERDICT_READ_CURRENT
 from services.sca_verdict import (
     VerdictSubjectNotFound,
     VerdictUnlinked,
     locked_pair,
-    scan_gate,
     verdict_select,
 )
 from services.security_check_project_errors import FindingBusy
@@ -179,16 +178,13 @@ class _Subject:
     organization_id: uuid.UUID
     archived: bool
     check_type: str | None
-    cut_over: bool
     ticket_url: str | None
     ticket_key: str | None
 
 
 async def _load_subject(session: AsyncSession, finding_id: uuid.UUID) -> _Subject | None:
     """The finding's project, pair and ticket, or ``None`` if not found. The
-    ticket is the accessor's ``current`` reading: the snapshot row's of a
-    pair not cut over, the identity row's of one that is."""
-    J = SecurityCheckJudgmentState
+    ticket is the accessor's ``current`` reading, the identity row's."""
     verdict = (
         verdict_select(VERDICT_READ_CURRENT)
         .where(VulnerabilityFinding.id == finding_id)
@@ -202,7 +198,6 @@ async def _load_subject(session: AsyncSession, finding_id: uuid.UUID) -> _Subjec
                 Team.organization_id,
                 Project.archived_at,
                 Scan.kind,
-                J.sca_verdict_cutover_at,
                 verdict.c.ticket_url,
                 verdict.c.ticket_key,
             )
@@ -211,9 +206,6 @@ async def _load_subject(session: AsyncSession, finding_id: uuid.UUID) -> _Subjec
             .join(Scan, Scan.id == VulnerabilityFinding.scan_id)
             .join(Project, Project.id == Scan.project_id)
             .join(Team, Team.id == Project.team_id)
-            .outerjoin(
-                J, (J.project_id == Project.id) & (J.check_type == scan_gate(Scan.kind))
-            )
             .where(VulnerabilityFinding.id == finding_id)
         )
     ).first()
@@ -225,9 +217,8 @@ async def _load_subject(session: AsyncSession, finding_id: uuid.UUID) -> _Subjec
         organization_id=row[2],
         archived=row[3] is not None,
         check_type=CHECK_TYPE_BY_SCAN_KIND.get(str(row[4])),
-        cut_over=row[5] is not None,
-        ticket_url=row[6],
-        ticket_key=row[7],
+        ticket_url=row[5],
+        ticket_key=row[6],
     )
 
 
@@ -355,7 +346,7 @@ async def refresh_ticket_status(
     await _assert_may_refresh(session, actor, subject.team_id, hidden)
     if subject.check_type is None:  # pragma: no cover - only portal scans have findings
         raise hidden()
-    if subject.cut_over and subject.archived:
+    if subject.archived:
         raise TicketProjectArchived("the project is archived; its findings cannot be changed")
 
     ticket_url = (subject.ticket_url or "").strip()
@@ -387,7 +378,7 @@ async def refresh_ticket_status(
                     deny=hidden,
                 )
                 await _assert_may_refresh(session, actor, pair.group_id, hidden)
-            if pair.cut_over and pair.archived_at is not None:
+            if pair.archived_at is not None:
                 raise TicketProjectArchived(
                     "the project is archived; its findings cannot be changed"
                 )

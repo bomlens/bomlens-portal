@@ -210,10 +210,12 @@ def _finding_paths(case: Case) -> dict[str, bool]:
 
 def _approval_paths(case: Case) -> dict[str, bool]:
     """What the approval subject lookup must show (unit 2b-08c): the finding
-    paths, and on a cut-over pair the portal row too. Its verdict is the SCA
-    finding's whichever source judges the lifecycle, and a request on it is
-    opened from the SCA finding."""
-    return {"portal": case.portal_judges or case.cut_over, "upload": True}
+    paths, and the portal row too. Its verdict is the SCA finding's whichever
+    source judges the lifecycle, and a request on it is opened from the SCA
+    finding. Since stage 2b-17 a package gate's verdict is always on the
+    identity row, so the cutover time no longer decides this (a pair whose
+    portal row exists without one is only reachable by writing it here)."""
+    return {"portal": True, "upload": True}
 
 
 def _row_paths(case: Case) -> dict[str, bool]:

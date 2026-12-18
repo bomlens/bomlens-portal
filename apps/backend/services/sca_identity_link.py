@@ -42,17 +42,11 @@ ingest's ``lock_timeout``. The save takes it before it writes or locks any
 snapshot row (:func:`acquire_pair_lock`), the order every writer of a pair
 keeps (lock, then rows), so a verdict write holding the lock never waits for
 a row the save holds. When the wait runs out (``lock_timeout`` or a
-deadlock):
-
-* a pair whose verdict is not cut over keeps its snapshot rows and leaves them
-  unlinked for this transaction: the savepoint is rolled back, and after the
-  commit :data:`tasks.sca_identity_link` links them, retrying through Celery.
-  Nothing reads the link of such a pair yet (an unlinked row reads as
-  ``new``);
-* a cut-over pair must not commit unlinked rows (plan 4.3, L3), so
-  :class:`ScanIdentityLinkBusy` is raised and the save rolls back;
-* so is a pair whose cutover is running (its cutover lock is taken), which
-  will be cut over the moment it commits.
+deadlock) :class:`ScanIdentityLinkBusy` is raised and the save rolls back:
+no pair may commit unlinked rows (plan 4.3, L3), since every pair reads its
+verdict from the identity rows (stage 2b-17). Until 0.31.0 a pair not cut
+over yet left its rows unlinked and :data:`tasks.sca_identity_link` linked
+them after the commit; the task still links what an older save left.
 
 Tenant safety: every read is scoped to the scan's project, the upsert writes
 the scan's project and gate, and the link statement names the scan. The
@@ -78,7 +72,6 @@ from sqlalchemy import (
     literal_column,
     or_,
     select,
-    text,
     update,
 )
 from sqlalchemy import values as sql_values
@@ -108,7 +101,7 @@ from models import (
 )
 from models.security_finding_vocab import OBSERVED_BY_PORTAL, OBSERVED_BY_SARIF
 from services.purl_build import purl_without_qualifiers
-from services.security_check_baseline_source import cut_over_condition, portal_judged_condition
+from services.security_check_baseline_source import portal_judged_condition
 from services.security_check_ingest_service import (
     _JUDGMENT_LOCK_SQL,
     _judgment_lock_params,
@@ -124,11 +117,6 @@ BATCH_SIZE = 1000
 _RULE_ID_MAX = 255
 #: SQLSTATEs of a lock wait that gave up: ``lock_timeout`` and a deadlock.
 BUSY_SQLSTATES = frozenset({"55P03", "40P01"})
-#: The trigger (migration 0114) that refuses a write of a moved verdict,
-#: assignment, ticket or first detection column on a snapshot row of a
-#: cut-over pair, and the SQLSTATE it raises (``check_violation``).
-CUTOVER_WRITE_BAN = "trg_vulnerability_findings_cutover_verdict_write"
-_CHECK_VIOLATION = "23514"
 
 LinkStatus = Literal["linked", "deferred", "skipped"]
 
@@ -534,19 +522,6 @@ def _is_busy(exc: DBAPIError) -> bool:
     return code in BUSY_SQLSTATES
 
 
-def is_cutover_write_refused(exc: BaseException) -> bool:
-    """Whether ``exc`` is the cutover write ban (:data:`CUTOVER_WRITE_BAN`)
-    refusing a snapshot write, and not another check constraint."""
-    orig = getattr(exc, "orig", None)
-    code = getattr(orig, "pgcode", None) or getattr(orig, "sqlstate", None)
-    if code != _CHECK_VIOLATION:
-        return False
-    # psycopg2 names the constraint in ``diag``, asyncpg on the error itself.
-    diag = getattr(orig, "diag", None)
-    name = getattr(diag, "constraint_name", None) or getattr(orig, "constraint_name", None)
-    return name == CUTOVER_WRITE_BAN
-
-
 def _after_commit(session: Session, scan_uuid: uuid.UUID) -> None:
     """Send the link task once this transaction commits (and only then)."""
 
@@ -582,26 +557,6 @@ class PairLock:
     status: Literal["held", "deferred"]
 
 
-#: The "cutover in progress" lock of a pair: the cutover
-#: (:mod:`services.sca_verdict_cutover`) holds it exclusively for its whole
-#: transaction, after the judgment lock; a save whose wait for the judgment
-#: lock ran out asks for it shared without waiting (:func:`acquire_pair_lock`).
-_CUTOVER_LOCK_SQL = text("SELECT pg_advisory_xact_lock(:class_id, hashtext(:key))")
-_CUTOVER_TRY_SHARED_SQL = text("SELECT pg_try_advisory_xact_lock_shared(:class_id, hashtext(:key))")
-
-
-def cutover_lock_params(project_id: uuid.UUID, check_type: str) -> dict[str, object]:
-    """The pair's cutover lock: the judgment lock's class, its own key."""
-    params = _judgment_lock_params(project_id, check_type)
-    return {**params, "key": f"{params['key']}:cutover"}
-
-
-def acquire_cutover_lock(session: Session, project_id: uuid.UUID, check_type: str) -> None:
-    """Take the pair's cutover lock until the transaction ends (the caller
-    holds the judgment lock and has set its ``lock_timeout``)."""
-    session.execute(_CUTOVER_LOCK_SQL, cutover_lock_params(project_id, check_type))
-
-
 def acquire_pair_lock(
     session: Session,
     scan_uuid: uuid.UUID,
@@ -620,9 +575,12 @@ def acquire_pair_lock(
     reconciler calls this before it touches a row.
 
     ``None`` for a scan with no gate. On a busy wait (``lock_timeout`` or a
-    deadlock): a pair that is not cut over gets ``deferred`` and the link
-    task is sent after the commit; a cut-over pair, or ``defer_on_busy``
-    False, raises :class:`ScanIdentityLinkBusy` so the save step is retried.
+    deadlock) it raises :class:`ScanIdentityLinkBusy` so the save step is
+    retried. Until 0.31.0 a pair not cut over yet deferred instead (its rows
+    were saved unlinked and linked by the task after the commit); since
+    migration 0117 every pair reads its verdict from the identity rows, and
+    an unlinked row is a verdict nobody can write, so no save defers.
+    ``defer_on_busy`` is kept for the callers' signature and changes nothing.
 
     ``timeout_seconds`` replaces the ingest's wait: the link task gives up
     after a couple of seconds and lets Celery's backoff do the waiting, so a
@@ -651,33 +609,13 @@ def acquire_pair_lock(
         savepoint.rollback()
         if not _is_busy(exc):
             raise
-        # A cutover of the pair holds its "cutover in progress" lock for as
-        # long as it runs: the lock that timed out may be the cutover's, and
-        # a save that deferred now would commit carried, unlinked rows next
-        # to a pair that is cut over the moment the cutover commits. Taken
-        # shared here (and kept to the end of this transaction, so no cutover
-        # of the pair starts under this save), it says whether one runs; it
-        # is asked before the cutover state is read, so a cutover that
-        # committed in between is seen as cut over.
-        cutover_running = not session.execute(
-            _CUTOVER_TRY_SHARED_SQL, cutover_lock_params(project_id, check_type)
-        ).scalar()
-        cut_over = bool(
-            session.execute(select(cut_over_condition(project_id, check_type))).scalar()
-        )
         log.warning(
             "sca_identity_link.lock_busy",
             scan_id=str(scan_uuid),
             project_id=str(project_id),
             check_type=check_type,
-            cut_over=cut_over,
-            cutover_running=cutover_running,
-            deferred=defer_on_busy and not cut_over and not cutover_running,
         )
-        if cut_over or cutover_running or not defer_on_busy:
-            raise ScanIdentityLinkBusy(scan_uuid, project_id, check_type) from exc
-        _after_commit(session, scan_uuid)
-        return PairLock(scan_uuid, project_id, check_type, "deferred")
+        raise ScanIdentityLinkBusy(scan_uuid, project_id, check_type) from exc
     return PairLock(scan_uuid, project_id, check_type, "held")
 
 
@@ -746,7 +684,13 @@ def link_scan_findings(
         scan_id=str(scan_uuid),
         project_id=str(project_id),
         check_type=check_type,
-        **{k: v for k, v in result.as_log().items() if k != "status"},
+        # ``created`` is a LogRecord attribute: a stdlib-backed logger refuses
+        # it as an extra, so it goes out under another name.
+        **{
+            ("identities_created" if k == "created" else k): v
+            for k, v in result.as_log().items()
+            if k != "status"
+        },
     )
     return result
 
@@ -766,17 +710,13 @@ def scan_link_state(session: Session, scan_uuid: uuid.UUID) -> tuple[int, int]:
 __all__ = [
     "BATCH_SIZE",
     "BUSY_SQLSTATES",
-    "CUTOVER_WRITE_BAN",
     "LinkResult",
     "PairLock",
     "PortalIdentity",
     "ScanIdentityLinkBusy",
-    "acquire_cutover_lock",
     "acquire_pair_lock",
-    "cutover_lock_params",
     "identities_of",
     "identity_purl",
-    "is_cutover_write_refused",
     "link_after_commit",
     "link_scan_findings",
     "portal_identity",

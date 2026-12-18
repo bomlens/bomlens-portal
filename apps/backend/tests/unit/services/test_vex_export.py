@@ -46,6 +46,7 @@ from tests._helpers import (
     make_team,
     unique_suffix,
 )
+from tests._verdicts import give_verdict
 
 # ===========================================================================
 # Tier 1 — pure-unit (no DB). Status mapping + format catalogue.
@@ -198,12 +199,10 @@ async def _attach_finding(
         scan_id=scan_id,
         component_version_id=cv_id,
         vulnerability_id=vulnerability_id,
-        status=status,
-        analysis_state=status,
-        analysis_justification=justification,
     )
     session.add(vf)
     await session.commit()
+    await give_verdict(session, vf, status=status, analysis_justification=justification)
     await session.refresh(vf)
     return vf
 

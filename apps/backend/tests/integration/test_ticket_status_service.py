@@ -49,6 +49,7 @@ from tests._helpers import (
     make_user,
     unique_suffix,
 )
+from tests._verdicts import give_verdict
 
 pytestmark = pytest.mark.integration
 
@@ -132,12 +133,16 @@ async def _seed_finding(session: AsyncSession, *, ticket_url: str | None) -> _Fi
         scan_id=scan.id,
         component_version_id=version.id,
         vulnerability_id=vulnerability.id,
+    )
+    session.add(finding)
+    await session.commit()
+    await give_verdict(
+        session,
+        finding,
         status="new",
         ticket_url=ticket_url,
         ticket_key="PROJ-1" if ticket_url else None,
     )
-    session.add(finding)
-    await session.commit()
     await session.refresh(finding)
 
     actor = CurrentUser(
@@ -230,8 +235,8 @@ async def test_ticket_key_field_cannot_override_the_url_derived_key(
     fx = await _seed_finding(session, ticket_url="https://example.atlassian.net/browse/PROJ-1")
     finding = await session.get(VulnerabilityFinding, fx.finding_id)
     assert finding is not None
-    finding.ticket_key = "HR-4"
-    await session.commit()
+    # The ticket lives on the finding's identity row (stage 2b-17).
+    await give_verdict(session, finding, ticket_key="HR-4")
 
     await upsert_credential(
         session,

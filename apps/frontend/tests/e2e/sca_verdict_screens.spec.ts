@@ -12,9 +12,10 @@
  *        per pair state and the consistency box.
  *   A  - each of those passes the accessibility scan in both themes.
  *
- * The e2e stack does not cut pairs over (the cutover flag is off), so V1 and
- * V2 patch the stage 2b fields onto the real responses
- * (`tests/_harness/ScaVerdictHarness.ts`); V3 reads the real endpoint.
+ * No baseline scan judges the e2e seed's findings, so they have no lifecycle
+ * and no deadline: V1 and V2 patch the stage 2b fields onto the real
+ * responses (`tests/_harness/ScaVerdictHarness.ts`); V3 reads the real
+ * endpoint.
  * Selectors live in the harness.
  */
 import AxeBuilder from "@axe-core/playwright";

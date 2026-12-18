@@ -48,6 +48,7 @@ Ingress, 데이터베이스 마이그레이션 Job을 포함합니다. PostgreSQ
 | postgres | StatefulSet | 선택적 번들 (`postgres.bundled`). |
 | redis | Deployment | 선택적 번들 (`redis.bundled`). |
 | migrate | Job (pre-install / pre-upgrade 훅) | owner 역할로 `alembic upgrade head`. |
+| sca-verdict-check | Job (pre-upgrade 훅) | `migrate` 전에 `python -m scripts.sca_verdict_cutover --check`를 실행합니다. 0.30.1이 끝내지 않은 데이터베이스에서 0.31.0 이후로 올리는 일을 멈춥니다. [0.31.0으로 올릴 때](./upgrade.md#sca-verdict-contract)를 보십시오. |
 | ingress | Ingress | cert-manager TLS; API + SPA 라우팅. |
 | worker-security-check | Deployment | SARIF 업로드를 처리하고 백업과 복원을 실행합니다. [보안 검사 결과 업로드](../admin-guide/security-check-uploads.md)를 봅니다. |
 | security-checks | PersistentVolumeClaim | 업로드한 보안 검사 파일을 저장하며 backend와 `worker-security-check`가 함께 씁니다. |
@@ -429,7 +430,7 @@ helm upgrade trustedoss ./bomlens-portal/charts/trustedoss \
   -f values.prod.yaml
 ```
 
-pre-upgrade 마이그레이션 Job이 새 파드 롤아웃 전에 새 스키마를 적용합니다.
+pre-upgrade 마이그레이션 Job이 새 파드 롤아웃 전에 새 스키마를 적용합니다. 그 전에 pre-upgrade Job `<release>-trustedoss-sca-verdict-check`가 데이터베이스가 0.31.0의 마이그레이션 0117을 받을 수 있는지 확인하고, 0.30.1이 모든 프로젝트의 취약점 판정을 옮기거나 마감하지 않았으면 이유를 로그에 남기고 릴리스를 실패시킵니다([0.31.0으로 올릴 때](./upgrade.md#sca-verdict-contract)). 이 확인 Job은 마이그레이션 Job과 함께, 그리고 `helm upgrade`에서만 만들어집니다. `migrationJob.enabled=false`이거나, 이전 릴리스가 쓰던 데이터베이스를 가리켜 `helm install`을 하면(`postgres.bundled=false`) 실행되지 않고, 마이그레이션 자체의 사전 확인만 남습니다. 그 확인도 무엇이든 바꾸기 전에 거절하지만 오류는 `alembic upgrade head`를 실행한 쪽의 로그에 남으므로, 먼저 0.30.1에서 직접 `--check`를 실행하십시오.
 마이그레이션은 forward-only이므로 업그레이드 전에 데이터베이스를 백업하십시오.
 [백업 및 복원](../admin-guide/backup-and-restore.md)을 참고하십시오.
 
@@ -459,8 +460,6 @@ pre-upgrade 마이그레이션 Job이 새 파드 롤아웃 전에 새 스키마�
 | `ingress.host` | `""` | **필수.** 공개 호스트명. |
 | `env.corsAllowedOrigins` | `""` | **프로덕션 필수.** 허용 브라우저 오리진(와일드카드 금지). |
 | `env.securityFindingStates` | `true` | 보안 검사 결과 관리 기능인 `SECURITY_FINDING_STATES_ENABLED`입니다. `false`로 두면 업로드와 적용 범위만 씁니다. 운영 중인 설치에서 바꾸기 전에 [결과 관리 기능 켜기](../admin-guide/security-check-uploads.md#findings-workflow-first-boot)를 보십시오. |
-| `env.scaVerdictCutover` | `true` | 프로젝트마다 취약점 판정(SCA, 컨테이너)을 스캔 행에서 결과 층으로 15분마다 옮기는 beat인 `SCA_VERDICT_CUTOVER_ENABLED`입니다. 운영자가 `kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_verdict_cutover --dry-run --arm`으로 beat를 켜기 전에는(`fullnameOverride`를 설정했으면 배포 이름은 `<fullnameOverride>-backend`입니다) 아무것도 옮기지 않습니다. `env.securityFindingStates`가 켜져 있어야 합니다. [취약점 판정 옮기기](../admin-guide/security-check-uploads.md#sca-verdict-cutover)을 보십시오. |
-| `env.scaVerdictFinalizeAfterDays` | `30` | 전환이 같은 상태로 남겨 둔 프로젝트 게이트를 무장된 beat가 마감하기까지 기다리는 일수인 `SCA_VERDICT_FINALIZE_AFTER_DAYS`입니다. 마감하면 첫 해결과 기한 없이 판정만 옮깁니다. `0`이면 beat가 마감하지 않고, `python -m scripts.sca_verdict_cutover --finalize`는 그대로 쓸 수 있습니다. [옮기지 못한 검사 마감하기](../admin-guide/security-check-uploads.md#sca-verdict-finalize)를 보십시오. |
 | `env.secret.secretKey` | `""` | `SECRET_KEY`(≥32자). `existingSecret`이 없으면 필수. |
 | `env.secret.apiKeyHmacSecret` | `""` | `API_KEY_HMAC_SECRET`(≥32자), 저장된 API 키 비밀을 해시하는 전용 키. `existingSecret`이 없으면 필수이며, `secretKey`와 같은 값을 쓰면 안 됩니다. |
 | `env.secret.githubAppEncryptionKey` | `""` | `GITHUB_APP_ENCRYPTION_KEY`, 32바이트를 URL-safe base64로 인코딩한 값으로 저장된 자격증명을 암호화하는 키. `existingSecret`이 없으면 필수이며, `secretKey`와 같은 값을 쓰면 안 됩니다. |

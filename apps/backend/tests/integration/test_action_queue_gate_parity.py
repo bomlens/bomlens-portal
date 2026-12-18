@@ -42,6 +42,7 @@ from tests._helpers import (
     principal_for,
     unique_suffix,
 )
+from tests._verdicts import give_verdict
 
 pytestmark = pytest.mark.integration
 
@@ -112,15 +113,14 @@ async def _critical_finding(
     await session.commit()
     await session.refresh(vuln)
 
-    session.add(
-        VulnerabilityFinding(
-            scan_id=scan_id,
-            component_version_id=cv_id,
-            vulnerability_id=vuln.id,
-            status=status,
-        )
+    _finding = VulnerabilityFinding(
+        scan_id=scan_id,
+        component_version_id=cv_id,
+        vulnerability_id=vuln.id,
     )
+    session.add(_finding)
     await session.commit()
+    await give_verdict(session, _finding, status=status)
 
 
 async def _forbidden_component(
@@ -333,15 +333,14 @@ async def _kev_finding(
     await session.commit()
     await session.refresh(vuln)
 
-    session.add(
-        VulnerabilityFinding(
-            scan_id=scan_id,
-            component_version_id=cv_id,
-            vulnerability_id=vuln.id,
-            status=status,
-        )
+    _finding = VulnerabilityFinding(
+        scan_id=scan_id,
+        component_version_id=cv_id,
+        vulnerability_id=vuln.id,
     )
+    session.add(_finding)
     await session.commit()
+    await give_verdict(session, _finding, status=status)
 
 
 @pytest.mark.parametrize(

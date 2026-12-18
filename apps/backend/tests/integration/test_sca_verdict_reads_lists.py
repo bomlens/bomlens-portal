@@ -12,13 +12,12 @@ The sites and their modes (``services.sca_verdict.SITE_READ_MODES``):
   ``scan_pinned`` when a past scan is pinned with ``?scan_id=``, as the build
   gate reads that scan.
 
-The world and its two states are ``_sca_verdict_world``'s (captured Trivy
-output, rows linked to identity rows that disagree before the cutover; after
-it, axios and minimist resolved automatically, lodash 0 ``not_affected`` by a
-person, lodash 1 unlinked). Each site is checked before the cutover in both
-modes against the snapshot, after it in its own mode and the other, for a
-fixed statement count, and, where it serves an API, for the order of its
-refusals in both states.
+The world is ``_sca_verdict_world``'s (captured Trivy output, rows linked to
+identity rows: axios and minimist resolved automatically, lodash 0
+``not_affected`` by a person, lodash 1 unlinked). Each site is checked in its
+own mode and the other, for a fixed statement count, and, where it serves an
+API, for the order of its refusals. Since migration 0117 (stage 2b-17) there
+is no state before the cutover to compare with.
 """
 
 from __future__ import annotations
@@ -46,12 +45,10 @@ from tests._db_required import migrate_to_head
 from tests.integration._sca_verdict_world import (
     AXIOS,
     POST_OPEN,
-    PRE_OPEN,
     State,
     StatementCounter,
     World,
     after_cutover,
-    before_cutover,
     pin_mode,
 )
 
@@ -88,15 +85,8 @@ def _status_by_key(state: State, items: list[Any], id_attr: str = "finding_id") 
     return {by_id[getattr(item, id_attr)]: item.status for item in items}
 
 
-def _expected_statuses(state: State, *, cut_over: bool, mode: str) -> dict[Any, str]:
+def _expected_statuses(state: State, *, mode: str) -> dict[Any, str]:
     """What each row of the scan reads, counted from the decisions."""
-    if not cut_over:
-        expected = {key: "new" for key in state.rows}
-        expected[state.axios[0]] = "not_affected"
-        expected[state.axios[1]] = "suppressed"
-        expected[state.axios[2]] = "analyzing"
-        expected[state.lodash[0]] = "false_positive"
-        return expected
     expected = {key: "new" for key in state.rows}
     if mode == CURRENT:
         for key in state.axios + state.minimist:
@@ -115,17 +105,6 @@ async def _impact(session: AsyncSession, state: State, key: Any) -> dict[Any, st
         session, actor=state.world.actor, external_id=key[0]
     )
     return _status_by_key(state, result.items)
-
-
-@pytest.mark.parametrize("mode", [PINNED, CURRENT])
-async def test_inventory_status_is_the_snapshots_before_the_cutover(
-    world: World, session: AsyncSession, monkeypatch: pytest.MonkeyPatch, mode: str
-) -> None:
-    state = before_cutover(world)
-    pin_mode(monkeypatch, inventory_service, mode)
-    expected = _expected_statuses(state, cut_over=False, mode=mode)
-    for key in (state.axios[0], state.axios[1], state.lodash[0], state.lodash[4]):
-        assert await _impact(session, state, key) == {key: expected[key]}
 
 
 async def test_inventory_status_is_the_current_one_after_the_cutover(
@@ -162,33 +141,18 @@ async def _search(
     return statuses, facets, page.total
 
 
-@pytest.mark.parametrize("mode", [PINNED, CURRENT])
-async def test_search_is_the_snapshots_before_the_cutover(
-    world: World, session: AsyncSession, monkeypatch: pytest.MonkeyPatch, mode: str
-) -> None:
-    state = before_cutover(world)
-    pin_mode(monkeypatch, search_results_service, mode)
-    statuses, facets, total = await _search(session, state)
-    assert statuses == _expected_statuses(state, cut_over=False, mode=mode)
-    assert total == 34
-    assert facets == {"new": 30, "not_affected": 1, "suppressed": 1, "analyzing": 1,
-                      "false_positive": 1}
-    filtered, _, total = await _search(session, state, status=["suppressed"])
-    assert filtered == {state.axios[1]: "suppressed"} and total == 1
-
-
 async def test_search_shows_and_filters_the_current_status(
     world: World, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     state = after_cutover(world)
     statuses, facets, _ = await _search(session, state)
-    assert statuses == _expected_statuses(state, cut_over=True, mode=CURRENT)
+    assert statuses == _expected_statuses(state, mode=CURRENT)
     assert facets == {"fixed": 27, "new": 6, "not_affected": 1}
     fixed, _, total = await _search(session, state, status=["fixed"])
     assert set(fixed) == set(state.axios + state.minimist) and total == 27
     pin_mode(monkeypatch, search_results_service, PINNED)
     statuses, facets, _ = await _search(session, state)
-    assert statuses == _expected_statuses(state, cut_over=True, mode=PINNED)
+    assert statuses == _expected_statuses(state, mode=PINNED)
     assert facets == {"new": 33, "not_affected": 1}
 
 
@@ -198,21 +162,8 @@ async def test_search_shows_and_filters_the_current_status(
 
 
 async def _recommended(session: AsyncSession, state: State) -> set[str]:
-    recs = await remediation_service._npm_recommendations_for_scan(
-        session, scan_id=state.scan_id
-    )
+    recs = await remediation_service._npm_recommendations_for_scan(session, scan_id=state.scan_id)
     return set(recs)
-
-
-@pytest.mark.parametrize("mode", [PINNED, CURRENT])
-async def test_remediation_reads_the_snapshots_before_the_cutover(
-    world: World, session: AsyncSession, monkeypatch: pytest.MonkeyPatch, mode: str
-) -> None:
-    state = before_cutover(world)
-    pin_mode(monkeypatch, remediation_service, mode)
-    # lodash is never actionable: one advisory's fixed version (">=4.17.19")
-    # does not parse, and a component needs every open one to.
-    assert await _recommended(session, state) == {"axios", "minimist"}
 
 
 async def test_remediation_does_not_upgrade_what_the_default_branch_resolved(
@@ -241,29 +192,9 @@ async def _clusters(
     )
     assert result.scan_id == state.scan_id
     counts = {c["component_name"]: c["finding_count"] for c in result.clusters}
-    statuses = {
-        f["finding_id"]: f["status"] for c in result.clusters for f in c["findings"]
-    }
+    statuses = {f["finding_id"]: f["status"] for c in result.clusters for f in c["findings"]}
     by_id = {vid: key for key, vid in state.rows.items()}
     return result.total_findings, counts, {by_id[fid]: s for fid, s in statuses.items()}
-
-
-@pytest.mark.parametrize("pinned", [False, True])
-@pytest.mark.parametrize("mode", [PINNED, CURRENT])
-async def test_upgrade_clusters_are_the_snapshots_before_the_cutover(
-    world: World,
-    session: AsyncSession,
-    monkeypatch: pytest.MonkeyPatch,
-    mode: str,
-    pinned: bool,
-) -> None:
-    state = before_cutover(world)
-    pin_mode(monkeypatch, upgrade_cluster_service, mode)
-    total, counts, statuses = await _clusters(session, state, pinned=pinned)
-    assert total == PRE_OPEN
-    assert counts == {"axios": 24, "lodash": 6, "minimist": 2}
-    assert statuses[state.axios[1]] == "suppressed"
-    assert statuses[state.axios[2]] == "analyzing"
 
 
 async def test_upgrade_clusters_now_leave_out_what_the_default_branch_resolved(
@@ -316,20 +247,6 @@ async def _diff(session: AsyncSession, world: World, base: uuid.UUID, target: uu
 
 def _cves(entries: list[dict[str, Any]]) -> set[str]:
     return {entry["cve_id"] for entry in entries}
-
-
-@pytest.mark.parametrize("mode", [PINNED, CURRENT])
-async def test_diff_is_the_snapshots_before_the_cutover(
-    world: World, session: AsyncSession, monkeypatch: pytest.MonkeyPatch, mode: str
-) -> None:
-    v1, v2 = _release_pair(world, before_cutover)
-    pin_mode(monkeypatch, project_diff_service, mode)
-    diff = await _diff(session, world, v1.scan_id, v2)
-    vulns = diff["vulnerabilities"]
-    # axios's open findings resolved (0 not_affected and 1 suppressed are not
-    # open for the diff); the rescan carried lodash 0's false_positive onto v2.
-    assert _cves(vulns["resolved"]) == {k[0] for k in v1.axios[2:]}
-    assert vulns["introduced"] == []
 
 
 async def test_diff_does_not_see_the_automatic_resolution(
@@ -404,23 +321,19 @@ async def _count_each(
     return counts
 
 
-async def test_statement_counts_do_not_change_at_the_cutover(
+async def test_statement_counts_stay_fixed(
     world: World, session: AsyncSession, counter: tuple[StatementCounter, Any]
 ) -> None:
     count, engine = counter
-    v1, v2 = _release_pair(world, before_cutover)
-    before = await _count_each(session, v1, v2, count, engine)
-    other = World(world.s)
-    w1, w2 = _release_pair(other, after_cutover)
+    w1, w2 = _release_pair(world, after_cutover)
     after = await _count_each(session, w1, w2, count, engine)
-    assert before == after
     # The reads plus the project, scope and scan lookups around them; none
     # grows with the findings (the view is a subquery, not a statement).
-    assert before == {"inventory": 3, "search": 5, "remediation": 1, "clusters": 7, "diff": 1}
+    assert after == {"inventory": 3, "search": 5, "remediation": 1, "clusters": 7, "diff": 1}
 
 
 # ---------------------------------------------------------------------------
-# The APIs over these sites: refusals in the same order in both states
+# The APIs over these sites: refusals in order
 # ---------------------------------------------------------------------------
 
 
@@ -442,20 +355,22 @@ def _bearer(user: User) -> dict[str, str]:
     return {"Authorization": f"Bearer {create_access_token(subject=str(user.id))}"}
 
 
-@pytest.mark.parametrize("cut_over", [False, True])
 @pytest.mark.parametrize("who", ["member", "stranger"])
 @pytest.mark.parametrize("scan", ["latest", "pinned", "unknown"])
-async def test_upgrade_clusters_api_refuses_in_the_same_order_in_both_states(
-    world: World, client: AsyncClient, cut_over: bool, who: str, scan: str
+async def test_upgrade_clusters_api_refuses_in_order(
+    world: World, client: AsyncClient, who: str, scan: str
 ) -> None:
     """A missing project is 404 for anyone; a stranger is refused (403)
     before the pinned scan is looked at, so an unknown scan id tells a
-    stranger nothing; a member gets the snapshot's 404. The cutover changes
-    none of it, and there is no state answer (409) on this read."""
-    state = (after_cutover if cut_over else before_cutover)(world)
+    stranger nothing; a member gets the snapshot's 404. There is no state
+    answer (409) on this read."""
+    state = after_cutover(world)
     user = world.member if who == "member" else world.stranger
-    params = {"latest": {}, "pinned": {"scan_id": str(state.scan_id)},
-              "unknown": {"scan_id": str(uuid.uuid4())}}[scan]
+    params = {
+        "latest": {},
+        "pinned": {"scan_id": str(state.scan_id)},
+        "unknown": {"scan_id": str(uuid.uuid4())},
+    }[scan]
     url = f"/v1/projects/{world.project.id}/vulnerabilities/upgrade-clusters"
     response = await client.get(url, params=params, headers=_bearer(user))
     if who == "stranger":
@@ -464,12 +379,7 @@ async def test_upgrade_clusters_api_refuses_in_the_same_order_in_both_states(
         assert response.status_code == 404, response.text
     else:
         assert response.status_code == 200, response.text
-        expected = {
-            (False, "latest"): PRE_OPEN,
-            (False, "pinned"): PRE_OPEN,
-            (True, "latest"): POST_OPEN[CURRENT],
-            (True, "pinned"): POST_OPEN[PINNED],
-        }[(cut_over, scan)]
+        expected = {"latest": POST_OPEN[CURRENT], "pinned": POST_OPEN[PINNED]}[scan]
         assert response.json()["total_findings"] == expected
     if response.status_code != 200:
         assert response.headers["content-type"].startswith("application/problem+json")
@@ -481,16 +391,15 @@ async def test_upgrade_clusters_api_refuses_in_the_same_order_in_both_states(
     assert missing.status_code == 404
 
 
-@pytest.mark.parametrize("cut_over", [False, True])
 @pytest.mark.parametrize("who", ["member", "stranger"])
 @pytest.mark.parametrize("base", ["v1", "unknown"])
-async def test_diff_api_refuses_in_the_same_order_in_both_states(
-    world: World, client: AsyncClient, cut_over: bool, who: str, base: str
+async def test_diff_api_refuses_in_order(
+    world: World, client: AsyncClient, who: str, base: str
 ) -> None:
     """The diff validates both anchors first (404, the same for a stranger,
-    so a probe learns nothing), then membership (403). The cutover changes
-    neither, and the diff has no state answer (409)."""
-    v1, v2 = _release_pair(world, after_cutover if cut_over else before_cutover)
+    so a probe learns nothing), then membership (403). The diff has no state
+    answer (409)."""
+    v1, v2 = _release_pair(world, (after_cutover))
     user = world.member if who == "member" else world.stranger
     base_id = v1.scan_id if base == "v1" else uuid.uuid4()
     response = await client.get(
@@ -505,7 +414,7 @@ async def test_diff_api_refuses_in_the_same_order_in_both_states(
     else:
         assert response.status_code == 200, response.text
         resolved = {e["cve_id"] for e in response.json()["vulnerabilities"]["resolved"]}
-        expected = v1.axios if cut_over else v1.axios[2:]
+        expected = v1.axios
         assert resolved == {k[0] for k in expected}
     if response.status_code != 200:
         assert response.headers["content-type"].startswith("application/problem+json")

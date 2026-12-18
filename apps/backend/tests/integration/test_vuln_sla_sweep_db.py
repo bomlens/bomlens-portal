@@ -48,6 +48,7 @@ from models import (
 )
 from tasks.vuln_sla_sweep import _DETAIL_CODE, _TASK_NAME, _run_sweep, vuln_sla_sweep
 from tests._db_required import migrate_to_head
+from tests._verdicts import give_verdict_sync
 
 pytestmark = pytest.mark.integration
 
@@ -233,13 +234,12 @@ def _seed_finding(
         scan_id=scan_id,
         component_version_id=cv.id,
         vulnerability_id=vuln.id,
-        status=status,
-        analysis_state=status,
-        first_detected_at=first_detected_at,
-        due_on=due_on,
     )
     session.add(finding)
     session.commit()
+    give_verdict_sync(
+        session, finding, status=status, first_detected_at=first_detected_at, due_on=due_on
+    )
     return finding.id
 
 

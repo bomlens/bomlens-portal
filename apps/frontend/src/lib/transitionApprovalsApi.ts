@@ -14,18 +14,18 @@ import { api } from "@/lib/api";
 
 export type TransitionApprovalState = "pending" | "approved" | "rejected";
 
-/** Which subject a request names; exactly one of the four ids is set. */
-export type ApprovalSubjectKind =
-  | "sca_finding"
-  | "security_finding"
-  | "hold"
-  | "exception";
+/**
+ * Which subject a request names; exactly one of the three ids is set. A
+ * request on a vulnerability names the finding's identity row
+ * (`security_finding`) since 0.31.0.
+ */
+export type ApprovalSubjectKind = "security_finding" | "hold" | "exception";
 
 export interface TransitionApprovalOut {
   id: string;
   subject_kind: ApprovalSubjectKind;
-  /** The SCA finding. Null for the other kinds. */
-  finding_id: string | null;
+  /** A scan finding row; always null since 0.31.0 (see `security_finding_id`). */
+  finding_id: null;
   security_finding_id: string | null;
   hold_id: string | null;
   exception_id: string | null;
@@ -49,9 +49,8 @@ export interface TransitionApprovalOut {
   /** The check the subject belongs to (sca, container, sast, ...). */
   check_type?: string | null;
   /**
-   * The scan row the project's Vulnerabilities tab opens: the request's own
-   * for an SCA request asked before the verdict cutover, the identity row's
-   * row on the latest scan that saw it after.
+   * The scan row the project's Vulnerabilities tab opens: the identity row's
+   * row on the latest scan that saw it.
    */
   vulnerability_finding_id?: string | null;
   /** The advisory id of a package finding, the rule id of any other. */

@@ -3,21 +3,17 @@
 """Unit 2b-08a: the SCA API and the stage 2a writes of package findings write
 the verdict through the accessor.
 
-Every write path runs here against both pair states, through its service
-entry point (and, for the answers a route shapes, through HTTP), and every
-test reads the result back on its own connection, so a write that was not
-committed fails (hardening rule 6):
-
-* a pair not cut over writes the snapshot row as before, and the identity
-  row is untouched;
-* a cut-over pair writes the identity row only (the person's verdict always,
-  the lifecycle only on a tracked row that is not automatically resolved),
-  and the snapshot row is untouched.
+Every write path runs here through its service entry point (and, for the
+answers a route shapes, through HTTP), and every test reads the result back
+on its own connection, so a write that was not committed fails (hardening
+rule 6): a write changes the identity row only (the person's verdict always,
+the lifecycle only on a tracked row that is not automatically resolved).
+Since migration 0117 (stage 2b-17) the scan rows hold no verdict, so there is
+no second layer to write.
 
 The rows come from captured Trivy output persisted through the real persist
 path, which links them to their identity rows (``_sca_verdict_world``,
-hardening rule 3). The cutover is a timestamp on the pair's judgment state,
-as unit 2b-10a will set it.
+hardening rule 3).
 
 The rematch step of the lifecycle test re-persists the same scan through the
 same persist path, which is what ``tasks.vulnerability_rematch`` does after
@@ -31,7 +27,6 @@ import csv
 import io
 import json
 import threading
-import time
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, date, datetime
@@ -59,7 +54,7 @@ from services import sca_verdict, ticket_status_service, vulnerability_service
 from services import security_finding_write_service as writes
 from services.action_queue_service import _kev_sla
 from services.security_check_ingest_service import ADVISORY_LOCK_CLASS
-from services.security_check_project_errors import FindingOutsideWorkflow, FindingStatusChanged
+from services.security_check_project_errors import FindingStatusChanged
 from services.table_export_service import stream_vulnerabilities_csv
 from services.ticket_status_service import TicketChanged, TicketCheck, TicketProjectArchived
 from services.vulnerability_matching import persist_trivy_findings
@@ -82,9 +77,7 @@ from tests.integration._sca_verdict_world import (
     State,
     World,
     after_cutover,
-    before_cutover,
     keys_of,
-    pin_mode,
 )
 
 pytestmark = pytest.mark.integration
@@ -120,30 +113,28 @@ async def session(db_factory: async_sessionmaker[Any]) -> AsyncIterator[AsyncSes
 
 
 class Pair:
-    """One scan of the world's project, persisted and linked, optionally cut
-    over. ``tracked``, ``pr_only`` and ``auto`` are three axios findings
-    whose identity rows, on a cut-over pair, are tracked (``new``), outside
-    the workflow (a pull-request-only finding) and resolved automatically."""
+    """One scan of the world's project, persisted, linked and cut over.
+    ``tracked``, ``pr_only`` and ``auto`` are three axios findings whose
+    identity rows are tracked (``new``), outside the workflow (a
+    pull-request-only finding) and resolved automatically."""
 
-    def __init__(self, world: World, *, cut: bool) -> None:
+    def __init__(self, world: World) -> None:
         self.world = world
-        self.cut = cut
         self.scan_id = world.scan(ref="main")
         self.rows = world.persist(self.scan_id)
         self.identities = world.link(self.rows)
         axios = keys_of(self.rows, AXIOS)
         self.tracked, self.pr_only, self.auto = axios[0], axios[1], axios[2]
         self.resolved_at = datetime(2026, 12, 1, 9, tzinfo=UTC)
-        if cut:
-            world.cut_over()
-            world.set_finding(self.identities[self.tracked], status="new")
-            world.set_finding(self.identities[self.pr_only], status=None)
-            world.set_finding(
-                self.identities[self.auto],
-                status="fixed",
-                resolved_at=self.resolved_at,
-                resolution_context="general",
-            )
+        world.cut_over()
+        world.set_finding(self.identities[self.tracked], status="new")
+        world.set_finding(self.identities[self.pr_only], status=None)
+        world.set_finding(
+            self.identities[self.auto],
+            status="fixed",
+            resolved_at=self.resolved_at,
+            resolution_context="general",
+        )
 
     def vid(self, key: Any) -> uuid.UUID:
         return self.rows[key]
@@ -160,8 +151,8 @@ class Pair:
         return self.world.s.execute(select(F).where(F.id == self.fid(key))).scalar_one()
 
     def layer_row(self, key: Any) -> Any:
-        """The row the verdict lives on in this state."""
-        return self.identity(key) if self.cut else self.snapshot(key)
+        """The row the verdict lives on: the identity row (stage 2b-17)."""
+        return self.identity(key)
 
     def audit(self, key: Any) -> list[AuditLog]:
         """Explicit audit rows of the accessor for ``key``, on both layers."""
@@ -202,12 +193,10 @@ def _archive(world: World) -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("cut", [False, True])
 async def test_a_status_change_writes_the_layer_the_pair_names(
-    world: World, session: AsyncSession, cut: bool
+    world: World, session: AsyncSession
 ) -> None:
-    pair = Pair(world, cut=cut)
-    snapshot_before = pair.snapshot(pair.tracked).status
+    pair = Pair(world)
     payload = await update_vulnerability_status(
         session,
         finding_id=pair.vid(pair.tracked),
@@ -220,18 +209,12 @@ async def test_a_status_change_writes_the_layer_the_pair_names(
     assert payload["status_history"][-1]["new_status"] == "analyzing"
 
     # Read back on another connection: committed.
-    snapshot, identity = pair.snapshot(pair.tracked), pair.identity(pair.tracked)
-    if cut:
-        assert (identity.verdict_status, identity.status) == ("analyzing", "analyzing")
-        assert identity.analysis_justification == REASON
-        assert identity.analyst_user_id == world.member.id
-        assert snapshot.status == snapshot_before == "new"
-    else:
-        assert (snapshot.status, snapshot.analysis_state) == ("analyzing", "analyzing")
-        assert snapshot.analyst_user_id == world.member.id
-        assert (identity.verdict_status, identity.status) == (None, None)
+    identity = pair.identity(pair.tracked)
+    assert (identity.verdict_status, identity.status) == ("analyzing", "analyzing")
+    assert identity.analysis_justification == REASON
+    assert identity.analyst_user_id == world.member.id
     [audit] = pair.audit(pair.tracked)
-    assert audit.target_table == ("security_findings" if cut else "vulnerability_findings")
+    assert audit.target_table == "security_findings"
     assert audit.actor_user_id == world.member.id
 
 
@@ -240,7 +223,7 @@ async def test_a_pull_request_only_and_an_automatically_resolved_row_take_a_verd
 ) -> None:
     """D2b-23 through the SCA API: neither row is refused, the automatically
     resolved one keeps its lifecycle and resolution time."""
-    pair = Pair(world, cut=True)
+    pair = Pair(world)
     for key in (pair.pr_only, pair.auto):
         payload = await update_vulnerability_status(
             session, finding_id=pair.vid(key), actor=world.actor, target_status="analyzing"
@@ -269,7 +252,7 @@ async def test_the_matrix_is_read_from_the_persons_verdict_not_the_lifecycle(
 ) -> None:
     """``suppressed`` is reachable from ``new`` and not from ``fixed``: the
     automatically resolved row nobody decided on takes it."""
-    pair = Pair(world, cut=True)
+    pair = Pair(world)
     payload = await update_vulnerability_status(
         session, finding_id=pair.vid(pair.auto), actor=_admin(world), target_status="suppressed"
     )
@@ -278,18 +261,17 @@ async def test_the_matrix_is_read_from_the_persons_verdict_not_the_lifecycle(
     assert (auto.verdict_status, auto.status) == ("suppressed", "fixed")
 
 
-@pytest.mark.parametrize("cut", [False, True])
 async def test_if_match_is_the_token_of_the_row_holding_the_verdict(
-    world: World, session: AsyncSession, cut: bool
+    world: World, session: AsyncSession
 ) -> None:
     """The snapshot row's ``updated_at``, or the identity row's
     ``verdict_changed_at`` (unit 2b-10e, ``test_sca_verdict_token``)."""
-    pair = Pair(world, cut=cut)
+    pair = Pair(world)
     vid = pair.vid(pair.tracked)
 
     def token() -> Any:
         row = pair.layer_row(pair.tracked)
-        return row.verdict_changed_at if cut else row.updated_at
+        return row.verdict_changed_at
 
     detail = await get_vulnerability_detail(session, finding_id=vid, actor=world.actor)
     assert detail["updated_at"] == token()
@@ -319,18 +301,16 @@ async def test_if_match_is_the_token_of_the_row_holding_the_verdict(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("cut", [False, True])
 @pytest.mark.parametrize("write", ["status", "assignment", "bulk", "ticket"])
 async def test_an_archived_project_refuses_once_the_pair_is_cut_over(
     world: World,
     session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
-    cut: bool,
     write: str,
 ) -> None:
     """The stage 2a rule on a cut-over pair; a pair not cut over keeps the SCA
     API's behaviour, which never refused an archived project."""
-    pair = Pair(world, cut=cut)
+    pair = Pair(world)
     vid = pair.vid(pair.tracked)
     await update_finding_assignment(
         session, finding_id=vid, actor=world.actor, changes={"ticket_url": TICKET_URL}
@@ -360,26 +340,15 @@ async def test_an_archived_project_refuses_once_the_pair_is_cut_over(
             session, finding_id=vid, actor=world.actor
         )
 
-    if cut:
-        refusal = TicketProjectArchived if write == "ticket" else VulnerabilityProjectArchived
-        with pytest.raises(refusal):
-            await attempt()
-        after = pair.layer_row(pair.tracked)
-        assert (after.status, after.ticket_key, after.ticket_status) == (
-            before.status,
-            before.ticket_key,
-            before.ticket_status,
-        )
-    else:
+    refusal = TicketProjectArchived if write == "ticket" else VulnerabilityProjectArchived
+    with pytest.raises(refusal):
         await attempt()
-        after = pair.layer_row(pair.tracked)
-        changed = {
-            "status": after.status == "analyzing",
-            "bulk": after.status == "analyzing",
-            "assignment": after.ticket_key == "SEC-9",
-            "ticket": after.ticket_status == "Done",
-        }
-        assert changed[write]
+    after = pair.layer_row(pair.tracked)
+    assert (after.status, after.ticket_key, after.ticket_status) == (
+        before.status,
+        before.ticket_key,
+        before.ticket_status,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -387,16 +356,12 @@ async def test_an_archived_project_refuses_once_the_pair_is_cut_over(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("cut", [False, True])
 async def test_an_assignment_writes_the_layer_the_pair_names(
-    world: World, session: AsyncSession, cut: bool
+    world: World, session: AsyncSession
 ) -> None:
-    pair = Pair(world, cut=cut)
+    pair = Pair(world)
     vid = pair.vid(pair.tracked)
-    if cut:
-        world.set_finding(pair.fid(pair.tracked), ticket_status="Open", ticket_resolved=False)
-    else:
-        world.set_snapshot(vid, ticket_status="Open", ticket_resolved=False)
+    world.set_finding(pair.fid(pair.tracked), ticket_status="Open", ticket_resolved=False)
     due = date(2027, 1, 15)
     payload = await update_finding_assignment(
         session,
@@ -411,26 +376,14 @@ async def test_an_assignment_writes_the_layer_the_pair_names(
     )
     assert (payload["assignee_user_id"], payload["due_on"]) == (world.member.id, due)
     assert payload["ticket_url"] == TICKET_URL
-    snapshot, identity = pair.snapshot(pair.tracked), pair.identity(pair.tracked)
-    if cut:
-        assert (identity.assignee_user_id, identity.committed_due_on) == (world.member.id, due)
-        assert (identity.ticket_url, identity.ticket_key) == (TICKET_URL, "SEC-1")
-        # A new ticket clears the check of the old one (the stage 2a rule).
-        assert (identity.ticket_status, identity.ticket_resolved) == (None, None)
-        assert (snapshot.assignee_user_id, snapshot.due_on, snapshot.ticket_url) == (
-            None,
-            None,
-            None,
-        )
-    else:
-        assert (snapshot.assignee_user_id, snapshot.due_on) == (world.member.id, due)
-        assert (snapshot.ticket_url, snapshot.ticket_key) == (TICKET_URL, "SEC-1")
-        # As before 2b-08a: the SCA assignment leaves the ticket check alone.
-        assert snapshot.ticket_status == "Open"
-        assert (identity.assignee_user_id, identity.ticket_url) == (None, None)
+    identity = pair.identity(pair.tracked)
+    assert (identity.assignee_user_id, identity.committed_due_on) == (world.member.id, due)
+    assert (identity.ticket_url, identity.ticket_key) == (TICKET_URL, "SEC-1")
+    # A new ticket clears the check of the old one (the stage 2a rule).
+    assert (identity.ticket_status, identity.ticket_resolved) == (None, None)
     rows = _ownership_audit(world, pair, "assignment")
     assert len(rows) == 1
-    assert rows[0].target_table == ("security_findings" if cut else "vulnerability_findings")
+    assert rows[0].target_table == "security_findings"
 
 
 def _ownership_audit(world: World, pair: Pair, reason: str) -> list[AuditLog]:
@@ -439,9 +392,7 @@ def _ownership_audit(world: World, pair: Pair, reason: str) -> list[AuditLog]:
         world.s.execute(
             select(AuditLog)
             .where(
-                AuditLog.target_id.in_(
-                    [str(pair.vid(pair.tracked)), str(pair.fid(pair.tracked))]
-                ),
+                AuditLog.target_id.in_([str(pair.vid(pair.tracked)), str(pair.fid(pair.tracked))]),
                 AuditLog.diff["ownership"].astext == reason,
             )
             .order_by(AuditLog.created_at)
@@ -464,11 +415,10 @@ def _fake_tracker(
     return asked
 
 
-@pytest.mark.parametrize("cut", [False, True])
 async def test_a_ticket_check_is_recorded_on_the_layer_the_pair_names(
-    world: World, session: AsyncSession, monkeypatch: pytest.MonkeyPatch, cut: bool
+    world: World, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    pair = Pair(world, cut=cut)
+    pair = Pair(world)
     vid = pair.vid(pair.tracked)
     await update_finding_assignment(
         session, finding_id=vid, actor=world.actor, changes={"ticket_url": TICKET_URL}
@@ -486,8 +436,6 @@ async def test_a_ticket_check_is_recorded_on_the_layer_the_pair_names(
     row = pair.layer_row(pair.tracked)
     assert (row.ticket_status, row.ticket_resolved) == ("Done", True)
     assert row.ticket_checked_at == result.ticket_checked_at
-    other = pair.snapshot(pair.tracked) if cut else pair.identity(pair.tracked)
-    assert other.ticket_status is None
     assert len(_ownership_audit(world, pair, "ticket_check")) == 1
 
     # A failed check is an answer; the known status stays.
@@ -502,11 +450,10 @@ async def test_a_ticket_check_is_recorded_on_the_layer_the_pair_names(
     assert pair.layer_row(pair.tracked).ticket_status == "Done"
 
 
-@pytest.mark.parametrize("cut", [False, True])
 async def test_a_ticket_changed_during_the_check_is_not_recorded(
-    world: World, session: AsyncSession, monkeypatch: pytest.MonkeyPatch, cut: bool
+    world: World, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    pair = Pair(world, cut=cut)
+    pair = Pair(world)
     vid = pair.vid(pair.tracked)
     await update_finding_assignment(
         session, finding_id=vid, actor=world.actor, changes={"ticket_url": TICKET_URL}
@@ -514,10 +461,7 @@ async def test_a_ticket_changed_during_the_check_is_not_recorded(
     other_ticket = "https://tracker.example.com/browse/SEC-2"
 
     def someone_changes_the_ticket() -> None:
-        if cut:
-            world.set_finding(pair.fid(pair.tracked), ticket_url=other_ticket)
-        else:
-            world.set_snapshot(vid, ticket_url=other_ticket)
+        world.set_finding(pair.fid(pair.tracked), ticket_url=other_ticket)
 
     _fake_tracker(monkeypatch, TicketCheck("Done", True, None), before=someone_changes_the_ticket)
     with pytest.raises(TicketChanged):
@@ -532,11 +476,10 @@ async def test_a_ticket_changed_during_the_check_is_not_recorded(
     )
 
 
-@pytest.mark.parametrize("cut", [False, True])
 async def test_a_ticket_url_with_a_credential_is_never_stored_or_echoed(
-    world: World, session: AsyncSession, cut: bool
+    world: World, session: AsyncSession
 ) -> None:
-    pair = Pair(world, cut=cut)
+    pair = Pair(world)
     vid = pair.vid(pair.tracked)
     with pytest.raises(VulnerabilityAssignmentInvalid) as refused:
         await update_finding_assignment(
@@ -547,10 +490,7 @@ async def test_a_ticket_url_with_a_credential_is_never_stored_or_echoed(
     assert pair.layer_row(pair.tracked).ticket_url is None
 
     # A row written before the input check (or by a path that skips it).
-    if cut:
-        world.set_finding(pair.fid(pair.tracked), ticket_url=CREDENTIAL_URL)
-    else:
-        world.set_snapshot(vid, ticket_url=CREDENTIAL_URL)
+    world.set_finding(pair.fid(pair.tracked), ticket_url=CREDENTIAL_URL)
     detail = await get_vulnerability_detail(session, finding_id=vid, actor=world.actor)
     items, _total, _dist = await list_project_vulnerabilities(
         session, project_id=world.project.id, actor=world.actor, limit=500
@@ -575,17 +515,13 @@ async def test_a_ticket_url_with_a_credential_is_never_stored_or_echoed(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("cut", [False, True])
 async def test_a_bulk_transition_writes_the_layer_the_pair_names(
-    world: World, session: AsyncSession, cut: bool
+    world: World, session: AsyncSession
 ) -> None:
-    pair = Pair(world, cut=cut)
+    pair = Pair(world)
     lodash = keys_of(pair.rows, LODASH)
     done = lodash[0]
-    if cut:
-        world.set_finding(pair.fid(done), verdict_status="analyzing")
-    else:
-        world.set_snapshot(pair.vid(done), status="analyzing")
+    world.set_finding(pair.fid(done), verdict_status="analyzing")
     foreign = uuid.uuid4()
     ids = [pair.vid(pair.tracked), pair.vid(done), foreign, pair.vid(lodash[1])]
     _project, results = await bulk_transition_status(
@@ -602,13 +538,7 @@ async def test_a_bulk_transition_writes_the_layer_the_pair_names(
     assert by_id[foreign] == (False, 404, "not_found")
     assert by_id[pair.vid(pair.tracked)] == (True, 200, None)
     for key in (pair.tracked, lodash[1]):
-        snapshot, identity = pair.snapshot(key), pair.identity(key)
-        if cut:
-            assert identity.verdict_status == "analyzing"
-            assert snapshot.status == "new"
-        else:
-            assert snapshot.status == "analyzing"
-            assert identity.verdict_status is None
+        assert pair.identity(key).verdict_status == "analyzing"
     assert len(pair.audit(pair.tracked)) == 1
 
 
@@ -616,31 +546,24 @@ async def test_a_bulk_on_a_cut_over_pair_answers_the_grade_before_the_state(
     world: World, session: AsyncSession
 ) -> None:
     """The stage 2a order per row: a developer asking for ``suppressed`` is
-    403 even on a row already there; a pair not cut over keeps the SCA
-    order (already at the target first)."""
-    for cut in (False, True):
-        pair = Pair(World(world.s), cut=cut)
-        actor = pair.world.actor
-        if cut:
-            pair.world.set_finding(pair.fid(pair.tracked), verdict_status="suppressed")
-        else:
-            pair.world.set_snapshot(pair.vid(pair.tracked), status="suppressed")
-        _project, [result] = await bulk_transition_status(
-            session,
-            project_id=pair.world.project.id,
-            actor=actor,
-            finding_ids=[pair.vid(pair.tracked)],
-            target_status="suppressed",
-        )
-        expected = (False, 403, "forbidden") if cut else (True, 200, "already_at_target")
-        assert (result.success, result.status_code, result.error) == expected
+    403 even on a row already there."""
+    pair = Pair(world)
+    pair.world.set_finding(pair.fid(pair.tracked), verdict_status="suppressed")
+    _project, [result] = await bulk_transition_status(
+        session,
+        project_id=pair.world.project.id,
+        actor=pair.world.actor,
+        finding_ids=[pair.vid(pair.tracked)],
+        target_status="suppressed",
+    )
+    assert (result.success, result.status_code, result.error) == (False, 403, "forbidden")
 
 
 async def test_a_bulk_spanning_scans_writes_one_verdict_per_identity(
     world: World, session: AsyncSession
 ) -> None:
     """Two scans' rows of one finding are one verdict on a cut-over pair."""
-    pair = Pair(world, cut=True)
+    pair = Pair(world)
     second = world.scan(ref="feature/x")
     rows2 = world.persist(second)
     world.link(rows2)
@@ -709,20 +632,15 @@ def _hold_lock(world: World) -> tuple[Any, Any]:
     return conn, tx
 
 
-@pytest.mark.parametrize("cut", [False, True])
 @pytest.mark.parametrize("write", ["status", "assignment", "bulk", "ticket"])
 async def test_a_held_judgment_lock_answers_503_with_retry_after(
     world: World,
     client: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
-    cut: bool,
     write: str,
 ) -> None:
-    pair = Pair(world, cut=cut)
-    if cut:
-        world.set_finding(pair.fid(pair.tracked), ticket_url=TICKET_URL)
-    else:
-        world.set_snapshot(pair.vid(pair.tracked), ticket_url=TICKET_URL)
+    pair = Pair(world)
+    world.set_finding(pair.fid(pair.tracked), ticket_url=TICKET_URL)
     _fake_tracker(monkeypatch, TicketCheck("Done", True, None))
     monkeypatch.setattr(sca_verdict, "security_finding_api_lock_timeout_seconds", lambda: 1)
     before = pair.layer_row(pair.tracked)
@@ -751,13 +669,12 @@ class _Deadlock(Exception):
     sqlstate = "40P01"
 
 
-@pytest.mark.parametrize("cut", [False, True])
 async def test_a_deadlock_answers_503_too(
-    world: World, client: AsyncClient, monkeypatch: pytest.MonkeyPatch, cut: bool
+    world: World, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from services import security_check_ingest_service
 
-    pair = Pair(world, cut=cut)
+    pair = Pair(world)
 
     async def deadlocked(*_args: Any, **_kwargs: Any) -> None:
         raise DBAPIError("SELECT pg_advisory_xact_lock(...)", {}, _Deadlock())
@@ -771,13 +688,12 @@ async def test_a_deadlock_answers_503_too(
     assert pair.layer_row(pair.tracked).status == "new"
 
 
-@pytest.mark.parametrize("cut", [False, True])
 async def test_a_row_changed_under_the_lock_answers_a_fixed_problem(
-    world: World, client: AsyncClient, monkeypatch: pytest.MonkeyPatch, cut: bool
+    world: World, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The accessor's ``RuntimeError`` names internal state; the route says
     nothing was changed, and nothing was."""
-    pair = Pair(world, cut=cut)
+    pair = Pair(world)
     internal = "a locked finding changed under the judgment lock (internal-detail-7f3a)"
 
     async def broken(*_args: Any, **_kwargs: Any) -> Any:
@@ -793,22 +709,16 @@ async def test_a_row_changed_under_the_lock_answers_a_fixed_problem(
     assert pair.layer_row(pair.tracked).status == "new"
 
 
-@pytest.mark.parametrize("cut", [False, True])
 async def test_an_unlinked_row_of_a_cut_over_pair_answers_503(
-    world: World, client: AsyncClient, cut: bool
+    world: World, client: AsyncClient
 ) -> None:
-    pair = Pair(world, cut=cut)
+    pair = Pair(world)
     world.set_snapshot(pair.vid(pair.tracked), security_finding_id=None)
     method, url, body = _request(pair, "status")
     response = await client.request(method, url, json=body, headers=_auth(world.member))
-    if cut:
-        assert response.status_code == 503, response.text
-        assert response.headers["Retry-After"] == "5"
-        assert pair.identity(pair.tracked).verdict_status is None
-    else:
-        # A pair not cut over writes the snapshot row; the link plays no part.
-        assert response.status_code == 200, response.text
-    assert pair.snapshot(pair.tracked).status == ("new" if cut else "analyzing")
+    assert response.status_code == 503, response.text
+    assert response.headers["Retry-After"] == "5"
+    assert pair.identity(pair.tracked).verdict_status is None
 
 
 async def test_the_write_routes_draw_on_the_findings_layer_budget(
@@ -818,7 +728,7 @@ async def test_the_write_routes_draw_on_the_findings_layer_budget(
     budget of the findings layer's writes."""
     from core.ratelimit import limiter
 
-    pair = Pair(world, cut=False)
+    pair = Pair(world)
     monkeypatch.setenv("SECURITY_FINDING_MUTATION_RATE_LIMIT", "2/minute")
     monkeypatch.setattr(limiter, "enabled", True)
     limiter.reset()
@@ -836,14 +746,11 @@ async def test_the_write_routes_draw_on_the_findings_layer_budget(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("cut", [False, True])
-async def test_transition_rescan_rematch_transition(
-    world: World, session: AsyncSession, cut: bool
-) -> None:
+async def test_transition_rescan_rematch_transition(world: World, session: AsyncSession) -> None:
     """The sequence a finding lives through. Before the cutover each scan's
     row carries the verdict (the rescan inherits it); after it there is one
     verdict per identity, which every scan's row reads."""
-    pair = Pair(world, cut=cut)
+    pair = Pair(world)
     key = pair.tracked
     await update_vulnerability_status(
         session, finding_id=pair.vid(key), actor=world.actor, target_status="analyzing"
@@ -865,26 +772,21 @@ async def test_transition_rescan_rematch_transition(
     first = await get_vulnerability_detail(session, finding_id=pair.vid(key), actor=world.actor)
     second = await get_vulnerability_detail(session, finding_id=rows2[key], actor=world.actor)
     assert second["status"] == "exploitable"
-    # One verdict per identity after the cutover; one per scan row before.
-    assert first["status"] == ("exploitable" if cut else "analyzing")
+    # One verdict per identity: the scan rows hold none of their own.
+    assert first["status"] == "exploitable"
     history = [h["new_status"] for h in second["status_history"]]
     assert history[-1] == "exploitable"
-    if cut:
-        assert history == ["new", "analyzing", "exploitable"]
-        assert world.s.execute(
-            select(VF.status).where(VF.id.in_([pair.vid(key), rows2[key]]))
-        ).scalars().all() == ["new", "new"]
+    assert history == ["new", "analyzing", "exploitable"]
 
 
-@pytest.mark.parametrize("cut", [False, True])
 async def test_a_write_waits_for_a_scan_save_of_the_same_pair(
-    world: World, db_factory: async_sessionmaker[Any], cut: bool
+    world: World, db_factory: async_sessionmaker[Any]
 ) -> None:
     """A rematch of the scan saves while people triage its findings. The
     save holds the pair's judgment lock from the start of its reconcile; the
     writes wait for it, none fails, and the verdicts land on the layer the
     pair names."""
-    pair = Pair(world, cut=cut)
+    pair = Pair(world)
     keys = keys_of(pair.rows, LODASH)[:4]
     bind = world.s.get_bind()
     errors: list[BaseException] = []
@@ -911,7 +813,7 @@ async def test_a_write_waits_for_a_scan_save_of_the_same_pair(
     assert [r for r in results if isinstance(r, BaseException)] == []
     for key in keys:
         row = pair.layer_row(key)
-        assert (row.verdict_status if cut else row.status) == "analyzing"
+        assert row.verdict_status == "analyzing"
     # The save linked every row of the scan.
     world.s.expire_all()
     unlinked = world.s.execute(
@@ -922,40 +824,6 @@ async def test_a_write_waits_for_a_scan_save_of_the_same_pair(
     assert unlinked == 0
 
 
-async def test_a_write_queued_behind_a_save_reads_the_state_after_it(
-    world: World, session: AsyncSession
-) -> None:
-    """A write that waits while the pair is cut over under the lock writes
-    the identity row (the cutover state is read after the lock)."""
-    pair = Pair(world, cut=False)
-    world.set_finding(pair.fid(pair.tracked), status="new")
-    conn, tx = _hold_lock(world)
-    conn.execute(
-        sa.text(
-            "INSERT INTO security_check_judgment_states (project_id, check_type, "
-            "sca_verdict_cutover_at) VALUES (:p, 'sca', now()) "
-            "ON CONFLICT (project_id, check_type) DO UPDATE SET sca_verdict_cutover_at = now()"
-        ),
-        {"p": world.project.id},
-    )
-    timer = threading.Timer(0.5, tx.commit)
-    started = time.monotonic()
-    timer.start()
-    try:
-        await update_vulnerability_status(
-            session,
-            finding_id=pair.vid(pair.tracked),
-            actor=world.actor,
-            target_status="analyzing",
-        )
-    finally:
-        timer.join()
-        conn.close()
-    assert time.monotonic() - started >= 0.4
-    assert pair.identity(pair.tracked).verdict_status == "analyzing"
-    assert pair.snapshot(pair.tracked).status == "new"
-
-
 # ---------------------------------------------------------------------------
 # The grade on a cut-over pair comes before the state
 # ---------------------------------------------------------------------------
@@ -964,7 +832,7 @@ async def test_a_write_queued_behind_a_save_reads_the_state_after_it(
 async def test_suppressing_on_a_cut_over_pair_needs_a_team_admin(
     world: World, session: AsyncSession
 ) -> None:
-    pair = Pair(world, cut=True)
+    pair = Pair(world)
     with pytest.raises(VulnerabilityForbidden):
         await update_vulnerability_status(
             session,
@@ -1018,24 +886,6 @@ async def test_the_list_reads_the_lifecycle_and_a_pinned_scan_the_persons_verdic
     assert total == len(state.axios) + len(state.minimist) == len(fixed)
 
 
-@pytest.mark.parametrize("mode", ["scan_pinned", "current"])
-async def test_before_the_cutover_the_list_reads_the_snapshot_in_both_modes(
-    world: World, session: AsyncSession, monkeypatch: pytest.MonkeyPatch, mode: str
-) -> None:
-    state = before_cutover(world)
-    pin_mode(monkeypatch, vulnerability_service, mode)
-    items, _t, _d = await list_project_vulnerabilities(
-        session, project_id=world.project.id, actor=world.actor, limit=500
-    )
-    statuses = _statuses(state, items)
-    expected = {key: "new" for key in state.rows}
-    expected[state.axios[0]] = "not_affected"
-    expected[state.axios[1]] = "suppressed"
-    expected[state.axios[2]] = "analyzing"
-    expected[state.lodash[0]] = "false_positive"
-    assert statuses == expected
-
-
 async def test_the_csv_of_a_pinned_scan_reads_the_persons_verdict(
     world: World, session: AsyncSession
 ) -> None:
@@ -1062,22 +912,19 @@ async def test_the_csv_of_a_pinned_scan_reads_the_persons_verdict(
     assert (now[axios_cve], then[axios_cve]) == ("fixed", "new")
 
 
-@pytest.mark.parametrize("cut", [False, True])
 async def test_the_kev_due_filter_opens_the_rows_the_queue_counts(
-    world: World, session: AsyncSession, cut: bool
+    world: World, session: AsyncSession
 ) -> None:
-    state = after_cutover(world) if cut else before_cutover(world)
+    state = after_cutover(world)
     _items, total, _dist = await list_project_vulnerabilities(
         session, project_id=world.project.id, actor=world.actor, limit=500, kev_due=True
     )
-    counts = await _kev_sla(
-        session, scan_ids=[state.scan_id], today=datetime.now(tz=UTC).date()
-    )
+    counts = await _kev_sla(session, scan_ids=[state.scan_id], today=datetime.now(tz=UTC).date())
     assert total == counts.overdue + counts.due_soon
     # Before: axios 4 and lodash 3 (lodash 0 is a person's false_positive).
     # After: lodash 3 only (axios resolved on the default branch, lodash 0 a
     # person's not_affected).
-    assert total == (1 if cut else 2)
+    assert total == 1
 
 
 # ---------------------------------------------------------------------------
@@ -1103,20 +950,11 @@ def _uploads_are_the_baseline(world: World) -> None:
 class UploadPair(Pair):
     """A pair whose three identity rows a SARIF upload has seen too."""
 
-    def __init__(self, world: World, *, cut: bool) -> None:
-        super().__init__(world, cut=cut)
+    def __init__(self, world: World) -> None:
+        super().__init__(world)
         _uploads_are_the_baseline(world)
         for key in (self.tracked, self.pr_only, self.auto):
             world.set_finding(self.fid(key), observed_by=["sarif", "portal"])
-        if not cut:
-            world.set_finding(self.fid(self.tracked), status="new")
-            world.set_finding(self.fid(self.pr_only), status=None)
-            world.set_finding(
-                self.fid(self.auto),
-                status="fixed",
-                resolved_at=self.resolved_at,
-                resolution_context="general",
-            )
 
 
 @pytest.fixture
@@ -1143,47 +981,33 @@ async def _transition(
     )
 
 
-@pytest.mark.parametrize("cut", [False, True])
 async def test_the_2a_transition_of_a_package_finding(
-    world: World, session: AsyncSession, states_enabled: None, cut: bool
+    world: World, session: AsyncSession, states_enabled: None
 ) -> None:
-    pair = UploadPair(world, cut=cut)
+    pair = UploadPair(world)
     await _transition(session, world, pair.fid(pair.tracked), "analyzing", expected="new")
     tracked = pair.identity(pair.tracked)
-    if cut:
-        assert (tracked.verdict_status, tracked.status) == ("analyzing", "analyzing")
-        [audit] = pair.audit(pair.tracked)
-        assert audit.target_table == "security_findings"
-    else:
-        # As before 2b-08a: the lifecycle only, no person's verdict.
-        assert (tracked.verdict_status, tracked.status) == (None, "analyzing")
-        assert pair.audit(pair.tracked) == []
-    assert pair.snapshot(pair.tracked).status == "new"
+    assert (tracked.verdict_status, tracked.status) == ("analyzing", "analyzing")
+    [audit] = pair.audit(pair.tracked)
+    assert audit.target_table == "security_findings"
 
-    if cut:
-        # A pull-request-only finding takes a verdict; checked from ``new``.
-        await _transition(session, world, pair.fid(pair.pr_only), "analyzing", expected="new")
-        pr_only = pair.identity(pair.pr_only)
-        assert (pr_only.verdict_status, pr_only.status) == ("analyzing", None)
-        # So does an automatically resolved one; its resolution stays.
-        await _transition(session, world, pair.fid(pair.auto), "analyzing", expected="new")
-        auto = pair.identity(pair.auto)
-        assert (auto.verdict_status, auto.status, auto.resolved_at) == (
-            "analyzing",
-            "fixed",
-            pair.resolved_at,
-        )
-    else:
-        with pytest.raises(FindingOutsideWorkflow):
-            await _transition(session, world, pair.fid(pair.pr_only), "analyzing")
-        await session.rollback()
-        assert pair.identity(pair.pr_only).status is None
+    await _transition(session, world, pair.fid(pair.pr_only), "analyzing", expected="new")
+    pr_only = pair.identity(pair.pr_only)
+    assert (pr_only.verdict_status, pr_only.status) == ("analyzing", None)
+    # So does an automatically resolved one; its resolution stays.
+    await _transition(session, world, pair.fid(pair.auto), "analyzing", expected="new")
+    auto = pair.identity(pair.auto)
+    assert (auto.verdict_status, auto.status, auto.resolved_at) == (
+        "analyzing",
+        "fixed",
+        pair.resolved_at,
+    )
 
 
 async def test_the_2a_expected_status_is_the_persons_verdict_on_a_cut_over_pair(
     world: World, session: AsyncSession, states_enabled: None
 ) -> None:
-    pair = UploadPair(world, cut=True)
+    pair = UploadPair(world)
     with pytest.raises(FindingStatusChanged):
         # The lifecycle says fixed; the person's verdict is new.
         await _transition(session, world, pair.fid(pair.auto), "analyzing", expected="fixed")
@@ -1191,11 +1015,10 @@ async def test_the_2a_expected_status_is_the_persons_verdict_on_a_cut_over_pair(
     assert pair.identity(pair.auto).verdict_status is None
 
 
-@pytest.mark.parametrize("cut", [False, True])
 async def test_the_2a_bulk_transition_of_package_findings(
-    world: World, session: AsyncSession, states_enabled: None, cut: bool
+    world: World, session: AsyncSession, states_enabled: None
 ) -> None:
-    pair = UploadPair(world, cut=cut)
+    pair = UploadPair(world)
     keys = (pair.tracked, pair.pr_only, pair.auto)
     results = await writes.bulk_transition(
         session,
@@ -1208,25 +1031,14 @@ async def test_the_2a_bulk_transition_of_package_findings(
         revocation_confirmed=False,
     )
     by_key = {k: (r.status_code, r.error) for k, r in zip(keys, results, strict=True)}
-    if cut:
-        assert by_key == {k: (200, None) for k in keys}
-        got = {k: (pair.identity(k).verdict_status, pair.identity(k).status) for k in keys}
-        assert got == {
-            pair.tracked: ("analyzing", "analyzing"),
-            pair.pr_only: ("analyzing", None),
-            pair.auto: ("analyzing", "fixed"),
-        }
-        assert all(len(pair.audit(k)) == 1 for k in keys)
-    else:
-        assert by_key[pair.pr_only] == (409, "no_status")
-        # fixed -> analyzing is a reopening the matrix allows.
-        assert by_key[pair.tracked] == by_key[pair.auto] == (200, None)
-        got = {k: (pair.identity(k).verdict_status, pair.identity(k).status) for k in keys}
-        assert got == {
-            pair.tracked: (None, "analyzing"),
-            pair.pr_only: (None, None),
-            pair.auto: (None, "analyzing"),
-        }
+    assert by_key == {k: (200, None) for k in keys}
+    got = {k: (pair.identity(k).verdict_status, pair.identity(k).status) for k in keys}
+    assert got == {
+        pair.tracked: ("analyzing", "analyzing"),
+        pair.pr_only: ("analyzing", None),
+        pair.auto: ("analyzing", "fixed"),
+    }
+    assert all(len(pair.audit(k)) == 1 for k in keys)
 
 
 # ---------------------------------------------------------------------------
@@ -1271,7 +1083,7 @@ async def _write_as(
 async def test_an_archived_cut_over_project_is_refused_without_waiting_for_the_lock(
     world: World, session: AsyncSession, monkeypatch: pytest.MonkeyPatch, write: str
 ) -> None:
-    pair = Pair(world, cut=True)
+    pair = Pair(world)
     _archive(world)
     monkeypatch.setattr(sca_verdict, "security_finding_api_lock_timeout_seconds", lambda: 1)
     conn, tx = _hold_lock(world)
@@ -1290,7 +1102,7 @@ async def test_an_archived_cut_over_project_is_refused_without_waiting_for_the_l
 async def test_a_project_archived_while_the_write_waits_is_refused(
     world: World, session: AsyncSession, write: str
 ) -> None:
-    pair = Pair(world, cut=True)
+    pair = Pair(world)
     conn, tx = _hold_lock(world)
     conn.execute(
         sa.update(Project).where(Project.id == world.project.id).values(archived_at=sa.func.now())
@@ -1309,7 +1121,7 @@ async def test_a_project_archived_while_the_write_waits_is_refused(
 async def test_a_ticket_check_of_an_archived_cut_over_project_asks_no_tracker(
     world: World, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    pair = Pair(world, cut=True)
+    pair = Pair(world)
     world.set_finding(pair.fid(pair.tracked), ticket_url=TICKET_URL)
     _archive(world)
     asked = _fake_tracker(monkeypatch, TicketCheck("Done", True, None))
@@ -1323,7 +1135,7 @@ async def test_a_ticket_check_of_an_archived_cut_over_project_asks_no_tracker(
 async def test_a_project_archived_during_the_ticket_check_takes_no_answer(
     world: World, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    pair = Pair(world, cut=True)
+    pair = Pair(world)
     world.set_finding(pair.fid(pair.tracked), ticket_url=TICKET_URL)
     asked = _fake_tracker(
         monkeypatch, TicketCheck("Done", True, None), before=lambda: _archive(world)
@@ -1336,43 +1148,12 @@ async def test_a_project_archived_during_the_ticket_check_takes_no_answer(
     assert pair.identity(pair.tracked).ticket_status is None
 
 
-async def test_a_pair_cut_over_while_the_write_waits_answers_the_grade(
-    world: World, session: AsyncSession
-) -> None:
-    """Before the cutover a developer's suppressed on a row already there is
-    a no-op; once the pair is cut over (while the request waited) the stage
-    2a grade answers first, read under the lock."""
-    pair = Pair(world, cut=False)
-    world.set_finding(pair.fid(pair.tracked), verdict_status="suppressed")
-    conn, tx = _hold_lock(world)
-    conn.execute(
-        sa.text(
-            "INSERT INTO security_check_judgment_states (project_id, check_type, "
-            "sca_verdict_cutover_at) VALUES (:p, 'sca', now()) "
-            "ON CONFLICT (project_id, check_type) DO UPDATE SET sca_verdict_cutover_at = now()"
-        ),
-        {"p": world.project.id},
-    )
-    timer = _release_after(tx)
-    try:
-        with pytest.raises(VulnerabilityForbidden):
-            await update_vulnerability_status(
-                session,
-                finding_id=pair.vid(pair.tracked),
-                actor=world.actor,
-                target_status="suppressed",
-            )
-    finally:
-        timer.join()
-        conn.close()
-
-
 async def test_a_project_moved_away_while_the_write_waits_is_hidden(
     world: World, session: AsyncSession
 ) -> None:
     from models import Team
 
-    pair = Pair(world, cut=True)
+    pair = Pair(world)
     elsewhere = Team(
         organization_id=world.group.organization_id,
         name=f"Elsewhere {uuid.uuid4().hex[:6]}",
@@ -1425,32 +1206,18 @@ async def test_a_container_scans_finding_writes_the_container_pair(
     world: World, session: AsyncSession
 ) -> None:
     """The gate of a write is the scan kind's: a container scan's finding is
-    written under the ``container`` pair, whose cutover is its own."""
+    written under the ``container`` pair, on its identity row."""
     scan_id = world.scan(ref="main", kind="container")
     rows = world.persist(scan_id)
     identities = world.link(rows, gate="container")
     key = keys_of(rows, AXIOS)[0]
-    # The sca pair is cut over, the container pair is not: the snapshot row.
-    world.cut_over("sca")
-    await update_vulnerability_status(
-        session, finding_id=rows[key], actor=world.actor, target_status="analyzing"
-    )
-    world.s.expire_all()
-    assert world.s.execute(select(VF.status).where(VF.id == rows[key])).scalar_one() == (
-        "analyzing"
-    )
-    # Now the container pair: the identity row, whose verdict starts at new
-    # (moving the snapshot's verdict is the cutover's work, unit 2b-10a).
-    world.cut_over("container")
     await update_vulnerability_status(
         session, finding_id=rows[key], actor=world.actor, target_status="analyzing"
     )
     world.s.expire_all()
     identity = world.s.execute(select(F).where(F.id == identities[key])).scalar_one()
     assert (identity.check_type, identity.verdict_status) == ("container", "analyzing")
-    assert world.s.execute(select(VF.status).where(VF.id == rows[key])).scalar_one() == (
-        "analyzing"
-    )
+    assert identity.project_id == world.project.id
 
 
 # ---------------------------------------------------------------------------
@@ -1474,11 +1241,10 @@ def _policy_added_while_waiting(world: World, statuses: list[str]) -> tuple[Any,
     return conn, tx
 
 
-@pytest.mark.parametrize("cut", [False, True])
 async def test_a_policy_added_while_the_bulk_waits_refuses_it(
-    world: World, session: AsyncSession, cut: bool
+    world: World, session: AsyncSession
 ) -> None:
-    pair = Pair(world, cut=cut)
+    pair = Pair(world)
     conn, tx = _policy_added_while_waiting(world, ["analyzing"])
     timer = _release_after(tx)
     try:
@@ -1493,9 +1259,8 @@ async def test_a_policy_added_while_the_bulk_waits_refuses_it(
     finally:
         timer.join()
         conn.close()
-    row = pair.layer_row(pair.tracked)
-    # Not cut over: the snapshot's status; cut over: the person's verdict.
-    assert (row.verdict_status if cut else row.status) == (None if cut else "new")
+    # The person's verdict did not move.
+    assert pair.layer_row(pair.tracked).verdict_status is None
 
 
 async def test_a_bulk_refused_in_its_second_gate_keeps_the_first_gates_rows(
@@ -1504,7 +1269,7 @@ async def test_a_bulk_refused_in_its_second_gate_keeps_the_first_gates_rows(
     """Gates are written in order (``container``, then ``sca``). The first
     gate's rows are written in the bulk's transaction; a refusal in the
     second rolls them back, even for a caller that commits afterwards."""
-    pair = Pair(world, cut=False)
+    pair = Pair(world)
     container_scan = world.scan(ref="main", kind="container")
     container_rows = world.persist(container_scan)
     container_vid = container_rows[keys_of(container_rows, AXIOS)[0]]
@@ -1524,19 +1289,28 @@ async def test_a_bulk_refused_in_its_second_gate_keeps_the_first_gates_rows(
         timer.join()
         conn.close()
     world.s.expire_all()
-    statuses = world.s.execute(
-        select(VF.status).where(VF.id.in_([container_vid, pair.vid(pair.tracked)]))
-    ).scalars().all()
-    assert statuses == ["new", "new"]
-    world.s.expire_all()
-    assert world.s.execute(
-        select(sa.func.count())
-        .select_from(AuditLog)
-        .where(
-            AuditLog.target_id == str(container_vid),
-            AuditLog.diff["reason"].astext == sca_verdict.AUDIT_REASON,
+    verdicts = (
+        world.s.execute(
+            select(F.verdict_status)
+            .join(VF, VF.security_finding_id == F.id)
+            .where(VF.id.in_([container_vid, pair.vid(pair.tracked)]))
         )
-    ).scalar_one() == 0
+        .scalars()
+        .all()
+    )
+    assert verdicts == [None, None]
+    world.s.expire_all()
+    assert (
+        world.s.execute(
+            select(sa.func.count())
+            .select_from(AuditLog)
+            .where(
+                AuditLog.target_id == str(container_vid),
+                AuditLog.diff["reason"].astext == sca_verdict.AUDIT_REASON,
+            )
+        ).scalar_one()
+        == 0
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1555,24 +1329,14 @@ def _member(world: World, role: str, team_id: uuid.UUID | None = None) -> User:
     return user
 
 
-@pytest.mark.parametrize("cut", [False, True])
 async def test_the_grade_is_the_role_on_the_group_not_the_principals_claim(
-    world: World, session: AsyncSession, cut: bool
+    world: World, session: AsyncSession
 ) -> None:
     """A principal whose map says group_admin while the group's membership
     says developer cannot suppress: the role is read from the group."""
-    pair = Pair(world, cut=cut)
+    pair = Pair(world)
     developer = _member(world, "developer")
-    claims_admin = principal_for(
-        developer, team_ids=[world.group.id], role="group_admin"
-    )
-    if not cut:
-        await update_vulnerability_status(
-            session,
-            finding_id=pair.vid(pair.tracked),
-            actor=world.actor,
-            target_status="analyzing",
-        )
+    claims_admin = principal_for(developer, team_ids=[world.group.id], role="group_admin")
     with pytest.raises(VulnerabilityForbidden):
         await update_vulnerability_status(
             session,
@@ -1599,7 +1363,7 @@ async def test_a_project_moved_to_a_group_the_caller_only_views_is_refused(
     is a viewer: the role there is checked under the lock (403)."""
     from models import Team
 
-    pair = Pair(world, cut=True)
+    pair = Pair(world)
     world.set_finding(pair.fid(pair.tracked), ticket_url=TICKET_URL)
     elsewhere = Team(
         organization_id=world.group.organization_id,
@@ -1640,3 +1404,64 @@ async def test_a_project_moved_to_a_group_the_caller_only_views_is_refused(
         conn.close()
     identity = pair.identity(pair.tracked)
     assert (identity.verdict_status, identity.ticket_status) == (None, None)
+
+
+# ---------------------------------------------------------------------------
+# A rescan keeps the verdict and the assignment (stage 2b-17)
+# ---------------------------------------------------------------------------
+
+
+def test_a_rescan_and_a_rematch_keep_the_verdict_and_the_assignment(world: World) -> None:
+    """What the user guide promises (a finding carries who fixes it, by when
+    and where it is tracked) holds across scans because each scan's rows link
+    to the one identity row that holds it. Until 0.31.0 the scan rows carried
+    it from scan to scan; now nothing is copied, so a second scan of the
+    project and a rematch of the first both read what a person wrote once."""
+    from services.sca_verdict_seed import set_seeded_verdict
+
+    first = world.scan(ref="main")
+    rows = world.persist(first)
+    key = sorted(rows)[0]
+    owner = world.member.id
+    identity = set_seeded_verdict(
+        world.s,
+        rows[key],
+        status="not_affected",
+        analysis_justification="code_not_reachable",
+        assignee_user_id=owner,
+        due_on=date(2027, 3, 31),
+        ticket_url="https://tracker.example.com/browse/SEC-1",
+    )
+    world.s.commit()
+
+    second = world.scan(ref="main")
+    again = world.persist(second)
+    # The rematch of the first scan reconciles its rows in place.
+    world.persist(first)
+
+    for vid in (rows[key], again[key]):
+        assert (
+            world.s.execute(
+                select(VulnerabilityFinding.security_finding_id).where(
+                    VulnerabilityFinding.id == vid
+                )
+            ).scalar_one()
+            == identity
+        )
+        view = sca_verdict.verdict_view("scan_pinned")
+        got = world.s.execute(
+            select(
+                view.c.status,
+                view.c.analysis_justification,
+                view.c.assignee_user_id,
+                view.c.due_on,
+                view.c.ticket_url,
+            ).where(view.c.vulnerability_finding_id == vid)
+        ).one()
+        assert tuple(got) == (
+            "not_affected",
+            "code_not_reachable",
+            owner,
+            date(2027, 3, 31),
+            "https://tracker.example.com/browse/SEC-1",
+        )

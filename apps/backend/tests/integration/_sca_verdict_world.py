@@ -11,10 +11,9 @@ catalogue rows are this world's own: a test can mark one KEV, or give it an
 EPSS score, without touching another test's rows, and a lookup by advisory id
 (inventory, search) sees only this world.
 
-Identity rows and links are made here as unit 2b-02 makes them, and the
-cutover is a timestamp on the pair's judgment state, as unit 2b-10a will set
-it: no pair is cut over by the product yet, so this is the only way to reach
-the cut-over branch of the accessor.
+Identity rows and links are made here as unit 2b-02 makes them (the real
+persist path links the rows too, and since stage 2b-17 starts the pair
+finalized), and the cutover is a timestamp on the pair's judgment state.
 
 :func:`pin_mode` replaces a read site's mode with the other one, which is how
 the two-mode parity tests ask "would the answer differ in the other mode".
@@ -278,6 +277,9 @@ class World:
         self.s.commit()
 
     def set_snapshot(self, vid: uuid.UUID, **values: Any) -> None:
+        """A scan row's own columns (its link, its observation); its verdict
+        is not on it since migration 0117."""
+        assert not set(values) & set(sca_verdict.MOVED_SNAPSHOT_COLUMNS), values
         self.s.execute(sa.update(VF).where(VF.id == vid).values(**values))
         self.s.commit()
 
@@ -290,32 +292,6 @@ class World:
             .values(**values)
         )
         self.s.commit()
-
-
-@contextmanager
-def cutover_held_aside(
-    session: Session, project_id: uuid.UUID, gate: str = "sca"
-) -> Iterator[None]:
-    """Snapshot writes made inside stand for writes made before the pair's
-    cutover, which the write ban (migration 0114) refuses after it.
-
-    The pair's cutover time is cleared for the duration and put back, the
-    way the reverse sync clears it before it writes the snapshot rows. A
-    pair not cut over is left alone. Writes inside may commit; the time is
-    restored and committed at the end."""
-    table = SecurityCheckJudgmentState.__table__
-    where = (table.c.project_id == project_id) & (table.c.check_type == gate)
-    saved = session.execute(
-        sa.select(table.c.sca_verdict_cutover_at).where(where)
-    ).scalar_one_or_none()
-    if saved is not None:
-        session.execute(sa.update(table).where(where).values(sca_verdict_cutover_at=None))
-    try:
-        yield
-    finally:
-        if saved is not None:
-            session.execute(sa.update(table).where(where).values(sca_verdict_cutover_at=saved))
-        session.commit()
 
 
 def keys_of(rows: dict[Key, uuid.UUID], purl: str) -> list[Key]:
@@ -353,22 +329,6 @@ class State:
         return found
 
 
-def _decide_snapshots(world: World, state: State) -> None:
-    """The snapshot decisions both states start from: two closed (lodash 0
-    ``false_positive``, axios 0 ``not_affected``), one ``suppressed`` (open
-    for the gate, closed for the trend), one ``analyzing``."""
-    rows = state.rows
-    world.set_snapshot(
-        rows[state.axios[0]],
-        status="not_affected",
-        analysis_state="not_affected",
-        analyzed_at=SNAPSHOT_ANALYZED_AT,
-    )
-    world.set_snapshot(rows[state.axios[1]], status="suppressed")
-    world.set_snapshot(rows[state.axios[2]], status="analyzing")
-    world.set_snapshot(rows[state.lodash[0]], status="false_positive")
-
-
 def _signals(world: World, state: State) -> None:
     """EPSS on two findings, KEV deadlines on three (one overdue on axios,
     one due soon on lodash, one overdue on the lodash finding a person
@@ -387,33 +347,12 @@ def _signals(world: World, state: State) -> None:
     )
 
 
-def before_cutover(world: World, *, created_at: datetime | None = None) -> State:
-    """Snapshot decisions, every row linked, identity rows that disagree."""
-    scan_id = world.scan(ref="main", created_at=created_at)
-    state = State(world, scan_id, world.persist(scan_id))
-    _decide_snapshots(world, state)
-    _signals(world, state)
-    state.identities = world.link(state.rows)
-    for fid in state.identities.values():
-        world.set_finding(
-            fid,
-            status="fixed",
-            verdict_status="not_affected",
-            resolved_at=IDENTITY_ANALYZED_AT,
-            resolution_context="general",
-            analyzed_at=IDENTITY_ANALYZED_AT,
-        )
-    return state
-
-
 def after_cutover(world: World, *, created_at: datetime | None = None) -> State:
-    """The same snapshot decisions, then a cutover: axios and minimist
-    resolved automatically, lodash 0 ``not_affected`` by a person, lodash 1
-    unlinked (its snapshot ``not_affected`` is not the truth any more).
+    """A cut-over pair: axios and minimist resolved automatically, lodash 0
+    ``not_affected`` by a person, lodash 1 unlinked (it reads ``new``).
 
-    Called again on a world already cut over (a second scan), the snapshot
-    decisions stand for ones made before the cutover and are written with the
-    cutover time held aside (:func:`cutover_held_aside`).
+    The name is the stage 2b one: since migration 0117 (2b-17) every pair is
+    cut over, and the scan rows hold no verdict to decide.
 
     The scan is a baseline scan (it asked for ``main``, as the scan service
     records it): on a cut-over pair the current list shows the lifecycle
@@ -422,9 +361,6 @@ def after_cutover(world: World, *, created_at: datetime | None = None) -> State:
     world.s.execute(sa.update(Scan).where(Scan.id == scan_id).values(scan_metadata={"ref": "main"}))
     world.s.commit()
     state = State(world, scan_id, world.persist(scan_id))
-    with cutover_held_aside(world.s, world.project.id):
-        _decide_snapshots(world, state)
-        world.set_snapshot(state.rows[state.lodash[1]], status="not_affected")
     _signals(world, state)
     state.identities = world.link(state.rows, skip={state.lodash[1]})
     world.cut_over()
@@ -447,7 +383,6 @@ def after_cutover(world: World, *, created_at: datetime | None = None) -> State:
 
 
 #: Open findings of one scan, by the gate's open set.
-PRE_OPEN = 34 - 2  # axios 0 and lodash 0 are closed; suppressed stays open
 POST_OPEN = {"scan_pinned": 34 - 1, "current": 34 - 25 - 2 - 1}
 
 

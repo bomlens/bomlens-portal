@@ -194,6 +194,7 @@ from tests._helpers import (
     make_user,
     principal_loaded_from_db,
 )
+from tests._verdicts import give_verdict
 
 pytestmark = pytest.mark.integration
 
@@ -484,7 +485,6 @@ async def test_vuln_status_other_team_stale_ifmatch_is_404_not_409(
         scan_id=scan.id,
         component_version_id=cv.id,
         vulnerability_id=vuln.id,
-        status="new",
     )
     db_session.add(finding)
     await db_session.commit()
@@ -590,10 +590,10 @@ async def _gated_finding(
         scan_id=scan.id,
         component_version_id=cv.id,
         vulnerability_id=vuln.id,
-        status="analyzing",
     )
     db_session.add(finding)
     await db_session.commit()
+    await give_verdict(db_session, finding, status="analyzing")
     await db_session.refresh(finding)
     return actor, owning_team, finding
 
@@ -660,10 +660,11 @@ async def test_request_transition_other_team_already_open_is_404_not_409(
     await open_request(
         db_session,
         principal_for(insider, team_ids=[team.id], role="group_admin"),
-        finding_id=finding.id,
+        security_finding_id=finding.security_finding_id,
         team_id=team.id,
         target_status="suppressed",
         justification="accepted for this release",
+        caller_subject=f"finding {finding.id}",
     )
 
     with pytest.raises(ApprovalNotFound):
@@ -681,28 +682,28 @@ async def test_decide_other_team_decided_request_is_404_not_409(
     db_session: AsyncSession, decided_state: str
 ) -> None:
     """The already-decided 409 would confirm the request exists at all."""
-    from services.transition_approval_service import (
-        ApprovalNotFound,
-        decide_and_apply,
-        open_request,
-    )
+    from services.finding_approval_service import decide_approval
+    from services.transition_approval_service import ApprovalNotFound, open_request
     from tests._helpers import principal_for
 
     actor, team, finding = await _gated_finding(db_session, statuses=["suppressed"])
     insider = await make_user(db_session)
+    # A request on an SCA finding is stored on its identity row (stage 2b-17)
+    # and decided through the finding approvals' path.
     row = await open_request(
         db_session,
         principal_for(insider, team_ids=[team.id], role="group_admin"),
-        finding_id=finding.id,
+        security_finding_id=finding.security_finding_id,
         team_id=team.id,
         target_status="suppressed",
         justification="accepted for this release",
+        caller_subject=f"finding {finding.id}",
     )
     row.state = decided_state
     await db_session.commit()
 
     with pytest.raises(ApprovalNotFound):
-        await decide_and_apply(
+        await decide_approval(
             db_session,
             actor,
             approval_id=row.id,
@@ -1635,10 +1636,11 @@ async def _sca_finding_in(db_session: AsyncSession, project_id: uuid.UUID) -> uu
     db_session.add_all([cv, vuln])
     await db_session.flush()
     finding = VulnerabilityFinding(
-        scan_id=scan.id, component_version_id=cv.id, vulnerability_id=vuln.id, status="analyzing"
+        scan_id=scan.id, component_version_id=cv.id, vulnerability_id=vuln.id
     )
     db_session.add(finding)
     await db_session.commit()
+    await give_verdict(db_session, finding, status="analyzing")
     return finding.id
 
 
@@ -1682,6 +1684,95 @@ async def test_a_viewer_of_the_group_cannot_ask_as_a_developer_elsewhere(
     # The group's own floor answers first, for a hold too (which then also
     # needs a Team Admin).
     assert "role >= developer" in str(excinfo.value)
+
+
+@pytest.mark.parametrize("archived", [False, True])
+async def test_an_sca_suppressed_request_answers_after_access_and_state(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, archived: bool
+) -> None:
+    """Stage 2b-17: an SCA finding keeps the SCA vocabulary, so a Team Admin's
+    request for ``suppressed`` opens and its approval applies. Access and
+    state still answer first: a stranger hears 404, a developer 403 for the
+    grade, a project archived 409 (rule 1). On the decision, a stranger 404
+    before the asker's 403, and a second Team Admin moves the identity row."""
+    from sqlalchemy import select
+
+    from models import GatePolicy, SecurityFinding
+    from services.finding_approval_service import (
+        ApprovalSubjectState,
+        decide_approval,
+        request_approval,
+    )
+    from services.transition_approval_service import (
+        ApprovalForbidden,
+        ApprovalNotFound,
+        ApprovalSelfDecision,
+    )
+    from services.vulnerability_service import VulnerabilityForbidden
+    from tests._verdicts import identity_of
+
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    team, actors, ids = await _subjects(db_session, closed=False)
+    project_id = (
+        await db_session.execute(
+            select(SecurityFinding.project_id).where(SecurityFinding.id == ids["security_finding"])
+        )
+    ).scalar_one()
+    db_session.add(
+        GatePolicy(
+            organization_id=team.organization_id,
+            team_id=team.id,
+            approval_required_statuses=["suppressed"],
+        )
+    )
+    await db_session.commit()
+    finding_id = await _sca_finding_in(db_session, project_id)
+    if archived:
+        from datetime import UTC, datetime
+
+        from sqlalchemy import update
+
+        from models import Project
+
+        await db_session.execute(
+            update(Project).where(Project.id == project_id).values(archived_at=datetime.now(UTC))
+        )
+        await db_session.commit()
+
+    async def ask(actor: CurrentUser) -> Any:
+        return await request_approval(
+            db_session,
+            actor,
+            kind="sca_finding",
+            subject_id=finding_id,
+            target_status="suppressed",
+            justification="the reason a reviewer can judge",
+        )
+
+    with pytest.raises(ApprovalNotFound):
+        await ask(actors["stranger"])
+    with pytest.raises((ApprovalForbidden, VulnerabilityForbidden)):
+        await ask(actors["developer"])
+    if archived:
+        with pytest.raises(ApprovalSubjectState) as state:
+            await ask(actors["admin"])
+        assert "archived" in str(state.value)
+        return
+    opened = await ask(actors["admin"])
+    approval_id = opened.row.id
+
+    async def decide(actor: CurrentUser) -> Any:
+        return await decide_approval(
+            db_session, actor, approval_id=approval_id, approve=True, note=None
+        )
+
+    with pytest.raises(ApprovalNotFound):
+        await decide(actors["stranger"])
+    with pytest.raises(ApprovalSelfDecision):
+        await decide(actors["admin"])
+    decided = await decide(actors["other_admin"])
+    assert decided.row.state == "approved"
+    assert (await identity_of(db_session, finding_id)).verdict_status == "suppressed"
 
 
 async def _org_of(db_session: AsyncSession, team: Any) -> Any:
@@ -2465,7 +2556,7 @@ async def test_vex_import_on_a_cut_over_pair_hides_the_state_from_strangers(
 
     from core.db import sync_session_scope
     from core.security import create_access_token
-    from models import Project, SecurityCheckJudgmentState
+    from models import Project, SecurityCheckJudgmentState, SecurityFinding
     from services import vex_import
     from services.security_check_ingest_service import acquire_judgment_lock
 
@@ -2551,7 +2642,11 @@ async def test_vex_import_on_a_cut_over_pair_hides_the_state_from_strangers(
         assert response.json()["type"].endswith("security-check-project-archived")
     status_now = (
         await db_session.execute(
-            sa_select(VulnerabilityFinding.status).where(VulnerabilityFinding.id == finding_id)
+            sa_select(SecurityFinding.verdict_status)
+            .join(
+                VulnerabilityFinding, VulnerabilityFinding.security_finding_id == SecurityFinding.id
+            )
+            .where(VulnerabilityFinding.id == finding_id)
         )
     ).scalar_one()
     assert status_now == "analyzing"
@@ -2738,20 +2833,16 @@ async def test_sca_writes_on_a_cut_over_pair_hide_the_state_from_strangers(
 # viewer there hears 403 where a developer there hears the 409.
 
 
-@pytest.mark.parametrize("cut", [False, True])
 @pytest.mark.parametrize("write", ["status", "assignment", "bulk", "ticket"])
 async def test_a_viewer_of_the_group_cannot_change_its_sca_findings(
     sync_session: Any,
     db_factory: async_sessionmaker[Any],
     monkeypatch: pytest.MonkeyPatch,
     write: str,
-    cut: bool,
 ) -> None:
-    from datetime import UTC, datetime
-
     import sqlalchemy as sa
 
-    from models import GatePolicy, Membership, Project, Team, User
+    from models import Membership, Project, Team, User
     from services import ticket_status_service
     from services import vulnerability_service as vulns
     from tests._helpers import principal_for
@@ -2764,11 +2855,8 @@ async def test_a_viewer_of_the_group_cannot_change_its_sca_findings(
     key = keys_of(rows, AXIOS)[0]
     vid = rows[key]
     ticket = "https://tracker.example.com/browse/SEC-1"
-    if cut:
-        world.cut_over()
-        world.set_finding(identities[key], status="new", ticket_url=ticket)
-    else:
-        world.set_snapshot(vid, ticket_url=ticket)
+    world.cut_over()
+    world.set_finding(identities[key], status="new", ticket_url=ticket)
     elsewhere = Team(
         organization_id=world.group.organization_id,
         name=f"Elsewhere {uuid.uuid4().hex[:6]}",
@@ -2786,20 +2874,9 @@ async def test_a_viewer_of_the_group_cannot_change_its_sca_findings(
         ]
     )
     # The state a developer of the group hears as 409.
-    if cut:
-        world.s.execute(
-            sa.update(Project)
-            .where(Project.id == world.project.id)
-            .values(archived_at=sa.func.now())
-        )
-    elif write == "bulk":
-        world.s.add(
-            GatePolicy(
-                organization_id=world.group.organization_id,
-                team_id=None,
-                approval_required_statuses=["analyzing"],
-            )
-        )
+    world.s.execute(
+        sa.update(Project).where(Project.id == world.project.id).values(archived_at=sa.func.now())
+    )
     world.s.commit()
     # Highest role developer, so the route's floor lets the caller through.
     viewer = principal_for(
@@ -2808,13 +2885,9 @@ async def test_a_viewer_of_the_group_cannot_change_its_sca_findings(
         role="developer",
         team_roles={world.group.id: "viewer", elsewhere.id: "developer"},
     )
-    stale = datetime(2000, 1, 1, tzinfo=UTC)
 
     async def tracker(_session: Any, **_kwargs: Any) -> Any:
-        if cut:
-            world.set_finding(identities[key], ticket_url=ticket + "-moved")
-        else:
-            world.set_snapshot(vid, ticket_url=ticket + "-moved")
+        world.set_finding(identities[key], ticket_url=ticket + "-moved")
         return ticket_status_service.TicketCheck("Done", True, None)
 
     monkeypatch.setattr(ticket_status_service, "check_ticket", tracker)
@@ -2827,7 +2900,7 @@ async def test_a_viewer_of_the_group_cannot_change_its_sca_findings(
                     finding_id=vid,
                     actor=actor,
                     target_status="analyzing",
-                    if_match=None if cut else stale,
+                    if_match=None,
                 )
             elif write == "assignment":
                 await vulns.update_finding_assignment(
@@ -2835,7 +2908,7 @@ async def test_a_viewer_of_the_group_cannot_change_its_sca_findings(
                     finding_id=vid,
                     actor=actor,
                     changes={"ticket_key": "SEC-9"},
-                    if_match=None if cut else stale,
+                    if_match=None,
                 )
             elif write == "bulk":
                 await vulns.bulk_transition_status(
@@ -2855,19 +2928,11 @@ async def test_a_viewer_of_the_group_cannot_change_its_sca_findings(
     )
     with pytest.raises(forbidden):
         await attempt(viewer)
-    if cut:
-        member_error: Any = (
-            ticket_status_service.TicketProjectArchived
-            if write == "ticket"
-            else vulns.VulnerabilityProjectArchived
-        )
-    else:
-        member_error = {
-            "status": vulns.VulnerabilityConflict,
-            "assignment": vulns.VulnerabilityConflict,
-            "bulk": vulns.VulnerabilityApprovalRequired,
-            "ticket": ticket_status_service.TicketChanged,
-        }[write]
+    member_error: Any = (
+        ticket_status_service.TicketProjectArchived
+        if write == "ticket"
+        else vulns.VulnerabilityProjectArchived
+    )
     with pytest.raises(member_error):
         await attempt(world.actor)
 
@@ -2876,18 +2941,19 @@ async def test_a_viewer_of_the_group_cannot_change_its_sca_findings(
 # Two-person approvals of SCA findings on a cut-over pair (unit 2b-08c)
 # ---------------------------------------------------------------------------
 #
-# A cut-over pair adds 409s to the approval routes: an archived project
-# (request, and the approval of a request opened before the cutover), a
-# request of the old kind still open on the finding, and on the stage 2a
-# request of a package finding the row level secondary source. A stranger
-# hears 404, a viewer of the group (a developer elsewhere) 403, a developer
-# asking for a Team Admin's target 403, a developer deciding 403 and the asker
-# deciding 403, before any of them.
+# The approval routes' 409s on an SCA finding (every pair reads the finding
+# layer since stage 2b-17): an archived project (a request by the scan row's
+# id, which the server resolves to the identity row, and the approval of a
+# request opened before the archive), a request already open on the finding,
+# and on the stage 2a request of a package finding the row level secondary
+# source. A stranger hears 404, a viewer of the group (a developer elsewhere)
+# 403, a developer asking for a Team Admin's target 403, a developer deciding
+# 403 and the asker deciding 403, before any of them.
 
 _APPROVAL_CUT_STATES = [
     ("sca_request", "archived", "ApprovalSubjectState"),
-    ("sca_request", "old_request_open", "ApprovalAlreadyOpen"),
-    ("old_decision", "archived", "ApprovalSubjectState"),
+    ("sca_request", "request_open", "ApprovalAlreadyOpen"),
+    ("decision", "archived", "ApprovalSubjectState"),
     ("finding_request", "upload_row", "ApprovalSecondarySource"),
 ]
 
@@ -2917,7 +2983,8 @@ async def test_sca_approvals_on_a_cut_over_pair_hide_the_state_from_strangers(
     identities = world.link(rows)
     key = keys_of(rows, AXIOS)[0] if step != "finding_request" else keys_of(rows, LODASH)[0]
     vid, fid = rows[key], identities[key]
-    world.set_snapshot(vid, status="analyzing")
+    world.cut_over()
+    world.set_finding(fid, status="new", verdict_status="analyzing")
     world.s.add(
         GatePolicy(
             organization_id=world.group.organization_id,
@@ -2944,18 +3011,17 @@ async def test_sca_approvals_on_a_cut_over_pair_hide_the_state_from_strangers(
         "admin": principal_for(users["admin"], team_ids=[world.group.id], role="group_admin"),
     }
     old_request = None
-    if state == "old_request_open" or step == "old_decision":
+    if state == "request_open" or step == "decision":
         async with db_factory() as s:
             old_request = await sca.open_request(
                 s,
                 actors["asker"],
-                finding_id=vid,
+                security_finding_id=fid,
                 team_id=world.group.id,
                 target_status="not_affected",
                 justification="the vulnerable path is never reached",
+                caller_subject=f"finding {vid}",
             )
-    world.cut_over()
-    world.set_finding(fid, status="new", verdict_status="analyzing")
     if state == "upload_row":
         world.set_finding(fid, observed_by=["sarif"])
     if state == "archived":
@@ -2996,7 +3062,7 @@ async def test_sca_approvals_on_a_cut_over_pair_hide_the_state_from_strangers(
         await attempt("stranger")
     with pytest.raises(sca.ApprovalForbidden):
         await attempt("viewer")
-    if step == "old_decision":
+    if step == "decision":
         with pytest.raises(sca.ApprovalForbidden):
             await attempt("developer")
         with pytest.raises(sca.ApprovalSelfDecision):
@@ -3013,10 +3079,7 @@ async def test_sca_approvals_on_a_cut_over_pair_hide_the_state_from_strangers(
     world.s.expire_all()
     pending = world.s.execute(
         sa.select(TransitionApproval.id, TransitionApproval.state).where(
-            sa.or_(
-                TransitionApproval.finding_id == vid,
-                TransitionApproval.security_finding_id == fid,
-            )
+            TransitionApproval.security_finding_id == fid
         )
     ).all()
     expected = [] if old_request is None else [(old_request.id, "pending")]

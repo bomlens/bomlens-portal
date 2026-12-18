@@ -17,7 +17,7 @@ from collections.abc import AsyncIterator
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from core.security import CurrentUser, create_access_token
+from core.security import create_access_token
 from models import User
 from tests._db_required import migrate_to_head
 from tests._helpers import (
@@ -29,6 +29,7 @@ from tests._helpers import (
     make_user,
     unique_suffix,
 )
+from tests._verdicts import give_verdict, identity_of
 
 PROBLEM_JSON = "application/problem+json"
 
@@ -143,10 +144,10 @@ async def _seed(client: AsyncClient, *, approval_statuses: list[str] | None = No
             scan_id=scan.id,
             component_version_id=version.id,
             vulnerability_id=vuln.id,
-            status="analyzing",
         )
         session.add(finding)
         await session.commit()
+        await give_verdict(session, finding, status="analyzing")
         await session.refresh(finding)
         return {
             "team_id": team.id,
@@ -176,13 +177,14 @@ async def _approval_state(client: AsyncClient, approval_id) -> str:
 
 
 async def _status_of(client: AsyncClient, finding_id) -> str:
+    """The person's verdict on the finding's identity row (stage 2b-17)."""
     from models import VulnerabilityFinding
 
     factory = await _factory(client)
     async with factory() as session:
         row = await session.get(VulnerabilityFinding, finding_id)
         assert row is not None
-        return str(row.status)
+        return str((await identity_of(session, row)).verdict_status)
 
 
 # ---------------------------------------------------------------------------
@@ -191,12 +193,12 @@ async def _status_of(client: AsyncClient, finding_id) -> str:
 
 
 async def test_a_named_status_cannot_be_reached_by_the_patch(client) -> None:
-    seed = await _seed(client, approval_statuses=["suppressed"])
+    seed = await _seed(client, approval_statuses=["false_positive"])
 
     response = await client.patch(
         f"/v1/vulnerability_findings/{seed['finding_id']}/status",
         headers=_bearer_for(seed["requester"]),
-        json={"status": "suppressed", "justification": "accepted for this release"},
+        json={"status": "false_positive", "justification": "accepted for this release"},
     )
 
     assert response.status_code == 409, response.text
@@ -209,14 +211,14 @@ async def test_a_named_status_cannot_be_reached_by_the_patch(client) -> None:
 
 async def test_the_bulk_route_is_not_a_way_around_it(client) -> None:
     """The reason this is asserted: one endpoint guarded is zero endpoints guarded."""
-    seed = await _seed(client, approval_statuses=["suppressed"])
+    seed = await _seed(client, approval_statuses=["false_positive"])
 
     response = await client.post(
         f"/v1/projects/{seed['project_id']}/vulnerabilities:bulk-transition",
         headers=_bearer_for(seed["requester"]),
         json={
             "finding_ids": [str(seed["finding_id"])],
-            "target_status": "suppressed",
+            "target_status": "false_positive",
             "justification": "accepted for this release",
         },
     )
@@ -232,11 +234,11 @@ async def test_an_unnamed_status_still_moves_in_one_call(client) -> None:
     response = await client.patch(
         f"/v1/vulnerability_findings/{seed['finding_id']}/status",
         headers=_bearer_for(seed["requester"]),
-        json={"status": "suppressed", "justification": "accepted for this release"},
+        json={"status": "false_positive", "justification": "accepted for this release"},
     )
 
     assert response.status_code == 200, response.text
-    assert await _status_of(client, seed["finding_id"]) == "suppressed"
+    assert await _status_of(client, seed["finding_id"]) == "false_positive"
 
 
 # ---------------------------------------------------------------------------
@@ -245,14 +247,14 @@ async def test_an_unnamed_status_still_moves_in_one_call(client) -> None:
 
 
 async def test_a_request_then_somebody_elses_approval_moves_the_finding(client) -> None:
-    seed = await _seed(client, approval_statuses=["suppressed"])
+    seed = await _seed(client, approval_statuses=["false_positive"])
 
     opened = await client.post(
         "/v1/transition-approvals",
         headers=_bearer_for(seed["requester"]),
         json={
             "finding_id": str(seed["finding_id"]),
-            "target_status": "suppressed",
+            "target_status": "false_positive",
             "justification": "accepted for this release",
         },
     )
@@ -267,17 +269,17 @@ async def test_a_request_then_somebody_elses_approval_moves_the_finding(client) 
 
     assert decided.status_code == 200, decided.text
     assert decided.json()["state"] == "approved"
-    assert await _status_of(client, seed["finding_id"]) == "suppressed"
+    assert await _status_of(client, seed["finding_id"]) == "false_positive"
 
 
 async def test_the_requester_is_refused_at_the_endpoint_too(client) -> None:
-    seed = await _seed(client, approval_statuses=["suppressed"])
+    seed = await _seed(client, approval_statuses=["false_positive"])
     opened = await client.post(
         "/v1/transition-approvals",
         headers=_bearer_for(seed["requester"]),
         json={
             "finding_id": str(seed["finding_id"]),
-            "target_status": "suppressed",
+            "target_status": "false_positive",
             "justification": "accepted for this release",
         },
     )
@@ -297,13 +299,13 @@ async def test_the_requester_is_refused_at_the_endpoint_too(client) -> None:
 
 
 async def test_a_refusal_leaves_the_finding_where_it_was(client) -> None:
-    seed = await _seed(client, approval_statuses=["suppressed"])
+    seed = await _seed(client, approval_statuses=["false_positive"])
     opened = await client.post(
         "/v1/transition-approvals",
         headers=_bearer_for(seed["requester"]),
         json={
             "finding_id": str(seed["finding_id"]),
-            "target_status": "suppressed",
+            "target_status": "false_positive",
             "justification": "accepted for this release",
         },
     )
@@ -328,7 +330,7 @@ async def test_a_status_nobody_asked_to_gate_is_refused_as_a_request(client) -> 
         headers=_bearer_for(seed["requester"]),
         json={
             "finding_id": str(seed["finding_id"]),
-            "target_status": "suppressed",
+            "target_status": "false_positive",
             "justification": "accepted for this release",
         },
     )
@@ -339,21 +341,24 @@ async def test_a_status_nobody_asked_to_gate_is_refused_as_a_request(client) -> 
 async def test_an_approval_is_spent_once_and_not_reusable(client) -> None:
     """An agreement authorises one change, not that change for ever.
 
-    A finding reopened after a suppression could otherwise be suppressed again
-    on the strength of the older agreement, with nobody asked a second time.
+    A finding reopened after the agreed change could otherwise be moved there
+    again on the strength of the older agreement, with nobody asked a second
+    time. Since stage 2b-17 the decision applies the change itself; nothing
+    takes an approval id to apply it later, so the direct route asks again.
     """
-    from services.vulnerability_service import (
-        VulnerabilityApprovalRequired,
-        update_vulnerability_status,
-    )
+    import inspect
 
-    seed = await _seed(client, approval_statuses=["suppressed"])
+    from services.vulnerability_service import update_vulnerability_status
+
+    assert "approved_request_id" not in inspect.signature(update_vulnerability_status).parameters
+
+    seed = await _seed(client, approval_statuses=["false_positive"])
     opened = await client.post(
         "/v1/transition-approvals",
         headers=_bearer_for(seed["requester"]),
         json={
             "finding_id": str(seed["finding_id"]),
-            "target_status": "suppressed",
+            "target_status": "false_positive",
             "justification": "accepted for this release",
         },
     )
@@ -363,7 +368,7 @@ async def test_an_approval_is_spent_once_and_not_reusable(client) -> None:
         json={"approve": True, "note": None},
     )
     assert decided.status_code == 200, decided.text
-    assert await _status_of(client, seed["finding_id"]) == "suppressed"
+    assert await _status_of(client, seed["finding_id"]) == "false_positive"
 
     # Re-triage: the finding is open again, and the old agreement is spent.
     reopened = await client.patch(
@@ -373,50 +378,29 @@ async def test_an_approval_is_spent_once_and_not_reusable(client) -> None:
     )
     assert reopened.status_code == 200, reopened.text
 
-    factory = await _factory(client)
-    async with factory() as session:
-        actor = CurrentUser(
-            id=seed["approver"].id,
-            email=seed["approver"].email,
-            role="group_admin",
-            team_ids=[seed["team_id"]],
-            team_roles={seed["team_id"]: "group_admin"},
-            is_active=True,
-            is_superuser=False,
+    for user in (seed["approver"], seed["requester"]):
+        again = await client.patch(
+            f"/v1/vulnerability_findings/{seed['finding_id']}/status",
+            headers=_bearer_for(user),
+            json={"status": "false_positive", "justification": "reusing the agreement"},
         )
-        with pytest.raises(VulnerabilityApprovalRequired):
-            await update_vulnerability_status(
-                session,
-                finding_id=seed["finding_id"],
-                actor=actor,
-                target_status="suppressed",
-                justification="reusing the agreement from before",
-                approved_request_id=uuid.UUID(opened.json()["id"]),
-            )
-
+        assert again.status_code == 409, again.text
+        assert again.json()["approval_required"] is True
     assert await _status_of(client, seed["finding_id"]) == "analyzing"
 
 
-async def test_an_approval_is_spent_on_the_finding_it_was_granted_for(
-    client,
-) -> None:
-    """An agreement is not a token that opens any door.
-
-    The apply path takes an approval id, and the row behind it is checked
-    against this finding and this status. Without that check an agreement to
-    suppress one finding would let a second one through, which is the whole
-    control failing quietly.
-    """
-    from services.vulnerability_service import update_vulnerability_status
-
-    granted = await _seed(client, approval_statuses=["suppressed"])
-    other = await _seed(client, approval_statuses=["suppressed"])
+async def test_an_approval_moves_only_the_finding_it_was_granted_for(client) -> None:
+    """An agreement is not a token that opens any door: deciding one request
+    moves its own finding, and another finding under the same policy still
+    needs its own request."""
+    granted = await _seed(client, approval_statuses=["false_positive"])
+    other = await _seed(client, approval_statuses=["false_positive"])
     opened = await client.post(
         "/v1/transition-approvals",
         headers=_bearer_for(granted["requester"]),
         json={
             "finding_id": str(granted["finding_id"]),
-            "target_status": "suppressed",
+            "target_status": "false_positive",
             "justification": "accepted for this release",
         },
     )
@@ -426,35 +410,63 @@ async def test_an_approval_is_spent_on_the_finding_it_was_granted_for(
         json={"approve": True, "note": None},
     )
     assert decided.status_code == 200, decided.text
+    assert await _status_of(client, granted["finding_id"]) == "false_positive"
 
-    # The service is called directly: no route offers this parameter, which is
-    # itself part of the design. The test guards the function against a future
-    # caller that does.
-    from core.security import CurrentUser
-    from services.vulnerability_service import VulnerabilityApprovalRequired
-
-    factory = await _factory(client)
-    async with factory() as session:
-        actor = CurrentUser(
-            id=other["approver"].id,
-            email=other["approver"].email,
-            role="group_admin",
-            team_ids=[other["team_id"]],
-            team_roles={other["team_id"]: "group_admin"},
-            is_active=True,
-            is_superuser=False,
-        )
-        with pytest.raises(VulnerabilityApprovalRequired):
-            await update_vulnerability_status(
-                session,
-                finding_id=other["finding_id"],
-                actor=actor,
-                target_status="suppressed",
-                justification="reusing somebody else's approval",
-                approved_request_id=uuid.UUID(opened.json()["id"]),
-            )
-
+    refused = await client.patch(
+        f"/v1/vulnerability_findings/{other['finding_id']}/status",
+        headers=_bearer_for(other["approver"]),
+        json={"status": "false_positive", "justification": "reusing somebody else's"},
+    )
+    assert refused.status_code == 409, refused.text
     assert await _status_of(client, other["finding_id"]) == "analyzing"
+
+
+async def test_suppressed_takes_the_two_person_route_end_to_end(client) -> None:
+    """Stage 2b-17: SCA findings keep the SCA vocabulary, where a Team Admin
+    may move a finding into ``suppressed``. With the policy naming it, the
+    PATCH answers 409 ``approval_required``, the request opens, the person who
+    asked cannot decide it, and a second Team Admin's approval lands on the
+    identity row (lifecycle sequence, hardening rule 5)."""
+    seed = await _seed(client, approval_statuses=["suppressed"])
+    finding = str(seed["finding_id"])
+    reason = "compensating control in front of it"
+
+    patched = await client.patch(
+        f"/v1/vulnerability_findings/{finding}/status",
+        headers=_bearer_for(seed["requester"]),
+        json={"status": "suppressed", "justification": reason},
+    )
+    assert patched.status_code == 409, patched.text
+    assert patched.json()["approval_required"] is True
+
+    opened = await client.post(
+        "/v1/transition-approvals",
+        headers=_bearer_for(seed["requester"]),
+        json={"finding_id": finding, "target_status": "suppressed", "justification": reason},
+    )
+    assert opened.status_code == 201, opened.text
+    approval_id = opened.json()["id"]
+    assert await _status_of(client, finding) == "analyzing"
+
+    own = await client.post(
+        f"/v1/transition-approvals/{approval_id}/decision",
+        headers=_bearer_for(seed["requester"]),
+        json={"approve": True, "note": None},
+    )
+    assert own.status_code == 403, own.text
+    assert own.json()["reason"] == "self_decision"
+    assert await _approval_state(client, approval_id) == "pending"
+    assert await _status_of(client, finding) == "analyzing"
+
+    decided = await client.post(
+        f"/v1/transition-approvals/{approval_id}/decision",
+        headers=_bearer_for(seed["approver"]),
+        json={"approve": True, "note": "agreed"},
+    )
+    assert decided.status_code == 200, decided.text
+    assert decided.json()["state"] == "approved"
+    assert await _approval_state(client, approval_id) == "approved"
+    assert await _status_of(client, finding) == "suppressed"
 
 
 # ---------------------------------------------------------------------------
@@ -463,14 +475,14 @@ async def test_an_approval_is_spent_on_the_finding_it_was_granted_for(
 
 
 async def test_another_teams_request_is_not_in_the_queue(client) -> None:
-    mine = await _seed(client, approval_statuses=["suppressed"])
-    theirs = await _seed(client, approval_statuses=["suppressed"])
+    mine = await _seed(client, approval_statuses=["false_positive"])
+    theirs = await _seed(client, approval_statuses=["false_positive"])
     await client.post(
         "/v1/transition-approvals",
         headers=_bearer_for(theirs["requester"]),
         json={
             "finding_id": str(theirs["finding_id"]),
-            "target_status": "suppressed",
+            "target_status": "false_positive",
             "justification": "accepted for this release",
         },
     )
@@ -537,13 +549,13 @@ async def test_a_finding_that_moved_meanwhile_leaves_the_request_pending(
     rather than reading as approved, or the queue records an agreement to
     something that never happened.
     """
-    seed = await _seed(client, approval_statuses=["suppressed"])
+    seed = await _seed(client, approval_statuses=["false_positive"])
     opened = await client.post(
         "/v1/transition-approvals",
         headers=_bearer_for(seed["requester"]),
         json={
             "finding_id": str(seed["finding_id"]),
-            "target_status": "suppressed",
+            "target_status": "false_positive",
             "justification": "accepted for this release",
         },
     )
@@ -567,15 +579,15 @@ async def test_a_finding_that_moved_meanwhile_leaves_the_request_pending(
 
 async def test_another_teams_finding_cannot_be_requested(client) -> None:
     """404, and no row: an outsider may not seed another team's queue either."""
-    theirs = await _seed(client, approval_statuses=["suppressed"])
-    outsider = await _seed(client, approval_statuses=["suppressed"])
+    theirs = await _seed(client, approval_statuses=["false_positive"])
+    outsider = await _seed(client, approval_statuses=["false_positive"])
 
     response = await client.post(
         "/v1/transition-approvals",
         headers=_bearer_for(outsider["requester"]),
         json={
             "finding_id": str(theirs["finding_id"]),
-            "target_status": "suppressed",
+            "target_status": "false_positive",
             "justification": "accepted for this release",
         },
     )
@@ -587,14 +599,14 @@ async def test_another_teams_finding_cannot_be_requested(client) -> None:
 
 async def test_another_teams_request_cannot_be_decided(client) -> None:
     """404 rather than 403: an outsider learns nothing about what exists."""
-    theirs = await _seed(client, approval_statuses=["suppressed"])
-    outsider_seed = await _seed(client, approval_statuses=["suppressed"])
+    theirs = await _seed(client, approval_statuses=["false_positive"])
+    outsider_seed = await _seed(client, approval_statuses=["false_positive"])
     opened = await client.post(
         "/v1/transition-approvals",
         headers=_bearer_for(theirs["requester"]),
         json={
             "finding_id": str(theirs["finding_id"]),
-            "target_status": "suppressed",
+            "target_status": "false_positive",
             "justification": "accepted for this release",
         },
     )
@@ -611,7 +623,7 @@ async def test_another_teams_request_cannot_be_decided(client) -> None:
 
 async def test_a_developer_cannot_decide(client) -> None:
     """Agreeing to accept a risk stays an administrator's act."""
-    seed = await _seed(client, approval_statuses=["suppressed"])
+    seed = await _seed(client, approval_statuses=["false_positive"])
     from models import Team
 
     factory = await _factory(client)
@@ -626,7 +638,7 @@ async def test_a_developer_cannot_decide(client) -> None:
         headers=_bearer_for(seed["requester"]),
         json={
             "finding_id": str(seed["finding_id"]),
-            "target_status": "suppressed",
+            "target_status": "false_positive",
             "justification": "accepted for this release",
         },
     )
@@ -693,7 +705,7 @@ async def test_a_security_finding_request_is_not_in_the_sca_queue(client, findin
 
     With it on, ``test_finding_approvals_api.py`` covers the merged queue.
     """
-    seed = await _seed(client, approval_statuses=["suppressed"])
+    seed = await _seed(client, approval_statuses=["false_positive"])
     other = await _security_finding_approval(client, seed)
 
     queue = await client.get("/v1/transition-approvals", headers=_bearer_for(seed["approver"]))
@@ -707,7 +719,7 @@ async def test_a_security_finding_request_cannot_be_decided_here(
     client, findings_off, approve: bool
 ) -> None:
     """Neither yes nor no while the findings workflow is off."""
-    seed = await _seed(client, approval_statuses=["suppressed"])
+    seed = await _seed(client, approval_statuses=["false_positive"])
     other = await _security_finding_approval(client, seed)
 
     decided = await client.post(
@@ -724,7 +736,7 @@ async def test_a_developer_learns_nothing_about_a_security_finding_request(
     client, findings_off
 ) -> None:
     """404 before the administrator check, so the route does not confirm the row."""
-    seed = await _seed(client, approval_statuses=["suppressed"])
+    seed = await _seed(client, approval_statuses=["false_positive"])
     other = await _security_finding_approval(client, seed)
     from models import Team
 
@@ -745,29 +757,6 @@ async def test_a_developer_learns_nothing_about_a_security_finding_request(
     assert await _approval_state(client, other) == "pending"
 
 
-async def test_decide_itself_refuses_a_security_finding_request(client) -> None:
-    """The lower layer holds on its own, without the route's early check."""
-    from core.security import CurrentUser as _CurrentUser
-    from services.transition_approval_service import ApprovalNotFound, decide
-
-    seed = await _seed(client, approval_statuses=["suppressed"])
-    other = await _security_finding_approval(client, seed)
-    approver = seed["approver"]
-    actor = _CurrentUser(
-        id=approver.id,
-        email=approver.email,
-        role="group_admin",
-        team_ids=[seed["team_id"]],
-        team_roles={seed["team_id"]: "group_admin"},
-    )
-
-    factory = await _factory(client)
-    async with factory() as session:
-        with pytest.raises(ApprovalNotFound):
-            await decide(session, actor, approval_id=other, approve=False, note=None)
-    assert await _approval_state(client, other) == "pending"
-
-
 # ---------------------------------------------------------------------------
 # Stage 2a: the merged response and the group derived from the finding
 # ---------------------------------------------------------------------------
@@ -779,7 +768,7 @@ async def _open_sca(client: AsyncClient, seed: dict):
         headers=_bearer_for(seed["requester"]),
         json={
             "finding_id": str(seed["finding_id"]),
-            "target_status": "suppressed",
+            "target_status": "false_positive",
             "justification": "accepted for this release",
         },
     )
@@ -787,30 +776,40 @@ async def _open_sca(client: AsyncClient, seed: dict):
     return opened.json()
 
 
-async def test_an_sca_request_says_its_kind_and_keeps_its_fields(client) -> None:
-    seed = await _seed(client, approval_statuses=["suppressed"])
-    body = await _open_sca(client, seed)
+async def test_an_sca_request_names_the_findings_identity_row(client) -> None:
+    """``finding_id`` is accepted as the scan row's id (the API's input
+    alias); since stage 2b-17 the request is stored on the identity row the
+    scan row links to, and says so: kind ``security_finding``, no
+    ``finding_id``."""
+    from models import VulnerabilityFinding
 
-    assert body["subject_kind"] == "sca_finding"
-    assert body["finding_id"] == str(seed["finding_id"])
+    seed = await _seed(client, approval_statuses=["false_positive"])
+    body = await _open_sca(client, seed)
+    factory = await _factory(client)
+    async with factory() as session:
+        row = await session.get(VulnerabilityFinding, seed["finding_id"])
+        assert row is not None
+        identity = row.security_finding_id
+    assert identity is not None
+
+    assert body["subject_kind"] == "security_finding"
+    assert body["finding_id"] is None
+    assert body["security_finding_id"] == str(identity)
     assert body["team_id"] == str(seed["team_id"])
     assert body["project_id"] == str(seed["project_id"])
-    assert (body["security_finding_id"], body["hold_id"], body["exception_id"]) == (
-        None,
-        None,
-        None,
-    )
+    assert (body["hold_id"], body["exception_id"]) == (None, None)
     queue = await client.get("/v1/transition-approvals", headers=_bearer_for(seed["approver"]))
     item = next(i for i in queue.json()["items"] if i["id"] == body["id"])
-    assert item["subject_kind"] == "sca_finding"
+    assert item["subject_kind"] == "security_finding"
+    assert item["security_finding_id"] == str(identity)
 
 
 async def test_an_sca_request_follows_its_project_to_another_group(client) -> None:
     """The row's ``team_id`` is a copy; the finding's project decides who sees it."""
     from models import Project
 
-    seed = await _seed(client, approval_statuses=["suppressed"])
-    elsewhere = await _seed(client, approval_statuses=["suppressed"])
+    seed = await _seed(client, approval_statuses=["false_positive"])
+    elsewhere = await _seed(client, approval_statuses=["false_positive"])
     body = await _open_sca(client, seed)
     factory = await _factory(client)
     async with factory() as session:
@@ -843,7 +842,7 @@ async def test_an_sca_request_follows_its_project_to_another_group(client) -> No
 
 async def test_the_requester_hears_self_decision_before_the_finding_moved(client) -> None:
     """Who is asking comes before whether the change is still legal."""
-    seed = await _seed(client, approval_statuses=["suppressed"])
+    seed = await _seed(client, approval_statuses=["false_positive"])
     body = await _open_sca(client, seed)
     moved = await client.patch(
         f"/v1/vulnerability_findings/{seed['finding_id']}/status",
@@ -864,7 +863,7 @@ async def test_the_requester_hears_self_decision_before_the_finding_moved(client
 
 async def test_the_requester_hears_self_decision_on_a_decided_request(client) -> None:
     """Rule 1: the wrong person is told so before the row's state."""
-    seed = await _seed(client, approval_statuses=["suppressed"])
+    seed = await _seed(client, approval_statuses=["false_positive"])
     body = await _open_sca(client, seed)
     first = await client.post(
         f"/v1/transition-approvals/{body['id']}/decision",
@@ -910,7 +909,7 @@ async def test_two_decisions_at_once_leave_one_answer(
     from models import TransitionApproval
     from services import transition_approval_service
 
-    seed = await _seed(client, approval_statuses=["suppressed"])
+    seed = await _seed(client, approval_statuses=["false_positive"])
     other = await _third_admin(client, seed)
     body = await _open_sca(client, seed)
 
@@ -947,7 +946,7 @@ async def test_two_decisions_at_once_leave_one_answer(
         row = await session.get(TransitionApproval, uuid.UUID(body["id"]))
         assert row is not None
         assert row.state == winner.json()["state"]
-    expected = "suppressed" if winner.json()["state"] == "approved" else "analyzing"
+    expected = "false_positive" if winner.json()["state"] == "approved" else "analyzing"
     assert await _status_of(client, seed["finding_id"]) == expected
 
 
@@ -956,8 +955,8 @@ async def test_sca_audit_rows_carry_the_findings_current_group(client) -> None:
 
     from models import AuditLog, Project
 
-    seed = await _seed(client, approval_statuses=["suppressed"])
-    elsewhere = await _seed(client, approval_statuses=["suppressed"])
+    seed = await _seed(client, approval_statuses=["false_positive"])
+    elsewhere = await _seed(client, approval_statuses=["false_positive"])
     body = await _open_sca(client, seed)
     factory = await _factory(client)
     async with factory() as session:
@@ -1004,12 +1003,15 @@ async def test_a_project_moved_before_the_lock_is_authorized_again(
     from sqlalchemy import func, select, update
 
     from models import Project, TransitionApproval
-    from services import transition_approval_service
+    from services import finding_approval_service, transition_approval_service
 
-    seed = await _seed(client, approval_statuses=["suppressed"])
-    elsewhere = await _seed(client, approval_statuses=["suppressed"])
+    seed = await _seed(client, approval_statuses=["false_positive"])
+    elsewhere = await _seed(client, approval_statuses=["false_positive"])
     body = await _open_sca(client, seed) if step == "decision" else None
-    original = transition_approval_service.assert_team_access  # type: ignore[attr-defined]
+    # A request names the scan row and is checked by the SCA service; the
+    # decision is on the identity row (stage 2b-17), checked by the queue's.
+    checked = transition_approval_service if body is None else finding_approval_service
+    original = checked.assert_team_access  # type: ignore[attr-defined]
     calls = 0
 
     async def move_after_check(*args, **kwargs):
@@ -1026,7 +1028,7 @@ async def test_a_project_moved_before_the_lock_is_authorized_again(
                 )
                 await session.commit()
 
-    monkeypatch.setattr(transition_approval_service, "assert_team_access", move_after_check)
+    monkeypatch.setattr(checked, "assert_team_access", move_after_check)
 
     if body is None:
         response = await client.post(
@@ -1034,7 +1036,7 @@ async def test_a_project_moved_before_the_lock_is_authorized_again(
             headers=_bearer_for(seed["requester"]),
             json={
                 "finding_id": str(seed["finding_id"]),
-                "target_status": "suppressed",
+                "target_status": "false_positive",
                 "justification": "accepted for this release",
             },
         )
@@ -1055,7 +1057,7 @@ async def test_a_project_moved_before_the_lock_is_authorized_again(
                 await session.execute(
                     select(func.count())
                     .select_from(TransitionApproval)
-                    .where(TransitionApproval.finding_id == seed["finding_id"])
+                    .where(TransitionApproval.requested_by_user_id == seed["requester"].id)
                 )
             ).scalar_one()
             assert count == 0

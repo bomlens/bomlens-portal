@@ -40,14 +40,14 @@ function acquireSeed(testInfo: TestInfo): SeedSummary | null {
 
 function row(
   id: string,
-  kind: "sca_finding" | "security_finding" | "hold" | "exception",
+  kind: "security_finding" | "hold" | "exception",
   seed: SeedSummary,
   patch: Record<string, unknown> = {},
 ): Record<string, unknown> {
   return {
     id,
     subject_kind: kind,
-    finding_id: kind === "sca_finding" ? `vf-${id}` : null,
+    finding_id: null,
     security_finding_id: kind === "security_finding" ? `sf-${id}` : null,
     hold_id: kind === "hold" ? `hold-${id}` : null,
     exception_id: kind === "exception" ? `exc-${id}` : null,
@@ -110,8 +110,8 @@ function queue(seed: SeedSummary, approverId: string): TransitionQueueStub {
       row("a-exc-secondary", "exception", seed),
       row("a-key", "hold", seed),
       row("a-own", "exception", seed, { requested_by_user_id: approverId }),
-      // An SCA request after the verdict cutover names the identity row; one
-      // asked before it names the scan row. Both read as a finding.
+      // A request on a package finding names the identity row (no request
+      // names a scan row since 0.31.0) and reads as a finding with its check.
       row("a-sca", "security_finding", seed, {
         check_type: "sca",
         vulnerability_finding_id: "vf-latest",
@@ -119,9 +119,9 @@ function queue(seed: SeedSummary, approverId: string): TransitionQueueStub {
         subject_package_purl: "pkg:npm/minimist@1.2.0",
         severity: "critical",
       }),
-      row("a-sca-old", "sca_finding", seed, {
+      row("a-container", "security_finding", seed, {
         check_type: "container",
-        vulnerability_finding_id: "vf-a-sca-old",
+        vulnerability_finding_id: "vf-a-container",
         subject_ref: "CVE-2023-0464",
         subject_package_purl: "pkg:deb/debian/openssl@1.1.1n-0+deb11u3",
         severity: "high",
@@ -221,18 +221,17 @@ test.describe("@transition-approvals requests of the findings workflow", () => {
     await approvals.gotoApprovals();
 
     const project = `/projects/${seed.project_ids[0]}`;
-    for (const id of ["a-sca", "a-sca-old", "a-finding"]) {
+    for (const id of ["a-sca", "a-container", "a-finding"]) {
       await approvals.expectTransitionKind(id, "finding");
     }
     await approvals.expectTransitionCheck("a-sca", "sca", /^Check: SCA$/);
-    await approvals.expectTransitionCheck("a-sca-old", "container", /^Check: Container$/);
-    // The identity row opens its scan row in the Vulnerabilities tab; the
-    // scan row of an old request opens itself; other findings open the
-    // findings view.
+    await approvals.expectTransitionCheck("a-container", "container", /^Check: Container$/);
+    // A package finding's identity row opens its scan row in the
+    // Vulnerabilities tab; other findings open the findings view.
     await approvals.expectTransitionLink("a-sca", `${project}?tab=vulnerabilities&vuln=vf-latest`);
     await approvals.expectTransitionLink(
-      "a-sca-old",
-      `${project}?tab=vulnerabilities&vuln=vf-a-sca-old`,
+      "a-container",
+      `${project}?tab=vulnerabilities&vuln=vf-a-container`,
     );
     await approvals.expectTransitionLink(
       "a-finding",

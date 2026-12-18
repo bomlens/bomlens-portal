@@ -83,20 +83,6 @@ env:
   # not supported cleanly: see the upgrade notes in the Helm guide.
   securityFindingStates: true
 
-  # SCA_VERDICT_CUTOVER_ENABLED: whether the cutover beat moves each project's
-  # vulnerability verdicts (SCA and container) from the scan rows to the
-  # finding layer, every 15 minutes. On by default, but it moves nothing
-  # until an operator arms it with the full preview
-  # (python -m scripts.sca_verdict_cutover --dry-run --arm). It needs
-  # securityFindingStates. Any value other than true turns it off.
-  scaVerdictCutover: true
-
-  # SCA_VERDICT_FINALIZE_AFTER_DAYS: days a project's gate must stay left by
-  # the cutover in the same state before the armed beat finalizes it (its
-  # verdicts move without a first resolution or a deadline). 0 turns the
-  # beat's finalize off; the script's --finalize still works. 0 to 3650.
-  scaVerdictFinalizeAfterDays: 30
-
   # ---- Anything the chart does not spell out ------------------------------
   #
   # Every other key in this file is named explicitly, which says clearly what

@@ -16,8 +16,8 @@ What is held here:
   (``SECURITY_FINDING_SLA_DAYS_SCA_*`` / ``CONTAINER_*``, then
   ``VULN_SLA_DAYS_*``) from ``sla_started_at`` in whole UTC days, paused by an
   exception up to its last day, and the earlier of that and the committed day;
-* rows outside it: a pair not cut over, a pull-request-only row, a row with no
-  SLA start, a row only an upload reported;
+* rows outside it: a pull-request-only row, a row with no SLA start, a row
+  only an upload reported;
 * the hand-over at the cutover time, run as a sequence of daily sweeps before
   and after it (rule 5): each finding is reported exactly once, by the sweep
   the boundary gives it;
@@ -249,10 +249,6 @@ class World:
         self.s.execute(update(F).where(F.id == finding_id).values(**values))
         self.s.commit()
 
-    def set_snapshot(self, scan_id: uuid.UUID, **values: Any) -> None:
-        self.s.execute(update(VF).where(VF.scan_id == scan_id).values(**values))
-        self.s.commit()
-
 
 @pytest.fixture
 def world(sync_session: Session) -> World:
@@ -312,13 +308,6 @@ def test_the_judgment_gives_every_portal_row_its_deadline(world: World) -> None:
     assert by_severity["low"].due_on == started.astimezone(UTC).date() + timedelta(days=180)
 
 
-def test_a_pair_not_cut_over_gives_its_portal_rows_no_deadline(world: World) -> None:
-    world.run("source", load(NPM))
-    world.refresh("sca", datetime.now(tz=UTC).date())
-
-    found = rows(world.project.id)
-    assert found
-    assert {(row.status, row.due_on) for row in found} == {(None, None)}
 
 
 def test_a_container_pair_reads_the_container_windows(
@@ -601,26 +590,24 @@ def _cases() -> list[Case]:
             status="suppressed",
             resolved=True,
         ),
-        # A pair never cut over stays with the SCA sweep.
-        Case(
-            "not_cut_over",
-            CRITICAL_ID,
-            T0 + timedelta(days=5, hours=6),
-            ["sca"],
-            cut_over=False,
-        ),
     ]
 
 
 def _seed(session: Session, case: Case) -> None:
+    """A pair cut over at ``CUTOVER``: its first save started it finalized
+    (stage 2b-17), and the cutover time is set to the one the sequence
+    crosses. What the SCA sweep reads before the cutover time is the
+    identity row's first detection, committed day and person's verdict,
+    which the cutover copied from the scan rows in 0.30.x."""
     case.world = World(session, timezone=case.timezone)
     case.scan_id = case.world.run("source", only(load(NPM), case.advisory))
-    # What the SCA sweep reads before the cutover: the snapshot row.
-    case.world.set_snapshot(
-        case.scan_id,
+    case.world.cut_over("sca", CUTOVER)
+    row = one(case.world.project.id)
+    case.world.set_finding(
+        row.id,
         first_detected_at=case.first_detected,
-        due_on=case.committed,
-        status=case.status,
+        committed_due_on=case.committed,
+        verdict_status=case.status,
     )
 
 
@@ -750,6 +737,32 @@ def test_the_sca_sweep_reads_a_cut_over_finding_off_its_identity_row(
     assert reported(first + timedelta(days=30)) == 1
     # The catalog's 7-day critical window: not this finding's deadline.
     assert reported(first + timedelta(days=7)) == 0
+
+
+def test_without_a_copied_detection_the_sca_sweep_reads_the_first_sighting(
+    sync_session: Session,
+) -> None:
+    """Stage 2b-17: a finding the link made after the cutover has no copied
+    first detection; the SCA sweep's rule starts at the identity row's first
+    sighting, as the screens do, not never."""
+    first = T0 - timedelta(days=25) + timedelta(hours=12)
+    case = Case("sighted", CRITICAL_ID, first, ["sca"])
+    _seed(sync_session, case)
+    assert case.world is not None
+    case.world.set_finding(
+        one(case.world.project.id).id, first_detected_at=None, first_seen_at=first
+    )
+
+    def reported(due: datetime) -> int:
+        breached = sca_sweep._breached_counts(
+            sync_session, window_start=due - timedelta(hours=1), now=due + timedelta(hours=1)
+        )
+        assert case.world is not None
+        found = breached.get(case.world.project.id)
+        return 0 if found is None else sum(found[2].values())
+
+    # The catalog's 7-day critical window from the first sighting.
+    assert reported(first + timedelta(days=7)) == 1
 
 
 # ---------------------------------------------------------------------------

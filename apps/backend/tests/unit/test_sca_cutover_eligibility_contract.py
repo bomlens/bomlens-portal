@@ -41,20 +41,15 @@ def _constraints(model: type[Any]) -> list[Any]:
     return list(table.constraints)
 
 
-def test_the_recorded_refusals_are_pair_states_and_skip_reasons() -> None:
+def test_the_recorded_refusals_are_pair_states() -> None:
     assert set(SCA_VERDICT_CUTOVER_REFUSALS) == {"no_unit_target", "units_held"}
     assert set(SCA_VERDICT_CUTOVER_REFUSALS) <= set(cutover.PAIR_STATES)
-    assert set(SCA_VERDICT_CUTOVER_REFUSALS) <= set(get_args(cutover.SkipReason))
     # refusal_whens names each recorded refusal once.
     assert [state for _, state in cutover.refusal_whens("p", "sca")] == list(
         SCA_VERDICT_CUTOVER_REFUSALS
     )
 
 
-def test_every_state_a_pass_skips_is_a_skip_reason() -> None:
-    """run_cutover passes a pair's state on as its skip reason."""
-    left = set(cutover.PAIR_STATES) - {"cut_over", "pending"}
-    assert left <= set(get_args(cutover.SkipReason))
 
 
 def test_the_scan_states_are_pair_states_in_order() -> None:

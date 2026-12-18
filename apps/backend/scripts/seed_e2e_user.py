@@ -1079,6 +1079,7 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
         Vulnerability,
         VulnerabilityFinding,
     )
+    from services.sca_verdict_seed import link_unlinked_scans, set_seeded_statuses
 
     # When --no-password is set the password field is irrelevant — `chosen_password`
     # stays empty so the JSON output reflects "no password set" honestly.
@@ -1712,6 +1713,7 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
                 await session.commit()
 
             seeded_vulnerabilities = 0
+            seeded_findings: list[tuple[Any, str]] = []
             if vulnerability_count > 0 and project_rows:
                 first_project = project_rows[0]
                 anchor_scan_id = first_project.latest_scan_id
@@ -1806,8 +1808,6 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
                         scan_id=anchor_scan_id,
                         component_version_id=cv.id,
                         vulnerability_id=vuln.id,
-                        status=status,
-                        analysis_state=status,
                         # W9-#53 — deterministic upgrade-cluster fixture: every
                         # other finding carries a fixed version so the "Group by
                         # upgrade" view renders real "Upgrade X 1.0.0 → N.0.0"
@@ -1816,6 +1816,9 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
                         fixed_version=f"{2 + (idx % 3)}.0.0" if idx % 2 == 0 else None,
                     )
                     session.add(finding)
+                    # A person's verdict, written to the identity row once
+                    # the scan is linked (below; stage 2b-17).
+                    seeded_findings.append((finding, status))
 
                     if (idx + 1) % BATCH == 0:
                         await session.commit()
@@ -1910,8 +1913,6 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
                         scan_id=scan1_id,
                         component_version_id=r_cv.id,
                         vulnerability_id=r_vuln.id,
-                        status="new",
-                        analysis_state="new",
                     )
                 )
 
@@ -2028,10 +2029,9 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
                     .scalars()
                     .all()
                 )
-                # The verdict is not copied (stage 2b, unit 2b-10a): a scan's
-                # rows say what the scan found, and a person's verdict is
-                # one per finding, read through the verdict accessor (the
-                # rescan carries it for a pair not cut over yet).
+                # The verdict is not copied: a scan's rows say what the scan
+                # found, and a person's verdict is one per finding, on the
+                # identity row both scans' rows link to (stage 2b-17).
                 for vf in scan1_vfs:
                     if vf.component_version_id in cloned_cv_ids:
                         session.add(
@@ -2113,8 +2113,6 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
                         scan_id=scan2.id,
                         component_version_id=a_cv.id,
                         vulnerability_id=a_vuln.id,
-                        status="new",
-                        analysis_state="new",
                     )
                 )
                 await session.commit()
@@ -2125,6 +2123,14 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
                 diff_project.updated_at = base_ts + timedelta(minutes=2)
                 await session.commit()
                 second_scan_id = str(scan2.id)
+
+            # Every seeded scan's findings linked to their identity rows, as
+            # a scan save links them, then the seeded verdicts written there
+            # (stage 2b-17: the scan rows hold no verdict).
+            await session.run_sync(lambda sync: link_unlinked_scans(sync))
+            seeded_statuses = {finding.id: status for finding, status in seeded_findings}
+            await session.run_sync(lambda sync: set_seeded_statuses(sync, seeded_statuses))
+            await session.commit()
 
             security_checks_summary: dict[str, object] | None = None
             if with_security_checks:

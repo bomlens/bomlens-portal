@@ -3,23 +3,18 @@
 /**
  * ScaVerdictCutoverPanel: where the vulnerability verdicts live (stage 2b).
  *
- * Every project and package gate (a "pair") moves its SCA or container
- * verdicts from the scan rows to the finding layer once, by the cutover beat
- * or the cutover script. The operator needs four answers from it, one box
- * each, in the order they act on them:
+ * Every project and package gate (a "pair") moved its SCA or container
+ * verdicts from the scan rows to the finding layer once (0.30.x); 0.31.0
+ * runs only after every pair moved or was finalized. The operator needs three
+ * answers from it, one box each:
  *
- * 1. How many pairs are moved, and why the rest are not (one count row per
+ * 1. How many pairs are moved, and why any rest are not (one count row per
  *    state, the same counts as the `bomlens_portal_sca_verdict_pairs` metric
  *    and `--check`).
  * 2. Which projects wait for a current default branch scan (none, or only
  *    stale ones): the fix is a setting a person changes or a new scan, so
  *    each row opens that project's Settings.
- *
- * Above the boxes after the first: whether the beat is armed (stage 2b-12b;
- * it moves nothing until an operator's full `--dry-run`).
- * 3. Which pairs the beat keeps rolling back for running out of time: at the
- *    streak limit they need the script with `--pair-seconds 0`.
- * 4. The daily consistency check's last result: all zero on a healthy
+ * 3. The daily consistency check's last result: all zero on a healthy
  *    installation, so a non-zero kind is the signal.
  *
  * Counts sit in count rows, not number cards (design-system decision of
@@ -27,14 +22,11 @@
  * nothing. Project ids are shown where the API has no name.
  *
  * Under the state rows, one count row for the moved pairs that were
- * finalized (stage 2b-16b), and a warning while any two-person request still
- * names a scan's finding row (the next release drops that column).
+ * finalized (stage 2b-16b).
  *
  * e2e anchors: root `data-testid="sca-verdict-cutover-panel"` with
  * `data-states-enabled`, a count row per state `sca-verdict-pair-<state>`,
- * `sca-verdict-finalized`, `sca-verdict-old-kind-approvals`,
- * `sca-verdict-armed` or `sca-verdict-not-armed`, a
- * row per kind `sca-verdict-consistency-<kind>` with raw `data-count`.
+ * `sca-verdict-finalized`, a row per kind `sca-verdict-consistency-<kind>` with raw `data-count`.
  */
 import {
   AlertIcon,
@@ -127,7 +119,6 @@ export function CutoverBoxes({ status }: { status: ScaVerdictCutoverStatus }) {
   // Stage 2b-16b: finalized pairs are among the moved ones; one count row
   // says how many, the reasons are the script's --check.
   const finalized = Object.values(status.finalized ?? {}).reduce((sum, n) => sum + (n ?? 0), 0);
-  const budget = status.time_budget_pairs;
   const consistency = status.consistency;
 
   return (
@@ -161,25 +152,6 @@ export function CutoverBoxes({ status }: { status: ScaVerdictCutoverStatus }) {
           data-testid="sca-verdict-finalized"
         />
       </SummaryBox>
-
-      {status.old_kind_approvals > 0 ? (
-        <Notice tone="warning" data-testid="sca-verdict-old-kind-approvals">
-          {t("admin.sca_cutover.old_kind_approvals", { total: status.old_kind_approvals })}
-        </Notice>
-      ) : null}
-
-      {status.arming != null ? (
-        <p className="text-xs text-muted-foreground" data-testid="sca-verdict-armed">
-          {t("admin.sca_cutover.armed", {
-            when: formatAbsoluteTime(status.arming.armed_at, i18n.language),
-            operator: status.arming.operator,
-          })}
-        </p>
-      ) : (
-        <Notice tone="warning" data-testid="sca-verdict-not-armed">
-          {t("admin.sca_cutover.not_armed")}
-        </Notice>
-      )}
 
       {!status.states_enabled ? (
         <Notice tone="warning" data-testid="sca-verdict-states-disabled">
@@ -233,36 +205,6 @@ export function CutoverBoxes({ status }: { status: ScaVerdictCutoverStatus }) {
               </SummaryRowLink>
             </li>
           ))}
-        </SummaryBox>
-      ) : null}
-
-      {budget != null && budget.length > 0 ? (
-        <SummaryBox
-          title={t("admin.sca_cutover.time_budget.title")}
-          subtitle={t("admin.sca_cutover.time_budget.subtitle", {
-            limit: status.time_budget_streak_limit,
-          })}
-          data-testid="sca-verdict-time-budget"
-        >
-          {budget.map((item) => {
-            const stuck = item.passes >= status.time_budget_streak_limit;
-            return (
-              <SummaryCountRow
-                key={`${item.project_id}-${item.check_type}`}
-                icon={stuck ? AlertIcon : ClockIcon}
-                label={<span className="break-all font-mono text-xs">{item.project_id}</span>}
-                description={t(
-                  stuck
-                    ? "admin.sca_cutover.time_budget.row_stuck"
-                    : "admin.sca_cutover.time_budget.row",
-                  { gate: t(`admin.sca_cutover.gate.${item.check_type}`) },
-                )}
-                count={item.passes}
-                to={projectLink(item.project_id)}
-                data-testid="sca-verdict-time-budget-row"
-              />
-            );
-          })}
         </SummaryBox>
       ) : null}
 

@@ -584,21 +584,18 @@
       "subtitle_other": "{{count}} project gates left",
       "source": "Source: the cutover state of each project's SCA and container gates, the same counts as the cutover script's --check.",
       "states_disabled": "The finding workflow (SECURITY_FINDING_STATES_ENABLED) is off, so no verdicts move to the finding layer.",
-      "armed": "The cutover beat is armed: previewed {{when}} by {{operator}}.",
-      "not_armed": "The cutover beat is not armed: it moves nothing until an operator has previewed every project and armed it with the cutover script (--dry-run --arm).",
       "finalized": {
         "label": "Of these, finalized",
-        "description": "Moved without a first resolution or an SLA: the cutover script's --finalize, or the cutover beat after the wait. Each one's findings are judged from its next default branch scan."
+        "description": "Moved without a first resolution or an SLA: finalized on 0.30.1, or seen for the first time since. Each one's findings are judged from its next default branch scan."
       },
-      "old_kind_approvals": "Two-person requests that still name a scan's finding row: {{total}}. The next release drops that column: run the cutover script (a run or --finalize) to move them, and --check to confirm.",
       "state": {
         "cut_over": {
           "label": "Moved",
           "description": "Verdicts live on the finding layer."
         },
         "pending": {
-          "label": "Waiting for the cutover",
-          "description": "The cutover beat moves these on its next passes."
+          "label": "Not moved",
+          "description": "0.31.0 runs only after every one moved, so none should be here: the cutover script's --check lists them."
         },
         "unlinked_rows": {
           "label": "Scan rows not linked yet",
@@ -644,12 +641,6 @@
         "row": "{{gate}}: no scan of {{branch}}",
         "row_stale": "{{gate}}: scans of {{branch}} are out of date",
         "limit": "The first {{shown}} are listed."
-      },
-      "time_budget": {
-        "title": "Cutover running out of time",
-        "subtitle": "Rolled back passes in a row; at {{limit}} the beat reports the pair as failed.",
-        "row": "{{gate}}: rolled back for running past its time budget",
-        "row_stuck": "{{gate}}: will not fit the beat's budget. Move it with the cutover script and --pair-seconds 0."
       },
       "consistency": {
         "title": "Daily consistency check",

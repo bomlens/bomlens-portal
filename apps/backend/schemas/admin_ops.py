@@ -829,19 +829,6 @@ class ScaVerdictDefaultBranchNeeded(BaseModel):
     )
 
 
-class ScaVerdictCutoverArmingOut(BaseModel):
-    """The full preview that armed the cutover beat (stage 2b-12b)."""
-
-    armed_at: datetime = Field(description="When the preview ran.")
-    operator: str = Field(description="Who ran it (the script's `--operator`).")
-    pair_counts: dict[str, Any] = Field(
-        description="What the preview counted: pairs by state before it (`states`), "
-        "pairs it would cut over, skip by reason, find busy or fail, persons' `fixed` "
-        "verdicts it would reopen, and findings whose build gate read changes on scans "
-        "that are not default branch scans."
-    )
-
-
 #: The kinds of the daily consistency check (unit 2b-10d), as
 #: ``services.sca_verdict_consistency.DEFECT_KINDS`` names them.
 ScaVerdictConsistencyKind = Literal[
@@ -876,17 +863,6 @@ class ScaVerdictConsistencyOut(BaseModel):
     pairs_total: int = Field(description="How many projects and gates have a defect.")
 
 
-class ScaVerdictTimeBudgetPair(BaseModel):
-    """A project and package gate whose last cutover attempts ran out of time."""
-
-    project_id: uuid.UUID
-    check_type: Literal["sca", "container"]
-    passes: int = Field(
-        description="Cutover passes in a row that rolled this pair back for running past "
-        "its time budget."
-    )
-
-
 class ScaVerdictCutoverStatusOut(BaseModel):
     """Response of ``GET /v1/admin/sca-verdict-cutover``."""
 
@@ -906,12 +882,6 @@ class ScaVerdictCutoverStatusOut(BaseModel):
         "them from their next default branch scan), by the reason they were finalized "
         "for, every reason present.",
     )
-    old_kind_approvals: int = Field(
-        default=0,
-        description="Two-person requests that still name a scan's finding row rather than "
-        "the finding. The next release drops that column, so the cutover script's "
-        "`--check` fails while this is not zero.",
-    )
     default_branch_needed: list[ScaVerdictDefaultBranchNeeded] = Field(
         description="The pairs left for want of a current default branch scan "
         "(`no_baseline_scan`, `stale_baseline_scan`), oldest project first, at most 200. "
@@ -920,28 +890,9 @@ class ScaVerdictCutoverStatusOut(BaseModel):
     default_branch_needed_total: int = Field(
         description="How many pairs need a look at their default branch, listed or not."
     )
-    armed: bool = Field(
-        default=False,
-        description="Whether the cutover beat is armed: an operator ran the cutover "
-        "script's `--dry-run` over every project on this installation. Until then the "
-        "beat moves nothing (`skipped_reason=not_armed`).",
-    )
-    arming: ScaVerdictCutoverArmingOut | None = Field(
-        default=None, description="The preview that armed it; null while not armed."
-    )
     consistency: ScaVerdictConsistencyOut | None = Field(
         default=None,
         description="The daily consistency check's last result, the same counts as the "
         "`bomlens_portal_sca_verdict_consistency_defects` metric; null until it has run "
         "(or once its result is more than three days old).",
-    )
-    time_budget_pairs: list[ScaVerdictTimeBudgetPair] | None = Field(
-        default=None,
-        description="Pairs the cutover beat rolled back for running past their time "
-        "budget, in passes in a row, most first, at most 200; null when the count cannot "
-        "be read. A pair at `time_budget_streak_limit` or more will not fit the beat's "
-        "budget: move it with the cutover script and `--pair-seconds 0`.",
-    )
-    time_budget_streak_limit: int = Field(
-        description="Passes in a row after which the beat reports a pair as failed."
     )

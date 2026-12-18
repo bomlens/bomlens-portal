@@ -36,7 +36,6 @@
     "trustedoss.security_finding_sla_refresh",
     "trustedoss.security_finding_sla_sweep",
     "trustedoss.sca_identity_backfill",
-    "trustedoss.sca_verdict_cutover",
     "trustedoss.backup.run",
     "trustedoss.backup.restore"
   ],

@@ -2,20 +2,18 @@
 # Copyright 2026 BomLens Portal contributors
 """Unit 2b-10e: the SCA ``If-Match`` token moves only on a person's change.
 
-On a cut-over pair the token is the identity row's ``verdict_changed_at``,
-not its ``updated_at``, which every scan save and ticket check moves. So:
+The token is the identity row's ``verdict_changed_at``, not its
+``updated_at``, which every scan save and ticket check moves. So:
 
 * a scan save or a ticket check between a drawer's read and its save is not
-  a conflict, on both pair states (before the cutover the snapshot row's
-  ``updated_at`` was never moved by either, and still is not);
-* a person's verdict or ownership change still is, on both pair states;
+  a conflict;
+* a person's verdict or ownership change still is;
 * every write path that changes a person's verdict or ownership of an
   identity row moves the token, and the ticket checks do not. Each test runs
   the path through its service entry point and reads the token back on its
   own connection, so a write that was not committed fails (hardening rule
-  6). The VEX import, the approval and the cutover paths are asserted in
-  their own suites (``test_sca_verdict_vex_import``,
-  ``test_sca_verdict_approvals``, ``test_sca_verdict_cutover``).
+  6). The VEX import and the approval paths are asserted in their own
+  suites (``test_sca_verdict_vex_import``, ``test_sca_verdict_approvals``).
 
 The rows come from captured Trivy output persisted through the real persist
 path (``_sca_verdict_world``, hardening rule 3).
@@ -89,10 +87,9 @@ def _answer_tickets(monkeypatch: pytest.MonkeyPatch, answer: TicketCheck) -> lis
 
 
 def _token(pair: Pair, key: Any) -> datetime:
-    """The token of the row holding the verdict, read on another connection."""
-    if pair.cut:
-        return pair.identity(key).verdict_changed_at  # type: ignore[no-any-return]
-    return pair.snapshot(key).updated_at  # type: ignore[no-any-return]
+    """The token of the identity row holding the verdict, read on another
+    connection."""
+    return pair.identity(key).verdict_changed_at  # type: ignore[no-any-return]
 
 
 async def _read(session: AsyncSession, world: World, vid: uuid.UUID) -> datetime:
@@ -119,11 +116,10 @@ async def _save(session: AsyncSession, world: World, vid: uuid.UUID, token: date
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("cut", [False, True])
 async def test_a_scan_save_between_read_and_save_is_not_a_conflict(
-    world: World, session: AsyncSession, cut: bool
+    world: World, session: AsyncSession
 ) -> None:
-    pair = Pair(world, cut=cut)
+    pair = Pair(world)
     vid = pair.vid(pair.tracked)
     token = await _read(session, world, vid)
     identity_before = pair.identity(pair.tracked).updated_at
@@ -133,21 +129,17 @@ async def test_a_scan_save_between_read_and_save_is_not_a_conflict(
     world.persist(rescan)
     world.persist(rescan)
 
-    if cut:
-        # The save reached the identity row: under the old token (its
-        # updated_at) this read would now be stale.
-        assert pair.identity(pair.tracked).updated_at > identity_before
+    assert pair.identity(pair.tracked).updated_at > identity_before
     payload = await _save(session, world, vid, token)
     assert payload["status"] == "analyzing"
     row = pair.layer_row(pair.tracked)
-    assert (row.verdict_status if cut else row.status) == "analyzing"
+    assert row.verdict_status == "analyzing"
 
 
-@pytest.mark.parametrize("cut", [False, True])
 async def test_a_ticket_check_between_read_and_save_is_not_a_conflict(
-    world: World, session: AsyncSession, monkeypatch: pytest.MonkeyPatch, cut: bool
+    world: World, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    pair = Pair(world, cut=cut)
+    pair = Pair(world)
     vid = pair.vid(pair.tracked)
     await update_finding_assignment(
         session, finding_id=vid, actor=world.actor, changes={"ticket_url": TICKET_URL}
@@ -161,8 +153,7 @@ async def test_a_ticket_check_between_read_and_save_is_not_a_conflict(
     row = pair.layer_row(pair.tracked)
     assert asked == [TICKET_URL]
     assert row.ticket_status == "Done"  # the check was recorded
-    if cut:
-        assert row.updated_at > updated_before
+    assert row.updated_at > updated_before
     payload = await _save(session, world, vid, token)
     assert payload["status"] == "analyzing"
 
@@ -172,12 +163,11 @@ async def test_a_ticket_check_between_read_and_save_is_not_a_conflict(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("cut", [False, True])
 @pytest.mark.parametrize("change", ["status", "assignment"])
 async def test_a_persons_change_makes_a_read_stale(
-    world: World, session: AsyncSession, db_factory: async_sessionmaker[Any], cut: bool, change: str
+    world: World, session: AsyncSession, db_factory: async_sessionmaker[Any], change: str
 ) -> None:
-    pair = Pair(world, cut=cut)
+    pair = Pair(world)
     vid = pair.vid(pair.tracked)
     token = await _read(session, world, vid)
 
@@ -198,15 +188,13 @@ async def test_a_persons_change_makes_a_read_stale(
         await _save(session, world, vid, token)
     await session.rollback()
     row = pair.layer_row(pair.tracked)
-    assert (row.verdict_status if cut else row.status) == (
-        "analyzing" if change == "status" else (None if cut else "new")
-    )
+    assert row.verdict_status == ("analyzing" if change == "status" else None)
 
 
 async def test_a_2a_assignment_makes_a_read_stale(
     world: World, session: AsyncSession, states_enabled: None
 ) -> None:
-    pair = UploadPair(world, cut=True)
+    pair = UploadPair(world)
     vid = pair.vid(pair.tracked)
     token = await _read(session, world, vid)
     await writes.update_assignment(
@@ -228,7 +216,7 @@ async def test_a_2a_assignment_makes_a_read_stale(
 
 
 async def test_the_detail_token_is_verdict_changed_at(world: World, session: AsyncSession) -> None:
-    pair = Pair(world, cut=True)
+    pair = Pair(world)
     world.set_finding(pair.fid(pair.tracked), updated_at=datetime(2026, 1, 1, tzinfo=UTC))
     identity = pair.identity(pair.tracked)
     assert identity.verdict_changed_at != identity.updated_at
@@ -236,7 +224,7 @@ async def test_the_detail_token_is_verdict_changed_at(world: World, session: Asy
 
 
 async def test_a_status_change_moves_the_token(world: World, session: AsyncSession) -> None:
-    pair = Pair(world, cut=True)
+    pair = Pair(world)
     before = _token(pair, pair.tracked)
     payload = await update_vulnerability_status(
         session, finding_id=pair.vid(pair.tracked), actor=world.actor, target_status="analyzing"
@@ -254,7 +242,7 @@ async def test_a_status_change_moves_the_token(world: World, session: AsyncSessi
 async def test_a_bulk_transition_moves_the_token_of_the_rows_it_moves(
     world: World, session: AsyncSession
 ) -> None:
-    pair = Pair(world, cut=True)
+    pair = Pair(world)
     moved, kept = keys_of(pair.rows, LODASH)[:2]
     world.set_finding(pair.fid(kept), verdict_status="analyzing")
     before = {key: _token(pair, key) for key in (moved, kept)}
@@ -273,7 +261,7 @@ async def test_a_bulk_transition_moves_the_token_of_the_rows_it_moves(
 async def test_an_assignment_moves_the_token_only_when_it_changes(
     world: World, session: AsyncSession
 ) -> None:
-    pair = Pair(world, cut=True)
+    pair = Pair(world)
     vid = pair.vid(pair.tracked)
     before = _token(pair, pair.tracked)
     await update_finding_assignment(
@@ -293,7 +281,7 @@ async def test_an_ownership_write_of_several_rows_moves_only_the_changed_ones(
 ) -> None:
     """The accessor's own contract: the routes write one row at a time, so
     only a direct call can tell a row that changed from one already there."""
-    pair = Pair(world, cut=True)
+    pair = Pair(world)
     changed, already = keys_of(pair.rows, LODASH)[:2]
     world.set_finding(pair.fid(already), assignee_user_id=world.member.id)
     before = {key: _token(pair, key) for key in (changed, already)}
@@ -317,7 +305,7 @@ async def test_an_ownership_write_of_several_rows_moves_only_the_changed_ones(
 async def test_the_sca_ticket_check_leaves_the_token(
     world: World, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    pair = Pair(world, cut=True)
+    pair = Pair(world)
     vid = pair.vid(pair.tracked)
     await update_finding_assignment(
         session, finding_id=vid, actor=world.actor, changes={"ticket_url": TICKET_URL}
@@ -334,7 +322,7 @@ async def test_a_2a_transition_moves_the_token(
     world: World, session: AsyncSession, states_enabled: None
 ) -> None:
     """``write_held_verdicts``: the stage 2a write of a package finding."""
-    pair = UploadPair(world, cut=True)
+    pair = UploadPair(world)
     before = _token(pair, pair.tracked)
     await writes.transition_finding(
         session,
@@ -353,7 +341,7 @@ async def test_a_2a_transition_moves_the_token(
 async def test_a_2a_assignment_moves_the_token_and_its_ticket_check_does_not(
     world: World, session: AsyncSession, monkeypatch: pytest.MonkeyPatch, states_enabled: None
 ) -> None:
-    pair = UploadPair(world, cut=True)
+    pair = UploadPair(world)
     fid = pair.fid(pair.tracked)
     before = _token(pair, pair.tracked)
     await writes.update_assignment(
@@ -375,7 +363,7 @@ async def test_the_token_moves_forward_past_a_clock_behind_it(
 ) -> None:
     """A writer whose clock reads earlier than the last token (another app
     server, or a stored token from the future) still moves it."""
-    pair = Pair(world, cut=True)
+    pair = Pair(world)
     ahead = datetime.now(tz=UTC) + timedelta(days=1)
     world.set_finding(pair.fid(pair.tracked), verdict_changed_at=ahead)
     await update_vulnerability_status(

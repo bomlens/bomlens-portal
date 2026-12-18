@@ -1,10 +1,9 @@
 /**
  * SCA findings and other security findings as one kind of request in
- * /approvals (unit 2b-15). After the SCA verdict cutover a request on a
- * package finding names the identity row (`security_finding`, `finding_id`
- * null); one asked before it names the scan row (`sca_finding`). Both read
- * as a finding with its check, and both open the project's Vulnerabilities
- * tab on the scan row; other findings open the findings view.
+ * /approvals (unit 2b-15). A request on a package finding names the identity
+ * row (`security_finding`, `finding_id` null; since 0.31.0 no request names a
+ * scan row). It reads as a finding with its check and opens the project's
+ * Vulnerabilities tab on the scan row; other findings open the findings view.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
@@ -27,7 +26,7 @@ function row(
   return {
     id,
     subject_kind: kind,
-    finding_id: kind === "sca_finding" ? `vf-${id}` : null,
+    finding_id: null,
     security_finding_id: kind === "security_finding" ? `sf-${id}` : null,
     hold_id: kind === "hold" ? `h-${id}` : null,
     exception_id: kind === "exception" ? `x-${id}` : null,
@@ -45,15 +44,7 @@ function row(
   };
 }
 
-/** Before the cutover: the scan row, as the queue answers it. */
-const BEFORE = row("before", "sca_finding", {
-  check_type: "sca",
-  vulnerability_finding_id: "vf-before",
-  subject_ref: "CVE-2021-3749",
-  subject_package_purl: "pkg:npm/axios@0.21.0",
-  severity: "high",
-});
-/** After it: the identity row, its scan row on the latest scan. */
+/** A package finding: the identity row, its scan row on the latest scan. */
 const AFTER = row("after", "security_finding", {
   check_type: "sca",
   vulnerability_finding_id: "vf-latest",
@@ -72,7 +63,7 @@ let items: TransitionApprovalOut[];
 
 beforeEach(async () => {
   await i18n.changeLanguage("en");
-  items = [BEFORE, AFTER, CODE, row("h", "hold", { check_type: "sast" })];
+  items = [AFTER, CODE, row("h", "hold", { check_type: "sast" })];
   vi.spyOn(api, "get").mockImplementation(async (url: string) => {
     if (url === "/v1/transition-approvals") return { data: { items, total: items.length } };
     throw new Error(`unexpected GET ${url}`);
@@ -111,22 +102,16 @@ function renderPanel() {
 }
 
 describe("one kind for SCA and other findings", () => {
-  it("names an SCA request the same before and after the cutover", async () => {
+  it("names an SCA request as a finding with its check", async () => {
     renderPanel();
-    for (const id of ["before", "after"]) {
-      const item = await screen.findByTestId(`transition-approval-${id}`);
-      expect(item).toHaveAttribute("data-kind", "finding");
-      expect(item).toHaveAttribute("data-check", "sca");
-      expect(screen.getByTestId(`transition-approval-kind-${id}`)).toHaveTextContent(/^Finding$/);
-      expect(screen.getByTestId(`transition-approval-check-${id}`)).toHaveTextContent(
-        /^Check: SCA$/,
-      );
-    }
-    // The raw kind stays readable for whoever debugs the row.
-    expect(screen.getByTestId("transition-approval-before")).toHaveAttribute(
-      "data-subject-kind",
-      "sca_finding",
+    const item = await screen.findByTestId("transition-approval-after");
+    expect(item).toHaveAttribute("data-kind", "finding");
+    expect(item).toHaveAttribute("data-check", "sca");
+    expect(screen.getByTestId("transition-approval-kind-after")).toHaveTextContent(/^Finding$/);
+    expect(screen.getByTestId("transition-approval-check-after")).toHaveTextContent(
+      /^Check: SCA$/,
     );
+    // The raw kind stays readable for whoever debugs the row.
     expect(screen.getByTestId("transition-approval-after")).toHaveAttribute(
       "data-subject-kind",
       "security_finding",
@@ -151,17 +136,13 @@ describe("one kind for SCA and other findings", () => {
 
   it("opens the Vulnerabilities tab on the scan row for SCA, the findings view otherwise", async () => {
     renderPanel();
-    expect(await screen.findByTestId("transition-approval-link-before")).toHaveAttribute(
-      "href",
-      "/projects/p1?tab=vulnerabilities&vuln=vf-before",
-    );
-    expect(screen.getByTestId("transition-approval-link-before")).toHaveTextContent(
-      "Open the vulnerability",
-    );
     // The identity row opens its scan row on the latest scan, not itself.
-    expect(screen.getByTestId("transition-approval-link-after")).toHaveAttribute(
+    expect(await screen.findByTestId("transition-approval-link-after")).toHaveAttribute(
       "href",
       "/projects/p1?tab=vulnerabilities&vuln=vf-latest",
+    );
+    expect(screen.getByTestId("transition-approval-link-after")).toHaveTextContent(
+      "Open the vulnerability",
     );
     expect(screen.getByTestId("transition-approval-link-code")).toHaveAttribute(
       "href",
@@ -192,11 +173,11 @@ describe("one kind for SCA and other findings", () => {
   it("counts every kind in one list", async () => {
     renderPanel();
     const panel = await screen.findByTestId("transition-approvals-panel");
-    expect(panel).toHaveTextContent("4 waiting");
-    expect(within(panel).getAllByRole("listitem")).toHaveLength(4);
+    expect(panel).toHaveTextContent("3 waiting");
+    expect(within(panel).getAllByRole("listitem")).toHaveLength(3);
   });
 
-  it("thanks the approver of a cut-over SCA request for moving a finding", async () => {
+  it("thanks the approver of an SCA request for moving a finding", async () => {
     const user = userEvent.setup();
     renderPanel();
     await user.click(await screen.findByTestId("transition-approve-after"));
@@ -223,11 +204,10 @@ describe("one kind for SCA and other findings", () => {
 });
 
 describe("approvalSubject", () => {
-  it("reads the old SCA kind's check and scan row without the queue's fields", () => {
-    const bare = row("x", "sca_finding");
+  it("opens a finding without the queue's scan row on the findings view", () => {
+    const bare = row("x", "security_finding");
     expect(queueKind(bare)).toBe("finding");
-    expect(approvalCheckType(bare)).toBe("sca");
-    expect(subjectLink(bare)?.to).toBe("/projects/p1?tab=vulnerabilities&vuln=vf-x");
+    expect(subjectLink(bare)?.to).toBe("/projects/p1?tab=devsecops&view=findings&finding=sf-x");
   });
 
   it("names no check for a security finding the response says nothing about", () => {
@@ -237,7 +217,6 @@ describe("approvalSubject", () => {
   it("links nothing where there is no project", () => {
     expect(subjectLink(row("a", "security_finding", { project_id: null }))).toBeNull();
     expect(subjectLink(row("b", "hold", { project_id: null }))).toBeNull();
-    expect(subjectLink(row("c", "sca_finding", { project_id: null }))).toBeNull();
   });
 
   it("opens an exception on its project, or its group for a group rule", () => {

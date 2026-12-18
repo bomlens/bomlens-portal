@@ -173,8 +173,6 @@ async def _attach_vuln_finding(
         scan_id=scan_id,
         component_version_id=cv_id,
         vulnerability_id=vulnerability_id,
-        status="new",
-        analysis_state="new",
     )
     session.add(vf)
     await session.commit()

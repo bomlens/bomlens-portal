@@ -176,6 +176,14 @@ if [[ -f "$BACKUP_DIR/manifest.json" ]]; then
   else
     warn "alembic head mismatch. expected=$expected current=$current"
     warn "Run: docker-compose -f docker-compose.yml exec backend alembic upgrade head"
+    # 0.31.0 drops the scan rows' SCA verdict columns (migration 0117) and
+    # refuses a database whose verdicts were not moved on 0.30.1 first.
+    if [[ "$expected" =~ ^[0-9]+$ ]] && (( 10#$expected < 117 )); then
+      warn "This backup predates 0.31.0 (schema $expected). If the upgrade above refuses with"
+      warn "'the SCA verdict cutover is not finished', restore it on 0.30.1 instead"
+      warn "(IMAGE_TAG=0.30.1), run 'python -m scripts.sca_verdict_cutover' there and then"
+      warn "'... --finalize' until '--check' exits 0, then upgrade with scripts/upgrade.sh."
+    fi
   fi
 fi
 

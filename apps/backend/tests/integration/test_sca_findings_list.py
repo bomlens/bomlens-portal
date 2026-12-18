@@ -60,7 +60,6 @@ from tests.integration._sca_verdict_world import (
     State,
     World,
     after_cutover,
-    before_cutover,
 )
 
 pytestmark = pytest.mark.integration
@@ -189,17 +188,13 @@ async def test_the_list_shows_the_portal_rows_of_a_cut_over_self_scan_pair(
     assert (sca["baseline_source"], sca["secondary_total"]) == ("self_scan", 0)
 
 
-@pytest.mark.parametrize("state_of", ["before_cutover", "pinned_sarif_upload"])
 async def test_the_portal_rows_stay_observations_elsewhere(
-    world: World, client: AsyncClient, state_of: str
+    world: World, client: AsyncClient
 ) -> None:
-    """Before the cutover, or with the uploads as the source, the portal's
-    rows are observations (D2b-10): not listed, not even as secondary."""
-    if state_of == "before_cutover":
-        before_cutover(world)
-    else:
-        _portal_world(world)
-        _pin(world, "sarif_upload")
+    """With the uploads as the source, the portal's rows are observations
+    (D2b-10): not listed, not even as secondary."""
+    _portal_world(world)
+    _pin(world, "sarif_upload")
     assert await _sca_items(client, world) == []
     assert await _sca_items(client, world, include_secondary="true") == []
 
@@ -494,22 +489,6 @@ async def test_a_shared_row_the_uploads_judge_still_shows_the_persons_verdict(
     )
 
 
-async def test_a_row_of_a_pair_not_cut_over_has_one_status(
-    world: World, client: AsyncClient
-) -> None:
-    """Before the cutover ``status`` is the verdict; what the identity row
-    holds in ``verdict_status`` is not the truth yet and is not shown."""
-    state = before_cutover(world)
-    _pin(world, "sarif_upload")
-    shared = state.identities[state.axios[1]]
-    world.set_finding(shared, observed_by=["portal", "sarif"])
-    [item] = await _sca_items(client, world)
-    assert item["id"] == str(shared)
-    assert (item["verdict_cut_over"], item["verdict_status"], item["status"]) == (
-        False,
-        None,
-        "fixed",
-    )
 
 
 async def test_the_source_filter_keeps_the_rows_a_source_reported(
@@ -824,7 +803,7 @@ def test_retiring_an_upload_unit_ignores_what_a_portal_unit_shows(world: World) 
     from services.security_check_unit_retirement import AUTO, locked_units, retire_units
     from services.security_finding_ingest import AuditBatch
 
-    state = before_cutover(world)
+    state = after_cutover(world)
     _judged(world)
     _pin(world, "sarif_upload")
     fid = state.identities[state.lodash[5]]

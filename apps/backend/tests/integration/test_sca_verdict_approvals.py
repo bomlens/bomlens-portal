@@ -3,9 +3,7 @@
 """Unit 2b-08c: two-person approvals of SCA findings read and write the
 verdict through the accessor.
 
-On a pair not cut over a request names the scan row, is checked from its
-status and its approval writes the scan row, as before. On a cut-over pair
-the request names the identity row (the ``security_finding`` kind), is
+A request on an SCA finding names its identity row (the ``security_finding`` kind), is
 checked from the person's verdict (``coalesce(verdict_status, 'new')``) read
 under the pair's judgment lock, and its approval writes the identity row
 through the accessor: the person's verdict always, the lifecycle only on a
@@ -13,8 +11,9 @@ tracked row that is not resolved automatically.
 
 Every write is read back on another connection (hardening rule 6). The rows
 come from captured Trivy output persisted through the real persist path
-(``_sca_verdict_world``, rule 3); the cutover is a timestamp on the pair's
-judgment state, as unit 2b-10a will set it.
+(``_sca_verdict_world``, rule 3). Since migration 0117 (stage 2b-17) a
+request can no longer name a scan row: ``finding_id`` on the way in is
+resolved to the identity row.
 """
 
 from __future__ import annotations
@@ -44,7 +43,7 @@ from models import (
     User,
     VulnerabilityFinding,
 )
-from services import sca_verdict, transition_approval_service
+from services import sca_verdict
 from services.finding_approval_service import (
     ApprovalSecondarySource,
     ApprovalSubjectState,
@@ -52,7 +51,6 @@ from services.finding_approval_service import (
     list_pending,
     request_approval,
 )
-from services.security_finding_transition import TransitionRefused
 from services.transition_approval_service import (
     ApprovalAlreadyDecided,
     ApprovalAlreadyOpen,
@@ -66,7 +64,7 @@ from services.vulnerability_service import (
 )
 from tests._db_required import migrate_to_head
 from tests._helpers import principal_for
-from tests.integration._sca_verdict_world import AXIOS, World, cutover_held_aside, keys_of
+from tests.integration._sca_verdict_world import AXIOS, World, keys_of
 
 pytestmark = pytest.mark.integration
 
@@ -106,36 +104,31 @@ async def session(db_factory: async_sessionmaker[Any]) -> AsyncIterator[AsyncSes
 
 
 class Scene:
-    """One scan of the world's project, linked, optionally cut over, with a
-    policy that gives ``not_affected`` and ``suppressed`` to two people, and
-    a Team Admin besides the world's developer. ``tracked``, ``pr_only`` and
-    ``auto`` are axios findings whose identity rows, on a cut-over pair, are
-    tracked (``new``), outside the workflow and resolved automatically."""
+    """One scan of the world's project, linked and cut over, with a policy
+    that gives ``not_affected`` and ``suppressed`` to two people, and a Team
+    Admin besides the world's developer. ``tracked``, ``pr_only`` and
+    ``auto`` are axios findings whose identity rows are tracked (``new``),
+    outside the workflow and resolved automatically, each with a person's
+    ``analyzing`` (from which ``not_affected`` is legal; the other identity
+    rows have no person's verdict, ``new``, from which it is not)."""
 
-    def __init__(self, world: World, *, cut: bool) -> None:
+    def __init__(self, world: World) -> None:
         self.world = world
-        self.cut = cut
         self.scan_id = world.scan(ref="main")
         self.rows = world.persist(self.scan_id)
         self.identities = world.link(self.rows)
         axios = keys_of(self.rows, AXIOS)
         self.tracked, self.pr_only, self.auto = axios[0], axios[1], axios[2]
-        # Every snapshot row starts at analyzing, from which not_affected is
-        # legal; the identity rows start without a person's verdict (new),
-        # from which it is not. A check reading the wrong layer shows.
-        for vid in self.rows.values():
-            world.set_snapshot(vid, status="analyzing", analysis_state="analyzing")
-        if cut:
-            world.cut_over()
-            world.set_finding(self.fid(self.tracked), status="new", verdict_status="analyzing")
-            world.set_finding(self.fid(self.pr_only), status=None, verdict_status="analyzing")
-            world.set_finding(
-                self.fid(self.auto),
-                status="fixed",
-                verdict_status="analyzing",
-                resolved_at=sa.func.now(),
-                resolution_context="general",
-            )
+        world.cut_over()
+        world.set_finding(self.fid(self.tracked), status="new", verdict_status="analyzing")
+        world.set_finding(self.fid(self.pr_only), status=None, verdict_status="analyzing")
+        world.set_finding(
+            self.fid(self.auto),
+            status="fixed",
+            verdict_status="analyzing",
+            resolved_at=sa.func.now(),
+            resolution_context="general",
+        )
         world.s.add(
             GatePolicy(
                 organization_id=world.group.organization_id,
@@ -153,17 +146,13 @@ class Scene:
     def fid(self, key: Any) -> uuid.UUID:
         return self.identities[key]
 
-    def snapshot(self, key: Any) -> Any:
-        self.world.s.expire_all()
-        return self.world.s.execute(select(VF).where(VF.id == self.vid(key))).scalar_one()
-
     def identity(self, key: Any) -> Any:
         self.world.s.expire_all()
         return self.world.s.execute(select(F).where(F.id == self.fid(key))).scalar_one()
 
     def verdict(self, key: Any) -> str | None:
-        """The person's verdict on the layer the pair names."""
-        value = self.identity(key).verdict_status if self.cut else self.snapshot(key).status
+        """The person's verdict on the identity row."""
+        value = self.identity(key).verdict_status
         return None if value is None else str(value)
 
     def approval(self, approval_id: uuid.UUID) -> Any:
@@ -220,31 +209,25 @@ def _verdict_audit(scene: Scene, key: Any, approval_id: uuid.UUID) -> list[Audit
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("cut", [False, True])
 async def test_a_request_names_the_layer_the_pair_names(
-    world: World, session: AsyncSession, cut: bool
+    world: World, session: AsyncSession
 ) -> None:
-    scene = Scene(world, cut=cut)
+    scene = Scene(world)
     view = await ask(session, world.actor, scene.vid(scene.tracked))
     row = scene.approval(view.row.id)  # committed: read on another connection
     assert row.state == "pending"
-    if cut:
-        assert view.kind == "security_finding"
-        assert (row.finding_id, row.security_finding_id) == (None, scene.fid(scene.tracked))
-    else:
-        assert view.kind == "sca_finding"
-        assert (row.finding_id, row.security_finding_id) == (scene.vid(scene.tracked), None)
+    assert view.kind == "security_finding"
+    assert row.security_finding_id == scene.fid(scene.tracked)
+    assert "finding_id" not in TA.__table__.columns
     assert view.project_id == world.project.id and view.group_id == world.group.id
     # Asking moves nothing.
-    assert scene.snapshot(scene.tracked).status == "analyzing"
-    assert scene.identity(scene.tracked).verdict_status == ("analyzing" if cut else None)
+    assert scene.identity(scene.tracked).verdict_status == "analyzing"
 
 
-@pytest.mark.parametrize("cut", [False, True])
 async def test_an_approval_writes_the_layer_the_pair_names(
-    world: World, session: AsyncSession, db_factory: async_sessionmaker[Any], cut: bool
+    world: World, session: AsyncSession, db_factory: async_sessionmaker[Any]
 ) -> None:
-    scene = Scene(world, cut=cut)
+    scene = Scene(world)
     view = await ask(session, world.actor, scene.vid(scene.tracked))
     token_before = scene.identity(scene.tracked).verdict_changed_at
     decided = await answer(db_factory, scene.admin, view.row.id, True)
@@ -252,31 +235,23 @@ async def test_an_approval_writes_the_layer_the_pair_names(
     # The SCA ``If-Match`` token of a cut-over pair moves with the verdict
     # (unit 2b-10e); before the cutover the identity row is not the layer.
     token_after = scene.identity(scene.tracked).verdict_changed_at
-    assert (token_after > token_before) if cut else (token_after == token_before)
+    assert token_after > token_before
 
     row = scene.approval(view.row.id)
     assert (row.state, row.decided_by_user_id) == ("approved", scene.admin_user.id)
     assert row.applied_at is not None
-    snapshot, identity = scene.snapshot(scene.tracked), scene.identity(scene.tracked)
-    if cut:
-        assert (identity.verdict_status, identity.status) == (TARGET, TARGET)
-        assert identity.analysis_justification == REASON
-        assert snapshot.status == "analyzing"
-        [audit] = _verdict_audit(scene, scene.tracked, view.row.id)
-        assert audit.target_table == "security_findings"
-        assert audit.actor_user_id == scene.admin_user.id
-    else:
-        assert (snapshot.status, snapshot.analysis_state) == (TARGET, TARGET)
-        assert identity.verdict_status is None and identity.status is None
-        [audit] = _verdict_audit(scene, scene.tracked, view.row.id)
-        assert audit.target_table == "vulnerability_findings"
+    identity = scene.identity(scene.tracked)
+    assert (identity.verdict_status, identity.status) == (TARGET, TARGET)
+    assert identity.analysis_justification == REASON
+    [audit] = _verdict_audit(scene, scene.tracked, view.row.id)
+    assert audit.target_table == "security_findings"
+    assert audit.actor_user_id == scene.admin_user.id
 
 
-@pytest.mark.parametrize("cut", [False, True])
 async def test_a_rejection_moves_nothing(
-    world: World, session: AsyncSession, db_factory: async_sessionmaker[Any], cut: bool
+    world: World, session: AsyncSession, db_factory: async_sessionmaker[Any]
 ) -> None:
-    scene = Scene(world, cut=cut)
+    scene = Scene(world)
     view = await ask(session, world.actor, scene.vid(scene.tracked))
     await answer(db_factory, scene.admin, view.row.id, False)
     row = scene.approval(view.row.id)
@@ -290,7 +265,7 @@ async def test_pull_request_only_and_automatically_resolved_findings_take_an_app
 ) -> None:
     """D2b-23 for approvals: neither is refused for its lifecycle (NULL or an
     automatic ``fixed``), and the automatic resolution stays."""
-    scene = Scene(world, cut=True)
+    scene = Scene(world)
     resolved_at = scene.identity(scene.auto).resolved_at
     for key in (scene.pr_only, scene.auto):
         async with db_factory() as s:
@@ -301,38 +276,31 @@ async def test_pull_request_only_and_automatically_resolved_findings_take_an_app
     assert (auto.verdict_status, auto.status, auto.resolved_at) == (TARGET, "fixed", resolved_at)
 
 
-@pytest.mark.parametrize("cut", [False, True])
 async def test_a_request_is_checked_from_the_verdict_the_pair_names(
-    world: World, session: AsyncSession, cut: bool
+    world: World, session: AsyncSession
 ) -> None:
     """The scan row says analyzing (not_affected is legal from it); on a
     cut-over pair the person's verdict says new (it is not)."""
-    scene = Scene(world, cut=cut)
-    if cut:
-        world.set_finding(scene.fid(scene.tracked), verdict_status=None)
-        with pytest.raises(VulnerabilityInvalidTransition):
-            await ask(session, world.actor, scene.vid(scene.tracked))
-        assert (
-            world.s.execute(
-                select(sa.func.count())
-                .select_from(TA)
-                .where(TA.security_finding_id == scene.fid(scene.tracked))
-            ).scalar_one()
-            == 0
-        )
-    else:
-        world.set_finding(scene.fid(scene.tracked), verdict_status=None, status="new")
-        view = await ask(session, world.actor, scene.vid(scene.tracked))
-        assert scene.approval(view.row.id).state == "pending"
+    scene = Scene(world)
+    world.set_finding(scene.fid(scene.tracked), verdict_status=None)
+    with pytest.raises(VulnerabilityInvalidTransition):
+        await ask(session, world.actor, scene.vid(scene.tracked))
+    assert (
+        world.s.execute(
+            select(sa.func.count())
+            .select_from(TA)
+            .where(TA.security_finding_id == scene.fid(scene.tracked))
+        ).scalar_one()
+        == 0
+    )
 
 
-@pytest.mark.parametrize("cut", [False, True])
 async def test_a_decision_is_checked_from_the_verdict_read_under_the_lock(
-    world: World, session: AsyncSession, db_factory: async_sessionmaker[Any], cut: bool
+    world: World, session: AsyncSession, db_factory: async_sessionmaker[Any]
 ) -> None:
     """The verdict moved while the request waited, to one from which the
     target is not legal: the approval is refused (422) and stays pending."""
-    scene = Scene(world, cut=cut)
+    scene = Scene(world)
     view = await ask(session, world.actor, scene.vid(scene.tracked))
     async with db_factory() as s:
         await update_vulnerability_status(
@@ -342,43 +310,33 @@ async def test_a_decision_is_checked_from_the_verdict_read_under_the_lock(
             target_status="exploitable",
             justification=REASON,
         )
-    # The stage 2a decision path answers the matrix with its own refusal.
-    refusal = TransitionRefused if cut else VulnerabilityInvalidTransition
-    with pytest.raises(refusal):
+    # A package finding's decision answers from the SCA matrix, as its
+    # request does (stage 2b-17).
+    with pytest.raises(VulnerabilityInvalidTransition):
         await answer(db_factory, scene.admin, view.row.id, True)
     assert scene.approval(view.row.id).state == "pending"
     assert scene.verdict(scene.tracked) == "exploitable"
 
 
-@pytest.mark.parametrize("cut", [False, True])
 async def test_an_approval_already_reached_is_spent_on_nothing(
-    world: World, session: AsyncSession, db_factory: async_sessionmaker[Any], cut: bool
+    world: World, session: AsyncSession, db_factory: async_sessionmaker[Any]
 ) -> None:
     """The verdict reached the target meanwhile (another approval): approving
     records the agreement and writes no verdict row."""
-    scene = Scene(world, cut=cut)
+    scene = Scene(world)
     first = await ask(session, world.actor, scene.vid(scene.tracked))
     await answer(db_factory, scene.admin, first.row.id, True)
     # Reopen the slot without moving the verdict back: a second request on a
     # row of another scan of the same finding is the realistic way; here the
     # verdict is set back on the layer and moved forward by hand.
-    if cut:
-        world.set_finding(scene.fid(scene.tracked), verdict_status="analyzing", status="analyzing")
-    else:
-        world.set_snapshot(scene.vid(scene.tracked), status="analyzing")
+    world.set_finding(scene.fid(scene.tracked), verdict_status="analyzing", status="analyzing")
     async with db_factory() as s:
         second = await ask(s, world.actor, scene.vid(scene.tracked))
-    if cut:
-        # The person's verdict only: the lifecycle stays analyzing, so a
-        # check that read the lifecycle would write.
-        world.set_finding(scene.fid(scene.tracked), verdict_status=TARGET)
-    else:
-        world.set_snapshot(scene.vid(scene.tracked), status=TARGET)
+    world.set_finding(scene.fid(scene.tracked), verdict_status=TARGET)
     await answer(db_factory, scene.admin, second.row.id, True)
     assert scene.approval(second.row.id).state == "approved"
     assert _verdict_audit(scene, scene.tracked, second.row.id) == []
-    if cut:
-        assert scene.identity(scene.tracked).status == "analyzing"
+    assert scene.identity(scene.tracked).status == "analyzing"
 
 
 # ---------------------------------------------------------------------------
@@ -386,11 +344,10 @@ async def test_an_approval_already_reached_is_spent_on_nothing(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("cut", [False, True])
 async def test_the_requester_cannot_decide_even_as_an_administrator(
-    world: World, db_factory: async_sessionmaker[Any], cut: bool
+    world: World, db_factory: async_sessionmaker[Any]
 ) -> None:
-    scene = Scene(world, cut=cut)
+    scene = Scene(world)
     async with db_factory() as s:
         view = await ask(s, scene.admin, scene.vid(scene.tracked))
     with pytest.raises(ApprovalSelfDecision):
@@ -399,14 +356,13 @@ async def test_the_requester_cannot_decide_even_as_an_administrator(
     assert scene.verdict(scene.tracked) == "analyzing"
 
 
-@pytest.mark.parametrize("cut", [False, True])
 @pytest.mark.parametrize("who", ["developer", "viewer", "claims_admin"])
 async def test_a_developer_or_viewer_of_the_group_cannot_decide(
-    world: World, session: AsyncSession, db_factory: async_sessionmaker[Any], cut: bool, who: str
+    world: World, session: AsyncSession, db_factory: async_sessionmaker[Any], who: str
 ) -> None:
     """The role on the finding's group decides, not the principal's map:
     ``claims_admin`` is a developer there whose map says group_admin."""
-    scene = Scene(world, cut=cut)
+    scene = Scene(world)
     view = await ask(session, world.actor, scene.vid(scene.tracked))
     user = member(world, "viewer" if who == "viewer" else "developer")
     actor = principal_for(
@@ -423,13 +379,12 @@ async def test_a_developer_or_viewer_of_the_group_cannot_decide(
     assert scene.verdict(scene.tracked) == "analyzing"
 
 
-@pytest.mark.parametrize("cut", [False, True])
 async def test_an_administrator_of_the_parent_group_decides(
-    world: World, session: AsyncSession, db_factory: async_sessionmaker[Any], cut: bool
+    world: World, session: AsyncSession, db_factory: async_sessionmaker[Any]
 ) -> None:
     """Cascade-aware: a Team Admin of the parent group, with no membership in
     the finding's own group, is its administrator."""
-    scene = Scene(world, cut=cut)
+    scene = Scene(world)
     parent = Team(
         organization_id=world.group.organization_id,
         name=f"Parent {uuid.uuid4().hex[:6]}",
@@ -453,19 +408,17 @@ async def test_an_administrator_of_the_parent_group_decides(
     assert scene.verdict(scene.tracked) == TARGET
 
 
-@pytest.mark.parametrize("cut", [False, True])
 @pytest.mark.parametrize("second_approves", [False, True])
 async def test_two_decisions_at_once_leave_one_answer(
     world: World,
     session: AsyncSession,
     db_factory: async_sessionmaker[Any],
-    cut: bool,
     second_approves: bool,
 ) -> None:
     """Two administrators answer together, and the requester (an
     administrator too) tries to as well: one decision wins, the other hears it
     was decided, the requester is refused, and the verdict is the winner's."""
-    scene = Scene(world, cut=cut)
+    scene = Scene(world)
     other_user = member(world, "group_admin")
     other = principal_for(other_user, team_ids=[world.group.id], role="group_admin")
     asker_user = member(world, "group_admin")
@@ -494,14 +447,13 @@ async def test_two_decisions_at_once_leave_one_answer(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("cut", [False, True])
 async def test_request_rescan_rematch_decide(
-    world: World, session: AsyncSession, db_factory: async_sessionmaker[Any], cut: bool
+    world: World, session: AsyncSession, db_factory: async_sessionmaker[Any]
 ) -> None:
     """Before the cutover the request is about one scan's row: deciding it
     after a rescan changes that row only. After the cutover it is about the
     finding: every scan's row reads the decided verdict."""
-    scene = Scene(world, cut=cut)
+    scene = Scene(world)
     key = scene.tracked
     view = await ask(session, world.actor, scene.vid(key))
     rescan = world.scan(ref="main")
@@ -514,109 +466,16 @@ async def test_request_rescan_rematch_decide(
         first = await get_vulnerability_detail(s, finding_id=scene.vid(key), actor=world.actor)
         second = await get_vulnerability_detail(s, finding_id=rows2[key], actor=world.actor)
     assert first["status"] == TARGET
-    assert second["status"] == (TARGET if cut else "analyzing")
-    if cut:
-        assert world.s.execute(
-            select(VF.security_finding_id).where(VF.id == rows2[key])
-        ).scalar_one() == scene.fid(key)
-
-
-async def test_request_before_the_cutover_then_cutover_then_decide(
-    world: World, session: AsyncSession, db_factory: async_sessionmaker[Any]
-) -> None:
-    """A request opened on a scan row before the cutover is decided after it
-    (unit 2b-10b will move such requests to the identity row). Decision: it
-    stays decidable here, checked from the person's verdict under the lock
-    and applied to the identity row; the scan row does not move. While it is
-    open, no second request is opened on the finding."""
-    scene = Scene(world, cut=False)
-    view = await ask(session, world.actor, scene.vid(scene.tracked))
-    assert view.kind == "sca_finding"
-    world.cut_over()
-    world.set_finding(scene.fid(scene.tracked), status="new", verdict_status="analyzing")
-
-    # One open request per finding: the old kind counts.
-    async with db_factory() as s:
-        with pytest.raises(ApprovalAlreadyOpen):
-            await ask(s, world.actor, scene.vid(scene.tracked))
-    async with db_factory() as s:
-        with pytest.raises(ApprovalAlreadyOpen):
-            await request_approval(
-                s,
-                world.actor,
-                kind="security_finding",
-                subject_id=scene.fid(scene.tracked),
-                target_status=TARGET,
-                justification=REASON,
-            )
-
-    await answer(db_factory, scene.admin, view.row.id, True)
-    row = scene.approval(view.row.id)
-    assert (row.state, row.finding_id) == ("approved", scene.vid(scene.tracked))
-    identity, snapshot = scene.identity(scene.tracked), scene.snapshot(scene.tracked)
-    assert (identity.verdict_status, identity.status) == (TARGET, TARGET)
-    assert snapshot.status == "analyzing"
-    [audit] = _verdict_audit(scene, scene.tracked, view.row.id)
-    assert audit.target_table == "security_findings"
-
-
-async def test_an_old_request_is_checked_from_the_persons_verdict_after_the_cutover(
-    world: World,
-    session: AsyncSession,
-    db_factory: async_sessionmaker[Any],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The scan row still says analyzing; the identity row's verdict is new,
-    from which the target is not legal: refused (422), still pending."""
-    scene = Scene(world, cut=False)
-    view = await ask(session, world.actor, scene.vid(scene.tracked))
-    world.cut_over()
-    world.set_finding(scene.fid(scene.tracked), status="new", verdict_status=None)
-    # Refused before the decision is recorded (the apply would refuse too,
-    # under the same lock, and roll the decision back: this pins the check
-    # before it on its own).
-    decisions: list[Any] = []
-    real_decide = transition_approval_service.decide
-
-    async def counting(*args: Any, **kwargs: Any) -> Any:
-        decisions.append(kwargs)
-        return await real_decide(*args, **kwargs)
-
-    monkeypatch.setattr(transition_approval_service, "decide", counting)
-    with pytest.raises(VulnerabilityInvalidTransition):
-        await answer(db_factory, scene.admin, view.row.id, True)
-    assert decisions == []
-    assert scene.approval(view.row.id).state == "pending"
-    assert scene.identity(scene.tracked).verdict_status is None
-
-
-@pytest.mark.parametrize("approve", [True, False])
-async def test_an_old_request_of_an_archived_cut_over_project_is_only_rejected(
-    world: World, session: AsyncSession, db_factory: async_sessionmaker[Any], approve: bool
-) -> None:
-    scene = Scene(world, cut=False)
-    view = await ask(session, world.actor, scene.vid(scene.tracked))
-    world.cut_over()
-    world.s.execute(
-        sa.update(Project).where(Project.id == world.project.id).values(archived_at=sa.func.now())
-    )
-    world.s.commit()
-    if approve:
-        with pytest.raises(ApprovalSubjectState):
-            await answer(db_factory, scene.admin, view.row.id, True)
-        assert scene.approval(view.row.id).state == "pending"
-    else:
-        await answer(db_factory, scene.admin, view.row.id, False)
-        assert scene.approval(view.row.id).state == "rejected"
-    # Nothing written on either layer.
-    assert scene.identity(scene.tracked).verdict_status is None
-    assert scene.snapshot(scene.tracked).status == "analyzing"
+    assert second["status"] == TARGET
+    assert world.s.execute(
+        select(VF.security_finding_id).where(VF.id == rows2[key])
+    ).scalar_one() == scene.fid(key)
 
 
 async def test_request_reject_request_again_on_a_cut_over_pair(
     world: World, db_factory: async_sessionmaker[Any]
 ) -> None:
-    scene = Scene(world, cut=True)
+    scene = Scene(world)
     async with db_factory() as s:
         first = await ask(s, world.actor, scene.vid(scene.tracked))
     async with db_factory() as s:
@@ -641,7 +500,7 @@ async def test_a_cut_over_pair_keeps_its_approvals_with_the_findings_workflow_of
     two-person requests stay reachable and listed, or a policy-named status
     could not be reached at all."""
     monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "false")
-    scene = Scene(world, cut=True)
+    scene = Scene(world)
     async with db_factory() as s:
         view = await ask(s, world.actor, scene.vid(scene.tracked))
     async with db_factory() as s:
@@ -658,7 +517,7 @@ async def test_an_uploads_row_of_a_pair_the_portal_judges_takes_no_request(
     portal's own scan, a row only an upload has seen is the secondary
     source's (409), while the portal's own row takes the request."""
     monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
-    scene = Scene(world, cut=True)
+    scene = Scene(world)
     lodash = [k for k in scene.rows if k[1] != AXIOS][0]
     world.set_finding(scene.fid(lodash), observed_by=["sarif"], status="new")
 
@@ -689,7 +548,7 @@ async def test_a_portal_row_of_a_pair_an_upload_judges_is_still_reachable(
 
     from models import ProjectSecurityCheckSetting
 
-    scene = Scene(world, cut=True)
+    scene = Scene(world)
     world.s.add(
         ProjectSecurityCheckSetting(
             project_id=world.project.id,
@@ -723,7 +582,7 @@ async def test_an_archived_cut_over_project_is_refused_without_waiting_for_the_l
 ) -> None:
     """The archive is answered from the read before the lock: a request on an
     archived cut-over project hears 409 even while a scan holds the pair."""
-    scene = Scene(world, cut=True)
+    scene = Scene(world)
     _archive(world)
     monkeypatch.setattr(sca_verdict, "security_finding_api_lock_timeout_seconds", lambda: 1)
     conn, tx = _hold_lock(world)
@@ -742,7 +601,7 @@ async def test_a_project_archived_while_the_request_waits_is_refused(
     row read under the lock says so (409), and no request is written."""
     import threading
 
-    scene = Scene(world, cut=True)
+    scene = Scene(world)
     conn, tx = _hold_lock(world)
     conn.execute(
         sa.update(Project).where(Project.id == world.project.id).values(archived_at=sa.func.now())
@@ -763,36 +622,6 @@ async def test_a_project_archived_while_the_request_waits_is_refused(
         ).scalar_one()
         == 0
     )
-
-
-async def test_a_pair_cut_over_while_the_request_waits_names_the_identity_row(
-    world: World, session: AsyncSession
-) -> None:
-    """The cutover lands while the request waits for the pair's lock: the
-    state read under the lock decides, so the request names the identity row
-    and is checked from the person's verdict."""
-    import threading
-
-    scene = Scene(world, cut=False)
-    world.set_finding(scene.fid(scene.tracked), status="new", verdict_status="analyzing")
-    conn, tx = _hold_lock(world)
-    conn.execute(
-        sa.text(
-            "INSERT INTO security_check_judgment_states (project_id, check_type, "
-            "sca_verdict_cutover_at) VALUES (:p, 'sca', now()) "
-            "ON CONFLICT (project_id, check_type) DO UPDATE SET sca_verdict_cutover_at = now()"
-        ),
-        {"p": world.project.id},
-    )
-    timer = threading.Timer(0.5, tx.commit)
-    timer.start()
-    try:
-        view = await ask(session, world.actor, scene.vid(scene.tracked))
-    finally:
-        timer.join()
-        conn.close()
-    row = scene.approval(view.row.id)
-    assert (row.finding_id, row.security_finding_id) == (None, scene.fid(scene.tracked))
 
 
 # ---------------------------------------------------------------------------
@@ -829,7 +658,6 @@ class _Deadlock(Exception):
     sqlstate = "40P01"
 
 
-@pytest.mark.parametrize("cut", [False, True])
 @pytest.mark.parametrize("step", ["request", "decision"])
 @pytest.mark.parametrize("how", ["lock_held", "deadlock"])
 async def test_a_busy_pair_answers_503_with_retry_after(
@@ -837,12 +665,11 @@ async def test_a_busy_pair_answers_503_with_retry_after(
     db_factory: async_sessionmaker[Any],
     client: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
-    cut: bool,
     step: str,
     how: str,
 ) -> None:
     monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
-    scene = Scene(world, cut=cut)
+    scene = Scene(world)
     approval_id = None
     if step == "decision":
         async with db_factory() as s:
@@ -903,12 +730,7 @@ async def test_a_busy_pair_answers_503_with_retry_after(
             world.s.execute(
                 select(sa.func.count())
                 .select_from(TA)
-                .where(
-                    sa.or_(
-                        TA.finding_id == scene.vid(scene.tracked),
-                        TA.security_finding_id == scene.fid(scene.tracked),
-                    )
-                )
+                .where(TA.security_finding_id == scene.fid(scene.tracked))
             ).scalar_one()
             == 0
         )
@@ -926,14 +748,13 @@ async def _queued(client: AsyncClient, user: User, approval_id: uuid.UUID) -> di
     return dict(item)
 
 
-@pytest.mark.parametrize("cut", [False, True])
 async def test_the_queue_names_an_sca_request_the_same_on_either_layer(
-    world: World, db_factory: async_sessionmaker[Any], client: AsyncClient, cut: bool
+    world: World, db_factory: async_sessionmaker[Any], client: AsyncClient
 ) -> None:
     """A request on the scan row (before the cutover) and one on the identity
     row (after it) read as the same finding: the check, the scan row the
     Vulnerabilities tab opens, the advisory, the package and the severity."""
-    scene = Scene(world, cut=cut)
+    scene = Scene(world)
     # Severities that differ per layer, so a read of the wrong one shows.
     cve, purl = scene.tracked
     world.set_vulnerability(cve, severity="medium")
@@ -941,13 +762,13 @@ async def test_the_queue_names_an_sca_request_the_same_on_either_layer(
     async with db_factory() as s:
         view = await ask(s, world.actor, scene.vid(scene.tracked))
     item = await _queued(client, scene.admin_user, view.row.id)
-    assert item["subject_kind"] == ("security_finding" if cut else "sca_finding")
+    assert item["subject_kind"] == "security_finding"
     assert item["check_type"] == "sca"
     assert item["vulnerability_finding_id"] == str(scene.vid(scene.tracked))
     assert item["subject_ref"] == cve
     assert item["subject_package_purl"] == purl
     assert item["subject_location"] is None
-    assert item["severity"] == ("critical" if cut else "medium")
+    assert item["severity"] == "critical"
     assert item["project_id"] == str(world.project.id)
 
 
@@ -966,12 +787,15 @@ async def test_the_queue_names_the_container_gate_of_a_container_scan_row(
     )
     world.s.commit()
     key = keys_of(rows, AXIOS)[0]
-    world.set_snapshot(rows[key], status="analyzing", analysis_state="analyzing")
+    identity = world.s.execute(
+        select(VF.security_finding_id).where(VF.id == rows[key])
+    ).scalar_one()
+    world.set_finding(identity, verdict_status="analyzing")
     admin = member(world, "group_admin")
     async with db_factory() as s:
         view = await ask(s, world.actor, rows[key])
     item = await _queued(client, admin, view.row.id)
-    assert (item["subject_kind"], item["check_type"]) == ("sca_finding", "container")
+    assert (item["subject_kind"], item["check_type"]) == ("security_finding", "container")
 
 
 async def test_the_queue_opens_the_identity_rows_latest_scan_row(
@@ -979,13 +803,12 @@ async def test_the_queue_opens_the_identity_rows_latest_scan_row(
 ) -> None:
     """After a later scan sees the finding again, the link opens that scan's
     row, not the one the request was asked from."""
-    scene = Scene(world, cut=True)
+    scene = Scene(world)
     async with db_factory() as s:
         view = await ask(s, world.actor, scene.vid(scene.tracked))
-    with cutover_held_aside(world.s, world.project.id):
-        later = world.scan(ref="main")
-        later_rows = world.persist(later)
-        world.link(later_rows)
+    later = world.scan(ref="main")
+    later_rows = world.persist(later)
+    world.link(later_rows)
     assert later_rows[scene.tracked] != scene.vid(scene.tracked)
     item = await _queued(client, scene.admin_user, view.row.id)
     assert item["vulnerability_finding_id"] == str(later_rows[scene.tracked])

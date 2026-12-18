@@ -123,27 +123,24 @@ If the finding moves while a request is waiting (someone reopens it, say),
 approving the stale request fails with `422` and the request stays open
 rather than recording an approval of something that never happened.
 
-A request, waiting or decided, belongs to its finding and stays with it through
-the automatic re-match and through a retried run of the same scan: a finding
-that is still reported keeps its id. If a later match no longer reports the
-finding (the package was upgraded, or the advisory withdrawn), the finding is
-removed and its request goes with it, because there is nothing left for the
-request to apply to.
+A request, waiting or decided, belongs to its finding (the package and
+vulnerability across every scan of the project) and stays with it through the
+automatic re-match, a retried run of the same scan and a later scan. A later
+match that no longer reports the finding (the package was upgraded, or the
+advisory withdrawn) removes that scan's row, not the request; the finding
+keeps it, and it applies again if the finding comes back.
 
 A request follows its finding's project. If the project moves to another
 group, the requests waiting on it move to that group's **Approvals** page and
 its administrators decide them; the group a request shows (`team_id` in the
 API) is always the project's current group. Each request the API returns names
-what it is about in `subject_kind`. On a project whose vulnerability
-verdicts are still kept on each scan it is `sca_finding`, with the scan's
-finding in `finding_id`. Once they are moved to the finding layer (see
-[Resolved automatically, and back again](#finding-lifecycle)) a new request
-is `security_finding`, with the finding in `security_finding_id` and
-`finding_id` null, and it covers that package and vulnerability on every
-scan. The move takes the requests still waiting along. If several were
-waiting on the same finding, the latest one stays and the others are closed
-as rejected with a note saying so; nobody is notified of that closing, so
-the person who asked sees it on the request.
+what it is about in `subject_kind`. A vulnerability request is
+`security_finding`, with the finding in `security_finding_id` and
+`finding_id` null. The request itself may still name a scan's row in
+`finding_id`; it is stored on the finding that row belongs to. Before 0.31.0
+a project whose verdicts were still kept on each scan stored `sca_finding`
+requests on the scan's row; the 0.31.0 upgrade requires none of those to be
+left (see [Upgrading](../installation/upgrade.md#sca-verdict-contract)).
 
 Asking for an approval and deciding one wait while a scan of the same project
 and kind is being saved, up to 10 seconds, like a direct status change. If the

@@ -339,7 +339,9 @@ def test_normalize_spdx_id(raw: str, expected: list[str]) -> None:
 
 ### SCA 판정을 읽는 모듈 목록 {#judgment-read-sites}
 
-SCA 판정(`status`, `analysis_*` 열, `vex_origin`, `analyst_user_id`, `analyzed_at`), 담당과 기한(`assignee_user_id`, `due_on`, `ticket_url`, `ticket_key`), 마지막 티켓 확인(`ticket_status`, `ticket_resolved`, `ticket_checked_at`, `ticket_check_error`), `first_detected_at`은 지금 스캔마다 생기는 `vulnerability_findings` 행에 있고, 앞으로 `security_findings`로 옮겨 갑니다. `analysis_response`는 여기에 들지 않습니다. 이 열은 Trivy가 남긴 일치 항목이라 스캔에 남습니다. 옮겨 갈 곳은 `apps/backend/services/sca_verdict.py`입니다. 두 층 중 어느 쪽이든 읽는 SQL 선택식 하나와 쓰기 진입점 하나가 있고, 선택식은 읽기 방식(`scan_pinned` 또는 `current`)을 반드시 받습니다.
+SCA 판정(`status`, `analysis_*` 열, `vex_origin`, `analyst_user_id`, `analyzed_at`), 담당과 기한(`assignee_user_id`, `due_on`, `ticket_url`, `ticket_key`), 마지막 티켓 확인(`ticket_status`, `ticket_resolved`, `ticket_checked_at`, `ticket_check_error`), `first_detected_at`은 스캔마다 생기는 `vulnerability_findings` 행에 있다가 2b 단계에서 `security_findings`로 옮겨 갔고, 마이그레이션 0117(0.31.0)이 스캔 행에서 지웠습니다. `analysis_response`는 여기에 들지 않습니다. 이 열은 Trivy가 남긴 일치 항목이라 스캔에 남습니다. 이 열들을 읽고 쓰는 곳은 `apps/backend/services/sca_verdict.py`입니다. 식별 행을 읽는 SQL 선택식 하나와 쓰기 진입점 하나가 있고, 선택식은 읽기 방식(`scan_pinned` 또는 `current`)을 반드시 받습니다.
+
+0.31.0부터 아래 목록은 비어 있고, `VulnerabilityFinding`에서 이 열을 읽거나 쓰는 코드가 하나라도 있으면 시험이 실패합니다. 속성, 생성자 키워드(`VulnerabilityFinding(status=...)`), 이 클래스로 만든 문장의 `.values()` 키워드, 행에 대한 속성 대입, 테이블과 열 이름이 들어 있는 SQL이 모두 해당합니다. 모델에 이 열이 하나도 없는지도 따로 단언하므로, 검사가 따라가지 못하는 경우도 잡힙니다.
 
 `apps/backend/tests/unit/judgment_read_sites.json`은 이 열을 읽는 백엔드 모듈을 모두 적은 목록입니다. 모듈마다 한 줄 이유와 세 가지 표시를 둡니다. 옮긴 뒤 `security_findings`를 읽어야 하는지, PR 게이트 경로에 있는지, `security_findings.active_exception_id`를 읽는지입니다. 그 모듈을 옮기는 2b 단위와 앞으로 쓸 읽기 방식도 적습니다. 접근 모듈 자신도 목록에 있습니다.
 
@@ -353,7 +355,7 @@ SCA 판정(`status`, `analysis_*` 열, `vex_origin`, `analyst_user_id`, `analyze
 
 검사가 보지 못하는 것도 있습니다. 실행 중에 만든 열 이름(`getattr(VF, name)`, 변수로 조립한 SQL), 타입 표시 없는 이름으로 받은 행, 다른 모듈의 도우미 함수가 하는 쓰기입니다.
 
-변경 때문에 이 시험이 실패하면 모듈을 이유, 표시, 단위, 읽기 방식과 함께 추가하거나, 이미 목록에 있는 모듈을 거쳐 읽도록 바꿉니다. 오래된 항목이라고 나오면 그 항목을 지웁니다. 2b 단위가 호출 지점을 선택식으로 옮길 때도 같은 방식으로 항목을 지우고, `SITE_READ_MODES`의 줄은 남깁니다. 그러면 시험이 그 줄을 모듈의 선택식 호출과 대조합니다. 시험이 감시하는 열 집합은 `_TRIAGE_FIELDS`에서 `analysis_response`를 뺀 것에 `_ASSIGNMENT_FIELDS`, 티켓 확인 열 네 개, `first_detected_at`을 더한 것과 같아야 합니다. 그래서 판정이나 담당 열이 새로 생기면 접근 모듈도 그 열을 옮길 때까지 실패합니다.
+변경 때문에 이 시험이 실패하면 `services/sca_verdict.py`를 거쳐 판정을 읽도록 바꿉니다. 스캔 행에는 그런 열이 없습니다. 선택식을 부르는 모듈은 `SITE_READ_MODES`에 줄을 두고, 시험이 그 줄을 모듈의 선택식 호출과 대조합니다. 시험이 감시하는 열 집합은 마이그레이션 0117의 `DROPPED_COLUMNS`와 같아야 합니다.
 
 ### 회귀망은 의도적으로 두 겹
 

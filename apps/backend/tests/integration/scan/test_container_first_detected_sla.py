@@ -1,5 +1,10 @@
 """
-X1 SLA — container-scan ``first_detected_at`` carry-forward (real Postgres).
+X1 SLA: the container scans' first detection across a rescan (real Postgres).
+
+Since stage 2b-17 the clock is the finding's identity row's (the cutover's
+earliest detection, else the identity row's first sighting), read through
+the verdict view; every scan row of the finding links to the same identity
+row. Until 0.31.0 each scan row carried its own copy.
 
 Container scans persist through their OWN boundary
 (``tasks/scan_container.py::_persist_trivy_report``), not
@@ -17,9 +22,6 @@ regression suite (``test_container_multi_cve.py``) replays. The "new pair"
 case derives a subset of that recording (one CVE dropped), never hand-built
 minimal JSON.
 
-Containers have no rematch path, so there is no ``prior_first_detected``
-overlay sequence to cover here — the project-wide inherited map is the whole
-mechanism (rationale in ``_persist_trivy_report``).
 """
 
 from __future__ import annotations
@@ -32,10 +34,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from models import ComponentVersion, Vulnerability, VulnerabilityFinding
+from models import ComponentVersion, SecurityFinding, Vulnerability, VulnerabilityFinding
 from tests._db_required import migrate_to_head
 
 BACKEND_ROOT = Path(__file__).resolve().parent.parent.parent.parent
@@ -114,9 +116,39 @@ def _pair_map(
     return {(f.component_version_id, f.vulnerability_id): f for f in rows}
 
 
-def _resolve_pair(
-    session: Session, *, vuln: dict[str, Any]
-) -> tuple[uuid.UUID, uuid.UUID]:
+def _clock(session: Session, scan_id: uuid.UUID) -> dict[tuple[uuid.UUID, uuid.UUID], datetime]:
+    """The first detection each scan row reads through the verdict view."""
+    from services.sca_verdict import verdict_view
+
+    view = verdict_view("current")
+    session.expire_all()
+    return {
+        (row[0], row[1]): row[2]
+        for row in session.execute(
+            select(
+                VulnerabilityFinding.component_version_id,
+                VulnerabilityFinding.vulnerability_id,
+                view.c.first_detected_at,
+            )
+            .join(view, view.c.vulnerability_finding_id == VulnerabilityFinding.id)
+            .where(VulnerabilityFinding.scan_id == scan_id)
+        ).all()
+    }
+
+
+def _backdate(session: Session, rows: list[VulnerabilityFinding], when: datetime) -> None:
+    """The earliest detection the cutover wrote, on the rows' identity rows."""
+    identities = [f.security_finding_id for f in rows]
+    assert None not in identities
+    session.execute(
+        update(SecurityFinding)
+        .where(SecurityFinding.id.in_(identities))
+        .values(first_detected_at=when)
+    )
+    session.commit()
+
+
+def _resolve_pair(session: Session, *, vuln: dict[str, Any]) -> tuple[uuid.UUID, uuid.UUID]:
     """Resolve one recorded vulnerability entry to its catalog ids.
 
     Mirrors the persist path's key derivation: the component version is named
@@ -128,14 +160,10 @@ def _resolve_pair(
     """
     purl = str(vuln["PkgIdentifier"]["PURL"]).split("?", 1)[0]
     cv_id = session.execute(
-        select(ComponentVersion.id).where(
-            ComponentVersion.purl_with_version == purl
-        )
+        select(ComponentVersion.id).where(ComponentVersion.purl_with_version == purl)
     ).scalar_one()
     vuln_id = session.execute(
-        select(Vulnerability.id).where(
-            Vulnerability.external_id == vuln["VulnerabilityID"]
-        )
+        select(Vulnerability.id).where(Vulnerability.external_id == vuln["VulnerabilityID"])
     ).scalar_one()
     return cv_id, vuln_id
 
@@ -154,22 +182,20 @@ def test_container_rescan_carries_first_detected_forward(
     sync_session.commit()
     scan1_rows = _findings(sync_session, scan1)
     assert len(scan1_rows) == 10  # recorded fixture: 5 packages × 2 CVEs
-    assert all(f.first_detected_at is not None for f in scan1_rows)
+    assert all(v is not None for v in _clock(sync_session, scan1).values())
 
-    # Backdate scan1's clock so inheritance is distinguishable from "now".
-    for f in scan1_rows:
-        f.first_detected_at = backdated
-    sync_session.commit()
+    # Backdate the clock so keeping it is distinguishable from "now".
+    _backdate(sync_session, scan1_rows, backdated)
 
     # Scan 2 (the container re-scan): same image report → inherit, not reset.
     _persist_trivy_report(sync_session, scan_uuid=scan2, report=_report())
     sync_session.commit()
 
-    scan2_map = _pair_map(_findings(sync_session, scan2))
+    scan2_clock = _clock(sync_session, scan2)
     scan1_map = _pair_map(scan1_rows)
-    assert set(scan2_map) == set(scan1_map)  # same (cv × vuln) pairs
-    for key, finding in scan2_map.items():
-        assert finding.first_detected_at == backdated, key
+    assert set(scan2_clock) == set(scan1_map)  # same (cv × vuln) pairs
+    for key, first in scan2_clock.items():
+        assert first == backdated, key
 
 
 def test_container_rescan_stamps_now_for_new_pairs_only(
@@ -187,9 +213,9 @@ def test_container_rescan_stamps_now_for_new_pairs_only(
     full_report = _report()
     reduced_report = copy.deepcopy(full_report)
     dropped = reduced_report["Results"][0]["Vulnerabilities"].pop(0)
-    assert reduced_report["Results"][0]["Vulnerabilities"], (
-        "fixture lost its multi-CVE density — re-record from a real image"
-    )
+    assert reduced_report["Results"][0][
+        "Vulnerabilities"
+    ], "fixture lost its multi-CVE density; re-record from a real image"
 
     from tasks.scan_container import _persist_trivy_report
 
@@ -197,22 +223,21 @@ def test_container_rescan_stamps_now_for_new_pairs_only(
     sync_session.commit()
     scan1_rows = _findings(sync_session, scan1)
     assert len(scan1_rows) == 9
-    for f in scan1_rows:
-        f.first_detected_at = backdated
-    sync_session.commit()
+    _backdate(sync_session, scan1_rows, backdated)
 
-    stamp_floor = datetime.now(UTC)
+    # The database's clock: the link stamps the first sighting with now().
+    stamp_floor = sync_session.execute(select(func.now())).scalar_one()
     _persist_trivy_report(sync_session, scan_uuid=scan2, report=full_report)
     sync_session.commit()
 
-    scan2_map = _pair_map(_findings(sync_session, scan2))
-    assert len(scan2_map) == 10
+    scan2_clock = _clock(sync_session, scan2)
+    assert len(scan2_clock) == 10
 
     new_pair = _resolve_pair(sync_session, vuln=dropped)
-    for key, finding in scan2_map.items():
-        assert finding.first_detected_at is not None, key
+    for key, first in scan2_clock.items():
+        assert first is not None, key
         if key == new_pair:
-            # Never observed before this scan → fresh "now" stamp.
-            assert finding.first_detected_at >= stamp_floor, key
+            # Never observed before this scan: its first sighting, now.
+            assert first >= stamp_floor, key
         else:
-            assert finding.first_detected_at == backdated, key
+            assert first == backdated, key

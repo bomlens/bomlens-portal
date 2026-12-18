@@ -50,29 +50,21 @@ export function useDecideTransition() {
   >({
     mutationFn: ({ approvalId, approve, note }) =>
       decideTransition(approvalId, { approve, note }),
-    onSuccess: (decided) => {
+    onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: pendingTransitionsQueryKey() });
       // The finding moved on approval, so its caches are stale too. Invalidated
       // on a rejection as well: cheap, and it keeps the two paths identical
       // rather than making the refresh depend on the outcome.
-      // A request on a vulnerability of a gate whose verdicts moved to the
-      // finding layer (stage 2b) names the identity row, with `finding_id`
-      // null: one identity row stands behind a snapshot row on every scan
-      // that saw the package, so every open vulnerability drawer may show it.
-      void queryClient.invalidateQueries({
-        queryKey:
-          decided.finding_id !== null
-            ? ["vulnerability_findings", decided.finding_id]
-            : ["vulnerability_findings"],
-      });
+      // A request on a vulnerability names the identity row (stage 2b-17):
+      // one identity row stands behind a snapshot row on every scan that saw
+      // the package, so every open vulnerability drawer may show it.
+      void queryClient.invalidateQueries({ queryKey: ["vulnerability_findings"] });
       void queryClient.invalidateQueries({ queryKey: ["projects"] });
-      // A security finding, a hold or an exception: the findings view of
-      // the project (its keys start with "security-checks") and a group's
-      // exceptions read what the decision changed.
-      if (decided.subject_kind !== "sca_finding") {
-        void queryClient.invalidateQueries({ queryKey: ["security-checks"] });
-        void queryClient.invalidateQueries({ queryKey: ["groups"] });
-      }
+      // The findings view of the project (its keys start with
+      // "security-checks") and a group's exceptions read what the decision
+      // changed.
+      void queryClient.invalidateQueries({ queryKey: ["security-checks"] });
+      void queryClient.invalidateQueries({ queryKey: ["groups"] });
     },
   });
 }

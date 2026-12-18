@@ -72,13 +72,14 @@ What an approval changes, per kind:
 None of the three new kinds is reachable while
 ``SECURITY_FINDING_STATES_ENABLED`` is off (R8): requests naming them answer
 404 and the queue lists SCA requests only. The exception is a package finding
-of a pair cut over to the findings layer (stage 2b): its verdict is the SCA
-finding's, which the SCA API keeps writing with the flag off, so its request
-stays reachable and listed.
+(``sca``, ``container``, stage 2b): its verdict is the SCA finding's, which
+the SCA API keeps writing with the flag off, so its request stays reachable
+and listed.
 
-Package findings of a cut-over pair (unit 2b-08c, D2b-23). A request on an SCA
-finding of such a pair is opened on its identity row, as this module's
-``security_finding`` kind (:func:`services.transition_approval_service.
+Package findings (units 2b-08c, 2b-17, D2b-23). A request on an SCA finding
+is opened on its identity row, as this module's ``security_finding`` kind,
+whether the caller names the identity row or the scan finding row
+(``finding_id``, resolved by :func:`services.transition_approval_service.
 request_transition`). Its request and decision checks read the person's
 verdict, ``coalesce(verdict_status, 'new')``, under the judgment lock (a
 pull-request-only or automatically resolved finding takes a request), and
@@ -88,7 +89,7 @@ keeps an automatic resolution. Such a row is a finding of this module even
 when an upload judges the pair's lifecycle: the verdict is shared (D2b-10).
 Only an upload's row of a pair the portal judges is the secondary source's
 (the row level rule, :func:`services.security_check_baseline_source.
-row_secondary_condition`). Requests on a pair not cut over are as before.
+row_secondary_condition`).
 
 Roles are read on the subject's group, cascade-aware
 (:func:`services.security_check_access.effective_project_role`), never from
@@ -104,7 +105,7 @@ from datetime import UTC, datetime
 from typing import Any, cast
 
 import structlog
-from sqlalchemy import Text, and_, func, or_, select
+from sqlalchemy import Text, func, or_, select
 from sqlalchemy import cast as sql_cast
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -118,14 +119,11 @@ from core.config import (
 )
 from core.security import CurrentUser
 from models import (
-    ComponentVersion,
     FindingException,
     Project,
-    Scan,
     SecurityFinding,
     SecurityFindingHold,
     TransitionApproval,
-    Vulnerability,
     VulnerabilityFinding,
 )
 from models.security_finding_vocab import (
@@ -135,14 +133,13 @@ from models.security_finding_vocab import (
 )
 from models.transition_approval import (
     TRANSITION_APPROVAL_SUBJECT_COLUMNS,
+    ApprovalRequestKind,
     ApprovalSubjectKind,
 )
 from services import transition_approval_service as sca
 from services.gate_policy_service import statuses_requiring_approval
 from services.group_service import group_scoped_subquery_predicate
-from services.sca_verdict import scan_gate
 from services.security_check_baseline_source import (
-    cut_over_condition,
     portal_observation_condition,
     row_secondary_condition,
 )
@@ -159,11 +156,11 @@ from services.transition_approval_service import (
     _is_open_request_conflict,
     already_open,
     assert_may_request,
-    has_open_snapshot_request,
 )
 from services.vulnerability_service import (
     STATUS_REQUIRES_TEAM_ADMIN,
     VulnerabilityForbidden,
+    _assert_can_transition,
     _has_team_admin,
 )
 
@@ -271,19 +268,17 @@ class SubjectScope:
 class ApprovalSubjectDetails:
     """What the queue shows of a request's subject (unit 2b-15).
 
-    Read for the queue only. After the SCA verdict cutover a request on a
-    package finding names the identity row (``security_finding``) where it
-    named the scan row (``sca_finding``) before; the screen lists both as one
-    kind and needs the same facts from either.
+    Read for the queue only. A request on a package finding names its
+    identity row (``security_finding``); the screen lists it with the other
+    findings and needs the scan row the Vulnerabilities tab opens.
     """
 
     #: The check the subject belongs to (``sca``, ``container``, ``sast``,
-    #: ...). For a scan row, the gate of its scan's kind. Null for an
-    #: exception whose scope names no check.
+    #: ...). Null for an exception whose scope names no check.
     check_type: str | None
-    #: The scan row the project's Vulnerabilities tab opens: the request's own
-    #: scan row, or for an identity row the row linked to it on the latest
-    #: scan that saw it. Null when no scan row stands behind the subject.
+    #: The scan row the project's Vulnerabilities tab opens for an identity
+    #: row: the row linked to it on the latest scan that saw it. Null when no
+    #: scan row stands behind the subject.
     vulnerability_finding_id: uuid.UUID | None
     #: The advisory id of a package finding, the rule id of any other.
     subject_ref: str | None
@@ -407,33 +402,54 @@ class _Subject:
         raise NotImplementedError
 
 
-async def _package_cut_over(session: AsyncSession, finding: SecurityFinding) -> bool:
-    """The finding is a package finding of a pair cut over to the findings
-    layer: its verdict is ``verdict_status`` (D2b-23). Read under the
-    judgment lock in the checks and the write; the cutover takes it too."""
-    if finding.check_type not in PACKAGE_CHECK_TYPES:
-        return False
-    from services.security_finding_write_service import cut_over_gates
-
-    return bool(await cut_over_gates(session, finding.project_id, [finding.check_type]))
+def _is_package(finding: SecurityFinding) -> bool:
+    """A package finding (``sca``, ``container``): its verdict is
+    ``verdict_status`` (D2b-23)."""
+    return finding.check_type in PACKAGE_CHECK_TYPES
 
 
-def _verdict_of(finding: SecurityFinding, cut_over: bool) -> str | None:
+def _verdict_of(finding: SecurityFinding) -> str | None:
     """The status a person's request is checked from: the person's verdict,
-    ``coalesce(verdict_status, 'new')``, on a cut-over package finding; the
-    status otherwise (NULL outside the workflow)."""
+    ``coalesce(verdict_status, 'new')``, on a package finding; the status
+    otherwise (NULL outside the workflow)."""
     from services.sca_verdict import current_verdict
 
-    return current_verdict(finding.verdict_status) if cut_over else finding.status
+    return current_verdict(finding.verdict_status) if _is_package(finding) else finding.status
+
+
+def _assert_move(
+    finding: SecurityFinding,
+    *,
+    current: str,
+    target: str,
+    actor: CurrentUser,
+    group_id: uuid.UUID,
+    role: str,
+) -> None:
+    """The move a person could make directly. A package finding takes the SCA
+    vocabulary, the matrix the Vulnerabilities PATCH route checks (a Team
+    Admin may choose ``suppressed``); any other gate its own rules, with the
+    gate's ban list (an exception instead of ``suppressed``)."""
+    if _is_package(finding):
+        _assert_can_transition(
+            actor, current_status=current, target_status=target, team_id=group_id, role=role
+        )
+        return
+    assert_transition(
+        check_type=finding.check_type,
+        current=current,
+        target=target,
+        is_group_admin=_has_team_admin(actor, group_id, role=role),
+    )
 
 
 async def _refuse_secondary_finding(
-    session: AsyncSession, scope: SubjectScope, finding: SecurityFinding, cut_over: bool
+    session: AsyncSession, scope: SubjectScope, finding: SecurityFinding
 ) -> None:
-    """409 for a finding of the secondary source. On a cut-over package pair
-    by the row: only an upload's row the portal has not seen, in a pair the
-    portal judges (the portal's own rows are the ones it judges)."""
-    if not cut_over:
+    """409 for a finding of the secondary source. On a package pair by the
+    row: only an upload's row the portal has not seen, in a pair the portal
+    judges (the portal's own rows are the ones it judges)."""
+    if not _is_package(finding):
         await _refuse_secondary(session, scope)
         return
     assert scope.project_id is not None and scope.check_type is not None
@@ -457,12 +473,12 @@ class _SecurityFindingSubject(_Subject):
     refuses_archived = True
 
     async def scope(self, session: AsyncSession, subject_id: uuid.UUID) -> SubjectScope | None:
-        # A package finding of a cut-over pair is a finding here whichever
-        # source judges its lifecycle: it carries the SCA finding's verdict,
-        # which the SCA API writes, and its requests are opened from there.
+        # A package finding is a finding here whichever source judges its
+        # lifecycle: it carries the SCA finding's verdict, which the SCA API
+        # writes, and its requests are opened from there.
         visible = or_(
             ~portal_observation_condition(),
-            cut_over_condition(SecurityFinding.project_id, SecurityFinding.check_type),
+            SecurityFinding.check_type.in_(PACKAGE_CHECK_TYPES),
         )
         found = (
             await session.execute(
@@ -476,11 +492,7 @@ class _SecurityFindingSubject(_Subject):
         return SubjectScope(self.kind, subject_id, found[2], found[0], found[1])
 
     async def reachable_while_off(self, session: AsyncSession, scope: SubjectScope) -> bool:
-        if scope.check_type not in PACKAGE_CHECK_TYPES or scope.project_id is None:
-            return False
-        from services.security_finding_write_service import cut_over_gates
-
-        return bool(await cut_over_gates(session, scope.project_id, [scope.check_type]))
+        return scope.check_type in PACKAGE_CHECK_TYPES and scope.project_id is not None
 
     def check_request_grade(
         self, actor: CurrentUser, scope: SubjectScope, target_status: str, role: str
@@ -511,23 +523,21 @@ class _SecurityFindingSubject(_Subject):
                 f"status {target_status!r} does not need a second person for this project"
             )
         finding = cast(SecurityFinding, subject)
-        cut_over = await _package_cut_over(session, finding)
-        await _refuse_secondary_finding(session, scope, finding, cut_over)
-        current = _verdict_of(finding, cut_over)
+        await _refuse_secondary_finding(session, scope, finding)
+        current = _verdict_of(finding)
         if current is None:
             raise ApprovalSubjectState(
                 "this finding has no status yet: no baseline run has seen it"
             )
-        if cut_over and await has_open_snapshot_request(session, finding.id):
-            # A request opened on one of its scan rows before the cutover.
-            raise already_open(f"security finding {finding.id}")
-        # The rules of a direct transition: the matrix, the gate's ban list,
-        # the justification, and a secret's revocation confirmation.
-        assert_transition(
-            check_type=finding.check_type,
+        # The rules of a direct transition: the matrix (and a gate's ban
+        # list), the justification, and a secret's revocation confirmation.
+        _assert_move(
+            finding,
             current=current,
             target=target_status,
-            is_group_admin=_has_team_admin(actor, scope.group_id, role=role),
+            actor=actor,
+            group_id=scope.group_id,
+            role=role,
         )
         assert_reason(
             target=target_status,
@@ -547,18 +557,20 @@ class _SecurityFindingSubject(_Subject):
         role: str,
     ) -> None:
         finding = cast(SecurityFinding, subject)
-        current = _verdict_of(finding, await _package_cut_over(session, finding))
+        current = _verdict_of(finding)
         if current is None:
             raise ApprovalSubjectState("this finding no longer has a status")
         if current != row.target_status:
             # Moved while the request waited: the change must still be one a
             # person could make directly now. The revocation was confirmed
             # when the request was opened (``check_request``).
-            assert_transition(
-                check_type=finding.check_type,
+            _assert_move(
+                finding,
                 current=current,
                 target=row.target_status,
-                is_group_admin=_has_team_admin(actor, scope.group_id, role=role),
+                actor=actor,
+                group_id=scope.group_id,
+                role=role,
             )
             assert_reason(
                 target=row.target_status,
@@ -582,10 +594,9 @@ class _SecurityFindingSubject(_Subject):
         if not approve:
             return
         finding = cast(SecurityFinding, subject)
-        cut_over = await _package_cut_over(session, finding)
         # Under the lock, before anything is written; rejecting stays possible.
-        await _refuse_secondary_finding(session, scope, finding, cut_over)
-        if _verdict_of(finding, cut_over) == row.target_status:
+        await _refuse_secondary_finding(session, scope, finding)
+        if _verdict_of(finding) == row.target_status:
             # Already there: the agreement is spent on nothing, as for SCA.
             return
         from services.security_finding_write_service import (
@@ -918,26 +929,9 @@ _SUBJECTS: dict[ApprovalSubjectKind, _Subject] = {
 }
 
 
-async def _sca_scope(session: AsyncSession, finding_id: uuid.UUID) -> SubjectScope | None:
-    found = (
-        await session.execute(
-            select(Project.id, Project.group_id)
-            .join(Scan, Scan.project_id == Project.id)
-            .join(VulnerabilityFinding, VulnerabilityFinding.scan_id == Scan.id)
-            .where(VulnerabilityFinding.id == finding_id)
-        )
-    ).first()
-    if found is None:
-        return None
-    return SubjectScope("sca_finding", finding_id, found[1], found[0], None)
-
-
 async def _scope_of(session: AsyncSession, row: TransitionApproval) -> SubjectScope | None:
     kind = subject_kind_of(row)
-    subject_id = _subject_id(row, kind)
-    if kind == "sca_finding":
-        return await _sca_scope(session, subject_id)
-    return await _SUBJECTS[kind].scope(session, subject_id)
+    return await _SUBJECTS[kind].scope(session, _subject_id(row, kind))
 
 
 async def describe(session: AsyncSession, row: TransitionApproval) -> ApprovalView:
@@ -1089,13 +1083,17 @@ async def request_approval(
     session: AsyncSession,
     actor: CurrentUser,
     *,
-    kind: ApprovalSubjectKind,
+    kind: ApprovalRequestKind,
     subject_id: uuid.UUID,
     target_status: str,
     justification: str,
     revocation_confirmed: bool = False,
 ) -> ApprovalView:
     """Open a request on any subject. The subject does not change.
+
+    ``kind`` ``sca_finding`` names a scan finding row (the API's
+    ``finding_id``): the request is stored on the identity row it links to
+    (:func:`services.transition_approval_service.request_transition`).
 
     ``revocation_confirmed``: for a secret finding asked to become ``fixed``,
     the asker confirms the credential was revoked; the justification says how.
@@ -1197,12 +1195,6 @@ async def decide_approval(
     if row is None:
         raise ApprovalNotFound(missing)
     kind = subject_kind_of(row)
-    if kind == "sca_finding":
-        decided = await sca.decide_and_apply(
-            session, actor, approval_id=approval_id, approve=approve, note=note
-        )
-        return await describe(session, decided)
-
     subject_rules = _SUBJECTS[kind]
     scope = await subject_rules.scope(session, _subject_id(row, kind))
     if scope is None or not await _reachable(session, subject_rules, scope):
@@ -1291,19 +1283,16 @@ async def list_pending(session: AsyncSession, actor: CurrentUser) -> list[Approv
     if not team_ids and not actor.is_superuser:
         return []
 
-    sca_project = aliased(Project)
     finding_project = aliased(Project)
     hold_project = aliased(Project)
     exception_project = aliased(Project)
     group_expr = func.coalesce(
-        sca_project.group_id,
         finding_project.group_id,
         hold_project.group_id,
         exception_project.group_id,
         FindingException.group_id,
     )
     project_expr = func.coalesce(
-        sca_project.id,
         SecurityFinding.project_id,
         SecurityFindingHold.project_id,
         FindingException.project_id,
@@ -1325,31 +1314,20 @@ async def list_pending(session: AsyncSession, actor: CurrentUser) -> list[Approv
             group_expr,
             project_expr,
             func.coalesce(
-                scan_gate(Scan.kind),
                 SecurityFinding.check_type,
                 SecurityFindingHold.check_type,
                 FindingException.check_type,
             ),
-            func.coalesce(VulnerabilityFinding.id, latest_linked),
+            latest_linked,
             func.coalesce(
-                Vulnerability.external_id,
                 SecurityFinding.vulnerability_ref,
                 SecurityFinding.rule_id,
                 FindingException.rule_id,
             ),
-            func.coalesce(ComponentVersion.purl_with_version, SecurityFinding.package_purl),
+            SecurityFinding.package_purl,
             SecurityFinding.location_uri,
-            func.coalesce(
-                sql_cast(Vulnerability.severity, Text), sql_cast(SecurityFinding.severity, Text)
-            ),
+            sql_cast(SecurityFinding.severity, Text),
         )
-        .outerjoin(VulnerabilityFinding, VulnerabilityFinding.id == TransitionApproval.finding_id)
-        .outerjoin(Vulnerability, Vulnerability.id == VulnerabilityFinding.vulnerability_id)
-        .outerjoin(
-            ComponentVersion, ComponentVersion.id == VulnerabilityFinding.component_version_id
-        )
-        .outerjoin(Scan, Scan.id == VulnerabilityFinding.scan_id)
-        .outerjoin(sca_project, sca_project.id == Scan.project_id)
         .outerjoin(SecurityFinding, SecurityFinding.id == TransitionApproval.security_finding_id)
         .outerjoin(finding_project, finding_project.id == SecurityFinding.project_id)
         .outerjoin(SecurityFindingHold, SecurityFindingHold.id == TransitionApproval.hold_id)
@@ -1359,17 +1337,9 @@ async def list_pending(session: AsyncSession, actor: CurrentUser) -> list[Approv
         .where(TransitionApproval.state == "pending")
     )
     if not security_finding_states_enabled():
-        # SCA requests, of either kind: a request on a package finding of a
-        # cut-over pair names its identity row (unit 2b-08c).
-        stmt = stmt.where(
-            or_(
-                TransitionApproval.finding_id.is_not(None),
-                and_(
-                    SecurityFinding.check_type.in_(PACKAGE_CHECK_TYPES),
-                    cut_over_condition(SecurityFinding.project_id, SecurityFinding.check_type),
-                ),
-            )
-        )
+        # SCA requests: a request on a package finding names its identity
+        # row (units 2b-08c, 2b-17).
+        stmt = stmt.where(SecurityFinding.check_type.in_(PACKAGE_CHECK_TYPES))
 
     # The helper is typed for a mapped column; any column expression works.
     visible = group_scoped_subquery_predicate(cast(Any, group_expr), team_ids)

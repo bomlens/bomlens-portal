@@ -9,16 +9,17 @@ that was false: findings are per-scan rows, and neither a rescan nor the
 six-hourly rematch beat carried the four columns, so an assignment lasted an
 afternoon.
 
-What makes the sentence true is the carry-forward, and
-``tests/integration/scan/test_assignment_carry_forward_db.py`` drives the four
-sequences that prove it. This file is the other half of rule 4: it binds the
-sentence to the mechanism, so removing the carry-forward while the guide still
-promises it fails here, and softening the sentence has to be a deliberate edit
-to this file rather than a quiet one to the docs.
+What makes the sentence true since stage 2b is that the assignment lives on
+the finding's identity row, which every scan's rows link to (the rows carried
+it from scan to scan before 0.31.0), and
+``tests/integration/test_sca_verdict_writes.py`` drives the rescan sequence
+that proves it. This file is the other half of rule 4: it binds the sentence
+to the mechanism, so softening the sentence has to be a deliberate edit to
+this file rather than a quiet one to the docs.
 
 The reverse direction is what stops this from being a string check that
 protects nothing: the vocabulary is read live off
-``services.vulnerability_matching``, so a column dropped from the carried set
+``services.sca_verdict``, so a column dropped from the assignment set
 fails the last test whatever the prose says.
 """
 
@@ -26,7 +27,7 @@ from __future__ import annotations
 
 import pathlib
 
-from services.vulnerability_matching import _ASSIGNMENT_FIELDS
+from services.sca_verdict import ASSIGNMENT_COLUMNS
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[4]
 GUIDE_EN = (
@@ -60,9 +61,9 @@ def test_both_guides_still_make_the_promise() -> None:
         assert sentence in text, (
             f"{path.name} no longer carries the sentence this contract is "
             "about. If the promise was deliberately weakened, say so here; if "
-            "it was only reworded, update PROMISE. Either way the sequences in "
-            "tests/integration/scan/test_assignment_carry_forward_db.py are "
-            "what make it true."
+            "it was only reworded, update PROMISE. Either way the rescan "
+            "sequence in tests/integration/test_sca_verdict_writes.py is what "
+            "makes it true."
         )
 
 
@@ -80,7 +81,7 @@ def test_the_guide_names_every_column_the_promise_covers() -> None:
         "ticket_url": "**Ticket**",
         "ticket_key": "**Ticket**",
     }
-    undeclared = set(_ASSIGNMENT_FIELDS) - set(documented)
+    undeclared = set(ASSIGNMENT_COLUMNS) - set(documented)
     assert not undeclared, (
         f"{sorted(undeclared)} joined the assignment vocabulary with nothing "
         "here saying where the guide describes it"

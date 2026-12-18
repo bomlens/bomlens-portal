@@ -39,6 +39,7 @@ from tests._helpers import (
     make_user,
     unique_suffix,
 )
+from tests._verdicts import give_verdict
 
 pytestmark = pytest.mark.integration
 
@@ -121,15 +122,14 @@ async def _finding(
     session.add(
         ScanComponent(scan_id=scan_id, component_version_id=cv_id, direct=True, raw_data={})
     )
-    session.add(
-        VulnerabilityFinding(
-            scan_id=scan_id,
-            component_version_id=cv_id,
-            vulnerability_id=vulnerability_id,
-            status=status,
-        )
+    _finding = VulnerabilityFinding(
+        scan_id=scan_id,
+        component_version_id=cv_id,
+        vulnerability_id=vulnerability_id,
     )
+    session.add(_finding)
     await session.flush()
+    await give_verdict(session, _finding, status=status)
 
 
 @dataclass

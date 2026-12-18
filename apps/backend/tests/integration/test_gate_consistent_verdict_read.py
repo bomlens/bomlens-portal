@@ -9,15 +9,15 @@ verdict write committed in between, and answer ``pass`` for a scan that
 fails in both. The PR comment had the same problem across the gate and its
 severity table.
 
-Each test commits a real write (the rematch through the persist path, the
-pair's cutover) from a second session after the gate's first read of the
+Each test commits a real write (the rematch through the persist path) from
+a second session after the gate's first read of the
 verdict view, and checks the answer is the one the state before the commit
 gives. The world is captured Trivy output persisted through the real path
 (``_sca_verdict_world``, hardening rule 3).
 
 The last test holds the combined statement to the per-axis queries it
 replaced: copies of those queries, as they were before this unit, feed the
-same classification, over the axis settings and both pair states.
+same classification, over the axis settings.
 """
 
 from __future__ import annotations
@@ -37,12 +37,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Session
 
 import api.v1.policy_gate as gate_api
-from core.db import sync_session_scope
 from core.security import create_access_token
 from models import KevSyncState, Membership, Scan, User, VulnerabilityFinding
 from models import Vulnerability as VulnerabilityModel
 from services import policy_gate, sca_comment
-from services import sca_verdict_cutover as cutover
 from services.policy_gate import GateResult, evaluate_gate
 from tests._db_required import migrate_to_head
 from tests.integration._sca_verdict_world import (
@@ -51,15 +49,12 @@ from tests.integration._sca_verdict_world import (
     MINIMIST,
     World,
     after_cutover,
-    before_cutover,
     keys_of,
 )
 
 pytestmark = pytest.mark.integration
 
 VF = VulnerabilityFinding
-T1 = datetime(2026, 11, 1, 8, tzinfo=UTC)
-T2 = datetime(2026, 12, 1, 8, tzinfo=UTC)
 _EPOCH = datetime(2026, 1, 1, tzinfo=UTC)
 
 
@@ -169,17 +164,15 @@ def _rematch_world(world: World) -> tuple[uuid.UUID, Callable[[], None]]:
     return scan_id, rematch
 
 
-@pytest.mark.parametrize("cut_over", [False, True], ids=["not_cut_over", "cut_over"])
 async def test_a_rematch_committing_mid_gate_cannot_mix_states(
     world: World,
     db_factory: async_sessionmaker[Any],
     monkeypatch: pytest.MonkeyPatch,
-    cut_over: bool,
+    
 ) -> None:
     monkeypatch.setenv("GATE_EPSS_THRESHOLD", "0.5")
     scan_id, rematch = _rematch_world(world)
-    if cut_over:
-        world.cut_over()
+    world.cut_over()
     before = await gate(db_factory, world.project.id, scan_id)
     assert (before.gate, before.critical_cve_count, before.epss_gate_count) == ("fail", 0, 1)
 
@@ -195,55 +188,6 @@ async def test_a_rematch_committing_mid_gate_cannot_mix_states(
     assert during == before
 
 
-async def test_a_cutover_committing_mid_gate_cannot_mix_states(
-    world: World, db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A pull request scan pinned by the gate while the pair cuts over.
-    Before: its own snapshot (X open with EPSS 0.9, the critical Y closed).
-    After: the identity rows' verdicts, the latest decided on ``main`` (X
-    closed, Y open). Both fail; a gate that read the critical count before
-    the commit and the EPSS count after passed."""
-    monkeypatch.setenv("GATE_EPSS_THRESHOLD", "0.5")
-    pr = world.scan(ref="feature-x")
-    world.s.execute(sa.update(Scan).where(Scan.id == pr).values(scan_metadata={"ref": "feature-x"}))
-    world.s.commit()
-    pr_rows = world.persist(pr)
-    main = world.scan(ref="main")
-    world.s.execute(sa.update(Scan).where(Scan.id == main).values(scan_metadata={"ref": "main"}))
-    world.s.commit()
-    main_rows = world.persist(main)
-    x = keys_of(pr_rows, AXIOS)[0]
-    y = next(k for k in pr_rows if k[0] == world.cve(CRITICAL))
-    world.set_vulnerability(x[0], epss_score=0.9)
-    for rows in (pr_rows, main_rows):
-        for key, vid in rows.items():
-            if key not in (x, y):
-                world.set_snapshot(vid, status="false_positive", analyzed_at=T1)
-    world.set_snapshot(
-        pr_rows[y], status="not_affected", analysis_state="not_affected", analyzed_at=T1
-    )
-    world.set_snapshot(
-        main_rows[x], status="not_affected", analysis_state="not_affected", analyzed_at=T2
-    )
-    world.set_snapshot(main_rows[y], status="analyzing", analyzed_at=T2)
-
-    before = await gate(db_factory, world.project.id, pr)
-    assert (before.gate, before.critical_cve_count, before.epss_gate_count) == ("fail", 0, 1)
-
-    outcomes: list[cutover.PairCutover] = []
-
-    def cut() -> None:
-        with sync_session_scope() as s:
-            outcomes.append(cutover.cutover_pair(s, world.project.id, "sca"))
-
-    with commit_after_first_verdict_read(cut) as seen:
-        during = await gate(db_factory, world.project.id, pr)
-    after = await gate(db_factory, world.project.id, pr)
-
-    assert seen["fired"] and [o.outcome for o in outcomes] == ["cut_over"]
-    assert (after.gate, after.critical_cve_count, after.epss_gate_count) == ("fail", 1, 0)
-    assert during.gate == "fail"
-    assert during == before
 
 
 async def test_the_pr_comment_reports_the_snapshot_its_gate_read(
@@ -485,7 +429,6 @@ _AXES = [
 
 @pytest.mark.parametrize("axes", _AXES)
 @pytest.mark.parametrize("sync", ["never", "before", "after"])
-@pytest.mark.parametrize("pair", ["before_cutover", "after_cutover"])
 async def test_the_combined_read_answers_as_the_queries_it_replaced(
     world: World,
     db_factory: async_sessionmaker[Any],
@@ -493,14 +436,13 @@ async def test_the_combined_read_answers_as_the_queries_it_replaced(
     kev_sync: Callable[[datetime | None], None],
     axes: dict[str, str],
     sync: str,
-    pair: str,
 ) -> None:
     started = datetime.now(tz=UTC)
-    state = (before_cutover if pair == "before_cutover" else after_cutover)(world)
+    state = after_cutover(world)
     # Three open criticals, one per reachability value (FALSE, TRUE, NULL),
     # and two non-critical rows with a value, so every reachability count
     # differs from the others and from its neighbours without the critical
-    # filter. axios 5 and 6 stay open in both pair states.
+    # filter. axios 5 and 6 stay open pinned to the scan.
     (critical,) = [k for k in state.rows if k[0] == world.cve(CRITICAL)]
     for key in (state.axios[5], state.axios[6]):
         world.set_vulnerability(key[0], severity="critical")

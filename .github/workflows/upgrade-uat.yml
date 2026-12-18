@@ -28,14 +28,18 @@ name: Upgrade UAT (previous release to HEAD)
 #      SARIF document with a designated baseline key and read the findings, a
 #      finding's detail and an exception request back
 #      (scripts/ci/security-findings-smoke.sh)
-#   9. with the SCA verdict cutover beat on by its default
-#      (SCA_VERDICT_CUTOVER_ENABLED, stage 2b-13; nothing here sets it either),
-#      check that it waits for an operator, that a full --dry-run arms
-#      nothing and --dry-run --arm arms it, send the cutover task, and read
-#      back the person's verdict given on the previous release to a finding
-#      the job wrote there with SQL (the mock scan matches no CVE)
-#      (scripts/ci/sca-cutover-smoke.sh). `--check` exits 1 before the move
-#      and 0 after it.
+#   9. the SCA verdict contract (stage 2b-17, migration 0117), when the
+#      previous release is a 0.30.x at or past the required stop 0.30.1
+#      (scripts/ci/sca-cutover-smoke.sh). On the previous release, before
+#      step 3: a person's verdict on a finding the job writes with SQL (the
+#      mock scan matches no CVE); the old --check exits 1 and upgrade.sh
+#      stops at its contract check without backing up, pulling or changing
+#      anything; the old cutover run and --finalize finish the move and
+#      --check exits 0. After step 8: the new --check passes, the columns
+#      0117 drops are gone, and the verdict reads from the identity row.
+#      A previous release before 0.30.1 is refused: this tree cannot be
+#      installed over it. From 0.31.0 on there is nothing left to move, so
+#      step 9 is skipped; dispatch with from_tag=0.30.1 to run it.
 #
 # IMAGE_REGISTRY is never set in the environment of an upgrade.sh run. The
 # operator's .env carries it, as install.sh wrote it from the previous
@@ -76,8 +80,7 @@ on:
       - "scripts/ci/security-findings-smoke.sh"
       - "scripts/ci/sca-cutover-smoke.sh"
       - "apps/backend/scripts/sca_verdict_cutover.py"
-      - "apps/backend/services/sca_verdict_cutover*.py"
-      - "apps/backend/tasks/sca_verdict_cutover.py"
+      - "scripts/restore.sh"
       - "docker-compose.yml"
       - "docker-compose.smoke.yml"
       - ".github/workflows/upgrade-uat.yml"
@@ -86,7 +89,7 @@ on:
   workflow_dispatch:
     inputs:
       from_tag:
-        description: "Release to upgrade FROM (e.g. 0.22.4). Defaults to the latest published release."
+        description: "Release to upgrade FROM, 0.30.1 or later (the required stop). Defaults to the latest published release."
         required: false
         type: string
 
@@ -105,6 +108,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       tag: ${{ steps.pick.outputs.tag }}
+      sca_contract: ${{ steps.pick.outputs.sca_contract }}
     steps:
       - name: Resolve tag
         id: pick
@@ -133,7 +137,23 @@ jobs:
             [0-9]*.[0-9]*.[0-9]*) : ;;
             *) echo "::error::resolved tag '${tag}' is not an explicit X.Y.Z version"; exit 1 ;;
           esac
+          # 0.30.1 is a required stop: this tree's migration 0117 refuses a
+          # database no 0.30.1 finished, so an older release cannot pass.
+          oldest() { printf '%s\n' "$1" "$2" | sort -V | head -n 1; }
+          if [ "$(oldest "${tag}" 0.30.1)" != "0.30.1" ]; then
+            echo "::error::${tag} is older than the required stop 0.30.1; upgrade from 0.30.1 or later"
+            exit 1
+          fi
+          # Below 0.31.0 the verdicts are still to be finished on the old
+          # release; from 0.31.0 the contract is already applied.
+          if [ "$(oldest "${tag}" 0.31.0)" = "${tag}" ] && [ "${tag}" != "0.31.0" ]; then
+            sca_contract=true
+          else
+            sca_contract=false
+          fi
+          echo "sca contract steps: ${sca_contract}"
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "sca_contract=${sca_contract}" >> "$GITHUB_OUTPUT"
 
   upgrade-uat:
     name: upgrade ${{ needs.resolve-from-tag.outputs.tag }} to HEAD
@@ -265,12 +285,32 @@ jobs:
       - name: Seed data through the previous release's API
         run: scripts/ci/upgrade-smoke.sh seed http://localhost:8000 "${RUNNER_TEMP}/upgrade-state.json"
 
-      # A person's verdict on the seeded scan's row, the layer every verdict
-      # lives on before the cutover. The mock scan's CVE names a package its
-      # SBOM does not list, so the step writes the finding with SQL first.
-      # The last step reads the verdict back after the cutover.
+      # A person's verdict on the seeded scan's row, where it lives until the
+      # move: nobody armed the cutover beat. The mock scan's CVE names a
+      # package its SBOM does not list, so the step writes the finding with
+      # SQL first. The last step reads the verdict back after the upgrade.
       - name: Give a vulnerability finding a person's verdict
+        if: needs.resolve-from-tag.outputs.sca_contract == 'true'
         run: scripts/ci/sca-cutover-smoke.sh judge http://localhost:8000 "${RUNNER_TEMP}/upgrade-state.json"
+
+      # Fail closed: the old --check refuses, and so does this tree's
+      # upgrade.sh, before its backup and pull. Same environment as the
+      # upgrade.sh runs in phase 3, and no .env yet.
+      - name: Check that upgrade.sh refuses an unfinished SCA verdict move
+        if: needs.resolve-from-tag.outputs.sca_contract == 'true'
+        env:
+          IMAGE_TAG: ${{ env.UPGRADE_IMAGE_TAG }}
+          COMPOSE_FILE: docker-compose.yml
+          SCAN_ENGINE: ""
+          SCAN_CONTAINER_ENGINE: ""
+        run: scripts/ci/sca-cutover-smoke.sh refused "${RUNNER_TEMP}/upgrade-state.json"
+
+      # What the 0.30.1 notes ask of an operator before the next release:
+      # the move, --finalize, and --check until it exits 0.
+      - name: Finish the SCA verdict move on the previous release
+        if: needs.resolve-from-tag.outputs.sca_contract == 'true'
+        timeout-minutes: 10
+        run: scripts/ci/sca-cutover-smoke.sh finish http://localhost:8000 "${RUNNER_TEMP}/upgrade-state.json"
 
       - name: Record the pre-upgrade alembic revision
         id: before
@@ -553,12 +593,10 @@ jobs:
       - name: Upload SARIF with a baseline key and read the findings
         run: scripts/ci/security-findings-smoke.sh "${RUNNER_TEMP}/upgrade-state.json"
 
-      # The cutover beat is on by default since stage 2b-13 and waits for an
-      # operator's full preview. Runs after the two smokes above, whose
-      # checks count the scan's records before the cutover adds to them.
-      - name: Arm and run the SCA verdict cutover
-        timeout-minutes: 10
-        run: scripts/ci/sca-cutover-smoke.sh cutover "${RUNNER_TEMP}/upgrade-state.json"
+      # Migration 0117 ran over the finished database in phase 2.
+      - name: Read the SCA verdicts back under the contract
+        if: needs.resolve-from-tag.outputs.sca_contract == 'true'
+        run: scripts/ci/sca-cutover-smoke.sh contract "${RUNNER_TEMP}/upgrade-state.json"
 
       - name: Dump compose logs on failure
         if: failure()

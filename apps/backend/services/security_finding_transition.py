@@ -15,7 +15,9 @@ adds is only what is different on the findings layer:
   ``suppressed`` with none of those (N5). Every gate bans ``suppressed`` as a
   target today; the list is per gate so the SCA merge (stage 2b) can decide
   for its gate without touching the others. A finding already ``suppressed``
-  may still leave it.
+  may still leave it. A package finding's two-person request and its
+  decision take the SCA vocabulary instead, as the Vulnerabilities PATCH
+  does (``services.finding_approval_service._assert_move``, stage 2b-17).
 * a secret's ``fixed`` needs the person to confirm the credential was revoked
   (D2-2). Removing a secret from the code does not make it safe; revoking it
   does.

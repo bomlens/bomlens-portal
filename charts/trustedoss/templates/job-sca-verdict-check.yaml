@@ -1,0 +1,105 @@
+{{- /*
+SPDX-License-Identifier: Apache-2.0
+Copyright 2026 BomLens Portal contributors
+*/ -}}
+{{- /*
+SCA verdict contract check Job, a Helm pre-upgrade hook (stage 2b-17).
+
+Runs `python -m scripts.sca_verdict_cutover --check` from the NEW backend
+image against the database, before job-migrate.yaml applies migration 0117,
+which drops the scan rows' SCA verdict columns. The check reads the schema's
+Alembic revision and decides by it (apps/backend/scripts/sca_verdict_cutover.py):
+  - at or past 0117: nothing to check, exit 0;
+  - 0116 (0.30.1): exit 1 while a project and gate with findings is neither cut
+    over nor finalized, or a two-person request still names a scan row;
+  - older, or a schema without the columns 0.30.1 added: exit 1, "upgrade to
+    0.30.1 first".
+It reads with plain SQL, so it runs against the old schema. A failed hook
+fails the release before alembic connects; the log says what to do.
+
+Hook semantics:
+  - hook: pre-upgrade only       → a fresh install has no data to move, so it
+                                   is not a pre-install hook.
+  - hook-weight: "-7"            → before check-config ("-6") and migrate ("-5"),
+                                   after the Secrets ("-20") and the migrate
+                                   ServiceAccount ("-10") it uses.
+  - hook-delete-policy: before-hook-creation,hook-succeeded
+                                 → a failed run stays for `kubectl logs`.
+
+Rendered with the migration Job: an installation that runs its migrations
+itself (migrationJob.enabled=false) runs this check itself too. It uses the
+migration Job's owner DSN and ServiceAccount; it only reads.
+*/ -}}
+{{- if .Values.migrationJob.enabled -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "trustedoss.fullname" . }}-sca-verdict-check
+  labels:
+    {{- include "trustedoss.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sca-verdict-check
+  annotations:
+    "helm.sh/hook": pre-upgrade
+    "helm.sh/hook-weight": "-7"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  # The answer does not change on a retry: the database has to change first.
+  backoffLimit: 0
+  activeDeadlineSeconds: {{ .Values.migrationJob.activeDeadlineSeconds }}
+  {{- if .Values.migrationJob.ttlSecondsAfterFinished }}
+  ttlSecondsAfterFinished: {{ .Values.migrationJob.ttlSecondsAfterFinished }}
+  {{- end }}
+  template:
+    metadata:
+      labels:
+        {{- include "trustedoss.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: sca-verdict-check
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ include "trustedoss.serviceAccountName" (dict "root" $ "component" "migrate") }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if .Values.postgres.bundled }}
+      initContainers:
+        - name: wait-for-postgres
+          image: {{ include "trustedoss.image" (dict "repository" .Values.postgres.image.repository "tag" .Values.postgres.image.tag "digest" .Values.postgres.image.digest) | quote }}
+          imagePullPolicy: {{ .Values.postgres.image.pullPolicy }}
+          command:
+            - sh
+            - -c
+            - |
+              until pg_isready -h {{ include "trustedoss.postgres.fullname" . }} -p {{ .Values.postgres.service.port }} -U {{ .Values.postgres.auth.username | quote }}; do
+                echo "postgres not ready yet; retrying in 3s"; sleep 3
+              done
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+      {{- end }}
+      containers:
+        - name: sca-verdict-check
+          image: {{ include "trustedoss.image" (dict "repository" .Values.image.backendRepository "tag" .Values.image.tag "digest" .Values.image.backendDigest) | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["python", "-m", "scripts.sca_verdict_cutover", "--check"]
+          env:
+            {{- include "trustedoss.migrationSecretEnv" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.migrationJob.resources | nindent 12 }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end -}}

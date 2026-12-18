@@ -179,7 +179,6 @@ async def _seed_critical_finding(session, *, scan_id: uuid.UUID) -> None:
             scan_id=scan_id,
             component_version_id=cv.id,
             vulnerability_id=vuln.id,
-            status="new",
         )
     )
     await session.commit()
@@ -838,9 +837,10 @@ async def test_gate_sarif_omits_a_suppressed_finding(client) -> None:
     it, because a scanner that re-raises triaged findings teaches reviewers to
     ignore it.
     """
-    from sqlalchemy import select, update
+    from sqlalchemy import select
 
     from models import VulnerabilityFinding
+    from tests._verdicts import give_verdict
 
     _, team, user = await _seed_team_and_user(client)
     project_id = await _seed_project(client, team_id=team.id)
@@ -848,12 +848,13 @@ async def test_gate_sarif_omits_a_suppressed_finding(client) -> None:
 
     factory = await _factory(client)
     async with factory() as session:
-        await session.execute(
-            update(VulnerabilityFinding)
-            .where(VulnerabilityFinding.scan_id == scan_id)
-            .values(status="suppressed")
-        )
-        await session.commit()
+        # The verdict lives on the finding's identity row (stage 2b-17).
+        for finding in (
+            await session.execute(
+                select(VulnerabilityFinding).where(VulnerabilityFinding.scan_id == scan_id)
+            )
+        ).scalars().all():
+            await give_verdict(session, finding, status="suppressed")
         remaining = (
             await session.execute(
                 select(VulnerabilityFinding).where(VulnerabilityFinding.scan_id == scan_id)
@@ -953,7 +954,6 @@ async def _seed_kev_finding(
             scan_id=scan_id,
             component_version_id=cv.id,
             vulnerability_id=vuln.id,
-            status="new",
         )
     )
     await session.commit()

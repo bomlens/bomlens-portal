@@ -499,7 +499,7 @@ def _persist_trivy_report(
     # X1 SLA and the verdict carry forward from the project's other scans
     # exactly as before; containers never carried the assignment, and this
     # change does not start to.
-    reconciler = FindingReconciler(session, scan_uuid=scan_uuid, carry_assignment=False)
+    reconciler = FindingReconciler(session, scan_uuid=scan_uuid)
     results = report.get("Results")
     if not isinstance(results, list):
         reconciler.withhold_deletions("results_missing_or_malformed")

@@ -254,10 +254,14 @@ async def _seed_open_finding(client: AsyncClient, *, scan_id: uuid.UUID) -> uuid
             scan_id=scan_id,
             component_version_id=version.id,
             vulnerability_id=vulnerability.id,
-            status="new",
         )
         session.add(finding)
         await session.commit()
+        # Linked to its identity row, which holds the verdict (stage 2b-17),
+        # as a scan save leaves it.
+        from tests._verdicts import give_verdict
+
+        await give_verdict(session, finding, status="new")
         await session.refresh(finding)
         return finding.id
 

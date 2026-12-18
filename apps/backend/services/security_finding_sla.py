@@ -273,7 +273,9 @@ def legacy_due(timezone_expr: Any) -> ColumnElement[Any]:
     from services.vulnerability_service import _sla_expressions
 
     columns = SimpleNamespace(
-        first_detected_at=F.first_detected_at,
+        # As the verdict view reads it (services.sca_verdict): the cutover's
+        # earliest detection, else the first sighting (stage 2b-17).
+        first_detected_at=func.coalesce(F.first_detected_at, F.first_seen_at),
         due_on=F.committed_due_on,
         created_at=F.created_at,
     )

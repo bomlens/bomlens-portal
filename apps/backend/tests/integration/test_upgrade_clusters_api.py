@@ -15,6 +15,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -30,6 +31,7 @@ from tests._helpers import (
     make_team,
     make_user,
 )
+from tests._verdicts import give_verdict
 
 PROBLEM_JSON = "application/problem+json"
 
@@ -151,6 +153,7 @@ async def _seed_component_cluster(
             )
         )
 
+        made: list[tuple[Any, str]] = []
         for i, spec in enumerate(findings):
             # ``vulnerabilities.external_id`` is globally unique — suffix the
             # logical id so friendly names can repeat across tests / reruns.
@@ -166,16 +169,18 @@ async def _seed_component_cluster(
             await session.commit()
             await session.refresh(vuln)
 
-            session.add(
-                VulnerabilityFinding(
-                    scan_id=scan_id,
-                    component_version_id=cv.id,
-                    vulnerability_id=vuln.id,
-                    status=spec.get("status", "new"),
-                    fixed_version=spec.get("fixed_version"),
-                )
+            finding = VulnerabilityFinding(
+                scan_id=scan_id,
+                component_version_id=cv.id,
+                vulnerability_id=vuln.id,
+                fixed_version=spec.get("fixed_version"),
             )
+            session.add(finding)
+            made.append((finding, spec.get("status", "new")))
         await session.commit()
+        # The verdict is the identity row's (stage 2b-17).
+        for finding, status in made:
+            await give_verdict(session, finding, status=status)
         return cv.id
 
 

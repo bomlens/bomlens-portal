@@ -251,7 +251,6 @@ async def _seed_finding(
                 scan_id=scan_id,
                 component_version_id=cv.id,
                 vulnerability_id=vuln.id,
-                status="new",
             )
         )
         await session.commit()

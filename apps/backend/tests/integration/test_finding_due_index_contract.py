@@ -2,6 +2,10 @@
 # Copyright 2026 BomLens Portal contributors
 """The due index's closed-status list is a copy, so it is compared (ER28a).
 
+Migration 0117 (stage 2b-17) dropped ``ix_vuln_findings_due`` with the
+columns it covered, so only the record in 0081 is still compared, and the
+index's absence is asserted; what follows is the history of the copy.
+
 ``services.policy_gate._CLOSED_FINDING_STATUSES`` is the vocabulary for "this
 finding is finished". Migration 0081 needs the same list inside a partial index
 predicate, and DDL cannot import Python. That makes it a copy, and rule 2 says
@@ -38,7 +42,6 @@ only as a record of what that revision created.
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 import pytest
@@ -94,66 +97,37 @@ def test_the_migration_constant_matches_the_gate_vocabulary() -> None:
     )
 
 
-async def test_the_live_index_predicate_matches_the_gate_vocabulary(
-    db_session,  # noqa: ANN001 - session fixture
-) -> None:
-    """Parsed as a SET, not matched as a string.
 
-    A substring check would pass or fail on the order Postgres chose to print
-    the predicate in, or on its spacing, neither of which is the thing being
-    protected.
-    """
-    from services.policy_gate import _CLOSED_FINDING_STATUSES
 
-    definition = (
+
+
+
+
+async def test_migration_0117_dropped_the_index_with_its_column(db_session) -> None:  # noqa: ANN001
+    """Stage 2b-17: ``vulnerability_findings.due_on`` and ``status`` moved to
+    the identity row and migration 0117 dropped them, and the index over them
+    with them; the open-due index of the finding layer
+    (``ix_security_findings_open_due``) answers that question now. The copy
+    in 0081 stays as the record of what that revision built."""
+    import importlib.util
+
+    (path,) = (BACKEND_ROOT / "alembic" / "versions").glob("0117_*.py")
+    spec = importlib.util.spec_from_file_location("rev_0117", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert "ix_vuln_findings_due" in module.DROPPED_INDEXES
+    found = (
         await db_session.execute(
-            text(
-                "SELECT indexdef FROM pg_indexes "
-                "WHERE indexname = 'ix_vuln_findings_due'"
-            )
+            text("SELECT indexname FROM pg_indexes WHERE indexname = 'ix_vuln_findings_due'")
         )
     ).scalar_one_or_none()
-    assert definition is not None, "the due index is missing entirely"
-
-    # Postgres renders each literal with its enum cast, e.g.
-    #   (status <> 'fixed'::vuln_finding_status)
-    in_index = frozenset(re.findall(r"status <> '([a-z_]+)'", definition))
-    assert in_index == frozenset(_CLOSED_FINDING_STATUSES), (
-        f"the live index excludes {sorted(in_index)} but the gate closes "
-        f"{sorted(_CLOSED_FINDING_STATUSES)}. FIX FORWARD: add a NEW migration "
-        f"that drops and recreates ix_vuln_findings_due with the current "
-        f"vocabulary. Editing 0081 cannot change an index that already exists."
-    )
-
-
-async def test_the_index_still_covers_only_dated_rows(db_session) -> None:  # noqa: ANN001
-    """The other half of the predicate. Indexing undated rows would defeat the
-    reason it is partial: most findings have no deadline."""
-    definition = (
+    assert found is None
+    assert (
         await db_session.execute(
             text(
-                "SELECT indexdef FROM pg_indexes "
-                "WHERE indexname = 'ix_vuln_findings_due'"
+                "SELECT indexname FROM pg_indexes "
+                "WHERE indexname = 'ix_security_findings_open_due'"
             )
         )
-    ).scalar_one()
-    assert "due_on IS NOT NULL" in definition
-
-
-async def test_suppressed_is_deliberately_not_closed(db_session) -> None:  # noqa: ANN001
-    """A suppressed finding keeps its deadline, matching the gate and the SLA
-    sweep. Pinned because it is the one value a reader is most likely to assume
-    belongs in the closed set, and adding it would silently stop those findings
-    being counted as overdue."""
-    from services.policy_gate import _CLOSED_FINDING_STATUSES
-
-    assert "suppressed" not in _CLOSED_FINDING_STATUSES
-    definition = (
-        await db_session.execute(
-            text(
-                "SELECT indexdef FROM pg_indexes "
-                "WHERE indexname = 'ix_vuln_findings_due'"
-            )
-        )
-    ).scalar_one()
-    assert "suppressed" not in definition
+    ).scalar_one_or_none() == "ix_security_findings_open_due"

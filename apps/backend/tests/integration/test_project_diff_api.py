@@ -53,6 +53,7 @@ from tests._helpers import (
     make_user,
     unique_suffix,
 )
+from tests._verdicts import give_verdict
 
 PROBLEM_JSON = "application/problem+json"
 
@@ -130,9 +131,7 @@ async def _get_or_make_cv(
 ) -> ComponentVersion:
     purl_with_version = f"{component.purl}@{version}"
     existing = await session.scalar(
-        select(ComponentVersion).where(
-            ComponentVersion.purl_with_version == purl_with_version
-        )
+        select(ComponentVersion).where(ComponentVersion.purl_with_version == purl_with_version)
     )
     if existing is not None:
         return existing
@@ -170,9 +169,7 @@ async def _get_or_make_vuln(
     return v
 
 
-async def _get_or_make_license(
-    session: AsyncSession, *, spdx_id: str, category: str
-) -> License:
+async def _get_or_make_license(session: AsyncSession, *, spdx_id: str, category: str) -> License:
     existing = await session.scalar(select(License).where(License.spdx_id == spdx_id))
     if existing is not None:
         return existing
@@ -234,15 +231,14 @@ async def _attach_finding(
     vuln: Vulnerability,
     status: str = "new",
 ) -> None:
-    session.add(
-        VulnerabilityFinding(
-            scan_id=scan.id,
-            component_version_id=cv.id,
-            vulnerability_id=vuln.id,
-            status=status,
-        )
+    _finding = VulnerabilityFinding(
+        scan_id=scan.id,
+        component_version_id=cv.id,
+        vulnerability_id=vuln.id,
     )
+    session.add(_finding)
     await session.commit()
+    await give_verdict(session, _finding, status=status)
 
 
 async def _attach_license(
@@ -418,9 +414,7 @@ async def test_diff_version_bump_is_changed_not_added_or_removed(client) -> None
     factory = await _factory(client)
     async with factory() as session:
         base_dt = datetime(2026, 5, 20, tzinfo=UTC)
-        base_scan = await _make_empty_scan(
-            session, project_id=project_id, created_at=base_dt
-        )
+        base_scan = await _make_empty_scan(session, project_id=project_id, created_at=base_dt)
         target_scan = await _make_empty_scan(
             session, project_id=project_id, created_at=base_dt + timedelta(days=1)
         )
@@ -504,10 +498,11 @@ async def test_diff_same_scan_is_all_empty(client) -> None:
 # ---------------------------------------------------------------------------
 
 
-async def test_diff_suppressed_finding_counts_as_resolved(client) -> None:
-    # A finding that is OPEN in base but SUPPRESSED (via VEX) in target must read
-    # as resolved (suppressed counts as not-open for the diff), even though the
-    # same component_version is still present in both scans.
+async def test_diff_suppressed_finding_is_closed_in_both_scans(client) -> None:
+    # A finding suppressed (via VEX) is closed for the diff. Since stage 2b-17
+    # the verdict lives on the finding's identity row, which both scans' rows
+    # link to, so suppressing it closes it in both scans: it reads as neither
+    # introduced nor resolved, and the unchanged component stays unchanged.
     team, user = await _seed_team_with_user(client)
     project_id = await _seed_empty_project(client, team_id=team.id)
     headers = _bearer_for(user)
@@ -516,9 +511,7 @@ async def test_diff_suppressed_finding_counts_as_resolved(client) -> None:
     factory = await _factory(client)
     async with factory() as session:
         base_dt = datetime(2026, 5, 20, tzinfo=UTC)
-        base_scan = await _make_empty_scan(
-            session, project_id=project_id, created_at=base_dt
-        )
+        base_scan = await _make_empty_scan(session, project_id=project_id, created_at=base_dt)
         target_scan = await _make_empty_scan(
             session, project_id=project_id, created_at=base_dt + timedelta(days=1)
         )
@@ -526,17 +519,25 @@ async def test_diff_suppressed_finding_counts_as_resolved(client) -> None:
             session, purl=f"pkg:npm/vexed-{suffix}", name=f"vexed-{suffix}"
         )
         cv = await _get_or_make_cv(session, component=comp, version="1.0.0")
-        cve = await _get_or_make_vuln(
-            session, external_id=f"CVE-2022-{suffix}", severity="high"
-        )
+        cve = await _get_or_make_vuln(session, external_id=f"CVE-2022-{suffix}", severity="high")
         # Same component present in BOTH scans (so it is unchanged, not removed).
         await _attach_component(session, scan=base_scan, cv=cv)
         await _attach_component(session, scan=target_scan, cv=cv)
-        # OPEN in base, SUPPRESSED in target.
+        # One finding in both scans; its identity row says suppressed.
         await _attach_finding(session, scan=base_scan, cv=cv, vuln=cve, status="new")
-        await _attach_finding(
-            session, scan=target_scan, cv=cv, vuln=cve, status="suppressed"
+        await _attach_finding(session, scan=target_scan, cv=cv, vuln=cve, status="suppressed")
+        base_row, target_row = (
+            (
+                await session.execute(
+                    select(VulnerabilityFinding.security_finding_id).where(
+                        VulnerabilityFinding.scan_id.in_([base_scan.id, target_scan.id])
+                    )
+                )
+            )
+            .scalars()
+            .all()
         )
+        assert base_row is not None and base_row == target_row
         base_id, target_id = base_scan.id, target_scan.id
 
     response = await client.get(
@@ -549,7 +550,7 @@ async def test_diff_suppressed_finding_counts_as_resolved(client) -> None:
 
     resolved_cves = {v["cve_id"] for v in body["vulnerabilities"]["resolved"]}
     introduced_cves = {v["cve_id"] for v in body["vulnerabilities"]["introduced"]}
-    assert f"CVE-2022-{suffix}" in resolved_cves
+    assert f"CVE-2022-{suffix}" not in resolved_cves
     assert f"CVE-2022-{suffix}" not in introduced_cves
     # The component itself is unchanged (present in both, same version).
     assert body["components"]["added"] == []

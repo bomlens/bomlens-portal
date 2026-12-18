@@ -1,338 +1,207 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 BomLens Portal contributors
-"""Cut SCA and container verdicts over to the finding layer (stage 2b, units
-2b-10a to 2b-10c).
+"""Check that a database may take the SCA verdict contract (stage 2b-17).
 
-Moves each project and gate whose finding workflow is on and which has a
-baseline scan (:mod:`services.sca_verdict_cutover`): a person's verdict, the
-assignment and ticket and the first detection go from the scans' finding rows
-to the one finding each of them belongs to, the waiting two-person requests
-follow, and the pair gets its first resolution from the current scan of each
-of its default branch verdict units: what that scan shows is open (a person's
-``fixed`` it still shows is reopened), what it no longer shows is resolved
-(``initial_calc``, left out of mean time to remediate). Safe to run again: a
-pair already moved is left as it is.
+Until 0.31.0 this script moved SCA and container verdicts from the scans'
+finding rows to the finding layer (``--dry-run``, a run, ``--finalize``).
+Migration 0117 dropped those columns, and 0.31.0 keeps only ``--check``:
 
-``--dry-run`` does the whole move for each pair and rolls it back, printing
-what a run would write: verdicts moved, conflicts between scans, and the
-first resolution's counts (``first_resolution_*``, and ``fixed_reopened`` for
-the persons' ``fixed`` verdicts it reopens), and one ``unit`` line per verdict
-unit: what its current scan shows, what it would resolve, and whether a
-sudden drop holds it (``held=empty_scan`` or ``held=drop``: the unit is left
-as it is and the next scan of the unit is judged live).
-
-The preview also counts what the build gate will read differently on scans
-that are not default branch scans (``gate_read_changes``, and
-``gate_fixed_read_new`` for a person's ``fixed`` that reads ``new`` there).
-
-``--dry-run --arm`` over every project (no ``--project``) arms the cutover
-beat (stage 2b-12b, made explicit in 2b-13): it records when it ran, who ran
-it (``--operator``, by default the OS account) and what it counted, with an
-audit entry, and the beat moves nothing until such a marker exists on the
-installation. It does not arm, and exits 1, while any pair failed, was busy
-or ran out of its time budget, or while ``SECURITY_FINDING_STATES_ENABLED``
-is off. A ``--dry-run`` without ``--arm`` never arms, so an operator reads
-the counts first and arms deliberately; ``--arm`` with ``--project`` or
-without ``--dry-run`` is a usage error. Arming is once per installation
-(:mod:`services.sca_verdict_cutover_arming`). The only thing a dry run
-writes besides the marker is the refusals it finds (``no_unit_target``,
-``units_held``), on each pair's state row.
-
-A pair the last attempt refused because none of its default branch scans has
-a verdict unit target (``no_unit_target``) or because every unit was held for
-a sudden drop (``units_held``) keeps that state until a scan of the pair
-finishes or the project changes; the beat does not try it again before
-that, the script always does. ``--check`` changes nothing: it
-prints the pairs not moved yet and why, and exits 1 while any is left.
-``--project`` (repeatable) narrows any of the three to projects.
-``--pair-seconds`` sets each pair's time budget (default
-:data:`services.sca_verdict_cutover.PAIR_SECONDS`; ``0`` for none): a pair
-the beat keeps rolling back as ``time_budget`` is moved with
-``--project <id> --pair-seconds 0``. Without a budget the pair's scan saves
-wait for it and, past their own wait, are retried later; they do not fail.
-
-    docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run
-    docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run --arm
     docker-compose exec backend python -m scripts.sca_verdict_cutover --check
-    docker-compose exec backend python -m scripts.sca_verdict_cutover
 
-``--finalize`` (stage 2b-16b) ends the pairs the cutover keeps refusing:
-every pair left as ``upload_only``, ``no_baseline_scan``,
-``stale_baseline_scan``, ``no_unit_target``, ``units_held``,
-``states_disabled`` or ``unit_already_judged`` (an archived project's too)
-gets the cutover's link and its moves of the verdict, the assignment and
-ticket, the first detection and the two-person requests, and counts as cut
-over from then on, with the reason it was finalized for. It does not give
-the pair a first resolution or start an SLA: a finding without a lifecycle
-stays without one (as a finding only a pull request scan saw), and the
-pair's next default branch scan is judged live, which opens what it shows
-and starts its SLA. ``--finalize --dry-run`` prints what it would finalize,
-by reason (``finalized_<reason>``), and changes nothing; ``--project``
-narrows either. Pairs still ``pending`` or ``unlinked_rows`` are the
-cutover's and are left. The cutover beat finalizes on its own a pair left
-for the same reason for ``SCA_VERDICT_FINALIZE_AFTER_DAYS`` (30 by default,
-``0`` for never), once it is armed.
+It reads the database's Alembic revision and decides by that, not by which
+release is installed:
 
-A run and ``--finalize`` also move the decided two-person requests that
-still name a scan's finding row to the finding they belong to, in the pairs
-already cut over (``approvals_decided_moved``), so no record of who agreed
-goes with a scan's rows. ``--check`` exits 1 while any pair is neither cut
-over nor finalized, or while any request still names a scan's finding row
-(``approvals_left_finding_id``): the next release drops those columns.
+* at or past 0117 (the contract is applied): nothing to check, exit 0;
+* 0116 (0.30.1): exit 1 while a project and gate pair whose scans hold
+  findings is neither cut over nor finalized
+  (``security_check_judgment_states.sca_verdict_cutover_at`` is NULL;
+  archived projects included), or a two-person request still names a scan
+  finding row (``transition_approvals.finding_id``). These are the
+  conditions migration 0117 refuses on; the fix, on 0.30.1, is a plain
+  ``python -m scripts.sca_verdict_cutover`` (the move) and then ``--finalize``
+  (which leaves ``pending`` pairs to the move);
+* before 0116, or a schema without the columns 0.30.1 added: exit 1, the
+  installation has to go through 0.30.1 first;
+* no revision to read (no ``alembic_version`` table, an empty one, or one
+  this role may not read): exit 0 only when the application's tables do not
+  exist either (an empty database, a fresh install has nothing to move);
+  with them, exit 1, since nothing tells which release left the database.
 
-    docker-compose exec backend python -m scripts.sca_verdict_cutover --finalize --dry-run
-    docker-compose exec backend python -m scripts.sca_verdict_cutover --finalize
-
-Exit codes: 0 when nothing is left (``--check``, a run) or the preview ran
-(``--dry-run``); 1 when a pair is left or a pair failed; 2 on a usage error.
-``--check`` exits 1 for as long as any
-pair is left, a pair with no default branch scan (``no_baseline_scan``)
-included, which only setting the default branch ends, and a source pair with
-only uploaded archives (``upload_only``), which no default branch ends:
-automation that waits for the cutover should read the
-``pairs_left_<reason>`` lines, not the exit code alone.
+It reads with plain SQL and needs nothing of the application's models, so
+the 0.31.0 image can run it against a 0.30.1 schema: the Helm chart's
+pre-upgrade hook does (``templates/job-sca-verdict-check.yaml``), and
+``scripts/upgrade.sh`` runs the old release's own ``--check`` before it
+pulls. Exit codes: 0 clean, 1 refused, 2 usage error.
 """
 
 from __future__ import annotations
 
 import argparse
-import math
 import sys
-import uuid
-from collections.abc import Sequence
+from dataclasses import dataclass
 
-from core.config import security_finding_states_enabled
-from core.db import sync_session_scope
-from scripts.sca_verdict_reverse_sync import default_operator
-from services.sca_verdict_cutover import (
-    PAIR_SECONDS,
-    CutoverSummary,
-    count_states,
-    finalized_counts,
-    mark_converged,
-    old_kind_approvals,
-    pair_states,
-    remaining,
-    run_approval_moves,
-    run_cutover,
-    run_finalize,
+from sqlalchemy import text
+from sqlalchemy.engine import Connection
+from sqlalchemy.exc import DBAPIError
+
+from core.db import build_sync_engine
+
+#: Migration 0117, the contract. A revision at or past it has nothing left.
+CONTRACT_REVISION = 117
+#: Migration 0116, the schema of 0.30.1 (the finalize). Required before it.
+FINALIZE_REVISION = 116
+
+#: The order on 0.30.1: ``--finalize`` leaves the pairs still ``pending``
+#: to the move, so the move runs first (a plain run needs no arming).
+STEPS_ON_0301 = (
+    "'python -m scripts.sca_verdict_cutover' (the move), then "
+    "'python -m scripts.sca_verdict_cutover --finalize', then "
+    "'python -m scripts.sca_verdict_cutover --check'"
 )
-from services.sca_verdict_cutover_arming import OPERATOR_MAX, arm
+GUIDANCE_OLD = (
+    "This database is older than 0.30.1. Upgrade to 0.30.1 first, run "
+    f"{STEPS_ON_0301} there until --check exits 0, then upgrade to this release."
+)
+GUIDANCE_LEFT = (
+    f"On 0.30.1 (the running release) run {STEPS_ON_0301} until --check exits 0, "
+    "then upgrade again."
+)
 
-#: Pairs listed one per line by ``--check``; the counts cover the rest.
-LISTED_PAIRS = 50
-
-
-def _print_summary(summary: CutoverSummary) -> None:
-    for name, value in summary.as_dict().items():
-        print(f"{name}: {value}")
-    skipped = 0
-    for pair in summary.pairs:
-        if pair.outcome in ("cut_over", "finalized", "failed", "busy"):
-            fields = pair.as_dict()
-            line = " ".join(f"{k}={v}" for k, v in fields.items() if k not in ("dry_run",))
-            print(f"pair {line}")
-        elif pair.outcome == "skipped":
-            skipped += 1
-            if skipped <= LISTED_PAIRS:
-                print(
-                    f"skipped project_id={pair.project_id} check_type={pair.check_type} "
-                    f"reason={pair.reason}"
-                )
-        for unit in pair.first_resolution.by_unit:
-            detail = " ".join(f"{k}={v}" for k, v in unit.as_dict().items())
-            print(f"unit project_id={pair.project_id} check_type={pair.check_type} {detail}")
-    if skipped > LISTED_PAIRS:
-        print(f"skipped_not_listed: {skipped - LISTED_PAIRS}")
-
-
-def _print_left(project_ids: Sequence[uuid.UUID] | None) -> int:
-    with sync_session_scope() as session:
-        left = remaining(session, project_ids)
-        rows = [r for r in pair_states(session, project_ids) if r[2] != "cut_over"]
-        finalized = finalized_counts(session, project_ids)
-        approvals = old_kind_approvals(session, project_ids)
-    print(f"pairs_left: {sum(left.values())}")
-    for state, count in sorted(left.items()):
-        print(f"pairs_left_{state}: {count}")
-    for project_id, check_type, state in rows[:LISTED_PAIRS]:
-        print(f"left project_id={project_id} check_type={check_type} reason={state}")
-    if len(rows) > LISTED_PAIRS:
-        print(f"left_not_listed: {len(rows) - LISTED_PAIRS}")
-    # Finalized pairs count as cut over; how many and why, for the record.
-    print(f"pairs_finalized: {sum(finalized.values())}")
-    for reason, count in sorted(finalized.items()):
-        print(f"pairs_finalized_{reason}: {count}")
-    print(f"approvals_left_finding_id: {approvals}")
-    return 1 if left or approvals else 0
+#: The pairs migration 0117 refuses on: a project and package gate whose
+#: scans hold findings, with no cutover time.
+PAIRS_LEFT_SQL = """
+SELECT count(*)
+  FROM (
+    SELECT DISTINCT s.project_id,
+           public.security_check_type_of_scan_kind(s.kind::text) AS check_type
+      FROM public.scans s
+     WHERE EXISTS (SELECT 1 FROM public.vulnerability_findings vf WHERE vf.scan_id = s.id)
+  ) p
+  LEFT JOIN public.security_check_judgment_states j
+    ON j.project_id = p.project_id AND j.check_type = p.check_type
+ WHERE j.sca_verdict_cutover_at IS NULL
+"""
+REQUESTS_LEFT_SQL = (
+    "SELECT count(*) FROM public.transition_approvals WHERE finding_id IS NOT NULL"
+)
 
 
-def _move_approvals(project_ids: Sequence[uuid.UUID] | None) -> int:
-    """The decided requests of cut-over pairs to their findings; failed
-    pairs counted for the exit code."""
-    moves = run_approval_moves(project_ids=project_ids)
-    for name, value in moves.as_dict().items():
-        print(f"{name}: {value}")
-    return moves.failed
+@dataclass(frozen=True)
+class CheckResult:
+    exit_code: int
+    lines: tuple[str, ...]
 
 
-def _converge(project_ids: Sequence[uuid.UUID] | None) -> None:
-    """After a full run: record that every pair is cut over or finalized."""
-    if project_ids is not None:
-        return
-    with sync_session_scope() as session:
-        done = mark_converged(session)
-        session.commit()
-    print(f"converged: {'yes' if done else 'no'}")
+GUIDANCE_NO_REVISION = (
+    "The database holds the application's tables but no readable Alembic "
+    "revision (alembic_version is missing, empty or not readable by this "
+    "role). Run this check with the role the migrations use, or restore the "
+    "revision, before upgrading."
+)
 
 
-def _finalize(project_ids: Sequence[uuid.UUID] | None, dry_run: bool, pair_seconds: float) -> int:
-    summary = run_finalize(project_ids=project_ids, dry_run=dry_run, pair_seconds=pair_seconds)
-    _print_summary(summary)
-    if dry_run:
-        print("finalized: no (preview only)")
-        return 1 if summary.pairs_failed else 0
-    failed = summary.pairs_failed + _move_approvals(project_ids)
-    _converge(project_ids)
-    left = _print_left(project_ids)
-    return 1 if failed or left else 0
-
-
-def arming_counts(
-    states: Sequence[tuple[uuid.UUID, str, str]], summary: CutoverSummary
-) -> dict[str, object]:
-    """What the arming marker keeps of a full preview."""
-    return {
-        "states_enabled": security_finding_states_enabled(),
-        "states": count_states(states),
-        "would_cut_over": summary.pairs_cut_over,
-        "busy": summary.pairs_busy,
-        "failed": summary.pairs_failed,
-        "skipped": dict(sorted(summary.skipped.items())),
-        "fixed_reopened": summary.first_resolution.get("fixed_reopened", 0),
-        "gate_read_changes": summary.gate_read_changes,
-        "gate_fixed_read_new": summary.gate_fixed_read_new,
-    }
-
-
-#: What a full preview without ``--arm`` says about arming.
-PREVIEW_ONLY = "armed: no (preview only; rerun with --arm to arm)"
-
-
-def _preview_and_arm(operator: str, pair_seconds: float, *, arm_beat: bool) -> int:
-    with sync_session_scope() as session:
-        states = pair_states(session)
-    summary = run_cutover(
-        dry_run=True, pair_seconds=pair_seconds, retry_refused=True, states=states
+def _has_application_tables(conn: Connection) -> bool:
+    return (
+        conn.execute(text("SELECT to_regclass('public.vulnerability_findings')")).scalar()
+        is not None
     )
-    _print_summary(summary)
-    if not arm_beat:
-        print(PREVIEW_ONLY)
-        return 1 if summary.pairs_failed else 0
-    if not security_finding_states_enabled():
-        print("armed: no (SECURITY_FINDING_STATES_ENABLED is off, so no pair can move)")
-        return 1
-    if summary.pairs_failed:
-        print(f"armed: no ({summary.pairs_failed} pairs failed in the preview)")
-        return 1
-    over = summary.skipped.get("time_budget", 0)
-    if summary.pairs_busy or over:
-        print(
-            f"armed: no ({summary.pairs_busy} pairs busy, {over} over the time budget; "
-            "rerun, or --pair-seconds 0)"
+
+
+def _revision(conn: Connection) -> str | None:
+    """The revision, or None when there is none to read. A read the role is
+    refused raises (``DBAPIError``)."""
+    exists = conn.execute(text("SELECT to_regclass('public.alembic_version')")).scalar()
+    if exists is None:
+        return None
+    value = conn.execute(text("SELECT version_num FROM public.alembic_version")).scalar()
+    return None if value is None else str(value)
+
+
+def _has_column(conn: Connection, table: str, column: str) -> bool:
+    return bool(
+        conn.execute(
+            text(
+                "SELECT EXISTS (SELECT 1 FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND table_name = :t AND column_name = :c)"
+            ),
+            {"t": table, "c": column},
+        ).scalar()
+    )
+
+
+def check(conn: Connection) -> CheckResult:
+    """The decision of the module docstring, for one connection."""
+    application = _has_application_tables(conn)
+    try:
+        revision = _revision(conn)
+        shown = "none"
+    except DBAPIError as exc:
+        conn.rollback()
+        revision = None
+        shown = f"unreadable ({str(getattr(exc, 'orig', exc)).splitlines()[0]})"
+    if revision is None:
+        if application:
+            return CheckResult(
+                1, (f"revision: {shown}", f"contract: refused. {GUIDANCE_NO_REVISION}")
+            )
+        return CheckResult(
+            0, (f"revision: {shown}", "contract: nothing to check (empty database)")
         )
-        return 1
-    with sync_session_scope() as session:
-        armed = arm(session, operator=operator, pair_counts=arming_counts(states, summary))
-        session.commit()
-    print(f"armed: yes armed_at={armed.armed_at.isoformat()} operator={armed.operator}")
-    return 0
+    try:
+        number = int(revision)
+    except ValueError:
+        return CheckResult(
+            1, (f"revision: {revision}", f"contract: unknown revision. {GUIDANCE_OLD}")
+        )
+    if number >= CONTRACT_REVISION:
+        return CheckResult(
+            0, (f"revision: {revision}", "contract: applied, nothing to check")
+        )
+    if number < FINALIZE_REVISION or not (
+        _has_column(conn, "security_check_judgment_states", "sca_verdict_cutover_at")
+        and _has_column(conn, "security_check_judgment_states", "sca_verdict_finalized_reason")
+        and _has_column(conn, "transition_approvals", "finding_id")
+    ):
+        return CheckResult(1, (f"revision: {revision}", f"contract: refused. {GUIDANCE_OLD}"))
+    pairs = int(conn.execute(text(PAIRS_LEFT_SQL)).scalar() or 0)
+    requests = int(conn.execute(text(REQUESTS_LEFT_SQL)).scalar() or 0)
+    lines = [
+        f"revision: {revision}",
+        f"pairs_left: {pairs}",
+        f"approvals_left_finding_id: {requests}",
+    ]
+    if pairs or requests:
+        lines.append(f"contract: refused. {GUIDANCE_LEFT}")
+        return CheckResult(1, tuple(lines))
+    lines.append("contract: ready")
+    return CheckResult(0, tuple(lines))
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m scripts.sca_verdict_cutover",
         description=(
-            "Move SCA and container verdicts to the finding layer and give each moved pair "
-            "its first resolution from its default branch scans. --check exits 1 while "
-            "any pair is left, no_baseline_scan pairs included; automation should read "
-            "the pairs_left_<reason> lines."
-        ),
-    )
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument(
-        "--check", action="store_true", help="report the pairs left and change nothing"
-    )
-    mode.add_argument(
-        "--dry-run",
-        action="store_true",
-        help=(
-            "show what a run would move and resolve; changes no verdict, records the "
-            "refusals it finds, and arms the beat only with --arm"
+            "Check that this database may take the SCA verdict contract (migration "
+            "0117). The cutover and finalize moves ended with 0.30.x; only --check is left."
         ),
     )
     parser.add_argument(
-        "--finalize",
-        action="store_true",
-        help=(
-            "finalize the pairs the cutover keeps refusing: move their verdicts without a "
-            "first resolution or an SLA start (with --dry-run: count only)"
-        ),
-    )
-    parser.add_argument(
-        "--arm",
-        action="store_true",
-        help="with a --dry-run over every project: arm the cutover beat if the preview is clean",
-    )
-    parser.add_argument(
-        "--project",
-        action="append",
-        type=uuid.UUID,
-        metavar="PROJECT_ID",
-        help="only this project (repeatable)",
-    )
-    parser.add_argument(
-        "--pair-seconds",
-        type=float,
-        default=PAIR_SECONDS,
-        metavar="SECONDS",
-        help=f"each pair's time budget (default {PAIR_SECONDS:g}; 0 for none)",
-    )
-    parser.add_argument(
-        "--operator",
-        metavar="NAME",
-        help="who runs the preview, recorded when it arms the beat (default: the OS user name)",
+        "--check", action="store_true", help="report what the contract would refuse"
     )
     args = parser.parse_args(argv)
-    if args.pair_seconds < 0:
-        parser.error("--pair-seconds must be 0 or more")
-    project_ids: list[uuid.UUID] | None = args.project
-    if args.arm and (not args.dry_run or project_ids is not None):
-        parser.error("--arm needs --dry-run over every project (no --project)")
-    if args.finalize and (args.check or args.arm):
-        parser.error("--finalize does not go with --check or --arm")
-    if args.check:
-        return _print_left(project_ids)
-    pair_seconds = args.pair_seconds or math.inf
-    if args.finalize:
-        return _finalize(project_ids, args.dry_run, pair_seconds)
-    if args.dry_run and project_ids is None:
-        operator = (args.operator or default_operator()).strip()[:OPERATOR_MAX] or "unknown"
-        return _preview_and_arm(operator, pair_seconds, arm_beat=args.arm)
-    summary = run_cutover(
-        project_ids=project_ids,
-        dry_run=args.dry_run,
-        pair_seconds=pair_seconds,
-        retry_refused=True,
-    )
-    _print_summary(summary)
-    if args.dry_run:
-        print("armed: no (a preview narrowed by --project does not arm the beat)")
-        return 1 if summary.pairs_failed else 0
-    failed = summary.pairs_failed + _move_approvals(project_ids)
-    _converge(project_ids)
-    left = _print_left(project_ids)
-    return 1 if failed or left else 0
+    if not args.check:
+        parser.error(
+            "only --check is left in this release; the cutover and --finalize ran on 0.30.x"
+        )
+    engine = build_sync_engine()
+    try:
+        with engine.connect() as conn:
+            result = check(conn)
+    finally:
+        engine.dispose()
+    for line in result.lines:
+        print(line)
+    return result.exit_code
 
 
 if __name__ == "__main__":

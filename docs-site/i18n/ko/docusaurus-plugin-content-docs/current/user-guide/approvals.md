@@ -156,7 +156,7 @@ sidebar_position: 6
 
 요청한 사람이 아닌, 대상 그룹의 팀 관리자가 결정합니다. 메모는 선택이며 기록에 남습니다. 예외를 거절할 때는 메모가 거절 사유가 되므로 반드시 적어야 합니다. 거절된 결정은 행에 이유가 표시됩니다. 직접 요청한 건인 경우, 보류의 검사 대상을 폐기했거나 근거 키를 지정한 사람인 경우, 게이트가 포털 자체 스캔을 기준 출처로 쓰는 경우, 그 사이 대상이 바뀐 경우, 업로드를 처리하는 중인 경우(기다릴 초 표시)입니다.
 
-프로젝트의 취약점 판정을 결과 층으로 옮기면([자동 해결과 재발](vulnerabilities.md#finding-lifecycle) 참고) 취약점 요청 하나가 모든 스캔의 같은 패키지와 취약점에 적용되고, 링크는 그 취약점을 마지막으로 찾은 스캔의 행을 엽니다. API는 이런 요청의 `subject_kind`를 `security_finding`으로, `finding_id`를 null로 돌려줍니다. 옮기기 전에 만든 요청은 `sca_finding`으로 남지만 패널에는 같은 모양으로 나옵니다. 옮길 때 기다리던 요청도 함께 옮깁니다. 같은 결과의 여러 스캔에 요청이 기다리고 있었다면 가장 최근 요청만 열어 두고 나머지는 그 이유를 적은 메모와 함께 거절로 닫습니다. 이렇게 닫혀도 알림은 가지 않으므로 요청한 사람은 요청에서 확인해야 합니다.
+취약점 요청 하나는 프로젝트의 모든 스캔에 걸친 같은 패키지와 취약점에 적용되고([자동 해결과 재발](vulnerabilities.md#finding-lifecycle) 참고), 링크는 그 취약점을 마지막으로 찾은 스캔의 행을 엽니다. API는 이런 요청의 `subject_kind`를 `security_finding`으로, `finding_id`를 null로 돌려줍니다. 0.31.0부터는 `sca_finding` 요청이 없습니다. 업그레이드 전에 모두 결정되거나 옮겨져 있어야 하기 때문입니다([업그레이드](../installation/upgrade.md#sca-verdict-contract) 참고).
 
 <!-- docs-uat: id=approvals-findings-queue-api kind=api auth=admin url=/v1/transition-approvals expect=status:200 tier=nightly -->
 패널이 읽는 큐는 `GET /v1/transition-approvals`입니다. 항목마다 `check_type`, `vulnerability_finding_id`(Vulnerabilities 탭이 여는 스캔 행. 스캔 행이 없는 결과는 null), `subject_ref`, `subject_package_purl`, `subject_location`, `severity`가 들어 있습니다. 사이드바와 프로젝트 헤더의 건수는 컴포넌트 요청의 건수이고 이 상태 변경은 세지 않습니다. 패널 제목 옆의 건수는 패널에 나온 행의 수입니다.
