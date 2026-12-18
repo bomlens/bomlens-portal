@@ -4,11 +4,12 @@
  * ScaVerdictHarness: the screens of the SCA verdict layer (stage 2b, unit
  * 2b-14).
  *
- * The e2e stack does not seed a lifecycle that differs from a person's
- * verdict, so the verbs that need one patch the real responses on the
- * way in (`route.fetch()` then the stage 2b fields), so the rest of each
- * payload, the routing, the auth and the page are the real stack. The admin
- * panel reads the real endpoint.
+ * The e2e seed links its scan findings to identity rows but no baseline scan
+ * judges them, so they have no lifecycle and no deadline (the deadline is the
+ * identity row's `due_on`, derived for a tracked row only). The verbs that
+ * need either patch the real responses on the way in (`route.fetch()` then
+ * the stage 2b fields), so the rest of each payload, the routing, the auth
+ * and the page are the real stack. The admin panel reads the real endpoint.
  *
  * Every assertion anchors on `data-testid` and raw `data-*` values, never on
  * translated copy, so the suite passes in EN and KO.
@@ -25,6 +26,11 @@ export const LIFECYCLE_PATCH = {
   verdict_cut_over: true,
   resolved_at: "2026-12-01T00:00:00Z",
   reopened_count: 2,
+  // A deadline a person committed to, earlier than the policy's: the list
+  // renders the SLA badge only for a row with a deadline (`sla_status`).
+  sla_status: "ok",
+  sla_due_date: "2099-01-01T00:00:00Z",
+  effective_due_date: "2099-01-01T00:00:00Z",
   due_source: "manual",
 } as const;
 
