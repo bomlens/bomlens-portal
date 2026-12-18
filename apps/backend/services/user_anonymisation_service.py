@@ -44,6 +44,7 @@ from models.user_anonymisation_request import (
     ANONYMISATION_EXPIRED,
     ANONYMISATION_PENDING,
 )
+from services import approval_core
 
 log = structlog.get_logger("services.user_anonymisation")
 
@@ -177,13 +178,20 @@ async def approve(
     """Second-person approval. Still does not erase anything.
 
     The three-party separation is enforced by CHECK constraints as well as
-    here, so a future second call site cannot skip it by forgetting to.
+    here, so a future second call site cannot skip it by forgetting to. The
+    rules are :mod:`services.approval_core`'s. Unlike the approval queue,
+    the request row is read without a lock (unit 4-01 kept that as it was).
     """
     moment = now or datetime.now(tz=UTC)
     row = await session.get(UserAnonymisationRequest, request_id)
-    if row is None or row.state != ANONYMISATION_PENDING:
+    if row is None:
         raise RequestNotFound(str(request_id))
-    if row.expires_at <= moment:
+    approval_core.refuse_unless_pending(
+        row.state,
+        pending=ANONYMISATION_PENDING,
+        refuse=lambda _state: RequestNotFound(str(request_id)),
+    )
+    if approval_core.has_expired(row.expires_at, moment):
         row.state = ANONYMISATION_EXPIRED
         # Committed before raising. The refusal is the caller's answer, but
         # retiring the row is a change the system decided to make, and over
@@ -191,10 +199,13 @@ async def approve(
         # keep the subject's slot in the partial unique index.
         await session.commit()
         raise RequestExpired(f"request {request_id} expired at {row.expires_at}")
-    if approved_by_user_id in (row.requested_by_user_id, row.subject_user_id):
-        raise SelfApproval(
+    approval_core.refuse_self_decision(
+        approved_by_user_id,
+        [row.requested_by_user_id, row.subject_user_id],
+        refuse=lambda: SelfApproval(
             "the approver must be someone other than the requester and the subject"
-        )
+        ),
+    )
 
     row.state = ANONYMISATION_APPROVED
     row.approved_by_user_id = approved_by_user_id

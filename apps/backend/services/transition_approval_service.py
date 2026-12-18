@@ -51,6 +51,7 @@ from models import (
     VulnerabilityFinding,
 )
 from models.security_check_vocab import CHECK_TYPE_BY_SCAN_KIND
+from services import approval_core
 from services.gate_policy_service import statuses_requiring_approval
 from services.sca_verdict import LockedPair
 from services.security_check_access import effective_project_role
@@ -60,7 +61,6 @@ from services.vulnerability_service import (
     _assert_can_transition,
     _assert_grade,
     _assert_justification_sufficient,
-    _has_team_admin,
     _verdict_write,
 )
 
@@ -222,20 +222,21 @@ async def assert_may_decide(session: AsyncSession, actor: CurrentUser, group_id:
     """403 unless the caller administers ``group_id`` (its role there,
     cascade-aware, not the principal's role map); returns that role.
 
-    Called after the existence check. ``_has_team_admin`` gets the role read
-    here, never None: without it the principal's own map would answer.
+    Called after the existence check. The role test is
+    :func:`services.approval_core.decider_role`'s.
     """
-    role = await effective_project_role(session, actor, group_id)
-    if role is None or not _has_team_admin(actor, group_id, role=role):
+
+    def refuse() -> Exception:
         log.warning(
             "transition_approval.decide.role_insufficient",
             actor_id=str(actor.id),
             group_id=str(group_id),
         )
-        raise ApprovalForbidden(
+        return ApprovalForbidden(
             "deciding a transition request requires role >= team_admin in the project's team"
         )
-    return role
+
+    return await approval_core.decider_role(session, actor, group_id, refuse=refuse)
 
 
 @dataclass(frozen=True)
@@ -286,20 +287,23 @@ async def _reauthorise(
     """The project's group as it is under the lock: a project moved to
     another group while the call waited is authorized again there (404, then
     the role, 403). Returns the role the call goes on with."""
-    if pair.group_id == project.team_id:
-        return role
-    await assert_team_access(
-        session,
-        actor,
-        pair.group_id,
-        log=log,
-        resource="transition_approval",
-        resource_id=str(resource_id),
-        deny=deny,
-    )
-    if deciding:
-        return await assert_may_decide(session, actor, pair.group_id)
-    return await assert_may_request(session, actor, pair.group_id)
+
+    async def recheck() -> str:
+        await assert_team_access(
+            session,
+            actor,
+            pair.group_id,
+            log=log,
+            resource="transition_approval",
+            resource_id=str(resource_id),
+            deny=deny,
+        )
+        if deciding:
+            return await assert_may_decide(session, actor, pair.group_id)
+        return await assert_may_request(session, actor, pair.group_id)
+
+    moved_role = await approval_core.reauthorise_if_moved(project.team_id, pair.group_id, recheck)
+    return role if moved_role is None else moved_role
 
 
 async def request_transition(
