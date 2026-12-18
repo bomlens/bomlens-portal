@@ -32,8 +32,10 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import time
 import uuid
 from collections.abc import Callable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime
 from typing import Any
 
@@ -406,6 +408,115 @@ def test_moving_a_service_with_no_links_is_accepted(world: World) -> None:
     _move_service(world, service, owner_group_id=world.sibling)()
     world.s.flush()
     world.s.rollback()
+
+
+# ---------------------------------------------------------------------------
+# Concurrency: a link insert and an owner move in two transactions
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def engine() -> Iterator[sa.Engine]:
+    from core.config import database_url_sync
+
+    eng = sa.create_engine(database_url_sync(), pool_size=4)
+    yield eng
+    eng.dispose()
+
+
+def _wait_until_blocked(engine: sa.Engine, pid: int, future: Future[Any]) -> None:
+    """Return once backend ``pid`` waits on a lock; fail if it never does."""
+    deadline = time.monotonic() + 10
+    with engine.connect() as watcher:
+        while time.monotonic() < deadline:
+            assert not future.done(), "the second transaction did not wait for the first"
+            waiting = watcher.execute(
+                sa.text("SELECT wait_event_type = 'Lock' FROM pg_stat_activity WHERE pid = :pid"),
+                {"pid": pid},
+            ).scalar()
+            if waiting:
+                return
+            time.sleep(0.05)
+    pytest.fail(f"backend {pid} never waited on a lock")
+
+
+def _in_thread(
+    engine: sa.Engine, statement: sa.Executable
+) -> tuple[ThreadPoolExecutor, Future[Any], int]:
+    """Open a connection, then run ``statement`` and commit it in a thread."""
+    conn = engine.connect()
+    pid = int(conn.execute(sa.text("SELECT pg_backend_pid()")).scalar_one())
+    conn.commit()
+
+    def run() -> None:
+        try:
+            conn.execute(statement)
+            conn.commit()
+        finally:
+            conn.close()
+
+    pool = ThreadPoolExecutor(max_workers=1)
+    return pool, pool.submit(run), pid
+
+
+def _fired_in(future: Future[Any]) -> str | None:
+    error = future.exception(timeout=10)
+    assert isinstance(error, IntegrityError), repr(error)
+    return getattr(getattr(error.orig, "diag", None), "constraint_name", None)
+
+
+def test_a_link_waits_for_an_uncommitted_owner_move(world: World, engine: sa.Engine) -> None:
+    """T2 moves the owner from ``root`` down to ``child`` and has not
+    committed; T1 links the sibling's project, which is inside the old owner's
+    tree only. T1 must wait for T2 and then be refused against the new owner.
+    The BEFORE trigger runs before the FK check, so without its ``FOR SHARE``
+    it reads the old owner, passes, and both commit."""
+    service = world.service()
+    world.s.commit()
+    services, links = Service.__table__, ServiceProject.__table__
+    with engine.connect() as mover:
+        mover.execute(
+            sa.update(services).where(services.c.id == service).values(owner_group_id=world.child)
+        )
+        pool, future, pid = _in_thread(
+            engine, sa.insert(links).values(service_id=service, project_id=world.p_sibling)
+        )
+        try:
+            _wait_until_blocked(engine, pid, future)
+            mover.commit()
+            assert _fired_in(future) == SUBTREE_CHECK
+        finally:
+            pool.shutdown(wait=True)
+    assert world.links(service) == set()
+
+
+def test_an_owner_move_waits_for_an_uncommitted_link(world: World, engine: sa.Engine) -> None:
+    """The other order: T1 links the sibling's project and has not committed;
+    T2's move of the owner to ``child`` waits and then sees the link. Two
+    layers each make it wait on their own (measured by removing one at a
+    time): the trigger's ``FOR SHARE``, and the FK check's key share lock,
+    which conflicts with the move because ``owner_group_id`` is in the
+    unique index ``uq_services_owner_group_name``."""
+    service = world.service()
+    world.s.commit()
+    services, links = Service.__table__, ServiceProject.__table__
+    with engine.connect() as linker:
+        linker.execute(sa.insert(links).values(service_id=service, project_id=world.p_sibling))
+        pool, future, pid = _in_thread(
+            engine,
+            sa.update(services).where(services.c.id == service).values(owner_group_id=world.child),
+        )
+        try:
+            _wait_until_blocked(engine, pid, future)
+            linker.commit()
+            assert _fired_in(future) == OWNER_CHECK
+        finally:
+            pool.shutdown(wait=True)
+    world.s.rollback()
+    owner = world.s.execute(
+        sa.select(services.c.owner_group_id).where(services.c.id == service)
+    ).scalar_one()
+    assert owner == world.root
 
 
 # ---------------------------------------------------------------------------

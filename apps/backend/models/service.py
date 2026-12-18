@@ -69,7 +69,8 @@ class Service(Base):
     )
     owner_group_id: Mapped[uuid.UUID] = mapped_column(UUID_PK, nullable=False)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
-    #: Who runs the service, as free text; not a group or a user.
+    #: The team that runs the service, as a free-text label. It names a
+    #: team, not a person, so it is neither masked in logs nor anonymised.
     owner_team: Mapped[str | None] = mapped_column(String(255), nullable=True)
     exposure: Mapped[str] = mapped_column(String(16), nullable=False, server_default=UNKNOWN)
     environment: Mapped[str] = mapped_column(String(16), nullable=False, server_default=UNKNOWN)

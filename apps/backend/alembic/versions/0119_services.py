@@ -5,20 +5,21 @@ Revises: 0117
 Create Date: 2026-12-18
 
 Phase: DevSecOps stage 3, unit 3-04
-Kind: schema (two new empty tables, one UNIQUE on ``groups``, three
+Kind: schema (two new empty tables, one unique index on ``groups``, two
       triggers; no data migration)
 Forward-only: yes
 
 What:
   - ``services``: organization, owner group, name (unique per owner group),
-    owner team as free text, ``exposure`` (internet, internal, unknown),
+    owner team as a free-text label of a team (not a person, so it is
+    neither masked nor anonymised), ``exposure`` (internet, internal, unknown),
     ``environment`` (production, non_production, unknown),
     ``data_classification`` (public, internal, confidential, restricted,
     unknown), all three VARCHAR with a CHECK and ``unknown`` by default,
     ``created_at`` and ``updated_at``.
   - ``service_projects``: one row per (service, project) pair. A project may
     belong to several services (a shared library).
-  - ``groups`` gets ``UNIQUE (id, organization_id)`` so that
+  - ``groups`` gets a unique index on ``(id, organization_id)`` so that
     ``services (owner_group_id, organization_id)`` can reference it: a
     service's organization is always its owner group's.
   - Trigger ``trg_service_projects_scope`` (INSERT, and UPDATE of either
@@ -66,8 +67,20 @@ Notes:
     (``core.audit``), like every table not listed in ``_NON_AUDITED_TABLES``.
   - Numbered 0119: 0118 stays unused, because a database that applied the
     withdrawn 0118 would skip a new one (revision 1 of the stage 3 plan).
-  - Plain DDL inside the revision's transaction. ``groups`` is small; the
-    UNIQUE index builds under a short ``SHARE`` lock. No ``CONCURRENTLY``.
+  - Plain DDL inside the revision's transaction. No ``CONCURRENTLY``. The
+    locks, held until the upgrade commits: ``SHARE`` on ``groups`` for the
+    unique index build (``groups`` is small), and ``SHARE ROW EXCLUSIVE`` on
+    ``organizations``, ``groups`` and ``projects`` for the new FKs that
+    reference them. Writes to those three tables wait for the upgrade;
+    reads do not. ``lock_timeout`` is set to 10 seconds first, so an upgrade
+    that meets a running worker fails fast and can be retried with the
+    workers stopped, instead of queueing behind it and blocking everything
+    after.
+  - Concurrency: the link trigger reads the service row ``FOR SHARE``. A
+    move of the service's owner that is not yet committed makes a link
+    insert wait and then check against the committed owner; a link insert
+    not yet committed makes the move wait and then see the link. Without
+    the lock both could commit and leave a link outside the tree.
   - Vocabularies are written out below and frozen with this revision. The
     same tuples live in ``models.security_finding_vocab``; contract tests
     hold the copies together.
@@ -107,7 +120,9 @@ def _in(column: str, values: tuple[str, ...]) -> str:
 
 def _create_services() -> None:
     t = "services"
-    op.create_unique_constraint("uq_groups_id_organization", "groups", ["id", "organization_id"])
+    # A unique index, not a constraint: an FK can reference it, and building
+    # it takes SHARE on groups where ADD CONSTRAINT takes ACCESS EXCLUSIVE.
+    op.create_index("uq_groups_id_organization", "groups", ["id", "organization_id"], unique=True)
     op.create_table(
         t,
         sa.Column("id", sa.UUID(as_uuid=True), primary_key=True, server_default=GEN_UUID),
@@ -183,9 +198,12 @@ DECLARE
   svc record;
   grp record;
 BEGIN
+  -- FOR SHARE: wait for an uncommitted owner move, and hold one off until
+  -- this link commits (see Notes).
   SELECT s.organization_id, s.owner_group_id INTO svc
     FROM public.services s
-   WHERE s.id = NEW.service_id;
+   WHERE s.id = NEW.service_id
+     FOR SHARE;
   IF NOT FOUND THEN
     RETURN NEW;  -- the FK reports a missing service
   END IF;
@@ -269,11 +287,15 @@ def _grant() -> None:
 
 
 def upgrade() -> None:
+    # Fail fast rather than queue behind a running worker (see Notes).
+    op.execute("SET LOCAL lock_timeout = '10s'")
     _create_services()
     _create_service_projects()
     op.execute(_LINK_SCOPE)
     op.execute(_OWNER_SCOPE)
     _grant()
+    # Later revisions in the same run keep the server's setting.
+    op.execute("RESET lock_timeout")
 
 
 def downgrade() -> None:
