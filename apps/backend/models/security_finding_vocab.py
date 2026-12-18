@@ -214,6 +214,30 @@ HOLD_STATUS_VALUES: tuple[str, ...] = ("open", "released", "dismissed")
 #: baseline run, or by a Team Admin.
 UNIT_RETIRED_KIND_VALUES: tuple[str, ...] = ("auto", "manual")
 
+# Services (stage 3, unit 3-04, migration 0119). A person declares these on a
+# service; the priority model reads exposure and environment. ``unknown`` is
+# the default of each and is not the lowest value: an unknown exposure or
+# environment is ranked like the riskiest one (stage 3 plan, D3-4).
+
+#: ``services.exposure``: reachable from the internet, only from inside.
+SERVICE_EXPOSURE_VALUES: tuple[str, ...] = ("internet", "internal", "unknown")
+
+#: ``services.environment``.
+SERVICE_ENVIRONMENT_VALUES: tuple[str, ...] = ("production", "non_production", "unknown")
+
+#: ``services.data_classification``: the most sensitive data the service
+#: handles, least sensitive first.
+SERVICE_DATA_CLASSIFICATION_VALUES: tuple[str, ...] = (
+    "public",
+    "internal",
+    "confidential",
+    "restricted",
+    "unknown",
+)
+
+#: The value each of the three columns starts with.
+SERVICE_ATTRIBUTE_UNKNOWN: Final = "unknown"
+
 #: What an exception covers (``finding_exceptions.scope_kind``).
 EXCEPTION_SCOPE_VALUES: tuple[str, ...] = ("finding", "project_rule", "path_pattern", "group_rule")
 
@@ -397,6 +421,10 @@ __all__ = [
     "SCA_VERDICT_FINALIZE_REASONS",
     "SCA_VERDICT_LEFT_STATES",
     "SCA_VERDICT_NEW_PAIR",
+    "SERVICE_ATTRIBUTE_UNKNOWN",
+    "SERVICE_DATA_CLASSIFICATION_VALUES",
+    "SERVICE_ENVIRONMENT_VALUES",
+    "SERVICE_EXPOSURE_VALUES",
     "RESOLUTION_CONTEXTS_EXCLUDED_FROM_MTTR",
     "RESOLUTION_CONTEXT_VALUES",
     "RESOLVED_STATUS",
