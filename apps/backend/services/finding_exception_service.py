@@ -96,6 +96,7 @@ from schemas.finding_exception import (
     GroupExceptionCreate,
     ProjectExceptionCreate,
 )
+from services import approval_core
 from services import finding_exception_apply as apply_mod
 from services.finding_exception_errors import (
     ExceptionAlreadyOpen,
@@ -155,8 +156,10 @@ APPROVAL_TARGET_STATUS = "approved"
 LIST_LIMIT_DEFAULT = 50
 LIST_LIMIT_MAX = 100
 
-#: ``lock_not_available`` (lock_timeout) and ``deadlock_detected``.
-BUSY_SQLSTATES = frozenset({"55P03", "40P01"})
+#: ``lock_not_available`` (lock_timeout) and ``deadlock_detected``: the
+#: approval core's set, so the exception paths and the approval queue answer
+#: the same errors as busy.
+BUSY_SQLSTATES = approval_core.BUSY_SQLSTATES
 
 #: The table's copies of the duplicate and expiry rules (0108). A request that
 #: races past the service's check meets these instead.
@@ -265,10 +268,9 @@ def deadline_locker(deadline: float) -> apply_mod.PairLocker:
     return lock
 
 
-def _is_lock_timeout(exc: DBAPIError) -> bool:
-    """A lock wait that ran out, or a deadlock PostgreSQL broke by failing
-    this transaction: both mean "busy, try again" to the caller."""
-    return getattr(getattr(exc, "orig", None), "sqlstate", None) in BUSY_SQLSTATES
+#: A lock wait that ran out, or a deadlock PostgreSQL broke by failing this
+#: transaction: both mean "busy, try again" to the caller.
+_is_lock_timeout = approval_core.is_lock_busy
 
 
 async def _set_lock_budget(session: AsyncSession, deadline: float) -> None:

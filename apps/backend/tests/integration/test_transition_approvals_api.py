@@ -907,23 +907,27 @@ async def test_two_decisions_at_once_leave_one_answer(
     import asyncio
 
     from models import TransitionApproval
-    from services import transition_approval_service
+    from services import finding_approval_service
 
     seed = await _seed(client, approval_statuses=["false_positive"])
     other = await _third_admin(client, seed)
     body = await _open_sca(client, seed)
 
     # Both decisions read the row unlocked before either takes the lock, as
-    # two requests arriving together do; the barrier makes that certain.
+    # two requests arriving together do; the barrier makes that certain. The
+    # decide path checks the decider's role after its unlocked read and
+    # before the lock, so the barrier sits there.
     barrier = asyncio.Barrier(2)
-    original = transition_approval_service._load_finding_scope
+    entered: list[int] = []
+    original = finding_approval_service._decider_role
 
     async def both_read_first(*args, **kwargs):
-        loaded = await original(*args, **kwargs)
+        role = await original(*args, **kwargs)
+        entered.append(1)
         await asyncio.wait_for(barrier.wait(), timeout=5)
-        return loaded
+        return role
 
-    monkeypatch.setattr(transition_approval_service, "_load_finding_scope", both_read_first)
+    monkeypatch.setattr(finding_approval_service, "_decider_role", both_read_first)
 
     async def decide_as(user: User, approve: bool):
         return await client.post(
@@ -935,6 +939,9 @@ async def test_two_decisions_at_once_leave_one_answer(
     first, second = await asyncio.gather(
         decide_as(seed["approver"], True), decide_as(other, second_approves)
     )
+    # The barrier engaged: both decisions were past their unlocked read at
+    # once. A barrier that is never reached would leave this test sequential.
+    assert len(entered) == 2, entered
 
     codes = sorted([first.status_code, second.status_code])
     assert codes == [200, 409], (first.text, second.text)

@@ -136,6 +136,7 @@ from models.transition_approval import (
     ApprovalRequestKind,
     ApprovalSubjectKind,
 )
+from services import approval_core
 from services import transition_approval_service as sca
 from services.gate_policy_service import statuses_requiring_approval
 from services.group_service import group_scoped_subquery_predicate
@@ -165,11 +166,6 @@ from services.vulnerability_service import (
 )
 
 log = structlog.get_logger("services.finding_approval")
-
-#: Postgres SQLSTATE for ``lock_timeout`` expiring.
-_LOCK_NOT_AVAILABLE = "55P03"
-#: ``lock_not_available`` and ``deadlock_detected``.
-_BUSY_SQLSTATES = frozenset({_LOCK_NOT_AVAILABLE, "40P01"})
 
 #: ``finding_exceptions.reject_reason`` is ``varchar(2000)``. The whole note
 #: stays on the approval row's ``decision_note``.
@@ -853,10 +849,13 @@ class _ExceptionSubject(_Subject):
                 )
             )
         ).scalar_one_or_none()
-        if requester is not None and requester == actor.id:
-            raise ApprovalSelfDecision(
+        approval_core.refuse_self_decision(
+            actor.id,
+            [requester],
+            refuse=lambda: ApprovalSelfDecision(
                 "the person who asked for this exception cannot be the one who approves it"
-            )
+            ),
+        )
 
     def check_rejectable(self, subject: Any) -> None:
         # Not the expiry date: refusing an exception that ran out while it
@@ -877,11 +876,13 @@ class _ExceptionSubject(_Subject):
     ) -> None:
         exception = cast(FindingException, subject)
         self._assert_open(exception)
-        if exception.requested_by_user_id is None:
-            # The trigger would refuse it too; this says why.
-            raise ApprovalForbidden(
+        # The trigger would refuse it too; this says why.
+        approval_core.refuse_vanished_requester(
+            exception.requested_by_user_id,
+            refuse=lambda: ApprovalForbidden(
                 "this exception no longer names who asked for it; open a new one"
-            )
+            ),
+        )
         from services.finding_exception_service import approval_expiry_problem
 
         problem = approval_expiry_problem(exception)
@@ -1043,21 +1044,17 @@ async def _rescope_under_lock(
     returns whether the subject's project is archived now.
     """
     group_id, archived = await _group_under_lock(session, scope)
-    if group_id == scope.group_id:
-        return scope, archived
     fresh = SubjectScope(scope.kind, scope.subject_id, group_id, scope.project_id, scope.check_type)
-    await check(fresh)
+    await approval_core.reauthorise_if_moved(scope.group_id, group_id, lambda: check(fresh))
     return fresh, archived
 
 
 _ARCHIVED = "the project is archived; its findings and holds do not change"
 
 
-def _is_lock_timeout(exc: DBAPIError) -> bool:
-    """A lock wait that ran out, or a deadlock PostgreSQL broke by failing
-    this transaction: both answer 503 ``subject_busy``."""
-    orig = getattr(exc, "orig", None)
-    return getattr(orig, "sqlstate", None) in _BUSY_SQLSTATES
+#: A lock wait that ran out, or a deadlock PostgreSQL broke by failing this
+#: transaction: both answer 503 ``subject_busy``.
+_is_lock_timeout = approval_core.is_lock_busy
 
 
 async def _reachable(session: AsyncSession, rules: _Subject, scope: SubjectScope) -> bool:
@@ -1069,14 +1066,14 @@ async def _reachable(session: AsyncSession, rules: _Subject, scope: SubjectScope
 async def _decider_role(session: AsyncSession, actor: CurrentUser, group_id: uuid.UUID) -> str:
     """403 unless the caller administers ``group_id``: the role on that group,
     cascade-aware, not the principal's role map. Returns it."""
-    from services.security_check_access import effective_project_role
-
-    role = await effective_project_role(session, actor, group_id)
-    if role is None or not _has_team_admin(actor, group_id, role=role):
-        raise ApprovalForbidden(
+    return await approval_core.decider_role(
+        session,
+        actor,
+        group_id,
+        refuse=lambda: ApprovalForbidden(
             "deciding a request requires role >= team_admin in the subject's group"
-        )
-    return role
+        ),
+    )
 
 
 async def request_approval(
@@ -1201,10 +1198,13 @@ async def decide_approval(
         raise ApprovalNotFound(missing)
     await _hide(session, actor, scope, resource_id=approval_id, message=missing)
     role = await _decider_role(session, actor, scope.group_id)
-    if row.requested_by_user_id is not None and row.requested_by_user_id == actor.id:
-        raise ApprovalSelfDecision(
+    approval_core.refuse_self_decision(
+        actor.id,
+        [row.requested_by_user_id],
+        refuse=lambda: ApprovalSelfDecision(
             "the person who asked for this change cannot be the one who approves it"
-        )
+        ),
+    )
     await subject_rules.check_decider(session, actor, scope)
 
     async def permitted(fresh: SubjectScope) -> None:
@@ -1219,18 +1219,19 @@ async def decide_approval(
         # hold's key designation, its target's retirement) that may have
         # changed while the decision waited, as the direct release reads them.
         await subject_rules.check_decider(session, actor, scope)
-        locked = (
-            await session.execute(
-                select(TransitionApproval)
-                .where(TransitionApproval.id == approval_id)
-                .with_for_update()
-                .execution_options(populate_existing=True)
-            )
-        ).scalar_one()
-        if locked.state != "pending":
-            raise ApprovalAlreadyDecided(f"approval {approval_id} was already {locked.state}")
-        if locked.requested_by_user_id is None:
-            raise ApprovalForbidden("this request no longer names who asked for it; open a new one")
+        locked = await approval_core.lock_request(session, TransitionApproval, approval_id)
+        approval_core.refuse_unless_pending(
+            locked.state,
+            refuse=lambda state: ApprovalAlreadyDecided(
+                f"approval {approval_id} was already {state}"
+            ),
+        )
+        approval_core.refuse_vanished_requester(
+            locked.requested_by_user_id,
+            refuse=lambda: ApprovalForbidden(
+                "this request no longer names who asked for it; open a new one"
+            ),
+        )
         if approve:
             # Rejecting stays possible: it changes only the request.
             if archived and subject_rules.refuses_archived:

@@ -180,6 +180,55 @@ async def test_the_approver_must_be_someone_else(client: AsyncClient) -> None:
     ], "a self-approved request reached the execution backlog"
 
 
+async def test_a_decided_request_is_not_decided_again(client: AsyncClient) -> None:
+    """Approving a request that is no longer pending is refused (unit 4-01).
+
+    Both ways it stops pending: approved once already, and cancelled. Without
+    the pending check a second approval would overwrite who agreed, and an
+    approval would revive a cancelled request.
+    """
+    subject, requester, approver = await _three_people(client)
+
+    created = await client.post(
+        "/v1/user-anonymisation",
+        json={"subject_user_id": str(subject.id)},
+        headers=_bearer_for(requester),
+    )
+    assert created.status_code == 201, created.text
+    approval = f"/v1/user-anonymisation/{created.json()['id']}/approval"
+
+    first = await client.post(approval, headers=_bearer_for(approver))
+    assert first.status_code == 200, first.text
+    again = await client.post(approval, headers=_bearer_for(approver))
+    assert again.status_code == 409, again.text
+    assert again.json()["reason"] == "request_not_found"
+
+    other_subject, _, _ = await _three_people(client)
+    reopened = await client.post(
+        "/v1/user-anonymisation",
+        json={"subject_user_id": str(other_subject.id)},
+        headers=_bearer_for(requester),
+    )
+    assert reopened.status_code == 201, reopened.text
+    request_id = reopened.json()["id"]
+    cancelled = await client.delete(
+        f"/v1/user-anonymisation/{request_id}", headers=_bearer_for(requester)
+    )
+    assert cancelled.status_code == 200, cancelled.text
+    revived = await client.post(
+        f"/v1/user-anonymisation/{request_id}/approval", headers=_bearer_for(approver)
+    )
+    assert revived.status_code == 409, revived.text
+    assert revived.json()["reason"] == "request_not_found"
+
+    listed = await client.get(
+        "/v1/user-anonymisation/awaiting-execution", headers=_bearer_for(requester)
+    )
+    assert request_id not in [i["request_id"] for i in listed.json()["items"]], (
+        "a cancelled request reached the execution backlog"
+    )
+
+
 async def test_a_lower_grade_sees_404_not_403(client: AsyncClient) -> None:
     """Existence hiding: a developer must not learn a request exists.
 
@@ -385,3 +434,148 @@ async def test_the_backlog_names_both_parties(client: AsyncClient) -> None:
     entry = next(i for i in listed.json()["items"] if i["request_id"] == request_id)
     assert entry["requested_by_user_id"] == str(requester.id)
     assert entry["approved_by_user_id"] == str(approver.id)
+
+
+async def _open(client: AsyncClient, subject: User, requester: User) -> str:
+    created = await client.post(
+        "/v1/user-anonymisation",
+        json={"subject_user_id": str(subject.id)},
+        headers=_bearer_for(requester),
+    )
+    assert created.status_code == 201, created.text
+    return str(created.json()["id"])
+
+
+async def _wait_until_blocked_on_lock(factory, deadline_s: float = 10.0) -> None:
+    """Return once some backend waits for a row lock on the request table.
+
+    Proves the racing call is parked behind the held lock rather than done,
+    so the order of events below is the one the test names.
+    """
+    import asyncio
+    import time
+
+    from sqlalchemy import text
+
+    give_up = time.monotonic() + deadline_s
+    async with factory() as probe:
+        while time.monotonic() < give_up:
+            waiting = (
+                await probe.execute(
+                    text(
+                        "SELECT count(*) FROM pg_stat_activity "
+                        "WHERE wait_event_type = 'Lock' "
+                        "AND query ILIKE '%user_anonymisation_requests%'"
+                    )
+                )
+            ).scalar_one()
+            await probe.rollback()
+            if waiting:
+                return
+            await asyncio.sleep(0.05)
+    raise AssertionError("the racing call never waited for the request's row lock")
+
+
+async def test_an_approval_waiting_on_a_cancel_sees_it_cancelled(client: AsyncClient) -> None:
+    """Approve and cancel race on one request: the approval waits for the
+    cancel's lock and answers 409 on the state it committed (unit 4-01 review).
+
+    Without the row lock the approval reads ``pending`` before the cancel
+    commits and writes ``approved`` over ``cancelled``.
+    """
+    import asyncio
+
+    from sqlalchemy import select, update
+
+    from models.user_anonymisation_request import (
+        ANONYMISATION_CANCELLED,
+        UserAnonymisationRequest,
+    )
+
+    subject, requester, approver = await _three_people(client)
+    request_id = uuid.UUID(await _open(client, subject, requester))
+    factory = await _factory(client)
+
+    async with factory() as canceller:
+        # The cancel holds the row, as cancel() does between its read and commit.
+        await canceller.execute(
+            select(UserAnonymisationRequest.id)
+            .where(UserAnonymisationRequest.id == request_id)
+            .with_for_update()
+        )
+        approval = asyncio.create_task(
+            client.post(
+                f"/v1/user-anonymisation/{request_id}/approval",
+                headers=_bearer_for(approver),
+            )
+        )
+        await _wait_until_blocked_on_lock(factory)
+        await canceller.execute(
+            update(UserAnonymisationRequest)
+            .where(UserAnonymisationRequest.id == request_id)
+            .values(state=ANONYMISATION_CANCELLED)
+        )
+        await canceller.commit()
+
+    answered = await asyncio.wait_for(approval, timeout=15)
+    assert answered.status_code == 409, answered.text
+    assert answered.json()["reason"] == "request_not_found"
+    async with factory() as session:
+        row = await session.get(UserAnonymisationRequest, request_id)
+        assert row is not None
+        assert row.state == ANONYMISATION_CANCELLED, "the approval overwrote the cancel"
+        assert row.approved_by_user_id is None
+
+
+@pytest.mark.parametrize("action", ["approve", "cancel"])
+async def test_a_request_held_too_long_answers_busy(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    """A decision that cannot get the row in time answers 503 with
+    ``Retry-After`` and changes nothing."""
+    import asyncio
+
+    from sqlalchemy import select
+
+    from models.user_anonymisation_request import (
+        ANONYMISATION_PENDING,
+        UserAnonymisationRequest,
+    )
+    from services import user_anonymisation_service
+
+    monkeypatch.setattr(user_anonymisation_service, "LOCK_TIMEOUT_SECONDS", 1)
+    subject, requester, approver = await _three_people(client)
+    request_id = uuid.UUID(await _open(client, subject, requester))
+    factory = await _factory(client)
+
+    async with factory() as holder:
+        await holder.execute(
+            select(UserAnonymisationRequest.id)
+            .where(UserAnonymisationRequest.id == request_id)
+            .with_for_update()
+        )
+        if action == "approve":
+            call = client.post(
+                f"/v1/user-anonymisation/{request_id}/approval",
+                headers=_bearer_for(approver),
+            )
+        else:
+            call = client.delete(
+                f"/v1/user-anonymisation/{request_id}", headers=_bearer_for(requester)
+            )
+        try:
+            # Well past the one-second bound: a call that waits this long is
+            # not bounded at all, and would otherwise hang the test.
+            answered = await asyncio.wait_for(call, timeout=10)
+        except TimeoutError:
+            pytest.fail(f"{action} waited on the held row without a lock timeout")
+        finally:
+            await holder.rollback()
+
+    assert answered.status_code == 503, answered.text
+    assert answered.headers["content-type"].startswith(PROBLEM_JSON)
+    assert answered.json()["reason"] == "request_busy"
+    assert answered.headers["Retry-After"] == "5"
+    async with factory() as session:
+        row = await session.get(UserAnonymisationRequest, request_id)
+        assert row is not None and row.state == ANONYMISATION_PENDING

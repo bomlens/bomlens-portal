@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+"""
+A caller's role in a group, and whether it administers the group.
+
+Moved here from :mod:`services.vulnerability_service` (unit 4-01 review) so
+that modules with nothing to do with findings, the approval core first, can
+ask the question without importing the findings service.
+:mod:`services.vulnerability_service` keeps its old private names as aliases.
+"""
+
+from __future__ import annotations
+
+import uuid
+
+from core.authz import is_super_admin
+from core.security import CurrentUser
+
+#: Roles that administer a group.
+GROUP_ADMIN_ROLES = frozenset({"group_admin", "super_admin"})
+
+
+def role_in_group(
+    actor: CurrentUser, group_id: uuid.UUID, *, role: str | None = None
+) -> str | None:
+    """Return the actor's role inside ``group_id``, or None if not a member.
+
+    ``role`` is the role a write resolved with
+    :func:`services.security_check_access.effective_project_role` (the
+    nearest membership on the group path, cascade-aware, the stage 2a rule):
+    when given it is the answer. Without it the principal's own map answers,
+    as for the callers that have not moved yet.
+
+    super_admin returns "super_admin" without an explicit membership row so
+    role-gated checks can short-circuit.
+
+    This is a role lookup, not a reach decision, so it uses the identity
+    helper: every caller has already passed ``assert_team_access`` (or
+    ``get_project``) for this same group, which is where a super admin's
+    reach, the public-demo boundary included, is decided. Synchronous so the
+    pure guards that use it are testable without a session.
+    """
+    if role is not None:
+        return role
+    if is_super_admin(actor):
+        return "super_admin"
+    return actor.team_roles.get(group_id)
+
+
+def is_group_admin(actor: CurrentUser, group_id: uuid.UUID, *, role: str | None = None) -> bool:
+    """Whether the actor administers ``group_id`` (see :func:`role_in_group`)."""
+    return role_in_group(actor, group_id, role=role) in GROUP_ADMIN_ROLES
+
+
+__all__ = ["GROUP_ADMIN_ROLES", "is_group_admin", "role_in_group"]

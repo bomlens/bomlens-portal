@@ -54,6 +54,8 @@ The approver must be someone other than the requester and other than the subject
 
 Approving still erases nothing.
 
+An approval and a cancellation of the same request take turns: the second one sees what the first decided, so a cancelled request is never approved afterwards (`409`, reason `request_not_found`). If the other decision holds the request for more than ten seconds, the call answers `503` with reason `request_busy` and a `Retry-After` header; try again then.
+
 ### 3. An operator runs the command
 
 **Approval does not schedule anything. The erasure runs only when a person runs this command, and nothing runs it for them.** Add this step to your own operational procedure; the portal will not do it on a timer.

@@ -40,6 +40,7 @@ from schemas.user_anonymisation import (
 from services.user_anonymisation_service import (
     AnonymisationError,
     NotApprovable,
+    RequestBusy,
     RequestConflict,
     RequestExpired,
     RequestNotFound,
@@ -61,11 +62,17 @@ _STATUS_FOR: dict[type[Exception], int] = {
     RequestExpired: status.HTTP_409_CONFLICT,
     SelfApproval: status.HTTP_409_CONFLICT,
     NotApprovable: status.HTTP_409_CONFLICT,
+    RequestBusy: status.HTTP_503_SERVICE_UNAVAILABLE,
 }
+
+#: Seconds a client waits before retrying a decision refused for the lock,
+#: as the approval queue answers.
+_BUSY_RETRY_AFTER_SECONDS = 5
 
 _TITLE_FOR: dict[int, str] = {
     status.HTTP_404_NOT_FOUND: "Not Found",
     status.HTTP_409_CONFLICT: "Conflict",
+    status.HTTP_503_SERVICE_UNAVAILABLE: "Service Unavailable",
 }
 
 #: A stable token per failure, carried as a Problem extension. ``detail`` is
@@ -84,19 +91,23 @@ _REASON_FOR: dict[type[Exception], str] = {
     RequestExpired: "request_expired",
     SelfApproval: "self_approval",
     NotApprovable: "not_approvable",
+    RequestBusy: "request_busy",
 }
 
 
 def _problem(request: Request, exc: AnonymisationError) -> Response:
     code = _STATUS_FOR.get(type(exc), status.HTTP_409_CONFLICT)
     title = _TITLE_FOR.get(code, "Conflict")
-    return problem_response(
+    response = problem_response(
         status_code=code,
         title=title,
         detail=str(exc) or title,
         instance=request.url.path,
         reason=_REASON_FOR.get(type(exc), "conflict"),
     )
+    if isinstance(exc, RequestBusy):
+        response.headers["Retry-After"] = str(_BUSY_RETRY_AFTER_SECONDS)
+    return response
 
 
 def _json(model: AnonymisationRequestOut | AwaitingExecutionListOut, code: int) -> Response:
@@ -167,6 +178,12 @@ async def open_request_endpoint(
                 "both the requester and the subject."
             )
         },
+        503: {
+            "description": (
+                "Another decision on this request held it too long; retry "
+                "after ``Retry-After``."
+            )
+        },
     },
 )
 async def approve_endpoint(
@@ -191,6 +208,12 @@ async def approve_endpoint(
     responses={
         200: {"description": "Cancelled. Approved-but-unexecuted requests may also be cancelled."},
         409: {"description": "No such request, or it has already been executed."},
+        503: {
+            "description": (
+                "Another decision on this request held it too long; retry "
+                "after ``Retry-After``."
+            )
+        },
     },
 )
 async def cancel_endpoint(
