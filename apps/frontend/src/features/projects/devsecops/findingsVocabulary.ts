@@ -60,6 +60,13 @@ export type DueSource = (typeof DUE_SOURCES)[number];
 export const FINDING_SORTS = ["severity", "last_seen", "first_seen"] as const;
 export type FindingSort = (typeof FINDING_SORTS)[number];
 
+/**
+ * Every `sort` value the backend accepts. `priority` answers only while
+ * PRIORITY_STORAGE_ENABLED is on, so the view does not offer it yet; the
+ * screen unit (3-11) adds it behind that switch.
+ */
+export const FINDING_SORT_VALUES = [...FINDING_SORTS, "priority"] as const;
+
 /** The status filter: the seven statuses and `none` (outside the workflow). */
 export const STATUS_FILTER_VALUES = [
   "new",
