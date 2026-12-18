@@ -688,7 +688,8 @@ Admin 두 사람이 합의하게 됩니다. 필드와 응답은
 
 0.31.0 전에 받은 백업에는 그 릴리스가 두던 방식으로 취약점 판정이 들어 있습니다.
 백업을 받은 릴리스나 적어도 0.30.1에서 복원하고, 그곳에서 `--check`가 0으로 끝날
-때까지 `python -m scripts.sca_verdict_cutover --finalize`를 실행한 뒤 올리십시오.
+때까지 `python -m scripts.sca_verdict_cutover`와 `--finalize`를 차례로 실행한 뒤
+올리십시오.
 0.31.0에서 바로 시작하면 옮기지도 마감하지도 않은 프로젝트와 검사가 남은 동안
 마이그레이션이 거절합니다
 ([0.31.0으로 올릴 때](../installation/upgrade.md#sca-verdict-contract)).

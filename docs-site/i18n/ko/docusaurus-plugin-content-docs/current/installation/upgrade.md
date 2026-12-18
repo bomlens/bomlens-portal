@@ -149,9 +149,11 @@ kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_verdic
 ```
 
 `pairs_left: 0`과 `approvals_left_finding_id: 0`을 출력하고 0으로 끝나면
-진행하십시오. 1로 끝나면 그곳에서 `--finalize`를 실행하고
+진행하십시오. 1로 끝나면 그곳에서 먼저 `python -m scripts.sca_verdict_cutover`로
+옮기고, 옮기지 못한 것은 `--finalize`로 마감한 뒤
 ([0.30.1은 반드시 거쳐야 하는 버전입니다](#sca-verdict-cutover-required)) 다시
-확인하십시오. 0.30.1보다 오래된 설치는 먼저 0.30.1로 올립니다.
+확인하십시오. `--finalize`만 실행하면 옮길 수 있는 프로젝트와 검사(`pending`)는
+그대로 남습니다. 0.30.1보다 오래된 설치는 먼저 0.30.1로 올립니다.
 
 끝나지 않은 데이터베이스에서 업그레이드가 진행되지 않도록 세 곳에서 확인합니다.
 
@@ -160,7 +162,10 @@ kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_verdic
   바로 멈춥니다. 그 밖에는 실행 중인 백엔드에서, 스택이 내려가 있으면 멈춘 백엔드의
   이미지로 한 번 `--check`를 실행하고, 0이 아닌 값으로 끝나면 할 일을 알리고
   멈춥니다. 스크립트가 없는 릴리스는 0.30.1보다 오래된 것이므로 역시 멈춥니다.
-  멈출 때는 백업도, 이미지 받기도, 변경도 하지 않습니다.
+  확인 자체를 실행할 수 없으면(멈춘 백엔드의 이미지가 없거나 이 compose 파일이
+  다른 이미지를 가리키면) 옮기기가 끝나지 않았다고 하지 않고 그 이유를 알리며
+  멈춥니다. 멈출 때는 백업도 이미지 받기도 하지 않습니다. 멈춰 있던 postgres를
+  리비전을 읽으려고 시작하는 것만 예외입니다.
 - **Helm**은 같은 `--check`를 새 백엔드 이미지로, 마이그레이션 Job 전에
   pre-upgrade 훅 Job `<release>-trustedoss-sca-verdict-check`에서 실행합니다. 위와
   같이 스키마 리비전으로 판단하고, 이유를 로그에 남기며 릴리스를 실패시킵니다

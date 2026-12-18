@@ -738,7 +738,7 @@ it. Those runs end as failed, and their CI jobs have to upload again. See
 
 A backup taken before 0.31.0 holds the vulnerability verdicts the way that
 release kept them. Restore it on the release it was taken with, or at least
-on 0.30.1, run `python -m scripts.sca_verdict_cutover --finalize` there until
-`--check` exits 0, and upgrade from there. Started on 0.31.0 directly, its
+on 0.30.1, run `python -m scripts.sca_verdict_cutover` there and then
+`--finalize` until `--check` exits 0, and upgrade from there. Started on 0.31.0 directly, its
 migration refuses while a project and check was neither moved nor finalized
 ([Upgrading to 0.31.0](../installation/upgrade.md#sca-verdict-contract)).

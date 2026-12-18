@@ -150,9 +150,11 @@ kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_verdic
 ```
 
 Continue when it prints `pairs_left: 0` and `approvals_left_finding_id: 0`
-and exits 0. If it exits 1, run `--finalize` there
-([0.30.1 is a required stop](#sca-verdict-cutover-required)) and check
-again. An installation older than 0.30.1 upgrades to 0.30.1 first.
+and exits 0. If it exits 1, run the move there,
+`python -m scripts.sca_verdict_cutover`, then `--finalize` for what the move
+refuses ([0.30.1 is a required stop](#sca-verdict-cutover-required)), and
+check again. `--finalize` alone leaves a project and check the move can take
+(`pending`) as it is. An installation older than 0.30.1 upgrades to 0.30.1 first.
 
 Three checks stop an upgrade that would meet an unfinished database:
 
@@ -161,8 +163,11 @@ Three checks stop an upgrade that would meet an unfinished database:
   `0116` (older than 0.30.1) it stops at once. Otherwise it runs `--check`
   in the running backend, or, when the stack is down, once on the stopped
   backend's image, and stops on a non-zero exit with what to do. A release
-  without the script is older than 0.30.1 and stops too. Nothing is backed
-  up, pulled or changed when it stops.
+  without the script is older than 0.30.1 and stops too. When the check
+  cannot run at all (the stopped backend's image is gone, or this compose
+  file names another one), it stops and says so rather than reporting an
+  unfinished move. Nothing is backed up or pulled when it stops; the only
+  change is that a stopped postgres was started to read the revision.
 - **Helm** runs the same `--check`, from the new backend image, as the
   pre-upgrade hook Job `<release>-trustedoss-sca-verdict-check` before the
   migration Job. It decides by the schema revision as above and fails the

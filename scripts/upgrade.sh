@@ -159,12 +159,22 @@ fi
 title "SCA verdict contract check"
 sca_contract_revision=117
 sca_finalize_revision=116
-sca_guidance="Upgrade to 0.30.1 first (IMAGE_TAG=0.30.1 bash scripts/upgrade.sh), run 'docker-compose exec backend python -m scripts.sca_verdict_cutover --finalize' there until '--check' exits 0, then upgrade to this release. Nothing was backed up, pulled or changed."
+sca_guidance="Upgrade to 0.30.1 first (IMAGE_TAG=0.30.1 bash scripts/upgrade.sh). There, run 'docker-compose exec backend python -m scripts.sca_verdict_cutover' to move what can be moved, then '... --finalize' for what the move refuses, until '--check' exits 0. Then upgrade to this release."
+sca_started_postgres=false
+# What the stop left behind. Nothing is backed up, pulled or recreated before
+# this step; the only thing it may have done is start postgres to read from.
+sca_fail() {
+  if [ "$sca_started_postgres" = "true" ]; then
+    fail "$1 Nothing was backed up or pulled; postgres was started to read the schema and is still running."
+  fi
+  fail "$1 Nothing was backed up, pulled or changed."
+}
 
 sca_pg_cid="$(docker-compose "${COMPOSE_ARGS[@]}" ps -q postgres 2>/dev/null || true)"
 if [ -z "$sca_pg_cid" ] || \
    [ "$(docker inspect -f '{{.State.Running}}' "$sca_pg_cid" 2>/dev/null || echo false)" != "true" ]; then
   note "postgres is not running; starting it to read the schema revision."
+  sca_started_postgres=true
   docker-compose "${COMPOSE_ARGS[@]}" up -d postgres
   for _ in $(seq 1 30); do
     if docker-compose "${COMPOSE_ARGS[@]}" exec -T postgres \
@@ -182,12 +192,12 @@ sca_psql() {
 }
 
 if ! sca_has_version="$(sca_psql "SELECT to_regclass('public.alembic_version') IS NOT NULL")"; then
-  fail "could not read the database to check the SCA verdict contract. Start postgres and re-run. ${sca_guidance}"
+  sca_fail "could not read the database to check the SCA verdict contract. Start postgres and re-run. ${sca_guidance}"
 fi
 sca_revision=""
 if [ "$sca_has_version" = "t" ]; then
   if ! sca_revision="$(sca_psql "SELECT version_num FROM alembic_version")"; then
-    fail "could not read the schema revision. ${sca_guidance}"
+    sca_fail "could not read the schema revision. ${sca_guidance}"
   fi
 fi
 
@@ -198,7 +208,7 @@ elif [[ "$sca_revision" =~ ^[0-9]+$ ]] && [ "$((10#$sca_revision))" -ge "$sca_co
 elif [[ "$sca_revision" =~ ^[0-9]+$ ]] && [ "$((10#$sca_revision))" -lt "$sca_finalize_revision" ]; then
   # Below 0116 the release has no finalize and its --check (if any) does not
   # look at the two-person requests the contract drops.
-  fail "schema revision ${sca_revision} is older than 0.30.1 (0116). ${sca_guidance}"
+  sca_fail "schema revision ${sca_revision} is older than 0.30.1 (0116). ${sca_guidance}"
 else
   note "schema revision ${sca_revision:-unknown}: checking the running release with --check"
   sca_backend_cid="$(docker-compose "${COMPOSE_ARGS[@]}" ps -q backend 2>/dev/null || true)"
@@ -210,19 +220,38 @@ else
   elif [ -n "${running_image:-}" ] && [ -n "$running_version" ]; then
     # The stack is down: the same check, one-off, on the OLD image (the tag
     # and registry of the stopped backend, read before .env is changed).
+    # This compose file has to name that same image, and it has to be on
+    # this host; otherwise docker-compose would pull something else, or
+    # fail, and that is not the check's answer.
     note "the backend is not running; checking with its stopped image ${running_image}"
+    sca_compose_image="$(IMAGE_TAG="$running_version" IMAGE_REGISTRY="${running_image%/*}" \
+      docker-compose "${COMPOSE_ARGS[@]}" config 2>/dev/null \
+      | awk '/^  backend:/ {in_backend=1; next} /^  [^ ]/ {in_backend=0} in_backend && $1 == "image:" {print $2; exit}' || true)"
+    if [ "$sca_compose_image" != "$running_image" ]; then
+      sca_fail "the backend is not running, and this compose file names its image ${sca_compose_image:-unknown}, not the stopped backend's ${running_image}, so the old release's check cannot run from here. Start the stack on its current release with its own compose files (docker-compose up -d) and re-run. ${sca_guidance}"
+    fi
+    if ! docker image inspect "$running_image" >/dev/null 2>&1; then
+      sca_fail "the backend is not running and its image ${running_image} is not on this host, so the old release's check cannot run. Start the stack on its current release (docker-compose up -d) and re-run. ${sca_guidance}"
+    fi
     sca_output="$(IMAGE_TAG="$running_version" IMAGE_REGISTRY="${running_image%/*}" \
       docker-compose "${COMPOSE_ARGS[@]}" run --rm --no-deps -e AUTO_MIGRATE=false backend \
       python -m scripts.sca_verdict_cutover --check 2>&1)" || sca_status=$?
   else
-    fail "the backend is not running and its image is unknown, so the SCA verdict check cannot run. Start the stack on its current release (docker-compose up -d) and re-run. ${sca_guidance}"
+    sca_fail "the backend is not running and its image is unknown, so the SCA verdict check cannot run. Start the stack on its current release (docker-compose up -d) and re-run. ${sca_guidance}"
   fi
   printf '%s\n' "$sca_output" | sed 's/^/  /'
   if [ "$sca_status" -ne 0 ]; then
-    if printf '%s' "$sca_output" | grep -q "No module named"; then
-      fail "the running release is older than 0.30.1 (it has no SCA verdict check). ${sca_guidance}"
+    # Here-strings, not pipes: under pipefail an early `grep -q` exit can
+    # fail the printf with SIGPIPE and read as "not found".
+    if grep -q "No module named" <<<"$sca_output"; then
+      sca_fail "the running release is older than 0.30.1 (it has no SCA verdict check). ${sca_guidance}"
     fi
-    fail "the SCA verdict cutover is not finished on this installation (see the lines above). ${sca_guidance}"
+    # The check always prints its counts. Without them the exit code is the
+    # container's or docker-compose's, not the check's answer.
+    if ! grep -q '^pairs_left: ' <<<"$sca_output"; then
+      sca_fail "the SCA verdict check could not run (exit ${sca_status}, see the lines above), so whether the cutover is finished is unknown. Fix that and re-run. ${sca_guidance}"
+    fi
+    sca_fail "the SCA verdict cutover is not finished on this installation (see the lines above). ${sca_guidance}"
   fi
   ok "SCA verdict contract check passed"
 fi

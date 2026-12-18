@@ -445,7 +445,13 @@ out. Before it, the pre-upgrade Job `<release>-trustedoss-sca-verdict-check`
 checks that the database may take migration 0117 of 0.31.0 and fails the
 release with the reason in its log when 0.30.1 has not moved or finalized
 every project's vulnerability verdicts
-([Upgrading to 0.31.0](./upgrade.md#sca-verdict-contract)). Because migrations are forward-only, take a database backup before
+([Upgrading to 0.31.0](./upgrade.md#sca-verdict-contract)). The check Job
+is rendered only with the migration Job and only on `helm upgrade`: with
+`migrationJob.enabled=false`, or on a `helm install` pointed at a database
+an earlier release already holds (`postgres.bundled=false`), it does not
+run, and the migration's own pre-check is the only guard. That check still
+refuses before it changes anything, but the error is in the log of whatever
+runs `alembic upgrade head`, so run `--check` on 0.30.1 yourself first. Because migrations are forward-only, take a database backup before
 upgrading — see [Backup & restore](../admin-guide/backup-and-restore.md).
 
 :::warning Upgrading an existing release to the default engine

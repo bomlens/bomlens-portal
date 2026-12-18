@@ -430,7 +430,7 @@ helm upgrade trustedoss ./bomlens-portal/charts/trustedoss \
   -f values.prod.yaml
 ```
 
-pre-upgrade 마이그레이션 Job이 새 파드 롤아웃 전에 새 스키마를 적용합니다. 그 전에 pre-upgrade Job `<release>-trustedoss-sca-verdict-check`가 데이터베이스가 0.31.0의 마이그레이션 0117을 받을 수 있는지 확인하고, 0.30.1이 모든 프로젝트의 취약점 판정을 옮기거나 마감하지 않았으면 이유를 로그에 남기고 릴리스를 실패시킵니다([0.31.0으로 올릴 때](./upgrade.md#sca-verdict-contract)).
+pre-upgrade 마이그레이션 Job이 새 파드 롤아웃 전에 새 스키마를 적용합니다. 그 전에 pre-upgrade Job `<release>-trustedoss-sca-verdict-check`가 데이터베이스가 0.31.0의 마이그레이션 0117을 받을 수 있는지 확인하고, 0.30.1이 모든 프로젝트의 취약점 판정을 옮기거나 마감하지 않았으면 이유를 로그에 남기고 릴리스를 실패시킵니다([0.31.0으로 올릴 때](./upgrade.md#sca-verdict-contract)). 이 확인 Job은 마이그레이션 Job과 함께, 그리고 `helm upgrade`에서만 만들어집니다. `migrationJob.enabled=false`이거나, 이전 릴리스가 쓰던 데이터베이스를 가리켜 `helm install`을 하면(`postgres.bundled=false`) 실행되지 않고, 마이그레이션 자체의 사전 확인만 남습니다. 그 확인도 무엇이든 바꾸기 전에 거절하지만 오류는 `alembic upgrade head`를 실행한 쪽의 로그에 남으므로, 먼저 0.30.1에서 직접 `--check`를 실행하십시오.
 마이그레이션은 forward-only이므로 업그레이드 전에 데이터베이스를 백업하십시오.
 [백업 및 복원](../admin-guide/backup-and-restore.md)을 참고하십시오.
 
