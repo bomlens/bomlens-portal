@@ -319,6 +319,16 @@
       "SELECT",
       "UPDATE"
     ],
+    "service_projects": [
+      "DELETE",
+      "INSERT",
+      "SELECT"
+    ],
+    "services": [
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
     "task_runs": [
       "DELETE",
       "INSERT",

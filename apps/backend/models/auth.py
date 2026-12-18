@@ -285,6 +285,11 @@ class Group(Base):
         # NOT constrain root groups against each other, see the partial
         # index below for that.
         UniqueConstraint("parent_group_id", "slug", name="uq_groups_parent_slug"),
+        # Target of the composite FK from ``services`` (0119), which keeps a
+        # service's organization equal to its owner group's. A unique index
+        # rather than a constraint: building it takes SHARE on ``groups``,
+        # where ADD CONSTRAINT takes ACCESS EXCLUSIVE.
+        Index("uq_groups_id_organization", "id", "organization_id", unique=True),
         Index("ix_groups_organization_id", "organization_id"),
         Index("ix_groups_parent_group_id", "parent_group_id"),
         # Supports `path @> ARRAY[:id]::uuid[]` (descendant lookups) and

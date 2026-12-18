@@ -152,6 +152,10 @@ from .security_finding_state import (  # noqa: E402,F401  (imported for metadata
     SecurityFindingHold,
     SecurityFindingTarget,
 )
+from .service import (  # noqa: E402,F401  (imported for metadata side effects)
+    Service,
+    ServiceProject,
+)
 from .task_run import (  # noqa: E402,F401  (imported for metadata side effects)
     TASK_RUN_OUTCOME_VALUES,
     TaskRun,
@@ -237,6 +241,8 @@ __all__ = [
     "SecurityCheckUnit",
     "SecurityFindingHold",
     "SecurityFindingTarget",
+    "Service",
+    "ServiceProject",
     "SCAN_SCHEDULE_CADENCE_VALUES",
     "Scan",
     "ScanArtifact",
