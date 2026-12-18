@@ -169,12 +169,15 @@ async def decider_role(
 
 
 async def reauthorise_if_moved(
-    checked_group_id: uuid.UUID,
-    current_group_id: uuid.UUID,
+    checked_group_id: uuid.UUID | None,
+    current_group_id: uuid.UUID | None,
     recheck: Callable[[], Awaitable[T]],
 ) -> T | None:
     """Run ``recheck`` when the subject is in another group than the one the
     call was authorized against; return its result, or None when it stayed.
+
+    ``None`` is a group like any other (an organization-wide subject): a move
+    to or from it is a move.
 
     The checks before the lock read the group without holding anything. Call
     this with the group read under the lock: a subject moved meanwhile is

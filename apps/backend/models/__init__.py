@@ -39,6 +39,9 @@ from .auth import (  # noqa: E402,F401  (imported for metadata side effects)
     User,
     UserRecoveryCode,
 )
+from .change_request import (  # noqa: E402,F401  (imported for metadata side effects)
+    ChangeRequest,
+)
 from .component_approval import (  # noqa: E402,F401  (imported for metadata side effects)
     ApprovalStatus,
     ComponentApproval,
@@ -183,6 +186,7 @@ __all__ = [
     "ApprovalStatus",
     "AuditLog",
     "Base",
+    "ChangeRequest",
     "Component",
     "ComponentApproval",
     "ComponentDependencyEdge",

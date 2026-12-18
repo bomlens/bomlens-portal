@@ -95,6 +95,8 @@ const KIND_ICONS: Record<NotificationKind, Icon> = {
   // "your own sign-in was altered", which needs a different first impression.
   account_security: KeyIcon,
   security_check: ShieldIcon,
+  // Stage 4 - the outcome of the reader's own policy change request.
+  change_request_decided: ChecklistIcon,
 };
 
 const KIND_TONE: Record<NotificationKind, string> = {
@@ -114,6 +116,7 @@ const KIND_TONE: Record<NotificationKind, string> = {
   // teach them to skip the colour.
   account_security: "text-risk-high",
   security_check: "text-status-warning",
+  change_request_decided: "text-status-info",
 };
 
 function NotificationKindIcon({ kind }: { kind: NotificationKind }) {

@@ -96,6 +96,9 @@ NOTIFICATION_KIND_VALUES = (
     # expiring or no longer valid, its service account without a steward, or
     # too many scan targets (migration 0102).
     "security_check",
+    # Stage 4 (unit 4-03): the requester's policy change request was applied,
+    # rejected or expired (migration 0122).
+    "change_request_decided",
 )
 
 

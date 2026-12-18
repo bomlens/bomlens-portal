@@ -87,6 +87,10 @@ env:
   # projects, with exposure and environment). Off by default; off means every
   # /v1/services route answers 404. Not supported before 0.31.0.
   services: false
+  # CHANGE_REQUESTS_ENABLED: policy change requests, a policy change that
+  # waits for a second person's approval. Off by default; while off the
+  # change request API answers 404 and the approvals queue is unchanged.
+  changeRequests: false
 
   # ---- Anything the chart does not spell out ------------------------------
   #
