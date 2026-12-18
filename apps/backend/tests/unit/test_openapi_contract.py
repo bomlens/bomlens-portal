@@ -29,9 +29,11 @@ _METHODS = {"get", "post", "put", "patch", "delete"}
 @pytest.fixture(autouse=True)
 def _flagged_routes_on(monkeypatch: pytest.MonkeyPatch) -> None:
     """Routes behind a feature flag leave the schema while the flag is off
-    (``SERVICES_ENABLED``). The gates here cover the whole surface, so they
-    build the schema with the flag on; the cache is keyed on the flag."""
+    (``SERVICES_ENABLED``, ``CHANGE_REQUESTS_ENABLED``). The gates here cover
+    the whole surface, so they build the schema with the flags on; the cache
+    is keyed on the flags."""
     monkeypatch.setenv("SERVICES_ENABLED", "true")
+    monkeypatch.setenv("CHANGE_REQUESTS_ENABLED", "true")
 
 
 def _signature() -> dict[str, list[str]]:

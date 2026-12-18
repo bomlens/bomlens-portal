@@ -72,8 +72,20 @@ class ChangeRequestRoute(APIRoute):
     Not matching (rather than answering 404 from a dependency) keeps every
     answer the same as for an unknown path: a method this router does not
     define gets the router's 404, not a 405 that would say the path exists.
-    The switch is read on every request (rule #11).
+    The switch is read on every request (rule #11). While it is off the routes
+    also leave the OpenAPI document (:attr:`include_in_schema`); the document's
+    cache in ``core.openapi`` is keyed on the switch.
     """
+
+    @property
+    def include_in_schema(self) -> bool:
+        return change_requests_enabled()
+
+    @include_in_schema.setter
+    def include_in_schema(self, value: bool) -> None:
+        # Ignored: ``include_router`` copies each route with the value this
+        # property had at import time, which would freeze the switch's state.
+        del value
 
     def matches(self, scope: Scope) -> tuple[Match, Scope]:
         if not change_requests_enabled():

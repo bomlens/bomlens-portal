@@ -12,7 +12,8 @@ Change requests are off by default. `CHANGE_REQUESTS_ENABLED=true`
 (`env.changeRequests=true` for Helm) turns them on. While the setting is off,
 every path below answers 404 exactly as a path that does not exist, and the
 approvals queue (`GET /v1/transition-approvals`) has no `change_requests`
-field.
+field. The OpenAPI document (`/openapi.json`) leaves out both the paths and the
+field too.
 :::
 
 A change request is a policy change that waits for a second person. When a

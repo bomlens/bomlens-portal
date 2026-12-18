@@ -217,6 +217,40 @@ class _QueueBefore(BaseModel):
     total: int
 
 
+async def test_the_openapi_document_follows_the_switch(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Off, ``/openapi.json`` has neither the routes nor the queue's
+    ``change_requests`` field; the cached document follows each change."""
+
+    async def shape() -> tuple[list[str], bool, list[str]]:
+        response = await client.get("/openapi.json")
+        assert response.status_code == 200
+        spec = response.json()
+        schemas = spec["components"]["schemas"]
+        return (
+            sorted(p for p in spec["paths"] if p.startswith("/v1/change-requests")),
+            "change_requests" in schemas["TransitionApprovalListOut"]["properties"],
+            sorted(name for name in schemas if name.startswith("ChangeRequest")),
+        )
+
+    monkeypatch.delenv("CHANGE_REQUESTS_ENABLED", raising=False)
+    assert await shape() == ([], False, [])
+    monkeypatch.setenv("CHANGE_REQUESTS_ENABLED", "true")
+    assert await shape() == (
+        [
+            "/v1/change-requests",
+            "/v1/change-requests/{change_request_id}",
+            "/v1/change-requests/{change_request_id}/cancel",
+            "/v1/change-requests/{change_request_id}/decision",
+        ],
+        True,
+        ["ChangeRequestDecisionIn", "ChangeRequestListOut", "ChangeRequestOut"],
+    )
+    monkeypatch.setenv("CHANGE_REQUESTS_ENABLED", "false")
+    assert await shape() == ([], False, [])
+
+
 async def test_switched_off_the_approvals_queue_is_unchanged(
     client: AsyncClient, disabled: None
 ) -> None:

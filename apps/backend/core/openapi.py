@@ -48,12 +48,13 @@ describe how to authenticate at all. See :func:`describe_security`.
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from fastapi import FastAPI
 from fastapi.openapi.utils import get_openapi
 
-from core.config import services_enabled
+from core.config import change_requests_enabled, services_enabled
 from core.errors import PROBLEM_CONTENT_TYPE
 
 PROBLEM_SCHEMA_NAME = "ProblemDetail"
@@ -208,14 +209,50 @@ def describe_security(schema: dict[str, Any]) -> dict[str, Any]:
     return schema
 
 
+#: Response fields that exist only while a switch is on, by component schema,
+#: with the components only those fields reference. The routes behind the same
+#: switches leave the document through their route class
+#: (``include_in_schema``); a field of a shared model has no route of its own,
+#: so it is taken out here.
+SWITCHED_FIELDS: tuple[tuple[str, str, Any, tuple[str, ...]], ...] = (
+    (
+        "TransitionApprovalListOut",
+        "change_requests",
+        change_requests_enabled,
+        ("ChangeRequestOut",),
+    ),
+)
+
+
+def hide_switched_off_fields(schema: dict[str, Any]) -> dict[str, Any]:
+    """Drop each :data:`SWITCHED_FIELDS` field whose switch is off, and the
+    components it alone referenced."""
+    components = schema.get("components", {}).get("schemas", {})
+    for model, field, enabled, only_for in SWITCHED_FIELDS:
+        if enabled():
+            continue
+        target = components.get(model)
+        if target is None:
+            continue
+        target.get("properties", {}).pop(field, None)
+        if field in target.get("required", []):
+            target["required"] = [name for name in target["required"] if name != field]
+        for name in only_for:
+            if f'"#/components/schemas/{name}"' not in json.dumps(schema):
+                components.pop(name, None)
+    return schema
+
+
 def install_openapi(app: FastAPI) -> None:
     """Replace `app.openapi` so the served spec carries the error responses."""
 
     def _openapi() -> dict[str, Any]:
-        # The cache is keyed on the settings that decide which routes are in
-        # the document (``SERVICES_ENABLED``, see ``api.v1.services``), so a
+        # The cache is keyed on the settings that decide which routes and
+        # fields are in the document (``SERVICES_ENABLED``, see
+        # ``api.v1.services``; ``CHANGE_REQUESTS_ENABLED``, see
+        # ``api.v1.change_requests`` and :data:`SWITCHED_FIELDS`), so a
         # document built under one value is not served under the other.
-        key = (services_enabled(),)
+        key = (services_enabled(), change_requests_enabled())
         if app.openapi_schema and getattr(app.state, "openapi_schema_key", None) == key:
             return app.openapi_schema
         schema = get_openapi(
@@ -225,6 +262,7 @@ def install_openapi(app: FastAPI) -> None:
             routes=app.routes,
         )
         schema = describe_error_responses(schema)
+        schema = hide_switched_off_fields(schema)
         app.openapi_schema = describe_security(schema)
         # Store the key only after a successful build, so a build that
         # raises never leaves the old document under the new key.

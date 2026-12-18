@@ -1,7 +1,7 @@
 """change_requests: a policy change that waits for a second person (stage 4)
 
 Revision ID: 0122
-Revises: 0120
+Revises: 0121
 Create Date: 2026-12-19
 
 Phase: DevSecOps stage 4, unit 4-03 (G3-1b)
@@ -76,8 +76,7 @@ Notes:
     10 seconds first, as in 0119 (the enum ``ADD VALUE`` in its autocommit
     step included), so an upgrade that meets a running worker
     fails fast and can be retried instead of queueing everything behind it.
-  - Numbered 0122 on 0120: 0121 is taken by a unit in flight; the two are
-    renumbered at merge if they land in the other order.
+  - Follows 0121 (per-gate security check policies, unit 4-04).
   - Audit: the table is audited by the ORM flush listener (``core.audit``),
     like every table not listed in ``_NON_AUDITED_TABLES``.
 """
@@ -90,7 +89,7 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 revision: str = "0122"
-down_revision: str | None = "0120"
+down_revision: str | None = "0121"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

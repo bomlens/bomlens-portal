@@ -11,7 +11,8 @@ sidebar_label: 변경 요청 API
 변경 요청은 기본적으로 꺼져 있습니다. `CHANGE_REQUESTS_ENABLED=true`(Helm은
 `env.changeRequests=true`)로 켭니다. 꺼져 있는 동안 아래 경로는 모두 없는 경로와
 똑같이 404로 응답하고, 승인 대기열(`GET /v1/transition-approvals`)에는
-`change_requests` 필드가 없습니다.
+`change_requests` 필드가 없습니다. OpenAPI 문서(`/openapi.json`)에도 이 경로와
+필드가 나오지 않습니다.
 :::
 
 변경 요청은 두 번째 사람의 결정을 기다리는 정책 변경입니다. 변경이 차단을
