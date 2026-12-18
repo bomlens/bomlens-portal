@@ -17,9 +17,10 @@ from __future__ import annotations
 import ast
 import importlib.util
 import itertools
+import uuid
 from pathlib import Path
 from types import ModuleType
-from typing import cast
+from typing import Any, cast
 
 import pytest
 from sqlalchemy import CheckConstraint, Table
@@ -340,3 +341,266 @@ def test_the_backfill_beat_runs_daily_after_the_feeds() -> None:
     assert entry["schedule"] == crontab(hour=3, minute=35)
     assert entry["options"] == {"expires": 24 * 3600}
     assert "tasks.finding_priority" in app.conf.include
+
+
+# ---------------------------------------------------------------------------
+# Review fixes: the beat with the setting off, chunks, deadlock retry
+# ---------------------------------------------------------------------------
+
+
+def test_the_registered_beat_entry_does_no_work_while_the_setting_is_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review item 5: the beat entry stays registered; the task it names,
+    looked up in the app's registry and called with the entry's arguments,
+    returns before it reads anything."""
+    import tasks.finding_priority as task
+    from tasks.celery_app import celery_app
+
+    monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "false")
+
+    def no_read(*_a: object, **_k: object) -> None:
+        raise AssertionError("read while the setting is off")
+
+    monkeypatch.setattr(task, "pairs_to_recompute", no_read)
+    monkeypatch.setattr(task, "recompute_pairs", no_read)
+    monkeypatch.setattr(task, "sync_session_scope", no_read)
+    entry = celery_app.conf.beat_schedule["finding-priority-backfill-daily"]
+    registered = celery_app.tasks[entry["task"]]
+    assert registered.run(*entry.get("args", ()), **entry.get("kwargs", {})) == {"enabled": False}
+
+
+def _pairs(n: int) -> list[tuple[uuid.UUID, str]]:
+    return sorted(((uuid.uuid4(), "sca") for _ in range(n)), key=lambda p: (str(p[0]), p[1]))
+
+
+@pytest.fixture
+def chunked(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """The task with no database: a fixed pair list, a recompute that
+    records each pair, a clock that moves one second a pair, and sends
+    recorded instead of queued."""
+    import contextlib
+
+    import tasks.finding_priority as task
+    from services import finding_priority_store as store
+
+    monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "true")
+    world: dict[str, Any] = {"pairs": _pairs(5), "done": [], "sent": [], "now": [0.0]}
+
+    @contextlib.contextmanager
+    def session_scope() -> Any:
+        class _S:
+            def rollback(self) -> None:
+                pass
+
+        yield _S()
+
+    monkeypatch.setattr(task, "sync_session_scope", session_scope)
+    monkeypatch.setattr(task, "pairs_to_recompute", lambda _s, **_k: list(world["pairs"]))
+
+    def recompute(session: Any, project_id: uuid.UUID, check_type: str) -> Any:
+        world["done"].append((project_id, check_type))
+        world["now"][0] += 1.0
+        return store.PairRecompute("recomputed", rows=1, changed=0)
+
+    @contextlib.contextmanager
+    def store_scope() -> Any:
+        class _S:
+            def commit(self) -> None:
+                pass
+
+        yield _S()
+
+    monkeypatch.setattr("core.db.sync_session_scope", store_scope)
+    monkeypatch.setattr("services.finding_exception_expiry._worker_lock", lambda *_a, **_k: None)
+    monkeypatch.setattr(store, "recompute_pair", recompute)
+    monkeypatch.setattr(store.time, "monotonic", lambda: world["now"][0])
+    monkeypatch.setattr(task.time, "monotonic", lambda: world["now"][0])
+    monkeypatch.setattr(task, "_send", lambda name, **kw: world["sent"].append((name, kw)))
+    return world
+
+
+def test_a_chunk_stops_at_its_time_and_sends_the_rest_with_a_cursor(
+    chunked: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review item 5: pairs past the chunk's time are not started; the run
+    sends itself again after the last pair it ran, and the chain covers
+    every pair once, in order, and ends."""
+    import tasks.finding_priority as task
+
+    monkeypatch.setattr(task, "chunk_seconds", lambda: 2.0)
+    kwargs: dict[str, Any] = {}
+    runs = 0
+    while True:
+        runs += 1
+        result = task.finding_priority_backfill_task.run(**kwargs)
+        if not chunked["sent"]:
+            break
+        name, kwargs = chunked["sent"].pop()
+        assert name == task.BACKFILL_TASK_NAME
+        assert kwargs["after"] == [str(chunked["done"][-1][0]), chunked["done"][-1][1]]
+        assert runs < 10
+    assert chunked["done"] == chunked["pairs"]
+    assert runs == 3  # 2 + 2 + 1 pairs
+    assert result["continued"] is False
+
+
+def test_a_chunk_always_runs_its_first_pair(
+    chunked: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A chunk whose time is already up still runs one pair, so a chain
+    always moves on."""
+    import tasks.finding_priority as task
+
+    monkeypatch.setattr(task, "chunk_seconds", lambda: 0.0)
+    result = task.finding_priority_recompute_task.run(cause="t")
+    assert chunked["done"] == chunked["pairs"][:1]
+    assert result["continued"] is True
+    [(name, kwargs)] = chunked["sent"]
+    assert name == task.RECOMPUTE_TASK_NAME
+    assert kwargs["after"] == [str(chunked["pairs"][0][0]), "sca"]
+    assert kwargs["cause"] == "t"
+
+
+def test_the_chunk_time_stays_inside_a_small_soft_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    import tasks.finding_priority as task
+
+    monkeypatch.setenv("DEFAULT_TASK_SOFT_TIME_LIMIT_SECONDS", "2400")
+    assert task.chunk_seconds() == task.CHUNK_SECONDS
+    monkeypatch.setenv("DEFAULT_TASK_SOFT_TIME_LIMIT_SECONDS", "30")
+    assert task.chunk_seconds() == 15
+
+
+def test_a_soft_time_limit_is_not_swallowed_as_a_failed_pair(
+    chunked: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from celery.exceptions import SoftTimeLimitExceeded
+
+    from services import finding_priority_store as store
+
+    def out_of_time(*_a: object, **_k: object) -> None:
+        raise SoftTimeLimitExceeded()
+
+    monkeypatch.setattr(store, "recompute_pair", out_of_time)
+    with pytest.raises(SoftTimeLimitExceeded):
+        store.recompute_pairs(chunked["pairs"], cause="t")
+
+
+class _Orig:
+    def __init__(self, sqlstate: str) -> None:
+        self.sqlstate = sqlstate
+
+
+def _db_error(sqlstate: str) -> Exception:
+    from sqlalchemy.exc import DBAPIError
+
+    return DBAPIError("DELETE", {}, _Orig(sqlstate))
+
+
+@pytest.fixture
+def retention_sessions(monkeypatch: pytest.MonkeyPatch) -> None:
+    import contextlib
+
+    import tasks.scan_retention as retention
+
+    @contextlib.contextmanager
+    def scope() -> Any:
+        yield object()
+
+    monkeypatch.setattr(retention, "sync_session_scope", scope)
+
+
+@pytest.mark.parametrize(
+    ("errors", "outcome", "calls"),
+    [
+        (["40P01"], 3, 2),  # one deadlock: tried once more
+        (["40P01", "40P01"], "40P01", 2),  # a second one propagates
+        (["55P03"], "55P03", 1),  # not a deadlock: no retry
+        ([], 3, 1),
+    ],
+)
+def test_retention_retries_a_step_once_after_a_deadlock(
+    retention_sessions: None, errors: list[str], outcome: object, calls: int
+) -> None:
+    """Review item 8."""
+    from sqlalchemy.exc import DBAPIError
+
+    import tasks.scan_retention as retention
+
+    left = list(errors)
+    made: list[int] = []
+
+    def step(_session: object) -> int:
+        made.append(1)
+        if left:
+            raise _db_error(left.pop(0))
+        return 3
+
+    if isinstance(outcome, int):
+        assert retention._retry_once_on_deadlock("superseded", step) == outcome
+    else:
+        with pytest.raises(DBAPIError) as raised:
+            retention._retry_once_on_deadlock("superseded", step)
+        assert raised.value.orig.sqlstate == outcome  # type: ignore[union-attr]
+    assert len(made) == calls
+
+
+def test_retention_runs_both_steps_through_the_retry() -> None:
+    import ast as _ast
+
+    source = (BACKEND / "tasks" / "scan_retention.py").read_text(encoding="utf-8")
+    tree = _ast.parse(source)
+    retried = {
+        call.args[1].body.func.id  # type: ignore[attr-defined]
+        for call in _ast.walk(tree)
+        if isinstance(call, _ast.Call)
+        and isinstance(call.func, _ast.Name)
+        and call.func.id == "_retry_once_on_deadlock"
+    }
+    assert retried == {"_reclaim_superseded", "_reclaim_aged"}
+
+
+@pytest.mark.parametrize(
+    ("errors", "outcome", "calls", "rollbacks"),
+    [
+        (["40P01"], None, 2, 1),
+        (["40P01", "40P01"], "40P01", 2, 1),
+        (["55P03"], "55P03", 1, 0),
+    ],
+)
+async def test_a_scan_delete_retries_once_after_a_deadlock(
+    monkeypatch: pytest.MonkeyPatch,
+    errors: list[str],
+    outcome: str | None,
+    calls: int,
+    rollbacks: int,
+) -> None:
+    """Review item 8: rolled back and done again from the first read."""
+    from sqlalchemy.exc import DBAPIError
+
+    from services import scan_service
+
+    left = list(errors)
+    made: list[int] = []
+
+    async def once(_session: object, **_kw: object) -> None:
+        made.append(1)
+        if left:
+            raise _db_error(left.pop(0))
+
+    class _Session:
+        rolled = 0
+
+        async def rollback(self) -> None:
+            self.rolled += 1
+
+    monkeypatch.setattr(scan_service, "_delete_scan_once", once)
+    session = _Session()
+    kwargs: dict[str, Any] = {"scan_id": uuid.uuid4(), "actor": object()}
+    if outcome is None:
+        await scan_service.delete_scan(session, **kwargs)  # type: ignore[arg-type]
+    else:
+        with pytest.raises(DBAPIError):
+            await scan_service.delete_scan(session, **kwargs)  # type: ignore[arg-type]
+    assert len(made) == calls
+    assert session.rolled == rollbacks
