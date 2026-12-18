@@ -739,6 +739,32 @@ def test_the_sca_sweep_reads_a_cut_over_finding_off_its_identity_row(
     assert reported(first + timedelta(days=7)) == 0
 
 
+def test_without_a_copied_detection_the_sca_sweep_reads_the_first_sighting(
+    sync_session: Session,
+) -> None:
+    """Stage 2b-17: a finding the link made after the cutover has no copied
+    first detection; the SCA sweep's rule starts at the identity row's first
+    sighting, as the screens do, not never."""
+    first = T0 - timedelta(days=25) + timedelta(hours=12)
+    case = Case("sighted", CRITICAL_ID, first, ["sca"])
+    _seed(sync_session, case)
+    assert case.world is not None
+    case.world.set_finding(
+        one(case.world.project.id).id, first_detected_at=None, first_seen_at=first
+    )
+
+    def reported(due: datetime) -> int:
+        breached = sca_sweep._breached_counts(
+            sync_session, window_start=due - timedelta(hours=1), now=due + timedelta(hours=1)
+        )
+        assert case.world is not None
+        found = breached.get(case.world.project.id)
+        return 0 if found is None else sum(found[2].values())
+
+    # The catalog's 7-day critical window from the first sighting.
+    assert reported(first + timedelta(days=7)) == 1
+
+
 # ---------------------------------------------------------------------------
 # The entry points (rule 6)
 # ---------------------------------------------------------------------------
