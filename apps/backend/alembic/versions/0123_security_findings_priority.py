@@ -42,12 +42,22 @@ Notes:
     writes are checked from this revision on.
   - Plain DDL inside the revision's transaction, no ``CONCURRENTLY`` (the
     0111 lesson: an autocommit block releases the migration advisory lock).
-    ``ADD COLUMN`` with no default changes the catalogue only. The index
-    build takes ``SHARE`` on ``security_findings`` and reads the table once;
-    the partial predicate holds no row yet (every key is NULL), so the
-    index starts empty. ``lock_timeout`` is set to 10 seconds first, so an
-    upgrade that meets a running worker fails fast and can be retried with
-    the workers stopped.
+    The first ``ADD COLUMN`` takes ``ACCESS EXCLUSIVE`` on
+    ``security_findings``, and the lock is held until the revision commits,
+    so everything after it, the ``NOT VALID`` CHECKs and the index build
+    included, runs under it: reads and writes of the table wait for the
+    whole revision. ``ADD COLUMN`` with no default changes the catalogue
+    only; the index build reads the table once, and the partial predicate
+    holds no row yet (every key is NULL), so the index starts empty.
+  - Measured (PostgreSQL 16, local, warm cache) on a table of 1,000,000
+    rows (587 MB): the revision held the lock for 108 ms, of which the
+    index build took 89 ms and the five ``ADD COLUMN`` statements 16 ms;
+    ``alembic upgrade 0123`` took 0.66 s including start-up. A cold cache
+    adds one sequential read of the table. It runs in the upgrade window
+    with the workers stopped, as ``scripts/upgrade.sh`` does it.
+    ``lock_timeout`` is set to 10 seconds first, so an upgrade that meets a
+    running worker or a long read fails fast and can be retried with the
+    workers stopped.
   - No data migration: the first values come from the recompute task and
     the daily backfill beat once the setting is on (units plan section 2,
     "3-06의 첫 계산은 멱등 Celery 태스크로").

@@ -198,6 +198,19 @@ kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_verdic
 0.31.0 전에 받은 백업은 백업을 받은 릴리스나 0.30.1에서 복원하고 그곳에서 마감한
 뒤에 올립니다([복원 직후](../admin-guide/security-check-uploads.md#after-a-restore)).
 
+## 마이그레이션 0123 이후로 올릴 때: 결과 우선순위 저장 {#priority-columns}
+
+마이그레이션 `0123`은 `security_findings`에 우선순위 열 다섯 개, 검사 제약 네 개, 인덱스
+하나를 더합니다. 데이터는 바꾸지 않으며, `PRIORITY_STORAGE_ENABLED`를 켜기 전에는 이 열에
+아무것도 쓰지 않습니다([우선순위를 계산하는 때](../user-guide/devsecops-findings.md#priority-storage)).
+
+이 마이그레이션은 첫 문장부터 커밋할 때까지 `security_findings`의 읽기와 쓰기를 모두
+막습니다. 인덱스를 만들면서 그 잠금 아래에서 표 전체를 읽기 때문입니다. 결과 1,000,000건
+(587 MB)인 표에서 캐시가 데워진 상태로 로컬에서 측정했을 때 잠금을 잡은 시간은 약 0.11초였고,
+캐시가 비어 있으면 표를 한 번 읽는 시간이 더 듭니다. 이 작업은 `upgrade.sh`처럼 작업자를
+멈춘 업그레이드 시간에 실행합니다. 잠금은 최대 10초까지만 기다리고, 오래 걸리는 읽기 뒤에서
+기다리는 대신 실패합니다. 실패하면 한가한 때에 업그레이드를 다시 실행합니다.
+
 ## 0.30.0으로 올릴 때: 취약점 판정 옮기기 {#sca-verdict-cutover}
 
 0.29.x까지는 취약점에 대한 사람의 판정(상태, 분석, 담당자, 티켓, 최초 발견)을
