@@ -180,6 +180,55 @@ async def test_the_approver_must_be_someone_else(client: AsyncClient) -> None:
     ], "a self-approved request reached the execution backlog"
 
 
+async def test_a_decided_request_is_not_decided_again(client: AsyncClient) -> None:
+    """Approving a request that is no longer pending is refused (unit 4-01).
+
+    Both ways it stops pending: approved once already, and cancelled. Without
+    the pending check a second approval would overwrite who agreed, and an
+    approval would revive a cancelled request.
+    """
+    subject, requester, approver = await _three_people(client)
+
+    created = await client.post(
+        "/v1/user-anonymisation",
+        json={"subject_user_id": str(subject.id)},
+        headers=_bearer_for(requester),
+    )
+    assert created.status_code == 201, created.text
+    approval = f"/v1/user-anonymisation/{created.json()['id']}/approval"
+
+    first = await client.post(approval, headers=_bearer_for(approver))
+    assert first.status_code == 200, first.text
+    again = await client.post(approval, headers=_bearer_for(approver))
+    assert again.status_code == 409, again.text
+    assert again.json()["reason"] == "request_not_found"
+
+    other_subject, _, _ = await _three_people(client)
+    reopened = await client.post(
+        "/v1/user-anonymisation",
+        json={"subject_user_id": str(other_subject.id)},
+        headers=_bearer_for(requester),
+    )
+    assert reopened.status_code == 201, reopened.text
+    request_id = reopened.json()["id"]
+    cancelled = await client.delete(
+        f"/v1/user-anonymisation/{request_id}", headers=_bearer_for(requester)
+    )
+    assert cancelled.status_code == 200, cancelled.text
+    revived = await client.post(
+        f"/v1/user-anonymisation/{request_id}/approval", headers=_bearer_for(approver)
+    )
+    assert revived.status_code == 409, revived.text
+    assert revived.json()["reason"] == "request_not_found"
+
+    listed = await client.get(
+        "/v1/user-anonymisation/awaiting-execution", headers=_bearer_for(requester)
+    )
+    assert request_id not in [i["request_id"] for i in listed.json()["items"]], (
+        "a cancelled request reached the execution backlog"
+    )
+
+
 async def test_a_lower_grade_sees_404_not_403(client: AsyncClient) -> None:
     """Existence hiding: a developer must not learn a request exists.
 
