@@ -107,7 +107,7 @@ class KevFeedUnavailable(Exception):
 
 @dataclass(frozen=True)
 class KevEntry:
-    """One CVE's KEV listing — the two date fields the catalog persists.
+    """One CVE's KEV listing: the two dates the catalog persists, and the ransomware flag.
 
     ``date_added``: the day CISA listed the CVE (feed ``dateAdded``).
     ``due_date``: CISA's remediation due date (feed ``dueDate``) — kept for
@@ -117,6 +117,22 @@ class KevEntry:
 
     date_added: date | None
     due_date: date | None
+    #: Feed ``knownRansomwareCampaignUse``: ``True`` for "Known", ``False``
+    #: for "Unknown", ``None`` otherwise. Stored in ``kev_catalog_entries``
+    #: only; the catalogue columns do not carry it.
+    known_ransomware_use: bool | None = None
+
+
+def _parse_ransomware_use(raw: Any) -> bool | None:
+    """Map ``knownRansomwareCampaignUse`` to a tri-state; unknown words are ``None``."""
+    if not isinstance(raw, str):
+        return None
+    word = raw.strip().lower()
+    if word == "known":
+        return True
+    if word == "unknown":
+        return False
+    return None
 
 
 def _safe_host(url: str) -> str:
@@ -187,6 +203,7 @@ def parse_kev_catalog(payload: Any) -> dict[str, KevEntry]:
         catalog[cve_id.strip().upper()] = KevEntry(
             date_added=_parse_feed_date(entry.get("dateAdded")),
             due_date=_parse_feed_date(entry.get("dueDate")),
+            known_ransomware_use=_parse_ransomware_use(entry.get("knownRansomwareCampaignUse")),
         )
 
     if skipped:

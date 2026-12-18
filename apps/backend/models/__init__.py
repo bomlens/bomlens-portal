@@ -59,6 +59,9 @@ from .github_app import (  # noqa: E402,F401  (imported for metadata side effect
     GitHubAppCredential,
     GitHubAppInstallation,
 )
+from .kev_catalog_entry import (  # noqa: E402,F401  (imported for metadata side effects)
+    KevCatalogEntry,
+)
 from .kev_sync_state import (  # noqa: E402,F401  (imported for metadata side effects)
     KevSyncState,
 )
@@ -186,6 +189,7 @@ __all__ = [
     "GitHubAppCredential",
     "GitHubAppInstallation",
     "EpssSyncState",
+    "KevCatalogEntry",
     "KevSyncState",
     "RegistryCredential",
     "TaskRun",

@@ -89,6 +89,12 @@
       "SELECT",
       "UPDATE"
     ],
+    "kev_catalog_entries": [
+      "DELETE",
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
     "kev_sync_state": [
       "INSERT",
       "SELECT",
