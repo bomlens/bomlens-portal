@@ -52,6 +52,7 @@ import {
   fullListRequest,
   listFor,
 } from "@/lib/demoStatic/lists/index";
+import { decorateWithPriority } from "@/lib/demoStatic/lists/priority";
 import { shiftDates, shiftSince } from "@/lib/demoStatic/timeShift";
 import {
   answerDemoServices,
@@ -353,7 +354,7 @@ export function createStaticDemoAdapter(
     try {
       const body = answerList(
         entry,
-        full.body as Record<string, unknown>,
+        decorateWithPriority(path, full.body) as Record<string, unknown>,
         q === -1 ? "" : pathAndQuery.slice(q + 1),
         {
           userId: typeof id === "string" ? id : null,
@@ -537,7 +538,11 @@ export function createStaticDemoAdapter(
     const stored =
       (await lookup(role, key)) ?? (await fromList(role, pathAndQuery));
     if (stored) {
-      return shifted(path === "/v1/about" ? withServices(stored) : stored);
+      const decorated =
+        stored.status === 200 && stored.body !== undefined
+          ? { ...stored, body: decorateWithPriority(path, stored.body) }
+          : stored;
+      return shifted(path === "/v1/about" ? withServices(decorated) : decorated);
     }
     // Names for the history of a demo service, when the capture has none.
     // Any other group's missing members are still reported.
