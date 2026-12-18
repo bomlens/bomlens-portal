@@ -32,15 +32,42 @@ _SQL = re.compile(
 )
 
 
-def _names_target(node: ast.expr) -> bool:
-    """``Service``, ``models.Service``, ``Service.__table__`` or ``table("services")``."""
+def _aliases(tree: ast.Module) -> tuple[set[str], set[str]]:
+    """The names a module uses for the two models and for the three verbs.
+
+    ``from models.service import Service as S`` makes ``S`` a model name,
+    ``from sqlalchemy import update as sa_update`` makes ``sa_update`` a verb,
+    and a plain assignment ``S = Service`` carries a model name along.
+    """
+    models, verbs = set(MODELS), set(VERBS)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if alias.name in MODELS:
+                    models.add(alias.asname or alias.name)
+                if alias.name in VERBS and (node.module or "").startswith("sqlalchemy"):
+                    verbs.add(alias.asname or alias.name)
+    changed = True
+    while changed:
+        changed = False
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign) and _names_target(node.value, models):
+                for target in node.targets:
+                    if isinstance(target, ast.Name) and target.id not in models:
+                        models.add(target.id)
+                        changed = True
+    return models, verbs
+
+
+def _names_target(node: ast.expr, models: set[str]) -> bool:
+    """A model name, ``models.Service``, ``Service.__table__`` or ``table("services")``."""
     if isinstance(node, ast.Name):
-        return node.id in MODELS
+        return node.id in models
     if isinstance(node, ast.Attribute):
-        if node.attr in MODELS:
+        if node.attr in models:
             return True
         if node.attr == "__table__":
-            return _names_target(node.value)
+            return _names_target(node.value, models)
         return False
     if isinstance(node, ast.Call) and node.args:
         first = node.args[0]
@@ -50,16 +77,16 @@ def _names_target(node: ast.expr) -> bool:
     return False
 
 
-def _chain_names_target(node: ast.expr) -> bool:
+def _chain_names_target(node: ast.expr, models: set[str]) -> bool:
     """A method chain whose root is a target table or a query over a target model."""
     while True:
         if isinstance(node, ast.Attribute):
-            if node.attr == "__table__" and _names_target(node.value):
+            if node.attr == "__table__" and _names_target(node.value, models):
                 return True
             node = node.value
         elif isinstance(node, ast.Call):
             if node.args and isinstance(node.args[0], ast.Name | ast.Attribute):
-                if _names_target(node.args[0]):
+                if _names_target(node.args[0], models):
                     return True
             node = node.func
         else:
@@ -68,18 +95,20 @@ def _chain_names_target(node: ast.expr) -> bool:
 
 def writes_in(source: str) -> list[int]:
     """Line numbers of statement-level writes to the two tables."""
+    tree = ast.parse(source)
+    models, verbs = _aliases(tree)
     found: list[int] = []
-    for node in ast.walk(ast.parse(source)):
+    for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             func = node.func
             verb = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
-            if verb not in VERBS:
+            if verb not in verbs:
                 continue
             # insert(Service) / sa.delete(ServiceProject) / update(table("services"))
-            if node.args and _names_target(node.args[0]):
+            if node.args and _names_target(node.args[0], models):
                 found.append(node.lineno)
             # Service.__table__.insert(), session.query(Service).filter(...).delete()
-            elif isinstance(func, ast.Attribute) and _chain_names_target(func.value):
+            elif isinstance(func, ast.Attribute) and _chain_names_target(func.value, models):
                 found.append(node.lineno)
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
             if _SQL.search(node.value):
@@ -111,6 +140,35 @@ session.query(Service).filter(Service.id == 1).update({"name": "y"})
 session.query(models.ServiceProject).delete()
 """
     assert writes_in(sample) == [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+
+
+def test_the_detector_resolves_aliases() -> None:
+    sample = """
+from models.service import Service as S, ServiceProject as Link
+from sqlalchemy import update as sa_update, delete as remove
+import models.service as ms
+Alias = Link
+update(S).values(name="x")
+sa_update(Service)
+remove(Link)
+insert(ms.Service)
+delete(Alias)
+S.__table__.insert()
+session.query(Alias).delete()
+"""
+    assert writes_in(sample) == [6, 7, 8, 9, 10, 11, 12]
+
+
+def test_aliases_of_other_names_are_left_alone() -> None:
+    sample = """
+from models import Project as S
+from sqlalchemy import select as update_like
+from mymodule import update as other_update
+update(S)
+update_like(Service)
+other_update(Service)
+"""
+    assert writes_in(sample) == []
 
 
 def test_the_detector_leaves_orm_writes_and_reads_alone() -> None:
