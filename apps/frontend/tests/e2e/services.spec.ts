@@ -1,9 +1,10 @@
 /**
  * The Services screens (stage 3, unit 3-10), against the docker-compose dev
- * stack. The services endpoints answer from a stub in the harness, so the
- * scenario does not depend on the server's `SERVICES_ENABLED`; sign-in,
- * groups, projects and their checks are the real stack. Selectors live in
- * `tests/_harness/ServicesHarness.ts`.
+ * stack. The first scenario runs on the real services API, so the stack needs
+ * `SERVICES_ENABLED=true` (ci.yml sets it). In the rest the services
+ * endpoints answer from a stub in the harness, so their data is fixed; sign-in,
+ * groups, projects and their checks are the real stack either way. Selectors
+ * live in `tests/_harness/ServicesHarness.ts`.
  */
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
@@ -62,6 +63,48 @@ async function expectNoAxeViolations(page: Page) {
 test.describe("@services services screen", () => {
   test.beforeEach(async ({ page }) => {
     await new AuthHarness(page).clearAuthState();
+  });
+
+  test("on the real API a Team Admin writes and a viewer only reads", async ({
+    page,
+  }) => {
+    // No skip: a stack that cannot seed or has services off must fail here.
+    const seed = seedE2eUser({
+      projectNames: ["services-real"],
+      extraMembers: 2,
+      extraTeamAdmin: true,
+      extraViewer: true,
+    });
+    const admin = seed.extra_members!.find((m) => m.role === "group_admin")!;
+    const viewer = seed.extra_members!.find((m) => m.role === "viewer")!;
+    const projectId = seed.project_ids[0];
+
+    const services = new ServicesHarness(page);
+    const auth = new AuthHarness(page);
+    await auth.gotoLogin();
+    await auth.login(admin.email, seed.password);
+    await services.openFromSidebar();
+    await services.expectEmpty();
+    const id = await services.createService({
+      name: "Web shop",
+      exposure: "internet",
+      environment: "production",
+    });
+    await services.linkProject(projectId);
+    await services.editExposure("internal");
+    await services.expectLoweredHistory();
+    await services.open();
+    await services.expectRow(id);
+
+    await auth.clearAuthState();
+    await auth.gotoLogin();
+    await auth.login(viewer.email, seed.password);
+    await services.openFromSidebar();
+    await services.expectRow(id);
+    await services.expectNoCreate();
+    await services.open(id);
+    await services.expectReadOnly();
+    await services.expectLinked(projectId);
   });
 
   test("a Team Admin creates a service, links a project and sees a lowering change", async ({

@@ -715,6 +715,15 @@ def _parse_args() -> argparse.Namespace:
             "``developer``. Used by the role-management scenarios."
         ),
     )
+    parser.add_argument(
+        "--extra-viewer",
+        action="store_true",
+        default=False,
+        help=(
+            "When combined with --extra-members, the *last* extra user is "
+            "given the ``viewer`` role. Used by the read-only scenarios."
+        ),
+    )
     # ── group-hierarchy Phase 5 PR 5-B, admin_teams_hierarchy.spec.ts ──────
     parser.add_argument(
         "--with-subgroup",
@@ -985,6 +994,7 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
     super_admin: bool = False,
     extra_members: int = 0,
     extra_team_admin: bool = False,
+    extra_viewer: bool = False,
     with_subgroup: bool = False,
     extra_root_group: bool = False,
     with_oauth_identity: str | None = None,
@@ -1172,11 +1182,12 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
             if extra_members > 0:
                 hashed = hash_password(chosen_password)
                 for i in range(extra_members):
-                    role = (
-                        "group_admin"
-                        if extra_team_admin and i == 0
-                        else "developer"
-                    )
+                    if extra_team_admin and i == 0:
+                        role = "group_admin"
+                    elif extra_viewer and i == extra_members - 1:
+                        role = "viewer"
+                    else:
+                        role = "developer"
                     extra_email = f"e2e-extra-{i}-{suffix}@example.com"
                     extra_user = User(
                         email=extra_email,
@@ -2279,6 +2290,7 @@ def main() -> int:
                 super_admin=args.super_admin,
                 extra_members=args.extra_members,
                 extra_team_admin=args.extra_team_admin,
+                extra_viewer=args.extra_viewer,
                 with_subgroup=args.with_subgroup,
                 extra_root_group=args.extra_root_group,
                 with_oauth_identity=args.with_oauth_identity,

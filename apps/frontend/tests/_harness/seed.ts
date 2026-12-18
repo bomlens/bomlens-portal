@@ -88,7 +88,7 @@ export interface SeedSummary {
   extra_members?: Array<{
     user_id: string;
     email: string;
-    role: "group_admin" | "developer";
+    role: "group_admin" | "developer" | "viewer";
   }>;
   /**
    * group-hierarchy Phase 5 PR 5-B. Populated when ``SeedOptions.withSubgroup``
@@ -269,6 +269,8 @@ export interface SeedOptions {
    * extra user is given ``team_admin`` role instead of ``developer``.
    */
   extraTeamAdmin?: boolean;
+  /** The *last* extra user is given the ``viewer`` role. */
+  extraViewer?: boolean;
   /**
    * group-hierarchy Phase 5 PR 5-B. Seed one child group directly under
    * the primary group (``parent_group_id = team_id``) so a spec has a real
@@ -441,6 +443,9 @@ export function seedE2eUser(opts: SeedOptions): SeedSummary {
   }
   if (opts.extraTeamAdmin) {
     scriptArgs.push("--extra-team-admin");
+  }
+  if (opts.extraViewer) {
+    scriptArgs.push("--extra-viewer");
   }
   if (opts.withSubgroup) {
     scriptArgs.push("--with-subgroup");

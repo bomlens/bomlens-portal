@@ -1726,6 +1726,8 @@ jobs:
       # own compose stack only; ui-gates.yml is a separate workflow and
       # never sees this var, so its baselines stay unaffected.
       INTAKE_REQUESTS_ENABLED: "true"
+      # services.spec.ts drives one scenario against the real services API.
+      SERVICES_ENABLED: "true"
     steps:
       - uses: actions/checkout@v4
 
