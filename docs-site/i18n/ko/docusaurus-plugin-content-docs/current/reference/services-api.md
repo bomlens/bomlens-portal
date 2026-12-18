@@ -30,6 +30,9 @@ sidebar_label: 서비스 API
 
 결과 우선순위 모델은 노출과 환경을 읽습니다. `unknown`은 외부에 노출된 운영 서비스와
 같이 취급하므로, 값을 모르는 채로 두어도 우선순위가 내려가지 않습니다.
+결과 목록은 프로젝트가 속한 서비스 가운데 내가 볼 수 있는 서비스마다, 목록을 읽을 때
+이 두 값으로 계산한 결과의 등급을 보여 줍니다(`service_priorities`.
+[우선순위 정렬](./security-findings-api.md#priority) 참고).
 
 ```
 GET    /v1/services

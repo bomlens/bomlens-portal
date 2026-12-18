@@ -88,12 +88,15 @@ cursor of the next page.
 | `excepted` | `true`, `false` | `true`: findings an approved exception covers |
 | `sla` | `overdue`, `due_soon`, `paused`, `none` | Findings by remediation deadline, described in [Remediation SLA](#sla) |
 | `due_within_days` | 1 to 365, default 7 | The window of `sla=due_soon` |
-| `sort` | `severity` (default), `last_seen`, `first_seen` | The order, described below |
+| `priority_tier` | `urgent`, `high`, `medium`, `low` | Findings whose stored priority tier is one of these, described in [Ordering by priority](#priority). At most 4 values |
+| `priority_reason` | A [reason code](../user-guide/devsecops-findings.md#priority-rules), such as `kev` or `secret` | Findings whose stored reason codes include any of these. At most 15 values |
+| `sort` | `severity` (default), `last_seen`, `first_seen`, `priority` | The order, described below |
 | `limit` | 1 to 100, default 50 | Findings per page |
 | `cursor` | The `next_cursor` of the previous page | The next page |
 
 Parameters marked repeatable in the API schema (`check_type`, `status`,
-`severity`, `source`, `fingerprint_basis`, `hold_reason`) take several values, for
+`severity`, `source`, `fingerprint_basis`, `hold_reason`, `priority_tier`,
+`priority_reason`) take several values, for
 example `?status=new&status=analyzing`. A finding has to match every parameter
 you give.
 
@@ -118,6 +121,54 @@ findings then are recorded as part of the restore.
 A finding's `status` is null when it is outside the workflow: no baseline run
 has seen it (`pr_only` is `true`), it is an SCA or container upload of the
 secondary source, or the first state calculation of its check has not run yet.
+
+### Ordering by priority {#priority}
+
+`sort=priority`, `priority_tier`, `priority_reason` and the priority fields
+of a finding exist only while `PRIORITY_STORAGE_ENABLED` is on (off by
+default; see [Environment variables](./env-variables.md)). While it is off,
+`sort=priority` gets the same 422 as any value outside the list, the two
+filters are ignored as any unknown parameter is, and no finding carries the
+fields below, in the list, the detail or the answer of a change.
+
+`sort=priority` lists the most urgent findings first, by the stored
+priority ([how it is computed](../user-guide/devsecops-findings.md#priority)):
+the tier, then the order inside the tier, then the first sighting
+(`first_seen_at`, oldest first), then the finding id. A finding the portal
+has not computed yet (for example one that arrived after the last
+computation) comes after every finding that has a value, ordered by first
+sighting and id, and moves up once it is computed. The status filter decides
+which findings are listed, as for the other orders: closed findings have a
+priority too.
+
+The pages of this order have no gaps or repeats while no computation runs.
+A computation between two pages (an upload, a scan, a verdict, an EPSS or
+KEV refresh, the daily pass) can move a finding across the page boundary,
+so it can show up on both pages or on neither; start again from the first
+page when the list has to be complete. The cursor stays usable either way.
+It belongs to one project: a cursor of another project's list, like one of
+another sort, gets 422.
+
+Each finding then carries:
+
+| Field | Meaning |
+|---|---|
+| `priority_tier` | The stored tier, computed without a service. Null until the portal first computes it |
+| `priority_reasons` | Its reason codes, in rule order |
+| `priority_model` | The model that computed it, such as `p1` |
+| `priority_computed_at` | When the stored value last changed. A computation that finds the same value does not move it |
+| `service_priorities` | For each service the project belongs to and you can see, by service name: `service_id`, `service_name`, the service's `exposure` and `environment`, and the `priority_tier` and `priority_reasons` for that service. Empty when there is none; null while the finding has no stored value of the current model |
+
+A finding's stored tier treats exposure and environment as unknown, which
+raises it. A service's tier is computed from the stored reason codes and
+what the service declares, each time the list is read, so changing a
+service's exposure shows on the next read. A service you cannot see is not
+named, and neither is one whose link no longer counts (the project moved out
+of the service's owner group or organization, or is archived). The list
+reads the services with two more statements, however long the page is.
+
+The tier is for people deciding what to fix first. It is not a build gate
+condition, and the gates do not read it.
 
 ### Remediation SLA {#sla}
 
@@ -220,7 +271,8 @@ See [Baseline upload keys](../admin-guide/security-check-uploads.md#baseline-key
 
 ## One finding {#detail}
 
-`GET /v1/projects/{project_id}/findings/{finding_id}` returns the finding with:
+`GET /v1/projects/{project_id}/findings/{finding_id}` returns the finding,
+with the [priority fields](#priority) of the list while they are on, and:
 
 - `occurrences`: the runs that reported it, newest first, at most 50.
   `occurrence_total` counts all of them. Runs that retention removed are not

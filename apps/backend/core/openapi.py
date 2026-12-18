@@ -57,9 +57,12 @@ from fastapi.openapi.utils import get_openapi
 from core.config import (
     change_requests_enabled,
     check_policies_write_enabled,
+    priority_storage_enabled,
     services_enabled,
 )
 from core.errors import PROBLEM_CONTENT_TYPE
+from schemas.security_finding_read import PRIORITY_ITEM_FIELDS, SORT_DESCRIPTION_PRIORITY
+from schemas.vulnerability_detail import VULNERABILITY_PRIORITY_FIELDS
 
 PROBLEM_SCHEMA_NAME = "ProblemDetail"
 
@@ -225,12 +228,71 @@ SWITCHED_FIELDS: tuple[tuple[str, str, Any, tuple[str, ...]], ...] = (
         change_requests_enabled,
         ("ChangeRequestOut",),
     ),
+    # Stored finding priorities (unit 3-07): the findings list and detail
+    # (the detail is a subclass, so its component repeats the fields) and the
+    # Vulnerabilities tab's rows. The models leave the same fields out of the
+    # response (``schemas.security_finding_read.SecurityFindingItem``,
+    # ``schemas.vulnerability_detail.VulnerabilityListItem``).
+    *(
+        (model, field, priority_storage_enabled, ("ServicePriority",))
+        for model in ("SecurityFindingItem", "SecurityFindingDetail")
+        for field in PRIORITY_ITEM_FIELDS
+    ),
+    *(
+        ("VulnerabilityListItem", field, priority_storage_enabled, ())
+        for field in VULNERABILITY_PRIORITY_FIELDS
+    ),
 )
+
+_FINDINGS_LIST = ("/v1/projects/{project_id}/findings", "get")
+
+#: Query parameters that exist only while a switch is on: ``(path, method,
+#: parameter, switch)``. With the switch off the route ignores them as it
+#: ignores any unknown parameter, so the document leaves them out.
+SWITCHED_PARAMETERS: tuple[tuple[str, str, str, Any], ...] = (
+    (*_FINDINGS_LIST, "priority_tier", priority_storage_enabled),
+    (*_FINDINGS_LIST, "priority_reason", priority_storage_enabled),
+)
+
+#: One value of a closed query parameter that exists only while a switch is
+#: on: ``(path, method, parameter, value, description suffix, switch)``. With
+#: the switch off the route refuses the value as it refuses an unknown one, so
+#: the document drops it from the enum and the suffix from the description.
+SWITCHED_QUERY_VALUES: tuple[tuple[str, str, str, str, str, Any], ...] = (
+    (*_FINDINGS_LIST, "sort", "priority", SORT_DESCRIPTION_PRIORITY, priority_storage_enabled),
+)
+
+
+def _hide_switched_off_parameters(schema: dict[str, Any]) -> None:
+    """Drop each :data:`SWITCHED_PARAMETERS` parameter and each
+    :data:`SWITCHED_QUERY_VALUES` value whose switch is off."""
+    paths = schema.get("paths", {})
+    for path, method, name, enabled in SWITCHED_PARAMETERS:
+        operation = paths.get(path, {}).get(method)
+        if enabled() or operation is None:
+            continue
+        operation["parameters"] = [
+            p for p in operation.get("parameters", []) if p.get("name") != name
+        ]
+    for path, method, name, value, suffix, enabled in SWITCHED_QUERY_VALUES:
+        operation = paths.get(path, {}).get(method)
+        if enabled() or operation is None:
+            continue
+        for parameter in operation.get("parameters", []):
+            if parameter.get("name") != name:
+                continue
+            for holder in (parameter, parameter.get("schema", {})):
+                if isinstance(holder.get("description"), str):
+                    holder["description"] = holder["description"].replace(suffix, "")
+            enum = parameter.get("schema", {}).get("enum")
+            if isinstance(enum, list):
+                parameter["schema"]["enum"] = [v for v in enum if v != value]
 
 
 def hide_switched_off_fields(schema: dict[str, Any]) -> dict[str, Any]:
     """Drop each :data:`SWITCHED_FIELDS` field whose switch is off, and the
     components it alone referenced."""
+    _hide_switched_off_parameters(schema)
     components = schema.get("components", {}).get("schemas", {})
     for model, field, enabled, only_for in SWITCHED_FIELDS:
         if enabled():
@@ -255,9 +317,15 @@ def install_openapi(app: FastAPI) -> None:
         # fields are in the document (``SERVICES_ENABLED``, see
         # ``api.v1.services``; ``CHANGE_REQUESTS_ENABLED``, see
         # ``api.v1.change_requests`` and :data:`SWITCHED_FIELDS`;
-        # ``CHECK_POLICIES_WRITE_ENABLED``, see ``api.v1.check_policies``), so
-        # a document built under one value is not served under the other.
-        key = (services_enabled(), change_requests_enabled(), check_policies_write_enabled())
+        # ``CHECK_POLICIES_WRITE_ENABLED``, see ``api.v1.check_policies``;
+        # ``PRIORITY_STORAGE_ENABLED``, see :data:`SWITCHED_PARAMETERS`), so a
+        # document built under one value is not served under the other.
+        key = (
+            services_enabled(),
+            change_requests_enabled(),
+            check_policies_write_enabled(),
+            priority_storage_enabled(),
+        )
         if app.openapi_schema and getattr(app.state, "openapi_schema_key", None) == key:
             return app.openapi_schema
         schema = get_openapi(

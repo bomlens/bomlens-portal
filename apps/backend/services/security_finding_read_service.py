@@ -54,12 +54,14 @@ from sqlalchemy import (
     select,
     true,
     tuple_,
+    union_all,
     values,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
+from core.config import priority_storage_enabled, services_enabled
 from core.security import CurrentUser
 from models import (
     ComponentVersion,
@@ -90,6 +92,7 @@ from schemas.security_finding_read import (
     SecurityFindingItem,
     SecurityFindingPage,
 )
+from services import finding_priority_read as priority_read
 from services import security_finding_sla as sla_service
 from services.due_date import DUE_SOURCE_MANUAL, DUE_SOURCE_SLA, security_finding_overdue
 from services.finding_exception_rules import effective_status
@@ -107,6 +110,7 @@ from services.security_check_project_errors import (
     InvalidRef,
     RunNotInProject,
 )
+from services.service_catalog import visible_services_of_project
 
 SECRET_CHECK_TYPE = "secret_detection"  # noqa: S105 - a gate name
 #: Occurrences shown in a finding's detail; the total is always given.
@@ -305,7 +309,9 @@ def manual_due_on(row: SecurityFinding) -> date | None:
     return row.committed_due_on
 
 
-def _item_fields(row: SecurityFinding, extras: _Extras) -> dict[str, Any]:
+def _item_fields(
+    row: SecurityFinding, extras: _Extras, services: Sequence[Any] = ()
+) -> dict[str, Any]:
     secret = is_secret(row)
     excepted = _in_force(row, extras)
     return {
@@ -373,6 +379,9 @@ def _item_fields(row: SecurityFinding, extras: _Extras) -> dict[str, Any]:
         "due_source": due_source(row),
         "manual_due_on": manual_due_on(row),
         "source_switched_at": row.source_switched_at,
+        # Left out of the answer while PRIORITY_STORAGE_ENABLED is off
+        # (``SecurityFindingItem``); *services* is then empty.
+        **priority_read.item_fields(row, services),
     }
 
 
@@ -467,6 +476,11 @@ class FindingFilters:
     due_within_days: int = sla_service.DUE_SOON_DAYS_DEFAULT
     #: Reported by any of these sources (``sarif``, ``portal``; unit 2b-16).
     sources: Sequence[str] = ()
+    #: Stored priority tier is one of these (unit 3-07). Applied only while
+    #: ``PRIORITY_STORAGE_ENABLED`` is on; the route passes nothing otherwise.
+    priority_tiers: Sequence[str] = ()
+    #: Stored reason codes hold any of these (unit 3-07), same switch.
+    priority_reasons: Sequence[str] = ()
 
 
 def _excepted_now() -> ColumnElement[bool]:
@@ -563,6 +577,8 @@ def _conditions(
                 filters.sla, datetime.now(tz=UTC).date(), filters.due_within_days
             )
         )
+    if priority_storage_enabled():
+        where += priority_read.filter_conditions(filters.priority_tiers, filters.priority_reasons)
     return where
 
 
@@ -592,6 +608,60 @@ async def _baseline_key_missing(session: AsyncSession, project_id: uuid.UUID) ->
     return [c for c in CHECK_TYPE_VALUES if c in found]
 
 
+async def _services_for_priority(
+    session: AsyncSession, actor: CurrentUser, project_id: uuid.UUID
+) -> list[Any]:
+    """The services a finding's tier is shown for (unit 3-07): those of the
+    project the caller can see. None while either switch is off, and then no
+    statement runs, so the reads keep the statement count they had."""
+    if not (priority_storage_enabled() and services_enabled()):
+        return []
+    return await visible_services_of_project(session, actor, project_id)
+
+
+async def _priority_rows(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    query: Any,
+    where: list[ColumnElement[bool]],
+    limit: int,
+    cursor: str | None,
+) -> list[Any]:
+    """One page plus one row in priority order (:mod:`services.finding_priority_read`).
+
+    One statement. The inner union has a branch for the findings with a
+    stored key, ordered by ``(priority_key, first_seen_at, id)`` so it can
+    walk ``ix_security_findings_open_priority``, and one for those without a
+    key, ordered by ``(first_seen_at, id)``; each stops at ``limit + 1``.
+    The outer select puts the keyed ones first and cuts the page.
+    """
+    bound = priority_read.decode_cursor(project_id, cursor) if cursor is not None else None
+    keyed, unkeyed = priority_read.keyset_conditions(bound)
+    first = (
+        select(F.id, F.priority_key, F.first_seen_at)
+        .where(*where, keyed)
+        .order_by(F.priority_key, F.first_seen_at, F.id)
+        .limit(limit + 1)
+    )
+    rest = (
+        select(F.id, F.priority_key, F.first_seen_at)
+        .where(*where, unkeyed)
+        .order_by(F.first_seen_at, F.id)
+        .limit(limit + 1)
+    )
+    page_ids = union_all(first, rest).subquery("priority_page")
+    statement = (
+        query.join(page_ids, page_ids.c.id == F.id)
+        .order_by(
+            page_ids.c.priority_key.asc().nulls_last(),
+            page_ids.c.first_seen_at,
+            page_ids.c.id,
+        )
+        .limit(limit + 1)
+    )
+    return list((await session.execute(statement)).all())
+
+
 async def list_findings(
     session: AsyncSession,
     actor: CurrentUser,
@@ -604,22 +674,30 @@ async def list_findings(
 ) -> SecurityFindingPage:
     sources = await gate_sources(session, project_id)
     where = _conditions(project_id, actor, filters)
-    keys = _sort_keys(sort)
-    if cursor is not None:
-        bound = decode_cursor(sort, cursor)
-        where.append(tuple_(*keys) < tuple_(*bound))
     query, _ = _finding_select(project_id)
-    rows = list(
-        (
-            await session.execute(
-                query.where(*where).order_by(*(k.desc() for k in keys)).limit(limit + 1)
-            )
-        ).all()
-    )
-    page = rows[:limit]
-    next_cursor = encode_cursor(sort, page[-1][0]) if len(rows) > limit else None
+    if sort == priority_read.SORT_PRIORITY:
+        rows = await _priority_rows(session, project_id, query, where, limit, cursor)
+        page = rows[:limit]
+        next_cursor = (
+            priority_read.encode_cursor(project_id, page[-1][0]) if len(rows) > limit else None
+        )
+    else:
+        keys = _sort_keys(sort)
+        if cursor is not None:
+            bound = decode_cursor(sort, cursor)
+            where.append(tuple_(*keys) < tuple_(*bound))
+        rows = list(
+            (
+                await session.execute(
+                    query.where(*where).order_by(*(k.desc() for k in keys)).limit(limit + 1)
+                )
+            ).all()
+        )
+        page = rows[:limit]
+        next_cursor = encode_cursor(sort, page[-1][0]) if len(rows) > limit else None
+    services = await _services_for_priority(session, actor, project_id)
     return SecurityFindingPage(
-        items=[SecurityFindingItem(**_item_fields(r[0], _extras(r))) for r in page],
+        items=[SecurityFindingItem(**_item_fields(r[0], _extras(r), services)) for r in page],
         next_cursor=next_cursor,
         baseline_key_missing_check_types=await _baseline_key_missing(session, project_id),
         baseline_sources=[
@@ -779,8 +857,14 @@ async def _observations_of(
 
 
 async def finding_detail(
-    session: AsyncSession, project_id: uuid.UUID, finding_id: uuid.UUID
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    finding_id: uuid.UUID,
+    actor: CurrentUser | None = None,
 ) -> SecurityFindingDetail:
+    """One finding. With *actor* (the read route and the writes that answer
+    with the detail) its tier for each service the caller can see comes with
+    it; without one the list of service tiers is empty."""
     query, _ = _finding_select(project_id)
     found = (
         await session.execute(
@@ -807,8 +891,9 @@ async def finding_detail(
         else ([], 0)
     )
     gate = sources.get(row.check_type)
+    services = await _services_for_priority(session, actor, project_id) if actor is not None else []
     return SecurityFindingDetail(
-        **_item_fields(row, _extras(found)),
+        **_item_fields(row, _extras(found), services),
         gate_baseline_source=gate.baseline_source if gate is not None else None,
         first_seen_run_id=row.first_seen_run_id,
         last_seen_run_id=row.last_seen_run_id,

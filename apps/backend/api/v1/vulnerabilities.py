@@ -30,7 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.v1._csv_export_response import csv_stream_response
 from api.v1._snapshot_anchor import snapshot_anchor
-from core.config import csv_export_rate_limit
+from core.config import csv_export_rate_limit, priority_storage_enabled
 from core.db import get_db
 from core.errors import problem_response
 from core.ratelimit import (
@@ -308,6 +308,8 @@ async def list_project_vulnerabilities_endpoint(
             sort=sort,
             order=order,
             snapshot_scan_id=scan_id,
+            # D3-5: the stored priority rides along; the order does not change.
+            with_priority=priority_storage_enabled(),
         )
     except SnapshotScanNotFound:
         return _problem_for_snapshot_not_found(request)

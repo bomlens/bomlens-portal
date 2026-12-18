@@ -472,6 +472,8 @@
     "include_secondary",
     "limit",
     "pr_only",
+    "priority_reason",
+    "priority_tier",
     "project_id",
     "ref",
     "severity",

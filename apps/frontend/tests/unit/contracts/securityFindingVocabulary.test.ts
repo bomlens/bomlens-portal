@@ -20,6 +20,7 @@ import {
   DUE_SOURCES,
   FINDING_SEVERITIES,
   FINDING_SORTS,
+  FINDING_SORT_VALUES,
   FINGERPRINT_BASES,
   GATE_FORBIDDEN_TARGETS,
   HOLD_REASONS,
@@ -98,7 +99,7 @@ describe("security finding vocabulary", () => {
     expect(sorted(FINDING_SEVERITIES)).toEqual(literal("Severity"));
     expect(sorted(FINGERPRINT_BASES)).toEqual(literal("FingerprintBasis"));
     expect(sorted(HOLD_REASONS)).toEqual(literal("HoldReason"));
-    expect(sorted(FINDING_SORTS)).toEqual(literal("FindingSort"));
+    expect(sorted(FINDING_SORT_VALUES)).toEqual(literal("FindingSort"));
     expect(sorted(STATUS_FILTER_VALUES)).toEqual(literal("FindingStatusFilter"));
     expect(sorted(OBSERVED_BY_VALUES)).toEqual(literal("ObservedBy"));
     expect(sorted(DUE_SOURCES)).toEqual(literal("DueSource"));

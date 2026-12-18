@@ -419,9 +419,11 @@ so they add no unknown code there. Reachability analysis covers Go projects
 only, so most findings carry `reachability_unknown`.
 
 A finding's own tier is computed without a service, so it always has the
-`context` raise. Services, where a person declares exposure and environment,
-also arrive in a later release; a service then shows its findings with the
-tier computed from what it declares.
+`context` raise. For each [service](../reference/services-api.md) the project belongs to,
+the tier is computed again from the stored reason codes and what the
+service declares, when the findings are read, and only for the services you
+can see. The [Security findings API](../reference/security-findings-api.md#priority)
+returns both.
 
 ### Order inside a tier {#priority-order}
 
@@ -468,6 +470,11 @@ significant:
 
 Findings with the same number are ordered by first seen, then by id.
 
+The findings list sorts and filters by this value (`sort=priority`,
+`priority_tier`, `priority_reason`; see
+[Ordering by priority](../reference/security-findings-api.md#priority)).
 A list ordered by priority pages without gaps or repeats only while no
 computation runs. If one runs between two pages, a finding whose tier moved
-can show up on both pages or on neither.
+can show up on both pages or on neither. The Vulnerabilities tab's
+**Priority** sort keeps its own order (KEV, severity, EPSS); its rows carry
+the stored tier beside it.

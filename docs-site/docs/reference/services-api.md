@@ -33,6 +33,10 @@ somebody sets it:
 The finding priority model reads exposure and environment. An `unknown` value
 counts like an exposed production service, so leaving a value unknown never
 lowers a priority.
+The findings list shows each finding's tier for every service of its project
+you can see, computed from these two values when the list is read
+(`service_priorities`, see
+[Ordering by priority](./security-findings-api.md#priority)).
 
 ```
 GET    /v1/services

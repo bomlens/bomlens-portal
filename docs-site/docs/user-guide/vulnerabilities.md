@@ -410,6 +410,8 @@ As everywhere in the portal, color is never the only signal — the state is car
 
 The top of the table is therefore always the confirmed-exploited, most severe, most-likely-attacked slice of the backlog. Pick any other option in the sort control to override it — the single-key sorts (severity, EPSS, discovered) are unchanged.
 
+With `PRIORITY_STORAGE_ENABLED` on, each row of the API answer also carries the stored [priority tier](./devsecops-findings.md#priority) of its finding: `priority_tier`, `priority_reasons`, `priority_model` and `priority_computed_at`, null until the portal first computes it. The tier does not change this sort's order.
+
 ### Where the data comes from
 
 A daily Celery beat task (`trustedoss.kev_catalog_refresh`) downloads the CISA KEV feed and syncs it into the portal's vulnerability catalog. Delisting is synced too: a CVE CISA removes from the catalog loses its badge on the same run. No re-scan is needed — the listing is stored on the CVE itself, so existing findings reflect it immediately.
