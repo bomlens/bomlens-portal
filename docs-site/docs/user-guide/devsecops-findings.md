@@ -354,3 +354,80 @@ Admin of the group other than the requester approves or rejects each one with
 an optional note; rejecting an exception needs the reason. A row says when
 the requester named you to decide.
 
+
+## Priority {#priority}
+
+:::note Shown in a later release
+This release does not show a priority anywhere yet. The model is described
+here ahead of the screens that use it, so the rules are known before the
+findings list starts ordering by them. A priority is never a build gate
+condition: the gate keeps its own conditions, and a change of priority does
+not change a gate result.
+:::
+
+The priority answers "what should be fixed first". Each finding gets one of
+four tiers, `urgent`, `high`, `medium` and `low`, and a list of reason codes
+that say which inputs moved it. The model is versioned; this page describes
+model `p1`.
+
+### Base tier {#priority-base}
+
+A finding starts from a tier set by its severity:
+
+| Severity | Base tier |
+|---|---|
+| `critical` | `high` |
+| `high` | `medium` |
+| `unknown` | `medium` |
+| `medium` | `low` |
+| `low` | `low` |
+| `info` | `low` |
+
+A severity nobody could normalise is not treated as the lowest one.
+
+### Rules and reason codes {#priority-rules}
+
+| Reason code | When | Effect |
+|---|---|---|
+| `kev` | The vulnerability is in the CISA Known Exploited Vulnerabilities (KEV) catalog | At least `urgent` |
+| `secret` | The finding is a leaked secret, which every finding of the secret detection check is | At least `high` |
+| `epss_high` | The EPSS percentile is `0.95` or higher | `+1`, group `exploitability` |
+| `reachable` | Reachability analysis found a call path to the vulnerable code | `+1`, group `exploitability` |
+| `internet_exposed` | The service is declared internet-facing | `+1`, group `context` |
+| `exposure_unknown` | No service declares the exposure | `+1`, group `context` |
+| `production` | The service is declared production | `+1`, group `context` |
+| `environment_unknown` | No service declares the environment | `+1`, group `context` |
+| `unreachable` | Reachability analysis proved there is no call path | `-1` |
+| `severity_unknown` | The severity is `unknown` | None, the base tier already places it |
+| `kev_unknown` | An SCA or container finding whose KEV status is not known | None |
+| `epss_unknown` | An SCA or container finding with no EPSS record | None |
+| `reachability_unknown` | An SCA or container finding that reachability analysis did not cover | None |
+| `fix_available` | A fixed version is known | None |
+| `fix_unknown` | An SCA or container finding for which nobody knows whether a fix exists | None |
+
+The effects apply in this order: the base tier, then one tier up for each
+group with a rule that holds (a group counts once, however many of its rules
+hold), then one tier down for `unreachable`, then the floors of `kev` and
+`secret`. A floor wins over `unreachable`, so a KEV finding stays `urgent`.
+No tier goes above `urgent` or below `low`.
+
+An input that nobody knows never lowers the tier. An unknown exposure or
+environment raises the tier like an internet-facing production service
+would, and gets its own reason code. On the SAST, IaC, DAST and secret
+detection checks, KEV, EPSS, reachability and a fixed version do not apply,
+so they add no unknown code there. Reachability analysis covers Go projects
+only, so most findings carry `reachability_unknown`.
+
+A finding's own tier is computed without a service, so it always has the
+`context` raise. Services, where a person declares exposure and environment,
+also arrive in a later release; a service then shows its findings with the
+tier computed from what it declares.
+
+### Order inside a tier {#priority-order}
+
+Inside one tier, KEV findings come first. Then severity, in the order of the
+base tier table above. Then EPSS: findings at or above the percentile
+threshold, then the findings with no EPSS as a group of their own, then the
+findings below the threshold, each group by EPSS score, highest first. A
+finding with no EPSS is not put at the bottom, because a missing score is not
+a low one.
