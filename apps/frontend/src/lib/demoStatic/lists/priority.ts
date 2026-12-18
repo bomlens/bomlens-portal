@@ -90,7 +90,17 @@ export function withPriority(row: Row): Row {
   };
 }
 
-/** The server's `sort=priority` order: tier, KEV, severity, then oldest. */
+/** `_epss_group`: at or above the threshold, no record, below it. */
+function epssGroup(row: Row): number {
+  if (typeof row.epss_percentile !== "number") return 1;
+  return row.epss_percentile >= EPSS_THRESHOLD ? 0 : 2;
+}
+
+/**
+ * The server's `sort=priority` order, the fields of `priority_key` and its
+ * tie-breaks: tier, KEV, severity, EPSS group, EPSS score (highest first),
+ * then oldest and id. The raise groups act through the tier.
+ */
 export function priorityKeys(): SortKey[] {
   return [
     {
@@ -103,6 +113,12 @@ export function priorityKeys(): SortKey[] {
       value: (r) => SEVERITY_ORDER.indexOf(String(r.severity)),
       compare: byNumber,
       desc: false,
+    },
+    { value: epssGroup, compare: byNumber, desc: false },
+    {
+      value: (r) => (typeof r.epss_score === "number" ? r.epss_score : 0),
+      compare: byNumber,
+      desc: true,
     },
     { value: (r) => r.first_seen_at, compare: byInstant, desc: false },
     { value: (r) => r.id, compare: byText, desc: false },

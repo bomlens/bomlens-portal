@@ -71,8 +71,10 @@ export type FindingSort = (typeof FINDING_SORTS)[number];
 
 /**
  * What the view filters on when the reader sorts by priority and has chosen no
- * status: the findings that still need work, which is also what the priority
- * index holds.
+ * status: the backend's `AUTO_RESOLVABLE_STATUSES`, the findings that still
+ * need work. The partial index of the priority order covers them (and
+ * unresolved suppressed ones), so this filter can walk it. A contract test
+ * holds the two lists together.
  */
 export const PRIORITY_SORT_STATUSES = [
   "new",

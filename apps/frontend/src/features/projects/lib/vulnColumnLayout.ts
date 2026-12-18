@@ -77,3 +77,12 @@ export function vulnTrackMinWidth(visibleColumns: ReadonlySet<string>): number {
   const cells = ids.reduce((sum, id) => sum + VULN_COLUMN_WIDTH_PX[id], 0);
   return TRACK_PADDING_PX + cells + COLUMN_GAP_PX * (ids.length - 1);
 }
+
+/** Cells in one row: the checkbox and every column that is showing. */
+export function renderedColumnCount(
+  visibleColumns: ReadonlySet<string>,
+): number {
+  return Object.keys(VULN_COLUMN_WIDTH_PX).filter(
+    (id) => id === "select" || visibleColumns.has(id),
+  ).length;
+}

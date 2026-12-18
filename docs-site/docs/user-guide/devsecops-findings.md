@@ -388,8 +388,10 @@ The project's Vulnerabilities tab has the same column and row explanation. Its
 **Priority** sort keeps [its own order](./vulnerabilities.md#priority-sort), and
 it has no tier or reason filter. While priority is on, the CVSS, EPSS and
 reachability columns start hidden there so the column fits; turn them on from
-**View**, **Columns**. If you have already chosen your columns, turn **Priority**
-on in the same place.
+**View**, **Columns**. If you chose your columns before, your choice is kept and
+**Priority** stays hidden: open **View**, then **Columns**, and turn on
+**Priority**. The findings list shows a finding once even when a new computation
+moved it between two loaded pages.
 
 ### Base tier {#priority-base}
 

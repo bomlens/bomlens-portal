@@ -85,6 +85,7 @@ import { differingVerdict } from "@/features/projects/lib/verdictView";
 import {
   VULN_DEFAULT_HIDDEN_COLUMNS,
   VULN_PRIORITY_HIDDEN_COLUMNS,
+  renderedColumnCount,
   vulnTrackMinWidth,
 } from "@/features/projects/lib/vulnColumnLayout";
 import {
@@ -950,9 +951,16 @@ export function VulnerabilitiesTab({
         visibleColumns={chosenColumns}
         onVisibleColumnsChange={(next) => {
           notePicked(chosenColumns, next);
-          saveVisibility(VULN_COLUMNS_STORAGE_KEY, next);
+          const saved = new Set(next);
+          // While the switch is off the menu has no Priority entry, so it is
+          // not stored as chosen: it would later push a table the reader had
+          // sized without it past the pane. A choice made while on is kept.
+          if (!priorityOn && !(hasStoredColumns && storedColumns.has("priority"))) {
+            saved.delete("priority");
+          }
+          saveVisibility(VULN_COLUMNS_STORAGE_KEY, saved);
           setHasStoredColumns(true);
-          setChosenColumns(next);
+          setChosenColumns(saved);
         }}
         segment={segment}
         onSegmentChange={setSegment}
@@ -1894,12 +1902,15 @@ function VulnerabilityRow({
     {visibleColumns.has("priority") &&
     explained &&
     vulnerability.priority_tier ? (
+      // A continuation of the row above, so it carries that row's index; the
+      // count stays the size of the result set.
       <div
         role="row"
+        aria-rowindex={rowIndex + 2}
         className="border-b border-border/60 bg-muted/20"
         data-testid="priority-row-expansion"
       >
-        <div role="cell" aria-colspan={visibleColumns.size + 1}>
+        <div role="cell" aria-colspan={renderedColumnCount(visibleColumns)}>
           {/* Stays in view while the table scrolls sideways. */}
           <PriorityDetails
             id={detailsId}

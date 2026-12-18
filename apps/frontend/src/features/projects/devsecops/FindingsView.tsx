@@ -207,6 +207,22 @@ export function FindingsView({
     setSelected(new Map());
   }
 
+  // The switch can turn off under a view that sorts or filters by priority
+  // (`/v1/about` is read again). Adjusted while rendering, so no request goes
+  // out with parameters the server no longer takes.
+  if (
+    !priorityOn &&
+    (filters.sort === "priority" ||
+      filters.priority_tier.length > 0 ||
+      filters.priority_reason.length > 0)
+  ) {
+    update({
+      ...(filters.sort === "priority" ? { sort: "severity" as const } : {}),
+      priority_tier: [],
+      priority_reason: [],
+    });
+  }
+
   const firstPage = findings.data?.pages[0];
 
   if (availability === "pending") {
@@ -793,10 +809,18 @@ function FindingsTable({
   onOpen: (id: string) => void;
 }) {
   const { t } = useTranslation(["devsecops", "priority"]);
-  const items = useMemo(
-    () => query.data?.pages.flatMap((page) => page.items) ?? [],
-    [query.data],
-  );
+  // A priority recomputed between two page loads can move a finding across the
+  // cursor, so a later page may repeat it. The first copy is kept.
+  const items = useMemo(() => {
+    const seen = new Set<string>();
+    return (query.data?.pages.flatMap((page) => page.items) ?? []).filter(
+      (item) => {
+        if (seen.has(item.id)) return false;
+        seen.add(item.id);
+        return true;
+      },
+    );
+  }, [query.data]);
   const choosable = items.filter(selectable);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(
     () => new Set(),

@@ -14,6 +14,7 @@ import {
   PRIORITY_REASON_CODES,
   PRIORITY_TIERS,
 } from "@/features/priority/priorityVocabulary";
+import { PRIORITY_SORT_STATUSES } from "@/features/projects/devsecops/findingsVocabulary";
 import en from "@/locales/en/priority.json";
 import ko from "@/locales/ko/priority.json";
 
@@ -38,7 +39,57 @@ function ruleCodes(): string[] {
   return [...match![1].matchAll(/^\s*\("([a-z_]+)",/gm)].map((m) => m[1]);
 }
 
+const INDEX_MODEL = readFileSync(
+  resolve(__dirname, "../../../../backend/models/security_check.py"),
+  "utf-8",
+);
+
+/** `code` to raise group, or null for a rule that raises nothing. */
+function raiseGroups(): Map<string, string | null> {
+  const match = /^PRIORITY_RULES[^=]*=\s*\(\n([\s\S]*?)\n\)/m.exec(VOCAB);
+  expect(match, "PRIORITY_RULES not found").not.toBeNull();
+  return new Map(
+    [...match![1].matchAll(/^\s*\("([a-z_]+)",\s*"([a-z]+)",\s*(?:"([a-z_]+)"|None)\)/gm)].map(
+      (m) => [m[1], m[2] === "raise" ? m[3] : null],
+    ),
+  );
+}
+
+/** The sentence every text of a raise group ends with. */
+const GROUP_SENTENCE = {
+  en: {
+    exploitability: "Exploitability evidence: these reasons together raise the tier one step at most.",
+    context: "Service context: these reasons together raise the tier one step at most.",
+  },
+  ko: {
+    exploitability: "악용 가능성 근거입니다. 이 근거가 여러 개여도 모두 합쳐 한 단계만 올립니다.",
+    context: "서비스 환경 근거입니다. 이 근거가 여러 개여도 모두 합쳐 한 단계만 올립니다.",
+  },
+} as const;
+
 describe("priority vocabulary", () => {
+  it("applies the backend's open statuses when sorting, which the index covers", () => {
+    expect([...PRIORITY_SORT_STATUSES]).toEqual(tuple("AUTO_RESOLVABLE_STATUSES"));
+    const at = INDEX_MODEL.indexOf('"ix_security_findings_open_priority"');
+    expect(at).toBeGreaterThan(-1);
+    expect(INDEX_MODEL.slice(at, at + 500)).toContain("_in('status', AUTO_RESOLVABLE_STATUSES)");
+  });
+
+  it.each([
+    ["en", en],
+    ["ko", ko],
+  ] as const)("%s says a raise group raises one step together, and only there", (locale, bundle) => {
+    const groups = raiseGroups();
+    expect(groups.size).toBe(PRIORITY_REASON_CODES.length);
+    for (const code of PRIORITY_REASON_CODES) {
+      const group = groups.get(code) as keyof (typeof GROUP_SENTENCE)["en"] | null;
+      const text = bundle.reason[code].text;
+      for (const [name, sentence] of Object.entries(GROUP_SENTENCE[locale])) {
+        expect(text.includes(sentence), `${code} ${name}`).toBe(group === name);
+      }
+    }
+  });
+
   it("lists the backend's tiers and reason codes, in its order", () => {
     expect([...PRIORITY_TIERS]).toEqual(tuple("PRIORITY_TIER_VALUES"));
     const codes = ruleCodes();

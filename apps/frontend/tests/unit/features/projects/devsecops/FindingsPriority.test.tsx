@@ -17,14 +17,17 @@ vi.mock("react-virtuoso", async (importOriginal) => ({
   Virtuoso: <T,>({
     data,
     itemContent,
+    endReached,
   }: {
     data: T[];
     itemContent: (index: number, item: T) => React.ReactNode;
+    endReached?: () => void;
   }) => (
     <div>
       {data.map((item, idx) => (
         <div key={idx}>{itemContent(idx, item)}</div>
       ))}
+      <button type="button" data-testid="reach-end" onClick={() => endReached?.()} />
     </div>
   ),
 }));
@@ -81,11 +84,14 @@ const ITEMS = [
 ];
 
 let calls: Record<string, unknown>[];
+/** A second page, when the first one is to hand out a cursor. */
+let secondPage: ReturnType<typeof item>[] | null;
 
 beforeEach(async () => {
   await i18n.changeLanguage("en");
   priority.on = true;
   calls = [];
+  secondPage = null;
   vi.spyOn(api, "get").mockImplementation((async (
     url: string,
     config?: { params?: Record<string, unknown> },
@@ -94,8 +100,8 @@ beforeEach(async () => {
       calls.push(config?.params ?? {});
       return {
         data: {
-          items: ITEMS,
-          next_cursor: null,
+          items: config?.params?.cursor ? secondPage : ITEMS,
+          next_cursor: secondPage && !config?.params?.cursor ? "c1" : null,
           baseline_key_missing_check_types: [],
           baseline_sources: [],
         },
@@ -107,7 +113,7 @@ beforeEach(async () => {
 
 function renderView() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
+  const view = () => (
     <QueryClientProvider client={client}>
       <MemoryRouter>
         <FindingsView
@@ -120,8 +126,10 @@ function renderView() {
           currentUserId={null}
         />
       </MemoryRouter>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const { rerender } = render(view());
+  return { rerender: () => rerender(view()) };
 }
 
 const rows = () => screen.findAllByTestId("finding-row");
@@ -228,5 +236,73 @@ describe("findings priority", () => {
     await userEvent.click(await screen.findByTestId("findings-more-filters-option-reason"));
     await waitFor(() => expect(calls.at(-1)).not.toHaveProperty("priority_reason"));
     expect(screen.queryByTestId("findings-filter-reason")).toBeNull();
+  });
+
+  it("shows a finding repeated across two pages once, and drops the cursor on a new filter", async () => {
+    secondPage = [item("f1"), item("f4")];
+    renderView();
+    await rows();
+    await userEvent.selectOptions(screen.getByTestId("findings-sort"), "priority");
+    await waitFor(() => expect(calls.at(-1)).toMatchObject({ sort: "priority" }));
+    const first = calls.at(-1)!;
+    expect(first).not.toHaveProperty("cursor");
+
+    await userEvent.click(await screen.findByTestId("reach-end"));
+    await waitFor(() => expect(screen.getAllByTestId("finding-row")).toHaveLength(4));
+    expect(calls.at(-1)).toMatchObject({
+      cursor: "c1",
+      sort: "priority",
+      status: first.status,
+    });
+    const ids = screen.getAllByTestId("finding-row").map((el) => el.dataset.findingId);
+    expect(ids).toEqual(["f1", "f2", "f3", "f4"]);
+    // The first copy is the one kept: it still has its priority.
+    expect(screen.getAllByTestId("priority-cell")[0]).toHaveAttribute("data-tier", "high");
+
+    await userEvent.click(screen.getByTestId("findings-filter-tier"));
+    await userEvent.click(
+      (await screen.findAllByTestId("findings-filter-tier-option")).find(
+        (el) => el.getAttribute("data-value") === "urgent",
+      )!,
+    );
+    await waitFor(() => expect(calls.at(-1)).toMatchObject({ priority_tier: ["urgent"] }));
+    expect(calls.at(-1)).not.toHaveProperty("cursor");
+  });
+
+  it("goes back to the severity sort without priority filters when the switch turns off", async () => {
+    const view = renderView();
+    await rows();
+    await userEvent.selectOptions(screen.getByTestId("findings-sort"), "priority");
+    await userEvent.click(screen.getByTestId("findings-filter-tier"));
+    await userEvent.click(
+      (await screen.findAllByTestId("findings-filter-tier-option")).find(
+        (el) => el.getAttribute("data-value") === "urgent",
+      )!,
+    );
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(screen.getByTestId("findings-more-filters"));
+    await userEvent.click(await screen.findByTestId("findings-more-filters-option-reason"));
+    await userEvent.click(await screen.findByTestId("findings-filter-reason"));
+    await userEvent.click(
+      (await screen.findAllByTestId("findings-filter-reason-option")).find(
+        (el) => el.getAttribute("data-value") === "kev",
+      )!,
+    );
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(calls.at(-1)).toMatchObject({ sort: "priority", priority_reason: ["kev"] }),
+    );
+
+    const before = calls.length;
+    priority.on = false;
+    view.rerender();
+    await waitFor(() => expect(calls.length).toBeGreaterThan(before));
+    for (const params of calls.slice(before)) {
+      expect(params).toMatchObject({ sort: "severity" });
+      expect(params).not.toHaveProperty("priority_tier");
+      expect(params).not.toHaveProperty("priority_reason");
+      expect(params).not.toHaveProperty("status");
+    }
+    expect((screen.getByTestId("findings-sort") as HTMLSelectElement).value).toBe("severity");
   });
 });

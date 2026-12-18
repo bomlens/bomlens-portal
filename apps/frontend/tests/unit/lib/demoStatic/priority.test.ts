@@ -53,6 +53,34 @@ describe("static demo priority", () => {
     expect(sortRows(rows, priorityKeys()).map((r) => r.id)).toEqual(["a", "d", "b", "c"]);
   });
 
+  it("orders inside a tier by KEV, severity, EPSS group and score, as priority_key does", () => {
+    const row = (id: string, patch: Row): Row => ({
+      id,
+      severity: "high",
+      priority_tier: "high",
+      first_seen_at: "2026-12-01T00:00:00Z",
+      ...patch,
+    });
+    const rows = [
+      row("below", { epss_percentile: 0.5, epss_score: 0.2 }),
+      row("none", {}),
+      row("high-low-score", { epss_percentile: 0.96, epss_score: 0.3 }),
+      row("high-top-score", { epss_percentile: 0.99, epss_score: 0.9 }),
+      row("below-higher", { epss_percentile: 0.6, epss_score: 0.25 }),
+      row("kev", { kev: true }),
+      row("critical", { severity: "critical" }),
+    ];
+    expect(sortRows(rows, priorityKeys()).map((r) => r.id)).toEqual([
+      "kev",
+      "critical",
+      "high-top-score",
+      "high-low-score",
+      "none",
+      "below-higher",
+      "below",
+    ]);
+  });
+
   it("turns the switch on in /v1/about and fills list and detail rows", () => {
     const about = decorateWithPriority("/v1/about", { features: { intake_requests: true } });
     expect(about).toEqual({ features: { intake_requests: true, finding_priority: true } });

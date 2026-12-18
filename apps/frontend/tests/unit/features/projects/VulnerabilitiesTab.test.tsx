@@ -2292,5 +2292,49 @@ describe("VulnerabilitiesTab priority (stage 3)", () => {
     expect(screen.getAllByTestId("priority-reason")).toHaveLength(2);
     // The button opens the explanation, not the drawer.
     expect(screen.queryByTestId("vulnerability-drawer")).toBeNull();
+
+    // The explanation belongs to the row above and spans all of its cells.
+    const row = screen.getByTestId("vulnerability-row");
+    const expansion = screen.getByTestId("priority-row-expansion");
+    expect(expansion.getAttribute("aria-rowindex")).toBe(row.getAttribute("aria-rowindex"));
+    const headers = within(screen.getByTestId("vulnerabilities-track")).getAllByRole(
+      "columnheader",
+    );
+    expect(within(expansion).getByRole("cell")).toHaveAttribute(
+      "aria-colspan",
+      String(headers.length),
+    );
+  });
+
+  async function toggleColumn(id: string) {
+    await userEvent.click(screen.getByTestId("vulnerabilities-filter-bar-view-trigger"));
+    await userEvent.click(await screen.findByTestId(`vulnerabilities-filter-bar-view-column-${id}`));
+    await userEvent.keyboard("{Escape}");
+  }
+  const storedColumns = () =>
+    JSON.parse(
+      window.localStorage.getItem("column-visibility:vulnerabilities") ?? "[]",
+    ) as string[];
+
+  it("does not store priority as chosen while the switch is off", async () => {
+    mockedList.mockResolvedValue(scored());
+    renderTab();
+    await screen.findByTestId("vulnerability-row");
+    await toggleColumn("title");
+    await waitFor(() => expect(storedColumns()).toContain("title"));
+    expect(storedColumns()).not.toContain("priority");
+  });
+
+  it("keeps a priority column chosen while on through a save with the switch off", async () => {
+    window.localStorage.setItem(
+      "column-visibility:vulnerabilities",
+      JSON.stringify(["cve_id", "priority", "component", "severity", "status"]),
+    );
+    mockedList.mockResolvedValue(scored());
+    renderTab();
+    await screen.findByTestId("vulnerability-row");
+    await toggleColumn("title");
+    await waitFor(() => expect(storedColumns()).toContain("title"));
+    expect(storedColumns()).toContain("priority");
   });
 });

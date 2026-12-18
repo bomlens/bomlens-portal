@@ -29,11 +29,11 @@
   "reason": {
     "environment_unknown": {
       "label": "Environment unknown",
-      "text": "No service declares the environment, so it counts as production. Raises the tier."
+      "text": "No service declares the environment, so it counts as production. Service context: these reasons together raise the tier one step at most."
     },
     "epss_high": {
       "label": "High EPSS",
-      "text": "The EPSS percentile is 0.95 or higher. Raises the tier."
+      "text": "The EPSS percentile is 0.95 or higher. Exploitability evidence: these reasons together raise the tier one step at most."
     },
     "epss_unknown": {
       "label": "No EPSS",
@@ -41,7 +41,7 @@
     },
     "exposure_unknown": {
       "label": "Exposure unknown",
-      "text": "No service declares the exposure, so it counts as exposed. Raises the tier."
+      "text": "No service declares the exposure, so it counts as exposed. Service context: these reasons together raise the tier one step at most."
     },
     "fix_available": {
       "label": "Fix available",
@@ -53,7 +53,7 @@
     },
     "internet_exposed": {
       "label": "Internet-facing",
-      "text": "The service is declared internet-facing. Raises the tier."
+      "text": "The service is declared internet-facing. Service context: these reasons together raise the tier one step at most."
     },
     "kev": {
       "label": "Known exploited",
@@ -65,7 +65,7 @@
     },
     "production": {
       "label": "Production",
-      "text": "The service is declared production. Raises the tier."
+      "text": "The service is declared production. Service context: these reasons together raise the tier one step at most."
     },
     "reachability_unknown": {
       "label": "Reachability unknown",
@@ -73,7 +73,7 @@
     },
     "reachable": {
       "label": "Reachable",
-      "text": "Reachability analysis found a call path to the vulnerable code. Raises the tier."
+      "text": "Reachability analysis found a call path to the vulnerable code. Exploitability evidence: these reasons together raise the tier one step at most."
     },
     "secret": {
       "label": "Leaked secret",
