@@ -411,6 +411,10 @@ Turning `GROUP_CASCADE_ENABLED` off returns every check to exactly the flat beha
 A project's effective license/gate policy already walks up its group's ancestors to the nearest one with a policy set (the same nearest-wins shape as the cascade above), but that resolution is unconditional and does not depend on `GROUP_CASCADE_ENABLED`. Turning the flag off changes who can see a group's contents; it does not change which policy applies to a project. See [Policy design](../best-practices/policy-design.md).
 :::
 
+:::caution Per-gate check policies do follow the setting
+The per-gate [check policies](../reference/check-policies-api.md) are the exception: while `GROUP_CASCADE_ENABLED` is off, a group's check policy row applies to that group only, and a change to it is judged, and approved where approval is required, for that group alone. Turning the setting on makes every such row apply to the group's subgroups too, including rows approved while it was off, without a new approval. Before turning it on, read the effective policy of the subgroups (`GET /v1/check-policies/groups/{group_id}` or `GET /v1/check-policies/projects/{project_id}`) and review the group rows that would spread.
+:::
+
 ### Where /groups fits
 
 **/admin/teams** is the admin management surface: `super_admin` only, and the only place to move a group or create a subgroup. **/groups** is a separate, read-only surface any authenticated member reaches from the main navigation; it lists the groups their membership (direct or cascade-inherited) lets them see, with drill-down navigation and a flat, whole-tree name search.

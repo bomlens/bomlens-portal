@@ -39,9 +39,11 @@ Every endpoint needs a signed-in user. Errors are Problem Details
 
 Each field is resolved on its own. The group value is the nearest group along
 the project's group chain that set the field (only the project's own group
-while nested groups do not inherit, `GROUP_CASCADE_ENABLED=false`). The
-organization row is a floor: the effective value is the stricter of the group
-value and the organization's. Where the organization set nothing, the
+while nested groups do not inherit, `GROUP_CASCADE_ENABLED=false`; turning
+it on later spreads group rows to subgroups without a new approval, see
+[Users and teams](../admin-guide/users-and-teams.md)). The organization row is
+a floor: the effective value is the stricter of the group value and the
+organization's. Where the organization set nothing, the
 built-in default is the floor: SCA blocks at `critical`, every other gate
 observes, and a missing run is `failed`.
 

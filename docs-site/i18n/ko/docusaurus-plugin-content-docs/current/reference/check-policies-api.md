@@ -39,7 +39,8 @@ PUT    /v1/check-policies/organizations/{organization_id}/settings
 
 필드마다 따로 정합니다. 그룹 값은 프로젝트의 그룹 경로에서 그 필드를 정한 가장
 가까운 그룹의 값입니다. 하위 그룹이 상속하지 않는 동안(`GROUP_CASCADE_ENABLED=false`)에는
-프로젝트가 속한 그룹만 봅니다. 조직 행은 하한입니다. 실제로 적용되는 값은 그룹 값과
+프로젝트가 속한 그룹만 봅니다. 나중에 `GROUP_CASCADE_ENABLED`를 켜면 그룹 행이 새 승인 없이
+하위 그룹으로 퍼집니다([사용자와 팀](../admin-guide/users-and-teams.md) 참고). 조직 행은 하한입니다. 실제로 적용되는 값은 그룹 값과
 조직 값 가운데 더 엄격한 쪽입니다. 조직이 정하지 않은 필드는 기본값이 하한입니다.
 SCA는 `critical`부터 막고, 다른 게이트는 관찰만 하며, 실행이 없으면 `failed`입니다.
 
