@@ -259,9 +259,8 @@ def _recompute_priorities(scan_uuid: uuid.UUID) -> None:
     After the verdicts committed; a no-op while PRIORITY_STORAGE_ENABLED is
     off, and never raises."""
     with sync_session_scope() as session:
-        project_id = session.execute(
-            select(Scan.project_id).where(Scan.id == scan_uuid)
-        ).scalar_one_or_none()
+        scan = session.get(Scan, scan_uuid)
+        project_id = scan.project_id if scan is not None else None
     if project_id is not None:
         request_recompute(project_ids=[project_id], cause="reachability")
 

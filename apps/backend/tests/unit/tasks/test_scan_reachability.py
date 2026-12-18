@@ -316,11 +316,17 @@ def test_run_full_path_invokes_govulncheck_and_apply(
         return (1, 1)
 
     monkeypatch.setattr("tasks.scan_reachability._apply_verdicts", _spy_apply)
+    requested: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        "tasks.scan_reachability.request_recompute", lambda **kw: requested.append(kw)
+    )
 
     sr._run(scan_uuid=scan_id, workspace=tmp_path / "ws")
 
     assert applied["scan_uuid"] == scan_id
     assert applied["verdicts"] == {"CVE-2023-1234": True}
+    # Stage 3-06: the verdicts are a priority input of the scan's project.
+    assert requested == [{"project_ids": [proj_id], "cause": "reachability"}]
 
 
 def test_run_skips_apply_when_not_analysed(
