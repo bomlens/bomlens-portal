@@ -795,6 +795,20 @@ ScaVerdictPairState = Literal[
 ]
 
 
+#: Why a pair was finalized (stage 2b-16b), as
+#: ``models.security_finding_vocab.SCA_VERDICT_FINALIZE_REASONS`` names them.
+ScaVerdictFinalizeReason = Literal[
+    "upload_only",
+    "no_baseline_scan",
+    "stale_baseline_scan",
+    "no_unit_target",
+    "units_held",
+    "states_disabled",
+    "unit_already_judged",
+    "new_pair",
+]
+
+
 class ScaVerdictDefaultBranchNeeded(BaseModel):
     """A project and package gate left on the scan rows because no scan of
     its default branch exists, or because its default branch scans are
@@ -884,6 +898,19 @@ class ScaVerdictCutoverStatusOut(BaseModel):
         description="Projects and package gates by state, every state present. Every "
         "state but `cut_over` is a pair left, by why. The same counts as the "
         "`bomlens_portal_sca_verdict_pairs` metric and the cutover script's `--check`."
+    )
+    finalized: dict[ScaVerdictFinalizeReason, int] = Field(
+        default_factory=dict,
+        description="Of the `cut_over` pairs, those finalized instead (stage 2b-16b: their "
+        "verdict moved without a first resolution or an SLA start, and live judgment takes "
+        "them from their next default branch scan), by the reason they were finalized "
+        "for, every reason present.",
+    )
+    old_kind_approvals: int = Field(
+        default=0,
+        description="Two-person requests that still name a scan's finding row rather than "
+        "the finding. The next release drops that column, so the cutover script's "
+        "`--check` fails while this is not zero.",
     )
     default_branch_needed: list[ScaVerdictDefaultBranchNeeded] = Field(
         description="The pairs left for want of a current default branch scan "

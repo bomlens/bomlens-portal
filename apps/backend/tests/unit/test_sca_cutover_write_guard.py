@@ -84,8 +84,14 @@ def test_the_scan_covers_the_application() -> None:
 
 
 #: The modules allowed to write the column: the cutover sets it, the reverse
-#: sync (2b-10d) clears it, each moving the verdict in the same transaction.
-WRITERS = {"services/sca_verdict_cutover.py", "services/sca_verdict_reverse_sync.py"}
+#: sync (2b-10d) clears it, each moving the verdict in the same transaction,
+#: and a new pair with nothing on the scan rows starts finalized at its first
+#: save once the installation converged (2b-16b), when there is nothing to move.
+WRITERS = {
+    "services/sca_verdict_cutover.py",
+    "services/sca_verdict_reverse_sync.py",
+    "services/sca_verdict_new_pair.py",
+}
 
 
 def test_only_the_cutover_writes_the_cutover_column() -> None:
@@ -96,5 +102,6 @@ def test_only_the_cutover_writes_the_cutover_column() -> None:
     }
     assert writers == WRITERS, (
         "sca_verdict_cutover_at is written only by the cutover and the reverse sync, "
-        "which move the verdict in the same transaction"
+        "which move the verdict in the same transaction, and by the start of a new "
+        "pair with nothing to move"
     )

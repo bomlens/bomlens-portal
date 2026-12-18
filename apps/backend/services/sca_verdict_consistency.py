@@ -35,7 +35,8 @@ The kinds (:data:`DEFECT_KINDS`), each zero on a healthy installation:
   judges, with a unit target, completed after the cutover and more than
   :data:`JUDGMENT_GRACE` ago, whose run does not carry the portal's unit:
   live judgment never ran on them (it failed and rolled back, or the link
-  that must come first ran out of retries, 2b-09a note N5).
+  that must come first ran out of retries, 2b-09a note N5). None while the
+  finding workflow is off: live judgment does not run then.
 * ``untargeted_rows``: identity rows the current run of an active portal unit
   shows that have no ``present`` (or ``held``) target in the unit: the
   judgment of that run did not land for them (a rematch skipped as
@@ -59,7 +60,7 @@ import structlog
 from sqlalchemy import String, and_, cast, func, not_, or_, select, true
 from sqlalchemy.orm import Session
 
-from core.config import redis_url
+from core.config import redis_url, security_finding_states_enabled
 from models import (
     AuditLog,
     Project,
@@ -341,6 +342,10 @@ def unjudged_scans(
     *,
     now: datetime | None = None,
 ) -> list[tuple[uuid.UUID, str, int]]:
+    if not security_finding_states_enabled():
+        # Live judgment does not run with the finding workflow off (2b-09a);
+        # a pair finalized while it was off (stage 2b-16b) is not a defect.
+        return []
     gate = scan_gate(Scan.kind)
     settled = (now or datetime.now(tz=UTC)) - JUDGMENT_GRACE
     completed = func.coalesce(Scan.completed_at, Scan.created_at)

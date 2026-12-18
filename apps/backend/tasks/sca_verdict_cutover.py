@@ -35,6 +35,23 @@ is logged at ERROR, names the pairs and is recorded as failed: such a pair
 will not fit the beat's budget, and an operator moves it with
 ``python -m scripts.sca_verdict_cutover --project <id> --pair-seconds 0``.
 
+Then, in the same run and budget (stage 2b-16b), the pass keeps for each
+pair left the state it is left in and since when
+(:func:`services.sca_verdict_cutover.record_left_states`), finalizes the
+pairs left for the same finalizable reason for
+``SCA_VERDICT_FINALIZE_AFTER_DAYS`` (30 days by default; ``0`` turns this
+off) and, once the installation has converged, a pair with nothing on the
+scan rows at once (:func:`services.sca_verdict_cutover.run_finalize`), moves
+the decided two-person requests of cut-over pairs to their findings
+(:func:`services.sca_verdict_cutover.run_approval_moves`), and records
+convergence when no pair is left
+(:func:`services.sca_verdict_cutover.mark_converged`). Why the beat
+finalizes at all: a pair the cutover refuses for a reason only a person
+can end (no default branch scan, uploads only) would otherwise keep the
+installation from the next release's contract until someone runs
+``--finalize``; the wait lets an operator fix the default branch first, so
+that the pair gets a cutover with a first resolution instead.
+
 On the security check queue, as the identity backfill: it writes the finding
 layer under the judgment lock the SARIF ingest takes, and the one-at-a-time
 worker of that queue never waits on itself for it.
@@ -45,15 +62,23 @@ flag or not.
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 import structlog
 from celery.exceptions import SoftTimeLimitExceeded
 
-from core.config import sca_verdict_cutover_enabled
+from core.config import sca_verdict_cutover_enabled, sca_verdict_finalize_after_days
 from core.db import sync_session_scope
 from models.sync_state import SYNC_SKIPPED_DISABLED, TASK_SKIPPED_NOT_ARMED
-from services.sca_verdict_cutover import run_cutover
+from services.sca_verdict_cutover import (
+    mark_converged,
+    pair_states,
+    record_left_states,
+    run_approval_moves,
+    run_cutover,
+    run_finalize,
+)
 from services.sca_verdict_cutover_arming import is_armed
 from services.sca_verdict_cutover_budget import STREAK_LIMIT, record_pass
 from tasks.celery_app import celery_app
@@ -78,6 +103,51 @@ def _armed() -> bool:
         return is_armed(session)
 
 
+def _finalize_pass(budget_seconds: float) -> dict[str, Any]:
+    """The finalize half of a run (module docstring), within what is left of
+    the run's budget. Returns its counts (``finalize_*``, the approval moves,
+    ``converged``) and, under ``_pairs``, the finalize's pair outcomes for
+    the time budget streaks."""
+    after_days = sca_verdict_finalize_after_days()
+    with sync_session_scope() as session:
+        states = pair_states(session)
+        record_left_states(session, states)
+        session.commit()
+    out: dict[str, Any] = {"finalize_after_days": after_days}
+    pairs: list[Any] = []
+    if after_days > 0 and budget_seconds > 0:
+        finalized = run_finalize(
+            after_days=after_days,
+            budget_seconds=budget_seconds,
+            reraise=(SoftTimeLimitExceeded,),
+            invoked_by=INVOKED_BY,
+            states=states,
+        )
+        counts = finalized.as_dict()
+        out.update(
+            {
+                "finalize_pairs_finalized": finalized.pairs_finalized,
+                "finalize_pairs_busy": finalized.pairs_busy,
+                "finalize_pairs_failed": finalized.pairs_failed,
+                "finalize_unfinished": finalized.unfinished,
+                **{
+                    f"finalize_{name}": value
+                    for name, value in counts.items()
+                    if name.startswith("finalized_")
+                },
+            }
+        )
+        pairs = finalized.pairs
+    out.update(
+        run_approval_moves(reraise=(SoftTimeLimitExceeded,), invoked_by=INVOKED_BY).as_dict()
+    )
+    with sync_session_scope() as session:
+        out["converged"] = mark_converged(session)
+        session.commit()
+    out["_pairs"] = pairs
+    return out
+
+
 @celery_app.task(name=TASK_NAME)  # type: ignore[misc]
 def sca_verdict_cutover_task() -> dict[str, Any]:
     if not sca_verdict_cutover_enabled():
@@ -86,14 +156,18 @@ def sca_verdict_cutover_task() -> dict[str, Any]:
     if not _armed():
         log.warning("sca_verdict_cutover.not_armed")
         return {"skipped_reason": TASK_SKIPPED_NOT_ARMED}
+    started = time.monotonic()
     summary = run_cutover(
         budget_seconds=BUDGET_SECONDS,
         reraise=(SoftTimeLimitExceeded,),
         invoked_by=INVOKED_BY,
     )
     result = summary.as_dict()
+    finalized = _finalize_pass(BUDGET_SECONDS - (time.monotonic() - started))
+    outcomes = [*summary.pairs, *finalized.pop("_pairs", [])]
+    result.update(finalized)
     try:
-        streaks = record_pass(summary.pairs)
+        streaks = record_pass(outcomes)
     except Exception as exc:  # noqa: BLE001 - the pass itself is done
         log.warning("sca_verdict_cutover.streaks_unavailable", error_type=type(exc).__name__)
         streaks = {}
@@ -110,10 +184,12 @@ def sca_verdict_cutover_task() -> dict[str, Any]:
             streak_limit=STREAK_LIMIT,
             pairs=[{"project_id": p, "check_type": g, "passes": c} for p, g, c in stuck],
         )
-    if summary.pairs_failed:
+    failed = summary.pairs_failed + int(result.get("finalize_pairs_failed", 0))
+    failed += int(result.get("approval_move_failed", 0))
+    if failed:
         # A failed pair rolled back and is tried again next pass; the run is
         # recorded as failed so the metric and the admin task list show it.
-        raise RuntimeError(f"SCA verdict cutover failed for {summary.pairs_failed} pairs")
+        raise RuntimeError(f"SCA verdict cutover failed for {failed} pairs")
     if stuck:
         raise RuntimeError(
             f"{len(stuck)} pairs ran out of their cutover time budget {STREAK_LIMIT} or more "

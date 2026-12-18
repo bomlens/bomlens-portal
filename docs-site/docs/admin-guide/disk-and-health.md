@@ -87,7 +87,11 @@ It reads `GET /v1/admin/sca-verdict-cutover` and polls every minute.
 - **Vulnerability verdicts on the finding layer**: one count row per state
   of a project and check (`cut_over` as **Moved**, and why the rest are
   not), the same counts as `bomlens_portal_sca_verdict_pairs` and the
-  cutover script's `--check`. The subtitle says how many are left. Under it,
+  cutover script's `--check`. The subtitle says how many are left. A last
+  row, **Of these, finalized**, counts the moved ones that were
+  [finalized](./security-check-uploads.md#sca-verdict-finalize). A note
+  under the box says how many two-person requests still name a scan finding,
+  while any does: the next release needs none. Under it,
   a line says when the cutover beat was armed and by whom, or a note says it
   is not armed yet and moves nothing until an operator arms it with the
   cutover script's `--dry-run --arm` over every project. Another note says when

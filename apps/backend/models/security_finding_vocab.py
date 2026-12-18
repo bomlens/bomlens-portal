@@ -102,6 +102,39 @@ PACKAGE_CHECK_TYPES: tuple[str, ...] = BASELINE_SOURCE_CHECK_TYPES
 #: the same set in its CHECK.
 SCA_VERDICT_CUTOVER_REFUSALS: tuple[str, ...] = ("no_unit_target", "units_held")
 
+#: Why a pair was finalized instead of cut over (stage 2b-16b,
+#: ``security_check_judgment_states.sca_verdict_finalized_reason``): the pair
+#: state that kept it from the cutover when it was finalized, or
+#: :data:`SCA_VERDICT_NEW_PAIR` for a pair that started finalized because it
+#: had nothing on the scan rows once the installation had converged.
+#: Migration 0116 holds the same set in its CHECK.
+SCA_VERDICT_NEW_PAIR: str = "new_pair"
+SCA_VERDICT_FINALIZE_REASONS: tuple[str, ...] = (
+    "upload_only",
+    "no_baseline_scan",
+    "stale_baseline_scan",
+    "no_unit_target",
+    "units_held",
+    "states_disabled",
+    "unit_already_judged",
+    SCA_VERDICT_NEW_PAIR,
+)
+#: Every pair state a pair not cut over can be in (``services.
+#: sca_verdict_cutover.PAIR_STATES`` without ``cut_over``), as
+#: ``security_check_judgment_states.sca_verdict_left_state`` records it
+#: (migration 0116).
+SCA_VERDICT_LEFT_STATES: tuple[str, ...] = (
+    "pending",
+    "unlinked_rows",
+    "no_baseline_scan",
+    "stale_baseline_scan",
+    "upload_only",
+    "no_unit_target",
+    "units_held",
+    "states_disabled",
+    "unit_already_judged",
+)
+
 #: The open set for the SLA, per gate (``services.security_finding_sla.
 #: open_condition`` and the partial index ``ix_security_findings_open_due``).
 #: Every gate counts the auto-resolvable statuses; the package gates also
@@ -247,6 +280,9 @@ __all__ = [
     "OPEN_WHILE_UNRESOLVED_STATUSES",
     "PACKAGE_CHECK_TYPES",
     "SCA_VERDICT_CUTOVER_REFUSALS",
+    "SCA_VERDICT_FINALIZE_REASONS",
+    "SCA_VERDICT_LEFT_STATES",
+    "SCA_VERDICT_NEW_PAIR",
     "RESOLUTION_CONTEXTS_EXCLUDED_FROM_MTTR",
     "RESOLUTION_CONTEXT_VALUES",
     "RESOLVED_STATUS",

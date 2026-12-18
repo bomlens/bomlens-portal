@@ -390,7 +390,7 @@ A project and check that stays where it is shows why in
 | `stale_baseline_scan` | The latest scan is not a default branch scan, and the latest default branch scan finished more than `SECURITY_CHECK_TARGET_RETIRE_DAYS` (90 by default) ago. | Check the default branch and scan it again. |
 | `upload_only` | The check has only scans of uploaded source archives, which never count as default branch scans. | A scan of the repository from git. Until then the verdicts stay on the scans. |
 | `no_unit_target` | No default branch scan says what it scanned: an SBOM without a subject, or an image scan without a readable image reference. | The next upload or scan that has one. Earlier SBOM scans are not filled in. |
-| `units_held` | In every image or SBOM subject of the check, the latest default branch scan dropped too many findings at once. | The next default branch scan that is not such a drop. |
+| `units_held` | In every image or SBOM subject of the check, the latest default branch scan dropped too many findings at once, compared with what the default branch scans before it reported within `SECURITY_CHECK_TARGET_RETIRE_DAYS`. | The next default branch scan that is not such a drop. |
 
 The admin status (`default_branch_needed`, with each pair's `state`) and the
 project page list `no_baseline_scan` and `stale_baseline_scan` as needing a
@@ -441,6 +441,78 @@ GET /v1/admin/sca-verdict-cutover
 For the upgrade to 0.30.0 and the release after it, see
 [Upgrading to 0.30.0](../installation/upgrade.md#sca-verdict-cutover).
 
+### Finalizing what the move leaves {#sca-verdict-finalize}
+
+The release after 0.30.0 removes the verdict columns of the scan findings,
+so every project and check must be moved or finalized before it. Finalizing
+is for the ones the move keeps leaving: `upload_only`, `no_baseline_scan`,
+`stale_baseline_scan`, `no_unit_target`, `units_held`, `states_disabled`
+and `unit_already_judged`, in archived projects too. It links the scan
+findings and moves the verdict, assignee, ticket, first detection and the
+two-person requests as the move does, and marks the project and check as
+moved, with the state it was finalized for. From then on it counts as moved
+in `--check` and in `bomlens_portal_sca_verdict_pairs`, and the admin status
+counts it under `finalized` by that state.
+
+What finalizing does not do:
+
+- **No first resolution.** Nothing is opened or resolved from the default
+  branch scans, so a finding that had no status keeps none, the same as a
+  finding only a pull request scan reported. The vulnerability list, the
+  finding drawer, the CSV export and the build gate show the person's
+  verdict, or `new` where nobody decided. As after a move, a person's
+  `fixed` reads as open on scans that are not default branch scans, such as
+  pull request scans; the preview counts them (`gate_read_changes`,
+  `gate_fixed_read_new`).
+- **No deadline.** No remediation deadline starts, so these findings are not
+  in the overdue counts or the deadline alerts, and the drawer shows no
+  deadline. The vulnerability list of a scan that is not a default branch
+  scan keeps the deadline it shows for a past scan.
+
+The next default branch scan of a finalized check is judged as any moved
+check's: it opens what it reports, with the person's verdict where there is
+one, and starts the deadline; the scans after it resolve what they no longer
+report. What it does not report keeps no status. If you can still end the
+reason (set the default branch, scan from git), do that instead: the check
+is then moved with a first resolution. Finalize when the reason will not go
+away. Preview it, run it, then check:
+
+<!-- docs-uat: id=sca-verdict-finalize kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
+```bash
+docker-compose exec backend python -m scripts.sca_verdict_cutover --finalize --dry-run
+docker-compose exec backend python -m scripts.sca_verdict_cutover --finalize
+docker-compose exec backend python -m scripts.sca_verdict_cutover --check
+```
+
+The preview prints `finalized_<state>` for what it would finalize and
+changes nothing. `--project` narrows both. Projects and checks still
+`pending` or `unlinked_rows` are left to the move. `--finalize` with
+`--check` or `--arm` is a usage error (exit 2).
+
+The armed beat also finalizes, after a wait: a project and check left in
+one of those states, unchanged, for `SCA_VERDICT_FINALIZE_AFTER_DAYS` days
+(30 by default) is finalized at its next run. The wait starts at the first
+run that sees the state, and a change of state starts it again, so a
+default branch set in the meantime gives the check a move with a first
+resolution. `0` turns this off. The beat does not run while
+`SECURITY_FINDING_STATES_ENABLED` is off (it cannot be armed), so run
+`--finalize` yourself on such an installation.
+
+Once a run finds every project and check moved or finalized, it records
+that the installation has converged. From then on, while
+`SCA_VERDICT_CUTOVER_ENABLED` is on and the beat is armed with the current
+`SECURITY_FINDING_STATES_ENABLED` value, a project and check with nothing on
+its scan findings yet, such as a new project's first scan, starts finalized
+(`new_pair`) and its first default branch scan is judged at once. A reverse
+sync of any project and check clears the record.
+
+A run, `--finalize` and the beat also move the decided two-person requests
+that still name a scan finding to the finding it links to, with their
+decision unchanged (`approvals_decided_moved`); a scan's retention used to
+remove them with the scan. `--check` exits 1 while any project and check is
+neither moved nor finalized, or while any request still names a scan finding
+(`approvals_left_finding_id`).
+
 ### Moving a check back {#sca-verdict-reverse-sync}
 
 Until the release after 0.30.0 removes the verdict columns of the scan
@@ -449,7 +521,7 @@ findings, a moved project and check can go back to them with
 verdict, assignee, ticket and committed date back to every scan finding of
 it, moves the waiting two-person requests back to the most recent scan
 finding, undoes the default branch judgment and the first resolution, and
-marks the project and check as not moved. It is a rollback, not a routine
+marks the project and check as not moved (a finalized one too). It is a rollback, not a routine
 step, so it needs the projects named (`--project`, repeatable) or `--all`;
 `--check-type sca` or `--check-type container` narrows it to one check.
 

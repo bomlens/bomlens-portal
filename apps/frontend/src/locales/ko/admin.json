@@ -586,6 +586,11 @@
       "states_disabled": "결과 워크플로(SECURITY_FINDING_STATES_ENABLED)가 꺼져 있어서 판정을 결과 층으로 옮기지 않습니다.",
       "armed": "전환 작업을 켤 수 있는 상태입니다. {{when}}에 {{operator}}이(가) 미리 보기를 실행했습니다.",
       "not_armed": "전환 작업을 아직 켤 수 없는 상태입니다. 운영자가 전환 스크립트로 모든 프로젝트를 미리 보고 --dry-run --arm으로 무장하기 전까지는 아무것도 옮기지 않습니다.",
+      "finalized": {
+        "label": "그중 마감함",
+        "description": "첫 해결과 SLA 없이 판정만 옮겼습니다(전환 스크립트의 --finalize, 또는 기다린 뒤의 전환 작업). 다음 기본 브랜치 스캔부터 결과를 판정합니다."
+      },
+      "old_kind_approvals": "아직 스캔의 결과 행을 가리키는 두 사람 승인 요청: {{total}}건. 다음 릴리스에서 그 열을 지우므로 전환 스크립트(일반 실행이나 --finalize)로 옮기고 --check로 확인하세요.",
       "state": {
         "cut_over": {
           "label": "옮김",

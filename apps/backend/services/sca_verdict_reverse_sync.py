@@ -140,6 +140,7 @@ from models import (
     AuditLog,
     Project,
     Scan,
+    ScaVerdictCutoverArming,
     SecurityCheckJudgmentState,
     SecurityCheckRun,
     SecurityCheckUnit,
@@ -488,6 +489,10 @@ def _moved_by_cutover(session: Session, project_id: uuid.UUID, check_type: str) 
     return found
 
 
+#: ``diff.event`` of the summary audit row of a cutover and of a finalize.
+CUTOVER_EVENTS: Final = ("pair_cut_over", "pair_finalized")
+
+
 def _cutover_started(
     session: Session, project_id: uuid.UUID, check_type: str, cutover_at: datetime
 ) -> datetime:
@@ -500,7 +505,8 @@ def _cutover_started(
             AuditLog.target_table == J.__tablename__,
             AuditLog.target_id == f"{project_id}:{check_type}",
             AuditLog.diff["reason"].astext == cutover.AUDIT_REASON,
-            AuditLog.diff["event"].astext == "pair_cut_over",
+            # A finalized pair's summary row too (stage 2b-16b).
+            AuditLog.diff["event"].astext.in_(CUTOVER_EVENTS),
         )
     ).scalar_one_or_none()
     return found or cutover_at
@@ -987,11 +993,21 @@ def reverse_pair(
             .where(J.project_id == project_id, J.check_type == check_type)
             .values(
                 sca_verdict_cutover_at=None,
+                # A finalized pair (stage 2b-16b) is moved back the same way.
+                sca_verdict_finalized_reason=None,
                 sca_verdict_cutover_refusal=None,
                 sca_verdict_cutover_refused_at=None,
                 sca_verdict_cutover_refusal_basis=None,
                 updated_at=func.now(),
             ),
+            execution_options={"synchronize_session": False},
+        )
+        # A pair is not cut over again: the installation has not converged
+        # any more, so a new pair starts on the scan rows (stage 2b-16b).
+        session.execute(
+            update(ScaVerdictCutoverArming)
+            .where(ScaVerdictCutoverArming.converged_at.is_not(None))
+            .values(converged_at=None),
             execution_options={"synchronize_session": False},
         )
         in_time()

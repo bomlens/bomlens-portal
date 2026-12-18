@@ -26,8 +26,13 @@
  * 2026-12-14). Rows without a list that holds exactly their items open
  * nothing. Project ids are shown where the API has no name.
  *
+ * Under the state rows, one count row for the moved pairs that were
+ * finalized (stage 2b-16b), and a warning while any two-person request still
+ * names a scan's finding row (the next release drops that column).
+ *
  * e2e anchors: root `data-testid="sca-verdict-cutover-panel"` with
  * `data-states-enabled`, a count row per state `sca-verdict-pair-<state>`,
+ * `sca-verdict-finalized`, `sca-verdict-old-kind-approvals`,
  * `sca-verdict-armed` or `sca-verdict-not-armed`, a
  * row per kind `sca-verdict-consistency-<kind>` with raw `data-count`.
  */
@@ -119,6 +124,9 @@ export function CutoverBoxes({ status }: { status: ScaVerdictCutoverStatus }) {
     (sum, s) => sum + (status.pairs[s] ?? 0),
     0,
   );
+  // Stage 2b-16b: finalized pairs are among the moved ones; one count row
+  // says how many, the reasons are the script's --check.
+  const finalized = Object.values(status.finalized ?? {}).reduce((sum, n) => sum + (n ?? 0), 0);
   const budget = status.time_budget_pairs;
   const consistency = status.consistency;
 
@@ -145,7 +153,20 @@ export function CutoverBoxes({ status }: { status: ScaVerdictCutoverStatus }) {
             data-testid={`sca-verdict-pair-${state}`}
           />
         ))}
+        <SummaryCountRow
+          icon={CheckCircleIcon}
+          label={t("admin.sca_cutover.finalized.label")}
+          description={t("admin.sca_cutover.finalized.description")}
+          count={finalized}
+          data-testid="sca-verdict-finalized"
+        />
       </SummaryBox>
+
+      {status.old_kind_approvals > 0 ? (
+        <Notice tone="warning" data-testid="sca-verdict-old-kind-approvals">
+          {t("admin.sca_cutover.old_kind_approvals", { total: status.old_kind_approvals })}
+        </Notice>
+      ) : null}
 
       {status.arming != null ? (
         <p className="text-xs text-muted-foreground" data-testid="sca-verdict-armed">

@@ -264,8 +264,18 @@ in a single `upgrade.sh` run over several versions. Automation that waits
 for the move should read the `pairs_left_<reason>` lines, not only the exit
 status: `no_baseline_scan` and `stale_baseline_scan` end only when someone
 sets the default branch or scans it again, and `upload_only` (a source check with
-only uploaded archives) ends only with a scan from git. The notes of the
-next release say how it treats projects and checks that nothing can move.
+only uploaded archives) ends only with a scan from git.
+
+Projects and checks that nothing can move are finalized instead: the 0.30
+patch release that adds migration `0116` adds
+`python -m scripts.sca_verdict_cutover --finalize`, which moves their
+verdicts without a first resolution or a deadline, and the armed beat
+finalizes one left in the same state for `SCA_VERDICT_FINALIZE_AFTER_DAYS`
+(30 days by default). A finalized project and check counts as moved. That
+release's `--check` also exits 1 while a two-person request still names a
+scan finding (`approvals_left_finding_id`); a run or `--finalize` moves
+them. See
+[Finalizing what the move leaves](../admin-guide/security-check-uploads.md#sca-verdict-finalize).
 
 **Air-gapped installations.** Build an [offline bundle](../admin-guide/offline-install.md)
 of 0.30.0, upgrade to it, run the preview, and wait until `--check` exits 0

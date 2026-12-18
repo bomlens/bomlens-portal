@@ -82,7 +82,7 @@ def record_pass(outcomes: Iterable[Any]) -> dict[PairKey, int]:
         pair = (outcome.project_id, outcome.check_type)
         if outcome.outcome == "skipped" and outcome.reason == "time_budget":
             ran_out.append(pair)
-        elif outcome.outcome in ("cut_over", "already", "skipped"):
+        elif outcome.outcome in ("cut_over", "finalized", "already", "skipped"):
             ended.append(pair)
     if not ran_out and not ended:
         return {}

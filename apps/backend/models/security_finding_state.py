@@ -80,6 +80,8 @@ from .security_finding_vocab import (
     HOLD_STATUS_VALUES,
     PACKAGE_CHECK_TYPES,
     SCA_VERDICT_CUTOVER_REFUSALS,
+    SCA_VERDICT_FINALIZE_REASONS,
+    SCA_VERDICT_LEFT_STATES,
     TARGET_STATE_VALUES,
     UNIT_RETIRED_KIND_VALUES,
 )
@@ -258,6 +260,21 @@ class SecurityCheckJudgmentState(Base):
     sca_verdict_cutover_refusal_basis: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    #: Set with ``sca_verdict_cutover_at`` when the pair was finalized
+    #: rather than cut over (stage 2b-16b, migration 0116,
+    #: :data:`SCA_VERDICT_FINALIZE_REASONS`): its verdict moved to the finding
+    #: layer without a first resolution or an SLA start, and live judgment
+    #: takes it from its next baseline scan. NULL on a pair cut over.
+    sca_verdict_finalized_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    #: The state the cutover beat last saw the pair left in
+    #: (:data:`SCA_VERDICT_LEFT_STATES`) and since when it has been in it
+    #: unchanged (the database's clock): the beat finalizes a pair left in a
+    #: finalizable state for ``SCA_VERDICT_FINALIZE_AFTER_DAYS``. Cleared by
+    #: the cutover and the finalize.
+    sca_verdict_left_state: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    sca_verdict_left_since: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=NOW
     )
@@ -279,6 +296,19 @@ class SecurityCheckJudgmentState(Base):
             "AND (sca_verdict_cutover_refusal IS NULL) = "
             "(sca_verdict_cutover_refusal_basis IS NULL)",
             name="ck_security_check_judgment_states_cutover_refused_at",
+        ),
+        CheckConstraint(
+            "sca_verdict_finalized_reason IS NULL OR "
+            f"({_in('sca_verdict_finalized_reason', SCA_VERDICT_FINALIZE_REASONS)} "
+            "AND sca_verdict_cutover_at IS NOT NULL)",
+            name="ck_security_check_judgment_states_finalized_reason",
+        ),
+        CheckConstraint(
+            "(sca_verdict_left_state IS NULL) = (sca_verdict_left_since IS NULL) "
+            "AND (sca_verdict_left_state IS NULL OR "
+            f"({_in('sca_verdict_left_state', SCA_VERDICT_LEFT_STATES)} "
+            f"AND {_in('check_type', PACKAGE_CHECK_TYPES)}))",
+            name="ck_security_check_judgment_states_left_state",
         ),
         CheckConstraint(
             _in("check_type", CHECK_TYPE_VALUES),
@@ -666,6 +696,12 @@ class ScaVerdictCutoverArming(Base):
     #: The preview's counts: pairs by state before it, and what it would cut
     #: over, skip by reason, and change in the gate's reads.
     pair_counts: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    #: When a pass of the cutover beat or script first found every pair cut
+    #: over or finalized (stage 2b-16b, migration 0116). From then on a pair
+    #: with nothing on the scan rows starts finalized
+    #: (:mod:`services.sca_verdict_new_pair`). A later full preview keeps
+    #: it; a reverse sync clears it.
+    converged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (CheckConstraint("id = 1", name="ck_sca_verdict_cutover_arming_single_row"),)
 
