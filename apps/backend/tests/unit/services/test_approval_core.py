@@ -296,3 +296,20 @@ class _Orig(Exception):
 def test_lock_waits_and_deadlocks_are_busy(sqlstate: str, busy: bool) -> None:
     exc = DBAPIError("SELECT 1", None, _Orig(sqlstate))
     assert approval_core.is_lock_busy(exc) is busy
+
+
+def test_every_approval_path_classifies_busy_with_the_core() -> None:
+    """One set of busy SQLSTATEs: the queue and the exception paths use the
+    core's classifier itself, not a copy that could drift."""
+    from services import finding_approval_service, finding_exception_service
+
+    assert finding_approval_service._is_lock_timeout is approval_core.is_lock_busy
+    assert finding_exception_service._is_lock_timeout is approval_core.is_lock_busy
+    assert finding_exception_service.BUSY_SQLSTATES is approval_core.BUSY_SQLSTATES
+
+
+def test_the_group_admin_test_is_the_one_the_findings_service_uses() -> None:
+    from services import group_role, vulnerability_service
+
+    assert vulnerability_service._has_team_admin is group_role.is_group_admin
+    assert vulnerability_service._role_in_team is group_role.role_in_group

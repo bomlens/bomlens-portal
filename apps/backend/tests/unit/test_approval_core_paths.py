@@ -149,8 +149,8 @@ CORE_IMPORTS_ALLOWED = frozenset(
         "sqlalchemy.exc",
         "sqlalchemy.ext.asyncio",
         "core.security",
+        "services.group_role",
         "services.security_check_access",
-        "services.vulnerability_service",
     }
 )
 

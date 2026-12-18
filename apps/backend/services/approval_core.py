@@ -49,6 +49,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.security import CurrentUser
+from services.group_role import is_group_admin
 
 T = TypeVar("T")
 
@@ -160,10 +161,9 @@ async def decider_role(
     own role map never answers for it.
     """
     from services.security_check_access import effective_project_role
-    from services.vulnerability_service import _has_team_admin
 
     role = await effective_project_role(session, actor, group_id)
-    if role is None or not _has_team_admin(actor, group_id, role=role):
+    if role is None or not is_group_admin(actor, group_id, role=role):
         raise refuse()
     return role
 
