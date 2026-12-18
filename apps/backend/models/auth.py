@@ -139,6 +139,12 @@ class Organization(Base):
     timezone: Mapped[str] = mapped_column(
         String(64), nullable=False, server_default="UTC"
     )
+    #: Raised by one with every applied policy change (migration 0122). A
+    #: change request records the value it was made against and is not
+    #: applied once the counter has moved past it (unit 4-03).
+    policy_revision: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default="0"
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=NOW
     )
@@ -157,6 +163,7 @@ class Organization(Base):
     __table_args__ = (
         # GIN on settings supports `settings @> '{...}'` lookups in admin UI.
         Index("ix_organizations_settings_gin", "settings", postgresql_using="gin"),
+        CheckConstraint("policy_revision >= 0", name="ck_organizations_policy_revision"),
     )
 
 

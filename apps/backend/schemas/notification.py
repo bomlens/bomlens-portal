@@ -58,6 +58,7 @@ NotificationKind = Literal[
     # whole control and a worker that is not running would swallow it.
     "account_security",
     "security_check",
+    "change_request_decided",
 ]
 
 

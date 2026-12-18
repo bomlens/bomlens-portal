@@ -26,7 +26,8 @@
     "vuln_sla_breach": "조치 기한 초과",
     "malicious_detected": "악성 패키지",
     "account_security": "계정 보안",
-    "security_check": "보안 검사"
+    "security_check": "보안 검사",
+    "change_request_decided": "변경 요청"
   },
   "message": {
     "scan_scheduled_completed": {
@@ -144,6 +145,18 @@
     "security_finding_sla_breach": {
       "title": "보안 결과 조치 기한 초과: {{project_name}}",
       "body": "{{project_name}}의 미해결 결과 {{count}}개가 {{since}} 이후 조치 기한을 넘겼습니다. 결과를 고치거나 예외 또는 판정을 기록하세요."
+    },
+    "change_request_applied": {
+      "title": "변경 요청 적용됨",
+      "body": "{{target_kind}} 변경 요청이 승인되어 적용되었습니다."
+    },
+    "change_request_rejected": {
+      "title": "변경 요청 거절됨",
+      "body": "{{target_kind}} 변경 요청이 거절되었습니다. 정책은 바뀌지 않았습니다."
+    },
+    "change_request_expired": {
+      "title": "변경 요청 만료됨",
+      "body": "{{target_kind}} 변경 요청이 기한 안에 결정되지 않아 만료되었습니다. 정책은 바뀌지 않았습니다."
     }
   },
   "prefs": {

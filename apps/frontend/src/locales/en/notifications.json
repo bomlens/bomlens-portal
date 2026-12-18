@@ -26,7 +26,8 @@
     "vuln_sla_breach": "Remediation overdue",
     "malicious_detected": "Malicious package",
     "account_security": "Account security",
-    "security_check": "Security check"
+    "security_check": "Security check",
+    "change_request_decided": "Change request"
   },
   "message": {
     "scan_scheduled_completed": {
@@ -144,6 +145,18 @@
     "security_finding_sla_breach": {
       "title": "Security findings past their deadline: {{project_name}}",
       "body": "Open findings of {{project_name}} that passed their remediation deadline since {{since}}: {{count}}. Fix them, or record an exception or a verdict."
+    },
+    "change_request_applied": {
+      "title": "Change request applied",
+      "body": "Your {{target_kind}} change request was approved and applied."
+    },
+    "change_request_rejected": {
+      "title": "Change request rejected",
+      "body": "Your {{target_kind}} change request was rejected. The policy did not change."
+    },
+    "change_request_expired": {
+      "title": "Change request expired",
+      "body": "Your {{target_kind}} change request was not decided in time and expired. The policy did not change."
     }
   },
   "prefs": {

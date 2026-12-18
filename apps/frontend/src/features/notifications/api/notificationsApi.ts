@@ -37,6 +37,7 @@ export const NOTIFICATION_KINDS = [
   "malicious_detected",
   "account_security",
   "security_check",
+  "change_request_decided",
 ] as const;
 
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
