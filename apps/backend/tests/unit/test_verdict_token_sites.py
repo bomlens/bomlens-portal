@@ -61,26 +61,6 @@ BUMP = "verdict_token_bump"
 #: differ from its entry fails, so an exemption never covers more than it
 #: names; an entry that no longer matches a write fails as stale.
 TOKEN_EXEMPT: dict[tuple[str, str], tuple[frozenset[str], str]] = {
-    ("services/sca_verdict_cutover.py", "_write"): (
-        frozenset(
-            {
-                "verdict_status",
-                "analysis_state",
-                "analysis_justification",
-                "analysis_source",
-                "vex_origin",
-                "analyst_user_id",
-                "analyzed_at",
-                "assignee_user_id",
-                "committed_due_on",
-                "ticket_url",
-                "ticket_key",
-            }
-        ),
-        "The cutover's verdict move: one UPDATE from VALUES per batch over the "
-        "columns of _WRITTEN_TYPES. cutover_pair moves the token of every identity "
-        "row of the pair right after it (_renew_tokens), in the same transaction.",
-    ),
     ("services/security_check_ingest_service.py", "_finding_upsert"): (
         frozenset({DYNAMIC}),
         "The SARIF upsert: its conflict assignments are a comprehension over the "
