@@ -148,6 +148,8 @@ def upgrade() -> None:
         "ADD COLUMN IF NOT EXISTS priority_computed_at TIMESTAMP WITH TIME ZONE"
     )
     for name, condition in CHECKS.items():
+        # Built from the frozen module constants above, with no outside input.
+        # nosemgrep: sqlalchemy-execute-raw-query
         op.execute(f"ALTER TABLE {T} ADD CONSTRAINT {name} CHECK ({condition}) NOT VALID")
     op.execute(
         "CREATE INDEX IF NOT EXISTS ix_security_findings_open_priority "
