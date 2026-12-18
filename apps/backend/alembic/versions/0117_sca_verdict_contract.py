@@ -294,6 +294,8 @@ def upgrade() -> None:
     # until the columns are gone (see Notes).
     for statement in LOCKS:
         op.execute(statement)
+    # PRE_CHECK is built from module constants only, with no outside input.
+    # nosemgrep: sqlalchemy-execute-raw-query
     op.execute(PRE_CHECK)
     for statement in STATEMENTS:
         op.execute(statement)
