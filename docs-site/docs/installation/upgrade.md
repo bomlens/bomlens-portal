@@ -195,6 +195,14 @@ What the upgrade does:
   scan, whatever the settings say. Two-person requests on a vulnerability
   still accept the scan finding's id (`finding_id`); the request is stored
   on the finding it links to and comes back with `security_finding_id` set.
+- Rejects every two-person request still waiting for `suppressed` on a
+  finding (migration 0118), with a note saying why and an audit entry. No
+  decision can apply that status any more, and a waiting request would block
+  new requests on its finding; ask for an exception instead.
+- Drops any cutover task still queued in Redis
+  (`trustedoss.sca_verdict_cutover`): 0.31.0 no longer registers it, so the
+  workers discard it as unregistered. Nothing is lost, since every pair was
+  moved or finalized before the upgrade.
 
 A backup taken before 0.31.0 is restored on the release it was taken with,
 or on 0.30.1, and finalized there before upgrading

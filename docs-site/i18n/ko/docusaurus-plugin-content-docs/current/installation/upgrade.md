@@ -191,6 +191,13 @@ kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_verdic
   시작합니다. 취약점의 두 사람 승인 요청은 여전히 스캔 결과의 id(`finding_id`)를
   받습니다. 요청은 그 스캔 결과가 연결된 결과에 저장하고, 응답에는
   `security_finding_id`가 채워져 돌아옵니다.
+- 결과를 `suppressed`로 바꾸려고 기다리던 두 사람 승인 요청을 모두 거절하고(마이그레이션
+  0118), 거절 이유를 적은 메모와 감사 로그 항목을 남깁니다. 이제 어떤 결정으로도
+  이 상태를 적용할 수 없고, 기다리는 요청이 남아 있으면 그 결과에 새 요청을 열 수
+  없기 때문입니다. 대신 예외를 요청하십시오.
+- Redis에 남아 있던 전환 작업(`trustedoss.sca_verdict_cutover`)은 0.31.0이 더는
+  등록하지 않으므로 작업자가 등록되지 않은 작업으로 버립니다. 업그레이드 전에 모든
+  프로젝트와 검사를 옮기거나 마감했으므로 잃는 것은 없습니다.
 
 0.31.0 전에 받은 백업은 백업을 받은 릴리스나 0.30.1에서 복원하고 그곳에서 마감한
 뒤에 올립니다([복원 직후](../admin-guide/security-check-uploads.md#after-a-restore)).
