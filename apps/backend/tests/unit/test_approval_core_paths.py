@@ -197,6 +197,10 @@ NOT_DECIDED: dict[str, str] = {
     "security_check_judgment_states": (
         "'pending' is a pair's SCA cutover state (sca_verdict_left_state), not a request"
     ),
+    "security_check_policies": (
+        "'pending' is a missing_run_mode value (what a gate reports without its run), "
+        "not a request; policy changes are decided through change requests (4-03)"
+    ),
 }
 
 #: What the core may import: nothing about any subject.

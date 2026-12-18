@@ -22,8 +22,8 @@ whose effective value can still be ``None`` is ``epss_threshold``, where
 loosest value. Passing any other field ``None`` raises, because that would be
 a caller comparing an unresolved row.
 
-Nothing calls this module yet; it is added ahead of the floor and change
-request work so those land against a reviewed order.
+The per-gate policy resolver (``services.security_check_policy``, stage
+4-04) folds by ``stricter``; the change request work will call ``loosens``.
 """
 
 from __future__ import annotations
@@ -100,8 +100,8 @@ GATE_POLICY_FIELDS: frozenset[str] = frozenset(
     }
 )
 
-#: Planned ``security_check_policies`` columns (stage 4-04). The table does not
-#: exist yet; when it does, its CHECK vocabularies must equal these domains.
+#: ``security_check_policies`` columns (stage 4-04, migration 0121). Their
+#: CHECK vocabularies equal these domains (``test_security_check_policy_contract``).
 SECURITY_CHECK_POLICY_FIELDS: frozenset[str] = frozenset(
     {"block_severity", "enforcement_mode", "missing_run_mode"}
 )

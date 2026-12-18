@@ -281,6 +281,12 @@
       "SELECT",
       "UPDATE"
     ],
+    "security_check_policies": [
+      "DELETE",
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
     "security_check_results": [
       "DELETE",
       "INSERT",
