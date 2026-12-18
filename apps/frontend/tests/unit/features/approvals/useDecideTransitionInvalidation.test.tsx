@@ -1,9 +1,9 @@
 /**
- * Deciding a request refreshes the vulnerability it moved. After the stage 2b
- * cutover a request on a vulnerability names the identity row, with
- * `finding_id` null, so the refresh cannot be keyed by it: every vulnerability
- * drawer is refreshed instead (one identity row stands behind a snapshot row
- * on every scan that saw the package).
+ * Deciding a request refreshes the vulnerability it moved. A request on a
+ * vulnerability names the identity row, with `finding_id` null (always, since
+ * 0.31.0), so the refresh cannot be keyed by it: every vulnerability drawer is
+ * refreshed instead (one identity row stands behind a snapshot row on every
+ * scan that saw the package), and so are the findings view and the groups.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
@@ -23,7 +23,7 @@ vi.mock("@/lib/transitionApprovalsApi", async (importOriginal) => {
 function decided(overrides: Partial<TransitionApprovalOut>): TransitionApprovalOut {
   return {
     id: "a1",
-    subject_kind: "sca_finding",
+    subject_kind: "security_finding",
     finding_id: null,
     security_finding_id: null,
     hold_id: null,
@@ -65,17 +65,22 @@ describe("useDecideTransition", () => {
     decideTransition.mockReset();
   });
 
-  it("refreshes the one drawer of a request on a scan row", async () => {
-    const keys = await decide(decided({ subject_kind: "sca_finding", finding_id: "vf-1" }));
-    expect(keys).toContainEqual(["vulnerability_findings", "vf-1"]);
-    expect(keys).not.toContainEqual(["vulnerability_findings"]);
-  });
-
   it("refreshes every vulnerability drawer for a request on an identity row", async () => {
     const keys = await decide(
       decided({ subject_kind: "security_finding", finding_id: null, security_finding_id: "sf-1" }),
     );
     expect(keys).toContainEqual(["vulnerability_findings"]);
     expect(keys).not.toContainEqual(["vulnerability_findings", null]);
+    expect(keys).toContainEqual(["security-checks"]);
+    expect(keys).toContainEqual(["groups"]);
+  });
+
+  it("refreshes the findings view and the groups for a hold or an exception", async () => {
+    for (const kind of ["hold", "exception"] as const) {
+      client = new QueryClient();
+      const keys = await decide(decided({ subject_kind: kind }));
+      expect(keys).toContainEqual(["security-checks"]);
+      expect(keys).toContainEqual(["groups"]);
+    }
   });
 });

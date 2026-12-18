@@ -584,21 +584,18 @@
       "subtitle_other": "남은 프로젝트 게이트 {{count}}개",
       "source": "출처: 프로젝트마다 SCA·컨테이너 게이트의 전환 상태. 전환 스크립트 --check와 같은 수입니다.",
       "states_disabled": "결과 워크플로(SECURITY_FINDING_STATES_ENABLED)가 꺼져 있어서 판정을 결과 층으로 옮기지 않습니다.",
-      "armed": "전환 작업을 켤 수 있는 상태입니다. {{when}}에 {{operator}}이(가) 미리 보기를 실행했습니다.",
-      "not_armed": "전환 작업을 아직 켤 수 없는 상태입니다. 운영자가 전환 스크립트로 모든 프로젝트를 미리 보고 --dry-run --arm으로 무장하기 전까지는 아무것도 옮기지 않습니다.",
       "finalized": {
         "label": "그중 마감함",
-        "description": "첫 해결과 SLA 없이 판정만 옮겼습니다(전환 스크립트의 --finalize, 또는 기다린 뒤의 전환 작업). 다음 기본 브랜치 스캔부터 결과를 판정합니다."
+        "description": "첫 해결과 SLA 없이 판정만 옮겼습니다(0.30.1에서 마감했거나 그 뒤 처음 나타난 것). 다음 기본 브랜치 스캔부터 결과를 판정합니다."
       },
-      "old_kind_approvals": "아직 스캔의 결과 행을 가리키는 두 사람 승인 요청: {{total}}건. 다음 릴리스에서 그 열을 지우므로 전환 스크립트(일반 실행이나 --finalize)로 옮기고 --check로 확인하세요.",
       "state": {
         "cut_over": {
           "label": "옮김",
           "description": "판정이 결과 층에 있습니다."
         },
         "pending": {
-          "label": "전환 대기",
-          "description": "전환 작업이 다음 실행 때 옮깁니다."
+          "label": "옮기지 않음",
+          "description": "0.31.0은 모두 옮긴 뒤에만 실행되므로 여기에는 없어야 합니다. 전환 스크립트의 --check가 목록을 보여 줍니다."
         },
         "unlinked_rows": {
           "label": "연결되지 않은 스캔 행",
@@ -644,12 +641,6 @@
         "row": "{{gate}}: {{branch}} 스캔 없음",
         "row_stale": "{{gate}}: {{branch}} 스캔이 오래됨",
         "limit": "처음 {{shown}}개만 보입니다."
-      },
-      "time_budget": {
-        "title": "시간 안에 끝나지 않는 전환",
-        "subtitle": "연속으로 되돌린 횟수입니다. {{limit}}회가 되면 전환 작업이 그 쌍을 실패로 보고합니다.",
-        "row": "{{gate}}: 시간 예산을 넘겨 되돌림",
-        "row_stuck": "{{gate}}: 전환 작업의 시간 예산 안에 끝나지 않습니다. 전환 스크립트에 --pair-seconds 0을 주어 옮기세요."
       },
       "consistency": {
         "title": "매일 정합 점검",

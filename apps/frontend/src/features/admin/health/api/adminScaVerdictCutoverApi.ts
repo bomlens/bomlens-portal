@@ -8,8 +8,8 @@
  * Super admin only (404 for everyone else). Each project and package gate
  * (a "pair") moves its verdicts from the scan rows to the finding layer once;
  * the response counts the pairs by state, lists the ones waiting for a
- * default branch scan and the ones the cutover beat keeps rolling back for
- * running out of time, and carries the daily consistency check's last result.
+ * default branch scan, and carries the daily consistency check's last result.
+ * Stage 2b-17 removed the cutover beat, so nothing in it asks for arming.
  */
 import { api } from "@/lib/api";
 
@@ -65,20 +65,6 @@ export interface ScaVerdictDefaultBranchNeeded {
   state: "no_baseline_scan" | "stale_baseline_scan";
 }
 
-/** The full preview that armed the cutover beat (stage 2b-12b). */
-export interface ScaVerdictCutoverArming {
-  armed_at: string;
-  operator: string;
-  pair_counts: Record<string, unknown>;
-}
-
-export interface ScaVerdictTimeBudgetPair {
-  project_id: string;
-  check_type: PackageGate;
-  /** Cutover passes in a row that rolled the pair back for running out of time. */
-  passes: number;
-}
-
 export interface ScaVerdictConsistencyPair {
   project_id: string;
   check_type: PackageGate;
@@ -97,19 +83,10 @@ export interface ScaVerdictCutoverStatus {
   pairs: Record<ScaVerdictPairState, number>;
   /** Of the `cut_over` pairs, the finalized ones, by reason (stage 2b-16b). */
   finalized: Record<ScaVerdictFinalizeReason, number>;
-  /** Two-person requests still naming a scan's finding row (the next release drops it). */
-  old_kind_approvals: number;
   default_branch_needed: ScaVerdictDefaultBranchNeeded[];
   default_branch_needed_total: number;
   /** Null until the check has run, or once its result is three days old. */
   consistency: ScaVerdictConsistency | null;
-  /** Null when the count cannot be read. */
-  time_budget_pairs: ScaVerdictTimeBudgetPair[] | null;
-  time_budget_streak_limit: number;
-  /** False until an operator's full `--dry-run` armed the beat. */
-  armed: boolean;
-  /** The preview that armed it; null while not armed. */
-  arming: ScaVerdictCutoverArming | null;
 }
 
 export async function getScaVerdictCutoverStatus(): Promise<ScaVerdictCutoverStatus> {

@@ -31,7 +31,7 @@ function row(id: string, kind: ApprovalSubjectKind, patch: Partial<TransitionApp
   return {
     id,
     subject_kind: kind,
-    finding_id: kind === "sca_finding" ? `f-${id}` : null,
+    finding_id: null,
     security_finding_id: kind === "security_finding" ? `sf-${id}` : null,
     hold_id: kind === "hold" ? `h-${id}` : null,
     exception_id: kind === "exception" ? `x-${id}` : null,

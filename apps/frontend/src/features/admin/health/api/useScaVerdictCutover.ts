@@ -3,8 +3,8 @@
 /**
  * TanStack Query hook for the SCA verdict cutover panel (stage 2b).
  *
- * Polls every 60s like the other health panels: the cutover beat runs every
- * 15 minutes and the consistency check daily, so a faster poll would only
+ * Polls every 60s like the other health panels: the consistency check runs
+ * daily and the counts change only with scans, so a faster poll would only
  * re-read unchanged state.
  */
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";

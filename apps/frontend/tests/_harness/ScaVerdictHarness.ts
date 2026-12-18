@@ -4,9 +4,8 @@
  * ScaVerdictHarness: the screens of the SCA verdict layer (stage 2b, unit
  * 2b-14).
  *
- * Nobody runs the cutover preview on the e2e stack, so the beat is never
- * armed and no pair is cut over and the backend never returns a lifecycle that differs from a
- * person's verdict. The verbs that need one patch the real responses on the
+ * The e2e stack does not seed a lifecycle that differs from a person's
+ * verdict, so the verbs that need one patch the real responses on the
  * way in (`route.fetch()` then the stage 2b fields), so the rest of each
  * payload, the routing, the auth and the page are the real stack. The admin
  * panel reads the real endpoint.

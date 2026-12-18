@@ -587,3 +587,14 @@ async def test_with_no_stored_result_the_status_says_null_and_the_metric_has_no_
         "/v1/admin/sca-verdict-cutover", headers={"Authorization": f"Bearer {token}"}
     )
     assert response.status_code == 200 and response.json()["consistency"] is None
+    # Stage 2b-17: the beat's arming, its time budget list and the count of
+    # requests naming a scan finding are gone, so the panel cannot ask anyone
+    # to arm anything.
+    assert set(response.json()) == {
+        "states_enabled",
+        "pairs",
+        "finalized",
+        "default_branch_needed",
+        "default_branch_needed_total",
+        "consistency",
+    }

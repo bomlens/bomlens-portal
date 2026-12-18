@@ -74,12 +74,12 @@ describe("TransitionApprovalsPanel", () => {
   function pendingItem(
     id: string,
     targetStatus: string,
-    kind: transitionApprovalsApi.ApprovalSubjectKind = "sca_finding",
+    kind: transitionApprovalsApi.ApprovalSubjectKind = "security_finding",
   ): transitionApprovalsApi.TransitionApprovalOut {
     return {
       id,
       subject_kind: kind,
-      finding_id: kind === "sca_finding" ? `finding-${id}` : null,
+      finding_id: null,
       security_finding_id: kind === "security_finding" ? `sf-${id}` : null,
       hold_id: kind === "hold" ? `hold-${id}` : null,
       exception_id: kind === "exception" ? `exc-${id}` : null,
@@ -143,7 +143,7 @@ describe("TransitionApprovalsPanel", () => {
     expect(screen.getByTestId("transition-approval-status-s")).toHaveTextContent(/^False positive$/);
   });
 
-  it("still lists the SCA requests beside them", async () => {
+  it("still lists the package finding requests beside them", async () => {
     listPending.mockResolvedValue({
       items: [pendingItem("h", "fixed", "hold"), pendingItem("a", "suppressed")],
       total: 2,

@@ -3,12 +3,10 @@
 /**
  * How the approval queue names a request's subject (unit 2b-15).
  *
- * After the SCA verdict cutover a request on a package finding names the
- * finding's identity row (`security_finding`, `finding_id` null) where it
- * named the scan row (`sca_finding`) before. Both are a finding's status, so
- * the queue shows them as one kind and tells them apart by their check
- * instead. A request asked before the cutover keeps its old kind and still
- * reads the same.
+ * A request on a package finding names the finding's identity row
+ * (`security_finding`), as one on any other finding does, so the queue shows
+ * them as one kind and tells them apart by their check instead. Since 0.31.0
+ * no request names a scan row (`sca_finding`).
  */
 import type { TransitionApprovalOut } from "@/lib/transitionApprovalsApi";
 
@@ -16,18 +14,12 @@ import type { TransitionApprovalOut } from "@/lib/transitionApprovalsApi";
 export type QueueKind = "finding" | "hold" | "exception";
 
 export function queueKind(item: TransitionApprovalOut): QueueKind {
-  return item.subject_kind === "sca_finding" || item.subject_kind === "security_finding"
-    ? "finding"
-    : item.subject_kind;
+  return item.subject_kind === "security_finding" ? "finding" : item.subject_kind;
 }
 
-/**
- * The check the subject belongs to. A response without it (a single request
- * rather than the queue) still names the old SCA kind's check.
- */
+/** The check the subject belongs to; the queue fills it, a single request does not. */
 export function approvalCheckType(item: TransitionApprovalOut): string | null {
-  if (item.check_type) return item.check_type;
-  return item.subject_kind === "sca_finding" ? "sca" : null;
+  return item.check_type ?? null;
 }
 
 export interface SubjectLink {
@@ -48,9 +40,7 @@ export function subjectLink(item: TransitionApprovalOut): SubjectLink | null {
   switch (queueKind(item)) {
     case "finding": {
       if (project === null) return null;
-      const scanRow =
-        item.vulnerability_finding_id ??
-        (item.subject_kind === "sca_finding" ? item.finding_id : null);
+      const scanRow = item.vulnerability_finding_id;
       if (scanRow) {
         return {
           to: `${project}?tab=vulnerabilities&vuln=${encodeURIComponent(scanRow)}`,
