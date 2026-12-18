@@ -668,6 +668,16 @@ async def reparent(
 
     await session.execute(_DESCENDANT_PATH_PROPAGATION_SQL, {"moved": group_id})
 
+    # A move changes the group chain every project in the subtree resolves
+    # its check policy along, so it is a policy change: a change request
+    # judged against the old tree must not apply over the new one (unit
+    # 4-05a, 4-03 hand-off). Core UPDATE: the move's own audit row says what
+    # happened, and the counter is bookkeeping.
+    await session.execute(
+        text("UPDATE organizations SET policy_revision = policy_revision + 1 WHERE id = :org"),
+        {"org": moved.organization_id},
+    )
+
     await session.commit()
     await session.refresh(moved)
 

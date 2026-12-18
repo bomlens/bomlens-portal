@@ -36,6 +36,7 @@ from starlette.types import Scope
 from core.config import change_requests_enabled
 from core.db import get_db
 from core.errors import problem_response
+from core.ratelimit import security_finding_mutation_limit
 from core.security import CurrentUser, require_role
 from schemas.change_request import (
     ChangeRequestDecisionIn,
@@ -188,6 +189,7 @@ async def get_change_request_endpoint(
         503: {"description": "Another decision holds the request; retry after Retry-After."},
     },
 )
+@security_finding_mutation_limit
 async def decide_change_request_endpoint(
     request: Request,
     change_request_id: uuid.UUID,
@@ -215,6 +217,7 @@ async def decide_change_request_endpoint(
         503: {"description": "A decision holds the request; retry after Retry-After."},
     },
 )
+@security_finding_mutation_limit
 async def cancel_change_request_endpoint(
     request: Request,
     change_request_id: uuid.UUID,
