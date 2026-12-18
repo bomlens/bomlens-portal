@@ -19,10 +19,12 @@ from typing import Any
 import httpx
 import pytest
 import sqlalchemy as sa
+import structlog
+import structlog.testing
 from sqlalchemy.orm import Session
 
 from integrations.kev_feed import KevEntry, KevFeedUnavailable, fetch_kev_catalog, parse_kev_catalog
-from models import KevCatalogEntry, SecurityFinding, Vulnerability
+from models import KevCatalogEntry, KevSyncState, SecurityFinding, Vulnerability
 from tasks.kev_catalog_refresh import _FEED_SANITY_FLOOR as REAL_FLOOR
 from tests._db_required import migrate_to_head
 
@@ -83,6 +85,16 @@ def _list_rows() -> dict[str, KevCatalogEntry]:
         for row in rows:
             s.expunge(row)
         return {row.cve_id: row for row in rows}
+
+
+def _sync_state() -> KevSyncState:
+    from core.db import sync_session_scope
+
+    with sync_session_scope() as s:
+        row = s.get(KevSyncState, True)
+        assert row is not None
+        s.expunge(row)
+        return row
 
 
 def _catalogue_ids() -> set[str]:
@@ -241,14 +253,21 @@ def test_a_list_failure_keeps_the_catalogue_result(monkeypatch: pytest.MonkeyPat
         row.kev, row.kev_date_added, row.kev_due_date = False, None, None
         s.commit()
 
-    def boom(catalog: dict[str, KevEntry]) -> tuple[int, int, int]:
+    def boom(entries: dict[str, KevEntry], *, delete_missing: bool) -> tuple[int, int, int]:
         raise RuntimeError("list table unavailable")
 
     monkeypatch.setattr(task_module, "_store_kev_list", boom)
-    summary = _run(monkeypatch, _feed)
+    with structlog.testing.capture_logs() as logs:
+        summary = _run(monkeypatch, _feed)
+
+    failures = [e for e in logs if e["event"] == "kev_list_store_failed"]
+    assert [e["log_level"] for e in failures] == ["error"]
 
     assert summary["skipped"] is False, summary
     assert summary["kev_list_result"] == "unexpected:RuntimeError"
+    # The panel does not read "synced" over a list that was not stored.
+    state = _sync_state()
+    assert (state.last_result, state.skipped_reason) == ("skipped", "unexpected:RuntimeError")
     with sync_session_scope() as s:
         assert (
             s.execute(
@@ -306,8 +325,8 @@ def test_an_upload_only_cve_resolves_as_kev(
     )
 
     alias = inputs[refs[2]]
-    assert (alias.kind, alias.kev, alias.cve_id) == ("alias", False, None)
-    assert inputs[None].kind == "missing"
+    assert (alias.kind, alias.kev, alias.cve_id) == ("alias", None, None)
+    assert (inputs[None].kind, inputs[None].kev) == ("missing", None)
 
 
 async def _project_id() -> uuid.UUID:
@@ -365,3 +384,111 @@ async def test_the_summary_counts_unresolved_alias_refs(
 
     assert summary["unresolved_alias_refs"] == base_refs + 1
     assert summary["unresolved_alias_findings"] == base_findings + 2
+
+
+def _synthetic(prefix: str, count: int) -> dict[str, KevEntry]:
+    run = uuid.uuid4().int % 10**4
+    return {
+        f"CVE-{prefix}-{run:04d}{i:05d}": KevEntry(date_added=date(2026, 1, 1), due_date=None)
+        for i in range(count)
+    }
+
+
+def test_a_feed_below_the_relative_floor_deletes_and_delists_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Stored list of 1,600, feed of 600: above the absolute floor, far below 90%."""
+    from core.db import sync_session_scope
+
+    stored = _synthetic("2097", 1600)
+    flagged = sorted(stored)[0]
+    with sync_session_scope() as s:
+        s.add_all(KevCatalogEntry(cve_id=cve_id) for cve_id in stored)
+        s.add(Vulnerability(external_id=flagged, source="NVD", severity="high", kev=True))
+        s.commit()
+    feed = _feed()
+    feed.update(_synthetic("2096", 600 - len(feed)))
+    assert len(feed) == 600 >= REAL_FLOOR
+
+    summary = _run(monkeypatch, lambda: feed, lower_floor=False)
+
+    assert summary["kev_list_result"] == "below_relative_floor", summary
+    assert (summary["kev_list_previous"], summary["delist_skipped"]) == (1600, True)
+    assert (summary["kev_list_removed"], summary["delisted"]) == (0, 0)
+    rows = _list_rows()
+    assert set(stored) <= set(rows)  # nothing deleted
+    assert set(feed) <= set(rows)  # the feed was still upserted
+    assert summary["kev_list_count"] == len(rows) == 2200
+    with sync_session_scope() as s:
+        kev = s.execute(
+            sa.select(Vulnerability.kev).where(Vulnerability.external_id == flagged)
+        ).scalar_one()
+        assert kev is True  # not delisted
+    state = _sync_state()
+    assert (state.last_result, state.skipped_reason) == ("skipped", "below_relative_floor")
+
+
+def test_a_feed_at_the_relative_floor_still_deletes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The boundary: exactly 90% of the stored list is trusted."""
+    from core.db import sync_session_scope
+
+    stored = _synthetic("2097", 1000)
+    with sync_session_scope() as s:
+        s.add_all(KevCatalogEntry(cve_id=cve_id) for cve_id in stored)
+        s.commit()
+    feed = dict(sorted(stored.items())[:900])
+
+    summary = _run(monkeypatch, lambda: feed, lower_floor=False)
+
+    assert summary["kev_list_result"] == "stored", summary
+    assert summary["kev_list_removed"] == 100
+    assert set(_list_rows()) == set(feed)
+    assert _sync_state().last_result == "synced"
+
+
+def test_ids_that_are_not_cve_ids_are_left_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    feed = _feed()
+    feed["GHSA-JFH8-C2JP-5V3Q"] = KevEntry(date_added=None, due_date=None)
+    feed["CVE-\uff12\uff10\uff12\uff11-44228"] = KevEntry(date_added=None, due_date=None)
+
+    summary = _run(monkeypatch, lambda: feed)
+
+    assert summary["kev_list_result"] == "stored", summary
+    assert summary["kev_list_invalid_ids"] == 2
+    assert set(_list_rows()) == set(_feed())
+
+
+def test_the_table_refuses_an_id_that_is_not_a_cve_id(session: Session) -> None:
+    from sqlalchemy.exc import IntegrityError
+
+    for bad in ("GHSA-JFH8-C2JP-5V3Q", "cve-2021-44228", "CVE-\uff12\uff10\uff12\uff11-44228"):
+        session.add(KevCatalogEntry(cve_id=bad))
+        with pytest.raises(IntegrityError, match="ck_kev_catalog_entries_cve_id_format"):
+            session.flush()
+        session.rollback()
+
+
+async def test_the_sql_alias_count_classifies_as_the_resolver_does() -> None:
+    """The SQL count and the Python resolver agree on every edge case."""
+    from core.db import sync_session_scope
+    from services.vulnerability_ref_resolution import resolve_vulnerability_ref
+    from tasks.kev_catalog_refresh import _unresolved_alias_counts
+
+    project_id = await _project_id()
+    tag = uuid.uuid4().hex[:6].upper()
+    refs = [
+        f"GHSA-{tag}-AAAA",
+        f" cve-2021-{tag[:4].translate(str.maketrans('ABCDEF', '123456'))}1 ",
+        f"CVE-\uff12\uff10\uff12\uff11-{tag}",
+        f"CVE-2021-44228-{tag}",
+        f"CVE-2021-1234567{tag[:0]}",
+        "   ",
+    ]
+    expected_refs = {r for r in refs if resolve_vulnerability_ref(r).kind == "alias"}
+    assert len(expected_refs) == 3  # GHSA, full-width, suffixed
+    before = _unresolved_alias_counts()
+    with sync_session_scope() as s:
+        s.add_all(_finding(project_id, r) for r in refs)
+        s.commit()
+    after = _unresolved_alias_counts()
+    assert (after[0] - before[0], after[1] - before[1]) == (3, 3)

@@ -29,7 +29,7 @@ class KevCatalogEntry(Base):
     """One KEV feed entry.
 
     Columns:
-        cve_id: Upper-case CVE id, as the feed parser keys it.
+        cve_id: A CVE id in ASCII; the task drops other feed ids.
         date_added: Feed ``dateAdded``.
         due_date: Feed ``dueDate``.
         known_ransomware_use: Feed ``knownRansomwareCampaignUse``. ``True``
@@ -49,8 +49,10 @@ class KevCatalogEntry(Base):
     )
 
     __table_args__ = (
-        CheckConstraint("cve_id = upper(cve_id)", name="ck_kev_catalog_entries_cve_id_upper"),
-        CheckConstraint("btrim(cve_id) <> ''", name="ck_kev_catalog_entries_cve_id_not_blank"),
+        # Same text as migration 0120 (contract test).
+        CheckConstraint(
+            "cve_id ~ '^CVE-[0-9]{4}-[0-9]{4,}$'", name="ck_kev_catalog_entries_cve_id_format"
+        ),
     )
 
 

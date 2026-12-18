@@ -49,8 +49,13 @@ Full KEV list (stage 3, unit 3-03):
   (D3-10) without a feed or an upload ever adding rows to the shared
   catalogue. The list step runs only past the same gates as the catalogue
   pass (enabled, feed parsed, sanity floor), so a bad feed leaves the old
-  list in place. Its failure is reported in ``kev_list_result`` and logged;
-  it does not undo the committed catalogue pass. The tick then counts the
+  list in place. Feed ids that are not CVE ids are left out and counted.
+  Below the relative floor (fewer valid ids than 90% of the stored list) the
+  tick upserts but deletes nothing from the list and delists nothing in the
+  catalogue. A store failure, or the relative floor, is reported in
+  ``kev_list_result``, logged, and written to ``kev_sync_state`` as a skipped
+  tick with that reason, so the panel does not show "synced"; neither undoes
+  the committed catalogue listing. The tick then counts the
   unresolved findings whose ``vulnerability_ref`` is an alias (GHSA and
   other non-CVE ids, which the catalogue cannot map to a CVE) for the log
   summary; see ``services.vulnerability_ref_resolution``.
@@ -80,20 +85,21 @@ from datetime import UTC, datetime
 from typing import Any, cast
 
 import structlog
-from sqlalchemy import String, Table, any_, bindparam, delete, func, select
+from sqlalchemy import String, Table, any_, bindparam, delete, func, select, text
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from core.config import kev_refresh_enabled
 from integrations.kev_feed import KevEntry, KevFeedUnavailable, fetch_kev_catalog
-from models import KevCatalogEntry, KevSyncState, SecurityFinding, Vulnerability
+from models import KevCatalogEntry, KevSyncState, Vulnerability
 from models.sync_state import (
+    SYNC_SKIPPED_BELOW_RELATIVE_FLOOR,
     SYNC_SKIPPED_DISABLED,
     SYNC_SKIPPED_FEED_BELOW_SANITY_FLOOR,
     SYNC_SKIPPED_FEED_UNAVAILABLE,
     unexpected_reason,
 )
-from services.vulnerability_ref_resolution import count_unresolved_aliases
+from services.vulnerability_ref_resolution import CVE_ID_PATTERN, resolve_vulnerability_ref
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.kev_catalog_refresh")
@@ -111,6 +117,17 @@ log = structlog.get_logger("tasks.kev_catalog_refresh")
 # tick is treated exactly like a feed outage: WARNING + skip, flags left
 # untouched, next daily tick retries.
 _FEED_SANITY_FLOOR = 500
+
+# Relative floor (stage 3-03 security review), the same guard as
+# ``malicious_catalog_refresh._SANITY_FLOOR``: once a full list is stored, a
+# feed with fewer valid ids than 90% of it is not trusted to say what was
+# removed. The tick still lists and upserts, but deletes nothing from the
+# stored list and delists nothing in the catalogue. CISA removes entries in
+# ones and twos; a 10% drop is a broken publish or a broken mirror.
+_RELATIVE_FLOOR = 0.9
+
+#: ``kev_list_result`` when the full list was stored as the feed says.
+KEV_LIST_STORED = "stored"
 
 
 def _apply_listing(row: Vulnerability, entry: KevEntry) -> bool:
@@ -143,20 +160,40 @@ def _apply_delisting(row: Vulnerability) -> bool:
     return changed
 
 
-def _store_kev_list(catalog: dict[str, KevEntry]) -> tuple[int, int, int]:
-    """Make ``kev_catalog_entries`` equal the feed, in one transaction.
+def _kev_list_size() -> int:
+    """Entries in the stored list before this tick."""
+    from core.db import sync_session_scope
 
-    Returns ``(entries stored, entries added, entries removed)``. Upserts
-    every feed entry (``fetched_at`` moves to the database clock on each
-    one) and deletes the entries the feed no longer carries. The caller
-    only gets here with a feed that passed the sanity floor.
+    with sync_session_scope() as session:
+        return int(session.execute(select(func.count()).select_from(KevCatalogEntry)).scalar_one())
+
+
+def _valid_entries(catalog: dict[str, KevEntry]) -> dict[str, KevEntry]:
+    """The feed entries whose id is a CVE id (migration 0120's CHECK)."""
+    return {
+        cve_id: entry
+        for cve_id, entry in catalog.items()
+        if resolve_vulnerability_ref(cve_id).cve_id == cve_id
+    }
+
+
+def _store_kev_list(
+    entries: dict[str, KevEntry], *, delete_missing: bool
+) -> tuple[int, int, int]:
+    """Bring ``kev_catalog_entries`` up to the feed, in one transaction.
+
+    Returns ``(entries stored now, entries added, entries removed)``. Upserts
+    every entry (``fetched_at`` moves to the database clock on each one).
+    Deletes the entries the feed no longer carries only when
+    ``delete_missing``; the caller passes ``False`` below the relative floor.
+    ``entries`` holds valid CVE ids only (:func:`_valid_entries`).
     """
     from core.db import sync_session_scope
 
     table = cast(Table, KevCatalogEntry.__table__)
     with sync_session_scope() as session:
         existing = set(session.execute(select(KevCatalogEntry.cve_id)).scalars())
-        if catalog:
+        if entries:
             stmt = pg_insert(table)
             stmt = stmt.on_conflict_do_update(
                 index_elements=[table.c.cve_id],
@@ -176,10 +213,10 @@ def _store_kev_list(catalog: dict[str, KevEntry]) -> tuple[int, int, int]:
                         "due_date": entry.due_date,
                         "known_ransomware_use": entry.known_ransomware_use,
                     }
-                    for cve_id, entry in sorted(catalog.items())
+                    for cve_id, entry in sorted(entries.items())
                 ],
             )
-        removed = sorted(existing - catalog.keys())
+        removed = sorted(existing - entries.keys()) if delete_missing else []
         if removed:
             session.execute(
                 delete(table).where(
@@ -188,23 +225,38 @@ def _store_kev_list(catalog: dict[str, KevEntry]) -> tuple[int, int, int]:
                 )
             )
         session.commit()
-    return len(catalog), len(catalog.keys() - existing), len(removed)
+    stored = len(existing | entries.keys()) - len(removed)
+    return stored, len(entries.keys() - existing), len(removed)
 
 
 def _unresolved_alias_counts() -> tuple[int, int]:
-    """``(distinct alias refs, findings)`` over unresolved findings. Read only."""
+    """``(distinct alias refs, findings)`` over unresolved findings.
+
+    Counted in SQL so only two integers leave the database. A ref is an alias
+    when, trimmed and upper-cased as the resolver does, it is not blank and
+    not a CVE id (``CVE_ID_PATTERN``, ASCII in both engines). Read only, under
+    a statement timeout.
+    """
     from core.db import sync_session_scope
 
     with sync_session_scope() as session:
-        rows = session.execute(
-            select(SecurityFinding.vulnerability_ref, func.count())
-            .where(
-                SecurityFinding.vulnerability_ref.is_not(None),
-                SecurityFinding.resolved_at.is_(None),
-            )
-            .group_by(SecurityFinding.vulnerability_ref)
-        ).all()
-    return count_unresolved_aliases({ref: int(count) for ref, count in rows})
+        # Bounds the count, a scan of ``security_findings``.
+        session.execute(text("SET LOCAL statement_timeout = '30s'"))
+        refs, findings = session.execute(
+            text(
+                """
+                SELECT count(DISTINCT vulnerability_ref), count(*)
+                  FROM security_findings
+                 WHERE resolved_at IS NULL
+                   AND vulnerability_ref IS NOT NULL
+                   AND btrim(vulnerability_ref) <> ''
+                   AND upper(btrim(vulnerability_ref)) !~ :pattern
+                """
+            ),
+            {"pattern": f"^{CVE_ID_PATTERN}$"},
+        ).one()
+        session.rollback()
+    return int(refs), int(findings)
 
 
 def _sync_state_values(summary: dict[str, Any], now: datetime) -> dict[str, Any]:
@@ -222,11 +274,15 @@ def _sync_state_values(summary: dict[str, Any], now: datetime) -> dict[str, Any]
         ``DO UPDATE SET`` never overwrites the last-good values (model
         docstring: the panel shows "last attempt" AND "last success").
     """
-    if summary["skipped"]:
+    list_result = summary.get("kev_list_result")
+    if summary["skipped"] or list_result not in (None, KEV_LIST_STORED):
+        # A tick whose list step did not store the feed as given (relative
+        # floor, or a store failure) is shown as skipped with that reason, so
+        # the panel never reads "synced" over a stale or partial list.
         return {
             "id": True,
             "last_result": "skipped",
-            "skipped_reason": summary["skipped_reason"],
+            "skipped_reason": summary["skipped_reason"] if summary["skipped"] else list_result,
             "updated_at": now,
         }
     return {
@@ -292,11 +348,17 @@ def refresh_kev_catalog(self: Any) -> dict[str, Any]:
             "matched": int,            # catalog rows whose CVE is in the feed
             "listed": int,             # rows flagged / date-corrected this run
             "delisted": int,           # rows cleared (dropped out of the feed)
-            "kev_list_result": str|None,  # "stored", "unexpected:<Exc>", or
-                                          # None when the tick skipped
+            "kev_list_result": str|None,  # "stored", "below_relative_floor",
+                                          # "unexpected:<Exc>", or None when
+                                          # the tick skipped
             "kev_list_count": int,     # entries in kev_catalog_entries now
             "kev_list_added": int,     # entries new to the list this run
             "kev_list_removed": int,   # entries dropped from the list
+            "kev_list_previous": int|None,  # list size before this tick
+            "kev_list_invalid_ids": int,    # feed ids that are not CVE ids,
+                                            # left out of the list
+            "delist_skipped": bool,    # True below the relative floor: no
+                                       # delist and no list delete this tick
             "unresolved_alias_refs": int|None,      # distinct non-CVE refs on
             "unresolved_alias_findings": int|None,  # unresolved findings, and
                                                     # how many findings carry
@@ -323,6 +385,9 @@ def refresh_kev_catalog(self: Any) -> dict[str, Any]:
         "kev_list_count": 0,
         "kev_list_added": 0,
         "kev_list_removed": 0,
+        "kev_list_previous": None,
+        "kev_list_invalid_ids": 0,
+        "delist_skipped": False,
         "unresolved_alias_refs": None,
         "unresolved_alias_findings": None,
         "duration_seconds": 0.0,
@@ -363,6 +428,20 @@ def refresh_kev_catalog(self: Any) -> dict[str, Any]:
             )
             return summary
 
+        valid = _valid_entries(catalog)
+        summary["kev_list_invalid_ids"] = len(catalog) - len(valid)
+        previous = _kev_list_size()
+        summary["kev_list_previous"] = previous
+        above_relative_floor = not previous or len(valid) >= previous * _RELATIVE_FLOOR
+        if not above_relative_floor:
+            summary["delist_skipped"] = True
+            log.warning(
+                "kev_catalog_refresh_below_relative_floor",
+                previous=previous,
+                fetched=len(valid),
+                ratio=_RELATIVE_FLOOR,
+            )
+
         from core.db import sync_session_scope
 
         with sync_session_scope() as session:
@@ -391,12 +470,16 @@ def refresh_kev_catalog(self: Any) -> dict[str, Any]:
             # Delist pass — rows still flagged kev=true whose CVE dropped out
             # of the feed. Rides the partial index ix_vulnerabilities_kev, so
             # this SELECT touches at most ~catalog-size rows.
+            # Skipped below the relative floor: a shrunken feed must not
+            # clear flags it simply failed to carry.
             flagged_rows = (
                 session.execute(
                     select(Vulnerability).where(Vulnerability.kev.is_(True))
                 )
                 .scalars()
                 .all()
+                if above_relative_floor
+                else []
             )
             for row in flagged_rows:
                 if row.external_id.upper() in catalog:
@@ -414,11 +497,17 @@ def refresh_kev_catalog(self: Any) -> dict[str, Any]:
                 summary["kev_list_count"],
                 summary["kev_list_added"],
                 summary["kev_list_removed"],
-            ) = _store_kev_list(catalog)
-            summary["kev_list_result"] = "stored"
+            ) = _store_kev_list(valid, delete_missing=above_relative_floor)
+            summary["kev_list_result"] = (
+                KEV_LIST_STORED if above_relative_floor else SYNC_SKIPPED_BELOW_RELATIVE_FLOOR
+            )
         except Exception as exc:  # noqa: BLE001 (reported, never raised)
             summary["kev_list_result"] = unexpected_reason(exc)
-            log.warning("kev_list_store_failed", error=str(exc)[:300])
+            log.error(
+                "kev_list_store_failed",
+                error_type=type(exc).__name__,
+                error=str(exc)[:300],
+            )
 
         try:
             (
@@ -462,6 +551,7 @@ __all__ = [
     "_apply_delisting",
     "_apply_listing",
     "_persist_sync_state",
+    "_RELATIVE_FLOOR",
     "_store_kev_list",
     "_sync_state_values",
     "_unresolved_alias_counts",

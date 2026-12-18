@@ -18,7 +18,9 @@ What:
                                                -- anything else NULL
         fetched_at            TIMESTAMPTZ NOT NULL DEFAULT now()
                                                -- last refresh that saw the entry
-  - CHECKs: ``cve_id`` is upper case and not blank.
+  - CHECK ``ck_kev_catalog_entries_cve_id_format``: ``cve_id`` is a CVE id in
+    ASCII (``^CVE-[0-9]{4}-[0-9]{4,}$``). The task drops other feed ids before
+    writing, so one odd id cannot fail the whole store.
   - GRANT SELECT, INSERT, UPDATE, DELETE to ``trustedoss_app`` where that
     role exists. The KEV refresh task is the only writer; it upserts the feed
     and deletes entries the feed no longer carries.
@@ -56,6 +58,11 @@ depends_on: str | Sequence[str] | None = None
 
 NOW = sa.text("now()")
 
+#: Frozen with this revision. The live pattern is
+#: ``services.vulnerability_ref_resolution.CVE_ID_PATTERN``; a contract test
+#: keeps the two equal.
+CVE_ID_PATTERN = "CVE-[0-9]{4}-[0-9]{4,}"
+
 
 def upgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '10s'")
@@ -67,8 +74,7 @@ def upgrade() -> None:
         sa.Column("due_date", sa.Date(), nullable=True),
         sa.Column("known_ransomware_use", sa.Boolean(), nullable=True),
         sa.Column("fetched_at", sa.DateTime(timezone=True), nullable=False, server_default=NOW),
-        sa.CheckConstraint("cve_id = upper(cve_id)", name=f"ck_{t}_cve_id_upper"),
-        sa.CheckConstraint("btrim(cve_id) <> ''", name=f"ck_{t}_cve_id_not_blank"),
+        sa.CheckConstraint(f"cve_id ~ '^{CVE_ID_PATTERN}$'", name=f"ck_{t}_cve_id_format"),
     )
     op.execute(
         """

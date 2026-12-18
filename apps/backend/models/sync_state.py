@@ -62,6 +62,10 @@ SYNC_SKIPPED_NO_PRODUCTS_MAPPED = "no_products_mapped"
 #: so persisting it would bloat the sync-state table.
 SYNC_SKIPPED_SNAPSHOT_TOO_LARGE = "snapshot_too_large"
 
+#: kev only: the feed parsed above the absolute floor but shrank below 90% of
+#: the stored KEV list, so nothing was deleted or delisted (stage 3-03).
+SYNC_SKIPPED_BELOW_RELATIVE_FLOOR = "below_relative_floor"
+
 #: Closed set of enumerable skip reasons, in the order a refresh task reaches
 #: them: configuration first, then feed availability, then payload sanity.
 SYNC_SKIPPED_REASON_VALUES: tuple[str, ...] = (
@@ -69,6 +73,7 @@ SYNC_SKIPPED_REASON_VALUES: tuple[str, ...] = (
     SYNC_SKIPPED_REFRESH_DISABLED,
     SYNC_SKIPPED_FEED_UNAVAILABLE,
     SYNC_SKIPPED_FEED_BELOW_SANITY_FLOOR,
+    SYNC_SKIPPED_BELOW_RELATIVE_FLOOR,
     SYNC_SKIPPED_NO_DATASET,
     SYNC_SKIPPED_NO_PRODUCTS_MAPPED,
     SYNC_SKIPPED_SNAPSHOT_TOO_LARGE,
