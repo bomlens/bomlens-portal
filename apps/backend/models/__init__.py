@@ -129,6 +129,7 @@ from .scan import (  # noqa: E402,F401  (imported for metadata side effects)
     ScanComponent,
     Vulnerability,
     VulnerabilityFinding,
+    VulnerabilityFindingVerdictArchive,
 )
 from .scan_schedule import (  # noqa: E402,F401  (imported for metadata side effects)
     SCAN_SCHEDULE_CADENCE_VALUES,
@@ -246,5 +247,6 @@ __all__ = [
     "UserRecoveryCode",
     "Vulnerability",
     "VulnerabilityFinding",
+    "VulnerabilityFindingVerdictArchive",
     "WebhookDelivery",
 ]

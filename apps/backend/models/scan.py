@@ -1049,8 +1049,8 @@ class Vulnerability(Base):
 class VulnerabilityFinding(Base):
     """
     A specific component version in a specific scan was found vulnerable to
-    a specific CVE. Carries the analysis state machine that Phase 3.4
-    (vulnerability triage UI) drives.
+    a specific CVE: what the scan observed. The verdict on it is the
+    identity row's (``security_finding_id``, stage 2b).
     """
 
     __tablename__ = "vulnerability_findings"
@@ -1070,11 +1070,6 @@ class VulnerabilityFinding(Base):
         UUID_PK,
         ForeignKey("vulnerabilities.id", ondelete="CASCADE"),
         nullable=False,
-    )
-    status: Mapped[str] = mapped_column(
-        _vuln_finding_status_enum(),
-        nullable=False,
-        server_default=text("'new'"),
     )
     # Fix version for THIS (component_version × vulnerability) pairing — v2.2
     # 2.2-a1. Per-finding (not CVE-level) because the same CVE is patched at
@@ -1107,88 +1102,15 @@ class VulnerabilityFinding(Base):
     reachability_analyzed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    analysis_state: Mapped[str | None] = mapped_column(String(32), nullable=True)
-    analysis_justification: Mapped[str | None] = mapped_column(Text, nullable=True)
     analysis_response: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, server_default=EMPTY_JSONB_OBJ
     )
-    # Provenance of the last status mutation (v2.1 A2 — VEX import). NULL on
-    # legacy rows and treated as 'manual' by the API; 'vex_import' marks a
-    # status that was auto-transitioned by an uploaded VEX document. Free TEXT
-    # (not an ENUM) so adding a future source needs no ALTER TYPE migration.
-    analysis_source: Mapped[str | None] = mapped_column(Text, nullable=True)
-    # Provenance of the *document* that drove a VEX import: doc @id /
-    # serialNumber, author, document timestamp, and the VEX status the
-    # statement carried. JSONB so the two VEX dialects' differing shapes live
-    # in one nullable field; NULL for manual transitions.
-    vex_origin: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
-    analyst_user_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID_PK,
-        ForeignKey("users.id", ondelete="SET NULL"),
-        nullable=True,
-    )
-    analyzed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    # ER28a: who owns this finding, by when, and where the work is tracked.
-    #
-    # The assignee vocabulary is deliberately identical to
-    # ``ObligationFulfilment.assignee_user_id``: same ``users`` reference, same
-    # ``ON DELETE SET NULL``, same partial index. Two spellings of "who owns
-    # this" would drift, and whatever the user-lifecycle work does to one table
-    # has to do the same to the other. ``analyst_user_id`` above already uses
-    # the same ondelete, so the table is internally consistent too.
-    #
-    # SET NULL means a deleted user's assignments become unassigned rather than
-    # blocking the delete. That is the right trade (a person must be removable)
-    # but it is silent, so the list has to make an unassigned-but-was-assigned
-    # finding visible rather than letting it fall out of everyone's view.
-    assignee_user_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID_PK,
-        ForeignKey("users.id", ondelete="SET NULL"),
-        nullable=True,
-    )
-    # A date, not a timestamp: a remediation deadline is a calendar commitment,
-    # and the SLA window it competes with is also counted in days.
-    due_on: Mapped[date | None] = mapped_column(Date, nullable=True)
-    # Where the work is tracked externally. Both nullable and both free text:
-    # the ticket system is the operator's, so nothing here parses or validates
-    # a key format beyond length.
-    ticket_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
-    ticket_key: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    # #385: the ticket's state, read back from `ticket_url` on demand (a
-    # button, not a poller: see services/ticket_status_service.py). Same
-    # shape as the EOL / malicious verdict columns on ComponentVersion: a
-    # raw display value plus a normalized boolean plus when it was last
-    # checked, all NULL until the first check.
-    #
-    # `ticket_status` is the ISSUE TRACKER's own status name verbatim (e.g.
-    # Jira's "In Progress", "Done", or a customer's renamed workflow state)
-    # Free text, because workflows are configured per Jira project and
-    # this repository does not get to assume one vocabulary.
-    # `ticket_resolved` is the derived, closed-vocabulary reading: Jira
-    # exposes a `statusCategory.key` of `new` / `indeterminate` / `done`
-    # UNDERNEATH any custom status name, and that category, not the name,
-    # is what this column stores as a bool, so a renamed "Done" column in
-    # somebody's board still reads as resolved.
-    ticket_status: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    ticket_resolved: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
-    ticket_checked_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    # Why the check did not produce a status: no credential configured for
-    # the ticket's host, the ticket URL itself failing the SSRF guard, a 404
-    # from the tracker, or a network failure. Surfaced to the caller instead
-    # of leaving `ticket_status` NULL with no explanation, which reads to an
-    # operator as "nobody has checked yet" when the real story is "checking
-    # failed and here is why".
-    ticket_check_error: Mapped[str | None] = mapped_column(Text, nullable=True)
-    # Project-level first-detection timestamp for this (component_version ×
-    # vulnerability) pairing (X1 SLA/aging, migration 0041). Carried forward
-    # across re-scans / re-matches by persist_trivy_findings — per-scan
-    # ``created_at`` resets on every scan, this does not. NULLable on purpose:
-    # NULL = "row predates 0041"; readers COALESCE to ``created_at``.
-    first_detected_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    # Stage 2b-17 (migration 0117): a person's verdict, the assignment,
+    # deadline and ticket, the last ticket check and the first detection
+    # are not on this row any more. They live on the identity row
+    # (``security_findings``) the link below points at, read and written
+    # through ``services.sca_verdict``. The values these columns held when
+    # they were dropped are kept in ``vulnerability_finding_verdict_archive``.
     # Stage 2b (migration 0110): the finding layer identity row this snapshot
     # row belongs to, ``(project, gate, package fingerprint)``. NULL until the
     # ingest path or the backfill links it; an unlinked row reads as open.
@@ -1228,7 +1150,6 @@ class VulnerabilityFinding(Base):
         Index("ix_vuln_findings_scan_id", "scan_id"),
         Index("ix_vuln_findings_component_version_id", "component_version_id"),
         Index("ix_vuln_findings_vulnerability_id", "vulnerability_id"),
-        Index("ix_vuln_findings_analyst_user_id", "analyst_user_id"),
         Index(
             "ix_vuln_findings_security_finding_id",
             "security_finding_id",
@@ -1241,30 +1162,6 @@ class VulnerabilityFinding(Base):
             "scan_id",
             postgresql_where=text("security_finding_id IS NULL"),
         ),
-        # ER28a. Partial like the reachable index below and like
-        # ``ix_obligation_fulfilments_assignee``: most findings are unassigned,
-        # so indexing only the assigned ones keeps the structure small while
-        # still serving "what is assigned to me".
-        Index(
-            "ix_vuln_findings_assignee",
-            "assignee_user_id",
-            postgresql_where=text("assignee_user_id IS NOT NULL"),
-        ),
-        # Dated and still open. The closed set is the gate's
-        # (``services.policy_gate._CLOSED_FINDING_STATUSES``); a finding that is
-        # fixed, not affected or a false positive has no deadline left to miss.
-        # Note `suppressed` is NOT closed there, so a suppressed finding keeps
-        # its deadline, which is what the SLA sweep already does.
-        Index(
-            "ix_vuln_findings_due",
-            "due_on",
-            postgresql_where=text(
-                "due_on IS NOT NULL AND status <> 'not_affected' "
-                "AND status <> 'fixed' AND status <> 'false_positive'"
-            ),
-        ),
-        # "Show open findings for this scan" — list view default filter.
-        Index("ix_vuln_findings_scan_status", "scan_id", "status"),
         # Reachable-only hot path (v2.3 r2, migration 0023). PARTIAL index keyed
         # on ``reachable IS TRUE`` so the "show reachable-only" list filter, the
         # ``sort=reachable`` ranking, and the gate's reachable-critical count
@@ -1276,6 +1173,82 @@ class VulnerabilityFinding(Base):
             "ix_vuln_findings_reachable",
             "scan_id",
             postgresql_where=text("reachable IS TRUE"),
+        ),
+    )
+
+
+class VulnerabilityFindingVerdictArchive(Base):
+    """What a scan finding row's verdict columns held when migration 0117
+    dropped them (stage 2b-17), one row per scan finding row that carried
+    anything in them.
+
+    History, not a source: nothing reads it to decide a verdict. The cutover
+    moved each finding's winning verdict to its identity row, and its audit
+    rows name at most twenty losing candidates per finding and leave out the
+    analysis source and the VEX provenance; this keeps every row's values.
+    ``vulnerability_finding_id``, ``scan_id`` and ``security_finding_id`` are
+    plain values, not references: scan retention removes the scan rows they
+    named and the record stays. The project's deletion removes its records,
+    and a deleted user's name is cleared, as on the rows they came from.
+    """
+
+    __tablename__ = "vulnerability_finding_verdict_archive"
+
+    vulnerability_finding_id: Mapped[uuid.UUID] = mapped_column(UUID_PK, primary_key=True)
+    scan_id: Mapped[uuid.UUID] = mapped_column(UUID_PK, nullable=False)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID_PK, ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    security_finding_id: Mapped[uuid.UUID | None] = mapped_column(UUID_PK, nullable=True)
+    component_version_id: Mapped[uuid.UUID] = mapped_column(UUID_PK, nullable=False)
+    vulnerability_id: Mapped[uuid.UUID] = mapped_column(UUID_PK, nullable=False)
+    status: Mapped[str] = mapped_column(_vuln_finding_status_enum(), nullable=False)
+    analysis_state: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    analysis_justification: Mapped[str | None] = mapped_column(Text, nullable=True)
+    analysis_source: Mapped[str | None] = mapped_column(Text, nullable=True)
+    vex_origin: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    analyst_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID_PK, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    analyzed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    assignee_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID_PK, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    due_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    ticket_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    ticket_key: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    ticket_status: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    ticket_resolved: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    ticket_checked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    ticket_check_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    first_detected_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    #: The scan finding row's own times.
+    row_created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    row_updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    archived_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=NOW
+    )
+
+    __table_args__ = (
+        Index("ix_vuln_finding_verdict_archive_project_id", "project_id"),
+        Index(
+            "ix_vuln_finding_verdict_archive_security_finding_id",
+            "security_finding_id",
+            postgresql_where=text("security_finding_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_vuln_finding_verdict_archive_analyst_user_id",
+            "analyst_user_id",
+            postgresql_where=text("analyst_user_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_vuln_finding_verdict_archive_assignee_user_id",
+            "assignee_user_id",
+            postgresql_where=text("assignee_user_id IS NOT NULL"),
         ),
     )
 

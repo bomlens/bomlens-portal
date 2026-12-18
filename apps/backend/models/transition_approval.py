@@ -9,12 +9,13 @@ afterwards shows the outcome and the person who caused it; an organization that
 wants the decision agreed by someone else has nowhere to record that agreement,
 and an audit asking who signed off has only one name to find.
 
-Since migration 0105 a request names exactly one subject: an SCA finding
-(``finding_id``), a security finding (``security_finding_id``), a batch of
-held resolutions (``hold_id``) or a finding exception (``exception_id``). The
-three new FKs are ``RESTRICT``: the record of who agreed must not disappear
-with what it was about. ``finding_id`` keeps its CASCADE until the SCA
-judgment moves to the finding layer (stage 2b) and the column is contracted.
+A request names exactly one subject: a finding of the finding layer
+(``security_finding_id``, an SCA or container package finding included since
+stage 2b), a batch of held resolutions (``hold_id``) or a finding exception
+(``exception_id``). The FKs are ``RESTRICT``: the record of who agreed must
+not disappear with what it was about. The scan finding row subject
+(``finding_id``, ``ON DELETE CASCADE``) was dropped by migration 0117 after
+the cutover moved every request onto the identity row (stage 2b-17).
 
 Only one request may be open per subject. Two people queueing different
 outcomes for the same finding would leave an approver deciding a question they
@@ -62,13 +63,18 @@ TRANSITION_APPROVAL_NEW_SUBJECT_COLUMNS: tuple[str, ...] = (
 
 
 #: The kinds of subject a request can name. Not stored; see below.
-ApprovalSubjectKind = Literal["sca_finding", "security_finding", "hold", "exception"]
+ApprovalSubjectKind = Literal["security_finding", "hold", "exception"]
+
+#: What a request may name on the way in: a stored kind, or ``sca_finding``,
+#: a scan finding row (the API's ``finding_id``), which the request service
+#: resolves to the identity row it links to and stores as
+#: ``security_finding`` (stage 2b-17).
+ApprovalRequestKind = Literal["sca_finding", "security_finding", "hold", "exception"]
 
 #: The subject a request names, by kind, and the column that names it. The
 #: kind is not stored: exactly one column is set (``ck_transition_approvals_one_subject``),
 #: so the column is the kind.
 TRANSITION_APPROVAL_SUBJECT_COLUMNS: dict[str, str] = {
-    "sca_finding": "finding_id",
     "security_finding": "security_finding_id",
     "hold": "hold_id",
     "exception": "exception_id",
@@ -80,9 +86,8 @@ TRANSITION_APPROVAL_SUBJECT_COLUMNS: dict[str, str] = {
 #: else: dismissing a hold keeps findings open and accepts no risk. An
 #: exception asks to be approved; refusing or revoking one needs nobody else.
 TRANSITION_APPROVAL_TARGET_STATUSES: dict[str, tuple[str, ...]] = {
-    # The stored vocabulary of both layers (D2-2); the contract test pins it
-    # to ``models.scan.VULN_FINDING_STATUS_VALUES``.
-    "sca_finding": FINDING_STATUS_VALUES,
+    # The stored vocabulary (D2-2); the contract test pins it to
+    # ``models.scan.VULN_FINDING_STATUS_VALUES``.
     "security_finding": FINDING_STATUS_VALUES,
     "hold": ("fixed",),
     "exception": ("approved",),
@@ -105,13 +110,6 @@ class TransitionApproval(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID_PK, primary_key=True, server_default=GEN_UUID)
 
-    # Nullable since 0105: a row names exactly one subject, and only SCA rows
-    # set this column. The SCA approval service refuses rows without it.
-    finding_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID_PK,
-        ForeignKey("vulnerability_findings.id", ondelete="CASCADE"),
-        nullable=True,
-    )
     security_finding_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID_PK,
         ForeignKey("security_findings.id", ondelete="RESTRICT"),
@@ -177,16 +175,10 @@ class TransitionApproval(Base):
             name="ck_transition_approvals_state",
         ),
         CheckConstraint(
-            "num_nonnulls(finding_id, security_finding_id, hold_id, exception_id) = 1",
+            "num_nonnulls(security_finding_id, hold_id, exception_id) = 1",
             name="ck_transition_approvals_one_subject",
         ),
         CheckConstraint(target_status_check_sql(), name="ck_transition_approvals_target_status"),
-        Index(
-            "uq_transition_approvals_open",
-            "finding_id",
-            unique=True,
-            postgresql_where=text("state = 'pending'"),
-        ),
         *(
             index
             for column in TRANSITION_APPROVAL_NEW_SUBJECT_COLUMNS
