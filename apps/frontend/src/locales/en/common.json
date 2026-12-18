@@ -106,7 +106,8 @@
       "approvals": "{{count}} waiting"
     },
     "accountMenu": "Account menu",
-    "intake": "Intake"
+    "intake": "Intake",
+    "services": "Services"
   },
   "demo": {
     "banner_title": "Read-only demo",

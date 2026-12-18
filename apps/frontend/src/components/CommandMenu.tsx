@@ -136,11 +136,19 @@ interface RouteEntry {
   icon: Icon;
   /** When true, only show for super-admin users. */
   adminOnly?: boolean;
+  /** Listed only when the deployment turned this surface on. */
+  feature?: string;
 }
 
 const MAIN_ROUTES: RouteEntry[] = [
   { to: "/projects", labelKey: "common:nav.projects", icon: NAV_ICON["/projects"] },
   { to: "/devsecops", labelKey: "common:nav.devsecops", icon: NAV_ICON["/devsecops"] },
+  {
+    to: "/services",
+    labelKey: "common:nav.services",
+    icon: NAV_ICON["/services"],
+    feature: "services",
+  },
   { to: "/groups", labelKey: "common:nav.groups", icon: NAV_ICON["/groups"] },
   { to: "/scans", labelKey: "common:nav.scans", icon: NAV_ICON["/scans"] },
   { to: "/approvals", labelKey: "common:nav.approvals", icon: NAV_ICON["/approvals"] },
@@ -352,10 +360,10 @@ export function CommandMenu({ open, onOpenChange }: CommandMenuProps) {
     searchEnabled && searchQuery.isLoading && searchQuery.data == null;
 
   const visibleRoutes = useMemo(() => {
-    const main = MAIN_ROUTES;
+    const main = MAIN_ROUTES.filter((r) => !r.feature || features[r.feature] === true);
     const admin = isSuperAdmin ? ADMIN_ROUTES : [];
     return [...main, ...admin];
-  }, [isSuperAdmin]);
+  }, [isSuperAdmin, features]);
 
   function handleSelectProject(project: ProjectPublic): void {
     onOpenChange(false);

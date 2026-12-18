@@ -26,6 +26,7 @@ import enProjects from "@/locales/en/projects.json";
 import enRemediation from "@/locales/en/remediation.json";
 import enScans from "@/locales/en/scans.json";
 import enSearch from "@/locales/en/search.json";
+import enServices from "@/locales/en/services.json";
 import koAbout from "@/locales/ko/about.json";
 import koAdmin from "@/locales/ko/admin.json";
 import koApprovals from "@/locales/ko/approvals.json";
@@ -46,6 +47,7 @@ import koProjects from "@/locales/ko/projects.json";
 import koRemediation from "@/locales/ko/remediation.json";
 import koScans from "@/locales/ko/scans.json";
 import koSearch from "@/locales/ko/search.json";
+import koServices from "@/locales/ko/services.json";
 
 export const SUPPORTED_LANGUAGES = ["en", "ko"] as const;
 export type SupportedLanguage = (typeof SUPPORTED_LANGUAGES)[number];
@@ -62,6 +64,7 @@ void i18n
         project_detail: enProjectDetail,
         scans: enScans,
       search: enSearch,
+      services: enServices,
         admin: enAdmin,
         about: enAbout,
         approvals: enApprovals,
@@ -84,6 +87,7 @@ void i18n
         project_detail: koProjectDetail,
         scans: koScans,
       search: koSearch,
+      services: koServices,
         admin: koAdmin,
         about: koAbout,
         approvals: koApprovals,
@@ -110,6 +114,7 @@ void i18n
       "project_detail",
       "scans",
     "search",
+      "services",
       "admin",
       "approvals",
       "intake",

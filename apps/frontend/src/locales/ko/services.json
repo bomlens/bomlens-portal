@@ -1,0 +1,147 @@
+{
+  "checks": {
+    "load_failed": "불러오지 못함",
+    "title": "프로젝트별 보안 점검"
+  },
+  "classification": {
+    "confidential": "대외비",
+    "internal": "내부",
+    "public": "공개",
+    "restricted": "제한",
+    "unknown": "알 수 없음"
+  },
+  "detail": {
+    "back": "전체 서비스",
+    "capped": "게이트 현황과 결과는 프로젝트 {{total}}개 중 앞의 {{shown}}개만 다룹니다.",
+    "edit": "수정",
+    "link_project": "프로젝트 연결",
+    "load_failed": "서비스를 불러오지 못했습니다.",
+    "no_projects": "아직 연결한 프로젝트가 없습니다.",
+    "no_visible_projects": "볼 수 있는 연결 프로젝트가 없습니다.",
+    "projects_title": "연결된 프로젝트 ({{count}})",
+    "read_only": "이 서비스는 보기만 할 수 있습니다. 변경하려면 소유 그룹의 Team Admin이어야 합니다.",
+    "unlink": "연결 해제",
+    "unlink_named": "{{name}} 연결 해제"
+  },
+  "environment": {
+    "non_production": "비운영",
+    "production": "운영",
+    "unknown": "알 수 없음"
+  },
+  "errors": {
+    "already_linked": "이미 연결한 프로젝트입니다.",
+    "failed": {
+      "create": "서비스를 만들지 못했습니다.",
+      "link": "프로젝트를 연결하지 못했습니다.",
+      "unlink": "연결을 해제하지 못했습니다.",
+      "update": "서비스를 저장하지 못했습니다."
+    },
+    "forbidden": "소유 그룹의 Team Admin만 할 수 있습니다.",
+    "group_not_found": "해당 그룹을 찾을 수 없습니다.",
+    "move_leaves_link": "연결한 프로젝트가 새 소유 그룹 밖에 놓입니다. 먼저 연결을 해제하세요.",
+    "name_taken": "소유 그룹에 같은 이름의 서비스가 이미 있습니다.",
+    "not_found": "찾을 수 없습니다. 화면을 연 뒤에 바뀌었을 수 있습니다.",
+    "project_archived": "보관한 프로젝트입니다. 먼저 복원하세요.",
+    "project_not_found": "연결할 수 없는 프로젝트입니다. 소유 그룹이나 하위 그룹의 프로젝트가 아닙니다."
+  },
+  "exposure": {
+    "internal": "내부",
+    "internet": "인터넷 공개",
+    "unknown": "알 수 없음"
+  },
+  "field": {
+    "data_classification": "데이터 등급",
+    "environment": "환경",
+    "exposure": "노출",
+    "name": "이름",
+    "owner_group": "소유 그룹",
+    "owner_team": "담당 팀",
+    "project": "프로젝트",
+    "projects": "프로젝트"
+  },
+  "findings": {
+    "check": "점검",
+    "empty": "우선순위가 있는 열린 결과가 없습니다.",
+    "finding": "결과",
+    "load_failed": "일부 프로젝트의 결과를 불러오지 못했습니다.",
+    "partial": "열린 결과가 많아 일부 프로젝트를 끝까지 읽지 못했습니다. 빠진 항목이 있을 수 있습니다.",
+    "reasons": "근거",
+    "severity": "심각도",
+    "tier": "우선순위",
+    "title": "우선순위가 가장 높은 열린 결과",
+    "unavailable": "이 설치에서는 우선순위 정렬을 켜지 않았습니다."
+  },
+  "form": {
+    "cancel": "취소",
+    "create": "만들기",
+    "create_title": "새 서비스",
+    "edit_title": "서비스 수정",
+    "owner_help": "이 그룹의 Team Admin이어야 합니다. 이 그룹과 하위 그룹의 프로젝트를 연결할 수 있습니다.",
+    "owner_placeholder": "그룹 선택",
+    "save": "저장"
+  },
+  "history": {
+    "changed": "{{from}}에서 {{to}}(으)로",
+    "created": "처음 값",
+    "effect": "영향",
+    "empty": "표시할 이력이 없습니다.",
+    "load_failed": "이력을 불러오지 못했습니다.",
+    "lowered": "우선순위를 낮춤",
+    "title": "노출과 환경 변경 이력",
+    "when": "시각",
+    "who": "변경한 사람"
+  },
+  "link": {
+    "action": "연결",
+    "action_named": "{{name}} 연결",
+    "description": "소유 그룹이나 그 하위 그룹의 프로젝트만 연결할 수 있습니다.",
+    "empty": "연결할 프로젝트가 없습니다.",
+    "search": "프로젝트 검색",
+    "search_failed": "프로젝트를 검색하지 못했습니다.",
+    "title": "프로젝트 연결"
+  },
+  "list": {
+    "create": "새 서비스",
+    "empty_description": "서비스를 만들고 그 서비스를 이루는 프로젝트를 연결하세요.",
+    "empty_read_only": "그룹의 Team Admin이 서비스를 만듭니다.",
+    "empty_title": "아직 서비스가 없습니다",
+    "load_failed": "서비스 목록을 불러오지 못했습니다.",
+    "subtitle": "운영하는 대상과 각 대상을 이루는 프로젝트입니다.",
+    "title": "서비스",
+    "total": "서비스 {{count}}개"
+  },
+  "pager": {
+    "next": "다음",
+    "previous": "이전",
+    "summary": "{{pages}}쪽 중 {{page}}쪽"
+  },
+  "reason": {
+    "environment_unknown": "환경 알 수 없음",
+    "epss_high": "EPSS 높음",
+    "epss_unknown": "EPSS 알 수 없음",
+    "exposure_unknown": "노출 알 수 없음",
+    "fix_available": "수정 버전 있음",
+    "fix_unknown": "수정 버전 알 수 없음",
+    "internet_exposed": "인터넷 공개",
+    "kev": "악용 확인",
+    "kev_unknown": "악용 여부 알 수 없음",
+    "production": "운영 환경",
+    "reachability_unknown": "도달 가능성 알 수 없음",
+    "reachable": "도달 가능",
+    "secret": "유출된 시크릿",
+    "severity_unknown": "심각도 알 수 없음",
+    "unreachable": "도달 불가"
+  },
+  "retry": "다시 시도",
+  "tier": {
+    "high": "높음",
+    "low": "낮음",
+    "medium": "중간",
+    "urgent": "긴급"
+  },
+  "unlink": {
+    "confirm": "연결 해제",
+    "description": "이 서비스에서 {{name}}을(를) 뺄까요? 프로젝트 자체는 바뀌지 않습니다.",
+    "title": "프로젝트 연결 해제"
+  }
+}

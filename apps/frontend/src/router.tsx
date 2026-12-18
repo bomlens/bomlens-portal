@@ -7,6 +7,7 @@ import { AppShell } from "@/components/AppShell";
 import { RequireAuth } from "@/components/RequireAuth";
 import { RouteLoadingFallback } from "@/components/RouteLoadingFallback";
 import { DashboardPage } from "@/features/dashboard/DashboardPage";
+import { ServicesGate } from "@/features/services/ServicesGate";
 import { ForgotPasswordPage } from "@/pages/auth/ForgotPasswordPage";
 import { LoginPage } from "@/pages/auth/LoginPage";
 import { RegisterPage } from "@/pages/auth/RegisterPage";
@@ -122,6 +123,14 @@ const ProjectDetailPage = lazy(() =>
 const DevSecOpsPage = lazy(() =>
   import("@/features/devsecops/DevSecOpsPage").then((m) => ({ default: m.DevSecOpsPage })),
 );
+const ServicesPage = lazy(() =>
+  import("@/features/services/ServicesPage").then((m) => ({ default: m.ServicesPage })),
+);
+const ServiceDetailPage = lazy(() =>
+  import("@/features/services/ServiceDetailPage").then((m) => ({
+    default: m.ServiceDetailPage,
+  })),
+);
 const DevSecOpsEvidencePage = lazy(() =>
   import("@/features/devsecops/EvidencePage").then((m) => ({ default: m.EvidencePage })),
 );
@@ -212,6 +221,23 @@ export function AppRoutes() {
           {/* Company-wide DevSecOps view and its ISO/IEC 18974 evidence. */}
           <Route path="devsecops" element={<DevSecOpsPage />} />
           <Route path="devsecops/evidence" element={<DevSecOpsEvidencePage />} />
+          {/* Services (SERVICES_ENABLED); an unknown path while it is off. */}
+          <Route
+            path="services"
+            element={
+              <ServicesGate>
+                <ServicesPage />
+              </ServicesGate>
+            }
+          />
+          <Route
+            path="services/:serviceId"
+            element={
+              <ServicesGate>
+                <ServiceDetailPage />
+              </ServicesGate>
+            }
+          />
           {/* Group hierarchy Phase 4 PR 4-B: list (drill-down / flat search)
               + detail (breadcrumb, 30-day subtree stats, subgroups / projects
               / members). Nested under AppShell so the sidebar + header chrome
