@@ -1,35 +1,43 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 BomLens Portal contributors
-# BomLens Portal - the SCA verdict cutover on an upgraded production stack
-# (stage 2b, unit 2b-13).
+# BomLens Portal - the SCA verdict contract across the 0.30.1 required stop
+# (stage 2b, units 2b-13 and 2b-17).
 #
 # Usage:
-#   scripts/ci/sca-cutover-smoke.sh judge   <base-url> <state-file>
-#   scripts/ci/sca-cutover-smoke.sh cutover <state-file>
+#   scripts/ci/sca-cutover-smoke.sh judge    <base-url> <state-file>
+#   scripts/ci/sca-cutover-smoke.sh refused  <state-file>
+#   scripts/ci/sca-cutover-smoke.sh finish   <base-url> <state-file>
+#   scripts/ci/sca-cutover-smoke.sh contract <state-file>
 #
-# `judge` runs against the PREVIOUS release, after upgrade-smoke.sh seed. The
-# mock scan backend reports its one CVE against a package its mock SBOM does
-# not list, so the seeded scan has no vulnerability finding. `judge` writes
-# one with SQL, on the seeded scan's component (an advisory and a finding row
-# with the previous release's columns), then gives it a person's verdict
-# (`analyzing`) through the API and adds its id to the state file. That
-# verdict lives on the scan's row, as every verdict before the cutover does.
+# `judge`, `refused` and `finish` run against the PREVIOUS release, 0.30.x,
+# whose schema is at 0116; `contract` runs on the upgraded stack.
 #
-# `cutover` runs on the upgraded stack, which has the cutover beat on by its
-# default (nothing in this job or the operator's .env sets
-# SCA_VERDICT_CUTOVER_ENABLED). It checks, in the order an operator meets them:
-#   1. the beat is on but not armed, so `--check` exits 1 and lists the pair;
-#   2. a full `--dry-run` previews the verdict and neither arms nor moves;
-#      `--dry-run --arm` arms the beat;
-#   3. the cutover task, sent to worker-security-check, moves the pair;
-#   4. `--check` exits 0, and the person's verdict reads from the finding layer.
+# `judge`: the mock scan backend reports its one CVE against a package its
+# mock SBOM does not list, so the seeded scan has no vulnerability finding.
+# `judge` writes one with SQL on the seeded scan's component, then gives it a
+# person's verdict (`analyzing`) through the API and adds its id to the state
+# file. The verdict lives on the scan's row: nobody armed the cutover beat.
+#
+# `refused`: the old release's `--check` exits 1 and lists the seeded pair,
+# and scripts/upgrade.sh from this checkout stops at its contract check with
+# no backup, no pull, no new .env and every container as it was.
+#
+# `finish`: what the 0.30.1 notes tell an operator to do. A run of the
+# cutover script moves what it can, `--finalize` takes what the move refuses,
+# and `--check` exits 0. The verdict then reads from the finding layer.
+#
+# `contract`: the new `--check` exits 0 (the contract is applied) and the
+# removed `--finalize` is a usage error; the columns migration 0117 drops are
+# gone while what the scan observed stays; the identity row holds the
+# person's verdict written before the upgrade, and the API reads it.
 #
 # Environment: ADMIN_EMAIL, ADMIN_PASSWORD, POSTGRES_USER, POSTGRES_DB, and
-# DOMAIN (cutover).
+# DOMAIN (contract). `refused` runs scripts/upgrade.sh with the caller's
+# IMAGE_TAG and COMPOSE_FILE.
 set -euo pipefail
 
-COMMAND="${1:?usage: sca-cutover-smoke.sh <judge|cutover> ...}"
+COMMAND="${1:?usage: sca-cutover-smoke.sh <judge|refused|finish|contract> ...}"
 
 : "${ADMIN_EMAIL:?ADMIN_EMAIL must be set}"
 : "${ADMIN_PASSWORD:?ADMIN_PASSWORD must be set}"
@@ -80,7 +88,8 @@ judge() {
   project="$(uuid_field "$state_file" project_id)"
   scan="$(uuid_field "$state_file" scan_id)"
 
-  # Columns as of the previous release (0.29.x): the rest have defaults.
+  # Columns as of 0.30.x (schema 0116): the rest have defaults. 0117 drops
+  # status and first_detected_at, so this runs on the previous release only.
   inserted="$(psql_value "
     WITH cv AS (
       SELECT component_version_id FROM scan_components
@@ -128,7 +137,7 @@ PY
   status="$(curl -sS -o "$WORK_DIR/answer" -w '%{http_code}' -X PATCH \
     "${base_url}/v1/vulnerability_findings/${finding}/status" \
     -H "Authorization: Bearer ${TOKEN}" -H "Content-Type: application/json" \
-    -d '{"status":"analyzing","justification":"upgrade-uat: a verdict on the scan row before the cutover"}')"
+    -d '{"status":"analyzing","justification":"upgrade-uat: a verdict on the scan row before the move"}')"
   if [ "$status" != "200" ]; then
     echo "::error::the status change returned HTTP ${status}, expected 200"
     cat "$WORK_DIR/answer"
@@ -147,8 +156,10 @@ PY
 }
 
 
-# The cutover script in the upgraded backend; prints its output and returns
-# its exit code.
+
+# The cutover script in whichever backend runs now (the previous release's
+# before the upgrade, this checkout's after it); prints its output and
+# returns its exit code.
 script() {
   local code=0
   docker exec "$(container backend)" python -m scripts.sca_verdict_cutover "$@" \
@@ -157,134 +168,228 @@ script() {
   return "$code"
 }
 
+# Every container with its id, image and state: what `refused` compares.
+container_snapshot() {
+  docker ps -a --no-trunc \
+    --format '{{.ID}} {{.Image}} {{.State}} {{.Label "com.docker.compose.service"}}' | sort
+}
 
-cutover() {
-  local state_file="${1:?usage: sca-cutover-smoke.sh cutover <state-file>}"
-  : "${DOMAIN:?}" "${POSTGRES_USER:?}" "${POSTGRES_DB:?}"
-  local project finding code flag cut_at
-  project="$(uuid_field "$state_file" project_id)"
-  finding="$(uuid_field "$state_file" finding_id)"
-  local pair_line="project_id=${project} check_type=sca"
+# Extra curl options for read_verdict (the TLS front door after the upgrade).
+CURL_OPTS=()
 
-  # On by default: the workers get the value compose renders from an unset
-  # variable.
-  flag="$(docker exec "$(container worker-security-check)" printenv SCA_VERDICT_CUTOVER_ENABLED || true)"
-  if [ "$flag" != "true" ]; then
-    echo "::error::worker-security-check runs with SCA_VERDICT_CUTOVER_ENABLED='${flag}', expected the default true"
-    return 1
-  fi
-
-  # 1. Not armed yet: whatever ticks the beat had, the pair is still left.
-  code=0
-  script --check || code=$?
-  if [ "$code" != "1" ]; then
-    echo "::error::--check exited ${code} before the cutover, expected 1 while the pair is left"
-    return 1
-  fi
-  # A pair the cutover would never move (no_baseline_scan, upload_only and so
-  # on) would show here with its reason.
-  grep -Eq "^left ${pair_line} reason=(pending|unlinked_rows)$" "$WORK_DIR/script.out" \
-    || { echo "::error::--check does not list the seeded pair as ready to move (see its reason above)"; return 1; }
-  if [ "$(psql_value 'select count(*) from sca_verdict_cutover_arming')" != "0" ]; then
-    echo "::error::the beat is armed although nobody ran the preview"
-    return 1
-  fi
-
-  # 2. A full preview shows the counts and arms nothing; --arm arms.
-  code=0
-  script --dry-run --operator upgrade-uat || code=$?
-  if [ "$code" != "0" ]; then
-    echo "::error::the full --dry-run exited ${code}, expected 0"
-    return 1
-  fi
-  grep -Fxq "armed: no (preview only; rerun with --arm to arm)" "$WORK_DIR/script.out" \
-    || { echo "::error::a preview without --arm did not say it arms nothing"; return 1; }
-  if [ "$(psql_value 'select count(*) from sca_verdict_cutover_arming')" != "0" ]; then
-    echo "::error::a preview without --arm armed the beat"
-    return 1
-  fi
-  code=0
-  script --dry-run --arm --operator upgrade-uat || code=$?
-  if [ "$code" != "0" ]; then
-    echo "::error::the full --dry-run --arm exited ${code}, expected 0"
-    return 1
-  fi
-  grep -Fxq "armed: yes" <(sed 's/ armed_at=.*//' "$WORK_DIR/script.out") \
-    || { echo "::error::the full --dry-run did not arm the beat"; return 1; }
-  grep -Eq "^pair ${pair_line} outcome=cut_over .*verdicts_transferred=1 " "$WORK_DIR/script.out" \
-    || { echo "::error::the preview does not move the person's verdict of the seeded pair"; return 1; }
-  grep -Eq '^gate_read_changes: [0-9]+$' "$WORK_DIR/script.out" \
-    || { echo "::error::the preview does not count gate_read_changes"; return 1; }
-  if [ "$(psql_value 'select operator from sca_verdict_cutover_arming')" != "upgrade-uat" ]; then
-    echo "::error::the arming marker does not name the operator"
-    return 1
-  fi
-  code=0
-  script --check --project "$project" || code=$?
-  if [ "$code" != "1" ]; then
-    echo "::error::--check exited ${code} after the preview, expected 1: a preview moves nothing"
-    return 1
-  fi
-
-  # 3. The beat's task, on the worker the beat sends it to.
-  docker exec "$(container backend)" python -c \
-    'from tasks.celery_app import celery_app; print("sent", celery_app.send_task("trustedoss.sca_verdict_cutover").id)'
-  code=1
-  for i in $(seq 1 36); do
-    code=0
-    docker exec "$(container backend)" python -m scripts.sca_verdict_cutover --check \
-      --project "$project" > "$WORK_DIR/poll.out" 2>&1 || code=$?
-    if [ "$code" = "0" ]; then
-      echo "the pair moved after ~$(( (i - 1) * 5 ))s"
-      break
-    fi
-    echo "waiting for the cutover task (${i}/36)"
-    sleep 5
-  done
-  if [ "$code" != "0" ]; then
-    echo "::error::the cutover task did not move the seeded pair within three minutes"
-    cat "$WORK_DIR/poll.out"
-    docker logs --tail=200 "$(container worker-security-check)" || true
-    return 1
-  fi
-
-  # 4. Nothing is left, and the verdict reads from the finding layer.
-  code=0
-  script --check || code=$?
-  if [ "$code" != "0" ]; then
-    echo "::error::--check exited ${code} after the cutover, expected 0"
-    return 1
-  fi
-  grep -Fxq "pairs_left: 0" "$WORK_DIR/script.out" \
-    || { echo "::error::--check does not report pairs_left: 0"; return 1; }
-  cut_at="$(psql_value "select count(*) from security_check_judgment_states
-    where project_id = '${project}' and check_type = 'sca' and sca_verdict_cutover_at is not null")"
-  if [ "$cut_at" != "1" ]; then
-    echo "::error::the seeded pair has no cutover time"
-    return 1
-  fi
-
-  local curl_cmd=(curl -sS --insecure --resolve "${DOMAIN}:443:127.0.0.1")
+# Logs in at <base-url> and reads the finding's detail; fails unless the
+# person's verdict reads from the finding layer as `analyzing`.
+read_verdict() {
+  local base_url="$1" finding="$2" when="$3"
   login_body
-  "${curl_cmd[@]}" -f -o "$WORK_DIR/login.json" -X POST "https://${DOMAIN}/auth/login" \
+  curl -fsS ${CURL_OPTS[@]+"${CURL_OPTS[@]}"} -o "$WORK_DIR/login.json" -X POST "${base_url}/auth/login" \
     -H "Content-Type: application/json" --data "@$WORK_DIR/login-body.json"
   TOKEN="$(json_field "$WORK_DIR/login.json" access_token)"
   echo "::add-mask::${TOKEN}"
-  "${curl_cmd[@]}" -f -o "$WORK_DIR/finding.json" \
-    "https://${DOMAIN}/v1/vulnerability_findings/${finding}" -H "Authorization: Bearer ${TOKEN}"
-  python3 - "$WORK_DIR/finding.json" <<'PY'
+  curl -fsS ${CURL_OPTS[@]+"${CURL_OPTS[@]}"} -o "$WORK_DIR/finding.json" \
+    "${base_url}/v1/vulnerability_findings/${finding}" -H "Authorization: Bearer ${TOKEN}"
+  python3 - "$WORK_DIR/finding.json" "$when" <<'PY'
 import json, sys
 
 detail = json.load(open(sys.argv[1]))
 got = (detail.get("verdict_cut_over"), detail.get("verdict_status"))
 if got != (True, "analyzing"):
-    sys.exit(f"::error::after the cutover the finding reads verdict_cut_over, verdict_status = {got}")
-print("the person's verdict reads from the finding layer:", got)
+    sys.exit(f"::error::{sys.argv[2]} the finding reads verdict_cut_over, verdict_status = {got}")
+print(f"{sys.argv[2]} the person's verdict reads from the finding layer:", got)
 PY
+}
+
+refused() {
+  local state_file="${1:?usage: sca-cutover-smoke.sh refused <state-file>}"
+  : "${POSTGRES_USER:?}" "${POSTGRES_DB:?}"
+  local project revision code before after backups_before backups_after
+  project="$(uuid_field "$state_file" project_id)"
+  revision="$(psql_value 'select version_num from alembic_version')"
+  if [ "$revision" != "0116" ]; then
+    echo "::error::the previous release left schema ${revision}; this check needs 0.30.x (0116)"
+    return 1
+  fi
+
+  # 1. The previous release's own check refuses and names the seeded pair.
+  # Nobody armed the beat, so it moved nothing.
+  code=0
+  script --check || code=$?
+  if [ "$code" != "1" ]; then
+    echo "::error::--check of the previous release exited ${code}, expected 1 while the pair is left"
+    return 1
+  fi
+  grep -Eq "^left project_id=${project} check_type=sca reason=(pending|unlinked_rows)$" "$WORK_DIR/script.out" \
+    || { echo "::error::--check does not list the seeded pair as left to move"; return 1; }
+
+  # 2. upgrade.sh stops at its contract check, before the registry step, the
+  # backup and the pull, and leaves every container, the schema, the backups
+  # and the (absent) .env as they were.
+  if [ -e .env ]; then
+    echo "::error::.env exists before upgrade.sh runs, so its absence afterwards would prove nothing"
+    return 1
+  fi
+  before="$(container_snapshot)"
+  backups_before="$(find backups -mindepth 1 -maxdepth 1 2>/dev/null | wc -l | tr -d ' ')"
+  code=0
+  bash scripts/upgrade.sh > "$WORK_DIR/upgrade.log" 2>&1 || code=$?
+  cat "$WORK_DIR/upgrade.log"
+  if [ "$code" = "0" ]; then
+    echo "::error::upgrade.sh succeeded over a database the contract refuses"
+    return 1
+  fi
+  grep -Fq "the SCA verdict cutover is not finished on this installation" "$WORK_DIR/upgrade.log" \
+    || { echo "::error::upgrade.sh failed, but not at its SCA verdict contract check"; return 1; }
+  grep -Eq "^  left project_id=${project} check_type=sca reason=" "$WORK_DIR/upgrade.log" \
+    || { echo "::error::upgrade.sh did not show the old release's --check naming the seeded pair"; return 1; }
+  for later in "Image registry" "Pre-upgrade backup" "images pulled"; do
+    if grep -Fq "$later" "$WORK_DIR/upgrade.log"; then
+      echo "::error::upgrade.sh went on to '${later}' after the contract check refused"
+      return 1
+    fi
+  done
+  after="$(container_snapshot)"
+  if [ "$before" != "$after" ]; then
+    echo "::error::containers changed although upgrade.sh refused"
+    diff <(printf '%s\n' "$before") <(printf '%s\n' "$after") || true
+    return 1
+  fi
+  if [ "$(psql_value 'select version_num from alembic_version')" != "0116" ]; then
+    echo "::error::the schema moved although upgrade.sh refused"
+    return 1
+  fi
+  backups_after="$(find backups -mindepth 1 -maxdepth 1 2>/dev/null | wc -l | tr -d ' ')"
+  if [ "$backups_after" != "$backups_before" ]; then
+    echo "::error::upgrade.sh took a backup (${backups_before} -> ${backups_after}) although it refused"
+    return 1
+  fi
+  if [ -e .env ]; then
+    echo "::error::upgrade.sh wrote .env although it refused"
+    return 1
+  fi
+  echo "upgrade.sh refused the unfinished database and changed nothing"
+}
+
+finish() {
+  local base_url="${1:?usage: sca-cutover-smoke.sh finish <base-url> <state-file>}"
+  local state_file="${2:?usage: sca-cutover-smoke.sh finish <base-url> <state-file>}"
+  : "${POSTGRES_USER:?}" "${POSTGRES_DB:?}"
+  local project finding code cut_at
+  project="$(uuid_field "$state_file" project_id)"
+  finding="$(uuid_field "$state_file" finding_id)"
+
+  # A run moves the pairs it can; --finalize takes the ones the move refuses.
+  # Either may exit 1 while something is left, so only --check decides.
+  code=0
+  script || code=$?
+  echo "the cutover run exited ${code}"
+  code=0
+  script --finalize || code=$?
+  echo "--finalize exited ${code}"
+
+  code=1
+  for i in $(seq 1 12); do
+    code=0
+    script --check || code=$?
+    [ "$code" = "0" ] && break
+    echo "waiting for --check to pass (${i}/12)"
+    sleep 5
+  done
+  if [ "$code" != "0" ]; then
+    echo "::error::--check of the previous release still exits ${code} after the run and --finalize"
+    return 1
+  fi
+  grep -Fxq "pairs_left: 0" "$WORK_DIR/script.out" \
+    || { echo "::error::--check does not report pairs_left: 0"; return 1; }
+  grep -Fxq "approvals_left_finding_id: 0" "$WORK_DIR/script.out" \
+    || { echo "::error::--check does not report approvals_left_finding_id: 0"; return 1; }
+  cut_at="$(psql_value "select count(*) from security_check_judgment_states
+    where project_id = '${project}' and check_type = 'sca' and sca_verdict_cutover_at is not null")"
+  if [ "$cut_at" != "1" ]; then
+    echo "::error::the seeded pair has no cutover time although --check passed"
+    return 1
+  fi
+  read_verdict "$base_url" "$finding" "before the upgrade,"
+}
+
+contract() {
+  local state_file="${1:?usage: sca-cutover-smoke.sh contract <state-file>}"
+  : "${DOMAIN:?}" "${POSTGRES_USER:?}" "${POSTGRES_DB:?}"
+  local finding code columns approvals archive verdict
+  finding="$(uuid_field "$state_file" finding_id)"
+
+  # 1. The new check passes by revision; the move's commands are gone.
+  code=0
+  script --check || code=$?
+  if [ "$code" != "0" ]; then
+    echo "::error::--check exited ${code} after the upgrade, expected 0"
+    return 1
+  fi
+  grep -Fxq "contract: applied, nothing to check" "$WORK_DIR/script.out" \
+    || { echo "::error::--check does not say the contract is applied"; return 1; }
+  code=0
+  script --finalize || code=$?
+  if [ "$code" != "2" ]; then
+    echo "::error::--finalize exited ${code} after the upgrade, expected the usage error 2"
+    return 1
+  fi
+
+  # 2. The columns 0117 drops are gone; the columns it keeps are there, so
+  # an empty or misread column list cannot pass.
+  columns="$(psql_value "select string_agg(column_name, ',' order by column_name)
+    from information_schema.columns
+    where table_schema = 'public' and table_name = 'vulnerability_findings'")"
+  approvals="$(psql_value "select string_agg(column_name, ',' order by column_name)
+    from information_schema.columns
+    where table_schema = 'public' and table_name = 'transition_approvals'")"
+  archive="$(psql_value "select to_regclass('public.vulnerability_finding_verdict_archive') is not null")"
+  python3 - apps/backend/alembic/versions/0117_sca_verdict_contract.py "$columns" "$approvals" "$archive" <<'PY'
+import ast, sys
+
+tree = ast.parse(open(sys.argv[1], encoding="utf-8").read())
+dropped = next(
+    ast.literal_eval(node.value)
+    for node in ast.walk(tree)
+    if isinstance(node, ast.AnnAssign)
+    and isinstance(node.target, ast.Name)
+    and node.target.id == "DROPPED_COLUMNS"
+)
+findings = set(filter(None, sys.argv[2].split(",")))
+approvals = set(filter(None, sys.argv[3].split(",")))
+problems = []
+if len(dropped) < 10:
+    problems.append(f"read only {len(dropped)} dropped column names from the migration")
+if left := sorted(set(dropped) & findings):
+    problems.append(f"vulnerability_findings still has {left}")
+if missing := sorted({"security_finding_id", "fixed_version", "scan_id"} - findings):
+    problems.append(f"vulnerability_findings lost {missing}")
+if "finding_id" in approvals:
+    problems.append("transition_approvals still has finding_id")
+if "security_finding_id" not in approvals:
+    problems.append("transition_approvals has no security_finding_id")
+if sys.argv[4] != "t":
+    problems.append("vulnerability_finding_verdict_archive does not exist")
+if problems:
+    sys.exit("::error::" + "; ".join(problems))
+print(f"0117 dropped {len(dropped)} columns of vulnerability_findings and transition_approvals.finding_id")
+PY
+
+  # 3. The verdict given on the previous release is on the identity row the
+  # scan row links to, and the API reads it from there.
+  verdict="$(psql_value "select sf.status from vulnerability_findings vf
+    join security_findings sf on sf.id = vf.security_finding_id
+    where vf.id = '${finding}'")"
+  if [ "$verdict" != "analyzing" ]; then
+    echo "::error::the identity row of the seeded finding holds '${verdict}', expected analyzing"
+    return 1
+  fi
+  CURL_OPTS=(--insecure --resolve "${DOMAIN}:443:127.0.0.1")
+  read_verdict "https://${DOMAIN}" "$finding" "after the upgrade,"
 }
 
 case "$COMMAND" in
   judge) judge "${2:-}" "${3:-}" ;;
-  cutover) cutover "${2:-}" ;;
-  *) echo "::error::unknown command '${COMMAND}' (expected judge or cutover)"; exit 1 ;;
+  refused) refused "${2:-}" ;;
+  finish) finish "${2:-}" "${3:-}" ;;
+  contract) contract "${2:-}" ;;
+  *) echo "::error::unknown command '${COMMAND}' (expected judge, refused, finish or contract)"; exit 1 ;;
 esac
