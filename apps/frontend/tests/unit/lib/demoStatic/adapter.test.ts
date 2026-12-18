@@ -456,3 +456,39 @@ describe("static demo adapter defaults", () => {
     }
   });
 });
+
+describe("static demo services", () => {
+  const json = (body: unknown): StoredResponse => ({
+    status: 200,
+    headers: { "content-type": "application/json" },
+    body,
+  });
+
+  beforeEach(async () => {
+    await setup({
+      explore: {
+        "GET /auth/me": meResponse(EXPLORE_ID, true),
+        "GET /v1/about": json({ features: { intake_requests: true } }),
+        "GET /v1/projects?static_demo_list=full": json({ items: [], total: 0 }),
+      },
+      dev: {},
+    });
+    storage.setItem(STATIC_DEMO_ROLE_STORAGE_KEY, "explore");
+  });
+
+  it("turns the screens on and answers the service routes itself", async () => {
+    const about = await client.get("/v1/about");
+    expect(about.data.features).toEqual({ intake_requests: true, services: true });
+
+    const created = await client.post("/v1/services", { owner_group_id: "g1", name: "Billing" });
+    expect(created.status).toBe(201);
+    const list = await client.get("/v1/services", { params: { page: 1, page_size: 50 } });
+    expect(list.data.items.map((s: { name: string }) => s.name)).toEqual(["Billing"]);
+    expect(reportMissing).not.toHaveBeenCalled();
+  });
+
+  it("leaves every other write read-only", async () => {
+    const refused = await client.post("/v1/projects", {}).catch((e: unknown) => e);
+    expect((refused as AxiosError).response?.status).toBe(403);
+  });
+});

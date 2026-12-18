@@ -8,7 +8,7 @@
  * product is.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -62,6 +62,20 @@ describe("AppShell optional surfaces", () => {
 
     await waitFor(() =>
       expect(screen.getAllByTestId("nav-intake").length).toBeGreaterThan(0),
+    );
+  });
+
+  it("draws the services row only while the services API is on", async () => {
+    useDeploymentFeatures.mockReturnValue({});
+    renderShell();
+    await waitFor(() => expect(screen.getAllByTestId("nav-scans").length).toBeGreaterThan(0));
+    expect(screen.queryByTestId("nav-services")).toBeNull();
+    cleanup();
+
+    useDeploymentFeatures.mockReturnValue({ services: true });
+    renderShell();
+    await waitFor(() =>
+      expect(screen.getAllByTestId("nav-services").length).toBeGreaterThan(0),
     );
   });
 

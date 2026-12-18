@@ -181,6 +181,14 @@ const VERBS: Record<string, (ctx: Ctx, args: string[]) => Promise<void>> = {
     await dashboard.open();
     await dashboard.expectLevelThreeSplit();
   },
+  // services.md: no entry and no route while SERVICES_ENABLED is off (unit 3-10).
+  async servicesHiddenWhenOff({ portal }) {
+    await portal.goto("/");
+    await expect(portal.page.getByTestId("app-sidebar")).toBeVisible();
+    await expect(portal.page.getByTestId("nav-services")).toHaveCount(0);
+    await portal.goto("/services");
+    await expect(portal.page.getByTestId("not-found-page")).toBeVisible();
+  },
   // devsecops-findings.md: the source filter and column (unit 2b-16).
   async devsecopsFindingsSource({ portal }, [projectName]) {
     await portal.gotoProjects();
