@@ -57,15 +57,28 @@ export type ObservedBy = (typeof OBSERVED_BY_VALUES)[number];
 export const DUE_SOURCES = ["sla", "manual"] as const;
 export type DueSource = (typeof DUE_SOURCES)[number];
 
-export const FINDING_SORTS = ["severity", "last_seen", "first_seen"] as const;
+/**
+ * Every `sort` value the backend accepts. `priority` answers only while
+ * PRIORITY_STORAGE_ENABLED is on, so the view offers it only then.
+ */
+export const FINDING_SORTS = [
+  "severity",
+  "last_seen",
+  "first_seen",
+  "priority",
+] as const;
 export type FindingSort = (typeof FINDING_SORTS)[number];
 
 /**
- * Every `sort` value the backend accepts. `priority` answers only while
- * PRIORITY_STORAGE_ENABLED is on, so the view does not offer it yet; the
- * screen unit (3-11) adds it behind that switch.
+ * What the view filters on when the reader sorts by priority and has chosen no
+ * status: the findings that still need work, which is also what the priority
+ * index holds.
  */
-export const FINDING_SORT_VALUES = [...FINDING_SORTS, "priority"] as const;
+export const PRIORITY_SORT_STATUSES = [
+  "new",
+  "analyzing",
+  "exploitable",
+] as const;
 
 /** The status filter: the seven statuses and `none` (outside the workflow). */
 export const STATUS_FILTER_VALUES = [

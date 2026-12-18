@@ -36,6 +36,7 @@ import {
   SLA_STATUS_VALUES,
   VULN_SEGMENT_VALUES,
 } from "@/features/projects/api/vulnerabilitiesApi";
+import { usePriorityEnabled } from "@/features/priority/usePriorityEnabled";
 import { VexMenu } from "@/features/projects/components/VexMenu";
 import { ALL_VULNERABILITY_STATUSES } from "@/features/projects/lib/vulnerabilityTransitions";
 import { formatNumber, resolveLocale } from "@/lib/format";
@@ -321,6 +322,12 @@ export function VulnerabilitiesToolbar({
 }: VulnerabilitiesToolbarProps) {
   const { t, i18n } = useTranslation("project_detail");
   const locale = resolveLocale(i18n);
+  // With priorities computed, the list has a Priority column whose tier this
+  // sort does not follow, so its hint says so.
+  const priorityOn = usePriorityEnabled();
+  const prioritySortHint = priorityOn
+    ? t("vulnerabilities.toolbar.sort_option_hint.priority_with_tier")
+    : t("vulnerabilities.toolbar.sort_option_hint.priority");
 
   // The rarer filters live behind "Add filter" and keep the bar on one line.
   // A filter that holds a value stays visible even if it was never mounted
@@ -600,7 +607,7 @@ export function VulnerabilitiesToolbar({
                   data-testid="vulnerabilities-sort-select"
                   title={
                     sort === "priority"
-                      ? t("vulnerabilities.toolbar.sort_option_hint.priority")
+                      ? prioritySortHint
                       : undefined
                   }
                 >
@@ -610,7 +617,7 @@ export function VulnerabilitiesToolbar({
                       value={opt}
                       title={
                         opt === "priority"
-                          ? t("vulnerabilities.toolbar.sort_option_hint.priority")
+                          ? prioritySortHint
                           : undefined
                       }
                     >

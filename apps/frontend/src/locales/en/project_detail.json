@@ -551,7 +551,8 @@
       "sla_due": "SLA due",
       "status": "Status",
       "summary": "Summary",
-      "title": "Title"
+      "title": "Title",
+      "priority": "Priority"
     },
     "reachability": {
       "label": {
@@ -719,7 +720,8 @@
         "priority": "Priority"
       },
       "sort_option_hint": {
-        "priority": "Known exploited (KEV) first, then severity, then EPSS"
+        "priority": "Known exploited (KEV) first, then severity, then EPSS",
+        "priority_with_tier": "Sorted by KEV, then severity, then EPSS. The tier in the Priority column does not change this order."
       },
       "status_label": "Status",
       "reachable_label": "Reachability",

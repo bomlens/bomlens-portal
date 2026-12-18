@@ -551,7 +551,8 @@
       "sla_due": "SLA 기한",
       "status": "상태",
       "summary": "요약",
-      "title": "제목"
+      "title": "제목",
+      "priority": "우선순위"
     },
     "reachability": {
       "label": {
@@ -719,7 +720,8 @@
         "priority": "우선순위"
       },
       "sort_option_hint": {
-        "priority": "악용이 확인된 취약점(KEV)이 먼저 오고, 그다음 심각도와 EPSS 순입니다"
+        "priority": "악용이 확인된 취약점(KEV)이 먼저 오고, 그다음 심각도와 EPSS 순입니다",
+        "priority_with_tier": "KEV, 심각도, EPSS 순서로 정렬합니다. 우선순위 열의 등급은 이 순서를 바꾸지 않습니다."
       },
       "status_label": "상태",
       "reachable_label": "도달 가능성",

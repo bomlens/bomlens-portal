@@ -36,6 +36,10 @@ export interface FindingsStub {
   approvalTargets?: string[];
   /** The first status change answers 503 busy. */
   busyOnce?: boolean;
+  /** `/v1/about` says priorities are computed (PRIORITY_STORAGE_ENABLED). */
+  priority?: boolean;
+  /** Queries of the list calls, oldest first. */
+  listQueries?: string[];
   /** Finding ids a bulk change refuses with `invalid_transition`. */
   bulkRefuses?: string[];
   /** Bodies of the status changes sent, oldest first (unit 2b-16). */
@@ -167,7 +171,11 @@ export class ProjectDevSecOpsHarness extends PortalPage {
       (route) =>
         patchJson<{ features?: Record<string, boolean> }>(route, (body) => ({
           ...body,
-          features: { ...body.features, security_finding_states: true },
+          features: {
+            ...body.features,
+            security_finding_states: true,
+            finding_priority: stub.priority === true,
+          },
         })),
     );
     let busy = stub.busyOnce === true;
@@ -200,20 +208,28 @@ export class ProjectDevSecOpsHarness extends PortalPage {
           const sources = search.getAll("source");
           // `include_secondary`: the secondary source's findings are folded.
           const secondary = search.get("include_secondary") === "true";
-          return json(route, 200, {
-            ...stub.page,
-            items: stub.page.items.filter(
+          stub.listQueries?.push(search.toString());
+          const statuses = search.getAll("status");
+          const tiers = search.getAll("priority_tier");
+          const items = stub.page.items.filter(
               (item) =>
                 item.pr_only === prOnly &&
                 (secondary || item.secondary_source !== true) &&
                 (excepted === null ||
                   (item.active_exception_id != null) === (excepted === "true")) &&
+                (statuses.length === 0 || statuses.includes(String(item.status))) &&
+                (tiers.length === 0 || tiers.includes(String(item.priority_tier))) &&
                 (sources.length === 0 ||
                   ((item.observed_by as string[] | undefined) ?? []).some((s) =>
                     sources.includes(s),
                   )),
-            ),
-          });
+          );
+          if (search.get("sort") === "priority") {
+            const rank = (item: Record<string, unknown>) =>
+              ["urgent", "high", "medium", "low"].indexOf(String(item.priority_tier));
+            items.sort((a, b) => rank(a) - rank(b));
+          }
+          return json(route, 200, { ...stub.page, items });
         }
         if (request.method() === "GET") {
           const found = stub.details[tail.slice(1)];
@@ -638,7 +654,88 @@ export class ProjectDevSecOpsHarness extends PortalPage {
   }
 
   /** Keep the findings these sources reported; an empty list clears it. */
+  /** Bring a filter out of the "Add filter" menu, unless it is already shown. */
+  private async addFilter(
+    filter: "source" | "assignee" | "excepted" | "reason",
+  ): Promise<void> {
+    const control = this.page.getByTestId(`findings-filter-${filter}`);
+    if ((await control.count()) > 0) return;
+    await this.page.getByTestId("findings-more-filters").click();
+    await this.page.getByTestId(`findings-more-filters-option-${filter}`).click();
+    await expect(control).toBeVisible({ timeout: TIMEOUT });
+  }
+
+  // ───── priority (stage 3, unit 3-11) ───────────────────────────────────
+  async sortFindings(
+    value: "severity" | "last_seen" | "first_seen" | "priority",
+  ): Promise<void> {
+    await this.page.getByTestId("findings-sort").selectOption(value);
+  }
+
+  /** The rows' finding ids, top to bottom. */
+  async expectRowOrder(ids: string[]): Promise<void> {
+    const rows = this.page.getByTestId("finding-row");
+    await expect(rows).toHaveCount(ids.length, { timeout: TIMEOUT });
+    await expect
+      .poll(
+        () => rows.evaluateAll((els) => els.map((el) => el.getAttribute("data-finding-id"))),
+        { timeout: TIMEOUT },
+      )
+      .toEqual(ids);
+  }
+
+  private findingRow(findingId: string): Locator {
+    return this.page.locator(`[data-testid="finding-row"][data-finding-id="${findingId}"]`);
+  }
+
+  async expectPriorityTier(findingId: string, tier: string): Promise<void> {
+    await expect(this.findingRow(findingId).getByTestId("priority-cell")).toHaveAttribute(
+      "data-tier",
+      tier,
+      { timeout: TIMEOUT },
+    );
+  }
+
+  async expectPriorityOffered(offered: boolean): Promise<void> {
+    await this.expectFindingsLoaded();
+    await expect(this.page.getByTestId("priority-cell").first()).toHaveCount(offered ? 1 : 0);
+    await expect(this.page.getByTestId("findings-filter-tier")).toHaveCount(offered ? 1 : 0);
+  }
+
+  /** Open a row's explanation and check the reason codes it lists, in order. */
+  async expectPriorityReasons(findingId: string, codes: string[]): Promise<void> {
+    const cell = this.findingRow(findingId).getByTestId("priority-cell");
+    if ((await cell.getAttribute("aria-expanded")) !== "true") await cell.click();
+    const id = await cell.getAttribute("aria-controls");
+    const reasons = this.page.locator(`[id="${id}"]`).getByTestId("priority-reason");
+    await expect(reasons).toHaveCount(codes.length, { timeout: TIMEOUT });
+    expect(await reasons.evaluateAll((els) => els.map((el) => el.getAttribute("data-reason")))).toEqual(
+      codes,
+    );
+  }
+
+  async filterTiers(tiers: string[]): Promise<void> {
+    await this.page.getByTestId("findings-filter-tier").click();
+    for (const tier of ["urgent", "high", "medium", "low"]) {
+      const option = this.page.locator(
+        `[data-testid="findings-filter-tier-option"][data-value="${tier}"]`,
+      );
+      const checked = (await option.getAttribute("aria-checked")) === "true";
+      if (checked !== tiers.includes(tier)) await option.click();
+    }
+    await this.page.keyboard.press("Escape");
+  }
+
+  /** The page does not scroll sideways (the table scrolls inside its own box). */
+  async expectNoPageOverflow(): Promise<void> {
+    const overflow = await this.page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(overflow).toBeLessThanOrEqual(0);
+  }
+
   async filterSources(sources: string[]): Promise<void> {
+    await this.addFilter("source");
     await this.page.getByTestId("findings-filter-source").click();
     for (const source of ["sarif", "portal"]) {
       const option = this.page.locator(
@@ -749,6 +846,7 @@ export class ProjectDevSecOpsHarness extends PortalPage {
     expect(match, url.pathname).not.toBeNull();
     await this.openFindings(match![1]);
     await this.expectFindingsLoaded();
+    await this.addFilter("source");
     await this.page.getByTestId("findings-filter-source").click();
     await expect(this.page.getByTestId("findings-filter-source-option")).toHaveCount(2);
     await this.page.keyboard.press("Escape");
@@ -758,6 +856,22 @@ export class ProjectDevSecOpsHarness extends PortalPage {
     )) {
       expect(source ?? "").toMatch(/^(sarif|portal|sarif,portal)$/);
     }
+  }
+
+  /**
+   * The tier filter is offered exactly when `/v1/about` says this deployment
+   * stores priorities, so the check holds with the switch on or off.
+   */
+  async expectPriorityFollowsDeploymentOnOpenProject(): Promise<void> {
+    const url = new URL(this.page.url());
+    const match = /\/projects\/([^/?]+)/.exec(url.pathname);
+    expect(match, url.pathname).not.toBeNull();
+    const about = this.page.waitForResponse((res) => res.url().endsWith("/v1/about") && res.ok());
+    await this.openFindings(match![1]);
+    const body = (await (await about).json()) as { features?: Record<string, boolean> };
+    const offered = body.features?.finding_priority === true;
+    await this.expectFindingsLoaded();
+    await expect(this.page.getByTestId("findings-filter-tier")).toHaveCount(offered ? 1 : 0);
   }
 
   /** The notice for package checks whose portal findings are not listed yet. */
@@ -1055,6 +1169,7 @@ export class ProjectDevSecOpsHarness extends PortalPage {
   }
 
   async filterExcepted(value: "any" | "true" | "false"): Promise<void> {
+    await this.addFilter("excepted");
     await this.page.getByTestId("findings-filter-excepted").selectOption(value === "any" ? "" : value);
   }
 

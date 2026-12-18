@@ -14,6 +14,8 @@ import { useSearchParams } from "react-router-dom";
 import { Virtuoso } from "react-virtuoso";
 
 import { EmptyState } from "@/components/EmptyState";
+import { PriorityCell, PriorityDetails } from "@/features/priority/Priority";
+import { usePriorityEnabled } from "@/features/priority/usePriorityEnabled";
 import { Alert, AlertDescription } from "@/components/primer/alert";
 import { Button } from "@/components/primer/Button";
 import { Checkbox } from "@/components/primer/Checkbox";
@@ -82,6 +84,7 @@ import {
 import { differingVerdict } from "@/features/projects/lib/verdictView";
 import {
   VULN_DEFAULT_HIDDEN_COLUMNS,
+  VULN_PRIORITY_HIDDEN_COLUMNS,
   vulnTrackMinWidth,
 } from "@/features/projects/lib/vulnColumnLayout";
 import {
@@ -155,6 +158,9 @@ export function getVulnColumnsCatalog(
 ): ColumnsPickerColumn[] {
   return [
     { id: "cve_id", label: t("vulnerabilities.column.cve_id"), required: true },
+    // Stage 3 (unit 3-11). The tab offers it only while the server computes
+    // priorities (PRIORITY_STORAGE_ENABLED).
+    { id: "priority", label: t("vulnerabilities.column.priority") },
     // M-27 — Title (source: `summary`) + Discovered (source: `discovered_at`)
     // are toggleable columns. `loadInitialVisibility` semantics apply: fresh
     // users see them (no stored set → all visible); users with a persisted
@@ -464,11 +470,37 @@ export function VulnerabilitiesTab({
   // W9 #52 — column-picker catalog + visibility. Hydrated from localStorage so
   // the user's last preference survives reload; required ids are forced into
   // the set by `loadInitialVisibility`.
+  // Every column, the priority one included, so a fresh user's stored set
+  // holds it whatever `/v1/about` has said by the time the set is built.
   const columnsCatalog = useMemo(
     () => getVulnColumnsCatalog((k) => t(k)),
     [t],
   );
-  const [chosenColumns, setChosenColumns] = useState<Set<string>>(() => {
+  // Rows whose priority explanation is open.
+  const [explained, setExplained] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  function toggleExplained(findingId: string) {
+    setExplained((prev) => {
+      const next = new Set(prev);
+      if (next.has(findingId)) next.delete(findingId);
+      else next.add(findingId);
+      return next;
+    });
+  }
+  const priorityOn = usePriorityEnabled();
+  const offeredColumns = useMemo(
+    () =>
+      priorityOn
+        ? columnsCatalog
+        : columnsCatalog.filter((column) => column.id !== "priority"),
+    [columnsCatalog, priorityOn],
+  );
+  // Whether this browser holds a column choice of its own.
+  const [hasStoredColumns, setHasStoredColumns] = useState(
+    () => window.localStorage?.getItem(VULN_COLUMNS_STORAGE_KEY) != null,
+  );
+  const [storedColumns, setChosenColumns] = useState<Set<string>>(() => {
     const stored =
       typeof window !== "undefined" &&
       window.localStorage?.getItem(VULN_COLUMNS_STORAGE_KEY) != null;
@@ -477,6 +509,13 @@ export function VulnerabilitiesTab({
     for (const id of VULN_DEFAULT_HIDDEN_COLUMNS) all.delete(id);
     return all;
   });
+  // What the reader chose, or for a fresh user the default of this deployment.
+  const chosenColumns = useMemo(() => {
+    if (!priorityOn || hasStoredColumns) return storedColumns;
+    const next = new Set(storedColumns);
+    for (const id of VULN_PRIORITY_HIDDEN_COLUMNS) next.delete(id);
+    return next;
+  }, [storedColumns, priorityOn, hasStoredColumns]);
 
   // W2 #33b — bulk-selection state. Single-page only (D-bulk): we clear the
   // set on page / filter / sort / scanId change because the row population
@@ -741,10 +780,13 @@ export function VulnerabilitiesTab({
     EMPTY_COLUMN_RULES,
     projectId,
   );
-  const visibleColumns = useMemo(
-    () => effectiveColumns(chosenColumns, emptyColumns, pinnedColumns),
-    [chosenColumns, emptyColumns, pinnedColumns],
-  );
+  const visibleColumns = useMemo(() => {
+    const columns = new Set(
+      effectiveColumns(chosenColumns, emptyColumns, pinnedColumns),
+    );
+    if (!priorityOn) columns.delete("priority");
+    return columns;
+  }, [chosenColumns, emptyColumns, pinnedColumns, priorityOn]);
 
   // Client-side narrowing for the "suppressed via VEX" filter. A finding counts
   // as VEX-suppressed when its last status mutation came from a VEX import.
@@ -904,11 +946,12 @@ export function VulnerabilitiesTab({
         mountedExtraFilters={mountedExtraFilters}
         onMountExtraFilter={mountExtraFilter}
         onUnmountExtraFilter={unmountExtraFilter}
-        columnsCatalog={columnsCatalog}
+        columnsCatalog={offeredColumns}
         visibleColumns={chosenColumns}
         onVisibleColumnsChange={(next) => {
           notePicked(chosenColumns, next);
           saveVisibility(VULN_COLUMNS_STORAGE_KEY, next);
+          setHasStoredColumns(true);
           setChosenColumns(next);
         }}
         segment={segment}
@@ -1204,6 +1247,8 @@ export function VulnerabilitiesTab({
                       toggleSelection(item.id, checked)
                     }
                     onSelect={() => setDrawerVuln(item.id)}
+                    explained={explained.has(item.id)}
+                    onExplain={() => toggleExplained(item.id)}
                   />
                 )}
               />
@@ -1435,6 +1480,15 @@ function VulnerabilitiesTableHeader({
       {/* M-27 — Title column (source: list `summary`). Not sortable: the
           backend exposes no summary sort key, so the header is a plain label
           like CVE. */}
+      {visibleColumns.has("priority") ? (
+        <span
+          className="w-44"
+          data-testid="vulnerabilities-header-cell-priority"
+          role="columnheader"
+        >
+          {t("vulnerabilities.column.priority")}
+        </span>
+      ) : null}
       {visibleColumns.has("title") ? (
         <span
           className="w-56"
@@ -1616,6 +1670,9 @@ interface VulnerabilityRowProps {
   currentUserId: string | null;
   onToggleSelected: (checked: boolean) => void;
   onSelect: () => void;
+  /** The priority explanation under the row is open. */
+  explained: boolean;
+  onExplain: () => void;
 }
 
 function VulnerabilityRow({
@@ -1628,9 +1685,13 @@ function VulnerabilityRow({
   currentUserId,
   onToggleSelected,
   onSelect,
+  explained,
+  onExplain,
 }: VulnerabilityRowProps) {
   const { t } = useTranslation("project_detail");
+  const detailsId = `vulnerability-priority-${vulnerability.id}`;
   return (
+    <>
     <div
       data-testid="vulnerability-row"
       data-finding-id={vulnerability.id}
@@ -1738,6 +1799,17 @@ function VulnerabilityRow({
         </RowActions>
       </span>
       </div>
+      {visibleColumns.has("priority") ? (
+        <span className="flex w-44 min-w-0" role="cell">
+          <PriorityCell
+            fields={vulnerability}
+            expanded={explained}
+            onToggle={onExplain}
+            controls={detailsId}
+            subject={vulnerability.cve_id}
+          />
+        </span>
+      ) : null}
       {visibleColumns.has("title") ? (
         <TitleCell summary={vulnerability.summary} />
       ) : null}
@@ -1819,6 +1891,25 @@ function VulnerabilityRow({
         <DiscoveredCell discoveredAt={vulnerability.discovered_at} />
       ) : null}
     </div>
+    {visibleColumns.has("priority") &&
+    explained &&
+    vulnerability.priority_tier ? (
+      <div
+        role="row"
+        className="border-b border-border/60 bg-muted/20"
+        data-testid="priority-row-expansion"
+      >
+        <div role="cell" aria-colspan={visibleColumns.size + 1}>
+          {/* Stays in view while the table scrolls sideways. */}
+          <PriorityDetails
+            id={detailsId}
+            fields={vulnerability}
+            className="sticky left-0 max-w-3xl px-6"
+          />
+        </div>
+      </div>
+    ) : null}
+    </>
   );
 }
 

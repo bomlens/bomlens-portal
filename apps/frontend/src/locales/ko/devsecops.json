@@ -410,7 +410,8 @@
     "sort": {
       "severity": "심각도",
       "last_seen": "최근 발견",
-      "first_seen": "처음 발견"
+      "first_seen": "처음 발견",
+      "priority": "우선순위"
     },
     "table": {
       "caption": "보안 게이트 결과",

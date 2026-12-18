@@ -343,6 +343,15 @@ async function fillValid() {
   await userEvent.type(screen.getByTestId("exception-justification"), REASON);
 }
 
+/** Bring a filter out of the "Add filter" menu. */
+async function addFilter(filter: string): Promise<void> {
+  await userEvent.click(screen.getByTestId("findings-more-filters"));
+  await userEvent.click(
+    await screen.findByTestId(`findings-more-filters-option-${filter}`),
+  );
+  await screen.findByTestId(`findings-filter-${filter}`);
+}
+
 describe("path pattern rules (mirror of normalize_path_pattern)", () => {
   it.each([
     ["", "path_pattern_empty"],
@@ -481,6 +490,7 @@ describe("the findings list", () => {
     expect(within(byId("f1")).queryByTestId("finding-row-excepted")).toBeNull();
     expect(listCalls[0]).not.toHaveProperty("excepted");
 
+    await addFilter("excepted");
     await userEvent.selectOptions(screen.getByTestId("findings-filter-excepted"), "true");
     await waitFor(() => expect(screen.getAllByTestId("finding-row")).toHaveLength(1));
     expect(listCalls.at(-1)).toMatchObject({ excepted: "true" });
@@ -494,6 +504,7 @@ describe("the findings list", () => {
     findingsPage.items = [item()];
     renderTab("developer");
     await screen.findByTestId("finding-row");
+    await addFilter("excepted");
     await userEvent.selectOptions(screen.getByTestId("findings-filter-excepted"), "true");
     expect(await screen.findByTestId("findings-table-empty")).toHaveTextContent(
       i18n.t("devsecops:findings.empty.filtered"),
