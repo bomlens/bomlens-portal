@@ -16,7 +16,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { SlaBadge } from "@/features/projects/components/SlaBadge";
+import { PersonDueDate, SlaBadge } from "@/features/projects/components/SlaBadge";
 
 describe("SlaBadge", () => {
   it("renders nothing when status is null (no SLA for this severity)", () => {
@@ -126,5 +126,28 @@ describe("SlaBadge", () => {
       "title",
       expect.stringContaining("2026-12-05"),
     );
+  });
+});
+
+describe("PersonDueDate (unit 3-01)", () => {
+  it("renders nothing without a date", () => {
+    const { container } = render(<PersonDueDate date={null} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("writes the label out, with no SLA state word", () => {
+    render(<PersonDueDate date="2026-12-01" />);
+    const chip = screen.getByTestId("person-due-date");
+    expect(chip).toHaveAttribute("data-person-due-on", "2026-12-01");
+    expect(chip).toHaveTextContent("Set by a person, not an SLA 2026-12-01");
+    expect(chip.textContent).not.toMatch(/Overdue|Due soon|On track/);
+    expect(chip.getAttribute("title")).toContain("never turns overdue");
+  });
+
+  it("keeps the label for screen readers in the compact cell", () => {
+    render(<PersonDueDate date="2026-12-01" compact />);
+    const chip = screen.getByTestId("person-due-date");
+    expect(chip).toHaveTextContent("2026-12-01");
+    expect(screen.getByText("Set by a person, not an SLA").className).toContain("sr-only");
   });
 });

@@ -321,6 +321,14 @@ export interface VulnerabilityListItem {
   effective_due_date: string | null;
   /** Which deadline won: the per-severity policy, or the written-down date. */
   due_source: "sla" | "manual" | null;
+  /**
+   * The day a person set on a finding that has no SLA deadline (outside the
+   * workflow, only the secondary source reported it, or an exception paused
+   * it). A date a person set, not an SLA: shown with its own label and no
+   * SLA badge, never overdue. `null` when the finding has an SLA deadline.
+   * Optional: a server before 0.31.0 does not send it.
+   */
+  manual_due_on?: string | null;
   /** Where the work is tracked externally. */
   ticket_url: string | null;
   /** Ticket identifier in that tracker, e.g. `SEC-1234`. */
@@ -532,6 +540,14 @@ export interface VulnerabilityDetail {
   effective_due_date: string | null;
   /** Which deadline won: the per-severity policy, or the written-down date. */
   due_source: "sla" | "manual" | null;
+  /**
+   * The day a person set on a finding that has no SLA deadline (outside the
+   * workflow, only the secondary source reported it, or an exception paused
+   * it). A date a person set, not an SLA: shown with its own label and no
+   * SLA badge, never overdue. `null` when the finding has an SLA deadline.
+   * Optional: a server before 0.31.0 does not send it.
+   */
+  manual_due_on?: string | null;
   /** Where the work is tracked externally. */
   ticket_url: string | null;
   /** Ticket identifier in that tracker, e.g. `SEC-1234`. */

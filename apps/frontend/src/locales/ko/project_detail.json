@@ -597,7 +597,9 @@
       "tooltip_filter": "조치 SLA 상태로 취약점을 필터링합니다. SLA가 없는 취약점(Info/Unknown 심각도)은 어떤 상태에도 해당하지 않습니다.",
       "empty": "이 심각도에는 SLA가 없습니다",
       "manual": "사람이 정한 기한",
-      "manual_tooltip": "사람이 약속한 날짜이며 정책 기한보다 이릅니다."
+      "manual_tooltip": "사람이 약속한 날짜이며 정책 기한보다 이릅니다.",
+      "person_date_label": "사람이 정한 날짜(SLA 기한 아님)",
+      "person_date_tooltip": "사람이 정한 날짜입니다. 이 결과에는 SLA가 적용되지 않으므로(워크플로 밖이거나, 보조 출처만 보고했거나, 예외로 SLA가 멈춘 경우) 기한으로 추적하지 않습니다. 기한 지남으로 바뀌지 않고 알림도 보내지 않습니다."
     },
     "filter": {
       "assignee_all": "전체",

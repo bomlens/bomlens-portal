@@ -762,6 +762,45 @@ describe("SCA findings in the list (unit 2b-16)", () => {
     );
   });
 
+  it("shows a person's date without an SLA with its own label and no overdue mark (unit 3-01)", async () => {
+    const untracked = scaItem({
+      status: null,
+      effective_status: null,
+      pr_only: true,
+      due_on: null,
+      due_source: null,
+      overdue: false,
+      manual_due_on: "2026-12-01",
+    });
+    scaWorld([untracked], { s1: detail({ ...untracked, observations: [OBSERVATION] }) });
+    renderTab();
+    const deadline = within(await expand("s1")).getByTestId("finding-package-deadline");
+    const person = within(deadline).getByTestId("finding-package-person-due");
+    expect(person).toHaveAttribute("data-person-due-on", "2026-12-01");
+    expect(person).toHaveTextContent("Set by a person, not an SLA: 2026-12-01");
+    expect(within(deadline).queryByTestId("finding-package-due-manual")).toBeNull();
+    expect(within(deadline).queryByTestId("finding-package-overdue")).toBeNull();
+    expect(deadline).not.toHaveTextContent("None");
+  });
+
+  it("keeps the pause and shows a person's date beside it (unit 3-01)", async () => {
+    const paused = scaItem({
+      due_on: null,
+      due_source: null,
+      overdue: false,
+      sla_paused: true,
+      manual_due_on: "2027-01-05",
+    });
+    scaWorld([paused], { s1: detail({ ...paused, observations: [OBSERVATION] }) });
+    renderTab();
+    const deadline = within(await expand("s1")).getByTestId("finding-package-deadline");
+    expect(deadline).toHaveTextContent("Paused by an exception");
+    expect(within(deadline).getByTestId("finding-package-person-due")).toHaveAttribute(
+      "data-person-due-on",
+      "2027-01-05",
+    );
+  });
+
   it("marks a row whose person's verdict differs from its status", async () => {
     renderTab();
     const marker = within(await rowOf("s1")).getByTestId("finding-row-verdict-differs");

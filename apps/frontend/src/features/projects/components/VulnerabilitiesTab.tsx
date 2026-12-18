@@ -62,7 +62,7 @@ import { BULK_TRANSITION_MAX } from "@/features/projects/api/vulnerabilitiesApi"
 import { KevBadge } from "@/features/projects/components/KevBadge";
 import { ReachabilityBadge } from "@/features/projects/components/ReachabilityBadge";
 import { AssigneeBadge } from "@/features/projects/components/AssigneeBadge";
-import { SlaBadge } from "@/features/projects/components/SlaBadge";
+import { PersonDueDate, SlaBadge } from "@/features/projects/components/SlaBadge";
 import { SeverityBadge } from "@/features/projects/components/SeverityBadge";
 import { VulnerabilitiesRemediationPanel } from "@/features/projects/components/VulnerabilitiesRemediationPanel";
 import { UpgradeClusterList } from "@/features/projects/components/UpgradeClusterList";
@@ -1790,6 +1790,7 @@ function VulnerabilityRow({
           status={vulnerability.sla_status}
           dueDate={vulnerability.sla_due_date}
           dueSource={vulnerability.due_source}
+          manualDueOn={vulnerability.manual_due_on ?? null}
         />
       ) : null}
       {visibleColumns.has("assignee") ? (
@@ -1884,6 +1885,12 @@ interface SlaDueCellProps {
   dueDate: string | null;
   /** Which deadline governs; `manual` shows the person's deadline label. */
   dueSource?: "sla" | "manual" | null;
+  /**
+   * A date a person set on a finding without an SLA deadline (the server's
+   * `manual_due_on`): shown with its own label instead of the placeholder,
+   * never with the SLA badge.
+   */
+  manualDueOn?: string | null;
 }
 
 /**
@@ -1893,7 +1900,12 @@ interface SlaDueCellProps {
  * (info / unknown severity → `sla_status === null`) render the same em-dash
  * placeholder the CVSS / EPSS cells use, never an empty gap.
  */
-function SlaDueCell({ status, dueDate, dueSource = null }: SlaDueCellProps) {
+function SlaDueCell({
+  status,
+  dueDate,
+  dueSource = null,
+  manualDueOn = null,
+}: SlaDueCellProps) {
   const { t } = useTranslation("project_detail");
   return (
     <span
@@ -1910,6 +1922,8 @@ function SlaDueCell({ status, dueDate, dueSource = null }: SlaDueCellProps) {
           showDueDate
           bareDueDate
         />
+      ) : manualDueOn != null ? (
+        <PersonDueDate date={manualDueOn} compact />
       ) : (
         <span
           className="font-mono text-xs text-muted-foreground"

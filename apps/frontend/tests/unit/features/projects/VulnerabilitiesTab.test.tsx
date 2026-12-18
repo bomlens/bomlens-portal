@@ -972,6 +972,41 @@ describe("VulnerabilitiesTab", () => {
     expect(cells[1].textContent).toContain("—");
   });
 
+  it("shows a person's date on a row without an SLA, without the SLA badge (unit 3-01)", async () => {
+    mockedList.mockResolvedValueOnce(
+      listResponse([
+        vuln("CVE-2024-3333", {
+          sla_status: null,
+          sla_due_date: null,
+          effective_due_date: null,
+          due_source: null,
+          due_on: "2026-12-01",
+          manual_due_on: "2026-12-01",
+        }),
+        vuln("CVE-2024-4444", {
+          sla_status: null,
+          sla_due_date: null,
+          due_on: null,
+          manual_due_on: null,
+        }),
+      ]),
+    );
+    renderTab();
+    await waitFor(() =>
+      expect(screen.getAllByTestId("vulnerability-row")).toHaveLength(2),
+    );
+    const [withDate, without] = screen.getAllByTestId("vulnerability-row-sla");
+    expect(withDate).toHaveAttribute("data-sla-status", "none");
+    expect(within(withDate).queryByTestId("sla-badge")).not.toBeInTheDocument();
+    const person = within(withDate).getByTestId("person-due-date");
+    expect(person).toHaveAttribute("data-person-due-on", "2026-12-01");
+    expect(person).toHaveTextContent("2026-12-01");
+    expect(person).toHaveTextContent("Set by a person, not an SLA");
+    expect(withDate.textContent).not.toContain("\u2014");
+    expect(within(without).queryByTestId("person-due-date")).not.toBeInTheDocument();
+    expect(without.textContent).toContain("\u2014");
+  });
+
   it("marks a row whose person's verdict differs, that came back, or whose deadline a person set (stage 2b)", async () => {
     mockedList.mockResolvedValue(
       listResponse([
