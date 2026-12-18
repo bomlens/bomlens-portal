@@ -590,7 +590,13 @@ async def principal_of(session: AsyncSession, user_id: uuid.UUID) -> CurrentUser
     from core.security import highest_role
     from models.auth import Membership, User
 
-    user = (await session.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+    # populate_existing: the session may already hold this User from sign-in,
+    # read before the lock wait; the flags must be the ones committed now.
+    user = (
+        await session.execute(
+            select(User).where(User.id == user_id).execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
     if user is None or not user.is_active:
         return None
     memberships = (
@@ -609,19 +615,44 @@ async def principal_of(session: AsyncSession, user_id: uuid.UUID) -> CurrentUser
     )
 
 
-async def _refuse_without_authority(
-    session: AsyncSession, actor: CurrentUser, locked: ChangeRequest, handler: TargetHandler
-) -> None:
-    """Before applying: the decider (403) and the requester (409, the request
-    stays pending) must each be allowed to make the whole change, every group
-    it reaches included, as the rows and memberships are now."""
-    if handler.authority is None:
-        return
-    decider = await principal_of(session, actor.id)
-    if decider is None or not await handler.authority(session, decider, locked):
+async def _fresh_principal(
+    session: AsyncSession, actor: CurrentUser, request_id: uuid.UUID
+) -> CurrentUser:
+    """The caller as the database has them once the organization is held:
+    every re-check under the lock uses this, so a membership removed or a
+    super admin demoted while the call waited answers 404 like any other
+    request the caller cannot see."""
+    fresh = await principal_of(session, actor.id)
+    if fresh is None:
+        raise ChangeRequestNotFound(f"change request {request_id} not found")
+    return fresh
+
+
+async def _refuse_decider_without_authority(
+    session: AsyncSession, decider: CurrentUser, locked: ChangeRequest
+) -> TargetHandler | None:
+    """An approval needs the decider to be allowed to make the whole change,
+    every group it reaches included (403). Checked before the state, so an
+    approval answers 404, then 403, then 409. Returns the handler."""
+    load_appliers()
+    handler = _HANDLERS.get(locked.target_kind)
+    if handler is None or handler.authority is None:
+        return handler
+    if not await handler.authority(session, decider, locked):
         raise ChangeRequestForbidden(
             "approving this change needs administration of every group it changes"
         )
+    return handler
+
+
+async def _refuse_requester_without_authority(
+    session: AsyncSession, locked: ChangeRequest, handler: TargetHandler
+) -> None:
+    """Before applying, the requester must still be allowed to make the whole
+    change; if not, 409 and the request stays pending until they cancel it
+    or it expires."""
+    if handler.authority is None:
+        return
     requester_id = locked.requested_by_user_id
     requester = await principal_of(session, requester_id) if requester_id else None
     if requester is None or not await handler.authority(session, requester, locked):
@@ -669,6 +700,7 @@ async def cancel_request(
         bind_audit_team(checked_group)
     try:
         await _lock_organization_first(session, row.organization_id)
+        canceller = await _fresh_principal(session, actor, request_id)
         locked = await approval_core.lock_request(
             session, ChangeRequest, request_id, lock_timeout_seconds=LOCK_TIMEOUT_SECONDS
         )
@@ -678,7 +710,7 @@ async def cancel_request(
             checked_group,
             fresh_group,
             moved,
-            lambda: _authorize_canceller(session, actor, fresh_group, request_id),
+            lambda: _authorize_canceller(session, canceller, fresh_group, request_id),
         )
         approval_core.refuse_unless_pending(
             locked.state,
@@ -731,6 +763,7 @@ async def decide_request(
     )
     try:
         await _lock_organization_first(session, row.organization_id)
+        decider = await _fresh_principal(session, actor, request_id)
         locked = await approval_core.lock_request(
             session, ChangeRequest, request_id, lock_timeout_seconds=LOCK_TIMEOUT_SECONDS
         )
@@ -741,7 +774,10 @@ async def decide_request(
             checked_group,
             fresh_group,
             moved,
-            lambda: _authorize_decider(session, actor, fresh_group, request_id),
+            lambda: _authorize_decider(session, decider, fresh_group, request_id),
+        )
+        handler = (
+            await _refuse_decider_without_authority(session, decider, locked) if approve else None
         )
         approval_core.refuse_unless_pending(
             locked.state,
@@ -757,8 +793,6 @@ async def decide_request(
         if approval_core.has_expired(locked.expires_at, now):
             raise ChangeRequestExpired("change request has expired")
         if approve:
-            load_appliers()
-            handler = _HANDLERS.get(locked.target_kind)
             if handler is None:
                 raise ChangeRequestApplyUnavailable(
                     f"{locked.target_kind} change requests cannot be applied yet"
@@ -775,8 +809,8 @@ async def decide_request(
                 raise ChangeRequestRevisionConflict(
                     "the policy changed after this request was made; ask again"
                 )
-            await _refuse_without_authority(session, actor, locked, handler)
-            await handler.apply(session, actor, locked)
+            await _refuse_requester_without_authority(session, locked, handler)
+            await handler.apply(session, decider, locked)
             organization.policy_revision = organization.policy_revision + 1
             locked.state = "applied"
         else:

@@ -966,8 +966,21 @@ async def test_a_parent_administrator_who_views_a_child_cannot_change_the_child_
         async with _factory(client)() as session:
             request = await session.get(ChangeRequest, uuid.UUID(request_id))
             assert request is not None and request.state == "pending"
+        # Authority comes before the state: on a closed request still 403.
+        assert (
+            await _decide(client, world.super_admin, request_id, approve=False)
+        ).status_code == 200
+        closed = await _decide(client, first, request_id)
+        assert closed.status_code == 403, closed.text
+        assert closed.json()["reason"] == "not_group_admin"
         # An administrator of every group it reaches approves it.
-        assert (await _decide(client, world.super_admin, request_id)).status_code == 200
+        again = await client.put(
+            _group_path(world.root, "sast"),
+            json={"enforcement_mode": "observe"},
+            headers=_bearer(world.root_admin),
+        )
+        approved = await _decide(client, world.super_admin, again.json()["change_request_id"])
+        assert approved.status_code == 200, approved.text
         return
     refused = await client.put(
         _group_path(world.root, "sast"),
@@ -1339,28 +1352,110 @@ async def test_a_group_move_that_waits_too_long_is_busy(
     assert parent == world.child.id
 
 
+async def _demoted_during_the_wait(client: AsyncClient, world: PolicyWorld, user: User, call):
+    """Run ``call(session, actor)`` in a session that already holds ``user``
+    (loaded before the wait, as sign-in does) while a third session holds the
+    organization; demote ``user`` in another session meanwhile. Returns what
+    ``call`` raised, or None."""
+    holder = _factory(client)()
+    async with _factory(client)() as session:
+        actor = await principal(session, user)
+        assert actor.is_superuser
+        await session.commit()
+        try:
+            await holder.execute(
+                select(Organization.id).where(Organization.id == world.org.id).with_for_update()
+            )
+
+            async def attempt() -> Exception | None:
+                try:
+                    await call(session, actor)
+                except Exception as exc:  # noqa: BLE001 - the refusal is the result
+                    return exc
+                return None
+
+            pending = asyncio.ensure_future(attempt())
+            await _until_waiters(client, 1)
+            async with _factory(client)() as other:
+                await other.execute(
+                    update(User).where(User.id == user.id).values(is_superuser=False)
+                )
+                await other.commit()
+            await holder.commit()
+            return await pending
+        finally:
+            await holder.close()
+
+
 async def test_a_super_admin_demoted_during_the_wait_does_not_write_the_settings(
     client: AsyncClient, enabled: None
 ) -> None:
     world = await _world(client)
 
-    async def call():
-        return await client.put(
-            f"/v1/check-policies/organizations/{world.org.id}/settings",
-            json={"gate_policy_floor": True},
-            headers=_bearer(world.super_admin),
+    async def call(session: Any, actor: Any) -> None:
+        await cps.write_settings(
+            session, actor, organization_id=world.org.id, changes={"gate_policy_floor": True}
         )
 
-    async def demote(holder: Any) -> None:
-        await holder.execute(
-            update(User).where(User.id == world.super_admin.id).values(is_superuser=False)
-        )
-
-    answered = await _while_holding_the_organization(client, world, call, demote)
-    assert answered.status_code == 404, answered.text
+    refused = await _demoted_during_the_wait(client, world, world.super_admin, call)
+    assert isinstance(refused, cps.CheckPolicyNotFound), refused
     async with _factory(client)() as session:
         org = await session.get(Organization, world.org.id)
         assert org is not None and org.gate_policy_floor is False
+
+
+@pytest.mark.parametrize("approve", [True, False])
+async def test_a_super_admin_demoted_during_the_wait_does_not_decide(
+    client: AsyncClient, enabled: None, approve: bool
+) -> None:
+    """Organization-wide: a super admin's decision. Demoted while waiting,
+    the decider no longer sees it (404), approving or rejecting."""
+    from services import change_request_service as crs
+
+    world = await _world(client)
+    setting = await client.put(
+        f"/v1/check-policies/organizations/{world.org.id}/settings",
+        json={"policy_change_approval": "off"},
+        headers=_bearer(world.super_admin),
+    )
+    request_id = uuid.UUID(setting.json()["change_request_id"])
+
+    async def call(session: Any, actor: Any) -> None:
+        await crs.decide_request(session, actor, request_id, approve=approve)
+
+    refused = await _demoted_during_the_wait(client, world, world.super_admin2, call)
+    assert isinstance(refused, crs.ChangeRequestNotFound), refused
+    async with _factory(client)() as session:
+        request = await session.get(ChangeRequest, request_id)
+        assert request is not None and request.state == "pending"
+        org = await session.get(Organization, world.org.id)
+        assert org is not None and org.policy_change_approval == "loosening_only"
+
+
+async def test_a_super_admin_demoted_during_the_wait_does_not_withdraw_a_group_request(
+    client: AsyncClient, enabled: None
+) -> None:
+    """The requester's own group request: a super admin with no membership
+    sees it only while a super admin."""
+    from services import change_request_service as crs
+
+    world = await _world(client)
+    await _put_row(client, world, world.child, "sast", enforcement_mode="block")
+    requested = await client.put(
+        _group_path(world.child, "sast"),
+        json={"enforcement_mode": "observe"},
+        headers=_bearer(world.super_admin),
+    )
+    request_id = uuid.UUID(requested.json()["change_request_id"])
+
+    async def call(session: Any, actor: Any) -> None:
+        await crs.cancel_request(session, actor, request_id)
+
+    refused = await _demoted_during_the_wait(client, world, world.super_admin, call)
+    assert isinstance(refused, crs.ChangeRequestNotFound), refused
+    async with _factory(client)() as session:
+        request = await session.get(ChangeRequest, request_id)
+        assert request is not None and request.state == "pending"
 
 
 async def test_a_group_deleted_during_the_wait_is_404_even_for_a_super_admin(
