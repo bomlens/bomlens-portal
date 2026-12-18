@@ -16,11 +16,17 @@ What is asserted is the boundary, per the 3-04 security review hand-over:
   the audit diff and in the history.
 - Writes are ORM writes bound to the owner group's audit scope.
 - Lifecycle: create, link, reparent the project's group out of the tree, the
-  read drops the link, relinking is refused, moving back brings it back.
+  read drops the link, relinking and unlinking are refused, moving back brings
+  it back; an owner move removes such stale links first.
+- Writes lock the service row (and a linked project's row) and check again
+  against the locked row, so a concurrent move or archive is not raced.
+- History rows of an earlier owner group are shown only to callers who reach
+  that group; the actor only to Team Admin of the owner group.
 """
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
@@ -192,6 +198,15 @@ _ROUTES = [
     # A method no route takes: would be 405 naming the path.
     ("PUT", f"/v1/services/{uuid.uuid4()}", {"name": "x"}),
     ("DELETE", f"/v1/services/{uuid.uuid4()}", None),
+    # A trailing slash: with the routes matching, the router would answer 307
+    # to the path without it and so give the surface away.
+    ("GET", "/v1/services/", None),
+    ("POST", "/v1/services/", {"owner_group_id": str(uuid.uuid4()), "name": "x"}),
+    ("GET", f"/v1/services/{uuid.uuid4()}/", None),
+    ("PATCH", f"/v1/services/{uuid.uuid4()}/", {"name": "x"}),
+    ("GET", f"/v1/services/{uuid.uuid4()}/history/", None),
+    ("POST", f"/v1/services/{uuid.uuid4()}/projects/", {"project_id": str(uuid.uuid4())}),
+    ("DELETE", f"/v1/services/{uuid.uuid4()}/projects/{uuid.uuid4()}/", None),
 ]
 
 
@@ -214,8 +229,10 @@ async def test_off_every_route_answers_like_an_unknown_path(
     if authenticated:
         w = await _world(client)
         headers = _auth(w.users["admin"])
-    answer = await client.request(method, path, json=body, headers=headers)
-    unknown = await client.request(method, _unknown(path), json=body, headers=headers)
+    answer = await client.request(method, path, json=body, headers=headers, follow_redirects=False)
+    unknown = await client.request(
+        method, _unknown(path), json=body, headers=headers, follow_redirects=False
+    )
     assert unknown.status_code == 404
     assert answer.status_code == 404
     assert answer.headers["content-type"] == unknown.headers["content-type"] == PROBLEM_JSON
@@ -239,6 +256,29 @@ async def test_off_even_a_body_that_does_not_parse_is_404(
 async def test_on_the_routes_exist(client: AsyncClient, enabled: None) -> None:
     assert (await client.get("/v1/services")).status_code == 401
     assert (await client.delete(f"/v1/services/{uuid.uuid4()}")).status_code == 405
+
+
+def test_the_schema_follows_the_flag_each_time_it_is_built(
+    app, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The schema is cached; the cache is keyed on the flag, so turning it on
+    or off is seen by the next build and not frozen at the first one."""
+
+    def services_paths() -> list[str]:
+        return [p for p in app.openapi()["paths"] if p.startswith("/v1/services")]
+
+    monkeypatch.delenv("SERVICES_ENABLED", raising=False)
+    assert services_paths() == []
+    monkeypatch.setenv("SERVICES_ENABLED", "true")
+    assert sorted(services_paths()) == [
+        "/v1/services",
+        "/v1/services/{service_id}",
+        "/v1/services/{service_id}/history",
+        "/v1/services/{service_id}/projects",
+        "/v1/services/{service_id}/projects/{project_id}",
+    ]
+    monkeypatch.setenv("SERVICES_ENABLED", "false")
+    assert services_paths() == []
 
 
 # ---------------------------------------------------------------------------
@@ -512,17 +552,21 @@ async def test_lifecycle_reparent_drops_the_link_and_relink_is_refused(
     assert hidden.status_code == 404
     assert hidden.json()["title"] == "Project Not Found"
 
-    # The stale link can be removed by someone who can read the project.
-    removed = await client.delete(
+    # A stale link is not there for unlink either, not even for a super admin
+    # who can read the project: the same 404 as a link that never existed.
+    stale = await client.delete(
         f"/v1/services/{created['id']}/projects/{w.projects['child'].id}",
         headers=_auth(w.users["super"]),
     )
-    assert removed.status_code == 204
+    assert stale.status_code == 404
+    assert stale.json()["title"] == "Project Not Found"
 
-    # Moved back, the project links again.
+    # Moved back, the link reads again; it was never removed.
     async with factory() as session:
         await reparent(session, actor=root, group_id=w.c.id, new_parent_id=w.p.id)
-    assert (await _link(client, w, created["id"], "child")).status_code == 201
+    detail = (await _detail(client, w, created["id"])).json()
+    assert _linked_ids(detail) == {str(w.projects["child"].id)}
+    assert (await _link(client, w, created["id"], "child")).status_code == 409
 
 
 # ---------------------------------------------------------------------------
@@ -666,9 +710,21 @@ async def test_owner_move_needs_admin_of_both_groups(client: AsyncClient, enable
     assert moved.status_code == 200, moved.text
     assert moved.json()["owner_group_id"] == str(w.s.id)
     rows = await _audit_rows(client, "services", created["id"])
-    assert rows[-1].diff is not None
-    assert rows[-1].diff["owner_group_id"] == str(w.s.id)
-    assert rows[-1].group_id == w.p.id  # bound to the group it left
+    updates = [r for r in rows if r.action != "service.moved_in"]
+    assert updates[-1].diff is not None
+    assert updates[-1].diff["owner_group_id"] == str(w.s.id)
+    assert updates[-1].group_id == w.p.id  # bound to the group it left
+    # And one bound to the group it arrived in, so that group's history has it.
+    arrivals = [r for r in rows if r.action == "service.moved_in"]
+    assert len(arrivals) == 1
+    assert arrivals[0].group_id == w.s.id
+    assert arrivals[0].actor_user_id == both.id
+    assert arrivals[0].diff == {
+        "owner_group_id": str(w.s.id),
+        "organization_id": str(w.org.id),
+        "previous_owner_group_id": str(w.p.id),
+        "previous_organization_id": str(w.org.id),
+    }
 
 
 async def test_owner_move_to_another_organization_takes_that_organization(
@@ -793,3 +849,255 @@ async def test_owner_team_can_be_set_and_cleared(client: AsyncClient, enabled: N
         f"/v1/services/{created['id']}", json={"name": "n2"}, headers=_auth(w.users["admin"])
     )
     assert untouched.json()["owner_team"] is None
+
+
+# ---------------------------------------------------------------------------
+# Races: a write checks again against the locked row
+# ---------------------------------------------------------------------------
+
+
+async def _blocked(task: asyncio.Task[Any]) -> bool:
+    """True if *task* is still waiting after a pause long enough for any
+    request that does not wait on a lock to have answered."""
+    await asyncio.sleep(0.5)
+    return not task.done()
+
+
+@pytest.mark.parametrize("write", ["update", "owner_move", "link", "unlink"])
+async def test_a_write_waits_for_a_concurrent_move_and_then_refuses(
+    client: AsyncClient, enabled: None, write: str
+) -> None:
+    """The admin of P only has passed every check when another session moves
+    the service to S. The write waits on the row lock, reads the moved row,
+    and answers as for a service it cannot see; nothing is applied."""
+    w = await _world(client)
+    created = await _create(client, w)
+    service_id = uuid.UUID(created["id"])
+    if write == "unlink":
+        assert (await _link(client, w, created["id"], "own")).status_code == 201
+    requests = {
+        "update": ("PATCH", f"/v1/services/{service_id}", {"name": "renamed"}),
+        "owner_move": ("PATCH", f"/v1/services/{service_id}", {"owner_group_id": str(w.c.id)}),
+        "link": (
+            "POST",
+            f"/v1/services/{service_id}/projects",
+            {"project_id": str(w.projects["child"].id)},
+        ),
+        "unlink": ("DELETE", f"/v1/services/{service_id}/projects/{w.projects['own'].id}", None),
+    }
+    method, path, body = requests[write]
+
+    factory = await _factory(client)
+    async with factory() as mover:
+        if write == "unlink":
+            # The linked project goes along, so the move itself is allowed.
+            await mover.execute(
+                sa.update(Project).where(Project.id == w.projects["own"].id).values(group_id=w.s.id)
+            )
+        await mover.execute(
+            sa.update(Service).where(Service.id == service_id).values(owner_group_id=w.s.id)
+        )
+        task = asyncio.create_task(
+            client.request(method, path, json=body, headers=_auth(w.users["admin"]))
+        )
+        assert await _blocked(task), (await task).text
+        await mover.commit()
+    answer = await task
+    assert answer.status_code == 404, answer.text
+    assert answer.json()["title"] == "Service Not Found"
+
+    async with factory() as session:
+        stored = (
+            await session.execute(sa.select(Service).where(Service.id == service_id))
+        ).scalar_one()
+        assert stored.owner_group_id == w.s.id
+        assert stored.name == created["name"]
+        links = (
+            (
+                await session.execute(
+                    sa.select(ServiceProject.project_id).where(
+                        ServiceProject.service_id == service_id
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert list(links) == ([w.projects["own"].id] if write == "unlink" else [])
+
+
+@pytest.mark.parametrize("change", ["archived", "moved_out"])
+async def test_a_link_waits_for_a_concurrent_project_change_and_then_refuses(
+    client: AsyncClient, enabled: None, change: str
+) -> None:
+    """The project is archived or moved out of the tree by another session
+    after the link request started; the link waits on the project row and
+    answers from the changed row."""
+    w = await _world(client)
+    created = await _create(client, w)
+    project_id = w.projects["child"].id
+    values: dict[str, Any] = (
+        {"archived_at": sa.func.now()} if change == "archived" else {"group_id": w.s.id}
+    )
+    factory = await _factory(client)
+    async with factory() as other:
+        await other.execute(sa.update(Project).where(Project.id == project_id).values(**values))
+        task = asyncio.create_task(_link(client, w, created["id"], "child"))
+        assert await _blocked(task), (await task).text
+        await other.commit()
+    answer = await task
+    if change == "archived":
+        assert answer.status_code == 409, answer.text
+        assert answer.json()["type"] == ARCHIVED_TYPE
+    else:
+        assert answer.status_code == 404, answer.text
+        assert answer.json()["title"] == "Project Not Found"
+    async with factory() as session:
+        links = (
+            await session.execute(
+                sa.select(ServiceProject.id).where(
+                    ServiceProject.service_id == uuid.UUID(created["id"])
+                )
+            )
+        ).all()
+    assert links == []
+
+
+# ---------------------------------------------------------------------------
+# History across an owner move
+# ---------------------------------------------------------------------------
+
+
+async def test_history_keeps_an_earlier_owner_groups_rows_to_that_group(
+    client: AsyncClient, enabled: None
+) -> None:
+    w = await _world(client)
+    created = await _create(client, w)
+    factory = await _factory(client)
+    async with factory() as session:
+        both = await make_user(session)
+        await make_membership(session, user=both, team=w.p, role="group_admin")
+        await make_membership(session, user=both, team=w.s, role="group_admin")
+        s_viewer = await make_user(session)
+        await make_membership(session, user=s_viewer, team=w.s, role="viewer")
+
+    async def patch(body: dict[str, Any], who: User) -> None:
+        answer = await client.patch(f"/v1/services/{created['id']}", json=body, headers=_auth(who))
+        assert answer.status_code == 200, answer.text
+
+    await patch({"exposure": "internal"}, w.users["admin"])  # bound to P
+    await patch({"owner_group_id": str(w.s.id)}, both)
+    await patch({"exposure": "internet"}, both)  # bound to S
+
+    async def history(who: User) -> dict[str, Any]:
+        answer = await client.get(
+            f"/v1/services/{created['id']}/history",
+            params={"page_size": 1},
+            headers=_auth(who),
+        )
+        assert answer.status_code == 200, answer.text
+        page: dict[str, Any] = answer.json()
+        return page
+
+    # The admin of S only: the change made while P owned it, and the create,
+    # are not theirs to read; the count says so too.
+    page = await history(w.users["outsider"])
+    assert page["total"] == 1
+    assert [(e["exposure"], e["actor_user_id"]) for e in page["items"]] == [
+        ("internet", str(both.id))
+    ]
+    # A viewer of S gets the row and not who made it.
+    page = await history(s_viewer)
+    assert page["total"] == 1
+    assert page["items"][0]["actor_user_id"] is None
+    # Someone who reaches both groups gets all three.
+    assert (await history(both))["total"] == 3
+    assert (await history(w.users["super"]))["total"] == 3
+
+
+async def test_history_shows_the_actor_only_to_team_admin(
+    client: AsyncClient, enabled: None
+) -> None:
+    w = await _world(client)
+    created = await _create(client, w)
+    for who, shown in (("viewer", False), ("developer", False), ("admin", True), ("super", True)):
+        answer = await client.get(
+            f"/v1/services/{created['id']}/history", headers=_auth(w.users[who])
+        )
+        [entry] = answer.json()["items"]
+        expected = str(w.users["admin"].id) if shown else None
+        assert entry["actor_user_id"] == expected, who
+
+
+# ---------------------------------------------------------------------------
+# Owner move removes stale links first
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("where", ["other_subtree", "other_organization"])
+async def test_owner_move_removes_links_already_outside_the_tree(
+    client: AsyncClient, enabled: None, where: str
+) -> None:
+    w = await _world(client)
+    created = await _create(client, w)
+    assert (await _link(client, w, created["id"], "child")).status_code == 201
+    factory = await _factory(client)
+    async with factory() as session:
+        target = await make_team(session, organization=w.org)
+        both = await make_user(session)
+        await make_membership(session, user=both, team=w.p, role="group_admin")
+        await make_membership(session, user=both, team=target, role="group_admin")
+        link_id = (
+            await session.execute(
+                sa.select(ServiceProject.id).where(
+                    ServiceProject.service_id == uuid.UUID(created["id"])
+                )
+            )
+        ).scalar_one()
+        if where == "other_subtree":
+            new_group = w.s.id
+        else:
+            # Under P by path, in another organization.
+            new_group = (await make_team(session, organization=w.other_org, parent=w.p)).id
+        await session.execute(
+            sa.update(Project)
+            .where(Project.id == w.projects["child"].id)
+            .values(group_id=new_group)
+        )
+        await session.commit()
+
+    moved = await client.patch(
+        f"/v1/services/{created['id']}",
+        json={"owner_group_id": str(target.id)},
+        headers=_auth(both),
+    )
+    assert moved.status_code == 200, moved.text
+    async with factory() as session:
+        left = (
+            await session.execute(
+                sa.select(ServiceProject.id).where(
+                    ServiceProject.service_id == uuid.UUID(created["id"])
+                )
+            )
+        ).all()
+    assert left == []
+    rows = await _audit_rows(client, "service_projects", str(link_id))
+    assert [r.action for r in rows] == ["create", "delete"]
+    assert rows[1].group_id == w.p.id  # bound to the group that owned it
+    assert rows[1].actor_user_id == both.id
+
+
+async def test_owner_move_keeps_links_inside_the_tree(client: AsyncClient, enabled: None) -> None:
+    """Only stale links are removed: a link still inside the owner's tree
+    keeps the move refused (409), and stays."""
+    w = await _world(client)
+    created = await _create(client, w)
+    assert (await _link(client, w, created["id"], "child")).status_code == 201
+    answer = await client.patch(
+        f"/v1/services/{created['id']}",
+        json={"owner_group_id": str(w.s.id)},
+        headers=_auth(w.users["super"]),
+    )
+    assert answer.status_code == 409
+    detail = (await _detail(client, w, created["id"])).json()
+    assert _linked_ids(detail) == {str(w.projects["child"].id)}

@@ -158,6 +158,13 @@ reach a state-derived 409:
                                           tree, admin included) /
                                           ServiceForbidden (viewer, developer)
                                           (not ServiceConflict)
+  - service project unlink (3-05) × link missing, link stale (project moved
+    to another subtree or organization), link present
+                                       → ServiceNotFound (stranger, outsider)
+                                          / ServiceForbidden (viewer,
+                                          developer, before the link lookup)
+                                          / ServiceProjectNotFound (admin,
+                                          for a missing or stale link)
 
 The two sbom-ingest rows pin the NEW 409 surfaces this feature introduces
 (``POST /v1/projects/{id}/sbom-ingest``): the endpoint reuses
@@ -3178,10 +3185,105 @@ async def test_service_link_answers_visibility_then_grade_then_state(
     from models.service import ServiceProject
 
     links = (
-        await db_session.execute(
-            sa_select(ServiceProject.project_id).where(
-                ServiceProject.service_id == service_id
+        (
+            await db_session.execute(
+                sa_select(ServiceProject.project_id).where(ServiceProject.service_id == service_id)
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     assert list(links) == ([target_id] if state == "already_linked" else [])
+
+
+_UNLINK_STATES = ("missing", "stale_subtree", "stale_org", "linked")
+
+
+def _expected_unlink_error(state: str, role: str) -> str | None:
+    """The grade is checked before the link is looked up, so 403 says nothing
+    about which links exist; a stale link is the same 404 as a missing one."""
+    if role in ("stranger", "outsider"):
+        return "ServiceNotFound"
+    if role in ("viewer", "developer"):
+        return "ServiceForbidden"
+    if state == "linked":
+        return None
+    return "ServiceProjectNotFound"
+
+
+@pytest.mark.parametrize("state", _UNLINK_STATES)
+@pytest.mark.parametrize("role", _LINK_ROLES)
+async def test_service_unlink_answers_visibility_then_grade_then_link(
+    db_session: AsyncSession, state: str, role: str
+) -> None:
+    from sqlalchemy import update as sa_update
+
+    from models import Project
+    from models.service import ServiceProject
+    from services import service_catalog as catalog
+
+    org = await make_organization(db_session)
+    owner = await make_team(db_session, organization=org)
+    child = await make_team(db_session, organization=org, parent=owner)
+    sibling = await make_team(db_session, organization=org)
+    other_org = await make_organization(db_session)
+    other_group = await make_team(db_session, organization=other_org)
+    # Below the owner group by path, in another organization.
+    foreign = await make_team(db_session, organization=other_org, parent=owner)
+    target = await make_project(db_session, team=child)
+    memberships = {
+        "stranger": [(other_group, "group_admin")],
+        "outsider": [(sibling, "group_admin")],
+        "viewer": [(owner, "viewer")],
+        "developer": [(owner, "developer")],
+        "admin": [(owner, "group_admin")],
+        # Reads the project wherever it went, so only the tree check stops it.
+        "admin_both": [(owner, "group_admin"), (sibling, "viewer"), (foreign, "viewer")],
+    }[role]
+    user = await make_user(db_session)
+    for group, grade in memberships:
+        await make_membership(db_session, user=user, team=group, role=grade)
+    actor = await principal_loaded_from_db(db_session, user=user)
+    root = CurrentUser(
+        id=uuid.uuid4(), email="r@example.com", role="super_admin", is_superuser=True
+    )
+    view = await catalog.create_service(
+        db_session,
+        root,
+        owner_group_id=owner.id,
+        name=f"svc-{uuid.uuid4().hex[:8]}",
+        owner_team=None,
+        exposure="unknown",
+        environment="unknown",
+        data_classification="unknown",
+    )
+    service_id, target_id = view.service.id, target.id
+    if state != "missing":
+        await catalog.link_project(db_session, root, service_id, target_id)
+    moved_to = {"stale_subtree": sibling.id, "stale_org": foreign.id}.get(state)
+    if moved_to is not None:
+        # The link row stays; the project is no longer in the owner's tree.
+        await db_session.execute(
+            sa_update(Project).where(Project.id == target_id).values(group_id=moved_to)
+        )
+        await db_session.commit()
+
+    expected = _expected_unlink_error(state, role)
+    if expected is None:
+        await catalog.unlink_project(db_session, actor, service_id, target_id)
+    else:
+        with pytest.raises(catalog.ServiceCatalogError) as caught:
+            await catalog.unlink_project(db_session, actor, service_id, target_id)
+        assert type(caught.value).__name__ == expected, caught.value
+
+    links = (
+        (
+            await db_session.execute(
+                sa_select(ServiceProject.project_id).where(ServiceProject.service_id == service_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    kept = state != "missing" and expected is not None
+    assert list(links) == ([target_id] if kept else [])

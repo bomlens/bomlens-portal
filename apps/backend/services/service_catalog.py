@@ -49,7 +49,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
-from core.audit import bind_audit_team
+from core.audit import bind_audit_team, get_audit_context
 from core.authz import (
     can_access_group,
     group_visibility_filter,
@@ -228,10 +228,23 @@ async def _assert_admin(session: AsyncSession, actor: CurrentUser, group_id: uui
 
 
 async def _visible_service(
-    session: AsyncSession, actor: CurrentUser, service_id: uuid.UUID
+    session: AsyncSession, actor: CurrentUser, service_id: uuid.UUID, *, lock: bool = False
 ) -> Service:
-    service = await session.get(Service, service_id)
-    if service is None or not await can_access_group(session, actor, service.owner_group_id):
+    """The service if the caller can reach its owner group, else 404.
+
+    One query with the visibility filter in it, so a missing and a hidden
+    service take the same path. With *lock* the row is read ``FOR UPDATE``:
+    every write takes it first and decides everything else (visibility, grade,
+    state) on the locked row, so a concurrent owner move either waits for the
+    write or is seen by it. A row changed while this waited is re-checked
+    against the filter by the database and drops out if it no longer passes.
+    """
+    stmt = _visible_services(actor).where(Service.id == service_id)
+    if lock:
+        stmt = stmt.with_for_update(of=Service)
+    stmt = stmt.execution_options(populate_existing=True)
+    service = (await session.execute(stmt)).scalar_one_or_none()
+    if service is None:
         raise ServiceNotFound(f"service {service_id} not found")
     return service
 
@@ -244,10 +257,18 @@ async def _visible_group(session: AsyncSession, actor: CurrentUser, group_id: uu
 
 
 async def _readable_project(
-    session: AsyncSession, actor: CurrentUser, project_id: uuid.UUID
+    session: AsyncSession, actor: CurrentUser, project_id: uuid.UUID, *, lock: bool = False
 ) -> Project:
-    """The project if the caller may read it, archived or not; else 404."""
+    """The project if the caller may read it, archived or not; else 404.
+
+    With *lock* the row is read ``FOR SHARE``, so archiving or moving the
+    project waits for the link being written, and a change that committed
+    while this waited is what the caller is judged against.
+    """
     stmt = select(Project).where(Project.id == project_id, team_scope_filter(actor))
+    if lock:
+        stmt = stmt.with_for_update(read=True, of=Project)
+    stmt = stmt.execution_options(populate_existing=True)
     project = (await session.execute(stmt)).scalar_one_or_none()
     if project is None:
         raise ServiceProjectNotFound(f"project {project_id} not found")
@@ -355,7 +376,15 @@ async def get_service(
 async def service_history(
     session: AsyncSession, actor: CurrentUser, service_id: uuid.UUID, *, limit: int, offset: int
 ) -> tuple[list[HistoryEntry], int]:
-    """Changes of exposure and environment, newest first, from the audit trail."""
+    """Changes of exposure and environment, newest first, from the audit trail.
+
+    A row is bound to the group that owned the service when it was written.
+    After an owner move the earlier rows belong to the old group, so only a
+    caller who can reach that group gets them; the filter runs before the
+    count and the paging. Who made a change is shown only to a Team Admin of
+    the current owner group or a super admin (``actor_user_id`` is None for
+    everyone else).
+    """
     service = await _visible_service(session, actor, service_id)
     stmt = select(AuditLog).where(
         AuditLog.target_table == Service.__tablename__,
@@ -363,6 +392,10 @@ async def service_history(
         AuditLog.action.in_(("create", "update")),
         or_(AuditLog.diff.has_key("exposure"), AuditLog.diff.has_key("environment")),
     )
+    bound = group_visibility_filter(actor, AuditLog.group_id)
+    if bound is not None:
+        stmt = stmt.where(bound)
+    show_actor = await _role_at(session, actor, service.owner_group_id) in GROUP_ADMIN_ROLES
     total = int(
         (await session.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one()
     )
@@ -378,7 +411,7 @@ async def service_history(
             HistoryEntry(
                 at=row.created_at,
                 action=row.action,
-                actor_user_id=row.actor_user_id,
+                actor_user_id=row.actor_user_id if show_actor else None,
                 diff=dict(row.diff or {}),
             )
             for row in rows
@@ -446,6 +479,76 @@ async def create_service(
     return await _view(session, actor, service)
 
 
+def _in_structural_tree(owner_group_id: uuid.UUID, organization_id: uuid.UUID) -> Any:
+    """The projects whose group is the owner group or below it by the stored
+    path, in the same organization: the 0119 triggers' rule. Unlike
+    :func:`linked_project_scope` it does not follow ``GROUP_CASCADE_ENABLED``,
+    so turning the cascade off never makes a link look stale here."""
+    return Project.group_id.in_(
+        select(Group.id).where(
+            Group.organization_id == organization_id,
+            or_(Group.id == owner_group_id, Group.path.contains([owner_group_id])),
+        )
+    )
+
+
+async def _prune_stale_links(session: AsyncSession, service: Service) -> int:
+    """Delete, through the ORM, the links whose project is already outside the
+    owner group's tree or organization.
+
+    Such a link is invisible to every read and would only make the owner move
+    fail with a conflict the caller cannot explain. Runs inside the move's
+    transaction, before the move, with the old owner group bound for audit.
+    """
+    stale = (
+        (
+            await session.execute(
+                select(ServiceProject)
+                .join(Project, Project.id == ServiceProject.project_id)
+                .where(
+                    ServiceProject.service_id == service.id,
+                    ~_in_structural_tree(service.owner_group_id, service.organization_id),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for link in stale:
+        await session.delete(link)
+    if stale:
+        # Flushed now: the unit of work would send the service's UPDATE
+        # before these DELETEs, and the owner scope trigger would still see
+        # the stale links.
+        await session.flush()
+    return len(stale)
+
+
+def _arrival_audit_row(
+    service: Service, *, old_owner: uuid.UUID, old_organization: uuid.UUID
+) -> AuditLog:
+    """An audit row bound to the new owner group, so its trail shows the
+    service arriving. The update row itself stays bound to the old group."""
+    ctx = get_audit_context()
+    actor_id = ctx.get("user_id")
+    return AuditLog(
+        actor_user_id=uuid.UUID(str(actor_id)) if actor_id else None,
+        group_id=service.owner_group_id,
+        action="service.moved_in",
+        target_table=Service.__tablename__,
+        target_id=str(service.id),
+        request_id=ctx.get("request_id"),
+        ip=ctx.get("ip"),
+        user_agent=ctx.get("user_agent"),
+        diff={
+            "owner_group_id": str(service.owner_group_id),
+            "organization_id": str(service.organization_id),
+            "previous_owner_group_id": str(old_owner),
+            "previous_organization_id": str(old_organization),
+        },
+    )
+
+
 async def update_service(
     session: AsyncSession,
     actor: CurrentUser,
@@ -454,8 +557,9 @@ async def update_service(
     changes: dict[str, Any],
 ) -> ServiceView:
     """Apply the fields in *changes* (only those the caller sent)."""
-    service = await _visible_service(session, actor, service_id)
+    service = await _visible_service(session, actor, service_id, lock=True)
     old_owner = service.owner_group_id
+    old_organization = service.organization_id
     new_owner_group: Group | None = None
     target_id = changes.get("owner_group_id")
     if target_id is not None and target_id != old_owner:
@@ -474,6 +578,9 @@ async def update_service(
 
     bind_audit_team(old_owner)
     if new_owner_group is not None:
+        pruned = await _prune_stale_links(session, service)
+        if pruned:
+            log.info("service.stale_links_pruned", service_id=str(service.id), count=pruned)
         service.owner_group_id = new_owner_group.id
         service.organization_id = new_owner_group.organization_id
     for field in ("name", "exposure", "environment", "data_classification"):
@@ -483,7 +590,7 @@ async def update_service(
     if "owner_team" in changes and changes["owner_team"] != service.owner_team:
         service.owner_team = changes["owner_team"]
     try:
-        await session.commit()
+        await session.flush()
     except IntegrityError as exc:
         await session.rollback()
         sqlstate, constraint = _db_error(exc)
@@ -495,17 +602,26 @@ async def update_service(
                 type_=CONFLICT_OWNER_MOVE,
             ) from None
         raise
+    if new_owner_group is not None:
+        session.add(
+            _arrival_audit_row(service, old_owner=old_owner, old_organization=old_organization)
+        )
+        await session.flush()
+    # The answer is built while the row is still locked, then committed.
     await session.refresh(service)
+    view = await _view(session, actor, service)
+    await session.commit()
     log.info("service.updated", service_id=str(service.id), group_id=str(old_owner))
-    return await _view(session, actor, service)
+    return view
 
 
 async def link_project(
     session: AsyncSession, actor: CurrentUser, service_id: uuid.UUID, project_id: uuid.UUID
 ) -> LinkedProjectView:
-    service = await _visible_service(session, actor, service_id)
-    # The project's existence is answered before anything else about it.
-    project = await _readable_project(session, actor, project_id)
+    service = await _visible_service(session, actor, service_id, lock=True)
+    # The project's existence is answered before anything else about it, on
+    # the row locked against archiving and moving.
+    project = await _readable_project(session, actor, project_id, lock=True)
     in_tree = await session.execute(
         select(Group.id).where(
             Group.id == project.group_id,
@@ -534,13 +650,13 @@ async def link_project(
     link = ServiceProject(service_id=service.id, project_id=project.id)
     session.add(link)
     try:
-        await session.commit()
+        await session.flush()
     except IntegrityError as exc:
         await session.rollback()
         sqlstate, _constraint = _db_error(exc)
         if sqlstate == _SQLSTATE_CHECK:
-            # The trigger saw the project outside the tree (a move raced this
-            # request): the same answer as a project the caller cannot see.
+            # The trigger saw the project outside the tree: the same answer
+            # as a project the caller cannot see.
             log.info("service.link_refused_by_trigger", service_id=str(service_id))
             raise ServiceProjectNotFound(f"project {project_id} not found") from None
         if sqlstate == _SQLSTATE_UNIQUE:
@@ -549,41 +665,58 @@ async def link_project(
             ) from None
         raise
     await session.refresh(link)
-    log.info("service.project_linked", service_id=str(service.id), project_id=str(project.id))
-    return LinkedProjectView(
+    linked = LinkedProjectView(
         id=project.id,
         name=project.name,
         slug=project.slug,
         group_id=project.group_id,
         linked_at=link.created_at,
     )
+    await session.commit()
+    log.info("service.project_linked", service_id=str(service_id), project_id=str(project_id))
+    return linked
 
 
 async def unlink_project(
     session: AsyncSession, actor: CurrentUser, service_id: uuid.UUID, project_id: uuid.UUID
 ) -> None:
-    """Remove a link. A link that has gone stale (the project left the tree)
-    can still be removed by whoever may read the project."""
-    service = await _visible_service(session, actor, service_id)
-    try:
-        await _readable_project(session, actor, project_id)
-    except ServiceProjectNotFound:
-        raise ServiceProjectNotFound(f"project {project_id} not found") from None
+    """Remove a link the caller can see.
+
+    The grade is checked before the link is looked up, so 403 and 404 say
+    nothing about which links exist. A link the caller would not see in the
+    detail (the project hidden from them, or outside the owner group's tree or
+    organization now) answers 404 like a link that is not there; an owner move
+    removes the stale ones.
+    """
+    service = await _visible_service(session, actor, service_id, lock=True)
+    await _assert_admin(session, actor, service.owner_group_id)
+    visible = and_(
+        team_scope_filter(actor),
+        Project.group_id.in_(
+            select(Group.id).where(
+                subtree_scope_filter([service.owner_group_id]),
+                Group.organization_id == service.organization_id,
+            )
+        ),
+    )
     link = (
         await session.execute(
-            select(ServiceProject).where(
-                ServiceProject.service_id == service.id, ServiceProject.project_id == project_id
+            select(ServiceProject)
+            .join(Project, Project.id == ServiceProject.project_id)
+            .where(
+                ServiceProject.service_id == service.id,
+                ServiceProject.project_id == project_id,
+                visible,
             )
         )
     ).scalar_one_or_none()
     if link is None:
         raise ServiceProjectNotFound(f"project {project_id} not found")
-    await _assert_admin(session, actor, service.owner_group_id)
     bind_audit_team(service.owner_group_id)
     # An ORM delete, so the audit listener records it.
     await session.delete(link)
     await session.commit()
-    log.info("service.project_unlinked", service_id=str(service.id), project_id=str(project_id))
+    log.info("service.project_unlinked", service_id=str(service_id), project_id=str(project_id))
 
 
 __all__ = [
