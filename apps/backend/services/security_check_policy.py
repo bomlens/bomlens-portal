@@ -221,29 +221,39 @@ def _chain(group_id: uuid.UUID, stored_path: Sequence[uuid.UUID] | None) -> tupl
     return (group_id, *reversed(inherited_path(stored_path)))
 
 
+_P = SecurityCheckPolicy
+
+#: The columns the fold reads. Selected as plain values, not ORM entities: a
+#: session that already holds a policy row in its identity map would hand
+#: back that row's old values after another transaction changed it, and
+#: resolve against a policy no longer in force.
+_ROW_COLUMNS = (
+    _P.group_id,
+    _P.check_type,
+    _P.block_severity,
+    _P.enforcement_mode,
+    _P.missing_run_mode,
+)
+
+
 def _rows_statement(
     organization_id: uuid.UUID, chain: Sequence[uuid.UUID], check_types: Iterable[str]
-) -> Select[tuple[SecurityCheckPolicy]]:
-    return select(SecurityCheckPolicy).where(
-        SecurityCheckPolicy.organization_id == organization_id,
-        SecurityCheckPolicy.check_type.in_(list(check_types)),
+) -> Select[Any]:
+    return select(*_ROW_COLUMNS).where(
+        _P.organization_id == organization_id,
+        _P.check_type.in_(list(check_types)),
         # Not ``in_([*chain, None])``: SQL never matches NULL that way, and the
         # organization row would be invisible.
-        or_(
-            SecurityCheckPolicy.group_id.in_(list(chain)),
-            SecurityCheckPolicy.group_id.is_(None),
-        ),
+        or_(_P.group_id.in_(list(chain)), _P.group_id.is_(None)),
     )
 
 
 def _fold_all(
     check_types: Sequence[str],
     chain: tuple[uuid.UUID, ...],
-    rows: Iterable[SecurityCheckPolicy],
+    rows: Iterable[Any],
 ) -> dict[str, ResolvedCheckPolicy]:
-    by_type: dict[str, tuple[dict[uuid.UUID, SecurityCheckPolicy], list[SecurityCheckPolicy]]] = {
-        t: ({}, []) for t in check_types
-    }
+    by_type: dict[str, tuple[dict[uuid.UUID, Any], list[Any]]] = {t: ({}, []) for t in check_types}
     for row in rows:
         groups, org = by_type[row.check_type]
         if row.group_id is None:
@@ -282,7 +292,7 @@ async def resolve_check_policies(
         return {t: fold_check_policy(t, (), {}, None) for t in wanted}
     group_id, stored_path, organization_id = scope
     chain = _chain(group_id, stored_path)
-    rows = (await session.execute(_rows_statement(organization_id, chain, wanted))).scalars().all()
+    rows = (await session.execute(_rows_statement(organization_id, chain, wanted))).all()
     return _fold_all(wanted, chain, rows)
 
 
@@ -305,7 +315,7 @@ def resolve_check_policies_sync(
         return {t: fold_check_policy(t, (), {}, None) for t in wanted}
     group_id, stored_path, organization_id = scope
     chain = _chain(group_id, stored_path)
-    rows = session.execute(_rows_statement(organization_id, chain, wanted)).scalars().all()
+    rows = session.execute(_rows_statement(organization_id, chain, wanted)).all()
     return _fold_all(wanted, chain, rows)
 
 

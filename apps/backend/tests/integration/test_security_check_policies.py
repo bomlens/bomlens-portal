@@ -61,7 +61,7 @@ from services.security_check_policy import (
     resolve_check_policy,
 )
 from tests._db_required import migrate_to_head
-from tests.integration._sca_verdict_world import MINIMIST
+from tests.integration._sca_verdict_world import AXIOS, MINIMIST
 from tests.integration._sca_verdict_world import World as ScaWorld
 
 pytestmark = pytest.mark.integration
@@ -511,6 +511,41 @@ async def test_commit_status_mode_is_capped_for_gates_other_than_sca(
         assert (resolved.commit_status_observe_reason is not None) is capped
 
 
+async def test_a_session_holding_the_row_sees_a_tightening_committed_elsewhere(
+    world: World, db_factory: async_sessionmaker[Any]
+) -> None:
+    """Session 1 has the organization row in its identity map; session 2
+    tightens it and commits; session 1, in the same transaction, must
+    resolve the committed value, not the copy it holds."""
+    row_id = world.policy(None, enforcement_mode="observe")
+    tighten = sa.update(T).where(T.c.id == row_id)
+
+    async with db_factory() as reader:
+        held = (
+            await reader.execute(
+                select(SecurityCheckPolicy).where(SecurityCheckPolicy.id == row_id)
+            )
+        ).scalar_one()
+        assert held.enforcement_mode == "observe"
+        before = await resolve_check_policy(reader, world.p_child, "sast")
+        assert before.enforcement_mode == "observe"
+        world.s.execute(tighten.values(enforcement_mode="block"))
+        world.s.commit()
+        after = await resolve_check_policy(reader, world.p_child, "sast")
+        assert after.enforcement_mode == "block"
+        assert after.sources["enforcement_mode"] == CheckFieldSource(origin="organization")
+        await reader.rollback()
+
+    with Session(bind=world.s.get_bind()) as sync_reader:
+        held_sync = sync_reader.get(SecurityCheckPolicy, row_id)
+        assert held_sync is not None and held_sync.enforcement_mode == "block"
+        world.s.execute(tighten.values(enforcement_mode="warn", block_severity="info"))
+        world.s.commit()
+        resolved = resolve_check_policies_sync(sync_reader, world.p_child, ["sast"])["sast"]
+        assert (resolved.enforcement_mode, resolved.block_severity) == ("warn", "info")
+        sync_reader.rollback()
+
+
 async def test_a_missing_project_resolves_to_the_defaults(
     world: World, resolve: Callable[..., Any]
 ) -> None:
@@ -528,11 +563,18 @@ _EPOCH = datetime(2026, 1, 1, tzinfo=UTC)
 
 @pytest.fixture
 def _gate_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Every setting evaluate_gate reads from the environment, so the
+    # expected results below are the built-in defaults' answer.
     for name in (
-        "GATE_EPSS_THRESHOLD",
+        "GATE_EOL_ENABLED",
+        "GATE_EOL_ON_MISSING_DATA",
         "GATE_EPSS_ON_MISSING_DATA",
+        "GATE_EPSS_THRESHOLD",
+        "GATE_INCOMPLETE_SCAN_ENABLED",
+        "GATE_INCOMPLETE_SCAN_ON_UNKNOWN",
         "GATE_KEV_ENABLED",
         "GATE_KEV_ON_MISSING_DATA",
+        "GATE_MALICIOUS_ENABLED",
         "GATE_REACHABLE_CRITICAL_ONLY",
     ):
         monkeypatch.delenv(name, raising=False)
@@ -545,6 +587,14 @@ async def _gate(
         result = await evaluate_gate(session, project_id, scan_id=scan_id)
         await session.rollback()
     return dataclasses.replace(result, evaluated_at=_EPOCH)
+
+
+def _normalised(result: GateResult) -> dict[str, Any]:
+    """The result without the fields that differ per run (ids, clock)."""
+    values = dataclasses.asdict(result)
+    for volatile in ("project_id", "scan_id", "evaluated_at"):
+        values.pop(volatile)
+    return values
 
 
 def _bytes(result: GateResult) -> bytes:
@@ -562,6 +612,49 @@ def _severities(session: Session, scan_id: uuid.UUID) -> set[str]:
     return set(rows)
 
 
+#: ``evaluate_gate`` on origin/main (b46c6f89) for the captured report under
+#: the built-in settings, without the per-run fields. Written out, so a change
+#: that moved the gate and the resolver together still fails here.
+_GATE_DEFAULTS: dict[str, Any] = {
+    "component_outcome": None,
+    "eol_gate_count": 0,
+    "eol_gate_enabled": False,
+    "eol_on_missing_data": "allow",
+    "eol_outcome": "not_configured",
+    "epss_gate_count": 0,
+    "epss_on_missing_data": "allow",
+    "epss_outcome": "not_configured",
+    "epss_threshold": None,
+    "forbidden_license_count": 0,
+    "incomplete_scan_basis": None,
+    "incomplete_scan_gate_enabled": False,
+    "incomplete_scan_on_unknown": "allow",
+    "incomplete_scan_outcome": "not_configured",
+    "kev_gate_count": 0,
+    "kev_gate_enabled": False,
+    "kev_on_missing_data": "allow",
+    "kev_outcome": "not_configured",
+    "malicious_component_count": 0,
+    "malicious_gate_enforced": True,
+    "malicious_scan_assessed": False,
+    "reachable_critical_cve_count": 0,
+    "reachable_gate_enforced": False,
+    "reachable_relaxation_applied": False,
+}
+EXPECTED_WITH_CRITICAL = {
+    **_GATE_DEFAULTS,
+    "gate": "fail",
+    "critical_cve_count": 1,
+    "reason": "1 critical CVE detected",
+}
+EXPECTED_BELOW_CRITICAL = {
+    **_GATE_DEFAULTS,
+    "gate": "pass",
+    "critical_cve_count": 0,
+    "reason": None,
+}
+
+
 async def test_golden_sca_gate_matches_the_default_and_ignores_policy_rows(
     sync_session: Session, db_factory: async_sessionmaker[Any], _gate_env: None
 ) -> None:
@@ -574,21 +667,26 @@ async def test_golden_sca_gate_matches_the_default_and_ignores_policy_rows(
         sca.persist(with_critical)
         below_critical = sca.scan(ref="main")
         sca.persist(below_critical, drop={MINIMIST})
+        high_only = sca.scan(ref="main")
+        sca.persist(high_only, drop={MINIMIST, AXIOS})
         sync_session.commit()
 
         async with db_factory() as session:
             policy = await resolve_check_policy(session, sca.project.id, "sca")
         assert (policy.block_severity, policy.enforcement_mode) == ("critical", "block")
 
-        # The default says: block at critical. The gate does exactly that.
-        assert "critical" in _severities(sync_session, with_critical)
-        lower = _severities(sync_session, below_critical)
-        assert "critical" not in lower and lower & {"high", "medium", "low"}, lower
+        # The default says: block at critical. The gate does exactly that,
+        # pinned from both sides: one critical fails, a highest of high passes.
+        assert _severities(sync_session, with_critical) == {"critical", "high", "medium", "low"}
+        assert _severities(sync_session, below_critical) == {"high", "medium", "low"}
+        assert _severities(sync_session, high_only) == {"high", "medium"}
         sync_session.rollback()
         fail = await _gate(db_factory, sca.project.id, with_critical)
         passing = await _gate(db_factory, sca.project.id, below_critical)
-        assert (fail.gate, passing.gate) == ("fail", "pass")
-        assert fail.critical_cve_count > 0 and passing.critical_cve_count == 0
+        high_passing = await _gate(db_factory, sca.project.id, high_only)
+        assert _normalised(fail) == EXPECTED_WITH_CRITICAL
+        assert _normalised(passing) == EXPECTED_BELOW_CRITICAL
+        assert _normalised(high_passing) == EXPECTED_BELOW_CRITICAL
 
         # Rows that would loosen and tighten SCA change no byte of the verdict.
         for group_id, fields in (
@@ -603,6 +701,7 @@ async def test_golden_sca_gate_matches_the_default_and_ignores_policy_rows(
         sync_session.commit()
         assert _bytes(await _gate(db_factory, sca.project.id, with_critical)) == _bytes(fail)
         assert _bytes(await _gate(db_factory, sca.project.id, below_critical)) == _bytes(passing)
+        assert _bytes(await _gate(db_factory, sca.project.id, high_only)) == _bytes(high_passing)
     finally:
         sync_session.rollback()
         sync_session.execute(sa.delete(Organization).where(Organization.id == org_id))
