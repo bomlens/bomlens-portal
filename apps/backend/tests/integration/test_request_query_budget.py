@@ -254,7 +254,6 @@ async def _seed_open_finding(client: AsyncClient, *, scan_id: uuid.UUID) -> uuid
             scan_id=scan_id,
             component_version_id=version.id,
             vulnerability_id=vulnerability.id,
-            status="new",
         )
         session.add(finding)
         await session.commit()

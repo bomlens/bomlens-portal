@@ -45,6 +45,7 @@ from tests._helpers import (
     principal_for,
     unique_suffix,
 )
+from tests._verdicts import give_verdict
 
 pytestmark = pytest.mark.integration
 
@@ -222,11 +223,10 @@ async def _attach_vuln_finding(
         scan_id=scan_id,
         component_version_id=cv_id,
         vulnerability_id=vulnerability_id,
-        status=status,
-        analysis_state=status,
     )
     session.add(vf)
     await session.commit()
+    await give_verdict(session, vf, status=status)
 
 
 async def _ci_vulns_like_project(db_session: AsyncSession):

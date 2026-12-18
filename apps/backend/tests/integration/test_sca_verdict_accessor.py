@@ -6,13 +6,12 @@ The snapshot rows come from captured Trivy output persisted through the real
 persist path (``tests/fixtures/trivy/npm-lockfile-source-report.json``: axios
 carries 25 CVEs, lodash 7, minimist 2), so every identity row has the density
 the pipeline produces (hardening rule 3). Identity rows and links are made
-here, as unit 2b-02 will make them, and the cutover is a timestamp on the
-pair's judgment state, as unit 2b-10a will set it.
+here, as unit 2b-02 makes them, and the cutover is a timestamp on the
+pair's judgment state. Since migration 0117 (stage 2b-17) the scan rows hold
+no verdict, so every read and write is on the identity rows.
 
 Read side:
 
-* a pair not cut over reads its snapshot columns unchanged in both modes,
-  even when its rows are linked to identity rows that say something else;
 * the counterexample of plan 4.0: the default branch bumped axios, so the
   identity rows of axios 0.21.0 are resolved automatically; a pull request
   scan that still has 0.21.0 reads them open in ``scan_pinned`` and closed in
@@ -26,10 +25,10 @@ Read side:
   partial index predicate;
 * the view adds no statement per row.
 
-Write side: the layer follows the cutover state read under the lock, the
-current value of a cut-over row is ``coalesce(verdict_status, 'new')``, the
-lifecycle of an automatically resolved row is kept, a refusal writes
-nothing, every change writes one audit row, a held lock answers busy, and the
+Write side: the identity row is written, its current value is
+``coalesce(verdict_status, 'new')``, the lifecycle of an automatically
+resolved row is kept, a refusal writes nothing, every change writes one audit
+row, a held lock answers busy, and the
 statement count does not grow with the rows.
 
 Isolation alone (hardening rule 8): with the link triggers off for one
@@ -42,7 +41,6 @@ context the listener records, and the approval path's actor and approval.
 from __future__ import annotations
 
 import json
-import threading
 import uuid
 from collections.abc import Collection, Iterator
 from datetime import UTC, date, datetime, timedelta
@@ -209,9 +207,7 @@ class World:
         identities: dict[Key, uuid.UUID] = {}
         for key, vid in sorted(snapshot.items()):
             if key in skip:
-                self.s.execute(
-                    sa.update(VF).where(VF.id == vid).values(security_finding_id=None)
-                )
+                self.s.execute(sa.update(VF).where(VF.id == vid).values(security_finding_id=None))
                 continue
             cve, purl = key
             fingerprint = portal_package_fingerprint("sca", purl, cve)
@@ -300,72 +296,9 @@ def world(sync_session: Session) -> Iterator[World]:
     sync_session.rollback()
 
 
-def _snapshot_columns(session: Session, scan_id: uuid.UUID) -> dict[uuid.UUID, dict[str, Any]]:
-    session.expire_all()
-    cols = [getattr(VF, name) for name in sca_verdict.MOVED_SNAPSHOT_COLUMNS]
-    found = session.execute(select(VF.id, *cols).where(VF.scan_id == scan_id)).all()
-    return {
-        row.id: {name: getattr(row, name) for name in sca_verdict.MOVED_SNAPSHOT_COLUMNS}
-        for row in found
-    }
-
-
-def _decide_snapshot(world: World, vid: uuid.UUID, status: str) -> None:
-    world.set_snapshot(
-        vid,
-        status=status,
-        analysis_state=status,
-        analysis_justification="Reviewed by the team; not reachable here.",
-        analyst_user_id=world.user.id,
-        analyzed_at=datetime.now(tz=UTC),
-        assignee_user_id=world.user.id,
-        due_on=date(2027, 1, 31),
-        ticket_url="https://tracker.example.com/browse/SEC-1",
-        ticket_key="SEC-1",
-        ticket_status="Open",
-        ticket_resolved=False,
-    )
-
-
 # ---------------------------------------------------------------------------
 # Read side
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("mode", ["scan_pinned", "current"])
-def test_a_pair_not_cut_over_reads_its_snapshot_unchanged(world: World, mode: str) -> None:
-    main = world.scan(ref="main")
-    rows = world.persist(main, _report())
-    assert len(rows) == len(_pairs(_report())) == 34
-    axios = sorted(k for k in rows if k[1] == AXIOS)
-    _decide_snapshot(world, rows[axios[0]], "not_affected")
-    _decide_snapshot(world, rows[axios[1]], "suppressed")
-    world.set_snapshot(rows[axios[2]], status="analyzing")
-    identities = world.link(rows)
-    # The identity rows say something else; before the cutover they are not
-    # the truth and must not be read.
-    for fid in identities.values():
-        world.set_finding(
-            fid,
-            status="fixed",
-            verdict_status="exploitable",
-            resolved_at=datetime.now(tz=UTC),
-            resolution_context="general",
-            committed_due_on=date(2020, 1, 1),
-            ticket_key="OTHER-9",
-        )
-
-    expected = _snapshot_columns(world.s, main)
-    read = world.read(main, mode)
-    assert set(read) == set(expected)
-    for vid, columns in expected.items():
-        got = read[vid]
-        assert {name: getattr(got, name) for name in columns} == columns, vid
-        assert got.cut_over is False
-        assert got.security_finding_id is None
-        assert got.resolved_at is None
-    # Today's gate count: every status but the closed set.
-    assert world.open_count(main, mode) == 34 - 1
 
 
 def test_main_bumped_a_version_a_pull_request_scan_still_reads_open(world: World) -> None:
@@ -457,9 +390,6 @@ def test_an_unlinked_row_of_a_cut_over_pair_reads_new_and_open(world: World) -> 
     rows = world.persist(pr, _report())
     minimist = {k for k in rows if k[1] == MINIMIST}
     assert len(minimist) == 2
-    # The snapshot copy says closed; after the cutover it is not the truth.
-    for key in minimist:
-        _decide_snapshot(world, rows[key], "not_affected")
     identities = world.link(rows, skip=minimist)
     world.cut_over()
     # Closed by a person in a way that holds on any scan (a person's ``fixed``
@@ -683,50 +613,6 @@ async def _write(
     return written
 
 
-async def test_a_pair_not_cut_over_writes_the_snapshot(
-    world: World, db_factory: async_sessionmaker[Any]
-) -> None:
-    main = world.scan(ref="main")
-    rows = world.persist(main, _report())
-    identities = world.link(rows)
-    axios = sorted(k for k in rows if k[1] == AXIOS)[:3]
-    ids = [rows[k] for k in axios]
-    findings_before = {
-        fid: world.s.execute(select(F.verdict_status, F.status).where(F.id == fid)).one()
-        for fid in identities.values()
-    }
-
-    written = await _write(
-        db_factory, world, ids, "analyzing", justification="Looking at the call graph now."
-    )
-
-    assert {w.layer for w in written} == {"snapshot"}
-    assert [w.row_id for w in written] == sorted(ids)
-    assert all(w.changed and w.previous == "new" for w in written)
-    after = _snapshot_columns(world.s, main)
-    for vid in ids:
-        assert after[vid]["status"] == "analyzing"
-        assert after[vid]["analysis_state"] == "analyzing"
-        assert after[vid]["analysis_justification"] == "Looking at the call graph now."
-        assert after[vid]["analyst_user_id"] == world.user.id
-    untouched = set(after) - set(ids)
-    assert {after[vid]["status"] for vid in untouched} == {"new"}
-    # The identity rows are not the truth yet and take no write.
-    for fid, before in findings_before.items():
-        now = world.s.execute(select(F.verdict_status, F.status).where(F.id == fid)).one()
-        assert now == before
-    audit = _audit(world.s, "vulnerability_findings", ids)
-    assert len(audit) == 3
-    for row in audit:
-        assert row.diff is not None
-        assert row.diff["status"] == "analyzing"  # the status history reads this key
-        assert row.diff["previous"] == {"status": "new"}
-        assert row.diff["layer"] == "snapshot"
-        assert row.actor_user_id == world.user.id
-        assert row.group_id == world.group.id
-    assert _audit(world.s, "security_findings", list(identities.values())) == []
-
-
 async def test_a_cut_over_pair_writes_the_identity_rows_only(
     world: World, db_factory: async_sessionmaker[Any]
 ) -> None:
@@ -742,7 +628,6 @@ async def test_a_cut_over_pair_writes_the_identity_rows_only(
     world.set_finding(
         identities[auto], status="fixed", resolved_at=resolved, resolution_context="general"
     )
-    snapshot_before = _snapshot_columns(world.s, pr)
     ids = [rows[tracked], rows[pr_only], rows[auto]]
 
     written = await _write(db_factory, world, ids, "analyzing")
@@ -773,8 +658,6 @@ async def test_a_cut_over_pair_writes_the_identity_rows_only(
     assert tuple(finding(auto))[:4] == ("analyzing", "fixed", resolved, "general")
     assert {finding(k).analysis_state for k in (tracked, pr_only, auto)} == {"analyzing"}
     assert {finding(k).analyst_user_id for k in (tracked, pr_only, auto)} == {world.user.id}
-    # The snapshot copy is not written once the pair is cut over.
-    assert _snapshot_columns(world.s, pr) == snapshot_before
     audit = _audit(world.s, "security_findings", [identities[k] for k in (tracked, pr_only, auto)])
     assert len(audit) == 3
     by_target: dict[str | None, dict[str, Any]] = {row.target_id: row.diff or {} for row in audit}
@@ -850,15 +733,11 @@ async def test_a_tracked_rows_fixed_records_the_resolution_and_reopening_clears_
     assert tuple(reopened) == ("analyzing", "analyzing", None)
 
 
-@pytest.mark.parametrize("cut", [False, True])
-async def test_refusals_write_nothing(
-    world: World, db_factory: async_sessionmaker[Any], cut: bool
-) -> None:
+async def test_refusals_write_nothing(world: World, db_factory: async_sessionmaker[Any]) -> None:
     pr = world.scan(ref="feature/r")
     rows = world.persist(pr, _report())
     identities = world.link(rows)
-    if cut:
-        world.cut_over()
+    world.cut_over()
     keys = sorted(k for k in rows if k[1] == AXIOS)[:2]
     ids = [rows[k] for k in keys]
     other_scan = world.scan(ref="main", project=world.other)
@@ -867,7 +746,6 @@ async def test_refusals_write_nothing(
     def state() -> tuple[Any, ...]:
         world.s.expire_all()
         return (
-            _snapshot_columns(world.s, pr),
             world.s.execute(
                 select(F.id, F.verdict_status, F.status).where(F.id.in_(list(identities.values())))
             ).all(),
@@ -910,8 +788,12 @@ async def test_an_unlinked_row_of_a_cut_over_pair_is_refused(
     with pytest.raises(sca_verdict.VerdictUnlinked):
         await _write(db_factory, world, [rows[sorted(rows)[0]]], "analyzing")
     world.s.expire_all()
-    status = world.s.execute(select(VF.status).where(VF.id == rows[sorted(rows)[0]])).scalar_one()
-    assert status == "new"
+    assert (
+        world.s.execute(
+            select(VF.security_finding_id).where(VF.id == rows[sorted(rows)[0]])
+        ).scalar_one()
+        is None
+    )
 
 
 async def test_a_noop_row_writes_no_audit_row(
@@ -963,53 +845,15 @@ async def test_a_held_judgment_lock_answers_busy(
     finally:
         tx.rollback()
         conn.close()
-    world.s.expire_all()
-    assert world.s.execute(select(VF.status).where(VF.id == vid)).scalar_one() == "new"
 
 
-async def test_the_cutover_state_is_read_under_the_lock(
-    world: World, db_factory: async_sessionmaker[Any]
-) -> None:
-    """A cutover that commits while a write waits for the lock decides the
-    layer of that write: the write reads the pair state after the lock."""
-    pr = world.scan(ref="feature/c")
-    rows = world.persist(pr, _report())
-    identities = world.link(rows)
-    key = sorted(rows)[0]
-    conn, tx = _hold_lock(world, world.s.get_bind())  # type: ignore[arg-type]
-    conn.execute(
-        sa.text(
-            "INSERT INTO security_check_judgment_states (project_id, check_type, "
-            "sca_verdict_cutover_at) VALUES (:p, 'sca', now()) "
-            "ON CONFLICT (project_id, check_type) DO UPDATE SET sca_verdict_cutover_at = now()"
-        ),
-        {"p": world.project.id},
-    )
-    timer = threading.Timer(0.5, tx.commit)
-    timer.start()
-    try:
-        written = await _write(db_factory, world, [rows[key]], "analyzing")
-    finally:
-        timer.join()
-        conn.close()
-    assert [w.layer for w in written] == ["finding"]
-    world.s.expire_all()
-    assert (
-        world.s.execute(select(F.verdict_status).where(F.id == identities[key])).scalar_one()
-        == "analyzing"
-    )
-    assert world.s.execute(select(VF.status).where(VF.id == rows[key])).scalar_one() == "new"
-
-
-@pytest.mark.parametrize("cut", [False, True])
 async def test_the_write_statement_count_does_not_grow(
-    world: World, db_factory: async_sessionmaker[Any], cut: bool
+    world: World, db_factory: async_sessionmaker[Any]
 ) -> None:
     pr = world.scan(ref="feature/q")
     rows = world.persist(pr, _report())
     world.link(rows)
-    if cut:
-        world.cut_over()
+    world.cut_over()
     axios = sorted(k for k in rows if k[1] == AXIOS)
     counts: dict[int, int] = {}
     for size, target in ((1, "analyzing"), (20, "exploitable")):
@@ -1157,8 +1001,6 @@ async def test_a_write_through_a_link_outside_the_pair_is_refused(
         assert _foreign_state(world, foreign) == before
         assert _audit(world.s, "security_findings", [foreign]) == []
         assert _audit(world.s, "vulnerability_findings", [vid]) == []
-        world.s.expire_all()
-        assert world.s.execute(select(VF.status).where(VF.id == vid)).scalar_one() == "new"
     finally:
         _unlink(world, vid)
 
@@ -1168,9 +1010,8 @@ async def test_a_write_through_a_link_outside_the_pair_is_refused(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("cut", [False, True])
 async def test_audit_rows_carry_the_request_context_as_the_listener_does(
-    world: World, db_factory: async_sessionmaker[Any], cut: bool
+    world: World, db_factory: async_sessionmaker[Any]
 ) -> None:
     from core.audit import audit_context, install_audit_listeners
 
@@ -1179,8 +1020,7 @@ async def test_audit_rows_carry_the_request_context_as_the_listener_does(
     pr = world.scan(ref="feature/a")
     rows = world.persist(pr, _report())
     identities = world.link(rows)
-    if cut:
-        world.cut_over()
+    world.cut_over()
     a, b = sorted(k for k in rows if k[1] == MINIMIST)
     request_id = f"req-{uuid.uuid4().hex[:12]}"
     token = audit_context.set(
@@ -1196,8 +1036,8 @@ async def test_audit_rows_carry_the_request_context_as_the_listener_does(
             await session.commit()
     finally:
         audit_context.reset(token)
-    table = "security_findings" if cut else "vulnerability_findings"
-    target = identities[a] if cut else rows[a]
+    table = "security_findings"
+    target = identities[a]
     [ours] = _audit(world.s, table, [target])
     [listener] = world.s.execute(
         select(AuditLog).where(
@@ -1211,9 +1051,8 @@ async def test_audit_rows_carry_the_request_context_as_the_listener_does(
     assert (listener.request_id, listener.ip, listener.user_agent) == expected
 
 
-@pytest.mark.parametrize("cut", [False, True])
 async def test_the_approval_path_records_actor_and_approval(
-    world: World, db_factory: async_sessionmaker[Any], cut: bool
+    world: World, db_factory: async_sessionmaker[Any]
 ) -> None:
     """Unit 2b-08c applies an asker's verdict on a decider's request: the
     audit actor is the decider, the analyst stays the asker."""
@@ -1225,8 +1064,7 @@ async def test_the_approval_path_records_actor_and_approval(
     pr = world.scan(ref="feature/p")
     rows = world.persist(pr, _report())
     identities = world.link(rows)
-    if cut:
-        world.cut_over()
+    world.cut_over()
     key = sorted(rows)[0]
     approval_id = uuid.uuid4()
     async with db_factory() as session:
@@ -1244,8 +1082,8 @@ async def test_the_approval_path_records_actor_and_approval(
             ),
         )
         await session.commit()
-    table = "security_findings" if cut else "vulnerability_findings"
-    [row] = _audit(world.s, table, [identities[key] if cut else rows[key]])
+    table = "security_findings"
+    [row] = _audit(world.s, table, [(identities[key])])
     assert row.actor_user_id == decider.id
     assert row.diff is not None
     assert row.diff["approval_id"] == str(approval_id)

@@ -32,6 +32,7 @@ from tests._helpers import (
     make_team,
     make_user,
 )
+from tests._verdicts import give_verdict, identity_of
 
 PROBLEM_JSON = "application/problem+json"
 
@@ -93,9 +94,7 @@ async def _seed_scanned_project(client: AsyncClient, *, team_id: uuid.UUID):
 
         from models import Team
 
-        team = (
-            await session.execute(select(Team).where(Team.id == team_id))
-        ).scalar_one()
+        team = (await session.execute(select(Team).where(Team.id == team_id))).scalar_one()
         project = await make_project(session, team=team)
         scan = await make_scan(session, project=project, status="succeeded")
         project.latest_scan_id = scan.id
@@ -182,18 +181,18 @@ async def _seed_finding(
             scan_id=scan_id,
             component_version_id=cv.id,
             vulnerability_id=vuln.id,
-            status=initial_status,
-            analysis_state=initial_status,
             reachable=reachable,
             reachability_source=reachability_source,
             reachability_analyzed_at=reachability_analyzed_at,
             # X1 SLA — None simulates a pre-0041 legacy row (API falls back to
             # created_at); an explicit value backdates the SLA clock.
-            first_detected_at=first_detected_at,
             fixed_version=fixed_version,
         )
         session.add(finding)
         await session.commit()
+        await give_verdict(
+            session, finding, status=initial_status, first_detected_at=first_detected_at
+        )
         await session.refresh(finding)
         return finding.id
 
@@ -317,9 +316,7 @@ async def test_list_other_team_returns_403_problem(client) -> None:
     other_project_id, _ = await _seed_scanned_project(client, team_id=other_team.id)
     headers = _bearer_for(my_user)
 
-    response = await client.get(
-        f"/v1/projects/{other_project_id}/vulnerabilities", headers=headers
-    )
+    response = await client.get(f"/v1/projects/{other_project_id}/vulnerabilities", headers=headers)
     assert response.status_code == 403
     assert response.headers["content-type"].startswith(PROBLEM_JSON)
 
@@ -327,9 +324,7 @@ async def test_list_other_team_returns_403_problem(client) -> None:
 async def test_list_unknown_project_returns_404_problem(client) -> None:
     _, _, admin = await _seed_team_with_user(client, is_superuser=True)
     headers = _bearer_for(admin)
-    response = await client.get(
-        f"/v1/projects/{uuid.uuid4()}/vulnerabilities", headers=headers
-    )
+    response = await client.get(f"/v1/projects/{uuid.uuid4()}/vulnerabilities", headers=headers)
     assert response.status_code == 404
     assert response.headers["content-type"].startswith(PROBLEM_JSON)
 
@@ -355,9 +350,7 @@ async def test_list_problem_envelope_has_required_fields(client) -> None:
     other_project_id, _ = await _seed_scanned_project(client, team_id=other_team.id)
     headers = _bearer_for(my_user)
 
-    response = await client.get(
-        f"/v1/projects/{other_project_id}/vulnerabilities", headers=headers
-    )
+    response = await client.get(f"/v1/projects/{other_project_id}/vulnerabilities", headers=headers)
     assert response.status_code == 403
     body = response.json()
     for key in ("type", "title", "status", "detail", "instance"):
@@ -376,9 +369,7 @@ async def test_detail_happy_path(client) -> None:
     finding_id = await _seed_finding(client, scan_id=scan_id)
     headers = _bearer_for(user)
 
-    response = await client.get(
-        f"/v1/vulnerability_findings/{finding_id}", headers=headers
-    )
+    response = await client.get(f"/v1/vulnerability_findings/{finding_id}", headers=headers)
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["id"] == str(finding_id)
@@ -394,9 +385,7 @@ async def test_detail_unknown_id_returns_404_problem(client) -> None:
     _, _, admin = await _seed_team_with_user(client, is_superuser=True)
     headers = _bearer_for(admin)
 
-    response = await client.get(
-        f"/v1/vulnerability_findings/{uuid.uuid4()}", headers=headers
-    )
+    response = await client.get(f"/v1/vulnerability_findings/{uuid.uuid4()}", headers=headers)
     assert response.status_code == 404
     assert response.headers["content-type"].startswith(PROBLEM_JSON)
 
@@ -409,9 +398,7 @@ async def test_detail_cross_team_returns_404_not_403(client) -> None:
     finding_id = await _seed_finding(client, scan_id=scan_id)
     headers = _bearer_for(my_user)
 
-    response = await client.get(
-        f"/v1/vulnerability_findings/{finding_id}", headers=headers
-    )
+    response = await client.get(f"/v1/vulnerability_findings/{finding_id}", headers=headers)
     assert response.status_code == 404
     assert response.headers["content-type"].startswith(PROBLEM_JSON)
 
@@ -445,9 +432,7 @@ async def test_detail_legacy_markdown_references_normalised_to_url_objects(clien
     )
     headers = _bearer_for(user)
 
-    response = await client.get(
-        f"/v1/vulnerability_findings/{finding_id}", headers=headers
-    )
+    response = await client.get(f"/v1/vulnerability_findings/{finding_id}", headers=headers)
     assert response.status_code == 200, response.text
     body = response.json()
     refs = body["references"]
@@ -455,9 +440,7 @@ async def test_detail_legacy_markdown_references_normalised_to_url_objects(clien
     # Every entry is a {url: str} object.
     for entry in refs:
         assert isinstance(entry, dict), entry
-        assert isinstance(entry["url"], str) and entry["url"].startswith(
-            ("http://", "https://")
-        )
+        assert isinstance(entry["url"], str) and entry["url"].startswith(("http://", "https://"))
     urls = [r["url"] for r in refs]
     assert urls == [
         "https://github.com/foo/commit/aaa",
@@ -480,9 +463,7 @@ async def test_detail_clean_list_references_serialises_as_objects(client) -> Non
     )
     headers = _bearer_for(user)
 
-    response = await client.get(
-        f"/v1/vulnerability_findings/{finding_id}", headers=headers
-    )
+    response = await client.get(f"/v1/vulnerability_findings/{finding_id}", headers=headers)
     assert response.status_code == 200
     refs = response.json()["references"]
     assert refs == [
@@ -505,14 +486,10 @@ async def test_detail_legacy_dangerous_refs_dropped_at_api(client) -> None:
         "* [also-evil](data:text/html,<script>alert(1)</script>)\n"
         "* [also-safe](https://safe.example/ok-2)"
     )
-    finding_id = await _seed_finding(
-        client, scan_id=scan_id, references=legacy_with_evil
-    )
+    finding_id = await _seed_finding(client, scan_id=scan_id, references=legacy_with_evil)
     headers = _bearer_for(user)
 
-    response = await client.get(
-        f"/v1/vulnerability_findings/{finding_id}", headers=headers
-    )
+    response = await client.get(f"/v1/vulnerability_findings/{finding_id}", headers=headers)
     assert response.status_code == 200
     refs = response.json()["references"]
     urls = [r["url"] for r in refs]
@@ -541,9 +518,7 @@ async def test_detail_summary_equals_details_collapses(client) -> None:
     )
     headers = _bearer_for(user)
 
-    response = await client.get(
-        f"/v1/vulnerability_findings/{finding_id}", headers=headers
-    )
+    response = await client.get(f"/v1/vulnerability_findings/{finding_id}", headers=headers)
     assert response.status_code == 200
     body = response.json()
     assert body["summary"] == duplicate_text
@@ -562,9 +537,7 @@ async def test_detail_distinct_summary_and_details_both_preserved(client) -> Non
     )
     headers = _bearer_for(user)
 
-    response = await client.get(
-        f"/v1/vulnerability_findings/{finding_id}", headers=headers
-    )
+    response = await client.get(f"/v1/vulnerability_findings/{finding_id}", headers=headers)
     assert response.status_code == 200
     body = response.json()
     assert body["summary"] == "Short title"
@@ -750,9 +723,7 @@ async def test_list_response_carries_epss_fields(client) -> None:
     )
     headers = _bearer_for(user)
 
-    response = await client.get(
-        f"/v1/projects/{project_id}/vulnerabilities", headers=headers
-    )
+    response = await client.get(f"/v1/projects/{project_id}/vulnerabilities", headers=headers)
     assert response.status_code == 200, response.text
     item = response.json()["items"][0]
     assert item["epss_score"] == pytest.approx(0.97123)
@@ -767,9 +738,7 @@ async def test_detail_response_carries_epss_fields(client) -> None:
     )
     headers = _bearer_for(user)
 
-    response = await client.get(
-        f"/v1/vulnerability_findings/{finding_id}", headers=headers
-    )
+    response = await client.get(f"/v1/vulnerability_findings/{finding_id}", headers=headers)
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["epss_score"] == pytest.approx(0.12345)
@@ -857,9 +826,7 @@ async def test_list_response_carries_kev_fields(client) -> None:
     )
     headers = _bearer_for(user)
 
-    response = await client.get(
-        f"/v1/projects/{project_id}/vulnerabilities", headers=headers
-    )
+    response = await client.get(f"/v1/projects/{project_id}/vulnerabilities", headers=headers)
     assert response.status_code == 200, response.text
     item = response.json()["items"][0]
     assert item["kev"] is True
@@ -882,9 +849,7 @@ async def test_detail_response_carries_kev_fields(client) -> None:
     )
     headers = _bearer_for(user)
 
-    response = await client.get(
-        f"/v1/vulnerability_findings/{finding_id}", headers=headers
-    )
+    response = await client.get(f"/v1/vulnerability_findings/{finding_id}", headers=headers)
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["kev"] is True
@@ -897,9 +862,7 @@ async def test_list_kev_fields_default_false_and_null(client) -> None:
     await _seed_finding(client, scan_id=scan_id, severity="high")
     headers = _bearer_for(user)
 
-    response = await client.get(
-        f"/v1/projects/{project_id}/vulnerabilities", headers=headers
-    )
+    response = await client.get(f"/v1/projects/{project_id}/vulnerabilities", headers=headers)
     assert response.status_code == 200, response.text
     item = response.json()["items"][0]
     assert item["kev"] is False
@@ -978,9 +941,7 @@ async def test_list_response_carries_reachability_fields(client) -> None:
     )
     headers = _bearer_for(user)
 
-    response = await client.get(
-        f"/v1/projects/{project_id}/vulnerabilities", headers=headers
-    )
+    response = await client.get(f"/v1/projects/{project_id}/vulnerabilities", headers=headers)
     assert response.status_code == 200, response.text
     item = response.json()["items"][0]
     assert item["reachable"] is True
@@ -996,9 +957,7 @@ async def test_detail_response_carries_reachability_fields(client) -> None:
     )
     headers = _bearer_for(user)
 
-    response = await client.get(
-        f"/v1/vulnerability_findings/{finding_id}", headers=headers
-    )
+    response = await client.get(f"/v1/vulnerability_findings/{finding_id}", headers=headers)
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["reachable"] is False
@@ -1082,19 +1041,24 @@ async def test_list_sort_reachable_ranks_reachable_first(client) -> None:
 # ---------------------------------------------------------------------------
 
 
-async def test_list_response_carries_sla_fields_overdue(client) -> None:
+@pytest.fixture
+def legacy_sla_rule(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The rule these tests read: severity window from the first detection,
+    the person's day if earlier. With the finding workflow on, the screen
+    reads the identity row's deadline that the SLA refresh writes instead
+    (stage 2b-14), held in ``tests/integration/scan/test_sca_one_sla_db.py``."""
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "false")
+
+
+async def test_list_response_carries_sla_fields_overdue(client, legacy_sla_rule: None) -> None:
     """critical (7d window) detected 30d ago → overdue, due == first + 7d."""
     _, team, user = await _seed_team_with_user(client)
     project_id, scan_id = await _seed_scanned_project(client, team_id=team.id)
     first = (datetime.now(tz=UTC) - timedelta(days=30)).replace(microsecond=0)
-    await _seed_finding(
-        client, scan_id=scan_id, severity="critical", first_detected_at=first
-    )
+    await _seed_finding(client, scan_id=scan_id, severity="critical", first_detected_at=first)
     headers = _bearer_for(user)
 
-    response = await client.get(
-        f"/v1/projects/{project_id}/vulnerabilities", headers=headers
-    )
+    response = await client.get(f"/v1/projects/{project_id}/vulnerabilities", headers=headers)
     assert response.status_code == 200, response.text
     item = response.json()["items"][0]
     assert datetime.fromisoformat(item["first_detected_at"]) == first
@@ -1102,22 +1066,26 @@ async def test_list_response_carries_sla_fields_overdue(client) -> None:
     assert item["sla_status"] == "overdue"
 
 
-async def test_list_first_detected_falls_back_to_created_at(client) -> None:
-    """Legacy row (NULL first_detected_at) → COALESCE(created_at); a fresh
-    high (30d window) is inside the window and beyond the 7d imminent edge."""
+async def test_list_first_detected_falls_back_to_the_first_sighting(
+    client, legacy_sla_rule: None
+) -> None:
+    """No earliest detection on the identity row (none was copied at a
+    cutover) → its first sighting (stage 2b-17); a fresh high (30d window) is
+    inside the window and beyond the 7d imminent edge."""
     _, team, user = await _seed_team_with_user(client)
     project_id, scan_id = await _seed_scanned_project(client, team_id=team.id)
-    await _seed_finding(
+    finding_id = await _seed_finding(
         client, scan_id=scan_id, severity="high", first_detected_at=None
     )
     headers = _bearer_for(user)
+    factory = await _factory(client)
+    async with factory() as session:
+        sighted = (await identity_of(session, finding_id)).first_seen_at
 
-    response = await client.get(
-        f"/v1/projects/{project_id}/vulnerabilities", headers=headers
-    )
+    response = await client.get(f"/v1/projects/{project_id}/vulnerabilities", headers=headers)
     assert response.status_code == 200, response.text
     item = response.json()["items"][0]
-    assert item["first_detected_at"] == item["discovered_at"]
+    assert datetime.fromisoformat(item["first_detected_at"]) == sighted
     assert item["sla_due_date"] is not None
     assert item["sla_status"] == "ok"
 
@@ -1128,9 +1096,7 @@ async def test_list_info_severity_has_no_sla(client) -> None:
     await _seed_finding(client, scan_id=scan_id, severity="info")
     headers = _bearer_for(user)
 
-    response = await client.get(
-        f"/v1/projects/{project_id}/vulnerabilities", headers=headers
-    )
+    response = await client.get(f"/v1/projects/{project_id}/vulnerabilities", headers=headers)
     assert response.status_code == 200, response.text
     item = response.json()["items"][0]
     assert item["sla_due_date"] is None
@@ -1138,7 +1104,7 @@ async def test_list_info_severity_has_no_sla(client) -> None:
     assert item["first_detected_at"] is not None  # the clock itself always runs
 
 
-async def test_list_sla_filter_overdue(client) -> None:
+async def test_list_sla_filter_overdue(client, legacy_sla_rule: None) -> None:
     """?sla=overdue keeps only past-due findings; ok / no-SLA rows drop."""
     _, team, user = await _seed_team_with_user(client)
     project_id, scan_id = await _seed_scanned_project(client, team_id=team.id)
@@ -1164,7 +1130,9 @@ async def test_list_sla_filter_overdue(client) -> None:
     assert body["items"][0]["sla_status"] == "overdue"
 
 
-async def test_list_sla_filter_ok_excludes_overdue_and_no_sla(client) -> None:
+async def test_list_sla_filter_ok_excludes_overdue_and_no_sla(
+    client, legacy_sla_rule: None
+) -> None:
     _, team, user = await _seed_team_with_user(client)
     project_id, scan_id = await _seed_scanned_project(client, team_id=team.id)
     await _seed_finding(
@@ -1202,7 +1170,7 @@ async def test_list_sla_bad_token_returns_422(client) -> None:
     assert response.headers["content-type"].startswith(PROBLEM_JSON)
 
 
-async def test_list_sort_sla_due_asc_urgent_first_nulls_last(client) -> None:
+async def test_list_sort_sla_due_asc_urgent_first_nulls_last(client, legacy_sla_rule: None) -> None:
     """sort=sla_due asc: earliest due first; no-SLA (info) rows LAST."""
     _, team, user = await _seed_team_with_user(client)
     project_id, scan_id = await _seed_scanned_project(client, team_id=team.id)
@@ -1214,7 +1182,9 @@ async def test_list_sort_sla_due_asc_urgent_first_nulls_last(client) -> None:
         first_detected_at=now - timedelta(days=30),  # due 23d ago
     )
     fresh_high = await _seed_finding(
-        client, scan_id=scan_id, severity="high"  # due in ~30d
+        client,
+        scan_id=scan_id,
+        severity="high",  # due in ~30d
     )
     no_sla_info = await _seed_finding(client, scan_id=scan_id, severity="info")
     headers = _bearer_for(user)
@@ -1229,7 +1199,7 @@ async def test_list_sort_sla_due_asc_urgent_first_nulls_last(client) -> None:
     assert order == [str(overdue_critical), str(fresh_high), str(no_sla_info)]
 
 
-async def test_list_sort_sla_due_desc_keeps_nulls_last(client) -> None:
+async def test_list_sort_sla_due_desc_keeps_nulls_last(client, legacy_sla_rule: None) -> None:
     _, team, user = await _seed_team_with_user(client)
     project_id, scan_id = await _seed_scanned_project(client, team_id=team.id)
     now = datetime.now(tz=UTC)
@@ -1254,7 +1224,7 @@ async def test_list_sort_sla_due_desc_keeps_nulls_last(client) -> None:
     assert order == [str(fresh_high), str(overdue_critical), str(no_sla_info)]
 
 
-async def test_detail_response_carries_sla_fields(client) -> None:
+async def test_detail_response_carries_sla_fields(client, legacy_sla_rule: None) -> None:
     _, team, user = await _seed_team_with_user(client)
     _, scan_id = await _seed_scanned_project(client, team_id=team.id)
     first = (datetime.now(tz=UTC) - timedelta(days=30)).replace(microsecond=0)
@@ -1263,9 +1233,7 @@ async def test_detail_response_carries_sla_fields(client) -> None:
     )
     headers = _bearer_for(user)
 
-    response = await client.get(
-        f"/v1/vulnerability_findings/{finding_id}", headers=headers
-    )
+    response = await client.get(f"/v1/vulnerability_findings/{finding_id}", headers=headers)
     assert response.status_code == 200, response.text
     body = response.json()
     assert datetime.fromisoformat(body["first_detected_at"]) == first
@@ -1279,9 +1247,7 @@ async def test_detail_no_sla_severity_yields_nulls(client) -> None:
     finding_id = await _seed_finding(client, scan_id=scan_id, severity="unknown")
     headers = _bearer_for(user)
 
-    response = await client.get(
-        f"/v1/vulnerability_findings/{finding_id}", headers=headers
-    )
+    response = await client.get(f"/v1/vulnerability_findings/{finding_id}", headers=headers)
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["first_detected_at"] is not None  # falls back to created_at
@@ -1309,9 +1275,7 @@ async def test_bulk_transition_happy_path_returns_envelope_with_per_row_results(
     """Happy path: 3 valid ids in one project → 200, succeeded=3, failed=0."""
     _, team, user = await _seed_team_with_user(client)
     project_id, scan_id = await _seed_scanned_project(client, team_id=team.id)
-    ids = [
-        await _seed_finding(client, scan_id=scan_id) for _ in range(3)
-    ]
+    ids = [await _seed_finding(client, scan_id=scan_id) for _ in range(3)]
     headers = _bearer_for(user)
 
     response = await client.post(
@@ -1574,9 +1538,7 @@ async def test_export_csv_applies_the_same_filters_as_the_list(client) -> None:
     assert excluded.status_code == 200
     # Header and the row-count trailer: the filter matched nothing, and an
     # empty export is a file that says so rather than a 404.
-    assert excluded.content.decode("utf-8-sig").strip() == (
-        f"{_EXPORT_HEADER}\n# rows: 0"
-    )
+    assert excluded.content.decode("utf-8-sig").strip() == (f"{_EXPORT_HEADER}\n# rows: 0")
 
 
 async def test_export_csv_rejects_a_filter_the_list_would_reject(client) -> None:

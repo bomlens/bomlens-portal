@@ -371,28 +371,20 @@ class Holder:
         self._scope.__exit__(None, None, None)
 
 
-def test_a_busy_lock_defers_the_link_until_after_the_commit(
-    world: World, short_lock: None, sent: list[tuple[uuid.UUID, int]]
-) -> None:
-    from tasks import sca_identity_link as task_mod
 
-    report = load(NPM)
-    scan_id = world.scan("source")
-    world.components(scan_id, report)
-    with Holder(world.project.id, "sca"):
-        persist_trivy_findings(world.s, scan_uuid=scan_id, trivy_report=report)
-        assert sent == [], "sent before the commit"
-        world.s.commit()
-    rows = snapshot(world.s, scan_id)
-    assert rows and all(r.security_finding_id is None for r in rows)
-    assert identities(world.s, world.project.id) == {}
-    # Sent once, after the commit, when the rows it links are visible.
-    assert sent == [(scan_id, len(rows))]
 
-    # The task, once the lock is free, links them all.
-    summary = task_mod.run_link(scan_id)
-    assert summary["status"] == "linked" and summary["linked"] == len(rows)
-    assert all(r.security_finding_id is not None for r in snapshot(world.s, scan_id))
+def _committed_unlinked(world: World, scan_id: uuid.UUID, report: dict[str, Any]) -> None:
+    """Rows committed without their link, as a scan saved before the 0.30
+    link left them: since stage 2b-17 no save commits such rows (a busy
+    lock fails the save), so the rows are saved and unlinked by hand."""
+    world.persist(scan_id, report, "source")
+    world.s.execute(
+        sa.update(VulnerabilityFinding)
+        .where(VulnerabilityFinding.scan_id == scan_id)
+        .values(security_finding_id=None)
+    )
+    world.s.commit()
+    assert _unlinked_committed(scan_id) > 0
 
 
 def _unlinked_committed(scan_id: uuid.UUID) -> int:
@@ -406,24 +398,21 @@ def test_the_link_task_retries_while_the_lock_is_busy(world: World, short_lock: 
     report = load(NPM)
     scan_id = world.scan("source")
     world.components(scan_id, report)
+    _committed_unlinked(world, scan_id, report)
     with Holder(world.project.id, "sca"):
-        persist_trivy_findings(world.s, scan_uuid=scan_id, trivy_report=report)
-        world.s.commit()
         with pytest.raises(ScanIdentityLinkBusy):
             task_mod.run_link(scan_id)
+    # The task, once the lock is free, links them all.
+    summary = task_mod.run_link(scan_id)
+    assert summary["status"] == "linked" and summary["linked"] > 0
+    assert _unlinked_committed(scan_id) == 0
     assert task_mod.sca_identity_link_task.autoretry_for == (ScanIdentityLinkBusy,)
     assert task_mod.sca_identity_link_task.max_retries == task_mod.MAX_RETRIES
 
 
-def test_a_cut_over_pair_never_commits_unlinked_rows(world: World, short_lock: None) -> None:
-    world.s.add(
-        SecurityCheckJudgmentState(
-            project_id=world.project.id,
-            check_type="sca",
-            sca_verdict_cutover_at=datetime.now(tz=UTC),
-        )
-    )
-    world.s.commit()
+def test_a_save_never_commits_unlinked_rows(world: World, short_lock: None) -> None:
+    """A busy lock fails the save (the step is retried); until 0.31.0 a pair
+    not cut over yet committed its rows unlinked instead."""
     report = load(NPM)
     scan_id = world.scan("source")
     world.components(scan_id, report)
@@ -533,9 +522,8 @@ def test_a_busy_link_task_attempt_gives_up_in_seconds(world: World, short_lock: 
     report = load(NPM)
     scan_id = world.scan("source")
     world.components(scan_id, report)
+    _committed_unlinked(world, scan_id, report)
     with Holder(world.project.id, "sca"):
-        persist_trivy_findings(world.s, scan_uuid=scan_id, trivy_report=report)
-        world.s.commit()
         started = time.monotonic()
         with pytest.raises(ScanIdentityLinkBusy):
             task_mod.run_link(scan_id)
@@ -650,7 +638,6 @@ def _portal_log4j(world: World) -> uuid.UUID:
             scan_id=scan_id,
             component_version_id=cv.id,
             vulnerability_id=vuln_id,
-            status="new",
             analysis_response={},
         )
     )
@@ -995,7 +982,12 @@ def _statuses(world: World, scan_id: uuid.UUID) -> set[str]:
     world.s.expire_all()
     return set(
         world.s.execute(
-            select(VulnerabilityFinding.status).where(VulnerabilityFinding.scan_id == scan_id)
+            select(SecurityFinding.verdict_status)
+            .join(
+                VulnerabilityFinding,
+                VulnerabilityFinding.security_finding_id == SecurityFinding.id,
+            )
+            .where(VulnerabilityFinding.scan_id == scan_id)
         ).scalars()
     )
 

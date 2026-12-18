@@ -7,23 +7,21 @@ Snapshot rows come from captured Trivy output persisted through the real save
 paths (hardening rule 3): an npm lockfile source scan (minimist carries the
 one critical CVE, axios 25 CVEs), a Rocky 9 image and a CentOS 7 CycloneDX
 SBOM scan. The save links every row to its identity row (unit 2b-02); the
-cutover is a timestamp on the pair's judgment state, set here directly, as
-unit 2b-10a will set it.
+cutover is a timestamp on the pair's judgment state, set here directly. Since
+migration 0117 (stage 2b-17) the scan rows hold no verdict.
 
-* Before the cutover the gate result, the SARIF findings, the PR comment's
-  numbers and its upgrade advice are what reading the snapshot columns gives,
-  in either read mode, while the identity rows say something else.
-* After the cutover a branch scan's gate is not changed by the default
+* The gate result, the SARIF findings, the PR comment's numbers and its
+  upgrade advice are what the identity rows' verdicts give, in either read
+  mode for rows outside the lifecycle.
+* A branch scan's gate is not changed by the default
   branch's automatic resolution: ``main`` moved off minimist and axios and
   the lifecycle resolved their findings, yet the pull request scan that still
   carries them keeps failing with the same counts. A person's ``not_affected``
   on the identity row is honoured on every scan of the package, a past one
-  included (D2b-12); the snapshot's old verdict is not; an unlinked row reads
-  ``new``.
+  included (D2b-12); an unlinked row reads ``new``.
 * The PR comment counts a person's ``suppressed`` and SARIF leaves it out,
   the one deliberate divergence, now read from the identity row.
-* The statement count does not grow with the findings and does not change at
-  the cutover.
+* The statement count does not grow with the findings.
 * The gate surface answers a caller outside the team, or a key scoped to a
   sibling project, with the 404 a missing resource gets, whatever state the
   pair is in.
@@ -79,7 +77,6 @@ from tasks.scan_container import (
 )
 from tests._db_required import migrate_to_head
 from tests._helpers import principal_for
-from tests.integration._sca_verdict_world import cutover_held_aside
 
 pytestmark = pytest.mark.integration
 
@@ -405,16 +402,6 @@ def expected(rows: dict[Key, Row], statuses: dict[Key, str]) -> dict[str, Any]:
     }
 
 
-def _snapshot_view(mode: str, *, name: str | None = None) -> Subquery:
-    """What the gate path read before unit 2b-06: the snapshot row's status."""
-    return select(
-        VF.id.label("vulnerability_finding_id"),
-        VF.status.label("status"),
-        # The snapshot has no resolution time; the open condition asks.
-        sa.cast(sa.null(), sa.DateTime(timezone=True)).label("resolved_at"),
-    ).subquery(name or "snapshot")
-
-
 def _forced(mode: str) -> Callable[..., Subquery]:
     def view(_: str, *, name: str | None = None) -> Subquery:
         return sca_verdict.verdict_view(mode, name=name)  # type: ignore[arg-type]
@@ -437,9 +424,11 @@ def _use_view(
 
 
 # ---------------------------------------------------------------------------
-# Before the cutover: what the snapshot gives, in both modes
+# What the identity rows give, in both modes
 # ---------------------------------------------------------------------------
 
+#: Every status a person can choose but ``fixed``, which reads ``new`` on a
+#: scan that is not a baseline scan (unit 2b-10a, tested below).
 _STATUSES = (
     "new",
     "analyzing",
@@ -447,14 +436,13 @@ _STATUSES = (
     "not_affected",
     "false_positive",
     "suppressed",
-    "fixed",
 )
 
 
 @pytest.mark.parametrize(
     ("fixture", "kind"), [(NPM, "source"), (ROCKY, "container"), (CENTOS, "sbom")]
 )
-async def test_before_the_cutover_the_gate_path_is_the_snapshot_in_both_modes(
+async def test_the_gate_path_reads_the_identity_rows_verdicts(
     world: World,
     db_factory: async_sessionmaker[Any],
     monkeypatch: pytest.MonkeyPatch,
@@ -467,21 +455,17 @@ async def test_before_the_cutover_the_gate_path_is_the_snapshot_in_both_modes(
     scan_id = world.scan(project, kind=kind, ref="pr-12")
     rows = world.persist(scan_id, load(fixture), kind)
     catalog(rows)
+    world.cut_over(project, "container" if kind == "container" else "sca")
     statuses: dict[Key, str] = {}
     for i, (key, row) in enumerate(sorted(rows.items())):
         statuses[key] = _STATUSES[i % len(_STATUSES)]
-        world.set_snapshot(
-            row.id, status=statuses[key], analysis_state=statuses[key], reachable=i % 3 == 0
-        )
-    # The identity rows say something else; before the cutover they are not
-    # the truth, in either mode.
-    for row in rows.values():
+        world.set_snapshot(row.id, reachable=i % 3 == 0)
+        # Outside the lifecycle (status NULL), so both read modes agree.
         world.set_finding(
             row.security_finding_id,
-            status="fixed",
-            verdict_status="not_affected",
-            resolved_at=datetime.now(tz=UTC),
-            resolution_context="general",
+            status=None,
+            verdict_status=statuses[key],
+            analysis_state=statuses[key],
         )
 
     calls: list[str] = []
@@ -489,17 +473,14 @@ async def test_before_the_cutover_the_gate_path_is_the_snapshot_in_both_modes(
     pinned = await answer(db_factory, project.id, scan_id)
     _use_view(monkeypatch, _forced("current"), calls)
     current = await answer(db_factory, project.id, scan_id)
-    _use_view(monkeypatch, _snapshot_view, calls)
-    today = await answer(db_factory, project.id, scan_id)
     # Every reading went through the view, always asking for scan_pinned:
     # one in evaluate_gate (every verdict count in one statement, unit
     # 2b-13a), the same counts again, SARIF, the comment's severity numbers
     # and its upgrade advice.
-    assert calls == ["scan_pinned"] * 5 * 3
+    assert calls == ["scan_pinned"] * 5 * 2
 
-    assert pinned == today
-    assert current == today
-    # And the answer is the snapshot statuses', counted apart from the code.
+    assert current == pinned
+    # And the answer is the identity rows' verdicts, counted apart from the code.
     want = expected(rows, statuses)
     assert pinned.epss_coverage == (want["open"], want["open"])
     assert pinned.kev_coverage == (want["open"], want["open"])
@@ -513,8 +494,6 @@ async def test_before_the_cutover_the_gate_path_is_the_snapshot_in_both_modes(
 # ---------------------------------------------------------------------------
 # After the cutover
 # ---------------------------------------------------------------------------
-
-_SNAPSHOT_NOTE = "Old snapshot verdict, from before the cutover."
 
 
 @dataclasses.dataclass
@@ -531,9 +510,8 @@ class Branches:
 
 def _branches(world: World) -> Branches:
     """A pull request scan of the whole lockfile, then a ``main`` scan that
-    dropped minimist and axios. The pair is cut over and every pull request
-    snapshot row carries an old ``false_positive`` verdict, which must not
-    count. A person decided on two lodash findings on the identity row
+    dropped minimist and axios. The pair is cut over. A person decided on two
+    lodash findings on the identity row
     (``not_affected``, ``suppressed``); one minimist row is unlinked."""
     project = world.project()
     report = load(NPM)
@@ -542,16 +520,8 @@ def _branches(world: World) -> Branches:
     main = world.scan(project, kind="source", ref="main")
     world.persist(main, without(report, "minimist", "axios"), "source")
 
-    # The old verdicts are written before the cutover: after it the write
-    # ban (migration 0114) refuses them.
     for key, row in rows.items():
-        world.set_snapshot(
-            row.id,
-            status="false_positive",
-            analysis_state="false_positive",
-            analysis_justification=_SNAPSHOT_NOTE,
-            reachable=key[1] == MINIMIST,
-        )
+        world.set_snapshot(row.id, reachable=key[1] == MINIMIST)
     world.cut_over(project, "sca")
     critical = next(k for k, r in rows.items() if r.severity == "critical")
     assert critical[1] == MINIMIST
@@ -665,19 +635,12 @@ async def test_a_persons_not_affected_is_honoured_on_every_scan_of_the_package(
     """D2b-12: the verdict is knowledge about the package, not the scan. A
     past release scan and the pull request scan both stop counting the
     minimist critical once a person says ``not_affected`` on its identity
-    row; the old snapshot verdict on another row does not decide anything."""
+    row."""
     b = _branches(world)
     report = load(NPM)
     release = world.scan(b.project, kind="source", ref="release/1.0", age=timedelta(days=30))
     release_rows = world.persist(release, only(report, "minimist"), "source")
     assert release_rows[b.critical].security_finding_id == b.rows[b.critical].security_finding_id
-    # The release snapshot row says not_affected; after the cutover that is
-    # an old verdict, and the critical still counts. Written as from before
-    # the cutover, which the write ban would refuse after it.
-    with cutover_held_aside(world.s, b.project.id):
-        world.s.execute(
-            sa.update(VF).where(VF.id == release_rows[b.critical].id).values(status="not_affected")
-        )
 
     async def critical(scan_id: uuid.UUID) -> tuple[str, int]:
         async with db_factory() as session:
@@ -734,7 +697,7 @@ async def test_the_comment_counts_a_suppression_that_sarif_leaves_out(
 # ---------------------------------------------------------------------------
 
 
-async def test_the_gate_path_runs_the_same_statements_for_any_size_and_either_layer(
+async def test_the_gate_path_runs_the_same_statements_for_any_size(
     world: World,
     db_factory: async_sessionmaker[Any],
     catalog: Callable[[dict[Key, Row]], None],
@@ -776,16 +739,15 @@ async def test_the_gate_path_runs_the_same_statements_for_any_size_and_either_la
 
     event.listen(engine, "before_cursor_execute", record)
     try:
-        before = {label: await count(*sizes[label]) for label in sizes}
         for project, _ in sizes.values():
             world.cut_over(project, "sca")
-        after = {label: await count(*sizes[label]) for label in sizes}
+        counted = {label: await count(*sizes[label]) for label in sizes}
     finally:
         event.remove(engine, "before_cursor_execute", record)
 
     # The listener saw the statements (equal zeros would pass too).
-    assert all(n > 0 for n in before["small"].values()), before
-    assert before["small"] == before["big"] == after["small"] == after["big"], (before, after)
+    assert all(n > 0 for n in counted["small"].values()), counted
+    assert counted["small"] == counted["big"], counted
 
 
 # ---------------------------------------------------------------------------
@@ -835,10 +797,9 @@ def _shape(response: Any, ids: tuple[uuid.UUID, ...]) -> tuple[int, str, str, st
     return response.status_code, response.headers["content-type"], body.get("title"), detail
 
 
-@pytest.mark.parametrize("cut_over", [False, True])
 @pytest.mark.parametrize("caller", ["outsider", "sibling_key"])
 async def test_a_caller_without_access_gets_the_missing_resource_404(
-    world: World, cut_over: bool, caller: str
+    world: World, caller: str
 ) -> None:
     """Hardening rule 1. The gate routes have no 403 and no 409: their only
     state-derived answers are the verdict itself and the pinned scan's 404.
@@ -848,13 +809,7 @@ async def test_a_caller_without_access_gets_the_missing_resource_404(
     exists, nor which project a scan belongs to."""
     b = _branches(world)
     _resolve_automatically(world, b)
-    if not cut_over:
-        world.s.execute(
-            sa.update(SecurityCheckJudgmentState)
-            .where(SecurityCheckJudgmentState.project_id == b.project.id)
-            .values(sca_verdict_cutover_at=None)
-        )
-        world.s.commit()
+    pass
     sibling = world.project()
 
     from main import app

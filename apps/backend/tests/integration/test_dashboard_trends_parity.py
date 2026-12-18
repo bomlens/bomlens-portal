@@ -57,6 +57,7 @@ from tests._helpers import (
     principal_for,
     unique_suffix,
 )
+from tests._verdicts import give_verdict
 
 pytestmark = pytest.mark.integration
 
@@ -146,15 +147,14 @@ async def _finding(
 ) -> None:
     from models import VulnerabilityFinding
 
-    session.add(
-        VulnerabilityFinding(
-            scan_id=scan_id,
-            component_version_id=cv_id,
-            vulnerability_id=vulnerability_id,
-            status=status,
-        )
+    _finding = VulnerabilityFinding(
+        scan_id=scan_id,
+        component_version_id=cv_id,
+        vulnerability_id=vulnerability_id,
     )
+    session.add(_finding)
     await session.commit()
+    await give_verdict(session, _finding, status=status)
 
 
 async def _team_with_member(session: AsyncSession, organization):

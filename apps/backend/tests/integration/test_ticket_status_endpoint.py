@@ -34,6 +34,7 @@ from tests._helpers import (
     make_user,
     unique_suffix,
 )
+from tests._verdicts import give_verdict
 
 pytestmark = pytest.mark.integration
 
@@ -120,12 +121,16 @@ async def _seed_finding(client: AsyncClient, *, ticket_url: str | None) -> tuple
             scan_id=scan.id,
             component_version_id=version.id,
             vulnerability_id=vulnerability.id,
+        )
+        session.add(finding)
+        await session.commit()
+        await give_verdict(
+            session,
+            finding,
             status="new",
             ticket_url=ticket_url,
             ticket_key="PROJ-1" if ticket_url else None,
         )
-        session.add(finding)
-        await session.commit()
         await session.refresh(finding)
         finding_id = str(finding.id)
     return finding_id, user

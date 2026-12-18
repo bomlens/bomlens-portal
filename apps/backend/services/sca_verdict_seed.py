@@ -1,0 +1,145 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+"""Give seeded scan findings a verdict, where a verdict lives (stage 2b-17).
+
+The demo and end-to-end seeds (``scripts/seed_demo.py``,
+``scripts/seed_e2e_user.py``) insert scan finding rows
+(``vulnerability_findings``) directly instead of persisting a scanner's
+report. Until 0.31.0 they wrote a verdict onto those rows; migration 0117
+dropped the columns, and a verdict lives on the finding layer's identity row
+each scan row links to. :func:`link_seeded_scan` does what a scan save does
+for those rows (the pair's judgment lock, a new pair's cutover time, the
+link), and :func:`set_seeded_verdict` writes a verdict, an assignment or a
+first detection to the identity row a scan row links to.
+
+Seeding only: no audit row, no transition check, no approval. A person's
+change goes through :mod:`services.sca_verdict`.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
+
+from models import SecurityFinding, VulnerabilityFinding
+from services.sca_identity_link import acquire_pair_lock, link_scan_findings
+from services.sca_verdict import FINDING_COLUMN_OF, MOVED_SNAPSHOT_COLUMNS, verdict_token_bump
+from services.sca_verdict_new_pair import start_finalized
+
+#: The verdict columns a seed may set, by the names the SCA API uses.
+SEEDABLE: frozenset[str] = frozenset(MOVED_SNAPSHOT_COLUMNS)
+
+
+def link_seeded_scan(session: Session, scan_id: uuid.UUID) -> dict[uuid.UUID, uuid.UUID]:
+    """Link every finding row of ``scan_id`` to its identity row, as a scan
+    save does, and return ``{scan finding id: identity id}``. The caller
+    commits."""
+    lock = acquire_pair_lock(session, scan_id, defer_on_busy=False)
+    if lock is None:
+        return {}
+    start_finalized(session, lock.project_id, lock.check_type)
+    result = link_scan_findings(session, scan_uuid=scan_id, lock=lock)
+    return dict(result.finding_ids)
+
+
+def link_unlinked_scans(session: Session) -> int:
+    """Link every scan that holds unlinked finding rows, oldest scan first
+    (an identity row is first seen by the first scan that links it), and
+    return how many scans were linked. The caller commits."""
+    from models import Scan
+
+    scan_ids = list(
+        session.execute(
+            select(Scan.id)
+            .where(
+                select(VulnerabilityFinding.id)
+                .where(
+                    VulnerabilityFinding.scan_id == Scan.id,
+                    VulnerabilityFinding.security_finding_id.is_(None),
+                )
+                .exists()
+            )
+            .order_by(Scan.created_at, Scan.id)
+        ).scalars()
+    )
+    for scan_id in scan_ids:
+        link_seeded_scan(session, scan_id)
+    return len(scan_ids)
+
+
+def set_seeded_statuses(session: Session, statuses: Mapping[uuid.UUID, str]) -> None:
+    """A person's verdict for many scan rows at once (``status`` and
+    ``analysis_state`` alike), one statement per status; ``new`` is the
+    default and writes nothing. The rows must be linked."""
+    stamp = datetime.now(tz=UTC)
+    by_status: dict[str, list[uuid.UUID]] = {}
+    for snapshot_id, status in statuses.items():
+        if status != "new":
+            by_status.setdefault(status, []).append(snapshot_id)
+    for status, ids in sorted(by_status.items()):
+        for start in range(0, len(ids), 1000):
+            linked = (
+                select(VulnerabilityFinding.security_finding_id)
+                .where(VulnerabilityFinding.id.in_(ids[start : start + 1000]))
+                .scalar_subquery()
+            )
+            session.execute(
+                update(SecurityFinding)
+                .where(SecurityFinding.id.in_(linked))
+                .values(
+                    verdict_status=status,
+                    analysis_state=status,
+                    verdict_changed_at=verdict_token_bump(stamp),
+                    updated_at=stamp,
+                )
+                .execution_options(synchronize_session=False)
+            )
+
+
+def set_seeded_verdict(
+    session: Session,
+    snapshot_id: uuid.UUID,
+    *,
+    now: datetime | None = None,
+    **values: Any,
+) -> uuid.UUID:
+    """Write ``values`` (by the SCA API's names: ``status``,
+    ``analysis_state``, ``due_on``, ``assignee_user_id``, ...) to the identity
+    row ``snapshot_id`` links to, and return its id. ``status`` is a person's
+    verdict (``verdict_status``); ``due_on`` the committed day. The scan row
+    must be linked (:func:`link_seeded_scan`)."""
+    unknown = set(values) - SEEDABLE
+    if unknown:
+        raise ValueError(f"not a verdict column: {sorted(unknown)}")
+    finding_id = session.execute(
+        select(VulnerabilityFinding.security_finding_id).where(
+            VulnerabilityFinding.id == snapshot_id
+        )
+    ).scalar_one()
+    if finding_id is None:
+        raise ValueError(f"scan finding {snapshot_id} is not linked; link its scan first")
+    stamp = now or datetime.now(tz=UTC)
+    written = {FINDING_COLUMN_OF[name]: value for name, value in values.items()}
+    if "verdict_status" in written:
+        written.setdefault("analysis_state", written["verdict_status"])
+    session.execute(
+        update(SecurityFinding)
+        .where(SecurityFinding.id == finding_id)
+        .values(**written, verdict_changed_at=verdict_token_bump(stamp), updated_at=stamp)
+        .execution_options(synchronize_session=False)
+    )
+    return finding_id
+
+
+__all__ = [
+    "SEEDABLE",
+    "link_seeded_scan",
+    "link_unlinked_scans",
+    "set_seeded_statuses",
+    "set_seeded_verdict",
+]

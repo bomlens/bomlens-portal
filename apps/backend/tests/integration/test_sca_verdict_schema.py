@@ -729,26 +729,11 @@ def test_deleting_the_organization_removes_linked_rows(world: World) -> None:
 
 
 # ---------------------------------------------------------------------------
-# The write ban (function of 0110, attached by 0114 in unit 2b-12)
+# The write ban (function of 0110, attached by 0114) went with the columns it
+# guarded (0117, stage 2b-17): tests/integration/test_sca_verdict_contract_migration.py
 # ---------------------------------------------------------------------------
 
 
-def test_the_write_ban_is_attached_once_before_each_row_write(sync_session: Session) -> None:
-    """One trigger runs the function, named as the function names it in its
-    error, before every insert and update of a row, and is enabled."""
-    rows = sync_session.execute(
-        sa.text(
-            "SELECT t.tgname, c.relname, t.tgtype, t.tgenabled FROM pg_trigger t "
-            "JOIN pg_proc p ON p.oid = t.tgfoid JOIN pg_class c ON c.oid = t.tgrelid "
-            "WHERE p.proname = 'vulnerability_findings_refuse_cutover_verdict_write' "
-            "AND NOT t.tgisinternal"
-        )
-    ).all()
-    assert len(rows) == 1
-    name, table, tgtype, enabled = rows[0]
-    assert (name, table, enabled) == (BAN, "vulnerability_findings", "O")
-    # pg_trigger.tgtype bits: ROW 1, BEFORE 2, INSERT 4, DELETE 8, UPDATE 16.
-    assert tgtype == 1 | 2 | 4 | 16
 
 
 MOVED_UPDATES: dict[str, Any] = {
@@ -769,57 +754,8 @@ MOVED_UPDATES: dict[str, Any] = {
 }
 
 
-@pytest.mark.parametrize("column", sorted(MOVED_UPDATES))
-def test_the_write_ban_refuses_a_moved_column_of_a_cut_over_pair(
-    world: World, column: str
-) -> None:
-    scan = world.scan()
-    snapshot = world.snapshot(scan)
-    world.state("sca", sca_verdict_cutover_at=datetime.now(tz=UTC))
-
-    def write() -> None:
-        world.s.execute(
-            sa.update(VulnerabilityFinding)
-            .where(VulnerabilityFinding.id == snapshot)
-            .values(**{column: MOVED_UPDATES[column]})
-        )
-
-    _violates(world, BAN, write)
 
 
-def test_the_write_ban_follows_a_row_out_of_a_cut_over_pair(world: World) -> None:
-    """An update is checked against the pair of the scan the row leaves too:
-    moving a row out of a cut-over pair while changing a moved column is
-    refused, the same move between pairs not cut over is not."""
-    source = world.scan()
-    # One active scan per project and ref: the first one is finished.
-    world.s.execute(sa.text("UPDATE scans SET status = 'succeeded' WHERE id = :s"), {"s": source})
-    container = world.scan("container")
-    leaving = world.snapshot(source)
-    staying = world.snapshot(source)
-    world.state("sca")
-    world.state("container")
-    vf = VulnerabilityFinding.__table__
-    world.s.execute(
-        sa.update(vf).where(vf.c.id == staying).values(scan_id=container, status="exploitable")
-    )
-    world.s.flush()
-    world.s.execute(
-        sa.text(
-            "UPDATE security_check_judgment_states SET sca_verdict_cutover_at = now() "
-            "WHERE project_id = :p AND check_type = 'sca'"
-        ),
-        {"p": world.project.id},
-    )
-    _violates(
-        world,
-        BAN,
-        lambda: world.s.execute(
-            sa.update(vf)
-            .where(vf.c.id == leaving)
-            .values(scan_id=container, status="exploitable")
-        ),
-    )
 
 
 def _person(world: World) -> uuid.UUID:
@@ -830,89 +766,10 @@ def _person(world: World) -> uuid.UUID:
     )
 
 
-@pytest.mark.parametrize("column", ["analyst_user_id", "assignee_user_id"])
-def test_the_write_ban_refuses_a_person_column_while_the_person_exists(
-    world: World, column: str
-) -> None:
-    """Clearing or changing a person column of a cut-over pair is a write
-    like any other while the person exists (only their deletion clears it)."""
-    person, other = _person(world), _person(world)
-    snapshot = world.snapshot(world.scan(), **{column: person})
-    world.state("sca", sca_verdict_cutover_at=datetime.now(tz=UTC))
-    world.s.commit()
-    vf = VulnerabilityFinding.__table__
-    for value in (None, other):
-
-        def write(value: uuid.UUID | None = value) -> None:
-            world.s.execute(sa.update(vf).where(vf.c.id == snapshot).values(**{column: value}))
-
-        _violates(world, BAN, write)
 
 
-def test_deleting_a_person_clears_their_columns_on_a_cut_over_pair(world: World) -> None:
-    """``ON DELETE SET NULL`` of ``users`` is an update the trigger sees: it
-    clears the deleted person's columns, and only theirs. The same update
-    with any other moved column changed is still refused."""
-    analyst, assignee = _person(world), _person(world)
-    scan = world.scan()
-    both = world.snapshot(scan, analyst_user_id=analyst, assignee_user_id=assignee)
-    analysed = world.snapshot(scan, analyst_user_id=analyst)
-    world.state("sca", sca_verdict_cutover_at=datetime.now(tz=UTC))
-    world.s.commit()
-
-    world.s.execute(sa.text("DELETE FROM users WHERE id = :u"), {"u": analyst})
-    world.s.commit()
-    vf = VulnerabilityFinding.__table__
-    people = {
-        row.id: (row.analyst_user_id, row.assignee_user_id)
-        for row in world.s.execute(
-            sa.select(vf.c.id, vf.c.analyst_user_id, vf.c.assignee_user_id).where(
-                vf.c.id.in_([both, analysed])
-            )
-        )
-    }
-    assert people == {both: (None, assignee), analysed: (None, None)}
-
-    # Clearing a person column together with another moved column is refused.
-    _violates(
-        world,
-        BAN,
-        lambda: world.s.execute(
-            sa.update(vf).where(vf.c.id == both).values(assignee_user_id=None, status="exploitable")
-        ),
-    )
-    world.s.execute(sa.text("DELETE FROM users WHERE id = :u"), {"u": assignee})
-    world.s.commit()
-    assert (
-        world.s.execute(sa.select(vf.c.assignee_user_id).where(vf.c.id == both)).scalar_one()
-        is None
-    )
 
 
-def test_the_write_ban_follows_the_pair_and_the_column(world: World) -> None:
-    """Allowed: a pair not cut over, the other gate's pair cut over, an
-    unchanged value, ``analysis_response``, and an insert at the defaults.
-    Refused: an insert that carries a verdict."""
-    scan = world.scan()
-    snapshot = world.snapshot(scan)
-    world.state("container", sca_verdict_cutover_at=datetime.now(tz=UTC))
-    world.state("sca")
-    vf = VulnerabilityFinding
-    world.s.execute(sa.update(vf).where(vf.id == snapshot).values(status="exploitable"))
-    world.s.execute(
-        sa.text(
-            "UPDATE security_check_judgment_states SET sca_verdict_cutover_at = now() "
-            "WHERE project_id = :p AND check_type = 'sca'"
-        ),
-        {"p": world.project.id},
-    )
-    world.s.execute(sa.update(vf).where(vf.id == snapshot).values(status="exploitable"))
-    world.s.execute(
-        sa.update(vf).where(vf.id == snapshot).values(analysis_response={"trivy": ["x"]})
-    )
-    world.snapshot(scan)
-    world.s.flush()
-    _violates(world, BAN, lambda: world.snapshot(scan, status="not_affected"))
 
 
 # ---------------------------------------------------------------------------
@@ -1187,7 +1044,9 @@ def test_an_empty_database_upgrades_to_head(
                 )
             ).scalars()
         )
-    assert len(functions) == 6
+    # The write ban function of 0110/0114 is dropped by 0117 (stage 2b-17).
+    assert "vulnerability_findings_refuse_cutover_verdict_write" not in functions
+    assert len(functions) == 5
 
 
 # ---------------------------------------------------------------------------

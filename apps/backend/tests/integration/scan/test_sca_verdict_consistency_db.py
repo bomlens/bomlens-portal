@@ -3,8 +3,9 @@
 """Unit 2b-10d: the daily consistency check of the SCA verdict layers.
 
 On real Postgres and Redis. Each pair starts from recorded Trivy output saved
-through the real persist path, succeeded through ``claim_success`` and cut
-over by the real cutover (or not); each defect is then seeded directly, the
+through the real persist path (which starts the pair finalized, stage 2b-17)
+and succeeded through ``claim_success``; a pair without a cutover time is
+made by clearing it; each defect is then seeded directly, the
 way it would look if a writer had broken the rule it counts, and the check
 must count exactly it (hardening rules 3 and 6: the task itself runs, and
 its stored result is read back).
@@ -38,9 +39,10 @@ from models import (
 )
 from services import sca_identity_backfill as backfill
 from services import sca_verdict_consistency as consistency
-from services import sca_verdict_cutover as cutover
+from services.vulnerability_matching import persist_trivy_findings
+from tasks import _scan_pipeline as pipeline
 from tests._db_required import migrate_to_head
-from tests.integration.scan.test_sca_cutover_first_resolution_db import (
+from tests.integration.scan._sca_pair_world import (
     NPM,
     ROCKY,
     World,
@@ -104,17 +106,40 @@ def only(kind: str, count: int) -> dict[str, int]:
 
 
 def cut_world(world: World) -> dict[str, uuid.UUID]:
+    """Two scans of a pair, which its first save started finalized (stage
+    2b-17: every pair reads its verdict from the finding layer)."""
     report = load(NPM)
     older = world.run("source", report)
     current = world.run("source", without(report, "minimist"))
-    with sync_session_scope() as s:
-        assert cutover.cutover_pair(s, world.project.id, "sca").outcome == "cut_over"
+    cutover_at = world.s.execute(
+        select(J.sca_verdict_cutover_at).where(
+            J.project_id == world.project.id, J.check_type == "sca"
+        )
+    ).scalar_one()
+    assert cutover_at is not None
     return {"older": older, "current": current}
 
 
 def plain_world(world: World) -> dict[str, uuid.UUID]:
+    """A pair without a cutover time. Since migration 0117 the first save
+    gives every pair one, so it is cleared again before the scan succeeds
+    (live judgment judges cut-over pairs only): the state a pair had before
+    0.31.0, which the check still tells apart."""
     report = load(NPM)
-    return {"older": world.run("source", report)}
+    scan_id = world.scan("source")
+    world.components(scan_id, report)
+    persist_trivy_findings(world.s, scan_uuid=scan_id, trivy_report=report)
+    world.s.execute(
+        sa.update(J)
+        .where(J.project_id == world.project.id, J.check_type == "sca")
+        .values(sca_verdict_cutover_at=None, sca_verdict_finalized_reason=None)
+    )
+    world.s.commit()
+    loaded = world.s.get(Scan, scan_id)
+    assert loaded is not None
+    assert pipeline.claim_success(world.s, loaded)
+    world.s.commit()
+    return {"older": scan_id}
 
 
 # ---------------------------------------------------------------------------
@@ -212,48 +237,16 @@ def test_open_merge_conflicts_of_the_pair(world: World) -> None:
     assert counts(world) == only("open_conflicts", 2)
 
 
-def test_a_waiting_request_on_a_scan_row_of_a_cut_over_pair(world: World) -> None:
-    scans = cut_world(world)
-    row = world.s.execute(
-        select(VF.id).where(VF.scan_id == scans["current"]).order_by(VF.id).limit(1)
-    ).scalar_one()
-    member = User(email=f"m-{uuid.uuid4().hex[:8]}@example.com", hashed_password="x", full_name="M")
-    world.s.add(member)
-    world.s.commit()
-    for state in ("pending", "rejected"):
-        world.s.execute(
-            sa.insert(TA).values(
-                team_id=world.team.id,
-                finding_id=row,
-                target_status="suppressed",
-                justification="accepted until the next release",
-                requested_by_user_id=member.id,
-                state=state,
-                decided_at=None if state == "pending" else func_now(),
-                decided_by_user_id=None if state == "pending" else member.id,
-            )
-        )
-    world.s.commit()
-    assert counts(world) == only("old_kind_pending_approvals", 1)
 
 
-def test_a_waiting_request_on_a_scan_row_of_a_pair_not_cut_over_is_not_a_defect(
-    world: World,
-) -> None:
-    scans = plain_world(world)
-    row = world.s.execute(
-        select(VF.id).where(VF.scan_id == scans["older"]).order_by(VF.id).limit(1)
-    ).scalar_one()
-    world.s.execute(
-        sa.insert(TA).values(
-            team_id=world.team.id,
-            finding_id=row,
-            target_status="suppressed",
-            justification="accepted until the next release",
-        )
-    )
-    world.s.commit()
-    assert counts(world) == only("old_kind_pending_approvals", 0)
+
+
+def test_no_request_can_name_a_scan_row_any_more(world: World) -> None:
+    """Migration 0117 dropped ``transition_approvals.finding_id``: the kind
+    the check kept for it counts nothing, and there is no column to fill."""
+    cut_world(world)
+    assert "finding_id" not in TA.__table__.columns
+    assert counts(world)["old_kind_pending_approvals"] == 0
 
 
 def _age(world: World, scan_id: uuid.UUID, *, leave: tuple[uuid.UUID, ...] = ()) -> None:
@@ -336,20 +329,11 @@ def test_an_unjudged_scan_of_a_pair_the_uploads_judge_is_not_counted(world: Worl
 def test_an_unjudged_scan_without_a_unit_target_is_not_counted(world: World) -> None:
     report = load(ROCKY)
     world.run("container", report)
-    # Since 2b-12b the cutover refuses a pair without a unit target; one cut
-    # over before that is marked by hand.
-    with sync_session_scope() as s:
-        assert cutover.cutover_pair(s, world.project.id, "container").reason == "no_unit_target"
     later = world.run("container", report)
     world.s.execute(
         sa.update(J)
         .where(J.project_id == world.project.id, J.check_type == "container")
-        .values(
-            sca_verdict_cutover_at=func_now() - timedelta(days=2),
-            sca_verdict_cutover_refusal=None,
-            sca_verdict_cutover_refused_at=None,
-            sca_verdict_cutover_refusal_basis=None,
-        )
+        .values(sca_verdict_cutover_at=func_now() - timedelta(days=2))
     )
     world.s.execute(
         sa.update(Scan)

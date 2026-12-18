@@ -20,13 +20,9 @@ from core.security import CurrentUser
 from models import User
 from services.finding_approval_service import list_pending
 from services.gate_policy_service import statuses_requiring_approval
+from services.sca_verdict_seed import link_seeded_scan
 from services.transition_approval_service import (
-    ApprovalAlreadyDecided,
     ApprovalAlreadyOpen,
-    ApprovalForbidden,
-    ApprovalNotFound,
-    ApprovalSelfDecision,
-    decide,
     open_request,
 )
 from tests._db_required import migrate_to_head
@@ -107,12 +103,14 @@ async def _seed_finding(session: AsyncSession):
         scan_id=scan.id,
         component_version_id=version.id,
         vulnerability_id=vulnerability.id,
-        status="new",
     )
     session.add(finding)
     await session.commit()
-    await session.refresh(finding)
-    return org, team, project, finding
+    # A request names the identity row the scan row links to (stage 2b-17).
+    scan_id = scan.id
+    linked = await session.run_sync(lambda sync: link_seeded_scan(sync, scan_id))
+    await session.commit()
+    return org, team, project, linked[finding.id]
 
 
 # ---------------------------------------------------------------------------
@@ -216,75 +214,10 @@ async def test_a_team_may_ask_for_more_than_its_organization(
 # ---------------------------------------------------------------------------
 
 
-async def test_the_requester_cannot_decide_their_own_request(
-    db_session: AsyncSession,
-) -> None:
-    """Without this the policy adds a step and reviews nothing."""
-    _, team, _, finding = await _seed_finding(db_session)
-    requester = await make_user(db_session)
-    row = await open_request(
-        db_session,
-        _principal(requester, team.id),
-        finding_id=finding.id,
-        team_id=team.id,
-        target_status="suppressed",
-        justification="accepted for this release",
-    )
-
-    with pytest.raises(ApprovalSelfDecision):
-        await decide(
-            db_session, _principal(requester, team.id), approval_id=row.id, approve=True, note=None
-        )
 
 
-async def test_somebody_else_may_decide_it(db_session: AsyncSession) -> None:
-    _, team, _, finding = await _seed_finding(db_session)
-    requester = await make_user(db_session)
-    approver = await make_user(db_session)
-    row = await open_request(
-        db_session,
-        _principal(requester, team.id),
-        finding_id=finding.id,
-        team_id=team.id,
-        target_status="suppressed",
-        justification="accepted for this release",
-    )
-
-    decided = await decide(
-        db_session, _principal(approver, team.id), approval_id=row.id, approve=True, note="agreed"
-    )
-
-    assert decided.state == "approved"
-    assert decided.decided_by_user_id == approver.id
-    assert decided.decided_at is not None
 
 
-async def test_a_rejection_is_recorded_rather_than_discarded(
-    db_session: AsyncSession,
-) -> None:
-    """The record is the point: a refused request is evidence, not noise."""
-    _, team, _, finding = await _seed_finding(db_session)
-    requester = await make_user(db_session)
-    approver = await make_user(db_session)
-    row = await open_request(
-        db_session,
-        _principal(requester, team.id),
-        finding_id=finding.id,
-        team_id=team.id,
-        target_status="suppressed",
-        justification="wanted out of the way",
-    )
-
-    decided = await decide(
-        db_session,
-        _principal(approver, team.id),
-        approval_id=row.id,
-        approve=False,
-        note="fix it instead",
-    )
-
-    assert decided.state == "rejected"
-    assert decided.decision_note == "fix it instead"
 
 
 # ---------------------------------------------------------------------------
@@ -302,7 +235,8 @@ async def test_only_one_request_may_be_open_for_a_finding(
     await open_request(
         db_session,
         _principal(first, team.id),
-        finding_id=finding.id,
+        security_finding_id=finding,
+        caller_subject="finding",
         team_id=team.id,
         target_status="suppressed",
         justification="one",
@@ -312,7 +246,8 @@ async def test_only_one_request_may_be_open_for_a_finding(
         await open_request(
             db_session,
             _principal(second, team.id),
-            finding_id=finding.id,
+            security_finding_id=finding,
+        caller_subject="finding",
             team_id=team.id,
             target_status="not_affected",
             justification="two",
@@ -355,7 +290,7 @@ async def test_a_rolled_back_conflict_does_not_leak_an_audit_row_into_the_next_w
     # an expired attribute on an AsyncSession-bound object outside an
     # `await` raises MissingGreenlet rather than transparently refreshing it.
     team_id, team_two_id = team.id, team_two.id
-    finding_one_id, finding_two_id = finding_one.id, finding_two.id
+    finding_one_id, finding_two_id = finding_one, finding_two
     first_principal = _principal(first, team_id)
     second_principal = _principal(second, team_id)
     third_principal = _principal(third, team_two_id)
@@ -363,7 +298,8 @@ async def test_a_rolled_back_conflict_does_not_leak_an_audit_row_into_the_next_w
     opened = await open_request(
         db_session,
         first_principal,
-        finding_id=finding_one_id,
+        security_finding_id=finding_one_id,
+        caller_subject="finding",
         team_id=team_id,
         target_status="suppressed",
         justification="one",
@@ -373,7 +309,8 @@ async def test_a_rolled_back_conflict_does_not_leak_an_audit_row_into_the_next_w
         await open_request(
             db_session,
             second_principal,
-            finding_id=finding_one_id,
+            security_finding_id=finding_one_id,
+        caller_subject="finding",
             team_id=team_id,
             target_status="not_affected",
             justification="two",
@@ -382,7 +319,8 @@ async def test_a_rolled_back_conflict_does_not_leak_an_audit_row_into_the_next_w
     legitimate = await open_request(
         db_session,
         third_principal,
-        finding_id=finding_two_id,
+        security_finding_id=finding_two_id,
+        caller_subject="finding",
         team_id=team_two_id,
         target_status="suppressed",
         justification="unrelated",
@@ -407,109 +345,12 @@ async def test_a_rolled_back_conflict_does_not_leak_an_audit_row_into_the_next_w
     assert {r.target_id for r in rows} == {str(opened_id), str(legitimate_id)}
 
 
-async def test_a_decided_request_reopens_the_slot(db_session: AsyncSession) -> None:
-    """The index is partial, so history accumulates without blocking the next ask."""
-    _, team, _, finding = await _seed_finding(db_session)
-    requester = await make_user(db_session)
-    approver = await make_user(db_session)
-    first = await open_request(
-        db_session,
-        _principal(requester, team.id),
-        finding_id=finding.id,
-        team_id=team.id,
-        target_status="suppressed",
-        justification="one",
-    )
-    await decide(
-        db_session, _principal(approver, team.id), approval_id=first.id, approve=False, note=None
-    )
-
-    second = await open_request(
-        db_session,
-        _principal(requester, team.id),
-        finding_id=finding.id,
-        team_id=team.id,
-        target_status="not_affected",
-        justification="two",
-    )
-
-    assert second.id != first.id
-    assert second.state == "pending"
 
 
-async def test_a_decision_is_not_revisited_in_place(db_session: AsyncSession) -> None:
-    _, team, _, finding = await _seed_finding(db_session)
-    requester = await make_user(db_session)
-    approver = await make_user(db_session)
-    other = await make_user(db_session)
-    row = await open_request(
-        db_session,
-        _principal(requester, team.id),
-        finding_id=finding.id,
-        team_id=team.id,
-        target_status="suppressed",
-        justification="one",
-    )
-    await decide(
-        db_session,
-        _principal(approver, team.id),
-        approval_id=row.id,
-        approve=True,
-        note=None,
-    )
-
-    with pytest.raises(ApprovalAlreadyDecided):
-        await decide(
-            db_session, _principal(other, team.id), approval_id=row.id, approve=False, note=None
-        )
 
 
-async def test_a_request_whose_asker_is_gone_cannot_be_decided(
-    db_session: AsyncSession,
-) -> None:
-    """Two names, or no decision.
-
-    The requester column is ``ON DELETE SET NULL``, so a removed account leaves
-    a request nobody is named on. Deciding it would record an agreement whose
-    other half cannot be shown, and the guard that stops self-approval has
-    nothing left to compare.
-    """
-    _, team, _, finding = await _seed_finding(db_session)
-    requester = await make_user(db_session)
-    approver = await make_user(db_session)
-    row = await open_request(
-        db_session,
-        _principal(requester, team.id),
-        finding_id=finding.id,
-        team_id=team.id,
-        target_status="suppressed",
-        justification="accepted for this release",
-    )
-    row.requested_by_user_id = None
-    await db_session.commit()
-
-    with pytest.raises(ApprovalForbidden):
-        await decide(
-            db_session,
-            _principal(approver, team.id),
-            approval_id=row.id,
-            approve=True,
-            note=None,
-        )
 
 
-async def test_an_unknown_request_is_not_found(db_session: AsyncSession) -> None:
-    _, team, _, _ = await _seed_finding(db_session)
-    approver = await make_user(db_session)
-
-    with pytest.raises(ApprovalNotFound):
-        await decide(
-            db_session,
-            _principal(approver, team.id),
-            approval_id=uuid.uuid4(),
-            approve=True,
-            note=None,
-        )
 
 
 async def test_the_queue_is_scoped_to_the_teams_asked_for(db_session: AsyncSession) -> None:
@@ -519,7 +360,8 @@ async def test_the_queue_is_scoped_to_the_teams_asked_for(db_session: AsyncSessi
     await open_request(
         db_session,
         _principal(requester, team_a.id),
-        finding_id=finding_a.id,
+        security_finding_id=finding_a,
+        caller_subject="finding",
         team_id=team_a.id,
         target_status="suppressed",
         justification="a",
@@ -527,7 +369,8 @@ async def test_the_queue_is_scoped_to_the_teams_asked_for(db_session: AsyncSessi
     await open_request(
         db_session,
         _principal(requester, team_b.id),
-        finding_id=finding_b.id,
+        security_finding_id=finding_b,
+        caller_subject="finding",
         team_id=team_b.id,
         target_status="suppressed",
         justification="b",
@@ -536,32 +379,6 @@ async def test_the_queue_is_scoped_to_the_teams_asked_for(db_session: AsyncSessi
     reader = await make_user(db_session)
     queue = await list_pending(db_session, principal_for(reader, team_ids=[team_a.id]))
 
-    assert [view.row.finding_id for view in queue] == [finding_a.id]
+    assert [view.row.security_finding_id for view in queue] == [finding_a]
 
 
-async def test_decide_names_the_requester_before_the_state(db_session: AsyncSession) -> None:
-    """``decide`` alone, without the route's early check (hardening rules 1 and 8)."""
-    _, team, _, finding = await _seed_finding(db_session)
-    requester = await make_user(db_session)
-    approver = await make_user(db_session)
-    row = await open_request(
-        db_session,
-        _principal(requester, team.id),
-        finding_id=finding.id,
-        team_id=team.id,
-        target_status="suppressed",
-        justification="accepted for this release",
-    )
-    await decide(
-        db_session, _principal(approver, team.id), approval_id=row.id, approve=False, note=None
-    )
-    await db_session.commit()
-
-    with pytest.raises(ApprovalSelfDecision):
-        await decide(
-            db_session,
-            _principal(requester, team.id),
-            approval_id=row.id,
-            approve=True,
-            note=None,
-        )

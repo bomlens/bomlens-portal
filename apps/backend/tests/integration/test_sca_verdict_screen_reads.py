@@ -49,7 +49,7 @@ from services.vulnerability_service import (
     overdue_counts_by_severity,
 )
 from tests._db_required import migrate_to_head
-from tests.integration._sca_verdict_world import State, World, after_cutover, before_cutover
+from tests.integration._sca_verdict_world import State, World, after_cutover
 
 pytestmark = pytest.mark.integration
 
@@ -266,21 +266,6 @@ async def test_with_the_workflow_off_the_list_keeps_the_sca_rule(
     assert detail["sla_status"] == "overdue"
 
 
-async def test_a_pair_not_cut_over_reads_its_snapshot(world: World, session: AsyncSession) -> None:
-    state = before_cutover(world)
-    # The identity rows say fixed, resolved, reopened, with a deadline: none
-    # of it is the truth before the cutover.
-    for fid in state.identities.values():
-        world.set_finding(fid, reopened_count=3, due_on=_today() - timedelta(days=1))
-    items = await _items(session, world)
-    for item in items.values():
-        assert item["verdict_status"] == item["status"]
-        assert (item["resolved_at"], item["reopened_count"]) == (None, None)
-        assert item["verdict_cut_over"] is False
-    first = state.rows[state.lodash[2]]
-    detail = await get_vulnerability_detail(session, finding_id=first, actor=world.actor)
-    assert detail["verdict_status"] == detail["pinned_status"] == detail["status"] == "new"
-    assert detail["verdict_cut_over"] is False
 
 
 async def test_the_drawer_reads_a_pull_request_scan_as_its_gate_does(
@@ -325,3 +310,16 @@ def test_identity_deadline_boundaries() -> None:
     assert identity_deadline(today + timedelta(days=30), None, now=now)[1] == "ok"
     assert identity_deadline(today, today, now=now)[2:] == ("manual", False)
     assert identity_deadline(today, today + timedelta(days=1), now=now)[2:] == ("sla", True)
+
+
+async def test_every_row_reads_the_finding_layer(world: World, session: AsyncSession) -> None:
+    """Since migration 0117 (stage 2b-17) there is no other layer: the API's
+    ``verdict_cut_over`` is true on every row, an unlinked one included, which
+    reads ``new`` because the scan row holds no verdict of its own."""
+    state = after_cutover(world)
+    items = await _items(session, world)
+    assert items and all(item["verdict_cut_over"] is True for item in items.values())
+    unlinked = state.rows[state.lodash[1]]
+    assert items[unlinked]["status"] == items[unlinked]["verdict_status"] == "new"
+    detail = await get_vulnerability_detail(session, finding_id=unlinked, actor=world.actor)
+    assert detail["verdict_cut_over"] is True

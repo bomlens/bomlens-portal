@@ -33,6 +33,7 @@ from services import security_check_self_scan as self_scan
 from tasks import _scan_pipeline, scan_container
 from tests._db_required import migrate_to_head
 from tests._helpers import make_organization, make_project, make_team
+from tests._verdicts import give_verdict_sync
 
 pytestmark = pytest.mark.integration
 
@@ -75,15 +76,14 @@ def _finding(scan_id: uuid.UUID, severity: str, status: str = "new") -> None:
         )
         session.add_all([version, vulnerability])
         session.flush()
-        session.add(
-            VulnerabilityFinding(
-                scan_id=scan_id,
-                component_version_id=version.id,
-                vulnerability_id=vulnerability.id,
-                status=status,
-            )
+        _finding = VulnerabilityFinding(
+            scan_id=scan_id,
+            component_version_id=version.id,
+            vulnerability_id=vulnerability.id,
         )
+        session.add(_finding)
         session.commit()
+        give_verdict_sync(session, _finding, status=status)
 
 
 def _runs(project_id: uuid.UUID) -> list[SecurityCheckRun]:

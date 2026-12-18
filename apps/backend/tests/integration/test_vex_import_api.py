@@ -43,6 +43,7 @@ from tests._helpers import (
     make_user,
     unique_suffix,
 )
+from tests._verdicts import give_verdict
 
 PROBLEM_JSON = "application/problem+json"
 
@@ -148,21 +149,32 @@ async def _seed_finding(
             scan_id=scan_id,
             component_version_id=cv.id,
             vulnerability_id=vuln.id,
-            status=status,
-            analysis_state=status,
         )
         session.add(vf)
         await session.commit()
+        await give_verdict(session, vf, status=status)
         await session.refresh(vf)
         return vf.id, purl_v, cve_id
 
 
 async def _read_finding(client: AsyncClient, finding_id: uuid.UUID):
-    from models import VulnerabilityFinding
+    """The verdict of the scan row, read from the identity row it links to
+    (stage 2b-17), under the SCA API's names (``status`` is the person's)."""
+    from types import SimpleNamespace
+
+    from tests._verdicts import identity_of
 
     factory = await _factory(client)
     async with factory() as session:
-        return await session.get(VulnerabilityFinding, finding_id)
+        identity = await identity_of(session, finding_id)
+        return SimpleNamespace(
+            status=identity.verdict_status or "new",
+            analysis_state=identity.analysis_state,
+            analysis_source=identity.analysis_source,
+            analysis_justification=identity.analysis_justification,
+            vex_origin=identity.vex_origin,
+            analyst_user_id=identity.analyst_user_id,
+        )
 
 
 def _openvex_bytes(statements: list[dict]) -> bytes:
@@ -418,21 +430,24 @@ async def test_import_new_to_not_affected_uses_legal_multistep(
     # Two status-change audit rows: new→analyzing and analyzing→not_affected.
     from sqlalchemy import select
 
+    from tests._verdicts import identity_of
+
     factory = await _factory(client)
     async with factory() as session:
+        identity = await identity_of(session, finding_id)
         rows = (
             (
                 await session.execute(
                     select(AuditLog)
-                    .where(AuditLog.target_table == "vulnerability_findings")
-                    .where(AuditLog.target_id == str(finding_id))
+                    .where(AuditLog.target_table == "security_findings")
+                    .where(AuditLog.target_id == str(identity.id))
                     .where(AuditLog.action == "update")
                 )
             )
             .scalars()
             .all()
         )
-    status_changes = [r for r in rows if "status" in (r.diff or {})]
+    status_changes = [r for r in rows if "verdict_status" in (r.diff or {})]
     assert len(status_changes) >= 2
 
 

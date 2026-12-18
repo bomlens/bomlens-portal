@@ -516,7 +516,6 @@ def test_the_audit_writer_ignores_a_rolled_back_finding(
             scan_id=scan_id,
             component_version_id=live.component_version_id,
             vulnerability_id=other_vuln.id,
-            status="new",
         )
         nested = session.begin_nested()
         session.add(rolled_back)

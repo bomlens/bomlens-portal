@@ -65,7 +65,9 @@ def test_each_moving_column_reads_an_identity_column() -> None:
     finding = set(SecurityFinding.__table__.columns.keys())
     assert set(sca_verdict.FINDING_COLUMN_OF) == set(sca_verdict.MOVED_SNAPSHOT_COLUMNS)
     for snap, ident in sca_verdict.FINDING_COLUMN_OF.items():
-        assert snap in snapshot, snap
+        # Dropped from the scan row by migration 0117 (stage 2b-17): the
+        # identity row's column is the only one left.
+        assert snap not in snapshot, snap
         assert ident in finding, ident
     # The person's status and date, not the lifecycle's.
     assert sca_verdict.FINDING_COLUMN_OF["status"] == "verdict_status"

@@ -513,8 +513,6 @@ async def _seed_ci_vulns_shape(client: AsyncClient, *, team_id: uuid.UUID):
                 scan_id=succeeded.id,
                 component_version_id=cv.id,
                 vulnerability_id=crit.id,
-                status="new",
-                analysis_state="new",
             )
         )
         await session.commit()

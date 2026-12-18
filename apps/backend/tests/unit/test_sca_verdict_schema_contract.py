@@ -27,7 +27,6 @@ from models.security_check import VEX_ORIGIN_MAX_BYTES
 from models.security_check_vocab import BASELINE_SOURCE_CHECK_TYPES, CHECK_TYPE_VALUES
 from services.security_check_self_scan import CHECK_TYPE_BY_SCAN_KIND
 from services.security_finding_sla import is_open
-from services.vulnerability_matching import _ASSIGNMENT_FIELDS, _TRIAGE_FIELDS
 
 _PATH = (
     Path(__file__).resolve().parents[2]
@@ -218,17 +217,20 @@ def test_the_accessor_reads_the_same_mapping_as_the_triggers() -> None:
 def test_moved_columns_are_the_verdict_assignment_ticket_and_first_detection(
     m: ModuleType,
 ) -> None:
-    ticket_check = {"ticket_status", "ticket_resolved", "ticket_checked_at", "ticket_check_error"}
-    expected = (
-        (set(_TRIAGE_FIELDS) - {"analysis_response"})
-        | set(_ASSIGNMENT_FIELDS)
-        | ticket_check
-        | {"first_detected_at"}
+    """0110 named the columns that move; 0117 dropped the same set, which the
+    accessor still reads under those names (hardening rule 2)."""
+    from services.sca_verdict import (
+        ASSIGNMENT_COLUMNS,
+        MOVED_SNAPSHOT_COLUMNS,
+        TICKET_CHECK_COLUMNS,
+        VERDICT_COLUMNS,
     )
-    assert set(m._MOVED_SNAPSHOT_COLUMNS) == expected
+
+    expected = {*VERDICT_COLUMNS, *ASSIGNMENT_COLUMNS, *TICKET_CHECK_COLUMNS, "first_detected_at"}
+    assert set(m._MOVED_SNAPSHOT_COLUMNS) == expected == set(MOVED_SNAPSHOT_COLUMNS)
     assert len(m._MOVED_SNAPSHOT_COLUMNS) == len(expected)
-    columns = set(VulnerabilityFinding.__table__.columns.keys())
-    assert expected <= columns
+    assert "analysis_response" not in expected
+    assert not expected & set(VulnerabilityFinding.__table__.columns.keys())
 
 
 def test_the_write_ban_function_checks_each_moved_column(m: ModuleType) -> None:

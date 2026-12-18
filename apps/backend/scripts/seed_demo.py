@@ -87,6 +87,7 @@ if str(BACKEND_ROOT) not in sys.path:
 from scripts import security_check_seed as scs  # noqa: E402
 from scripts.security_check_seed import SeedProject, SeedRun  # noqa: E402
 from services.demo_scope import DEMO_ORG_SLUG  # noqa: E402
+from services.sca_verdict_seed import link_seeded_scan, set_seeded_verdict  # noqa: E402
 from services.scan_service import (  # noqa: E402
     DEMO_SANDBOX_PROJECT_NAME as DEMO_SANDBOX_PROJECT_NAME,
 )
@@ -812,7 +813,6 @@ async def _seed(demo_only: bool = False) -> dict[str, Any]:  # noqa: PLR0915 —
                         scan_id=scan.id,
                         component_version_id=cv.id,
                         vulnerability_id=vuln_by_id[ext_id].id,
-                        status="new",
                         fixed_version=_FIXED_VERSION_BANK[cve_idx],
                     )
                     session.add(finding)
@@ -830,6 +830,15 @@ async def _seed(demo_only: bool = False) -> dict[str, Any]:  # noqa: PLR0915 —
                     )
                     session.add(lf)
             await session.flush()
+            # Each scan's findings linked to their identity rows, as a scan
+            # save links them: the verdict lives there (stage 2b-17).
+            seeded_scan_ids = [scans[i].id for i in range(len(cve_target_projects))]
+
+            def _link_seeded(sync: Any) -> None:
+                for seeded_scan_id in seeded_scan_ids:
+                    link_seeded_scan(sync, seeded_scan_id)
+
+            await session.run_sync(_link_seeded)
 
             # ── One pending component approval (the forbidden GPL-3.0
             #    component on portal-web) so the approvals queue + dispose
@@ -1684,18 +1693,12 @@ async def _seed_verify_baseline(session: Any) -> dict[str, Any]:
             )
             session.add(vex_vuln)
             await session.flush()
-        session.add(
-            VulnerabilityFinding(
-                scan_id=ana_scan.id,
-                component_version_id=cv.id,
-                vulnerability_id=vex_vuln.id,
-                status="not_affected",
-                analysis_state="not_affected",
-                analysis_justification=(
-                    "Seeded verbatim justification for the VEX export check."
-                ),
-            )
+        ana_first = VulnerabilityFinding(
+            scan_id=ana_scan.id,
+            component_version_id=cv.id,
+            vulnerability_id=vex_vuln.id,
         )
+        session.add(ana_first)
         # A second finding in the 'analyzing' state — vulnerabilities.json
         # resolves F_ANA via ?status=analyzing on this project, so the project
         # needs at least one in-triage finding (the first is not_affected).
@@ -1713,20 +1716,36 @@ async def _seed_verify_baseline(session: Any) -> dict[str, Any]:
             )
             session.add(ana_vuln2)
             await session.flush()
-        session.add(
-            VulnerabilityFinding(
-                scan_id=ana_scan.id,
-                component_version_id=cv.id,
-                vulnerability_id=ana_vuln2.id,
+        ana_second = VulnerabilityFinding(
+            scan_id=ana_scan.id,
+            component_version_id=cv.id,
+            vulnerability_id=ana_vuln2.id,
+        )
+        session.add(ana_second)
+        await session.flush()
+
+        def _ana_verdicts(sync: Any) -> None:
+            link_seeded_scan(sync, ana_scan.id)
+            set_seeded_verdict(
+                sync,
+                ana_first.id,
+                status="not_affected",
+                analysis_justification=(
+                    "Seeded verbatim justification for the VEX export check."
+                ),
+            )
+            # TC-VULN-09-005: F_ANA resolves to THIS (analyzing) finding and
+            # asserts its justification flows verbatim into the VEX export.
+            set_seeded_verdict(
+                sync,
+                ana_second.id,
                 status="analyzing",
-                analysis_state="analyzing",
-                # TC-VULN-09-005: F_ANA resolves to THIS (analyzing) finding and
-                # asserts its justification flows verbatim into the VEX export.
                 analysis_justification=(
                     "Seeded in-triage justification carried verbatim to VEX."
                 ),
             )
-        )
+
+        await session.run_sync(_ana_verdicts)
     summary["analysis_project"] = True
 
     # ── suppressed-finding project (vulnerabilities.json SUP_P) ──────────
@@ -1803,16 +1822,24 @@ async def _seed_verify_baseline(session: Any) -> dict[str, Any]:
             )
             session.add(sup_vuln)
             await session.flush()
-        session.add(
-            VulnerabilityFinding(
-                scan_id=sup_scan.id,
-                component_version_id=sup_cv.id,
-                vulnerability_id=sup_vuln.id,
+        sup_finding = VulnerabilityFinding(
+            scan_id=sup_scan.id,
+            component_version_id=sup_cv.id,
+            vulnerability_id=sup_vuln.id,
+        )
+        session.add(sup_finding)
+        await session.flush()
+
+        def _sup_verdict(sync: Any) -> None:
+            link_seeded_scan(sync, sup_scan.id)
+            set_seeded_verdict(
+                sync,
+                sup_finding.id,
                 status="suppressed",
-                analysis_state="suppressed",
                 analysis_justification="Seeded suppression for the SUP_P fixture.",
             )
-        )
+
+        await session.run_sync(_sup_verdict)
     summary["suppressed_project"] = True
 
     # ── approved component approval (approvals.json APPROVED_ID/VER) ──────

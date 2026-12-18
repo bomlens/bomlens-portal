@@ -12,24 +12,20 @@ The sites and their modes (``services.sca_verdict.SITE_READ_MODES``):
 * the metrics endpoint and the ISO/IEC 18974 evidence read ``current``.
 
 Every test builds one world from captured Trivy output (see
-``_sca_verdict_world``) and checks three things.
+``_sca_verdict_world``) and checks two things. Since migration 0117 (stage
+2b-17) the scan rows hold no verdict, so there is no state before the
+cutover to compare with.
 
-Before the cutover (the only state the product has today) each site answers
-from the snapshot rows in both modes, even with the rows linked to identity
-rows that say the opposite: the expected numbers are counted by hand from the
-snapshot decisions, and :func:`pin_mode` re-runs the site in the other mode.
-
-After a cutover made directly in the database, the site follows its mode:
-on the default branch axios and minimist were resolved automatically, a
-person decided one lodash finding ``not_affected``, and one lodash row was
-left unlinked with a snapshot ``not_affected`` that is no longer the truth.
+The site follows its mode: on the default branch axios and minimist were
+resolved automatically, a person decided one lodash finding
+``not_affected``, and one lodash row was left unlinked (it reads ``new``).
 ``scan_pinned`` still counts the automatically resolved findings (plan 8,
 the counterexample: a scan that has the old version stays exposed), and
 ``current`` does not. Pinning the other mode gives the other answer, which
 shows the pin (and so the parity check) reaches the query.
 
 The statement count of each site is fixed: the view adds no statement, and
-the count does not grow with the rows or change at the cutover.
+the count does not grow with the rows.
 """
 
 from __future__ import annotations
@@ -57,14 +53,11 @@ from tests.integration._sca_verdict_world import (
     CRITICAL,
     PERSON_ANALYZED_AT,
     POST_OPEN,
-    PRE_OPEN,
-    SNAPSHOT_ANALYZED_AT,
     Key,
     State,
     StatementCounter,
     World,
     after_cutover,
-    before_cutover,
     pin_mode,
 )
 
@@ -72,7 +65,6 @@ pytestmark = pytest.mark.integration
 
 PINNED = "scan_pinned"
 CURRENT = "current"
-
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -110,17 +102,6 @@ def _self_scan_counts(world: World, state: State) -> dict[str, int]:
     return security_check_self_scan._open_finding_counts(world.s, scan)
 
 
-@pytest.mark.parametrize("mode", [PINNED, CURRENT])
-def test_self_scan_counts_are_the_snapshots_before_the_cutover(
-    world: World, monkeypatch: pytest.MonkeyPatch, mode: str
-) -> None:
-    state = before_cutover(world)
-    pin_mode(monkeypatch, security_check_self_scan, mode)
-    counts = _self_scan_counts(world, state)
-    assert sum(counts.values()) == PRE_OPEN
-    assert counts["critical"] == 1
-
-
 def test_self_scan_counts_keep_an_automatically_resolved_finding(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -137,17 +118,18 @@ def test_self_scan_counts_keep_an_automatically_resolved_finding(
 
 
 def test_self_scan_counts_a_container_scan_by_its_gate(world: World) -> None:
-    """A container scan's pair is ``(project, container)``: cutting the
-    ``sca`` pair over changes nothing for it."""
+    """A container scan's rows read the ``container`` pair's identity rows:
+    their verdicts count, the ``sca`` pair's do not."""
     scan_id = world.scan(ref="main", kind="container")
     state = State(world, scan_id, world.persist(scan_id))
-    world.set_snapshot(state.rows[state.lodash[0]], status="not_affected")
     identities = world.link(state.rows, gate="container")
-    world.cut_over("sca")
+    sca_scan = world.scan(ref="main")
+    sca_identities = world.link(world.persist(sca_scan))
+    for fid in sca_identities.values():
+        world.set_finding(fid, status="new", verdict_status="false_positive")
+    assert sum(_self_scan_counts(world, state).values()) == 34
     for fid in identities.values():
         world.set_finding(fid, status="new", verdict_status="false_positive")
-    assert sum(_self_scan_counts(world, state).values()) == 33
-    world.cut_over("container")
     assert sum(_self_scan_counts(world, state).values()) == 0
 
 
@@ -205,22 +187,6 @@ def _kev_date(state: State, key: Key) -> date:
     return found
 
 
-@pytest.mark.parametrize("mode", [PINNED, CURRENT])
-async def test_action_queue_inputs_are_the_snapshots_before_the_cutover(
-    world: World, session: AsyncSession, monkeypatch: pytest.MonkeyPatch, mode: str
-) -> None:
-    monkeypatch.setenv("GATE_EPSS_THRESHOLD", "0.5")
-    state = before_cutover(world)
-    pin_mode(monkeypatch, action_queue_service, mode)
-    assert await _queue(session, state) == {
-        "critical": 1,
-        "epss": 2,
-        # lodash 0 is closed in the snapshot (false_positive).
-        "kev": (1, 1),
-        "due": _kev_date(state, state.axios[4]),
-    }
-
-
 async def test_action_queue_gate_inputs_keep_an_automatically_resolved_finding(
     world: World, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -253,7 +219,7 @@ async def test_action_queue_pinned_to_one_mode_reads_it_everywhere(
         assert (got["critical"], got["epss"], got["kev"]) == (0, 1, (0, 1))
 
 
-async def test_action_queue_statements_do_not_change_at_the_cutover(
+async def test_action_queue_statements_stay_fixed(
     world: World,
     session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
@@ -261,15 +227,10 @@ async def test_action_queue_statements_do_not_change_at_the_cutover(
 ) -> None:
     monkeypatch.setenv("GATE_EPSS_THRESHOLD", "0.5")
     count, engine = counter
-    before = before_cutover(world)
-    with count.watching(engine):
-        await _queue(session, before)
-    # Gate inputs (criticals, forbidden licences), EPSS, KEV counts, KEV projects.
-    assert count.count == 5
-    other = World(world.s)
-    after = after_cutover(other)
+    after = after_cutover(world)
     with count.watching(engine):
         await _queue(session, after)
+    # Gate inputs (criticals, forbidden licences), EPSS, KEV counts, KEV projects.
     assert count.count == 5
 
 
@@ -283,16 +244,6 @@ _OPEN_LINE = re.compile(r'^bomlens_portal_vulnerability_findings_open\{severity=
 async def _open_metric(session: AsyncSession) -> int:
     body = await metrics_service.render_metrics(session)
     return sum(int(m.group(2)) for line in body.splitlines() if (m := _OPEN_LINE.match(line)))
-
-
-@pytest.mark.parametrize("mode", [PINNED, CURRENT])
-async def test_metrics_count_the_snapshots_before_the_cutover(
-    world: World, session: AsyncSession, monkeypatch: pytest.MonkeyPatch, mode: str
-) -> None:
-    pin_mode(monkeypatch, metrics_service, mode)
-    start = await _open_metric(session)
-    before_cutover(world)
-    assert await _open_metric(session) - start == PRE_OPEN
 
 
 async def test_metrics_do_not_count_an_automatically_resolved_finding(
@@ -339,15 +290,6 @@ async def _last_analyzed(session: AsyncSession, project_id: uuid.UUID) -> dateti
     return facts[project_id].last_analyzed_at
 
 
-@pytest.mark.parametrize("mode", [PINNED, CURRENT])
-async def test_evidence_reads_the_snapshot_review_date_before_the_cutover(
-    world: World, session: AsyncSession, monkeypatch: pytest.MonkeyPatch, mode: str
-) -> None:
-    before_cutover(world)
-    pin_mode(monkeypatch, iso18974_evidence_service, mode)
-    assert await _last_analyzed(session, world.project.id) == SNAPSHOT_ANALYZED_AT
-
-
 async def test_evidence_reads_the_persons_review_date_after_the_cutover(
     world: World, session: AsyncSession
 ) -> None:
@@ -391,20 +333,6 @@ def _two_scans(world: World, build: Any, now: datetime) -> tuple[State, State]:
     return first, second
 
 
-@pytest.mark.parametrize("mode", [PINNED, CURRENT])
-async def test_trends_are_the_snapshots_before_the_cutover(
-    world: World, session: AsyncSession, monkeypatch: pytest.MonkeyPatch, mode: str
-) -> None:
-    now = datetime.now(tz=UTC)
-    _two_scans(world, before_cutover, now)
-    pin_mode(monkeypatch, dashboard_trends_service, mode)
-    points = await _trend(session, world, now)
-    # Three days before the first scan, then one critical (minimist) and two
-    # KEV findings (axios 4, lodash 3; lodash 0 is closed) every day.
-    assert points[:2] == [(0, 0, 0, 0)] * 2
-    assert points[2:] == [(1, 2, 0, 0)] * 5
-
-
 async def test_trends_do_not_see_the_automatic_resolution(
     world: World, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -433,18 +361,17 @@ async def test_trends_show_a_persons_verdict_on_the_days_before_it(
     assert points[2:] == [(0, 2, 0, 0)] * 5
 
 
-async def test_trends_statements_do_not_change_at_the_cutover(
+async def test_trends_statements_do_not_grow_with_the_scans(
     world: World, session: AsyncSession, counter: tuple[StatementCounter, Any]
 ) -> None:
     count, engine = counter
     now = datetime.now(tz=UTC)
-    _two_scans(world, before_cutover, now)
+    _two_scans(world, after_cutover, now)
     with count.watching(engine):
         await _trend(session, world, now)
-    before = count.count
-    other = World(world.s)
-    _two_scans(other, after_cutover, now)
-    _two_scans(other, after_cutover, now)
+    once = count.count
+    _two_scans(world, after_cutover, now)
     with count.watching(engine):
-        await _trend(session, other, now)
-    assert count.count == before
+        await _trend(session, world, now)
+    # Twice the scans, the same statements.
+    assert count.count == once

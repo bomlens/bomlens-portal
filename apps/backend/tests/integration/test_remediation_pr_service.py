@@ -56,6 +56,7 @@ from tests._helpers import (
     principal_for,
     unique_suffix,
 )
+from tests._verdicts import give_verdict
 
 pytestmark = pytest.mark.integration
 
@@ -272,11 +273,11 @@ async def _attach_finding(
         scan_id=scan_id,
         component_version_id=cv_id,
         vulnerability_id=vuln_id,
-        status=status,
         fixed_version=fixed_version,
     )
     session.add(vf)
     await session.commit()
+    await give_verdict(session, vf, status=status)
     await session.refresh(vf)
     return vf
 

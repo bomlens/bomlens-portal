@@ -4,10 +4,11 @@
 
 Three paths used to DELETE a scan's findings and insert them again: the
 6-hourly rematch beat, a redelivered source scan, and a redelivered container
-scan. ``transition_approvals.finding_id`` is ``ON DELETE CASCADE``, so every
+scan. ``transition_approvals.finding_id`` was ``ON DELETE CASCADE``, so every
 pending and decided two-person approval on the scan disappeared without a
 trace, and every finding id changed every six hours, breaking the links that
-notifications and tickets carry.
+notifications and tickets carry. Since migration 0117 (stage 2b-17) a request
+names the finding's identity row (``security_finding_id``, ``RESTRICT``).
 
 Each test here drives the real task end to end (only the scanner binaries are
 stubbed) with captured Trivy output that has several CVEs per package
@@ -16,9 +17,9 @@ single call:
 
 * (a) approval requested, then rematch: approval and finding id survive.
 * (b) approval decided, then the same scan re-runs: the record survives.
-* (c) a pair the new report no longer has is deleted, and its approval goes
-  with it. That is intended: the approval authorised a change to a finding the
-  scan no longer claims. The other approvals and ids are untouched.
+* (c) a pair the new report no longer has is deleted; its approval stays on
+  the identity row, which outlives the scan row. The other approvals and ids
+  are untouched.
 * (d) the container path, (a) and (c) together.
 """
 
@@ -157,8 +158,16 @@ def _request_approval(
     user_id: uuid.UUID,
     decided: bool = False,
 ) -> uuid.UUID:
+    # A request names the finding's identity row (stage 2b-17), which the
+    # scan row links to.
+    identity = session.execute(
+        select(VulnerabilityFinding.security_finding_id).where(
+            VulnerabilityFinding.id == finding_id
+        )
+    ).scalar_one()
+    assert identity is not None
     approval = TransitionApproval(
-        finding_id=finding_id,
+        security_finding_id=identity,
         team_id=team_id,
         target_status="suppressed",
         justification="Not reachable from our build; agreed with security.",
@@ -173,6 +182,15 @@ def _request_approval(
     session.add(approval)
     session.commit()
     return approval.id
+
+
+def _identity(session: Session, finding_id: uuid.UUID) -> uuid.UUID | None:
+    session.expire_all()
+    return session.execute(
+        select(VulnerabilityFinding.security_finding_id).where(
+            VulnerabilityFinding.id == finding_id
+        )
+    ).scalar_one_or_none()
 
 
 def _approval(session: Session, approval_id: uuid.UUID) -> TransitionApproval | None:
@@ -306,7 +324,7 @@ def test_rematch_keeps_finding_ids_and_a_pending_approval(
     approval = _approval(sync_session, approval_id)
     assert approval is not None, "rematch deleted a pending transition approval"
     assert approval.state == "pending"
-    assert approval.finding_id == before[target]
+    assert approval.security_finding_id == _identity(sync_session, before[target])
     after = _findings(sync_session, scan_id)
     assert after == before, "rematch changed finding ids"
 
@@ -341,7 +359,7 @@ def test_rerun_of_the_same_scan_keeps_a_decided_approval(
     assert approval is not None, "the re-run deleted a decided transition approval"
     assert approval.state == "approved"
     assert approval.decided_by_user_id == user_id
-    assert approval.finding_id == before[target]
+    assert approval.security_finding_id == _identity(sync_session, before[target])
     after = _findings(sync_session, scan_id)
     assert after == before, "the re-run changed finding ids"
 
@@ -357,12 +375,12 @@ def test_a_vanished_pair_is_deleted_with_its_approval_and_nothing_else(
     sync_session: Session,
     generic_audit_listener: bool,
 ) -> None:
-    """Intended: the approval goes with the finding it was about.
-
-    minimist is patched in the next report. Its two findings must go (a
-    finding the scan no longer claims would stay in the build gate's count),
-    and so does the approval on one of them; the approval on an axios finding
-    and every other id must not move.
+    """minimist is patched in the next report. Its two scan rows must go (a
+    finding the scan no longer claims would stay in the build gate's count).
+    The approval on one of them stays: it names the finding's identity row
+    (stage 2b-17), which outlives the scan row and comes back with the
+    package. The approval on an axios finding and every other id must not
+    move.
     """
     full = _load(_SOURCE_REPORT)
     state = {"report": full}
@@ -381,6 +399,8 @@ def test_a_vanished_pair_is_deleted_with_its_approval_and_nothing_else(
         sync_session, finding_id=before[kept_target], team_id=team_id, user_id=user_id
     )
 
+    gone_identity = _identity(sync_session, before[minimist[0]])
+    assert gone_identity is not None
     state["report"] = _without_package(full, "minimist")
     from tasks.vulnerability_rematch import rematch_scan_findings
 
@@ -389,30 +409,30 @@ def test_a_vanished_pair_is_deleted_with_its_approval_and_nothing_else(
 
     kept = _approval(sync_session, kept_approval)
     assert kept is not None, "an approval on a finding still reported was deleted"
-    assert kept.finding_id == before[kept_target]
-    assert _approval(sync_session, gone_approval) is None
+    assert _identity(sync_session, before[kept_target]) == kept.security_finding_id
+    still = _approval(sync_session, gone_approval)
+    assert still is not None, "a scan row's deletion took the identity row's request"
     after = _findings(sync_session, scan_id)
     expected = {k: v for k, v in before.items() if k not in minimist}
     assert after == expected
 
-    # The deletion is on the record, by the system actor, naming the approval
-    # the cascade took with it.
+    # The deletion is on the record, by the system actor, naming the
+    # identity row the scan row belonged to.
     rows = _audits(sync_session, action="delete", ids=[before[k] for k in minimist])
     recorded = sorted(
         (
             row.target_id or "",
             row.actor_user_id,
-            (row.diff or {}).get("transition_approval_ids"),
+            "transition_approval_ids" in (row.diff or {}),
         )
         for row in rows
     )
     expected_rows = sorted(
-        [
-            (str(before[minimist[0]]), None, [str(gone_approval)]),
-            (str(before[minimist[1]]), None, []),
-        ]
+        [(str(before[minimist[0]]), None, False), (str(before[minimist[1]]), None, False)]
     )
     assert recorded == expected_rows, f"delete audit rows: {recorded!r}"
+    named = {(row.diff or {}).get("security_finding_id") for row in rows}
+    assert str(gone_identity) in named
     assert _has_generic_rows(
         sync_session, action="delete", ids=[before[k] for k in minimist]
     ) is generic_audit_listener
@@ -424,7 +444,7 @@ def test_a_vanished_pair_is_deleted_with_its_approval_and_nothing_else(
 # it), that listener writes its own row for the same flush, without a reason.
 # Production workers never install it. Both cases are exercised through the
 # ``generic_audit_listener`` parameter below.
-_RECONCILER_REASONS = {"no_longer_reported", "carried_forward"}
+_RECONCILER_REASONS = {"no_longer_reported"}
 
 
 @pytest.fixture(params=[False, True], ids=["worker-only", "with-api-listener"])
@@ -554,68 +574,10 @@ def test_a_report_without_results_deletes_nothing_but_an_empty_list_does(
     _redeliver(sync_session, scan_id)
     _run_source(scan_id)
     assert _findings(sync_session, scan_id) == {}
-    assert _approval(sync_session, approval_id) is None
+    # The request names the identity row, which outlives the scan rows.
+    assert _approval(sync_session, approval_id) is not None
 
 
-def test_a_carried_status_on_a_kept_row_is_audited(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    sync_session: Session,
-    generic_audit_listener: bool,
-) -> None:
-    """A kept ``new`` row that takes the project's verdict gets an update row.
-
-    Two scans of one project; the analyst rules on the first scan's finding,
-    and the rematch of the second scan carries that verdict onto its own row.
-    The finding's status history reads ``diff.status`` from these rows.
-    """
-    report = _load(_SOURCE_REPORT)
-    _stub_source_pipeline(monkeypatch, tmp_path, lambda: report)
-    first_scan, _team_id, user_id = _seed_scan(kind="source", scan_metadata={})
-    _run_source(first_scan)
-    first = sync_session.get(Scan, first_scan)
-    assert first is not None
-    second = Scan(
-        project_id=first.project_id,
-        kind="source",
-        status="queued",
-        progress_percent=0,
-        requested_by_user_id=user_id,
-        scan_metadata={},
-    )
-    sync_session.add(second)
-    sync_session.commit()
-    second_scan = second.id
-    _run_source(second_scan)
-
-    key = _axios_key(_findings(sync_session, first_scan))
-    ruled = sync_session.get(VulnerabilityFinding, _findings(sync_session, first_scan)[key])
-    assert ruled is not None
-    ruled.status = "not_affected"
-    ruled.analysis_state = "not_affected"
-    ruled.analysis_justification = "code_not_reachable"
-    ruled.analyst_user_id = user_id
-    ruled.analyzed_at = datetime.now(UTC)
-    sync_session.commit()
-
-    kept_id = _findings(sync_session, second_scan)[key]
-    from tasks.vulnerability_rematch import rematch_scan_findings
-
-    assert rematch_scan_findings.run(str(second_scan))["skipped"] is False
-    sync_session.expire_all()
-    kept = sync_session.get(VulnerabilityFinding, kept_id)
-    assert kept is not None and kept.status == "not_affected"
-    updates = _audits(sync_session, action="update", ids=[kept_id])
-    seen = sorted(
-        (
-            str(u.actor_user_id),
-            str((u.diff or {}).get("status")),
-            str((u.diff or {}).get("previous_status")),
-        )
-        for u in updates
-    )
-    assert seen == [("None", "not_affected", "new")], f"carry audit rows: {seen!r}"
-    assert _has_generic_rows(sync_session, action="update", ids=[kept_id]) is generic_audit_listener
 
 
 def test_a_container_report_without_results_deletes_nothing(
@@ -706,11 +668,12 @@ def test_container_rerun_keeps_ids_and_approval_and_drops_a_vanished_pair(
     assert _approval(sync_session, gone_approval) is not None, "re-run deleted an approval"
     assert _findings(sync_session, scan_id) == before, "re-run changed finding ids"
 
-    # musl patched: its pairs and their approval go, the rest stays.
+    # musl patched: its scan rows go, the rest stays; the approval on musl
+    # names its identity row (stage 2b-17) and stays with it.
     state["report"] = _without_package(full, "musl")
     _redeliver(sync_session, scan_id)
     assert scan_container_task.apply(args=[str(scan_id)]).successful()
     assert _approval(sync_session, kept_approval) is not None
-    assert _approval(sync_session, gone_approval) is None
+    assert _approval(sync_session, gone_approval) is not None
     after = _findings(sync_session, scan_id)
     assert after == {k: v for k, v in before.items() if k not in set(musl)}

@@ -2,9 +2,9 @@
 # Copyright 2026 BomLens Portal contributors
 """The daily consistency check of the SCA verdict layers (stage 2b-10d).
 
-Plan 4.3: the truth of a pair's verdict is in one place, the snapshot rows
-before its cutover and the finding layer after, and the cutover, the reverse
-sync (:mod:`services.sca_verdict_reverse_sync`) and live judgment keep it so.
+Plan 4.3: the truth of a pair's verdict is in one place, the finding layer
+(since migration 0117 the only place), and the scan save's link and live
+judgment keep it so.
 This check counts, per pair ``(project, gate)`` of a package gate, the states
 that say they did not. It reads and writes nothing in the database; the task
 (:mod:`tasks.sca_verdict_consistency`) keeps its last result in Redis, where
@@ -29,8 +29,8 @@ The kinds (:data:`DEFECT_KINDS`), each zero on a healthy installation:
   merge. Counted per pair from the recompute's audit rows, as its ``--check``
   counts them in total.
 * ``old_kind_pending_approvals``: requests still waiting on a snapshot row of
-  a cut-over pair (unit 2b-10b moves every one to the identity row at the
-  cutover).
+  a cut-over pair. Always zero since migration 0117 dropped the column such a
+  request named (stage 2b-17).
 * ``unjudged_scans``: succeeded baseline scans of a cut-over pair the portal
   judges, with a unit target, completed after the cutover and more than
   :data:`JUDGMENT_GRACE` ago, whose run does not carry the portal's unit:
@@ -42,8 +42,6 @@ The kinds (:data:`DEFECT_KINDS`), each zero on a healthy installation:
   judgment of that run did not land for them (a rematch skipped as
   ``hold_already_decided``, a failure).
 
-A pair moved back by the reverse sync is counted as any pair not cut over:
-nothing is stored per pair, so there is no baseline to reset.
 """
 
 from __future__ import annotations
@@ -80,7 +78,6 @@ from services.sca_identity_backfill import AUDIT_REASON as BACKFILL_AUDIT_REASON
 from services.sca_identity_backfill import CONFLICT_EVENT
 from services.sca_portal_judgment import TOOL_FAMILY
 from services.sca_verdict import carries_judgment, scan_gate
-from services.sca_verdict_reverse_sync import CUTOVER_ONLY_COLUMNS
 from services.security_check_baseline_source import portal_judges
 
 log = structlog.get_logger("services.sca_verdict_consistency")
@@ -92,6 +89,16 @@ TA = TransitionApproval
 R = SecurityCheckRun
 U = SecurityCheckUnit
 T = SecurityFindingTarget
+
+#: Columns only the verdict accessor writes on an identity row (migration
+#: 0110), which a pair without a cutover time cannot have written.
+CUTOVER_ONLY_COLUMNS: Final = (
+    "verdict_status",
+    "analysis_state",
+    "analysis_source",
+    "vex_origin",
+    "committed_due_on",
+)
 
 DEFECT_KINDS: Final = (
     "unlinked_rows",
@@ -321,19 +328,13 @@ def open_conflicts(
 
 
 def old_kind_pending_approvals(
-    session: Session, project_ids: Iterable[uuid.UUID] | None = None
+    session: Session,  # noqa: ARG001 - the kinds' common signature
+    project_ids: Iterable[uuid.UUID] | None = None,  # noqa: ARG001
 ) -> list[tuple[uuid.UUID, str, int]]:
-    gate = scan_gate(Scan.kind)
-    rows = session.execute(
-        select(Scan.project_id, gate, func.count())
-        .select_from(TA)
-        .join(VF, VF.id == TA.finding_id)
-        .join(Scan, Scan.id == VF.scan_id)
-        .join(J, _cut_over_join(Scan.project_id, gate))
-        .where(TA.state == "pending", _projects(Scan.project_id, project_ids))
-        .group_by(Scan.project_id, gate)
-    ).all()
-    return [(r[0], str(r[1]), int(r[2])) for r in rows]
+    """None since migration 0117 dropped ``transition_approvals.finding_id``
+    (stage 2b-17): a request can no longer name a scan row. The kind stays
+    in the report while the admin screen lists it."""
+    return []
 
 
 def unjudged_scans(
@@ -431,7 +432,7 @@ def check_consistency(
     now: datetime | None = None,
 ) -> ConsistencyReport:
     """Every count of the module docstring, read-only. ``project_ids``
-    narrows it (the reverse sync script's ``--check``)."""
+    narrows it."""
     ids = list(project_ids) if project_ids is not None else None
     report = ConsistencyReport(checked_at=now or datetime.now(tz=UTC))
     report.add("unlinked_rows", unlinked_rows(session, ids))

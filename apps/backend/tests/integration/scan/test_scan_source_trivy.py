@@ -296,7 +296,8 @@ def test_trivy_persists_finding_against_known_component(
     finding = findings[0]
     assert finding.component_version_id == cv.id
     assert finding.vulnerability_id == vuln.id
-    assert finding.status == "new"
+    # Linked to its identity row, which holds the verdict (stage 2b-17).
+    assert finding.security_finding_id is not None
     assert finding.fixed_version == "4.17.21"
 
     # The Trivy report was persisted as a scan_artifact.

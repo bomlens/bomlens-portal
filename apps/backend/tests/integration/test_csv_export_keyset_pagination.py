@@ -114,8 +114,6 @@ async def _seed_project_with_findings(
             scan_id=scan.id,
             component_version_id=cv.id,
             vulnerability_id=vuln.id,
-            status="new",
-            analysis_state="new",
         )
         session.add(finding)
         await session.flush()

@@ -7,19 +7,18 @@ save paths (hardening rule 3): an npm lockfile source scan (axios carries 25
 CVEs), a Rocky 9 image (rpm purls with an epoch and qualifiers) and a CentOS
 7 CycloneDX SBOM scan (rpm purls with qualifiers). The save links every row to
 its identity row (unit 2b-02); the cutover is a timestamp on the pair's
-judgment state, set here directly, as unit 2b-10a will set it.
+judgment state, set here directly. Since migration 0117 (stage 2b-17) the scan
+rows hold no verdict.
 
-* Before the cutover every export is byte for byte what reading the snapshot
-  columns gives, in either read mode, while the identity rows say something
-  else.
-* After the cutover a past release scan's export never shows the automatic
+* Every export carries the identity rows' verdicts, the same in either read
+  mode for a row outside the lifecycle.
+* A past release scan's export never shows the automatic
   resolution: the default branch moved off axios 0.21.0 and the lifecycle
   resolved its findings, yet the release scan's SBOM and VEX still list them
   as in triage. A person's verdict on the identity row is shown (D2b-12, the
   documented trade: the verdict is knowledge about the package, not the
-  scan), the old snapshot verdict is not, and an unlinked row reads ``new``.
-* The statement count of an export does not grow with the findings, and does
-  not change at the cutover.
+  scan), and an unlinked row reads ``new``.
+* The statement count of an export does not grow with the findings.
 """
 
 from __future__ import annotations
@@ -322,15 +321,6 @@ def analyses(bodies: dict[str, str]) -> dict[str, dict[Key, tuple[str, str | Non
     return out
 
 
-def _snapshot_view(mode: str, *, name: str | None = None) -> Subquery:
-    """What the exports read before unit 2b-07: the snapshot row's columns."""
-    return select(
-        VF.id.label("vulnerability_finding_id"),
-        VF.status.label("status"),
-        VF.analysis_justification.label("analysis_justification"),
-    ).subquery(name or "snapshot")
-
-
 def _forced(mode: str) -> Callable[..., Subquery]:
     def view(_: str, *, name: str | None = None) -> Subquery:
         return sca_verdict.verdict_view(mode, name=name)  # type: ignore[arg-type]
@@ -353,9 +343,11 @@ def _use_view(
 
 
 # ---------------------------------------------------------------------------
-# Before the cutover: byte for byte what the snapshot gives, in both modes
+# Every export carries the identity rows' verdicts
 # ---------------------------------------------------------------------------
 
+#: Every status a person can choose but ``fixed``, which reads ``new`` on a
+#: scan that is not a baseline scan (unit 2b-10a, tested below).
 _STATUSES = (
     "new",
     "analyzing",
@@ -363,59 +355,48 @@ _STATUSES = (
     "not_affected",
     "false_positive",
     "suppressed",
-    "fixed",
 )
 
 
 @pytest.mark.parametrize(
     ("fixture", "kind"), [(NPM, "source"), (ROCKY, "container"), (CENTOS, "sbom")]
 )
-async def test_before_the_cutover_every_export_is_the_snapshot_in_both_modes(
+async def test_every_export_carries_the_identity_rows_verdicts(
     world: World,
     db_factory: async_sessionmaker[Any],
     monkeypatch: pytest.MonkeyPatch,
     fixture: str,
     kind: str,
 ) -> None:
+    """The scan rows hold no verdict since migration 0117 (stage 2b-17): what
+    a person decided on each finding's identity row is what every export of
+    the scan carries, in either read mode for a row outside the lifecycle."""
     project = world.project()
     scan_id = world.scan(project, kind=kind, ref="main")
     rows = world.persist(scan_id, load(fixture), kind)
-    # Every status a person can choose, some with a note, on the snapshot.
+    world.cut_over(project, "container" if kind == "container" else "sca")
     decided: dict[Key, tuple[str, str | None]] = {}
     for i, (key, row) in enumerate(sorted(rows.items())):
         status = _STATUSES[i % len(_STATUSES)]
-        note = f"Snapshot note {i}." if i % 2 else None
-        world.set_snapshot(
-            row.id, status=status, analysis_state=status, analysis_justification=note
-        )
-        decided[key] = (status, note)
-    # The identity rows say something else; before the cutover they are not
-    # the truth, in either mode.
-    for row in rows.values():
+        note = f"Identity note {i}." if i % 2 else None
         world.set_finding(
             row.security_finding_id,
-            status="fixed",
-            verdict_status="exploitable",
-            analysis_justification="Identity note.",
-            resolved_at=datetime.now(tz=UTC),
-            resolution_context="general",
+            status=None,
+            verdict_status=status,
+            analysis_state=status,
+            analysis_justification=note,
         )
+        decided[key] = (status, note)
 
     calls: list[str] = []
     _use_view(monkeypatch, sca_verdict.verdict_view, calls)
     pinned = await render(db_factory, project.id, scan_id)
     _use_view(monkeypatch, _forced("current"), calls)
     current = await render(db_factory, project.id, scan_id)
-    _use_view(monkeypatch, _snapshot_view, calls)
-    today = await render(db_factory, project.id, scan_id)
-    # Each export asked the view once per render, always for scan_pinned
-    # (the replacements answer in their own mode).
-    assert calls == ["scan_pinned"] * len(EXPORTS) * 3
-
+    # Each export asked the view once per render, always for scan_pinned.
+    assert calls == ["scan_pinned"] * len(EXPORTS) * 2
     for name in pinned:
-        assert pinned[name] == today[name], name
-        assert current[name] == today[name], name
-    # The bytes carry the snapshot verdicts, all of them, and nothing else.
+        assert pinned[name] == current[name], name
     expected = {key: (CYCLONEDX_STATE_MAP[status], note) for key, (status, note) in decided.items()}
     read = analyses(pinned)
     assert read["vex/cyclonedx"] == expected
@@ -425,9 +406,7 @@ async def test_before_the_cutover_every_export_is_the_snapshot_in_both_modes(
         "under_investigation",
         "affected",
         "not_affected",
-        "fixed",
     }
-    assert all("Identity note." not in body for body in pinned.values())
 
 
 # ---------------------------------------------------------------------------
@@ -435,14 +414,12 @@ async def test_before_the_cutover_every_export_is_the_snapshot_in_both_modes(
 # ---------------------------------------------------------------------------
 
 _PERSON_NOTE = "The vulnerable path is never called."
-_SNAPSHOT_NOTE = "Old snapshot verdict, from before the cutover."
 
 
 def _release_world(world: World, *, main_later: bool) -> tuple[Project, uuid.UUID, dict[str, Any]]:
     """A release scan with axios 0.21.0; the lifecycle resolved axios's
     findings (the default branch moved off it); a person decided on one
-    lodash finding; one minimist row is unlinked; every release row still
-    carries an old snapshot verdict. Returns the project, the release scan and
+    lodash finding; one minimist row is unlinked. Returns the project, the release scan and
     the keys the assertions need."""
     project = world.project()
     report = load(NPM)
@@ -452,15 +429,6 @@ def _release_world(world: World, *, main_later: bool) -> tuple[Project, uuid.UUI
         main = world.scan(project, kind="source", ref="main")
         world.persist(main, without(report, "axios"), "source")
 
-    # The old verdicts are written before the cutover: after it the write
-    # ban (migration 0114) refuses them.
-    for row in rows.values():
-        world.set_snapshot(
-            row.id,
-            status="false_positive",
-            analysis_state="false_positive",
-            analysis_justification=_SNAPSHOT_NOTE,
-        )
     world.cut_over(project, "sca")
     axios = sorted(k for k in rows if k[1] == AXIOS)
     assert len(axios) == 25
@@ -516,7 +484,6 @@ async def test_a_past_release_sbom_keeps_its_findings_open_after_the_cutover(
     for fmt in ("sbom/cyclonedx-json", "sbom/cyclonedx-xml"):
         _assert_pinned(read[fmt], keys, fmt)
         assert "resolved" not in {state for state, _ in read[fmt].values()}
-        assert _SNAPSHOT_NOTE not in bodies[fmt]
     assert ">resolved<" not in bodies["sbom/cyclonedx-xml"]
 
 
@@ -530,7 +497,6 @@ async def test_a_release_vex_never_shows_the_automatic_resolution(
     for fmt in ("vex/openvex", "vex/cyclonedx"):
         _assert_pinned(read[fmt], keys, fmt)
         assert not {"fixed", "resolved"} & {state for state, _ in read[fmt].values()}
-        assert _SNAPSHOT_NOTE not in bodies[fmt]
 
 
 # ---------------------------------------------------------------------------
@@ -538,7 +504,7 @@ async def test_a_release_vex_never_shows_the_automatic_resolution(
 # ---------------------------------------------------------------------------
 
 
-async def test_an_export_runs_the_same_statements_for_any_size_and_either_layer(
+async def test_an_export_runs_the_same_statements_for_any_size(
     world: World, db_factory: async_sessionmaker[Any]
 ) -> None:
     report = load(NPM)
@@ -566,13 +532,12 @@ async def test_an_export_runs_the_same_statements_for_any_size_and_either_layer(
 
     event.listen(engine, "before_cursor_execute", record)
     try:
-        before = {label: await count(*sizes[label]) for label in sizes}
         for project, _ in sizes.values():
             world.cut_over(project, "sca")
-        after = {label: await count(*sizes[label]) for label in sizes}
+        counted = {label: await count(*sizes[label]) for label in sizes}
     finally:
         event.remove(engine, "before_cursor_execute", record)
 
     # The listener saw the exports' statements (equal zeros would pass too).
-    assert all(n > 0 for n in before["small"].values()), before
-    assert before["small"] == before["big"] == after["small"] == after["big"], (before, after)
+    assert all(n > 0 for n in counted["small"].values()), counted
+    assert counted["small"] == counted["big"], counted

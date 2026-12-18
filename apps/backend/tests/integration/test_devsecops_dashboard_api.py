@@ -63,6 +63,7 @@ from tests._security_check_upload import (
     seed_run,
     update_row,
 )
+from tests._verdicts import give_verdict
 from tests.unit.integrations.sarif import _fixtures as fx
 
 pytestmark = pytest.mark.integration
@@ -593,15 +594,14 @@ async def _analyzed_finding(session: Any, scan_id: uuid.UUID) -> None:
     )
     session.add(vulnerability)
     await session.flush()
-    session.add(
-        VulnerabilityFinding(
-            scan_id=scan_id,
-            component_version_id=version.id,
-            vulnerability_id=vulnerability.id,
-            analyzed_at=datetime.now(tz=UTC),
-        )
+    _finding = VulnerabilityFinding(
+        scan_id=scan_id,
+        component_version_id=version.id,
+        vulnerability_id=vulnerability.id,
     )
+    session.add(_finding)
     await session.commit()
+    await give_verdict(session, _finding, analyzed_at=datetime.now(tz=UTC))
 
 
 def states(body: dict[str, Any]) -> dict[str, str]:

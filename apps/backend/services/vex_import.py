@@ -104,27 +104,23 @@ status of the statement and when it was imported.
 
 Where the verdict is written (stage 2b, unit 2b-08b)
 ----------------------------------------------------
-The verdict of a package finding lives on the scan's snapshot rows until the
-pair ``(project, gate)`` is cut over, and on the finding layer's identity row
-after (:mod:`services.sca_verdict`). The import matches statements against the
-latest scan's snapshot rows as before, then, when anything matched, takes the
-pair's judgment lock (the API wait, 503 with ``Retry-After`` when it runs out
-or on a deadlock), reads the cutover state and each matched row's verdict
-through the accessor (``scan_pinned``: the value a write checks a move from),
-plans every statement in document order, and writes each hop through
-:func:`services.sca_verdict.write_verdicts`, which writes the layer the pair's
-state names and one explicit audit row per changed row.
+The verdict of a package finding lives on the finding layer's identity row
+(:mod:`services.sca_verdict`; the scan rows' copy was dropped by migration
+0117). The import matches statements against the latest scan's snapshot rows,
+then, when anything matched, takes the pair's judgment lock (the API wait, 503
+with ``Retry-After`` when it runs out or on a deadlock), reads each matched
+row's verdict through the accessor (``scan_pinned``: the value a write checks
+a move from), plans every statement in document order, and writes each hop
+through :func:`services.sca_verdict.write_verdicts`, which writes the identity
+row and one explicit audit row per changed row.
 
-On a cut-over pair two snapshot rows with one identity row share one verdict:
-the second statement on it sees the first one's result. An archived project
-refuses there (409), as every stage 2a write does. On a pair not cut over the
-snapshot rows take the verdict as they always have, and an archived project's
-findings still import.
+Two snapshot rows with one identity row share one verdict: the second
+statement on it sees the first one's result. An archived project refuses
+(409), as every stage 2a write does.
 
 ``vex_origin`` fits the identity row's 4096-byte limit: each provenance string
 is cut to 256 UTF-8 bytes, and an ``http(s)`` document id loses any embedded
-credential, on both layers, so a document imports to the same provenance
-before and after the cutover.
+credential.
 """
 
 from __future__ import annotations
@@ -139,7 +135,7 @@ from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 import structlog
-from sqlalchemy import and_, func, select
+from sqlalchemy import func, select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -703,40 +699,24 @@ class _Verdict:
     """A matched snapshot row's verdict as the write will check it."""
 
     status: str
-    #: The row the verdict lives on: the identity row on a cut-over pair, the
-    #: snapshot row otherwise. Two snapshot rows with one identity row share
-    #: one verdict, so a second statement on it sees the first one's result.
+    #: The identity row the verdict lives on. Two snapshot rows with one
+    #: identity row share one verdict, so a second statement on it sees the
+    #: first one's result.
     subject: uuid.UUID
 
 
 async def _current_verdicts(
     session: AsyncSession,
     snapshot_ids: Sequence[uuid.UUID],
-    *,
-    lock_snapshots: bool = False,
 ) -> dict[uuid.UUID, _Verdict]:
     """Each matched row's verdict, read through the accessor under the lock.
 
-    ``scan_pinned`` is the value the accessor's write checks a move from: the
-    snapshot row's ``status`` before the cutover, the identity row's
-    ``coalesce(verdict_status, 'new')`` after it (never the lifecycle, so an
-    automatically resolved finding still takes a person's verdict).
-
-    ``lock_snapshots`` (a pair not cut over) first locks the snapshot rows
-    ``FOR UPDATE`` in id order: until unit 2b-08a moves the SCA triage API
-    onto the judgment lock, that API writes the same rows without it, and a
-    change between this read and the write would refuse the import. The row
-    lock wait is bounded by the ``lock_timeout`` the judgment lock set.
+    ``scan_pinned`` is the value the accessor's write checks a move from:
+    the identity row's ``coalesce(verdict_status, 'new')`` (never the
+    lifecycle, so an automatically resolved finding still takes a person's
+    verdict).
     """
     ordered = sorted(set(snapshot_ids))
-    if lock_snapshots:
-        for chunk in _chunks(ordered):
-            await session.execute(
-                select(VulnerabilityFinding.id)
-                .where(VulnerabilityFinding.id.in_(chunk))
-                .order_by(VulnerabilityFinding.id)
-                .with_for_update()
-            )
     view = verdict_view("scan_pinned", name="vex_import_verdict")
     rows: list[Any] = []
     for chunk in _chunks(ordered):
@@ -746,7 +726,6 @@ async def _current_verdicts(
                     select(
                         view.c.vulnerability_finding_id,
                         view.c.status,
-                        view.c.cut_over,
                         view.c.security_finding_id,
                     ).where(view.c.vulnerability_finding_id.in_(chunk))
                 )
@@ -754,15 +733,18 @@ async def _current_verdicts(
         )
     verdicts: dict[uuid.UUID, _Verdict] = {}
     for row in rows:
-        subject = row.vulnerability_finding_id
-        if row.cut_over:
-            if row.security_finding_id is None:
-                # The cutover and the save link every row of a cut-over pair;
-                # the accessor refuses to write an unlinked one.
-                log.error("vex_import.unlinked_snapshot_row", snapshot_id=str(subject))
-                raise VerdictUnlinked(f"scan finding {subject} has no finding of its pair")
-            subject = row.security_finding_id
-        verdicts[row.vulnerability_finding_id] = _Verdict(status=str(row.status), subject=subject)
+        if row.security_finding_id is None:
+            # The save links every row it writes; the accessor refuses to
+            # write an unlinked one.
+            log.error(
+                "vex_import.unlinked_snapshot_row", snapshot_id=str(row.vulnerability_finding_id)
+            )
+            raise VerdictUnlinked(
+                f"scan finding {row.vulnerability_finding_id} has no finding of its pair"
+            )
+        verdicts[row.vulnerability_finding_id] = _Verdict(
+            status=str(row.status), subject=row.security_finding_id
+        )
     return verdicts
 
 
@@ -1024,7 +1006,7 @@ async def _apply_moves(
     order the statements planned them, and return the number of hops written.
 
     Each hop is one legal transition and one audit row per finding, written
-    by the accessor on the layer the pair's cutover state names. A finding
+    by the accessor on the identity row. A finding
     two statements move is moved by the first, then by the second (rounds),
     as the statements were planned. Within a round, rows taking the same hop
     from the same status with the same provenance share one call, so the
@@ -1108,12 +1090,11 @@ async def _lock_pair(
     project_id: uuid.UUID,
     team_id: uuid.UUID,
     check_type: str,
-) -> bool:
-    """Take the pair's judgment lock and answer whether the pair is cut over.
+) -> None:
+    """Take the pair's judgment lock.
 
-    The same lock the accessor's write, the scan save and the cutover take,
-    so the cutover state read here holds until the import commits, and a
-    verdict read here cannot change before it is written. The wait is the
+    The same lock the accessor's write and the scan save take, so a verdict
+    read here cannot change before it is written. The wait is the
     API's (:func:`core.config.security_finding_api_lock_timeout_seconds`);
     a wait that runs out or a deadlock rolls back and raises
     :class:`FindingBusy` (503 with ``Retry-After``).
@@ -1121,9 +1102,8 @@ async def _lock_pair(
     The project row is read ``FOR SHARE`` under the lock, so an archive or a
     move to another group waits for the import. A project that moved while
     the request waited answers as not visible (404): the caller was
-    authorized against the old group. On a cut-over pair an archived project
-    refuses (409), as every stage 2a write does; a pair not cut over keeps
-    today's answer.
+    authorized against the old group. An archived project refuses (409), as
+    every stage 2a write does.
     """
     try:
         await acquire_judgment_lock_async(
@@ -1134,9 +1114,7 @@ async def _lock_pair(
         )
         row = (
             await session.execute(
-                select(Project.group_id, Project.archived_at, J.sca_verdict_cutover_at)
-                .select_from(Project)
-                .outerjoin(J, and_(J.project_id == Project.id, J.check_type == check_type))
+                select(Project.group_id, Project.archived_at)
                 .where(Project.id == project_id)
                 .with_for_update(read=True, of=Project)
             )
@@ -1149,29 +1127,18 @@ async def _lock_pair(
     if row is None or row.group_id != team_id:
         await session.rollback()
         raise ProjectNotVisible()
-    cut_over = row.sca_verdict_cutover_at is not None
-    if cut_over and row.archived_at is not None:
+    if row.archived_at is not None:
         await session.rollback()
         raise FindingsProjectArchived()
-    return cut_over
 
 
-async def _archived_and_cut_over(
-    session: AsyncSession, *, project_id: uuid.UUID, check_type: str
-) -> bool:
+async def _archived(session: AsyncSession, *, project_id: uuid.UUID) -> bool:
     """The refusal :func:`_lock_pair` gives, for an import that writes nothing
     and so takes no lock."""
-    row = (
-        await session.execute(
-            select(Project.archived_at, J.sca_verdict_cutover_at)
-            .select_from(Project)
-            .outerjoin(J, and_(J.project_id == Project.id, J.check_type == check_type))
-            .where(Project.id == project_id)
-        )
-    ).one_or_none()
-    return (
-        row is not None and row.archived_at is not None and row.sca_verdict_cutover_at is not None
-    )
+    archived_at = (
+        await session.execute(select(Project.archived_at).where(Project.id == project_id))
+    ).scalar_one_or_none()
+    return archived_at is not None
 
 
 #: ``lock_not_available``, ``deadlock_detected`` and ``query_canceled`` (the
@@ -1348,9 +1315,7 @@ async def import_vex(
         # Second pass, under the pair's judgment lock: plan each matched row
         # from the verdict the accessor's write will check, in document order,
         # then write the moves through the accessor.
-        cut_over = await _lock_pair(
-            session, project_id=project_id, team_id=team_id, check_type=check_type
-        )
+        await _lock_pair(session, project_id=project_id, team_id=team_id, check_type=check_type)
         try:
             deadline = _clock() + lock_budget_seconds()
             await session.execute(
@@ -1358,7 +1323,7 @@ async def import_vex(
                     func.set_config("statement_timeout", f"{lock_budget_seconds() * 1000}ms", True)
                 )
             )
-            verdicts = await _current_verdicts(session, matched_ids, lock_snapshots=not cut_over)
+            verdicts = await _current_verdicts(session, matched_ids)
             status_of = {v.subject: v.status for v in verdicts.values()}
             for st, snapshot_id, skipped in events:
                 if snapshot_id is None:
@@ -1405,9 +1370,9 @@ async def import_vex(
                 raise FindingBusy() from exc
             raise
     else:
-        # Nothing to write, so no lock to wait for; an archived project of a
-        # cut-over pair still refuses, as it does when something matched.
-        if await _archived_and_cut_over(session, project_id=project_id, check_type=check_type):
+        # Nothing to write, so no lock to wait for; an archived project still
+        # refuses, as it does when something matched.
+        if await _archived(session, project_id=project_id):
             await session.rollback()
             raise FindingsProjectArchived()
         for _, _, skipped in events:

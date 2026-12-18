@@ -179,7 +179,6 @@ async def _seed_critical_finding(session, *, scan_id: uuid.UUID) -> None:
             scan_id=scan_id,
             component_version_id=cv.id,
             vulnerability_id=vuln.id,
-            status="new",
         )
     )
     await session.commit()
@@ -953,7 +952,6 @@ async def _seed_kev_finding(
             scan_id=scan_id,
             component_version_id=cv.id,
             vulnerability_id=vuln.id,
-            status="new",
         )
     )
     await session.commit()

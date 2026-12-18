@@ -586,7 +586,6 @@ def _slash_scan(world: World) -> tuple[uuid.UUID, dict[str, uuid.UUID]]:
             scan_id=scan_id,
             component_version_id=cv.id,
             vulnerability_id=vuln,
-            status="new",
             analysis_response={},
         )
         world.s.add(finding)

@@ -15,6 +15,7 @@ import importlib.util
 import re
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 
@@ -213,19 +214,38 @@ def test_subject_kinds_are_one_vocabulary() -> None:
 
 
 def test_target_statuses_match_migration_0106() -> None:
+    """0106 set the vocabulary per subject column; 0117 (stage 2b-17) dropped
+    ``finding_id`` and kept the rest as 0106 wrote them."""
     migration = _load_0106()
     by_column = {
         TRANSITION_APPROVAL_SUBJECT_COLUMNS[kind]: values
         for kind, values in TRANSITION_APPROVAL_TARGET_STATUSES.items()
     }
-    assert migration._TARGET_STATUSES == by_column
+    assert {k: v for k, v in migration._TARGET_STATUSES.items() if k != "finding_id"} == by_column
+    assert "finding_id" in migration._TARGET_STATUSES
     # Both finding layers share the stored status vocabulary (D2-2).
     assert migration._FINDING_STATUSES == VULN_FINDING_STATUS_VALUES == vocab.FINDING_STATUS_VALUES
 
 
-def test_model_check_matches_migration_0106() -> None:
-    """The model's CHECK text is the migration's, so autogenerate sees no drift."""
-    assert target_status_check_sql() == _load_0106()._check_sql()
+def _load_0117() -> Any:
+    import importlib.util
+
+    (path,) = (Path(__file__).resolve().parents[2] / "alembic" / "versions").glob("0117_*.py")
+    spec = importlib.util.spec_from_file_location("rev_0117", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_model_check_matches_migration_0117() -> None:
+    """The model's CHECK text is the one 0117 rebuilt without the scan row
+    subject, so autogenerate sees no drift."""
+    statements = [
+        s for s in _load_0117().STATEMENTS if "ck_transition_approvals_target_status CHECK" in s
+    ]
+    assert len(statements) == 1
+    assert f"CHECK ({target_status_check_sql()})" in statements[0]
     table = Base.metadata.tables["transition_approvals"]
     names = {c.name for c in table.constraints}
     assert "ck_transition_approvals_target_status" in names

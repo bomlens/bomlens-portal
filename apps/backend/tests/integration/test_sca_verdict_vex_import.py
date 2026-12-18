@@ -9,13 +9,11 @@ written by vexctl 0.3.0 and Trivy 0.76.1's CycloneDX output. The cutover is a
 timestamp on the pair's judgment state, set here directly as unit 2b-10a
 will set it.
 
-* A pair not cut over: the snapshot rows take the verdict as before, the
-  identity rows stay empty, an archived project still imports.
-* A cut-over pair: the identity rows take the person's verdict
-  (``verdict_status`` and the analysis columns), the snapshot rows do not
-  change, the lifecycle moves only on a tracked row that is not
-  automatically resolved, and an archived project refuses (409).
-* Both: the same response for the same document, one explicit audit row per
+* The identity rows take the person's verdict (``verdict_status`` and the
+  analysis columns), the lifecycle moves only on a tracked row that is not
+  automatically resolved, and an archived project refuses (409). Since
+  migration 0117 (stage 2b-17) the scan rows hold no verdict.
+* The same response for the same document, one explicit audit row per
   hop that names the document and its author, the judgment lock (503 with
   ``Retry-After`` when it is held), the per-person limit (429), and no row of
   another project touched by a statement naming its packages.
@@ -247,23 +245,26 @@ class World:
         self.s.commit()
 
     def rows(self, scan_id: uuid.UUID) -> dict[Key, Any]:
-        """Each snapshot row of the scan with its verdict columns and link."""
+        """Each snapshot row of the scan with its link and the verdict columns
+        of the identity row it links to (stage 2b-17: the scan row has none),
+        under the SCA API's names; NULL for an unlinked row."""
         self.s.expire_all()
         found = self.s.execute(
             select(
                 Vulnerability.external_id,
                 ComponentVersion.purl_with_version,
                 VF.id,
-                VF.status,
-                VF.analysis_state,
-                VF.analysis_source,
-                VF.analysis_justification,
-                VF.vex_origin,
-                VF.analyst_user_id,
+                F.verdict_status.label("status"),
+                F.analysis_state,
+                F.analysis_source,
+                F.analysis_justification,
+                F.vex_origin,
+                F.analyst_user_id,
                 VF.security_finding_id,
             )
             .join(Vulnerability, Vulnerability.id == VF.vulnerability_id)
             .join(ComponentVersion, ComponentVersion.id == VF.component_version_id)
+            .outerjoin(F, F.id == VF.security_finding_id)
             .where(VF.scan_id == scan_id)
         ).all()
         return {(r.external_id, r.purl_with_version): r for r in found}
@@ -393,54 +394,6 @@ def finding_state(findings: dict[uuid.UUID, Any]) -> dict[uuid.UUID, tuple[Any, 
 # ---------------------------------------------------------------------------
 
 
-async def test_before_the_cutover_the_snapshot_rows_take_the_verdict(
-    world: World, client: AsyncClient
-) -> None:
-    project = world.project()
-    scan_id = world.scan(project, load(NPM), "source")
-    before_findings = finding_state(world.findings(project))
-    before = world.rows(scan_id)
-
-    response = await post(client, world.admin, project, document(NPM_OPENVEX))
-
-    assert response.status_code == 200, response.text
-    assert response.json() == NPM_SUMMARY
-    # Read in a new transaction: the import committed.
-    after = world.rows(scan_id)
-    for key, row in after.items():
-        if key not in NPM_MOVES:
-            assert snapshot_state({key: row}) == snapshot_state({key: before[key]}), key
-            continue
-        target = NPM_MOVES[key][-1]
-        assert (row.status, row.analysis_state, row.analysis_source) == (
-            target,
-            target,
-            "vex_import",
-        ), key
-        assert row.analyst_user_id == world.admin.id
-        assert row.vex_origin["author"] == NPM_AUTHOR
-        assert row.vex_origin["id"] == NPM_DOC_ID
-        assert row.vex_origin["format"] == "openvex"
-    impact = after[("CVE-2021-3749", "pkg:npm/axios@0.21.0")].analysis_justification
-    assert impact == "The proxy code path is never reached in this build."
-    # The identity rows are not the truth before the cutover: untouched.
-    assert finding_state(world.findings(project)) == before_findings
-
-    # One audit row per hop on the snapshot rows, each naming the document.
-    moved = {after[key].id: path for key, path in NPM_MOVES.items()}
-    audit = world.audit(VF.__tablename__, set(moved))
-    assert len(audit) == sum(len(path) for path in moved.values()) == 7
-    for row in audit:
-        assert row.diff["reason"] == "sca_verdict"
-        assert row.diff["layer"] == "snapshot"
-        assert row.diff["vex_origin"]["author"]["text"] == "Product Security <***>"
-        assert row.diff["vex_origin"]["id"] == NPM_DOC_ID
-        assert row.actor_user_id == world.admin.id
-        assert row.group_id == world.team.id
-    assert trails(audit, "status") == {fid: list(path) for fid, path in moved.items()}
-    assert world.audit(F.__tablename__, set(before_findings)) == []
-
-
 async def test_after_the_cutover_the_identity_rows_take_the_verdict(
     world: World, client: AsyncClient
 ) -> None:
@@ -458,7 +411,6 @@ async def test_after_the_cutover_the_identity_rows_take_the_verdict(
     world.set_finding(
         resolved, status="fixed", resolved_at=resolved_at, resolution_context="general"
     )
-    snapshots_before = snapshot_state(rows)
     findings_before = finding_state(world.findings(project))
     tokens_before = {fid: f.verdict_changed_at for fid, f in world.findings(project).items()}
 
@@ -474,8 +426,6 @@ async def test_after_the_cutover_the_identity_rows_take_the_verdict(
             assert finding.verdict_changed_at > tokens_before[fid], fid
         else:
             assert finding.verdict_changed_at == tokens_before[fid], fid
-    # The snapshot rows do not change on a cut-over pair.
-    assert snapshot_state(world.rows(scan_id)) == snapshots_before
     findings = world.findings(project)
     moved = {rows[key].security_finding_id: path for key, path in NPM_MOVES.items()}
     for fid, finding in findings.items():
@@ -508,9 +458,8 @@ async def test_after_the_cutover_the_identity_rows_take_the_verdict(
     assert world.audit(VF.__tablename__, {r.id for r in rows.values()}) == []
 
 
-@pytest.mark.parametrize("cut_over", [False, True])
 async def test_a_statement_naming_another_project_s_package_touches_nothing_of_it(
-    world: World, client: AsyncClient, cut_over: bool
+    world: World, client: AsyncClient
 ) -> None:
     """The recorded document names a Rocky rpm that only another team's
     project holds, a malformed purl, and npm packages another team's project
@@ -523,8 +472,7 @@ async def test_a_statement_naming_another_project_s_package_touches_nothing_of_i
         world.cut_over(other, gate)
     project = world.project()
     world.scan(project, load(NPM), "source")
-    if cut_over:
-        world.cut_over(project, "sca")
+    world.cut_over(project, "sca")
     their_rows = {**world.rows(other_npm), **world.rows(other_rocky)}
     their_findings = finding_state(world.findings(other))
 
@@ -544,14 +492,10 @@ async def test_a_statement_naming_another_project_s_package_touches_nothing_of_i
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("cut_over", [False, True])
-async def test_the_rocky_document_on_a_container_scan(
-    world: World, client: AsyncClient, cut_over: bool
-) -> None:
+async def test_the_rocky_document_on_a_container_scan(world: World, client: AsyncClient) -> None:
     project = world.project()
     scan_id = world.scan(project, load(ROCKY), "container")
-    if cut_over:
-        world.cut_over(project, "container")
+    world.cut_over(project, "container")
     rows = world.rows(scan_id)
 
     response = await post(client, world.admin, project, document(ROCKY_OPENVEX))
@@ -580,19 +524,12 @@ async def test_the_rocky_document_on_a_container_scan(
     after = world.rows(scan_id)
     findings = world.findings(project)
     for key, target in expected.items():
-        if cut_over:
-            finding = findings[rows[key].security_finding_id]
-            assert (finding.verdict_status, finding.vex_origin["author"]) == (
-                target,
-                "Platform Team",
-            )
-            assert after[key].status == "new"
-        else:
-            assert (after[key].status, after[key].vex_origin["author"]) == (
-                target,
-                "Platform Team",
-            )
-            assert findings[rows[key].security_finding_id].verdict_status is None
+        finding = findings[rows[key].security_finding_id]
+        assert (finding.verdict_status, finding.vex_origin["author"]) == (
+            target,
+            "Platform Team",
+        )
+        assert after[key].status == target
 
 
 # ---------------------------------------------------------------------------
@@ -600,14 +537,12 @@ async def test_the_rocky_document_on_a_container_scan(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("cut_over", [False, True])
 async def test_trivy_cyclonedx_output_carries_no_analysis_and_writes_nothing(
-    world: World, client: AsyncClient, cut_over: bool
+    world: World, client: AsyncClient
 ) -> None:
     project = world.project()
     scan_id = world.scan(project, load(NPM), "source")
-    if cut_over:
-        world.cut_over(project, "sca")
+    world.cut_over(project, "sca")
     before = (snapshot_state(world.rows(scan_id)), finding_state(world.findings(project)))
 
     response = await post(client, world.admin, project, document(TRIVY_CDX))
@@ -622,9 +557,8 @@ async def test_trivy_cyclonedx_output_carries_no_analysis_and_writes_nothing(
     assert after == before
 
 
-@pytest.mark.parametrize("cut_over", [False, True])
 async def test_an_exported_cyclonedx_vex_imports_into_another_project(
-    world: World, client: AsyncClient, cut_over: bool
+    world: World, client: AsyncClient
 ) -> None:
     """The portal's own CycloneDX VEX of a recorded scan, carried to a second
     project with the same packages: every decided verdict lands there, the
@@ -638,7 +572,9 @@ async def test_an_exported_cyclonedx_vex_imports_into_another_project(
         ("CVE-2020-7598", "pkg:npm/minimist@1.2.0"): "exploitable",
     }
     for key, status in decided.items():
-        world.set_snapshot(source_rows[key].id, status=status, analysis_state=status)
+        world.set_finding(
+            source_rows[key].security_finding_id, verdict_status=status, analysis_state=status
+        )
     exported = await client.get(
         f"/v1/projects/{source.id}/vex", params={"format": "cyclonedx"}, headers=auth(world.admin)
     )
@@ -646,8 +582,7 @@ async def test_an_exported_cyclonedx_vex_imports_into_another_project(
 
     target = world.project()
     target_scan = world.scan(target, load(NPM), "source")
-    if cut_over:
-        world.cut_over(target, "sca")
+    world.cut_over(target, "sca")
     response = await post(client, world.admin, target, exported.content)
 
     assert response.status_code == 200, response.text
@@ -663,15 +598,10 @@ async def test_an_exported_cyclonedx_vex_imports_into_another_project(
     findings = world.findings(target)
     for key, row in rows.items():
         status = decided.get(key, "analyzing")
-        if cut_over:
-            verdict = findings[row.security_finding_id]
-            assert (verdict.verdict_status, verdict.vex_origin["format"]) == (status, "cyclonedx")
-            assert verdict.vex_origin["author"] == "BomLens Portal"
-            assert row.status == "new"
-        else:
-            assert (row.status, row.vex_origin["format"]) == (status, "cyclonedx")
-            assert row.vex_origin["author"] == "BomLens Portal"
-            assert findings[row.security_finding_id].verdict_status is None
+        verdict = findings[row.security_finding_id]
+        assert (verdict.verdict_status, verdict.vex_origin["format"]) == (status, "cyclonedx")
+        assert verdict.vex_origin["author"] == "BomLens Portal"
+        assert row.status == status
 
 
 # ---------------------------------------------------------------------------
@@ -693,16 +623,14 @@ def _openvex(statements: list[tuple[str, str, str]]) -> bytes:
     ).encode()
 
 
-@pytest.mark.parametrize("cut_over", [False, True])
 async def test_statements_on_one_finding_apply_in_document_order(
-    world: World, client: AsyncClient, cut_over: bool
+    world: World, client: AsyncClient
 ) -> None:
     """The second statement moves the finding from where the first left it,
     and a repeat is already at its target."""
     project = world.project()
     scan_id = world.scan(project, load(NPM), "source")
-    if cut_over:
-        world.cut_over(project, "sca")
+    world.cut_over(project, "sca")
     key = ("CVE-2021-3749", "pkg:npm/axios@0.21.0")
     raw = _openvex(
         [
@@ -718,14 +646,9 @@ async def test_statements_on_one_finding_apply_in_document_order(
     assert (body["matched"], body["applied"], body["skipped"]) == (3, 2, 1)
     assert [e["reason"] for e in body["errors"]] == ["already_at_target"]
     row = world.rows(scan_id)[key]
-    if cut_over:
-        subject = row.security_finding_id
-        table, column = F.__tablename__, "verdict_status"
-        assert world.findings(project)[subject].verdict_status == "exploitable"
-    else:
-        subject = row.id
-        table, column = VF.__tablename__, "status"
-        assert row.status == "exploitable"
+    subject = row.security_finding_id
+    table, column = F.__tablename__, "verdict_status"
+    assert world.findings(project)[subject].verdict_status == "exploitable"
     # The walk passes ``analyzing`` twice, so the steps are compared as a
     # multiset of moves rather than chained (the rows share one timestamp).
     steps = Counter(
@@ -787,17 +710,13 @@ def _without(report: dict[str, Any], name: str) -> dict[str, Any]:
     return trimmed
 
 
-@pytest.mark.parametrize("cut_over", [False, True])
-async def test_import_rescan_rematch_reimport(
-    world: World, client: AsyncClient, cut_over: bool
-) -> None:
+async def test_import_rescan_rematch_reimport(world: World, client: AsyncClient) -> None:
     """The imported verdicts hold across a rescan and a rematch, and the same
     document imported again changes nothing."""
     project = world.project()
     report = load(NPM)
     world.scan(project, report, "source")
-    if cut_over:
-        world.cut_over(project, "sca")
+    world.cut_over(project, "sca")
     first = await post(client, world.admin, project, document(NPM_OPENVEX))
     assert first.json() == NPM_SUMMARY
 
@@ -810,12 +729,10 @@ async def test_import_rescan_rematch_reimport(
         if key[1].startswith("pkg:npm/minimist@"):
             assert key not in rows
             continue
-        verdict = (
-            findings[rows[key].security_finding_id].verdict_status if cut_over else rows[key].status
-        )
+        verdict = findings[rows[key].security_finding_id].verdict_status
         assert verdict == path[-1], key
-    audit_table = F.__tablename__ if cut_over else VF.__tablename__
-    subjects = {r.security_finding_id if cut_over else r.id for r in rows.values()}
+    audit_table = F.__tablename__
+    subjects = {(r.security_finding_id) for r in rows.values()}
     audited = len(world.audit(audit_table, subjects))
 
     again = await post(client, world.admin, project, document(NPM_OPENVEX))
@@ -856,20 +773,6 @@ async def test_an_archived_project_of_a_cut_over_pair_refuses(
     assert (snapshot_state(world.rows(scan_id)), finding_state(world.findings(project))) == before
 
 
-async def test_an_archived_project_of_a_pair_not_cut_over_imports_as_before(
-    world: World, client: AsyncClient
-) -> None:
-    project = world.project()
-    scan_id = world.scan(project, load(NPM), "source")
-    world.archive(project)
-
-    response = await post(client, world.admin, project, document(NPM_OPENVEX))
-
-    assert response.status_code == 200, response.text
-    assert response.json() == NPM_SUMMARY
-    assert world.rows(scan_id)[("CVE-2020-7598", "pkg:npm/minimist@1.2.0")].status == "fixed"
-
-
 class Holder:
     """Holds the pair's judgment lock on a connection of its own, as a scan
     save of the same pair does."""
@@ -896,14 +799,12 @@ def short_api_lock(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(vex_import, "security_finding_api_lock_timeout_seconds", lambda: 1)
 
 
-@pytest.mark.parametrize("cut_over", [False, True])
 async def test_a_held_judgment_lock_answers_503_with_retry_after(
-    world: World, client: AsyncClient, short_api_lock: None, cut_over: bool
+    world: World, client: AsyncClient, short_api_lock: None
 ) -> None:
     project = world.project()
     scan_id = world.scan(project, load(NPM), "source")
-    if cut_over:
-        world.cut_over(project, "sca")
+    world.cut_over(project, "sca")
     before = (snapshot_state(world.rows(scan_id)), finding_state(world.findings(project)))
 
     with Holder(project.id, "sca"):
@@ -1048,12 +949,6 @@ async def test_the_verdict_read_refuses_an_unlinked_row_of_a_cut_over_pair(
     linked = rows[("CVE-2020-8203", "pkg:npm/lodash@4.17.15")]
     world.set_snapshot(unlinked, security_finding_id=None)
     async with db_factory() as session:
-        # Before the cutover the row is its own subject.
-        before = await _current_verdicts(session, [unlinked, linked.id])
-        assert before[unlinked].subject == unlinked
-        assert before[linked.id].subject == linked.id
-    world.cut_over(project, "sca")
-    async with db_factory() as session:
         after = await _current_verdicts(session, [linked.id])
         assert after[linked.id].subject == linked.security_finding_id
         assert after[linked.id].status == "new"
@@ -1081,9 +976,8 @@ class Clock:
         return 0.0 if self.reads <= self.ticks else 10_000.0
 
 
-@pytest.mark.parametrize("cut_over", [False, True])
 async def test_an_import_past_its_lock_budget_rolls_back_and_answers_503(
-    world: World, client: AsyncClient, monkeypatch: pytest.MonkeyPatch, cut_over: bool
+    world: World, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The deadline is read once when the lock is taken and before each
     write; here the first write goes through and the second finds the budget
@@ -1092,8 +986,7 @@ async def test_an_import_past_its_lock_budget_rolls_back_and_answers_503(
 
     project = world.project()
     scan_id = world.scan(project, load(NPM), "source")
-    if cut_over:
-        world.cut_over(project, "sca")
+    world.cut_over(project, "sca")
     rows = world.rows(scan_id)
     before = (snapshot_state(rows), finding_state(world.findings(project)))
     clock = Clock(ticks=2)
@@ -1111,38 +1004,8 @@ async def test_an_import_past_its_lock_budget_rolls_back_and_answers_503(
     assert world.audit(F.__tablename__, subjects) == []
 
 
-async def test_a_pair_not_cut_over_locks_the_matched_snapshot_rows(
-    world: World, client: AsyncClient, short_api_lock: None
-) -> None:
-    """Until unit 2b-08a, the SCA triage API writes snapshot rows without the
-    judgment lock. The import locks the rows it plans from, so such a write
-    either waits for the import or the import waits for it (here: past its
-    one-second wait, 503) instead of the plan going stale under it."""
-    project = world.project()
-    scan_id = world.scan(project, load(NPM), "source")
-    rows = world.rows(scan_id)
-    held = rows[("CVE-2020-7598", "pkg:npm/minimist@1.2.0")].id
-    before = snapshot_state(rows)
-
-    with sync_session_scope() as holder:
-        holder.execute(select(VF.id).where(VF.id == held).with_for_update())
-        started = time.monotonic()
-        response = await post(client, world.admin, project, document(NPM_OPENVEX))
-        waited = time.monotonic() - started
-        holder.rollback()
-
-    assert response.status_code == 503, response.text
-    assert response.headers["Retry-After"] == "5"
-    # The plan's own row lock answered, within the import's one-second wait:
-    # the accessor's write locks the rows again, but only after the plan, and
-    # with the API's ten seconds.
-    assert waited < 5, waited
-    assert snapshot_state(world.rows(scan_id)) == before
-
-
-@pytest.mark.parametrize("cut_over", [False, True])
 async def test_a_plan_that_went_stale_answers_409_and_keeps_nothing(
-    world: World, client: AsyncClient, monkeypatch: pytest.MonkeyPatch, cut_over: bool
+    world: World, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """If a verdict changes between the plan and the write anyway (a writer
     that takes no lock), the accessor refuses; the route answers a fixed 409
@@ -1151,8 +1014,7 @@ async def test_a_plan_that_went_stale_answers_409_and_keeps_nothing(
 
     project = world.project()
     scan_id = world.scan(project, load(NPM), "source")
-    if cut_over:
-        world.cut_over(project, "sca")
+    world.cut_over(project, "sca")
     before = (snapshot_state(world.rows(scan_id)), finding_state(world.findings(project)))
     real = vex_import._current_verdicts
 
@@ -1173,9 +1035,8 @@ async def test_a_plan_that_went_stale_answers_409_and_keeps_nothing(
     assert (snapshot_state(world.rows(scan_id)), finding_state(world.findings(project))) == before
 
 
-@pytest.mark.parametrize("cut_over", [False, True])
 async def test_no_audit_diff_of_an_import_carries_the_author_s_email(
-    world: World, client: AsyncClient, cut_over: bool
+    world: World, client: AsyncClient
 ) -> None:
     """The recorded vexctl document's author is ``Product Security
     <psirt@example.com>``. The finding keeps it as written; every audit row
@@ -1184,8 +1045,7 @@ async def test_no_audit_diff_of_an_import_carries_the_author_s_email(
 
     project = world.project()
     scan_id = world.scan(project, load(NPM), "source")
-    if cut_over:
-        world.cut_over(project, "sca")
+    world.cut_over(project, "sca")
     rows = world.rows(scan_id)
 
     response = await post(client, world.admin, project, document(NPM_OPENVEX))
@@ -1205,16 +1065,12 @@ async def test_no_audit_diff_of_an_import_carries_the_author_s_email(
         }
     # The column keeps the author as the user imported it.
     key = ("CVE-2020-7598", "pkg:npm/minimist@1.2.0")
-    if cut_over:
-        kept = world.findings(project)[rows[key].security_finding_id].vex_origin
-    else:
-        kept = world.rows(scan_id)[key].vex_origin
+    kept = world.findings(project)[rows[key].security_finding_id].vex_origin
     assert kept["author"] == NPM_AUTHOR
 
 
-@pytest.mark.parametrize("cut_over", [False, True])
 async def test_matched_rows_go_to_the_database_in_bounded_in_lists(
-    world: World, client: AsyncClient, monkeypatch: pytest.MonkeyPatch, cut_over: bool
+    world: World, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """asyncpg takes at most 32767 parameters per statement. With the chunk
     size lowered to two, an exported document whose 31 in-triage statements
@@ -1237,8 +1093,7 @@ async def test_matched_rows_go_to_the_database_in_bounded_in_lists(
     )
     target = world.project()
     target_scan = world.scan(target, load(NPM), "source")
-    if cut_over:
-        world.cut_over(target, "sca")
+    world.cut_over(target, "sca")
 
     response = await post(client, world.admin, target, exported.content)
 
@@ -1249,7 +1104,7 @@ async def test_matched_rows_go_to_the_database_in_bounded_in_lists(
     assert sum(sizes) == len(rows)
     findings = world.findings(target)
     for row in rows.values():
-        verdict = findings[row.security_finding_id].verdict_status if cut_over else row.status
+        verdict = findings[row.security_finding_id].verdict_status
         assert verdict == "analyzing"
 
 
@@ -1271,10 +1126,11 @@ async def test_the_verdict_read_and_row_lock_go_in_chunks(
         engine = session.bind
         event.listen(engine.sync_engine, "before_cursor_execute", record)
         try:
-            verdicts = await vex_import._current_verdicts(session, ids, lock_snapshots=True)
+            verdicts = await vex_import._current_verdicts(session, ids)
         finally:
             event.remove(engine.sync_engine, "before_cursor_execute", record)
         await session.rollback()
     assert set(verdicts) == set(ids)
-    assert sum("FOR UPDATE" in s for s in statements) == 3
+    # The identity rows are locked by the write, not by this read (2b-17).
+    assert sum("FOR UPDATE" in s for s in statements) == 0
     assert sum("vex_import_verdict" in s for s in statements) == 3
