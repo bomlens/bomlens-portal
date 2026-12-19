@@ -909,3 +909,17 @@ async def test_an_archived_project_takes_no_exception(world, db_factory) -> None
     world.s.commit()
     sast = (await checks(db_factory, world.project.id, commit_sha=SHA)).check("sast")
     assert (sast.state, sast.excepted_count) == ("violation", 0)
+
+
+async def test_an_sca_exception_past_its_last_day_does_not_release(world, db_factory) -> None:
+    """Recorded on the identity row, the sweep not run yet."""
+    scan_id, identities = _sca_world(world)
+    rows = world.rows(scan_id)
+    critical = next(k for k in keys_of(rows, MINIMIST) if k[0] == world.cve("CVE-2021-44906"))
+    fid = identities[critical]
+    expired = exception(
+        world, days=-1, check_type="sca", scope_kind="finding", security_finding_id=fid
+    )
+    record_exception(world, fid, expired)
+    sca = (await checks(db_factory, world.project.id, commit_sha=SHA)).check("sca")
+    assert (sca.state, sca.excepted_count) == ("violation", 0)
