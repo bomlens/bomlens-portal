@@ -876,6 +876,10 @@ async def test_rule_exceptions_are_judged_on_the_occurrence_rule(world, db_facto
     policy(world, "sast", block_severity="high")
     upload(world, SEMGREP)
     rule = counted_sast(world)[0].rule_id
+    # Another gate's exception for the same rule id releases nothing here.
+    exception(world, days=10, check_type="iac", scope_kind="project_rule", rule_id=rule)
+    other = (await checks(db_factory, world.project.id, commit_sha=SHA)).check("sast")
+    assert (other.state, other.excepted_count) == ("violation", 0)
     exception(world, days=10, check_type="sast", scope_kind="project_rule", rule_id=rule)
     sast = (await checks(db_factory, world.project.id, commit_sha=SHA)).check("sast")
     assert (sast.state, sast.excepted_count) == ("pass", 3)
