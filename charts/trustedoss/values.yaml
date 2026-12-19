@@ -108,6 +108,9 @@ env:
   # binds to groups) and the GitHub App commit-status switch. Off by default;
   # off means those admin routes answer 404.
   vcsConnections: false
+  # GATE_VERDICT_REPOST_WINDOW_DAYS: days a stored gate verdict may be
+  # reposted and keeps its scan and runs out of retention (1 to 3650).
+  gateVerdictRepostWindowDays: 30
 
   # PRIORITY_STORAGE_ENABLED: stored finding priorities, recomputed when an
   # input changes and backfilled daily. Off by default; off means nothing

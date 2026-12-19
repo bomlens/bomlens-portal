@@ -289,6 +289,11 @@ class SecurityCheckRun(Base):
     #: SHA-256 of the file ``document_path`` names. ``document_sha256`` is that
     #: of the uploaded document.
     cleaned_document_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    #: When the security check retention removed the run's results and copy
+    #: (migration 0131). A ``success`` gate verdict refuses such a run.
+    content_pruned_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     normalizer_version: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
 
     uploaded_by_user_id: Mapped[uuid.UUID | None] = mapped_column(

@@ -190,6 +190,7 @@ connections before alembic runs.
 | `env.commitPinnedScanMaxAncestryCommits` | `10000` | `COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS`: how far back on its ref a pinned commit is looked for, in commits. A commit further back fails the scan. |
 | `env.gateChecks` | `false` | `GATE_CHECKS_ENABLED`: per-gate checks on `GET gate-result` (`checks`, `overall`, `excepted_count`, `commit_sha`). While `false` the answer is exactly what it was. |
 | `env.vcsConnections` | `false` | `VCS_CONNECTIONS_ENABLED`: code host connections (`/v1/admin/vcs-connections`) and the GitHub App commit-status switch. While `false` those routes answer 404 and the PR comment uses `GITHUB_TOKEN` and `GITLAB_TOKEN` as before. |
+| `env.gateVerdictRepostWindowDays` | `30` | `GATE_VERDICT_REPOST_WINDOW_DAYS`: days a stored gate verdict may be reposted and keeps the scan and security check runs it stands on out of retention. |
 | `env.securityFindingStates` | `true` | `SECURITY_FINDING_STATES_ENABLED`: finding statuses, held resolutions, exceptions and the Findings view. `false` keeps uploads and coverage only; turning it off and on again later is not supported cleanly (see the security check uploads admin guide). |
 | `env.services` | `false` | `SERVICES_ENABLED`: the services API (`/v1/services`). Off means every route answers 404. Not supported before 0.31.0. |
 | `env.priorityStorage` | `false` | `PRIORITY_STORAGE_ENABLED`: stored finding priorities, recomputed when an input changes and backfilled daily. Off means nothing writes them. Not supported before 0.31.0. |

@@ -247,6 +247,9 @@ def test_run_columns_are_the_ones_the_normalizer_owns() -> None:
         "document_bytes",
         "document_path",
         "cleaned_document_sha256",
+        # 4-10 (0131): set by the security check retention when it removes
+        # the run's content, never by the normalizer.
+        "content_pruned_at",
         "uploaded_by_user_id",
         "api_key_id",
         "created_at",
