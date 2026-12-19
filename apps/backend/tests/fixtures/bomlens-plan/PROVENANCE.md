@@ -1,18 +1,22 @@
 # Provenance of the BomLens execution plan fixtures
 
+<!-- recapture:begin captured -->
 Every `bomlens-plan.json` and `bomlens-result.json` here is unedited output of
 the published BomLens image, captured on 2026-11-28 with a plain
 `docker run` (no compose). Tests that need a hostile or broken plan copy a capture and
 change the copy (`tests/unit/integrations/bomlens/test_plan.py`).
+<!-- recapture:end captured -->
 
 ## Image
 
+<!-- recapture:begin images -->
 | | |
 |---|---|
 | Image | `ghcr.io/sktelecom/bomlens:1.15.7` (the BomLens v1.15.7 release) |
 | Index digest | `sha256:f5fd2d0ec129b9b8d0d02b777f1efc0db035d499f6fbcf63de8b40cfb73b8290` |
 | Source commit | image label `org.opencontainers.image.revision=5529d5ab`, the commit the `v1.15.7` tag in `sktelecom/bomlens` names. Image label `com.sktelecom.sbom.engine-contract=1.4.0` |
 | Platform pulled | `linux/arm64` |
+<!-- recapture:end images -->
 
 The plans and the result manifests both say contract `1.4.0`. Until BomLens
 #208 a plan said `1.0.0` whatever the image (`PLAN_CONTRACT_VERSION` in
@@ -27,9 +31,16 @@ settings mount roles. The vocabulary test compares the reader's enums to it.
 
 ## How each plan was captured
 
+`scripts/bomlens/recapture-fixtures.py` captures the three cases and copies
+`cdxgen-images.json` (from the image) and `engine-plan-1.json` (from the
+release tag of a BomLens checkout); see `../bomlens/PROVENANCE.md`,
+"Recapturing". It passes `--platform linux/arm64` and runs the
+command below.
+
 The flags are the ones BomLens Portal's own runner gave a PLAN container, which the
 `bomlens-runner` package that replaced it gives as well:
 
+<!-- recapture:begin command -->
 ```sh
 docker run --rm --read-only --network none --cap-drop ALL \
   --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add SETGID --cap-add SETUID \
@@ -45,6 +56,7 @@ docker run --rm --read-only --network none --cap-drop ALL \
   -e HOST_UID=<uid> -e HOST_GID=<gid> \
   ghcr.io/sktelecom/bomlens:1.15.7@sha256:f5fd2d0ec129b9b8d0d02b777f1efc0db035d499f6fbcf63de8b40cfb73b8290
 ```
+<!-- recapture:end command -->
 
 | Case | Source | Exit | Result |
 |---|---|---|---|
@@ -66,11 +78,13 @@ It is the list the offline-install guide tells an operator to read and copy;
 `tests/unit/test_bomlens_stage1_prefix_doc_contract.py` runs the guide's
 commands on it.
 
+<!-- recapture:begin replaces -->
 Against the `1.15.3` captures (2026-11-23) these replaced, the plans differ in
 the image fields, the digests in `input_fingerprint` and stage 1's image, now
 `cdxgen-alpine-node24:13.8.0` (the cdxgen language images moved from `13.5.0`
 to `13.8.0`, so every digest in `cdxgen-images.json` changed). The contract
 version (`1.4.0`), the stages, the mount roles and the schema are the same.
+<!-- recapture:end replaces -->
 
 Against the `1.13.5` captures (2026-10-15) the first `1.4.0` captures replaced, the plans differ
 in the image fields, the contract version (`1.4.0`), the digests in
