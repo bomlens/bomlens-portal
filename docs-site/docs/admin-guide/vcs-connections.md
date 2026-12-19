@@ -112,6 +112,10 @@ backend's environment:
   pin an address: the proxy resolves the name and owns egress policy. The
   portal still refuses `localhost`, cloud metadata names and loopback,
   link-local or metadata addresses written as the host.
+- On this path the portal does no DNS screening, so a name that resolves to
+  a private or metadata address is not caught by the portal. The proxy must
+  refuse connections to cloud metadata endpoints (such as `169.254.169.254`),
+  loopback and other internal destinations the backend must not reach.
 - When the proxy does not apply, for example a self-hosted GitLab listed in
   `NO_PROXY`, the portal resolves the host, checks the address and connects
   to it directly, as described under [Outbound calls](#outbound).
