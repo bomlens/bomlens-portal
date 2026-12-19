@@ -126,7 +126,7 @@ export function useRequesterName(
   const userId = request.requested_by_user_id;
   const groupId = request.group_id;
   const members = useQuery({
-    queryKey: [...KEY, "members", groupId],
+    queryKey: ["group-members", groupId],
     enabled: groupId !== null && userId !== null && userId !== me,
     retry: false,
     staleTime: 60_000,
