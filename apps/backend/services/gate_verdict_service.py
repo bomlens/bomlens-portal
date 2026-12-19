@@ -496,11 +496,32 @@ def _check_records(checks: Sequence[CheckResult | dict[str, Any]]) -> list[dict[
 
 
 def checks_size(records: Sequence[dict[str, Any]]) -> int:
-    """Bytes of the per-gate JSON as the ``ck_gate_verdicts_checks_size``
-    CHECK measures it (``octet_length(checks::text)``): Postgres writes
-    ``jsonb`` with ``", "`` and ``": "`` between items, and so does
-    ``json.dumps`` by default. Key order differs, the length does not."""
-    return len(json.dumps(list(records), ensure_ascii=False).encode())
+    """Bytes of the per-gate JSON as ``json.dumps`` writes it, a lower bound of
+    what the ``ck_gate_verdicts_checks_size`` CHECK measures
+    (``octet_length(checks::text)``). Postgres writes ``jsonb`` with ``", "``
+    and ``": "`` between items, and so does ``json.dumps`` by default; key
+    order differs, the length does not. Numbers are where the two part:
+    Python writes ``1e+100`` in 6 bytes, Postgres writes all 101 digits. So
+    this only refuses early; :func:`stored_checks_size` decides."""
+    return len(json.dumps(list(records), ensure_ascii=False, allow_nan=False).encode())
+
+
+_STORED_SIZE = text("SELECT octet_length(CAST(CAST(:payload AS text) AS jsonb)::text)")
+
+
+async def stored_checks_size(session: AsyncSession, records: Sequence[dict[str, Any]]) -> int:
+    """Bytes of the per-gate JSON as Postgres stores it, measured by Postgres
+    the way the CHECK does. In its own savepoint: JSON Postgres will not take
+    (a ``\\u0000`` in a string) raises ``ValueError`` and leaves the caller's
+    transaction usable."""
+    payload = json.dumps(list(records), ensure_ascii=False, allow_nan=False)
+    try:
+        async with session.begin_nested():
+            size = await session.scalar(_STORED_SIZE, {"payload": payload})
+    except DBAPIError as exc:
+        raise ValueError("checks must be JSON Postgres can store") from exc
+    assert size is not None
+    return int(size)
 
 
 def _evidence_in(records: Sequence[dict[str, Any]]) -> tuple[list[uuid.UUID], list[uuid.UUID]]:
@@ -650,6 +671,8 @@ async def record_verdict(
     project = await session.get(Project, project_id)
     if project is None:
         raise ProjectMissing()
+    if await stored_checks_size(session, records) > MAX_CHECKS_BYTES:
+        raise ValueError(f"checks is at most {MAX_CHECKS_BYTES} bytes of JSON")
     bind_audit_team(project.group_id)
     # One savepoint around everything written: a refusal (or a lock error)
     # rolls the reservation and the demotion back with it, so a caller that
@@ -810,6 +833,7 @@ __all__ = [
     "StatusNameUnavailable",
     "check_record",
     "checks_size",
+    "stored_checks_size",
     "evidence_of",
     "head_verdict",
     "lock_head",

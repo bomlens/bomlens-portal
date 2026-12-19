@@ -1537,6 +1537,44 @@ async def test_the_size_bound_is_the_one_the_check_measures(
     assert stored == service.checks_size(wide)
 
 
+async def test_a_number_postgres_writes_longer_is_measured_as_stored(
+    db_factory: async_sessionmaker[Any], project: Project
+) -> None:
+    # Python writes 1e+100 in 6 bytes; jsonb writes the 101 digits.
+    def payload(size: int) -> list[dict[str, Any]]:
+        records: list[dict[str, Any]] = [{"check_type": "sca", "score": 1e100, "note": ""}]
+        records[0]["note"] = "x" * (size - service.checks_size(records))
+        return records
+
+    growth = len("1" + "0" * 100) - len("1e+100")
+    near = payload(MAX_CHECKS_BYTES - growth + 1)
+    assert service.checks_size(near) <= MAX_CHECKS_BYTES
+    async with db_factory() as session:
+        assert await service.stored_checks_size(session, near) == MAX_CHECKS_BYTES + 1
+    with pytest.raises(ValueError, match="bytes"):
+        await write(db_factory, project.id, checks=near)
+
+    exact = payload(MAX_CHECKS_BYTES - growth)
+    verdict = await write(db_factory, project.id, checks=exact)
+    async with db_factory() as session:
+        stored = await session.scalar(
+            text("SELECT octet_length(checks::text) FROM gate_verdicts WHERE id = :id"),
+            {"id": verdict.id},
+        )
+    assert stored == MAX_CHECKS_BYTES
+
+
+async def test_json_postgres_refuses_is_a_value_error_that_spares_the_caller(
+    db_factory: async_sessionmaker[Any], project: Project
+) -> None:
+    async with db_factory() as session:
+        with pytest.raises(ValueError, match="Postgres can store"):
+            await service.stored_checks_size(session, [{"note": "a\x00b"}])
+        assert await session.scalar(text("SELECT 1")) == 1
+    with pytest.raises(ValueError):
+        await write(db_factory, project.id, checks=[{"check_type": "sca", "n": float("nan")}])
+
+
 async def test_a_moved_project_keeps_its_suffixed_name_where_it_is_free(
     db_factory: async_sessionmaker[Any],
 ) -> None:
