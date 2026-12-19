@@ -319,6 +319,38 @@ async def test_a_portal_observation_in_an_upload_pair_is_not_counted(
     assert (await _axes(session, project_id))["container"] == ("covered", 0.0)
 
 
+@pytest.mark.parametrize("gate", GATES)
+async def test_an_axis_whose_only_open_finding_is_unknown_is_above_zero(
+    session: AsyncSession, gate: str
+) -> None:
+    project_id = await _project(session)
+    await _ready(session, project_id, gate)
+    await _finding(session, project_id, gate, "unknown")
+
+    state, score = (await _axes(session, project_id))[risk_score.AXIS_BY_CHECK_TYPE[gate]]
+
+    assert state == "covered"
+    assert score == (50.0 if gate == "secret_detection" else 29.8)
+
+
+async def test_every_axis_carries_the_reason_for_a_missing_score(
+    session: AsyncSession,
+) -> None:
+    project_id = await _project(session)
+    await _ready(session, project_id, "sca")
+    await _run(session, project_id, "sast")
+    await _run(session, project_id, "iac", ok=False)
+
+    result = await project_risk_v2(session, project_id, license_distribution=None)
+    reasons = {a.axis: (a.score, a.reason) for a in result.axes}
+
+    assert reasons["dependency"] == (0.0, None)
+    assert reasons["code"] == (None, "not_judged")
+    assert reasons["configuration"] == (None, "failed")
+    assert reasons["container"] == (None, "never")
+    assert reasons["license"] == (None, "never")
+
+
 # ---------------------------------------------------------------------------
 # Which findings are open
 # ---------------------------------------------------------------------------
@@ -479,10 +511,12 @@ async def test_v1_fields_do_not_move_and_the_field_follows_the_switch(
     assert json.dumps(body) == json.dumps(before.json())
     assert body["risk_score"] == 80.0
     assert risk_v2["model"] == "v2"
-    # The scan succeeded but the portal judged nothing yet, so dependency is
-    # unknown while the licence axis is known.
+    # A scan row without a run record leaves the dependency gate "never" while
+    # the licence axis is known.
     by_axis = {a["axis"]: a for a in risk_v2["axes"]}
     assert by_axis["dependency"]["score"] is None
+    assert by_axis["dependency"]["reason"] == "never"
+    assert by_axis["license"]["reason"] is None
     assert by_axis["license"]["score"] is not None
     assert risk_v2["unknown_axes"] == 6
 

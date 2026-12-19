@@ -15,6 +15,8 @@ RiskAxisName = Literal[
     "dependency", "container", "code", "secret", "configuration", "runtime", "license"
 ]
 RiskAxisState = Literal["covered", "stale", "failed", "never"]
+#: Mirror of ``services.risk_score.RISK_REASON_VALUES``; a test holds it.
+RiskAxisReason = Literal["never", "failed", "not_judged"]
 
 
 class RiskAxis(BaseModel):
@@ -29,8 +31,15 @@ class RiskAxis(BaseModel):
         ge=0.0,
         le=100.0,
         description=(
-            "0 to 100 from the open findings. Null means unknown, never zero: the state is "
-            "`never` or `failed`, or the check's findings have not been judged yet."
+            "0 to 100 from the open findings. Null means unknown, never zero; `reason` "
+            "says why."
+        ),
+    )
+    reason: RiskAxisReason | None = Field(
+        description=(
+            "Why `score` is null: `never` (no successful run), `failed` (the newest "
+            "attempt failed) or `not_judged` (the check ran but its findings have not "
+            "been judged, or the findings workflow is off). Null when there is a score."
         ),
     )
 

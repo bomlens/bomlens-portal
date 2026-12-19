@@ -88,6 +88,17 @@ UNKNOWN_STATES: tuple[str, ...] = ("never", "failed")
 #: Left out of the axes altogether.
 NOT_APPLICABLE_STATE: Final = "not_applicable"
 
+#: Why an axis has no score: the check never succeeded, its newest attempt
+#: failed, or its findings have not been judged although it ran.
+RISK_REASON_NEVER: Final = "never"
+RISK_REASON_FAILED: Final = "failed"
+RISK_REASON_NOT_JUDGED: Final = "not_judged"
+RISK_REASON_VALUES: tuple[str, ...] = (
+    RISK_REASON_NEVER,
+    RISK_REASON_FAILED,
+    RISK_REASON_NOT_JUDGED,
+)
+
 #: Lowest score of the secret axis while any secret is open: the floor of the
 #: High band (stage 3, D3-2).
 SECRET_FLOOR: Final = 50.0
@@ -157,14 +168,24 @@ def gate_axis_score(check_type: str, open_by_severity: Mapping[str, int]) -> flo
 
     Every gate uses the security bands (one normalised severity scale). Any
     open secret keeps the secret axis at or above the High band, whatever its
-    severity. ``info`` and ``unknown`` score nothing, as in v1.
+    severity. ``info`` scores nothing. ``unknown`` scores as ``medium``:
+    unknown is not zero (v1 keeps ignoring it).
     """
-    score = security_score(open_by_severity)
+    counts = dict(open_by_severity)
+    counts["medium"] = counts.get("medium", 0) + counts.pop("unknown", 0)
+    score = security_score(counts)
     if AXIS_BY_CHECK_TYPE[check_type] == "secret" and any(
         count > 0 for count in open_by_severity.values()
     ):
         return max(score, SECRET_FLOOR)
     return score
+
+
+def axis_reason(state: str, score: float | None) -> str | None:
+    """None for a scored axis; otherwise why it is unknown."""
+    if score is not None:
+        return None
+    return state if state in UNKNOWN_STATES else RISK_REASON_NOT_JUDGED
 
 
 def compute_risk_score(

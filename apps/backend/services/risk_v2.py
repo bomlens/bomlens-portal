@@ -32,7 +32,7 @@ from core.config import (
 )
 from models import Scan, SecurityCheckJudgmentState, SecurityCheckRun, SecurityFinding
 from models.security_check_vocab import BASELINE_SOURCE_CHECK_TYPES
-from schemas.risk import RiskAxis, RiskAxisName, RiskAxisState, RiskV2
+from schemas.risk import RiskAxis, RiskAxisName, RiskAxisReason, RiskAxisState, RiskV2
 from services import risk_score
 from services.coverage_service import (
     GateSignals,
@@ -139,6 +139,7 @@ def _axis(axis: str, state: str, score: float | None) -> RiskAxis:
         axis=type_cast(RiskAxisName, axis),
         state=type_cast(RiskAxisState, state),
         score=score,
+        reason=type_cast(RiskAxisReason | None, risk_score.axis_reason(state, score)),
     )
 
 

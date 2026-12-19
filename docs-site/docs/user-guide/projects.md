@@ -234,17 +234,20 @@ With `RISK_V2_ENABLED` on, `GET /v1/projects/{id}/overview` and `GET /v1/project
 |---|---|
 | `model` | `v2`. |
 | `overall` | The highest known axis, or `null` when no axis is known. |
-| `axes` | One entry per axis: `axis`, `state` and `score`. |
+| `axes` | One entry per axis: `axis`, `state`, `score` and `reason`. |
 | `unknown_axes` | How many listed axes have a `null` score. |
 
 The axes are `dependency` (SCA), `container`, `code` (SAST), `secret` (secret detection), `configuration` (IaC), `runtime` (DAST) and `license`. A check declared not applicable has no axis.
 
-`state` is the check's state: `covered`, `stale`, `failed` or `never`. For `license` it is judged from the portal's own scans. `score` is `null`, which means unknown and never zero, in these cases:
+`state` is the check's state: `covered`, `stale`, `failed` or `never`. For `license` it is judged from the portal's own scans. `score` is `null`, which means unknown and never zero, and `reason` says why (`reason` is `null` when there is a score):
 
-- the state is `never` or `failed`;
-- the findings of the check are not judged yet: no run the portal treats as a baseline has been judged, or the [findings workflow](./devsecops-findings.md) is turned off.
+| `reason` | Meaning |
+|---|---|
+| `never` | The check never succeeded. |
+| `failed` | The newest attempt failed. |
+| `not_judged` | The check ran, but its findings are not judged yet: no run the portal treats as a baseline has been judged, or the [findings workflow](./devsecops-findings.md) is turned off. |
 
-Otherwise the score is 0 to 100 from the open findings of that check, using the security bands described above for every check. Findings closed as not affected, false positive or fixed leave the score. A suppressed package finding (SCA or container) stays open, as it does for the build gate. Any open secret keeps the `secret` axis at 50 or higher. Findings of severity info or unknown add nothing, except to the secret axis.
+Otherwise the score is 0 to 100 from the open findings of that check, using the security bands described above for every check. Findings closed as not affected, false positive or fixed leave the score. A suppressed package finding (SCA or container) stays open, as it does for the build gate. Any open secret keeps the `secret` axis at 50 or higher. An open finding of unknown severity counts as medium, because unknown is not zero. Findings of severity info add nothing, except to the secret axis. The v1 scores still ignore both.
 
 The dependency axis can differ from the v1 security score, which counts components of the latest scan and does not apply verdicts.
 

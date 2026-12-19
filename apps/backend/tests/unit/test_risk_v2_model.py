@@ -10,7 +10,7 @@ import pytest
 
 from core.config import risk_v2_enabled
 from models.security_check_vocab import CHECK_TYPE_VALUES
-from schemas.risk import RiskAxisName, RiskAxisState
+from schemas.risk import RiskAxisName, RiskAxisReason, RiskAxisState
 from services import risk_score
 from services.coverage_service import APPLICABILITY_STATES
 
@@ -19,7 +19,12 @@ GATES = tuple(risk_score.AXIS_BY_CHECK_TYPE)
 # (open findings per severity, score): each side of each band edge.
 BANDS = [
     ({}, 0.0),
-    ({"info": 9, "unknown": 9}, 0.0),
+    ({"info": 9}, 0.0),
+    # Unknown is not zero: it weighs as medium, between high and medium.
+    ({"unknown": 1}, 29.8),
+    ({"unknown": 1, "medium": 1}, 33.0),
+    ({"unknown": 9, "low": 9}, 41.6),
+    ({"unknown": 10_000, "high": 1}, 54.8),
     ({"low": 1}, 5.6),
     ({"low": 10_000}, 24.0),
     ({"medium": 1}, 29.8),
@@ -47,6 +52,7 @@ def test_every_gate_uses_the_same_bands(
         ({"info": 0}, 0.0),
         ({"info": 1}, 50.0),
         ({"unknown": 1}, 50.0),
+        ({"unknown": 10_000, "info": 1}, 50.0),
         ({"low": 1}, 50.0),
         ({"medium": 10_000}, 50.0),
         ({"high": 1}, 54.8),
@@ -71,6 +77,25 @@ def test_the_schema_vocabularies_mirror_the_service_ones() -> None:
         risk_score.NOT_APPLICABLE_STATE
     }
     assert set(risk_score.UNKNOWN_STATES) <= set(get_args(RiskAxisState))
+    assert get_args(RiskAxisReason) == risk_score.RISK_REASON_VALUES
+    assert set(risk_score.UNKNOWN_STATES) <= set(risk_score.RISK_REASON_VALUES)
+
+
+@pytest.mark.parametrize(
+    ("state", "score", "reason"),
+    [
+        ("never", None, "never"),
+        ("failed", None, "failed"),
+        ("covered", None, "not_judged"),
+        ("stale", None, "not_judged"),
+        ("covered", 0.0, None),
+        ("stale", 54.8, None),
+    ],
+)
+def test_an_axis_without_a_score_says_why(
+    state: str, score: float | None, reason: str | None
+) -> None:
+    assert risk_score.axis_reason(state, score) == reason
 
 
 @pytest.mark.parametrize(
