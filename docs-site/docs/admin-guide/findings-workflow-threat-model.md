@@ -368,10 +368,14 @@ organization, whatever it is about, into a `revision_conflict` at approval;
 its requester asks again.
 
 What a member sees: the gate judges a project's effective tier over every
-service linked to it, while the findings list shows only the services the
-reader can see. A member who cannot see some linked service may therefore see
-a lower tier for a project than the one the gate protects; the hidden
-service's tier still holds for the gate. An unlink's justification travels as
+service linked to it, the stored and authoritative tier, while the findings
+list shows only the services the reader can see. A member who cannot see some
+linked service may therefore see a lower tier for a project than the one the
+gate protects. That per-reader view is not protected by the gate: approval
+guards the tier over all services, and the hidden service's tier still holds
+there. An owner move that would lower a linked project's tier is refused like
+a group move, and changing `GROUP_CASCADE_ENABLED` can change tiers with no
+request, so operators change it deliberately. An unlink's justification travels as
 a query parameter of the `DELETE`, so access logs and proxies record it; it
 should not hold sensitive text.
 

@@ -215,11 +215,23 @@ refused with 409 `group-move-lowers-service-tier` (`reason`
 `lowered_project_count`); unlink through a request first. The move preview
 reports the same before you move ([group moves](../admin-guide/users-and-teams.md#moving-a-group)).
 
+Moving a service to another owner group can do the same: with
+`GROUP_CASCADE_ENABLED=false`, moving it to a parent group is allowed by the
+tree, but the findings list stops counting its links to projects of the old
+owner group. Under `loosening_only` or `all` an owner move that lowers a linked
+project's tier is refused with 409 `service-owner-move-lowers-service-tier`,
+with the same `reason`, `lowered_services` and `lowered_project_count`.
+
+Changing `GROUP_CASCADE_ENABLED` itself changes which links count, so it can
+raise or lower effective service tiers at once, with no request and no audit
+row. Change it deliberately, and review the services' tiers afterwards.
+
 #### What changes under `off` {#approval-off}
 
-A `PATCH` that sets exposure or environment or names an owner group takes the
-organization's lock first in every mode, so under contention with another
-policy change it can answer 503 (`reason` `busy`); try again. Every exposure
+A `PATCH` that sets exposure or environment or names an owner group, and
+every link and unlink, takes the organization's lock first in every mode and
+reads the setting under it, so under contention with another policy change it
+can answer 503 (`reason` `busy`); try again. Every exposure
 or environment change that applies directly raises `policy_revision`, which
 makes every request pending in the organization answer `revision_conflict`
 at approval, whatever it is about.
