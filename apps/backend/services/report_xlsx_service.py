@@ -44,6 +44,8 @@ from openpyxl import Workbook
 from openpyxl.styles import Font
 from openpyxl.worksheet.worksheet import Worksheet
 
+from services.risk_score import RISK_MODEL_V1
+
 # openpyxl rewrites ``docProps/core.xml``'s ``<dcterms:modified>`` with
 # ``datetime.now()`` at save time regardless of ``wb.properties.modified`` — so
 # it must be re-pinned in the produced bytes (see ``_normalize_zip_timestamps``).
@@ -136,6 +138,10 @@ def _build_overview_sheet(
     # Deterministic order regardless of dict insertion order.
     for key in sorted(license_distribution):
         ws.append([_safe(key), _safe(int(license_distribution.get(key, 0)))])
+
+    # After the last section: readers address the cells above by coordinate.
+    ws.append([])
+    ws.append([_safe("Risk model"), _safe(RISK_MODEL_V1)])
 
     _autosize(ws, {1: 24, 2: 40})
 

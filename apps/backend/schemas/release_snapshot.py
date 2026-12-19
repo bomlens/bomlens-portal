@@ -94,6 +94,13 @@ class ReleaseSnapshot(BaseModel):
             "(should not occur for a succeeded scan)."
         ),
     )
+    risk_model: Literal["v1"] = Field(
+        default="v1",
+        description=(
+            "The risk model behind `risk_score`. Past snapshots stay on `v1`; "
+            "the per-axis `v2` is shown on current views only."
+        ),
+    )
     severity_summary: ReleaseSeveritySummary = Field(
         description="Worst-per-component vuln-severity counts for this snapshot."
     )

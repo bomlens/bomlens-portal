@@ -385,7 +385,8 @@ app.add_middleware(
     # response header either, so cross-origin the SPA read nothing and fell
     # back to "try again in a few seconds" (lib/api.ts reads it into
     # ProblemError.retryAfterSeconds).
-    expose_headers=["content-disposition", "etag", "retry-after"],
+    # `x-risk-model` names the model of a report's risk numbers.
+    expose_headers=["content-disposition", "etag", "retry-after", "x-risk-model"],
 )
 
 # Added LAST so it becomes the outermost middleware — wraps CORS preflight

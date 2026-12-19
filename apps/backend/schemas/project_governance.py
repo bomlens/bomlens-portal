@@ -14,7 +14,9 @@ from __future__ import annotations
 import datetime
 import uuid
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, model_serializer
+
+from schemas.risk import RiskV2
 
 
 class GovernanceGate(BaseModel):
@@ -95,6 +97,13 @@ class ProjectGovernance(BaseModel):
         description="The Overview tab's overall score, from the same computation.",
     )
     gate: GovernanceGate
+    risk_v2: RiskV2 | None = Field(
+        default=None,
+        description=(
+            "The per-axis risk of the project now. Present only while "
+            "`RISK_V2_ENABLED` is on; `risk_score` stays the v1 score."
+        ),
+    )
     kev_sla: GovernanceKevSla
     pending_approvals: int = Field(
         ge=0, description="Component approvals in pending or under_review."
@@ -107,3 +116,17 @@ class ProjectGovernance(BaseModel):
             "one."
         ),
     )
+
+    @model_serializer(mode="wrap")
+    def _without_absent_risk_v2(  # type: ignore[no-untyped-def]
+        self, handler: SerializerFunctionWrapHandler
+    ):
+        """Leave ``risk_v2`` out when there is none (the switch is off), so
+        the response reads byte for byte as before. No return annotation: one
+        would replace the model's schema."""
+        data = handler(self)
+        if isinstance(data, dict) and self.risk_v2 is None:
+            data.pop("risk_v2", None)
+        return data
+
+

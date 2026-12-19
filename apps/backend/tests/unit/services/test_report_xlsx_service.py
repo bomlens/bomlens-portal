@@ -88,6 +88,29 @@ def test_overview_sheet_carries_project_and_totals() -> None:
     assert kv["Total vulnerabilities"] == 1
 
 
+def test_overview_cells_keep_their_coordinates() -> None:
+    """The risk model row comes after every cell the report had before it."""
+    ov = _load(_build())["Overview"]
+
+    assert [tuple(c.value for c in row) for row in ov.iter_rows()] == [
+        ("Field", "Value"),
+        ("Project", "acme/checkout"),
+        ("Generated (UTC)", _GENERATED.isoformat()),
+        ("Risk score", 72.5),
+        ("Total components", 2),
+        ("Total vulnerabilities", 1),
+        ("Severity distribution", None),
+        ("critical", 1),
+        ("high", 2),
+        ("low", 0),
+        ("License distribution", None),
+        ("allowed", 2),
+        ("forbidden", 1),
+        (None, None),
+        ("Risk model", "v1"),
+    ]
+
+
 def test_components_sheet_header_and_row() -> None:
     wb = _load(_build())
     ws = wb["Components"]
