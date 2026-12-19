@@ -63,6 +63,7 @@ from core.config import (
     risk_v2_enabled,
     security_check_reported_service_enabled,
     services_enabled,
+    vcs_connections_enabled,
 )
 from core.errors import PROBLEM_CONTENT_TYPE
 from schemas.security_finding_read import PRIORITY_ITEM_FIELDS, SORT_DESCRIPTION_PRIORITY
@@ -371,8 +372,9 @@ def install_openapi(app: FastAPI) -> None:
         # ``GATE_CHECKS_ENABLED``, see :data:`SWITCHED_FIELDS` and
         # :data:`SWITCHED_PARAMETERS`;
         # ``SECURITY_CHECK_REPORTED_SERVICE_ENABLED``, see
-        # :data:`SWITCHED_REQUEST_FIELDS` and ``api.v1.services``), so a
-        # document built under one value is not served under the other.
+        # :data:`SWITCHED_REQUEST_FIELDS` and ``api.v1.services``;
+        # ``VCS_CONNECTIONS_ENABLED``, see ``api.v1.admin.vcs_connections``),
+        # so a document built under one value is not served under the other.
         key = (
             services_enabled(),
             change_requests_enabled(),
@@ -382,6 +384,7 @@ def install_openapi(app: FastAPI) -> None:
             commit_pinned_scans_enabled(),
             security_check_reported_service_enabled(),
             gate_checks_enabled(),
+            vcs_connections_enabled(),
         )
         if app.openapi_schema and getattr(app.state, "openapi_schema_key", None) == key:
             return app.openapi_schema

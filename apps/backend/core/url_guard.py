@@ -143,6 +143,10 @@ class TicketUrlValidationError(UrlValidationError):
     """Raised when a finding's ticket URL fails the SSRF guard (#385)."""
 
 
+class CodeHostValidationError(UrlValidationError):
+    """Raised when a code host connection's address fails the guard (4-07)."""
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -434,11 +438,59 @@ def validate_git_url_with_ip(url: str) -> tuple[str, str]:
     return normalized, str(ip)
 
 
+def _is_never_a_code_host(ip: ipaddress._BaseAddress) -> bool:
+    """Addresses a code host connection may never reach.
+
+    Narrower than :func:`_is_dangerous_address` on purpose: RFC 1918 and CGNAT
+    addresses stay reachable, because a self-hosted GitLab on the company
+    network is the ordinary case for a token connection, and only a
+    super_admin can enter the address. Loopback, link-local (which covers the
+    cloud metadata address), multicast, reserved, unspecified and the listed
+    metadata addresses are refused, since no code host lives there and they
+    are where an SSRF would aim.
+    """
+    return bool(
+        ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+        or str(ip) in _METADATA_IPS
+    )
+
+
+def screen_code_host(host: str) -> None:
+    """Resolve a code host and refuse it if any address is never a code host.
+
+    Called when a connection is stored and again each time one is resolved
+    for an outbound call, so a host whose DNS later points somewhere refused
+    stops being used. Not IP-pinned, like :func:`validate_http_url`: the
+    address is re-screened at use rather than reused from an earlier call.
+    Messages name the host, which is not secret (the API returns it), and
+    never a URL.
+    """
+    name = (host or "").strip().lower()
+    if not name:
+        raise CodeHostValidationError("code host is missing")
+    if name in _METADATA_HOSTNAMES or name == "localhost" or name.endswith(".localhost"):
+        raise CodeHostValidationError(f"code host {name!r} is not allowed")
+    addresses = _resolve_host_addresses(
+        name, field_name="code host", error_cls=CodeHostValidationError
+    )
+    for ip in addresses:
+        if _is_never_a_code_host(ip):
+            raise CodeHostValidationError(
+                f"code host {name!r} resolves to a loopback, link-local or metadata address"
+            )
+
+
 __all__ = [
+    "CodeHostValidationError",
     "GitUrlValidationError",
     "TicketUrlValidationError",
     "UrlValidationError",
     "validate_git_url",
     "validate_git_url_with_ip",
+    "screen_code_host",
     "validate_http_url",
 ]

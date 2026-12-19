@@ -104,6 +104,10 @@ env:
   # GATE_CHECKS_ENABLED: per-gate checks on GET gate-result (checks, overall,
   # excepted_count, commit_sha). Off by default; off answers as before.
   gateChecks: false
+  # VCS_CONNECTIONS_ENABLED: code host connections (tokens a super_admin
+  # binds to groups) and the GitHub App commit-status switch. Off by default;
+  # off means those admin routes answer 404.
+  vcsConnections: false
 
   # PRIORITY_STORAGE_ENABLED: stored finding priorities, recomputed when an
   # input changes and backfilled daily. Off by default; off means nothing

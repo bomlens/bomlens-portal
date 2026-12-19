@@ -2817,6 +2817,22 @@ def gate_checks_enabled() -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
+def vcs_connections_enabled() -> bool:
+    """``VCS_CONNECTIONS_ENABLED``: code host connections (stage 4, unit 4-07).
+
+    Off by default. While it is off the ``/v1/admin/vcs-connections`` routes
+    and the app credential commit-status switch answer 404 like a path that
+    does not exist and are left out of the OpenAPI document, and nothing
+    resolves a connection for a project. The PR comment endpoint goes through
+    the code host adapters either way, with the deployment default connection
+    (``GITHUB_TOKEN`` and ``GITLAB_TOKEN``), and its output does not change.
+    Only ``true`` / ``1`` / ``yes`` / ``on`` turn it on. Read at call time
+    (rule #11).
+    """
+    raw = os.getenv("VCS_CONNECTIONS_ENABLED", "false").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
 def commit_pinned_scan_max_ancestry_commits() -> int:
     """``COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS``: how far back on its ref a
     pinned commit is looked for (unit 4-06, PR #851 review L1).
