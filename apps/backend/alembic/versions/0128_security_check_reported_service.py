@@ -40,6 +40,12 @@ Notes:
     the first ``ADD COLUMN`` took, and starts empty since no row matches its
     predicate. ``lock_timeout`` is 10 seconds so an upgrade that meets a
     running worker fails fast and can be retried with the workers stopped.
+  - Measured (PostgreSQL 16, local, warm cache) on 1,000,000 runs rows
+    (928 MB with indexes, 20 projects): the revision held the lock for 203
+    to 271 ms over three runs, of which the index build took 199 to 253 ms
+    and the rest under 35 ms; ``alembic upgrade 0128`` took 1.7 s including
+    start-up. The index starts at 8 kB. A cold cache adds one sequential
+    read of the table. Well under a second, so no ``CONCURRENTLY`` step.
   - No GRANT: privileges on ``security_check_runs`` are table-wide (0095).
   - The vocabulary is a copy frozen with this revision; contract tests hold
     it equal to ``models.security_check_vocab.REPORTED_ENVIRONMENT_VALUES``.

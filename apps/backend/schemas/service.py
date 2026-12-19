@@ -176,6 +176,21 @@ class ServiceLinkSuggestionOut(BaseModel):
         description="As the CI reported it in the same upload; null when it sent none."
     )
     reported_at: datetime = Field(description="When the server received that upload.")
+    run_id: uuid.UUID = Field(
+        description=(
+            "The run that carried the report. A replay of its run_key kept the "
+            "first upload's values."
+        )
+    )
+    api_key_prefix: str | None = Field(
+        description=(
+            "Prefix of the key that uploaded the run, as the holder of that key "
+            "sent it; not verified. Null for a signed-in upload or a deleted key."
+        )
+    )
+    uploaded_by_user_id: uuid.UUID | None = Field(
+        description="Who uploaded the run, or issued its key. Not verified either."
+    )
 
 
 __all__ = [

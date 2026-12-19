@@ -21,7 +21,7 @@ from models.security_check_vocab import REPORTED_ENVIRONMENT_VALUES
 from models.security_finding_vocab import SERVICE_ATTRIBUTE_UNKNOWN, SERVICE_ENVIRONMENT_VALUES
 from schemas.service import ReportedEnvironment
 from services import security_check_fields as fields
-from services.security_check_errors import UploadDuplicateField
+from services.security_check_errors import UploadDuplicateField, UploadInvalidField
 from services.security_check_multipart import SarifUploadParser
 from tests._security_check_upload import BOUNDARY, build_body
 
@@ -271,3 +271,99 @@ def test_the_reference_lists_the_fields_their_values_and_caps(page: str) -> None
     assert set(listed.group(1).split()) == fields.REPORTED_SERVICE_PUNCTUATION - {" "}
     assert "ignored_fields" in section
     assert "link-suggestions" in section
+
+
+# Review follow-ups (PR #855).
+
+
+@pytest.mark.parametrize(
+    "ch",
+    [
+        "\u115f",  # Hangul choseong filler
+        "\u1160",  # Hangul jungseong filler
+        "\u3164",  # Hangul filler
+        "\uffa0",  # half-width Hangul filler
+        "\u034f",  # combining grapheme joiner
+        "\u17b4",  # Khmer vowel inherent aq
+        "\u180f",  # Mongolian free variation selector four
+        "\ufe0f",  # variation selector 16
+        "\U000e0100",  # variation selector 17
+        "\U00016fe4",  # Khitan small script filler
+    ],
+)
+def test_a_letter_or_mark_that_draws_nothing_is_refused(ch: str) -> None:
+    assert fields.normalize_reported_service(f"pay{ch}ments") is None
+    assert fields.normalize_reported_service(ch) is None
+    assert fields.normalize_reported_service(f"pay {ch}") is None
+
+
+def test_every_letter_mark_or_digit_in_the_ignorable_ranges_is_refused() -> None:
+    import unicodedata
+
+    passed_the_category_check = [
+        point
+        for low, high in fields.DEFAULT_IGNORABLE_RANGES
+        for point in range(low, high + 1)
+        if unicodedata.category(chr(point))[0] in ("L", "M", "N")
+    ]
+    # The Hangul fillers, U+034F, Khmer, Mongolian, the variation selectors...
+    assert len(passed_the_category_check) >= 260
+    refused = [
+        p for p in passed_the_category_check if fields.normalize_reported_service(f"a{chr(p)}")
+    ]
+    assert refused == []
+
+
+def test_the_ignorable_ranges_are_ordered_and_apart() -> None:
+    ranges = sorted(fields.DEFAULT_IGNORABLE_RANGES)
+    for (_, high), (low, _) in zip(ranges, ranges[1:], strict=False):
+        assert high < low
+    assert all(low <= high for low, high in ranges)
+
+
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [
+        ("Ｐａｙ", "pay"),
+        ("ＰＡＹ-ｘ", "pay-X"),
+        ("Payments  API", " payments api "),
+        ("Straße", "STRASSE"),
+        ("ﬁle", "FILE"),
+    ],
+)
+def test_the_match_key_folds_width_case_and_space(left: str, right: str) -> None:
+    assert fields.service_match_key(left) == fields.service_match_key(right)
+
+
+def test_the_match_key_keeps_what_differs() -> None:
+    assert fields.service_match_key("pay-x") != fields.service_match_key("pay_x")
+    assert fields.service_match_key("결제") != fields.service_match_key("결재")
+
+
+@pytest.mark.parametrize("field", ["service", "environment"])
+def test_a_reported_value_that_is_not_utf8_is_listed_not_refused(
+    monkeypatch: pytest.MonkeyPatch, field: str
+) -> None:
+    monkeypatch.setenv(SWITCH, "true")
+    body = build_body([("check_type", "sast"), (field, b"\xff\xfe"), ("ref", "main")])  # type: ignore[list-item]
+    got, ignored = _parse(body)
+    assert ignored == (field,)
+    assert (got.reported_service, got.reported_environment) == (None, None)
+    assert got.ref == "main"
+
+
+def test_off_an_undecodable_reported_value_is_an_unknown_field(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv(SWITCH, raising=False)
+    _got, ignored = _parse(build_body([("check_type", "sast"), ("service", b"\xff")]))  # type: ignore[list-item]
+    assert ignored == ("service",)
+
+
+def test_a_known_field_that_is_not_utf8_is_still_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(SWITCH, "true")
+    with pytest.raises(UploadInvalidField) as caught:
+        _parse(build_body([("check_type", "sast"), ("ref", b"\xff")]))  # type: ignore[list-item]
+    assert caught.value.extensions["field"] == "ref"

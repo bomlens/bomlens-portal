@@ -312,6 +312,9 @@ async def link_suggestions_endpoint(
             reported_service=r.reported_service,
             reported_environment=r.reported_environment,  # type: ignore[arg-type]
             reported_at=r.reported_at,
+            run_id=r.run_id,
+            api_key_prefix=r.api_key_prefix,
+            uploaded_by_user_id=r.uploaded_by_user_id,
         )
         for r in rows
     ]

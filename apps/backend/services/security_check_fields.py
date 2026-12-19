@@ -84,6 +84,40 @@ _RFC3339 = re.compile(
 
 _WHITESPACE_RUN = re.compile(r"\s+")
 
+#: Unicode's Default_Ignorable_Code_Point ranges (DerivedCoreProperties.txt).
+#: Some of them are letters or marks, such as the Hangul fillers (U+115F,
+#: U+1160, U+3164, U+FFA0), the combining grapheme joiner (U+034F) and the
+#: variation selectors: they pass the category check but draw nothing, so a
+#: reported name could look like another. Refused in a reported service.
+#: Checked against Unicode 15's list; U+180F is 14.0, U+16FE4 is the Khitan
+#: small script filler (a mark that draws nothing, not in the list).
+DEFAULT_IGNORABLE_RANGES: tuple[tuple[int, int], ...] = (
+    (0x00AD, 0x00AD),
+    (0x034F, 0x034F),
+    (0x061C, 0x061C),
+    (0x115F, 0x1160),
+    (0x17B4, 0x17B5),
+    (0x180B, 0x180F),
+    (0x200B, 0x200F),
+    (0x202A, 0x202E),
+    (0x2060, 0x206F),
+    (0x3164, 0x3164),
+    (0xFE00, 0xFE0F),
+    (0xFEFF, 0xFEFF),
+    (0xFFA0, 0xFFA0),
+    (0xFFF0, 0xFFF8),
+    (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D17A),
+    (0xE0000, 0xE0FFF),
+    # Not default ignorable, but a filler that draws nothing either.
+    (0x16FE4, 0x16FE4),
+)
+
+
+def is_default_ignorable(ch: str) -> bool:
+    point = ord(ch)
+    return any(low <= point <= high for low, high in DEFAULT_IGNORABLE_RANGES)
+
 
 _SCAN_TARGET_REFUSALS = {
     "scan_target_userinfo": "must not contain a user name or password",
@@ -198,10 +232,12 @@ def normalize_reported_service(value: str) -> str | None:
 
     NFKC, whitespace runs folded to one space, trimmed. Then 1 to
     :data:`REPORTED_SERVICE_MAX_CHARS` characters, each a letter, mark or
-    digit of any script or one of :data:`REPORTED_SERVICE_PUNCTUATION`. So no
-    control or format character (bidirectional overrides, zero-width
-    characters), no markup and no quote reaches the row. Case is kept; the
-    suggestion compares without it.
+    digit of any script or one of :data:`REPORTED_SERVICE_PUNCTUATION`, and
+    not a default ignorable code point (:data:`DEFAULT_IGNORABLE_RANGES`). So
+    no control or format character (bidirectional overrides, zero-width
+    characters), no glyphless letter (Hangul fillers), no markup and no quote
+    reaches the row. Case is kept; the suggestion compares with
+    :func:`service_match_key`.
     """
     folded = _WHITESPACE_RUN.sub(" ", unicodedata.normalize("NFKC", value)).strip()
     if not folded or len(folded) > REPORTED_SERVICE_MAX_CHARS:
@@ -209,9 +245,21 @@ def normalize_reported_service(value: str) -> str | None:
     for ch in folded:
         if ch in REPORTED_SERVICE_PUNCTUATION:
             continue
-        if unicodedata.category(ch)[0] not in ("L", "M", "N"):
+        if unicodedata.category(ch)[0] not in ("L", "M", "N") or is_default_ignorable(ch):
             return None
     return folded
+
+
+def service_match_key(name: str) -> str:
+    """The form a reported service and a service name are compared in.
+
+    The same steps on both sides: NFKC, white space runs folded to one space,
+    trimmed, Unicode case folding, then NFKC again (case folding can leave a
+    sequence NFKC would change). So ``Ｐａｙ`` and ``pay`` compare equal, and
+    so do two service names that differ only that way.
+    """
+    folded = _WHITESPACE_RUN.sub(" ", unicodedata.normalize("NFKC", name)).strip()
+    return unicodedata.normalize("NFKC", folded.casefold())
 
 
 def normalize_reported_environment(value: str) -> str | None:
@@ -325,10 +373,13 @@ __all__ = [
     "REPORTED_SERVICE_PUNCTUATION",
     "RUN_KEY_MAX_CHARS",
     "UploadFields",
+    "DEFAULT_IGNORABLE_RANGES",
     "has_control_characters",
+    "is_default_ignorable",
     "known_fields",
     "normalize_reported_environment",
     "normalize_reported_service",
+    "service_match_key",
     "parse_executed_at",
     "validate_ci_run_url",
     "validate_upload_fields",

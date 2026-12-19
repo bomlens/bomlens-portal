@@ -160,13 +160,23 @@ project is listed when all of these hold:
 - you could link it: you may read it, it is in the owner group's organization
   and tree now, and it is not archived;
 - the newest upload of the project that reported a service names this
-  service, compared without case. A newer report naming another service
-  replaces an older one.
+  service. Both sides are compared after the same Unicode normalization
+  (NFKC) and case folding, so `ＰＡＹ` matches a service named `pay`. A newer
+  report naming another service replaces an older one;
+- no other service of the organization compares equal to this one while its
+  owner group's tree also holds the project. Such a report is ambiguous and is
+  suggested to neither service, including when the other service is one you
+  cannot see.
 
 Each item has `project_id`, `project_name`, `project_slug`, `group_id`,
 `reported_service`, `reported_environment` (from the same upload, or `null`)
-and `reported_at`, when the server received that upload. Newest report first,
-with `page` and `page_size` as above.
+and `reported_at`, when the server received that upload. It also names the
+source: `run_id`, the run that carried the report, `api_key_prefix`, the
+prefix of the key that uploaded it (`null` for a signed-in upload or a deleted
+key), and `uploaded_by_user_id`. The source is what the holder of that key
+sent, not something the server checked. A replay of a `run_key` keeps the
+first upload's values, so `run_id` is the first run. Newest report first, with
+`page` and `page_size` as above.
 
 The values are reported by whoever holds the upload key. The list links
 nothing: linking is the `POST /v1/services/{service_id}/projects` request, by a

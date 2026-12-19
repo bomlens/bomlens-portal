@@ -46,7 +46,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 import api.v1.security_checks as api_module
 from core.db import sync_session_scope
 from core.security import CurrentUser, create_access_token
-from models import AuditLog, Project, SecurityCheckRun, SecurityFinding, User
+from models import APIKey, AuditLog, Project, SecurityCheckRun, SecurityFinding, User
 from models.security_check_vocab import CHECK_TYPE_VALUES
 from models.service import Service, ServiceProject
 from services import finding_priority_store as store
@@ -61,6 +61,8 @@ from tests._helpers import (
 from tests._security_check_ingest import ingest_run, seed_upload
 from tests._security_check_upload import (
     SARIF,
+    BodyProbe,
+    build_body,
     issue_key,
     post_upload,
     upload_client,
@@ -655,6 +657,7 @@ async def test_only_projects_the_caller_could_link_whose_last_report_names_it(
         headers=_auth(world["users"][who]),
     )
     assert [i["project_id"] for i in paged.json()["items"]] == [ids["older_own"]]
+    assert paged.json()["total"] == 3
 
 
 async def test_listing_writes_nothing(
@@ -692,3 +695,208 @@ async def test_listing_writes_nothing(
     answer = await client.get(_url(world["service"]), headers=_auth(world["users"]["admin"]))
     assert answer.status_code == 200 and answer.json()["total"] == 3
     assert snapshot() == before
+
+
+# Review follow-ups (PR #855): decode failures, matching, source.
+
+
+@pytest.mark.parametrize("field", ["service", "environment"])
+async def test_a_value_that_is_not_utf8_is_left_out_and_listed(
+    uploads: dict[str, Any], monkeypatch: pytest.MonkeyPatch, field: str
+) -> None:
+    monkeypatch.setenv(SWITCH, "true")
+    other = "environment" if field == "service" else "service"
+    good = {"service": "payments", "environment": "production"}[other]
+    body = build_body([("check_type", "sast"), (field, b"pay\xffments"), (other, good)])  # type: ignore[list-item]
+    answer = await post_upload(
+        uploads["client"], uploads["project"], uploads["token"], BodyProbe(body)
+    )
+    assert answer.status_code == 202, answer.text
+    assert answer.json()["ignored_fields"] == [field]
+    run = _run(answer.json()["run_id"])
+    stored = {"service": run.reported_service, "environment": run.reported_environment}
+    assert stored[field] is None
+    assert stored[other] == good
+
+
+async def test_a_known_field_that_is_not_utf8_is_still_refused(
+    uploads: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(SWITCH, "true")
+    body = build_body([("check_type", "sast"), ("ref", b"main\xff")])  # type: ignore[list-item]
+    answer = await post_upload(
+        uploads["client"], uploads["project"], uploads["token"], BodyProbe(body)
+    )
+    assert answer.status_code == 422
+    assert answer.headers["content-type"].startswith(PROBLEM_JSON)
+
+
+async def _match_world(db_factory: async_sessionmaker[Any]) -> dict[str, Any]:
+    """A service named in full-width letters and projects whose CI reported
+    the name in other forms, with keyed and signed-in uploads."""
+    from services import service_catalog as catalog
+
+    root = CurrentUser(
+        id=uuid.uuid4(), email="root@example.com", role="super_admin", is_superuser=True
+    )
+    tag = uuid.uuid4().hex[:6]
+    async with db_factory() as session:
+        org = await make_organization(session)
+        owner = await make_team(session, organization=org)
+        child = await make_team(session, organization=org, parent=owner)
+        sibling = await make_team(session, organization=org)
+        other_org = await make_organization(session)
+        other_group = await make_team(session, organization=other_org)
+        admin = await make_user(session)
+        await make_membership(session, user=admin, team=owner, role="group_admin")
+        uploader = await make_user(session)
+        projects = {
+            "own": await make_project(session, team=owner),
+            "child": await make_project(session, team=child),
+        }
+
+        async def service(group: Any, name: str) -> uuid.UUID:
+            view = await catalog.create_service(
+                session,
+                root,
+                owner_group_id=group.id,
+                name=name,
+                owner_team=None,
+                exposure="internet",
+                environment="production",
+                data_classification="unknown",
+            )
+            return view.service.id
+
+        services = {"main": await service(owner, f"Ｐａｙ-{tag}")}
+        groups = {"owner": owner, "child": child, "sibling": sibling, "other": other_group}
+    key_id, _token = await issue_key(db_factory, issuer=uploader, project_id=projects["own"].id)
+    now = datetime.now(tz=UTC)
+    runs = {
+        # Stored already NFKC-normalized, as the upload stores it.
+        "own": seed_upload(
+            projects["own"].id,
+            SARIF,
+            write_file=False,
+            received_at=now - timedelta(minutes=2),
+            reported_service=f"PAY-{tag}",
+            api_key_id=key_id,
+            uploaded_by_user_id=uploader.id,
+        ),
+        "child": seed_upload(
+            projects["child"].id,
+            SARIF,
+            write_file=False,
+            received_at=now - timedelta(minutes=1),
+            reported_service=f"pay-{tag.upper()}",
+            uploaded_by_user_id=uploader.id,
+        ),
+    }
+    async with db_factory() as session:
+        prefix = (
+            await session.execute(select(APIKey.key_prefix).where(APIKey.id == key_id))
+        ).scalar_one()
+    return {
+        "tag": tag,
+        "admin": admin,
+        "uploader": uploader,
+        "projects": {k: str(p.id) for k, p in projects.items()},
+        "runs": {k: str(v) for k, v in runs.items()},
+        "services": services,
+        "groups": groups,
+        "prefix": prefix,
+        "db": db_factory,
+        "root": root,
+    }
+
+
+async def _add_service(world: dict[str, Any], group: str, name: str) -> uuid.UUID:
+    from services import service_catalog as catalog
+
+    async with world["db"]() as session:
+        view = await catalog.create_service(
+            session,
+            world["root"],
+            owner_group_id=world["groups"][group].id,
+            name=name,
+            owner_team=None,
+            exposure="internet",
+            environment="production",
+            data_classification="unknown",
+        )
+        return view.service.id
+
+
+async def _suggested(client: AsyncClient, world: dict[str, Any], service_id: Any) -> list[str]:
+    answer = await client.get(_url(service_id), headers=_auth(world["admin"]))
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert body["total"] == len(body["items"])
+    return [item["project_id"] for item in body["items"]]
+
+
+async def test_both_sides_compare_after_nfkc_and_case_folding(
+    client: AsyncClient, db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SERVICES_ENABLED", "true")
+    monkeypatch.setenv(SWITCH, "true")
+    world = await _match_world(db_factory)
+    ids = world["projects"]
+    assert await _suggested(client, world, world["services"]["main"]) == [ids["child"], ids["own"]]
+    # A service of the same name elsewhere changes nothing: the sibling's tree
+    # and the other organization hold neither project.
+    await _add_service(world, "sibling", f"pay-{world['tag']}")
+    await _add_service(world, "other", f"pay-{world['tag']}")
+    assert await _suggested(client, world, world["services"]["main"]) == [ids["child"], ids["own"]]
+
+
+@pytest.mark.parametrize("form", ["ｐａｙ-{tag}", "PAY-{TAG}", " pay-{tag} "])
+async def test_two_services_that_normalize_alike_get_neither_suggestion(
+    client: AsyncClient,
+    db_factory: async_sessionmaker[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    form: str,
+) -> None:
+    monkeypatch.setenv("SERVICES_ENABLED", "true")
+    monkeypatch.setenv(SWITCH, "true")
+    world = await _match_world(db_factory)
+    ids = world["projects"]
+    tag = world["tag"]
+    # In the child group, whose tree holds only the child project.
+    rival = await _add_service(world, "child", form.format(tag=tag, TAG=tag.upper()))
+    assert await _suggested(client, world, world["services"]["main"]) == [ids["own"]]
+    assert await _suggested(client, world, rival) == []
+    # A second service in the owner group itself: now the own project too.
+    await _add_service(world, "owner", f"pay-{tag}")
+    assert await _suggested(client, world, world["services"]["main"]) == []
+
+
+async def test_each_suggestion_names_its_unverified_source(
+    client: AsyncClient, db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SERVICES_ENABLED", "true")
+    monkeypatch.setenv(SWITCH, "true")
+    world = await _match_world(db_factory)
+    answer = await client.get(_url(world["services"]["main"]), headers=_auth(world["admin"]))
+    items = {item["project_id"]: item for item in answer.json()["items"]}
+    own = items[world["projects"]["own"]]
+    child = items[world["projects"]["child"]]
+    assert own["run_id"] == world["runs"]["own"]
+    assert own["api_key_prefix"] == world["prefix"]
+    assert own["api_key_prefix"].startswith("tos_")
+    assert own["uploaded_by_user_id"] == str(world["uploader"].id)
+    assert child["run_id"] == world["runs"]["child"]
+    assert child["api_key_prefix"] is None
+    assert child["uploaded_by_user_id"] == str(world["uploader"].id)
+
+
+async def test_the_source_fields_are_documented_as_unverified(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SERVICES_ENABLED", "true")
+    monkeypatch.setenv(SWITCH, "true")
+    document = (await client.get("/openapi.json")).json()
+    props = document["components"]["schemas"]["ServiceLinkSuggestionOut"]["properties"]
+    for name in ("api_key_prefix", "uploaded_by_user_id"):
+        assert "not verified" in props[name]["description"].lower()
+    assert "replay" in props["run_id"]["description"].lower()

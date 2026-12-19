@@ -23,8 +23,21 @@ A project is suggested for a service when all of these hold:
   never names a project the caller could not link;
 - the project is not linked to the service yet;
 - the newest upload of the project that reported a service names this
-  service, compared without case. An older report that a newer one
-  contradicts suggests nothing.
+  service, both compared in :func:`services.security_check_fields.service_match_key`
+  (NFKC and Unicode case folding on both sides). An older report that a
+  newer one contradicts suggests nothing;
+- no other service of the organization has the same match key while its
+  owner group's tree also holds the project. Two such services make the
+  report ambiguous, so it is suggested to neither. This looks at services
+  the caller may not see; an empty list is all it tells them.
+
+Each suggestion names its source, the run and the key prefix or user that
+uploaded it, so the Team Admin can judge it. Neither is verified: the run
+says what the holder of that key sent. A replay of the same ``run_key``
+keeps the first upload's values, so the run named is the first one.
+
+The match key is computed in Python, so the newest report of every candidate
+project (the service's tree, at most one row each) is read and paged here.
 """
 
 from __future__ import annotations
@@ -33,12 +46,15 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import exists, func, select
+from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.security import CurrentUser
-from models import Project, SecurityCheckRun
-from models.service import ServiceProject
+from models import APIKey, Project, SecurityCheckRun
+from models.auth import Group
+from models.service import Service, ServiceProject
+from services.group_service import subtree_scope_filter
+from services.security_check_fields import service_match_key
 from services.service_catalog import _assert_admin, _visible_service, linked_project_scope
 
 
@@ -51,6 +67,11 @@ class LinkSuggestion:
     reported_service: str
     reported_environment: str | None
     reported_at: datetime
+    run_id: uuid.UUID
+    #: Of the key that uploaded the run; None for a signed-in upload or a key
+    #: deleted since.
+    api_key_prefix: str | None
+    uploaded_by_user_id: uuid.UUID | None
 
 
 async def link_suggestions(
@@ -76,6 +97,9 @@ async def link_suggestions(
             run.reported_service,
             run.reported_environment,
             run.received_at,
+            run.id.label("run_id"),
+            run.api_key_id,
+            run.uploaded_by_user_id,
         )
         .where(
             run.project_id.in_(select(Project.id).where(scope)),
@@ -91,6 +115,8 @@ async def link_suggestions(
             ServiceProject.project_id == Project.id,
         )
     )
+    key = service_match_key(service.name)
+    ambiguous = await _ambiguous_groups(session, service, key)
     stmt = (
         select(
             Project.id,
@@ -100,35 +126,51 @@ async def link_suggestions(
             latest.c.reported_service,
             latest.c.reported_environment,
             latest.c.received_at,
+            latest.c.run_id,
+            APIKey.key_prefix,
+            latest.c.uploaded_by_user_id,
         )
         .join(latest, latest.c.project_id == Project.id)
-        .where(
-            scope,
-            func.lower(latest.c.reported_service) == func.lower(service.name),
-            ~linked,
+        .outerjoin(APIKey, APIKey.id == latest.c.api_key_id)
+        .where(scope, ~linked)
+        .order_by(latest.c.received_at.desc(), Project.id)
+    )
+    matches = [
+        LinkSuggestion(
+            project_id=r[0],
+            project_name=r[1],
+            project_slug=r[2],
+            group_id=r[3],
+            reported_service=r[4],
+            reported_environment=r[5],
+            reported_at=r[6],
+            run_id=r[7],
+            api_key_prefix=r[8],
+            uploaded_by_user_id=r[9],
+        )
+        for r in await session.execute(stmt)
+        if service_match_key(r[4]) == key and r[3] not in ambiguous
+    ]
+    return matches[offset : offset + limit], len(matches)
+
+
+async def _ambiguous_groups(session: AsyncSession, service: Service, key: str) -> set[uuid.UUID]:
+    """Groups whose projects another service of the organization could claim
+    under the same match key: the trees of those services' owner groups."""
+    others = await session.execute(
+        select(Service.owner_group_id, Service.name).where(
+            Service.organization_id == service.organization_id, Service.id != service.id
         )
     )
-    total = int(
-        (await session.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one()
-    )
+    owners = [owner for owner, name in others if service_match_key(name) == key]
+    if not owners:
+        return set()
     rows = await session.execute(
-        stmt.order_by(latest.c.received_at.desc(), Project.id).limit(limit).offset(offset)
+        select(Group.id).where(
+            subtree_scope_filter(owners), Group.organization_id == service.organization_id
+        )
     )
-    return (
-        [
-            LinkSuggestion(
-                project_id=r[0],
-                project_name=r[1],
-                project_slug=r[2],
-                group_id=r[3],
-                reported_service=r[4],
-                reported_environment=r[5],
-                reported_at=r[6],
-            )
-            for r in rows
-        ],
-        total,
-    )
+    return set(rows.scalars())
 
 
 __all__ = ["LinkSuggestion", "link_suggestions"]

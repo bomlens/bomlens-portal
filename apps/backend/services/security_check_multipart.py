@@ -49,6 +49,7 @@ from services.security_check_errors import (
 )
 from services.security_check_fields import (
     FILE_PART_NAME,
+    REPORTED_FIELDS,
     UploadFields,
     has_control_characters,
     known_fields,
@@ -433,6 +434,11 @@ class SarifUploadParser:
         try:
             self._values[name] = bytes(self._field_buffer).decode("utf-8")
         except UnicodeDecodeError as exc:
+            if name in REPORTED_FIELDS:
+                # A reported value decides nothing (D3-8): an undecodable one
+                # is left out like any other value outside its rules.
+                self._ignored.append(name)
+                return
             raise UploadInvalidField(f"{name} is not valid UTF-8", field=name) from exc
 
     def _on_end(self) -> None:
