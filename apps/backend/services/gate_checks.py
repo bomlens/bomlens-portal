@@ -34,8 +34,10 @@ upload of a target replaces an older one for the same commit; the protected
 verdict key must decide that before an upload gate enforces (4-11). A
 target with runs but none usable and none in flight makes the gate
 ``no_run`` (``runs_failed``) even when another target passed; a violation
-still wins. A truncated run whose own counts show blocking severities the
-stored rows do not is ``no_run`` (``evidence_truncated``), never a pass.
+still wins. A truncated run that counted more results at or above the
+block severity than it stored (rows a person closed or an exception
+released still count as stored) is ``no_run`` (``evidence_truncated``),
+never a pass; one that stored all of them is judged on them.
 
 Counting is per occurrence of the counted runs: the severity recorded on the
 occurrence for that run (a later run of another commit may have changed the
@@ -368,16 +370,28 @@ async def _resolve_sca_scan(
 
 
 async def _sca_counts(
-    session: AsyncSession, scan_id: uuid.UUID, *, relax_unreachable_criticals: bool
+    session: AsyncSession,
+    scan_id: uuid.UUID,
+    *,
+    relax_unreachable_criticals: bool,
+    current_scan: bool,
 ) -> tuple[SeverityCounts, SeverityCounts]:
     """Open findings of the scan by the gate's verdict, by severity: those no
-    exception releases, and those one does. One statement."""
+    exception releases, and those one does. One statement.
+
+    The exception is the one recorded on the finding's identity. A
+    ``path_pattern`` exception was matched on the identity's latest
+    location, which comes from the current scan; the scan's own rows keep no
+    path. So for an older scan the caller names, path exceptions release
+    nothing (finding and rule exceptions still do)."""
     verdict = gate_verdict_view()
     vuln = VulnerabilityModel
     finding = VulnerabilityFinding
     identity = aliased(SecurityFinding, name="sca_identity")
     severity = cast(vuln.severity, String)
-    excepted = case((gate_exception_in_force(identity), True), else_=False)
+    excepted = case(
+        (gate_exception_in_force(identity, path_patterns=current_scan), True), else_=False
+    )
     stmt = (
         select(severity, excepted, func.count())
         .select_from(finding)
@@ -424,10 +438,12 @@ async def _sca_check(
         )
     assert resolved.scan_id is not None
     gate = await evaluate_gate(session, project_id, scan_id=resolved.scan_id)
+    current = await latest_succeeded_scan_id(session, project_id)
     counts, excepted = await _sca_counts(
         session,
         resolved.scan_id,
         relax_unreachable_criticals=gate.reachable_relaxation_applied,
+        current_scan=resolved.scan_id == current,
     )
     blocking = counts.at_or_above(policy.block_severity)
     blockers = sca_blockers(gate)
@@ -643,6 +659,35 @@ async def _upload_counts(
     return {t: _split(rows) for t, rows in grouped.items()}
 
 
+async def _stored_counts(
+    session: AsyncSession, project_id: uuid.UUID, run_ids: Sequence[uuid.UUID]
+) -> dict[uuid.UUID, SeverityCounts]:
+    """What each run stored, by severity, before anything is taken out: the
+    SARIF results its kept occurrence rows stand for (``occurrence_count``:
+    results merged into one fingerprint), tool-suppressed rows aside. The
+    basis of the run's own severity counts, so a truncated run is missing
+    evidence only where it counted more than it stored. One statement."""
+    if not run_ids:
+        return {}
+    occurrence = SecurityCheckResult
+    severity = cast(occurrence.severity, String)
+    rows = (
+        await session.execute(
+            select(occurrence.run_id, severity, func.sum(occurrence.occurrence_count))
+            .where(
+                occurrence.project_id == project_id,
+                occurrence.run_id.in_(list(run_ids)),
+                occurrence.tool_suppressed.is_(False),
+            )
+            .group_by(occurrence.run_id, severity)
+        )
+    ).all()
+    by_run: dict[uuid.UUID, dict[str, int]] = {}
+    for run_id, sev, count in rows:
+        by_run.setdefault(run_id, {})[sev] = int(count)
+    return {run_id: SeverityCounts.of(counts) for run_id, counts in by_run.items()}
+
+
 async def _not_applicable(session: AsyncSession, project_id: uuid.UUID) -> frozenset[str]:
     S = ProjectSecurityCheckSetting
     rows = await session.execute(
@@ -664,6 +709,8 @@ async def _upload_checks(
     run_ids = [r.id for t in judged for r in evidence[t].counted]
     candidates = await gate_exception_candidates(session, project_id, judged) if run_ids else ()
     counts = await _upload_counts(session, project_id, run_ids, candidates)
+    truncated_ids = [r.id for t in judged for r in evidence[t].counted if r.truncated]
+    stored = await _stored_counts(session, project_id, truncated_ids)
 
     results: list[CheckResult] = []
     for check_type in UPLOAD_CHECK_TYPES:
@@ -686,7 +733,9 @@ async def _upload_checks(
             found=found,
             commit_known=commit_sha is not None,
             truncated_blocks=any(
-                r.severity_counts.at_or_above(policy.block_severity) > 0 for r in truncated
+                r.severity_counts.at_or_above(policy.block_severity)
+                > stored.get(r.id, SeverityCounts()).at_or_above(policy.block_severity)
+                for r in truncated
             ),
         )
         results.append(
@@ -710,9 +759,9 @@ def _upload_state(
 ) -> tuple[CheckState, str | None]:
     """An upload gate's state, in this order: a violation found wins; then a
     target that failed (another target's success does not hide it); then a
-    truncated run whose own counts show blocking severities the stored rows
-    no longer carry; then a run still being processed; then a pass when
-    something was counted. Otherwise no run."""
+    truncated run that counted more blocking results than it stored; then a
+    run still being processed; then a pass when something was counted.
+    Otherwise no run."""
     if blocking > 0:
         return "violation", None
     if found.failed_target:

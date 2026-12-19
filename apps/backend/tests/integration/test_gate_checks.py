@@ -818,23 +818,29 @@ async def test_a_document_without_results_is_no_evidence(world, db_factory) -> N
     assert (sast.state, sast.reason, sast.run_ids) == ("no_run", "runs_failed", ())
 
 
-async def test_a_truncated_run_hiding_blocking_rows_is_not_a_pass(
-    world, db_factory, monkeypatch
-) -> None:
-    """Both reviews, Low 5: the stored rows no longer show what the run's own
-    counts do, so the gate cannot say pass."""
+def _truncated_grype(world: World, monkeypatch: Any, cap: int) -> uuid.UUID:
+    """A real ingest of the recorded Grype document under a lowered storage
+    cap: the most severe ``cap`` results are stored, the run counts all."""
     from integrations.sarif.normalizer import NormalizerLimits
     from services import security_check_ingest_service as ingest_service
 
     monkeypatch.setattr(
-        ingest_service, "_limits", lambda: NormalizerLimits(max_stored_results_per_run=4)
+        ingest_service, "_limits", lambda: NormalizerLimits(max_stored_results_per_run=cap)
     )
     run_id = upload(world, _grype(), check_type="container")
     run = get_run(run_id)
-    assert run.truncated and run.critical_count == 4 and run.results_stored == 4
-    stored = {r.finding_id for r in results_of(run_id)}
-    for finding_id in stored:
+    assert run.truncated and run.critical_count == 4 and run.results_stored == cap
+    for finding_id in {r.finding_id for r in results_of(run_id)}:
         world.set_finding(finding_id, verdict_status="false_positive")
+    return run_id
+
+
+async def test_a_truncated_run_hiding_blocking_rows_is_not_a_pass(
+    world, db_factory, monkeypatch
+) -> None:
+    """Both reviews, Low 5: the run counted four criticals and stored two,
+    so whatever a person did with the two, the gate cannot say pass."""
+    _truncated_grype(world, monkeypatch, cap=2)
     container = (await checks(db_factory, world.project.id, commit_sha=SHA)).check("container")
     assert container.evidence_truncated and container.blocking_count == 0
     assert (container.state, container.reason, container.verdict) == (
@@ -842,6 +848,22 @@ async def test_a_truncated_run_hiding_blocking_rows_is_not_a_pass(
         "evidence_truncated",
         "fail",
     )
+
+
+async def test_a_truncated_run_that_stored_every_blocking_row_is_judged_on_them(
+    world, db_factory, monkeypatch
+) -> None:
+    """Verification A: truncation cut only lower severities. The four stored
+    criticals are all marked false positive, so the gate passes, and keeps
+    passing (it is not ``evidence_truncated`` forever)."""
+    _truncated_grype(world, monkeypatch, cap=4)
+    container = (await checks(db_factory, world.project.id, commit_sha=SHA)).check("container")
+    assert container.evidence_truncated and container.blocking_count == 0
+    assert (container.state, container.reason, container.verdict) == ("pass", None, "pass")
+    # At block severity high the cut highs are missing evidence again.
+    policy(world, "container", block_severity="high")
+    high = (await checks(db_factory, world.project.id, commit_sha=SHA)).check("container")
+    assert (high.state, high.reason) == ("no_run", "evidence_truncated")
 
 
 async def test_an_sca_exception_expiring_today_releases_and_revoked_does_not(
@@ -940,3 +962,24 @@ async def test_a_finding_in_two_targets_counts_once_at_its_most_severe(world, db
     assert len(container.run_ids) == 2
     assert (container.counts.total, container.counts.critical) == (110, 4)
     assert container.state == "violation"
+
+
+async def test_an_sca_path_exception_releases_only_the_current_scan(world, db_factory) -> None:
+    """Verification B: the scan's rows keep no path, and the exception was
+    matched on the identity's latest location. An older scan named by id is
+    not released by it."""
+    old, identities = _sca_world(world)
+    rows = world.rows(old)
+    critical = next(k for k in keys_of(rows, MINIMIST) if k[0] == world.cve("CVE-2021-44906"))
+    path = exception(world, days=10, check_type="sca", scope_kind="path_pattern", path_pattern="**")
+    record_exception(world, identities[critical], path)
+    # The portal observed it and its SLA started, so it is not a pull request
+    # only row (those a path exception never releases).
+    world.set_finding(identities[critical], sla_started_at=datetime.now(tz=UTC))
+    current = (await checks(db_factory, world.project.id, scan_id=old)).check("sca")
+    assert (current.state, current.excepted_counts.critical) == ("pass", 1)
+
+    newer = world.scan(ref="main", created_at=datetime.now(tz=UTC) + timedelta(hours=1))
+    named = (await checks(db_factory, world.project.id, scan_id=old)).check("sca")
+    assert named.scan_id == old != newer
+    assert (named.state, named.excepted_count, named.counts.critical) == ("violation", 0, 1)

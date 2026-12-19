@@ -501,7 +501,9 @@ def _excepted_now() -> ColumnElement[bool]:
     )
 
 
-def gate_exception_in_force(finding: Any = F, *, today: date | None = None) -> ColumnElement[bool]:
+def gate_exception_in_force(
+    finding: Any = F, *, today: date | None = None, path_patterns: bool = True
+) -> ColumnElement[bool]:
     """The finding's recorded exception releases it from a gate check today
     (unit 4-08, ``services.gate_checks``). The one way the gate path reads an
     exception.
@@ -519,7 +521,11 @@ def gate_exception_in_force(finding: Any = F, *, today: date | None = None) -> C
       exception still releases it (D4-14).
 
     Past its last day an exception releases nothing, whether or not the
-    expiry sweep has cleared the column yet. ``finding`` is
+    expiry sweep has cleared the column yet. With ``path_patterns`` false a
+    ``path_pattern`` exception releases nothing: the caller judges rows
+    whose path is not the one the exception was matched on (an SCA scan
+    other than the current one; its rows keep no path of their own).
+    ``finding`` is
     :class:`SecurityFinding` or an alias of it in the caller's statement;
     ``today`` defaults to the UTC date, as for :func:`_excepted_now`.
     """
@@ -532,6 +538,7 @@ def gate_exception_in_force(finding: Any = F, *, today: date | None = None) -> C
             FindingException.status == EXCEPTION_ACTIVE_STATUS,
             FindingException.expires_on >= day,
             or_(~pr_only, FindingException.scope_kind != "path_pattern"),
+            *(() if path_patterns else (FindingException.scope_kind != "path_pattern",)),
         )
         .correlate(finding)
     )
