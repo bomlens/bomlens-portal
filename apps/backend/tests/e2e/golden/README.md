@@ -83,17 +83,31 @@ wrapper, `--results-out` for the harness) with one of four outcomes:
   not drive the scan. Such a case compared nothing, even if it equals its
   baseline.
 
-The `golden-summary` job reads every shard's records against the committed
-baselines (`golden_summary.py`) and writes one table to the job summary and
-the `golden-summary` artifact. It reads as clean only when every expected
-case ran and was `same`, and fails the run otherwise.
+The `golden-summary` job reads every shard's records (`golden_summary.py`)
+and writes one table to the job summary and the `golden-summary` artifact.
+The expected cases are the fixture folders and, for the BomLens engine, the
+images of `container_images.json`; a case with no committed baseline is
+`missing` with that reason. The records are uploaded after the Trivy
+database check, and a gate job that did not succeed (a scan shard, or that
+check) makes the run not clean whatever its records say. The table reads as
+clean only when every job succeeded and every expected case ran and was
+`same`; otherwise the job fails, and on a scheduled run the nightly alert
+opens its issue.
 
-On a dispatch for a branch that has an open PR, `golden-pr-comment` posts the
-table as one comment on that PR and edits it on later runs. It is the only
-job with a write permission (`pull-requests: write`), checks out nothing and
-runs no engine. It posts only when the artifact names this run id and commit
-and the PR head is still that commit; a result for an older head, or older
-than the run already posted, is dropped.
+A baseline update (`update_baselines=true`) writes a shard's baselines only
+when every case produced a capture of a succeeded, not degraded scan; any
+other case fails the shard and nothing is uploaded.
+
+On a dispatch for a branch with an open PR, `golden-comment.yml` posts the
+table as one comment on that PR and edits it on later runs. It runs on
+`workflow_run` from the default branch, with the default branch's
+`golden_comment.py`: the scanned branch's run is read as data (its jobs from
+the API, its records, the scanned commit's golden folder) and every value is
+validated and escaped. It posts only for a gate run of a branch of this
+repository, when that branch's single open PR still has the scanned commit as
+its head, and never over a newer run or attempt. It cannot run before it is on
+the default branch; try it on downloaded artifacts with
+`golden_comment.py --dry-run`.
 
 ## Shadow run (in-process vs BomLens engine)
 Dispatch `golden-nightly` with `shadow=true` (`gh workflow run golden-nightly.yml

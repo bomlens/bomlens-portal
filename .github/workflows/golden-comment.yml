@@ -1,0 +1,148 @@
+name: golden-comment
+
+# Posts a dispatched golden-nightly run's outcome table as one comment on the
+# open PR of the branch it scanned, edited in place by later runs.
+#
+# workflow_run runs this file and its code from the default branch only, so
+# the job that holds a pull-requests write token never runs a definition or
+# code from the scanned branch. What the branch's run produced is read as
+# data: its jobs from the API, its outcome records (golden-results-*), and
+# the golden folder of the scanned commit (which cases are expected). The
+# default branch's golden_comment.py validates the records and renders the
+# Markdown, escaping every value. A same-repo writer can still make their
+# own run report what they like; the comment is a summary, not a check.
+#
+# It posts only for a gate run dispatched from a branch of this repository,
+# when exactly one open PR has that branch as its head and that PR's head is
+# the scanned commit; an older result than the one posted (by run id, then
+# attempt) is dropped.
+#
+# A workflow_run workflow cannot be tried before it is on the default branch.
+# golden_comment.py has unit tests (tests/unit/test_golden_outcomes.py) and a
+# --dry-run mode for a run's artifacts downloaded by hand.
+
+on:
+  workflow_run:
+    workflows: [golden-nightly]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  comment:
+    name: golden-comment
+    if: >-
+      ${{ github.event.workflow_run.event == 'workflow_dispatch'
+      && github.event.workflow_run.path == '.github/workflows/golden-nightly.yml'
+      && github.event.workflow_run.head_repository.full_name == github.repository
+      && github.event.workflow_run.head_branch != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    concurrency:
+      group: golden-comment-${{ github.event.workflow_run.head_branch }}
+      cancel-in-progress: false
+    env:
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+      TITLE: ${{ github.event.workflow_run.display_title }}
+      RUN_URL: ${{ github.event.workflow_run.html_url }}
+      REPO: ${{ github.repository }}
+    steps:
+      # The code: the default branch's.
+      - uses: actions/checkout@v4
+        with:
+          path: trusted
+          persist-credentials: false
+          sparse-checkout: apps/backend/tests/e2e/golden
+
+      # The data: the scanned commit's golden folder, read, never run.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          path: scanned
+          persist-credentials: false
+          sparse-checkout: apps/backend/tests/e2e/golden
+
+      - name: The run's jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" \
+            | jq -s '.' > "$RUNNER_TEMP/jobs.json"
+
+      # No records at all (every shard died early) is not an error: the
+      # comment then lists every case as missing.
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          pattern: golden-results-*
+          path: ${{ runner.temp }}/golden-results
+          merge-multiple: true
+
+      - name: Build the comment
+        id: build
+        run: |
+          set +e -uo pipefail
+          python3 trusted/apps/backend/tests/e2e/golden/golden_comment.py \
+            --title "$TITLE" --root scanned/apps/backend/tests/e2e/golden \
+            --results "$RUNNER_TEMP/golden-results" --jobs-json "$RUNNER_TEMP/jobs.json" \
+            --run-id "$RUN_ID" --attempt "$ATTEMPT" --head-sha "$HEAD_SHA" \
+            --run-url "$RUN_URL" --out "$RUNNER_TEMP/golden-comment.md"
+          status=$?
+          case "$status" in
+            0) echo "post=true" >> "$GITHUB_OUTPUT"; cat "$RUNNER_TEMP/golden-comment.md" >> "$GITHUB_STEP_SUMMARY" ;;
+            3) echo "post=false" >> "$GITHUB_OUTPUT" ;;
+            *) exit "$status" ;;
+          esac
+
+      - name: Post or update the PR comment
+        if: steps.build.outputs.post == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          prs="$(gh api -X GET "repos/$REPO/pulls" -f state=open -f head="$OWNER:$BRANCH" \
+            --jq '[.[] | {number: .number, sha: .head.sha}]')"
+          if [ "$(jq 'length' <<<"$prs")" != "1" ]; then
+            echo "::notice::no single open PR has $BRANCH as its head; nothing to post"
+            exit 0
+          fi
+          number="$(jq -r '.[0].number' <<<"$prs")"
+          pr_sha="$(jq -r '.[0].sha' <<<"$prs")"
+          if [ "$pr_sha" != "$HEAD_SHA" ]; then
+            echo "::notice::PR #$number moved to $pr_sha after this run scanned $HEAD_SHA; dropping the stale result"
+            exit 0
+          fi
+
+          marker='<!-- golden-nightly-summary -->'
+          existing="$(gh api --paginate "repos/$REPO/issues/$number/comments" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | {id: .id, body: .body}" \
+            | jq -s '.[0] // empty')"
+          if [ -n "$existing" ]; then
+            line="$(jq -r '.body' <<<"$existing" | sed -n '2p')"
+            posted_run="$(sed -n 's/^<!-- run_id=\([0-9]*\) .*/\1/p' <<<"$line")"
+            posted_attempt="$(sed -n 's/.* attempt=\([0-9]*\) .*/\1/p' <<<"$line")"
+            posted_attempt="${posted_attempt:-1}"
+            if [ -n "$posted_run" ] && { [ "$posted_run" -gt "$RUN_ID" ] \
+                 || { [ "$posted_run" -eq "$RUN_ID" ] && [ "$posted_attempt" -gt "$ATTEMPT" ]; }; }; then
+              echo "::notice::run $posted_run (attempt $posted_attempt) already posted a newer result; dropping this one"
+              exit 0
+            fi
+          fi
+          body="$RUNNER_TEMP/golden-comment.md"
+          if [ -n "$existing" ]; then
+            id="$(jq -r '.id' <<<"$existing")"
+            gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@"$body" --jq '.html_url'
+          else
+            gh api -X POST "repos/$REPO/issues/$number/comments" -F body=@"$body" --jq '.html_url'
+          fi

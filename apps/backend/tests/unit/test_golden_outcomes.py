@@ -3,10 +3,11 @@
 """Gate outcomes and the run summary of golden-nightly.
 
 Each gate case is one of same, different, missing, degraded. The summary
-reads the records against the committed baselines, so a case that never ran
-cannot drop out of the count, and the verdict reads as clean only when every
-expected case was the same. A separate job posts the summary on the PR; its
-trust checks are wired in the workflow and asserted here.
+reads the records against the fixture folders and images, so a case that
+never ran cannot drop out of the count, and the verdict reads as clean only
+when every gate job succeeded and every expected case was the same. The PR
+comment is built and posted by golden-comment.yml from the default branch;
+its renderer and trust checks are asserted here.
 """
 
 from __future__ import annotations
@@ -23,8 +24,12 @@ GOLDEN = REPO / "apps/backend/tests/e2e/golden"
 WORKFLOW = REPO / ".github/workflows/golden-nightly.yml"
 
 sys.path.insert(0, str(GOLDEN))
+import golden_comment as gc  # noqa: E402
 import golden_summary as gs  # noqa: E402
 import run_golden as rg  # noqa: E402
+
+COMMENT_WORKFLOW = REPO / ".github/workflows/golden-comment.yml"
+NEEDS_OK = json.dumps({"golden": {"result": "success"}, "golden-containers": {"result": "skipped"}})
 
 RUN_ID = "4242"
 SHA = "a" * 40
@@ -147,6 +152,22 @@ class TestImageGate:
                                   update=True, results=None) == 0
         assert json.loads((base / "a.json").read_text()) == capture
 
+    @pytest.mark.parametrize("bad", [
+        RuntimeError("trigger failed 422"),
+        {"scan_status": "failed"},
+        {"stage_outcomes": {"vulnerability_scan": "unavailable"}},
+    ])
+    def test_an_update_with_a_failed_case_writes_nothing_and_fails(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, bad: object
+    ) -> None:
+        good = dict(_baseline(), engine="bomlens")
+        capture = bad if isinstance(bad, Exception) else dict(good, **bad)
+        self._stub(monkeypatch, {"a": good, "b": capture})
+        base = tmp_path / "containers"
+        images = [{"name": n, "ref": "r"} for n in ("a", "b")]
+        assert rg.image_gate_main("http://api", images, base, update=True, results=None) == 1
+        assert not base.exists()
+
     def test_main_routes_images_to_the_gate_for_bomlens_only(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
@@ -223,13 +244,78 @@ class TestSummary:
         assert rows["go"]["outcome"] == "degraded"
         assert rows["stray"]["outcome"] == "degraded"
 
-    def test_expected_cases_come_from_the_baselines(self) -> None:
+    def test_expected_cases_are_the_fixtures_and_images_not_the_baselines(self) -> None:
         bomlens = gs.expected_cases("bomlens")
         inprocess = gs.expected_cases("inprocess")
         images = {i["name"] for i in rg.load_images()}
+        fixtures = {p.name for p in (GOLDEN / "fixtures").iterdir() if p.is_dir()}
         assert {n for n, k in bomlens.items() if k == "container"} == images
-        assert set(inprocess) == {p.stem for p in rg.baseline_dir("inprocess").glob("*.json")}
-        assert not set(inprocess) & images
+        assert set(inprocess) == fixtures
+        assert set(bomlens) == fixtures | images
+        # Every expected case has its baseline today.
+        assert gs.missing_baselines("bomlens", bomlens) == set()
+        assert gs.missing_baselines("inprocess", inprocess) == set()
+
+    def test_a_fixture_without_a_baseline_is_missing_whatever_its_record(
+        self, tmp_path: Path
+    ) -> None:
+        root = tmp_path / "golden"
+        for name in ("node", "go"):
+            (root / "fixtures" / name).mkdir(parents=True)
+        (root / "baselines").mkdir()
+        (root / "baselines" / "node.json").write_text("{}")
+        (root / "fixtures" / "README.md").write_text("x")
+        (root / "fixtures" / "linked").symlink_to(root / "fixtures" / "node")
+        expected = gs.expected_cases("inprocess", root)
+        assert expected == {"node": "source", "go": "source"}
+        results = tmp_path / "r"
+        for name in expected:
+            _write(results, name, {"outcome": "same", "detail": "", "drift": []})
+        rows, problems = gs.build(results, "inprocess", root,
+                                  [{"name": "golden", "conclusion": "success"}])
+        go = next(r for r in rows if r["name"] == "go")
+        assert (go["outcome"], go["detail"]) == ("missing", "no baseline committed for this engine")
+        assert not gs.is_clean(rows, problems)
+
+    @pytest.mark.parametrize("raw", [
+        {"outcome": "same", "detail": "", "drift": ["licenses"]},
+        {"outcome": "same", "detail": "fine"},
+        {"outcome": "different", "drift": ["<b>"]},
+        {"outcome": "different", "drift": "licenses"},
+        {"outcome": "different", "detail": "x" * 5000},
+        {"outcome": "same", "kind": "image"},
+        ["same"],
+    ])
+    def test_a_record_outside_the_schema_is_degraded(self, raw: object) -> None:
+        record = gs.validate_record(raw)
+        assert record["outcome"] == "degraded"
+        assert record["detail"].startswith("invalid record")
+
+    def test_a_failed_gate_job_is_never_clean(self, tmp_path: Path) -> None:
+        for name in self.EXPECTED:
+            _write(tmp_path, name, {"outcome": "same", "detail": "", "drift": []})
+        rows = gs.summarise(self.EXPECTED, gs.read_results(tmp_path))
+        ok = [{"name": "golden (node)", "conclusion": "success"},
+              {"name": "golden (containers)", "conclusion": "success"},
+              {"name": "golden-summary", "conclusion": "failure"}]
+        assert gs.job_problems(ok, "bomlens") == []
+        assert gs.is_clean(rows, [])
+        for jobs, engine, problem in (
+            ([dict(ok[0], conclusion="failure"), ok[1]], "bomlens", "golden (node): failure"),
+            ([ok[0], dict(ok[1], conclusion="cancelled")], "bomlens",
+             "golden (containers): cancelled"),
+            ([ok[0]], "bomlens", "golden (containers): did not run"),
+            ([ok[0]], "inprocess", None),
+            ([], "inprocess", "no golden scan job ran"),
+            (gs.jobs_from_needs({"golden": {"result": "failure"},
+                                 "golden-containers": {"result": "success"}}),
+             "bomlens", "golden: failure"),
+        ):
+            problems = gs.job_problems(jobs, engine)
+            assert problems == ([problem] if problem else []), (jobs, engine)
+            if problem:
+                assert not gs.is_clean(rows, problems)
+                assert gs.verdict(rows, problems).startswith("Not a clean comparison")
 
     def test_main_writes_both_files_and_fails_unless_clean(self, tmp_path: Path) -> None:
         results = tmp_path / "r"
@@ -237,7 +323,8 @@ class TestSummary:
             _write(results, name, {"outcome": "same", "detail": "", "drift": []})
         md, js = tmp_path / "s.md", tmp_path / "s.json"
         argv = ["--results", str(results), "--engine", "inprocess", "--run-id", RUN_ID,
-                "--head-sha", SHA, "--out-md", str(md), "--out-json", str(js)]
+                "--head-sha", SHA, "--needs-json", NEEDS_OK,
+                "--out-md", str(md), "--out-json", str(js)]
         assert gs.main(argv) == 0
         meta = json.loads(js.read_text())
         assert (meta["run_id"], meta["head_sha"], meta["clean"]) == (RUN_ID, SHA, True)
@@ -247,13 +334,17 @@ class TestSummary:
         assert gs.main(argv) == 1
         assert json.loads(js.read_text())["counts"]["missing"] == 1
         assert "matched" not in md.read_text().split("\n")[4]
+        _write(results, name, {"outcome": "same", "detail": "", "drift": []})
+        failed = json.dumps({"golden": {"result": "failure"}})
+        assert gs.main([*argv[:9], failed, *argv[10:]]) == 1
+        assert json.loads(js.read_text())["jobs"] == ["golden: failure"]
 
     @pytest.mark.parametrize("flag,value", [("--run-id", "12a"), ("--head-sha", "abc")])
     def test_main_refuses_malformed_run_identity(
         self, tmp_path: Path, flag: str, value: str
     ) -> None:
         argv = {"--results": str(tmp_path), "--engine": "bomlens", "--run-id": RUN_ID,
-                "--head-sha": SHA, "--out-md": str(tmp_path / "m"),
+                "--head-sha": SHA, "--needs-json": NEEDS_OK, "--out-md": str(tmp_path / "m"),
                 "--out-json": str(tmp_path / "j")}
         argv[flag] = value
         with pytest.raises(SystemExit):
@@ -263,6 +354,10 @@ class TestSummary:
         assert gs._cell("a|b\n`c`") == "a\\|b 'c'"
         # No HTML, no mention of a user or team from a record's text.
         assert gs._cell("<img src=x> @org/team") == "&lt;img src=x&gt; &#64;org/team"
+        # No link, image, emphasis or autolink either.
+        cell = gs._cell("![x](https://evil.example) **bold** _i_ www.evil.example")
+        for raw in ("](", "**", "https:", "www.", " _i_ "):
+            assert raw not in cell, raw
 
     def test_an_unexpected_record_cannot_inject_rows(self, tmp_path: Path) -> None:
         _write(tmp_path, "stray", {"outcome": "same", "detail": "", "drift": []},
@@ -298,49 +393,153 @@ class TestWorkflow:
         # The script's exit status reaches the step after the summary is written.
         assert build["run"].rstrip().endswith('exit "$status"')
 
-    def test_only_the_comment_job_can_write_and_it_runs_nothing_from_the_branch(self) -> None:
+    def test_the_scan_workflow_writes_nothing_but_the_alert(self) -> None:
         workflow = yaml.safe_load(WORKFLOW.read_text())
         assert workflow["permissions"] == {"contents": "read", "packages": "read"}
         writers = {
             name for name, job in workflow["jobs"].items()
             if any(v == "write" for v in (job.get("permissions") or {}).values())
         }
-        assert writers == {"golden-pr-comment", "nightly-alert"}
-        job = workflow["jobs"]["golden-pr-comment"]
-        assert job["permissions"] == {"pull-requests": "write"}
-        # The artifact is read by the id golden-summary's upload returned.
-        download = next(s for s in job["steps"] if "download-artifact" in s.get("uses", ""))
-        assert download["with"]["artifact-ids"] == (
-            "${{ needs.golden-summary.outputs.artifact_id }}"
-        )
-        assert "name" not in download["with"]
-        summary = workflow["jobs"]["golden-summary"]
-        assert summary["outputs"]["artifact_id"] == "${{ steps.upload.outputs.artifact-id }}"
+        assert writers == {"nightly-alert"}
         for name in ("golden", "golden-containers"):
             checkout = next(s for s in workflow["jobs"][name]["steps"]
                             if s.get("uses", "").startswith("actions/checkout"))
             assert checkout["with"]["persist-credentials"] is False, name
-        assert job["needs"] == "golden-summary"
-        assert "github.event_name == 'workflow_dispatch'" in job["if"]
-        uses = [s.get("uses", "") for s in job["steps"]]
-        assert not any(u.startswith(("actions/checkout", "./")) for u in uses), uses
-        assert not any("setup-python" in u for u in uses)
-        run = next(s["run"] for s in job["steps"] if "run" in s)
-        assert "python" not in run and "docker" not in run
+            steps = [s.get("name") for s in workflow["jobs"][name]["steps"]]
+            # The records leave the job after the database check, whose
+            # failure fails the job.
+            assert steps.index("Trivy database the scans read") < steps.index(
+                "Upload gate outcomes"), name
+        summary = workflow["jobs"]["golden-summary"]
+        build = next(s for s in summary["steps"] if s.get("name") == "Build the outcome table")
+        assert build["env"]["NEEDS"] == "${{ toJSON(needs) }}"
+        assert '--needs-json "$NEEDS"' in build["run"]
+        assert build["run"].lstrip().startswith("set +e")
 
-    def test_the_comment_checks_run_identity_and_the_pr_head(self) -> None:
-        job = _jobs()["golden-pr-comment"]
-        step = next(s for s in job["steps"] if "run" in s)
-        env, run = step["env"], step["run"]
-        assert env["RUN_ID"] == "${{ github.run_id }}"
-        assert env["HEAD_SHA"] == "${{ github.sha }}"
-        assert env["BRANCH"] == "${{ github.ref_name }}"
-        # Context values reach the script through env only.
-        assert "${{" not in run
-        assert 'if [ "$art_run" != "$RUN_ID" ] || [ "$art_sha" != "$HEAD_SHA" ]; then' in run
-        assert 'if [ "$pr_sha" != "$HEAD_SHA" ]; then' in run
-        # One comment, edited in place, and never by an older run.
-        assert "-X PATCH" in run and "<!-- golden-nightly-summary -->" in run
-        assert '[ "$posted_run" -gt "$RUN_ID" ]' in run
-        assert "-F body=@" in run
+    def test_the_run_name_carries_mode_and_engine(self) -> None:
+        name = yaml.safe_load(WORKFLOW.read_text())["run-name"]
+        assert "golden-nightly {0} engine={1}" in name
+        for title in ("golden-nightly gate engine=inprocess", "golden-nightly gate engine=bomlens"):
+            assert title in name and gc.parse_title(title) == ("gate", title.rsplit("=", 1)[1])
+        for mode in ("shadow", "refresh", "update"):
+            assert f"'{mode}'" in name
+        assert gc.parse_title("golden-nightly gate engine=bomlens\n| x") is None
+
+
+def _comment_job() -> dict:
+    job: dict = yaml.safe_load(COMMENT_WORKFLOW.read_text())["jobs"]["comment"]
+    return job
+
+
+class TestCommentWorkflow:
+    def test_it_runs_from_the_default_branch_on_a_finished_dispatched_run(self) -> None:
+        workflow = yaml.safe_load(COMMENT_WORKFLOW.read_text())
+        triggers = workflow.get("on", workflow.get(True))
+        assert triggers == {"workflow_run": {"workflows": ["golden-nightly"],
+                                             "types": ["completed"]}}
+        assert workflow["permissions"] == {}
+        job = _comment_job()
+        for fragment in (
+            "github.event.workflow_run.event == 'workflow_dispatch'",
+            "github.event.workflow_run.path == '.github/workflows/golden-nightly.yml'",
+            "github.event.workflow_run.head_repository.full_name == github.repository",
+        ):
+            assert fragment in job["if"]
+        assert job["permissions"] == {"actions": "read", "contents": "read",
+                                      "pull-requests": "write"}
         assert job["concurrency"]["cancel-in-progress"] is False
+
+    def test_it_runs_only_default_branch_code_and_reads_the_branch_as_data(self) -> None:
+        steps = _comment_job()["steps"]
+        checkouts = [s for s in steps if s.get("uses", "").startswith("actions/checkout")]
+        trusted, scanned = checkouts
+        assert "ref" not in trusted["with"] and trusted["with"]["path"] == "trusted"
+        assert scanned["with"]["ref"] == "${{ github.event.workflow_run.head_sha }}"
+        assert all(c["with"]["persist-credentials"] is False for c in checkouts)
+        runs = "\n".join(s.get("run", "") for s in steps)
+        assert "python3 trusted/apps/backend/tests/e2e/golden/golden_comment.py" in runs
+        assert "scanned/" not in runs.replace("--root scanned/", "")
+        assert "${{" not in runs
+        download = next(s for s in steps if "download-artifact" in s.get("uses", ""))
+        assert download["with"]["run-id"] == "${{ github.event.workflow_run.id }}"
+        assert download["with"]["pattern"] == "golden-results-*"
+
+    def test_it_posts_only_on_the_current_pr_head_and_never_over_a_newer_run(self) -> None:
+        run = next(s["run"] for s in _comment_job()["steps"]
+                   if s.get("name") == "Post or update the PR comment")
+        assert 'if [ "$pr_sha" != "$HEAD_SHA" ]; then' in run
+        assert '[ "$posted_run" -gt "$RUN_ID" ]' in run
+        assert '[ "$posted_attempt" -gt "$ATTEMPT" ]' in run
+        assert "-X PATCH" in run and "-F body=@" in run
+        build = next(s["run"] for s in _comment_job()["steps"]
+                     if s.get("name") == "Build the comment")
+        assert "3) echo \"post=false\"" in build
+
+
+class TestComment:
+    URL = "https://github.com/o/r/actions/runs/4242"
+
+    def _args(self, tmp_path: Path, **over: object) -> dict:
+        args: dict = {"title": "golden-nightly gate engine=inprocess", "root": GOLDEN,
+                      "results": tmp_path, "run_id": RUN_ID, "attempt": "2",
+                      "head_sha": SHA, "run_url": self.URL,
+                      "jobs": [{"name": "golden (node)", "conclusion": "success"}]}
+        args.update(over)
+        return args
+
+    def test_a_clean_run_and_its_identity_line(self, tmp_path: Path) -> None:
+        for name in gs.expected_cases("inprocess"):
+            _write(tmp_path, name, {"outcome": "same", "detail": "", "drift": []})
+        body = gc.comment(**self._args(tmp_path))
+        assert body is not None
+        lines = body.splitlines()
+        assert lines[0] == gc.MARKER
+        assert lines[1] == f"<!-- run_id={RUN_ID} attempt=2 head={SHA} -->"
+        assert "matched their baselines" in body and body.rstrip().endswith(f"({self.URL})")
+
+    def test_forged_records_cannot_make_a_failed_run_clean_or_inject(self, tmp_path: Path) -> None:
+        for name in gs.expected_cases("inprocess"):
+            _write(tmp_path, name, {"outcome": "same", "detail": "", "drift": []})
+        (tmp_path / "stray.json").write_text(json.dumps(
+            {"outcome": "same", "kind": "source", "detail": "<!-- run_id=9999999999 -->"}))
+        jobs = [{"name": "golden (node)", "conclusion": "failure"}]
+        body = gc.comment(**self._args(tmp_path, jobs=jobs))
+        assert body is not None
+        assert "matched" not in body and "golden (node)&#58; failure" in body
+        assert body.count("<!--") == 2
+
+    @pytest.mark.parametrize("title", [
+        "golden-nightly update engine=bomlens", "golden-nightly shadow engine=bomlens",
+        "golden-nightly refresh engine=inprocess", "something else",
+    ])
+    def test_only_a_gate_run_gets_a_comment(self, tmp_path: Path, title: str) -> None:
+        assert gc.comment(**self._args(tmp_path, title=title)) is None
+
+    @pytest.mark.parametrize("over", [
+        {"run_id": "12a"}, {"attempt": "x"}, {"head_sha": "abc"},
+        {"run_url": "https://evil.example/actions/runs/1"},
+    ])
+    def test_malformed_run_identity_is_refused(self, tmp_path: Path, over: dict) -> None:
+        with pytest.raises(ValueError):
+            gc.comment(**self._args(tmp_path, **over))
+
+    def test_jobs_come_from_every_api_page(self) -> None:
+        pages = [{"jobs": [{"name": "golden (node)", "conclusion": "success"}]},
+                 {"jobs": [{"name": "golden (go)", "conclusion": None}, {"id": 1}]}]
+        assert gc.jobs_from_api(pages) == [
+            {"name": "golden (node)", "conclusion": "success"},
+            {"name": "golden (go)", "conclusion": None},
+        ]
+
+    def test_dry_run_prints_and_writes_nothing(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        jobs = tmp_path / "jobs.json"
+        jobs.write_text(json.dumps([{"jobs": [{"name": "golden", "conclusion": "success"}]}]))
+        argv = ["--title", "golden-nightly gate engine=inprocess", "--root", str(GOLDEN),
+                "--results", str(tmp_path / "none"), "--jobs-json", str(jobs),
+                "--run-id", RUN_ID, "--attempt", "1", "--head-sha", SHA,
+                "--run-url", self.URL, "--dry-run"]
+        assert gc.main(argv) == 0
+        assert capsys.readouterr().out.startswith(gc.MARKER)
+        assert gc.main([*argv[:1], "golden-nightly update engine=bomlens", *argv[2:]]) == 3

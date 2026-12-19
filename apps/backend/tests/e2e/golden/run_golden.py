@@ -366,6 +366,34 @@ def drift(got: dict, want: dict) -> list[str]:
 OUTCOMES = ("same", "different", "missing", "degraded")
 
 
+def capture_problem(got: dict) -> str | None:
+    """Why a capture cannot be a baseline: a failed scan or a degraded stage."""
+    status = got.get("scan_status")
+    if status != "succeeded":
+        return f"scan {status}"
+    stages = _as_dict(got.get("stage_outcomes"))
+    if stages:
+        return "degraded steps: " + ", ".join(f"{k}={v}" for k, v in sorted(stages.items()))
+    return None
+
+
+def write_baselines(pending: dict[Path, dict], failed: int) -> int:
+    """Write an update's captures only when every case produced a valid one.
+
+    A partial set would leave the baselines a mix of old and new runs, and
+    the upload step after this one runs only when it succeeded.
+    """
+    if failed:
+        print(f"=== golden update: {failed} case(s) failed; no baseline was written ===")
+        return 1
+    for path, got in pending.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(got, indent=2, sort_keys=True) + "\n")
+        print(f"WROTE {path.stem}: comps={got['components']['count']} "
+              f"nix={got['components']['nix_spurious']} lic={len(got['licenses'])}")
+    return 0
+
+
 def classify(got: dict, want: dict) -> dict:
     """The outcome of one capture against its baseline.
 
@@ -375,13 +403,9 @@ def classify(got: dict, want: dict) -> dict:
     The drift keys are kept in every case so the report can show them.
     """
     keys = drift(got, want)
-    status = got.get("scan_status")
-    stages = _as_dict(got.get("stage_outcomes"))
-    if status != "succeeded":
-        return {"outcome": "degraded", "detail": f"scan {status}", "drift": keys}
-    if stages:
-        named = ", ".join(f"{k}={v}" for k, v in sorted(stages.items()))
-        return {"outcome": "degraded", "detail": f"degraded steps: {named}", "drift": keys}
+    problem = capture_problem(got)
+    if problem:
+        return {"outcome": "degraded", "detail": problem, "drift": keys}
     if keys:
         return {"outcome": "different", "detail": "", "drift": keys}
     return {"outcome": "same", "detail": "", "drift": []}
@@ -534,6 +558,7 @@ def main() -> int:
     token = login(args.api)
     team = _team(args.api, token)
     drifted = 0
+    pending: dict[Path, dict] = {}
     for name in args.names:
         src = Path(args.fixtures) / name
         if not src.is_dir():
@@ -544,16 +569,22 @@ def main() -> int:
         drifted += _gate_one(
             name, "source", BASELINE_DIR / f"{name}.json",
             lambda src=src, name=name: scan_fixture(args.api, token, team, name, src),
-            update=args.update, results=results,
+            update=args.update, results=results, pending=pending,
         )
     print(f"=== golden: {'updated' if args.update else 'checked'} "
           f"{len(args.names)} fixtures, drift={drifted} ===")
-    return 1 if (drifted and not args.update) else 0
+    if args.update:
+        return write_baselines(pending, drifted)
+    return 1 if drifted else 0
 
 
 def _gate_one(name: str, kind: str, bl: Path, scan, *, update: bool,
-              results: Path | None) -> int:
-    """Scan one case and diff (or write) its baseline; 1 if it did not match."""
+              results: Path | None, pending: dict[Path, dict] | None = None) -> int:
+    """Scan one case and diff its baseline; 1 if it did not match.
+
+    With ``update`` a valid capture goes to ``pending`` (write_baselines
+    writes the set), and a failed or degraded one counts as 1.
+    """
     if not update and not bl.exists():
         print(f"NO BASELINE {name} (run --update)")
         write_result(results, name, kind, missing("no baseline"))
@@ -565,10 +596,13 @@ def _gate_one(name: str, kind: str, bl: Path, scan, *, update: bool,
         write_result(results, name, kind, harness_error(exc))
         return 1
     if update:
-        bl.parent.mkdir(parents=True, exist_ok=True)
-        bl.write_text(json.dumps(got, indent=2, sort_keys=True) + "\n")
-        print(f"WROTE {name}: comps={got['components']['count']} "
-              f"nix={got['components']['nix_spurious']} lic={len(got['licenses'])}")
+        problem = capture_problem(got)
+        if problem:
+            print(f"NOT A BASELINE {name}: {problem}")
+            return 1
+        if pending is None:
+            raise ValueError("an update needs a pending set")
+        pending[bl] = got
         return 0
     want = json.loads(bl.read_text())
     result = classify(got, want)
@@ -592,16 +626,19 @@ def image_gate_main(api: str, images: list[dict], base: Path, *, update: bool,
     token = login(api)
     team = _team(api, token)
     failed = 0
+    pending: dict[Path, dict] = {}
     for image in images:
         name, ref = image["name"], image["ref"]
         failed += _gate_one(
             name, "container", base / f"{name}.json",
             lambda name=name, ref=ref: scan_image(api, token, team, name, ref, shadow=False),
-            update=update, results=results,
+            update=update, results=results, pending=pending,
         )
     print(f"=== golden images: {'updated' if update else 'checked'} "
           f"{len(images)} images, drift={failed} ===")
-    return 1 if (failed and not update) else 0
+    if update:
+        return write_baselines(pending, failed)
+    return 1 if failed else 0
 
 
 def shadow_main(api: str, fixtures: Path, names: list[str], out_dir: Path) -> int:

@@ -139,10 +139,12 @@ class TestWorkflow:
         assert alert["if"] == "${{ always() && github.event_name == 'schedule' }}"
         # The container images are part of the BomLens gate, so their job
         # failing opens the issue too.
-        assert alert["needs"] == ["golden", "golden-containers"]
+        assert alert["needs"] == ["golden", "golden-containers", "golden-summary"]
         failed = alert["steps"][-1]["with"]["failed"]
         assert "needs.golden.result == 'failure'" in failed
         assert "needs.golden-containers.result == 'failure'" in failed
+        # A run whose summary is not clean (or did not finish) opens it too.
+        assert "needs.golden-summary.result != 'success'" in failed
 
 
 # ---------------------------------------------------------------------------
