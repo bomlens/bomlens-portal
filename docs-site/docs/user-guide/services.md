@@ -74,5 +74,6 @@ role keeps its own copy.
 
 ## See also
 
+- [What to fix first](./prioritisation.md)
 - [Services API](../reference/services-api.md)
 - [Findings](./devsecops-findings.md)

@@ -503,6 +503,7 @@ describe("static demo services", () => {
       intake_requests: true,
       services: true,
       finding_priority: true,
+      risk_v2: true,
     });
 
     const created = await client.post("/v1/services", { owner_group_id: "g1", name: "Billing" });
@@ -515,5 +516,52 @@ describe("static demo services", () => {
   it("leaves every other write read-only", async () => {
     const refused = await client.post("/v1/projects", {}).catch((e: unknown) => e);
     expect((refused as AxiosError).response?.status).toBe(403);
+  });
+});
+
+describe("static demo risk_v2", () => {
+  const json = (body: unknown): StoredResponse => ({
+    status: 200,
+    headers: { "content-type": "application/json" },
+    body,
+  });
+
+  beforeEach(async () => {
+    await setup({
+      explore: {
+        "GET /v1/projects/p1/governance": json({ scanned: true, risk_score: 80 }),
+        "GET /v1/projects/p1/overview": json({
+          severity_distribution: { high: 4, unknown: 2 },
+          license_distribution: { conditional: 1 },
+        }),
+        "GET /v1/projects/p2/governance": json({ scanned: false, risk_score: 0 }),
+        // Scanned, but the capture stored no overview for it.
+        "GET /v1/projects/p3/governance": json({ scanned: true, risk_score: 10 }),
+      },
+    });
+    storage.setItem(STATIC_DEMO_ROLE_STORAGE_KEY, "explore");
+  });
+
+  it("derives the axes from the captured overview of the same project", async () => {
+    const { data } = await client.get("/v1/projects/p1/governance");
+    // High band 50 to 74 with four findings and K = 4: the middle.
+    expect(data.risk_v2.overall).toBe(62);
+    expect(data.risk_v2.unknown_axes).toBe(5);
+    expect(data.risk_score).toBe(80);
+    expect(reportMissing).not.toHaveBeenCalled();
+  });
+
+  it("answers without reporting a gap when the overview was not captured", async () => {
+    const { data } = await client.get("/v1/projects/p3/governance");
+    expect(data.risk_v2.overall).toBeNull();
+    expect(data.risk_v2.unknown_axes).toBe(7);
+    expect(data.risk_score).toBe(10);
+    expect(reportMissing).not.toHaveBeenCalled();
+  });
+
+  it("leaves every axis unknown for a project never scanned", async () => {
+    const { data } = await client.get("/v1/projects/p2/governance");
+    expect(data.risk_v2.overall).toBeNull();
+    expect(data.risk_v2.unknown_axes).toBe(7);
   });
 });

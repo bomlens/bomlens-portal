@@ -1671,5 +1671,31 @@
       "sca": "source and SBOM scans",
       "container": "container scans"
     }
+  },
+  "risk_v2": {
+    "v1": "Risk score (v1)",
+    "v1_source": "Latest successful scan",
+    "v2": "Risk score (v2)",
+    "v2_source": "Worst known check now",
+    "unknown": "Unknown",
+    "unknown_axes": "Unknown checks",
+    "title": "Risk by check",
+    "stale": "Out of date",
+    "source": "Source: this project's open findings per check, as of now.",
+    "limit": "Unknown is not zero. The v2 score is the highest known check; releases and reports stay on v1.",
+    "axis": {
+      "dependency": "Dependencies",
+      "container": "Container images",
+      "code": "Code",
+      "secret": "Secrets",
+      "configuration": "Configuration",
+      "runtime": "Running application",
+      "license": "Licenses"
+    },
+    "reason": {
+      "never": "Unknown: never ran successfully",
+      "failed": "Unknown: the newest run failed",
+      "not_judged": "Unknown: findings not judged yet"
+    }
   }
 }

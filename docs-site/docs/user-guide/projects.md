@@ -226,9 +226,28 @@ Both axes refresh after every scan and after every CVE re-detection. Read them a
 Screenshots taken before  W1 show a single gauge labelled "Risk". The two-axis card replaces it. The numbers are not strictly comparable between the old single score and either of the two new axes — re-baseline against your portfolio after the upgrade.
 :::
 
-### Risk model v2 (API) {#risk-model-v2}
+### Risk model v2 {#risk-model-v2}
 
-With `RISK_V2_ENABLED` on, `GET /v1/projects/{id}/overview` and `GET /v1/projects/{id}/governance` also return `risk_v2`, the risk of the project as it is now, one axis per check. It is off by default and no screen shows it yet. The fields above keep their v1 meaning.
+With `RISK_V2_ENABLED` on, `GET /v1/projects/{id}/overview` and `GET /v1/projects/{id}/governance` also return `risk_v2`, the risk of the project as it is now, one axis per check. It is off by default. The fields above keep their v1 meaning. See also [What to fix first](./prioritisation.md).
+
+While it is on, the **Overview** tab shows both models:
+
+- The **Risk** box has the v1 and v2 overall scores side by side. v2 reads **Unknown** when no check is known.
+- **Risk by check** lists every axis with its score, or why there is none. A score from a check that is out of date is marked **Out of date**. The highest axis is the v2 overall score.
+- The line under the project name counts the **Unknown checks**.
+
+The [Dashboard](./dashboard.md#services-by-risk) lists services by v2 risk. A project view pinned to a past scan shows v1 only.
+
+#### v1 and v2 {#v1-and-v2}
+
+| | v1 | v2 |
+|---|---|---|
+| What it reads | Components of the latest successful scan | Open findings of every check, now |
+| Verdicts | Not applied | Findings closed as not affected, false positive or fixed leave the score |
+| A check that never ran | Not represented | Unknown, never zero |
+| Where it is used | Overview, releases, comparison, reports | Overview and Dashboard, current view only |
+
+#### API fields {#risk-model-v2-api}
 
 | Field | Meaning |
 |---|---|

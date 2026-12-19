@@ -165,7 +165,7 @@ the verb to `PortalPage` first (harness-first rule), then register the binding.
   frontend deps + Playwright, then runs the nightly-tier user-guide UI steps
   (`user-guide/components-and-licenses.md` + `dashboard.md` + `scans.md` +
   `auth-and-profile.md` + `notifications.md` + `vulnerabilities.md` +
-  `approvals.md` + `projects.md`, dispatched through existing PortalPage
+  `approvals.md` + `projects.md` + `devsecops-findings.md` + `services.md`, dispatched through existing PortalPage
   verbs). The mutation-driven docs follow their ui step with the converted
   Verify SQL: `projects.md` asserts the created project's zero-scan state +
   its `projects/create` audit row, `vulnerabilities.md` / `approvals.md`

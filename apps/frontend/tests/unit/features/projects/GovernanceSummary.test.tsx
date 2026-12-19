@@ -263,3 +263,96 @@ describe("GovernanceSummary", () => {
     expect(screen.queryByTestId("governance-approvals")).toBeNull();
   });
 });
+
+/** `/v1/about` and the governance band from one transport mock. */
+function serve(features: Record<string, boolean>, data: ProjectGovernance) {
+  apiGet.mockImplementation((url: string) =>
+    Promise.resolve({ data: url === "/v1/about" ? { features, documents: [] } : data }),
+  );
+}
+
+const RISK_V2: NonNullable<ProjectGovernance["risk_v2"]> = {
+  model: "v2",
+  overall: 80.4,
+  unknown_axes: 2,
+  axes: [
+    { axis: "dependency", state: "stale", score: 80.4, reason: null },
+    { axis: "secret", state: "failed", score: null, reason: "failed" },
+    { axis: "license", state: "never", score: null, reason: "never" },
+  ],
+};
+
+describe("risk v2 on the Overview tab", () => {
+  it("shows v1 and v2 side by side, and each axis with its score or reason", async () => {
+    serve({ risk_v2: true }, band({ risk_v2: RISK_V2 }));
+    renderWith(<GovernanceSummary projectId="p-1" />);
+
+    expect(await screen.findByTestId("risk-v1-value")).toHaveTextContent("42");
+    expect(screen.getByTestId("risk-v2-value")).toHaveTextContent("80");
+    // The v1 figure is not also drawn in the old single row.
+    expect(screen.queryByTestId("governance-risk")).toBeNull();
+    const rows = screen.getAllByTestId("risk-axis");
+    expect(rows.map((r) => r.getAttribute("data-axis"))).toEqual([
+      "dependency",
+      "secret",
+      "license",
+    ]);
+    expect(rows[0]).toHaveTextContent("Out of date");
+    expect(rows[1]).toHaveTextContent("Unknown: the newest run failed");
+    expect(rows[2]).toHaveTextContent("Unknown: never ran successfully");
+  });
+
+  it("keeps the out-of-date marker on a stale axis that has no score", async () => {
+    serve(
+      { risk_v2: true },
+      band({
+        risk_v2: {
+          ...RISK_V2,
+          axes: [{ axis: "code", state: "stale", score: null, reason: "not_judged" }],
+        },
+      }),
+    );
+    renderWith(<GovernanceSummary projectId="p-1" />);
+
+    const row = await screen.findByTestId("risk-axis");
+    expect(row).toHaveTextContent("Out of date");
+    expect(row).toHaveTextContent("Unknown: findings not judged yet");
+  });
+
+  it("says Unknown, not 0, for an unknown overall score of an unscanned project", async () => {
+    serve(
+      { risk_v2: true },
+      band({ scanned: false, risk_v2: { ...RISK_V2, overall: null } }),
+    );
+    renderWith(<GovernanceSummary projectId="p-1" />);
+
+    expect(await screen.findByTestId("risk-v2-value")).toHaveTextContent("Unknown");
+    expect(screen.getByTestId("risk-v1-value")).toHaveTextContent("No successful scan yet");
+    expect(screen.queryByTestId("risk-v1-link")).toBeNull();
+  });
+
+  it("counts the unknown axes on the header meta line", async () => {
+    serve({ risk_v2: true }, band({ risk_v2: RISK_V2 }));
+    renderWith(<ProjectHeaderMeta projectId="p-1" />);
+
+    expect(await screen.findByTestId("project-header-unknown-axes")).toHaveTextContent(
+      "Unknown checks2",
+    );
+  });
+
+  it("keeps the v1 row while the deployment does not report risk_v2", async () => {
+    serve({}, band({ risk_v2: RISK_V2 }));
+    renderWith(
+      <>
+        <GovernanceSummary projectId="p-1" />
+        <ProjectHeaderMeta projectId="p-1" />
+      </>,
+    );
+
+    expect(await screen.findByTestId("governance-risk")).toBeInTheDocument();
+    await screen.findByTestId("project-header-meta");
+    expect(screen.queryByTestId("risk-versions")).toBeNull();
+    expect(screen.queryByTestId("risk-by-check")).toBeNull();
+    expect(screen.queryByTestId("project-header-unknown-axes")).toBeNull();
+  });
+});
