@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING
 
 import sqlalchemy as sa
 import structlog
@@ -54,11 +55,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 from sqlalchemy.sql.elements import ColumnElement
 
-from core.audit import audit_context
+from core.audit import audit_context, set_audit_extras
 from core.config import group_cascade_enabled
 from core.security import CurrentUser
 from models import Project
 from models.auth import Group
+
+if TYPE_CHECKING:
+    from services.policy_loosening_preview import LooseningPreview
 
 log = structlog.get_logger("group.service")
 
@@ -706,6 +710,20 @@ async def _reparent_locked(
         )
         return moved
 
+    # Unit 4-05b (stage 3 plan revision 1): no approval step, but the move's
+    # own audit row records the live projects whose resolved policy it
+    # loosens, computed under the locks this move holds.
+    from services.policy_loosening_preview import preview_reparent
+
+    preview = await preview_reparent(
+        session,
+        organization_id=moved.organization_id,
+        group_id=group_id,
+        new_parent_id=new_parent_id,
+        new_parent_path=list(locked[new_parent_id].path or []) if new_parent_id else None,
+    )
+    set_audit_extras(moved, preview.audit_extras())
+
     _bind_audit_group(group_id)
 
     moved.parent_group_id = new_parent_id
@@ -740,6 +758,51 @@ async def _reparent_locked(
         new_parent_id=str(new_parent_id) if new_parent_id else None,
     )
     return moved
+
+
+async def reparent_preview(
+    session: AsyncSession,
+    *,
+    group_id: uuid.UUID,
+    new_parent_id: uuid.UUID | None,
+) -> LooseningPreview:
+    """The live projects whose resolved policy loosens if *group_id* moves
+    under *new_parent_id* (unit 4-05b). Read-only and unlocked: the move
+    itself computes it again under its locks for the audit row. Refuses the
+    moves :func:`reparent` refuses, with the same errors; a move to the
+    current parent changes nothing."""
+    from services.policy_loosening_preview import LooseningPreview, preview_reparent
+
+    moved = (await session.execute(select(Group).where(Group.id == group_id))).scalar_one_or_none()
+    if moved is None:
+        raise GroupHierarchyNotFound(f"group {group_id} not found")
+    new_parent_path: list[uuid.UUID] | None = None
+    if new_parent_id is not None:
+        new_parent = (
+            await session.execute(select(Group).where(Group.id == new_parent_id))
+        ).scalar_one_or_none()
+        if new_parent is None:
+            raise GroupHierarchyNotFound(f"group {new_parent_id} not found")
+        if new_parent.organization_id != moved.organization_id:
+            raise GroupCrossOrganizationNotAllowed(
+                f"group {group_id} and new parent {new_parent_id} belong to "
+                "different organizations"
+            )
+        if new_parent_id == group_id or group_id in (new_parent.path or []):
+            raise GroupCycleDetected(
+                f"moving group {group_id} under {new_parent_id} would make "
+                f"{group_id} its own ancestor"
+            )
+        new_parent_path = list(new_parent.path or [])
+    if moved.parent_group_id == new_parent_id:
+        return LooseningPreview()
+    return await preview_reparent(
+        session,
+        organization_id=moved.organization_id,
+        group_id=group_id,
+        new_parent_id=new_parent_id,
+        new_parent_path=new_parent_path,
+    )
 
 
 async def create_subgroup(

@@ -524,6 +524,7 @@ async def test_project_update_outside_demo(
 async def test_gate_policy_write_outside_demo(
     world: _World, session: AsyncSession, monkeypatch: pytest.MonkeyPatch, demo: bool
 ) -> None:
+    from models import GatePolicy
     from schemas.gate_policy import GatePolicyUpsertIn
     from services.gate_policy_service import GatePolicyForbidden, upsert_team_policy
 
@@ -538,6 +539,7 @@ async def test_gate_policy_write_outside_demo(
         row = await upsert_team_policy(
             session, world.admin, team_id=world.other_team_id, payload=payload
         )
+        assert isinstance(row, GatePolicy)
         assert row.team_id == world.other_team_id
 
 

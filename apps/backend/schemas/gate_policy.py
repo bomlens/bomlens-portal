@@ -71,6 +71,14 @@ class GatePolicyUpsertIn(BaseModel):
             "means every transition stays a single action."
         ),
     )
+    justification: str | None = Field(
+        default=None,
+        max_length=2000,
+        description=(
+            "Why, recorded on the change request when the organization asks "
+            "for approval of this write. Not stored on the policy."
+        ),
+    )
 
     @field_validator("approval_required_statuses")
     @classmethod

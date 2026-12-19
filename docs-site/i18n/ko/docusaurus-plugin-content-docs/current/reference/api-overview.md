@@ -343,6 +343,8 @@ DELETE /v1/admin/backup/{name}
 
 `GET /v1/gate-policies/teams/{team_id}`와 성공한 모든 PUT은 `ETag` 헤더를 돌려줍니다. 다음 PUT에서 이 값을 `If-Match`로 보내면 그사이 다른 사람이 저장한 내용을 덮어쓰지 않습니다. 읽은 결과가 "아직 행 없음"이었다면 대신 `If-None-Match: *`를 보냅니다. 그사이 아무도 행을 만들지 않았을 때만 새로 만듭니다. 두 헤더 모두 선택 사항입니다. 둘 다 없는 PUT은 이 헤더를 지원하기 전과 같이 조건 없이 행을 바꿉니다.
 
+조직이 정책 변경을 승인 대상으로 두면(`policy_change_approval`), 게이트를 약하게 만드는 PUT이나 DELETE는 행을 바꾸지 않고 변경 요청과 함께 `202`로 응답합니다. [게이트 정책, 적용 제외 선언, 기준 업로드 키](check-policies-api.md#other-writes)를 참고하십시오.
+
 | 요청 | 응답 | Problem `type` |
 |---|---|---|
 | PUT, 전제 조건 헤더 없음 | `200`, 행 교체 | |

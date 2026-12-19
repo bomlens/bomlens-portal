@@ -1,0 +1,626 @@
+{
+  "audit": [
+    {
+      "action": "create",
+      "actor_user_id": "<id0>",
+      "diff": {
+        "approval_required_statuses": null,
+        "created_at": null,
+        "created_by_user_id": null,
+        "epss_threshold": 0.4,
+        "group_id": "<id1>",
+        "id": "<id2>",
+        "malicious_blocks": false,
+        "name": null,
+        "organization_id": "<id3>",
+        "reachable_critical_only": null,
+        "updated_at": "<timestamp>"
+      },
+      "group_id": null,
+      "target_id": "<id2>",
+      "target_table": "gate_policies"
+    },
+    {
+      "action": "update",
+      "actor_user_id": "<id0>",
+      "diff": {
+        "approval_required_statuses": [
+          "suppressed"
+        ],
+        "epss_threshold": 0.2,
+        "malicious_blocks": null,
+        "updated_at": "<timestamp>"
+      },
+      "group_id": null,
+      "target_id": "<id2>",
+      "target_table": "gate_policies"
+    },
+    {
+      "action": "create",
+      "actor_user_id": "<id4>",
+      "diff": {
+        "approval_required_statuses": null,
+        "created_at": null,
+        "created_by_user_id": null,
+        "epss_threshold": null,
+        "group_id": null,
+        "id": "<id5>",
+        "malicious_blocks": null,
+        "name": null,
+        "organization_id": "<id3>",
+        "reachable_critical_only": true,
+        "updated_at": "<timestamp>"
+      },
+      "group_id": null,
+      "target_id": "<id5>",
+      "target_table": "gate_policies"
+    },
+    {
+      "action": "delete",
+      "actor_user_id": "<id0>",
+      "diff": {
+        "approval_required_statuses": [
+          "suppressed"
+        ],
+        "created_at": "<timestamp>",
+        "created_by_user_id": null,
+        "epss_threshold": 0.2,
+        "group_id": "<id1>",
+        "id": "<id2>",
+        "malicious_blocks": null,
+        "name": null,
+        "organization_id": "<id3>",
+        "reachable_critical_only": null,
+        "updated_at": "<timestamp>"
+      },
+      "group_id": null,
+      "target_id": "<id2>",
+      "target_table": "gate_policies"
+    },
+    {
+      "action": "create",
+      "actor_user_id": "<id0>",
+      "diff": {
+        "baseline_source": null,
+        "baseline_source_changed_at": null,
+        "baseline_source_changed_by_user_id": null,
+        "baseline_source_origin": null,
+        "baseline_source_reason": null,
+        "check_type": "sast",
+        "created_at": null,
+        "id": "<id6>",
+        "not_applicable": true,
+        "project_id": "<id6>",
+        "reason": "no code of this kind",
+        "updated_at": null,
+        "updated_by_user_id": "<id0>"
+      },
+      "group_id": "<id7>",
+      "target_id": "<id6>",
+      "target_table": "project_security_check_settings"
+    },
+    {
+      "action": "update",
+      "actor_user_id": "<id0>",
+      "diff": {
+        "check_type": "sast",
+        "project_id": "<id6>",
+        "reason": "moved to another job"
+      },
+      "group_id": "<id7>",
+      "target_id": "<id6>",
+      "target_table": "project_security_check_settings"
+    },
+    {
+      "action": "update",
+      "actor_user_id": "<id0>",
+      "diff": {
+        "check_type": "sast",
+        "not_applicable": false,
+        "project_id": "<id6>",
+        "reason": "runs now"
+      },
+      "group_id": "<id7>",
+      "target_id": "<id6>",
+      "target_table": "project_security_check_settings"
+    },
+    {
+      "action": "create",
+      "actor_user_id": "<id0>",
+      "diff": {
+        "api_key_id": "<id8>",
+        "check_type": "sast",
+        "declaration_note": "push job on main",
+        "declared_default_branch": true,
+        "declared_full_scope": true,
+        "declared_unfiltered": true,
+        "designated_at": null,
+        "designated_by_user_id": "<id0>",
+        "id": "<id9>",
+        "key_kind": "group_admin_issued",
+        "key_minted_by_user_id": "<id0>",
+        "project_id": "<id6>",
+        "revoke_note": null,
+        "revoke_reason": null,
+        "revoked_at": null,
+        "revoked_by_user_id": null,
+        "updated_at": null
+      },
+      "group_id": "<id7>",
+      "target_id": "<id9>",
+      "target_table": "project_security_check_baseline_keys"
+    },
+    {
+      "action": "create",
+      "actor_user_id": "<id0>",
+      "diff": {
+        "api_key_id": "<id10>",
+        "check_type": "sast",
+        "declaration_note": "push job on main",
+        "declared_default_branch": true,
+        "declared_full_scope": true,
+        "declared_unfiltered": true,
+        "designated_at": null,
+        "designated_by_user_id": "<id0>",
+        "id": "<id11>",
+        "key_kind": "group_admin_issued",
+        "key_minted_by_user_id": "<id0>",
+        "project_id": "<id6>",
+        "revoke_note": null,
+        "revoke_reason": null,
+        "revoked_at": null,
+        "revoked_by_user_id": null,
+        "updated_at": null
+      },
+      "group_id": "<id7>",
+      "target_id": "<id11>",
+      "target_table": "project_security_check_baseline_keys"
+    },
+    {
+      "action": "update",
+      "actor_user_id": "<id0>",
+      "diff": {
+        "revoke_reason": "replaced",
+        "revoked_at": "<timestamp>",
+        "revoked_by_user_id": "<id0>"
+      },
+      "group_id": "<id7>",
+      "target_id": "<id9>",
+      "target_table": "project_security_check_baseline_keys"
+    },
+    {
+      "action": "update",
+      "actor_user_id": "<id0>",
+      "diff": {
+        "revoke_note": "rotated out",
+        "revoke_reason": "manual",
+        "revoked_at": "<timestamp>",
+        "revoked_by_user_id": "<id0>"
+      },
+      "group_id": "<id7>",
+      "target_id": "<id11>",
+      "target_table": "project_security_check_baseline_keys"
+    },
+    {
+      "action": "update",
+      "actor_user_id": "<id0>",
+      "diff": {
+        "policy_revision": "<revision>"
+      },
+      "group_id": "<id1>",
+      "target_id": "<id3>",
+      "target_table": "organizations"
+    },
+    {
+      "action": "create",
+      "actor_user_id": "<id0>",
+      "diff": {
+        "block_severity": null,
+        "check_type": "sast",
+        "created_at": null,
+        "created_by_user_id": "<id0>",
+        "enforcement_mode": "observe",
+        "group_id": "<id1>",
+        "id": "<id12>",
+        "missing_run_mode": null,
+        "organization_id": "<id3>",
+        "updated_at": null
+      },
+      "group_id": "<id1>",
+      "target_id": "<id12>",
+      "target_table": "security_check_policies"
+    },
+    {
+      "action": "update",
+      "actor_user_id": "<id4>",
+      "diff": {
+        "policy_revision": "<revision>"
+      },
+      "group_id": null,
+      "target_id": "<id3>",
+      "target_table": "organizations"
+    },
+    {
+      "action": "update",
+      "actor_user_id": "<id4>",
+      "diff": {
+        "enforcement_mode": "warn"
+      },
+      "group_id": null,
+      "target_id": "<id13>",
+      "target_table": "security_check_policies"
+    }
+  ],
+  "steps": [
+    {
+      "body": {
+        "approval_required_statuses": null,
+        "created_at": "<timestamp>",
+        "epss_threshold": 0.4,
+        "id": "<id2>",
+        "malicious_blocks": false,
+        "name": null,
+        "organization_id": "<id3>",
+        "reachable_critical_only": null,
+        "team_id": "<id1>",
+        "updated_at": "<timestamp>"
+      },
+      "content_type": "application/json",
+      "etag": "<etag>",
+      "status": 200,
+      "step": "gate_put"
+    },
+    {
+      "body": {
+        "detail": "the gate policy changed after it was read; read it again and reapply the edit",
+        "instance": "/v1/gate-policies/teams/<id1>",
+        "status": 409,
+        "title": "Gate policy changed",
+        "type": "https://docs.trustedoss.io/errors/gate-policy-conflict"
+      },
+      "content_type": "application/problem+json",
+      "etag": null,
+      "status": 409,
+      "step": "gate_put_stale"
+    },
+    {
+      "body": {
+        "approval_required_statuses": [
+          "suppressed"
+        ],
+        "created_at": "<timestamp>",
+        "epss_threshold": 0.2,
+        "id": "<id2>",
+        "malicious_blocks": null,
+        "name": null,
+        "organization_id": "<id3>",
+        "reachable_critical_only": null,
+        "team_id": "<id1>",
+        "updated_at": "<timestamp>"
+      },
+      "content_type": "application/json",
+      "etag": "<etag>",
+      "status": 200,
+      "step": "gate_put_matching"
+    },
+    {
+      "body": {
+        "detail": "Requires role >= developer",
+        "instance": "/v1/gate-policies/teams/<id1>",
+        "status": 403,
+        "title": "Requires role >= developer",
+        "type": "about:blank"
+      },
+      "content_type": "application/problem+json",
+      "etag": null,
+      "status": 403,
+      "step": "gate_put_viewer"
+    },
+    {
+      "body": {
+        "approval_required_statuses": null,
+        "created_at": "<timestamp>",
+        "epss_threshold": null,
+        "id": "<id5>",
+        "malicious_blocks": null,
+        "name": null,
+        "organization_id": "<id3>",
+        "reachable_critical_only": true,
+        "team_id": null,
+        "updated_at": "<timestamp>"
+      },
+      "content_type": "application/json",
+      "etag": "<etag>",
+      "status": 200,
+      "step": "gate_org_put"
+    },
+    {
+      "body": {
+        "detail": "only a super admin may write the organization gate policy",
+        "instance": "/v1/gate-policies/org/<id3>",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "about:blank"
+      },
+      "content_type": "application/problem+json",
+      "etag": null,
+      "status": 403,
+      "step": "gate_org_put_admin"
+    },
+    {
+      "body": null,
+      "content_type": null,
+      "etag": null,
+      "status": 204,
+      "step": "gate_delete"
+    },
+    {
+      "body": {
+        "detail": "team <id1> has no gate policy of its own",
+        "instance": "/v1/gate-policies/teams/<id1>",
+        "status": 404,
+        "title": "Gate policy not set",
+        "type": "https://docs.trustedoss.io/errors/gate-policy-not-set"
+      },
+      "content_type": "application/problem+json",
+      "etag": null,
+      "status": 404,
+      "step": "gate_delete_again"
+    },
+    {
+      "body": {
+        "check_type": "sast",
+        "declared_at": "<timestamp>",
+        "declared_by_display_name": "<declared_by_display_name>",
+        "not_applicable": true,
+        "reason": "no code of this kind"
+      },
+      "content_type": "application/json",
+      "etag": null,
+      "status": 200,
+      "step": "declare"
+    },
+    {
+      "body": {
+        "check_type": "sast",
+        "declared_at": "<timestamp>",
+        "declared_by_display_name": "<declared_by_display_name>",
+        "not_applicable": true,
+        "reason": "no code of this kind"
+      },
+      "content_type": "application/json",
+      "etag": null,
+      "status": 200,
+      "step": "declare_same"
+    },
+    {
+      "body": {
+        "check_type": "sast",
+        "declared_at": "<timestamp>",
+        "declared_by_display_name": "<declared_by_display_name>",
+        "not_applicable": true,
+        "reason": "moved to another job"
+      },
+      "content_type": "application/json",
+      "etag": null,
+      "status": 200,
+      "step": "declare_new_reason"
+    },
+    {
+      "body": {
+        "check_type": "sast",
+        "declared_at": null,
+        "declared_by_display_name": null,
+        "not_applicable": false,
+        "reason": null
+      },
+      "content_type": "application/json",
+      "etag": null,
+      "status": 200,
+      "step": "withdraw"
+    },
+    {
+      "body": {
+        "check_type": "sca",
+        "detail": "this check cannot be declared not applicable",
+        "instance": "/v1/projects/<id6>/security-checks/sca/settings",
+        "status": 422,
+        "title": "Check Always Applies",
+        "type": "https://trustedoss.dev/problems/security-check-not-applicable-forbidden"
+      },
+      "content_type": "application/problem+json",
+      "etag": null,
+      "status": 422,
+      "step": "declare_sca"
+    },
+    {
+      "body": {
+        "active": true,
+        "api_key_id": "<id8>",
+        "check_type": "sast",
+        "declaration_note": "push job on main",
+        "declared_default_branch": true,
+        "declared_full_scope": true,
+        "declared_unfiltered": true,
+        "designated_at": "<timestamp>",
+        "designated_by_user_id": "<id0>",
+        "id": "<id9>",
+        "key_kind": "group_admin_issued",
+        "key_minted_by_user_id": "<id0>",
+        "key_name": "ci",
+        "key_prefix": "<key_prefix>",
+        "revoke_note": null,
+        "revoke_reason": null,
+        "revoked_at": null,
+        "revoked_by_user_id": null,
+        "valid": true
+      },
+      "content_type": "application/json",
+      "etag": null,
+      "status": 201,
+      "step": "designate"
+    },
+    {
+      "body": {
+        "active": true,
+        "api_key_id": "<id10>",
+        "check_type": "sast",
+        "declaration_note": "push job on main",
+        "declared_default_branch": true,
+        "declared_full_scope": true,
+        "declared_unfiltered": true,
+        "designated_at": "<timestamp>",
+        "designated_by_user_id": "<id0>",
+        "id": "<id11>",
+        "key_kind": "group_admin_issued",
+        "key_minted_by_user_id": "<id0>",
+        "key_name": "ci",
+        "key_prefix": "<key_prefix>",
+        "revoke_note": null,
+        "revoke_reason": null,
+        "revoked_at": null,
+        "revoked_by_user_id": null,
+        "valid": true
+      },
+      "content_type": "application/json",
+      "etag": null,
+      "status": 201,
+      "step": "replace"
+    },
+    {
+      "body": {
+        "designation_id": "<id11>",
+        "detail": "the key is already a baseline upload key of this check",
+        "instance": "/v1/projects/<id6>/security-checks/sast/baseline-keys",
+        "status": 409,
+        "title": "Key Already Designated",
+        "type": "https://trustedoss.dev/problems/security-check-baseline-key-already-designated"
+      },
+      "content_type": "application/problem+json",
+      "etag": null,
+      "status": 409,
+      "step": "designate_twice"
+    },
+    {
+      "body": null,
+      "content_type": null,
+      "etag": null,
+      "status": 204,
+      "step": "revoke"
+    },
+    {
+      "body": {
+        "detail": "the designation was already revoked",
+        "instance": "/v1/projects/<id6>/security-checks/sast/baseline-keys/<id11>/revoke",
+        "status": 409,
+        "title": "Designation Already Revoked",
+        "type": "https://trustedoss.dev/problems/security-check-designation-already-revoked"
+      },
+      "content_type": "application/problem+json",
+      "etag": null,
+      "status": 409,
+      "step": "revoke_again"
+    },
+    {
+      "body": {
+        "affected_project_count": 1,
+        "change_request_id": null,
+        "classification": "other",
+        "loosened": [],
+        "loosened_count": 0,
+        "loosened_project_count": 0,
+        "outcome": "applied",
+        "policy": {
+          "block_severity": null,
+          "check_type": "sast",
+          "created_at": "<timestamp>",
+          "created_by_user_id": "<id0>",
+          "enforcement_mode": "observe",
+          "group_id": "<id1>",
+          "id": "<id12>",
+          "missing_run_mode": null,
+          "organization_id": "<id3>",
+          "updated_at": "<timestamp>"
+        },
+        "policy_revision": "<revision>",
+        "settings": null
+      },
+      "content_type": "application/json",
+      "etag": null,
+      "status": 200,
+      "step": "check_policy_loosen"
+    },
+    {
+      "body": {
+        "affected_project_count": 3,
+        "change_request_id": null,
+        "classification": "loosening",
+        "loosened": [
+          {
+            "after": "warn",
+            "before": "block",
+            "field": "enforcement_mode",
+            "group_id": "<id14>",
+            "hidden": false
+          },
+          {
+            "after": "warn",
+            "before": "block",
+            "field": "enforcement_mode",
+            "group_id": "<id1>",
+            "hidden": false
+          },
+          {
+            "after": "warn",
+            "before": "block",
+            "field": "enforcement_mode",
+            "group_id": "<id7>",
+            "hidden": false
+          },
+          {
+            "after": "warn",
+            "before": "block",
+            "field": "enforcement_mode",
+            "group_id": "<id15>",
+            "hidden": false
+          },
+          {
+            "after": "warn",
+            "before": "block",
+            "field": "enforcement_mode",
+            "group_id": "<id16>",
+            "hidden": false
+          },
+          {
+            "after": "warn",
+            "before": "block",
+            "field": "enforcement_mode",
+            "group_id": null,
+            "hidden": false
+          }
+        ],
+        "loosened_count": 6,
+        "loosened_project_count": 3,
+        "outcome": "applied",
+        "policy": {
+          "block_severity": null,
+          "check_type": "sast",
+          "created_at": "<timestamp>",
+          "created_by_user_id": null,
+          "enforcement_mode": "warn",
+          "group_id": null,
+          "id": "<id13>",
+          "missing_run_mode": null,
+          "organization_id": "<id3>",
+          "updated_at": "<timestamp>"
+        },
+        "policy_revision": "<revision>",
+        "settings": null
+      },
+      "content_type": "application/json",
+      "etag": null,
+      "status": 200,
+      "step": "check_policy_org_loosen"
+    }
+  ]
+}

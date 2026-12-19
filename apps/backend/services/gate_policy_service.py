@@ -37,18 +37,41 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import structlog
 from sqlalchemy import or_, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.authz import can_access_group, super_admin_reaches
 from core.security import _ROLE_PRIORITY, CurrentUser
 from models import GatePolicy, Organization, Project, Team
 from schemas.gate_policy import GatePolicyUpsertIn
+from services.approval_core import is_lock_busy
+from services.gate_policy_judgment import (
+    GateRowValues,
+    deployment_fallback,
+    judge_gate,
+)
+from services.policy_change_gate import (
+    OFF,
+    REQUESTED,
+    CheckPolicyBusy,
+    CheckPolicyForbidden,
+    Judgment,
+    WriteResult,
+    administers_every,
+    lock_organization,
+    needs_request,
+    raise_revision,
+    recheck_revision,
+    refuse_unless_requests_enabled,
+)
 
 log = structlog.get_logger("services.gate_policy")
+
+_BUSY_MESSAGE = "another policy change holds the organization; try again"
 
 
 class GatePolicyError(Exception):
@@ -353,6 +376,22 @@ def _union_approval_statuses(
 # ---------------------------------------------------------------------------
 # Writes
 # ---------------------------------------------------------------------------
+#
+# Stage 4 (unit 4-05b). Every write takes the organization row first
+# (``policy_change_gate.lock_organization``) and raises its
+# ``policy_revision`` in the same transaction. What else happens depends on
+# ``organizations.policy_change_approval``:
+#
+# * ``off`` (the default during the 0.31.x series): nothing else. The
+#   response and the audit rows are the ones the path produced before.
+# * ``loosening_only``: the write is judged (``services.gate_policy_judgment``);
+#   one that loosens the build gate of any group it reaches opens a
+#   ``gate_policy`` change request instead and changes nothing (202).
+# * ``all``: every write opens a change request.
+#
+# Outside ``off`` the caller is authorized again under the lock, read from
+# the database, and must administer every group whose resolved policy the
+# write changes (403 ``not_group_admin``), as for the check policies (4-05a).
 
 
 async def _resolve_team_org(session: AsyncSession, team_id: uuid.UUID) -> uuid.UUID:
@@ -371,7 +410,7 @@ async def upsert_team_policy(
     team_id: uuid.UUID,
     payload: GatePolicyUpsertIn,
     precondition: WritePrecondition | None = None,
-) -> GatePolicy:
+) -> GatePolicy | WriteResult:
     """Create or replace the gate policy for one team.
 
     Idempotent on the scope: a second PUT updates the row rather than adding
@@ -381,7 +420,8 @@ async def upsert_team_policy(
 
     The precondition is checked only after the caller is known to be allowed
     to write here, so a caller who may not write learns nothing from whether
-    their entity tag was current.
+    their entity tag was current. Returns the row, or the change request
+    the write opened instead (see the section comment above).
     """
     organization_id = await _resolve_team_org(session, team_id)
     if not await _may_administer_team(session, actor, team_id):
@@ -392,6 +432,7 @@ async def upsert_team_policy(
 
     return await _upsert(
         session,
+        actor,
         organization_id=organization_id,
         team_id=team_id,
         payload=payload,
@@ -406,7 +447,7 @@ async def upsert_org_policy(
     organization_id: uuid.UUID,
     payload: GatePolicyUpsertIn,
     precondition: WritePrecondition | None = None,
-) -> GatePolicy:
+) -> GatePolicy | WriteResult:
     """Create or replace the organization default.
 
     Super-admin only, because the grade that sets a deployment-wide default is
@@ -430,6 +471,7 @@ async def upsert_org_policy(
 
     return await _upsert(
         session,
+        actor,
         organization_id=organization_id,
         team_id=None,
         payload=payload,
@@ -437,14 +479,190 @@ async def upsert_org_policy(
     )
 
 
+def _scope_clause(team_id: uuid.UUID | None) -> Any:
+    return GatePolicy.team_id == team_id if team_id is not None else GatePolicy.team_id.is_(None)
+
+
+async def _reauthorize_under_lock(
+    session: AsyncSession,
+    actor: CurrentUser,
+    *,
+    organization_id: uuid.UUID,
+    team_id: uuid.UUID | None,
+) -> CurrentUser:
+    """The caller as the database has them once the organization is held:
+    a team deleted or moved out, a membership removed or a super admin
+    demoted while the write waited answers as it would now."""
+    from services.change_request_service import principal_of
+
+    fresh = await principal_of(session, actor.id)
+    if team_id is None:
+        if fresh is None or not await super_admin_reaches(session, fresh, None):
+            raise GatePolicyForbidden("only a super admin may write the organization gate policy")
+        return fresh
+    still_here = (
+        await session.execute(
+            select(Team.id).where(Team.id == team_id, Team.organization_id == organization_id)
+        )
+    ).scalar_one_or_none()
+    if still_here is None:
+        raise GatePolicyScopeNotFound(f"team {team_id} not found")
+    if fresh is None or not await _may_administer_team(session, fresh, team_id):
+        raise GatePolicyForbidden(f"actor may not write the gate policy for team {team_id}")
+    return fresh
+
+
+async def _gate_rows(
+    session: AsyncSession, organization_id: uuid.UUID
+) -> dict[uuid.UUID | None, GateRowValues]:
+    # Plain columns: an entity already in the identity map would answer with
+    # the values it was loaded with.
+    rows = await session.execute(
+        select(
+            GatePolicy.team_id,
+            GatePolicy.epss_threshold,
+            GatePolicy.reachable_critical_only,
+            GatePolicy.malicious_blocks,
+            GatePolicy.approval_required_statuses,
+        ).where(GatePolicy.organization_id == organization_id)
+    )
+    return {row.team_id: GateRowValues.of(row) for row in rows}
+
+
+def values_of(payload: GatePolicyUpsertIn) -> GateRowValues:
+    return GateRowValues.of(payload)
+
+
+async def judge_gate_write(
+    session: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    team_id: uuid.UUID | None,
+    values: GateRowValues | None,
+) -> tuple[Judgment, GateRowValues | None]:
+    """The judgment of writing ``values`` (None: deleting) to the row of
+    ``team_id`` (None: the organization default), and the row before."""
+    from services.check_policy_service import _organization_groups, _projects_by_group
+
+    before = await _gate_rows(session, organization_id)
+    after = dict(before)
+    if values is None:
+        after.pop(team_id, None)
+    else:
+        after[team_id] = values
+    judgment = judge_gate(
+        await _organization_groups(session, organization_id),
+        await _projects_by_group(session, organization_id),
+        before,
+        after,
+        target_group_id=team_id,
+        fallback=deployment_fallback(),
+    )
+    return judgment, before.get(team_id)
+
+
+async def _judge_and_authorize(
+    session: AsyncSession,
+    fresh: CurrentUser,
+    organization: Organization,
+    *,
+    team_id: uuid.UUID | None,
+    values: GateRowValues | None,
+) -> tuple[Judgment, GateRowValues | None]:
+    """Outside ``off``: what the write does, after refusing a caller who does
+    not administer every group it changes. Runs before the If-Match
+    comparison, so a caller without the right learns nothing about the row."""
+    judgment, previous = await judge_gate_write(
+        session, organization_id=organization.id, team_id=team_id, values=values
+    )
+    if team_id is not None and not await administers_every(
+        session, fresh, judgment.changed_groups
+    ):
+        raise CheckPolicyForbidden(
+            "this change reaches groups you do not administer; an administrator "
+            "of every group it changes writes it"
+        )
+    return judgment, previous
+
+
+async def _request_if_asked(
+    session: AsyncSession,
+    actor: CurrentUser,
+    organization: Organization,
+    judgment: Judgment,
+    previous: GateRowValues | None,
+    *,
+    team_id: uuid.UUID | None,
+    values: GateRowValues | None,
+    name: str | None,
+    justification: str | None,
+) -> WriteResult | None:
+    """Open a request when the setting asks for one (committed; the result to
+    return). None: apply the write directly."""
+    from services import change_request_service as crs
+
+    if not needs_request(organization.policy_change_approval, judgment.is_loosening):
+        return None
+    refuse_unless_requests_enabled()
+    revision = organization.policy_revision
+    request = await crs.create_request(
+        session,
+        actor,
+        organization_id=organization.id,
+        group_id=team_id,
+        target_kind="gate_policy",
+        target_id=team_id if team_id is not None else organization.id,
+        payload={
+            "scope": "group" if team_id is not None else "organization",
+            "operation": "delete" if values is None else "upsert",
+            "name": name,
+            "values": values.as_dict() if values is not None else None,
+            "previous": previous.as_dict() if previous is not None else None,
+            **judgment.payload(),
+        },
+        classification=judgment.classification,
+        base_revision=revision,
+        justification=justification,
+    )
+    log.info(
+        "gate_policy.requested",
+        change_request_id=str(request.id),
+        classification=judgment.classification,
+    )
+    return WriteResult(
+        outcome=REQUESTED, judgment=judgment, policy_revision=revision, change_request=request
+    )
+
+
+def _write_values(row: GatePolicy, name: str | None, values: GateRowValues) -> None:
+    stamp = datetime.now(UTC)
+    if row.updated_at is not None and stamp <= row.updated_at:
+        # The tag must change on every save, and two clocks (this
+        # process's and whichever wrote the previous stamp) need not
+        # agree. Stepping past the stored value keeps the tag moving even
+        # when this clock is behind.
+        stamp = row.updated_at + timedelta(microseconds=1)
+    row.name = name
+    row.epss_threshold = values.epss_threshold
+    row.reachable_critical_only = values.reachable_critical_only
+    row.malicious_blocks = values.malicious_blocks
+    statuses = values.approval_required_statuses
+    row.approval_required_statuses = list(statuses) if statuses is not None else None
+    # The column has a server default and nothing else maintains it, so
+    # without this every row kept its creation time and the entity tag
+    # derived from it would never change.
+    row.updated_at = stamp
+
+
 async def _upsert(
     session: AsyncSession,
+    actor: CurrentUser,
     *,
     organization_id: uuid.UUID,
     team_id: uuid.UUID | None,
     payload: GatePolicyUpsertIn,
     precondition: WritePrecondition,
-) -> GatePolicy:
+) -> GatePolicy | WriteResult:
     """Write the row under a lock, after checking what the caller read.
 
     ``FOR UPDATE`` is what makes the precondition worth having: without it two
@@ -458,42 +676,53 @@ async def _upsert(
     than a 500.
     """
     for attempt in (1, 2):
-        existing = (
-            await session.execute(
-                select(GatePolicy)
-                .where(
-                    GatePolicy.organization_id == organization_id,
-                    GatePolicy.team_id == team_id
-                    if team_id is not None
-                    else GatePolicy.team_id.is_(None),
-                )
-                .with_for_update()
-            )
-        ).scalar_one_or_none()
-
-        _check_precondition(existing, precondition)
-
-        stamp = datetime.now(UTC)
-        if existing is None:
-            existing = GatePolicy(organization_id=organization_id, team_id=team_id)
-            session.add(existing)
-        elif stamp <= existing.updated_at:
-            # The tag must change on every save, and two clocks (this
-            # process's and whichever wrote the previous stamp) need not
-            # agree. Stepping past the stored value keeps the tag moving even
-            # when this clock is behind.
-            stamp = existing.updated_at + timedelta(microseconds=1)
-
-        existing.name = payload.name
-        existing.epss_threshold = payload.epss_threshold
-        existing.reachable_critical_only = payload.reachable_critical_only
-        existing.malicious_blocks = payload.malicious_blocks
-        existing.approval_required_statuses = payload.approval_required_statuses
-        # The column has a server default and nothing else maintains it, so
-        # without this every row kept its creation time and the entity tag
-        # derived from it would never change.
-        existing.updated_at = stamp
         try:
+            organization = await lock_organization(session, organization_id)
+            gated = organization.policy_change_approval != OFF
+            fresh = (
+                await _reauthorize_under_lock(
+                    session, actor, organization_id=organization_id, team_id=team_id
+                )
+                if gated
+                else actor
+            )
+            existing = (
+                await session.execute(
+                    select(GatePolicy)
+                    .where(GatePolicy.organization_id == organization_id, _scope_clause(team_id))
+                    .with_for_update()
+                )
+            ).scalar_one_or_none()
+
+            judged = (
+                await _judge_and_authorize(
+                    session, fresh, organization, team_id=team_id, values=values_of(payload)
+                )
+                if gated
+                else None
+            )
+
+            _check_precondition(existing, precondition)
+
+            if judged is not None:
+                requested = await _request_if_asked(
+                    session,
+                    actor,
+                    organization,
+                    *judged,
+                    team_id=team_id,
+                    values=values_of(payload),
+                    name=payload.name,
+                    justification=payload.justification,
+                )
+                if requested is not None:
+                    return requested
+
+            if existing is None:
+                existing = GatePolicy(organization_id=organization_id, team_id=team_id)
+                session.add(existing)
+            _write_values(existing, payload.name, values_of(payload))
+            await raise_revision(session, organization_id)
             await session.commit()
         except IntegrityError:
             await session.rollback()
@@ -505,37 +734,188 @@ async def _upsert(
                 team_id=str(team_id) if team_id is not None else None,
             )
             continue
+        except DBAPIError as exc:
+            await session.rollback()
+            if is_lock_busy(exc):
+                raise CheckPolicyBusy(_BUSY_MESSAGE) from exc
+            raise
         await session.refresh(existing)
         return existing
     raise AssertionError("unreachable")  # pragma: no cover
 
 
 async def delete_team_policy(
-    session: AsyncSession, actor: CurrentUser, *, team_id: uuid.UUID
-) -> bool:
+    session: AsyncSession,
+    actor: CurrentUser,
+    *,
+    team_id: uuid.UUID,
+    justification: str | None = None,
+) -> bool | WriteResult:
     """Drop a team's row so it follows its organization again.
 
     Returns whether a row was removed, so the router can answer 404 for a team
-    that never had one rather than reporting a delete that deleted nothing.
+    that never had one rather than reporting a delete that deleted nothing;
+    or the change request the delete opened instead.
     """
     organization_id = await _resolve_team_org(session, team_id)
     if not await _may_administer_team(session, actor, team_id):
         raise GatePolicyForbidden(f"actor may not write the gate policy for team {team_id}")
 
-    row = (
-        await session.execute(
-            select(GatePolicy).where(
-                GatePolicy.organization_id == organization_id,
-                GatePolicy.team_id == team_id,
+    try:
+        organization = await lock_organization(session, organization_id)
+        gated = organization.policy_change_approval != OFF
+        fresh = (
+            await _reauthorize_under_lock(
+                session, actor, organization_id=organization_id, team_id=team_id
             )
+            if gated
+            else actor
         )
-    ).scalar_one_or_none()
-    if row is None:
-        return False
-    await session.delete(row)
-    await session.commit()
+        row = (
+            await session.execute(
+                select(GatePolicy).where(
+                    GatePolicy.organization_id == organization_id,
+                    GatePolicy.team_id == team_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            await session.rollback()
+            return False
+        if gated:
+            judgment, previous = await _judge_and_authorize(
+                session, fresh, organization, team_id=team_id, values=None
+            )
+            requested = await _request_if_asked(
+                session,
+                actor,
+                organization,
+                judgment,
+                previous,
+                team_id=team_id,
+                values=None,
+                name=None,
+                justification=justification,
+            )
+            if requested is not None:
+                return requested
+        await session.delete(row)
+        await raise_revision(session, organization_id)
+        await session.commit()
+    except DBAPIError as exc:
+        await session.rollback()
+        if is_lock_busy(exc):
+            raise CheckPolicyBusy(_BUSY_MESSAGE) from exc
+        raise
     return True
 
+
+# ---------------------------------------------------------------------------
+# Applier (change request registry, unit 4-05b)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _GateChange:
+    team_id: uuid.UUID | None
+    name: str | None
+    values: GateRowValues | None
+
+
+def _gate_change(request: Any) -> _GateChange:
+    """What a ``gate_policy`` request writes, or 409 when it does not say."""
+    from services import change_request_service as crs
+
+    def unappliable(message: str) -> Exception:
+        return crs.ChangeRequestApplyUnavailable(message)
+
+    payload = request.payload if isinstance(request.payload, dict) else {}
+    scope = payload.get("scope")
+    if scope == "group":
+        if request.group_id is None or request.group_id != request.target_id:
+            raise unappliable("the request does not name the group it changes")
+        team_id: uuid.UUID | None = request.group_id
+    elif scope == "organization":
+        if request.group_id is not None or request.target_id != request.organization_id:
+            raise unappliable("the request does not name the organization it changes")
+        team_id = None
+    else:
+        raise unappliable("the request does not say what it changes")
+    operation = payload.get("operation")
+    if operation == "delete":
+        if team_id is None:
+            raise unappliable("the organization default is replaced, not deleted")
+        return _GateChange(team_id, None, None)
+    raw = payload.get("values")
+    if operation != "upsert" or not isinstance(raw, dict):
+        raise unappliable("the request does not say what to write")
+    try:
+        parsed = GatePolicyUpsertIn.model_validate({**raw, "name": payload.get("name")})
+    except ValueError as exc:
+        raise unappliable("the request's values are not a gate policy") from exc
+    return _GateChange(team_id, parsed.name, values_of(parsed))
+
+
+async def gate_policy_authority(
+    session: AsyncSession, principal: CurrentUser, request: Any
+) -> bool:
+    """A super admin for the organization default; for a team's row an
+    administrator of that team and of every group whose resolved policy it
+    changes, judged on the rows as they are now."""
+    change = _gate_change(request)
+    if change.team_id is None:
+        return await super_admin_reaches(session, principal, None)
+    judgment, _previous = await judge_gate_write(
+        session,
+        organization_id=request.organization_id,
+        team_id=change.team_id,
+        values=change.values,
+    )
+    return await administers_every(session, principal, (change.team_id, *judgment.changed_groups))
+
+
+async def apply_gate_policy_request(
+    session: AsyncSession, actor: CurrentUser, request: Any
+) -> None:
+    """Make the row write a ``gate_policy`` request asked for. Does not commit."""
+    from services import change_request_service as crs
+
+    await recheck_revision(session, request)
+    change = _gate_change(request)
+    row = (
+        await session.execute(
+            select(GatePolicy)
+            .where(
+                GatePolicy.organization_id == request.organization_id,
+                _scope_clause(change.team_id),
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if change.values is None:
+        if row is None:
+            raise crs.ChangeRequestApplyUnavailable("the team has no gate policy to remove")
+        await session.delete(row)
+        await session.flush()
+        return
+    if row is None:
+        row = GatePolicy(organization_id=request.organization_id, team_id=change.team_id)
+        session.add(row)
+    _write_values(row, change.name, change.values)
+    await session.flush()
+
+
+def _register() -> None:
+    from services import change_request_service as crs
+
+    crs.register_target_handler(
+        "gate_policy",
+        crs.TargetHandler(apply=apply_gate_policy_request, authority=gate_policy_authority),
+    )
+
+
+_register()
 
 # ---------------------------------------------------------------------------
 # Reads

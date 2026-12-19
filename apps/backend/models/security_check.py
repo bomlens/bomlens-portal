@@ -1189,6 +1189,11 @@ class ProjectSecurityCheckSetting(Base):
     updated_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID_PK, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
+    #: The applied change request that made the current declaration (0125);
+    #: None for one made directly and whenever ``not_applicable`` is false.
+    change_request_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID_PK, ForeignKey("change_requests.id", ondelete="SET NULL"), nullable=True
+    )
     baseline_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
     baseline_source_origin: Mapped[str | None] = mapped_column(String(16), nullable=True)
     baseline_source_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
@@ -1298,6 +1303,11 @@ class ProjectSecurityCheckBaselineKey(Base):
     )
     designated_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID_PK, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    #: The applied change request that made this designation (0125); None
+    #: for one made directly.
+    change_request_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID_PK, ForeignKey("change_requests.id", ondelete="SET NULL"), nullable=True
     )
     designated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=NOW

@@ -13,6 +13,8 @@ Endpoints under ``/v1/admin/teams``:
   - DELETE /v1/admin/teams/{team_id}/members/{uid} — remove membership
   - POST   /v1/admin/teams/{group_id}/reparent     : move a group (+ subtree, Phase 5)
   - POST   /v1/admin/teams/{parent_id}/subgroups   : create a nested group (Phase 5)
+  - GET    /v1/admin/teams/{group_id}/reparent-preview : projects a move loosens (4-05b)
+  - GET    /v1/admin/teams/{team_id}/delete-preview    : projects a delete loosens (4-05b)
 
 Auth: gated by the parent ``admin_router`` super-admin dependency.
 Service-layer 4xx (last-team-admin, team-has-active-scans, slug conflict,
@@ -23,6 +25,7 @@ RFC 7807 Problem Details with snake_case extension fields.
 from __future__ import annotations
 
 import uuid
+from typing import Protocol
 
 import structlog
 from fastapi import APIRouter, Depends, Query, Request, Response, status
@@ -40,18 +43,41 @@ from schemas.admin import (
     AdminTeamListPage,
     AdminTeamMemberAdd,
     AdminTeamUpdate,
+    PolicyLooseningPreviewOut,
 )
 from services.admin_team_service import (
     AdminTeamError,
     add_team_member,
     create_team,
+    delete_preview,
     delete_team,
     get_team_detail,
     list_teams,
     remove_team_member,
     update_team,
 )
-from services.group_service import GroupHierarchyError, create_subgroup, reparent
+from services.group_service import (
+    GroupHierarchyError,
+    create_subgroup,
+    reparent,
+    reparent_preview,
+)
+
+
+class _Preview(Protocol):
+    """What the group and team services' previews answer. The route does not
+    import the preview module: only those services may (it reaches the
+    check policy resolver)."""
+
+    @property
+    def affected_project_count(self) -> int: ...
+
+    @property
+    def loosened_project_count(self) -> int: ...
+
+    @property
+    def loosened_project_ids(self) -> tuple[uuid.UUID, ...]: ...
+
 
 router = APIRouter(prefix="/teams", tags=["admin"])
 log = structlog.get_logger("admin.teams.api")
@@ -318,6 +344,59 @@ async def reparent_group_endpoint(
         status_code=status.HTTP_200_OK,
         media_type="application/json",
     )
+
+
+def _preview_response(preview: _Preview) -> Response:
+    body = PolicyLooseningPreviewOut(
+        affected_project_count=preview.affected_project_count,
+        loosened_project_count=preview.loosened_project_count,
+        loosened_project_ids=list(preview.loosened_project_ids),
+    )
+    return Response(
+        content=body.model_dump_json(),
+        status_code=status.HTTP_200_OK,
+        media_type="application/json",
+    )
+
+
+@router.get(
+    "/{group_id}/reparent-preview",
+    response_model=PolicyLooseningPreviewOut,
+    summary="Projects whose policy a group move would loosen (admin, read-only)",
+)
+async def reparent_preview_endpoint(
+    request: Request,
+    group_id: uuid.UUID,
+    new_parent_id: uuid.UUID | None = Query(
+        default=None, description="The intended new parent; omit for the root."
+    ),
+    session: AsyncSession = Depends(get_db),
+    actor: CurrentUser = Depends(require_super_admin_or_404()),
+) -> Response:
+    """Answers the moves ``POST .../reparent`` refuses with the same errors."""
+    try:
+        preview = await reparent_preview(session, group_id=group_id, new_parent_id=new_parent_id)
+    except (AdminTeamError, GroupHierarchyError) as exc:
+        return _problem_for_admin_team_error(request, exc)
+    return _preview_response(preview)
+
+
+@router.get(
+    "/{team_id}/delete-preview",
+    response_model=PolicyLooseningPreviewOut,
+    summary="Projects whose policy deleting a group would loosen (admin, read-only)",
+)
+async def delete_preview_endpoint(
+    request: Request,
+    team_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db),
+    actor: CurrentUser = Depends(require_super_admin_or_404()),
+) -> Response:
+    try:
+        preview = await delete_preview(session, team_id=team_id)
+    except AdminTeamError as exc:
+        return _problem_for_admin_team_error(request, exc)
+    return _preview_response(preview)
 
 
 # ---------------------------------------------------------------------------

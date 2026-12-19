@@ -216,11 +216,17 @@ Team Admin은 점검마다 업로드를 근거로 인정할 API 키를 지정합
 `replaces`를 넣어 `POST`하면 이전 지정을 같은 요청에서 해제합니다. 지정을
 해제할 때는 `.../baseline-keys/{designation_id}/revoke`로 `POST`하고 JSON 본문에
 `reason`을 넣습니다. 해제한 지정도 목록에 남습니다. 키를 읽기 전용으로 좁히면 그 키의 지정이
-해제됩니다. 지정한 뒤 만료됐거나 발급자가 역할을 잃은 키는 `valid: false`로
+해제됩니다. 승인 모드와 관계없이 변경 요청 없이 바로 해제되고, 다른 키를 지정할
+때까지 게이트는 닫힌 쪽으로 실패합니다([자세히](../reference/check-policies-api.md#other-writes)). 지정한 뒤 만료됐거나 발급자가 역할을 잃은 키는 `valid: false`로
 남습니다.
 
 보관한 프로젝트에 새로 지정하면 409입니다. 한 점검에 같은 키를 두 번 지정하거나
 같은 지정을 두 번 해제해도 409입니다.
+
+조직이 완화하는 정책 변경을 승인 대상으로 두고 이 프로젝트에서 해당 점검이 막는
+게이트라면, 지정과 교체와 해제는 변경 요청과 함께 202로 응답하고 다른 관리자의 결정을
+기다립니다([자세히](../reference/check-policies-api.md#other-writes)). 그런 점검을 적용
+제외로 선언하는 경우도 같습니다.
 
 <!-- docs-uat: id=security-check-baseline-422 kind=api method=POST auth=admin url=/v1/projects/${PROJECT_ID}/security-checks/sast/baseline-keys expect=status:422 tier=nightly -->
 - 본문 없이 지정을 요청하면 422로 거절합니다.

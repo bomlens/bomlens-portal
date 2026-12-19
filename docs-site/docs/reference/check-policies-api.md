@@ -155,6 +155,80 @@ floor of a later release. Lowering `policy_change_approval` and turning
 they become a change request that another super admin decides. The rule uses
 the setting as it is before the write.
 
+## Gate policies, not applicable declarations and baseline keys {#other-writes}
+
+`policy_change_approval` also governs three older writes. Under `off` they
+answer exactly as they always have. Under `loosening_only` or `all` they follow
+the table above, answer with the same 200 or 202 body as a check policy write,
+and every write that applies directly raises `policy_revision` by one. A 202
+answer carries no `ETag`, because the row has not changed.
+
+- Build gate policies (`PUT` and `DELETE /v1/gate-policies/teams/{team_id}`,
+  `PUT /v1/gate-policies/org/{organization_id}`). A write loosens when a group
+  the row reaches would be gated more weakly: `epss_threshold` higher or
+  removed, `reachable_critical_only` turned on, `malicious_blocks` turned off,
+  or a status left out of `approval_required_statuses`. The build gate reads
+  the whole group chain whatever `GROUP_CASCADE_ENABLED` says, so a group row
+  always reaches its subgroups. A `PUT` takes an optional `justification`,
+  which goes on the change request and not on the row. `If-Match` and
+  `If-None-Match` are checked before the write is judged.
+- Declaring a check not applicable (`PUT
+  /v1/projects/{project_id}/security-checks/{check_type}/settings`) when the
+  project's policy for that check is `block`. Withdrawing a declaration, or
+  changing only its reason, is not a loosening, and a write that changes
+  nothing opens no request.
+- Designating, replacing and revoking a baseline upload key
+  (`.../security-checks/{check_type}/baseline-keys`) when the project's policy
+  for that check is `block`. Each of the three changes which uploads count as
+  evidence for a blocking gate, so each is a loosening.
+
+Under `loosening_only` or `all` a gate policy write also needs administration
+of every group whose gate it changes (403 `not_group_admin`), and both kinds
+of writes check visibility and role again once they hold the organization's
+lock. Approving applies the change as the requester: the declaration, the
+designation or the revocation records the requester as its author. Approval
+answers 409 `apply_unavailable` when the change can no longer be made, for
+example when the key was narrowed to read-only after the request. Under `off`
+none of this applies and the writes keep their old checks.
+
+A declaration or designation made while its gate observes or warns applies
+directly, since it loosens nothing then. So that it cannot neutralise a later
+block unapproved, a check policy write that makes a gate block (on a group or
+the organization) is a loosening under `loosening_only` or `all` for every
+live project that has such an exemption no change request approved. Each of
+those projects is listed in `loosened` with its `project_id`, `field`
+`enforcement_mode` and `after` `block`. A declaration or designation records
+the request that approved it; one made directly, or made before this rule
+existed, counts as unapproved, and withdrawing a declaration drops its
+approval. A group move preview names these projects too. The rule applies
+only when a write makes a gate block: when an organization switches from
+`off` to `loosening_only`, exemptions already under a gate that blocks are
+not counted, because they predate approval.
+
+Narrowing an API key to read-only or revoking it always takes effect at once,
+in every mode: a key that may be compromised does not wait for approval. Its
+designations stop counting, and the gate fails closed: no upload counts as
+baseline evidence for that gate until another key is designated, so its open
+findings stay open. On a blocking gate that new designation is itself a
+loosening change.
+
+Moving a group or deleting one is not held for approval. The audit row of a
+move or a delete records how many live projects would be gated more weakly
+(`policy_loosened_project_count`) and their ids (`policy_loosened_project_ids`,
+at most 100). Super admins can see the same numbers before acting:
+
+```
+GET /v1/admin/teams/{group_id}/reparent-preview?new_parent_id={parent_id}
+GET /v1/admin/teams/{team_id}/delete-preview
+```
+
+Both answer `affected_project_count`, `loosened_project_count` and
+`loosened_project_ids`, and refuse what the move or the delete would refuse
+(404, 409 for a cycle, 422 across organizations). Leave `new_parent_id` out
+to preview a move to the top of the organization. A group can only be deleted
+once it has no live project and no subgroup, so its delete preview is empty
+today.
+
 ## Errors {#errors}
 
 The answers come in this order: whether you can see the group or

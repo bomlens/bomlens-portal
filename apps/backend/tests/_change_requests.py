@@ -93,7 +93,7 @@ async def open_request(
     world: World,
     *,
     requester: User | None = None,
-    target_kind: str = "gate_policy",
+    target_kind: str = "service_attribute",
     group: Team | None = None,
     organization_wide: bool = False,
     target_id: uuid.UUID | None = None,

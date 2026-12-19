@@ -38,9 +38,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.routing import Match
 from starlette.types import Scope
 
+from api.v1.policy_write_response import policy_problem, write_response
 from core.config import check_policies_write_enabled
 from core.db import get_db
-from core.errors import problem_response
 from core.ratelimit import security_finding_mutation_limit
 from core.security import CurrentUser, require_role
 from schemas.check_policy import (
@@ -50,7 +50,6 @@ from schemas.check_policy import (
     CheckPolicyWriteIn,
     EffectiveCheckPolicyOut,
     GroupCheckPoliciesOut,
-    LoosenedFieldOut,
     OrganizationCheckPoliciesOut,
     PolicyChangeSettingsIn,
     PolicyChangeSettingsOut,
@@ -58,14 +57,11 @@ from schemas.check_policy import (
     ProjectCheckPoliciesOut,
 )
 from schemas.security_check_read import CheckType
-from services.change_request_service import ChangeRequestBusy, ChangeRequestError
+from services.change_request_service import ChangeRequestError
 from services.check_policy_service import (
     CHECK_POLICY_FIELDS,
-    REQUESTED,
-    CheckPolicyBusy,
     CheckPolicyError,
     ResolvedCheckPolicy,
-    WriteResult,
     group_view,
     organization_view,
     project_view,
@@ -75,16 +71,6 @@ from services.check_policy_service import (
 )
 
 log = structlog.get_logger("check_policies.api")
-
-_BUSY_RETRY_AFTER_SECONDS = 5
-
-_TITLE_FOR: dict[int, str] = {
-    status.HTTP_403_FORBIDDEN: "Forbidden",
-    status.HTTP_404_NOT_FOUND: "Not Found",
-    status.HTTP_409_CONFLICT: "Conflict",
-    status.HTTP_422_UNPROCESSABLE_CONTENT: "Unprocessable Entity",
-    status.HTTP_503_SERVICE_UNAVAILABLE: "Service Unavailable",
-}
 
 
 class CheckPolicyRoute(APIRoute):
@@ -118,20 +104,6 @@ router = APIRouter(
 )
 
 
-def _problem(request: Request, exc: CheckPolicyError | ChangeRequestError) -> Response:
-    code = exc.status_code
-    response = problem_response(
-        status_code=code,
-        title=_TITLE_FOR.get(code, "Conflict"),
-        detail=str(exc) or _TITLE_FOR.get(code, "Conflict"),
-        instance=request.url.path,
-        reason=exc.reason,
-    )
-    if isinstance(exc, CheckPolicyBusy | ChangeRequestBusy):
-        response.headers["Retry-After"] = str(_BUSY_RETRY_AFTER_SECONDS)
-    return response
-
-
 def _json(model: Any, code: int = status.HTTP_200_OK) -> Response:
     return Response(
         content=model.model_dump_json(), media_type="application/json", status_code=code
@@ -152,35 +124,6 @@ def _effective(resolved: ResolvedCheckPolicy) -> EffectiveCheckPolicyOut:
             if name in resolved.sources
         },
     )
-
-
-def _write_out(result: WriteResult) -> Response:
-    judgment = result.judgment
-    body = PolicyWriteOut(
-        outcome=result.outcome,  # type: ignore[arg-type]
-        classification=judgment.classification,  # type: ignore[arg-type]
-        change_request_id=result.change_request.id if result.change_request else None,
-        policy=CheckPolicyRowOut.model_validate(result.policy) if result.policy else None,
-        settings=PolicyChangeSettingsOut(**result.settings)
-        if result.settings is not None and result.outcome != REQUESTED
-        else None,
-        policy_revision=result.policy_revision,
-        loosened=[
-            LoosenedFieldOut(
-                group_id=item.group_id,
-                field=item.field,
-                before=item.before,  # type: ignore[arg-type]
-                after=item.after,  # type: ignore[arg-type]
-                hidden=item.hidden,
-            )
-            for item in judgment.loosened
-        ],
-        loosened_count=judgment.loosened_count,
-        affected_project_count=judgment.affected_project_count,
-        loosened_project_count=judgment.loosened_project_count,
-    )
-    code = status.HTTP_202_ACCEPTED if result.outcome == REQUESTED else status.HTTP_200_OK
-    return _json(body, code)
 
 
 _NOT_FOUND = {"description": "No such scope, or it is not the caller's to see."}
@@ -227,7 +170,7 @@ async def project_check_policies_endpoint(
     try:
         view = await project_view(session, actor, project_id)
     except CheckPolicyError as exc:
-        return _problem(request, exc)
+        return policy_problem(request, exc)
     return _json(
         ProjectCheckPoliciesOut(
             project_id=view.project_id,
@@ -253,7 +196,7 @@ async def group_check_policies_endpoint(
     try:
         view = await group_view(session, actor, group_id)
     except CheckPolicyError as exc:
-        return _problem(request, exc)
+        return policy_problem(request, exc)
     return _json(
         GroupCheckPoliciesOut(
             group_id=view.group_id,
@@ -291,8 +234,8 @@ async def put_group_check_policy_endpoint(
             justification=payload.justification,
         )
     except (CheckPolicyError, ChangeRequestError) as exc:
-        return _problem(request, exc)
-    return _write_out(result)
+        return policy_problem(request, exc)
+    return write_response(result)
 
 
 @router.delete(
@@ -320,8 +263,8 @@ async def delete_group_check_policy_endpoint(
             justification=payload.justification if payload else None,
         )
     except (CheckPolicyError, ChangeRequestError) as exc:
-        return _problem(request, exc)
-    return _write_out(result)
+        return policy_problem(request, exc)
+    return write_response(result)
 
 
 @router.get(
@@ -339,7 +282,7 @@ async def organization_check_policies_endpoint(
     try:
         view = await organization_view(session, actor, organization_id)
     except CheckPolicyError as exc:
-        return _problem(request, exc)
+        return policy_problem(request, exc)
     return _json(
         OrganizationCheckPoliciesOut(
             organization_id=view.organization_id,
@@ -375,8 +318,8 @@ async def put_policy_change_settings_endpoint(
             justification=payload.justification,
         )
     except (CheckPolicyError, ChangeRequestError) as exc:
-        return _problem(request, exc)
-    return _write_out(result)
+        return policy_problem(request, exc)
+    return write_response(result)
 
 
 @router.put(
@@ -405,8 +348,8 @@ async def put_organization_check_policy_endpoint(
             justification=payload.justification,
         )
     except (CheckPolicyError, ChangeRequestError) as exc:
-        return _problem(request, exc)
-    return _write_out(result)
+        return policy_problem(request, exc)
+    return write_response(result)
 
 
 @router.delete(
@@ -434,8 +377,8 @@ async def delete_organization_check_policy_endpoint(
             justification=payload.justification if payload else None,
         )
     except (CheckPolicyError, ChangeRequestError) as exc:
-        return _problem(request, exc)
-    return _write_out(result)
+        return policy_problem(request, exc)
+    return write_response(result)
 
 
 __all__ = ["CheckPolicyRoute", "router"]

@@ -161,7 +161,14 @@
     "page_size",
     "search"
   ],
+  "GET /v1/admin/teams/{group_id}/reparent-preview": [
+    "group_id",
+    "new_parent_id"
+  ],
   "GET /v1/admin/teams/{team_id}": [
+    "team_id"
+  ],
+  "GET /v1/admin/teams/{team_id}/delete-preview": [
     "team_id"
   ],
   "GET /v1/admin/trivy/health": [],

@@ -348,6 +348,8 @@ A team's own build gate policy lives at `/v1/gate-policies/teams/{team_id}`, and
 
 `GET /v1/gate-policies/teams/{team_id}` and every successful PUT return an `ETag` header. Send it back as `If-Match` on the next PUT so that a save made by somebody else in between is not overwritten. When you read "no row yet", send `If-None-Match: *` instead, which creates the row only if nobody created it meanwhile. Both headers are optional. A PUT without either header replaces the row unconditionally, as it did before these headers were supported.
 
+When the organization holds policy changes for approval (`policy_change_approval`), a PUT or DELETE that weakens the gate answers `202` with a change request instead of changing the row; see [gate policies, not applicable declarations and baseline keys](check-policies-api.md#other-writes).
+
 | Request | Answer | Problem `type` |
 |---|---|---|
 | PUT, no precondition header | `200`, row replaced | |

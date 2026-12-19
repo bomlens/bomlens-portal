@@ -215,11 +215,19 @@ everything and do not filter the SARIF.
 `POST` with `replaces` revokes the old designation in the same request. To
 revoke one, `POST` to `.../baseline-keys/{designation_id}/revoke` with a
 `reason` in the JSON body. Designations are kept after they are revoked. Narrowing a key to read-only
-revokes its designations. A key that later expires or loses its issuer's role
+revokes its designations, at once and without a change request in every
+approval mode; the gate then fails closed until another key is designated
+([details](../reference/check-policies-api.md#other-writes)). A key that later expires or loses its issuer's role
 stays listed with `valid: false`.
 
 An archived project refuses a new designation with 409. Designating the same key
 twice for a check, or revoking a designation twice, is also 409.
+
+When the organization holds loosening policy changes for approval and the
+check blocks for this project, designating, replacing and revoking answer 202
+with a change request, and the change waits for another administrator
+([details](../reference/check-policies-api.md#other-writes)). Declaring such a
+check not applicable waits the same way.
 
 <!-- docs-uat: id=security-check-baseline-422 kind=api method=POST auth=admin url=/v1/projects/${PROJECT_ID}/security-checks/sast/baseline-keys expect=status:422 tier=nightly -->
 - A designation request without a body is refused with 422.

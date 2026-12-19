@@ -370,6 +370,8 @@ UI에서 *마지막* 관리자를 재활성화하면 부트스트랩 역설이 �
 
 이동은 하위 트리가 따르는 정책을 바꾸므로, 같은 조직에서 검사 정책 변경이나 변경 요청 결정이 기록되는 동안에는 기다립니다. 10초를 넘게 기다리면 `503`(`Group Hierarchy Busy`)을 반환하고 아무것도 옮기지 않습니다. 다시 시도하십시오.
 
+이동하면 프로젝트가 새 경로를 따라 정책을 정하므로 빌드 게이트나 검사 정책이 약해질 수 있습니다. 이동은 승인을 기다리지 않지만, 감사 기록에 약해지는 활성 프로젝트 수와 ID가 남습니다. 옮기기 전에 `GET /v1/admin/teams/{group_id}/reparent-preview?new_parent_id=...`로 같은 내용을 확인할 수 있습니다([자세히](../reference/check-policies-api.md#other-writes)).
+
 ### 하위 그룹 만들기
 
 1. **/admin/teams** → 부모 그룹 열기 → **하위 그룹 추가**.
@@ -427,7 +429,7 @@ UI에서 *마지막* 관리자를 재활성화하면 부트스트랩 역설이 �
 
 팀 아카이브(새 프로젝트 생성을 차단하면서 기존 프로젝트는 읽기 가능하게 유지하는 숨김 상태)는 로드맵 항목입니다. v0.10.0 에서는 `super_admin`이 팀 이름을 변경하거나 팀을 삭제할 수 있습니다.
 
-팀 삭제는 **가드**됩니다: `DELETE /v1/admin/teams/{team_id}`는 팀에 **아카이브되지 않은** 프로젝트가 남아 있으면 `409`(RFC 7807 본문에 `team_has_projects: true`와 `project_count`)로 거부되고, 어느 프로젝트든 queued/running 스캔이 있으면 `422`(`team_has_active_scans: true`)로 거부됩니다. 먼저 모든 프로젝트를 아카이브한 뒤(Project Settings → Archive) 팀을 삭제하세요. 아카이브된 프로젝트는 삭제를 막지 않습니다 — 라이브 프로젝트가 없으면 팀 삭제가 CASCADE로 그 프로젝트(및 스캔·finding)를 함께 제거합니다.
+팀 삭제는 **가드**됩니다: `DELETE /v1/admin/teams/{team_id}`는 팀에 **아카이브되지 않은** 프로젝트가 남아 있으면 `409`(RFC 7807 본문에 `team_has_projects: true`와 `project_count`)로 거부되고, 어느 프로젝트든 queued/running 스캔이 있으면 `422`(`team_has_active_scans: true`)로 거부됩니다. 먼저 모든 프로젝트를 아카이브한 뒤(Project Settings → Archive) 팀을 삭제하세요. 아카이브된 프로젝트는 삭제를 막지 않습니다. 라이브 프로젝트가 없으면 팀 삭제가 CASCADE로 그 프로젝트(및 스캔·finding)를 함께 제거합니다. 같은 조직에서 정책 변경, 변경 요청 결정, 그룹 이동이 기록되는 동안에는 삭제가 기다립니다. 10초를 넘으면 `503`(`Group Hierarchy Busy`)을 반환하고 아무것도 삭제하지 않습니다.
 
 ## 세션
 

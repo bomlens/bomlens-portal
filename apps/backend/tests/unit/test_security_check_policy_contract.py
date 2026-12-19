@@ -151,8 +151,17 @@ def test_every_gate_but_sca_is_observe_only_on_commit_statuses() -> None:
 
 #: Modules allowed to import the resolver. The policy API (unit 4-05a) reads
 #: and judges writes with it; it is not a gate path and changes no verdict.
+#: Unit 4-05b adds two more that only judge: whether a not applicable
+#: declaration or a baseline key change touches a blocking gate, and which
+#: projects a group move or delete would loosen. Neither changes a verdict.
 #: Unit 4-08 adds the gate evaluation module here when it wires the resolver in.
-ALLOWED_IMPORTERS: frozenset[str] = frozenset({"services/check_policy_service.py"})
+ALLOWED_IMPORTERS: frozenset[str] = frozenset(
+    {
+        "services/check_policy_service.py",
+        "services/policy_loosening_preview.py",
+        "services/project_check_changes.py",
+    }
+)
 
 #: Modules allowed to reach the ``SecurityCheckPolicy`` model: the resolver,
 #: the package that re-exports it, and the writer of unit 4-05a. A gate path
@@ -287,3 +296,38 @@ def test_the_guard_ignores_other_imports(source: str, package: str) -> None:
     tree = ast.parse(source)
     assert not _imports_resolver(tree, package), source
     assert not _imports_model(tree, package), source
+
+
+#: Who may import the two 4-05b modules that import the resolver. Each is a
+#: way to reach it (an import re-exports every name the module imported), so
+#: the resolver's own guard only holds if theirs does too.
+GUARDED_RESOLVER_USERS: dict[str, frozenset[str]] = {
+    "services.project_check_changes": frozenset(
+        {
+            "services/security_check_settings_service.py",
+            "services/security_check_baseline_service.py",
+            "services/change_request_service.py",
+        }
+    ),
+    "services.policy_loosening_preview": frozenset(
+        {"services/group_service.py", "services/admin_team_service.py"}
+    ),
+}
+
+
+@pytest.mark.parametrize("module", sorted(GUARDED_RESOLVER_USERS))
+def test_only_named_modules_import_a_resolver_user(module: str) -> None:
+    def imports(tree: ast.AST, package: str = "") -> bool:
+        return _reaches(_referenced(tree, package), module)
+
+    scanned, importers = _scan(imports)
+    assert scanned > 200, f"scanned only {scanned} modules; the walk is broken"
+    own = module.replace(".", "/") + ".py"
+    assert set(importers) - {own} <= GUARDED_RESOLVER_USERS[module], importers
+
+
+def test_the_project_gate_does_not_export_the_resolved_mode() -> None:
+    from services import project_check_changes
+
+    assert "gate_enforcement" not in project_check_changes.__all__
+    assert not hasattr(project_check_changes, "gate_enforcement")

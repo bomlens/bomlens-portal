@@ -33,6 +33,14 @@ reach a state-derived 409:
                                           CheckPolicyNotSuperAdmin (not
                                           CheckPolicyNotSet / ChangeRequestAlreadyOpen /
                                           CheckPolicyRequestsDisabled)
+  - gate policy put / delete, not applicable declaration, baseline key
+    designate / revoke × request already open, change requests off
+                                       → GatePolicyForbidden / CheckPolicyForbidden /
+                                          ProjectNotVisible / RoleInsufficient (not
+                                          ChangeRequestAlreadyOpen /
+                                          CheckPolicyRequestsDisabled)
+  - gate policy write outside ``off`` reaching a subgroup the caller views
+    × stale If-Match        → CheckPolicyForbidden (not GatePolicyConflict)
   - gate policy write × stale If-Match / If-None-Match on a row
                                        → GatePolicyForbidden / GatePolicyScopeNotFound
                                           (not GatePolicyConflict)
@@ -223,6 +231,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import AsyncIterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -3454,7 +3463,7 @@ async def _change_request_in_state(db_session: AsyncSession, state: str) -> tupl
     from tests._change_requests import bump_revision, make_due, open_request, principal, seed_world
 
     world = await seed_world(db_session)
-    kind = "baseline_key" if state == "no_applier" else "gate_policy"
+    kind = "service_attribute"
     row = await open_request(db_session, world, target_kind=kind)
     if state == "decided":
         approver = await principal(db_session, world.approver)
@@ -3489,7 +3498,7 @@ async def test_change_request_decision_answers_permission_before_state(
         # The control: a decider who may act meets the state.
         "approver": state_error,
     }
-    kinds = () if state == "no_applier" else ("gate_policy",)
+    kinds = () if state == "no_applier" else ("service_attribute",)
     with registered(*kinds) as applier:
         for person, error in expected.items():
             actor = await principal(db_session, getattr(world, person))
@@ -3663,3 +3672,248 @@ async def test_check_policy_settings_write_answers_permission_before_state(
                 changes={"policy_change_approval": "loosening_only"},
             )
         assert type(raised.value) is error, (person, state, type(raised.value))
+
+
+# ---------------------------------------------------------------------------
+# existing policy writes behind change requests (unit 4-05b) × request open,
+# requests off
+# ---------------------------------------------------------------------------
+
+_EPW_STATES = ("already_open", "requests_off")
+
+
+async def _existing_writes_world(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> SimpleNamespace:
+    """The 4-05a world under ``loosening_only``, ``sast`` floored to block,
+    a root administrator who is a viewer of ``child``, a strict root gate
+    policy row and an API key that may be a baseline key of ``p_grand``."""
+    from models import GatePolicy
+    from services.api_key_service import issue_api_key
+    from tests._check_policies import put_row, seed_policy_world, set_mode
+
+    world = await seed_policy_world(db_session)
+    await set_mode(db_session, world.org.id, "loosening_only")
+    await put_row(db_session, world.org.id, None, "sast", enforcement_mode="block")
+    mixed = await make_user(db_session)
+    await make_membership(db_session, user=mixed, team=world.root, role="group_admin")
+    await make_membership(db_session, user=mixed, team=world.child, role="viewer")
+    db_session.add(
+        GatePolicy(organization_id=world.org.id, team_id=world.root.id, epss_threshold=0.3)
+    )
+    await db_session.commit()
+    issuer = CurrentUser(
+        id=world.child_admin.id,
+        email=world.child_admin.email,
+        role="super_admin",
+        is_superuser=True,
+    )
+    key, _plain = await issue_api_key(
+        db_session,
+        issuer,
+        name="ci",
+        scope="project",
+        team_id=None,
+        project_id=world.p_grand.id,
+        permission_breadth="read_write",
+    )
+    people = {
+        name: getattr(world, name)
+        for name in (
+            "outsider",
+            "sibling_admin",
+            "viewer",
+            "developer",
+            "child_admin",
+            "child_admin2",
+            "root_admin",
+            "super_admin",
+        )
+    }
+    people["root_admin_child_viewer"] = mixed
+    monkeypatch.setenv("CHANGE_REQUESTS_ENABLED", "true")
+    return SimpleNamespace(world=world, people=people, key_id=key.id)
+
+
+async def _open_or_switch_off(
+    db_session: AsyncSession,
+    state: str,
+    monkeypatch: pytest.MonkeyPatch,
+    opener: Any,
+    write: Any,
+) -> None:
+    """``already_open``: ``opener`` makes the loosening write once (a request
+    opens). ``requests_off``: change requests are switched off."""
+    from tests._check_policies import principal
+
+    if state == "already_open":
+        result = await write(await principal(db_session, opener))
+        assert getattr(result, "outcome", None) == "requested", result
+    else:
+        monkeypatch.setenv("CHANGE_REQUESTS_ENABLED", "false")
+
+
+def _epw_state_error(state: str) -> Any:
+    from services import change_request_service as crs
+    from services import check_policy_service as cps
+
+    return {
+        "already_open": crs.ChangeRequestAlreadyOpen,
+        "requests_off": cps.CheckPolicyRequestsDisabled,
+    }[state]
+
+
+@pytest.mark.parametrize("operation", ("put", "delete"))
+@pytest.mark.parametrize("state", _EPW_STATES)
+async def test_gate_policy_write_answers_permission_before_state(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, state: str, operation: str
+) -> None:
+    """A root row write that loosens. A root administrator who is a viewer of
+    the child it changes is refused (403 ``not_group_admin``) before the
+    request state, like anybody who may not write the row at all."""
+    from schemas.gate_policy import GatePolicyUpsertIn
+    from services import check_policy_service as cps
+    from services import gate_policy_service as gps
+    from tests._check_policies import principal
+
+    x = await _existing_writes_world(db_session, monkeypatch)
+    world = x.world
+
+    async def write(actor: Any) -> Any:
+        if operation == "put":
+            return await gps.upsert_team_policy(
+                db_session,
+                actor,
+                team_id=world.root.id,
+                payload=GatePolicyUpsertIn(malicious_blocks=False),
+            )
+        return await gps.delete_team_policy(db_session, actor, team_id=world.root.id)
+
+    await _open_or_switch_off(db_session, state, monkeypatch, world.root_admin, write)
+    expected = {
+        "outsider": gps.GatePolicyForbidden,
+        "sibling_admin": gps.GatePolicyForbidden,
+        "viewer": gps.GatePolicyForbidden,
+        "root_admin_child_viewer": cps.CheckPolicyForbidden,
+        # The control: somebody who administers every group it changes.
+        "super_admin": _epw_state_error(state),
+    }
+    for person, error in expected.items():
+        actor = await principal(db_session, x.people[person])
+        with pytest.raises(Exception) as raised:
+            await write(actor)
+        assert type(raised.value) is error, (person, state, type(raised.value))
+
+
+@pytest.mark.parametrize("path", ("declare", "designate", "revoke"))
+@pytest.mark.parametrize("state", _EPW_STATES)
+async def test_project_policy_write_answers_permission_before_state(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, state: str, path: str
+) -> None:
+    """A loosening write on ``p_grand``'s blocking gate, the way the route
+    makes it (``authorize_project`` then the service). A root administrator
+    who is a viewer of the child is a viewer of the project."""
+    from models import ProjectSecurityCheckBaselineKey
+    from schemas.security_check_read import (
+        BaselineKeyCreate,
+        SecurityCheckSettingUpdate,
+    )
+    from services import security_check_baseline_service as baseline
+    from services import security_check_settings_service as settings
+    from services.security_check_project_access import MANAGE_MIN_ROLE, authorize_project
+    from services.security_check_project_errors import ProjectNotVisible, RoleInsufficient
+    from tests._check_policies import principal
+
+    x = await _existing_writes_world(db_session, monkeypatch)
+    world = x.world
+    designation_id = uuid.uuid4()
+    if path == "revoke":
+        db_session.add(
+            ProjectSecurityCheckBaselineKey(
+                id=designation_id,
+                project_id=world.p_grand.id,
+                check_type="sast",
+                api_key_id=x.key_id,
+                declared_default_branch=True,
+                declared_full_scope=True,
+                declared_unfiltered=True,
+                key_kind="group_admin_issued",
+            )
+        )
+        await db_session.commit()
+
+    async def write(actor: Any) -> Any:
+        access = await authorize_project(
+            db_session, actor, world.p_grand.id, minimum_role=MANAGE_MIN_ROLE
+        )
+        if path == "declare":
+            return await settings.set_applicability(
+                db_session,
+                actor,
+                access.project,
+                "sast",
+                SecurityCheckSettingUpdate(not_applicable=True, reason="no code"),
+            )
+        if path == "designate":
+            return await baseline.designate(
+                db_session,
+                actor,
+                access.project,
+                "sast",
+                BaselineKeyCreate(
+                    api_key_id=x.key_id,
+                    declared_default_branch=True,
+                    declared_full_scope=True,
+                    declared_unfiltered=True,
+                ),
+            )
+        return await baseline.revoke_designation(
+            db_session, actor, access.project, "sast", designation_id, note="rotated"
+        )
+
+    await _open_or_switch_off(db_session, state, monkeypatch, world.child_admin2, write)
+    expected = {
+        "outsider": ProjectNotVisible,
+        "sibling_admin": ProjectNotVisible,
+        "viewer": RoleInsufficient,
+        "developer": RoleInsufficient,
+        "root_admin_child_viewer": RoleInsufficient,
+        "child_admin": _epw_state_error(state),
+    }
+    for person, error in expected.items():
+        actor = await principal(db_session, x.people[person])
+        with pytest.raises(Exception) as raised:
+            await write(actor)
+        assert type(raised.value) is error, (person, state, type(raised.value))
+
+
+@pytest.mark.parametrize("if_match", ("0", "stale-but-well-formed"))
+async def test_gate_policy_reach_is_answered_before_the_precondition(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, if_match: str
+) -> None:
+    """Outside ``off`` a root row write reaches the child. A root
+    administrator who views the child is refused (403 ``not_group_admin``)
+    whatever tag they send; only the control, who administers every group the
+    write changes, learns that the tag is stale (409)."""
+    from schemas.gate_policy import GatePolicyUpsertIn
+    from services import check_policy_service as cps
+    from services import gate_policy_service as gps
+    from tests._check_policies import principal
+
+    x = await _existing_writes_world(db_session, monkeypatch)
+    world = x.world
+    expected = {
+        "root_admin_child_viewer": cps.CheckPolicyForbidden,
+        "root_admin": gps.GatePolicyConflict,
+    }
+    for person, error in expected.items():
+        actor = await principal(db_session, x.people[person])
+        with pytest.raises(Exception) as raised:
+            await gps.upsert_team_policy(
+                db_session,
+                actor,
+                team_id=world.root.id,
+                payload=GatePolicyUpsertIn(epss_threshold=0.9),
+                precondition=WritePrecondition(if_match=(if_match,)),
+            )
+        assert type(raised.value) is error, (person, type(raised.value))

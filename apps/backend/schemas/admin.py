@@ -480,6 +480,25 @@ class AdminGroupReparentRequest(BaseModel):
     )
 
 
+class PolicyLooseningPreviewOut(BaseModel):
+    """What a group move or a group deletion would do to project policies.
+
+    Read-only (unit 4-05b). The move or delete itself records the same count
+    and ids in its audit row; neither waits for an approval.
+    """
+
+    affected_project_count: int = Field(
+        description="Live projects whose group chain the change touches."
+    )
+    loosened_project_count: int = Field(
+        description="Live projects whose resolved build-gate policy or per-gate "
+        "check policy would be weaker afterwards."
+    )
+    loosened_project_ids: list[uuid.UUID] = Field(
+        description="Those projects, at most 100; the count is complete."
+    )
+
+
 class AdminGroupCreateSubgroup(BaseModel):
     """Body for ``POST /v1/admin/teams/{parent_group_id}/subgroups``.
 
@@ -518,6 +537,7 @@ class AdminGroupCreateSubgroup(BaseModel):
 
 
 __all__ = [
+    "PolicyLooseningPreviewOut",
     "AdminGroupCreateSubgroup",
     "AdminGroupReparentRequest",
     "AdminOrganizationListItem",
