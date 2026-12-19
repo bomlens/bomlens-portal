@@ -8,6 +8,7 @@
 import {
   CHECK_POLICY_FIELDS,
   type CheckPolicyField,
+  type CheckPolicyScope,
   type CheckPolicyValues,
   type EffectiveCheckPolicy,
 } from "@/lib/checkPoliciesApi";
@@ -23,22 +24,92 @@ export function isLooser(field: CheckPolicyField, after: string, before: string)
   return order.indexOf(after) < order.indexOf(before);
 }
 
-/**
- * The fields an edit loosens. `before` is the scope's own value, else what
- * applies; `after` is the new value, else what the organization's floor gives
- * a scope that says nothing. A group's own value loosening under the floor
- * counts too, as the server counts it.
- */
-export function loosenedFields(input: {
+/** `BUILT_IN_DEFAULTS` of `services.security_check_policy`. */
+function builtInDefaults(checkType: string): Record<CheckPolicyField, string> {
+  return {
+    enforcement_mode: checkType === "sca" ? "block" : "observe",
+    block_severity: "critical",
+    missing_run_mode: "failed",
+  };
+}
+
+export interface LooseningInput {
+  scope: CheckPolicyScope;
+  checkType: string;
+  /** The scope's own row, null when it has none. */
   own: CheckPolicyValues | null;
-  next: CheckPolicyValues;
-  effective: EffectiveCheckPolicy;
+  /** For a group, the nearest ancestor group value of each field, or null. */
+  inherited: CheckPolicyValues;
+  /** What the organization gives a group that says nothing. */
   floor: EffectiveCheckPolicy;
-}): CheckPolicyField[] {
+}
+
+/** A group's effective value: its value chain, never looser than the floor. */
+function floored(field: CheckPolicyField, value: string | null, floor: string): string {
+  return value !== null && isLooser(field, floor, value) ? value : floor;
+}
+
+/** What applies once the scope leaves `field` unset. */
+export function inheritedValue(input: LooseningInput, field: CheckPolicyField): string {
+  if (input.scope === "organizations") return builtInDefaults(input.checkType)[field];
+  return floored(field, input.inherited[field], input.floor[field]);
+}
+
+/**
+ * The fields an edit loosens, as `check_policy_service.judge` sees the scope.
+ * The organization's row is compared with the built-in default. A group is
+ * compared on its effective value and on its group value without the floor,
+ * where "no group sets it" is the loosest (`_own_value_loosens`).
+ */
+export function loosenedFields(
+  input: LooseningInput & { next: CheckPolicyValues },
+): CheckPolicyField[] {
   return CHECK_POLICY_FIELDS.filter((field) => {
-    const before = input.own?.[field] ?? input.effective[field];
-    const after = input.next[field] ?? input.floor[field];
-    if (input.next[field] === (input.own?.[field] ?? null)) return false;
-    return isLooser(field, after, before);
+    const own = input.own?.[field] ?? null;
+    const next = input.next[field];
+    if (next === own) return false;
+    if (input.scope === "organizations") {
+      const fallback = builtInDefaults(input.checkType)[field];
+      return isLooser(field, next ?? fallback, own ?? fallback);
+    }
+    const before = own ?? input.inherited[field];
+    const after = next ?? input.inherited[field];
+    const floor = input.floor[field];
+    if (isLooser(field, floored(field, after, floor), floored(field, before, floor))) {
+      return true;
+    }
+    return before !== null && (after === null || isLooser(field, after, before));
   });
+}
+
+/**
+ * The nearest ancestor value of each field. `ancestors` is nearest first, each
+ * the ancestor's own row for the gate, null when it has none and undefined
+ * when its rows cannot be read. An unreadable ancestor is taken from what
+ * applies here, when that names it as the source.
+ */
+export function inheritedFrom(input: {
+  ancestors: ReadonlyArray<{ groupId: string; row: CheckPolicyValues | null | undefined }>;
+  effective: EffectiveCheckPolicy;
+}): CheckPolicyValues {
+  const out: CheckPolicyValues = {
+    enforcement_mode: null,
+    block_severity: null,
+    missing_run_mode: null,
+  };
+  for (const field of CHECK_POLICY_FIELDS) {
+    for (const { groupId, row } of input.ancestors) {
+      const value =
+        row === undefined
+          ? input.effective.sources[field]?.group_id === groupId
+            ? input.effective[field]
+            : null
+          : (row?.[field] ?? null);
+      if (value !== null) {
+        out[field] = value;
+        break;
+      }
+    }
+  }
+  return out;
 }

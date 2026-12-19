@@ -197,7 +197,7 @@
     "edit": "Edit",
     "edit_aria": "Edit the policy for {{check}}",
     "edit_title": "{{check}} policy for {{scope}}",
-    "inherit_option": "Inherit (floor: {{value}})",
+    "inherit_option": "Inherit ({{value}})",
     "save": "Save",
     "cancel": "Cancel",
     "close": "Close",
