@@ -29,6 +29,11 @@ const AdminAuditPage = lazy(() =>
     default: m.AdminAuditPage,
   })),
 );
+const AdminConnectionsPage = lazy(() =>
+  import("@/features/admin/connections/AdminConnectionsPage").then((m) => ({
+    default: m.AdminConnectionsPage,
+  })),
+);
 const AdminBackupPage = lazy(() =>
   import("@/features/admin/backup/AdminBackupPage").then((m) => ({
     default: m.AdminBackupPage,
@@ -299,6 +304,7 @@ export function AppRoutes() {
             <Route path="users" element={<AdminUsersPage />} />
             <Route path="teams" element={<AdminTeamsPage />} />
             <Route path="scans" element={<AdminScansPage />} />
+            <Route path="connections" element={<AdminConnectionsPage />} />
             <Route path="disk" element={<AdminDiskPage />} />
             <Route path="audit" element={<AdminAuditPage />} />
             <Route path="health" element={<AdminHealthPage />} />
