@@ -19,6 +19,8 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+import pytest
+
 BACKEND = Path(__file__).resolve().parents[2]
 COLUMN = "active_exception_id"
 
@@ -167,95 +169,287 @@ def test_the_function_finder_names_the_function() -> None:
 # The gate path (unit 4-08, stage 3 plan revision 1: the guard by function)
 # ---------------------------------------------------------------------------
 
-#: The read service's one exception reader for a gate. It compares the last
-#: day and the exception's status itself, so a caller cannot forget either.
+#: The read service: the gate path reaches exceptions through it and the
+#: import walk stops there (it is the allowed reader).
 GATE_READER_MODULE = "services/security_finding_read_service.py"
-GATE_READER = "gate_exception_in_force"
+GATE_READER_DOTTED = "services.security_finding_read_service"
+#: Its functions that read an exception for a gate.
+GATE_READERS = frozenset(
+    {"gate_exception_in_force", "gate_exception_candidates", "gate_occurrence_released"}
+)
 
-#: Who on the gate path may call it, by function. The legacy gate
-#: (``evaluate_gate``, the PR comment, the gate route) calls it nowhere:
-#: ``gate`` does not reflect exceptions during the stage 4 patch releases
-#: (D4-10). The per-gate checks call it where they count findings.
-GATE_READER_CALLERS: dict[str, frozenset[str]] = {
-    "services/gate_checks.py": frozenset({"_sca_counts", "_upload_counts"}),
+#: Entry points of the gate path. The legacy gate route and PR comment are
+#: not imported by the per-gate checks, so they are named; everything the
+#: per-gate checks import is found by walking the import graph.
+GATE_ENTRY_MODULES = (
+    "services/gate_checks.py",
+    "services/policy_gate.py",
+    "api/v1/policy_gate.py",
+    "services/sca_comment.py",
+)
+#: The per-gate checks: every import followed, function-local ones too.
+FULLY_WALKED_MODULE = "services/gate_checks.py"
+#: First-party packages the walk follows. ``models`` declares the column and
+#: the exception model; reaching it is checked by name instead.
+WALKED_PACKAGES = ("services", "api", "core", "integrations", "tasks")
+
+#: Who on the gate path may call which reader, by function. The legacy gate
+#: (``evaluate_gate``, the PR comment, the gate route) calls none: ``gate``
+#: does not reflect exceptions during the stage 4 patch releases (D4-10).
+GATE_READER_CALLERS: dict[str, dict[str, frozenset[str]]] = {
+    "services/gate_checks.py": {
+        "_sca_counts": frozenset({"gate_exception_in_force"}),
+        "_upload_counts": frozenset({"gate_occurrence_released"}),
+        "_upload_checks": frozenset({"gate_exception_candidates"}),
+    },
 }
 
 #: Names that would read an exception some other way: the model, or the
 #: read service's private helpers, which compare the day but not the status.
 GATE_FORBIDDEN_NAMES = frozenset({"FindingException", "_in_force", "_excepted_now"})
+EXCEPTION_TABLE = "finding_exceptions"
 
 
-def _gate_path_modules() -> frozenset[str]:
-    from tests.unit.test_judgment_read_sites import PR_GATE_PATH_MODULES
+def _module_path(root: Path, dotted: str) -> str | None:
+    rel = dotted.replace(".", "/")
+    for candidate in (f"{rel}.py", f"{rel}/__init__.py"):
+        if (root / candidate).is_file():
+            return candidate
+    return None
 
-    return PR_GATE_PATH_MODULES
+
+def _package_of(rel: str) -> str:
+    parts = rel[: -len(".py")].split("/")
+    return ".".join(parts[:-1])
 
 
-def _callers_of(tree: ast.AST, name: str) -> set[str]:
-    """Top-level functions that call or refer to ``name`` (``<module>`` outside)."""
+def _imports_of(root: Path, rel: str, tree: ast.AST) -> set[str]:
+    """First-party modules ``rel`` imports, as paths under ``root``."""
     found: set[str] = set()
-    for node in getattr(tree, "body", []):
-        owner = (
-            node.name if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) else "<module>"
-        )
-        for inner in ast.walk(node):
-            if isinstance(inner, ast.Name) and inner.id == name:
-                found.add(owner)
-            elif isinstance(inner, ast.Attribute) and inner.attr == name:
-                found.add(owner)
+    for node in ast.walk(tree):
+        bases: list[str] = []
+        if isinstance(node, ast.Import):
+            bases = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                package = _package_of(rel).split(".")
+                package = package[: len(package) - (node.level - 1)]
+                base = ".".join([*package, node.module] if node.module else package)
+            else:
+                base = node.module or ""
+            bases = [base] + [f"{base}.{alias.name}" for alias in node.names]
+        for dotted in bases:
+            if dotted.split(".")[0] not in WALKED_PACKAGES:
+                continue
+            path = _module_path(root, dotted)
+            if path is not None:
+                found.add(path)
     return found
 
 
-def _imported_names(tree: ast.AST) -> set[str]:
-    names: set[str] = set()
+def gate_path_modules(root: Path = BACKEND) -> set[str]:
+    """The entry modules and every first-party module they reach, not
+    walking past the read service."""
+    seen: set[str] = set()
+    todo = [m for m in GATE_ENTRY_MODULES if (root / m).is_file()]
+    while todo:
+        rel = todo.pop()
+        if rel in seen or rel == GATE_READER_MODULE:
+            continue
+        seen.add(rel)
+        tree = ast.parse((root / rel).read_text(encoding="utf-8"), filename=rel)
+        if rel != FULLY_WALKED_MODULE:
+            # What importing the module loads. A function-local import is
+            # checked by name in the module's own text but not followed:
+            # ``sca_verdict`` lazily imports the exception writers for its
+            # write paths, which the gate never calls.
+            tree = ast.Module(body=[n for n in tree.body if not _is_function(n)], type_ignores=[])
+        todo.extend(_imports_of(root, rel, tree) - seen)
+    return seen
+
+
+def _is_function(node: ast.stmt) -> bool:
+    return isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
+
+
+def _owner_map(tree: ast.Module) -> dict[int, str]:
+    owners: dict[int, str] = {}
+    for node in tree.body:
+        name = node.name if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) else "<module>"
+        for inner in ast.walk(node):
+            owners[id(inner)] = name
+    return owners
+
+
+def _reader_calls(tree: ast.Module) -> dict[str, set[str]]:
+    """Function -> the readers it refers to (imports not counted)."""
+    owners = _owner_map(tree)
+    found: dict[str, set[str]] = {}
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom):
-            names.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.Import):
-            names.update(alias.name.rsplit(".", 1)[-1] for alias in node.names)
-    return names
+        name = None
+        if isinstance(node, ast.Name) and node.id in GATE_READERS:
+            name = node.id
+        elif isinstance(node, ast.Attribute) and node.attr in GATE_READERS:
+            name = node.attr
+        if name is not None:
+            found.setdefault(owners.get(id(node), "<module>"), set()).add(name)
+    return found
+
+
+def gate_path_problems(root: Path = BACKEND) -> list[str]:
+    problems: list[str] = []
+    for rel in sorted(gate_path_modules(root)):
+        tree = ast.parse((root / rel).read_text(encoding="utf-8"), filename=rel)
+        docstrings = _docstring_ids(tree)
+        if _module_touches(tree):
+            problems.append(f"{rel}: touches {COLUMN}")
+        for node in ast.walk(tree):
+            names: set[str] = set()
+            if isinstance(node, ast.ImportFrom | ast.Import):
+                names = {alias.name.rsplit(".", 1)[-1] for alias in node.names}
+            elif isinstance(node, ast.Name):
+                names = {node.id}
+            elif isinstance(node, ast.Attribute):
+                names = {node.attr}
+            for hit in sorted(names & GATE_FORBIDDEN_NAMES):
+                problems.append(f"{rel}:{getattr(node, 'lineno', 0)}: refers to {hit}")
+            if (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and EXCEPTION_TABLE in node.value
+                and id(node) not in docstrings
+            ):
+                problems.append(f"{rel}:{node.lineno}: names the {EXCEPTION_TABLE} table")
+            if isinstance(node, ast.ImportFrom) and any(a.name in GATE_READERS for a in node.names):
+                if node.module != GATE_READER_DOTTED:
+                    problems.append(f"{rel}:{node.lineno}: reader imported from {node.module}")
+        calls = _reader_calls(tree)
+        allowed = GATE_READER_CALLERS.get(rel, {})
+        for function, readers in sorted(calls.items()):
+            extra = readers - allowed.get(function, frozenset())
+            if extra:
+                problems.append(f"{rel}: {function} calls {sorted(extra)}")
+    return problems
 
 
 def test_the_gate_path_reads_exceptions_only_through_the_read_service() -> None:
-    assert set(GATE_READER_CALLERS) <= _gate_path_modules()
-    for rel in sorted(_gate_path_modules()):
-        tree = ast.parse((BACKEND / rel).read_text(encoding="utf-8"), filename=rel)
-        assert not _module_touches(tree), rel
-        assert not _imported_names(tree) & GATE_FORBIDDEN_NAMES, rel
-        callers = _callers_of(tree, GATE_READER) - {"<module>"}
-        assert callers == GATE_READER_CALLERS.get(rel, frozenset()), rel
-        if callers:
-            imports = [
-                node
-                for node in ast.walk(tree)
-                if isinstance(node, ast.ImportFrom)
-                and any(a.name == GATE_READER for a in node.names)
-            ]
-            assert [n.module for n in imports] == ["services.security_finding_read_service"], rel
+    modules = gate_path_modules()
+    # The walk really follows imports: the resolver and the legacy gate's
+    # helpers are reached, the read service is the boundary.
+    assert {
+        "services/gate_checks.py",
+        "services/security_check_policy.py",
+        "services/scan_resolution.py",
+        "services/gate_policy_service.py",
+    } <= modules
+    assert GATE_READER_MODULE not in modules
+    assert gate_path_problems() == []
+    # Every allowed caller still calls what it is allowed (the list is held
+    # both ways).
+    for rel, allowed in GATE_READER_CALLERS.items():
+        tree = ast.parse((BACKEND / rel).read_text(encoding="utf-8"))
+        assert _reader_calls(tree) == {f: set(r) for f, r in allowed.items()}, rel
 
 
-def test_the_gate_reader_compares_the_day_and_the_status() -> None:
-    tree = ast.parse((BACKEND / GATE_READER_MODULE).read_text(encoding="utf-8"))
-    reader = next(
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.FunctionDef) and node.name == GATE_READER
+def test_the_hand_kept_gate_list_is_inside_the_walked_one() -> None:
+    from tests.unit.test_judgment_read_sites import PR_GATE_PATH_MODULES
+
+    assert PR_GATE_PATH_MODULES <= gate_path_modules()
+
+
+def _plant(root: Path, files: dict[str, str]) -> None:
+    for rel, text in files.items():
+        target = root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+
+
+_CLEAN_ENTRY = (
+    "from services.security_finding_read_service import gate_exception_in_force\n"
+    "def _sca_counts(F):\n    return gate_exception_in_force(F)\n"
+)
+
+
+def test_a_clean_planted_tree_has_no_problem(tmp_path: Path) -> None:
+    _plant(tmp_path, {"services/gate_checks.py": _CLEAN_ENTRY, GATE_READER_MODULE: ""})
+    assert gate_path_problems(tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        (
+            {
+                "services/gate_checks.py": "from services import helper\n",
+                "services/helper.py": "import models\nX = models.FindingException\n",
+            },
+            "services/helper.py:2: refers to FindingException",
+        ),
+        (
+            {
+                "services/gate_checks.py": (
+                    "from sqlalchemy import text\n"
+                    "Q = text('SELECT 1 FROM finding_exceptions WHERE id = :i')\n"
+                ),
+            },
+            "services/gate_checks.py:2: names the finding_exceptions table",
+        ),
+        (
+            {
+                "services/gate_checks.py": "from .deep import helper\n",
+                "services/deep/__init__.py": "",
+                "services/deep/helper.py": "def f(row):\n    return row.active_exception_id\n",
+            },
+            "services/deep/helper.py: touches active_exception_id",
+        ),
+        (
+            {
+                "services/gate_checks.py": (
+                    _CLEAN_ENTRY + "def _other(F):\n    return gate_exception_in_force(F)\n"
+                ),
+            },
+            "services/gate_checks.py: _other calls ['gate_exception_in_force']",
+        ),
+        (
+            {
+                "services/gate_checks.py": (
+                    "from services.elsewhere import gate_occurrence_released\n"
+                    "def _upload_counts(c):\n    return gate_occurrence_released(c)\n"
+                ),
+            },
+            "services/gate_checks.py:1: reader imported from services.elsewhere",
+        ),
+        (
+            {
+                "services/gate_checks.py": "def f():\n    from services import lazy\n",
+                "services/lazy.py": "from models import FindingException\n",
+            },
+            "services/lazy.py:1: refers to FindingException",
+        ),
+        (
+            {
+                "services/gate_checks.py": "",
+                "services/policy_gate.py": (
+                    "from services.security_finding_read_service import _excepted_now\n"
+                ),
+            },
+            "services/policy_gate.py:1: refers to _excepted_now",
+        ),
+    ],
+)
+def test_each_guard_fails_on_a_planted_violation(
+    tmp_path: Path, files: dict[str, str], expected: str
+) -> None:
+    _plant(tmp_path, {GATE_READER_MODULE: "", **files})
+    assert expected in gate_path_problems(tmp_path)
+
+
+def test_the_walk_stops_at_the_read_service(tmp_path: Path) -> None:
+    _plant(
+        tmp_path,
+        {
+            "services/gate_checks.py": _CLEAN_ENTRY,
+            GATE_READER_MODULE: "def f(row):\n    return row.active_exception_id\n",
+        },
     )
-    attributes = {n.attr for n in ast.walk(reader) if isinstance(n, ast.Attribute)}
-    names = {n.id for n in ast.walk(reader) if isinstance(n, ast.Name)}
-    assert {"expires_on", "status", "active_exception_id", "scope_kind"} <= attributes
-    assert "EXCEPTION_ACTIVE_STATUS" in names
-
-
-def test_the_caller_finder_names_the_function() -> None:
-    tree = ast.parse(
-        "from services.security_finding_read_service import gate_exception_in_force\n"
-        "def a(F):\n    return gate_exception_in_force(F)\n\n"
-        "def b(F):\n    return read.gate_exception_in_force(F)\n\n"
-        "def c(F):\n    return F\n"
-    )
-    assert _callers_of(tree, GATE_READER) == {"a", "b"}
-    assert _imported_names(ast.parse("from models import FindingException\nimport x.y")) == {
-        "FindingException",
-        "y",
-    }
+    assert gate_path_problems(tmp_path) == []

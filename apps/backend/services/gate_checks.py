@@ -28,15 +28,26 @@ A commit names the scan whose worker-verified ``scanned_sha`` is that commit
 
 Upload gates (secret detection, SAST, container, IaC, DAST). The evidence is
 the SARIF runs reported for the commit (``sha_source`` ``caller``: the CI
-says which commit it scanned, D4-1). Per scan target the newest completed
-run counts; a run whose tool failed counts as no run. A finding is counted
-when the run stored it as not suppressed by the tool, and not when a person
-closed it (:data:`HUMAN_CLOSED_STATUSES`, or the person's verdict on a
-container finding) or an exception releases it. Exceptions are read through
-``security_finding_read_service.gate_exception_in_force`` only: one past its
-last day releases nothing before the expiry sweep runs. Without a commit
-(none given and the scan recorded none) an upload gate is ``no_run`` with
-reason ``commit_unknown``.
+says which commit it scanned, D4-1). Per scan target the newest usable run
+counts: completed, the tool ran, and the document had results. A newer
+upload of a target replaces an older one for the same commit; the protected
+verdict key must decide that before an upload gate enforces (4-11). A
+target with runs but none usable and none in flight makes the gate
+``no_run`` (``runs_failed``) even when another target passed; a violation
+still wins. A truncated run whose own counts show blocking severities the
+stored rows do not is ``no_run`` (``evidence_truncated``), never a pass.
+
+Counting is per occurrence of the counted runs: the severity recorded on the
+occurrence for that run (a later run of another commit may have changed the
+finding's), and an exception judged on the occurrence's own rule and path
+(``security_finding_read_service.gate_occurrence_released``, from the
+approved exceptions in force today, so one past its last day or revoked
+releases nothing whatever the recorded column says). Then each finding once,
+at its most severe occurrence no exception released. Tool-suppressed
+occurrences and findings a person closed (:data:`HUMAN_CLOSED_STATUSES`, or
+the person's verdict on a container finding) are not counted. Without a
+commit (none given and the scan recorded none) an upload gate is ``no_run``
+with reason ``commit_unknown``.
 
 A declaration that a gate does not apply (``project_security_check_settings.
 not_applicable``) wins over any run. SCA and secret detection cannot be
@@ -97,7 +108,12 @@ from services.policy_gate import (
 )
 from services.scan_resolution import latest_succeeded_scan_id
 from services.security_check_policy import ResolvedCheckPolicy, resolve_check_policies
-from services.security_finding_read_service import gate_exception_in_force
+from services.security_finding_read_service import (
+    GateExceptionCandidate,
+    gate_exception_candidates,
+    gate_exception_in_force,
+    gate_occurrence_released,
+)
 
 log = structlog.get_logger("services.gate_checks")
 
@@ -124,6 +140,7 @@ SHA_SOURCE_CALLER = "caller"
 #: Why a result has no evidence, or what limits it (``CheckResult.reason``).
 REASON_COMMIT_UNKNOWN = "commit_unknown"
 REASON_RUNS_FAILED = "runs_failed"
+REASON_EVIDENCE_TRUNCATED = "evidence_truncated"
 
 #: The person's verdicts that close a container finding (its verdict is
 #: ``verdict_status`` since 0117; ``suppressed`` stays open on a package
@@ -432,6 +449,15 @@ async def _sca_check(
 # ---------------------------------------------------------------------------
 
 
+#: ``security_check_runs`` per-severity count columns, by severity.
+_RUN_COUNT_COLUMNS: Mapping[str, str] = {s: f"{s}_count" for s in VULN_SEVERITY_VALUES}
+
+#: Normalizer reason codes that leave a completed run without evidence: the
+#: tool did not run, or the document had no results array (``normalizer``
+#: records ``results_missing``; zero results is not "nothing found" then).
+UNUSABLE_RUN_REASONS: tuple[str, ...] = ("tool_execution_failed", "results_missing")
+
+
 @dataclass(frozen=True)
 class _RunRow:
     id: uuid.UUID
@@ -441,6 +467,17 @@ class _RunRow:
     tool_execution_failed: bool
     truncated: bool
     received_at: datetime
+    baseline_ineligible_reasons: tuple[str, ...] = ()
+    #: The run's own counts of what it stored, by severity (not suppressed).
+    severity_counts: SeverityCounts = field(default_factory=SeverityCounts)
+
+    @property
+    def usable(self) -> bool:
+        return (
+            self.processing_status == "completed"
+            and not self.tool_execution_failed
+            and not set(self.baseline_ineligible_reasons) & set(UNUSABLE_RUN_REASONS)
+        )
 
 
 @dataclass(frozen=True)
@@ -449,28 +486,24 @@ class _Evidence:
 
     counted: tuple[_RunRow, ...]
     in_flight: bool
-    failed_only: bool
+    #: A target with runs on the commit has no usable run and none in flight.
+    failed_target: bool
 
 
 def choose_runs(runs: Sequence[_RunRow]) -> _Evidence:
-    """Per scan target, the newest completed run whose tool ran; whether a
-    run newer than that (or any, for a target without one) is still being
-    processed; and whether every run there is failed."""
+    """Per scan target, the newest usable run (completed, the tool ran, the
+    document had results); whether a run newer than that (or any, for a
+    target without one) is still being processed; and whether some target
+    has neither, which another target's success must not hide."""
     by_target: dict[str, list[_RunRow]] = {}
     for run in runs:
         by_target.setdefault(run.scan_target, []).append(run)
     counted: list[_RunRow] = []
     in_flight = False
+    failed_target = False
     for target_runs in by_target.values():
         ordered = sorted(target_runs, key=lambda r: (r.received_at, str(r.id)), reverse=True)
-        usable = next(
-            (
-                r
-                for r in ordered
-                if r.processing_status == "completed" and not r.tool_execution_failed
-            ),
-            None,
-        )
+        usable = next((r for r in ordered if r.usable), None)
         if usable is not None:
             counted.append(usable)
         floor = (usable.received_at, str(usable.id)) if usable is not None else None
@@ -481,14 +514,15 @@ def choose_runs(runs: Sequence[_RunRow]) -> _Evidence:
             and (floor is None or (r.received_at, str(r.id)) > floor)
         ]
         in_flight = in_flight or bool(newer)
-    failed_only = bool(runs) and not counted and not in_flight
-    return _Evidence(tuple(sorted(counted, key=lambda r: str(r.id))), in_flight, failed_only)
+        failed_target = failed_target or (usable is None and not newer)
+    return _Evidence(tuple(sorted(counted, key=lambda r: str(r.id))), in_flight, failed_target)
 
 
 async def _upload_runs(
     session: AsyncSession, project_id: uuid.UUID, commit_sha: str
 ) -> dict[str, list[_RunRow]]:
     R = SecurityCheckRun
+    count_columns = [getattr(R, _RUN_COUNT_COLUMNS[s]) for s in VULN_SEVERITY_VALUES]
     rows = (
         await session.execute(
             select(
@@ -499,6 +533,8 @@ async def _upload_runs(
                 R.tool_execution_failed,
                 R.truncated,
                 R.received_at,
+                R.baseline_ineligible_reasons,
+                *count_columns,
             ).where(
                 R.project_id == project_id,
                 R.commit_sha == commit_sha,
@@ -509,7 +545,21 @@ async def _upload_runs(
     ).all()
     by_type: dict[str, list[_RunRow]] = {}
     for row in rows:
-        by_type.setdefault(row.check_type, []).append(_RunRow(*row))
+        by_type.setdefault(row.check_type, []).append(
+            _RunRow(
+                id=row[0],
+                check_type=row[1],
+                scan_target=row[2],
+                processing_status=row[3],
+                tool_execution_failed=row[4],
+                truncated=row[5],
+                received_at=row[6],
+                baseline_ineligible_reasons=tuple(row[7] or ()),
+                severity_counts=SeverityCounts.of(
+                    dict(zip(VULN_SEVERITY_VALUES, row[8:], strict=True))
+                ),
+            )
+        )
     return by_type
 
 
@@ -525,38 +575,71 @@ def _human_closed(finding: Any) -> ColumnElement[bool]:
     )
 
 
+#: Worst first, for "the most severe occurrence": ``unknown`` sits with
+#: ``medium`` (as against a block severity), above ``low``.
+_WORST_FIRST: tuple[str, ...] = ("critical", "high", "medium", "unknown", "low", "info")
+
+
+def _rank(severity: Any) -> ColumnElement[int]:
+    return case(*[(severity == s, i) for i, s in enumerate(_WORST_FIRST)], else_=len(_WORST_FIRST))
+
+
 async def _upload_counts(
-    session: AsyncSession, project_id: uuid.UUID, run_ids: Sequence[uuid.UUID]
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    run_ids: Sequence[uuid.UUID],
+    candidates: Sequence[GateExceptionCandidate],
 ) -> dict[str, tuple[SeverityCounts, SeverityCounts]]:
     """Findings of the runs by gate and severity, each finding once: those
-    no exception releases and those one does. Tool-suppressed occurrences
-    and findings a person closed are not counted. One statement."""
+    no exception releases and those one does. One statement.
+
+    Each occurrence of a counted run is judged on its own: its severity is
+    the one recorded on the occurrence for that run (a later run of another
+    commit may have changed the finding's), and an exception is judged on
+    the occurrence's rule and path (``gate_occurrence_released``). Then per
+    finding: it is kept at the most severe occurrence no exception released,
+    or, when every occurrence was released, counted as excepted at the most
+    severe. Tool-suppressed occurrences and findings a person closed are not
+    counted."""
     if not run_ids:
         return {}
     occurrence = SecurityCheckResult
-    finding = aliased(SecurityFinding, name="upload_finding")
-    counted = (
-        select(occurrence.finding_id)
+    released = gate_occurrence_released(
+        candidates, rule_id=occurrence.rule_id, location_uri=occurrence.location_uri
+    )
+    judged = (
+        select(
+            occurrence.finding_id.label("finding_id"),
+            occurrence.check_type.label("check_type"),
+            _rank(cast(occurrence.severity, String)).label("rank"),
+            case((released, True), else_=False).label("released"),
+        )
+        .join(SecurityFinding, SecurityFinding.id == occurrence.finding_id)
         .where(
             occurrence.project_id == project_id,
             occurrence.run_id.in_(list(run_ids)),
             occurrence.tool_suppressed.is_(False),
+            SecurityFinding.project_id == project_id,
+            ~_human_closed(SecurityFinding),
         )
-        .distinct()
-        .subquery("counted_findings")
+        .subquery("judged_occurrences")
     )
-    severity = cast(finding.severity, String)
-    excepted = case((gate_exception_in_force(finding), True), else_=False)
-    stmt = (
-        select(finding.check_type, severity, excepted, func.count())
-        .select_from(counted)
-        .join(finding, finding.id == counted.c.finding_id)
-        .where(finding.project_id == project_id, ~_human_closed(finding))
-        .group_by(finding.check_type, severity, excepted)
+    kept_rank = func.min(judged.c.rank).filter(judged.c.released.is_(False))
+    per_finding = (
+        select(
+            judged.c.check_type,
+            func.coalesce(kept_rank, func.min(judged.c.rank)).label("rank"),
+            (kept_rank.is_(None)).label("excepted"),
+        )
+        .group_by(judged.c.finding_id, judged.c.check_type)
+        .subquery("per_finding")
     )
+    stmt = select(
+        per_finding.c.check_type, per_finding.c.rank, per_finding.c.excepted, func.count()
+    ).group_by(per_finding.c.check_type, per_finding.c.rank, per_finding.c.excepted)
     grouped: dict[str, list[Any]] = {}
-    for check_type, sev, exc, count in (await session.execute(stmt)).all():
-        grouped.setdefault(check_type, []).append((sev, exc, count))
+    for check_type, rank, exc, count in (await session.execute(stmt)).all():
+        grouped.setdefault(check_type, []).append((_WORST_FIRST[rank], exc, count))
     return {t: _split(rows) for t, rows in grouped.items()}
 
 
@@ -577,8 +660,10 @@ async def _upload_checks(
     declared = await _not_applicable(session, project_id)
     runs = await _upload_runs(session, project_id, commit_sha) if commit_sha else {}
     evidence = {t: choose_runs(runs.get(t, [])) for t in UPLOAD_CHECK_TYPES}
-    run_ids = [r.id for t in UPLOAD_CHECK_TYPES if t not in declared for r in evidence[t].counted]
-    counts = await _upload_counts(session, project_id, run_ids)
+    judged = [t for t in UPLOAD_CHECK_TYPES if t not in declared]
+    run_ids = [r.id for t in judged for r in evidence[t].counted]
+    candidates = await gate_exception_candidates(session, project_id, judged) if run_ids else ()
+    counts = await _upload_counts(session, project_id, run_ids, candidates)
 
     results: list[CheckResult] = []
     for check_type in UPLOAD_CHECK_TYPES:
@@ -595,20 +680,15 @@ async def _upload_checks(
         found = evidence[check_type]
         kept, released = counts.get(check_type, (SeverityCounts(), SeverityCounts()))
         blocking = kept.at_or_above(policy.block_severity)
-        state: CheckState
-        reason: str | None = None
-        if blocking > 0:
-            state = "violation"
-        elif found.in_flight:
-            state = "processing"
-        elif found.counted:
-            state = "pass"
-        else:
-            state = "no_run"
-            if commit_sha is None:
-                reason = REASON_COMMIT_UNKNOWN
-            elif found.failed_only:
-                reason = REASON_RUNS_FAILED
+        truncated = [r for r in found.counted if r.truncated]
+        state, reason = _upload_state(
+            blocking=blocking,
+            found=found,
+            commit_known=commit_sha is not None,
+            truncated_blocks=any(
+                r.severity_counts.at_or_above(policy.block_severity) > 0 for r in truncated
+            ),
+        )
         results.append(
             CheckResult(
                 state=state,
@@ -618,11 +698,32 @@ async def _upload_checks(
                 blocking_count=blocking,
                 run_ids=tuple(r.id for r in found.counted),
                 reason=reason,
-                evidence_truncated=any(r.truncated for r in found.counted),
+                evidence_truncated=bool(truncated),
                 **base,
             )
         )
     return results
+
+
+def _upload_state(
+    *, blocking: int, found: _Evidence, commit_known: bool, truncated_blocks: bool
+) -> tuple[CheckState, str | None]:
+    """An upload gate's state, in this order: a violation found wins; then a
+    target that failed (another target's success does not hide it); then a
+    truncated run whose own counts show blocking severities the stored rows
+    no longer carry; then a run still being processed; then a pass when
+    something was counted. Otherwise no run."""
+    if blocking > 0:
+        return "violation", None
+    if found.failed_target:
+        return "no_run", REASON_RUNS_FAILED
+    if truncated_blocks:
+        return "no_run", REASON_EVIDENCE_TRUNCATED
+    if found.in_flight:
+        return "processing", None
+    if found.counted:
+        return "pass", None
+    return "no_run", None if commit_known else REASON_COMMIT_UNKNOWN
 
 
 # ---------------------------------------------------------------------------

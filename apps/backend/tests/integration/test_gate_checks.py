@@ -698,3 +698,210 @@ async def test_the_reachable_only_relaxation_applies_as_in_the_gate(
     monkeypatch.delenv("GATE_REACHABLE_CRITICAL_ONLY")
     strict = (await checks(db_factory, world.project.id, commit_sha=SHA)).check("sca")
     assert (strict.state, strict.counts.critical) == ("violation", 1)
+
+
+# ---------------------------------------------------------------------------
+# Review fixes (PR #860)
+# ---------------------------------------------------------------------------
+
+GRYPE_MOVED = "p1-0-sample.tar//usr/lib/moved/status"
+
+
+def _grype(change: Callable[[dict[str, Any]], None] | None = None) -> bytes:
+    """The recorded Grype image document, optionally changed."""
+    document = fx.load(fx.GRYPE_IMAGE)
+    if change is not None:
+        before = fx.encode(document)
+        change(document)
+        assert fx.encode(document) != before, "the change did not apply"
+    return fx.encode(document)
+
+
+def _critical_rules() -> set[str]:
+    return {r.rule_id for r in fx.normalize(fx.GRYPE_IMAGE).results if r.severity == "critical"}
+
+
+def _lower_criticals(document: dict[str, Any]) -> None:
+    for rule in document["runs"][0]["tool"]["driver"]["rules"]:
+        if rule["id"] in _critical_rules():
+            rule["properties"]["security-severity"] = "2.0"
+
+
+def _move_paths(document: dict[str, Any]) -> None:
+    for result in document["runs"][0]["results"]:
+        result["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] = GRYPE_MOVED
+
+
+async def test_a_later_commit_lowering_a_finding_leaves_the_earlier_commit_failing(
+    world, db_factory
+) -> None:
+    """Codex High 1: commit B's run updates the finding's severity to low;
+    commit A's gate still reads what A's run recorded."""
+    assert len(_critical_rules()) == 4
+    upload(world, _grype(), check_type="container", hours=0)
+    upload(world, _grype(_lower_criticals), check_type="container", commit_sha=OTHER_SHA, hours=1)
+    latest = [f for f in findings_of(world.project.id) if f.rule_id in _critical_rules()]
+    assert {f.severity for f in latest} == {"low"}
+
+    a = (await checks(db_factory, world.project.id, commit_sha=SHA)).check("container")
+    b = (await checks(db_factory, world.project.id, commit_sha=OTHER_SHA)).check("container")
+    assert (a.state, a.counts.critical, a.blocking_count) == ("violation", 4, 4)
+    assert (b.state, b.counts.critical) == ("pass", 0)
+
+
+async def test_an_exception_on_the_latest_path_does_not_release_an_older_path(
+    world, db_factory
+) -> None:
+    """Codex High 2: a package finding's fingerprint has no path, so B moving
+    it under an excepted path must not release A's occurrences elsewhere."""
+    upload(world, _grype(), check_type="container", hours=0)
+    upload(world, _grype(_move_paths), check_type="container", commit_sha=OTHER_SHA, hours=1)
+    assert {f.location_uri for f in findings_of(world.project.id)} == {GRYPE_MOVED}
+    exception(
+        world,
+        days=10,
+        check_type="container",
+        scope_kind="path_pattern",
+        path_pattern="p1-0-sample.tar//usr/lib/moved/**",
+    )
+    a = (await checks(db_factory, world.project.id, commit_sha=SHA)).check("container")
+    b = (await checks(db_factory, world.project.id, commit_sha=OTHER_SHA)).check("container")
+    assert (a.state, a.counts.critical, a.excepted_count) == ("violation", 4, 0)
+    assert (b.state, b.counts.total, b.excepted_count) == ("pass", 0, 110)
+
+
+async def test_an_exception_expiring_today_releases_and_a_revoked_one_does_not(
+    world, db_factory
+) -> None:
+    policy(world, "sast", block_severity="high")
+    upload(world, SEMGREP)
+    a, b, _ = [f for f in counted_sast(world) if f.status == "new"]
+    exception(world, days=0, check_type="sast", scope_kind="finding", security_finding_id=a.id)
+    exception(
+        world,
+        days=10,
+        check_type="sast",
+        status="revoked",
+        scope_kind="finding",
+        security_finding_id=b.id,
+    )
+    sast = (await checks(db_factory, world.project.id, commit_sha=SHA)).check("sast")
+    assert (sast.excepted_count, sast.counts.high) == (1, 2)
+
+
+async def test_a_failed_target_is_not_hidden_by_another_targets_pass(world, db_factory) -> None:
+    """Both reviews, Medium 3: a monorepo with two scan targets."""
+    upload(world, SEMGREP, scan_target="services/api")
+    broken = upload(
+        world,
+        b'{"version": "2.1.0", "runs": "not a list"}',
+        scan_target="services/web",
+        ingest=False,
+    )
+    assert ingest_run(broken)["status"] == "failed"
+    sast = (await checks(db_factory, world.project.id, commit_sha=SHA)).check("sast")
+    assert (sast.state, sast.reason, sast.verdict) == ("no_run", "runs_failed", "fail")
+    assert len(sast.run_ids) == 1
+    # A violation found in the target that ran still wins.
+    policy(world, "sast", block_severity="high")
+    worse = (await checks(db_factory, world.project.id, commit_sha=SHA)).check("sast")
+    assert (worse.state, worse.reason) == ("violation", None)
+
+
+async def test_a_document_without_results_is_no_evidence(world, db_factory) -> None:
+    """Security review, Medium 4: ``results_missing`` is not "nothing found"."""
+    document = fx.load(fx.SEMGREP)
+    del document["runs"][0]["results"]
+    run_id = upload(world, fx.encode(document))
+    assert "results_missing" in get_run(run_id).baseline_ineligible_reasons
+    sast = (await checks(db_factory, world.project.id, commit_sha=SHA)).check("sast")
+    assert (sast.state, sast.reason, sast.run_ids) == ("no_run", "runs_failed", ())
+
+
+async def test_a_truncated_run_hiding_blocking_rows_is_not_a_pass(
+    world, db_factory, monkeypatch
+) -> None:
+    """Both reviews, Low 5: the stored rows no longer show what the run's own
+    counts do, so the gate cannot say pass."""
+    from integrations.sarif.normalizer import NormalizerLimits
+    from services import security_check_ingest_service as ingest_service
+
+    monkeypatch.setattr(
+        ingest_service, "_limits", lambda: NormalizerLimits(max_stored_results_per_run=4)
+    )
+    run_id = upload(world, _grype(), check_type="container")
+    run = get_run(run_id)
+    assert run.truncated and run.critical_count == 4 and run.results_stored == 4
+    stored = {r.finding_id for r in results_of(run_id)}
+    for finding_id in stored:
+        world.set_finding(finding_id, verdict_status="false_positive")
+    container = (await checks(db_factory, world.project.id, commit_sha=SHA)).check("container")
+    assert container.evidence_truncated and container.blocking_count == 0
+    assert (container.state, container.reason, container.verdict) == (
+        "no_run",
+        "evidence_truncated",
+        "fail",
+    )
+
+
+async def test_an_sca_exception_expiring_today_releases_and_revoked_does_not(
+    world, db_factory
+) -> None:
+    scan_id, identities = _sca_world(world)
+    rows = world.rows(scan_id)
+    critical = next(k for k in keys_of(rows, MINIMIST) if k[0] == world.cve("CVE-2021-44906"))
+    fid = identities[critical]
+    today = exception(
+        world, days=0, check_type="sca", scope_kind="finding", security_finding_id=fid
+    )
+    record_exception(world, fid, today)
+    released = (await checks(db_factory, world.project.id, commit_sha=SHA)).check("sca")
+    assert (released.state, released.excepted_counts.critical) == ("pass", 1)
+    world.s.execute(
+        sa.update(FindingException)
+        .where(FindingException.id == today)
+        .values(
+            status="revoked",
+            closed_at=datetime.now(tz=UTC),
+            closed_by_user_id=world.stranger.id,
+            revoke_reason="Ended",
+        )
+    )
+    world.s.commit()
+    revoked = (await checks(db_factory, world.project.id, commit_sha=SHA)).check("sca")
+    assert (revoked.state, revoked.excepted_count) == ("violation", 0)
+
+
+async def test_rule_exceptions_are_judged_on_the_occurrence_rule(world, db_factory) -> None:
+    policy(world, "sast", block_severity="high")
+    upload(world, SEMGREP)
+    rule = counted_sast(world)[0].rule_id
+    exception(world, days=10, check_type="sast", scope_kind="project_rule", rule_id=rule)
+    sast = (await checks(db_factory, world.project.id, commit_sha=SHA)).check("sast")
+    assert (sast.state, sast.excepted_count) == ("pass", 3)
+
+
+async def test_a_path_exception_with_a_rule_needs_both(world, db_factory) -> None:
+    policy(world, "sast", block_severity="high")
+    upload(world, SEMGREP)
+    exception(
+        world,
+        days=10,
+        check_type="sast",
+        scope_kind="path_pattern",
+        path_pattern="app/**",
+        rule_id="another.rule",
+    )
+    sast = (await checks(db_factory, world.project.id, commit_sha=SHA)).check("sast")
+    assert (sast.state, sast.excepted_count) == ("violation", 0)
+
+
+async def test_an_archived_project_takes_no_exception(world, db_factory) -> None:
+    """As the apply step records none for it (2a-09)."""
+    policy(world, "sast", block_severity="high")
+    upload(world, SEMGREP)
+    exception(world, days=10, check_type="sast", scope_kind="path_pattern", path_pattern="app/**")
+    world.project.archived_at = datetime.now(tz=UTC)
+    world.s.commit()
+    sast = (await checks(db_factory, world.project.id, commit_sha=SHA)).check("sast")
+    assert (sast.state, sast.excepted_count) == ("violation", 0)

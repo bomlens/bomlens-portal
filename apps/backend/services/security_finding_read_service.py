@@ -43,11 +43,13 @@ from sqlalchemy import (
     DateTime,
     Integer,
     String,
+    Text,
     and_,
     case,
     cast,
     column,
     exists,
+    false,
     func,
     literal,
     or_,
@@ -78,6 +80,7 @@ from models import (
     User,
     VulnerabilityFinding,
 )
+from models.auth import Group
 from models.scan import VULN_SEVERITY_VALUES
 from models.security_check_vocab import BASELINE_SOURCE_CHECK_TYPES, CHECK_TYPE_VALUES
 from models.security_finding_vocab import (
@@ -99,7 +102,8 @@ from schemas.security_finding_read import (
 from services import finding_priority_read as priority_read
 from services import security_finding_sla as sla_service
 from services.due_date import DUE_SOURCE_MANUAL, DUE_SOURCE_SLA, security_finding_overdue
-from services.finding_exception_rules import effective_status
+from services.finding_exception_rules import effective_status, sql_regex
+from services.group_inheritance import inherited_path
 from services.sca_verdict import current_verdict
 from services.scan_service import normalize_ref
 from services.security_check_baseline_source import (
@@ -333,9 +337,7 @@ def _item_fields(
         "package_ref": row.package_ref,
         "vulnerability_ref": row.vulnerability_ref,
         "status": row.status,
-        "effective_status": effective_status(
-            row.status, excepted=excepted
-        ),
+        "effective_status": effective_status(row.status, excepted=excepted),
         "pr_only": is_pr_only(row),
         "assignee_user_id": row.assignee_user_id,
         "assignee_display_name": extras.assignee_name if row.assignee_user_id else None,
@@ -522,13 +524,7 @@ def gate_exception_in_force(finding: Any = F, *, today: date | None = None) -> C
     ``today`` defaults to the UTC date, as for :func:`_excepted_now`.
     """
     day = today if today is not None else datetime.now(tz=UTC).date()
-    pr_only = and_(
-        finding.first_seen_baseline_at.is_(None),
-        ~and_(
-            finding.observed_by.contains([OBSERVED_BY_PORTAL]),
-            finding.sla_started_at.is_not(None),
-        ),
-    )
+    pr_only = _gate_pr_only(finding)
     return exists(
         select(literal(1))
         .where(
@@ -538,6 +534,125 @@ def gate_exception_in_force(finding: Any = F, *, today: date | None = None) -> C
             or_(~pr_only, FindingException.scope_kind != "path_pattern"),
         )
         .correlate(finding)
+    )
+
+
+def _gate_pr_only(finding: Any) -> ColumnElement[bool]:
+    """:func:`is_pr_only` in SQL, on ``finding`` (an alias allowed)."""
+    return and_(
+        finding.first_seen_baseline_at.is_(None),
+        ~and_(
+            finding.observed_by.contains([OBSERVED_BY_PORTAL]),
+            finding.sla_started_at.is_not(None),
+        ),
+    )
+
+
+@dataclass(frozen=True)
+class GateExceptionCandidate:
+    """An approved exception in force that may release occurrences of one gate."""
+
+    id: uuid.UUID
+    #: None for a project path pattern written for every gate.
+    check_type: str | None
+    scope_kind: str
+    security_finding_id: uuid.UUID | None
+    rule_id: str | None
+    path_pattern: str | None
+
+
+async def gate_exception_candidates(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    check_types: Sequence[str],
+    *,
+    today: date | None = None,
+) -> tuple[GateExceptionCandidate, ...]:
+    """The exceptions that may release occurrences of ``check_types`` in
+    ``project_id`` today (unit 4-08): approved, through their last day, of the
+    project or of a group whose rules reach it. The same set the apply step
+    chooses from (``finding_exception_apply.candidates``); an archived
+    project has none, as it records none. Two statements."""
+    day = today if today is not None else datetime.now(tz=UTC).date()
+    scope = (
+        await session.execute(
+            select(Project.group_id, Group.path, Project.archived_at)
+            .join(Group, Group.id == Project.group_id)
+            .where(Project.id == project_id)
+        )
+    ).first()
+    if scope is None or scope[2] is not None or not check_types:
+        return ()
+    chain = [scope[0], *inherited_path(scope[1])]
+    X = FindingException
+    rows = (
+        await session.execute(
+            select(
+                X.id, X.check_type, X.scope_kind, X.security_finding_id, X.rule_id, X.path_pattern
+            ).where(
+                X.status == EXCEPTION_ACTIVE_STATUS,
+                X.expires_on >= day,
+                or_(
+                    and_(
+                        X.project_id == project_id,
+                        or_(
+                            X.check_type.in_(list(check_types)),
+                            and_(X.check_type.is_(None), X.scope_kind == "path_pattern"),
+                        ),
+                    ),
+                    and_(
+                        X.scope_kind == "group_rule",
+                        X.check_type.in_(list(check_types)),
+                        X.group_id.in_(chain),
+                    ),
+                ),
+            )
+        )
+    ).all()
+    return tuple(GateExceptionCandidate(*row) for row in sorted(rows, key=lambda r: str(r[0])))
+
+
+def gate_occurrence_released(
+    candidates: Sequence[GateExceptionCandidate],
+    *,
+    rule_id: Any,
+    location_uri: Any,
+) -> ColumnElement[bool]:
+    """Whether an exception releases one occurrence from a gate check (unit
+    4-08), judged on the occurrence's own rule and path, never on the
+    finding's latest ones: a package finding's fingerprint has no path, so
+    its latest location says nothing about where an older run saw it.
+
+    Correlates to :class:`SecurityFinding` (unaliased) for the finding id,
+    its gate and the row rules the apply step keeps: a row only the portal's
+    scan has seen and a row of the secondary source take no exception, and a
+    pull request only row is not released by a ``path_pattern`` exception
+    (its path comes from an upload under a key that is not the baseline key,
+    the 2a-15 note; D4-14 keeps finding and rule exceptions)."""
+    if not candidates:
+        return false()
+    pr_only = _gate_pr_only(F)
+    covered: list[ColumnElement[bool]] = []
+    for c in candidates:
+        gate = true() if c.check_type is None else F.check_type == c.check_type
+        if c.scope_kind == "finding":
+            cover: ColumnElement[bool] = F.id == c.security_finding_id
+        elif c.scope_kind in ("project_rule", "group_rule"):
+            cover = rule_id == c.rule_id
+        else:
+            assert c.path_pattern is not None
+            cover = and_(
+                ~pr_only,
+                location_uri.is_not(None),
+                location_uri.op("~")(cast(literal(sql_regex(c.path_pattern)), Text)),
+            )
+            if c.rule_id is not None:
+                cover = and_(rule_id == c.rule_id, cover)
+        covered.append(and_(gate, cover))
+    return and_(
+        ~portal_observation_condition(),
+        ~row_secondary_condition(),
+        or_(*covered),
     )
 
 
@@ -614,9 +729,7 @@ def _conditions(
     if filters.hold_reasons:
         where.append(_held_in(project_id, filters.hold_reasons))
     if filters.excepted is not None:
-        where.append(
-            _excepted_now() if filters.excepted else ~_excepted_now()
-        )
+        where.append(_excepted_now() if filters.excepted else ~_excepted_now())
     if filters.sla is not None:
         where.append(
             sla_service.sla_filter(
@@ -1127,7 +1240,10 @@ __all__ = [
     "decode_cursor",
     "encode_cursor",
     "finding_detail",
+    "GateExceptionCandidate",
+    "gate_exception_candidates",
     "gate_exception_in_force",
+    "gate_occurrence_released",
     "list_findings",
     "run_finding_changes",
 ]

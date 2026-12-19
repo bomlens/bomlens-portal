@@ -107,15 +107,24 @@ def test_a_commit_that_is_not_a_full_hex_id_is_refused(raw: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-def run(target: str, status: str, hours: int, *, tool_failed: bool = False) -> _RunRow:
+def run(
+    target: str,
+    status: str,
+    hours: int,
+    *,
+    tool_failed: bool = False,
+    reasons: tuple[str, ...] = (),
+    truncated: bool = False,
+) -> _RunRow:
     return _RunRow(
         id=uuid.uuid4(),
         check_type="sast",
         scan_target=target,
         processing_status=status,
         tool_execution_failed=tool_failed,
-        truncated=False,
+        truncated=truncated,
         received_at=T0 + timedelta(hours=hours),
+        baseline_ineligible_reasons=reasons,
     )
 
 
@@ -125,7 +134,7 @@ def test_the_newest_usable_run_of_each_target_counts() -> None:
     b = run("b", "completed", 0)
     chosen = choose_runs([a_old, a_new, a_broken, b])
     assert set(chosen.counted) == {a_new, b}
-    assert not chosen.in_flight and not chosen.failed_only
+    assert not chosen.in_flight and not chosen.failed_target
 
 
 def test_a_run_newer_than_the_counted_one_is_in_flight() -> None:
@@ -138,10 +147,58 @@ def test_a_run_newer_than_the_counted_one_is_in_flight() -> None:
     assert choose_runs([done, run("b", "queued", -1)]).in_flight
 
 
-def test_only_failed_runs_is_failed_only() -> None:
+def test_only_failed_runs_is_a_failed_target() -> None:
     chosen = choose_runs([run("a", "failed", 0), run("a", "completed", 1, tool_failed=True)])
-    assert chosen.counted == () and chosen.failed_only and not chosen.in_flight
-    assert not choose_runs([]).failed_only
+    assert chosen.counted == () and chosen.failed_target and not chosen.in_flight
+    assert not choose_runs([]).failed_target
+
+
+def test_a_failed_target_is_reported_beside_a_passing_one() -> None:
+    chosen = choose_runs([run("a", "completed", 0), run("b", "failed", 0)])
+    assert len(chosen.counted) == 1 and chosen.failed_target
+    # A target whose newer run is still in flight is waiting, not failed.
+    waiting = choose_runs([run("a", "completed", 0), run("b", "failed", 0), run("b", "queued", 1)])
+    assert waiting.in_flight and not waiting.failed_target
+
+
+@pytest.mark.parametrize("reason", ["results_missing", "tool_execution_failed"])
+def test_a_run_without_evidence_is_not_usable(reason: str) -> None:
+    chosen = choose_runs([run("a", "completed", 0, reasons=(reason, "pull_request_trigger"))])
+    assert chosen.counted == () and chosen.failed_target
+    other = choose_runs([run("a", "completed", 0, reasons=("pull_request_trigger", "truncated"))])
+    assert len(other.counted) == 1
+
+
+def _evidence(**kw: Any) -> Any:
+    from services.gate_checks import _Evidence
+
+    return _Evidence(**{"counted": (), "in_flight": False, "failed_target": False, **kw})
+
+
+@pytest.mark.parametrize(
+    ("blocking", "evidence", "commit", "truncated", "expected"),
+    [
+        (1, {"failed_target": True, "in_flight": True}, True, True, ("violation", None)),
+        (0, {"failed_target": True, "in_flight": True}, True, True, ("no_run", "runs_failed")),
+        (0, {"in_flight": True}, True, True, ("no_run", "evidence_truncated")),
+        (0, {"in_flight": True}, True, False, ("processing", None)),
+        (0, {"counted": ("r",)}, True, False, ("pass", None)),
+        (0, {}, True, False, ("no_run", None)),
+        (0, {}, False, False, ("no_run", "commit_unknown")),
+    ],
+)
+def test_upload_state_precedence(
+    blocking: int, evidence: dict[str, Any], commit: bool, truncated: bool, expected: tuple
+) -> None:
+    from services.gate_checks import _upload_state
+
+    state = _upload_state(
+        blocking=blocking,
+        found=_evidence(**evidence),
+        commit_known=commit,
+        truncated_blocks=truncated,
+    )
+    assert state == expected
 
 
 # ---------------------------------------------------------------------------
