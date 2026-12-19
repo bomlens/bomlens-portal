@@ -21,6 +21,9 @@
  *   - `POST /v1/client-errors`: dropped, 204.
  *   - `/v1/services*`: imitated in the session (`services.ts`), so creating,
  *     editing and linking work; `GET /v1/about` gets `features.services`.
+ *   - `risk_v2`: added to the captured governance responses, derived from the
+ *     same project's overview (`risk.ts`); `GET /v1/about` gets
+ *     `features.risk_v2`.
  *   - any other write: the read-only demo 403 the live demo's middleware sent.
  *
  * Every other GET is looked up in the bundle under the role's folder. A stored
@@ -53,6 +56,7 @@ import {
   listFor,
 } from "@/lib/demoStatic/lists/index";
 import { asksPriority, decorateWithPriority } from "@/lib/demoStatic/lists/priority";
+import { demoRiskV2, type DemoOverview } from "@/lib/demoStatic/risk";
 import { shiftDates, shiftSince } from "@/lib/demoStatic/timeShift";
 import {
   answerDemoServices,
@@ -490,7 +494,30 @@ export function createStaticDemoAdapter(
     if (stored.status !== 200 || !body) return stored;
     return {
       ...stored,
-      body: { ...body, features: { ...body.features, services: true } },
+      body: { ...body, features: { ...body.features, services: true, risk_v2: true } },
+    };
+  }
+
+  /** `GET /v1/projects/{id}/governance` with the demo's `risk_v2`. */
+  async function withRisk(
+    role: StaticDemoRole,
+    path: string,
+    stored: StoredResponse,
+  ): Promise<StoredResponse> {
+    const match = /^\/v1\/projects\/([^/]+)\/governance$/.exec(path);
+    const body = stored.body as { scanned?: boolean } | undefined;
+    if (!match || stored.status !== 200 || !body) return stored;
+    const overview = body.scanned
+      ? await lookup(role, canonicalRequestKey("GET", `/v1/projects/${match[1]}/overview`))
+      : null;
+    return {
+      ...stored,
+      body: {
+        ...body,
+        risk_v2: demoRiskV2(
+          overview?.status === 200 ? (overview.body as DemoOverview) : null,
+        ),
+      },
     };
   }
 
@@ -543,7 +570,9 @@ export function createStaticDemoAdapter(
         stored.status === 200 && stored.body !== undefined
           ? { ...stored, body: decorateWithPriority(path, stored.body) }
           : stored;
-      return shifted(path === "/v1/about" ? withServices(decorated) : decorated);
+      return shifted(
+        path === "/v1/about" ? withServices(decorated) : await withRisk(role, path, decorated),
+      );
     }
     // Names for the history of a demo service, when the capture has none.
     // Any other group's missing members are still reported.
