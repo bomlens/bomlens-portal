@@ -27,6 +27,7 @@ import {
   type Row,
   type SortKey,
 } from "@/lib/demoStatic/lists/core";
+import { priorityKeys } from "@/lib/demoStatic/lists/priority";
 import type { ListContext, ListHandler } from "@/lib/demoStatic/lists/types";
 
 const CURSOR_PREFIX = "static:";
@@ -58,7 +59,8 @@ const FINDING_STATUSES = [
   "fixed",
   "none",
 ] as const;
-const SORTS = ["severity", "last_seen", "first_seen"] as const;
+const SORTS = ["severity", "last_seen", "first_seen", "priority"] as const;
+const TIERS = ["urgent", "high", "medium", "low"] as const;
 const HOLD_STATUSES = ["open", "released", "dismissed"] as const;
 const EXCEPTION_STATUSES = [
   "requested",
@@ -128,6 +130,8 @@ function findings(full: Row, query: Query, ctx: ListContext): Row {
     "pr_only",
     "include_secondary",
     "excepted",
+    "priority_tier",
+    "priority_reason",
     "sort",
     "limit",
     "cursor",
@@ -144,6 +148,8 @@ function findings(full: Row, query: Query, ctx: ListContext): Row {
   const includeSecondary = boolParam(query, "include_secondary") ?? false;
   const excepted = boolParam(query, "excepted");
   const sort = enumParam(query, "sort", SORTS) ?? "severity";
+  const tiers = listParam(query, "priority_tier", TIERS);
+  const reasons = query.all("priority_reason");
 
   let rows = (full.items as Row[]) ?? [];
   // The full list is captured with include_secondary=true; the server folds
@@ -165,8 +171,20 @@ function findings(full: Row, query: Query, ctx: ListContext): Row {
   if (excepted !== undefined) {
     rows = rows.filter((r) => (r.active_exception_id != null) === excepted);
   }
+  if (tiers.length > 0) {
+    rows = rows.filter((r) => tiers.includes(String(r.priority_tier)));
+  }
+  if (reasons.length > 0) {
+    rows = rows.filter((r) =>
+      ((r.priority_reasons as string[] | null) ?? []).some((code) =>
+        reasons.includes(code),
+      ),
+    );
+  }
   const keys: SortKey[] =
-    sort === "severity"
+    sort === "priority"
+      ? priorityKeys()
+      : sort === "severity"
       ? [
           { value: (r) => rank(r.severity), compare: byNumber, desc: true },
           ...newestFirst("last_seen_at"),

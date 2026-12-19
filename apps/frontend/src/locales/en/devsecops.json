@@ -410,7 +410,8 @@
     "sort": {
       "severity": "Severity",
       "last_seen": "Last seen",
-      "first_seen": "First seen"
+      "first_seen": "First seen",
+      "priority": "Priority"
     },
     "table": {
       "caption": "Security findings",

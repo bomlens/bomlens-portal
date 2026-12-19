@@ -21,6 +21,17 @@ export const VULN_DEFAULT_HIDDEN_COLUMNS: readonly string[] = [
 ];
 
 /**
+ * Also hidden for a fresh user while priorities are computed: the Priority
+ * column takes their room (its reasons name a high EPSS and reachability), so
+ * the default set still fits the 1184 px pane.
+ */
+export const VULN_PRIORITY_HIDDEN_COLUMNS: readonly string[] = [
+  "cvss",
+  "epss",
+  "reachable",
+];
+
+/**
  * Declared width of each column in px, in table order. Each number is the
  * Tailwind width class on that column's header and row cells (w-44 = 176, and
  * so on); `component` is the flexible column's floor (min-w-[200px]) and
@@ -32,6 +43,7 @@ export const VULN_DEFAULT_HIDDEN_COLUMNS: readonly string[] = [
 export const VULN_COLUMN_WIDTH_PX: Readonly<Record<string, number>> = {
   select: 16,
   cve_id: 176,
+  priority: 176,
   title: 224,
   component: 200,
   severity: 96,
@@ -64,4 +76,13 @@ export function vulnTrackMinWidth(visibleColumns: ReadonlySet<string>): number {
   ];
   const cells = ids.reduce((sum, id) => sum + VULN_COLUMN_WIDTH_PX[id], 0);
   return TRACK_PADDING_PX + cells + COLUMN_GAP_PX * (ids.length - 1);
+}
+
+/** Cells in one row: the checkbox and every column that is showing. */
+export function renderedColumnCount(
+  visibleColumns: ReadonlySet<string>,
+): number {
+  return Object.keys(VULN_COLUMN_WIDTH_PX).filter(
+    (id) => id === "select" || visibleColumns.has(id),
+  ).length;
 }

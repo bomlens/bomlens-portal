@@ -77,6 +77,7 @@ const BASE: Files = {
 
 let client: AxiosInstance;
 let reportMissing: ReturnType<typeof vi.fn<(key: string) => void>>;
+let fetched: Awaited<ReturnType<typeof filesFetch>>;
 
 async function setup(
   files: Files = BASE,
@@ -86,11 +87,12 @@ async function setup(
     [STATIC_DEMO_ROLE_STORAGE_KEY, "explore"],
   ]);
   reportMissing = vi.fn<(key: string) => void>();
+  fetched = await filesFetch(files, manifest);
   client = axios.create({
     baseURL: "http://localhost:8000",
     adapter: createStaticDemoAdapter({
       dataBase: DATA,
-      fetchImpl: (await filesFetch(files, manifest)) as unknown as typeof fetch,
+      fetchImpl: fetched as unknown as typeof fetch,
       storage: {
         getItem: (k: string) => storage.get(k) ?? null,
         setItem: (k: string, v: string) => void storage.set(k, v),
@@ -148,6 +150,31 @@ describe("static demo adapter: lists", () => {
     expect(reportMissing).toHaveBeenCalledWith(
       "GET /v1/approvals?page=1&page_size=10",
     );
+  });
+
+  it("answers a priority findings query from the full list without asking for its file", async () => {
+    const path = "/v1/projects/p1/findings";
+    await setup({
+      ...BASE,
+      [fullListRequest(path)]: {
+        status: 200,
+        headers: JSON_HEADERS,
+        body: {
+          items: [
+            { id: "f1", check_type: "sast", severity: "low", status: "new", pr_only: false },
+            { id: "f2", check_type: "sast", severity: "critical", status: "new", pr_only: false },
+          ],
+          next_cursor: null,
+        },
+      },
+    });
+    const request = `${path}?status=new&sort=priority&limit=100`;
+    const res = await client.get(request);
+    expect(res.data.items.map((f: { id: string }) => f.id)).toEqual(["f2", "f1"]);
+    const own = await requestKeyHash(canonicalRequestKey("GET", request));
+    const urls = fetched.mock.calls.map(([input]) => String(input));
+    expect(urls.some((url) => url.includes(own))).toBe(false);
+    expect(reportMissing).not.toHaveBeenCalled();
   });
 
   it("moves system dates forward by the time since the capture", async () => {

@@ -129,6 +129,24 @@ function stub(): FindingsStub {
   };
 }
 
+function priorityStub(): FindingsStub {
+  const scored = (tier: string, reasons: string[]) => ({
+    priority_tier: tier,
+    priority_reasons: reasons,
+    priority_model: "p1",
+    priority_computed_at: "2026-12-18T03:35:00Z",
+    service_priorities: [],
+  });
+  const base = stub();
+  const fields: Record<string, ReturnType<typeof scored>> = {
+    f1: scored("medium", ["exposure_unknown", "environment_unknown"]),
+    f2: scored("urgent", ["kev", "exposure_unknown"]),
+    f3: scored("high", ["secret", "exposure_unknown"]),
+  };
+  for (const item of base.page.items) Object.assign(item, fields[String(item.id)] ?? {});
+  return { ...base, priority: true, listQueries: [] };
+}
+
 async function signIn(page: Page, seed: SeedSummary): Promise<ProjectDevSecOpsHarness> {
   const auth = new AuthHarness(page);
   await auth.gotoLogin();
@@ -238,6 +256,65 @@ test.describe("@devsecops findings view", () => {
       await axe(page);
 
       await tab.openFinding("f3");
+      await axe(page);
+    });
+  }
+
+  test("priority: column, reasons, sort with open statuses and tier filter", async ({
+    page,
+  }, testInfo) => {
+    const seed = acquireSeed(testInfo);
+    if (seed === null) return;
+    const projectId = seed.project_ids[0];
+    const tab = await signIn(page, seed);
+    const stubbed = priorityStub();
+    await tab.stubFindingsApi(projectId, stubbed);
+
+    await tab.openFindings(projectId);
+    await tab.expectPriorityOffered(true);
+    await tab.expectPriorityTier("f1", "medium");
+    await tab.expectPriorityReasons("f1", ["exposure_unknown", "environment_unknown"]);
+
+    await tab.sortFindings("priority");
+    await tab.expectRowOrder(["f2", "f3", "f1"]);
+    expect(stubbed.listQueries?.at(-1)).toContain(
+      "status=new&status=analyzing&status=exploitable",
+    );
+
+    await tab.filterTiers(["urgent"]);
+    await tab.expectRowOrder(["f2"]);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await tab.expectNoPageOverflow();
+  });
+
+  test("priority stays out of the list while the server does not compute it", async ({
+    page,
+  }, testInfo) => {
+    const seed = acquireSeed(testInfo);
+    if (seed === null) return;
+    const projectId = seed.project_ids[0];
+    const tab = await signIn(page, seed);
+    await tab.stubFindingsApi(projectId, stub());
+
+    await tab.openFindings(projectId);
+    await tab.expectPriorityOffered(false);
+  });
+
+  for (const theme of THEMES) {
+    test(`an explained priority row passes the accessibility scan (${theme})`, async ({
+      page,
+    }, testInfo) => {
+      const seed = acquireSeed(testInfo);
+      if (seed === null) return;
+      const projectId = seed.project_ids[0];
+      await pinTheme(page, theme);
+      const tab = await signIn(page, seed);
+      await tab.stubFindingsApi(projectId, priorityStub());
+
+      await tab.openFindings(projectId);
+      await expectThemeApplied(page, theme);
+      await tab.expectPriorityReasons("f2", ["kev", "exposure_unknown"]);
       await axe(page);
     });
   }

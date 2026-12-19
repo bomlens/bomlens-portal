@@ -11,14 +11,24 @@ import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router-dom";
 import { Virtuoso } from "react-virtuoso";
 
+import { MoreFiltersMenu } from "@/components/filters/MoreFiltersMenu";
 import RelativeTime from "@/components/RelativeTime";
 import { Badge } from "@/components/primer/badge";
 import { Button } from "@/components/primer/Button";
 import { Checkbox } from "@/components/primer/Checkbox";
+import { FilterField } from "@/components/primer/FilterField";
 import { MultiSelect } from "@/components/primer/multi-select";
 import { Notice } from "@/components/primer/Notice";
 import { Skeleton } from "@/components/primer/Skeleton";
 import { VIRTUOSO_TABLE_BODY } from "@/components/primer/virtuoso-table-body";
+import { PriorityCell, PriorityDetails } from "@/features/priority/Priority";
+import {
+  PRIORITY_REASON_CODES,
+  PRIORITY_TIERS,
+  type PriorityReasonCode,
+  type PriorityTier,
+} from "@/features/priority/priorityVocabulary";
+import { usePriorityEnabled } from "@/features/priority/usePriorityEnabled";
 import { SeverityBadge } from "@/features/projects/components/SeverityBadge";
 import { VulnerabilityStatusBadge } from "@/features/projects/components/VulnerabilityStatusBadge";
 import type { ProjectVerdictCutover } from "@/lib/projectsApi";
@@ -47,6 +57,7 @@ import {
   FINDING_SEVERITIES,
   FINDING_SORTS,
   OBSERVED_BY_VALUES,
+  PRIORITY_SORT_STATUSES,
   STATUS_FILTER_VALUES,
   type FindingSeverity,
   type FindingSort,
@@ -102,6 +113,9 @@ export function FindingsView({
   const { t } = useTranslation("devsecops");
   const [params, setParams] = useSearchParams();
   const [filters, setFilters] = useState<FindingFilters>(DEFAULT_FILTERS);
+  // Whether the status filter in force is the one the priority sort set.
+  const [statusFromSort, setStatusFromSort] = useState(false);
+  const priorityOn = usePriorityEnabled();
   const [selected, setSelected] = useState<Map<string, SecurityFindingItem>>(
     () => new Map(),
   );
@@ -179,8 +193,34 @@ export function FindingsView({
   }
 
   function update(patch: Partial<FindingFilters>) {
-    setFilters((prev) => ({ ...prev, ...patch }));
+    let next = { ...filters, ...patch };
+    let fromSort = statusFromSort && patch.status === undefined;
+    if (patch.sort === "priority" && next.status.length === 0) {
+      next = { ...next, status: [...PRIORITY_SORT_STATUSES] };
+      fromSort = true;
+    } else if (patch.sort !== undefined && patch.sort !== "priority" && fromSort) {
+      next = { ...next, status: [] };
+      fromSort = false;
+    }
+    setFilters(next);
+    setStatusFromSort(fromSort);
     setSelected(new Map());
+  }
+
+  // The switch can turn off under a view that sorts or filters by priority
+  // (`/v1/about` is read again). Adjusted while rendering, so no request goes
+  // out with parameters the server no longer takes.
+  if (
+    !priorityOn &&
+    (filters.sort === "priority" ||
+      filters.priority_tier.length > 0 ||
+      filters.priority_reason.length > 0)
+  ) {
+    update({
+      ...(filters.sort === "priority" ? { sort: "severity" as const } : {}),
+      priority_tier: [],
+      priority_reason: [],
+    });
   }
 
   const firstPage = findings.data?.pages[0];
@@ -249,7 +289,7 @@ export function FindingsView({
         canRequest={canManage}
         onOpen={showException}
       />
-      <Filters filters={filters} onChange={update} />
+      <Filters filters={filters} priorityOn={priorityOn} onChange={update} />
       {canWrite ? (
         <FindingsBulkBar
           projectId={projectId}
@@ -260,6 +300,7 @@ export function FindingsView({
       <FindingsTable
         projectId={projectId}
         query={findings}
+        showPriority={priorityOn}
         label={t("findings.table.caption")}
         testId="findings-table"
         emptyKey={
@@ -315,6 +356,7 @@ export function FindingsView({
             <PrOnlyList
               projectId={projectId}
               filters={filters}
+              showPriority={priorityOn}
               onOpen={setOpen}
             />
           </div>
@@ -351,17 +393,21 @@ function filtersAreDefault(filters: FindingFilters): boolean {
     filters.severity.length === 0 &&
     filters.source.length === 0 &&
     filters.assignee === null &&
-    filters.excepted === null
+    filters.excepted === null &&
+    filters.priority_tier.length === 0 &&
+    filters.priority_reason.length === 0
   );
 }
 
 function PrOnlyList({
   projectId,
   filters,
+  showPriority,
   onOpen,
 }: {
   projectId: string;
   filters: FindingFilters;
+  showPriority: boolean;
   onOpen: (id: string) => void;
 }) {
   const { t } = useTranslation("devsecops");
@@ -375,6 +421,7 @@ function PrOnlyList({
     <FindingsTable
       projectId={projectId}
       query={query}
+      showPriority={showPriority}
       label={t("findings.pr_only.title")}
       testId="findings-pr-only-table"
       emptyKey="findings.pr_only.empty"
@@ -471,26 +518,81 @@ function SecondaryBanner({
   );
 }
 
+type SecondaryFilter = "source" | "assignee" | "excepted" | "reason";
+
+/**
+ * One row of the filters used most; the rest sit behind "Add filter" and
+ * appear in the same row once chosen or holding a value.
+ */
 function Filters({
   filters,
+  priorityOn,
   onChange,
 }: {
   filters: FindingFilters;
+  priorityOn: boolean;
   onChange: (patch: Partial<FindingFilters>) => void;
 }) {
-  const { t } = useTranslation("devsecops");
-  const assigneeId = useId();
-  const exceptedId = useId();
-  const sortId = useId();
+  const { t } = useTranslation(["devsecops", "priority"]);
+  const id = useId();
+  const [mounted, setMounted] = useState<ReadonlySet<SecondaryFilter>>(
+    () => new Set(),
+  );
+  const holds: Record<SecondaryFilter, boolean> = {
+    source: filters.source.length > 0,
+    assignee: filters.assignee !== null,
+    excepted: filters.excepted !== null,
+    reason: filters.priority_reason.length > 0,
+  };
+  const offered: Array<{ id: SecondaryFilter; label: string }> = [
+    { id: "source", label: t("findings.filters.source") },
+    { id: "assignee", label: t("findings.filters.assignee") },
+    { id: "excepted", label: t("findings.filters.excepted") },
+    ...(priorityOn
+      ? [{ id: "reason" as const, label: t("priority:filter.reason") }]
+      : []),
+  ];
+  const shown = new Set<string>(
+    offered
+      .filter((option) => mounted.has(option.id) || holds[option.id])
+      .map((option) => option.id),
+  );
+
+  function toggleSecondary(value: string) {
+    const key = value as SecondaryFilter;
+    const next = new Set(mounted);
+    if (shown.has(key)) {
+      next.delete(key);
+      // Removing a filter drops its value too, or it would stay in force.
+      if (holds[key]) {
+        const cleared: Record<SecondaryFilter, Partial<FindingFilters>> = {
+          source: { source: [] },
+          assignee: { assignee: null },
+          excepted: { excepted: null },
+          reason: { priority_reason: [] },
+        };
+        onChange(cleared[key]);
+      }
+    } else {
+      next.add(key);
+    }
+    setMounted(next);
+  }
+
+  const sorts = FINDING_SORTS.filter(
+    (value) => value !== "priority" || priorityOn,
+  );
   return (
     <div
-      className="flex flex-wrap items-end gap-3"
+      className="flex flex-wrap items-center gap-2"
       role="group"
       aria-label={t("findings.filters.label")}
       data-testid="findings-filters"
     >
-      <FilterField label={t("findings.filters.check")}>
+      <FilterField label={t("findings.filters.check")} htmlFor={`${id}-check`}>
         <MultiSelect
+          id={`${id}-check`}
+          size="small"
           label={t("findings.filters.check")}
           testId="findings-filter-check"
           options={CHECK_TYPES.map((value) => ({
@@ -501,8 +603,10 @@ function Filters({
           onChange={(next) => onChange({ check_type: next as CheckType[] })}
         />
       </FilterField>
-      <FilterField label={t("findings.filters.status")}>
+      <FilterField label={t("findings.filters.status")} htmlFor={`${id}-status`}>
         <MultiSelect
+          id={`${id}-status`}
+          size="small"
           label={t("findings.filters.status")}
           testId="findings-filter-status"
           options={STATUS_FILTER_VALUES.map((value) => ({
@@ -518,8 +622,13 @@ function Filters({
           }
         />
       </FilterField>
-      <FilterField label={t("findings.filters.severity")}>
+      <FilterField
+        label={t("findings.filters.severity")}
+        htmlFor={`${id}-severity`}
+      >
         <MultiSelect
+          id={`${id}-severity`}
+          size="small"
           label={t("findings.filters.severity")}
           testId="findings-filter-severity"
           options={FINDING_SEVERITIES.map((value) => ({
@@ -530,87 +639,27 @@ function Filters({
           onChange={(next) => onChange({ severity: next as FindingSeverity[] })}
         />
       </FilterField>
-      <FilterField label={t("findings.filters.source")}>
-        <MultiSelect
-          label={t("findings.filters.source")}
-          testId="findings-filter-source"
-          options={OBSERVED_BY_VALUES.map((value) => ({
-            value,
-            label: t(`findings.source.${value}`),
-          }))}
-          selected={filters.source}
-          onChange={(next) => onChange({ source: next as ObservedBy[] })}
-        />
-      </FilterField>
-      <div className="space-y-1">
-        <label
-          htmlFor={assigneeId}
-          className="block text-xs font-semibold text-muted-foreground"
-        >
-          {t("findings.filters.assignee")}
-        </label>
+      {priorityOn ? (
+        <FilterField label={t("priority:filter.tier")} htmlFor={`${id}-tier`}>
+          <MultiSelect
+            id={`${id}-tier`}
+            size="small"
+            label={t("priority:filter.tier")}
+            testId="findings-filter-tier"
+            options={PRIORITY_TIERS.map((value) => ({
+              value,
+              label: t(`priority:tier.${value}`),
+            }))}
+            selected={filters.priority_tier}
+            onChange={(next) =>
+              onChange({ priority_tier: next as PriorityTier[] })
+            }
+          />
+        </FilterField>
+      ) : null}
+      <FilterField label={t("findings.filters.sort")} htmlFor={`${id}-sort`}>
         <Select
-          id={assigneeId}
-          size="small"
-          value={filters.assignee ?? ""}
-          onChange={(event) =>
-            onChange({
-              assignee:
-                event.target.value === "me" || event.target.value === "none"
-                  ? event.target.value
-                  : null,
-            })
-          }
-          data-testid="findings-filter-assignee"
-        >
-          <Select.Option value="">{t("findings.filters.anyone")}</Select.Option>
-          <Select.Option value="me">{t("findings.filters.me")}</Select.Option>
-          <Select.Option value="none">
-            {t("findings.filters.nobody")}
-          </Select.Option>
-        </Select>
-      </div>
-      <div className="space-y-1">
-        <label
-          htmlFor={exceptedId}
-          className="block text-xs font-semibold text-muted-foreground"
-        >
-          {t("findings.filters.excepted")}
-        </label>
-        <Select
-          id={exceptedId}
-          size="small"
-          value={filters.excepted === null ? "" : String(filters.excepted)}
-          onChange={(event) =>
-            onChange({
-              excepted:
-                event.target.value === "true"
-                  ? true
-                  : event.target.value === "false"
-                    ? false
-                    : null,
-            })
-          }
-          data-testid="findings-filter-excepted"
-        >
-          <Select.Option value="">{t("findings.filters.excepted_any")}</Select.Option>
-          <Select.Option value="true">
-            {t("findings.filters.excepted_yes")}
-          </Select.Option>
-          <Select.Option value="false">
-            {t("findings.filters.excepted_no")}
-          </Select.Option>
-        </Select>
-      </div>
-      <div className="space-y-1">
-        <label
-          htmlFor={sortId}
-          className="block text-xs font-semibold text-muted-foreground"
-        >
-          {t("findings.filters.sort")}
-        </label>
-        <Select
-          id={sortId}
+          id={`${id}-sort`}
           size="small"
           value={filters.sort}
           onChange={(event) =>
@@ -618,33 +667,113 @@ function Filters({
           }
           data-testid="findings-sort"
         >
-          {FINDING_SORTS.map((value) => (
+          {sorts.map((value) => (
             <Select.Option key={value} value={value}>
               {t(`findings.sort.${value}`)}
             </Select.Option>
           ))}
         </Select>
-      </div>
-    </div>
-  );
-}
-
-function FilterField({
-  label,
-  children,
-}: {
-  label: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="space-y-1">
-      <span
-        className="block text-xs font-semibold text-muted-foreground"
-        aria-hidden
-      >
-        {label}
-      </span>
-      {children}
+      </FilterField>
+      {shown.has("source") ? (
+        <FilterField label={t("findings.filters.source")} htmlFor={`${id}-source`}>
+          <MultiSelect
+            id={`${id}-source`}
+            size="small"
+            label={t("findings.filters.source")}
+            testId="findings-filter-source"
+            options={OBSERVED_BY_VALUES.map((value) => ({
+              value,
+              label: t(`findings.source.${value}`),
+            }))}
+            selected={filters.source}
+            onChange={(next) => onChange({ source: next as ObservedBy[] })}
+          />
+        </FilterField>
+      ) : null}
+      {shown.has("assignee") ? (
+        <FilterField
+          label={t("findings.filters.assignee")}
+          htmlFor={`${id}-assignee`}
+        >
+          <Select
+            id={`${id}-assignee`}
+            size="small"
+            value={filters.assignee ?? ""}
+            onChange={(event) =>
+              onChange({
+                assignee:
+                  event.target.value === "me" || event.target.value === "none"
+                    ? event.target.value
+                    : null,
+              })
+            }
+            data-testid="findings-filter-assignee"
+          >
+            <Select.Option value="">{t("findings.filters.anyone")}</Select.Option>
+            <Select.Option value="me">{t("findings.filters.me")}</Select.Option>
+            <Select.Option value="none">
+              {t("findings.filters.nobody")}
+            </Select.Option>
+          </Select>
+        </FilterField>
+      ) : null}
+      {shown.has("excepted") ? (
+        <FilterField
+          label={t("findings.filters.excepted")}
+          htmlFor={`${id}-excepted`}
+        >
+          <Select
+            id={`${id}-excepted`}
+            size="small"
+            value={filters.excepted === null ? "" : String(filters.excepted)}
+            onChange={(event) =>
+              onChange({
+                excepted:
+                  event.target.value === "true"
+                    ? true
+                    : event.target.value === "false"
+                      ? false
+                      : null,
+              })
+            }
+            data-testid="findings-filter-excepted"
+          >
+            <Select.Option value="">
+              {t("findings.filters.excepted_any")}
+            </Select.Option>
+            <Select.Option value="true">
+              {t("findings.filters.excepted_yes")}
+            </Select.Option>
+            <Select.Option value="false">
+              {t("findings.filters.excepted_no")}
+            </Select.Option>
+          </Select>
+        </FilterField>
+      ) : null}
+      {shown.has("reason") ? (
+        <FilterField label={t("priority:filter.reason")} htmlFor={`${id}-reason`}>
+          <MultiSelect
+            id={`${id}-reason`}
+            size="small"
+            label={t("priority:filter.reason")}
+            testId="findings-filter-reason"
+            options={PRIORITY_REASON_CODES.map((value) => ({
+              value,
+              label: t(`priority:reason.${value}.label`),
+            }))}
+            selected={filters.priority_reason}
+            onChange={(next) =>
+              onChange({ priority_reason: next as PriorityReasonCode[] })
+            }
+          />
+        </FilterField>
+      ) : null}
+      <MoreFiltersMenu
+        availableFilters={offered}
+        activeFilterIds={shown}
+        onSelect={toggleSecondary}
+        testId="findings-more-filters"
+      />
     </div>
   );
 }
@@ -663,6 +792,7 @@ function selectable(item: SecurityFindingItem): boolean {
 function FindingsTable({
   projectId,
   query,
+  showPriority,
   label,
   testId,
   emptyKey,
@@ -671,19 +801,31 @@ function FindingsTable({
 }: {
   projectId: string;
   query: ReturnType<typeof useFindings>;
+  showPriority: boolean;
   label: string;
   testId: string;
   emptyKey: string;
   selection: Selection | null;
   onOpen: (id: string) => void;
 }) {
-  const { t } = useTranslation("devsecops");
-  const items = useMemo(
-    () => query.data?.pages.flatMap((page) => page.items) ?? [],
-    [query.data],
-  );
+  const { t } = useTranslation(["devsecops", "priority"]);
+  // A priority recomputed between two page loads can move a finding across the
+  // cursor, so a later page may repeat it. The first copy is kept.
+  const items = useMemo(() => {
+    const seen = new Set<string>();
+    return (query.data?.pages.flatMap((page) => page.items) ?? []).filter(
+      (item) => {
+        if (seen.has(item.id)) return false;
+        seen.add(item.id);
+        return true;
+      },
+    );
+  }, [query.data]);
   const choosable = items.filter(selectable);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [explained, setExplained] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
   // Rows that expanded are taller than 40 px; Virtuoso reports the real
@@ -692,13 +834,11 @@ function FindingsTable({
   const [listHeight, setListHeight] = useState<number | null>(null);
   const baseId = useId();
 
-  function toggle(id: string) {
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+  function flip(set: ReadonlySet<string>, id: string): Set<string> {
+    const next = new Set(set);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
   }
 
   if (query.isLoading) {
@@ -744,9 +884,10 @@ function FindingsTable({
       data-loaded={items.length}
     >
       {/* Wide enough for the fixed columns, their gaps and padding (1104 px)
-          plus the rule column's minimum. Below it the rule column, whose
-          basis is zero, was squeezed to no width and its open button hidden. */}
-      <div className="min-w-[1276px]">
+          plus the rule column's minimum; the priority column adds its 176 px
+          and a gap. Below it the rule column, whose basis is zero, was
+          squeezed to no width and its open button hidden. */}
+      <div className={showPriority ? "min-w-[1464px]" : "min-w-[1276px]"}>
         <div
           className="flex items-center gap-3 border-b bg-muted/30 px-3 text-xs font-semibold text-muted-foreground"
           style={{ height: "32px" }}
@@ -766,6 +907,11 @@ function FindingsTable({
               <span className="sr-only">{t("findings.table.select")}</span>
             )}
           </span>
+          {showPriority ? (
+            <span className="w-44 shrink-0" role="columnheader">
+              {t("priority:column")}
+            </span>
+          ) : null}
           <span className="w-28 shrink-0" role="columnheader">
             {t("findings.table.severity")}
           </span>
@@ -811,8 +957,11 @@ function FindingsTable({
               selection={selection}
               onOpen={() => onOpen(item.id)}
               expanded={expanded.has(item.id)}
-              onToggle={() => toggle(item.id)}
+              onToggle={() => setExpanded((prev) => flip(prev, item.id))}
               detailsId={`${baseId}-details-${item.id}`}
+              showPriority={showPriority}
+              explained={explained.has(item.id)}
+              onExplain={() => setExplained((prev) => flip(prev, item.id))}
             />
           )}
         />
@@ -831,6 +980,9 @@ function FindingRow({
   expanded,
   onToggle,
   detailsId,
+  showPriority,
+  explained,
+  onExplain,
 }: {
   projectId: string;
   item: SecurityFindingItem;
@@ -840,6 +992,10 @@ function FindingRow({
   expanded: boolean;
   onToggle: () => void;
   detailsId: string;
+  showPriority: boolean;
+  /** The priority explanation under the row is open. */
+  explained: boolean;
+  onExplain: () => void;
 }) {
   const { t } = useTranslation("devsecops");
   const location = item.location_uri
@@ -881,6 +1037,17 @@ function FindingRow({
             />
           ) : null}
         </span>
+        {showPriority ? (
+          <span className="flex w-44 min-w-0 shrink-0" role="cell">
+            <PriorityCell
+              fields={item}
+              expanded={explained}
+              onToggle={onExplain}
+              controls={`${detailsId}-priority`}
+              subject={item.rule_id}
+            />
+          </span>
+        ) : null}
         <span className="w-28 shrink-0" role="cell">
           <SeverityBadge severity={item.severity} />
         </span>
@@ -999,13 +1166,29 @@ function FindingRow({
           <RelativeTime value={item.last_seen_at} />
         </span>
       </div>
+      {showPriority && explained && item.priority_tier ? (
+        <div
+          role="row"
+          className="border-b bg-muted/20"
+          data-testid="priority-row-expansion"
+        >
+          <div role="cell" aria-colspan={10}>
+            <PriorityDetails
+              id={`${detailsId}-priority`}
+              fields={item}
+              services={item.service_priorities ?? []}
+              className="max-w-3xl"
+            />
+          </div>
+        </div>
+      ) : null}
       {expandable && expanded ? (
         <div
           role="row"
           className="border-b bg-muted/20"
           data-testid="finding-row-expansion"
         >
-          <div role="cell" aria-colspan={9}>
+          <div role="cell" aria-colspan={showPriority ? 10 : 9}>
             <FindingPackageDetails
               projectId={projectId}
               finding={item}

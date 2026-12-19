@@ -56,6 +56,13 @@ vi.mock("@/features/projects/api/vulnReportApi", async () => {
   };
 });
 
+/** PRIORITY_STORAGE_ENABLED as the deployment would report it. */
+const priority = vi.hoisted(() => ({ on: false }));
+vi.mock("@/features/priority/usePriorityEnabled", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/priority/usePriorityEnabled")>()),
+  usePriorityEnabled: () => priority.on,
+}));
+
 vi.mock("react-virtuoso", () => ({
   Virtuoso: <T,>({
     data,
@@ -199,6 +206,7 @@ describe("VulnerabilitiesTab", () => {
     mockedClusters.mockReset();
     mockedGet.mockReset();
     mockedReport.mockReset();
+    priority.on = false;
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -2069,6 +2077,7 @@ describe("VulnerabilitiesTab", () => {
   });
 
   it("renders the same number of header columns and row cells for every catalog column (#397)", async () => {
+    priority.on = true;
     // Regression guard: PR #391 added an "assignee" entry to the column
     // catalog and the row, but not the header, so the header rendered one
     // fewer cell than a row. `tests/e2e/tableColumnAlignment.spec.ts`
@@ -2152,6 +2161,7 @@ describe("VulnerabilitiesTab", () => {
   });
 
   it("declares each column at the width the track floor counts", async () => {
+    priority.on = true;
     // jsdom does no layout, so read the Tailwind width class off every
     // header cell and row cell and hold it against VULN_COLUMN_WIDTH_PX. The
     // e2e alignment spec measures the same thing in a browser, but only on
@@ -2183,10 +2193,12 @@ describe("VulnerabilitiesTab", () => {
 
   it("computes the track floor from the visible columns", () => {
     const all = new Set(Object.keys(VULN_COLUMN_WIDTH_PX));
-    // 48 padding + 1488 of cells + 11 gutters of 12.
-    expect(vulnTrackMinWidth(all)).toBe(1668);
+    // 48 padding + 1664 of cells + 12 gutters of 12.
+    expect(vulnTrackMinWidth(all)).toBe(1856);
     const defaults = new Set(
-      [...all].filter((id) => !VULN_DEFAULT_HIDDEN_COLUMNS.includes(id)),
+      [...all].filter(
+        (id) => id !== "priority" && !VULN_DEFAULT_HIDDEN_COLUMNS.includes(id),
+      ),
     );
     expect(vulnTrackMinWidth(defaults)).toBe(1168);
     // Only the required columns: select, CVE, severity.
@@ -2196,6 +2208,7 @@ describe("VulnerabilitiesTab", () => {
   });
 
   it("hides Reachability while no loaded finding has a verdict, header and rows together", async () => {
+    priority.on = true;
     window.localStorage.clear();
     showAllColumns();
     mockedList.mockResolvedValueOnce(
@@ -2235,5 +2248,94 @@ describe("VulnerabilitiesTab", () => {
     mockedList.mockResolvedValueOnce(listResponse([vuln("CVE-2024-1517")]));
     renderTab();
     await screen.findByTestId("vulnerabilities-header-cell-reachable");
+  });
+});
+
+describe("VulnerabilitiesTab priority (stage 3)", () => {
+  beforeEach(() => {
+    mockedList.mockReset();
+    window.localStorage.clear();
+    priority.on = false;
+  });
+
+  const scored = () =>
+    listResponse([
+      vuln("CVE-2024-7000", {
+        reachable: true,
+        priority_tier: "urgent",
+        priority_reasons: ["kev", "exposure_unknown"],
+        priority_computed_at: "2026-12-18T03:35:00Z",
+      }),
+    ]);
+
+  it("shows no priority column with the switch off", async () => {
+    mockedList.mockResolvedValueOnce(scored());
+    renderTab();
+    await screen.findByTestId("vulnerability-row");
+    expect(screen.queryByTestId("vulnerabilities-header-cell-priority")).toBeNull();
+    expect(screen.queryByTestId("priority-cell")).toBeNull();
+    expect(screen.getByTestId("vulnerability-row-cvss")).toBeInTheDocument();
+  });
+
+  it("adds the column, explains a row, and keeps a fresh user's set within the pane", async () => {
+    priority.on = true;
+    mockedList.mockResolvedValueOnce(scored());
+    renderTab();
+    await screen.findByTestId("vulnerability-row");
+    const cell = screen.getByTestId("priority-cell");
+    expect(cell).toHaveAttribute("data-tier", "urgent");
+    expect(screen.queryByTestId("vulnerability-row-cvss")).toBeNull();
+    expect(screen.queryByTestId("vulnerability-row-epss")).toBeNull();
+    const track = screen.getByTestId("vulnerabilities-track");
+    expect(parseInt(track.style.minWidth, 10)).toBeLessThanOrEqual(1184);
+
+    await userEvent.click(cell);
+    expect(screen.getAllByTestId("priority-reason")).toHaveLength(2);
+    // The button opens the explanation, not the drawer.
+    expect(screen.queryByTestId("vulnerability-drawer")).toBeNull();
+
+    // The explanation belongs to the row above and spans all of its cells.
+    const row = screen.getByTestId("vulnerability-row");
+    const expansion = screen.getByTestId("priority-row-expansion");
+    expect(expansion.getAttribute("aria-rowindex")).toBe(row.getAttribute("aria-rowindex"));
+    const headers = within(screen.getByTestId("vulnerabilities-track")).getAllByRole(
+      "columnheader",
+    );
+    expect(within(expansion).getByRole("cell")).toHaveAttribute(
+      "aria-colspan",
+      String(headers.length),
+    );
+  });
+
+  async function toggleColumn(id: string) {
+    await userEvent.click(screen.getByTestId("vulnerabilities-filter-bar-view-trigger"));
+    await userEvent.click(await screen.findByTestId(`vulnerabilities-filter-bar-view-column-${id}`));
+    await userEvent.keyboard("{Escape}");
+  }
+  const storedColumns = () =>
+    JSON.parse(
+      window.localStorage.getItem("column-visibility:vulnerabilities") ?? "[]",
+    ) as string[];
+
+  it("does not store priority as chosen while the switch is off", async () => {
+    mockedList.mockResolvedValue(scored());
+    renderTab();
+    await screen.findByTestId("vulnerability-row");
+    await toggleColumn("title");
+    await waitFor(() => expect(storedColumns()).toContain("title"));
+    expect(storedColumns()).not.toContain("priority");
+  });
+
+  it("keeps a priority column chosen while on through a save with the switch off", async () => {
+    window.localStorage.setItem(
+      "column-visibility:vulnerabilities",
+      JSON.stringify(["cve_id", "priority", "component", "severity", "status"]),
+    );
+    mockedList.mockResolvedValue(scored());
+    renderTab();
+    await screen.findByTestId("vulnerability-row");
+    await toggleColumn("title");
+    await waitFor(() => expect(storedColumns()).toContain("title"));
+    expect(storedColumns()).toContain("priority");
   });
 });

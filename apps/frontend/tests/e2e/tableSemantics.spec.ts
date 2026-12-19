@@ -122,13 +122,15 @@ test.describe.serial("@tables the project-detail tables expose table semantics",
 
     // Column headers, not a row of anonymous text.
     const headers = table.getByRole("columnheader");
-    expect(await headers.count()).toBeGreaterThanOrEqual(8);
+    // Seven, not eight: with PRIORITY_STORAGE_ENABLED on, a fresh user gets the
+    // Priority column in place of CVSS and EPSS.
+    expect(await headers.count()).toBeGreaterThanOrEqual(7);
 
     // Cells, so a screen reader can move across a row.
     const firstRow = sharedPage.getByTestId("vulnerability-row").first();
     await expect(firstRow).toHaveAttribute("role", "row");
     await expect(firstRow).toHaveAttribute("aria-rowindex", "2");
-    expect(await firstRow.getByRole("cell").count()).toBeGreaterThanOrEqual(8);
+    expect(await firstRow.getByRole("cell").count()).toBeGreaterThanOrEqual(7);
 
     // Nothing between the row and the table may be visible-but-not-a-rowgroup.
     // A focusable div with no role is the failure mode this guards: Virtuoso's

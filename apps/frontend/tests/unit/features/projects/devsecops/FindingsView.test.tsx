@@ -175,6 +175,15 @@ function page(patch: Partial<SecurityFindingPage> = {}): SecurityFindingPage {
   };
 }
 
+/** Bring a filter out of the "Add filter" menu. */
+async function addFilter(filter: string): Promise<void> {
+  await userEvent.click(screen.getByTestId("findings-more-filters"));
+  await userEvent.click(
+    await screen.findByTestId(`findings-more-filters-option-${filter}`),
+  );
+  await screen.findByTestId(`findings-filter-${filter}`);
+}
+
 type Get = (url: string, config?: { params?: Record<string, unknown> }) => unknown;
 
 let getHandler: Get;
@@ -715,6 +724,7 @@ describe("SCA findings in the list (unit 2b-16)", () => {
     expect(within(await rowOf("s2")).getByTestId("finding-row-source")).toHaveTextContent(
       /^Upload, Portal scan$/,
     );
+    await addFilter("source");
     await userEvent.click(screen.getByTestId("findings-filter-source"));
     const portal = (await screen.findAllByTestId("findings-filter-source-option")).find(
       (el) => el.getAttribute("data-value") === "portal",

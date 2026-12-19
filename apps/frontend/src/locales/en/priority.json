@@ -1,0 +1,97 @@
+{
+  "cell": {
+    "collapse": "Hide priority reasons of {{subject}} ({{tier}})",
+    "expand": "Show priority reasons of {{subject}} ({{tier}})",
+    "not_computed": "Not computed",
+    "not_computed_hint": "The portal has not computed this finding's priority yet."
+  },
+  "column": "Priority",
+  "details": {
+    "computed": "Computed",
+    "service_context": "{{exposure}}, {{environment}}",
+    "services": "By service",
+    "title": "Why this priority"
+  },
+  "environment": {
+    "non_production": "Non-production",
+    "production": "Production",
+    "unknown": "Environment unknown"
+  },
+  "exposure": {
+    "internal": "Internal",
+    "internet": "Internet-facing",
+    "unknown": "Exposure unknown"
+  },
+  "filter": {
+    "reason": "Reason",
+    "tier": "Tier"
+  },
+  "reason": {
+    "environment_unknown": {
+      "label": "Environment unknown",
+      "text": "No service declares the environment, so it counts as production. Service context: these reasons together raise the tier one step at most."
+    },
+    "epss_high": {
+      "label": "High EPSS",
+      "text": "The EPSS percentile is 0.95 or higher. Exploitability evidence: these reasons together raise the tier one step at most."
+    },
+    "epss_unknown": {
+      "label": "No EPSS",
+      "text": "There is no EPSS record. The tier is not lowered."
+    },
+    "exposure_unknown": {
+      "label": "Exposure unknown",
+      "text": "No service declares the exposure, so it counts as exposed. Service context: these reasons together raise the tier one step at most."
+    },
+    "fix_available": {
+      "label": "Fix available",
+      "text": "A fixed version is known. Does not change the tier."
+    },
+    "fix_unknown": {
+      "label": "Fix unknown",
+      "text": "Nobody knows whether a fix exists. Does not change the tier."
+    },
+    "internet_exposed": {
+      "label": "Internet-facing",
+      "text": "The service is declared internet-facing. Service context: these reasons together raise the tier one step at most."
+    },
+    "kev": {
+      "label": "Known exploited",
+      "text": "Listed in the CISA Known Exploited Vulnerabilities catalog. At least Urgent."
+    },
+    "kev_unknown": {
+      "label": "KEV unknown",
+      "text": "Whether the vulnerability is in the KEV catalog is not known. The tier is not lowered."
+    },
+    "production": {
+      "label": "Production",
+      "text": "The service is declared production. Service context: these reasons together raise the tier one step at most."
+    },
+    "reachability_unknown": {
+      "label": "Reachability unknown",
+      "text": "Reachability analysis did not cover this finding (it covers Go only). The tier is not lowered."
+    },
+    "reachable": {
+      "label": "Reachable",
+      "text": "Reachability analysis found a call path to the vulnerable code. Exploitability evidence: these reasons together raise the tier one step at most."
+    },
+    "secret": {
+      "label": "Leaked secret",
+      "text": "A secret found in the code. At least High."
+    },
+    "severity_unknown": {
+      "label": "Severity unknown",
+      "text": "Nobody normalised the severity. It is not treated as the lowest one."
+    },
+    "unreachable": {
+      "label": "Unreachable",
+      "text": "Reachability analysis proved there is no call path. Lowers the tier one step."
+    }
+  },
+  "tier": {
+    "high": "High",
+    "low": "Low",
+    "medium": "Medium",
+    "urgent": "Urgent"
+  }
+}

@@ -21,6 +21,7 @@ import enInventory from "@/locales/en/inventory.json";
 import enNotifications from "@/locales/en/notifications.json";
 import enPolicies from "@/locales/en/policies.json";
 import enProfile from "@/locales/en/profile.json";
+import enPriority from "@/locales/en/priority.json";
 import enProjectDetail from "@/locales/en/project_detail.json";
 import enProjects from "@/locales/en/projects.json";
 import enRemediation from "@/locales/en/remediation.json";
@@ -42,6 +43,7 @@ import koInventory from "@/locales/ko/inventory.json";
 import koNotifications from "@/locales/ko/notifications.json";
 import koPolicies from "@/locales/ko/policies.json";
 import koProfile from "@/locales/ko/profile.json";
+import koPriority from "@/locales/ko/priority.json";
 import koProjectDetail from "@/locales/ko/project_detail.json";
 import koProjects from "@/locales/ko/projects.json";
 import koRemediation from "@/locales/ko/remediation.json";
@@ -61,6 +63,7 @@ void i18n
         common: enCommon,
         auth: enAuth,
         projects: enProjects,
+        priority: enPriority,
         project_detail: enProjectDetail,
         scans: enScans,
       search: enSearch,
@@ -84,6 +87,7 @@ void i18n
         common: koCommon,
         auth: koAuth,
         projects: koProjects,
+        priority: koPriority,
         project_detail: koProjectDetail,
         scans: koScans,
       search: koSearch,
@@ -111,6 +115,7 @@ void i18n
       "common",
       "auth",
       "projects",
+      "priority",
       "project_detail",
       "scans",
     "search",

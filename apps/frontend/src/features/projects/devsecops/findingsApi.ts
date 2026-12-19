@@ -18,6 +18,12 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 
+import type {
+  PriorityFields,
+  PriorityReasonCode,
+  PriorityTier,
+  ServicePriority,
+} from "@/features/priority/priorityVocabulary";
 import { api } from "@/lib/api";
 import { ProblemError } from "@/lib/problem";
 import type { TransitionApprovalOut } from "@/lib/transitionApprovalsApi";
@@ -38,7 +44,9 @@ import type { CheckType } from "./vocabulary";
 
 export type BaselineSource = "sarif_upload" | "self_scan";
 
-export interface SecurityFindingItem {
+export interface SecurityFindingItem extends PriorityFields {
+  /** Per service of the project the reader can see; absent when the switch is off. */
+  service_priorities?: ServicePriority[] | null;
   id: string;
   check_type: CheckType;
   tool_family: string | null;
@@ -230,6 +238,10 @@ export interface FindingFilters {
   include_secondary: boolean;
   /** Covered by an approved exception today (`true`), not covered (`false`), or either. */
   excepted: boolean | null;
+  /** Sent only while the priority switch is on (the server ignores them off). */
+  priority_tier: PriorityTier[];
+  /** Findings holding any of these reason codes. */
+  priority_reason: PriorityReasonCode[];
   sort: FindingSort;
 }
 
@@ -254,6 +266,8 @@ export const DEFAULT_FILTERS: FindingFilters = {
   pr_only: false,
   include_secondary: false,
   excepted: null,
+  priority_tier: [],
+  priority_reason: [],
   sort: "severity",
 };
 
@@ -279,6 +293,10 @@ export function findingParams(
   if (filters.pr_only !== null) params.pr_only = String(filters.pr_only);
   if (filters.include_secondary) params.include_secondary = "true";
   if (filters.excepted !== null) params.excepted = String(filters.excepted);
+  if (filters.priority_tier.length > 0) params.priority_tier = filters.priority_tier;
+  if (filters.priority_reason.length > 0) {
+    params.priority_reason = filters.priority_reason;
+  }
   if (cursor) params.cursor = cursor;
   return params;
 }

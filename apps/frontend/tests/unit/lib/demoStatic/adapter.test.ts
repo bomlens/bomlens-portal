@@ -499,7 +499,11 @@ describe("static demo services", () => {
 
   it("turns the screens on and answers the service routes itself", async () => {
     const about = await client.get("/v1/about");
-    expect(about.data.features).toEqual({ intake_requests: true, services: true });
+    expect(about.data.features).toEqual({
+      intake_requests: true,
+      services: true,
+      finding_priority: true,
+    });
 
     const created = await client.post("/v1/services", { owner_group_id: "g1", name: "Billing" });
     expect(created.status).toBe(201);

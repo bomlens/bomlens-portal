@@ -18,6 +18,7 @@
  * generic `ProblemError` to {@link InvalidTransitionError} so the drawer can
  * disable buttons proactively without a second round trip.
  */
+import type { PriorityFields } from "@/features/priority/priorityVocabulary";
 import { api } from "@/lib/api";
 import { downloadCsvExport } from "@/lib/csvExport";
 import { ProblemError } from "@/lib/problem";
@@ -160,7 +161,7 @@ export interface VexOrigin {
   [k: string]: unknown;
 }
 
-export interface VulnerabilityListItem {
+export interface VulnerabilityListItem extends PriorityFields {
   id: string;
   cve_id: string;
   severity: VulnSeverity;
