@@ -349,7 +349,11 @@ or unlink that lowers a project's effective service tier (`service_link`),
 which closes the route of creating a low-ranked service, linking another
 service's projects to it and unlinking them there. A move to another
 organization, which would leave the approval behind, is refused while the
-organization asks for approval or a request on the service waits.
+organization asks for approval or a request on the service waits. So is a
+group move that would lower a project's effective tier by leaving a link
+outside its owner tree, or bringing a stale one back. An approved
+`service_attribute` request is applied only to the projects linked when it
+was opened (the request records their count and a hash).
 
 Accepted: with `policy_change_approval` at `off` no second person approves
 it. Lowering exposure or environment is then recorded in the audit log and
@@ -362,6 +366,14 @@ retry. Every exposure or environment change applied directly raises the
 organization's `policy_revision`, which turns every request pending in the
 organization, whatever it is about, into a `revision_conflict` at approval;
 its requester asks again.
+
+What a member sees: the gate judges a project's effective tier over every
+service linked to it, while the findings list shows only the services the
+reader can see. A member who cannot see some linked service may therefore see
+a lower tier for a project than the one the gate protects; the hidden
+service's tier still holds for the gate. An unlink's justification travels as
+a query parameter of the `DELETE`, so access logs and proxies record it; it
+should not hold sensitive text.
 
 ### What a reported value cannot do {#reported-values}
 

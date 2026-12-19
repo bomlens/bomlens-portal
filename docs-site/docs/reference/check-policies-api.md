@@ -227,7 +227,11 @@ GET /v1/admin/teams/{team_id}/delete-preview
 
 Both answer `affected_project_count`, `loosened_project_count` and
 `loosened_project_ids`, and refuse what the move or the delete would refuse
-(404, 409 for a cycle, 422 across organizations). Leave `new_parent_id` out
+(404, 409 for a cycle, 422 across organizations). The move preview also
+answers `service_tier_lowered_project_count`, `service_tier_lowered_services`
+and `refused`, which is true when the move would be refused because it lowers
+a service tier while the organization asks for approval
+([services](services-api.md#link-approval)). Leave `new_parent_id` out
 to preview a move to the top of the organization. A group can only be deleted
 once it has no live project and no subgroup, so its delete preview is empty
 today.

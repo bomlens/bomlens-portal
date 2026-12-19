@@ -382,6 +382,8 @@ A move waits while a check policy change or a change request decision in the sam
 
 A move can put projects under a weaker build gate or check policy, since they resolve along their new chain. The move is not held for approval, but its audit row records how many live projects it loosens and which ones. `GET /v1/admin/teams/{group_id}/reparent-preview?new_parent_id=...` shows the same before you move ([details](../reference/check-policies-api.md#other-writes)).
 
+A move can also lower a project's service tier, by leaving a link to a service outside that service's owner group's tree. While the organization asks for change approval (`loosening_only` or `all`), such a move is refused with `409` (`group-move-lowers-service-tier`), naming the services and counting the projects, and nothing moves; the preview reports it as `refused`. Unlink the project through a change request first ([services](../reference/services-api.md#link-approval)). Under `off` the move goes ahead.
+
 ### Creating a subgroup
 
 1. **/admin/teams** → open the parent group → **Add subgroup**.

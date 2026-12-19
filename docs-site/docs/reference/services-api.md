@@ -158,6 +158,11 @@ requester is no longer Team Admin of the owner group
 (`requester_not_authorized`, the request stays pending), and when the service
 is gone, no longer has the values the request recorded in `previous`, is in
 another organization, or services are switched off (`apply_unavailable`).
+It answers `apply_unavailable` too when the service's linked projects changed
+after the request: the request records them in `linked_projects` as a count
+and a SHA-256 of the sorted project ids, never the ids, so a project linked or
+unlinked since, even one that raised its tier, does not widen or narrow what
+the decider approved.
 Requester and decider are judged as they are when the service is locked for
 the decision, on the group that owns it then.
 
@@ -186,16 +191,28 @@ project from its only exposed service while it stays linked to an internal,
 non-production one, or linking a project that has no service to such a
 service. A link or unlink that lowers nothing applies directly, under `all`
 too, and creating a service changes no project. Under `off` links and unlinks
-answer as described above.
+answer as described above. A link counts here exactly as it does for the
+findings list: the project must be in the owner group's tree, and with
+`GROUP_CASCADE_ENABLED=false` that means the owner group itself.
 
 `POST .../projects` takes an optional `justification`, and `DELETE
-.../projects/{project_id}` an optional `justification` query parameter. One
+.../projects/{project_id}` an optional `justification` query parameter. A
+query parameter is part of the URL, so access logs and proxies along the way
+record it: do not put anything sensitive in an unlink's justification. One
 request may wait per service and project. The rules of a `service_attribute`
 request apply: another Team Admin of the owner group or a super admin
 approves, the requester does not decide, the revision is checked, and the
 link is checked again when it is applied: 409 `apply_unavailable` when the
 project's services are no longer those recorded in `previous`, the project
 was archived or moved out of the owner group's tree, or the link is gone.
+
+A group move can lower a tier as well: moving a group can leave a project's
+link outside its service's owner tree, so the findings list stops counting it,
+or bring a stale link back in. Under `loosening_only` or `all` such a move is
+refused with 409 `group-move-lowers-service-tier` (`reason`
+`service_tier_lowered`, the services by name in `lowered_services`, and
+`lowered_project_count`); unlink through a request first. The move preview
+reports the same before you move ([group moves](../admin-guide/users-and-teams.md#moving-a-group)).
 
 #### What changes under `off` {#approval-off}
 

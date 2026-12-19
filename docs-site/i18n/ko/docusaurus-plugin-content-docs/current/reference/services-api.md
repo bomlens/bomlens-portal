@@ -133,6 +133,10 @@ DELETE /v1/services/{service_id}/projects/{project_id}
 요청자가 더는 소유 그룹의 Team Admin이 아니면 409(`requester_not_authorized`)이고 요청은
 대기 상태로 남습니다. 서비스가 사라졌거나, 요청이 `previous`에 기록한 값을 더는 갖고 있지
 않거나, 다른 조직에 있거나, 서비스 기능이 꺼져 있으면 409(`apply_unavailable`)입니다.
+요청 이후 서비스에 연결된 프로젝트가 바뀌어도 `apply_unavailable`입니다. 요청은 연결된
+프로젝트를 ID가 아니라 개수와, 정렬한 프로젝트 ID의 SHA-256으로 `linked_projects`에
+기록합니다. 그래서 그 뒤에 연결하거나 해제한 프로젝트가 있으면, 등급을 올리는 연결이라도
+결정자가 승인한 범위가 넓어지거나 좁아지지 않습니다.
 요청자와 결정자의 권한은 결정을 위해 서비스를 잠근 시점의 역할과 그때의 소유 그룹으로
 판단합니다.
 
@@ -157,14 +161,25 @@ DELETE /v1/services/{service_id}/projects/{project_id}
 예를 들어 내부용·비운영 서비스에도 연결된 프로젝트를 하나뿐인 외부 노출 서비스에서
 해제하는 경우, 서비스가 없는 프로젝트를 그런 서비스에 연결하는 경우가 이에 해당합니다.
 아무것도 낮추지 않는 연결과 해제는 `all`에서도 바로 적용하고, 서비스를 만드는 것은 어느
-프로젝트도 바꾸지 않습니다. `off`에서는 연결과 해제가 위에 적은 대로 응답합니다.
+프로젝트도 바꾸지 않습니다. `off`에서는 연결과 해제가 위에 적은 대로 응답합니다. 여기서
+연결을 세는 기준은 결과 목록과 같습니다. 프로젝트가 소유 그룹 트리 안에 있어야 하며,
+`GROUP_CASCADE_ENABLED=false`이면 소유 그룹 자체에 있어야 합니다.
 
 `POST .../projects`는 선택 항목 `justification`을, `DELETE .../projects/{project_id}`는
-선택 쿼리 매개변수 `justification`을 받습니다. 서비스와 프로젝트 쌍마다 요청 하나만 대기할
+선택 쿼리 매개변수 `justification`을 받습니다. 쿼리 매개변수는 URL의 일부라서 접근 로그와
+중간 프록시에 기록되므로, 연결 해제 사유에는 민감한 내용을 넣지 마세요. 서비스와 프로젝트 쌍마다 요청 하나만 대기할
 수 있습니다. `service_attribute` 요청의 규칙이 그대로 적용됩니다. 소유 그룹의 다른 Team
 Admin이나 super admin이 승인하고, 요청자는 결정하지 않으며, revision을 확인하고, 적용할 때
 연결을 다시 확인합니다. 프로젝트의 서비스가 `previous`에 기록한 것과 다르거나, 프로젝트가
 보관되었거나 소유 그룹 트리 밖으로 옮겨졌거나, 연결이 사라졌으면 409(`apply_unavailable`)입니다.
+
+그룹 이동도 등급을 낮출 수 있습니다. 그룹을 옮기면 프로젝트의 연결이 서비스 소유 그룹 트리
+밖으로 나가 결과 목록이 그 연결을 더는 세지 않거나, 반대로 세지 않던 연결이 다시 트리 안으로
+들어올 수 있습니다. `loosening_only`나 `all`에서는 이런 이동을
+409(`group-move-lowers-service-tier`)로 거절합니다. 응답의 `reason`은
+`service_tier_lowered`이고, `lowered_services`에 서비스 이름이, `lowered_project_count`에
+프로젝트 수가 들어 있습니다. 먼저 요청을 거쳐 연결을 해제하세요. 이동 미리보기도 옮기기 전에
+같은 내용을 알려 줍니다([그룹 이동](../admin-guide/users-and-teams.md#moving-a-group)).
 
 #### `off`에서 달라지는 점 {#approval-off}
 
