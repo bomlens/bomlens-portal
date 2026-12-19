@@ -25,7 +25,7 @@ description: 프로젝트의 보안 게이트 결과를 목록으로 보고, 드
 글자로도 적습니다. 출처는 결과를 보고한 쪽입니다. SARIF 업로드는 **업로드**, 포털
 자체 SCA·컨테이너 스캔은 **포털 스캔**이고, 둘 다일 수도 있습니다.
 
-<!-- docs-uat: id=devsecops-findings-source kind=ui harness=devsecopsFindingsSource(portal-web) tier=nightly -->
+<!-- docs-uat: id=devsecops-findings-source kind=ui harness=devsecopsFindingsSource(portal-api) tier=nightly -->
 목록 위의 필터로 게이트, 상태, 심각도를 골라 좁히고, 정렬 컨트롤로 심각도순, 최근
 발견순, 처음 발견순으로 정렬합니다. 출처, 담당자(전체, 나, 없음), 예외(적용 중인지
 아닌지)는 **필터 추가**에 있습니다. 오늘 승인된 [예외](#exceptions)가 적용되는 결과는
@@ -324,7 +324,7 @@ SCA와 컨테이너 게이트에는 포털 자체 스캔과 SARIF 업로드라�
 
 ### 화면의 우선순위 {#priority-screens}
 
-<!-- docs-uat: id=devsecops-findings-priority kind=ui harness=devsecopsFindingsPriority(portal-web) tier=nightly -->
+<!-- docs-uat: id=devsecops-findings-priority kind=ui harness=devsecopsFindingsPriority(portal-api) tier=nightly -->
 우선순위는 `PRIORITY_STORAGE_ENABLED`를 켠 곳에서만 보입니다. 끄면 결과 목록과
 Vulnerabilities 탭에 우선순위 열, 필터, 정렬이 없습니다.
 
