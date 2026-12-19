@@ -119,7 +119,7 @@ async def _audit_rows(client: AsyncClient, actors: list[uuid.UUID]) -> list[Any]
     def order(row: Any) -> tuple[datetime, str, str, str]:
         # Rows of one transaction share created_at; order them by content
         # with the ids masked, which does not depend on the ids drawn.
-        masked = _UUID.sub("u", json.dumps(row.diff, sort_keys=True))
+        masked = _UUID.sub("u", json.dumps(_diff(row), sort_keys=True))
         return (row.created_at, row.target_table, row.action, masked)
 
     return [
@@ -129,10 +129,28 @@ async def _audit_rows(client: AsyncClient, actors: list[uuid.UUID]) -> list[Any]
             "target_id": row.target_id,
             "group_id": str(row.group_id) if row.group_id else None,
             "actor_user_id": str(row.actor_user_id),
-            "diff": row.diff,
+            "diff": _diff(row),
         }
         for row in sorted(fresh, key=order)
     ]
+
+
+#: Columns a later migration added, left out of a diff while empty. Migration
+#: 0125 (PR #842 review) links a declaration or designation to the change
+#: request that approved it; under ``off`` none does, so the audit row is
+#: main's plus a null column, which is the schema change and not a change of
+#: what ``off`` does. A non-null value would still show.
+_NEW_NULL_COLUMNS = {"change_request_id"}
+
+
+def _diff(row: Any) -> Any:
+    if not isinstance(row.diff, dict):
+        return row.diff
+    return {
+        key: value
+        for key, value in row.diff.items()
+        if not (key in _NEW_NULL_COLUMNS and value is None)
+    }
 
 
 _SEEN_AUDIT: set[uuid.UUID] = set()

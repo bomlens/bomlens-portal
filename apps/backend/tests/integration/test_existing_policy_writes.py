@@ -533,7 +533,6 @@ async def test_the_organization_default_loosens_even_with_no_group_below(
     assert body["loosened"] == [
         {
             "group_id": None,
-            "project_id": None,
             "field": "reachable_critical_only",
             "before": False,
             "after": True,
