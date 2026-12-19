@@ -31,16 +31,36 @@ A project uses a connection only when all of these hold:
   on, to the nearest group above it that has a binding;
 - the host of the project's `git_url` is the connection's host. For an
   `https` `git_url` the port must match too, and a path prefix in the
-  connection's address (a GitLab served under `/gitlab`) must be present.
+  connection's address (a GitLab served under `/gitlab`) must be present;
+- the binding's `allowed_namespaces` is empty, or the repository equals one
+  of the listed namespaces or sits under one.
 
 The repository the portal writes to is derived from the project's `git_url`
 (`https://gitlab.example.com/platform/api.git` gives `platform/api`). It is
 never taken from a request. A project whose `git_url` is on another host, or
 that has no `git_url`, uses no connection.
 
-A group can be bound to only one connection per host address, so the nearest
-binding is never ambiguous. Binding a group that already has a connection for
-the same address answers 409.
+### Limit a binding to its namespaces {#namespaces}
+
+Anyone who can edit a project can change its `git_url`. Without a namespace
+list, a developer in a bound group could point `git_url` at another team's
+repository on the same host, and the connection's token would write there.
+Set `allowed_namespaces` on a binding whenever the token reaches repositories
+beyond the group's own.
+
+Namespaces are compared case-insensitively by whole path segments: `team-a`
+covers `team-a/api` and `team-a/sub/api`, but not `team-ab/api` or
+`team-a-tools/api`. `team-a/api` covers that one repository. An empty list
+serves every repository the token reaches on the host.
+
+The nearest binding for the host decides. When it has a list that does not
+cover the repository, the project uses no connection, even if a group further
+up has a binding without a list.
+
+A group can be bound to only one connection per host, whatever the scheme,
+port or path of the connection's address, so the nearest binding is never
+ambiguous. Binding a group that already has a connection on the same host
+answers 409.
 
 ## Create a connection {#create}
 
@@ -53,7 +73,9 @@ Content-Type: application/json
   "name": "Platform GitLab",
   "base_url": "https://gitlab.example.com",
   "token": "<access token>",
-  "group_ids": ["<group id>"]
+  "bindings": [
+    {"group_id": "<group id>", "allowed_namespaces": ["platform"]}
+  ]
 }
 ```
 
@@ -61,8 +83,10 @@ Content-Type: application/json
 - `base_url` is the host's web address, not its API address. The API address
   is derived from it: `https://api.github.com` for `https://github.com`,
   `<base_url>/api/v3` for a GitHub Enterprise Server, `<base_url>/api/v4` for
-  GitLab. The response shows it as `api_base_url`. Only `https` is accepted in
-  production.
+  GitLab. The response shows it as `api_base_url`. Only `https` is accepted,
+  except when `APP_ENV` is `dev` or `test` (not `staging`).
+- `bindings` lists the groups and their namespace lists. `group_ids` is the
+  short form for groups without a list; a request gives one or the other.
 - `token` is checked before it is stored: the portal asks the host which
   account the token belongs to and records that account as `token_user_id`
   and `token_username`. A token the host refuses, or a host the portal cannot
@@ -83,7 +107,7 @@ on the repositories.
 |---|---|
 | `GET /v1/admin/vcs-connections` | List connections, never the tokens. |
 | `GET /v1/admin/vcs-connections/{connection_id}` | One connection. |
-| `PATCH /v1/admin/vcs-connections/{connection_id}` | Rename it (`name`) or replace its bound groups (`group_ids`). The token and address do not change. |
+| `PATCH /v1/admin/vcs-connections/{connection_id}` | Rename it (`name`) or replace its bindings (`bindings`, or `group_ids` for groups without a namespace list). The token and address do not change. |
 | `PUT /v1/admin/vcs-connections/{connection_id}/token` | Replace the token (`{"token": "..."}`). The host is asked again, and `token_user_id` follows the new token. |
 | `DELETE /v1/admin/vcs-connections/{connection_id}` | Delete the connection and its group bindings. |
 
@@ -104,18 +128,38 @@ Content-Type: application/json
 ```
 
 The permission belongs to that credential. Re-registering the app (a new
-credential) starts with it off, and revoking the credential turns it off. The
-repository still comes from the project's `git_url`, and the installation
-linked to the project must cover it. When a project has both an allowed app
-installation and a token connection, the app installation is used.
+credential) starts with it off, and replacing the private key, changing the
+app id or revoking the credential turns it off. The repository still comes
+from the project's `git_url`, and the installation linked to the project must
+cover it:
+
+- an installation for one repository must name that repository;
+- an installation for a whole account serves a repository only when the
+  repository is in the installation's repository list (linked to the same
+  installation by name) or under one of the credential's namespaces. With
+  neither, it serves nothing.
+
+Set the credential's namespaces in the same request. They are compared like
+a binding's `allowed_namespaces`; omit the field to keep the stored list:
+
+```http
+PUT /v1/admin/github-app-credentials/{credential_id}/commit-statuses
+Content-Type: application/json
+
+{"enabled": true, "namespaces": ["acme/payments", "acme-tools"]}
+```
+
+When a project has both an allowed app installation and a token connection,
+the app installation is used.
 
 ## What is recorded {#audit}
 
 Creating, changing, rotating and deleting a connection, binding or unbinding
-a group, and turning the app switch on or off each write an audit row. The
-token column appears in the audit diff as `***`. Log lines name the
-connection id and host, never the token, and an error from the host is
-reported by its status code only.
+a group, changing a namespace list, and turning the app switch on or off or
+changing its namespaces each write an audit row. The token column appears in
+the audit diff as `***`. Log lines name the connection id and host, never the
+token. An error from the host is reported by its status code, and a network
+error by its type only.
 
 ## Outbound calls {#outbound}
 
@@ -127,8 +171,21 @@ reported by its status code only.
   address), multicast or reserved is refused. Private network addresses are
   allowed, because a self-hosted GitLab on the company network is the usual
   case and only a super_admin can enter the address.
+- Each use resolves the host name once. The portal connects to the address it
+  checked and does not resolve the name again, so a name that changes its
+  answer between the check and the request cannot redirect it. The request
+  still carries the host name for the `Host` header and for TLS.
+- A deployment proxy is not used for code host connections. Proxy settings
+  from the environment (`HTTPS_PROXY` and the like) are ignored on these
+  calls, because a proxy would resolve the name itself. The backend must be
+  able to reach the code host directly.
 - A private certificate authority on the host is configured as for every
   other outbound call; see [Private certificate authority](./private-ca.md).
+
+When the portal later writes a pull request note through a connection, it
+treats an existing note as its own only when the note's author is the
+connection's `token_user_id`. A note somebody else wrote with the portal's
+marker is left alone and a new note is posted.
 
 ## The deployment default connection {#deployment-default}
 
