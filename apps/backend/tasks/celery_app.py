@@ -181,6 +181,9 @@ _TASK_INCLUDES = [
     "tasks.auth_token_retention",
     "tasks.operational_retention",
     "tasks.audit_log_retention",
+    # Stage 4 (4-10): removes non-head gate verdict rows older than the audit
+    # log retention. Head rows and the evidence they pin are kept.
+    "tasks.gate_verdict_retention",
     # S7 (concurrency-scaling-plan-2026-08-22.md §3.2/§4) - bounded, backed-
     # off retry for a webhook-triggered scan turned away by the team
     # concurrency cap or the disk guard, dispatched by
@@ -466,6 +469,7 @@ def _build_beat_schedule() -> dict[str, dict[str, object]]:
       - ``trustedoss.auth_token_retention``         : daily at 03:15 UTC
       - ``trustedoss.operational_retention``        : daily at 03:30 UTC
       - ``trustedoss.audit_log_retention_report``   : daily at 03:45 UTC
+      - ``trustedoss.gate_verdict_retention``       : daily at 04:20 UTC
 
     chore PR #4 wires a `celery-beat` sidecar in
     ``docker-compose.dev.yml`` so these schedules actually fire.
@@ -827,6 +831,13 @@ def _base_beat_schedule() -> dict[str, dict[str, object]]:
         "anonymisation-expiry-sweep-daily": {
             "task": "trustedoss.anonymisation_expiry_sweep",
             "schedule": crontab(minute=0, hour=4),
+        },
+        # Stage 4 (4-10) - old non-head gate verdict rows, on the audit log
+        # retention (D4-13). 04:20 UTC: the hour of the anonymisation sweep,
+        # on a minute lane nothing else uses.
+        "gate-verdict-retention-daily": {
+            "task": "trustedoss.gate_verdict_retention",
+            "schedule": crontab(minute=20, hour=4),
         },
     }
 

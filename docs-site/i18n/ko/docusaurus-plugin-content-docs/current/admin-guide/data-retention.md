@@ -24,6 +24,7 @@ sidebar_position: 8.5
 | `webhook_deliveries` | `WEBHOOK_DELIVERY_RETENTION_DAYS`(기본 90일)보다 오래된 행. | CI 디버깅용으로 3개월 치 GitHub·GitLab 웹훅 수신 이력. | 매일 03:30 UTC |
 | `report_downloads` | `REPORT_DOWNLOAD_RETENTION_DAYS`(기본 365일)보다 오래된 행. | SBOM·NOTICE·보고서를 누가 언제 내려받았는지 1년 치 이력. | 매일 03:30 UTC |
 | `audit_logs` | **자동으로는 아무것도 지우지 않습니다.** 매일 도는 리포트가 이미 반출되었고 `AUDIT_LOG_RETENTION_DAYS`(기본 90일)보다 오래된 행의 수만 셉니다. 실제 삭제는 운영자가 직접 손으로 진행합니다. | 운영자가 문서화된 절차를 직접 실행하기 전까지는 모든 감사 로그 행. | 리포트만, 매일 03:45 UTC |
+| `gate_verdicts` | 커밋과 상태 이름의 머리 판정이 아니게 된 판정 중 `AUDIT_LOG_RETENTION_DAYS`(기본 90일)보다 오래된 행. `0`이면 모두 남깁니다. | 모든 머리 판정과 기간 안의 판정. [게이트 판정](#gate-verdicts)을 봅니다. | 매일 04:20 UTC |
 
 다섯 자동 정리 작업 모두 스키마 변경이 필요 없습니다. 위 조건은 전부 W9 이전부터 그 테이블에 있던 인덱스(`ix_refresh_tokens_expires_at`, `ix_password_reset_tokens_expires_at`, `ix_webhook_deliveries_received_at`)로 동작합니다. `notifications`와 `report_downloads`는 `user_id`·`project_id`·`team_id`로 시작하는 복합 인덱스만 있어서, 이 정리 작업의 `created_at` 단독 조건은 순차 스캔으로 처리됩니다. 하루 한 번이라면 지금 규모에서는 받아들일 만합니다. 배포 규모가 커져 이 스캔이 부담될 때는 [`tasks/operational_retention.py`](https://github.com/bomlens/bomlens-portal) 모듈 설명을 참고해 인덱스 추가를 검토합니다.
 
@@ -64,6 +65,25 @@ docker-compose -f docker-compose.yml logs --tail=50 beat \
 ```
 
 이 로그 줄에는 `ready_to_purge`와 `retention_days`가 담깁니다. `ready_to_purge`가 유지보수 시간을 잡을 만큼 크다면, 실제 삭제는 [감사 로그 → 보존](./audit-log.md#retention)에 적힌 2인 운영자 절차를 따릅니다.
+
+## 게이트 판정 {#gate-verdicts}
+
+포털은 커밋마다 정한 빌드 게이트 판정을 `gate_verdicts`에 저장합니다. 나중에 코드 호스트에 무엇을 왜 알렸는지 보여 주기 위해서입니다. 한 행에는 다음이 들어 있습니다.
+
+- 프로젝트, 커밋(`commit_sha`, 소문자 16진수 40자리 또는 64자리), 상태 이름. 상태 이름은 `bomlens-portal/<project-slug>`이고, 같은 저장소의 다른 프로젝트가 이미 그 이름을 쓰면 프로젝트 id의 앞 16진수 여덟 자리를 덧붙입니다. ASCII이며 255자를 넘지 않습니다. 판정이 한 번 저장된 프로젝트는 상태 이름이 바뀌지 않습니다.
+- 판정을 정한 때의 게이트별 결과(상태, 판정, 건수, 적용된 정책, 사유 코드), 전체 판정(`pass`, `fail`, `pending`), 호스트에 게시하는 상태(`success`, `failure`, `pending`, `error`).
+- 근거: 스캔 id, 보안 검사 실행 id, 커밋을 알게 된 경로(`sha_source`. CI가 보고한 커밋이면 `caller`), 결과를 해제한 예외.
+- 전달 기록: 사용한 연결이나 앱 자격, 호스트가 상태를 받았는지와 그 시각, 호스트 응답 코드, 시도 횟수, 게시에 쓴 호스트 계정.
+- 판정을 요청한 주체(사용자나 API 키. 포털이 다시 평가한 판정은 둘 다 비어 있습니다)와 시각.
+
+프로젝트, 커밋, 상태 이름마다 한 행만 머리 판정, 곧 지금 유효한 판정입니다. 새 판정은 한 트랜잭션 안에서 머리 판정을 대신하고, 이전 판정은 이력으로 남습니다.
+
+보존 정리는 판정을 두 가지로 다룹니다.
+
+- **근거.** 머리 판정이 `GATE_VERDICT_REPOST_WINDOW_DAYS`(기본 30일)보다 새것인 동안에는 [스캔 보존](./scan-retention.md)과 [보안 검사 보존](./security-check-uploads.md)이 그 판정이 가리키는 스캔과 실행을 나이와 상관없이 지우지 않습니다. 기간이 지나면 판정의 게이트별 결과만 남고, 근거는 보존 정리가 원래 지울 때 지워집니다. 근거가 사라진 판정은 상태를 그대로 유지합니다. `success`로 바뀌지 않으며, 스캔이나 실행이 없어진 `success` 판정은 포털이 저장을 거부합니다.
+- **행.** 매일 도는 작업(`trustedoss.gate_verdict_retention`, 04:20 UTC)이 머리가 아니고 `AUDIT_LOG_RETENTION_DAYS`보다 오래된 판정을 지우고, 지운 행마다 감사 로그 행을 남깁니다. 머리 판정은 보존 정리로 지우지 않습니다. 판정을 만든 기록도 감사 로그에 남아 있습니다.
+
+저장된 판정이 없으면 이 규칙은 아무것도 바꾸지 않습니다. 스캔 보존과 보안 검사 보존은 이전과 똑같은 행을 지웁니다.
 
 ## 정상 동작 확인
 

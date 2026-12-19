@@ -170,6 +170,7 @@ Check, in order:
 - It carries a `metadata.release` label — release scans are permanent. Inspect the scan's metadata in the UI or API.
 - It is within the `SCAN_RETENTION_KEEP_LAST` floor — a ref-less or failed scan among the newest N per project is protected regardless of age.
 - The grace window has not elapsed — a superseded scan survives `SCAN_RETENTION_SUPERSEDED_GRACE_DAYS` before the sweep takes it.
+- A stored gate verdict stands on it. The head verdict of a commit keeps its scan for `GATE_VERDICT_REPOST_WINDOW_DAYS` (default 30) after the verdict was made; see [Data retention → Gate verdicts](./data-retention.md#gate-verdicts).
 
 ### Disk is filling faster than the sweep reclaims
 

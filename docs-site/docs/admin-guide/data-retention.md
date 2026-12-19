@@ -24,6 +24,7 @@ sidebar_position: 8.5
 | `webhook_deliveries` | Rows older than `WEBHOOK_DELIVERY_RETENTION_DAYS` (default 90). | Three months of inbound GitHub/GitLab webhook history, for CI debugging. | Daily, 03:30 UTC |
 | `report_downloads` | Rows older than `REPORT_DOWNLOAD_RETENTION_DAYS` (default 365). | A year of "who downloaded which SBOM / NOTICE / report" history. | Daily, 03:30 UTC |
 | `audit_logs` | **Nothing, automatically.** A daily report counts rows that are both already exported and older than `AUDIT_LOG_RETENTION_DAYS` (default 90); an operator purges those by hand. | Every audit row, until an operator explicitly runs the documented purge. | Report only, daily 03:45 UTC |
+| `gate_verdicts` | Verdicts that are no longer the head of their commit and status name, older than `AUDIT_LOG_RETENTION_DAYS` (default 90). `0` keeps every row. | Every head verdict, and every verdict inside the window. See [Gate verdicts](#gate-verdicts). | Daily, 04:20 UTC |
 
 None of the five automated sweeps needs a schema change. Every predicate above runs against an index the table already had before W9 (`ix_refresh_tokens_expires_at`, `ix_password_reset_tokens_expires_at`, `ix_webhook_deliveries_received_at`). `notifications` and `report_downloads` only have composite indexes led by `user_id` / `project_id` / `team_id`, so their daily sweep falls back to a sequential scan on the plain `created_at` predicate, acceptable once a day at today's scale; see the [`tasks/operational_retention.py`](https://github.com/bomlens/bomlens-portal) module docstring if a deployment's table size ever makes that scan worth indexing.
 
@@ -64,6 +65,25 @@ docker-compose -f docker-compose.yml logs --tail=50 beat \
 ```
 
 The line carries `ready_to_purge` and `retention_days`. When `ready_to_purge` is large enough to justify a maintenance window, follow [Audit log → Retention](./audit-log.md#retention) for the actual two-operator purge procedure.
+
+## Gate verdicts {#gate-verdicts}
+
+The portal stores each build-gate verdict it decides for a commit in `gate_verdicts`, so it can show later what it told the code host and why. A row holds:
+
+- the project, the commit (`commit_sha`, 40 or 64 lower-case hex digits) and the status name (`bomlens-portal/<project-slug>`, with the first eight hex digits of the project id added when another project of the same repository already uses that name; ASCII, at most 255 characters). Once a project has a verdict its status name does not change;
+- the per-gate results as they were when the verdict was decided (state, verdict, counts, the policy in force, reason codes), the overall answer (`pass`, `fail`, `pending`) and the state posted to the host (`success`, `failure`, `pending`, `error`);
+- the evidence: the scan id, the security check run ids, how the commit was learnt (`sha_source`; `caller` when the CI reported it), and the finding exceptions that released findings;
+- the delivery: the connection or app credential used, whether the host accepted the status and when, the host's response code, the number of attempts and the host account it was posted as;
+- who asked for it (a user or an API key; neither for a re-evaluation by the portal) and when.
+
+Only one row per project, commit and status name is the head, the verdict in force. A new verdict replaces the head in one transaction, and the previous one stays as history.
+
+Retention treats verdicts in two ways:
+
+- **Evidence.** While a head verdict is younger than `GATE_VERDICT_REPOST_WINDOW_DAYS` (default 30), [scan retention](./scan-retention.md) and [security check retention](./security-check-uploads.md) do not remove the scan and the runs it names, whatever their age. Past the window only the verdict's per-gate results are kept and the evidence goes when retention would otherwise remove it. A verdict whose evidence is gone keeps its state: it never turns into `success`, and the portal refuses to write a `success` verdict whose scan or runs no longer exist.
+- **Rows.** A daily beat (`trustedoss.gate_verdict_retention`, 04:20 UTC) removes verdicts that are no longer the head and are older than `AUDIT_LOG_RETENTION_DAYS`, and writes an audit row for each one. Head verdicts are never removed by retention. The creation of every verdict is in the audit log as well.
+
+With no stored verdicts these rules change nothing: the scan and security check sweeps remove exactly what they removed before.
 
 ## Verify it worked
 

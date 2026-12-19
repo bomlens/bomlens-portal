@@ -228,6 +228,10 @@ NOT_DECIDED: dict[str, str] = {
         "'pending' is a missing_run_mode value (what a gate reports without its run), "
         "not a request; policy changes are decided through change requests (4-03)"
     ),
+    "gate_verdicts": (
+        "'pending' is a gate verdict and a commit status state (4-10), not a request; "
+        "the portal decides a verdict from the gates, nobody approves it"
+    ),
 }
 
 #: What the core may import: nothing about any subject.

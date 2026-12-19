@@ -2833,6 +2833,19 @@ def vcs_connections_enabled() -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
+def gate_verdict_repost_window_days() -> int:
+    """``GATE_VERDICT_REPOST_WINDOW_DAYS``: how long a stored gate verdict
+    stays live (stage 4, unit 4-10, D4-13).
+
+    Inside the window the portal may repost a head verdict's status (unit
+    4-13), and retention leaves alone the scan and security check runs it
+    stands on. Past it only the verdict's per-gate JSON is kept: its evidence
+    goes when retention would otherwise remove it, and the verdict keeps its
+    state. Default 30, at least 1, at most 3650. Read at call time (rule #11).
+    """
+    return _int_env("GATE_VERDICT_REPOST_WINDOW_DAYS", 30, minimum=1, maximum=3650)
+
+
 def commit_pinned_scan_max_ancestry_commits() -> int:
     """``COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS``: how far back on its ref a
     pinned commit is looked for (unit 4-06, PR #851 review L1).
