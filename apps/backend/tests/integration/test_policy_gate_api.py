@@ -1667,3 +1667,18 @@ async def test_the_gate_by_ref_without_any_scan_still_passes_with_no_signal(clie
     assert gate.status_code == 200, gate.text
     assert (gate.json()["scan_id"], gate.json()["gate"]) == (None, "pass")
     assert sarif.json()["runs"][0]["results"] == []
+
+
+async def test_the_gate_without_a_ref_has_no_older_commit_fallback(client) -> None:
+    """The fallback is for a named ref only. Without ``ref`` the gate reads
+    the project's current result, and a project whose only scan is a ref-less
+    pin of an older commit still gets the no-signal pass."""
+    _, team, user = await _seed_team_and_user(client)
+    project_id = await _seed_project(client, team_id=team.id)
+    pin = await _seed_succeeded_scan(client, project_id=project_id, ref=None, critical=True)
+    await _pin_older_commit(client, pin)
+
+    gate = await client.get(f"/v1/projects/{project_id}/gate-result", headers=_bearer_for(user))
+    assert gate.status_code == 200, gate.text
+    assert (gate.json()["scan_id"], gate.json()["gate"]) == (None, "pass")
+
