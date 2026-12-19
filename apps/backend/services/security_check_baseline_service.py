@@ -233,6 +233,20 @@ async def designate(
         # The organization before the key row: every policy write takes it
         # first, so this and an approval of a request cannot deadlock.
         gate = await changes.open_project_gate(session, actor, project)
+        # The project as it is now: an archive that landed while this waited
+        # for the organization is refused as one that landed before. The row
+        # lock makes an archive that comes later wait for this transaction.
+        project = (
+            await session.execute(
+                select(Project)
+                .where(Project.id == project.id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one()
+        if project.archived_at is not None:
+            await session.rollback()
+            raise DesignationProjectArchived()
         if gate.gated:
             requested = await _request_designation(
                 session, actor, gate, project, check_type, payload
@@ -321,6 +335,7 @@ async def designate_locked(
     replaces: uuid.UUID | None,
     declaration_note: str | None,
     check_visibility: bool = True,
+    change_request_id: uuid.UUID | None = None,
 ) -> tuple[Designation, APIKey]:
     """Designate under the organization's lock, ``actor`` as the designator.
     Does not commit. ``check_visibility`` repeats the key visibility and the
@@ -350,6 +365,8 @@ async def designate_locked(
         key_kind=kind,
         key_minted_by_user_id=minted_by,
         designated_by_user_id=actor.id,
+        # The applied request this designation carries out (migration 0125).
+        change_request_id=change_request_id,
     )
     session.add(row)
     await session.flush()

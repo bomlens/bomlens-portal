@@ -85,6 +85,13 @@ class AdminTeamNotFound(AdminTeamError):
     title = "Team Not Found"
 
 
+class AdminTeamBusy(AdminTeamError):
+    """The organization's groups or policies are being changed (unit 4-05b)."""
+
+    status_code = 503
+    title = "Group Hierarchy Busy"
+
+
 class AdminTeamSlugConflict(AdminTeamError):
     status_code = 409
     title = "Team Slug Conflict"
@@ -230,9 +237,7 @@ async def _load_team(session: AsyncSession, team_id: uuid.UUID) -> Team:
     return team
 
 
-async def _lock_team_for_destructive_op(
-    session: AsyncSession, team_id: uuid.UUID
-) -> Team:
+async def _lock_team_for_destructive_op(session: AsyncSession, team_id: uuid.UUID) -> Team:
     """
     Load the team WITH ``FOR UPDATE`` row lock (security review finding, CWE-367).
 
@@ -265,6 +270,35 @@ async def _lock_team_for_destructive_op(
     if team is None:
         raise AdminTeamNotFound(f"team {team_id} not found")
     return team
+
+
+async def _lock_organization_then_team(session: AsyncSession, team_id: uuid.UUID) -> Team:
+    """The lock order of :func:`services.group_service.reparent`: the
+    organization row, then the team row, waiting at most as long as a move."""
+    from sqlalchemy.exc import DBAPIError
+
+    from services.approval_core import is_lock_busy
+    from services.group_service import _LOCK_TIMEOUT_SECONDS
+
+    organization_id = (
+        await session.execute(select(Team.organization_id).where(Team.id == team_id))
+    ).scalar_one_or_none()
+    if organization_id is None:
+        raise AdminTeamNotFound(f"team {team_id} not found")
+    try:
+        wait = f"{int(_LOCK_TIMEOUT_SECONDS * 1000)}ms"
+        await session.execute(select(func.set_config("lock_timeout", wait, True)))
+        await session.execute(
+            select(Organization.id).where(Organization.id == organization_id).with_for_update()
+        )
+        return await _lock_team_for_destructive_op(session, team_id)
+    except DBAPIError as exc:
+        if not is_lock_busy(exc):
+            raise
+        await session.rollback()
+        raise AdminTeamBusy(
+            "another change to this organization's groups or policies is in progress; try again"
+        ) from exc
 
 
 async def _pick_default_org(session: AsyncSession) -> Organization:
@@ -411,8 +445,7 @@ async def list_organizations(
         rows_base = rows_base.where(org_scope)
     total = int((await session.execute(count_stmt)).scalar_one())
     rows_stmt = (
-        rows_base
-        .order_by(Organization.created_at.asc(), Organization.id.asc())
+        rows_base.order_by(Organization.created_at.asc(), Organization.id.asc())
         .limit(page_size)
         .offset((page - 1) * page_size)
     )
@@ -652,9 +685,12 @@ async def delete_team(
     subsequent DELETE happen against a stable snapshot. See
     ``_lock_team_for_destructive_op`` for the lock-order convention.
     """
-    # Take the row lock FIRST. Any racing admin operation against the same
-    # team blocks here until our transaction commits or rolls back.
-    team = await _lock_team_for_destructive_op(session, team_id)
+    # The organization row first, as a group move and every policy write take
+    # it (unit 4-05b): the delete's audit row names the projects its policy
+    # rows loosen, which only holds if no policy write or move lands between
+    # that reading and the delete. Then the team row: any racing admin
+    # operation against the same team blocks there until this transaction ends.
+    team = await _lock_organization_then_team(session, team_id)
     _bind_audit_team(team.id)
 
     if await _team_has_active_scans(session, team_id):
@@ -702,11 +738,7 @@ async def delete_team(
     # other writes keep is that a write which changes what somebody may do
     # forgets them.
     member_ids = list(
-        (
-            await session.execute(
-                select(Membership.user_id).where(Membership.team_id == team_id)
-            )
-        )
+        (await session.execute(select(Membership.user_id).where(Membership.team_id == team_id)))
         .scalars()
         .all()
     )
@@ -717,9 +749,7 @@ async def delete_team(
     # live project or a child group; recorded so that stays visible.
     from services.policy_loosening_preview import preview_delete
 
-    preview = await preview_delete(
-        session, organization_id=team.organization_id, group_id=team.id
-    )
+    preview = await preview_delete(session, organization_id=team.organization_id, group_id=team.id)
     set_audit_extras(team, preview.audit_extras())
     await session.delete(team)
     await session.commit()
@@ -840,18 +870,14 @@ async def remove_team_member(
     if membership is None:
         raise AdminTeamMembershipNotFound(f"user {user_id} is not a member of team {team_id}")
 
-    member = (
-        await session.execute(select(User).where(User.id == user_id))
-    ).scalar_one_or_none()
+    member = (await session.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
     if member is not None and member.is_service_account:
         # Removing the membership is how an automation identity becomes
         # unreachable: the service-accounts surface finds it through its team,
         # so an account with no team answers 404 to everybody while its keys go
         # on authenticating. Stopping it is done on that surface, where the
         # button says what it does.
-        raise AdminTeamMembershipNotFound(
-            f"user {user_id} is not a member of team {team_id}"
-        )
+        raise AdminTeamMembershipNotFound(f"user {user_id} is not a member of team {team_id}")
 
     if membership.role == "group_admin":
         # Lock the team_admin membership row set inside this transaction

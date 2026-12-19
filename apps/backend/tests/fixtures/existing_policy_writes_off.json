@@ -200,6 +200,55 @@
       "group_id": "<id7>",
       "target_id": "<id11>",
       "target_table": "project_security_check_baseline_keys"
+    },
+    {
+      "action": "update",
+      "actor_user_id": "<id0>",
+      "diff": {
+        "policy_revision": "<revision>"
+      },
+      "group_id": "<id1>",
+      "target_id": "<id3>",
+      "target_table": "organizations"
+    },
+    {
+      "action": "create",
+      "actor_user_id": "<id0>",
+      "diff": {
+        "block_severity": null,
+        "check_type": "sast",
+        "created_at": null,
+        "created_by_user_id": "<id0>",
+        "enforcement_mode": "observe",
+        "group_id": "<id1>",
+        "id": "<id12>",
+        "missing_run_mode": null,
+        "organization_id": "<id3>",
+        "updated_at": null
+      },
+      "group_id": "<id1>",
+      "target_id": "<id12>",
+      "target_table": "security_check_policies"
+    },
+    {
+      "action": "update",
+      "actor_user_id": "<id4>",
+      "diff": {
+        "policy_revision": "<revision>"
+      },
+      "group_id": null,
+      "target_id": "<id3>",
+      "target_table": "organizations"
+    },
+    {
+      "action": "update",
+      "actor_user_id": "<id4>",
+      "diff": {
+        "enforcement_mode": "warn"
+      },
+      "group_id": null,
+      "target_id": "<id13>",
+      "target_table": "security_check_policies"
     }
   ],
   "steps": [
@@ -471,6 +520,107 @@
       "etag": null,
       "status": 409,
       "step": "revoke_again"
+    },
+    {
+      "body": {
+        "affected_project_count": 1,
+        "change_request_id": null,
+        "classification": "other",
+        "loosened": [],
+        "loosened_count": 0,
+        "loosened_project_count": 0,
+        "outcome": "applied",
+        "policy": {
+          "block_severity": null,
+          "check_type": "sast",
+          "created_at": "<timestamp>",
+          "created_by_user_id": "<id0>",
+          "enforcement_mode": "observe",
+          "group_id": "<id1>",
+          "id": "<id12>",
+          "missing_run_mode": null,
+          "organization_id": "<id3>",
+          "updated_at": "<timestamp>"
+        },
+        "policy_revision": "<revision>",
+        "settings": null
+      },
+      "content_type": "application/json",
+      "etag": null,
+      "status": 200,
+      "step": "check_policy_loosen"
+    },
+    {
+      "body": {
+        "affected_project_count": 3,
+        "change_request_id": null,
+        "classification": "loosening",
+        "loosened": [
+          {
+            "after": "warn",
+            "before": "block",
+            "field": "enforcement_mode",
+            "group_id": "<id14>",
+            "hidden": false
+          },
+          {
+            "after": "warn",
+            "before": "block",
+            "field": "enforcement_mode",
+            "group_id": "<id1>",
+            "hidden": false
+          },
+          {
+            "after": "warn",
+            "before": "block",
+            "field": "enforcement_mode",
+            "group_id": "<id7>",
+            "hidden": false
+          },
+          {
+            "after": "warn",
+            "before": "block",
+            "field": "enforcement_mode",
+            "group_id": "<id15>",
+            "hidden": false
+          },
+          {
+            "after": "warn",
+            "before": "block",
+            "field": "enforcement_mode",
+            "group_id": "<id16>",
+            "hidden": false
+          },
+          {
+            "after": "warn",
+            "before": "block",
+            "field": "enforcement_mode",
+            "group_id": null,
+            "hidden": false
+          }
+        ],
+        "loosened_count": 6,
+        "loosened_project_count": 3,
+        "outcome": "applied",
+        "policy": {
+          "block_severity": null,
+          "check_type": "sast",
+          "created_at": "<timestamp>",
+          "created_by_user_id": null,
+          "enforcement_mode": "warn",
+          "group_id": null,
+          "id": "<id13>",
+          "missing_run_mode": null,
+          "organization_id": "<id3>",
+          "updated_at": "<timestamp>"
+        },
+        "policy_revision": "<revision>",
+        "settings": null
+      },
+      "content_type": "application/json",
+      "etag": null,
+      "status": 200,
+      "step": "check_policy_org_loosen"
     }
   ]
 }

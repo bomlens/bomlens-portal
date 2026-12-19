@@ -92,7 +92,17 @@ def write_response(result: WriteResult) -> Response:
         loosened_project_count=judgment.loosened_project_count,
     )
     code = status.HTTP_202_ACCEPTED if result.outcome == REQUESTED else status.HTTP_200_OK
-    return Response(content=body.model_dump_json(), media_type="application/json", status_code=code)
+    # ``project_id`` only on an entry that names a project: a check policy
+    # write answers exactly as it did before the field existed.
+    without_project = {
+        index: {"project_id"}
+        for index, item in enumerate(judgment.loosened)
+        if item.project_id is None
+    }
+    content = body.model_dump_json(
+        exclude={"loosened": without_project} if without_project else None
+    )
+    return Response(content=content, media_type="application/json", status_code=code)
 
 
 __all__ = [

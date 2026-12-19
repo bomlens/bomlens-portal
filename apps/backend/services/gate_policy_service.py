@@ -561,22 +561,17 @@ async def judge_gate_write(
     return judgment, before.get(team_id)
 
 
-async def _judge_or_request(
+async def _judge_and_authorize(
     session: AsyncSession,
-    actor: CurrentUser,
     fresh: CurrentUser,
     organization: Organization,
     *,
     team_id: uuid.UUID | None,
     values: GateRowValues | None,
-    name: str | None,
-    justification: str | None,
-) -> WriteResult | None:
-    """Outside ``off``: refuse a caller who does not administer every group
-    the write changes, and open a request when the setting asks for one
-    (committed; the result to return). None: apply the write directly."""
-    from services import change_request_service as crs
-
+) -> tuple[Judgment, GateRowValues | None]:
+    """Outside ``off``: what the write does, after refusing a caller who does
+    not administer every group it changes. Runs before the If-Match
+    comparison, so a caller without the right learns nothing about the row."""
     judgment, previous = await judge_gate_write(
         session, organization_id=organization.id, team_id=team_id, values=values
     )
@@ -587,6 +582,25 @@ async def _judge_or_request(
             "this change reaches groups you do not administer; an administrator "
             "of every group it changes writes it"
         )
+    return judgment, previous
+
+
+async def _request_if_asked(
+    session: AsyncSession,
+    actor: CurrentUser,
+    organization: Organization,
+    judgment: Judgment,
+    previous: GateRowValues | None,
+    *,
+    team_id: uuid.UUID | None,
+    values: GateRowValues | None,
+    name: str | None,
+    justification: str | None,
+) -> WriteResult | None:
+    """Open a request when the setting asks for one (committed; the result to
+    return). None: apply the write directly."""
+    from services import change_request_service as crs
+
     if not needs_request(organization.policy_change_approval, judgment.is_loosening):
         return None
     refuse_unless_requests_enabled()
@@ -680,14 +694,22 @@ async def _upsert(
                 )
             ).scalar_one_or_none()
 
+            judged = (
+                await _judge_and_authorize(
+                    session, fresh, organization, team_id=team_id, values=values_of(payload)
+                )
+                if gated
+                else None
+            )
+
             _check_precondition(existing, precondition)
 
-            if gated:
-                requested = await _judge_or_request(
+            if judged is not None:
+                requested = await _request_if_asked(
                     session,
                     actor,
-                    fresh,
                     organization,
+                    *judged,
                     team_id=team_id,
                     values=values_of(payload),
                     name=payload.name,
@@ -761,11 +783,15 @@ async def delete_team_policy(
             await session.rollback()
             return False
         if gated:
-            requested = await _judge_or_request(
+            judgment, previous = await _judge_and_authorize(
+                session, fresh, organization, team_id=team_id, values=None
+            )
+            requested = await _request_if_asked(
                 session,
                 actor,
-                fresh,
                 organization,
+                judgment,
+                previous,
                 team_id=team_id,
                 values=None,
                 name=None,

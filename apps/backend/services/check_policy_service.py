@@ -75,7 +75,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import structlog
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -87,7 +87,14 @@ from core.config import (
     group_cascade_enabled,
 )
 from core.security import CurrentUser
-from models import Organization, Project, SecurityCheckPolicy, Team
+from models import (
+    Organization,
+    Project,
+    ProjectSecurityCheckBaselineKey,
+    ProjectSecurityCheckSetting,
+    SecurityCheckPolicy,
+    Team,
+)
 from models.auth import POLICY_CHANGE_APPROVAL_VALUES
 from models.change_request import ChangeRequest
 from models.security_check_vocab import (
@@ -107,6 +114,9 @@ from services.security_check_policy import (
     fold_check_policy,
     resolve_check_policies,
 )
+
+#: The enforcement mode that blocks (unit 4-05b exemption rule).
+BLOCK = "block"
 
 log = structlog.get_logger("check_policies")
 
@@ -293,6 +303,7 @@ def judge(
     after: Mapping[uuid.UUID | None, RowValues],
     *,
     target_group_id: uuid.UUID | None,
+    unapproved_exemptions: Mapping[uuid.UUID, Sequence[uuid.UUID]] | None = None,
 ) -> Judgment:
     """Compare the effective policy of every group before and after. Pure.
 
@@ -300,6 +311,14 @@ def judge(
     ``before`` and ``after`` map a group id (None for the organization) to its
     row for ``check_type``. A group is affected when its chain contains
     ``target_group_id``, or always for an organization write.
+
+    ``unapproved_exemptions`` (unit 4-05b, PR #842 review M-1): per group, the
+    live projects with a not applicable declaration or an active baseline
+    designation on ``check_type`` that no change request approved. A write
+    that makes such a group's gate block counts as loosening for each of
+    them, like a hidden loosening: the exemption was made directly because
+    the gate did not block then, and would otherwise neutralise the new
+    block without anybody approving it.
     """
     loosened: list[FieldLoosening] = []
     changed: list[uuid.UUID] = []
@@ -330,10 +349,25 @@ def judge(
                 # Hidden today by the floor; still a loosening (see FieldLoosening).
                 group_loosened = True
                 loosened.append(FieldLoosening(group_id, name, own_was, own_now, hidden=True))
+        exempt = (unapproved_exemptions or {}).get(group_id, ())
+        made_blocking = old.enforcement_mode != BLOCK and new.enforcement_mode == BLOCK
+        if made_blocking:
+            for project_id in exempt:
+                loosened.append(
+                    FieldLoosening(
+                        group_id,
+                        "enforcement_mode",
+                        old.enforcement_mode,
+                        new.enforcement_mode,
+                        project_id=project_id,
+                    )
+                )
         if group_changed:
             changed.append(group_id)
         if group_loosened:
             loosened_projects += projects
+        elif made_blocking:
+            loosened_projects += len(exempt)
     if target_group_id is None:
         defaults = BUILT_IN_DEFAULTS[check_type]
         for name in CHECK_POLICY_FIELDS:
@@ -428,9 +462,14 @@ async def judge_write(
     group_id: uuid.UUID | None,
     check_type: str,
     values: RowValues | None,
+    with_exemptions: bool = False,
 ) -> tuple[Judgment, RowValues | None]:
     """The judgment of writing ``values`` (None: deleting) to the row of
-    ``group_id`` (None: the organization), and the row before."""
+    ``group_id`` (None: the organization), and the row before.
+
+    ``with_exemptions``: also count the unapproved exemptions a write that
+    makes a gate block would neutralise (see :func:`judge`). Off under
+    ``off``, so that setting answers as before unit 4-05b."""
     before = await _rows(session, organization_id, check_type)
     after = dict(before)
     if values is None:
@@ -439,8 +478,53 @@ async def judge_write(
         after[group_id] = values
     groups = await _organization_groups(session, organization_id)
     projects = await _projects_by_group(session, organization_id)
-    judgment = judge(check_type, groups, projects, before, after, target_group_id=group_id)
+    exemptions = (
+        await unapproved_exemptions(session, organization_id, check_type)
+        if with_exemptions
+        else None
+    )
+    judgment = judge(
+        check_type,
+        groups,
+        projects,
+        before,
+        after,
+        target_group_id=group_id,
+        unapproved_exemptions=exemptions,
+    )
     return judgment, before.get(group_id)
+
+
+async def unapproved_exemptions(
+    session: AsyncSession, organization_id: uuid.UUID, check_type: str
+) -> dict[uuid.UUID, list[uuid.UUID]]:
+    """Per group, the live projects of the organization with a not applicable
+    declaration or an active baseline designation on ``check_type`` that no
+    change request approved (``change_request_id`` is NULL, migration 0125)."""
+    declared = select(ProjectSecurityCheckSetting.project_id).where(
+        ProjectSecurityCheckSetting.check_type == check_type,
+        ProjectSecurityCheckSetting.not_applicable.is_(True),
+        ProjectSecurityCheckSetting.change_request_id.is_(None),
+    )
+    designated = select(ProjectSecurityCheckBaselineKey.project_id).where(
+        ProjectSecurityCheckBaselineKey.check_type == check_type,
+        ProjectSecurityCheckBaselineKey.revoked_at.is_(None),
+        ProjectSecurityCheckBaselineKey.change_request_id.is_(None),
+    )
+    rows = await session.execute(
+        select(Project.team_id, Project.id)
+        .join(Team, Team.id == Project.team_id)
+        .where(
+            Team.organization_id == organization_id,
+            Project.archived_at.is_(None),
+            or_(Project.id.in_(declared), Project.id.in_(designated)),
+        )
+        .order_by(Project.id)
+    )
+    found: dict[uuid.UUID, list[uuid.UUID]] = {}
+    for group_id, project_id in rows.tuples():
+        found.setdefault(group_id, []).append(project_id)
+    return found
 
 
 # ---------------------------------------------------------------------------
@@ -758,6 +842,7 @@ async def _write_policy(
             group_id=group_id,
             check_type=check_type,
             values=values,
+            with_exemptions=organization.policy_change_approval != "off",
         )
         if values is None and previous is None:
             raise CheckPolicyNotSet(f"no {check_type} policy is set here")

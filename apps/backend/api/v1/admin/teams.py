@@ -25,7 +25,7 @@ RFC 7807 Problem Details with snake_case extension fields.
 from __future__ import annotations
 
 import uuid
-from typing import TYPE_CHECKING
+from typing import Protocol
 
 import structlog
 from fastapi import APIRouter, Depends, Query, Request, Response, status
@@ -63,8 +63,21 @@ from services.group_service import (
     reparent_preview,
 )
 
-if TYPE_CHECKING:
-    from services.policy_loosening_preview import LooseningPreview
+
+class _Preview(Protocol):
+    """What the group and team services' previews answer. The route does not
+    import the preview module: only those services may (it reaches the
+    check policy resolver)."""
+
+    @property
+    def affected_project_count(self) -> int: ...
+
+    @property
+    def loosened_project_count(self) -> int: ...
+
+    @property
+    def loosened_project_ids(self) -> tuple[uuid.UUID, ...]: ...
+
 
 router = APIRouter(prefix="/teams", tags=["admin"])
 log = structlog.get_logger("admin.teams.api")
@@ -333,7 +346,7 @@ async def reparent_group_endpoint(
     )
 
 
-def _preview_response(preview: LooseningPreview) -> Response:
+def _preview_response(preview: _Preview) -> Response:
     body = PolicyLooseningPreviewOut(
         affected_project_count=preview.affected_project_count,
         loosened_project_count=preview.loosened_project_count,

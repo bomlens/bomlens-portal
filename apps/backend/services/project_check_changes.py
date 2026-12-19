@@ -133,7 +133,7 @@ async def open_project_gate(
     return ProjectGate(organization, gated=True, principal=fresh)
 
 
-async def gate_enforcement(session: AsyncSession, project_id: uuid.UUID, check_type: str) -> str:
+async def _gate_enforcement(session: AsyncSession, project_id: uuid.UUID, check_type: str) -> str:
     """The enforcement mode the project's gate resolves to now."""
     return (await resolve_check_policy(session, project_id, check_type)).enforcement_mode
 
@@ -149,7 +149,7 @@ async def judge(
     after: object,
 ) -> tuple[Judgment, str]:
     """A loosening when ``lowers`` and the gate blocks; and the gate's mode."""
-    mode = await gate_enforcement(session, project.id, check_type)
+    mode = await _gate_enforcement(session, project.id, check_type)
     loosening = lowers and mode == BLOCK
     loosened = (
         (FieldLoosening(project.team_id, field, before, after, project_id=project.id),)
@@ -301,6 +301,7 @@ async def apply_not_applicable_request(
             not_applicable=not_applicable,
             reason=reason,
             by_user_id=request.requested_by_user_id,
+            change_request_id=request.id,
         )
     except SecurityCheckProblem as exc:
         raise unappliable(exc.detail) from exc
@@ -335,6 +336,7 @@ async def apply_baseline_key_request(
                 api_key_id=_uuid(payload.get("api_key_id")),
                 replaces=_uuid(payload.get("replaces"), optional=True),
                 declaration_note=_note(payload.get("declaration_note")),
+                change_request_id=request.id,
             )
         elif operation == "revoke":
             note = payload.get("note")
@@ -398,7 +400,6 @@ __all__ = [
     "apply_not_applicable_request",
     "applied",
     "busy",
-    "gate_enforcement",
     "judge",
     "open_project_gate",
     "project_authority",

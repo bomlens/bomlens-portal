@@ -46,9 +46,15 @@ async def write_applicability(
     not_applicable: bool,
     reason: str | None,
     by_user_id: uuid.UUID | None,
+    change_request_id: uuid.UUID | None = None,
 ) -> tuple[ProjectSecurityCheckSetting | None, bool]:
     """Write the declaration on a project row the caller has locked. Returns
-    the row and whether anything changed. Does not commit."""
+    the row and whether anything changed. Does not commit.
+
+    ``change_request_id``: the applied request this write carries out (its
+    applier passes it). A declaration records it (migration 0125); a
+    declaration made directly records None, a withdrawal clears it, and a
+    reason-only change keeps the one the declaration had."""
     if not_applicable and project.archived_at is not None:
         raise DeclarationProjectArchived()
     row = await session.get(
@@ -63,10 +69,15 @@ async def write_applicability(
                 not_applicable=True,
                 reason=reason,
                 updated_by_user_id=by_user_id,
+                change_request_id=change_request_id,
             )
             session.add(row)
             changed = True
     elif row.not_applicable != not_applicable or (not_applicable and row.reason != reason):
+        if not not_applicable:
+            row.change_request_id = None
+        elif not row.not_applicable or change_request_id is not None:
+            row.change_request_id = change_request_id
         row.not_applicable = not_applicable
         row.reason = reason
         # The same wording as last time is still the reason of this change.

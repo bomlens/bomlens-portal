@@ -162,3 +162,47 @@ def test_a_project_cannot_be_moved_between_groups() -> None:
     # not move ``change_requests.group_id`` with a project, because no write
     # moves a project. Adding one needs that follow (see the report).
     assert "team_id" not in ProjectUpdate.model_fields
+
+
+def test_making_a_gate_block_loosens_for_each_unapproved_exemption() -> None:
+    """PR #842 review M-1: the exempt project of a group whose gate starts to
+    block is a loosening; a group that already blocked, or a write that does
+    not make it block, is not."""
+    from services.check_policy_service import RowValues, judge
+
+    exempt_project, other_project = uuid.uuid4(), uuid.uuid4()
+    exempt = {GRAND: [exempt_project], SIBLING: [other_project]}
+    blocking = judge(
+        "iac",
+        GROUPS,
+        PROJECTS,
+        {},
+        {CHILD: RowValues(enforcement_mode="block")},
+        target_group_id=CHILD,
+        unapproved_exemptions=exempt,
+    )
+    assert blocking.classification == "loosening"
+    assert [(item.group_id, item.project_id) for item in blocking.loosened] == [
+        (GRAND, exempt_project)
+    ]
+    assert blocking.loosened_project_count == 1
+    warning = judge(
+        "iac",
+        GROUPS,
+        PROJECTS,
+        {},
+        {CHILD: RowValues(enforcement_mode="warn")},
+        target_group_id=CHILD,
+        unapproved_exemptions=exempt,
+    )
+    assert warning.classification == "other"
+    already = judge(
+        "iac",
+        GROUPS,
+        PROJECTS,
+        {GRAND: RowValues(enforcement_mode="block")},
+        {GRAND: RowValues(enforcement_mode="block"), CHILD: RowValues(enforcement_mode="block")},
+        target_group_id=CHILD,
+        unapproved_exemptions=exempt,
+    )
+    assert [item.project_id for item in already.loosened] == []

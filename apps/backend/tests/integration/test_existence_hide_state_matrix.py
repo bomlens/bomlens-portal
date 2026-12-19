@@ -39,6 +39,8 @@ reach a state-derived 409:
                                           ProjectNotVisible / RoleInsufficient (not
                                           ChangeRequestAlreadyOpen /
                                           CheckPolicyRequestsDisabled)
+  - gate policy write outside ``off`` reaching a subgroup the caller views
+    × stale If-Match        → CheckPolicyForbidden (not GatePolicyConflict)
   - gate policy write × stale If-Match / If-None-Match on a row
                                        → GatePolicyForbidden / GatePolicyScopeNotFound
                                           (not GatePolicyConflict)
@@ -3883,3 +3885,35 @@ async def test_project_policy_write_answers_permission_before_state(
         with pytest.raises(Exception) as raised:
             await write(actor)
         assert type(raised.value) is error, (person, state, type(raised.value))
+
+
+@pytest.mark.parametrize("if_match", ("0", "stale-but-well-formed"))
+async def test_gate_policy_reach_is_answered_before_the_precondition(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, if_match: str
+) -> None:
+    """Outside ``off`` a root row write reaches the child. A root
+    administrator who views the child is refused (403 ``not_group_admin``)
+    whatever tag they send; only the control, who administers every group the
+    write changes, learns that the tag is stale (409)."""
+    from schemas.gate_policy import GatePolicyUpsertIn
+    from services import check_policy_service as cps
+    from services import gate_policy_service as gps
+    from tests._check_policies import principal
+
+    x = await _existing_writes_world(db_session, monkeypatch)
+    world = x.world
+    expected = {
+        "root_admin_child_viewer": cps.CheckPolicyForbidden,
+        "root_admin": gps.GatePolicyConflict,
+    }
+    for person, error in expected.items():
+        actor = await principal(db_session, x.people[person])
+        with pytest.raises(Exception) as raised:
+            await gps.upsert_team_policy(
+                db_session,
+                actor,
+                team_id=world.root.id,
+                payload=GatePolicyUpsertIn(epss_threshold=0.9),
+                precondition=WritePrecondition(if_match=(if_match,)),
+            )
+        assert type(raised.value) is error, (person, type(raised.value))

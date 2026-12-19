@@ -51,6 +51,11 @@ _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 _STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}")
 #: Values generated per run that are not ids.
 _GENERATED = {"key_prefix", "declared_by_display_name", "request_id", "ip", "user_agent"}
+#: The organization's revision. 4-05b raises it on every direct write of the
+#: paths it covers, ``off`` included, so its value in a later answer differs
+#: from main by design; ``test_off_applies_a_loosening_write_and_raises_the_revision``
+#: pins how it moves.
+_REVISION = "policy_revision"
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -76,6 +81,8 @@ class _Tokens:
             return {k: self(v, k) for k, v in sorted(value.items())}
         if isinstance(value, list):
             return [self(item) for item in value]
+        if key == _REVISION and isinstance(value, int):
+            return "<revision>"
         if not isinstance(value, str):
             return value
         if key in _GENERATED:
@@ -209,10 +216,31 @@ async def _steps(client: AsyncClient, x: WritesWorld) -> list[tuple[str, Respons
     second = uuid.UUID(second_key.json()["id"])
     await step("revoke", await revoke(client, w.child_admin, w.p_grand, BLOCKED, second))
     await step("revoke_again", await revoke(client, w.child_admin, w.p_grand, BLOCKED, second))
+    # The 4-05a check policy writes answer as they did before 4-05b too: a
+    # loosening one lists what loosens, with no project in its entries.
+    await step(
+        "check_policy_loosen",
+        await client.put(
+            f"/v1/check-policies/groups/{w.child.id}/gates/{BLOCKED}",
+            json={"enforcement_mode": "observe", "justification": "golden"},
+            headers=bearer(w.child_admin),
+        ),
+    )
+    await step(
+        "check_policy_org_loosen",
+        await client.put(
+            f"/v1/check-policies/organizations/{w.org.id}/gates/{BLOCKED}",
+            json={"enforcement_mode": "warn"},
+            headers=bearer(w.super_admin),
+        ),
+    )
     return steps
 
 
-async def test_off_answers_and_audits_as_before(client: AsyncClient) -> None:
+async def test_off_answers_and_audits_as_before(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CHECK_POLICIES_WRITE_ENABLED", "true")
     x = await seed_writes_world(client, mode="off")
     w = x.w
     actors = [user.id for user in (w.child_admin, w.viewer, w.super_admin, w.root_admin)]

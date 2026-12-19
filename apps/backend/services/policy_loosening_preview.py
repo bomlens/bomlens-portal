@@ -36,7 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from models import Project, Team
 from models.security_check_vocab import CHECK_TYPE_VALUES
-from services.check_policy_service import RowValues, _rows
+from services.check_policy_service import BLOCK, RowValues, _rows, unapproved_exemptions
 from services.gate_policy_judgment import (
     GATE_FIELDS,
     DeploymentFallback,
@@ -73,14 +73,22 @@ class LooseningPreview:
 class _Policies:
     gate: Mapping[uuid.UUID | None, GateRowValues]
     checks: Mapping[str, Mapping[uuid.UUID | None, RowValues]]
+    #: Per check type, the live projects with an exemption (a not applicable
+    #: declaration or a baseline designation) no change request approved.
+    exempt: Mapping[str, frozenset[uuid.UUID]] = field(default_factory=dict)
 
 
 async def _policies(session: AsyncSession, organization_id: uuid.UUID) -> _Policies:
     from services.gate_policy_service import _gate_rows
 
+    exempt: dict[str, frozenset[uuid.UUID]] = {}
+    for check_type in CHECK_TYPE_VALUES:
+        by_group = await unapproved_exemptions(session, organization_id, check_type)
+        exempt[check_type] = frozenset(pid for ids in by_group.values() for pid in ids)
     return _Policies(
         gate=await _gate_rows(session, organization_id),
         checks={t: await _rows(session, organization_id, t) for t in CHECK_TYPE_VALUES},
+        exempt=exempt,
     )
 
 
@@ -99,9 +107,14 @@ def project_loosens(
     before: _Policies,
     after: _Policies,
     fallback: DeploymentFallback,
+    project_id: uuid.UUID | None = None,
 ) -> tuple[str, ...]:
     """The fields (``gate.<field>`` or ``<check_type>.<field>``) that resolve
-    weaker for a project of ``group_id``. Pure."""
+    weaker for a project of ``group_id``. Pure.
+
+    ``<check_type>.exemption``: the gate starts to block while ``project_id``
+    has an exemption on it no change request approved (the rule of
+    :func:`services.check_policy_service.judge`)."""
     found: list[str] = []
     gate_groups_before = {k: v for k, v in before.gate.items() if k is not None}
     gate_groups_after = {k: v for k, v in after.gate.items() if k is not None}
@@ -134,6 +147,13 @@ def project_loosens(
         for name in CHECK_POLICY_FIELDS:
             if loosens(name, getattr(was, name), getattr(now, name)):
                 found.append(f"{check_type}.{name}")
+        if (
+            project_id is not None
+            and was.enforcement_mode != BLOCK
+            and now.enforcement_mode == BLOCK
+            and project_id in before.exempt.get(check_type, frozenset())
+        ):
+            found.append(f"{check_type}.exemption")
     return tuple(found)
 
 
@@ -210,7 +230,7 @@ async def preview_reparent(
         before = subtree[project_group]
         after = moved_path(before, group_id, new_parent_path or [], new_parent_id)
         loosened[project_id] = project_loosens(
-            project_group, before, after, policies, policies, fallback
+            project_group, before, after, policies, policies, fallback, project_id
         )
     return _summarize(projects, loosened)
 
@@ -236,7 +256,7 @@ async def preview_delete(
         path = subtree[project_group]
         after_path = [gid for gid in path if gid != group_id]
         loosened[project_id] = project_loosens(
-            project_group, path, after_path, before, after, fallback
+            project_group, path, after_path, before, after, fallback, project_id
         )
     return _summarize(projects, loosened)
 
