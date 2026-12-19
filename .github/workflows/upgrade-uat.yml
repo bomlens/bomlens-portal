@@ -39,7 +39,13 @@ name: Upgrade UAT (previous release to HEAD)
 #      0117 drops are gone, and the verdict reads from the identity row.
 #      A previous release before 0.30.1 is refused: this tree cannot be
 #      installed over it. From 0.31.0 on there is nothing left to move, so
-#      step 9 is skipped; dispatch with from_tag=0.30.1 to run it.
+#      step 9 is skipped on that release line.
+#
+# Every manual dispatch also runs a second leg from 0.30.1 directly to HEAD,
+# whatever from_tag (or the latest release) resolves to: an operator may stay on
+# the required stop and jump every later migration at once. The two are one leg
+# when both are 0.30.1. PR and scheduled runs keep the single leg from the
+# latest release.
 #
 # IMAGE_REGISTRY is never set in the environment of an upgrade.sh run. The
 # operator's .env carries it, as install.sh wrote it from the previous
@@ -107,8 +113,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     outputs:
-      tag: ${{ steps.pick.outputs.tag }}
-      sca_contract: ${{ steps.pick.outputs.sca_contract }}
+      matrix: ${{ steps.pick.outputs.matrix }}
     steps:
       - name: Resolve tag
         id: pick
@@ -144,22 +149,33 @@ jobs:
             echo "::error::${tag} is older than the required stop 0.30.1; upgrade from 0.30.1 or later"
             exit 1
           fi
-          # Below 0.31.0 the verdicts are still to be finished on the old
-          # release; from 0.31.0 the contract is already applied.
-          if [ "$(oldest "${tag}" 0.31.0)" = "${tag}" ] && [ "${tag}" != "0.31.0" ]; then
-            sca_contract=true
-          else
-            sca_contract=false
+          # A dispatch always covers the direct path from the required stop.
+          tags="${tag}"
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ "${tag}" != "0.30.1" ]; then
+            tags="${tags} 0.30.1"
           fi
-          echo "sca contract steps: ${sca_contract}"
-          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
-          echo "sca_contract=${sca_contract}" >> "$GITHUB_OUTPUT"
+          legs=""
+          for from in ${tags}; do
+            # Below 0.31.0 the verdicts are still to be finished on the old
+            # release; from 0.31.0 the contract is already applied.
+            if [ "$(oldest "${from}" 0.31.0)" = "${from}" ] && [ "${from}" != "0.31.0" ]; then
+              sca_contract=true
+            else
+              sca_contract=false
+            fi
+            echo "upgrade from ${from}, sca contract steps: ${sca_contract}"
+            legs="${legs:+${legs},}{\"tag\":\"${from}\",\"sca_contract\":\"${sca_contract}\"}"
+          done
+          echo "matrix={\"include\":[${legs}]}" >> "$GITHUB_OUTPUT"
 
   upgrade-uat:
-    name: upgrade ${{ needs.resolve-from-tag.outputs.tag }} to HEAD
+    name: upgrade ${{ matrix.tag }} to HEAD
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     needs: resolve-from-tag
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.resolve-from-tag.outputs.matrix) }}
     env:
       # Mock scanning so the seed's scan finishes in seconds; the real
       # toolchain takes 5-60 minutes (CLAUDE.md core rule #3). Job-level so
@@ -227,7 +243,7 @@ jobs:
       # volume, is the same for both.
       - name: Fetch the previous release's compose files and .env.example
         env:
-          PREVIOUS_TAG: ${{ needs.resolve-from-tag.outputs.tag }}
+          PREVIOUS_TAG: ${{ matrix.tag }}
         run: |
           set -euo pipefail
           git fetch --no-tags --depth=1 origin "refs/tags/v${PREVIOUS_TAG}:refs/tags/v${PREVIOUS_TAG}"
@@ -238,7 +254,7 @@ jobs:
 
       - name: Boot the previous release
         env:
-          IMAGE_TAG: ${{ needs.resolve-from-tag.outputs.tag }}
+          IMAGE_TAG: ${{ matrix.tag }}
         run: |
           set -euo pipefail
           docker-compose -f docker-compose.previous.yml -f docker-compose.smoke.previous.yml config \
@@ -253,7 +269,7 @@ jobs:
 
       - name: Wait for the previous release to be healthy
         env:
-          IMAGE_TAG: ${{ needs.resolve-from-tag.outputs.tag }}
+          IMAGE_TAG: ${{ matrix.tag }}
         run: |
           set -euo pipefail
           for i in $(seq 1 30); do
@@ -274,7 +290,7 @@ jobs:
 
       - name: Bootstrap the admin on the previous release
         env:
-          IMAGE_TAG: ${{ needs.resolve-from-tag.outputs.tag }}
+          IMAGE_TAG: ${{ matrix.tag }}
         run: |
           set -euo pipefail
           docker-compose -f docker-compose.previous.yml -f docker-compose.smoke.previous.yml exec -T \
@@ -290,14 +306,14 @@ jobs:
       # package its SBOM does not list, so the step writes the finding with
       # SQL first. The last step reads the verdict back after the upgrade.
       - name: Give a vulnerability finding a person's verdict
-        if: needs.resolve-from-tag.outputs.sca_contract == 'true'
+        if: matrix.sca_contract == 'true'
         run: scripts/ci/sca-cutover-smoke.sh judge http://localhost:8000 "${RUNNER_TEMP}/upgrade-state.json"
 
       # Fail closed: the old --check refuses, and so does this tree's
       # upgrade.sh, before its backup and pull. Same environment as the
       # upgrade.sh runs in phase 3, and no .env yet.
       - name: Check that upgrade.sh refuses an unfinished SCA verdict move
-        if: needs.resolve-from-tag.outputs.sca_contract == 'true'
+        if: matrix.sca_contract == 'true'
         env:
           IMAGE_TAG: ${{ env.UPGRADE_IMAGE_TAG }}
           COMPOSE_FILE: docker-compose.yml
@@ -308,14 +324,14 @@ jobs:
       # What the 0.30.1 notes ask of an operator before the next release:
       # the move, --finalize, and --check until it exits 0.
       - name: Finish the SCA verdict move on the previous release
-        if: needs.resolve-from-tag.outputs.sca_contract == 'true'
+        if: matrix.sca_contract == 'true'
         timeout-minutes: 10
         run: scripts/ci/sca-cutover-smoke.sh finish http://localhost:8000 "${RUNNER_TEMP}/upgrade-state.json"
 
       - name: Record the pre-upgrade alembic revision
         id: before
         env:
-          IMAGE_TAG: ${{ needs.resolve-from-tag.outputs.tag }}
+          IMAGE_TAG: ${{ matrix.tag }}
         run: |
           set -euo pipefail
           rev="$(docker-compose -f docker-compose.previous.yml -f docker-compose.smoke.previous.yml exec -T postgres \
@@ -352,7 +368,7 @@ jobs:
       # subject of this test and must not be recreated.
       - name: Stop the previous release's app containers
         env:
-          IMAGE_TAG: ${{ needs.resolve-from-tag.outputs.tag }}
+          IMAGE_TAG: ${{ matrix.tag }}
         run: |
           set -euo pipefail
           docker-compose -f docker-compose.previous.yml -f docker-compose.smoke.previous.yml \
@@ -417,7 +433,7 @@ jobs:
       # ---------------------------------------------------------------------
       - name: Build the worker and publish this checkout to a local registry
         env:
-          PREVIOUS_TAG: ${{ needs.resolve-from-tag.outputs.tag }}
+          PREVIOUS_TAG: ${{ matrix.tag }}
           IMAGE_TAG: ${{ env.UPGRADE_IMAGE_TAG }}
         run: |
           set -euo pipefail
@@ -443,7 +459,7 @@ jobs:
 
       - name: Write the operator's .env and check there is no engine state yet
         env:
-          IMAGE_TAG: ${{ needs.resolve-from-tag.outputs.tag }}
+          IMAGE_TAG: ${{ matrix.tag }}
         run: |
           set -euo pipefail
           # The previous release's workers and frontend run again, so upgrade.sh
@@ -595,7 +611,7 @@ jobs:
 
       # Migration 0117 ran over the finished database in phase 2.
       - name: Read the SCA verdicts back under the contract
-        if: needs.resolve-from-tag.outputs.sca_contract == 'true'
+        if: matrix.sca_contract == 'true'
         run: scripts/ci/sca-cutover-smoke.sh contract "${RUNNER_TEMP}/upgrade-state.json"
 
       - name: Dump compose logs on failure
