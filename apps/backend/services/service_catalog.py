@@ -46,7 +46,7 @@ from typing import Any
 import structlog
 from sqlalchemy import Select, and_, exists, func, literal, or_, select, union_all
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -63,8 +63,10 @@ from core.security import CurrentUser
 from models import AuditLog, Project
 from models.auth import Group
 from models.service import Service, ServiceProject
+from services import service_attribute_changes as attr_changes
 from services.group_role import GROUP_ADMIN_ROLES
 from services.group_service import effective_role_at, subtree_scope_filter
+from services.policy_change_gate import WriteResult
 
 log = structlog.get_logger("service_catalog")
 
@@ -602,9 +604,54 @@ async def update_service(
     service_id: uuid.UUID,
     *,
     changes: dict[str, Any],
-) -> ServiceView:
-    """Apply the fields in *changes* (only those the caller sent)."""
+    justification: str | None = None,
+) -> ServiceView | WriteResult:
+    """Apply the fields in *changes* (only those the caller sent), or open the
+    change request the organization asks for (D3-9,
+    :mod:`services.service_attribute_changes`).
+
+    A write that sets exposure or environment takes the organization row
+    before the service row (the lock order of every policy write) and, when
+    the organization asks for approval, is judged again on the caller as the
+    database has them under that lock.
+    """
+    if not attr_changes.touches_attributes(changes):
+        return await _update_service(session, actor, service_id, changes=changes, gate=None)
+    # 404 before any lock; the organization read here is checked again on
+    # the locked service row.
+    peek = await _visible_service(session, actor, service_id)
+    try:
+        gate = await attr_changes.open_gate(session, actor, peek.organization_id)
+        return await _update_service(
+            session,
+            actor,
+            service_id,
+            changes=changes,
+            gate=gate,
+            justification=justification,
+        )
+    except DBAPIError as exc:
+        await session.rollback()
+        raise attr_changes.busy(exc) from exc
+
+
+async def _update_service(
+    session: AsyncSession,
+    actor: CurrentUser,
+    service_id: uuid.UUID,
+    *,
+    changes: dict[str, Any],
+    gate: attr_changes.ServiceGate | None,
+    justification: str | None = None,
+) -> ServiceView | WriteResult:
+    if gate is not None and gate.gated:
+        if gate.principal is None:
+            raise ServiceNotFound(f"service {service_id} not found")
+        actor = gate.principal
     service = await _visible_service(session, actor, service_id, lock=True)
+    if gate is not None and service.organization_id != gate.organization_id:
+        # Moved to another organization between the read and the lock.
+        raise attr_changes.moved_while_waiting()
     old_owner = service.owner_group_id
     old_organization = service.organization_id
     new_owner_group: Group | None = None
@@ -622,6 +669,21 @@ async def update_service(
         name = new_name if new_name is not None else service.name
         if await _name_taken(session, final_owner, name, besides=service.id):
             raise _name_conflict(name)
+
+    changed = attr_changes.attribute_changes(service, changes) if gate is not None else {}
+    if gate is not None and gate.gated and changed:
+        requested = await attr_changes.request_if_asked(
+            session,
+            actor,
+            gate,
+            service,
+            changed,
+            other_fields_change=_other_fields_change(service, changes, new_owner_group),
+            linked_project_count=(await _counts(session, actor, [service])).get(service.id, 0),
+            justification=justification,
+        )
+        if requested is not None:
+            return requested
 
     bind_audit_team(old_owner)
     if new_owner_group is not None:
@@ -654,12 +716,27 @@ async def update_service(
             _arrival_audit_row(service, old_owner=old_owner, old_organization=old_organization)
         )
         await session.flush()
+    if gate is not None and changed:
+        await attr_changes.applied(session, gate)
     # The answer is built while the row is still locked, then committed.
     await session.refresh(service)
     view = await _view(session, actor, service)
     await session.commit()
     log.info("service.updated", service_id=str(service.id), group_id=str(old_owner))
     return view
+
+
+def _other_fields_change(
+    service: Service, changes: dict[str, Any], new_owner_group: Group | None
+) -> bool:
+    """Whether the write changes anything besides exposure and environment."""
+    if new_owner_group is not None:
+        return True
+    for field in ("name", "data_classification"):
+        value = changes.get(field)
+        if value is not None and value != getattr(service, field):
+            return True
+    return "owner_team" in changes and changes["owner_team"] != service.owner_team
 
 
 async def link_project(

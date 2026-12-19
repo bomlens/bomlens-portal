@@ -230,6 +230,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -3480,7 +3481,7 @@ async def test_change_request_decision_answers_permission_before_state(
     db_session: AsyncSession, state: str
 ) -> None:
     from services import change_request_service as crs
-    from tests._change_requests import principal, registered
+    from tests._change_requests import principal, registered, unregistered
 
     world, row = await _change_request_in_state(db_session, state)
     state_error = {
@@ -3499,7 +3500,8 @@ async def test_change_request_decision_answers_permission_before_state(
         "approver": state_error,
     }
     kinds = () if state == "no_applier" else ("service_attribute",)
-    with registered(*kinds) as applier:
+    without = unregistered("service_attribute") if state == "no_applier" else nullcontext()
+    with without, registered(*kinds) as applier:
         for person, error in expected.items():
             actor = await principal(db_session, getattr(world, person))
             with pytest.raises(crs.ChangeRequestError) as raised:
@@ -3528,6 +3530,144 @@ async def test_change_request_cancel_answers_permission_before_state(
         with pytest.raises(crs.ChangeRequestError) as raised:
             await crs.cancel_request(db_session, actor, row.id)
         assert type(raised.value) is error, (person, state, type(raised.value))
+
+
+# ---------------------------------------------------------------------------
+# service attribute writes (D3-9) × request open, requests off, mixed change
+# ---------------------------------------------------------------------------
+
+_SA_STATES = ("already_open", "requests_off", "mixed")
+
+
+async def _service_attribute_world(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Any, Any, uuid.UUID]:
+    """A policy world under ``loosening_only`` with a service owned by
+    ``child`` (internet, production) and a root administrator who is a
+    viewer of ``child``."""
+    from services import service_catalog as catalog
+    from tests._check_policies import principal, seed_policy_world, set_mode
+
+    monkeypatch.setenv("SERVICES_ENABLED", "true")
+    monkeypatch.setenv("CHANGE_REQUESTS_ENABLED", "true")
+    world = await seed_policy_world(db_session)
+    mixed = await make_user(db_session)
+    await make_membership(db_session, user=mixed, team=world.root, role="group_admin")
+    await make_membership(db_session, user=mixed, team=world.child, role="viewer")
+    view = await catalog.create_service(
+        db_session,
+        await principal(db_session, world.child_admin),
+        owner_group_id=world.child.id,
+        name=f"svc-{uuid.uuid4().hex[:8]}",
+        owner_team=None,
+        exposure="internet",
+        environment="production",
+        data_classification="unknown",
+    )
+    await set_mode(db_session, world.org.id, "loosening_only")
+    return world, mixed, view.service.id
+
+
+@pytest.mark.parametrize("state", _SA_STATES)
+async def test_service_attribute_write_answers_permission_before_state(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    from services import change_request_service as crs
+    from services import service_catalog as catalog
+    from services.check_policy_service import CheckPolicyRequestsDisabled
+    from services.service_attribute_changes import ServiceAttributeChangeAlone
+    from tests._check_policies import principal
+
+    world, mixed, service_id = await _service_attribute_world(db_session, monkeypatch)
+    changes: dict[str, Any] = {"exposure": "internal"}
+    if state == "already_open":
+        await catalog.update_service(
+            db_session,
+            await principal(db_session, world.child_admin2),
+            service_id,
+            changes={"environment": "non_production"},
+        )
+    elif state == "requests_off":
+        monkeypatch.setenv("CHANGE_REQUESTS_ENABLED", "false")
+    else:
+        changes["name"] = "renamed"
+    state_error = {
+        "already_open": crs.ChangeRequestAlreadyOpen,
+        "requests_off": CheckPolicyRequestsDisabled,
+        "mixed": ServiceAttributeChangeAlone,
+    }[state]
+    expected: dict[str, Any] = {
+        "outsider": catalog.ServiceNotFound,
+        "sibling_admin": catalog.ServiceNotFound,
+        "viewer": catalog.ServiceForbidden,
+        "developer": catalog.ServiceForbidden,
+        # A parent's administrator who is a direct viewer of the child.
+        "mixed": catalog.ServiceForbidden,
+        # The control: an administrator who may write meets the state.
+        "child_admin": state_error,
+    }
+    # Principals first: a rollback below expires the seeded rows.
+    actors = {
+        person: await principal(db_session, mixed if person == "mixed" else getattr(world, person))
+        for person in expected
+    }
+    for person, error in expected.items():
+        with pytest.raises(Exception) as raised:
+            await catalog.update_service(db_session, actors[person], service_id, changes=changes)
+        assert type(raised.value) is error, (person, state, type(raised.value))
+        await db_session.rollback()
+
+
+async def test_service_attribute_decision_answers_permission_before_state(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A decided request's next decision meets ``already_closed`` only for a
+    decider who may act; everyone else is answered by permission first. A
+    parent's administrator decides through the cascade, unless they are a
+    direct viewer of the owner group (nearest membership)."""
+    from services import change_request_service as crs
+    from services import service_catalog as catalog
+    from tests._check_policies import principal
+
+    world, mixed, service_id = await _service_attribute_world(db_session, monkeypatch)
+    result = await catalog.update_service(
+        db_session,
+        await principal(db_session, world.child_admin),
+        service_id,
+        changes={"exposure": "internal"},
+    )
+    request = result.change_request  # type: ignore[union-attr]
+    assert request is not None
+    expected: dict[str, Any] = {
+        "outsider": crs.ChangeRequestNotFound,
+        "sibling_admin": crs.ChangeRequestNotFound,
+        "viewer": crs.ChangeRequestForbidden,
+        "developer": crs.ChangeRequestForbidden,
+        "mixed": crs.ChangeRequestForbidden,
+        "child_admin": crs.ChangeRequestSelfDecision,
+    }
+
+    people = {**expected, "root_admin": None, "child_admin2": None}
+    # Principals first: a rollback below expires the seeded rows.
+    actors = {
+        person: await principal(db_session, mixed if person == "mixed" else getattr(world, person))
+        for person in people
+    }
+    request_id = request.id
+
+    async def refusals(closed: bool) -> None:
+        for person, error in expected.items():
+            with pytest.raises(crs.ChangeRequestError) as raised:
+                await crs.decide_request(db_session, actors[person], request_id, approve=True)
+            assert type(raised.value) is error, (person, closed, type(raised.value))
+            await db_session.rollback()
+
+    await refusals(closed=False)
+    applied = await crs.decide_request(db_session, actors["root_admin"], request_id, approve=True)
+    assert applied.state == "applied"
+    await refusals(closed=True)
+    with pytest.raises(crs.ChangeRequestClosed):
+        await crs.decide_request(db_session, actors["child_admin2"], request_id, approve=True)
 
 
 # ---------------------------------------------------------------------------

@@ -29,6 +29,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.routing import Match
 from starlette.types import Receive, Scope, Send
 
+from api.v1.policy_write_response import REQUESTED_RESPONSE, policy_problem, write_response
 from core.config import services_enabled
 from core.db import get_db
 from core.errors import problem_response
@@ -44,6 +45,8 @@ from schemas.service import (
     ServiceUpdateIn,
 )
 from services import service_catalog as catalog
+from services.change_request_service import ChangeRequestError
+from services.check_policy_service import CheckPolicyError, WriteResult
 
 
 class _ServicesRoute(APIRoute):
@@ -219,11 +222,23 @@ async def get_service_endpoint(
     responses={
         403: _FORBIDDEN,
         404: _NOT_FOUND,
+        202: REQUESTED_RESPONSE,
         409: {
             "description": (
-                "Name taken, or a linked project would fall outside the new owner group."
+                "Name taken, or a linked project would fall outside the new owner group. "
+                "When the organization asks for approval of an exposure or environment "
+                "change: a change request on this service is already open (``reason``: "
+                "``already_open``), or change requests are switched off "
+                "(``change_requests_disabled``)."
             )
         },
+        422: {
+            "description": (
+                "An exposure or environment change that needs approval came with other "
+                "fields (``reason``: ``attribute_change_alone``)."
+            )
+        },
+        503: {"description": "Another policy change holds the organization; try again."},
     },
 )
 async def update_service_endpoint(
@@ -233,12 +248,20 @@ async def update_service_endpoint(
     session: AsyncSession = Depends(get_db),
     actor: CurrentUser = Depends(require_role("viewer")),
 ) -> Response | ServiceOut:
-    changes = {name: getattr(payload, name) for name in payload.model_fields_set}
+    changes = {
+        name: getattr(payload, name) for name in payload.model_fields_set if name != "justification"
+    }
     try:
-        view = await catalog.update_service(session, actor, service_id, changes=changes)
+        result = await catalog.update_service(
+            session, actor, service_id, changes=changes, justification=payload.justification
+        )
     except catalog.ServiceCatalogError as exc:
         return _problem(request, exc)
-    return _out(view)
+    except (CheckPolicyError, ChangeRequestError) as exc:
+        return policy_problem(request, exc)
+    if isinstance(result, WriteResult):
+        return write_response(result)
+    return _out(result)
 
 
 @router.get(

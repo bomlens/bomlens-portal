@@ -55,11 +55,14 @@ is now). Units 4-05a and later register theirs at import of their own module,
 which :func:`load_appliers` imports: ``check_policy`` and ``org_setting``
 (``services.check_policy_service``), ``gate_policy``
 (``services.gate_policy_service``), ``not_applicable`` and ``baseline_key``
-(``services.project_check_changes``). A policy row request names the group
-whose own row it changes (a reparent moves the group with its row and id),
-and an organization setting is organization-wide. A project's declaration or
-baseline key request follows the project's group (``current_group``); no
-write path moves a project between groups today.
+(``services.project_check_changes``), ``service_attribute``
+(``services.service_attribute_changes``). A policy row request names the
+group whose own row it changes (a reparent moves the group with its row and
+id), and an organization setting is organization-wide. A project's
+declaration or baseline key request follows the project's group
+(``current_group``); no write path moves a project between groups today. A
+service attribute request follows the service's owner group, which an owner
+move changes.
 
 The routes are behind ``CHANGE_REQUESTS_ENABLED`` (``api/v1/change_requests``);
 the writers check the same switch before they open a request, and the expiry
@@ -267,11 +270,13 @@ def load_appliers() -> None:
     The routes import them too; this makes a decision taken through this
     module alone (a test, a script) see the same registry. Units 4-05a
     (``check_policy``, ``org_setting``), 4-05b (``gate_policy``,
-    ``not_applicable``, ``baseline_key``) and later add their module here.
+    ``not_applicable``, ``baseline_key``) and D3-9 (``service_attribute``)
+    add their module here.
     """
     import services.check_policy_service  # noqa: F401
     import services.gate_policy_service  # noqa: F401
     import services.project_check_changes  # noqa: F401
+    import services.service_attribute_changes  # noqa: F401
 
 
 # ---------------------------------------------------------------------------

@@ -80,6 +80,15 @@ class ServiceUpdateIn(BaseModel):
     exposure: Exposure | None = None
     environment: Environment | None = None
     data_classification: DataClassification | None = None
+    justification: str | None = Field(
+        default=None,
+        max_length=2000,
+        description=(
+            "Why, recorded on the change request when the organization asks "
+            "for approval of this exposure or environment change. Not stored "
+            "on the service."
+        ),
+    )
 
     @field_validator("name")
     @classmethod
