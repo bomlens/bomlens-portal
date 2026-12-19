@@ -110,8 +110,10 @@ you cannot see:
    nothing about which links exist.
 3. 409 for the state: a taken name (`service-name-taken`), an archived project
    (`service-project-archived`, restore it first), a project already linked
-   (`service-project-already-linked`), or a move that would leave a link outside
-   (`service-owner-move-leaves-link`).
+   (`service-project-already-linked`), a move that would leave a link outside
+   (`service-owner-move-leaves-link`), or a move to another organization that
+   change approval holds back (`service-organization-move-refused`, see
+   [below](#approval)).
 
 A change waits for any other change to the same service, or to the project
 being linked, that has not finished yet, and is checked again against the
@@ -154,9 +156,55 @@ the next read. Approval answers 409 when the policy changed after the request
 directly or approved, raises the organization's `policy_revision`), when the
 requester is no longer Team Admin of the owner group
 (`requester_not_authorized`, the request stays pending), and when the service
-is gone, moved to another organization or services are switched off
-(`apply_unavailable`). A service moved to another group in its organization
-takes its request with it: that group's administrators decide it.
+is gone, no longer has the values the request recorded in `previous`, is in
+another organization, or services are switched off (`apply_unavailable`).
+Requester and decider are judged as they are when the service is locked for
+the decision, on the group that owns it then.
+
+The request's `affected_project_count` counts every project linked to the
+service, including those the requester cannot see; it is a number only.
+
+A service moved to another group in its organization takes its pending
+requests with it in the same change: from then on that group's administrators
+read and decide them, and the previous group's members no longer see them.
+Moving a service to another organization is refused with 409
+(`service-organization-move-refused`) while the organization asks for
+approval (`loosening_only` or `all`), and under `off` while any request on
+the service is pending. A deployment normally has one organization, so this
+rarely comes up.
+
+#### Linking and unlinking under change approval {#link-approval}
+
+Under `loosening_only` or `all`, linking or unlinking a project can lower its
+priority too. A project's effective service tier is the most urgent tier the
+findings list shows for it, one per linked service, or the stored tier
+(computed as if exposed) when no service is linked. A link or unlink that
+lowers it changes nothing and opens a change request of kind `service_link`
+(202, the same body; `loosened` names the project and its service contexts
+before and after as `exposure/environment` labels). Examples: unlinking a
+project from its only exposed service while it stays linked to an internal,
+non-production one, or linking a project that has no service to such a
+service. A link or unlink that lowers nothing applies directly, under `all`
+too, and creating a service changes no project. Under `off` links and unlinks
+answer as described above.
+
+`POST .../projects` takes an optional `justification`, and `DELETE
+.../projects/{project_id}` an optional `justification` query parameter. One
+request may wait per service and project. The rules of a `service_attribute`
+request apply: another Team Admin of the owner group or a super admin
+approves, the requester does not decide, the revision is checked, and the
+link is checked again when it is applied: 409 `apply_unavailable` when the
+project's services are no longer those recorded in `previous`, the project
+was archived or moved out of the owner group's tree, or the link is gone.
+
+#### What changes under `off` {#approval-off}
+
+A `PATCH` that sets exposure or environment or names an owner group takes the
+organization's lock first in every mode, so under contention with another
+policy change it can answer 503 (`reason` `busy`); try again. Every exposure
+or environment change that applies directly raises `policy_revision`, which
+makes every request pending in the organization answer `revision_conflict`
+at approval, whatever it is about.
 
 ## History of exposure and environment {#history}
 

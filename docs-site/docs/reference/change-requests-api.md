@@ -23,7 +23,8 @@ rejects it. The [check policies API](check-policies-api.md) opens requests
 for per-gate policies and the organization's change settings, and the build
 gate policy, not applicable and baseline key writes open them too
 ([details](check-policies-api.md#other-writes)), and so does lowering a
-service's exposure or environment ([details](services-api.md#approval)).
+service's exposure or environment, or linking or unlinking a project in a way
+that lowers its service tier ([details](services-api.md#approval)).
 This page covers reading and deciding them.
 
 ```
@@ -40,7 +41,7 @@ Every endpoint needs a signed-in user. Errors are Problem Details
 
 | Field | Meaning |
 |---|---|
-| `target_kind` | What the change is about: `gate_policy`, `check_policy`, `not_applicable`, `baseline_key`, `org_setting` or `service_attribute`. |
+| `target_kind` | What the change is about: `gate_policy`, `check_policy`, `not_applicable`, `baseline_key`, `org_setting`, `service_attribute` or `service_link`. |
 | `target_id`, `target_key` | The group, project, service or organization the change is on, and the part of it (a check type, a setting) when one target has several. |
 | `group_id` | The group whose administrators decide. Null for an organization-wide change, which super admins decide. |
 | `payload` | The requested change. |
@@ -107,7 +108,7 @@ you may decide it, then its state.
 | 409 | `requester_gone` | The requester's account was deleted. Ask again. |
 | 409 | `revision_conflict` | The policy changed after the request was made. The request stays pending; cancel it and ask again against the current policy. |
 | 409 | `requester_not_authorized` | The requester no longer administers every group the change reaches. The request stays pending; nothing changes. |
-| 409 | `apply_unavailable` | This kind of request cannot be applied yet, the [check policies API](check-policies-api.md) is switched off, the group cascade setting changed since the request was made, or the requested change can no longer be made (a baseline key that became read-only, a project or service that is gone, a service moved to another organization), or services are switched off for a `service_attribute` request. The request stays pending; nothing changes. |
+| 409 | `apply_unavailable` | This kind of request cannot be applied yet, the [check policies API](check-policies-api.md) is switched off, the group cascade setting changed since the request was made, or the requested change can no longer be made (a baseline key that became read-only, a project or service that is gone, a service moved to another organization, a service or project that no longer has the values the request recorded in `previous`, a link that no longer fits), or services are switched off for a `service_attribute` or `service_link` request. The request stays pending; nothing changes. |
 | 429 | | Too many decisions and withdrawals in a short time. They share the budget of the other approval and finding changes (`SECURITY_FINDING_MUTATION_RATE_LIMIT`). |
 | 503 | `busy` | Another decision holds the request. Retry after `Retry-After`. |
 

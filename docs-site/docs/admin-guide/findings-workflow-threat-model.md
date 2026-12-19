@@ -344,11 +344,24 @@ Defenses: only the owner group's Team Admin, the history marks the change as
 `lowered`, and the audit entry keeps the previous value. Under
 `loosening_only` or `all` the change becomes a `service_attribute`
 [change request](../reference/services-api.md#approval) that another Team
-Admin of the owner group, or a super admin, has to approve.
+Admin of the owner group, or a super admin, has to approve. So does a link
+or unlink that lowers a project's effective service tier (`service_link`),
+which closes the route of creating a low-ranked service, linking another
+service's projects to it and unlinking them there. A move to another
+organization, which would leave the approval behind, is refused while the
+organization asks for approval or a request on the service waits.
 
 Accepted: with `policy_change_approval` at `off` no second person approves
 it. Lowering exposure or environment is then recorded in the audit log and
 shown in the service's history.
+
+Operating notes: a `PATCH` that sets exposure or environment, or names an
+owner group, takes the organization's lock in every mode, so it can answer
+503 (`busy`) while another policy change holds the organization; clients
+retry. Every exposure or environment change applied directly raises the
+organization's `policy_revision`, which turns every request pending in the
+organization, whatever it is about, into a `revision_conflict` at approval;
+its requester asks again.
 
 ### What a reported value cannot do {#reported-values}
 
