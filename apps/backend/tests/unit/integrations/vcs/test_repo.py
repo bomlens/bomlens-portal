@@ -153,7 +153,17 @@ def test_a_git_url_that_names_no_repository_is_refused(git_url: str | None, kind
 
 @pytest.mark.parametrize(
     "host",
-    ["127.0.0.1", "169.254.169.254", "0.0.0.0", "224.0.0.1", "::1", "localhost", "metadata"],
+    [
+        "127.0.0.1",
+        "169.254.169.254",
+        "169.254.10.10",
+        "fe80::1",
+        "0.0.0.0",
+        "224.0.0.1",
+        "::1",
+        "localhost",
+        "metadata",
+    ],
 )
 def test_screen_refuses_addresses_no_code_host_has(host: str) -> None:
     with pytest.raises(CodeHostValidationError):

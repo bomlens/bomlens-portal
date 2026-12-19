@@ -164,15 +164,21 @@ async def test_switched_off_the_document_has_no_connection_routes(app, monkeypat
     assert app.openapi()["paths"].keys() == off["paths"].keys()
 
 
-async def test_switched_off_nothing_resolves(client, host) -> None:  # noqa: ARG001
+async def test_switched_off_nothing_resolves(client, host, monkeypatch) -> None:  # noqa: ARG001
     from services.vcs_connection_service import resolve_status_publisher
 
-    _, group, _, _, _ = await _seed(client)
+    _, group, _, admin, _ = await _seed(client)
+    monkeypatch.setenv("VCS_CONNECTIONS_ENABLED", "true")
+    created = await client.post(BASE, headers=_bearer(admin), json=_create_body([group.id]))
+    assert created.status_code == 201
     factory = await _factory(client)
     async with factory() as session:
         project = await make_project(
             session, team=group, git_url="https://gitlab.example.test/a/b.git"
         )
+        assert await resolve_status_publisher(session, project.id) is not None
+        # A connection stored while on is not used once the switch is off.
+        monkeypatch.setenv("VCS_CONNECTIONS_ENABLED", "false")
         assert await resolve_status_publisher(session, project.id) is None
 
 
