@@ -783,6 +783,29 @@ async def test_a_super_admin_demoted_while_the_decision_waits_does_not_approve(
     assert request.state == "pending"
 
 
+async def test_a_requester_deactivated_while_the_cancel_waits_does_not_cancel(
+    client: AsyncClient,
+) -> None:
+    """A cancel reads the requester again once the service row is held: one
+    deactivated while the cancel waited for it no longer sees the request
+    (404), and it stays pending. Read before the service lock, the cancel
+    would have gone through on the principal of a user who is gone."""
+    x = await seed_service_world(client)
+    request_id = await _requested(client, x, exposure="internal")
+    async with factory_of(client)() as holder:
+        await holder.execute(select(Service.id).where(Service.id == x.service_id).with_for_update())
+        task = asyncio.create_task(withdraw(client, x.w.child_admin, request_id))
+        await _until_a_waiter(client)
+        await holder.execute(
+            update(User).where(User.id == x.w.child_admin.id).values(is_active=False)
+        )
+        await holder.commit()
+        response = await task
+    assert response.status_code == 404, response.text
+    [request] = await _requests_of(client, x.service_id)
+    assert request.state == "pending"
+
+
 async def test_a_requester_demoted_on_the_new_owner_while_the_decision_waits_is_409(
     client: AsyncClient,
 ) -> None:
