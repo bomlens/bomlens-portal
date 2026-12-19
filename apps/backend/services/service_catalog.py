@@ -64,9 +64,10 @@ from models import AuditLog, Project
 from models.auth import Group
 from models.service import Service, ServiceProject
 from services import service_attribute_changes as attr_changes
+from services import service_link_changes as link_changes
 from services.group_role import GROUP_ADMIN_ROLES
 from services.group_service import effective_role_at, subtree_scope_filter
-from services.policy_change_gate import WriteResult
+from services.policy_change_gate import OFF, WriteResult
 
 log = structlog.get_logger("service_catalog")
 
@@ -75,6 +76,7 @@ CONFLICT_NAME_TAKEN = "https://docs.trustedoss.io/errors/service-name-taken"
 CONFLICT_ALREADY_LINKED = "https://docs.trustedoss.io/errors/service-project-already-linked"
 CONFLICT_PROJECT_ARCHIVED = "https://docs.trustedoss.io/errors/service-project-archived"
 CONFLICT_OWNER_MOVE = "https://docs.trustedoss.io/errors/service-owner-move-leaves-link"
+CONFLICT_ORGANIZATION_MOVE = "https://docs.trustedoss.io/errors/service-organization-move-refused"
 
 _SQLSTATE_UNIQUE = "23505"
 _SQLSTATE_CHECK = "23514"
@@ -610,12 +612,13 @@ async def update_service(
     change request the organization asks for (D3-9,
     :mod:`services.service_attribute_changes`).
 
-    A write that sets exposure or environment takes the organization row
-    before the service row (the lock order of every policy write) and, when
-    the organization asks for approval, is judged again on the caller as the
-    database has them under that lock.
+    A write that sets exposure or environment, or names an owner group, takes
+    the organization row before the service row (the lock order of every
+    policy write, and of a decision that reads the service). When the
+    organization asks for approval the caller is read again under the
+    organization's lock and once more under the service's.
     """
-    if not attr_changes.touches_attributes(changes):
+    if not attr_changes.touches_attributes(changes) and changes.get("owner_group_id") is None:
         return await _update_service(session, actor, service_id, changes=changes, gate=None)
     # 404 before any lock; the organization read here is checked again on
     # the locked service row.
@@ -652,6 +655,11 @@ async def _update_service(
     if gate is not None and service.organization_id != gate.organization_id:
         # Moved to another organization between the read and the lock.
         raise attr_changes.moved_while_waiting()
+    if gate is not None and gate.gated:
+        # An owner move or a role change committed while this waited for the
+        # service: the caller is judged as they are now, on the group the
+        # locked row names.
+        actor = await _caller_under_service_lock(session, actor, service_id)
     old_owner = service.owner_group_id
     old_organization = service.organization_id
     new_owner_group: Group | None = None
@@ -662,6 +670,10 @@ async def _update_service(
     await _assert_admin(session, actor, old_owner)
     if new_owner_group is not None:
         await _assert_admin(session, actor, new_owner_group.id)
+
+    if new_owner_group is not None and new_owner_group.organization_id != old_organization:
+        assert gate is not None  # an owner move always opens the gate
+        await _refuse_organization_move(session, gate, service)
 
     final_owner = new_owner_group.id if new_owner_group is not None else old_owner
     new_name = changes.get("name")
@@ -679,7 +691,7 @@ async def _update_service(
             service,
             changed,
             other_fields_change=_other_fields_change(service, changes, new_owner_group),
-            linked_project_count=(await _counts(session, actor, [service])).get(service.id, 0),
+            linked_project_count=await attr_changes.all_linked_count(session, service.id),
             justification=justification,
         )
         if requested is not None:
@@ -712,6 +724,7 @@ async def _update_service(
             ) from None
         raise
     if new_owner_group is not None:
+        await attr_changes.follow_owner(session, service.id, new_owner_group.id)
         session.add(
             _arrival_audit_row(service, old_owner=old_owner, old_organization=old_organization)
         )
@@ -724,6 +737,38 @@ async def _update_service(
     await session.commit()
     log.info("service.updated", service_id=str(service.id), group_id=str(old_owner))
     return view
+
+
+async def _caller_under_service_lock(
+    session: AsyncSession, actor: CurrentUser, service_id: uuid.UUID
+) -> CurrentUser:
+    """The caller read again with the service row held, or 404 when they are
+    gone, inactive or no longer see the service."""
+    fresh = await attr_changes.principal_after_lock(session, actor)
+    if fresh is None:
+        raise ServiceNotFound(f"service {service_id} not found")
+    await _visible_service(session, fresh, service_id)
+    return fresh
+
+
+async def _refuse_organization_move(
+    session: AsyncSession, gate: attr_changes.ServiceGate, service: Service
+) -> None:
+    """A move to another organization leaves the source organization's
+    approval behind: refused while it asks for approval, and while any
+    request on the service waits (it could not be decided there)."""
+    if gate.gated:
+        raise ServiceConflict(
+            "the organization asks for approval of policy changes; a service cannot move to "
+            "another organization while it does",
+            type_=CONFLICT_ORGANIZATION_MOVE,
+        )
+    if await attr_changes.pending_requests(session, service.id):
+        raise ServiceConflict(
+            "a change request on this service is waiting; withdraw or decide it before moving "
+            "the service to another organization",
+            type_=CONFLICT_ORGANIZATION_MOVE,
+        )
 
 
 def _other_fields_change(
@@ -739,10 +784,85 @@ def _other_fields_change(
     return "owner_team" in changes and changes["owner_team"] != service.owner_team
 
 
-async def link_project(
-    session: AsyncSession, actor: CurrentUser, service_id: uuid.UUID, project_id: uuid.UUID
-) -> LinkedProjectView:
+async def _link_gate(
+    session: AsyncSession, actor: CurrentUser, service_id: uuid.UUID
+) -> attr_changes.ServiceGate | None:
+    """The organization held for a link or unlink when it asks for approval;
+    None under ``off``, where the write runs as it did before D3-9.
+
+    The setting is read without a lock first, so ``off`` takes no
+    organization lock; a gated organization is locked and read again (a
+    switch to ``off`` meanwhile leaves the lock held and the write direct).
+    The 404 of a hidden service comes before either read.
+    """
+    from models import Organization
+
+    peek = await _visible_service(session, actor, service_id)
+    mode = (
+        await session.execute(
+            select(Organization.policy_change_approval).where(
+                Organization.id == peek.organization_id
+            )
+        )
+    ).scalar_one()
+    if mode == OFF:
+        return None
+    return await attr_changes.open_gate(session, actor, peek.organization_id)
+
+
+async def _gated_service(
+    session: AsyncSession,
+    actor: CurrentUser,
+    service_id: uuid.UUID,
+    gate: attr_changes.ServiceGate | None,
+) -> tuple[Service, CurrentUser]:
+    """The service locked for a link or unlink, and the caller to judge:
+    under a gated organization, read again with the service row held."""
+    if gate is not None and gate.gated:
+        if gate.principal is None:
+            raise ServiceNotFound(f"service {service_id} not found")
+        actor = gate.principal
     service = await _visible_service(session, actor, service_id, lock=True)
+    if gate is not None and service.organization_id != gate.organization_id:
+        raise attr_changes.moved_while_waiting()
+    if gate is not None and gate.gated:
+        actor = await _caller_under_service_lock(session, actor, service_id)
+    return service, actor
+
+
+async def link_project(
+    session: AsyncSession,
+    actor: CurrentUser,
+    service_id: uuid.UUID,
+    project_id: uuid.UUID,
+    *,
+    justification: str | None = None,
+) -> LinkedProjectView | WriteResult:
+    """Link a project, or open the ``service_link`` request the organization
+    asks for when the link lowers the project's effective service tier
+    (:mod:`services.service_link_changes`)."""
+    gate = await _link_gate(session, actor, service_id)
+    if gate is None:
+        return await _link_project(session, actor, service_id, project_id, gate=None)
+    try:
+        return await _link_project(
+            session, actor, service_id, project_id, gate=gate, justification=justification
+        )
+    except DBAPIError as exc:
+        await session.rollback()
+        raise attr_changes.busy(exc) from exc
+
+
+async def _link_project(
+    session: AsyncSession,
+    actor: CurrentUser,
+    service_id: uuid.UUID,
+    project_id: uuid.UUID,
+    *,
+    gate: attr_changes.ServiceGate | None,
+    justification: str | None = None,
+) -> LinkedProjectView | WriteResult:
+    service, actor = await _gated_service(session, actor, service_id, gate)
     # The project's existence is answered before anything else about it, on
     # the row locked against archiving and moving.
     project = await _readable_project(session, actor, project_id, lock=True)
@@ -770,6 +890,12 @@ async def link_project(
         raise ServiceConflict(
             "the project is already linked to this service", type_=CONFLICT_ALREADY_LINKED
         )
+    if gate is not None:
+        requested = await link_changes.request_if_lowered(
+            session, actor, gate, service, project, link_changes.LINK, justification=justification
+        )
+        if requested is not None:
+            return requested
     bind_audit_team(service.owner_group_id)
     link = ServiceProject(service_id=service.id, project_id=project.id)
     session.add(link)
@@ -802,8 +928,36 @@ async def link_project(
 
 
 async def unlink_project(
-    session: AsyncSession, actor: CurrentUser, service_id: uuid.UUID, project_id: uuid.UUID
-) -> None:
+    session: AsyncSession,
+    actor: CurrentUser,
+    service_id: uuid.UUID,
+    project_id: uuid.UUID,
+    *,
+    justification: str | None = None,
+) -> WriteResult | None:
+    """Remove a link, or open the ``service_link`` request the organization
+    asks for when the unlink lowers the project's effective service tier."""
+    gate = await _link_gate(session, actor, service_id)
+    if gate is None:
+        return await _unlink_project(session, actor, service_id, project_id, gate=None)
+    try:
+        return await _unlink_project(
+            session, actor, service_id, project_id, gate=gate, justification=justification
+        )
+    except DBAPIError as exc:
+        await session.rollback()
+        raise attr_changes.busy(exc) from exc
+
+
+async def _unlink_project(
+    session: AsyncSession,
+    actor: CurrentUser,
+    service_id: uuid.UUID,
+    project_id: uuid.UUID,
+    *,
+    gate: attr_changes.ServiceGate | None,
+    justification: str | None = None,
+) -> WriteResult | None:
     """Remove a link the caller can see.
 
     The grade is checked before the link is looked up, so 403 and 404 say
@@ -812,7 +966,7 @@ async def unlink_project(
     organization now) answers 404 like a link that is not there; an owner move
     removes the stale ones.
     """
-    service = await _visible_service(session, actor, service_id, lock=True)
+    service, actor = await _gated_service(session, actor, service_id, gate)
     await _assert_admin(session, actor, service.owner_group_id)
     visible = and_(
         team_scope_filter(actor),
@@ -836,16 +990,31 @@ async def unlink_project(
     ).scalar_one_or_none()
     if link is None:
         raise ServiceProjectNotFound(f"project {project_id} not found")
+    if gate is not None:
+        project = await _readable_project(session, actor, project_id, lock=True)
+        requested = await link_changes.request_if_lowered(
+            session,
+            actor,
+            gate,
+            service,
+            project,
+            link_changes.UNLINK,
+            justification=justification,
+        )
+        if requested is not None:
+            return requested
     bind_audit_team(service.owner_group_id)
     # An ORM delete, so the audit listener records it.
     await session.delete(link)
     await session.commit()
     log.info("service.project_unlinked", service_id=str(service_id), project_id=str(project_id))
+    return None
 
 
 __all__ = [
     "CONFLICT_ALREADY_LINKED",
     "CONFLICT_NAME_TAKEN",
+    "CONFLICT_ORGANIZATION_MOVE",
     "CONFLICT_OWNER_MOVE",
     "CONFLICT_PROJECT_ARCHIVED",
     "HistoryEntry",

@@ -493,7 +493,8 @@ async def test_only_a_super_admin_decides_an_organization_wide_request(
 
 async def test_every_target_kind_has_its_applier_outside_tests() -> None:
     """Unit 4-05a registers check_policy and org_setting, unit 4-05b
-    gate_policy, not_applicable and baseline_key, D3-9 service_attribute."""
+    gate_policy, not_applicable and baseline_key, D3-9 service_attribute and
+    service_link."""
     assert crs.registered_target_kinds() == frozenset(
         {
             "check_policy",
@@ -502,6 +503,7 @@ async def test_every_target_kind_has_its_applier_outside_tests() -> None:
             "not_applicable",
             "baseline_key",
             "service_attribute",
+            "service_link",
         }
     )
     assert crs.registered_target_kinds() == frozenset(CHANGE_REQUEST_TARGET_KINDS)

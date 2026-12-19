@@ -104,6 +104,14 @@ class ServiceProjectLinkIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     project_id: uuid.UUID
+    justification: str | None = Field(
+        default=None,
+        max_length=2000,
+        description=(
+            "Why, recorded on the change request when the organization asks for "
+            "approval and the link lowers the project's service tier."
+        ),
+    )
 
 
 class ServiceOut(BaseModel):

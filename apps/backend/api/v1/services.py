@@ -225,7 +225,10 @@ async def get_service_endpoint(
         202: REQUESTED_RESPONSE,
         409: {
             "description": (
-                "Name taken, or a linked project would fall outside the new owner group. "
+                "Name taken, a linked project would fall outside the new owner group, or "
+                "a move to another organization while the organization asks for approval "
+                "or a change request on the service waits "
+                "(``service-organization-move-refused``). "
                 "When the organization asks for approval of an exposure or environment "
                 "change: a change request on this service is already open (``reason``: "
                 "``already_open``), or change requests are switched off "
@@ -292,9 +295,18 @@ async def service_history_endpoint(
     response_model=ServiceLinkedProjectOut,
     summary="Link a project of the owner group's tree",
     responses={
+        202: REQUESTED_RESPONSE,
         403: _FORBIDDEN,
         404: _NOT_FOUND,
-        409: {"description": "The project is archived or already linked."},
+        409: {
+            "description": (
+                "The project is archived or already linked. When the organization asks "
+                "for approval and the link lowers the project's service tier: a change "
+                "request on this link is already open (``reason``: ``already_open``), or "
+                "change requests are switched off (``change_requests_disabled``)."
+            )
+        },
+        503: {"description": "Another policy change holds the organization; try again."},
     },
 )
 async def link_project_endpoint(
@@ -305,9 +317,15 @@ async def link_project_endpoint(
     actor: CurrentUser = Depends(require_role("viewer")),
 ) -> Response | ServiceLinkedProjectOut:
     try:
-        linked = await catalog.link_project(session, actor, service_id, payload.project_id)
+        linked = await catalog.link_project(
+            session, actor, service_id, payload.project_id, justification=payload.justification
+        )
     except catalog.ServiceCatalogError as exc:
         return _problem(request, exc)
+    except (CheckPolicyError, ChangeRequestError) as exc:
+        return policy_problem(request, exc)
+    if isinstance(linked, WriteResult):
+        return write_response(linked)
     return _project_out(linked)
 
 
@@ -316,19 +334,46 @@ async def link_project_endpoint(
     status_code=status.HTTP_204_NO_CONTENT,
     response_class=Response,
     summary="Unlink a project",
-    responses={403: _FORBIDDEN, 404: _NOT_FOUND},
+    responses={
+        202: REQUESTED_RESPONSE,
+        403: _FORBIDDEN,
+        404: _NOT_FOUND,
+        409: {
+            "description": (
+                "When the organization asks for approval and the unlink lowers the "
+                "project's service tier: a change request on this link is already open "
+                "(``reason``: ``already_open``), or change requests are switched off "
+                "(``change_requests_disabled``)."
+            )
+        },
+        503: {"description": "Another policy change holds the organization; try again."},
+    },
 )
 async def unlink_project_endpoint(
     request: Request,
     service_id: uuid.UUID,
     project_id: uuid.UUID,
+    justification: str | None = Query(
+        default=None,
+        max_length=2000,
+        description=(
+            "Why, recorded on the change request when the organization asks for "
+            "approval and the unlink lowers the project's service tier."
+        ),
+    ),
     session: AsyncSession = Depends(get_db),
     actor: CurrentUser = Depends(require_role("viewer")),
 ) -> Response:
     try:
-        await catalog.unlink_project(session, actor, service_id, project_id)
+        result = await catalog.unlink_project(
+            session, actor, service_id, project_id, justification=justification
+        )
     except catalog.ServiceCatalogError as exc:
         return _problem(request, exc)
+    except (CheckPolicyError, ChangeRequestError) as exc:
+        return policy_problem(request, exc)
+    if result is not None:
+        return write_response(result)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

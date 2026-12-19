@@ -19,7 +19,11 @@ from models.security_finding_vocab import (
     PRIORITY_EXPOSURE_VALUES,
     SERVICE_ATTRIBUTE_PRIORITY_RANK,
 )
-from services.finding_priority import SERVICE_CONTEXT_VALUES, service_change_lowers_priority
+from services.finding_priority import (
+    SERVICE_CONTEXT_VALUES,
+    service_change_lowers_priority,
+    service_set_change_lowers_priority,
+)
 from services.service_attribute_changes import (
     ATTRIBUTES,
     LOWER,
@@ -67,3 +71,39 @@ def test_an_unknown_value_is_refused() -> None:
         direction("environment", "staging", "production")
     with pytest.raises(KeyError):
         direction("data_classification", "public", "internal")
+
+
+HIGH = ("internet", "production")
+LOW = ("internal", "non_production")
+HALF = ("internal", "production")
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "lowers"),
+    [
+        ([], [LOW], True),
+        ([], [HIGH], False),
+        ([], [HALF], False),
+        ([HIGH], [], False),
+        ([LOW], [], False),
+        ([HIGH, LOW], [LOW], True),
+        ([HIGH, LOW], [HIGH], False),
+        ([LOW], [HIGH, LOW], False),
+        ([HALF], [LOW], True),
+        ([LOW], [LOW], False),
+        ([HIGH], [HALF], False),
+    ],
+)
+def test_a_change_of_services_lowers_when_the_most_urgent_tier_drops(
+    before: list[tuple[str, str]], after: list[tuple[str, str]], lowers: bool
+) -> None:
+    """No service reads as the stored tier (both unknown); several read as
+    the most urgent of them."""
+    assert service_set_change_lowers_priority(before, after) is lowers
+
+
+def test_a_change_of_services_refuses_an_unknown_value() -> None:
+    with pytest.raises(ValueError):
+        service_set_change_lowers_priority([("public", "production")], [])
+    with pytest.raises(ValueError):
+        service_set_change_lowers_priority([], [("internal", "staging")])

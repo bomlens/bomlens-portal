@@ -3,7 +3,8 @@
 """The change request vocabularies agree wherever they are written (rule 2).
 
 A target kind, a classification and a state each live in the model tuple,
-migration 0122's frozen CHECK literals, the model's CHECK, and the API's
+the frozen CHECK literals of the newest migration that wrote that CHECK
+(0122, and 0129 for the target kind), the model's CHECK, and the API's
 ``Literal``. A kind added to one and not the others is a request the API
 promises and the database refuses, or the other way round. The live CHECKs
 are compared in ``tests/integration/test_change_requests.py``.
@@ -40,9 +41,9 @@ from schemas.change_request import (
 from services.change_request_service import FIELDS_BY_KIND, MESSAGE_KEYS, classify
 from services.policy_strictness import STRICTNESS
 
-_MIGRATION_PATH = (
-    Path(__file__).resolve().parents[2] / "alembic" / "versions" / "0122_change_requests.py"
-)
+_VERSIONS = Path(__file__).resolve().parents[2] / "alembic" / "versions"
+#: Oldest first: a later migration's literals replace an earlier one's.
+_MIGRATIONS = ("0122_change_requests.py", "0129_change_requests_service_link.py")
 
 EXPECTED: dict[str, tuple[str, ...]] = {
     "ck_change_requests_target_kind": CHANGE_REQUEST_TARGET_KINDS,
@@ -57,30 +58,36 @@ LITERALS: dict[str, object] = {
 }
 
 
-@pytest.fixture(scope="module")
-def migration() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("change_requests_0122", _MIGRATION_PATH)
+def _load(filename: str) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(f"cr_{filename[:4]}", _VERSIONS / filename)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-def test_the_migration_names_every_vocabulary_check(migration: ModuleType) -> None:
-    assert set(migration._VOCAB_CHECKS) == set(EXPECTED)
+@pytest.fixture(scope="module")
+def frozen() -> dict[str, tuple[str, ...]]:
+    """Each CHECK's literals as the newest migration that wrote it froze them."""
+    checks: dict[str, tuple[str, ...]] = {}
+    for filename in _MIGRATIONS:
+        checks.update(_load(filename)._VOCAB_CHECKS)
+    return checks
+
+
+def test_the_migrations_name_every_vocabulary_check(frozen: dict[str, tuple[str, ...]]) -> None:
+    assert set(frozen) == set(EXPECTED)
 
 
 @pytest.mark.parametrize("name", sorted(EXPECTED))
-def test_migration_literals_equal_the_model(migration: ModuleType, name: str) -> None:
-    assert migration._VOCAB_CHECKS[name] == EXPECTED[name]
+def test_migration_literals_equal_the_model(frozen: dict[str, tuple[str, ...]], name: str) -> None:
+    assert frozen[name] == EXPECTED[name]
 
 
 @pytest.mark.parametrize("name", sorted(EXPECTED))
 def test_model_check_lists_the_model_values(name: str) -> None:
     table = cast(Table, ChangeRequest.__table__)
-    checks = {
-        c.name: str(c.sqltext) for c in table.constraints if isinstance(c, CheckConstraint)
-    }
+    checks = {c.name: str(c.sqltext) for c in table.constraints if isinstance(c, CheckConstraint)}
     assert set(re.findall(r"'([a-z_]+)'", checks[name])) == set(EXPECTED[name])
 
 

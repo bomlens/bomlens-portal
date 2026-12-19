@@ -1,0 +1,349 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+"""
+Linking and unlinking a project as policy changes (D3-9, ``service_link``).
+
+A project's effective service tier is the most urgent tier the priority read
+shows for it: one per linked service, or the stored tier (both attributes
+unknown) when no service is linked
+(:func:`services.finding_priority.service_set_change_lowers_priority`). A
+link or an unlink can lower it: linking a project that has no service to an
+internal, non-production one, or unlinking it from the only exposed service
+it has. Without a request, a Team Admin could create a low-ranked service,
+link another service's projects to it and unlink them there, and the
+``service_attribute`` approval would never be asked.
+
+* Under ``off`` nothing changes: a link or unlink applies as before, without
+  the organization's lock.
+* Under ``loosening_only`` or ``all`` the organization row is locked first,
+  and a link or unlink that lowers the project's effective tier opens a
+  ``service_link`` request (202, the shape of the other policy writes) and
+  changes nothing. One that does not lower applies directly, under ``all``
+  too: what the organization asks approval for is a lowered tier, and a link
+  that lowers nothing is not one. Creating a service changes no project and
+  stays direct.
+* The request's target is the service (``target_id``) and the project
+  (``target_key``), so one pending request per link. Its group is the
+  service's owner group, and requester and decider need Team Admin of it
+  now, as a direct link does (:func:`services.service_attribute_changes.
+  service_authority`, judged with the service row locked). An owner move
+  re-points it like a ``service_attribute`` request.
+* The payload records the project's service contexts before and after as
+  ``exposure/environment`` labels, never the other services' ids, which the
+  requester may not see. The applier changes nothing unless the project
+  still has the recorded ``previous`` contexts, besides the revision check,
+  and re-checks the link itself (tree, archive, an existing link) with the
+  service and the project locked.
+
+Importing this module registers the ``service_link`` applier.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Iterable
+
+import structlog
+from sqlalchemy import any_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core.audit import bind_audit_team
+from core.config import services_enabled
+from core.security import CurrentUser
+from models import Project
+from models.auth import Group
+from models.change_request import ChangeRequest
+from models.service import Service, ServiceProject
+from services import change_request_service as crs
+from services import service_attribute_changes as attr_changes
+from services.finding_priority import ServiceContext, service_set_change_lowers_priority
+from services.group_service import subtree_scope_filter
+from services.policy_change_gate import (
+    REQUESTED,
+    FieldLoosening,
+    Judgment,
+    WriteResult,
+    recheck_revision,
+    refuse_unless_requests_enabled,
+)
+
+log = structlog.get_logger("service_link_changes")
+
+SERVICE_LINK = attr_changes.SERVICE_LINK
+LINK = "link"
+UNLINK = "unlink"
+ACTIONS: tuple[str, ...] = (LINK, UNLINK)
+
+#: The field a loosened entry names: the project's service contexts.
+CONTEXTS_FIELD = "service_contexts"
+
+
+def label(context: ServiceContext) -> str:
+    exposure, environment = context
+    return f"{exposure}/{environment}"
+
+
+def labels(contexts: Iterable[ServiceContext]) -> list[str]:
+    """The contexts as sorted ``exposure/environment`` labels; empty for a
+    project with no service."""
+    return sorted({label(context) for context in contexts})
+
+
+async def project_contexts(
+    session: AsyncSession, project_id: uuid.UUID
+) -> list[tuple[uuid.UUID, ServiceContext]]:
+    """Each service the project is linked to, with its context, leaving out
+    a stale link (the project outside the service's organization or owner
+    tree now), which no read shows."""
+    rows = await session.execute(
+        select(Service.id, Service.exposure, Service.environment)
+        .join(ServiceProject, ServiceProject.service_id == Service.id)
+        .join(Project, Project.id == ServiceProject.project_id)
+        .join(Group, Group.id == Project.group_id)
+        .where(
+            ServiceProject.project_id == project_id,
+            Group.organization_id == Service.organization_id,
+            (Group.id == Service.owner_group_id) | (Service.owner_group_id == any_(Group.path)),
+        )
+    )
+    return [(service_id, (exposure, environment)) for service_id, exposure, environment in rows]
+
+
+def contexts_after(
+    action: str,
+    service: Service,
+    linked: list[tuple[uuid.UUID, ServiceContext]],
+) -> tuple[set[ServiceContext], set[ServiceContext]]:
+    """The project's contexts before and after linking or unlinking *service*."""
+    before = {context for _service_id, context in linked}
+    if action == LINK:
+        return before, before | {(service.exposure, service.environment)}
+    return before, {context for service_id, context in linked if service_id != service.id}
+
+
+def judge(
+    service: Service,
+    project: Project,
+    before: set[ServiceContext],
+    after: set[ServiceContext],
+) -> Judgment:
+    """A loosening when the project's effective service tier goes down."""
+    lowers = service_set_change_lowers_priority(before, after)
+    loosened = (
+        (
+            FieldLoosening(
+                project.group_id,
+                CONTEXTS_FIELD,
+                labels(before),
+                labels(after),
+                project_id=project.id,
+            ),
+        )
+        if lowers
+        else ()
+    )
+    return Judgment(
+        classification="loosening" if lowers else "other",
+        loosened=loosened,
+        loosened_count=len(loosened),
+        affected_project_count=1,
+        loosened_project_count=1 if lowers else 0,
+        changed_groups=(service.owner_group_id,),
+    )
+
+
+async def request_if_lowered(
+    session: AsyncSession,
+    actor: CurrentUser,
+    gate: attr_changes.ServiceGate,
+    service: Service,
+    project: Project,
+    action: str,
+    *,
+    justification: str | None,
+) -> WriteResult | None:
+    """Open the request when the organization asks for approval and the
+    link or unlink lowers the project's effective tier (it commits), or None
+    to apply directly."""
+    if not gate.gated:
+        return None
+    before, after = contexts_after(action, service, await project_contexts(session, project.id))
+    judgment = judge(service, project, before, after)
+    if not judgment.is_loosening:
+        return None
+    refuse_unless_requests_enabled()
+    request = await crs.create_request(
+        session,
+        actor,
+        organization_id=service.organization_id,
+        group_id=service.owner_group_id,
+        target_kind=SERVICE_LINK,
+        target_id=service.id,
+        target_key=str(project.id),
+        payload={
+            "service_id": str(service.id),
+            "project_id": str(project.id),
+            "action": action,
+            "previous": labels(before),
+            "next": labels(after),
+            **judgment.payload(),
+        },
+        classification=judgment.classification,
+        base_revision=gate.revision,
+        justification=justification,
+    )
+    log.info(
+        "service.link_change.requested",
+        change_request_id=str(request.id),
+        service_id=str(service.id),
+        project_id=str(project.id),
+        action=action,
+    )
+    return WriteResult(
+        outcome=REQUESTED, judgment=judgment, policy_revision=gate.revision, change_request=request
+    )
+
+
+# ---------------------------------------------------------------------------
+# Applier
+# ---------------------------------------------------------------------------
+
+
+def _unappliable(message: str) -> crs.ChangeRequestApplyUnavailable:
+    return crs.ChangeRequestApplyUnavailable(message)
+
+
+def _requested(request: ChangeRequest) -> tuple[str, uuid.UUID, list[str]]:
+    """The action, the project and the recorded contexts, or 409."""
+    payload = request.payload if isinstance(request.payload, dict) else {}
+    if payload.get("service_id") != str(request.target_id):
+        raise _unappliable("the request does not name the service it changes")
+    action = payload.get("action")
+    if action not in ACTIONS:
+        raise _unappliable("the request does not say whether to link or unlink")
+    raw_project = payload.get("project_id")
+    if not isinstance(raw_project, str) or raw_project != request.target_key:
+        raise _unappliable("the request does not name the project it changes")
+    try:
+        project_id = uuid.UUID(raw_project)
+    except ValueError:
+        raise _unappliable("the request does not name the project it changes") from None
+    previous = payload.get("previous")
+    if not isinstance(previous, list) or not all(isinstance(item, str) for item in previous):
+        raise _unappliable("the request does not say what the project had")
+    return str(action), project_id, list(previous)
+
+
+async def _locked_project(session: AsyncSession, project_id: uuid.UUID) -> Project | None:
+    project: Project | None = (
+        await session.execute(
+            select(Project)
+            .where(Project.id == project_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    return project
+
+
+async def _in_owner_tree(session: AsyncSession, service: Service, project: Project) -> bool:
+    row = await session.execute(
+        select(Group.id).where(
+            Group.id == project.group_id,
+            Group.organization_id == service.organization_id,
+            subtree_scope_filter([service.owner_group_id]),
+        )
+    )
+    return row.first() is not None
+
+
+async def _existing_link(
+    session: AsyncSession, service: Service, project: Project
+) -> ServiceProject | None:
+    link: ServiceProject | None = (
+        await session.execute(
+            select(ServiceProject).where(
+                ServiceProject.service_id == service.id,
+                ServiceProject.project_id == project.id,
+            )
+        )
+    ).scalar_one_or_none()
+    return link
+
+
+async def apply_service_link_request(
+    session: AsyncSession, actor: CurrentUser, request: ChangeRequest
+) -> None:
+    """Link or unlink the project a ``service_link`` request names."""
+    if not services_enabled():
+        raise _unappliable(
+            "services are switched off (SERVICES_ENABLED); the request stays pending"
+        )
+    await recheck_revision(session, request)
+    action, project_id, previous = _requested(request)
+    service = await attr_changes._locked_service(session, request)
+    if service is None:
+        raise _unappliable("the service is gone")
+    if service.organization_id != request.organization_id:
+        raise _unappliable("the service moved to another organization; ask again there")
+    project = await _locked_project(session, project_id)
+    if project is None:
+        raise _unappliable("the project is gone")
+    linked = await project_contexts(session, project.id)
+    if labels(context for _service_id, context in linked) != previous:
+        raise _unappliable(
+            "the services the project is linked to changed after the request; ask again"
+        )
+    link = await _existing_link(session, service, project)
+    bind_audit_team(service.owner_group_id)
+    if action == LINK:
+        if not await _in_owner_tree(session, service, project):
+            raise _unappliable("the project is no longer in the owner group's tree")
+        if project.archived_at is not None:
+            raise _unappliable("the project is archived; restore it and ask again")
+        if link is not None:
+            raise _unappliable("the project is already linked to this service")
+        session.add(ServiceProject(service_id=service.id, project_id=project.id))
+    else:
+        if link is None:
+            raise _unappliable("the project is no longer linked to this service")
+        # An ORM delete, so the audit listener records it.
+        await session.delete(link)
+    try:
+        await session.flush()
+    except IntegrityError:
+        raise _unappliable("the link no longer fits the service; ask again") from None
+    log.info(
+        "service.link_change.applied",
+        change_request_id=str(request.id),
+        service_id=str(service.id),
+        project_id=str(project.id),
+        action=action,
+    )
+
+
+crs.register_target_handler(
+    SERVICE_LINK,
+    crs.TargetHandler(
+        apply=apply_service_link_request,
+        current_group=attr_changes.service_group,
+        authority=attr_changes.service_authority,
+    ),
+)
+
+
+__all__ = [
+    "ACTIONS",
+    "CONTEXTS_FIELD",
+    "LINK",
+    "SERVICE_LINK",
+    "UNLINK",
+    "apply_service_link_request",
+    "contexts_after",
+    "judge",
+    "label",
+    "labels",
+    "project_contexts",
+    "request_if_lowered",
+]

@@ -28,9 +28,16 @@ of target kind ``service_attribute`` like the other policy writes:
   too), so a request worked out against the earlier values is refused at
   approval (409 ``revision_conflict``).
 * Requester and decider need Team Admin of the service's owner group as it is
-  now, the rule of a direct write (:func:`services.service_catalog._role_at`).
-  A service moves between groups (an owner move), so the request follows it
-  (``current_group``); one moved to another organization is not applied.
+  now, the rule of a direct write (:func:`services.service_catalog._role_at`),
+  judged on principals read after the service row is locked. An owner move
+  re-points the service's pending requests to the new group in its own
+  transaction (:func:`follow_owner`), and a decision follows the service too
+  (``current_group``). A move to another organization is refused while the
+  source organization asks for approval or a request on the service waits;
+  a request whose service got there anyway is not applied.
+* The applier changes nothing unless the service still has the values the
+  request recorded as ``previous`` (409 ``apply_unavailable``), besides the
+  revision check.
 
 Priority. A finding row stores the tier computed without a service; a
 service's tier is computed when it is read (stage 3, revision 1). Neither a
@@ -48,7 +55,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import structlog
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -78,6 +85,10 @@ from services.policy_change_gate import (
 log = structlog.get_logger("service_attribute_changes")
 
 SERVICE_ATTRIBUTE = "service_attribute"
+SERVICE_LINK = "service_link"
+
+#: The target kinds whose ``target_id`` is a service.
+SERVICE_REQUEST_KINDS: tuple[str, ...] = (SERVICE_ATTRIBUTE, SERVICE_LINK)
 
 #: The service columns a ``service_attribute`` request changes.
 ATTRIBUTES: tuple[str, ...] = tuple(SERVICE_ATTRIBUTE_PRIORITY_RANK)
@@ -188,6 +199,65 @@ async def open_gate(
     return ServiceGate(organization.id, mode, organization.policy_revision, fresh)
 
 
+async def principal_after_lock(session: AsyncSession, actor: CurrentUser) -> CurrentUser | None:
+    """The caller read again once the service row is held.
+
+    The organization lock does not hold an owner move or a membership change
+    back, so roles read before the service lock can be stale by the time the
+    owner group is read under it. None for a caller gone or inactive.
+    """
+    return await crs.principal_of(session, actor.id)
+
+
+async def all_linked_count(session: AsyncSession, service_id: uuid.UUID) -> int:
+    """Every project linked to the service, seen or not: a request records
+    the count, never the projects, so the decider sees the whole reach."""
+    from models.service import ServiceProject
+
+    return int(
+        (
+            await session.execute(
+                select(func.count()).where(ServiceProject.service_id == service_id)
+            )
+        ).scalar_one()
+    )
+
+
+async def pending_requests(session: AsyncSession, service_id: uuid.UUID) -> list[ChangeRequest]:
+    """The service's pending requests, locked. Every path that locks a
+    request takes the organization first, and so does an owner move."""
+    rows = await session.execute(
+        select(ChangeRequest)
+        .where(
+            ChangeRequest.target_id == service_id,
+            ChangeRequest.target_kind.in_(SERVICE_REQUEST_KINDS),
+            ChangeRequest.state == "pending",
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return list(rows.scalars())
+
+
+async def follow_owner(
+    session: AsyncSession, service_id: uuid.UUID, owner_group_id: uuid.UUID
+) -> int:
+    """Re-point the service's pending requests to its new owner group, in
+    the move's transaction: the new owner's admins see and decide them, and
+    members of the old group no longer read them. ORM writes, bound to the
+    new group like a decision that follows its target."""
+    pending = await pending_requests(session, service_id)
+    moved = [row for row in pending if row.group_id != owner_group_id]
+    if not moved:
+        return 0
+    bind_audit_team(owner_group_id)
+    for row in moved:
+        row.group_id = owner_group_id
+    await session.flush()
+    log.info("service.requests_followed_owner", service_id=str(service_id), count=len(moved))
+    return len(moved)
+
+
 async def request_if_asked(
     session: AsyncSession,
     actor: CurrentUser,
@@ -270,6 +340,21 @@ def _requested_changes(request: ChangeRequest) -> dict[str, str]:
     return dict(changes)
 
 
+def _refuse_unless_as_recorded(
+    request: ChangeRequest, service: Service, changes: Mapping[str, str]
+) -> None:
+    """The decider judged the change from ``previous``: refuse when the
+    service no longer has those values, whatever the revision says."""
+    previous = request.payload.get("previous") if isinstance(request.payload, dict) else None
+    if not isinstance(previous, dict) or set(previous) != set(changes):
+        raise _unappliable("the request does not say what the service had")
+    for name, before in previous.items():
+        if getattr(service, name) != before:
+            raise _unappliable(
+                f"the service's {name} is no longer {before!r}; ask again from its current value"
+            )
+
+
 async def _locked_service(session: AsyncSession, request: ChangeRequest) -> Service | None:
     """The request's service, locked ``FOR UPDATE`` and read fresh.
 
@@ -329,6 +414,7 @@ async def apply_service_attribute_request(
         raise _unappliable("the service is gone")
     if service.organization_id != request.organization_id:
         raise _unappliable("the service moved to another organization; ask again there")
+    _refuse_unless_as_recorded(request, service, changes)
     bind_audit_team(service.owner_group_id)
     for name, value in changes.items():
         if getattr(service, name) != value:
@@ -357,16 +443,22 @@ __all__ = [
     "RAISE",
     "SAME",
     "SERVICE_ATTRIBUTE",
+    "SERVICE_LINK",
+    "SERVICE_REQUEST_KINDS",
     "ServiceAttributeChangeAlone",
     "ServiceGate",
+    "all_linked_count",
     "applied",
     "apply_service_attribute_request",
     "attribute_changes",
     "busy",
     "direction",
+    "follow_owner",
     "judge",
     "moved_while_waiting",
     "open_gate",
+    "pending_requests",
+    "principal_after_lock",
     "request_if_asked",
     "service_authority",
     "service_group",

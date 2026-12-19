@@ -34,7 +34,7 @@ computed when it is read (revision 1).
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 from models.security_check_vocab import CHECK_TYPE_VALUES
@@ -250,7 +250,65 @@ def service_change_lowers_priority(attribute: str, old: str, new: str) -> bool:
     return False
 
 
+#: A service context: ``(exposure, environment)``.
+ServiceContext = tuple[str, str]
+
+#: What a project with no linked service is read with: the stored tier,
+#: computed with both attributes unknown.
+NO_SERVICE_CONTEXT: ServiceContext = ("unknown", "unknown")
+
+
+def _most_urgent_position(check_type: str, severity: str, contexts: set[ServiceContext]) -> int:
+    return min(
+        PRIORITY_TIER_VALUES.index(
+            compute_priority(
+                PriorityInputs(
+                    check_type=check_type,
+                    severity=severity,
+                    exposure=exposure,
+                    environment=environment,
+                )
+            ).tier
+        )
+        for exposure, environment in contexts
+    )
+
+
+def service_set_change_lowers_priority(
+    before: Iterable[ServiceContext], after: Iterable[ServiceContext]
+) -> bool:
+    """Whether changing the services a project is linked to lowers a tier.
+
+    A project's effective service tier is the most urgent tier the priority
+    read shows for it: one per linked service
+    (:func:`services.finding_priority_read.item_fields`), or the stored tier,
+    computed with both attributes unknown, when no service is linked. The
+    change lowers priority when there is a finding, of any gate and severity,
+    whose effective tier with the *after* services is below the one with the
+    *before* services (D3-9, ``service_link``). Read off
+    :func:`compute_priority` like :func:`service_change_lowers_priority`.
+    """
+    old = set(before) or {NO_SERVICE_CONTEXT}
+    new = set(after) or {NO_SERVICE_CONTEXT}
+    for exposure, environment in old | new:
+        if exposure not in PRIORITY_EXPOSURE_VALUES:
+            raise ValueError(f"unknown exposure {exposure!r}")
+        if environment not in PRIORITY_ENVIRONMENT_VALUES:
+            raise ValueError(f"unknown environment {environment!r}")
+    if old == new:
+        return False
+    for check_type in CHECK_TYPE_VALUES:
+        for severity in PRIORITY_SEVERITY_ORDER:
+            if _most_urgent_position(check_type, severity, new) > _most_urgent_position(
+                check_type, severity, old
+            ):
+                return True
+    return False
+
+
 __all__ = [
+    "NO_SERVICE_CONTEXT",
+    "ServiceContext",
     "EPSS_GROUP_AT_OR_ABOVE_THRESHOLD",
     "EPSS_GROUP_BELOW_THRESHOLD",
     "EPSS_GROUP_MISSING",
@@ -259,4 +317,5 @@ __all__ = [
     "PriorityResult",
     "compute_priority",
     "service_change_lowers_priority",
+    "service_set_change_lowers_priority",
 ]

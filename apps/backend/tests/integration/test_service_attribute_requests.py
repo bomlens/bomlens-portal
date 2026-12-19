@@ -29,9 +29,9 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete, select, text, update
 
-from models import AuditLog, Membership, SecurityFinding
+from models import AuditLog, Membership, SecurityFinding, Team, User
 from models.change_request import ChangeRequest
-from models.service import Service
+from models.service import Service, ServiceProject
 from tests._db_required import migrate_to_head
 from tests._existing_policy_writes import bearer, factory_of
 from tests._service_attribute_writes import (
@@ -233,9 +233,7 @@ async def test_loosening_only_a_lowering_write_with_other_fields_is_refused(
     assert await org_revision(client, x) == revision
     assert await _requests_of(client, x.service_id) == []
     # Fields sent with their current values are not other changes.
-    same = await patch(
-        client, x.w.child_admin, x.service_id, exposure="internal", name="payments"
-    )
+    same = await patch(client, x.w.child_admin, x.service_id, exposure="internal", name="payments")
     assert same.status_code == 202, same.text
 
 
@@ -474,17 +472,20 @@ async def test_the_request_follows_an_owner_move(client: AsyncClient) -> None:
 async def test_a_service_moved_to_another_organization_is_not_applied(
     client: AsyncClient,
 ) -> None:
+    """The API refuses such a move while the request waits; one that got
+    there anyway (written past the API) is not applied."""
     x = await seed_service_world(client)
     request_id = await _requested(client, x, exposure="internal")
-    unlinked = await client.delete(
-        f"/v1/services/{x.service_id}/projects/{x.w.p_grand.id}", headers=bearer(x.w.child_admin)
-    )
-    assert unlinked.status_code == 204
-    moved = await patch(
-        client, x.w.super_admin, x.service_id, owner_group_id=str(x.w.other_group.id)
-    )
-    assert moved.status_code == 200, moved.text
-    [request] = await _requests_of(client, x.service_id)
+    async with factory_of(client)() as session:
+        await session.execute(
+            delete(ServiceProject).where(ServiceProject.service_id == x.service_id)
+        )
+        await session.execute(
+            update(Service)
+            .where(Service.id == x.service_id)
+            .values(owner_group_id=x.w.other_group.id, organization_id=x.w.other_org.id)
+        )
+        await session.commit()
     response = await decide(client, x.w.child_admin2, request_id)
     _problem(response, 409, "apply_unavailable")
     service = await stored(client, x.service_id)
@@ -545,7 +546,7 @@ async def test_a_write_takes_the_organization_first_and_is_judged_again_after_th
     """The write waits on the organization row before it locks the service;
     a Team Admin demoted while it waited is refused as they are now (403),
     and one deactivated meets the service as hidden (404)."""
-    from models import Organization, User
+    from models import Organization
 
     x = await seed_service_world(client)
     async with factory_of(client)() as holder:
@@ -566,9 +567,7 @@ async def test_a_write_takes_the_organization_first_and_is_judged_again_after_th
         if change == "demote":
             await holder.execute(
                 update(Membership)
-                .where(
-                    Membership.user_id == x.w.child_admin.id, Membership.team_id == x.w.child.id
-                )
+                .where(Membership.user_id == x.w.child_admin.id, Membership.team_id == x.w.child.id)
                 .values(role="developer")
             )
         else:
@@ -689,3 +688,238 @@ async def test_reading_where_the_service_is_locks_it_until_the_decision_ends(
                 )
             await mover.rollback()
         await session.rollback()
+
+
+# ---------------------------------------------------------------------------
+# PR #858 review: principals under the service lock, organization moves,
+# the recorded values, requests that follow the owner, the full count
+# ---------------------------------------------------------------------------
+
+
+async def _admin_of(client: AsyncClient, user_id: uuid.UUID, group_id: uuid.UUID) -> None:
+    from tests._helpers import make_membership
+
+    async with factory_of(client)() as session:
+        user = await session.get(User, user_id)
+        team = await session.get(Team, group_id)
+        assert user is not None and team is not None
+        await make_membership(session, user=user, team=team, role="group_admin")
+
+
+async def _move_and_demote_while_holding_the_service(
+    client: AsyncClient,
+    x: ServiceWorld,
+    call: Any,
+    *,
+    demoted: uuid.UUID,
+    to_group: uuid.UUID,
+) -> Any:
+    """Hold the service row, start *call*, wait until it waits on the
+    service, then move the service to *to_group* (where it already is, for a
+    demotion alone) and demote *demoted* there in the same commit. The
+    organization row stays free throughout."""
+    async with factory_of(client)() as holder:
+        await holder.execute(select(Service.id).where(Service.id == x.service_id).with_for_update())
+        task = asyncio.create_task(call())
+        await _until_a_waiter(client)
+        await holder.execute(
+            update(Service).where(Service.id == x.service_id).values(owner_group_id=to_group)
+        )
+        await holder.execute(
+            update(Membership)
+            .where(Membership.user_id == demoted, Membership.team_id == to_group)
+            .values(role="developer")
+        )
+        await holder.commit()
+        return await task
+
+
+async def test_a_decider_demoted_on_the_new_owner_while_the_decision_waits_is_refused(
+    client: AsyncClient,
+) -> None:
+    """The decider administers ``child`` and ``sibling``. While the decision
+    waits for the service row, the service moves to ``sibling`` and the
+    decider is demoted there: judged as they are now on the group the locked
+    row names, they may not approve."""
+    x = await seed_service_world(client)
+    await x_unlink(client, x)
+    await _admin_of(client, x.w.child_admin2.id, x.w.sibling.id)
+    await _admin_of(client, x.w.child_admin.id, x.w.sibling.id)
+    request_id = await _requested(client, x, exposure="internal")
+    response = await _move_and_demote_while_holding_the_service(
+        client,
+        x,
+        lambda: decide(client, x.w.child_admin2, request_id),
+        demoted=x.w.child_admin2.id,
+        to_group=x.w.sibling.id,
+    )
+    _problem(response, 403, "not_group_admin")
+    assert (await stored(client, x.service_id)).exposure == "internet"
+    [request] = await _requests_of(client, x.service_id)
+    assert (request.state, request.group_id) == ("pending", x.w.sibling.id)
+
+
+async def test_a_requester_demoted_on_the_new_owner_while_the_decision_waits_is_409(
+    client: AsyncClient,
+) -> None:
+    x = await seed_service_world(client)
+    await x_unlink(client, x)
+    await _admin_of(client, x.w.child_admin.id, x.w.sibling.id)
+    request_id = await _requested(client, x, exposure="internal")
+    response = await _move_and_demote_while_holding_the_service(
+        client,
+        x,
+        lambda: decide(client, x.w.root_admin, request_id),
+        demoted=x.w.child_admin.id,
+        to_group=x.w.sibling.id,
+    )
+    _problem(response, 409, "requester_not_authorized")
+    assert (await stored(client, x.service_id)).exposure == "internet"
+
+
+async def test_a_writer_demoted_while_the_write_waits_for_the_service_is_refused(
+    client: AsyncClient,
+) -> None:
+    """The write holds the organization and waits for the service row, which
+    another transaction holds and in which the writer is demoted. Judged again
+    under the service lock, the writer is refused (403) and no request is
+    opened. (A move while it waits makes the locked read drop the row: 404.)"""
+    x = await seed_service_world(client)
+    response = await _move_and_demote_while_holding_the_service(
+        client,
+        x,
+        lambda: patch(client, x.w.child_admin, x.service_id, exposure="internal"),
+        demoted=x.w.child_admin.id,
+        to_group=x.w.child.id,
+    )
+    assert response.status_code == 403, response.text
+    assert await _requests_of(client, x.service_id) == []
+    assert (await stored(client, x.service_id)).exposure == "internet"
+
+
+async def x_unlink(client: AsyncClient, x: ServiceWorld) -> None:
+    """Drop the service's link, so it can sit anywhere in the organization."""
+    async with factory_of(client)() as session:
+        await session.execute(
+            delete(ServiceProject).where(ServiceProject.service_id == x.service_id)
+        )
+        await session.commit()
+
+
+ORG_MOVE_TYPE = "https://docs.trustedoss.io/errors/service-organization-move-refused"
+
+
+async def test_a_move_to_another_organization_round_trip(client: AsyncClient) -> None:
+    """Refused while the source organization asks for approval, and while a
+    request on the service waits whatever the setting; under ``off`` with
+    nothing pending it moves there and back as before."""
+    from tests._service_attribute_writes import set_approval
+
+    x = await seed_service_world(client)
+    request_id = await _requested(client, x, exposure="internal")
+    await x_unlink(client, x)
+
+    async def move(group_id: uuid.UUID) -> Any:
+        return await patch(client, x.w.super_admin, x.service_id, owner_group_id=str(group_id))
+
+    refused = await move(x.w.other_group.id)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["type"] == ORG_MOVE_TYPE
+    assert "asks for approval" in refused.json()["detail"]
+
+    await set_approval(client, x, "off")
+    refused = await move(x.w.other_group.id)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["type"] == ORG_MOVE_TYPE
+    assert "waiting" in refused.json()["detail"]
+    assert (await stored(client, x.service_id)).organization_id == x.w.org.id
+
+    assert (await withdraw(client, x.w.child_admin, request_id)).status_code == 200
+    there = await move(x.w.other_group.id)
+    assert there.status_code == 200, there.text
+    assert (await stored(client, x.service_id)).organization_id == x.w.other_org.id
+    back = await move(x.w.child.id)
+    assert back.status_code == 200, back.text
+    service = await stored(client, x.service_id)
+    assert (service.organization_id, service.owner_group_id) == (x.w.org.id, x.w.child.id)
+
+
+async def test_a_move_inside_the_organization_is_not_refused(client: AsyncClient) -> None:
+    x = await seed_service_world(client)
+    await _requested(client, x, exposure="internal")
+    moved = await patch(client, x.w.root_admin, x.service_id, owner_group_id=str(x.w.root.id))
+    assert moved.status_code == 200, moved.text
+
+
+async def test_a_service_changed_after_the_request_is_not_applied(client: AsyncClient) -> None:
+    """The revision did not move (the value was written past the API), but
+    the service no longer has the value the decider judged from."""
+    x = await seed_service_world(client)
+    request_id = await _requested(client, x, exposure="internal")
+    async with factory_of(client)() as session:
+        await session.execute(
+            update(Service).where(Service.id == x.service_id).values(exposure="unknown")
+        )
+        await session.commit()
+    response = await decide(client, x.w.child_admin2, request_id)
+    _problem(response, 409, "apply_unavailable")
+    assert "no longer" in response.json()["detail"]
+    assert (await stored(client, x.service_id)).exposure == "unknown"
+
+
+async def test_a_request_without_its_previous_values_is_not_applied(client: AsyncClient) -> None:
+    x = await seed_service_world(client)
+    request_id = await _requested(client, x, exposure="internal")
+    async with factory_of(client)() as session:
+        row = await session.get(ChangeRequest, uuid.UUID(request_id))
+        assert row is not None
+        row.payload = {**row.payload, "previous": {}}
+        await session.commit()
+    response = await decide(client, x.w.child_admin2, request_id)
+    _problem(response, 409, "apply_unavailable")
+    assert (await stored(client, x.service_id)).exposure == "internet"
+
+
+async def test_pending_requests_follow_a_move_to_a_sibling_at_once(client: AsyncClient) -> None:
+    """Moved from ``child`` to ``sibling``: the request is re-pointed in the
+    move itself, so ``sibling``'s admin reads it and ``child``'s other admin
+    no longer does, before anybody decides."""
+    x = await seed_service_world(client)
+    request_id = await _requested(client, x, exposure="internal")
+    await x_unlink(client, x)
+    moved = await patch(client, x.w.root_admin, x.service_id, owner_group_id=str(x.w.sibling.id))
+    assert moved.status_code == 200, moved.text
+    [request] = await _requests_of(client, x.service_id)
+    assert (request.group_id, request.state) == (x.w.sibling.id, "pending")
+    url = f"/v1/change-requests/{request_id}"
+    assert (await client.get(url, headers=bearer(x.w.child_admin2))).status_code == 404
+    assert (await client.get(url, headers=bearer(x.w.sibling_admin))).status_code == 200
+    # The requester administers child only: sibling's admin may not apply it.
+    _problem(await decide(client, x.w.sibling_admin, request_id), 409, "requester_not_authorized")
+
+
+async def test_the_request_counts_every_linked_project(client: AsyncClient) -> None:
+    """An archived linked project is in no visible count, but it is linked:
+    the decider sees the whole reach, as a number."""
+    from models import Project
+    from tests._helpers import make_project
+
+    x = await seed_service_world(client)
+    async with factory_of(client)() as session:
+        team = await session.get(Team, x.w.grand.id)
+        assert team is not None
+        extra = await make_project(session, team=team)
+        session.add(ServiceProject(service_id=x.service_id, project_id=extra.id))
+        await session.commit()
+        await session.execute(
+            update(Project).where(Project.id == extra.id).values(archived_at=datetime.now(UTC))
+        )
+        await session.commit()
+    detail = await client.get(f"/v1/services/{x.service_id}", headers=bearer(x.w.child_admin))
+    assert detail.json()["linked_project_count"] == 1
+    response = await patch(client, x.w.child_admin, x.service_id, exposure="internal")
+    assert response.status_code == 202, response.text
+    assert response.json()["affected_project_count"] == 2
+    [request] = await _requests_of(client, x.service_id)
+    assert request.payload["affected_project_count"] == 2
+    assert str(extra.id) not in str(request.payload)
