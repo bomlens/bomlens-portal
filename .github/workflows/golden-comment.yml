@@ -12,7 +12,8 @@ name: golden-comment
 # check the engine-bump publish job uses (the default branch's
 # scripts/bomlens/check-bump.py: one commit by the workflow, changing only
 # engine pins and BomLens fixtures, whose parent is on default-branch
-# history). Such a run is the default branch's code with a new engine. The
+# history, and whose golden folder equals the default branch's). Such a run
+# is the default branch's code with a new engine. The
 # expected cases and baselines come from the default branch's golden folder,
 # the jobs from the API, and the records are validated and escaped. The
 # comment says it is not a merge gate. Until check-bump.py is on the default
@@ -76,17 +77,30 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -uo pipefail
-          tip="$(git -C trusted ls-remote origin "refs/heads/$BRANCH" | cut -f1)"
+          # ls-remote matches by suffix; keep the exact ref only.
+          tip="$(git -C trusted ls-remote origin "refs/heads/$BRANCH" \
+            | awk -v r="refs/heads/$BRANCH" '$2 == r {print $1}')"
           history=""
+          golden=""
           if [ "$tip" = "$HEAD_SHA" ] && git -C trusted fetch -q --depth=2 origin "$HEAD_SHA"; then
             parent="$(git -C trusted rev-parse --verify -q "$HEAD_SHA^" || true)"
             if [ -n "$parent" ]; then
               history="$(gh api "repos/$REPO/compare/$parent...$(git -C trusted rev-parse HEAD)" \
                 --jq .status || true)"
+              # The run judged its cases against its base's baselines: they
+              # must be the default branch's.
+              if git -C trusted diff --quiet "$parent" HEAD -- apps/backend/tests/e2e/golden; then
+                golden=same
+              else
+                golden=differs
+              fi
             fi
           fi
-          echo "tip=$tip" >> "$GITHUB_OUTPUT"
-          echo "history=$history" >> "$GITHUB_OUTPUT"
+          {
+            echo "tip=$tip"
+            echo "history=$history"
+            echo "golden=$golden"
+          } >> "$GITHUB_OUTPUT"
 
       - name: The run's jobs
         env:
@@ -112,11 +126,13 @@ jobs:
         env:
           LIVE_TIP: ${{ steps.source.outputs.tip }}
           HISTORY: ${{ steps.source.outputs.history }}
+          GOLDEN: ${{ steps.source.outputs.golden }}
         run: |
           set +e -uo pipefail
           python3 trusted/apps/backend/tests/e2e/golden/golden_comment.py \
             --title "$TITLE" --root trusted/apps/backend/tests/e2e/golden \
             --repo trusted --branch "$BRANCH" --live-tip "$LIVE_TIP" --history "$HISTORY" \
+            --golden "$GOLDEN" \
             --results "$RUNNER_TEMP/golden-results" --jobs-json "$RUNNER_TEMP/jobs.json" \
             --run-id "$RUN_ID" --attempt "$ATTEMPT" --head-sha "$HEAD_SHA" \
             --run-url "$RUN_URL" --out "$RUNNER_TEMP/golden-comment.md"

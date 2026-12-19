@@ -465,6 +465,7 @@ class TestCommentWorkflow:
         assert "--root trusted/apps/backend/tests/e2e/golden" in runs
         assert ('--repo trusted --branch "$BRANCH" --live-tip "$LIVE_TIP" '
                 '--history "$HISTORY"') in runs
+        assert '--golden "$GOLDEN"' in runs
         assert "${{" not in runs
         download = next(s for s in steps if "download-artifact" in s.get("uses", ""))
         assert download["with"]["run-id"] == "${{ github.event.workflow_run.id }}"
@@ -489,6 +490,8 @@ class TestCommentWorkflow:
         assert 'ls-remote origin "refs/heads/$BRANCH"' in source
         assert 'if [ "$tip" = "$HEAD_SHA" ] && git -C trusted fetch -q --depth=2' in source
         assert "compare/$parent...$(git -C trusted rev-parse HEAD)" in source
+        assert '$2 == r {print $1}' in source
+        assert 'diff --quiet "$parent" HEAD -- apps/backend/tests/e2e/golden' in source
 
 
 class TestComment:
@@ -567,6 +570,7 @@ class TestComment:
 
 
 TIP = "c" * 40
+SOURCE_OK = ["--history", "ahead", "--golden", "same"]
 
 
 class TestSource:
@@ -578,6 +582,7 @@ class TestSource:
             "head_sha": TIP,
             "live_tip": TIP,
             "history": "ahead",
+            "golden": "same",
             "owner": [],
         }
         args.update(over)
@@ -600,6 +605,10 @@ class TestSource:
     @pytest.mark.parametrize("history", ["behind", "diverged", ""])
     def test_a_parent_off_default_history_is_refused(self, history: str) -> None:
         assert "default-branch history" in self._ok(history=history)[0]
+
+    @pytest.mark.parametrize("golden", ["differs", ""])
+    def test_baselines_other_than_the_default_branchs_are_refused(self, golden: str) -> None:
+        assert "baselines are not the default branch's" in self._ok(golden=golden)[0]
 
     def test_ownership_problems_refuse(self) -> None:
         assert self._ok(owner=["x was written by someone"]) == ["x was written by someone"]
@@ -670,9 +679,10 @@ class TestSource:
     def test_main_posts_nothing_for_a_refused_source(self, tmp_path: Path) -> None:
         repo = self._repo(tmp_path, "def check_owner(tip):\n    return ['a person']\n")
         for extra in (
-            ["--branch", "main", "--live-tip", TIP, "--history", "ahead"],
+            ["--branch", "main", "--live-tip", TIP, *SOURCE_OK],
+            ["--branch", "engine/bomlens-next", "--live-tip", TIP, *SOURCE_OK],
+            ["--branch", "engine/bomlens-next", "--live-tip", "", *SOURCE_OK],
             ["--branch", "engine/bomlens-next", "--live-tip", TIP, "--history", "ahead"],
-            ["--branch", "engine/bomlens-next", "--live-tip", "", "--history", "ahead"],
         ):
             assert gc.main(self._argv(tmp_path, "--repo", str(repo), *extra)) == 3
             assert not (tmp_path / "out.md").exists()
@@ -687,8 +697,7 @@ class TestSource:
             "engine/bomlens-next",
             "--live-tip",
             TIP,
-            "--history",
-            "ahead",
+            *SOURCE_OK,
         )
         assert gc.main(argv) == 0
         assert (tmp_path / "out.md").read_text().startswith(gc.MARKER)

@@ -9,7 +9,8 @@ code, so its records say whatever that code wrote; valid escaping cannot make
 them true. The comment is therefore posted only for the engine-bump branch,
 and only when the scanned commit is that branch's tip and passes the check
 the engine-bump publish job uses (one commit by the bump workflow, changing
-only engine pins and BomLens fixtures, on default-branch history). That code
+only engine pins and BomLens fixtures, on default-branch history, with the
+default branch's golden folder). That code
 is the default branch's plus the new engine. The expected cases and baselines
 come from the default branch's golden folder, which the bump cannot change.
 The run's title, jobs and records are still validated and every value is
@@ -99,14 +100,15 @@ def owner_problems(repo: Path, tip: str) -> list[str]:
 
 
 def source_problems(
-    *, branch: str, head_sha: str, live_tip: str, history: str, owner: list[str]
+    *, branch: str, head_sha: str, live_tip: str, history: str, golden: str, owner: list[str]
 ) -> list[str]:
     """Why a run's records may not be posted; empty when they may.
 
     ``live_tip`` is the branch tip now, ``history`` the compare API status of
     the tip's parent against the default branch (``ahead`` or ``identical``
-    means the parent is on default-branch history), ``owner`` what
-    ``owner_problems`` found."""
+    means the parent is on default-branch history), ``golden`` whether the
+    parent's golden folder (whose baselines the run compared against) is the
+    default branch's (``same``), ``owner`` what ``owner_problems`` found."""
     if branch != BUMP_BRANCH:
         return [f"{branch!r} is not {BUMP_BRANCH}"]
     problems = []
@@ -116,6 +118,8 @@ def source_problems(
         problems.append(
             f"the tip's parent is not on default-branch history ({history or 'unknown'})"
         )
+    if golden != "same":
+        problems.append(f"the tip's baselines are not the default branch's ({golden or 'unknown'})")
     return problems + owner
 
 
@@ -164,6 +168,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--branch", help="the branch the run scanned")
     ap.add_argument("--live-tip", default="", help="that branch's tip now")
     ap.add_argument("--history", default="", help="compare status of the tip's parent")
+    ap.add_argument("--golden", default="", help="'same' when the parent's golden folder is main's")
     ap.add_argument(
         "--no-source-check",
         action="store_true",
@@ -193,6 +198,7 @@ def main(argv: list[str] | None = None) -> int:
             head_sha=args.head_sha,
             live_tip=args.live_tip,
             history=args.history,
+            golden=args.golden,
             owner=owner,
         )
         if problems:
