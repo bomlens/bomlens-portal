@@ -56,6 +56,10 @@ _RETRYING_TASKS: dict[str, tuple[list[Any], dict[str, Any]]] = {
         },
     ),
     "trustedoss.sca_identity_link": (["00000000-0000-0000-0000-000000000003"], {}),
+    "trustedoss.scan_followup": (
+        [],
+        {"project_id": "00000000-0000-0000-0000-000000000004", "ref": "main"},
+    ),
 }
 
 
