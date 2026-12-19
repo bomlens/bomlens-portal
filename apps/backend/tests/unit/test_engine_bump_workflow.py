@@ -2,10 +2,11 @@
 # Copyright 2026 BomLens Portal contributors
 """The privilege split of ``.github/workflows/engine-bump.yml``.
 
-Only one job runs the engine, and it holds no write token and no secret; the
-jobs that can write run nothing from the repository or the artifact. The
-workflow runs in CI only, so the lines that keep those boundaries are checked
-here.
+Only one job runs the engine, and it holds no write token and no secret. The
+jobs that can write run only for the default branch's schedule or dispatch,
+so the only code they run is the default branch's (scripts/bomlens/
+check-bump.py, tested in test_check_bump.py). The workflow runs in CI only,
+so the lines that keep those boundaries are checked here.
 """
 
 from __future__ import annotations
@@ -75,84 +76,95 @@ def test_the_engine_job_has_no_token_and_no_secret() -> None:
     assert "git push" not in runs and "gh " not in runs
 
 
-def test_the_writing_jobs_run_nothing_from_the_tree_or_the_artifact() -> None:
-    for job in ("publish", "golden"):
-        uses = _uses(job)
-        assert not any(u.startswith("./") or "setup-python" in u for u in uses), job
-        runs = _runs(job)
-        assert "python" not in runs and "docker" not in runs, job
-        assert "scripts/" not in runs, job
-    assert not any("checkout" in u for u in _uses("golden"))
+DEFAULT_BRANCH_ONLY = (
+    "github.event_name != 'pull_request'",
+    "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)",
+)
+
+
+def test_the_writing_jobs_never_run_for_a_pull_request() -> None:
     publish = _jobs()["publish"]
     assert publish["needs"] == ["detect", "prepare"]
-    # A bump equal to the branch's after normalisation publishes nothing.
-    assert "needs.prepare.outputs.changed == 'true'" in publish["if"]
-    prepare = _jobs()["prepare"]
-    assert prepare["outputs"]["changed"] == "${{ steps.current.outputs.unchanged != 'true' }}"
-    assert "--check" in _runs("prepare") and "--fixtures-root" in _runs("prepare")
-    # Pull requests from forks never reach the job with a write token.
-    assert "github.event.pull_request.head.repo.full_name == github.repository" in publish["if"]
+    for fragment in DEFAULT_BRANCH_ONLY:
+        assert fragment in publish["if"]
+    # golden needs publish, so it inherits the condition.
+    assert _jobs()["golden"]["needs"] == "publish"
+    uses = _uses("publish")
+    assert not any(u.startswith("./") for u in uses)
+    runs = _runs("publish")
+    assert "docker" not in runs
+    # The only repository code publish runs is the checker, from the base.
+    assert set(re.findall(r"scripts/[\w/.-]+", runs)) == {"scripts/bomlens/check-bump.py"}
+    checkout = next(s for s in publish["steps"] if s.get("uses", "").startswith("actions/checkout"))
+    assert checkout["with"]["ref"] == "${{ env.BASE_SHA }}"
+    assert checkout["with"]["persist-credentials"] is False
+    assert not any("checkout" in u for u in _uses("golden"))
+    assert "python" not in _runs("golden")
+    # The packaging wheel is installed with the lockfile's hashes.
+    assert "--require-hashes" in runs and "--only-binary=:all:" in runs
 
 
-def test_publish_checks_before_it_pushes() -> None:
-    run = _runs("publish")
+def _step(job: str, name: str) -> dict:
+    return next(s for s in _jobs()[job]["steps"] if s.get("name") == name)
+
+
+def test_publish_checks_the_branch_before_it_writes() -> None:
+    branch = _step("publish", "Check the branch")["run"]
     order = [
         '"$(jq -r .run_id "$BUMP/meta.json")" != "$RUN_ID"',
         'if [ "$tip" != "$BASE_SHA" ]; then',
+        'if [ "$live" != "$BUMP_TIP" ]; then',
+        "check-bump.py owner",
+        "compare/$parent...$BASE_SHA",
         "$HOLD_LABEL",
-        "git apply --numstat -z",
-        "git apply --index",
-        "config.py changes more than the engine images",
-        "requirements.txt changes more than the runner pin",
-        "changes more than the bomlens-runner block",
-        "git push",
-        "gh pr create",
+        'echo "go=true"',
     ]
-    positions = [run.index(fragment) for fragment in order]
+    positions = [branch.index(fragment) for fragment in order]
     assert positions == sorted(positions), order
-    assert '--force-with-lease="refs/heads/$BUMP_BRANCH:$old"' in run
-    # Changed lines cannot pass for diff headers, and a NUL byte cannot hide them.
-    assert "--text -U0" in run and "--output-indicator-new='>'" in run
-    assert "binary change outside the fixtures" in run
-    assert "compare/$BASE_REF...$BUMP_BRANCH" in run
-    assert "${{" not in run
+    # The tip publish leases on is the one detect recorded before anything ran.
+    assert "bump_tip=$tip" in _step("detect", "Base commit")["run"]
+    commit = _step("publish", "Check and commit the bump")
+    assert commit["if"] == "steps.branch.outputs.go == 'true'"
+    assert "git apply --cached --check" in commit["run"]
+    assert "git apply --index" not in commit["run"]
+    assert "check-bump.py patch --target" in commit["run"]
+    assert "GH_TOKEN" not in yaml.safe_dump(commit)
+    push = _step("publish", "Push")["run"]
+    order = [
+        '!= "$BASE_SHA" ]',
+        '!= "$BUMP_TIP" ]',
+        "$HOLD_LABEL",
+        '--force-with-lease="refs/heads/$BUMP_BRANCH:$BUMP_TIP"',
+    ]
+    positions = [push.index(fragment) for fragment in order]
+    assert positions == sorted(positions), order
+    for job in ("publish", "golden"):
+        assert "${{" not in _runs(job), job
 
 
-def test_the_allowlist() -> None:
-    run = _runs("publish")
-    fixtures = re.search(r"fixtures='([^']+)'", run)
-    assert fixtures
-    pattern = re.compile(
-        r"apps/backend/requirements\.txt|apps/backend/requirements(-dev)?\.lock"
-        rf"|apps/backend/core/config\.py|{fixtures.group(1)}"
-    )
-    assert 'allow="^(apps/backend/requirements\\.txt|' in run
-    for ok in (
-        "apps/backend/requirements.txt",
-        "apps/backend/requirements.lock",
-        "apps/backend/requirements-dev.lock",
-        "apps/backend/core/config.py",
-        "apps/backend/tests/fixtures/bomlens/PROVENANCE.md",
-        "apps/backend/tests/fixtures/bomlens-plan/node-ok/engine-plan-1.json",
-    ):
-        assert pattern.fullmatch(ok), ok
-    for bad in (
-        ".github/workflows/ci.yml",
-        "apps/backend/core/settings.py",
-        "apps/backend/tests/fixtures/other/x.json",
-        "scripts/bomlens/bump-engine.py",
-        "apps/backend/requirements.in",
-        "apps/backend/tests/fixtures/bomlens/../../../../.github/workflows/x.yml",
-        "apps/backend/tests/fixtures/bomlens/a b.json",
-    ):
-        assert not pattern.fullmatch(bad), bad
+def test_unfinished_publication_is_repaired_by_the_next_run() -> None:
+    reconcile = _step("publish", "Bring the PR up to date")
+    # Runs whether or not this run pushed, and edits only a body that does
+    # not name the branch's commit.
+    assert reconcile["if"] == "steps.branch.outputs.go == 'true'"
+    assert 'marker="<!-- engine-bump head=$head -->"' in reconcile["run"]
+    assert "gh pr edit" in reconcile["run"]
+    assert "compare/$BASE_REF...$BUMP_BRANCH" in reconcile["run"]
+    golden = _jobs()["golden"]
+    assert "needs.publish.outputs.head != ''" in golden["if"]
+    run = _runs("golden")
+    assert run.index("gh run list") < run.index("gh workflow run")
+    assert '--ref "$BUMP_BRANCH" -f engine=bomlens' in run
+    # prepare uploads its report even when the branch is current.
+    upload = _step("prepare", "Upload the bump")
+    assert "if" not in upload
+    assert "--check" in _runs("prepare") and "--fixtures-root" in _runs("prepare")
 
 
-def test_golden_is_dispatched_only_after_a_push() -> None:
-    job = _jobs()["golden"]
-    assert job["needs"] == "publish"
-    assert job["if"] == "${{ needs.publish.outputs.pushed == 'true' }}"
-    assert '--ref "$BUMP_BRANCH" -f engine=bomlens' in _runs("golden")
+def test_the_recapture_records_its_status_when_it_fails() -> None:
+    run = _step("prepare", "Re-record the fixtures")["run"]
+    assert run.splitlines()[2].startswith("set +e")
+    assert 'echo "status=${PIPESTATUS[0]}"' in run
 
 
 def test_the_bundle_comes_from_locked_inputs() -> None:
