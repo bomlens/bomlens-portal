@@ -243,29 +243,39 @@ async def test_it_waits_while_the_ref_is_busy_then_scans_the_newest_commit(
 
 
 @pytest.mark.parametrize(
-    ("requested_sha", "status", "dropped"),
+    ("columns", "status", "dropped"),
     [
-        (None, "succeeded", True),
-        (SHA_B, "succeeded", True),
-        (None, "failed", False),
-        (SHA_B, "failed", False),
-        (SHA_C, "succeeded", False),
-        (SHA_A, "succeeded", False),
+        ({"scanned_sha": SHA_C, "sha_source": "ref_head"}, "succeeded", True),
+        ({"requested_sha": SHA_B, "scanned_sha": SHA_B, "sha_source": "pinned"}, "succeeded",
+         True),
+        ({"scanned_sha": SHA_B, "sha_source": "ref_head"}, "succeeded", True),
+        ({"scanned_sha": SHA_C, "sha_source": "ref_head"}, "failed", False),
+        ({"requested_sha": SHA_B}, "failed", False),
+        ({"requested_sha": SHA_C, "scanned_sha": SHA_C, "sha_source": "pinned"}, "succeeded",
+         False),
+        ({"requested_sha": SHA_A, "scanned_sha": SHA_A, "sha_source": "pinned"}, "succeeded",
+         False),
+        ({"scanned_sha": SHA_C, "sha_source": "ref_fallback"}, "succeeded", False),
+        ({"scanned_sha": SHA_C, "sha_source": "default_branch"}, "succeeded", False),
+        ({}, "succeeded", False),
     ],
-    ids=["unpinned-ok", "same-commit-ok", "unpinned-failed", "same-commit-failed",
-         "other-pin", "older-pin"],
+    ids=["ref-head-ok", "same-pin-ok", "same-commit-ref-head-ok", "ref-head-failed",
+         "same-pin-failed", "other-pin", "older-pin", "ref-fallback", "default-branch",
+         "no-commit"],
 )  # fmt: skip
 async def test_only_a_later_scan_that_covers_the_commit_drops_it(
     db_session: AsyncSession,
     dispatched: list[dict[str, Any]],
-    requested_sha: str | None,
+    columns: dict[str, str],
     status: str,
     dropped: bool,
 ) -> None:
     """A scan of the ref started after the follow-up was queued drops it only
-    when it succeeded and scanned the commit: pinned to it, or unpinned (the
-    ref's head after the push). A failed scan, or one pinned to another
-    commit, leaves it, and the follow-up then scans the commit."""
+    when it succeeded and covered the commit: it checked out that commit, or
+    it was unpinned and scanned the ref's head after the push. A failed scan,
+    a pin of another commit, a fallback to the default branch or a scan with
+    no recorded commit (an upload) leaves it, and the follow-up then scans
+    the commit."""
     project_id, active_id = await _project_with_active_scan(db_session, active_sha=SHA_A)
     _queue(project_id, _metadata(SHA_B))
     await _finish(db_session, active_id)
@@ -277,7 +287,7 @@ async def test_only_a_later_scan_that_covers_the_commit_drops_it(
             progress_percent=100,
             scan_metadata={"ref": "refs/heads/main"},
             ref="main",
-            requested_sha=requested_sha,
+            **columns,
         )
     )
     await db_session.commit()

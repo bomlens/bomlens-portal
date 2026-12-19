@@ -13,9 +13,10 @@ attempts never start two scans):
 
   1. No row: another attempt already started the scan, or nothing is pending.
   2. A succeeded scan of the ref, created after the row's commit was last
-     replaced, that covers it: pinned to the same commit, or unpinned (it
-     scanned the ref's head after the push). The row is dropped. A failed
-     scan, or one pinned to another commit, does not drop it.
+     replaced, that covers it: it checked out that commit (``scanned_sha``),
+     or it was unpinned and scanned the ref's head (``sha_source`` ref_head).
+     The row is dropped. A failed scan, a pin of another commit, a fallback to
+     the default branch or a scan with no recorded commit does not drop it.
   3. The active scan pins the same commit: covered; the row is dropped.
   4. Still a scan on the ref, or the capacity guard says no: wait and retry;
      after the last attempt the row is dropped and a warning logged (the next
@@ -36,7 +37,7 @@ import uuid
 from typing import Any
 
 import structlog
-from sqlalchemy import String, cast, delete, or_, select
+from sqlalchemy import String, and_, cast, delete, or_, select
 from sqlalchemy.orm import Session
 
 from core.db import sync_session_scope
@@ -80,17 +81,24 @@ def process_followup(
     metadata = {**row.scan_metadata, "followup": True}
 
     # Only a succeeded scan that covers the commit drops the follow-up: one
-    # pinned to the same commit, or an unpinned one (it scanned the ref's head
-    # after the push). A failed scan, or one pinned to another commit (an
-    # older one, say), says nothing about this commit. A scan of the same
-    # commit still queued or running is the "covered" case below.
+    # that checked out exactly this commit, or an unpinned one that scanned
+    # the ref's head (sha_source ref_head) after the push. A failed scan, a
+    # pin of another commit, a scan that fell back to the default branch
+    # (ref_fallback) or one with no recorded commit (an upload) says nothing
+    # about this commit. A scan of the same commit still queued or running is
+    # the "covered" case below.
     newer = session.execute(
         select(Scan.id)
         .where(Scan.project_id == project_id)
         .where(Scan.ref.is_not_distinct_from(ref))
         .where(Scan.created_at > waited_since)
         .where(cast(Scan.status, String) == "succeeded")
-        .where(or_(Scan.requested_sha == commit, Scan.requested_sha.is_(None)))
+        .where(
+            or_(
+                Scan.scanned_sha == commit,
+                and_(Scan.requested_sha.is_(None), Scan.sha_source == "ref_head"),
+            )
+        )
         .limit(1)
     ).first()
     if newer is not None:
