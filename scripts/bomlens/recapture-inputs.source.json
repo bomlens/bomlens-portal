@@ -1,0 +1,12 @@
+{
+  "about": "Where engine-bump.yml rebuilds the recapture input bundle from, so CI captures with the same bytes recapture-inputs.lock.json records. trivy_db: the archive is pulled by digest, checked against archive_sha256, kept in the Actions cache under engine-bump-trivy-db-<archive_sha256>; trivy.db is unpacked as is and metadata.json gets downloaded_at in place of the archive's zero DownloadedAt (what `trivy image --download-db-only` wrote when the bundle was made on 2026-12-19). go_proxy: `go mod download all` of recapture-inputs/go-vulndb against the public module proxy.",
+  "trivy_db": {
+    "source": "ghcr.io/aquasecurity/trivy-db@sha256:e9d487ca12706345d8e44239ba7ee750425bedac1c4469f8ec96bbaa22b3f0f7",
+    "archive_sha256": "97da0facc9af91c9e3f9ee886f83c9c21cf146fcd9fc423349d35e06c39bdcac",
+    "downloaded_at": "2026-12-19T01:55:48.843157Z"
+  },
+  "go_proxy": {
+    "goproxy": "https://proxy.golang.org",
+    "source": "scripts/bomlens/recapture-inputs/go-vulndb"
+  }
+}
