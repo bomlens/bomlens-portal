@@ -89,3 +89,14 @@ async def test_a_busy_answer_exposes_retry_after() -> None:
     assert "retry-after" in _exposed(response.headers)
     # The headers exposed before stay exposed.
     assert {"content-disposition", "etag"} <= _exposed(response.headers)
+
+
+async def test_the_reports_risk_model_header_is_exposed() -> None:
+    origin = _cors_origins[0]
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        response = await client.get("/health", headers={"Origin": origin})
+
+    assert "x-risk-model" in _exposed(response.headers)
+    assert {"content-disposition", "etag", "retry-after"} <= _exposed(response.headers)
