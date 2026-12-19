@@ -759,6 +759,30 @@ async def test_a_decider_demoted_on_the_new_owner_while_the_decision_waits_is_re
     assert (request.state, request.group_id) == ("pending", x.w.sibling.id)
 
 
+async def test_a_super_admin_demoted_while_the_decision_waits_does_not_approve(
+    client: AsyncClient,
+) -> None:
+    """Group roles are read from the database at each check, but the super
+    admin flag is the principal's. Read before the service lock, a super admin
+    demoted while the decision waited would still reach every group and
+    approve. Read after it, they no longer see the request (404)."""
+    x = await seed_service_world(client)
+    request_id = await _requested(client, x, exposure="internal")
+    async with factory_of(client)() as holder:
+        await holder.execute(select(Service.id).where(Service.id == x.service_id).with_for_update())
+        task = asyncio.create_task(decide(client, x.w.super_admin, request_id))
+        await _until_a_waiter(client)
+        await holder.execute(
+            update(User).where(User.id == x.w.super_admin.id).values(is_superuser=False)
+        )
+        await holder.commit()
+        response = await task
+    assert response.status_code == 404, response.text
+    assert (await stored(client, x.service_id)).exposure == "internet"
+    [request] = await _requests_of(client, x.service_id)
+    assert request.state == "pending"
+
+
 async def test_a_requester_demoted_on_the_new_owner_while_the_decision_waits_is_409(
     client: AsyncClient,
 ) -> None:

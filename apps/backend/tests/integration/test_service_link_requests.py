@@ -415,3 +415,63 @@ async def test_the_applier_compares_the_revision_itself(client: AsyncClient) -> 
             )
         await session.rollback()
     assert x.service_id in await _linked(client, x.w.p_grand.id)
+
+
+async def _second_exposed_service(client: AsyncClient, x: ServiceWorld) -> uuid.UUID:
+    created = await client.post(
+        "/v1/services",
+        json={
+            "owner_group_id": str(x.w.child.id),
+            "name": "storefront",
+            "exposure": "internet",
+            "environment": "production",
+        },
+        headers=bearer(x.w.child_admin),
+    )
+    assert created.status_code == 201, created.text
+    return uuid.UUID(created.json()["id"])
+
+
+async def test_a_request_pointed_at_another_project_is_not_applied(client: AsyncClient) -> None:
+    """The payload's project must be the one the request is keyed on, even
+    when the other project has the same services and so the same contexts."""
+    x = await seed_service_world(client, "off")
+    low = await _bypass_until_the_unlink(client, x)
+    other = await _new_project(client, x)
+    for service_id in (x.service_id, low):
+        assert (await _link(client, x.w.child_admin, service_id, other)).status_code == 201
+    await set_approval(client, x, "loosening_only")
+    response = await _unlink(client, x.w.child_admin, x.service_id, x.w.p_grand.id)
+    assert response.status_code == 202, response.text
+    request_id = response.json()["change_request_id"]
+    async with factory_of(client)() as session:
+        row = await session.get(ChangeRequest, uuid.UUID(request_id))
+        assert row is not None
+        row.payload = {**row.payload, "project_id": str(other)}
+        await session.commit()
+    _problem(await decide(client, x.w.child_admin2, request_id), 409, "apply_unavailable")
+    assert await _linked(client, other) == {x.service_id, low}
+
+
+async def test_an_unlink_whose_link_is_gone_is_not_applied(client: AsyncClient) -> None:
+    """The link was replaced, past the API, by one to another exposed
+    service: the project's contexts are what the request recorded, but there
+    is no link left to remove."""
+    from sqlalchemy import delete
+
+    x = await seed_service_world(client)
+    low, request_id = await _requested_unlink(client, x)
+    exposed = await _second_exposed_service(client, x)
+    async with factory_of(client)() as session:
+        await session.execute(
+            delete(ServiceProject).where(
+                ServiceProject.service_id == x.service_id,
+                ServiceProject.project_id == x.w.p_grand.id,
+            )
+        )
+        session.add(ServiceProject(service_id=exposed, project_id=x.w.p_grand.id))
+        await session.commit()
+    response = await decide(client, x.w.child_admin2, request_id)
+    _problem(response, 409, "apply_unavailable")
+    assert "no longer linked" in response.json()["detail"]
+    assert await _linked(client, x.w.p_grand.id) == {low, exposed}
