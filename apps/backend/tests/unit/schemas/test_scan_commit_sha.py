@@ -8,6 +8,8 @@ only see that ``commit_sha`` was refused. These pin why.
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 from pydantic import ValidationError
 
@@ -22,15 +24,33 @@ def _message(**kwargs: object) -> str:
     return str(caught.value)
 
 
-def test_switch_off_refuses_even_a_valid_commit(monkeypatch: pytest.MonkeyPatch) -> None:
+def _errors(**body: Any) -> list[tuple[str, tuple[Any, ...], str, Any]]:
+    with pytest.raises(ValidationError) as caught:
+        ScanCreate.model_validate(body)
+    return [(e["type"], e["loc"], e["msg"], e["input"]) for e in caught.value.errors()]
+
+
+@pytest.mark.parametrize("value", [SHA, None, "", 42, "HEAD"])
+def test_switch_off_refuses_the_field_as_an_unknown_one(
+    monkeypatch: pytest.MonkeyPatch, value: Any
+) -> None:
+    """Golden against main: before 0126 ``commit_sha`` was an unknown field,
+    and ``extra="forbid"`` refused it whatever its value, ``null`` included.
+    With the switch off the error is that error, field for field."""
     monkeypatch.delenv("COMMIT_PINNED_SCANS_ENABLED", raising=False)
-    assert "commit-pinned scans are not enabled" in _message(commit_sha=SHA)
+    unknown = _errors(not_a_field=value)
+    assert unknown == [
+        ("extra_forbidden", ("not_a_field",), "Extra inputs are not permitted", value)
+    ]
+    assert _errors(commit_sha=value) == [
+        ("extra_forbidden", ("commit_sha",), "Extra inputs are not permitted", value)
+    ]
 
 
 @pytest.mark.parametrize("raw", ["false", "0", "", "ture", "enabled"])
 def test_only_a_true_token_turns_it_on(monkeypatch: pytest.MonkeyPatch, raw: str) -> None:
     monkeypatch.setenv("COMMIT_PINNED_SCANS_ENABLED", raw)
-    assert "commit-pinned scans are not enabled" in _message(commit_sha=SHA)
+    assert [e[0] for e in _errors(commit_sha=SHA)] == ["extra_forbidden"]
 
 
 @pytest.mark.parametrize("raw", ["true", "1", "yes", "on", " TRUE "])

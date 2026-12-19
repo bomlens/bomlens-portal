@@ -34,6 +34,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from pydantic_core import PydanticCustomError
 
 from core.config import commit_pinned_scans_enabled
 from core.pii_mask import mask_git_url
@@ -934,6 +935,17 @@ class ScanCreate(BaseModel):
         ),
     )
 
+    @field_validator("commit_sha", mode="before")
+    @classmethod
+    def _refuse_while_switched_off(cls, value: object) -> object:
+        """With the switch off the field does not exist: its presence, even as
+        ``null``, gets the error any unknown field gets (``extra="forbid"``),
+        exactly as before 0126. Runs only when the key is in the request; an
+        absent field keeps its default without validation."""
+        if not commit_pinned_scans_enabled():
+            raise PydanticCustomError("extra_forbidden", "Extra inputs are not permitted")
+        return value
+
     @field_validator("commit_sha")
     @classmethod
     def _validate_commit_sha(cls, value: str | None) -> str | None:
@@ -947,11 +959,6 @@ class ScanCreate(BaseModel):
         """
         if value is None:
             return None
-        if not commit_pinned_scans_enabled():
-            raise ValueError(
-                "commit_sha is not accepted: commit-pinned scans are not enabled"
-                " on this server"
-            )
         if not isinstance(value, str) or _COMMIT_SHA_INPUT.fullmatch(value) is None:
             raise ValueError("commit_sha must be 40 or 64 hexadecimal characters")
         return value.lower()

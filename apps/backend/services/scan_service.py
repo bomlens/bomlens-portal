@@ -1485,7 +1485,7 @@ def _disk_over_hard_limit() -> bool:
 
 
 def system_requested_sha(commit_sha: object) -> str | None:
-    """The commit a system-triggered scan pins, or None (unit 4-06).
+    """The commit a webhook delivery pins when it is accepted, or None (unit 4-06).
 
     The webhook receiver hands over the commit its delivery names. It is
     signed by the webhook secret, but it is still a value from outside, so it
@@ -1493,10 +1493,26 @@ def system_requested_sha(commit_sha: object) -> str | None:
     commit id, and only while ``COMMIT_PINNED_SCANS_ENABLED`` is on. Anything
     else pins nothing, and the scan behaves as it did before 0126. An
     all-zero id (a deleted branch's ``after``) is not a commit.
+
+    The switch is read here, at acceptance, and only here. What it accepts
+    goes into the delivery's scan metadata, and a later replay of that
+    delivery (the capacity retry, the follow-up scan) pins the same commit
+    through :func:`accepted_commit_sha` whatever the switch says by then.
     """
-    if not commit_pinned_scans_enabled() or not isinstance(commit_sha, str):
+    if not commit_pinned_scans_enabled():
         return None
-    if _SYSTEM_COMMIT_SHA.fullmatch(commit_sha) is None:
+    return accepted_commit_sha(commit_sha)
+
+
+def accepted_commit_sha(commit_sha: object) -> str | None:
+    """A commit id already accepted for a delivery, checked again, or None.
+
+    No switch: a delivery accepted while commit-pinned scans were on stays
+    pinned when it is replayed after they were turned off, and one accepted
+    while they were off carries no commit to replay. The shape is checked
+    again because the value comes back through a task's arguments.
+    """
+    if not isinstance(commit_sha, str) or _SYSTEM_COMMIT_SHA.fullmatch(commit_sha) is None:
         return None
     lowered = commit_sha.lower()
     if lowered.strip("0") == "":
@@ -1544,7 +1560,7 @@ async def enqueue_system_triggered_scan_async(
         started_by_system=True,
         scan_metadata=metadata,
         ref=normalize_ref(metadata.get("ref")),  # type: ignore[arg-type]
-        requested_sha=system_requested_sha(commit_sha),
+        requested_sha=accepted_commit_sha(commit_sha),
     )
     session.add(scan)
     try:
@@ -1626,7 +1642,7 @@ def enqueue_system_triggered_scan_sync(
         started_by_system=started_by_system,
         scan_metadata=metadata,
         ref=normalize_ref(metadata.get("ref")),  # type: ignore[arg-type]
-        requested_sha=system_requested_sha(commit_sha),
+        requested_sha=accepted_commit_sha(commit_sha),
     )
     session.add(scan)
     try:
@@ -1693,6 +1709,7 @@ __all__ = [
     "list_scans_for_project",
     "normalize_ref",
     "prepare_scan_target",
+    "accepted_commit_sha",
     "system_requested_sha",
     "trigger_scan",
 ]

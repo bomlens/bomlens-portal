@@ -141,15 +141,26 @@ def pinned_off(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.usefixtures("pinned_off")
-async def test_commit_sha_is_refused_while_the_switch_is_off(client: AsyncClient) -> None:
+@pytest.mark.parametrize("value", [SHA, None])
+async def test_commit_sha_is_refused_while_the_switch_is_off(
+    client: AsyncClient, value: str | None
+) -> None:
+    """Golden against main: the same problem document an unknown field gets,
+    ``null`` included (before 0126 the field did not exist)."""
     user, project_id = await _seed(client)
-    response = await _trigger(client, user, project_id, kind="source", commit_sha=SHA)
-    assert response.status_code == 422, response.text
+    response = await _trigger(client, user, project_id, kind="source", commit_sha=value)
+    unknown = await _trigger(client, user, project_id, kind="source", not_a_field=value)
+    assert response.status_code == unknown.status_code == 422, response.text
     assert response.headers["content-type"].startswith(PROBLEM_JSON)
     # Messages are redacted on the wire (CWE-209); which validator refused
     # is pinned on the schema in tests/unit/schemas/test_scan_commit_sha.py.
     errors = response.json()["errors"]
-    assert [(e["loc"], e["type"]) for e in errors] == [(["body", "commit_sha"], "value_error")]
+    assert [(e["loc"], e["type"]) for e in errors] == [(["body", "commit_sha"], "extra_forbidden")]
+    renamed = [{**e, "loc": ["body", "commit_sha"]} for e in unknown.json()["errors"]]
+    assert errors == renamed
+    assert {k: v for k, v in response.json().items() if k not in ("errors", "instance")} == {
+        k: v for k, v in unknown.json().items() if k not in ("errors", "instance")
+    }
     assert await _scan_count(client, project_id) == 0
 
 

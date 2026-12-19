@@ -155,27 +155,48 @@ async def test_capacity_clearing_enqueues_the_scan_and_updates_outcome(
     assert refreshed.enqueued_scan_id is not None
 
 
-@pytest.mark.parametrize(("switch", "pinned"), [("true", True), ("false", False)])
-async def test_the_retry_pins_the_commit_the_delivery_named(
-    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, switch: str, pinned: bool
+@pytest.mark.parametrize(
+    ("at_acceptance", "at_retry", "pinned"),
+    [
+        ("true", "true", True),
+        ("true", "false", True),
+        ("false", "true", False),
+        ("false", "false", False),
+    ],
+)
+async def test_the_retry_pins_what_the_delivery_was_accepted_with(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    at_acceptance: str,
+    at_retry: str,
+    pinned: bool,
 ) -> None:
-    """Unit 4-06: the webhook keeps the delivery's commit in the metadata the
-    retry replays, so the retried scan pins the same commit (and nothing
-    while the switch is off)."""
+    """Unit 4-06 (PR #851 review): the switch is read when the delivery is
+    accepted. A commit accepted then is replayed by the retry even if the
+    switch was turned off in between (the scan must not cover a branch that
+    moved on), and a delivery accepted while it was off stays unpinned even
+    if it was turned on in between."""
     from models import Scan
+    from services.webhook_service import _add_commit_sha
 
     delivery, project = await _seed_delivery(
         db_session, outcome="skipped_team_at_capacity", with_blocker=False
     )
     delivery_id, project_id = delivery.id, project.id
     monkeypatch.setattr(
-        "services.scan_service.enqueue_scan", MagicMock(return_value="celery-task-fake"),
+        "services.scan_service.enqueue_scan",
+        MagicMock(return_value="celery-task-fake"),
         raising=False,
     )
     monkeypatch.setenv("SCAN_CONCURRENCY_CAP_PER_TEAM", "1")
-    monkeypatch.setenv("COMMIT_PINNED_SCANS_ENABLED", switch)
     sha = "ab" * 20
 
+    monkeypatch.setenv("COMMIT_PINNED_SCANS_ENABLED", at_acceptance)
+    metadata = _scan_metadata(delivery)
+    _add_commit_sha(metadata, sha)
+    assert ("commit_sha" in metadata) is pinned
+
+    monkeypatch.setenv("COMMIT_PINNED_SCANS_ENABLED", at_retry)
     from tasks.webhook_capacity_retry import _process_capacity_retry
 
     with sync_session_scope() as sync_session:
@@ -183,7 +204,7 @@ async def test_the_retry_pins_the_commit_the_delivery_named(
             sync_session,
             delivery_id=delivery_id,
             project_id=project_id,
-            metadata={**_scan_metadata(delivery), "commit_sha": sha},
+            metadata=metadata,
             attempt=0,
         )
     assert result["outcome"] == "enqueued"
@@ -287,9 +308,7 @@ async def test_already_resolved_delivery_is_left_alone(
     """A manual redelivery (or a racing earlier attempt) already resolved the
     delivery before this attempt ran - re-processing would risk a second
     scan for the same push."""
-    delivery, project = await _seed_delivery(
-        db_session, outcome="enqueued", with_blocker=False
-    )
+    delivery, project = await _seed_delivery(db_session, outcome="enqueued", with_blocker=False)
     delivery_id, project_id = delivery.id, project.id
     fake_enqueue = MagicMock(return_value="celery-task-fake")
     monkeypatch.setattr("services.scan_service.enqueue_scan", fake_enqueue, raising=False)
