@@ -38,12 +38,15 @@ Design choices
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Literal
 
 import httpx
 import structlog
 
 from core.product_identity import PRODUCT_NAME, user_agent
+from integrations.vcs import VcsCredential, VcsError, VcsUnauthorized, adapter_for
+from integrations.vcs.github import github_headers
+from integrations.vcs.gitlab import gitlab_headers
 from services.policy_gate import GateResult
 
 _USER_AGENT = user_agent("sca-comment")
@@ -73,18 +76,6 @@ def gitlab_api_base() -> str:
 
     return (os.getenv("GITLAB_API_BASE") or "https://gitlab.com/api/v4").rstrip("/")
 
-
-def _gitlab_project_path(repo_full_name: str) -> str:
-    """URL-encode the project path for GitLab's ``:id`` path segment.
-
-    GitLab addresses a project either by numeric id or by its full path with
-    the slashes percent-encoded. The schema has already checked the shape, so
-    this only has to encode; doing it here rather than at the call sites keeps
-    the three functions below from each having their own opinion about it.
-    """
-    from urllib.parse import quote
-
-    return quote(repo_full_name, safe="")
 
 # The marker is a literal HTML comment so it never renders, and it is unique
 # enough that a search for it across other bots' comments returns no false
@@ -330,307 +321,49 @@ def _preview(body: str, *, max_chars: int = 280) -> str:
 
 
 # ---------------------------------------------------------------------------
-# GitHub API client
+# Forge clients
 # ---------------------------------------------------------------------------
+#
+# The GitHub and GitLab clients moved to ``integrations.vcs`` in unit 4-07
+# (``GitHubAdapter`` and ``GitLabAdapter``, ``upsert_change_note``) without a
+# change to a URL, header, verb, timeout or message. The two forges still
+# differ in the auth header, in the verb an update uses, and in whether a
+# comment is addressed on its own or under the request it belongs to; those
+# differences now live in the adapters rather than in two code paths here.
+# This module keeps the comment body, the marker and the dispatch, and calls
+# the adapter with the deployment default connection (the environment
+# variable tokens), which behaves exactly as before.
 
 
 def _auth_headers(token: str) -> dict[str, str]:
     """Standard GitHub REST headers. Token is in-memory only."""
-    return {
-        "Authorization": f"Bearer {token}",
-        "Accept": "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": _USER_AGENT,
-    }
-
-
-async def _find_existing_comment(
-    client: httpx.AsyncClient,
-    *,
-    repo_full_name: str,
-    pr_number: int,
-    token: str,
-) -> dict[str, Any] | None:
-    """Page through PR comments looking for one carrying our marker.
-
-    GitHub paginates issue comments at 100/page; for PRs with pathological
-    bot noise we cap at 5 pages (500 comments) — beyond that we fall back to
-    creating a new comment rather than scanning indefinitely.
-    """
-    for page in range(1, 6):
-        url = (
-            f"{GITHUB_API_BASE}/repos/{repo_full_name}/issues/{pr_number}/comments"
-            f"?per_page=100&page={page}"
-        )
-        try:
-            response = await client.get(url, headers=_auth_headers(token))
-        except httpx.HTTPError as exc:
-            raise SCACommentBadGateway(f"github get-comments failed: {exc}") from exc
-
-        if response.status_code in (401, 403):
-            raise SCACommentUnauthorized(
-                f"github rejected token while listing comments: {response.status_code}",
-            )
-        if response.status_code >= 500:
-            raise SCACommentBadGateway(
-                f"github returned {response.status_code} listing comments",
-            )
-        if response.status_code == 404:
-            # PR or repo not visible — propagate as unauthorized so the caller
-            # can surface a single "GitHub auth failed" message.
-            raise SCACommentUnauthorized(
-                "github returned 404 listing comments — token lacks read access",
-            )
-        if response.status_code != 200:
-            raise SCACommentBadGateway(
-                f"github returned unexpected {response.status_code} listing comments",
-            )
-
-        items = response.json()
-        if not isinstance(items, list):
-            raise SCACommentBadGateway("github comments response was not a list")
-        for entry in items:
-            body = (entry or {}).get("body") or ""
-            if isinstance(body, str) and body.startswith(COMMENT_MARKER):
-                return dict(entry)
-        if len(items) < 100:
-            return None
-    return None
-
-
-async def _create_comment(
-    client: httpx.AsyncClient,
-    *,
-    repo_full_name: str,
-    pr_number: int,
-    body: str,
-    token: str,
-) -> dict[str, Any]:
-    url = f"{GITHUB_API_BASE}/repos/{repo_full_name}/issues/{pr_number}/comments"
-    try:
-        response = await client.post(
-            url,
-            headers=_auth_headers(token),
-            json={"body": body},
-        )
-    except httpx.HTTPError as exc:
-        raise SCACommentBadGateway(f"github post-comment failed: {exc}") from exc
-
-    if response.status_code in (401, 403):
-        raise SCACommentUnauthorized(
-            f"github rejected token while posting comment: {response.status_code}",
-        )
-    if response.status_code >= 500:
-        raise SCACommentBadGateway(
-            f"github returned {response.status_code} posting comment",
-        )
-    if response.status_code not in (200, 201):
-        raise SCACommentBadGateway(
-            f"github returned unexpected {response.status_code} posting comment",
-        )
-    payload = response.json()
-    if not isinstance(payload, dict):
-        raise SCACommentBadGateway("github post-comment response was not an object")
-    return payload
-
-
-async def _update_comment(
-    client: httpx.AsyncClient,
-    *,
-    repo_full_name: str,
-    comment_id: int,
-    body: str,
-    token: str,
-) -> dict[str, Any]:
-    url = f"{GITHUB_API_BASE}/repos/{repo_full_name}/issues/comments/{comment_id}"
-    try:
-        response = await client.patch(
-            url,
-            headers=_auth_headers(token),
-            json={"body": body},
-        )
-    except httpx.HTTPError as exc:
-        raise SCACommentBadGateway(f"github patch-comment failed: {exc}") from exc
-
-    if response.status_code in (401, 403):
-        raise SCACommentUnauthorized(
-            f"github rejected token while updating comment: {response.status_code}",
-        )
-    if response.status_code >= 500:
-        raise SCACommentBadGateway(
-            f"github returned {response.status_code} updating comment",
-        )
-    if response.status_code != 200:
-        raise SCACommentBadGateway(
-            f"github returned unexpected {response.status_code} updating comment",
-        )
-    payload = response.json()
-    if not isinstance(payload, dict):
-        raise SCACommentBadGateway("github patch-comment response was not an object")
-    return payload
-
-
-# ---------------------------------------------------------------------------
-# GitLab Notes API
-# ---------------------------------------------------------------------------
-#
-# Written from the GitLab REST documentation for merge request notes
-# (docs.gitlab.com/api/notes/, "Merge requests" section) and not verified
-# against a live instance. The response fields below are what that page
-# documents; if you have run this against a real GitLab and confirmed them,
-# delete this paragraph rather than leaving it to imply doubt that is no
-# longer there.
-#
-# Three differences from the GitHub client above, and they are why this is a
-# second implementation rather than an interface over the first: the auth
-# header is a bare token rather than a bearer, an update is PUT where GitHub
-# uses PATCH, and notes are addressed under the merge request itself rather
-# than through a separate issue-comment namespace.
+    return github_headers(token, _USER_AGENT)
 
 
 def _gitlab_auth_headers(token: str) -> dict[str, str]:
     """GitLab REST headers. Token is in-memory only, never logged."""
-    return {
-        "PRIVATE-TOKEN": token,
-        "User-Agent": _USER_AGENT,
-    }
+    return gitlab_headers(token, _USER_AGENT)
 
 
-async def _find_existing_note(
-    client: httpx.AsyncClient,
-    *,
-    repo_full_name: str,
-    mr_iid: int,
-    token: str,
-) -> dict[str, Any] | None:
-    """Page through MR notes looking for one carrying our marker.
+def deployment_default_credential(provider: str, token: str) -> VcsCredential:
+    """The environment variable token as a connection (plan row 4-07).
 
-    Same five-page cap as the GitHub side and for the same reason: past that
-    the comment thread is noise and posting a new note is better than reading
-    forever.
+    The API base is the one this module always used: the fixed public GitHub
+    API, or ``GITLAB_API_BASE`` read at call time.
     """
-    project = _gitlab_project_path(repo_full_name)
-    for page in range(1, 6):
-        url = (
-            f"{gitlab_api_base()}/projects/{project}/merge_requests/{mr_iid}/notes"
-            f"?per_page=100&page={page}"
+    if provider == "gitlab":
+        return VcsCredential(
+            host_kind="gitlab",
+            api_base_url=gitlab_api_base(),
+            token=token,
+            source="deployment_default",
         )
-        try:
-            response = await client.get(url, headers=_gitlab_auth_headers(token))
-        except httpx.HTTPError as exc:
-            raise SCACommentBadGateway(f"gitlab get-notes failed: {exc}") from exc
-
-        if response.status_code in (401, 403):
-            raise SCACommentUnauthorized(
-                f"gitlab rejected token while listing notes: {response.status_code}",
-            )
-        if response.status_code >= 500:
-            raise SCACommentBadGateway(
-                f"gitlab returned {response.status_code} listing notes",
-            )
-        if response.status_code == 404:
-            raise SCACommentBadGateway(
-                "gitlab returned 404 listing notes - token lacks read access, "
-                "or the project path or merge request iid does not exist",
-            )
-        if response.status_code != 200:
-            raise SCACommentBadGateway(
-                f"gitlab returned unexpected {response.status_code} listing notes",
-            )
-
-        notes = response.json()
-        if not isinstance(notes, list):
-            raise SCACommentBadGateway("gitlab notes response was not a list")
-        for note in notes:
-            if isinstance(note, dict) and COMMENT_MARKER in (note.get("body") or ""):
-                return note
-        if len(notes) < 100:
-            return None
-    return None
-
-
-async def _create_note(
-    client: httpx.AsyncClient,
-    *,
-    repo_full_name: str,
-    mr_iid: int,
-    body: str,
-    token: str,
-) -> dict[str, Any]:
-    project = _gitlab_project_path(repo_full_name)
-    url = f"{gitlab_api_base()}/projects/{project}/merge_requests/{mr_iid}/notes"
-    try:
-        response = await client.post(
-            url,
-            headers=_gitlab_auth_headers(token),
-            json={"body": body},
-        )
-    except httpx.HTTPError as exc:
-        raise SCACommentBadGateway(f"gitlab post-note failed: {exc}") from exc
-
-    if response.status_code in (401, 403):
-        raise SCACommentUnauthorized(
-            f"gitlab rejected token while posting note: {response.status_code}",
-        )
-    if response.status_code >= 500:
-        raise SCACommentBadGateway(
-            f"gitlab returned {response.status_code} posting note",
-        )
-    if response.status_code not in (200, 201):
-        raise SCACommentBadGateway(
-            f"gitlab returned unexpected {response.status_code} posting note",
-        )
-    payload = response.json()
-    if not isinstance(payload, dict):
-        raise SCACommentBadGateway("gitlab post-note response was not an object")
-    return payload
-
-
-async def _update_note(
-    client: httpx.AsyncClient,
-    *,
-    repo_full_name: str,
-    mr_iid: int,
-    note_id: int,
-    body: str,
-    token: str,
-) -> dict[str, Any]:
-    """PUT, where the GitHub client PATCHes.
-
-    The note id alone is not enough to address it: GitLab scopes notes under
-    the merge request, so the path carries both. That is why this signature
-    takes ``mr_iid`` and the GitHub counterpart does not.
-    """
-    project = _gitlab_project_path(repo_full_name)
-    url = (
-        f"{gitlab_api_base()}/projects/{project}"
-        f"/merge_requests/{mr_iid}/notes/{note_id}"
+    return VcsCredential(
+        host_kind="github",
+        api_base_url=GITHUB_API_BASE,
+        token=token,
+        source="deployment_default",
     )
-    try:
-        response = await client.put(
-            url,
-            headers=_gitlab_auth_headers(token),
-            json={"body": body},
-        )
-    except httpx.HTTPError as exc:
-        raise SCACommentBadGateway(f"gitlab put-note failed: {exc}") from exc
-
-    if response.status_code in (401, 403):
-        raise SCACommentUnauthorized(
-            f"gitlab rejected token while updating note: {response.status_code}",
-        )
-    if response.status_code >= 500:
-        raise SCACommentBadGateway(
-            f"gitlab returned {response.status_code} updating note",
-        )
-    if response.status_code != 200:
-        raise SCACommentBadGateway(
-            f"gitlab returned unexpected {response.status_code} updating note",
-        )
-    payload = response.json()
-    if not isinstance(payload, dict):
-        raise SCACommentBadGateway("gitlab put-note response was not an object")
-    return payload
 
 
 # ---------------------------------------------------------------------------
@@ -707,100 +440,45 @@ async def post_pr_comment(
         # required.
         raise SCACommentUnauthorized(f"{provider} token required for non-dry-run posts")
 
-    # The two forges differ in the auth header, in the verb an update uses, and
-    # in whether a comment is addressed on its own or under the request it
-    # belongs to. Those are the three places an interface over both would leak,
-    # so this dispatches to two implementations instead of unifying them. A
-    # third forge is the moment to look at what the two have in common; a
-    # framework built now would be shaped by one of them.
-    is_gitlab = provider == "gitlab"
-    #: GitHub calls it html_url, GitLab web_url. Both are the link a person
-    #: opens, and neither is guaranteed present.
-    url_field = "web_url" if is_gitlab else "html_url"
-
+    credential = deployment_default_credential(provider, github_token)
     owns_client = http_client is None
     client = http_client or httpx.AsyncClient(timeout=_HTTP_TIMEOUT_SECONDS)
     try:
-        if is_gitlab:
-            existing = await _find_existing_note(
-                client,
+        adapter = adapter_for(credential, http_client=client, agent="sca-comment")
+        try:
+            result = await adapter.upsert_change_note(
                 repo_full_name=repo_full_name,
-                mr_iid=pr_number,
-                token=github_token,
+                number=pr_number,
+                body=body,
+                marker=COMMENT_MARKER,
             )
-        else:
-            existing = await _find_existing_comment(
-                client,
-                repo_full_name=repo_full_name,
-                pr_number=pr_number,
-                token=github_token,
-            )
+        except VcsUnauthorized as exc:
+            raise SCACommentUnauthorized(str(exc)) from exc
+        except VcsError as exc:
+            raise SCACommentBadGateway(str(exc)) from exc
 
-        if existing is not None:
-            comment_id = int(existing["id"])
-            if is_gitlab:
-                updated = await _update_note(
-                    client,
-                    repo_full_name=repo_full_name,
-                    mr_iid=pr_number,
-                    note_id=comment_id,
-                    body=body,
-                    token=github_token,
-                )
-            else:
-                updated = await _update_comment(
-                    client,
-                    repo_full_name=repo_full_name,
-                    comment_id=comment_id,
-                    body=body,
-                    token=github_token,
-                )
+        if result.status == "updated":
             log.info(
                 "sca_comment.updated",
                 provider=provider,
                 repo_full_name=repo_full_name,
                 pr_number=pr_number,
-                comment_id=comment_id,
+                comment_id=result.note_id,
                 gate=gate_result.gate,
             )
-            return PostedComment(
-                status="updated",
-                comment_id=int(updated.get("id", comment_id)),
-                comment_url=str(
-                    updated.get(url_field) or existing.get(url_field) or ""
-                ),
-                body_preview=body_preview,
-            )
-
-        if is_gitlab:
-            created = await _create_note(
-                client,
-                repo_full_name=repo_full_name,
-                mr_iid=pr_number,
-                body=body,
-                token=github_token,
-            )
         else:
-            created = await _create_comment(
-                client,
+            log.info(
+                "sca_comment.posted",
+                provider=provider,
                 repo_full_name=repo_full_name,
                 pr_number=pr_number,
-                body=body,
-                token=github_token,
+                comment_id=result.note_id,
+                gate=gate_result.gate,
             )
-        log.info(
-            "sca_comment.posted",
-            provider=provider,
-            repo_full_name=repo_full_name,
-            pr_number=pr_number,
-            comment_id=created.get("id"),
-            gate=gate_result.gate,
-        )
-        new_id = created.get("id")
         return PostedComment(
-            status="posted",
-            comment_id=int(new_id) if isinstance(new_id, int) else None,
-            comment_url=str(created.get(url_field) or ""),
+            status=result.status,
+            comment_id=result.note_id,
+            comment_url=result.url,
             body_preview=body_preview,
         )
     finally:
@@ -818,5 +496,6 @@ __all__ = [
     "SCACommentError",
     "SCACommentUnauthorized",
     "build_pr_comment_markdown",
+    "deployment_default_credential",
     "post_pr_comment",
 ]
