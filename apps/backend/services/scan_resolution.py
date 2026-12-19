@@ -44,6 +44,7 @@ from sqlalchemy.sql import Select
 from sqlalchemy.sql.elements import ColumnElement
 
 from models import Project, Scan
+from models.scan import current_result_candidate
 
 
 def _project_main_line_ref() -> ColumnElement[str]:
@@ -142,6 +143,7 @@ async def latest_succeeded_scan_id(
         .join(Project, Project.id == Scan.project_id)
         .where(Scan.project_id == project_id)
         .where(cast(Scan.status, String) == "succeeded")
+        .where(current_result_candidate())
         .order_by(
             _on_main_line().desc(),
             Scan.created_at.desc(),
@@ -191,6 +193,7 @@ def latest_succeeded_scan_select(
         .join(Project, Project.id == Scan.project_id)
         .distinct(Scan.project_id)
         .where(cast(Scan.status, String) == "succeeded")
+        .where(current_result_candidate())
         .order_by(
             Scan.project_id,
             # Same main-line preference as the single-project resolver — the

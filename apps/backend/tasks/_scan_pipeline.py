@@ -378,18 +378,23 @@ def _record_security_check_run(session: Session, scan: Scan) -> None:
         log.error("self_scan_run_not_recorded", scan_id=str(scan.id), exc_info=True)
 
 
-def replaces_ref_result(scan: Scan) -> bool:
+def replaces_ref_result(session: Session, scan: Scan) -> bool:
     """Whether a succeeded scan becomes its ref's current result (unit 4-06).
 
-    An unpinned scan does, as always. A pinned scan does only when the commit
-    it scanned is the tip of the ref the worker checked it against: an older
-    commit of the ref (a re-run, a late CI job) is that commit's result, and
-    replacing the ref's current result with it would report old code as the
-    ref's state. A pinned scan without a recorded tip never replaces it.
+    Evaluates :func:`models.scan.current_result_candidate` on the stored row,
+    the same predicate every reader of the current result applies, so the
+    write side and the read side cannot disagree. An unpinned scan does, as
+    always; a pinned scan of an older commit of the ref (a re-run, a late CI
+    job) is that commit's result only.
     """
-    if scan.requested_sha is None:
-        return True
-    return scan.scanned_sha is not None and scan.scanned_sha == scan.ref_tip_sha
+    from models.scan import current_result_candidate
+
+    return (
+        session.execute(
+            select(Scan.id).where(Scan.id == scan.id).where(current_result_candidate())
+        ).first()
+        is not None
+    )
 
 
 def mark_succeeded(scan_uuid: uuid.UUID) -> None:
@@ -403,14 +408,16 @@ def mark_succeeded(scan_uuid: uuid.UUID) -> None:
         # ref, so prior succeeded same-ref scans (without an explicit release
         # label) are superseded in the same transaction. No-op when the scan
         # carries no ref — those are reclaimed by the keep-last/max-age sweep.
-        if replaces_ref_result(scan):
+        # Without a ref there is nothing to supersede, so the predicate is
+        # only read for a scan that has one.
+        if scan.ref is not None and replaces_ref_result(session, scan):
             supersede_prior_ref_scans(
                 session,
                 project_id=scan.project_id,
                 winner_scan_id=scan.id,
                 ref=scan.ref,
             )
-        else:
+        elif scan.ref is not None:
             log.info(
                 "scan_supersede_skipped_older_commit",
                 scan_id=str(scan.id),

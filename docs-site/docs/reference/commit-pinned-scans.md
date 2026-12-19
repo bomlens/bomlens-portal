@@ -49,7 +49,9 @@ the ref: an ancestor of the ref's tip (`git merge-base --is-ancestor`). An
 older commit of the ref passes; the worker fetches more of the ref's history
 (commit objects only) until it finds the commit, at most
 `COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS` commits back (default 10000). A
-commit that is only on another branch or only in a fork fails. A pull request's merge ref (`refs/pull/N/merge`,
+commit that is only on another branch or only in a fork fails. The setting
+bounds commits, not bytes: if the Git server refuses the commits-only filter,
+the worker fetches those commits with their files, which can be much larger. A pull request's merge ref (`refs/pull/N/merge`,
 `refs/merge-requests/N/merge`) is checked as its head ref, because the merge
 ref is missing while the request has conflicts.
 
@@ -77,8 +79,10 @@ scans are superseded) only when it scanned the ref's current code:
 
 A pinned scan of an older commit of the ref (a re-run of an old CI job, a
 late webhook) succeeds and stays the result for that commit, but the ref's
-current result does not change. The scan row records the tip the commit was
-checked against in `ref_tip_sha`.
+current result does not change: the build gate (with a ref and no scan id),
+the project overview, Components, the dashboard and the project list keep
+showing the earlier result, even though the pinned scan is newer. The scan
+row records the tip the commit was checked against in `ref_tip_sha`.
 
 ## A scan already running {#conflict}
 
@@ -128,9 +132,10 @@ one follow-up for the ref, and B is scanned once the ref is free:
 - None is left when the running scan already pins the same commit.
 - The follow-up retries with the same backoff as the capacity retry (about
   one to three hours). It is dropped when a scan of the ref started after it
-  was left has succeeded and covers its commit: pinned to that commit, or
-  unpinned (it scanned the ref's head after the push). A failed scan, or one
-  pinned to another commit, does not drop it. It is also dropped when its
+  was left has succeeded and covers its commit: it checked out that commit,
+  or it was unpinned and scanned the ref's head after the push. A failed
+  scan, a pin of another commit, a scan that fell back to the default branch
+  or one with no recorded commit (an upload) does not drop it. It is also dropped when its
   attempts run out.
 - The follow-up scan's metadata is the delivery's, plus `followup: true`.
 

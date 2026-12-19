@@ -154,6 +154,7 @@ from models import (
     Vulnerability,
     VulnerabilityFinding,
 )
+from models.scan import current_result_candidate
 from models.security_finding_vocab import VERDICT_READ_CURRENT
 from models.task_run import TaskRun
 
@@ -324,6 +325,7 @@ def _breached_counts(
     latest = (
         select(Scan.project_id.label("project_id"), Scan.id.label("scan_id"))
         .where(Scan.status == "succeeded")
+        .where(current_result_candidate())
         .distinct(Scan.project_id)
         .order_by(Scan.project_id, Scan.created_at.desc(), Scan.id.desc())
         .subquery()

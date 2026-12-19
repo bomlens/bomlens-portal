@@ -68,11 +68,13 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    or_,
     text,
 )
 from sqlalchemy.dialects.postgresql import ENUM as PG_ENUM
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship, synonym
+from sqlalchemy.sql.elements import ColumnElement
 
 from . import Base
 
@@ -636,6 +638,25 @@ class Scan(Base):
 # ---------------------------------------------------------------------------
 # ScanArtifact
 # ---------------------------------------------------------------------------
+
+
+def current_result_candidate(scan: Any = None) -> ColumnElement[bool]:
+    """Whether a scan may be its ref's (and project's) current result (unit 4-06).
+
+    The one rule every reader of "the latest succeeded scan" applies, and the
+    one ``tasks._scan_pipeline.replaces_ref_result`` evaluates before a scan
+    supersedes the earlier scans of its ref. An unpinned scan always may, as
+    before. A pinned scan may only when the commit it scanned is the tip of
+    the ref the worker checked it against (``scanned_sha = ref_tip_sha``): a
+    pinned scan of an older commit of the ref is that commit's result, never
+    the ref's current one. With ``COMMIT_PINNED_SCANS_ENABLED`` off no scan is
+    pinned, so the predicate holds for every row.
+
+    *scan* is ``Scan`` or an alias of it.
+    """
+    table = Scan if scan is None else scan
+    # scanned_sha = ref_tip_sha is NULL (not true) when either is NULL.
+    return or_(table.requested_sha.is_(None), table.scanned_sha == table.ref_tip_sha)
 
 
 class ScanArtifact(Base):

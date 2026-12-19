@@ -72,6 +72,7 @@ from models import (
     License as LicenseModel,
 )
 from models.auth import Group
+from models.scan import current_result_candidate
 from services import group_service, risk_score, scan_outcome
 from services.project_service import (
     ProjectError,
@@ -1139,6 +1140,7 @@ async def get_component_detail(
         # Anchor on SUCCEEDED scans only (not ``project.latest_scan_id``); the
         # most recent one containing this cv is the project's current view of it.
         .where(cast(Scan.status, String) == "succeeded")
+        .where(current_result_candidate())
         # Most recent (succeeded) scan first; within that, the SHALLOWEST path
         # (v2.2 2.2-a2) — ``depth ASC NULLS LAST`` — so the drawer reports the
         # most-direct way the project reaches this component when the same cv
