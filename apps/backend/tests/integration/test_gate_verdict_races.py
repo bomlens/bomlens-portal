@@ -403,3 +403,32 @@ def test_a_verdict_committed_after_the_pins_were_read_still_pins(
     assert committed
     assert run_exists(run_id)
     assert get_run(run_id).document_path is not None
+
+
+async def test_sweep_first_the_content_step_refuses_a_success_on_the_run(
+    db_factory: async_sessionmaker[Any], project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The content step locks the run, removes its results and marks it; the
+    # writer waits on the row, reads it again after the commit and refuses.
+    run_id = upload(project.id, days=19)
+    upload(project.id, days=1)
+    upload(project.id, days=2)
+    pause = Pause(security_check_retention._require_storage, lambda _result: True)
+    monkeypatch.setattr(security_check_retention, "_require_storage", pause)
+
+    sweeping = asyncio.create_task(asyncio.to_thread(sweep_runs))
+    assert await asyncio.to_thread(pause.locked.wait, WAIT_SECONDS * 3)
+    async with db_factory() as writer:
+        writing = asyncio.create_task(
+            write(writer, project, target_state="success", run_ids=(run_id,))
+        )
+        await wait_for_row_lock_waiter(db_factory)
+        pause.go.set()
+        await asyncio.wait_for(sweeping, WAIT_SECONDS * 3)
+        with pytest.raises(EvidenceMissing) as caught:
+            await asyncio.wait_for(writing, WAIT_SECONDS)
+        assert caught.value.pruned_run_ids == (run_id,)
+        await writer.rollback()
+
+    assert run_exists(run_id)
+    assert get_run(run_id).document_path is None

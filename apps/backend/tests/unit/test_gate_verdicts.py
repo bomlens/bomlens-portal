@@ -413,3 +413,12 @@ def test_the_retention_task_skips_when_the_audit_retention_is_zero(
         "deleted": 0,
         "retention_days": 0,
     }
+
+
+def test_checks_size_counts_the_text_postgres_writes() -> None:
+    from services.gate_verdict_service import checks_size
+
+    # jsonb text: ", " between items and ": " after keys, UTF-8 bytes.
+    assert checks_size([{"a": 1, "b": [1, 2]}]) == len('[{"a": 1, "b": [1, 2]}]')
+    assert checks_size([{"n": "판정"}]) == len('[{"n": "판정"}]'.encode())
+    assert checks_size([]) == 2

@@ -150,6 +150,22 @@ def test_existing_rows_keep_every_value_and_the_table_starts_empty(
         for name, sql in _SNAPSHOTS.items():
             assert [tuple(r) for r in conn.execute(sa.text(sql))] == snapshot[name], name
         assert conn.execute(sa.text("SELECT count(*) FROM gate_verdicts")).scalar_one() == 0
+        # The new run column: nullable, no default, NULL on every existing row.
+        column = conn.execute(
+            sa.text(
+                "SELECT is_nullable, column_default FROM information_schema.columns "
+                "WHERE table_name = 'security_check_runs' AND column_name = 'content_pruned_at'"
+            )
+        ).one()
+        assert tuple(column) == ("YES", None)
+        assert (
+            conn.execute(
+                sa.text(
+                    "SELECT count(*) FROM security_check_runs WHERE content_pruned_at IS NOT NULL"
+                )
+            ).scalar_one()
+            == 0
+        )
         assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one() == (
             "0131"
         )
@@ -194,8 +210,14 @@ def test_the_status_name_table_matches_the_model(
     assert {c["name"] for c in inspector.get_columns(name)} == set(table.columns.keys())
     declared_checks = {c.name for c in table.constraints if isinstance(c, sa.CheckConstraint)}
     assert {c["name"] for c in inspector.get_check_constraints(name)} == declared_checks
-    declared_unique = {c.name for c in table.constraints if isinstance(c, sa.UniqueConstraint)}
-    assert {c["name"] for c in inspector.get_unique_constraints(name)} == declared_unique
+    declared_indexes = {i.name for i in table.indexes}
+    live_indexes = {i["name"]: i for i in inspector.get_indexes(name)}
+    assert set(live_indexes) == declared_indexes
+    for index in declared_indexes:
+        assert live_indexes[index]["unique"]
+        assert "released_at IS NULL" in str(
+            live_indexes[index]["dialect_options"]["postgresql_where"]
+        )
     with engine.connect() as conn:
         actions = conn.execute(
             sa.text(

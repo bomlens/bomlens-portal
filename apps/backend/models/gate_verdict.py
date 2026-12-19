@@ -52,7 +52,6 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
-    UniqueConstraint,
     false,
     text,
     true,
@@ -213,16 +212,27 @@ class GateVerdict(Base):
 class GateVerdictStatusName(Base):
     """The status name one project posts under, unique per repository (D4-9).
 
-    Claimed once, under an advisory lock on the repository, by
-    ``services.gate_verdict_service``; never changed afterwards, so a name
-    the host requires stays put. Goes with its project.
+    Claimed under an advisory lock on the repository by
+    ``services.gate_verdict_service``. A live reservation (``released_at``
+    NULL) never changes, so a name the host requires stays put; when the
+    project's clone URL moves to another repository it is released (kept as
+    history) and the project reserves again there. Goes with its project.
     """
 
     __tablename__ = "gate_verdict_status_names"
     __table_args__ = (
-        UniqueConstraint("project_id", name="uq_gate_verdict_status_names_project_id"),
-        UniqueConstraint(
-            "repository_key", "status_name", name="uq_gate_verdict_status_names_repository_name"
+        Index(
+            "uq_gate_verdict_status_names_project_id",
+            "project_id",
+            unique=True,
+            postgresql_where=text("released_at IS NULL"),
+        ),
+        Index(
+            "uq_gate_verdict_status_names_repository_name",
+            "repository_key",
+            "status_name",
+            unique=True,
+            postgresql_where=text("released_at IS NULL"),
         ),
         CheckConstraint(
             f"status_name ~ '{STATUS_NAME_PATTERN}'",
@@ -247,6 +257,8 @@ class GateVerdictStatusName(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=NOW
     )
+    #: Set when the project's repository changed and it reserved again there.
+    released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 __all__ = [

@@ -79,7 +79,8 @@
     ],
     "gate_verdict_status_names": [
       "INSERT",
-      "SELECT"
+      "SELECT",
+      "UPDATE"
     ],
     "gate_verdicts": [
       "DELETE",

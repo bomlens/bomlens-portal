@@ -5,7 +5,8 @@ Revises: 0130
 Create Date: 2026-12-20
 
 Phase: DevSecOps stage 4, unit 4-10 (G5-2)
-Kind: schema (two new empty tables; no data migration)
+Kind: schema (two new empty tables and one nullable column; no data
+migration)
 Forward-only: yes
 
 What:
@@ -45,17 +46,26 @@ What:
     pin lookup), ``created_at`` for the retention prune, the two creator FKs.
   - ``gate_verdict_status_names``: the status name each project posts under,
     unique per repository (``repository_key``, ``host/path`` of the clone
-    URL, ``project/<id>`` without one) and one per project. Claimed under an advisory lock on the
-    repository, so two projects of one repository never take one name::
-        project_id            UUID NOT NULL  -- FK projects, CASCADE, unique
+    URL, ``project/<id>`` without one) among live reservations, and one live
+    reservation per project. Claimed under an advisory lock on the
+    repository, so two projects of one repository never take one name. When
+    a project's clone URL moves to another repository it reserves again
+    there and the old row is kept as history with ``released_at`` set::
+        project_id            UUID NOT NULL  -- FK projects, CASCADE
         repository_key        VARCHAR(2048)
         status_name           VARCHAR(255)   -- same CHECK as above
         created_at
+        released_at           TIMESTAMPTZ NULL
+  - ``security_check_runs.content_pruned_at`` (TIMESTAMPTZ NULL, no
+    default, so no table rewrite): set by the security check retention when
+    it removes a run's results and copy. A ``success`` verdict refuses a run
+    whose content is gone.
   - GRANT SELECT, INSERT, UPDATE, DELETE on ``gate_verdicts`` to
     ``trustedoss_app``: rows are demoted and their delivery updated, and the
-    retention beat (run as the app role) removes old rows. SELECT, INSERT on
-    ``gate_verdict_status_names``: a name is never changed, and goes only
-    with its project (the FK action runs as the table owner).
+    retention beat (run as the app role) removes old rows. SELECT, INSERT,
+    UPDATE on ``gate_verdict_status_names``: a reservation is released, never
+    removed (it goes only with its project; the FK action runs as the table
+    owner).
 
 Why:
   - Stage 4 units plan (2026-12-18), unit 4-10, with revision 1 of the stage
@@ -247,10 +257,26 @@ def _create_status_names() -> None:
         sa.Column("repository_key", sa.String(2048), nullable=False),
         sa.Column("status_name", sa.String(255), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=NOW),
-        sa.UniqueConstraint("project_id", name=f"uq_{t}_project_id"),
-        sa.UniqueConstraint("repository_key", "status_name", name=f"uq_{t}_repository_name"),
+        sa.Column("released_at", sa.DateTime(timezone=True), nullable=True),
         sa.CheckConstraint(f"status_name ~ '{_STATUS_NAME_PATTERN}'", name=f"ck_{t}_status_name"),
         sa.CheckConstraint("btrim(repository_key) <> ''", name=f"ck_{t}_repository_key"),
+    )
+    live = sa.text("released_at IS NULL")
+    op.create_index(f"uq_{t}_project_id", t, ["project_id"], unique=True, postgresql_where=live)
+    op.create_index(
+        f"uq_{t}_repository_name",
+        t,
+        ["repository_key", "status_name"],
+        unique=True,
+        postgresql_where=live,
+    )
+
+
+def _add_content_pruned_at() -> None:
+    # Nullable without a default: a catalog change, no rewrite of the table.
+    op.add_column(
+        "security_check_runs",
+        sa.Column("content_pruned_at", sa.DateTime(timezone=True), nullable=True),
     )
 
 
@@ -262,8 +288,8 @@ def _grant() -> None:
         BEGIN
             IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'trustedoss_app') THEN
                 GRANT SELECT, INSERT, UPDATE, DELETE ON gate_verdicts TO trustedoss_app;
-                GRANT SELECT, INSERT ON gate_verdict_status_names TO trustedoss_app;
-                REVOKE UPDATE, DELETE ON gate_verdict_status_names FROM trustedoss_app;
+                GRANT SELECT, INSERT, UPDATE ON gate_verdict_status_names TO trustedoss_app;
+                REVOKE DELETE ON gate_verdict_status_names FROM trustedoss_app;
             ELSE
                 RAISE NOTICE 'trustedoss_app role not found - '
                     'single-role legacy mode (no-op)';
@@ -279,6 +305,7 @@ def upgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '10s'")
     _create_gate_verdicts()
     _create_status_names()
+    _add_content_pruned_at()
     _grant()
     # Later revisions in the same run keep the server's setting.
     op.execute("RESET lock_timeout")
