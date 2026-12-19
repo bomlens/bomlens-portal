@@ -2800,6 +2800,23 @@ def commit_pinned_scans_enabled() -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
+def gate_checks_enabled() -> bool:
+    """``GATE_CHECKS_ENABLED``: per-gate checks on the build gate (stage 4,
+    unit 4-09).
+
+    Off by default until the release that turns it on. While it is off
+    ``GET /v1/projects/{id}/gate-result`` answers exactly as before: no
+    ``checks``, ``overall`` or ``excepted_count``, ``commit_sha`` is ignored
+    as any unknown parameter is, and a pinned ``scan_id`` or ``release`` may
+    name any succeeded scan of the project. While it is on the response adds
+    those fields and a pinned scan must be the current result or a scan of
+    the given commit. Only ``true`` / ``1`` / ``yes`` / ``on`` turn it on.
+    Read at call time (rule #11).
+    """
+    raw = os.getenv("GATE_CHECKS_ENABLED", "false").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
 def commit_pinned_scan_max_ancestry_commits() -> int:
     """``COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS``: how far back on its ref a
     pinned commit is looked for (unit 4-06, PR #851 review L1).

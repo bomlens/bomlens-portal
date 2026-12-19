@@ -188,6 +188,7 @@ connections before alembic runs.
 | `env.checkPoliciesWrite` | `false` | `CHECK_POLICIES_WRITE_ENABLED`: the per-gate check policy API. While `false` every `/v1/check-policies` route answers 404. |
 | `env.commitPinnedScans` | `false` | `COMMIT_PINNED_SCANS_ENABLED`: commit-pinned source scans. A scan request may name `commit_sha` and the worker checks out exactly that commit. While `false` a request with `commit_sha` is refused with 422. |
 | `env.commitPinnedScanMaxAncestryCommits` | `10000` | `COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS`: how far back on its ref a pinned commit is looked for, in commits. A commit further back fails the scan. |
+| `env.gateChecks` | `false` | `GATE_CHECKS_ENABLED`: per-gate checks on `GET gate-result` (`checks`, `overall`, `excepted_count`, `commit_sha`). While `false` the answer is exactly what it was. |
 | `env.securityFindingStates` | `true` | `SECURITY_FINDING_STATES_ENABLED`: finding statuses, held resolutions, exceptions and the Findings view. `false` keeps uploads and coverage only; turning it off and on again later is not supported cleanly (see the security check uploads admin guide). |
 | `env.services` | `false` | `SERVICES_ENABLED`: the services API (`/v1/services`). Off means every route answers 404. Not supported before 0.31.0. |
 | `env.priorityStorage` | `false` | `PRIORITY_STORAGE_ENABLED`: stored finding priorities, recomputed when an input changes and backfilled daily. Off means nothing writes them. Not supported before 0.31.0. |

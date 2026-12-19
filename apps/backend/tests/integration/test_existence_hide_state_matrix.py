@@ -200,6 +200,13 @@ reach a state-derived 409:
                                           ChangeRequestExpired /
                                           ChangeRequestRevisionConflict /
                                           ChangeRequestApplyUnavailable)
+  - build gate per-gate checks (4-09) × malformed commit, older scan,
+    older scan of another commit, missing scan, malformed scan_id, overlong
+    ref or release (FastAPI's validation 422, switch on only)
+                                       → Project Not Found 404 (stranger, a
+                                          key of another project) (not the
+                                          422 or the scan 404 a member or the
+                                          project's key gets)
   - policy change request cancel (4-03) × decided, expired
                                        → ChangeRequestNotFound (other subtree,
                                           other organization) /
@@ -1391,6 +1398,99 @@ async def test_security_findings_read_hides_the_project_before_any_state(
     assert answers[member.id].status_code == member_status, answers[member.id].text
     if member_status == 404:
         assert answers[member.id].json()["title"] != "Project Not Found"
+
+
+# ---------------------------------------------------------------------------
+# build gate per-gate checks (4-09): a stranger or another project's key gets
+# the hidden project's 404 before the malformed-commit or unselectable-scan
+# 422 and the missing-scan 404 a member gets.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("probe", "member_status", "member_title"),
+    [
+        ("bad-commit", 422, "Invalid Commit"),
+        ("older-scan", 422, "Scan Not Selectable"),
+        ("older-scan-other-commit", 422, "Scan Not Selectable"),
+        ("missing-scan", 404, "Scan Snapshot Not Found"),
+        ("bad-commit-missing-scan", 422, "Invalid Commit"),
+        ("malformed-scan", 422, "Validation Error"),
+        ("long-ref", 422, "Validation Error"),
+        ("long-release", 422, "Validation Error"),
+    ],
+)
+async def test_gate_checks_hide_the_project_before_any_state(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    probe: str,
+    member_status: int,
+    member_title: str,
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from httpx import ASGITransport, AsyncClient
+
+    from api.v1.policy_gate import router
+    from tests._security_check_upload import build_app, issue_key, jwt_for
+
+    monkeypatch.setenv("GATE_CHECKS_ENABLED", "true")
+    org = await make_organization(db_session)
+    team = await make_team(db_session, organization=org)
+    elsewhere = await make_team(db_session, organization=org)
+    project = await make_project(db_session, team=team)
+    sibling = await make_project(db_session, team=team)
+    now = datetime.now(tz=UTC)
+    older = await make_scan(
+        db_session, project=project, status="succeeded", created_at=now - timedelta(days=1)
+    )
+    await make_scan(db_session, project=project, status="succeeded", created_at=now)
+    member = await make_user(db_session)
+    await make_membership(db_session, user=member, team=team, role="viewer")
+    outsider = await make_user(db_session)
+    await make_membership(db_session, user=outsider, team=elsewhere, role="group_admin")
+    factory = async_sessionmaker(db_session.bind, expire_on_commit=False, class_=AsyncSession)
+    _, own_key = await issue_key(factory, issuer=member, project_id=project.id)
+    _, sibling_key = await issue_key(factory, issuer=member, project_id=sibling.id)
+    params = {
+        "bad-commit": {"commit_sha": "zz"},
+        "older-scan": {"scan_id": str(older.id)},
+        "older-scan-other-commit": {"scan_id": str(older.id), "commit_sha": "a" * 40},
+        "missing-scan": {"scan_id": str(uuid.uuid4())},
+        "bad-commit-missing-scan": {"commit_sha": "zz", "scan_id": str(uuid.uuid4())},
+        "malformed-scan": {"scan_id": "not-a-uuid"},
+        "long-ref": {"ref": "r" * 256},
+        "long-release": {"release": "v" * 101},
+    }[probe]
+
+    app = build_app()
+    app.include_router(router)
+    bearers = {
+        "outsider": jwt_for(outsider),
+        "sibling-key": sibling_key,
+        "member": jwt_for(member),
+        "own-key": own_key,
+    }
+    answers = {}
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        for who, bearer in bearers.items():
+            answers[who] = await client.get(
+                f"/v1/projects/{project.id}/gate-result",
+                params=params,
+                headers={"authorization": f"Bearer {bearer}"},
+            )
+    if getattr(app.state, "engine", None) is not None:
+        await app.state.engine.dispose()
+
+    for who in ("outsider", "sibling-key"):
+        assert answers[who].status_code == 404, (who, answers[who].text)
+        assert answers[who].json()["title"] == "Project Not Found"
+    # The state really answers differently for a caller who may read.
+    for who in ("member", "own-key"):
+        assert answers[who].status_code == member_status, (who, answers[who].text)
+        assert answers[who].json()["title"] == member_title
 
 
 # ---------------------------------------------------------------------------

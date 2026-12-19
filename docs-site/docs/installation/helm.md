@@ -484,6 +484,7 @@ The values you most often set:
 | `env.checkPoliciesWrite` | `false` | `CHECK_POLICIES_WRITE_ENABLED`, the per-gate policy API. While `false` the [check policies API](../reference/check-policies-api.md) answers 404. |
 | `env.commitPinnedScans` | `false` | `COMMIT_PINNED_SCANS_ENABLED`, [commit-pinned scans](../reference/commit-pinned-scans.md). While `false` a scan request that names `commit_sha` is refused with 422. |
 | `env.commitPinnedScanMaxAncestryCommits` | `10000` | `COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS`: how far back on its ref a pinned commit is looked for, in commits ([commit-pinned scans](../reference/commit-pinned-scans.md#request)). |
+| `env.gateChecks` | `false` | `GATE_CHECKS_ENABLED`, [per-gate checks](../reference/gate-result-checks.md) on `GET gate-result`. While `false` the answer is exactly what it was. |
 | `env.securityFindingStates` | `true` | `SECURITY_FINDING_STATES_ENABLED`, the findings workflow of the security checks. `false` keeps uploads and coverage only. See [Turning on the findings workflow](../admin-guide/security-check-uploads.md#findings-workflow-first-boot) before you change it on a running install. |
 | `env.services` | `false` | `SERVICES_ENABLED`, the [services API](../reference/services-api.md). Off means every `/v1/services` route answers 404. Not supported before 0.31.0. |
 | `env.priorityStorage` | `false` | `PRIORITY_STORAGE_ENABLED`, stored [finding priorities](../user-guide/devsecops-findings.md#priority-storage). Off means nothing writes them. Not supported before 0.31.0. |

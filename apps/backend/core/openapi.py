@@ -58,6 +58,7 @@ from core.config import (
     change_requests_enabled,
     check_policies_write_enabled,
     commit_pinned_scans_enabled,
+    gate_checks_enabled,
     priority_storage_enabled,
     risk_v2_enabled,
     security_check_reported_service_enabled,
@@ -235,6 +236,16 @@ SWITCHED_FIELDS: tuple[tuple[str, str, Any, tuple[str, ...]], ...] = (
     # With the switch off the schema refuses the field as it refused it
     # before it existed.
     ("ScanCreate", "commit_sha", commit_pinned_scans_enabled, ()),
+    # Per-gate checks on the build gate (unit 4-09). The route leaves the
+    # three fields out of the body while the switch is off.
+    (
+        "GateResultResponse",
+        "checks",
+        gate_checks_enabled,
+        ("GateCheck", "GateCheckCounts", "GateCheckPolicy", "GateCheckPolicySource"),
+    ),
+    ("GateResultResponse", "overall", gate_checks_enabled, ()),
+    ("GateResultResponse", "excepted_count", gate_checks_enabled, ()),
     (
         "TransitionApprovalListOut",
         "change_requests",
@@ -265,6 +276,7 @@ _FINDINGS_LIST = ("/v1/projects/{project_id}/findings", "get")
 SWITCHED_PARAMETERS: tuple[tuple[str, str, str, Any], ...] = (
     (*_FINDINGS_LIST, "priority_tier", priority_storage_enabled),
     (*_FINDINGS_LIST, "priority_reason", priority_storage_enabled),
+    ("/v1/projects/{project_id}/gate-result", "get", "commit_sha", gate_checks_enabled),
 )
 
 #: One value of a closed query parameter that exists only while a switch is
@@ -356,6 +368,8 @@ def install_openapi(app: FastAPI) -> None:
         # ``PRIORITY_STORAGE_ENABLED``, see :data:`SWITCHED_PARAMETERS`;
         # ``RISK_V2_ENABLED``, see :data:`SWITCHED_FIELDS`;
         # ``COMMIT_PINNED_SCANS_ENABLED``, see :data:`SWITCHED_FIELDS`;
+        # ``GATE_CHECKS_ENABLED``, see :data:`SWITCHED_FIELDS` and
+        # :data:`SWITCHED_PARAMETERS`;
         # ``SECURITY_CHECK_REPORTED_SERVICE_ENABLED``, see
         # :data:`SWITCHED_REQUEST_FIELDS` and ``api.v1.services``), so a
         # document built under one value is not served under the other.
@@ -367,6 +381,7 @@ def install_openapi(app: FastAPI) -> None:
             risk_v2_enabled(),
             commit_pinned_scans_enabled(),
             security_check_reported_service_enabled(),
+            gate_checks_enabled(),
         )
         if app.openapi_schema and getattr(app.state, "openapi_schema_key", None) == key:
             return app.openapi_schema
