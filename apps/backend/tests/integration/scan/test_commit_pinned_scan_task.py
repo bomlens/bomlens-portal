@@ -237,11 +237,12 @@ def test_a_rerun_does_not_inherit_the_dead_runs_commit(
     row = sync_session.get(Scan, scan_id)
     assert row is not None
     row.status, row.scanned_sha, row.sha_source = "running", "e" * 40, "ref_head"
+    row.ref_tip_sha = "e" * 40
     sync_session.commit()
     monkeypatch.setattr("tasks.scan_source.read_checked_out_sha", lambda _target: None)
     scan = _run(scan_id, sync_session)
     assert scan.status == "succeeded", scan.error_message
-    assert (scan.scanned_sha, scan.sha_source) == (None, None)
+    assert (scan.scanned_sha, scan.sha_source, scan.ref_tip_sha) == (None, None, None)
 
 
 @pytest.mark.usefixtures("pipeline")
