@@ -923,3 +923,20 @@ async def test_an_sca_exception_past_its_last_day_does_not_release(world, db_fac
     record_exception(world, fid, expired)
     sca = (await checks(db_factory, world.project.id, commit_sha=SHA)).check("sca")
     assert (sca.state, sca.excepted_count) == ("violation", 0)
+
+
+async def test_a_finding_in_two_targets_counts_once_at_its_most_severe(world, db_factory) -> None:
+    """A package finding has no path, so two images of one commit share it:
+    counted once, at the worst severity either run recorded."""
+    upload(world, _grype(), check_type="container", scan_target="images/a", hours=0)
+    upload(
+        world,
+        _grype(_lower_criticals),
+        check_type="container",
+        scan_target="images/b",
+        hours=1,
+    )
+    container = (await checks(db_factory, world.project.id, commit_sha=SHA)).check("container")
+    assert len(container.run_ids) == 2
+    assert (container.counts.total, container.counts.critical) == (110, 4)
+    assert container.state == "violation"
