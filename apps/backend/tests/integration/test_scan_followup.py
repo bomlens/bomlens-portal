@@ -18,7 +18,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import ANY, MagicMock
 
 import pytest
 from sqlalchemy import select, update
@@ -242,27 +242,56 @@ async def test_it_waits_while_the_ref_is_busy_then_scans_the_newest_commit(
     assert len(await _scans(db_session, project_id)) == 2
 
 
-async def test_a_scan_of_the_ref_started_since_supersedes_it(
-    db_session: AsyncSession, dispatched: list[dict[str, Any]]
+@pytest.mark.parametrize(
+    ("requested_sha", "status", "dropped"),
+    [
+        (None, "succeeded", True),
+        (SHA_B, "succeeded", True),
+        (None, "failed", False),
+        (SHA_B, "failed", False),
+        (SHA_C, "succeeded", False),
+        (SHA_A, "succeeded", False),
+    ],
+    ids=["unpinned-ok", "same-commit-ok", "unpinned-failed", "same-commit-failed",
+         "other-pin", "older-pin"],
+)  # fmt: skip
+async def test_only_a_later_scan_that_covers_the_commit_drops_it(
+    db_session: AsyncSession,
+    dispatched: list[dict[str, Any]],
+    requested_sha: str | None,
+    status: str,
+    dropped: bool,
 ) -> None:
+    """A scan of the ref started after the follow-up was queued drops it only
+    when it succeeded and scanned the commit: pinned to it, or unpinned (the
+    ref's head after the push). A failed scan, or one pinned to another
+    commit, leaves it, and the follow-up then scans the commit."""
     project_id, active_id = await _project_with_active_scan(db_session, active_sha=SHA_A)
     _queue(project_id, _metadata(SHA_B))
     await _finish(db_session, active_id)
-    # Someone scanned the ref after the follow-up was queued.
-    newer = Scan(
-        project_id=project_id,
-        kind="source",
-        status="succeeded",
-        progress_percent=100,
-        scan_metadata={"ref": "refs/heads/main"},
-        ref="main",
+    db_session.add(
+        Scan(
+            project_id=project_id,
+            kind="source",
+            status=status,
+            progress_percent=100,
+            scan_metadata={"ref": "refs/heads/main"},
+            ref="main",
+            requested_sha=requested_sha,
+        )
     )
-    db_session.add(newer)
     await db_session.commit()
 
-    assert _process(project_id) == {"outcome": "superseded"}
+    if dropped:
+        assert _process(project_id) == {"outcome": "superseded"}
+        assert await _rows(db_session, project_id) == []
+        assert len(await _scans(db_session, project_id)) == 2
+        return
+    assert _process(project_id) == {"outcome": "enqueued", "scan_id": ANY}
     assert await _rows(db_session, project_id) == []
-    assert len(await _scans(db_session, project_id)) == 2
+    scans = await _scans(db_session, project_id)
+    assert len(scans) == 3
+    assert scans[-1].requested_sha == SHA_B
 
 
 async def test_an_active_scan_of_the_same_commit_covers_it(db_session: AsyncSession) -> None:
