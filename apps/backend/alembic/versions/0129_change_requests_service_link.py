@@ -1,7 +1,7 @@
 """change requests: a ``service_link`` target kind (stage 4, D3-9)
 
 Revision ID: 0129
-Revises: 0127
+Revises: 0128
 Create Date: 2026-12-19
 
 Phase: DevSecOps stage 4, unit D3-9 (PR #858 review)
@@ -23,8 +23,7 @@ Notes:
   - The CHECK is added NOT VALID and validated afterwards, so the
     ``ACCESS EXCLUSIVE`` lock of the swap is short; ``lock_timeout`` is 10
     seconds, as in 0122, 0124 and 0125.
-  - Revises 0127 (4-06). 0128 (3-09) revises 0125; whichever of the two
-    merges later rebases its ``down_revision`` onto the head it finds.
+  - Revises 0128 (3-09), which revises 0127 (4-06); both merged first.
 """
 
 from collections.abc import Sequence
@@ -32,7 +31,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "0129"
-down_revision: str | None = "0127"
+down_revision: str | None = "0128"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
