@@ -564,10 +564,11 @@ What happens after the first start with the workflow on:
   very many findings holds the judgment lock of that check while it runs, so
   uploads of the same check wait until it ends.
 - **Risk model v2.** With `RISK_V2_ENABLED` on, a secret stored before the
-  workflow existed counts toward the `secret` axis of
+  workflow existed, or while it was off, counts toward the `secret` axis of
   [`risk_v2`](../user-guide/projects.md#risk-model-v2) only once it has a
-  first status. Until the first calculation finishes, that axis can read
-  lower than it is.
+  first status. While such a secret waits and no open secret is counted, the
+  axis is `null` with the reason `not_judged`. With open secrets counted, it
+  can read lower than it is.
 
 To finish the first calculation at once instead of over several passes, run
 it in a maintenance window:

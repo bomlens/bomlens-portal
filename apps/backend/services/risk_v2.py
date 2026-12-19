@@ -96,7 +96,11 @@ async def _open_counts(
     return counts
 
 
-async def _judged(session: AsyncSession, project_id: uuid.UUID) -> set[str]:
+async def _judged(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    counts: Mapping[str, Mapping[str, int]],
+) -> set[str]:
     """The gates whose finding rows carry a status, so an empty open set means
     none is open. Nothing is judged while the workflow is off.
 
@@ -105,7 +109,11 @@ async def _judged(session: AsyncSession, project_id: uuid.UUID) -> set[str]:
     else. Every other gate needs the first state calculation of the pair and
     something a baseline run saw: the calculation flag is also set by a pull
     request upload, whose rows get no status. Secrets are judged on every
-    completed run (R4), so they need neither.
+    completed run (R4), so they need neither. A secret stored while the
+    workflow was off (or before it existed) has no status until a later run
+    shows it or the first calculation reaches it, so with no open secret
+    counted the secret gate is not judged while such a row exists. A counted
+    open secret keeps its score: unjudged rows could only raise it.
     """
     if not security_finding_states_enabled():
         return set()
@@ -133,7 +141,17 @@ async def _judged(session: AsyncSession, project_id: uuid.UUID) -> set[str]:
             )
         ).scalars()
     )
-    gates = {*flagged, "secret_detection"}
+    gates = set(flagged)
+    if counts.get("secret_detection") or not await session.scalar(
+        select(
+            exists().where(
+                F.project_id == project_id,
+                F.check_type == "secret_detection",
+                F.status.is_(None),
+            )
+        )
+    ):
+        gates.add("secret_detection")
     for gate in BASELINE_SOURCE_CHECK_TYPES:
         source, judged_run = (
             await session.execute(
@@ -192,13 +210,17 @@ async def _license_axis(
         schedule=schedule_window(schedule),
         maturity_max_age=timedelta(days=devsecops_maturity_max_age_days()),
     )
-    score = (
-        risk_score.license_score(license_distribution)
-        if license_distribution is not None
-        and coverage.state not in risk_score.UNKNOWN_STATES
-        else None
+    if coverage.state in risk_score.UNKNOWN_STATES:
+        return _axis(risk_score.LICENSE_AXIS, coverage.state, None)
+    if license_distribution is None:
+        # A scan succeeded, but the caller has no licences to show for it:
+        # there was never a result to score, which is not "not judged".
+        return _axis(risk_score.LICENSE_AXIS, risk_score.RISK_REASON_NEVER, None)
+    return _axis(
+        risk_score.LICENSE_AXIS,
+        coverage.state,
+        risk_score.license_score(license_distribution),
     )
-    return _axis(risk_score.LICENSE_AXIS, coverage.state, score)
 
 
 async def project_risk_v2(
@@ -213,7 +235,7 @@ async def project_risk_v2(
     moment = now or datetime.now(tz=UTC)
     coverage = (await coverage_for_projects(session, [project_id], now=moment))[project_id]
     counts = await _open_counts(session, project_id)
-    judged = await _judged(session, project_id)
+    judged = await _judged(session, project_id, counts)
 
     axes: list[RiskAxis] = []
     for check_type, axis in risk_score.AXIS_BY_CHECK_TYPE.items():

@@ -25,6 +25,7 @@ from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from models import (
+    Project,
     ProjectSecurityCheckSetting,
     SecurityCheckJudgmentState,
     SecurityCheckRun,
@@ -377,6 +378,72 @@ async def test_the_open_count_reads_each_pairs_source_once(session: AsyncSession
     assert "SubPlan" not in "\n".join(plan), "\n".join(plan)
 
 
+async def test_a_secret_stored_without_a_status_is_not_judged(session: AsyncSession) -> None:
+    """Uploads stored while the findings workflow was off carry no status."""
+    project_id = await _project(session)
+    await _run(session, project_id, "secret_detection")
+    await _finding(session, project_id, "secret_detection", "high", status=None)
+
+    result = await project_risk_v2(session, project_id, license_distribution=None)
+    secret = next(a for a in result.axes if a.axis == "secret")
+
+    assert (secret.state, secret.score, secret.reason) == ("covered", None, "not_judged")
+
+
+async def test_a_counted_open_secret_is_not_hidden_by_an_unjudged_one(
+    session: AsyncSession,
+) -> None:
+    """The open one already puts the axis at the floor or above: unknown rows
+    can only raise it, so the score stays instead of turning unknown."""
+    project_id = await _project(session)
+    await _run(session, project_id, "secret_detection")
+    await _finding(session, project_id, "secret_detection", "critical")
+    await _finding(session, project_id, "secret_detection", "low", status=None)
+
+    state, score = (await _axes(session, project_id))["secret"]
+
+    assert state == "covered"
+    assert score is not None and score >= risk_score.SECRET_FLOOR
+
+
+async def test_an_unjudged_row_of_another_gate_or_project_leaves_the_secret_axis(
+    session: AsyncSession,
+) -> None:
+    project_id = await _project(session)
+    other = await _project(session)
+    await _run(session, project_id, "secret_detection")
+    await _finding(session, project_id, "sast", "high", status=None)
+    await _finding(session, other, "secret_detection", "high", status=None)
+
+    assert (await _axes(session, project_id))["secret"] == ("covered", 0.0)
+
+
+@pytest.mark.parametrize("hours_ago", [1, 24 * 400], ids=["covered", "stale"])
+async def test_a_licence_axis_without_a_distribution_reads_never(
+    session: AsyncSession, hours_ago: int
+) -> None:
+    project_id = await _project(session)
+    project = await session.get(Project, project_id)
+    assert project is not None
+    scan = await make_scan(session, project=project, status="succeeded")
+    scan.completed_at = NOW - timedelta(hours=hours_ago)
+    await session.commit()
+
+    with_licences = await project_risk_v2(
+        session, project_id, license_distribution={"allowed": 1}
+    )
+    without = await project_risk_v2(session, project_id, license_distribution=None)
+
+    assert with_licences.axes[-1].state in ("covered", "stale")
+    licence = without.axes[-1]
+    assert (licence.axis, licence.state, licence.score, licence.reason) == (
+        "license",
+        "never",
+        None,
+        "never",
+    )
+
+
 # ---------------------------------------------------------------------------
 # Which findings are open
 # ---------------------------------------------------------------------------
@@ -560,10 +627,18 @@ async def test_a_pinned_snapshot_has_no_v2(
     assert "risk_v2" not in response.json()
 
 
-async def test_another_teams_project_still_answers_403(
-    client: httpx.AsyncClient, session: AsyncSession
+async def test_another_teams_project_is_refused_before_anything_is_computed(
+    client: httpx.AsyncClient, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    project, _, _ = await _scanned_member(client, session)
+    project, member, _ = await _scanned_member(client, session)
+    computed: list[uuid.UUID] = []
+
+    async def spy(db: AsyncSession, project_id: uuid.UUID, **kwargs: Any) -> Any:
+        computed.append(project_id)
+        return await project_risk_v2(db, project_id, **kwargs)
+
+    monkeypatch.setattr("api.v1.projects.project_risk_v2", spy)
+    monkeypatch.setattr("services.project_governance_service.project_risk_v2", spy)
     outsider = await _user_with_password(session)
     token = await _login(client, outsider.email)
 
@@ -573,7 +648,13 @@ async def test_another_teams_project_still_answers_403(
             headers={"Authorization": f"Bearer {token}"},
         )
         assert response.status_code == 403, path
-        assert "risk_v2" not in response.text
+        assert computed == [], path
+
+    # The spy does see the call of a member, so an empty list means something.
+    for path in ("overview", "governance"):
+        response = await client.get(f"/v1/projects/{project.id}/{path}", headers=member)
+        assert response.status_code == 200, path
+    assert computed == [project.id, project.id]
 
 
 async def test_releases_comparison_and_reports_say_v1(
@@ -596,7 +677,7 @@ async def test_releases_comparison_and_reports_say_v1(
         for row in load_workbook(BytesIO(xlsx.content))["Overview"].iter_rows()
     ]
     assert rows[3][0] == "Risk score"
-    assert rows[6] == ("Risk model", "v1")
+    assert rows[-1] == ("Risk model", "v1")
 
 
 def test_the_pdf_document_names_the_model() -> None:
