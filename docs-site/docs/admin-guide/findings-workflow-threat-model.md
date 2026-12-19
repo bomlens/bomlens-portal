@@ -317,6 +317,57 @@ Accepted:
   portal's scans gave.
 - Waiting requests the move closes as duplicates notify nobody.
 
+## Services, priority and risk model v2 {#prioritisation}
+
+These features read the findings to say what to fix first
+([What to fix first](../user-guide/prioritisation.md)). No build gate reads a
+priority, a service or a v2 score, so nothing below turns a failing build into
+a passing one. What it can change is where people look first.
+
+| Actor | What it can change | What limits it |
+|---|---|---|
+| Team Admin of the owner group, or a super admin | Creates and renames services, declares exposure, environment and data classification, links and unlinks projects, moves a service to another group | Signed-in session only (API keys get 401); an audit entry and the service history, with lowering changes marked |
+| Team Admin | Declares a check not applicable, which removes its v2 axis | A reason and an audit entry; a second person where the organization's [change approval](../reference/change-requests-api.md) asks for one |
+| Developer or above | Closes a finding, which takes it out of the v2 score and the open lists | The limits of the [status workflow](#human-close) |
+| A CI job holding an upload key | The findings it reports, with their rule, severity and location | See below |
+| The portal | Stored priority columns | Only the priority computation writes them; no person or upload sets a tier |
+
+### A lowered declaration hides urgency {#lowered-declaration}
+
+Declaring a service `internal` or `non_production` can lower the tier its
+findings have on that service's page and in `service_priorities`. One Team
+Admin can do this alone. The stored tier of a finding and the order of the
+findings list do not change.
+
+Defenses: only the owner group's Team Admin, the history marks the change as
+`lowered`, and the audit entry keeps the previous value.
+
+Accepted: no second person approves it in this release.
+
+### What a reported value cannot do {#reported-values}
+
+- An upload has no way to declare a service's exposure or environment. Those
+  come only from what a person set on the service.
+- An upload cannot mark a finding unreachable. Reachability comes from the
+  portal's own analysis, and KEV and EPSS from the portal's catalogs.
+- An unknown input never lowers a tier or counts as zero risk.
+
+What it can do: the severity and the rule of an uploaded finding come from the
+SARIF file, and the vulnerability it names decides which KEV and EPSS records
+apply. A job can therefore report a lower severity, or name no vulnerability
+the catalogs know, and get a lower tier and score. It can also name a
+known-exploited vulnerability and raise them.
+
+Accepted: the portal trusts the content of a SARIF file, as for
+[locations](#uploader-controls-location). Keep baseline keys on jobs you
+control.
+
+### Who sees the results {#prioritisation-visibility}
+
+A service shows only the linked projects the reader can see, filtered again on
+every read, and a finding's tier per service is computed only for services the
+reader can see ([Services API](../reference/services-api.md#visibility)).
+
 ## See also
 
 - [DevSecOps findings](../user-guide/devsecops-findings.md)

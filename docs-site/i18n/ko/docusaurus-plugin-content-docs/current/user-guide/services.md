@@ -45,5 +45,6 @@ description: 운영하는 프로젝트를 서비스로 묶고, 보안 점검 상
 
 ## 함께 보기
 
+- [무엇부터 고칠지 정하기](./prioritisation.md)
 - [Services API](../reference/services-api.md)
 - [결과 관리](./devsecops-findings.md)

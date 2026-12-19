@@ -228,7 +228,7 @@ Screenshots taken before  W1 show a single gauge labelled "Risk". The two-axis c
 
 ### Risk model v2 {#risk-model-v2}
 
-With `RISK_V2_ENABLED` on, `GET /v1/projects/{id}/overview` and `GET /v1/projects/{id}/governance` also return `risk_v2`, the risk of the project as it is now, one axis per check. It is off by default. The fields above keep their v1 meaning.
+With `RISK_V2_ENABLED` on, `GET /v1/projects/{id}/overview` and `GET /v1/projects/{id}/governance` also return `risk_v2`, the risk of the project as it is now, one axis per check. It is off by default. The fields above keep their v1 meaning. See also [What to fix first](./prioritisation.md).
 
 While it is on, the **Overview** tab shows both models:
 

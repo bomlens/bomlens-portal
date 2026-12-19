@@ -364,7 +364,8 @@ conditions, and a change of priority does not change a gate result.
 The priority answers "what should be fixed first". Each finding gets one of
 four tiers, `urgent`, `high`, `medium` and `low`, and a list of reason codes
 that say which inputs moved it. The model is versioned; this page describes
-model `p1`.
+model `p1`. How priority relates to services and risk model v2 is in
+[What to fix first](./prioritisation.md).
 
 ### Priority on the screens {#priority-screens}
 
