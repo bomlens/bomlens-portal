@@ -2,6 +2,7 @@
 // Copyright 2026 BomLens Portal contributors
 import { useQuery } from "@tanstack/react-query";
 
+import type { RiskV2 } from "@/features/risk/riskVocabulary";
 import { api } from "@/lib/api";
 
 /**
@@ -58,6 +59,8 @@ export interface ProjectGovernance {
   project_id: string;
   scanned: boolean;
   risk_score: number;
+  /** Absent while `RISK_V2_ENABLED` is off; `risk_score` stays the v1 score. */
+  risk_v2?: RiskV2;
   gate: GovernanceGate;
   kev_sla: { overdue: number; due_soon: number };
   pending_approvals: number;

@@ -10,6 +10,9 @@ import {
   SummaryMetricRow,
   type MetricDelta,
 } from "@/components/primer/SummaryMetricRow";
+import { RiskByCheck } from "@/features/projects/components/RiskByCheck";
+import { RiskVersionsRow } from "@/features/projects/components/RiskVersionsRow";
+import { useRiskV2Enabled } from "@/features/risk/useRiskV2Enabled";
 import { useProjectGovernance } from "@/features/projects/api/governance";
 import { formatNumber, formatSignedDelta, resolveLocale } from "@/lib/format";
 
@@ -42,6 +45,7 @@ export function GovernanceSummary({ projectId }: GovernanceSummaryProps) {
   const { t, i18n } = useTranslation("project_detail");
   const locale = resolveLocale(i18n);
   const query = useProjectGovernance(projectId);
+  const riskV2Enabled = useRiskV2Enabled();
   const attentionTitle = t("governance.attention_title");
   const riskTitle = t("governance.risk_title");
   const attentionSource = t("governance.box_source_attention");
@@ -85,6 +89,7 @@ export function GovernanceSummary({ projectId }: GovernanceSummaryProps) {
   }
 
   const band = query.data;
+  const riskV2 = riskV2Enabled ? band.risk_v2 : undefined;
   const kevTotal = band.kev_sla.overdue + band.kev_sla.due_soon;
   const latest = band.trend.at(-1)?.critical ?? 0;
   const first = band.trend.at(0)?.critical ?? 0;
@@ -138,17 +143,33 @@ export function GovernanceSummary({ projectId }: GovernanceSummaryProps) {
         limit={band.scanned ? t("governance.box_limit_risk") : undefined}
         data-testid="governance-risk-box"
       >
-        <SummaryMetricRow
-          label={t("governance.risk")}
-          value={
-            band.scanned
-              ? formatNumber(Math.round(band.risk_score), locale)
-              : t("governance.never_scanned")
-          }
-          source={t("governance.risk_source")}
-          to={band.scanned ? vulnerabilitiesTab : undefined}
-          data-testid="governance-risk"
-        />
+        {riskV2 ? (
+          <RiskVersionsRow
+            v1={
+              band.scanned
+                ? formatNumber(Math.round(band.risk_score), locale)
+                : t("governance.never_scanned")
+            }
+            v2={
+              riskV2.overall === null
+                ? t("risk_v2.unknown")
+                : formatNumber(Math.round(riskV2.overall), locale)
+            }
+            to={band.scanned ? vulnerabilitiesTab : undefined}
+          />
+        ) : (
+          <SummaryMetricRow
+            label={t("governance.risk")}
+            value={
+              band.scanned
+                ? formatNumber(Math.round(band.risk_score), locale)
+                : t("governance.never_scanned")
+            }
+            source={t("governance.risk_source")}
+            to={band.scanned ? vulnerabilitiesTab : undefined}
+            data-testid="governance-risk"
+          />
+        )}
         {/* An unscanned project has no critical count to trend; a 0 here
             would read as a clean one. */}
         {band.scanned ? (
@@ -167,6 +188,8 @@ export function GovernanceSummary({ projectId }: GovernanceSummaryProps) {
         />
         ) : null}
       </SummaryBox>
+
+      {riskV2 ? <RiskByCheck risk={riskV2} /> : null}
     </>
   );
 }

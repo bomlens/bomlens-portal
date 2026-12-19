@@ -47,6 +47,15 @@ sidebar_position: 0
 
 상자들은 엔드포인트 네 개(`/v1/dashboard/action-queue`, `/v1/dashboard/trends`, `/v1/dashboard/portfolio`, `/v1/dashboard/summary`)와 프로젝트·스캔 목록을 읽습니다. 모두 서버에서 소속 팀이 닿는 프로젝트로 범위가 제한됩니다. `/v1/dashboard/action-queue`는 항목마다 정확한 수(`gate_blocked_count`, `stale_project_count`, `kev_sla.project_count`)와 최대 열 개짜리 미리 보기 목록을 함께 돌려주며, 행에는 목록 길이가 아니라 이 수가 나옵니다. 첫 응답을 기다리는 동안에는 스켈레톤을 표시하고, 이후 새로 고침은 캐시된 응답을 쓰면서 백그라운드에서 다시 불러옵니다.
 
+## 서비스별 리스크 {#services-by-risk}
+
+`SERVICES_ENABLED`와 [`RISK_V2_ENABLED`](./projects.md#risk-model-v2)를 모두 켜면 포트폴리오 아래에 **서비스** 상자가 나옵니다. 볼 수 있는 [서비스](./services.md)를 이름 순으로 보여 주며, 각 서비스는 상세 화면으로 연결됩니다.
+
+- **리스크 점수 (v2)**는 서비스에 연결된 프로젝트의 v2 종합 점수 가운데 가장 높은 값입니다. **모름**은 점수를 아는 프로젝트가 없다는 뜻이며 안전하다는 뜻이 아닙니다.
+- **적용 범위**는 점수가 위험을 낮게 보일 수 있는 경우를 알려 줍니다. 모르는 검사가 있거나, 프로젝트를 읽지 못했거나 v2 점수가 없거나, 상자가 읽는 수보다 연결 프로젝트가 많은 경우입니다.
+
+상자는 앞의 서비스 8개를 보여 주며, 서비스마다 연결 프로젝트를 10개까지 읽습니다. 나머지는 **전체 서비스**에서 봅니다.
+
 ## 전역 검색 (⌘K)
 
 **⌘K**(macOS) / **Ctrl+K**(Windows·Linux)를 누르거나 헤더의 검색 상자를 클릭하면 앱 어디서든 커맨드 팔레트가 열립니다. 접근 가능한 모든 프로젝트를 가로질러 검색하며 — 서버에서 소속 팀으로 스코프가 제한되어 다른 팀의 데이터는 결과에 포함되지 않습니다 — 네 그룹으로 나뉩니다:
@@ -76,6 +85,8 @@ Components·CVEs 그룹은 입력하는 대로(세 글자부터, 디바운스) �
 2. **취약점 심각도** 상자에 막대와 Critical·High·Medium·Low 범례가 표시됩니다(0도 정상). 건수가 있는 범례를 누르면 그 심각도로 거른 프로젝트 목록이 열리고, 0인 범례는 흐리게 표시되며 아무것도 열지 않습니다.
 <!-- docs-uat: id=dashboard-recent-scans kind=ui harness=dashboardRecentScans tier=nightly -->
 3. 최근 스캔 목록에 최소 한 줄이 나오거나 비어 있을 때는 "No scans have run yet." 빈 상태 메시지가 표시됩니다.
+<!-- docs-uat: id=dashboard-services-hidden-when-off kind=ui harness=dashboardServicesHiddenWhenOff tier=nightly -->
+4. `RISK_V2_ENABLED`가 꺼져 있으면(기본값) **서비스** 상자가 없습니다.
 
 ## 함께 보기
 

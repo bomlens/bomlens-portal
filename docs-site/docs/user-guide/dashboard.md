@@ -47,6 +47,15 @@ The first three boxes are the ones a single-run scan report cannot produce: each
 
 The boxes read four endpoints (`/v1/dashboard/action-queue`, `/v1/dashboard/trends`, `/v1/dashboard/portfolio` and `/v1/dashboard/summary`), plus the project and scan lists, each scoped server-side to the projects your team memberships reach. `/v1/dashboard/action-queue` returns each bucket's exact count (`gate_blocked_count`, `stale_project_count`, `kev_sla.project_count`) next to a preview list of at most ten projects; the rows show the count, not the length of the list. The page renders skeletons while the first responses are in flight. Subsequent reloads use the cached response and refetch in the background.
 
+## Services by risk {#services-by-risk}
+
+While both `SERVICES_ENABLED` and [`RISK_V2_ENABLED`](./projects.md#risk-model-v2) are on, a **Services** box follows the portfolio. It lists the [services](./services.md) you can see, by name, each linked to its page:
+
+- **Risk score (v2)** is the highest v2 overall score among the service's linked projects. **Unknown** means no linked project has a known score, not that the service is safe.
+- **Coverage** says when the score may understate the risk: some checks are unknown, a project could not be read or has no v2 score, or the service links more projects than the box reads.
+
+The box shows the first 8 services and reads up to 10 linked projects of each. Open **All services** for the rest.
+
 ## Global search (⌘K)
 
 Press **⌘K** (macOS) / **Ctrl+K** (Windows / Linux), or click the search box in the header, to open the command palette from anywhere in the app. It searches across every project you can access — scoped server-side to your teams, so results never include another team's data — in four groups:
@@ -76,6 +85,8 @@ After signing in for the first time:
 2. The **Vulnerability severity** box shows a bar and a legend entry for Critical, High, Medium and Low (zero is fine). An entry with a count opens the project list filtered to that severity; an entry with zero is dimmed and opens nothing.
 <!-- docs-uat: id=dashboard-recent-scans kind=ui harness=dashboardRecentScans tier=nightly -->
 3. The recent-scans list either lists at least one row or shows the empty-state message ("No scans have run yet.").
+<!-- docs-uat: id=dashboard-services-hidden-when-off kind=ui harness=dashboardServicesHiddenWhenOff tier=nightly -->
+4. With `RISK_V2_ENABLED` off (the default), there is no **Services** box.
 
 ## See also
 

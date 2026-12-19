@@ -30,6 +30,7 @@ from core.config import (
     group_cascade_enabled,
     intake_requests_enabled,
     priority_storage_enabled,
+    risk_v2_enabled,
     security_finding_states_enabled,
     services_enabled,
 )
@@ -89,6 +90,9 @@ async def get_about(
             # Whether a Team Admin of a parent group also manages the groups
             # below it; the services screen offers its write controls by it.
             "group_cascade": group_cascade_enabled(),
+            # The overview shows v1 beside `risk_v2`, and the dashboard lists
+            # services by it, only while the responses carry it.
+            "risk_v2": risk_v2_enabled(),
         },
     )
 

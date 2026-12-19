@@ -85,8 +85,17 @@ export const SERVICES_PAGE_SIZE = 50;
 const HISTORY_PAGE_SIZE = 50;
 const KEY = ["services"] as const;
 
-export function useServices(page: number) {
+/** How a panel that reads many services at once asks for them. */
+export interface PanelQueryOptions {
+  staleTime?: number;
+  refetchInterval?: false;
+  refetchOnWindowFocus?: false;
+  retry?: false;
+}
+
+export function useServices(page: number, options?: PanelQueryOptions) {
   return useQuery({
+    ...options,
     queryKey: [...KEY, "list", page],
     queryFn: async () =>
       (
@@ -103,6 +112,18 @@ export function useService(serviceId: string) {
     queryFn: async () =>
       (await api.get<ServiceDetail>(`/v1/services/${serviceId}`)).data,
     retry: false,
+  });
+}
+
+/** The details of several services, each under the same key as `useService`. */
+export function useServiceDetails(ids: readonly string[], options?: PanelQueryOptions) {
+  return useQueries({
+    queries: ids.map((id) => ({
+      ...options,
+      queryKey: [...KEY, "detail", id],
+      queryFn: async () => (await api.get<ServiceDetail>(`/v1/services/${id}`)).data,
+      retry: false,
+    })),
   });
 }
 

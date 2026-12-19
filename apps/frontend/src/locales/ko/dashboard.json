@@ -130,5 +130,29 @@
     "active_team_unresolved": "이 단계를 계속하려면 활성 팀을 먼저 확인해야 합니다. 상단 바의 팀 전환 메뉴에서 소속된 팀을 선택하세요.",
     "show_steps": "단계 보기",
     "hide_steps": "단계 숨기기"
+  },
+  "services_risk": {
+    "title": "서비스",
+    "view_all": "전체 서비스",
+    "source": "출처: 서비스에 연결된 프로젝트의 v2 리스크 점수 중 가장 높은 값.",
+    "limit": "이름 순으로 앞의 서비스 {{services}}개와 서비스마다 연결 프로젝트 {{projects}}개까지 보여 줍니다.",
+    "column": {
+      "service": "서비스",
+      "risk": "리스크 점수 (v2)",
+      "projects": "프로젝트",
+      "note": "적용 범위"
+    },
+    "unknown": "모름",
+    "empty": "아직 서비스가 없습니다.",
+    "load_failed": "서비스를 불러오지 못했습니다. 목록이 없다고 해서 위험이 없는 것은 아닙니다.",
+    "retry": "다시 시도",
+    "note": {
+      "complete": "모든 검사 확인됨",
+      "unknown": "일부 검사 모름",
+      "capped": "일부 프로젝트만 확인함",
+      "failed": "일부 프로젝트를 읽지 못함",
+      "none": "연결된 프로젝트 없음",
+      "unavailable": "일부 프로젝트에 v2 점수 없음"
+    }
   }
 }

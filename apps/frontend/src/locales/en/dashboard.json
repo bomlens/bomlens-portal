@@ -130,5 +130,29 @@
     "active_team_unresolved": "Your active team needs attention before these steps can continue. Use the team switcher in the top bar to pick one you belong to.",
     "show_steps": "Show the steps",
     "hide_steps": "Hide the steps"
+  },
+  "services_risk": {
+    "title": "Services",
+    "view_all": "All services",
+    "source": "Source: the v2 risk score of each service's linked projects, the highest one.",
+    "limit": "Shows the first {{services}} services by name and up to {{projects}} linked projects of each.",
+    "column": {
+      "service": "Service",
+      "risk": "Risk score (v2)",
+      "projects": "Projects",
+      "note": "Coverage"
+    },
+    "unknown": "Unknown",
+    "empty": "No services yet.",
+    "load_failed": "Could not load the services. Do not read their absence as no risk.",
+    "retry": "Retry",
+    "note": {
+      "complete": "All checks known",
+      "unknown": "Some checks unknown",
+      "capped": "Not all projects read",
+      "failed": "Some projects could not be read",
+      "none": "No linked projects",
+      "unavailable": "Risk v2 not available for some projects"
+    }
   }
 }
