@@ -2,8 +2,9 @@
 // Copyright 2026 BomLens Portal contributors
 /**
  * `risk_v2` on the Overview tab (stage 3, unit 3-12): one row per check with
- * its 0 to 100 score, or the reason there is none. The highest axis is the v2
- * overall score, which the Risk box above shows once; it is not repeated here.
+ * its 0 to 100 score, or the reason there is none. The v2 overall score is the
+ * highest axis, so the number in the Risk box above appears again in that
+ * axis's row, in normal text; no separate overall row is drawn.
  */
 import { QuestionIcon } from "@primer/octicons-react";
 import { useTranslation } from "react-i18next";
@@ -33,25 +34,25 @@ export function RiskByCheck({ risk }: { risk: RiskV2 }) {
           data-reason={row.reason ?? undefined}
         >
           <span className="min-w-0 flex-1">{t(`risk_v2.axis.${row.axis}`)}</span>
-          {row.score === null ? (
-            <span className="inline-flex items-center gap-1 text-muted-foreground">
-              <QuestionIcon size={12} aria-hidden />
-              <span data-testid="risk-axis-reason">
-                {t(`risk_v2.reason.${row.reason ?? "never"}`)}
+          <span className="inline-flex items-center gap-2">
+            {row.state === "stale" ? (
+              <span className="text-xs text-muted-foreground" data-testid="risk-axis-stale">
+                {t("risk_v2.stale")}
               </span>
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-2">
-              {row.state === "stale" ? (
-                <span className="text-xs text-muted-foreground" data-testid="risk-axis-stale">
-                  {t("risk_v2.stale")}
+            ) : null}
+            {row.score === null ? (
+              <span className="inline-flex items-center gap-1 text-muted-foreground">
+                <QuestionIcon size={12} aria-hidden />
+                <span data-testid="risk-axis-reason">
+                  {t(`risk_v2.reason.${row.reason ?? "never"}`)}
                 </span>
-              ) : null}
+              </span>
+            ) : (
               <span className="font-semibold tabular-nums" data-testid="risk-axis-score">
                 {formatNumber(Math.round(row.score), locale)}
               </span>
-            </span>
-          )}
+            )}
+          </span>
         </li>
       ))}
     </SummaryBox>

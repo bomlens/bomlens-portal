@@ -302,6 +302,23 @@ describe("risk v2 on the Overview tab", () => {
     expect(rows[2]).toHaveTextContent("Unknown: never ran successfully");
   });
 
+  it("keeps the out-of-date marker on a stale axis that has no score", async () => {
+    serve(
+      { risk_v2: true },
+      band({
+        risk_v2: {
+          ...RISK_V2,
+          axes: [{ axis: "code", state: "stale", score: null, reason: "not_judged" }],
+        },
+      }),
+    );
+    renderWith(<GovernanceSummary projectId="p-1" />);
+
+    const row = await screen.findByTestId("risk-axis");
+    expect(row).toHaveTextContent("Out of date");
+    expect(row).toHaveTextContent("Unknown: findings not judged yet");
+  });
+
   it("says Unknown, not 0, for an unknown overall score of an unscanned project", async () => {
     serve(
       { risk_v2: true },
