@@ -133,7 +133,9 @@ ENV PYTHONUNBUFFERED=1 \
 # 1:4.13.1+dfsg1-0+deb12u1 (bookworm-security), flagged for CVE-2026-150246.
 # 2026-12-18: php8.2-* 8.2.36-1~deb12u1 -> 8.2.37-1~deb12u1 (bookworm-security),
 # flagged for CVE-2024-8928.
-ARG APT_SECURITY_REFRESH=2026-12-18
+# 2026-12-20: libexpat1 2.5.0-1+deb12u5 -> +deb12u6, flagged for
+# CVE-2026-113351.
+ARG APT_SECURITY_REFRESH=2026-12-20
 RUN echo "apt security refresh: ${APT_SECURITY_REFRESH}" \
     && apt-get update \
     && apt-get upgrade -y \
