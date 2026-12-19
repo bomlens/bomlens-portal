@@ -63,6 +63,8 @@ def upgrade() -> None:
             sa.Column("change_request_id", postgresql.UUID(as_uuid=True), nullable=True),
         )
         name = f"fk_{table}_change_request_id"
+        # Built from the frozen _TABLES constant above, with no outside input.
+        # nosemgrep: sqlalchemy-execute-raw-query
         op.execute(
             f"ALTER TABLE {table} ADD CONSTRAINT {name} FOREIGN KEY (change_request_id) "
             "REFERENCES change_requests (id) ON DELETE SET NULL NOT VALID"
