@@ -304,7 +304,7 @@ _SOURCE_TEXT_CONTENT = (
     "# Copyright (c) 2026 TrustedOSS e2e fixture\n"
     "# Permission is hereby granted, free of charge, to any person ...\n"
     "\n"
-    "def main() -> None:\n"
+    'def main() -> None:\n'
     '    print("hello from the preserved-source e2e fixture")\n'
     "\n"
     'if __name__ == "__main__":\n'
@@ -354,7 +354,8 @@ _NOTIFICATION_TEXTS: dict[str, tuple[str, str, dict[str, str | int]]] = {
     ),
     "license_violation": (
         "Forbidden license found",
-        "AGPL-3.0-only was found in example-lib@1.0.0. " "Review it before the next release.",
+        "AGPL-3.0-only was found in example-lib@1.0.0. "
+        "Review it before the next release.",
         {"component": "example-lib@1.0.0", "license_id": "AGPL-3.0-only"},
     ),
 }
@@ -940,7 +941,7 @@ _G7_SEED_PLAN: dict[str, tuple[str, str, list[str] | None, list[str]]] = {
         ["bert-base-uncased"],
     ),
     # models cluster — every model covered, real evidence (Apache-2.0)
-    "g7-model-license": ("pass", "1/1 model component", ["Apache-2.0"], []),
+    "g7-model-license": ("pass", "1/1 model component",["Apache-2.0"], []),
 }
 
 
@@ -978,7 +979,9 @@ def _g7_seed_checks() -> list[Check]:
         )
     if len(checks) != len(_G7_SEED_PLAN):
         missing = sorted(set(_G7_SEED_PLAN) - {c.id for c in checks})
-        raise ValueError(f"g7 registry no longer contains seed elements: {missing}")
+        raise ValueError(
+            f"g7 registry no longer contains seed elements: {missing}"
+        )
     return checks
 
 
@@ -1142,7 +1145,9 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
             # exist, so ensure it here too.
             await _ensure_organization(session)
 
-            org = Organization(name=f"E2E Org {suffix}", slug=f"e2e-org-{suffix}", is_personal=True)
+            org = Organization(
+                name=f"E2E Org {suffix}", slug=f"e2e-org-{suffix}", is_personal=True
+            )
             session.add(org)
             await session.commit()
             await session.refresh(org)
@@ -1179,7 +1184,9 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
             # team-scoped flows (project list, scans) keep working. The
             # ``is_superuser`` flag is the source of truth for the admin
             # existence-hide guard, independent of this membership row.
-            membership = Membership(user_id=user.id, team_id=team.id, role="developer")
+            membership = Membership(
+                user_id=user.id, team_id=team.id, role="developer"
+            )
             session.add(membership)
             await session.commit()
 
@@ -1287,7 +1294,9 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
             # an access token.
             refresh_token_summary: dict[str, str] | None = None
             if no_password or with_refresh_token:
-                token_str, jti, expires_at = create_refresh_token(subject=str(user.id))
+                token_str, jti, expires_at = create_refresh_token(
+                    subject=str(user.id)
+                )
                 token_row = RefreshToken(
                     user_id=user.id,
                     jti=jti,
@@ -1335,7 +1344,11 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
                 # a fixed suffix takes the random tail out of it too. Project
                 # names are already distinct per run in that mode, which is
                 # what the tail was there to guarantee.
-                slug = name.lower() if stable_suffix else f"{name.lower()}-{uuid.uuid4().hex[:6]}"
+                slug = (
+                    name.lower()
+                    if stable_suffix
+                    else f"{name.lower()}-{uuid.uuid4().hex[:6]}"
+                )
                 project = Project(
                     team_id=team.id,
                     name=name,
@@ -1518,7 +1531,9 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
                 component_scan_ids: list[uuid.UUID] = [anchor_scan_id]
                 if share_components:
                     component_scan_ids = [
-                        p.latest_scan_id for p in project_rows if p.latest_scan_id is not None
+                        p.latest_scan_id
+                        for p in project_rows
+                        if p.latest_scan_id is not None
                     ]
 
                 # Pre-create one license per category so we can attach a
@@ -1725,7 +1740,9 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
                 anchor_scan_id = first_project.latest_scan_id
                 assert anchor_scan_id is not None  # with_scan was forced True
 
-                mix = _parse_severity_mix(vulnerability_severity_mix, total=vulnerability_count)
+                mix = _parse_severity_mix(
+                    vulnerability_severity_mix, total=vulnerability_count
+                )
                 # Build the seed plan: a flat list of `severity` values, one
                 # per finding, ordered for deterministic output.
                 seed_plan: list[str] = []
@@ -1744,7 +1761,9 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
                 # every later row stays kev=False (server default) so the
                 # e2e has both badge-present and badge-absent rows.
                 seed_today = datetime.now(tz=UTC).date()
-                kev_date_added_value = seed_today + timedelta(days=_KEV_DATE_ADDED_OFFSET_DAYS)
+                kev_date_added_value = seed_today + timedelta(
+                    days=_KEV_DATE_ADDED_OFFSET_DAYS
+                )
 
                 BATCH = 50
                 for idx, sev in enumerate(seed_plan):
@@ -1974,7 +1993,9 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
                 scan1_scs = (
                     (
                         await session.execute(
-                            _select(ScanComponent).where(ScanComponent.scan_id == scan1_id)
+                            _select(ScanComponent).where(
+                                ScanComponent.scan_id == scan1_id
+                            )
                         )
                     )
                     .scalars()
@@ -1999,7 +2020,9 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
                 scan1_lfs = (
                     (
                         await session.execute(
-                            _select(LicenseFinding).where(LicenseFinding.scan_id == scan1_id)
+                            _select(LicenseFinding).where(
+                                LicenseFinding.scan_id == scan1_id
+                            )
                         )
                     )
                     .scalars()
