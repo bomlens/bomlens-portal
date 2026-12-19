@@ -462,6 +462,11 @@ pipeline {
                               found=false
                               # Requests and retry waits together, for all files, stay within this.
                               deadline=$(($(date +%s) + ${TRUSTEDOSS_UPLOAD_TIME_LIMIT:-600}))
+                              # Reported values (contract 1, from 0.31.0): sent only when set, so an
+                              # older server is not asked about fields it does not know.
+                              set --
+                              [ -z "${TRUSTEDOSS_SERVICE:-}" ] || set -- "$@" --form-string "service=$TRUSTEDOSS_SERVICE"
+                              [ -z "${TRUSTEDOSS_ENVIRONMENT:-}" ] || set -- "$@" --form-string "environment=$TRUSTEDOSS_ENVIRONMENT"
                               for check in secret_detection sast sca container iac dast; do
                                 [ -f "$dir/$check.sarif" ] || continue
                                 found=true
@@ -489,7 +494,7 @@ pipeline {
                                   [ "$left" -le 180 ] || left=180
                                   [ "$left" -ge 1 ] || left=1
                                   status="$(printf 'header = "Authorization: Bearer %s"\\n' "$key" |
-                                    curl -q -K - -sS --connect-timeout 20 --max-time "$left" -X POST "$url" -D "$work/headers" -o "$work/answer" -w '%{http_code}' --form-string "check_type=$check" --form-string "scan_target=$target" --form-string "commit_sha=${TRUSTEDOSS_COMMIT_SHA:-}" --form-string "executed_at=${TRUSTEDOSS_EXECUTED_AT:-}" --form-string "trigger=${TRUSTEDOSS_TRIGGER:-other}" --form-string "run_key=$run_key" --form-string "ref=${TRUSTEDOSS_UPLOAD_REF:-}" --form-string "ci_run_url=$run_url" --form-string "reported_outcome=$outcome" -F "sarif=@$work/body.gz;type=application/gzip")"
+                                    curl -q -K - -sS --connect-timeout 20 --max-time "$left" -X POST "$url" -D "$work/headers" -o "$work/answer" -w '%{http_code}' --form-string "check_type=$check" --form-string "scan_target=$target" --form-string "commit_sha=${TRUSTEDOSS_COMMIT_SHA:-}" --form-string "executed_at=${TRUSTEDOSS_EXECUTED_AT:-}" --form-string "trigger=${TRUSTEDOSS_TRIGGER:-other}" --form-string "run_key=$run_key" --form-string "ref=${TRUSTEDOSS_UPLOAD_REF:-}" --form-string "ci_run_url=$run_url" --form-string "reported_outcome=$outcome" "$@" -F "sarif=@$work/body.gz;type=application/gzip")"
                                   case "$status" in
                                     408 | 429 | 503)
                                       delay="$(grep -i '^retry-after:' "$work/headers" | tail -n 1 | tr -cd '0-9')"
