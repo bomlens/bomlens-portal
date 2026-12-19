@@ -205,15 +205,34 @@ export function useUpdateService(serviceId: string) {
   });
 }
 
+/**
+ * What a link or unlink did. When the organization asks for approval and the
+ * change lowers the project's service tier, nothing changes and the server
+ * answers 202 with the `service_link` change request it opened (D3-9).
+ */
+export type LinkChangeResult =
+  | { outcome: "applied" }
+  | { outcome: "requested"; changeRequestId: string };
+
+function linkChangeResult(response: { status: number; data: unknown }): LinkChangeResult {
+  if (response.status === 202) {
+    const body = response.data as { change_request_id: string };
+    return { outcome: "requested", changeRequestId: body.change_request_id };
+  }
+  return { outcome: "applied" };
+}
+
 export function useLinkProject(serviceId: string) {
   const refresh = useRefresh();
   return useMutation({
-    mutationFn: async (projectId: string) =>
-      (
-        await api.post<LinkedProject>(`/v1/services/${serviceId}/projects`, {
-          project_id: projectId,
-        })
-      ).data,
+    mutationFn: async (projectId: string): Promise<LinkChangeResult> =>
+      linkChangeResult(
+        await api.post<LinkedProject | { change_request_id: string }>(
+          `/v1/services/${serviceId}/projects`,
+          { project_id: projectId },
+        ),
+      ),
+    // Refetch either way: a request leaves the links as they were.
     onSuccess: refresh,
   });
 }
@@ -221,9 +240,8 @@ export function useLinkProject(serviceId: string) {
 export function useUnlinkProject(serviceId: string) {
   const refresh = useRefresh();
   return useMutation({
-    mutationFn: async (projectId: string) => {
-      await api.delete(`/v1/services/${serviceId}/projects/${projectId}`);
-    },
+    mutationFn: async (projectId: string): Promise<LinkChangeResult> =>
+      linkChangeResult(await api.delete(`/v1/services/${serviceId}/projects/${projectId}`)),
     onSuccess: refresh,
   });
 }

@@ -43,6 +43,16 @@ beforeEach(() => {
   vi.restoreAllMocks();
   vi.spyOn(api, "get").mockImplementation((async (url: string) => {
     if (url === "/v1/about") return { data: { features, documents: [] } };
+    if (url === "/v1/projects") {
+      return {
+        data: {
+          items: [{ id: "p2", name: "sandbox-api", team_name: "Platform" }],
+          total: 1,
+          page: 1,
+          size: 20,
+        },
+      };
+    }
     if (url === "/v1/check-policies/organizations/o1") {
       return { data: { settings: { policy_change_approval: approval } } };
     }
@@ -179,6 +189,69 @@ describe("Services screens", () => {
     await userEvent.click(screen.getByTestId("service-form-submit"));
     await waitFor(() => expect(patch).toHaveBeenCalled());
     expect(patch.mock.calls[0][1]).not.toHaveProperty("justification");
+  });
+
+  const requestedLink = {
+    status: 202,
+    data: { outcome: "requested", change_request_id: "cr2", classification: "loosening" },
+  };
+  const detailReads = () =>
+    vi.mocked(api.get).mock.calls.filter((call) => call[0] === "/v1/services/s1").length;
+
+  it("keep the link dialog open and say so when a link opens a change request", async () => {
+    signIn("group_admin");
+    const post = vi.spyOn(api, "post").mockResolvedValue(requestedLink as never);
+    renderAt();
+    await userEvent.click(await screen.findByTestId("service-link"));
+    const before = detailReads();
+    await userEvent.click(await screen.findByTestId("service-link-action"));
+    expect(await screen.findByTestId("service-link-requested")).toHaveTextContent(
+      "another Team Admin",
+    );
+    expect(post).toHaveBeenCalledWith("/v1/services/s1/projects", { project_id: "p2" });
+    expect(screen.getByTestId("service-link-dialog")).toBeInTheDocument();
+    await waitFor(() => expect(detailReads()).toBeGreaterThan(before));
+  });
+
+  it("close the link dialog when the link applies", async () => {
+    signIn("group_admin");
+    vi.spyOn(api, "post").mockResolvedValue({
+      status: 201,
+      data: { id: "p2", name: "sandbox-api", slug: "sandbox-api", group_id: "g1" },
+    } as never);
+    renderAt();
+    await userEvent.click(await screen.findByTestId("service-link"));
+    await userEvent.click(await screen.findByTestId("service-link-action"));
+    await waitFor(() => expect(screen.queryByTestId("service-link-dialog")).toBeNull());
+  });
+
+  it("keep the unlink dialog open and say so when an unlink opens a change request", async () => {
+    signIn("group_admin");
+    const remove = vi.spyOn(api, "delete").mockResolvedValue(requestedLink as never);
+    renderAt();
+    await userEvent.click(await screen.findByTestId("service-unlink"));
+    const before = detailReads();
+    await userEvent.click(screen.getByTestId("service-unlink-confirm"));
+    expect(await screen.findByTestId("service-unlink-requested")).toHaveTextContent(
+      "another Team Admin",
+    );
+    expect(remove).toHaveBeenCalledWith("/v1/services/s1/projects/p1");
+    expect(screen.getByTestId("service-unlink-dialog")).toBeInTheDocument();
+    await waitFor(() => expect(detailReads()).toBeGreaterThan(before));
+    // Opened again for the same project, the dialog starts without the notice.
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByTestId("service-unlink-dialog")).toBeNull());
+    await userEvent.click(screen.getByTestId("service-unlink"));
+    expect(screen.queryByTestId("service-unlink-requested")).toBeNull();
+  });
+
+  it("close the unlink dialog when the unlink applies", async () => {
+    signIn("group_admin");
+    vi.spyOn(api, "delete").mockResolvedValue({ status: 204, data: "" } as never);
+    renderAt();
+    await userEvent.click(await screen.findByTestId("service-unlink"));
+    await userEvent.click(screen.getByTestId("service-unlink-confirm"));
+    await waitFor(() => expect(screen.queryByTestId("service-unlink-dialog")).toBeNull());
   });
 
   it("close the form when a save applies", async () => {

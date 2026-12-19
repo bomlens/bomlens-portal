@@ -41,6 +41,8 @@ describe("service write refusals", () => {
       problem: { type: "about:blank", title: "x", status, detail: "x", reason },
     });
     expect(serviceErrorToken(error, "update")).toBe(token);
+    expect(serviceErrorToken(error, "link")).toBe(token);
+    expect(serviceErrorToken(error, "unlink")).toBe(token);
     expect(serviceErrorMessage(error, i18n.t.bind(i18n), "update")).not.toContain("English");
   });
 

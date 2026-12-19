@@ -102,6 +102,7 @@
     "action_named": "Link {{name}}",
     "description": "Only projects of the owner group or a group below it can be linked.",
     "empty": "No project to link.",
+    "requested": "Nothing was linked yet. Linking this project would lower its priority, so a change request was opened: another Team Admin of the owner group, or a super admin, has to approve it.",
     "search": "Search projects",
     "search_failed": "Could not search projects.",
     "title": "Link a project"
@@ -148,6 +149,7 @@
   "unlink": {
     "confirm": "Unlink",
     "description": "Remove {{name}} from this service? The project itself is not changed.",
+    "requested": "Nothing was unlinked yet. Unlinking this project would lower its priority, so a change request was opened: another Team Admin of the owner group, or a super admin, has to approve it.",
     "title": "Unlink project"
   }
 }

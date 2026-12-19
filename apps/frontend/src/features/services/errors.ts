@@ -31,7 +31,7 @@ export function serviceErrorToken(error: unknown, call: ServiceCall): string | n
   const slug = String(error.problem?.type ?? "").split("/").pop() ?? "";
   if (CONFLICTS[slug]) return CONFLICTS[slug];
   const reason = String(error.problem?.reason ?? "");
-  if (call === "update" && APPROVAL_REASONS[reason]) return APPROVAL_REASONS[reason];
+  if (call !== "create" && APPROVAL_REASONS[reason]) return APPROVAL_REASONS[reason];
   if (error.status === 403 && !error.problem?.demo_read_only) return "forbidden";
   if (error.status === 404) {
     if (call === "create") return "group_not_found";
