@@ -1359,6 +1359,21 @@
     "general": {
       "title": "General",
       "help": "Name, description, repository and the details the portal uses to classify this project."
+    },
+    "status_publisher": {
+      "title": "Commit status posting",
+      "connection": "{{name}} at {{url}} would post statuses for {{repo}}.",
+      "app_installation": "The GitHub App {{name}} would post statuses for {{repo}}.",
+      "posts": "Commit statuses would be posted for this project.",
+      "account": "Posting account: {{account}}.",
+      "load_failed": "The posting connection could not be loaded.",
+      "reason": {
+        "no_git_url": "No commit status would be posted: the project has no Git URL.",
+        "git_url_unsupported": "No commit status would be posted: the Git URL does not name a repository the host recognizes.",
+        "no_binding": "No commit status would be posted: no connection is bound to this project's group.",
+        "host_mismatch": "No commit status would be posted: the bound connections are for another host or address.",
+        "namespace_not_allowed": "No commit status would be posted: the repository is outside the namespaces allowed for this group."
+      }
     }
   },
   "releases": {

@@ -30,6 +30,7 @@ import { Button } from "@/components/primer/Button";
 import { Input } from "@/components/primer/Input";
 import { Label } from "@/components/primer/Label";
 import { Textarea } from "@/components/primer/Textarea";
+import { StatusPublisherNotice } from "@/features/projects/components/StatusPublisherNotice";
 import { TabSection } from "@/features/projects/components/TabSection";
 import { DefaultBranchHint } from "@/features/projects/components/DefaultBranchHint";
 import { problemMessage } from "@/lib/problemMessage";
@@ -561,6 +562,8 @@ export function SettingsTab({ projectId, project }: SettingsTabProps) {
           </div>
         </form>
       </TabSection>
+
+      <StatusPublisherNotice projectId={projectId} />
 
       <TabSection
         title={t("settings.git_credential.title")}

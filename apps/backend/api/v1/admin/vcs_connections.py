@@ -11,6 +11,8 @@ everyone else, like ``ticket_credentials``:
   - ``PATCH  /vcs-connections/{connection_id}``     rename, replace bindings
   - ``PUT    /vcs-connections/{connection_id}/token``  rotate the token
   - ``DELETE /vcs-connections/{connection_id}``     delete
+  - ``GET    /github-app-credentials/commit-statuses``  live credentials and
+    their switch (the tables of the admin screen)
   - ``PUT    /github-app-credentials/{credential_id}/commit-statuses``
     allow or stop an app credential posting commit statuses (D4-7), and set
     the namespaces an account-wide installation of it may post to
@@ -242,6 +244,17 @@ class AppCommitStatusesOut(BaseModel):
     commit_status_namespaces: list[str]
 
 
+class AppCommitStatusListItem(AppCommitStatusesOut):
+    app_id: str
+    app_slug: str | None
+    group_id: uuid.UUID
+    group_name: str
+
+
+class AppCommitStatusListOut(BaseModel):
+    items: list[AppCommitStatusListItem]
+
+
 def _out(view: svc.VcsConnectionView) -> VcsConnectionOut:
     return VcsConnectionOut(
         id=view.id,
@@ -401,6 +414,35 @@ async def delete_vcs_connection_endpoint(
     except svc.VcsConnectionError as exc:
         return _problem(request, exc)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get(
+    "/github-app-credentials/commit-statuses",
+    response_model=AppCommitStatusListOut,
+    summary="List live app credentials with their posting switch (admin)",
+    responses={404: _NOT_FOUND},
+)
+async def list_app_commit_statuses_endpoint(
+    session: AsyncSession = Depends(get_db),
+    actor: CurrentUser = Depends(require_super_admin_or_404()),  # noqa: ARG001
+) -> Response:
+    rows = await svc.list_app_commit_statuses(session)
+    return _json(
+        AppCommitStatusListOut(
+            items=[
+                AppCommitStatusListItem(
+                    credential_id=row.id,
+                    post_commit_statuses=row.post_commit_statuses,
+                    commit_status_namespaces=list(row.commit_status_namespaces or ()),
+                    app_id=row.app_id,
+                    app_slug=row.app_slug,
+                    group_id=row.team_id,
+                    group_name=group_name,
+                )
+                for row, group_name in rows
+            ]
+        )
+    )
 
 
 @router.put(

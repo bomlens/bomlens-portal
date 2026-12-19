@@ -81,6 +81,7 @@ from api.v1.security_check_projects import router as security_check_projects_rou
 from api.v1.security_checks import router as security_checks_router
 from api.v1.security_findings import router as security_findings_router
 from api.v1.services import router as services_router
+from api.v1.status_publisher import router as status_publisher_router
 from core.audit import install_audit_listeners
 from core.config import (
     api_key_hmac_secret,
@@ -408,6 +409,7 @@ app.include_router(client_errors_router)
 app.include_router(oauth_router)
 app.include_router(admin_router)
 app.include_router(projects_router)
+app.include_router(status_publisher_router)
 # Group-hierarchy Phase 4 PR 4-A: the first non-admin read surface over
 # groups (list / detail / members). Existence-hide + accessible-set
 # filtering live in services.group_directory_service, not here.

@@ -494,7 +494,7 @@ export function createStaticDemoAdapter(
     if (stored.status !== 200 || !body) return stored;
     return {
       ...stored,
-      body: { ...body, features: { ...body.features, services: true, risk_v2: true } },
+      body: { ...body, features: { ...body.features, services: true, risk_v2: true, vcs_connections: false } },
     };
   }
 
