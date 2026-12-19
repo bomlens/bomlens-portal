@@ -60,11 +60,15 @@ def _in(column: str, values: tuple[str, ...]) -> str:
 
 def upgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '10s'")
+    # Built from the frozen _NAME and _TARGET_KINDS constants above, with no
+    # outside input.
+    # nosemgrep: sqlalchemy-execute-raw-query
     op.execute(f"ALTER TABLE change_requests DROP CONSTRAINT {_NAME}")
     op.execute(
         f"ALTER TABLE change_requests ADD CONSTRAINT {_NAME} "
         f"CHECK ({_in('target_kind', _TARGET_KINDS)}) NOT VALID"
     )
+    # nosemgrep: sqlalchemy-execute-raw-query
     op.execute(f"ALTER TABLE change_requests VALIDATE CONSTRAINT {_NAME}")
 
 
