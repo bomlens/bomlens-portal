@@ -1,0 +1,76 @@
+{
+  "releases": {
+    "1.15.4": [
+      {
+        "filename": "bomlens_runner-1.15.4-py3-none-any.whl",
+        "url": "https://files.pythonhosted.org/packages/e8/43/94a3a7bb611eed5eaa36a8df1f26fb6a03fbdb3967ecb31d8e5359d4433b/bomlens_runner-1.15.4-py3-none-any.whl",
+        "yanked": false,
+        "digests": {
+          "sha256": "9dd7b5a5b42fef102bbd76768e4c6fee099fb0b40ec3f09f4508555f0edaeed6"
+        }
+      },
+      {
+        "filename": "bomlens_runner-1.15.4.tar.gz",
+        "url": "https://files.pythonhosted.org/packages/bd/d3/aed17ad8618ee9322249685b6e75af7e82c885946c13cab44ebb8368c63a/bomlens_runner-1.15.4.tar.gz",
+        "yanked": false,
+        "digests": {
+          "sha256": "dab2d2d124b5b79685e7b1b2071c5dcb6ba152d3dd85359a99aaf96ff655cdeb"
+        }
+      }
+    ],
+    "1.15.4.post1": [
+      {
+        "filename": "bomlens_runner-1.15.4.post1-py3-none-any.whl",
+        "url": "https://files.pythonhosted.org/packages/43/f5/1429a194a119de7ad002e0f940d8b53f4df464d9bddb064c81091126c516/bomlens_runner-1.15.4.post1-py3-none-any.whl",
+        "yanked": false,
+        "digests": {
+          "sha256": "5843f1a1e622288088fee23421df82e38fe18b1c58586bbc841dc73d6c637662"
+        }
+      },
+      {
+        "filename": "bomlens_runner-1.15.4.post1.tar.gz",
+        "url": "https://files.pythonhosted.org/packages/4a/44/90916b667a3001584db1de69e74b6083fe44d96ed01de3eb1e3794848886/bomlens_runner-1.15.4.post1.tar.gz",
+        "yanked": false,
+        "digests": {
+          "sha256": "956a5d7f68cd1ced91a2702cfc7a8f793c3d6e1de17a7c06612136eaf1c21902"
+        }
+      }
+    ],
+    "1.15.7": [
+      {
+        "filename": "bomlens_runner-1.15.7-py3-none-any.whl",
+        "url": "https://files.pythonhosted.org/packages/29/40/a8284274429f1e6edb2a747d9595979d9254588fa2f3530cf4359da10434/bomlens_runner-1.15.7-py3-none-any.whl",
+        "yanked": false,
+        "digests": {
+          "sha256": "af8e77c1ca8ae072ed35f35b63cf781d3bb7279e3d4e9a0e73e4959f45f4dfa0"
+        }
+      },
+      {
+        "filename": "bomlens_runner-1.15.7.tar.gz",
+        "url": "https://files.pythonhosted.org/packages/66/51/1c89ddfe96267872fdbdaa005af41207e03cfb380fdda06f80ca559d8cef/bomlens_runner-1.15.7.tar.gz",
+        "yanked": false,
+        "digests": {
+          "sha256": "f8154fb0f80f0db15e5e229dd1dc8248efa3bf05cef78f2623e1ed5b9d793250"
+        }
+      }
+    ],
+    "1.15.8": [
+      {
+        "filename": "bomlens_runner-1.15.8-py3-none-any.whl",
+        "url": "https://files.pythonhosted.org/packages/c1/1f/52f3cb4c9c62e5edffa95e297e3267539fa969fcc0dd99ad3b6a443ec896/bomlens_runner-1.15.8-py3-none-any.whl",
+        "yanked": false,
+        "digests": {
+          "sha256": "cfad3a073b598a9067a07c6953a9e5143fb9bc2b9ffb551f628564d94b3b83f9"
+        }
+      },
+      {
+        "filename": "bomlens_runner-1.15.8.tar.gz",
+        "url": "https://files.pythonhosted.org/packages/b8/c1/f607719191fe8e5a0f1337e6f84d83b7ffe94abbff40641eacf94e5f1916/bomlens_runner-1.15.8.tar.gz",
+        "yanked": false,
+        "digests": {
+          "sha256": "90f70e325a029f4e2be7c05df01309ce2b7a06f30d66d2033bfe725699740888"
+        }
+      }
+    ]
+  }
+}
