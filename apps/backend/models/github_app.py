@@ -74,7 +74,7 @@ from sqlalchemy import (
     event,
     text,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from . import Base
@@ -137,6 +137,12 @@ class GitHubAppCredential(Base):
     # key or the app changes on an existing row.
     post_commit_statuses: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    # Unit 4-07 (PR #861 review): namespaces an account-wide installation of
+    # this credential may post statuses to. Empty: an account-wide
+    # installation posts only to repositories linked to it by name.
+    commit_status_namespaces: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), nullable=False, default=list, server_default=text("'{}'::text[]")
     )
 
     created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(

@@ -8,11 +8,16 @@ everyone else, like ``ticket_credentials``:
   - ``GET    /vcs-connections``                     list (never the tokens)
   - ``POST   /vcs-connections``                     create; the host confirms the token
   - ``GET    /vcs-connections/{connection_id}``     one connection
-  - ``PATCH  /vcs-connections/{connection_id}``     rename, replace bound groups
+  - ``PATCH  /vcs-connections/{connection_id}``     rename, replace bindings
   - ``PUT    /vcs-connections/{connection_id}/token``  rotate the token
   - ``DELETE /vcs-connections/{connection_id}``     delete
   - ``PUT    /github-app-credentials/{credential_id}/commit-statuses``
-    allow or stop an app credential posting commit statuses (D4-7)
+    allow or stop an app credential posting commit statuses (D4-7), and set
+    the namespaces an account-wide installation of it may post to
+
+A binding is a group plus ``allowed_namespaces``. ``group_ids`` stays as the
+short form for bindings with empty lists; a request gives one form or the
+other.
 
 The token is write-only: it goes in on create and rotate and no route
 returns it. While ``VCS_CONNECTIONS_ENABLED`` is off every route here is not
@@ -28,7 +33,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Request, Response, status
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.routing import Match
@@ -78,6 +83,43 @@ _NOT_FOUND = {
 }
 
 
+_NAMESPACES_DESCRIPTION = (
+    "Repository namespaces this binding serves, such as `platform` or "
+    "`platform/api`. A project resolves the connection only when its "
+    "repository equals one of them or sits under one, compared "
+    "case-insensitively by whole path segments. Empty serves every repository "
+    "the token reaches on the host: set it whenever the token reaches "
+    "repositories beyond the group's own."
+)
+
+
+class BindingIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    group_id: uuid.UUID
+    allowed_namespaces: list[str] = Field(
+        default_factory=list, max_length=100, description=_NAMESPACES_DESCRIPTION
+    )
+
+
+class BindingOut(BaseModel):
+    group_id: uuid.UUID
+    allowed_namespaces: list[str]
+
+
+def _bindings(
+    group_ids: list[uuid.UUID] | None, bindings: list[BindingIn] | None
+) -> list[svc.Binding] | None:
+    if bindings is not None:
+        return [
+            svc.Binding(group_id=b.group_id, allowed_namespaces=tuple(b.allowed_namespaces))
+            for b in bindings
+        ]
+    if group_ids is not None:
+        return [svc.Binding(group_id=g) for g in group_ids]
+    return None
+
+
 class VcsConnectionCreateIn(BaseModel):
     """Write model. ``token`` is accepted and never returned."""
 
@@ -104,11 +146,25 @@ class VcsConnectionCreateIn(BaseModel):
             "stored; it is stored encrypted and never returned."
         ),
     )
-    group_ids: list[uuid.UUID] = Field(
-        default_factory=list,
+    group_ids: list[uuid.UUID] | None = Field(
+        default=None,
         max_length=500,
-        description="Groups whose projects may use this connection.",
+        description=(
+            "Groups whose projects may use this connection, each with no "
+            "namespace limit. Use `bindings` to set namespaces."
+        ),
     )
+    bindings: list[BindingIn] | None = Field(
+        default=None,
+        max_length=500,
+        description="Groups with their namespace lists. Not together with `group_ids`.",
+    )
+
+    @model_validator(mode="after")
+    def _one_form(self) -> VcsConnectionCreateIn:
+        if self.group_ids is not None and self.bindings is not None:
+            raise ValueError("give group_ids or bindings, not both")
+        return self
 
 
 class VcsConnectionUpdateIn(BaseModel):
@@ -118,8 +174,22 @@ class VcsConnectionUpdateIn(BaseModel):
     group_ids: list[uuid.UUID] | None = Field(
         default=None,
         max_length=500,
-        description="Replaces the bound groups. Omit to keep them.",
+        description=(
+            "Replaces the bindings with these groups, each with no namespace "
+            "limit. Omit to keep them."
+        ),
     )
+    bindings: list[BindingIn] | None = Field(
+        default=None,
+        max_length=500,
+        description="Replaces the bindings. Not together with `group_ids`.",
+    )
+
+    @model_validator(mode="after")
+    def _one_form(self) -> VcsConnectionUpdateIn:
+        if self.group_ids is not None and self.bindings is not None:
+            raise ValueError("give group_ids or bindings, not both")
+        return self
 
 
 class VcsConnectionTokenIn(BaseModel):
@@ -140,6 +210,7 @@ class VcsConnectionOut(BaseModel):
     token_username: str | None
     token_rotated_at: datetime
     group_ids: list[uuid.UUID]
+    bindings: list[BindingOut]
     created_by_user_id: uuid.UUID | None
     created_at: datetime
     updated_at: datetime
@@ -153,11 +224,22 @@ class AppCommitStatusesIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     enabled: bool
+    namespaces: list[str] | None = Field(
+        default=None,
+        max_length=100,
+        description=(
+            "Namespaces an account-wide installation of this credential may "
+            "post to, compared like a binding's `allowed_namespaces`. Empty: an "
+            "account-wide installation posts only to repositories linked to it "
+            "by name. Omit to keep the stored list."
+        ),
+    )
 
 
 class AppCommitStatusesOut(BaseModel):
     credential_id: uuid.UUID
     post_commit_statuses: bool
+    commit_status_namespaces: list[str]
 
 
 def _out(view: svc.VcsConnectionView) -> VcsConnectionOut:
@@ -171,6 +253,10 @@ def _out(view: svc.VcsConnectionView) -> VcsConnectionOut:
         token_username=view.token_username,
         token_rotated_at=view.token_rotated_at,
         group_ids=list(view.group_ids),
+        bindings=[
+            BindingOut(group_id=b.group_id, allowed_namespaces=list(b.allowed_namespaces))
+            for b in view.bindings
+        ],
         created_by_user_id=view.created_by_user_id,
         created_at=view.created_at,
         updated_at=view.updated_at,
@@ -226,7 +312,7 @@ async def create_vcs_connection_endpoint(
             name=payload.name,
             base_url=payload.base_url,
             token=payload.token,
-            group_ids=payload.group_ids,
+            bindings=_bindings(payload.group_ids, payload.bindings) or [],
             created_by_user_id=actor.id,
         )
     except svc.VcsConnectionError as exc:
@@ -256,7 +342,7 @@ async def get_vcs_connection_endpoint(
 @router.patch(
     "/vcs-connections/{connection_id}",
     response_model=VcsConnectionOut,
-    summary="Rename a code host connection or replace its groups (admin)",
+    summary="Rename a code host connection or replace its bindings (admin)",
     responses={404: _NOT_FOUND, 409: {"description": "Name taken or group already bound."}},
 )
 async def update_vcs_connection_endpoint(
@@ -268,7 +354,10 @@ async def update_vcs_connection_endpoint(
 ) -> Response:
     try:
         view = await svc.update_connection(
-            session, connection_id, name=payload.name, group_ids=payload.group_ids
+            session,
+            connection_id,
+            name=payload.name,
+            bindings=_bindings(payload.group_ids, payload.bindings),
         )
     except svc.VcsConnectionError as exc:
         return _problem(request, exc)
@@ -328,9 +417,15 @@ async def set_app_commit_statuses_endpoint(
     actor: CurrentUser = Depends(require_super_admin_or_404()),  # noqa: ARG001
 ) -> Response:
     try:
-        row = await svc.set_app_commit_statuses(session, credential_id, enabled=payload.enabled)
+        row = await svc.set_app_commit_statuses(
+            session, credential_id, enabled=payload.enabled, namespaces=payload.namespaces
+        )
     except svc.VcsConnectionError as exc:
         return _problem(request, exc)
     return _json(
-        AppCommitStatusesOut(credential_id=row.id, post_commit_statuses=row.post_commit_statuses)
+        AppCommitStatusesOut(
+            credential_id=row.id,
+            post_commit_statuses=row.post_commit_statuses,
+            commit_status_namespaces=list(row.commit_status_namespaces or ()),
+        )
     )

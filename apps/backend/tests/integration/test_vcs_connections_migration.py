@@ -113,16 +113,45 @@ def test_existing_app_credentials_keep_their_values_and_start_off(
             )
         ]
         flags = conn.execute(
-            sa.text("SELECT post_commit_statuses FROM github_app_credentials")
-        ).scalars()
+            sa.text(
+                "SELECT post_commit_statuses, commit_status_namespaces FROM github_app_credentials"
+            )
+        ).all()
         assert after == before
-        assert list(flags) == [False]
+        # Off, and no account-wide namespaces: an existing credential posts
+        # nothing until a super_admin decides.
+        assert [tuple(f) for f in flags] == [(False, [])]
+
+
+def test_a_new_binding_starts_without_a_namespace_list(
+    upgraded: tuple[sa.Engine, list[tuple[object, ...]]],
+) -> None:
+    engine, _ = upgraded
+    with engine.begin() as conn:
+        group_id = conn.execute(sa.text("SELECT id FROM groups LIMIT 1")).scalar_one()
+        connection_id = conn.execute(
+            sa.text(
+                "INSERT INTO vcs_connections (host_kind, name, base_url, api_base_url, "
+                "token_encrypted, token_user_id) VALUES ('gitlab', 'n3', 'b', 'a', 't', '1') "
+                "RETURNING id"
+            )
+        ).scalar_one()
+        namespaces = conn.execute(
+            sa.text(
+                "INSERT INTO vcs_connection_groups (connection_id, group_id) VALUES (:c, :g) "
+                "RETURNING allowed_namespaces"
+            ),
+            {"c": connection_id, "g": group_id},
+        ).scalar_one()
+        assert namespaces == []
+        with pytest.raises(sa.exc.IntegrityError):
+            conn.execute(sa.text("UPDATE vcs_connection_groups SET allowed_namespaces = NULL"))
 
 
 def test_new_tables_match_the_model(upgraded: tuple[sa.Engine, list[tuple[object, ...]]]) -> None:
     engine, _ = upgraded
     inspector = sa.inspect(engine)
-    for table in ("vcs_connections", "vcs_connection_groups"):
+    for table in ("vcs_connections", "vcs_connection_groups", "github_app_credentials"):
         db_columns = {c["name"] for c in inspector.get_columns(table)}
         assert db_columns == set(Base.metadata.tables[table].columns.keys())
     assert {c["name"] for c in inspector.get_check_constraints("vcs_connections")} >= {

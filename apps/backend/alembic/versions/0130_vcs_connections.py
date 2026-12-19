@@ -18,11 +18,20 @@ What:
     token posts as, read back from the host when the token is stored),
     ``token_rotated_at``, ``created_by_user_id``, ``created_at``, ``updated_at``.
   - ``vcs_connection_groups``: the groups a connection serves. One row per
-    (connection, group). A group is bound to at most one connection per
-    ``base_url``; the service checks that under an advisory lock.
+    (connection, group). A group is bound to at most one connection per code
+    host; the service checks that under an advisory lock.
+    ``allowed_namespaces`` TEXT[] NOT NULL DEFAULT '{}' narrows the
+    repositories the binding serves (PR #861 review): when it is not empty, a
+    project resolves the connection only if its derived repository equals a
+    listed namespace or sits under one. ``updated_at`` records the last change
+    to the list.
   - ``github_app_credentials.post_commit_statuses`` BOOLEAN NOT NULL DEFAULT
     false: whether a super_admin allowed this app credential to post commit
     statuses (D4-7).
+  - ``github_app_credentials.commit_status_namespaces`` TEXT[] NOT NULL
+    DEFAULT '{}': the namespaces an account-wide installation of the
+    credential may post to. Empty means an account-wide installation posts
+    only to the repositories linked to it by name.
   - GRANT SELECT, INSERT, UPDATE, DELETE on both new tables to
     ``trustedoss_app``.
 
@@ -33,7 +42,7 @@ Why:
     repository the token reaches (plan risk G5-1).
 
 Notes:
-  - Additive only. The new column has a constant default, so Postgres 11+
+  - Additive only. The new columns have constant defaults, so Postgres 11+
     adds it without a table rewrite; ``lock_timeout`` is 10 seconds as in
     0125 to 0127.
   - Nothing writes to the new tables while ``VCS_CONNECTIONS_ENABLED`` is off.
@@ -152,7 +161,19 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.Column(
+            "allowed_namespaces",
+            postgresql.ARRAY(sa.Text()),
+            nullable=False,
+            server_default=sa.text("'{}'::text[]"),
+        ),
+        sa.Column(
             "created_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.text("now()"),
+        ),
+        sa.Column(
+            "updated_at",
             sa.DateTime(timezone=True),
             nullable=False,
             server_default=sa.text("now()"),
@@ -171,6 +192,15 @@ def upgrade() -> None:
             sa.Boolean(),
             nullable=False,
             server_default=sa.text("false"),
+        ),
+    )
+    op.add_column(
+        "github_app_credentials",
+        sa.Column(
+            "commit_status_namespaces",
+            postgresql.ARRAY(sa.Text()),
+            nullable=False,
+            server_default=sa.text("'{}'::text[]"),
         ),
     )
     op.execute("RESET lock_timeout")

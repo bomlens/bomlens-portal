@@ -23,7 +23,14 @@ from sqlalchemy import select, update
 from structlog.testing import capture_logs
 
 from core.security import create_access_token
-from models import AuditLog, GitHubAppCredential, GitHubAppInstallation, User, VcsConnection
+from models import (
+    AuditLog,
+    GitHubAppCredential,
+    GitHubAppInstallation,
+    User,
+    VcsConnection,
+    VcsConnectionGroup,
+)
 from tests._db_required import migrate_to_head
 from tests._helpers import make_membership, make_organization, make_project, make_team, make_user
 
@@ -37,6 +44,8 @@ USERS = {
     TOKEN_B: {"id": 5150, "username": "portal-bot"},
 }
 BASE = "/v1/admin/vcs-connections"
+#: What the fake DNS screen answers (TEST-NET-3, never routed).
+ADDRESS = "203.0.113.10"
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -75,11 +84,20 @@ def host(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[Any]]:
     def factory(**kwargs: Any) -> httpx.AsyncClient:
         return real(transport=httpx.MockTransport(handle), **kwargs)
 
+    def pinned(*, host: str, address: str, timeout: float) -> httpx.AsyncClient:
+        # The pinned transport itself is unit-tested; here the address the
+        # adapter would dial is recorded.
+        seen.setdefault("dialled", []).append((host, address))
+        return real(transport=httpx.MockTransport(handle), timeout=timeout, trust_env=False)
+
+    def screen(name: str) -> str:
+        seen["screened"].append(name)
+        return ADDRESS
+
     monkeypatch.setattr("integrations.vcs.base.httpx.AsyncClient", factory)
-    monkeypatch.setattr(
-        "services.vcs_connection_service.screen_code_host",
-        lambda name: seen["screened"].append(name),
-    )
+    monkeypatch.setattr("integrations.vcs.base.pinned_client", pinned)
+    monkeypatch.setattr("integrations.vcs.base.screen_code_host", screen)
+    monkeypatch.setattr("services.vcs_connection_service.screen_code_host", screen)
     return seen
 
 
@@ -115,14 +133,16 @@ async def _seed(client: AsyncClient):  # noqa: ANN202
     return org, group, other, admin, group_admin
 
 
-def _create_body(group_ids: list[uuid.UUID], **over: Any) -> dict[str, Any]:
+def _create_body(group_ids: list[uuid.UUID] | None, **over: Any) -> dict[str, Any]:
+    """A create request; ``group_ids=None`` leaves the short form out."""
     body: dict[str, Any] = {
         "host_kind": "gitlab",
         "name": f"gl-{uuid.uuid4().hex[:8]}",
         "base_url": "https://gitlab.example.test/",
         "token": TOKEN_A,
-        "group_ids": [str(g) for g in group_ids],
     }
+    if group_ids is not None:
+        body["group_ids"] = [str(g) for g in group_ids]
     body.update(over)
     return body
 
@@ -217,7 +237,10 @@ async def test_lifecycle_create_rotate_delete_recreate(client, host, caplog) -> 
         assert "token" not in {
             k for k in body if k not in ("token_user_id", "token_username", "token_rotated_at")
         }
-        assert host["screened"] == ["gitlab.example.test"]
+        # Resolved once; the adapter re-screens the address literal without
+        # DNS and dials it.
+        assert host["screened"] == ["gitlab.example.test", ADDRESS]
+        assert host["dialled"] == [("gitlab.example.test", ADDRESS)]
         first_rotated = body["token_rotated_at"]
 
         listed = await client.get(BASE, headers=headers)
@@ -289,7 +312,7 @@ async def test_lifecycle_create_rotate_delete_recreate(client, host, caplog) -> 
         )
     assert TOKEN_A not in ciphertext
     actions = {(a.target_table, a.action) for a in audits}
-    assert ("vcs_connections", "create") in actions or ("vcs_connections", "insert") in actions
+    assert ("vcs_connections", "create") in actions
     assert any(a.target_table == "vcs_connection_groups" for a in audits)
     diffs = json.dumps([a.diff for a in audits], default=str)
     assert '"token_encrypted": "***"' in diffs
@@ -377,7 +400,9 @@ async def test_conflicts(client) -> None:
 # -- resolution -----------------------------------------------------------
 
 
-async def _connection(client: AsyncClient, admin: User, group_ids: list[uuid.UUID], **over: Any):  # noqa: ANN202
+async def _connection(
+    client: AsyncClient, admin: User, group_ids: list[uuid.UUID] | None, **over: Any
+):  # noqa: ANN202
     response = await client.post(BASE, headers=_bearer(admin), json=_create_body(group_ids, **over))
     assert response.status_code == 201, response.text
     return response.json()
@@ -509,7 +534,11 @@ async def test_the_app_switch_lifecycle(client) -> None:
 
     on = await client.put(url, headers=_bearer(admin), json={"enabled": True})
     assert on.status_code == 200, on.text
-    assert on.json() == {"credential_id": str(credential.id), "post_commit_statuses": True}
+    assert on.json() == {
+        "credential_id": str(credential.id),
+        "post_commit_statuses": True,
+        "commit_status_namespaces": [],
+    }
 
     async with factory() as session:
         row = await session.get(GitHubAppCredential, credential.id)
@@ -644,6 +673,8 @@ async def test_an_app_installation_must_cover_the_repository(client, monkeypatch
                 project_id=project.id,
             )
         )
+        # Account-wide: served only under a listed namespace (PR #861 review).
+        credential.commit_status_namespaces = ["acme"]
         await session.commit()
         monkeypatch.setattr(github_app_service, "mint_installation_token", failing_mint)
         assert await resolve_status_publisher(session, project.id) is None
@@ -652,3 +683,336 @@ async def test_an_app_installation_must_cover_the_repository(client, monkeypatch
         assert await resolve_status_publisher(session, project.id) is None
         monkeypatch.setenv("GITHUB_API_URL", "https://ghe.example.test/odd")
         assert await resolve_status_publisher(session, project.id) is None
+
+
+# -- repository scope (PR #861 review, item 1) ------------------------------
+
+
+async def _projects(client: AsyncClient, team: Any, *paths: str) -> list[Any]:
+    factory = await _factory(client)
+    async with factory() as session:
+        return [
+            await make_project(
+                session, team=team, git_url=f"https://gitlab.example.test/{path}.git"
+            )
+            for path in paths
+        ]
+
+
+async def _resolves(client: AsyncClient, project: Any) -> bool:
+    from services.vcs_connection_service import resolve_status_publisher
+
+    factory = await _factory(client)
+    async with factory() as session:
+        return await resolve_status_publisher(session, project.id) is not None
+
+
+@pytest.mark.usefixtures("enabled", "host")
+async def test_a_namespace_list_limits_the_repositories_a_binding_serves(client) -> None:
+    _, group, _, admin, _ = await _seed(client)
+    created = await client.post(
+        BASE,
+        headers=_bearer(admin),
+        json=_create_body(
+            None,
+            bindings=[{"group_id": str(group.id), "allowed_namespaces": ["team-a"]}],
+        ),
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["bindings"] == [
+        {"group_id": str(group.id), "allowed_namespaces": ["team-a"]}
+    ]
+    own, nested, cased, other_team, prefix_trick, exact_name = await _projects(
+        client,
+        group,
+        "team-a/api",
+        "team-a/sub/api",
+        "TEAM-A/Api",
+        "team-b/api",
+        "team-ab/api",
+        "team-a-tools/api",
+    )
+    assert await _resolves(client, own)
+    assert await _resolves(client, nested)
+    assert await _resolves(client, cased)
+    # Another team's repository on the same host, reached by pointing git_url
+    # at it, is refused; so is a name that only starts with the namespace.
+    assert not await _resolves(client, other_team)
+    assert not await _resolves(client, prefix_trick)
+    assert not await _resolves(client, exact_name)
+
+    # An empty list keeps the behaviour before the review: every repository.
+    widened = await client.patch(
+        f"{BASE}/{created.json()['id']}",
+        headers=_bearer(admin),
+        json={"bindings": [{"group_id": str(group.id), "allowed_namespaces": []}]},
+    )
+    assert widened.status_code == 200, widened.text
+    assert widened.json()["bindings"][0]["allowed_namespaces"] == []
+    assert await _resolves(client, other_team)
+    assert await _resolves(client, prefix_trick)
+
+    factory = await _factory(client)
+    async with factory() as session:
+        binding_id = (
+            await session.execute(
+                select(VcsConnectionGroup.id).where(
+                    VcsConnectionGroup.connection_id == uuid.UUID(created.json()["id"])
+                )
+            )
+        ).scalar_one()
+        audits = (
+            (
+                await session.execute(
+                    select(AuditLog)
+                    .where(AuditLog.target_table == "vcs_connection_groups")
+                    .where(AuditLog.target_id == str(binding_id))
+                )
+            )
+            .scalars()
+            .all()
+        )
+    # The narrowing (on create) and the widening are both on the record.
+    by_action = {a.action: a.diff for a in audits}
+    assert by_action["create"]["allowed_namespaces"] == ["team-a"]
+    assert by_action["update"]["allowed_namespaces"] == []
+
+
+@pytest.mark.usefixtures("enabled", "host")
+async def test_the_nearest_binding_for_the_host_is_not_widened_by_a_parent(
+    client, monkeypatch
+) -> None:
+    monkeypatch.setenv("GROUP_CASCADE_ENABLED", "true")
+    factory = await _factory(client)
+    async with factory() as session:
+        org = await make_organization(session)
+        root = await make_team(session, organization=org)
+        child = await make_team(session, organization=org, parent=root)
+        admin = await make_user(session, is_superuser=True)
+    await _connection(client, admin, [root.id])
+    await _connection(
+        client,
+        admin,
+        None,
+        token=TOKEN_B,
+        bindings=[{"group_id": str(child.id), "allowed_namespaces": ["team-a"]}],
+    )
+    inside, outside = await _projects(client, child, "team-a/api", "team-b/api")
+    assert await _resolves(client, inside)
+    assert not await _resolves(client, outside)
+
+
+@pytest.mark.usefixtures("enabled", "host")
+@pytest.mark.parametrize(
+    "bindings",
+    [
+        [{"allowed_namespaces": ["team-a"]}],
+        [{"allowed_namespaces": ["../team-a"]}],
+        [{"allowed_namespaces": ["team-a//api"]}],
+        [{"allowed_namespaces": [" "]}],
+        [{"allowed_namespaces": ["a/b/c/d/e/f/g/h/i"]}],
+        [{"allowed_namespaces": [f"ns{i}" for i in range(101)]}],
+        [{"allowed_namespaces": []}, {"allowed_namespaces": []}],
+    ],
+)
+async def test_bad_namespace_lists_are_refused(client, bindings: list[dict[str, Any]]) -> None:
+    _, group, _, admin, _ = await _seed(client)
+    body = _create_body(None, bindings=[dict(b, group_id=str(group.id)) for b in bindings])
+    if "allowed_namespaces" in bindings[0] and bindings[0]["allowed_namespaces"] == ["team-a"]:
+        body["group_ids"] = [str(group.id)]  # both forms at once
+    response = await client.post(BASE, headers=_bearer(admin), json=body)
+    assert response.status_code == 422, response.text
+
+
+# -- one connection per host (item 3) ----------------------------------------
+
+
+@pytest.mark.usefixtures("enabled", "host")
+async def test_a_group_has_one_connection_per_host(client) -> None:
+    _, group, other, admin, _ = await _seed(client)
+    headers = _bearer(admin)
+    await _connection(client, admin, [group.id])
+    for base_url in (
+        "https://gitlab.example.test/prefix",
+        "https://gitlab.example.test:8443",
+        "http://gitlab.example.test",
+    ):
+        same_host = await client.post(
+            BASE, headers=headers, json=_create_body([group.id], base_url=base_url, token=TOKEN_B)
+        )
+        assert same_host.status_code == 409, (base_url, same_host.text)
+    elsewhere = await _connection(client, admin, [other.id], base_url="http://gitlab.example.test")
+    moved = await client.patch(
+        f"{BASE}/{elsewhere['id']}", headers=headers, json={"group_ids": [str(group.id)]}
+    )
+    assert moved.status_code == 409
+
+
+@pytest.mark.usefixtures("enabled", "host")
+@pytest.mark.parametrize(
+    ("env", "code"), [("dev", 201), ("test", 201), ("staging", 422), ("prod", 422)]
+)
+async def test_http_base_urls_only_in_dev_and_test(
+    client, monkeypatch, env: str, code: int
+) -> None:
+    _, group, _, admin, _ = await _seed(client)
+    monkeypatch.setenv("APP_ENV", env)
+    response = await client.post(
+        BASE,
+        headers=_bearer(admin),
+        json=_create_body([group.id], base_url="http://gitlab.example.test"),
+    )
+    assert response.status_code == code, response.text
+
+
+# -- app installations covering an account (item 1) ----------------------------
+
+
+@pytest.mark.usefixtures("enabled", "host")
+async def test_an_account_wide_installation_serves_only_listed_repositories(
+    client, monkeypatch
+) -> None:
+    from services import github_app_service
+    from services.vcs_connection_service import resolve_status_publisher
+
+    minted: list[str] = []
+
+    async def fake_mint(session, credential_id, installation_id, *, http_client=None):  # noqa: ANN001, ANN202, ARG001
+        minted.append(installation_id)
+        return {"token": "ghs-installation-token", "expires_at": "2026-12-19T00:00:00Z"}
+
+    monkeypatch.setattr(github_app_service, "mint_installation_token", fake_mint)
+    _, group, _, admin, _ = await _seed(client)
+    factory = await _factory(client)
+    async with factory() as session:
+        project = await make_project(
+            session, team=group, git_url="https://github.com/acme/payments.git"
+        )
+        credential = await _app_credential(session, group, admin)
+        session.add(
+            GitHubAppInstallation(
+                credential_id=credential.id,
+                installation_id="900",
+                account_login="acme",
+                project_id=project.id,
+            )
+        )
+        await session.commit()
+    url = f"/v1/admin/github-app-credentials/{credential.id}/commit-statuses"
+    assert (
+        await client.put(url, headers=_bearer(admin), json={"enabled": True})
+    ).status_code == 200
+
+    async def resolved() -> Any:
+        async with factory() as session:
+            return await resolve_status_publisher(session, project.id)
+
+    # The whole account is not a scope anybody looked at: refused.
+    assert await resolved() is None
+    assert minted == []
+
+    # A namespace that only starts like the owner does not cover it.
+    narrow = await client.put(
+        url, headers=_bearer(admin), json={"enabled": True, "namespaces": ["acm", "acme/pay"]}
+    )
+    assert narrow.json()["commit_status_namespaces"] == ["acm", "acme/pay"]
+    assert await resolved() is None
+
+    listed = await client.put(
+        url, headers=_bearer(admin), json={"enabled": True, "namespaces": ["ACME/payments"]}
+    )
+    assert listed.status_code == 200
+    first = await resolved()
+    assert first is not None and first.repo_full_name == "acme/payments"
+    assert minted == ["900"]
+
+    # Back to no namespaces; the repository list of the installation (a
+    # repository linked to it by name) serves instead.
+    await client.put(url, headers=_bearer(admin), json={"enabled": True, "namespaces": []})
+    assert await resolved() is None
+    async with factory() as session:
+        session.add(
+            GitHubAppInstallation(
+                credential_id=credential.id,
+                installation_id="900",
+                repository_full_name="acme/payments",
+            )
+        )
+        await session.commit()
+    assert await resolved() is not None
+
+    # Omitting namespaces keeps the stored list.
+    kept = await client.put(url, headers=_bearer(admin), json={"enabled": True})
+    assert kept.json()["commit_status_namespaces"] == []
+    bad = await client.put(
+        url, headers=_bearer(admin), json={"enabled": True, "namespaces": ["../x"]}
+    )
+    assert bad.status_code == 422
+
+    async with factory() as session:
+        audits = (
+            (
+                await session.execute(
+                    select(AuditLog)
+                    .where(AuditLog.target_table == "github_app_credentials")
+                    .where(AuditLog.action == "update")
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert "commit_status_namespaces" in json.dumps([a.diff for a in audits], default=str)
+
+
+# -- the pinned address reaches the adapter (item 2) --------------------------
+
+
+@pytest.mark.usefixtures("enabled")
+async def test_resolution_hands_the_screened_address_to_the_adapter(client, host) -> None:
+    from integrations.vcs import adapter_for
+    from services.vcs_connection_service import resolve_status_publisher
+
+    _, group, _, admin, _ = await _seed(client)
+    await _connection(client, admin, [group.id])
+    (project,) = await _projects(client, group, "team-a/api")
+    host["screened"].clear()
+    host["dialled"].clear()
+    factory = await _factory(client)
+    async with factory() as session:
+        resolved = await resolve_status_publisher(session, project.id)
+    assert resolved is not None
+    assert resolved.credential.pinned_address == ADDRESS
+    async with adapter_for(resolved.credential) as adapter:
+        await adapter.get_token_user()
+    # One DNS screen of the name; the adapter screens the literal and dials it.
+    assert host["screened"] == ["gitlab.example.test", ADDRESS]
+    assert host["dialled"] == [("gitlab.example.test", ADDRESS)]
+
+
+# -- the app credential switch (item 7) --------------------------------------
+
+
+@pytest.mark.usefixtures("enabled", "host")
+@pytest.mark.parametrize("change", ["private_key_encrypted", "app_id", "revoked_at", "app_slug"])
+async def test_each_key_change_turns_the_app_switch_off(client, change: str) -> None:
+    from datetime import UTC, datetime
+
+    from core.crypto import encrypt_secret
+
+    _, group, _, admin, _ = await _seed(client)
+    factory = await _factory(client)
+    async with factory() as session:
+        credential = await _app_credential(session, group, admin)
+        credential.post_commit_statuses = True
+        await session.commit()
+        values = {
+            "private_key_encrypted": encrypt_secret("-----BEGIN KEY-----rotated"),
+            "app_id": "424242",
+            "revoked_at": datetime.now(tz=UTC),
+            "app_slug": "metadata-only",
+        }
+        setattr(credential, change, values[change])
+        await session.commit()
+        await session.refresh(credential)
+        # Metadata is the control: only the key, the app and revocation reset.
+        assert credential.post_commit_statuses is (change == "app_slug"), change

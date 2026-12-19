@@ -37,7 +37,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from . import Base
@@ -107,8 +107,18 @@ class VcsConnectionGroup(Base):
     group_id: Mapped[uuid.UUID] = mapped_column(
         UUID_PK, ForeignKey("groups.id", ondelete="CASCADE"), nullable=False
     )
+    #: Repository namespaces the binding serves, such as ``platform`` or
+    #: ``platform/api``. Empty serves every repository the token reaches on
+    #: the host. Compared case-insensitively by whole path segments
+    #: (``services.vcs_connection_service.namespace_covers``).
+    allowed_namespaces: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), nullable=False, default=list, server_default=text("'{}'::text[]")
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=NOW
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=NOW, onupdate=NOW
     )
 
 

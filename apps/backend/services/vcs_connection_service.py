@@ -18,11 +18,24 @@ A project uses a connection only when all of these hold:
   on to the nearest ancestor that has a binding;
 - the host of the project's ``git_url`` is the connection's host
   (:func:`integrations.vcs.repo.repo_full_name_from_git_url`), which also
-  derives the repository. A repository name is never taken from input.
+  derives the repository. A repository name is never taken from input;
+- the binding's ``allowed_namespaces`` is empty, or the derived repository
+  equals one of them or sits under one (:func:`namespace_covers`). The nearest
+  binding for the host decides: when its list does not cover the repository,
+  nothing resolves, and a broader binding further up is not consulted.
 
-A group is bound to at most one connection per ``base_url``, so the nearest
-binding is never ambiguous. Writes take one transaction-scoped advisory lock,
-so two super_admins cannot bind the same group twice.
+A group is bound to at most one connection per code host (host name, whatever
+the scheme, port or path), so the nearest binding is never ambiguous and an
+http and an https connection to one host cannot both serve a group. http base
+URLs are accepted only when ``APP_ENV`` is ``dev`` or ``test``. Writes take one
+transaction-scoped advisory lock, so two super_admins cannot bind the same
+group twice.
+
+Outbound calls
+--------------
+The host name is resolved and screened once per use; the adapter dials that
+address and never resolves the name again, without the environment's proxy
+(``integrations.vcs.pinning``).
 
 Secrets
 -------
@@ -37,13 +50,21 @@ App installations (D4-7, plan revision 1)
 An app credential may post commit statuses only after a super_admin turns
 ``post_commit_statuses`` on. A new registration starts off, and a change of
 key, app or revocation turns it off (``models.github_app``). The repository
-comes from the project's ``git_url`` and must be the installation's.
+comes from the project's ``git_url`` and must be the installation's: a
+repository installation must name it, and an account-wide installation
+serves it only when it is in the installation's repository list (the
+repositories linked to the same installation by name) or under one of the
+credential's ``commit_status_namespaces``. An account-wide installation with
+neither serves nothing, because the whole account is not a scope a
+super_admin looked at.
 """
 
 from __future__ import annotations
 
 import asyncio
+import re
 import uuid
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
@@ -90,6 +111,16 @@ _WRITE_LOCK_KEY = 4_07_0001
 
 _NAME_MAX = 255
 
+#: Namespace rules: whole path segments in the characters a repository path
+#: allows, at most eight deep (GitLab's limit in ``REPO_PATTERNS``), at most
+#: this many per list.
+_NAMESPACE_SEGMENT_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]*\Z")
+_NAMESPACE_DEPTH_MAX = 8
+_NAMESPACES_MAX = 100
+
+#: ``APP_ENV`` values where an http base URL is accepted. Not staging.
+_HTTP_ENVS = ("dev", "test")
+
 
 # ---------------------------------------------------------------------------
 # Errors
@@ -129,6 +160,14 @@ class AppCredentialNotFound(VcsConnectionError):
 
 
 @dataclass(frozen=True)
+class Binding:
+    """One group a connection serves, and the namespaces it serves there."""
+
+    group_id: uuid.UUID
+    allowed_namespaces: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class VcsConnectionView:
     """A connection as an operator sees it. Never carries the token."""
 
@@ -141,6 +180,7 @@ class VcsConnectionView:
     token_username: str | None
     token_rotated_at: datetime
     group_ids: tuple[uuid.UUID, ...]
+    bindings: tuple[Binding, ...]
     created_by_user_id: uuid.UUID | None
     created_at: datetime
     updated_at: datetime
@@ -160,16 +200,20 @@ class ResolvedPublisher:
 
 
 async def _view(session: AsyncSession, row: VcsConnection) -> VcsConnectionView:
-    group_ids = (
+    rows = (
         (
             await session.execute(
-                select(VcsConnectionGroup.group_id)
+                select(VcsConnectionGroup)
                 .where(VcsConnectionGroup.connection_id == row.id)
                 .order_by(VcsConnectionGroup.group_id)
             )
         )
         .scalars()
         .all()
+    )
+    bindings = tuple(
+        Binding(group_id=b.group_id, allowed_namespaces=tuple(b.allowed_namespaces or ()))
+        for b in rows
     )
     return VcsConnectionView(
         id=row.id,
@@ -180,7 +224,8 @@ async def _view(session: AsyncSession, row: VcsConnection) -> VcsConnectionView:
         token_user_id=row.token_user_id,
         token_username=row.token_username,
         token_rotated_at=row.token_rotated_at,
-        group_ids=tuple(group_ids),
+        group_ids=tuple(b.group_id for b in bindings),
+        bindings=bindings,
         created_by_user_id=row.created_by_user_id,
         created_at=row.created_at,
         updated_at=row.updated_at,
@@ -199,22 +244,72 @@ def _clean_name(name: str) -> str:
     return cleaned
 
 
+def clean_namespaces(raw: Iterable[str]) -> tuple[str, ...]:
+    """Trim, check and de-duplicate (case-insensitively) a namespace list."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        namespace = (item if isinstance(item, str) else "").strip().strip("/")
+        segments = namespace.split("/")
+        if (
+            not namespace
+            or len(segments) > _NAMESPACE_DEPTH_MAX
+            or not all(_NAMESPACE_SEGMENT_RE.match(segment) for segment in segments)
+        ):
+            raise VcsConnectionError(
+                "each namespace must be one to eight path segments of letters, "
+                "digits, '.', '_' or '-', such as 'platform' or 'platform/api'"
+            )
+        key = namespace.lower()
+        if key not in seen:
+            seen.add(key)
+            out.append(namespace)
+    if len(out) > _NAMESPACES_MAX:
+        raise VcsConnectionError(f"at most {_NAMESPACES_MAX} namespaces per list")
+    return tuple(out)
+
+
+def in_namespaces(namespaces: Sequence[str], repo_full_name: str) -> bool:
+    """Whether the repository equals a namespace or sits under one.
+
+    Case-insensitive and by whole segments: ``team-a`` covers ``team-a/api``
+    and ``team-a/sub/api`` but not ``team-ab/api``. An empty list covers
+    nothing.
+    """
+    repo = repo_full_name.lower()
+    for namespace in namespaces:
+        key = namespace.lower().strip("/")
+        if key and (repo == key or repo.startswith(key + "/")):
+            return True
+    return False
+
+
+def namespace_covers(namespaces: Sequence[str], repo_full_name: str) -> bool:
+    """A binding's rule: an empty list serves every repository."""
+    return not namespaces or in_namespaces(namespaces, repo_full_name)
+
+
+def _host_of(base_url: str) -> str:
+    return (urlsplit(base_url).hostname or "").lower()
+
+
 def _addresses(host_kind: str, base_url: str) -> tuple[str, str]:
     if host_kind not in VCS_HOST_KINDS:
         raise VcsConnectionError(f"host_kind must be one of {list(VCS_HOST_KINDS)}")
     try:
-        normalized = normalize_base_url(base_url, allow_http=app_env() != "prod")
+        normalized = normalize_base_url(base_url, allow_http=app_env() in _HTTP_ENVS)
         api_base = derive_api_base(host_kind, normalized)
     except RepoAddressError as exc:
         raise VcsConnectionError(str(exc)) from exc
     return normalized, api_base
 
 
-async def _screen(api_base_url: str) -> None:
+async def _screen(api_base_url: str) -> str:
+    """Resolve and screen the API host once; the address is what gets dialled."""
     host = urlsplit(api_base_url).hostname or ""
     try:
         # getaddrinfo blocks; off the event loop.
-        await asyncio.to_thread(screen_code_host, host)
+        return await asyncio.to_thread(screen_code_host, host)
     except CodeHostValidationError as exc:
         raise VcsConnectionError(str(exc)) from exc
 
@@ -224,6 +319,7 @@ async def _verify_token(
     api_base_url: str,
     token: str,
     *,
+    address: str,
     http_client: httpx.AsyncClient | None,
 ) -> tuple[str, str | None]:
     """Ask the host who the token is. The answer is the posting account."""
@@ -233,6 +329,7 @@ async def _verify_token(
         host_kind=host_kind,  # type: ignore[arg-type]
         api_base_url=api_base_url,
         token=token.strip(),
+        pinned_address=address,
     )
     try:
         async with adapter_for(credential, http_client=http_client) as adapter:
@@ -262,14 +359,30 @@ async def _lock(session: AsyncSession) -> None:
     await session.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _WRITE_LOCK_KEY})
 
 
-async def _check_groups(session: AsyncSession, group_ids: list[uuid.UUID]) -> list[uuid.UUID]:
-    unique = list(dict.fromkeys(group_ids))
+def clean_bindings(bindings: Iterable[Binding]) -> list[Binding]:
+    """Check each namespace list; a group may appear once."""
+    out: list[Binding] = []
+    seen: set[uuid.UUID] = set()
+    for binding in bindings:
+        if binding.group_id in seen:
+            raise VcsConnectionError("each group may be bound once per connection")
+        seen.add(binding.group_id)
+        out.append(
+            Binding(
+                group_id=binding.group_id,
+                allowed_namespaces=clean_namespaces(binding.allowed_namespaces),
+            )
+        )
+    return out
+
+
+async def _check_groups(session: AsyncSession, bindings: list[Binding]) -> list[Binding]:
+    unique = clean_bindings(bindings)
     if not unique:
         return []
-    found = set(
-        (await session.execute(select(Group.id).where(Group.id.in_(unique)))).scalars().all()
-    )
-    if len(found) != len(unique):
+    ids = [b.group_id for b in unique]
+    found = set((await session.execute(select(Group.id).where(Group.id.in_(ids)))).scalars().all())
+    if len(found) != len(ids):
         raise VcsConnectionError("every group_id must name an existing group")
     return unique
 
@@ -281,21 +394,22 @@ async def _check_bindings(
     group_ids: list[uuid.UUID],
     exclude_connection_id: uuid.UUID | None,
 ) -> None:
+    """One connection per code host per group, whatever the scheme or port."""
     if not group_ids:
         return
     query = (
-        select(VcsConnectionGroup.group_id)
+        select(VcsConnectionGroup.group_id, VcsConnection.base_url)
         .join(VcsConnection, VcsConnection.id == VcsConnectionGroup.connection_id)
-        .where(VcsConnection.base_url == base_url)
         .where(VcsConnectionGroup.group_id.in_(group_ids))
     )
     if exclude_connection_id is not None:
         query = query.where(VcsConnection.id != exclude_connection_id)
-    taken = (await session.execute(query.limit(1))).scalar_one_or_none()
-    if taken is not None:
-        raise VcsConnectionConflict(
-            f"group {taken} is already bound to another connection for this base_url"
-        )
+    host = _host_of(base_url)
+    for group_id, other_base in (await session.execute(query)).all():
+        if _host_of(other_base) == host:
+            raise VcsConnectionConflict(
+                f"group {group_id} is already bound to another connection for this host"
+            )
 
 
 async def _check_name(
@@ -318,9 +432,10 @@ async def _commit(session: AsyncSession) -> None:
         raise VcsConnectionConflict("the connection conflicts with an existing one") from None
 
 
-async def _replace_groups(
-    session: AsyncSession, connection_id: uuid.UUID, group_ids: list[uuid.UUID]
+async def _replace_bindings(
+    session: AsyncSession, connection_id: uuid.UUID, bindings: list[Binding]
 ) -> None:
+    """Make the stored bindings these, through ORM writes the audit records."""
     existing = (
         (
             await session.execute(
@@ -330,15 +445,27 @@ async def _replace_groups(
         .scalars()
         .all()
     )
-    wanted = set(group_ids)
+    wanted = {b.group_id: list(b.allowed_namespaces) for b in bindings}
+    have: dict[uuid.UUID, VcsConnectionGroup] = {}
     for row in existing:
         if row.group_id not in wanted:
             # ORM delete, so the audit listener records the unbinding.
             await session.delete(row)
-    have = {row.group_id for row in existing}
-    for group_id in group_ids:
-        if group_id not in have:
-            session.add(VcsConnectionGroup(connection_id=connection_id, group_id=group_id))
+        else:
+            have[row.group_id] = row
+    for binding in bindings:
+        current = have.get(binding.group_id)
+        if current is None:
+            session.add(
+                VcsConnectionGroup(
+                    connection_id=connection_id,
+                    group_id=binding.group_id,
+                    allowed_namespaces=list(binding.allowed_namespaces),
+                )
+            )
+        elif list(current.allowed_namespaces or ()) != list(binding.allowed_namespaces):
+            # Attribute assignment, so the change is an audited UPDATE.
+            current.allowed_namespaces = list(binding.allowed_namespaces)
 
 
 async def _load(session: AsyncSession, connection_id: uuid.UUID, *, lock: bool) -> VcsConnection:
@@ -374,23 +501,29 @@ async def create_connection(
     name: str,
     base_url: str,
     token: str,
-    group_ids: list[uuid.UUID],
+    bindings: list[Binding],
     created_by_user_id: uuid.UUID | None,
     http_client: httpx.AsyncClient | None = None,
 ) -> VcsConnectionView:
     clean_name = _clean_name(name)
     normalized, api_base = _addresses(host_kind, base_url)
-    await _screen(api_base)
+    clean_bindings(bindings)
+    address = await _screen(api_base)
     # The host call happens before the lock and outside any transaction that
     # writes: a slow host must not hold the lock.
-    user_id, username = await _verify_token(host_kind, api_base, token, http_client=http_client)
+    user_id, username = await _verify_token(
+        host_kind, api_base, token, address=address, http_client=http_client
+    )
     ciphertext = _encrypt(token)
 
     await _lock(session)
-    groups = await _check_groups(session, group_ids)
+    groups = await _check_groups(session, bindings)
     await _check_name(session, clean_name, exclude_connection_id=None)
     await _check_bindings(
-        session, base_url=normalized, group_ids=groups, exclude_connection_id=None
+        session,
+        base_url=normalized,
+        group_ids=[b.group_id for b in groups],
+        exclude_connection_id=None,
     )
     row = VcsConnection(
         host_kind=host_kind,
@@ -404,7 +537,7 @@ async def create_connection(
     )
     session.add(row)
     await session.flush()
-    await _replace_groups(session, row.id, groups)
+    await _replace_bindings(session, row.id, groups)
     await _commit(session)
     await session.refresh(row)
     log.info(
@@ -422,21 +555,24 @@ async def update_connection(
     connection_id: uuid.UUID,
     *,
     name: str | None = None,
-    group_ids: list[uuid.UUID] | None = None,
+    bindings: list[Binding] | None = None,
 ) -> VcsConnectionView:
-    """Rename a connection or replace its groups. The token is not touched."""
+    """Rename a connection or replace its bindings. The token is not touched."""
     await _lock(session)
     row = await _load(session, connection_id, lock=True)
     if name is not None:
         clean_name = _clean_name(name)
         await _check_name(session, clean_name, exclude_connection_id=row.id)
         row.name = clean_name
-    if group_ids is not None:
-        groups = await _check_groups(session, group_ids)
+    if bindings is not None:
+        groups = await _check_groups(session, bindings)
         await _check_bindings(
-            session, base_url=row.base_url, group_ids=groups, exclude_connection_id=row.id
+            session,
+            base_url=row.base_url,
+            group_ids=[b.group_id for b in groups],
+            exclude_connection_id=row.id,
         )
-        await _replace_groups(session, row.id, groups)
+        await _replace_bindings(session, row.id, groups)
     await _commit(session)
     await session.refresh(row)
     log.info("vcs_connection.updated", connection_id=str(row.id))
@@ -455,8 +591,10 @@ async def rotate_token(
     host_kind, api_base = current.host_kind, current.api_base_url
     # End the read transaction before the host call.
     await session.rollback()
-    await _screen(api_base)
-    user_id, username = await _verify_token(host_kind, api_base, token, http_client=http_client)
+    address = await _screen(api_base)
+    user_id, username = await _verify_token(
+        host_kind, api_base, token, address=address, http_client=http_client
+    )
     ciphertext = _encrypt(token)
 
     await _lock(session)
@@ -500,8 +638,18 @@ async def delete_connection(session: AsyncSession, connection_id: uuid.UUID) -> 
 
 
 async def set_app_commit_statuses(
-    session: AsyncSession, credential_id: uuid.UUID, *, enabled: bool
+    session: AsyncSession,
+    credential_id: uuid.UUID,
+    *,
+    enabled: bool,
+    namespaces: list[str] | None = None,
 ) -> GitHubAppCredential:
+    """Allow or stop a credential posting, and set its account-wide namespaces.
+
+    ``namespaces`` ``None`` keeps the stored list. Both are ORM writes, so
+    the audit listener records them.
+    """
+    clean = clean_namespaces(namespaces) if namespaces is not None else None
     row = (
         await session.execute(
             select(GitHubAppCredential)
@@ -513,9 +661,16 @@ async def set_app_commit_statuses(
     if row is None:
         raise AppCredentialNotFound("no such live GitHub App credential")
     row.post_commit_statuses = enabled
+    if clean is not None and list(row.commit_status_namespaces or ()) != list(clean):
+        row.commit_status_namespaces = list(clean)
     await session.commit()
     await session.refresh(row)
-    log.info("vcs_connection.app_commit_statuses_set", credential_id=str(row.id), enabled=enabled)
+    log.info(
+        "vcs_connection.app_commit_statuses_set",
+        credential_id=str(row.id),
+        enabled=enabled,
+        namespaces=len(row.commit_status_namespaces or ()),
+    )
     return row
 
 
@@ -538,6 +693,34 @@ async def _project(session: AsyncSession, project_id: uuid.UUID) -> Project | No
     return (
         await session.execute(select(Project).where(Project.id == project_id))
     ).scalar_one_or_none()
+
+
+async def _account_installation_covers(
+    session: AsyncSession,
+    installation: GitHubAppInstallation,
+    credential: GitHubAppCredential,
+    repo: str,
+) -> bool:
+    """An account-wide installation serves only a listed repository.
+
+    Listed means linked to the same installation by name (its repository
+    list) or under one of the credential's ``commit_status_namespaces``.
+    """
+    if in_namespaces(credential.commit_status_namespaces or (), repo):
+        return True
+    linked = (
+        (
+            await session.execute(
+                select(GitHubAppInstallation.repository_full_name)
+                .where(GitHubAppInstallation.credential_id == installation.credential_id)
+                .where(GitHubAppInstallation.installation_id == installation.installation_id)
+                .where(GitHubAppInstallation.repository_full_name.is_not(None))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return repo.lower() in {name.lower() for name in linked if name}
 
 
 async def _app_publisher(
@@ -569,8 +752,15 @@ async def _app_publisher(
         if installation.repository_full_name is not None:
             if installation.repository_full_name.lower() != repo.lower():
                 continue
-        elif (installation.account_login or "").lower() != owner:
-            continue
+        else:
+            if (installation.account_login or "").lower() != owner:
+                continue
+            if not await _account_installation_covers(session, installation, credential, repo):
+                log.warning(
+                    "vcs_connection.app_repository_not_listed",
+                    credential_id=str(credential.id),
+                )
+                continue
         try:
             minted = await mint_installation_token(
                 session, credential.id, installation.installation_id, http_client=http_client
@@ -601,16 +791,16 @@ async def _connection_publisher(
     chain = [project.group_id, *reversed(await ancestors(session, project.group_id))]
     rows = (
         await session.execute(
-            select(VcsConnection, VcsConnectionGroup.group_id)
+            select(VcsConnection, VcsConnectionGroup)
             .join(VcsConnectionGroup, VcsConnectionGroup.connection_id == VcsConnection.id)
             .where(VcsConnectionGroup.group_id.in_(chain))
         )
     ).all()
-    by_group: dict[uuid.UUID, list[VcsConnection]] = {}
-    for connection, group_id in rows:
-        by_group.setdefault(group_id, []).append(connection)
+    by_group: dict[uuid.UUID, list[tuple[VcsConnection, VcsConnectionGroup]]] = {}
+    for connection, binding in rows:
+        by_group.setdefault(binding.group_id, []).append((connection, binding))
     for group_id in chain:
-        for connection in sorted(by_group.get(group_id, []), key=lambda c: c.base_url):
+        for connection, binding in sorted(by_group.get(group_id, []), key=lambda c: c[0].base_url):
             try:
                 repo = repo_full_name_from_git_url(
                     project.git_url, host_kind=connection.host_kind, base_url=connection.base_url
@@ -619,8 +809,16 @@ async def _connection_publisher(
                 continue
             except RepoAddressError:
                 return None
+            if not namespace_covers(binding.allowed_namespaces or (), repo):
+                # The nearest binding for this host decides; a broader one
+                # further up does not widen it.
+                log.warning(
+                    "vcs_connection.repository_outside_namespaces",
+                    connection_id=str(connection.id),
+                )
+                return None
             try:
-                await _screen(connection.api_base_url)
+                address = await _screen(connection.api_base_url)
             except VcsConnectionError:
                 log.warning("vcs_connection.host_refused", connection_id=str(connection.id))
                 return None
@@ -637,6 +835,7 @@ async def _connection_publisher(
                     source="connection",
                     connection_id=connection.id,
                     token_user_id=connection.token_user_id,
+                    pinned_address=address,
                 ),
                 repo_full_name=repo,
                 project_id=project.id,
@@ -671,16 +870,20 @@ async def resolve_status_publisher(
 
 __all__ = [
     "AppCredentialNotFound",
+    "Binding",
     "ResolvedPublisher",
     "VcsConnectionConflict",
     "VcsConnectionError",
     "VcsConnectionNotFound",
     "VcsConnectionView",
     "VcsTokenRejected",
+    "clean_namespaces",
     "create_connection",
     "delete_connection",
     "get_connection",
+    "in_namespaces",
     "list_connections",
+    "namespace_covers",
     "resolve_status_publisher",
     "rotate_token",
     "set_app_commit_statuses",
