@@ -124,8 +124,6 @@ def _build_overview_sheet(
     ws.append([_safe("Risk score"), _safe(risk_score)])
     ws.append([_safe("Total components"), _safe(total_components)])
     ws.append([_safe("Total vulnerabilities"), _safe(total_vulnerabilities)])
-    # Last, so the rows above keep their positions.
-    ws.append([_safe("Risk model"), _safe(RISK_MODEL_V1)])
 
     ws.append([])
     section = ws.cell(row=ws.max_row + 1, column=1, value="Severity distribution")
@@ -140,6 +138,10 @@ def _build_overview_sheet(
     # Deterministic order regardless of dict insertion order.
     for key in sorted(license_distribution):
         ws.append([_safe(key), _safe(int(license_distribution.get(key, 0)))])
+
+    # After the last section: readers address the cells above by coordinate.
+    ws.append([])
+    ws.append([_safe("Risk model"), _safe(RISK_MODEL_V1)])
 
     _autosize(ws, {1: 24, 2: 40})
 
