@@ -51,7 +51,7 @@ from sqlalchemy.orm import Session
 from core.config import scancode_max_detections, scancode_max_result_bytes
 from core.db import sync_session_scope
 from integrations import scancode as scancode_adapter
-from integrations.bomlens import records, stages
+from integrations.bomlens import go_stdlib, records, stages
 from integrations.bomlens.contract import (
     ROLE_LICENSE_SCAN_SCANCODE,
     ROLE_SBOM_CYCLONEDX,
@@ -104,6 +104,12 @@ _UNKNOWN_VERSION: Final = "UNKNOWN"
 #: same thing (``tasks.scan_source._SCANOSS_SOURCE``).
 _IDENTIFIED_BY: Final = "bomlens:identifiedBy"
 _SCANOSS: Final = "scanoss"
+
+#: BomLens (1.15.13+) keeps the scanned image, binary or firmware as a
+#: component with this property under a root named after the product. It is what
+#: was scanned, not a dependency, and upstream leaves it out of its counts.
+_SCAN_TARGET: Final = "bomlens:scan-target"
+_SCAN_TARGET_TYPES: Final = ("container", "firmware", "file", "device", "platform")
 
 #: The only Trivy JSON report schema this reader accepts.
 _TRIVY_SCHEMA_VERSION: Final = 2
@@ -272,6 +278,8 @@ def _component_for_persistence(
     if component.get("type") in _NON_PACKAGE_TYPES and not component.get("purl"):
         return None
     out = dict(component)
+    if go_stdlib.is_stdlib_component(out):
+        out["purl"] = go_stdlib.portal_purl(out["purl"])
     purl = out.get("purl")
     if container_image and isinstance(purl, str):
         out["purl"] = purl_without_qualifiers(purl)
@@ -306,6 +314,52 @@ def _filter_components(
     return kept, dropped
 
 
+def _is_scan_target(component: Any) -> bool:
+    if not isinstance(component, dict) or component.get("type") not in _SCAN_TARGET_TYPES:
+        return False
+    properties = component.get("properties")
+    return isinstance(properties, list) and any(
+        isinstance(p, dict) and p.get("name") == _SCAN_TARGET and p.get("value") == "true"
+        for p in properties
+    )
+
+
+def _without_scan_targets(
+    sbom: dict[str, Any], components: list[Any]
+) -> tuple[list[Any], Any, int]:
+    """``components`` and the dependency graph without the scan target.
+
+    The engine links the product root to the target and the target to what has
+    no other parent. With both entries gone, the graph is the one the engine
+    wrote before 1.15.13, so direct dependencies stay at depth 1.
+    """
+    targets = [c for c in components if _is_scan_target(c)]
+    dependencies = sbom.get("dependencies")
+    if not targets:
+        return components, dependencies, 0
+    kept = [c for c in components if not _is_scan_target(c)]
+    refs = {c.get("bom-ref") for c in targets if c.get("bom-ref")}
+    if not isinstance(dependencies, list):
+        return kept, dependencies, len(targets)
+    metadata = sbom.get("metadata")
+    root = metadata.get("component") if isinstance(metadata, dict) else None
+    root_ref = root.get("bom-ref") if isinstance(root, dict) else None
+    pruned: list[Any] = []
+    for entry in dependencies:
+        if not isinstance(entry, dict):
+            pruned.append(entry)
+            continue
+        depends_on = entry.get("dependsOn")
+        if entry.get("ref") in refs:
+            continue
+        if isinstance(depends_on, list) and any(r in refs for r in depends_on):
+            if entry.get("ref") == root_ref and all(r in refs for r in depends_on):
+                continue
+            entry = {**entry, "dependsOn": [r for r in depends_on if r not in refs]}
+        pruned.append(entry)
+    return kept, pruned, len(targets)
+
+
 def sbom_for_persistence(
     sbom: dict[str, Any], *, container_image: bool = False
 ) -> tuple[dict[str, Any], int]:
@@ -320,9 +374,12 @@ def sbom_for_persistence(
     components = sbom.get("components")
     if not isinstance(components, list):
         return document, 0
+    components, dependencies, targets = _without_scan_targets(sbom, components)
+    if targets:
+        document["dependencies"] = dependencies
     kept, dropped = _filter_components(components, container_image=container_image)
     document["components"] = kept
-    return document, dropped
+    return document, dropped + targets
 
 
 def trivy_report_problem(report: dict[str, Any], *, sbom_has_components: bool) -> str | None:
@@ -578,7 +635,7 @@ def apply_bomlens_result(
         log.error("bomlens_vulnerability_scan_failed", stage="persist", problem=problem)
         raise BomLensVulnerabilityScanFailed(problem or "the run recorded no Trivy report")
 
-    trivy_report = trivy.document
+    trivy_report = go_stdlib.portal_trivy_report(trivy.document, sbom.document)
     trivy_path = _keep_verified(keep_dir, trivy)
     _persist_artifact(scan_uuid, kind="trivy_sbom_report", path=trivy_path, sha256=trivy.sha256)
 
