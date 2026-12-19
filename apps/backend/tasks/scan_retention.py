@@ -56,7 +56,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
-from sqlalchemy import String, cast, delete, func, or_, select, update
+from sqlalchemy import String, cast, delete, func, or_, select, true, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
@@ -70,6 +70,7 @@ from models import (
     ScanComponent,
     VulnerabilityFinding,
 )
+from models.scan import current_result_candidate
 from services.finding_priority_store import is_deadlock, request_recompute
 from tasks.celery_app import celery_app
 
@@ -446,7 +447,9 @@ def _reclaim_aged(
     """Reclaim ref-less succeeded + all failed/cancelled scans by keep-last/age.
 
     Scope is everything retire does NOT manage: succeeded scans without a ref
-    (ad-hoc triggers), plus failed/cancelled scans of any ref. Per project the
+    (ad-hoc triggers), failed/cancelled scans of any ref, and pinned scans of
+    an older commit of a ref (``current_result_candidate`` false), which
+    retire never supersedes. Per project the
     newest ``keep_last`` such scans are always kept; among the remainder, those
     older than ``max_age_days`` are deleted.
 
@@ -463,10 +466,14 @@ def _reclaim_aged(
         Scan.superseded_at.is_(None),
         _release_absent(),
         # Exclude the ref-keyed live snapshot (succeeded + ref set) — retire owns
-        # it. What's left: ref-less succeeded scans + all failed/cancelled scans.
+        # it. What's left: ref-less succeeded scans + all failed/cancelled scans,
+        # and (unit 4-06) pinned scans of an older commit of a ref: retire never
+        # supersedes them (they are not the ref's current result), so without
+        # this a ref that is never scanned again would keep them forever.
         or_(
             cast(Scan.status, String) != "succeeded",
             Scan.ref.is_(None),
+            current_result_candidate().is_not(true()),
         ),
     )
 
