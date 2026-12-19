@@ -44,6 +44,13 @@ vi.mock("@/lib/approvalsApi", () => ({
     .mockResolvedValue({ items: [], total: 0, page: 1, page_size: 1 }),
 }));
 
+// The code host connections entry is drawn only while the server reports it
+// on, so this run reports it on: every admin route must still have its link.
+vi.mock("@/features/about/api/aboutApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/about/api/aboutApi")>()),
+  getAbout: vi.fn().mockResolvedValue({ features: { vcs_connections: true } }),
+}));
+
 import { postLogout } from "@/lib/api";
 const mockedPostLogout = vi.mocked(postLogout);
 
@@ -376,6 +383,7 @@ describe("App smoke (authenticated)", () => {
     });
     renderAppAt("/projects");
     await screen.findByTestId("nav-admin-users");
+    await screen.findByTestId("nav-admin-connections");
 
     for (const route of adminRoutesFromRouter()) {
       const link = screen

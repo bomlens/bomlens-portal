@@ -13,8 +13,34 @@ The portal uses a connection to write to that host on a project's behalf:
 commit statuses for the build gate, and later the pull request comment.
 
 Off by default. Set `VCS_CONNECTIONS_ENABLED=true` on the backend to turn it
-on. While it is off every route on this page answers 404 and nothing uses a
-connection. There is no screen yet; the routes below are the interface.
+on. While it is off every route on this page answers 404, nothing uses a
+connection, and the screen described next is not shown.
+
+## Manage connections on screen {#screen}
+
+A super_admin finds **Code connections** in the Administration group of the
+sidebar (`/admin/connections`).
+
+- **Add connection** asks for the host kind, a name, the web address, the
+  access token and the groups with their allowed namespaces. The token field
+  is write-only: after you submit, the screen shows only that a token is set,
+  when it was set and the account it belongs to.
+- Each row has **Edit** (name, groups and namespaces), **Rotate token** and
+  **Delete**, which asks for confirmation.
+- **GitHub App credentials** below the list holds the "Post commit statuses"
+  switch of each live credential and the namespaces for its account-wide
+  installations. Nothing changes until you press **Save** on that credential.
+
+On a project's **Settings** tab, a read-only notice says which connection
+would post commit statuses for the project, or why none would: no Git URL, no
+connection bound to the group, a different host, or a repository outside the
+allowed namespaces. It reads the configuration only and does not contact the
+host, so a token the host has since refused does not show there. It also does
+not yet say whether the host's merge settings require the status. A viewer
+sees only whether statuses would be posted and, if not, why. The connection's
+name, address and posting account are shown to developers and above.
+
+The same operations are available over the API, described below.
 
 ## Who can manage connections {#who}
 
@@ -138,12 +164,17 @@ on the repositories.
 | `PATCH /v1/admin/vcs-connections/{connection_id}` | Rename it (`name`) or replace its bindings (`bindings`, or `group_ids` for groups without a namespace list). The token and address do not change. |
 | `PUT /v1/admin/vcs-connections/{connection_id}/token` | Replace the token (`{"token": "..."}`). The host is asked again, and `token_user_id` follows the new token. |
 | `DELETE /v1/admin/vcs-connections/{connection_id}` | Delete the connection and its group bindings. |
+| `GET /v1/admin/github-app-credentials/commit-statuses` | List the live app credentials with their switch and namespaces. |
+| `GET /v1/projects/{project_id}/status-publisher` | For anyone who can read the project: whether statuses would post, and if not why. Developers and above also get the connection; a viewer does not. No secret. |
 
 To move a connection to another host, delete it and create a new one. The
 address is not editable, so a token is never sent to an address it was not
 checked against.
 
 ## GitHub App credentials and commit statuses {#github-app}
+
+The screen described in [Manage connections on screen](#screen) lists these
+credentials and sets the same two values.
 
 A [GitHub App](./github-app.md) credential that a group admin registered can
 also post commit statuses, but only after a super_admin allows it:

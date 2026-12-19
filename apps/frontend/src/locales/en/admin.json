@@ -5,6 +5,7 @@
       "users": "Users",
       "teams": "Teams",
       "scans": "Scan queue",
+      "connections": "Code connections",
       "disk": "Disk",
       "audit": "Audit log",
       "health": "System health",
@@ -655,6 +656,82 @@
           "unjudged_scans": "Default branch scans not judged",
           "untargeted_rows": "Findings without a judged target"
         }
+      }
+    },
+    "connections": {
+      "title": "Code host connections",
+      "subtitle": "Tokens the portal uses to post commit statuses on code hosts.",
+      "empty_title": "No code host connections",
+      "empty": "Add a connection and bind it to groups so their projects can post commit statuses.",
+      "action": {
+        "create": "Add connection",
+        "edit": "Edit",
+        "rotate": "Rotate token",
+        "delete": "Delete"
+      },
+      "column": {
+        "name": "Name",
+        "host": "Host",
+        "account": "Posting account",
+        "groups": "Groups and namespaces",
+        "created": "Created",
+        "actions": "Actions"
+      },
+      "host": {
+        "gitlab": "GitLab",
+        "github": "GitHub"
+      },
+      "token_set": "Token set",
+      "no_groups": "No groups bound",
+      "any_namespace": "(any namespace)",
+      "form": {
+        "create_title": "Add code host connection",
+        "edit_title": "Edit code host connection",
+        "host_kind": "Host kind",
+        "name": "Name",
+        "base_url": "Web address",
+        "base_url_help": "The address of the host, not of its API. A project uses the connection only when its Git URL is on this host.",
+        "base_url_fixed": "The address cannot be changed. Delete the connection and add a new one.",
+        "token": "Access token",
+        "token_help": "Stored encrypted and never shown again. The host is asked who the token belongs to before it is saved.",
+        "groups": "Groups",
+        "groups_help": "Projects of these groups may use the connection.",
+        "add_group": "Add a group",
+        "remove_group": "Remove {{name}}",
+        "namespaces": "Allowed namespaces",
+        "namespaces_placeholder": "One per line, such as platform/api. Empty means any repository the token reaches.",
+        "create": "Add connection",
+        "save": "Save",
+        "cancel": "Cancel"
+      },
+      "rotate": {
+        "title": "Rotate token of {{name}}",
+        "token": "New access token",
+        "submit": "Rotate token"
+      },
+      "delete": {
+        "title": "Delete connection",
+        "body": "Delete {{name}}? Projects that use it stop posting commit statuses.",
+        "submit": "Delete connection"
+      },
+      "toast": {
+        "created": "Connection added.",
+        "updated": "Connection saved.",
+        "rotated": "Token rotated.",
+        "deleted": "Connection deleted."
+      },
+      "errors": {
+        "load": "The connections could not be loaded.",
+        "failed": "The change could not be saved."
+      },
+      "app": {
+        "title": "GitHub App credentials",
+        "subtitle": "Allow a registered app to post commit statuses. New and re-keyed credentials start off.",
+        "post_statuses": "Post commit statuses",
+        "owner": "Owner group: {{group}}",
+        "namespaces": "Namespaces for account-wide installations",
+        "saved": "Saved.",
+        "empty": "No GitHub App credentials are registered."
       }
     }
   }

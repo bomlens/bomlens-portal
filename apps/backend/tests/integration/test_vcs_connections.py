@@ -168,6 +168,8 @@ ROUTES = [
     ("PUT", f"{BASE}/{uuid.uuid4()}/token"),
     ("DELETE", f"{BASE}/{uuid.uuid4()}"),
     ("PUT", f"/v1/admin/github-app-credentials/{uuid.uuid4()}/commit-statuses"),
+    ("GET", "/v1/admin/github-app-credentials/commit-statuses"),
+    ("GET", f"/v1/projects/{uuid.uuid4()}/status-publisher"),
     ("PUT", BASE),
     ("GET", f"{BASE}/"),
 ]
@@ -218,7 +220,8 @@ async def test_switched_off_nothing_resolves(client, host, monkeypatch) -> None:
 @pytest.mark.usefixtures("enabled", "host")
 async def test_only_a_super_admin_reaches_the_routes(client) -> None:
     _, group, _, _, group_admin = await _seed(client)
-    for method, path in ROUTES[:-2]:
+    admin_routes = [r for r in ROUTES[:-2] if r[1].startswith("/v1/admin")]
+    for method, path in admin_routes:
         response = await client.request(
             method, path, headers=_bearer(group_admin), json=_create_body([group.id])
         )
@@ -1059,3 +1062,170 @@ async def test_each_key_change_turns_the_app_switch_off(client, change: str) -> 
         await session.refresh(credential)
         # Metadata is the control: only the key, the app and revocation reset.
         assert credential.post_commit_statuses is (change == "app_slug"), change
+
+
+# -- the screens' reads (4-18) --------------------------------------------
+
+
+async def _publisher(client: AsyncClient, user: User, project: Any) -> dict[str, Any]:
+    response = await client.get(
+        f"/v1/projects/{project.id}/status-publisher", headers=_bearer(user)
+    )
+    assert response.status_code == 200, response.text
+    for secret in (TOKEN_A, TOKEN_B):
+        assert secret not in response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
+@pytest.mark.usefixtures("enabled")
+async def test_the_project_preview_says_which_connection_would_post_or_why_not(
+    client, host
+) -> None:
+    _, group, other, admin, group_admin = await _seed(client)
+    connection = await _connection(
+        client,
+        admin,
+        None,
+        bindings=[{"group_id": str(group.id), "allowed_namespaces": ["team-a"]}],
+    )
+    factory = await _factory(client)
+    async with factory() as session:
+        outsider = await make_user(session)
+        await make_membership(session, user=outsider, team=other, role="developer")
+        covered, outside, elsewhere, no_url, unbound = [
+            await make_project(session, team=team, git_url=url)
+            for team, url in (
+                (group, "https://gitlab.example.test/team-a/api.git"),
+                (group, "https://gitlab.example.test/team-b/api.git"),
+                (group, "https://gitlab.other.test/team-a/api.git"),
+                (group, None),
+                (other, "https://gitlab.example.test/team-a/api.git"),
+            )
+        ]
+    requests_before = len(host["requests"])
+
+    body = await _publisher(client, group_admin, covered)
+    assert body == {
+        "would_post": True,
+        "source": "connection",
+        "reason": None,
+        "repo_full_name": "team-a/api",
+        "host_kind": "gitlab",
+        "base_url": connection["base_url"],
+        "name": connection["name"],
+        "posting_account": "probe-owner",
+    }
+    for project, reason in (
+        (outside, "namespace_not_allowed"),
+        (elsewhere, "host_mismatch"),
+        (no_url, "no_git_url"),
+    ):
+        answer = await _publisher(client, group_admin, project)
+        assert (answer["source"], answer["reason"], answer["name"]) == (None, reason, None)
+    assert (await _publisher(client, admin, unbound))["reason"] == "no_binding"
+
+    # Configuration only: the host is not contacted to answer.
+    assert len(host["requests"]) == requests_before
+
+    refused = await client.get(
+        f"/v1/projects/{covered.id}/status-publisher", headers=_bearer(outsider)
+    )
+    assert refused.status_code == 403
+    missing = await client.get(
+        f"/v1/projects/{uuid.uuid4()}/status-publisher", headers=_bearer(admin)
+    )
+    assert missing.status_code == 404
+
+
+@pytest.mark.usefixtures("enabled", "host")
+async def test_the_admin_list_of_app_credentials_and_the_app_preview(
+    client, monkeypatch
+) -> None:
+    monkeypatch.setenv("GITHUB_API_URL", "https://api.github.com")
+    _, group, _, admin, _ = await _seed(client)
+    factory = await _factory(client)
+    async with factory() as session:
+        credential = await _app_credential(session, group, admin)
+        project = await make_project(
+            session, team=group, git_url="https://github.com/acme/api.git"
+        )
+        session.add(
+            GitHubAppInstallation(
+                credential_id=credential.id,
+                installation_id="4242",
+                project_id=project.id,
+                repository_full_name="acme/api",
+            )
+        )
+        await session.commit()
+
+    def row(response: httpx.Response) -> dict[str, Any]:
+        assert response.status_code == 200, response.text
+        assert "private_key" not in response.text
+        items: list[dict[str, Any]] = response.json()["items"]
+        return next(i for i in items if i["credential_id"] == str(credential.id))
+
+    url = "/v1/admin/github-app-credentials/commit-statuses"
+    off = row(await client.get(url, headers=_bearer(admin)))
+    assert (off["post_commit_statuses"], off["group_name"]) == (False, group.name)
+    assert (await _publisher(client, admin, project))["source"] is None
+
+    on = await client.put(
+        f"/v1/admin/github-app-credentials/{credential.id}/commit-statuses",
+        headers=_bearer(admin),
+        json={"enabled": True, "namespaces": ["acme"]},
+    )
+    assert on.status_code == 200
+    listed = row(await client.get(url, headers=_bearer(admin)))
+    assert listed["post_commit_statuses"] is True
+    assert listed["commit_status_namespaces"] == ["acme"]
+    preview = await _publisher(client, admin, project)
+    assert (preview["source"], preview["repo_full_name"]) == ("app_installation", "acme/api")
+    assert preview["posting_account"] is None
+
+
+@pytest.mark.usefixtures("enabled", "host")
+async def test_a_viewer_learns_only_whether_and_why_a_status_would_post(
+    client, monkeypatch
+) -> None:
+    """A connection is a credential surface, which the viewer grade does not see."""
+    monkeypatch.setenv("GROUP_CASCADE_ENABLED", "true")
+    factory = await _factory(client)
+    async with factory() as session:
+        org = await make_organization(session)
+        root = await make_team(session, organization=org)
+        child = await make_team(session, organization=org, parent=root)
+        admin = await make_user(session, is_superuser=True)
+        viewer, developer, inherited, promoted = [await make_user(session) for _ in range(4)]
+        for user, team, role in (
+            (viewer, child, "viewer"),
+            (developer, child, "developer"),
+            # A viewer of the parent stays a viewer below it.
+            (inherited, root, "viewer"),
+            # The nearest membership decides, and another group's role does not count.
+            (promoted, child, "viewer"),
+            (promoted, root, "group_admin"),
+        ):
+            await make_membership(session, user=user, team=team, role=role)
+        posting = await make_project(
+            session, team=child, git_url="https://gitlab.example.test/a/api.git"
+        )
+        silent = await make_project(
+            session, team=child, git_url="https://gitlab.other.test/a/api.git"
+        )
+    connection = await _connection(client, admin, [child.id])
+
+    for user in (viewer, inherited, promoted):
+        assert await _publisher(client, user, posting) == {"would_post": True, "reason": None}
+        assert await _publisher(client, user, silent) == {
+            "would_post": False,
+            "reason": "host_mismatch",
+        }
+
+    body = await _publisher(client, developer, posting)
+    assert (body["would_post"], body["source"]) == (True, "connection")
+    assert body["name"] == connection["name"]
+    assert body["base_url"] == connection["base_url"]
+    assert body["posting_account"] == "probe-owner"
+    assert (await _publisher(client, developer, silent))["name"] is None

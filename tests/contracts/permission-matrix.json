@@ -145,6 +145,11 @@
       "gate": "super_admin_404"
     },
     {
+      "method": "GET",
+      "path": "/v1/admin/github-app-credentials/commit-statuses",
+      "gate": "super_admin_404"
+    },
+    {
       "method": "PUT",
       "path": "/v1/admin/github-app-credentials/{credential_id}/commit-statuses",
       "gate": "super_admin_404"
@@ -756,6 +761,11 @@
       "method": "PATCH",
       "path": "/v1/projects/{project_id}",
       "gate": "role>=group_admin"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/{project_id}/status-publisher",
+      "gate": "role>=viewer"
     },
     {
       "method": "GET",

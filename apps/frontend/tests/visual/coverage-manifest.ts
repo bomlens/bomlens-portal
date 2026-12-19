@@ -204,6 +204,11 @@ export const VISUAL_COVERAGE: Record<string, VisualCoverage> = {
       "Panels report feed freshness and DB timestamps that move between " +
       "runs; masking enough of it to be stable would leave little asserted.",
   },
+  AdminConnectionsPage: {
+    exempt:
+      "Off by default (VCS_CONNECTIONS_ENABLED) and drawn from data a super " +
+      "admin entered. vcs_connections.spec.ts covers it on a stub, with axe.",
+  },
   AdminBackupPage: { exempt: "Backup inventory is environment-dependent." },
   AdminNotFound: { exempt: "Existence-hide 404 stub, no layout of its own." },
   NotFoundPage: {
