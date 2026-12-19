@@ -325,7 +325,6 @@ class GitLabAdapter(VcsAdapter):
         marker: str,
     ) -> NoteResult:
         """Update the note that contains ``marker``, or create one."""
-        _project(repo_full_name)
         existing = await self._find_existing_note(
             repo_full_name=repo_full_name, mr_iid=number, marker=marker
         )

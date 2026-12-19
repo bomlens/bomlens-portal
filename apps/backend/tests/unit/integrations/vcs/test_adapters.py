@@ -653,6 +653,13 @@ async def test_change_notes_refuse_a_bad_repository_before_any_request(
             await adapter._create_comment(repo_full_name=repo, pr_number=1, body="b")
         with pytest.raises(VcsInputError):
             await adapter._update_comment(repo_full_name=repo, comment_id=1, body="b")
+    else:
+        with pytest.raises(VcsInputError):
+            await adapter._find_existing_note(repo_full_name=repo, mr_iid=1, marker=MARKER)
+        with pytest.raises(VcsInputError):
+            await adapter._create_note(repo_full_name=repo, mr_iid=1, body="b")
+        with pytest.raises(VcsInputError):
+            await adapter._update_note(repo_full_name=repo, mr_iid=1, note_id=1, body="b")
     assert recorder.calls == []
 
 

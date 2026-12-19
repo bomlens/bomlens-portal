@@ -315,7 +315,6 @@ class GitHubAdapter(VcsAdapter):
         marker: str,
     ) -> NoteResult:
         """Update the comment that starts with ``marker``, or create one."""
-        repo_full_name = _repo(repo_full_name)
         existing = await self._find_existing_comment(
             repo_full_name=repo_full_name, pr_number=number, marker=marker
         )
