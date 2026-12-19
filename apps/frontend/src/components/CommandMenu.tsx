@@ -177,6 +177,13 @@ const ADMIN_ROUTES: RouteEntry[] = [
     adminOnly: true,
   },
   {
+    to: "/admin/connections",
+    labelKey: "admin:nav.admin.connections",
+    icon: NAV_ICON["/admin/connections"],
+    adminOnly: true,
+    feature: "vcs_connections",
+  },
+  {
     to: "/admin/disk",
     labelKey: "admin:nav.admin.disk",
     icon: NAV_ICON["/admin/disk"],
@@ -361,7 +368,9 @@ export function CommandMenu({ open, onOpenChange }: CommandMenuProps) {
 
   const visibleRoutes = useMemo(() => {
     const main = MAIN_ROUTES.filter((r) => !r.feature || features[r.feature] === true);
-    const admin = isSuperAdmin ? ADMIN_ROUTES : [];
+    const admin = isSuperAdmin
+      ? ADMIN_ROUTES.filter((r) => !r.feature || features[r.feature] === true)
+      : [];
     return [...main, ...admin];
   }, [isSuperAdmin, features]);
 

@@ -97,6 +97,10 @@
     ],
     [
       "GET",
+      "/v1/projects/{project_id}/status-publisher"
+    ],
+    [
+      "GET",
       "/v1/projects/{project_id}/compliance"
     ],
     [

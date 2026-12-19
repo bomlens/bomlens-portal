@@ -1359,6 +1359,21 @@
     "general": {
       "title": "일반",
       "help": "이름, 설명, 저장소, 그리고 포털이 이 프로젝트를 분류할 때 쓰는 정보입니다."
+    },
+    "status_publisher": {
+      "title": "커밋 상태 게시",
+      "connection": "{{url}}의 {{name}} 연결이 {{repo}}의 상태를 게시합니다.",
+      "app_installation": "GitHub App {{name}}이(가) {{repo}}의 상태를 게시합니다.",
+      "posts": "이 프로젝트의 커밋 상태를 게시합니다.",
+      "account": "게시 계정: {{account}}.",
+      "load_failed": "게시 연결을 불러오지 못했습니다.",
+      "reason": {
+        "no_git_url": "커밋 상태를 게시하지 않습니다. 프로젝트에 Git 주소가 없습니다.",
+        "git_url_unsupported": "커밋 상태를 게시하지 않습니다. Git 주소가 호스트의 저장소 형식이 아닙니다.",
+        "no_binding": "커밋 상태를 게시하지 않습니다. 이 프로젝트의 그룹에 결합한 연결이 없습니다.",
+        "host_mismatch": "커밋 상태를 게시하지 않습니다. 결합한 연결이 다른 호스트나 주소를 가리킵니다.",
+        "namespace_not_allowed": "커밋 상태를 게시하지 않습니다. 저장소가 이 그룹에 허용한 네임스페이스 밖입니다."
+      }
     }
   },
   "releases": {

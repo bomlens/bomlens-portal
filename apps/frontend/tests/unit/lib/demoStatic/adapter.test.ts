@@ -504,6 +504,7 @@ describe("static demo services", () => {
       services: true,
       finding_priority: true,
       risk_v2: true,
+      vcs_connections: false,
     });
 
     const created = await client.post("/v1/services", { owner_group_id: "g1", name: "Billing" });

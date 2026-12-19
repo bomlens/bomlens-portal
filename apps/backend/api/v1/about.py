@@ -33,6 +33,7 @@ from core.config import (
     risk_v2_enabled,
     security_finding_states_enabled,
     services_enabled,
+    vcs_connections_enabled,
 )
 from core.errors import problem_response
 from core.security import CurrentUser, get_current_user
@@ -93,6 +94,9 @@ async def get_about(
             # The overview shows v1 beside `risk_v2`, and the dashboard lists
             # services by it, only while the responses carry it.
             "risk_v2": risk_v2_enabled(),
+            # The code host connection screens and the project notice exist
+            # only while their routes answer.
+            "vcs_connections": vcs_connections_enabled(),
         },
     )
 

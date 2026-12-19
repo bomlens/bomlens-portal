@@ -68,6 +68,7 @@ import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Literal, cast
 from urllib.parse import urlsplit
 
 import httpx
@@ -745,11 +746,10 @@ async def _account_installation_covers(
     return repo.lower() in {name.lower() for name in linked if name}
 
 
-async def _app_publisher(
-    session: AsyncSession, project: Project, *, http_client: httpx.AsyncClient | None
-) -> ResolvedPublisher | None:
-    from services.github_app_service import GitHubAppError, mint_installation_token
-
+async def _matching_installation(
+    session: AsyncSession, project: Project
+) -> tuple[GitHubAppInstallation, GitHubAppCredential, str] | None:
+    """The allowed app installation that covers the project's repository."""
     web_base = _github_web_base()
     if web_base is None:
         return None
@@ -783,33 +783,50 @@ async def _app_publisher(
                     credential_id=str(credential.id),
                 )
                 continue
-        try:
-            minted = await mint_installation_token(
-                session, credential.id, installation.installation_id, http_client=http_client
-            )
-        except GitHubAppError as exc:
-            log.warning(
-                "vcs_connection.app_token_unavailable",
-                credential_id=str(credential.id),
-                reason=type(exc).__name__,
-            )
-            return None
-        return ResolvedPublisher(
-            credential=VcsCredential(
-                host_kind="github",
-                api_base_url=github_api_url().rstrip("/"),
-                token=str(minted["token"]),
-                source="app_installation",
-            ),
-            repo_full_name=repo,
-            project_id=project.id,
-        )
+        return installation, credential, repo
     return None
 
 
-async def _connection_publisher(
-    session: AsyncSession, project: Project
+async def _app_publisher(
+    session: AsyncSession, project: Project, *, http_client: httpx.AsyncClient | None
 ) -> ResolvedPublisher | None:
+    from services.github_app_service import GitHubAppError, mint_installation_token
+
+    match = await _matching_installation(session, project)
+    if match is None:
+        return None
+    installation, credential, repo = match
+    try:
+        minted = await mint_installation_token(
+            session, credential.id, installation.installation_id, http_client=http_client
+        )
+    except GitHubAppError as exc:
+        log.warning(
+            "vcs_connection.app_token_unavailable",
+            credential_id=str(credential.id),
+            reason=type(exc).__name__,
+        )
+        return None
+    return ResolvedPublisher(
+        credential=VcsCredential(
+            host_kind="github",
+            api_base_url=github_api_url().rstrip("/"),
+            token=str(minted["token"]),
+            source="app_installation",
+        ),
+        repo_full_name=repo,
+        project_id=project.id,
+    )
+
+
+async def _select_binding(
+    session: AsyncSession, project: Project
+) -> tuple[VcsConnection, str] | str:
+    """The token connection that serves the project, or why none does.
+
+    Returns ``(connection, repo_full_name)`` or one of
+    :data:`NO_PUBLISHER_REASONS`. Reads the database only.
+    """
     chain = [project.group_id, *reversed(await ancestors(session, project.group_id))]
     rows = (
         await session.execute(
@@ -821,6 +838,8 @@ async def _connection_publisher(
     by_group: dict[uuid.UUID, list[tuple[VcsConnection, VcsConnectionGroup]]] = {}
     for connection, binding in rows:
         by_group.setdefault(binding.group_id, []).append((connection, binding))
+    if not by_group:
+        return "no_binding"
     for group_id in chain:
         for connection, binding in sorted(by_group.get(group_id, []), key=lambda c: c[0].base_url):
             try:
@@ -836,10 +855,10 @@ async def _connection_publisher(
                         "vcs_connection.address_mismatch_on_bound_host",
                         connection_id=str(connection.id),
                     )
-                    return None
+                    return "host_mismatch"
                 continue
             except RepoAddressError:
-                return None
+                return "git_url_unsupported"
             if not namespace_covers(binding.allowed_namespaces or (), repo):
                 # The nearest binding for this host decides; a broader one
                 # further up does not widen it.
@@ -847,31 +866,108 @@ async def _connection_publisher(
                     "vcs_connection.repository_outside_namespaces",
                     connection_id=str(connection.id),
                 )
-                return None
-            try:
-                address = await _screen(connection.api_base_url)
-            except VcsConnectionError:
-                log.warning("vcs_connection.host_refused", connection_id=str(connection.id))
-                return None
-            try:
-                token = decrypt_secret(connection.token_encrypted)
-            except (SecretDecryptionError, SecretEncryptionError):
-                log.warning("vcs_connection.token_undecryptable", connection_id=str(connection.id))
-                return None
-            return ResolvedPublisher(
-                credential=VcsCredential(
-                    host_kind=connection.host_kind,
-                    api_base_url=connection.api_base_url,
-                    token=token,
-                    source="connection",
-                    connection_id=connection.id,
-                    token_user_id=connection.token_user_id,
-                    pinned_address=address,
-                ),
-                repo_full_name=repo,
-                project_id=project.id,
-            )
-    return None
+                return "namespace_not_allowed"
+            return connection, repo
+    return "host_mismatch"
+
+
+async def _connection_publisher(
+    session: AsyncSession, project: Project
+) -> ResolvedPublisher | None:
+    selected = await _select_binding(session, project)
+    if isinstance(selected, str):
+        return None
+    connection, repo = selected
+    try:
+        address = await _screen(connection.api_base_url)
+    except VcsConnectionError:
+        log.warning("vcs_connection.host_refused", connection_id=str(connection.id))
+        return None
+    try:
+        token = decrypt_secret(connection.token_encrypted)
+    except (SecretDecryptionError, SecretEncryptionError):
+        log.warning("vcs_connection.token_undecryptable", connection_id=str(connection.id))
+        return None
+    return ResolvedPublisher(
+        credential=VcsCredential(
+            host_kind=cast('Literal["github", "gitlab"]', connection.host_kind),
+            api_base_url=connection.api_base_url,
+            token=token,
+            source="connection",
+            connection_id=connection.id,
+            token_user_id=connection.token_user_id,
+            pinned_address=address,
+        ),
+        repo_full_name=repo,
+        project_id=project.id,
+    )
+
+
+@dataclass(frozen=True)
+class PublisherPreview:
+    """Which credential a status post would use, from configuration alone.
+
+    Carries no secret. ``source`` is ``None`` when nothing would post, and
+    ``reason`` then says why.
+    """
+
+    source: str | None
+    reason: str | None
+    repo_full_name: str | None = None
+    host_kind: str | None = None
+    base_url: str | None = None
+    name: str | None = None
+    posting_account: str | None = None
+
+
+async def preview_status_publisher(session: AsyncSession, project: Project) -> PublisherPreview:
+    """:func:`resolve_status_publisher`'s choice without its side effects.
+
+    Same selection, but it never calls the host, mints no token and decrypts
+    nothing, so a host that refuses, a name that no longer resolves or a token
+    that cannot be decrypted do not show here.
+    """
+    if not project.git_url:
+        return PublisherPreview(source=None, reason="no_git_url")
+    match = await _matching_installation(session, project)
+    if match is not None:
+        _installation, credential, repo = match
+        return PublisherPreview(
+            source="app_installation",
+            reason=None,
+            repo_full_name=repo,
+            host_kind="github",
+            base_url=_github_web_base(),
+            name=credential.app_slug or credential.app_id,
+        )
+    selected = await _select_binding(session, project)
+    if isinstance(selected, str):
+        return PublisherPreview(source=None, reason=selected)
+    connection, repo = selected
+    return PublisherPreview(
+        source="connection",
+        reason=None,
+        repo_full_name=repo,
+        host_kind=connection.host_kind,
+        base_url=connection.base_url,
+        name=connection.name,
+        posting_account=connection.token_username,
+    )
+
+
+async def list_app_commit_statuses(
+    session: AsyncSession,
+) -> list[tuple[GitHubAppCredential, str]]:
+    """Live app credentials with their posting switch and the owning group's name."""
+    rows = (
+        await session.execute(
+            select(GitHubAppCredential, Group.name)
+            .join(Group, Group.id == GitHubAppCredential.team_id)
+            .where(GitHubAppCredential.revoked_at.is_(None))
+            .order_by(Group.name, GitHubAppCredential.created_at)
+        )
+    ).all()
+    return [(credential, name) for credential, name in rows]
 
 
 async def resolve_status_publisher(
@@ -902,6 +998,7 @@ async def resolve_status_publisher(
 __all__ = [
     "AppCredentialNotFound",
     "Binding",
+    "PublisherPreview",
     "ResolvedPublisher",
     "VcsConnectionConflict",
     "VcsConnectionError",
@@ -913,8 +1010,10 @@ __all__ = [
     "delete_connection",
     "get_connection",
     "in_namespaces",
+    "list_app_commit_statuses",
     "list_connections",
     "namespace_covers",
+    "preview_status_publisher",
     "resolve_status_publisher",
     "rotate_token",
     "set_app_commit_statuses",

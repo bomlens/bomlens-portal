@@ -118,6 +118,7 @@ async def test_about_reports_the_findings_flag_at_request_time(
         ("finding_priority", "PRIORITY_STORAGE_ENABLED"),
         ("group_cascade", "GROUP_CASCADE_ENABLED"),
         ("risk_v2", "RISK_V2_ENABLED"),
+        ("vcs_connections", "VCS_CONNECTIONS_ENABLED"),
     ],
 )
 @pytest.mark.parametrize(("value", "expected"), [("true", True), ("false", False)])
