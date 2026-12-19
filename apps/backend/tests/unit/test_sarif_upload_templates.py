@@ -238,6 +238,30 @@ def test_a_run_link_that_is_not_https_is_left_out(tmp_path: Path, server: Server
     assert "--form-string ci_run_url= " in argv
 
 
+@pytest.mark.parametrize("ci", CI_SYSTEMS)
+def test_the_reported_fields_are_sent_only_when_set(
+    ci: str, tmp_path: Path, server: Server
+) -> None:
+    """Unit 3-09: an older server lists every field it does not know, so an
+    unset value is not sent at all, not even empty."""
+    done, argv = run_step(ci, tmp_path / "unset", server)
+    assert done.returncode == 0, done.stderr
+    assert "service=" not in argv and "environment=" not in argv
+
+    done, argv = run_step(
+        ci,
+        tmp_path / "set",
+        server,
+        TRUSTEDOSS_SERVICE="payments api",
+        TRUSTEDOSS_ENVIRONMENT="production",
+    )
+    assert done.returncode == 0, done.stderr
+    assert "--form-string service=payments api " in argv
+    assert "--form-string environment=production " in argv
+    # Still before the file part, which the server wants last.
+    assert argv.index("environment=production") < argv.index("sarif=@")
+
+
 def test_no_result_file_is_a_warning(tmp_path: Path, server: Server) -> None:
     done, _ = run_step("gitlab", tmp_path, server, files=())
 

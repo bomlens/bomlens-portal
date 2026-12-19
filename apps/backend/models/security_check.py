@@ -82,6 +82,7 @@ from .security_check_vocab import (
     NOT_APPLICABLE_FORBIDDEN_CHECK_TYPES,
     PROCESSING_FAILURE_CODE_VALUES,
     PROCESSING_STATUS_VALUES,
+    REPORTED_ENVIRONMENT_VALUES,
     REPORTED_OUTCOME_VALUES,
     RESULT_KIND_VALUES,
     RULES_LISTING_VALUES,
@@ -215,6 +216,16 @@ class SecurityCheckRun(Base):
     received_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=NOW
     )
+    #: The service and environment the uploading CI said it deployed to
+    #: (contract 1, optional fields, unit 3-09, migration 0128). Reported
+    #: values: whoever holds an upload key chooses them. They are shown as a
+    #: service link suggestion and nothing else; no priority, exposure or link
+    #: reads them (D3-8, ``tests/unit/test_reported_service_readers.py``).
+    #: NULL when not sent, not accepted, sent while
+    #: ``SECURITY_CHECK_REPORTED_SERVICE_ENABLED`` was off, and on every
+    #: ``self_scan`` row.
+    reported_service: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    reported_environment: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
     baseline_designation_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID_PK,
@@ -302,6 +313,14 @@ class SecurityCheckRun(Base):
         CheckConstraint(
             _in("reported_outcome", REPORTED_OUTCOME_VALUES),
             name="ck_security_check_runs_reported_outcome",
+        ),
+        CheckConstraint(
+            _nullable_in("reported_environment", REPORTED_ENVIRONMENT_VALUES),
+            name="ck_security_check_runs_reported_environment",
+        ),
+        CheckConstraint(
+            "reported_service IS NULL OR btrim(reported_service) <> ''",
+            name="ck_security_check_runs_reported_service_not_blank",
         ),
         CheckConstraint(
             _nullable_in("rules_listing", RULES_LISTING_VALUES),
@@ -423,6 +442,15 @@ class SecurityCheckRun(Base):
             "project_id",
             text("received_at DESC"),
             text("id DESC"),
+        ),
+        # The latest reported service of a project (service link
+        # suggestions, 0128). Only rows that reported one.
+        Index(
+            "ix_security_check_runs_project_reported_service",
+            "project_id",
+            text("received_at DESC"),
+            text("id DESC"),
+            postgresql_where=text("reported_service IS NOT NULL"),
         ),
         # Stale-run reclaim and the queue view. Small by construction.
         Index(

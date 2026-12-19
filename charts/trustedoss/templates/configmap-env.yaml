@@ -60,6 +60,9 @@ data:
   # Per-axis risk model (stage 3). Off by default.
   RISK_V2_ENABLED: {{ .Values.env.riskV2 | quote }}
 
+  # Reported service and environment upload fields (stage 3). Off by default.
+  SECURITY_CHECK_REPORTED_SERVICE_ENABLED: {{ .Values.env.reportedService | quote }}
+
   # B3: AUTO_MIGRATE=false on every workload — the Helm migration Job (a
   # pre-install/pre-upgrade hook) is the SOLE migrator. The advisory lock in
   # alembic/env.py remains a safety net, but pods never run alembic on start.

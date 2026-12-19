@@ -1134,6 +1134,22 @@ def risk_v2_enabled() -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
+def security_check_reported_service_enabled() -> bool:
+    """``SECURITY_CHECK_REPORTED_SERVICE_ENABLED``: the optional ``service``
+    and ``environment`` upload fields of DevSecOps stage 3 (unit 3-09).
+
+    Off by default until 0.31.0 is tagged. While it is off the upload treats
+    both names as unknown fields (listed in ``ignored_fields``, nothing
+    stored), as a server before 0.31 does, and the service link suggestions
+    route answers 404 like a path that does not exist. The reported values
+    are suggestions only: no priority, exposure or link reads them (D3-8).
+    Only an explicit true token turns it on; a typo leaves it off. Read at
+    call time (rule #11).
+    """
+    raw = os.getenv("SECURITY_CHECK_REPORTED_SERVICE_ENABLED", "false").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
 def demo_read_only() -> bool:
     """v2.1 Track B (B5) — live-demo read-only guard.
 

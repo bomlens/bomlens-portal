@@ -505,9 +505,10 @@ async def _move_preview(client: AsyncClient, x: ServiceWorld, group: Any, parent
 
 async def _parent_of(client: AsyncClient, group_id: uuid.UUID) -> uuid.UUID | None:
     async with factory_of(client)() as session:
-        return (
+        parent: uuid.UUID | None = (
             await session.execute(select(Team.parent_group_id).where(Team.id == group_id))
         ).scalar_one()
+        return parent
 
 
 async def _grand_service(client: AsyncClient, x: ServiceWorld, user: Any) -> uuid.UUID:

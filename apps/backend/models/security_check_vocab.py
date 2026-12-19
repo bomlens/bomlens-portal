@@ -85,6 +85,14 @@ DEFAULT_TRIGGER = "other"
 REPORTED_OUTCOME_VALUES: tuple[str, ...] = ("passed", "failed", "unknown")
 DEFAULT_REPORTED_OUTCOME = "unknown"
 
+#: CI-reported deployment environment (contract 1, optional ``environment``
+#: field, unit 3-09). The values a person can declare on a service
+#: (``models.security_finding_vocab.SERVICE_ENVIRONMENT_VALUES``) without
+#: ``unknown``: not sending the field says that. A suggestion only; the
+#: priority model never reads it (D3-8). Written out so the published contract
+#: and migration 0128 show the values; a contract test holds the three equal.
+REPORTED_ENVIRONMENT_VALUES: tuple[str, ...] = ("production", "non_production")
+
 #: What the run's rule list means (spec 6.9).
 RULES_LISTING_VALUES: tuple[str, ...] = ("full", "fired_only", "absent", "not_applicable")
 
@@ -239,6 +247,7 @@ __all__ = [
     "PROCESSING_FAILURE_DOCUMENT_CODES",
     "PROCESSING_FAILURE_SERVER_CODES",
     "PROCESSING_STATUS_VALUES",
+    "REPORTED_ENVIRONMENT_VALUES",
     "REPORTED_OUTCOME_VALUES",
     "RESULT_KIND_VALUES",
     "RULES_LISTING_VALUES",

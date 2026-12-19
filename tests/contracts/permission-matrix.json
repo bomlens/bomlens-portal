@@ -1088,6 +1088,11 @@
       "gate": "role>=viewer"
     },
     {
+      "method": "GET",
+      "path": "/v1/services/{service_id}/link-suggestions",
+      "gate": "role>=viewer"
+    },
+    {
       "method": "POST",
       "path": "/v1/services/{service_id}/projects",
       "gate": "role>=viewer"

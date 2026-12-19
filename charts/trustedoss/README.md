@@ -192,6 +192,7 @@ connections before alembic runs.
 | `env.services` | `false` | `SERVICES_ENABLED`: the services API (`/v1/services`). Off means every route answers 404. Not supported before 0.31.0. |
 | `env.priorityStorage` | `false` | `PRIORITY_STORAGE_ENABLED`: stored finding priorities, recomputed when an input changes and backfilled daily. Off means nothing writes them. Not supported before 0.31.0. |
 | `env.riskV2` | `false` | `RISK_V2_ENABLED`: `risk_v2`, the per-axis risk model, on the project overview and governance responses. Not supported before 0.32.0. |
+| `env.reportedService` | `false` | `SECURITY_CHECK_REPORTED_SERVICE_ENABLED`: the optional `service` and `environment` upload fields, stored as reported values and shown only as service link suggestions. Not supported before 0.31.0. |
 | `env.accessTokenExpireMinutes` | `30` | JWT access TTL. |
 | `env.refreshTokenExpireDays` | `7` | JWT refresh TTL. |
 | `env.database.url` | `""` | External runtime (app) DSN. Used when `postgres.bundled=false`. |

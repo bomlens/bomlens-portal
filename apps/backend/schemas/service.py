@@ -22,6 +22,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 Exposure = Literal["internet", "internal", "unknown"]
 Environment = Literal["production", "non_production", "unknown"]
 DataClassification = Literal["public", "internal", "confidential", "restricted", "unknown"]
+#: ``models.security_check_vocab.REPORTED_ENVIRONMENT_VALUES``, held equal by
+#: the same contract test.
+ReportedEnvironment = Literal["production", "non_production"]
 
 
 def _strip_required(value: str) -> str:
@@ -171,13 +174,51 @@ class ServiceHistoryEntryOut(BaseModel):
     lowered: bool
 
 
+class ServiceLinkSuggestionOut(BaseModel):
+    """A project whose CI last reported this service and that is not linked
+    to it (unit 3-09).
+
+    ``reported_service`` and ``reported_environment`` are what an upload key
+    holder sent, not what anybody checked. Linking is a separate request; the
+    report changes nothing by itself, and ``reported_environment`` is never
+    the service's environment.
+    """
+
+    project_id: uuid.UUID
+    project_name: str
+    project_slug: str
+    group_id: uuid.UUID
+    reported_service: str = Field(description="As the CI reported it, after normalization.")
+    reported_environment: ReportedEnvironment | None = Field(
+        description="As the CI reported it in the same upload; null when it sent none."
+    )
+    reported_at: datetime = Field(description="When the server received that upload.")
+    run_id: uuid.UUID = Field(
+        description=(
+            "The run that carried the report. A replay of its run_key kept the "
+            "first upload's values."
+        )
+    )
+    api_key_prefix: str | None = Field(
+        description=(
+            "Prefix of the key that uploaded the run, as the holder of that key "
+            "sent it; not verified. Null for a signed-in upload or a deleted key."
+        )
+    )
+    uploaded_by_user_id: uuid.UUID | None = Field(
+        description="Who uploaded the run, or issued its key. Not verified either."
+    )
+
+
 __all__ = [
     "DataClassification",
     "Environment",
     "Exposure",
+    "ReportedEnvironment",
     "ServiceCreateIn",
     "ServiceDetailOut",
     "ServiceHistoryEntryOut",
+    "ServiceLinkSuggestionOut",
     "ServiceLinkedProjectOut",
     "ServiceOut",
     "ServiceProjectLinkIn",
