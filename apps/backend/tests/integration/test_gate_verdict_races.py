@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import sys
 import threading
 import uuid
 from collections.abc import Callable
@@ -32,8 +33,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from core.db import sync_session_scope
 from models import GateVerdict, Project, Scan, SecurityCheckRun
+from services import gate_verdict_retention, security_check_retention
 from services import gate_verdict_service as service
-from services import security_check_retention
 from services.gate_verdict_service import EvidenceMissing, record_verdict
 from tasks import scan_retention
 from tasks.security_check_retention import security_check_retention_task
@@ -210,7 +211,7 @@ async def test_sweep_first_the_verdict_finds_the_scan_gone(
     target_state: str,
 ) -> None:
     scan_id = await superseded_scan(db_factory, project)
-    pause = Pause(scan_retention.lock_removable_scans, lambda ids: scan_id in ids)
+    pause = Pause(gate_verdict_retention.lock_removable_scans, lambda ids: scan_id in ids)
     monkeypatch.setattr(scan_retention, "lock_removable_scans", pause)
 
     sweeping = asyncio.create_task(asyncio.to_thread(sweep_superseded))
@@ -353,3 +354,52 @@ async def test_verdict_first_the_content_step_skips_the_evidence(
 
     assert get_run(pinned).document_path is not None
     assert get_run(plain).document_path is None
+
+
+@pytest.mark.parametrize("step", ["content", "row"])
+def test_a_verdict_committed_after_the_pins_were_read_still_pins(
+    project: Project, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    # The sweep reads the pinned runs once, before it locks a batch; a verdict
+    # committed in between is seen by the lock and the statement that removes.
+    if step == "row":
+        monkeypatch.setenv("SECURITY_CHECK_RESULT_RETENTION_DAYS", "365")
+        run_id = upload(project.id, days=40)
+    else:
+        run_id = upload(project.id, days=19)
+    upload(project.id, days=1)
+    upload(project.id, days=2)
+    real = gate_verdict_retention.pinned_run_ids
+    committed: list[uuid.UUID] = []
+
+    # The sweep is global and reads the pins in both steps: commit on the read
+    # of this project by the step under test only.
+    reader = "delete_old_runs" if step == "row" else "protected_run_ids"
+
+    def read_then_commit(session: Any, project_id: uuid.UUID, now: datetime) -> set[uuid.UUID]:
+        pins: set[uuid.UUID] = real(session, project_id, now)
+        caller = sys._getframe(1).f_code.co_name
+        if not committed and project_id == project.id and caller == reader:
+            with sync_session_scope() as other:
+                row = GateVerdict(
+                    project_id=project.id,
+                    commit_sha=SHA,
+                    status_name=f"{NAME_PREFIX}{project.slug}",
+                    is_head=True,
+                    checks=[],
+                    overall="fail",
+                    target_state="failure",
+                    evidence_run_ids=[run_id],
+                )
+                other.add(row)
+                other.commit()
+                committed.append(row.id)
+        return pins
+
+    monkeypatch.setattr(security_check_retention, "pinned_run_ids", read_then_commit)
+
+    sweep_runs()
+
+    assert committed
+    assert run_exists(run_id)
+    assert get_run(run_id).document_path is not None
