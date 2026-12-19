@@ -504,6 +504,12 @@ def test_accepted_scp_forms_split_the_same_way_in_git(
         "git@github.com/x:team-a/api.git",
         "us er@github.com:team-a/api.git",
         "[git]@github.com:team-a/api.git",
+        "git@github.com#x:team-a/api.git",
+        "git@github.com?x:team-a/api.git",
+        "git@git hub.com:team-a/api.git",
+        "git@github.com.:team-a/api.git",
+        "git@[github.com]:team-a/api.git",
+        "git@github_com:team-a/api.git",
     ],
 )
 def test_refuses_scp_style_urls_whose_user_part_is_not_plain(
@@ -534,3 +540,22 @@ def test_the_colon_user_part_regression(monkeypatch: pytest.MonkeyPatch, tmp_pat
     args = _git_ssh_target(url, tmp_path)
     assert args is not None
     assert args[-2] != f"{ours.username}@{ours.hostname}"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "ssh://[git@github.com/team-a/api.git",
+        "https://[github.com/team-a/api.git",
+        "ssh://git@[::1/team-a/api.git",
+    ],
+)
+def test_a_malformed_bracketed_host_raises_the_guard_error(url: str) -> None:
+    """urlsplit raises ValueError here; the guard turns it into its own error
+    so callers that catch GitUrlValidationError abort cleanly."""
+    from core.url_guard import GitUrlValidationError, validate_git_url, validate_git_url_with_ip
+
+    with pytest.raises(GitUrlValidationError, match="not a valid URL"):
+        validate_git_url(url)
+    with pytest.raises(GitUrlValidationError, match="not a valid URL"):
+        validate_git_url_with_ip(url)
