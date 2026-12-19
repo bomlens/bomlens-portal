@@ -33,7 +33,12 @@ REPO_PATTERNS: dict[str, re.Pattern[str]] = {
 
 _HOST_RE = re.compile(r"\A[a-z0-9]([a-z0-9.-]*[a-z0-9])?\Z")
 _PREFIX_RE = re.compile(r"\A(/[A-Za-z0-9._~-]+)*\Z")
-_SCP_RE = re.compile(r"\A(?:[^@/\s]+@)?(?P<host>[^:/\s]+):(?P<path>[^\s]+)\Z")
+#: The SCP form ``user@host:path``. The user part is plain (the same rule as
+#: ``core.url_guard``: no ``:``, ``/``, ``@``, brackets or spaces) and the
+#: host ends at the first ``:``, so the split is the one ``git`` makes.
+_SCP_RE = re.compile(
+    r"\A(?:(?P<user>[A-Za-z0-9._~+-]+)@)?(?P<host>[^:/@\[\]\s]+):(?P<path>[^\s]+)\Z"
+)
 
 #: The public GitHub API lives on another host than the web address.
 _GITHUB_PUBLIC_HOST = "github.com"
@@ -110,6 +115,10 @@ def repo_full_name_from_git_url(git_url: str | None, *, host_kind: str, base_url
     candidate = git_url.strip()
 
     scp = None if "://" in candidate else _SCP_RE.match(candidate)
+    if scp is not None and scp.group("user") is None and "@" in candidate:
+        # An ``@`` that is not after a plain user part: git and this parser
+        # could split the string differently, so it is refused.
+        raise RepoAddressError("git_url in SCP form must be user@host:path with a plain user part")
     if scp is not None:
         host = scp.group("host").lower()
         path = "/" + scp.group("path")

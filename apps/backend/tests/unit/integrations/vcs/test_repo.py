@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from core.url_guard import CodeHostValidationError, screen_code_host
@@ -203,3 +205,68 @@ def test_the_name_screen_needs_no_dns(monkeypatch: pytest.MonkeyPatch) -> None:
     ):
         with pytest.raises(CodeHostValidationError):
             screen_code_host_name(bad)
+
+
+# -- SCP form: the same split as git (PR #861 verification) -----------------
+
+
+@pytest.mark.parametrize(
+    "git_url",
+    [
+        "evil.example:x@github.com:team-a/api.git",
+        "a@b@github.com:team-a/api.git",
+        "us er@github.com:team-a/api.git",
+        "[git]@github.com:team-a/api.git",
+        "a/b@github.com:team-a/api.git",
+    ],
+)
+def test_scp_forms_whose_user_part_is_not_plain_are_refused(git_url: str) -> None:
+    """Refuse SCP-style git URLs whose user part contains a colon, and any
+    other SCP-style string git could split differently."""
+    for base_url in ("https://github.com", "https://evil.example", "https://b"):
+        with pytest.raises(RepoAddressError) as caught:
+            repo_full_name_from_git_url(git_url, host_kind="github", base_url=base_url)
+        # Refused as malformed on every host, not read as some host's path.
+        assert type(caught.value) is RepoAddressError
+
+
+@pytest.mark.parametrize(
+    ("git_url", "user_host", "repo"),
+    [
+        ("git@github.com:team-a/api.git", "git@github.com", "team-a/api"),
+        ("deploy-bot@github.com:team-a/api", "deploy-bot@github.com", "team-a/api"),
+    ],
+)
+def test_accepted_scp_forms_name_the_host_git_connects_to(
+    tmp_path: Path, git_url: str, user_host: str, repo: str
+) -> None:
+    import os
+    import shutil
+    import subprocess
+
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    out = tmp_path / "ssh-args.txt"
+    script = tmp_path / "fake-ssh.sh"
+    script.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$FAKE_SSH_OUT"\nexit 1\n')
+    script.chmod(0o755)
+    env = {
+        **os.environ,
+        "GIT_SSH_COMMAND": str(script),
+        "GIT_SSH_VARIANT": "simple",
+        "FAKE_SSH_OUT": str(out),
+        "GIT_TERMINAL_PROMPT": "0",
+    }
+    subprocess.run(  # noqa: S603
+        ["git", "ls-remote", git_url],  # noqa: S607
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        timeout=30,
+        check=False,
+    )
+    assert out.read_text().splitlines()[-2] == user_host
+    assert (
+        repo_full_name_from_git_url(git_url, host_kind="github", base_url="https://github.com")
+        == repo
+    )
