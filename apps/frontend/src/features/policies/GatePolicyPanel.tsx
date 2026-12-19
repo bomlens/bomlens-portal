@@ -20,6 +20,7 @@ import { Input } from "@/components/primer/Input";
 import { Label } from "@/components/primer/Label";
 import { Skeleton } from "@/components/primer/Skeleton";
 import { Switch } from "@/components/primer/switch";
+import { writeRefusal } from "@/lib/policyWrite";
 import {
   APPROVABLE_STATUSES,
   type GatePolicyBasis,
@@ -27,6 +28,7 @@ import {
   isGatePolicyConflict,
 } from "@/lib/gatePoliciesApi";
 
+import { WriteRefusedNotice, WriteRequestedNotice } from "./WriteNotices";
 import {
   useDeleteTeamGatePolicy,
   useEpssAvailability,
@@ -170,6 +172,10 @@ export function GatePolicyPanel({ teamId, canEdit }: GatePolicyPanelProps) {
 
   const hasRow = query.data !== null && query.data !== undefined;
   const conflict = isGatePolicyConflict(upsert.error);
+  const requested =
+    (upsert.data !== undefined && "requested" in upsert.data) ||
+    Boolean(remove.data?.requested);
+  const refused = writeRefusal(upsert.error) ?? writeRefusal(remove.error);
   // Reloading discards this draft on purpose: the row it was built from is
   // no longer the one on the server, and the edit has to be reapplied to what
   // the other person saved.
@@ -361,6 +367,11 @@ export function GatePolicyPanel({ teamId, canEdit }: GatePolicyPanelProps) {
         </Alert>
       ) : null}
 
+      {requested ? (
+        <WriteRequestedNotice testId="gate-policy-requested" />
+      ) : null}
+      {refused ? <WriteRefusedNotice reason={refused} testId="gate-policy-refused" /> : null}
+
       {canEdit ? (
         <div className="flex items-center gap-2">
           <Button
@@ -378,12 +389,15 @@ export function GatePolicyPanel({ teamId, canEdit }: GatePolicyPanelProps) {
                   // The refetch that follows a save takes a round trip. Until
                   // it lands, the next save must carry the tag this save
                   // produced, or it is refused as a conflict with itself.
-                  onSuccess: (saved) =>
+                  onSuccess: (saved) => {
+                    // A request leaves the row as it was: the basis stands.
+                    if ("requested" in saved) return;
                     setSeeded((s) =>
                       s !== null && s.teamId === teamId
                         ? { ...s, name: saved.policy.name, basis: { etag: saved.etag } }
                         : s,
-                    ),
+                    );
+                  },
                 },
               )
             }

@@ -17,6 +17,7 @@
 import type { TFunction } from "i18next";
 
 import type { NotificationItem } from "@/features/notifications/api/notificationsApi";
+import { CHANGE_REQUEST_KINDS } from "@/lib/changeRequestsApi";
 
 export interface NotificationText {
   title: string;
@@ -88,6 +89,14 @@ function interpolationValues(
     values.check = t(`devsecops:check.${params.check_type}`, {
       defaultValue: params.check_type,
     });
+  }
+  // A change request names its kind; the message words both the kind and
+  // what stayed as it was. An unknown kind leaves them unset, so the stored
+  // text is shown.
+  const kind = params.target_kind;
+  if (typeof kind === "string" && (CHANGE_REQUEST_KINDS as readonly string[]).includes(kind)) {
+    values.target = t(`notifications:change_target.${kind}.name`);
+    values.unchanged = t(`notifications:change_target.${kind}.unchanged`);
   }
   const parts = SEVERITY_ORDER.filter(
     (sev) => typeof params[sev] === "number",

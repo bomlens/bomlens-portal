@@ -26,6 +26,8 @@ from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import PlainTextResponse
 
 from core.config import (
+    change_requests_enabled,
+    check_policies_write_enabled,
     external_package_lookup_enabled,
     group_cascade_enabled,
     intake_requests_enabled,
@@ -97,6 +99,10 @@ async def get_about(
             # The code host connection screens and the project notice exist
             # only while their routes answer.
             "vcs_connections": vcs_connections_enabled(),
+            # The policy screens read the per-gate policies and the change
+            # requests only while their routes answer (unit 4-16).
+            "check_policies": check_policies_write_enabled(),
+            "change_requests": change_requests_enabled(),
         },
     )
 

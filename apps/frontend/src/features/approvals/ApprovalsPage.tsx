@@ -42,6 +42,14 @@ import {
 import { Skeleton } from "@/components/primer/Skeleton";
 import { TableFrame } from "@/components/primer/TableFrame";
 import { ApprovalsDrawer } from "@/features/approvals/ApprovalsDrawer";
+import { ChangeRequestDrawer } from "@/features/approvals/changeRequests/ChangeRequestDrawer";
+import { ChangeRequestsPanel } from "@/features/approvals/changeRequests/ChangeRequestsPanel";
+import {
+  useChangeRequestsEnabled,
+  usePendingChangeRequests,
+} from "@/features/approvals/changeRequests/useChangeRequests";
+import { Counter } from "@/components/primer/Counter";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/primer/tabs";
 import { TransitionApprovalsPanel } from "@/features/approvals/TransitionApprovalsPanel";
 import { useToast } from "@/components/primer/toast";
 import { useApprovals } from "@/features/approvals/useApprovals";
@@ -236,6 +244,24 @@ export function ApprovalsPage() {
     [setSearchParams],
   );
 
+  // Change requests (stage 4) are a second tab, only where the deployment
+  // serves them; otherwise the page is the queue alone, as before.
+  const changesEnabled = useChangeRequestsEnabled();
+  const tab = changesEnabled && searchParams.get("tab") === "changes" ? "changes" : "queue";
+  const pendingChanges = usePendingChangeRequests(changesEnabled);
+  const changeId = parseDrawerParam(searchParams.get("change"));
+  const setParam = useCallback(
+    (key: string, next: string | null) => {
+      setSearchParams((prev) => {
+        const out = new URLSearchParams(prev);
+        if (next === null) out.delete(key);
+        else out.set(key, next);
+        return out;
+      });
+    },
+    [setSearchParams],
+  );
+
   // --- toast ---
   const { toast } = useToast();
 
@@ -362,21 +388,8 @@ export function ApprovalsPage() {
       : []),
   ];
 
-  return (
-    // `min-h-full`, not `h-full`: the status changes above the list grow with
-    // the number of requests, and a page held to the viewport height gave the
-    // list (flex-1, scrolling) whatever was left, nothing at all once enough
-    // requests waited. The page grows instead and <main> scrolls it.
-    <div
-      className="flex min-h-full flex-col"
-      data-testid="approvals-page"
-    >
-      {/* Page header */}
-      <PageHeader
-        title={t("approvals.title")}
-        description={t("approvals.subtitle")}
-      />
-
+  const queue = (
+    <>
       {/* Status changes waiting on a second person. Renders nothing when the
           queue is empty, which is every deployment that has not turned the
           policy on. */}
@@ -717,6 +730,59 @@ export function ApprovalsPage() {
         ) : null}
       </div>
       </section>
+    </>
+  );
+
+  return (
+    // `min-h-full`, not `h-full`: the status changes above the list grow with
+    // the number of requests, and a page held to the viewport height gave the
+    // list (flex-1, scrolling) whatever was left, nothing at all once enough
+    // requests waited. The page grows instead and <main> scrolls it.
+    <div
+      className="flex min-h-full flex-col"
+      data-testid="approvals-page"
+    >
+      {/* Page header */}
+      <PageHeader
+        title={t("approvals.title")}
+        description={t("approvals.subtitle")}
+      />
+
+      {changesEnabled ? (
+        <Tabs
+          value={tab}
+          onValueChange={(next) => {
+            setSearchParams(next === "changes" ? { tab: "changes" } : {});
+          }}
+          className="flex-1"
+        >
+          <TabsList aria-label={t("changes.tabs.label")} className="px-6">
+            <TabsTrigger value="queue" data-testid="approvals-tab-queue">
+              {t("changes.tabs.queue")}
+            </TabsTrigger>
+            <TabsTrigger value="changes" data-testid="approvals-tab-changes">
+              {t("changes.tabs.changes")}
+              {pendingChanges.data ? (
+                <span className="ml-1" data-testid="change-requests-count">
+                  <Counter count={pendingChanges.data.total} />
+                </span>
+              ) : null}
+            </TabsTrigger>
+          </TabsList>
+          <TabsContent value="queue" className="flex-1">
+            {queue}
+          </TabsContent>
+          <TabsContent value="changes" className="flex-1">
+            <ChangeRequestsPanel onOpen={(id) => setParam("change", id)} />
+          </TabsContent>
+        </Tabs>
+      ) : (
+        queue
+      )}
+
+      {changesEnabled ? (
+        <ChangeRequestDrawer id={changeId} onClose={() => setParam("change", null)} />
+      ) : null}
 
       <ApprovalsDrawer
         open={openId !== null}
