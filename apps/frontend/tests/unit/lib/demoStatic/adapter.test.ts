@@ -535,6 +535,8 @@ describe("static demo risk_v2", () => {
           license_distribution: { conditional: 1 },
         }),
         "GET /v1/projects/p2/governance": json({ scanned: false, risk_score: 0 }),
+        // Scanned, but the capture stored no overview for it.
+        "GET /v1/projects/p3/governance": json({ scanned: true, risk_score: 10 }),
       },
     });
     storage.setItem(STATIC_DEMO_ROLE_STORAGE_KEY, "explore");
@@ -546,6 +548,14 @@ describe("static demo risk_v2", () => {
     expect(data.risk_v2.overall).toBe(62);
     expect(data.risk_v2.unknown_axes).toBe(5);
     expect(data.risk_score).toBe(80);
+    expect(reportMissing).not.toHaveBeenCalled();
+  });
+
+  it("answers without reporting a gap when the overview was not captured", async () => {
+    const { data } = await client.get("/v1/projects/p3/governance");
+    expect(data.risk_v2.overall).toBeNull();
+    expect(data.risk_v2.unknown_axes).toBe(7);
+    expect(data.risk_score).toBe(10);
     expect(reportMissing).not.toHaveBeenCalled();
   });
 

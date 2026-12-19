@@ -19,6 +19,7 @@ import * as fs from "node:fs";
 
 import { expect, test } from "@playwright/test";
 
+import { reloadWithAbout } from "../_harness/RiskV2Harness";
 import { ApprovalsHarness } from "../_harness/ApprovalsHarness";
 import { AuthHarness } from "../_harness/auth";
 import { DevSecOpsDashboardHarness } from "../_harness/DevSecOpsDashboardHarness";
@@ -184,7 +185,7 @@ const VERBS: Record<string, (ctx: Ctx, args: string[]) => Promise<void>> = {
   // dashboard.md: no per-service box while RISK_V2_ENABLED is off (unit 3-12).
   async dashboardServicesHiddenWhenOff({ portal }) {
     await portal.goto("/");
-    await expect(portal.page.getByTestId("dashboard-severity-bar")).toBeVisible();
+    await reloadWithAbout(portal.page);
     await expect(portal.page.getByTestId("dashboard-services")).toHaveCount(0);
   },
   // services.md: no entry and no route while SERVICES_ENABLED is off (unit 3-10).

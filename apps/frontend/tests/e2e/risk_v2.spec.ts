@@ -100,13 +100,20 @@ test.describe("@services risk v2", () => {
     });
   }
 
-  test("with risk v2 off the dashboard has no service view", async ({ page }) => {
-    const seed = seedE2eUser({ projectNames: ["risk-v2-off"] });
-    const auth = new AuthHarness(page);
-    await auth.gotoLogin();
-    await auth.login(seed.email, seed.password);
-    const risk = new RiskV2Harness(page);
-    await risk.openDashboard();
-    await risk.expectNoDashboardServices();
-  });
+  for (const [name, on] of [
+    ["both off", { services: false, risk_v2: false }],
+    ["only services on", { services: true, risk_v2: false }],
+    ["only risk v2 on", { services: false, risk_v2: true }],
+  ] as const) {
+    test(`with ${name} the dashboard has no service view`, async ({ page }) => {
+      const seed = seedE2eUser({ projectNames: ["risk-v2-off"] });
+      const risk = new RiskV2Harness(page);
+      await risk.stubFeatures(on);
+      const auth = new AuthHarness(page);
+      await auth.gotoLogin();
+      await auth.login(seed.email, seed.password);
+      await risk.openDashboard();
+      await risk.expectNoDashboardServices();
+    });
+  }
 });

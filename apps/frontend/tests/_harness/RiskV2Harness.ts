@@ -9,7 +9,7 @@
  *
  * Selectors are `data-testid` and `data-*` attributes only.
  */
-import { expect, type Route } from "@playwright/test";
+import { expect, type Page, type Route } from "@playwright/test";
 
 import type { RiskV2 } from "@/features/risk/riskVocabulary";
 
@@ -44,6 +44,18 @@ export class RiskV2Harness extends PortalPage {
     await this.page.route(
       (url) => /\/v1\/projects\/[^/]+\/governance$/.test(url.pathname),
       (route) => edit(route, (body) => ({ ...body, risk_v2: risk })),
+    );
+  }
+
+  /** Answers `/v1/about` with exactly these two switches. */
+  async stubFeatures(on: { services: boolean; risk_v2: boolean }): Promise<void> {
+    await this.page.route(
+      (url) => url.pathname.endsWith("/v1/about"),
+      async (route) => {
+        const response = await route.fetch();
+        const body = (await response.json()) as { features?: Record<string, boolean> };
+        await route.fulfill({ response, json: { ...body, features: { ...body.features, ...on } } });
+      },
     );
   }
 
@@ -97,8 +109,23 @@ export class RiskV2Harness extends PortalPage {
     await expect(this.page).toHaveURL(new RegExp(`/services/${serviceId}$`));
   }
 
+  /**
+   * The box is absent once `/v1/about` has answered and the page has drawn
+   * with it. Reloads, so that the answer waited for is this page's own.
+   */
   async expectNoDashboardServices(): Promise<void> {
-    await expect(this.page.getByTestId("dashboard-page")).toBeVisible();
+    await reloadWithAbout(this.page);
     await expect(this.page.getByTestId("dashboard-services")).toHaveCount(0);
   }
+}
+
+export async function reloadWithAbout(page: Page): Promise<void> {
+  const about = page.waitForResponse((res) => res.url().endsWith("/v1/about") && res.ok());
+  await page.reload();
+  await (await about).finished();
+  await expect(page.getByTestId("dashboard-severity-bar")).toBeVisible({ timeout: TIMEOUT });
+  // Two frames: the answer is in, and what it turns on has been drawn.
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
 }
