@@ -333,6 +333,15 @@ def test_the_body_shows_the_engine_jobs_text_as_plain_text() -> None:
 
 
 def test_the_body_stays_under_the_limit() -> None:
+    ticks = cb.pr_body(
+        target="1.15.16",
+        head="b" * 40,
+        run_url=URL,
+        hold_label="h",
+        summary="`" * 29000,
+        report="~" * 29000,
+    )
+    assert len(ticks) <= 60000 and "`" * 17 not in ticks
     body = cb.pr_body(
         target="1.15.16",
         head="b" * 40,

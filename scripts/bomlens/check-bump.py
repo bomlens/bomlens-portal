@@ -259,6 +259,9 @@ def check_owner(tip: str) -> list[str]:
 
 def fenced(text: str) -> str:
     """``text`` as a plain text block no line of it can close or format."""
+    # Runs longer than 15 are shortened first, so the fence stays short
+    # and the body within GitHub's size limit.
+    text = re.sub(r"`{16,}|~{16,}", lambda m: m.group(0)[0] * 15, text)
     longest = max((len(m) for m in re.findall(r"`+|~+", text)), default=0)
     fence = "`" * max(3, longest + 1)
     return f"{fence}text\n{text.rstrip()}\n{fence}"
