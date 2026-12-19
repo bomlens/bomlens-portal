@@ -158,6 +158,30 @@ async def latest_succeeded_scan_id(
     return result.scalar_one_or_none()
 
 
+async def gate_fallback_scan_id(
+    session: AsyncSession, project_id: uuid.UUID, ref: str
+) -> uuid.UUID | None:
+    """The scan the build gate evaluates for *ref* when it has no current result.
+
+    Every current-state reader skips a pinned scan of an older commit of the
+    ref (``current_result_candidate``). The gate alone falls back to the
+    newest such scan when the ref has nothing else: judging old code of the
+    ref is more conservative than the pass a ref with no succeeded scan gets.
+    Only for a named ref, and only succeeded pinned scans of it; ``None``
+    when there is none, which keeps today's no-signal answer.
+    """
+    stmt = (
+        select(Scan.id)
+        .where(Scan.project_id == project_id)
+        .where(Scan.ref == ref)
+        .where(cast(Scan.status, String) == "succeeded")
+        .where(Scan.requested_sha.is_not(None))
+        .order_by(Scan.created_at.desc(), Scan.completed_at.desc(), Scan.id.desc())
+        .limit(1)
+    )
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
 def latest_succeeded_scan_select(
     project_filter: ColumnElement[bool] | None = None,
 ) -> Select[tuple[uuid.UUID, uuid.UUID]]:
@@ -272,6 +296,7 @@ async def resolve_snapshot_scan_id(
 
 __all__ = [
     "SnapshotScanNotFound",
+    "gate_fallback_scan_id",
     "latest_succeeded_scan_id",
     "resolve_snapshot_scan_id",
 ]
