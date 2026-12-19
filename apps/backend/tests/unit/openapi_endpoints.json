@@ -261,6 +261,11 @@
   "GET /v1/gate-policies/teams/{team_id}": [
     "team_id"
   ],
+  "GET /v1/gate-verdicts/observation-counts": [
+    "days",
+    "group_id",
+    "organization_id"
+  ],
   "GET /v1/github-app-credentials": [
     "include_revoked",
     "page",

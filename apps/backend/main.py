@@ -38,6 +38,7 @@ from api.v1 import (
     components_router,
     dashboard_router,
     external_packages_router,
+    gate_observations_router,
     gate_policies_router,
     github_app_router,
     groups_router,
@@ -464,6 +465,9 @@ app.include_router(change_requests_router)
 # Stage 4 (unit 4-05a): per-gate check policies. The routes match only while
 # CHECK_POLICIES_WRITE_ENABLED is on.
 app.include_router(check_policies_router)
+# Stage 4 (unit 4-15): observation period counts, only while
+# GATE_CHECKS_ENABLED is on.
+app.include_router(gate_observations_router)
 app.include_router(user_anonymisation_router)
 app.include_router(obligations_router)
 # W9-#58: Compliance unified grid (licenses × obligations in one view). The

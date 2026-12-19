@@ -1189,6 +1189,11 @@
     },
     {
       "method": "GET",
+      "path": "/v1/gate-verdicts/observation-counts",
+      "gate": "role>=viewer"
+    },
+    {
+      "method": "GET",
       "path": "/v1/check-policies/groups/{group_id}",
       "gate": "role>=viewer"
     },

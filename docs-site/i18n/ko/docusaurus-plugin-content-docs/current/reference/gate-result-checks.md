@@ -227,3 +227,41 @@ passes pass && ! passes pending && ! passes fail && ! passes null
 
 <!-- docs-uat: id=gate-checks-404-first kind=api auth=admin url=/v1/projects/00000000-0000-0000-0000-000000000000/gate-result?commit_sha=zz&scan_id=00000000-0000-0000-0000-000000000000 expect=status:404 tier=nightly -->
 - 없는 프로젝트는 잘못된 커밋과 지정한 스캔을 보기 전에 404를 받습니다.
+
+## 관찰 건수 {#observation-counts}
+
+게이트를 `block`으로 바꾸기 전에, 관찰하거나 경고만 하던 동안 그 게이트가
+막았을 커밋 수를 읽을 수 있습니다.
+
+```
+GET /v1/gate-verdicts/observation-counts?days=30&group_id={group_id}
+```
+
+이 경로는 `GATE_CHECKS_ENABLED`가 켜져 있을 때만 있습니다. 설정이 꺼져 있으면 없는
+경로처럼 404로 응답하고 OpenAPI 문서에도 나오지 않습니다. 저장된 커밋 판정을 읽을 뿐
+다시 평가하지 않으므로, 판정이 저장되기 전에는 모든 건수가 0입니다.
+
+| 매개변수 | 뜻 |
+|---|---|
+| `days` | 조회 기간(일)이며 1에서 365까지입니다. 기본값은 30입니다. |
+| `group_id` | 이 그룹의 정책이 적용되는 프로젝트만 봅니다. 그 그룹의 프로젝트와, `GROUP_CASCADE_ENABLED=false`가 아니면 하위 그룹의 프로젝트입니다. 읽을 수 없는 그룹은 404입니다. |
+| `organization_id` | 이 조직의 프로젝트만 봅니다. |
+
+`totals`는 게이트 여섯 개를 모두 담습니다. `groups`는 같은 수를 각 프로젝트가 지금 속한
+그룹별로 나눈 것이며, 관찰된 것이 없는 그룹은 빠집니다. 읽을 수 있는 프로젝트만 보이고,
+프로젝트 하나로 범위를 정한 API 키는 그 프로젝트만 봅니다.
+
+| 필드 | 뜻 |
+|---|---|
+| `observed_commits` | 최신 판정에서 게이트가 `observe`나 `warn`이었던 커밋 수입니다. |
+| `would_block_commits` | 그중 게이트 판정이 `fail`이어서 `block`이었다면 막혔을 커밋 수입니다. `pending`은 세지 않습니다. |
+| `observed_projects`, `would_block_projects` | 그 커밋이 속한 프로젝트 수입니다. |
+
+커밋 하나는 최신 판정으로 한 번만 셉니다. 이미 막고 있는 게이트의 판정과 보관한
+프로젝트는 세지 않습니다. 건수는 정책의 모드를 기준으로 합니다. 정책과 관계없이 커밋
+상태가 `observe`로 고정되는 게이트(`commit_status_observe_reason`, [응답](#response)
+참고)도 같은 방식으로 세지만, 그 게이트를 `block`으로 바꿔도 커밋 상태는 달라지지
+않습니다.
+
+<!-- docs-uat: id=gate-observation-auth kind=manual tier=manual -->
+- 설정이 켜져 있을 때 토큰 없이 요청하면 401입니다.
