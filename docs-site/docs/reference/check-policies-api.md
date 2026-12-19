@@ -200,7 +200,10 @@ those projects is listed in `loosened` with its `project_id`, `field`
 `enforcement_mode` and `after` `block`. A declaration or designation records
 the request that approved it; one made directly, or made before this rule
 existed, counts as unapproved, and withdrawing a declaration drops its
-approval. A group move preview names these projects too.
+approval. A group move preview names these projects too. The rule applies
+only when a write makes a gate block: when an organization switches from
+`off` to `loosening_only`, exemptions already under a gate that blocks are
+not counted, because they predate approval.
 
 Narrowing an API key to read-only or revoking it always takes effect at once,
 in every mode: a key that may be compromised does not wait for approval. Its

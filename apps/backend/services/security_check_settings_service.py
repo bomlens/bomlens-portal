@@ -54,7 +54,8 @@ async def write_applicability(
     ``change_request_id``: the applied request this write carries out (its
     applier passes it). A declaration records it (migration 0125); a
     declaration made directly records None, a withdrawal clears it, and a
-    reason-only change keeps the one the declaration had."""
+    reason-only change keeps the one the declaration had, whoever approved
+    the change (None stays None)."""
     if not_applicable and project.archived_at is not None:
         raise DeclarationProjectArchived()
     row = await session.get(
@@ -76,7 +77,10 @@ async def write_applicability(
     elif row.not_applicable != not_applicable or (not_applicable and row.reason != reason):
         if not not_applicable:
             row.change_request_id = None
-        elif not row.not_applicable or change_request_id is not None:
+        elif not row.not_applicable:
+            # A new declaration. A reason-only change, even one approved
+            # through an ``all`` request, keeps the declaration's own link:
+            # its approver saw a wording change, not the exemption.
             row.change_request_id = change_request_id
         row.not_applicable = not_applicable
         row.reason = reason

@@ -313,6 +313,39 @@ async def test_a_withdrawn_and_redeclared_exemption_counts_again(
     assert response.status_code == 202, response.text
 
 
+async def test_an_approved_reason_change_does_not_approve_the_exemption(
+    client: AsyncClient, requests_on: None
+) -> None:
+    """Under ``all`` a reason-only edit of a direct declaration is an
+    ``other`` request; its approver saw a wording change, so the declaration
+    stays unapproved and a later block still counts it."""
+    from models import ProjectSecurityCheckSetting
+    from tests._existing_policy_writes import set_approval
+
+    x = await seed_writes_world(client)
+    await _exempt(client, x, "declaration")
+    await set_approval(client, x, "all")
+    edited = await declare(client, x.w.child_admin, x.w.p_grand, OBSERVED, True, "reworded reason")
+    assert edited.status_code == 202, edited.text
+    assert edited.json()["classification"] == "other"
+    approved = await decide(client, x.w.child_admin2, edited.json()["change_request_id"])
+    assert approved.status_code == 200, approved.text
+    async with factory_of(client)() as session:
+        setting = await session.get(ProjectSecurityCheckSetting, (x.w.p_grand.id, OBSERVED))
+    assert setting is not None
+    assert (setting.reason, setting.change_request_id) == ("reworded reason", None)
+    response = await client.put(
+        _group_gate(x.w.child, OBSERVED),
+        json={"enforcement_mode": "block"},
+        headers=bearer(x.w.child_admin),
+    )
+    assert response.status_code == 202, response.text
+    assert response.json()["classification"] == "loosening"
+    assert [
+        item["project_id"] for item in response.json()["loosened"] if item.get("project_id")
+    ] == [str(x.w.p_grand.id)]
+
+
 async def test_a_move_preview_names_an_unapproved_exemption(
     client: AsyncClient, requests_on: None
 ) -> None:
