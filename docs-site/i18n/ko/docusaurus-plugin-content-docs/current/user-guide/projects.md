@@ -227,7 +227,7 @@ Overview 탭은 이제 하나의 합산 점수 대신 **두 개의** 리스크 �
 
 ### 리스크 모델 v2 {#risk-model-v2}
 
-`RISK_V2_ENABLED`를 켜면 `GET /v1/projects/{id}/overview`와 `GET /v1/projects/{id}/governance`가 `risk_v2`도 돌려줍니다. 검사 종류마다 축을 하나씩 두고 프로젝트의 현재 위험을 나타냅니다. 기본값은 꺼짐입니다. 위에서 설명한 필드의 뜻은 v1 그대로입니다.
+`RISK_V2_ENABLED`를 켜면 `GET /v1/projects/{id}/overview`와 `GET /v1/projects/{id}/governance`가 `risk_v2`도 돌려줍니다. 검사 종류마다 축을 하나씩 두고 프로젝트의 현재 위험을 나타냅니다. 기본값은 꺼짐입니다. 위에서 설명한 필드의 뜻은 v1 그대로입니다. [무엇부터 고칠지 정하기](./prioritisation.md)도 참고하세요.
 
 켜면 **Overview** 탭에 두 모델이 함께 나옵니다.
 

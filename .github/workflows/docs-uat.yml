@@ -238,6 +238,11 @@ jobs:
           DOCS_UAT_API_BASE: http://localhost:8000
         run: node tools/docs-uat/run.mjs --tier=nightly --doc=admin-guide/security-check-uploads.md
 
+      - name: docs-uat nightly - prioritisation settings
+        env:
+          DOCS_UAT_API_BASE: http://localhost:8000
+        run: node tools/docs-uat/run.mjs --tier=nightly --doc=admin-guide/prioritisation.md
+
       - name: Run nightly assertions — admin-guide/users-and-teams.md
         env:
           DOCS_UAT_API_BASE: http://localhost:8000
@@ -460,6 +465,18 @@ jobs:
           PLAYWRIGHT_BASE_URL: http://localhost:5173
           DOCS_UAT_API_BASE: http://localhost:8000
         run: node tools/docs-uat/run.mjs --tier=nightly --doc=user-guide/projects.md
+
+      - name: Run nightly UI assertions - user-guide/devsecops-findings.md
+        env:
+          PLAYWRIGHT_BASE_URL: http://localhost:5173
+          DOCS_UAT_API_BASE: http://localhost:8000
+        run: node tools/docs-uat/run.mjs --tier=nightly --doc=user-guide/devsecops-findings.md
+
+      - name: Run nightly UI assertions - user-guide/services.md
+        env:
+          PLAYWRIGHT_BASE_URL: http://localhost:5173
+          DOCS_UAT_API_BASE: http://localhost:8000
+        run: node tools/docs-uat/run.mjs --tier=nightly --doc=user-guide/services.md
 
       - name: Dump compose logs on failure
         if: failure()

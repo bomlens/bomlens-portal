@@ -90,6 +90,7 @@ After signing in for the first time:
 
 ## See also
 
+- [What to fix first](./prioritisation.md)
 - [Projects](./projects.md): drill into a single project from a recent-scans row.
 - [Scans](./scans.md): the global scan list that **View all scans** opens.
 - [Approvals](./approvals.md): the queue the *Approvals waiting* row opens.
