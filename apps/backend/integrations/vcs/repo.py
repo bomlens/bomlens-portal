@@ -39,6 +39,9 @@ _PREFIX_RE = re.compile(r"\A(/[A-Za-z0-9._~-]+)*\Z")
 _SCP_RE = re.compile(
     r"\A(?:(?P<user>[A-Za-z0-9._~+-]+)@)?(?P<host>[^:/@\[\]\s]+):(?P<path>[^\s]+)\Z"
 )
+#: The SCP host itself, as in ``core.url_guard``: letters, digits, ``.`` and
+#: ``-`` only; a trailing dot is refused separately.
+_SCP_HOST_RE = re.compile(r"\A[A-Za-z0-9.-]+\Z")
 
 #: The public GitHub API lives on another host than the web address.
 _GITHUB_PUBLIC_HOST = "github.com"
@@ -119,17 +122,25 @@ def repo_full_name_from_git_url(git_url: str | None, *, host_kind: str, base_url
         # An ``@`` that is not after a plain user part: git and this parser
         # could split the string differently, so it is refused.
         raise RepoAddressError("git_url in SCP form must be user@host:path with a plain user part")
+    if scp is not None and (
+        not _SCP_HOST_RE.match(scp.group("host")) or scp.group("host").endswith(".")
+    ):
+        raise RepoAddressError("git_url in SCP form must name a plain host")
     if scp is not None:
         host = scp.group("host").lower()
         path = "/" + scp.group("path")
         strip_prefix = False
         port_ok = True
     else:
-        parts = urlsplit(candidate)
+        try:
+            parts = urlsplit(candidate)
+            parsed_host = parts.hostname
+        except ValueError as exc:
+            raise RepoAddressError("git_url is not a valid URL") from exc
         scheme = parts.scheme.lower()
         if scheme not in ("https", "http", "ssh", "git", "git+ssh"):
             raise RepoAddressError("git_url scheme is not one a connection can serve")
-        host = (parts.hostname or "").lower()
+        host = (parsed_host or "").lower()
         path = parts.path
         try:
             port = parts.port

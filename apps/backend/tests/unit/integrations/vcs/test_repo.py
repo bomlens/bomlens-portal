@@ -218,6 +218,13 @@ def test_the_name_screen_needs_no_dns(monkeypatch: pytest.MonkeyPatch) -> None:
         "us er@github.com:team-a/api.git",
         "[git]@github.com:team-a/api.git",
         "a/b@github.com:team-a/api.git",
+        "git@github.com#x:team-a/api.git",
+        "git@github.com?x:team-a/api.git",
+        "git@github.com.:team-a/api.git",
+        "git@github_com:team-a/api.git",
+        "github.com.:team-a/api.git",
+        "ssh://[git@github.com/team-a/api.git",
+        "https://[github.com/team-a/api.git",
     ],
 )
 def test_scp_forms_whose_user_part_is_not_plain_are_refused(git_url: str) -> None:
