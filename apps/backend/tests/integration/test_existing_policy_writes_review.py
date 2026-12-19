@@ -251,33 +251,40 @@ async def test_off_keeps_the_old_answer_over_an_exemption(
     assert response.json()["loosened"] == []
 
 
-async def _approved_declaration_then_observe(client: AsyncClient, x: WritesWorld) -> None:
-    """Declared on a blocking gate through a request, then the gate stops
-    blocking (also through a request)."""
+async def _approved_declaration_then_observe(
+    client: AsyncClient, x: WritesWorld, how: str = "declaration"
+) -> None:
+    """Declared (or designated) on a blocking gate through a request, then
+    the gate stops blocking (also through a request)."""
     put = await client.put(
         _group_gate(x.w.child, OBSERVED),
         json={"enforcement_mode": "block"},
         headers=bearer(x.w.child_admin),
     )
     assert put.status_code == 200, put.text
-    asked = await declare(client, x.w.child_admin, x.w.p_grand, OBSERVED, True)
+    if how == "declaration":
+        asked = await declare(client, x.w.child_admin, x.w.p_grand, OBSERVED, True)
+    else:
+        asked = await designate(client, x.w.child_admin, x.w.p_grand, OBSERVED, x.key1)
     assert asked.status_code == 202, asked.text
     approved = await decide(client, x.w.child_admin2, asked.json()["change_request_id"])
     assert approved.status_code == 200, approved.text
-    assert (await declaration(client, x.w.p_grand.id, OBSERVED))[0] is True
+    if how == "declaration":
+        assert (await declaration(client, x.w.p_grand.id, OBSERVED))[0] is True
     dropped = await client.delete(_group_gate(x.w.child, OBSERVED), headers=bearer(x.w.child_admin))
     assert dropped.status_code == 202, dropped.text
     applied = await decide(client, x.w.child_admin2, dropped.json()["change_request_id"])
     assert applied.status_code == 200, applied.text
 
 
+@pytest.mark.parametrize("how", ("declaration", "designation"))
 async def test_an_exemption_approved_through_a_request_does_not_count(
-    client: AsyncClient, requests_on: None
+    client: AsyncClient, requests_on: None, how: str
 ) -> None:
     """After the gate stops blocking and blocks again, the approved
-    declaration asks for nothing."""
+    declaration or designation asks for nothing."""
     x = await seed_writes_world(client)
-    await _approved_declaration_then_observe(client, x)
+    await _approved_declaration_then_observe(client, x, how)
     again = await client.put(
         _group_gate(x.w.child, OBSERVED),
         json={"enforcement_mode": "block"},
