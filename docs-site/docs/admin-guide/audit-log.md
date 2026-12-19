@@ -169,7 +169,7 @@ Filter: pick Y in **Actor** by their email, date range last 7 days. The actions 
 
 ### "Who suppressed CVE-2024-12345 across all projects?"
 
-Filter: `target_table=vulnerability_findings&action=update`, then expand each row's diff — the rows where `diff.new_state == "suppressed"` and the matching CVE ID are the answer. (A first-class CVE filter is on the roadmap.)
+Filter: `target_table=security_findings&action=update`, then expand each row's diff. The rows where `diff.verdict_status` is `suppressed` are suppressions. The diff does not name the CVE: the row's `target_id` is the finding, which you open in its project with `?finding=<target_id>` on the [findings list](../user-guide/devsecops-findings.md#drawer). Changes made before the project's verdicts moved to the findings layer are under `target_table=vulnerability_findings`, with `diff.status`. (A first-class CVE filter is on the roadmap.)
 
 ### "Trace one request end-to-end"
 
