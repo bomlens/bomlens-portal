@@ -433,3 +433,39 @@ def test_reclaim_aged_protects_release_and_ref_live(sync_session: Session) -> No
     # Neither protected scan is reclaimed even with the most aggressive policy.
     assert _exists(sync_session, tagged)
     assert _exists(sync_session, ref_live)
+
+
+@pytest.mark.parametrize(
+    ("pin", "reclaimed"),
+    [
+        ({"requested_sha": "a" * 40, "scanned_sha": "a" * 40, "ref_tip_sha": "b" * 40}, True),
+        ({"requested_sha": "b" * 40, "scanned_sha": "b" * 40, "ref_tip_sha": "b" * 40}, False),
+        ({}, False),
+    ],
+    ids=["older-commit-pin", "tip-pin", "unpinned"],
+)
+def test_reclaim_aged_retires_an_older_commits_pin_on_a_quiet_ref(
+    sync_session: Session, pin: dict[str, str], reclaimed: bool
+) -> None:
+    """Unit 4-06: a pinned scan of an older commit of ``main`` is never
+    superseded (it is not the ref's current result), so the keep-last sweep
+    takes it under the normal policy even if ``main`` is never scanned again.
+    A pin of the tip and an unpinned scan stay the ref's live snapshot,
+    which retire owns."""
+    pid, _ = _seed_project(sync_session)
+    now = datetime.now(UTC)
+    sid = _add_scan(
+        sync_session,
+        project_id=pid,
+        status="succeeded",
+        ref="main",
+        created_at=now - timedelta(days=400),
+    )
+    sync_session.execute(
+        update(Scan).where(Scan.id == sid).values(sha_source="pinned" if pin else None, **pin)
+    )
+    sync_session.commit()
+
+    _reclaim_aged(sync_session, now=now, keep_last=0, max_age_days=180)
+
+    assert _exists(sync_session, sid) is not reclaimed

@@ -61,6 +61,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.config import cosign_public_key_path, sbom_download_max_bytes, workspace_root
 from models import Project, Scan, ScanArtifact
+from models.scan import current_result_candidate
 
 log = structlog.get_logger("sbom_signature.service")
 
@@ -169,6 +170,7 @@ async def _load_latest_succeeded_scan(
         select(Scan)
         .where(Scan.project_id == project_id)
         .where(Scan.status == "succeeded")
+        .where(current_result_candidate())
         .order_by(Scan.created_at.desc(), Scan.id.desc())
         .limit(1)
     )

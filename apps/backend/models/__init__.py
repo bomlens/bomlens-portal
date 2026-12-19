@@ -137,6 +137,9 @@ from .scan import (  # noqa: E402,F401  (imported for metadata side effects)
     VulnerabilityFinding,
     VulnerabilityFindingVerdictArchive,
 )
+from .scan_followup import (  # noqa: E402,F401  (imported for metadata side effects)
+    ScanFollowup,
+)
 from .scan_schedule import (  # noqa: E402,F401  (imported for metadata side effects)
     SCAN_SCHEDULE_CADENCE_VALUES,
     ScanSchedule,
@@ -259,6 +262,7 @@ __all__ = [
     "Scan",
     "ScanArtifact",
     "ScanComponent",
+    "ScanFollowup",
     "ScanSchedule",
     "Team",
     "User",

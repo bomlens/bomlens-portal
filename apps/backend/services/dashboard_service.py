@@ -67,6 +67,7 @@ from models import (
 from models import (
     License as LicenseModel,
 )
+from models.scan import current_result_candidate
 from schemas.dashboard import (
     DashboardSummary,
     LicenseCategoryCounts,
@@ -237,6 +238,7 @@ async def _latest_succeeded_scan_ids(
         .distinct(Scan.project_id)
         .where(_among(Scan.project_id, project_ids))
         .where(cast(Scan.status, String) == "succeeded")
+        .where(current_result_candidate())
         .order_by(
             Scan.project_id,
             Scan.created_at.desc(),

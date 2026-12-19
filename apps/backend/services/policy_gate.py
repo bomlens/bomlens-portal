@@ -125,7 +125,7 @@ from services.license_expression import evaluate_expression
 from services.license_policy_service import effective_category, get_effective_policy
 from services.malicious import malicious_catalog
 from services.sca_verdict import verdict_view
-from services.scan_resolution import latest_succeeded_scan_id
+from services.scan_resolution import gate_fallback_scan_id, latest_succeeded_scan_id
 
 log = structlog.get_logger("policy_gate.service")
 
@@ -1263,6 +1263,10 @@ async def evaluate_gate(
     """
     if scan_id is None:
         scan_id = await _latest_succeeded_scan_id(session, project_id, ref=ref)
+        if scan_id is None and ref is not None:
+            # Unit 4-06: a ref whose only succeeded scans pin older commits is
+            # judged on the newest of them rather than passed with no signal.
+            scan_id = await gate_fallback_scan_id(session, project_id, ref)
     evaluated_at = datetime.now(tz=UTC)
 
     # Read the EPSS threshold once per evaluation (None when the gate is

@@ -186,6 +186,8 @@ connections before alembic runs.
 | `env.corsAllowedOrigins` | `""` | `CORS_ALLOWED_ORIGINS` — **must** enumerate origins in prod (no wildcard). |
 | `env.changeRequests` | `false` | `CHANGE_REQUESTS_ENABLED`: policy change requests, a policy change that waits for a second person's approval. While `false` the change request API answers 404 and the approvals queue is unchanged. |
 | `env.checkPoliciesWrite` | `false` | `CHECK_POLICIES_WRITE_ENABLED`: the per-gate check policy API. While `false` every `/v1/check-policies` route answers 404. |
+| `env.commitPinnedScans` | `false` | `COMMIT_PINNED_SCANS_ENABLED`: commit-pinned source scans. A scan request may name `commit_sha` and the worker checks out exactly that commit. While `false` a request with `commit_sha` is refused with 422. |
+| `env.commitPinnedScanMaxAncestryCommits` | `10000` | `COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS`: how far back on its ref a pinned commit is looked for, in commits. A commit further back fails the scan. |
 | `env.securityFindingStates` | `true` | `SECURITY_FINDING_STATES_ENABLED`: finding statuses, held resolutions, exceptions and the Findings view. `false` keeps uploads and coverage only; turning it off and on again later is not supported cleanly (see the security check uploads admin guide). |
 | `env.services` | `false` | `SERVICES_ENABLED`: the services API (`/v1/services`). Off means every route answers 404. Not supported before 0.31.0. |
 | `env.priorityStorage` | `false` | `PRIORITY_STORAGE_ENABLED`: stored finding priorities, recomputed when an input changes and backfilled daily. Off means nothing writes them. Not supported before 0.31.0. |

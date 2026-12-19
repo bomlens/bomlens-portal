@@ -269,6 +269,12 @@
       "SELECT",
       "UPDATE"
     ],
+    "scan_followups": [
+      "DELETE",
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
     "scan_schedules": [
       "DELETE",
       "INSERT",

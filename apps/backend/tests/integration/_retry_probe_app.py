@@ -29,6 +29,7 @@ from tasks import (
     backup,
     notify,
     sca_identity_link,
+    scan_followup,
     ticket_webhook,
     webhook_capacity_retry,
 )
@@ -105,6 +106,15 @@ def _still_blocked(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
 
 webhook_capacity_retry._process_capacity_retry = _still_blocked  # type: ignore[assignment]
 webhook_capacity_retry.sync_session_scope = nullcontext  # type: ignore[attr-defined,assignment]
+
+
+def _followup_waiting(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+    _seen(scan_followup.scan_followup_task)
+    return {"outcome": "waiting", "reason": "probe"}
+
+
+scan_followup.process_followup = _followup_waiting  # type: ignore[assignment]
+scan_followup.sync_session_scope = nullcontext  # type: ignore[attr-defined,assignment]
 
 
 @after_task_publish.connect  # type: ignore[misc]

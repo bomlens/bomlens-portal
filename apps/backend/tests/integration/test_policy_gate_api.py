@@ -1577,3 +1577,108 @@ async def test_components_with_no_graph_do_not_fail_the_gate(client, monkeypatch
     body = await _gate(client, user, project_id)
     assert body["incomplete_scan_outcome"] == "complete"
     assert body["gate"] == "pass"
+
+
+# ---------------------------------------------------------------------------
+# Unit 4-06: a ref whose only succeeded scans pin older commits
+# ---------------------------------------------------------------------------
+
+
+async def _pin_older_commit(client: AsyncClient, scan_id: uuid.UUID) -> None:
+    """Make *scan_id* a pinned scan of an older commit of its ref: not the
+    ref's current result (``models.scan.current_result_candidate``)."""
+    from sqlalchemy import update
+
+    from models import Scan
+
+    factory = await _factory(client)
+    async with factory() as session:
+        await session.execute(
+            update(Scan)
+            .where(Scan.id == scan_id)
+            .values(
+                requested_sha="a" * 40,
+                scanned_sha="a" * 40,
+                sha_source="pinned",
+                ref_tip_sha="b" * 40,
+            )
+        )
+        await session.commit()
+
+
+@pytest.mark.parametrize("current", [False, True], ids=["only-old-pin", "with-current"])
+async def test_the_gate_by_ref_falls_back_to_an_older_commits_pin(client, current: bool) -> None:
+    """With only a pin of an older commit on ``main``, the gate (and its
+    SARIF report) judge that scan rather than passing with no signal. When
+    ``main`` also has a current result, the gate reads that one instead,
+    even though the pin is newer."""
+    _, team, user = await _seed_team_and_user(client)
+    project_id = await _seed_project(client, team_id=team.id)
+    now = datetime.now(UTC)
+    current_id = None
+    if current:
+        current_id = await _seed_succeeded_scan(
+            client, project_id=project_id, ref="main", created_at=now - timedelta(hours=1)
+        )
+    pin_id = await _seed_succeeded_scan(
+        client, project_id=project_id, ref="main", created_at=now, critical=True
+    )
+    await _pin_older_commit(client, pin_id)
+
+    gate = await client.get(
+        f"/v1/projects/{project_id}/gate-result",
+        params={"ref": "main"},
+        headers=_bearer_for(user),
+    )
+    sarif = await client.get(
+        f"/v1/projects/{project_id}/gate-result/sarif",
+        params={"ref": "main"},
+        headers=_bearer_for(user),
+    )
+    assert gate.status_code == 200, gate.text
+    assert sarif.status_code == 200, sarif.text
+    body = gate.json()
+    results = sarif.json()["runs"][0]["results"]
+    if current:
+        assert (body["scan_id"], body["gate"]) == (str(current_id), "pass")
+        assert results == []
+    else:
+        assert (body["scan_id"], body["gate"]) == (str(pin_id), "fail")
+        assert len(results) == 1
+
+
+async def test_the_gate_by_ref_without_any_scan_still_passes_with_no_signal(client) -> None:
+    _, team, user = await _seed_team_and_user(client)
+    project_id = await _seed_project(client, team_id=team.id)
+    # Another ref's older-commit pin is not a fallback for main.
+    other = await _seed_succeeded_scan(client, project_id=project_id, ref="dev", critical=True)
+    await _pin_older_commit(client, other)
+
+    gate = await client.get(
+        f"/v1/projects/{project_id}/gate-result",
+        params={"ref": "main"},
+        headers=_bearer_for(user),
+    )
+    sarif = await client.get(
+        f"/v1/projects/{project_id}/gate-result/sarif",
+        params={"ref": "main"},
+        headers=_bearer_for(user),
+    )
+    assert gate.status_code == 200, gate.text
+    assert (gate.json()["scan_id"], gate.json()["gate"]) == (None, "pass")
+    assert sarif.json()["runs"][0]["results"] == []
+
+
+async def test_the_gate_without_a_ref_has_no_older_commit_fallback(client) -> None:
+    """The fallback is for a named ref only. Without ``ref`` the gate reads
+    the project's current result, and a project whose only scan is a ref-less
+    pin of an older commit still gets the no-signal pass."""
+    _, team, user = await _seed_team_and_user(client)
+    project_id = await _seed_project(client, team_id=team.id)
+    pin = await _seed_succeeded_scan(client, project_id=project_id, ref=None, critical=True)
+    await _pin_older_commit(client, pin)
+
+    gate = await client.get(f"/v1/projects/{project_id}/gate-result", headers=_bearer_for(user))
+    assert gate.status_code == 200, gate.text
+    assert (gate.json()["scan_id"], gate.json()["gate"]) == (None, "pass")
+

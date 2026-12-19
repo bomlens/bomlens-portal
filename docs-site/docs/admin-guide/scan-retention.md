@@ -16,7 +16,7 @@ CI and webhook automation trigger a scan on every push, pull request, and merge 
 
 ## The retention model
 
-Every scan carries a **retention target** derived from its project and the **normalized ref** of the branch or PR it ran against. When a newer successful scan lands on the same target, the previous one is **superseded**.
+Every scan carries a **retention target** derived from its project and the **normalized ref** of the branch or PR it ran against. When a newer successful scan lands on the same target, the previous one is **superseded**. One exception: a [commit-pinned scan](../reference/commit-pinned-scans.md#current-result) of an older commit of the ref supersedes nothing, because it did not scan the ref's current code. Such a scan is never superseded either, so the keep-last and max-age sweep removes it like a ref-less scan.
 
 ```
 target = (project_id, normalized_ref)
