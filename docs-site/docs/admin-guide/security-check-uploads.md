@@ -215,7 +215,9 @@ everything and do not filter the SARIF.
 `POST` with `replaces` revokes the old designation in the same request. To
 revoke one, `POST` to `.../baseline-keys/{designation_id}/revoke` with a
 `reason` in the JSON body. Designations are kept after they are revoked. Narrowing a key to read-only
-revokes its designations. A key that later expires or loses its issuer's role
+revokes its designations, at once and without a change request in every
+approval mode; the gate then fails closed until another key is designated
+([details](../reference/check-policies-api.md#other-writes)). A key that later expires or loses its issuer's role
 stays listed with `valid: false`.
 
 An archived project refuses a new designation with 409. Designating the same key

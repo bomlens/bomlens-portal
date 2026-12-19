@@ -439,7 +439,7 @@ A single active-team selector in the top bar decides which team a new project is
 
 Team archiving (a hidden state that disables new project creation while keeping existing projects readable) is on the roadmap. In this release a team can only be renamed or deleted by a `super_admin`.
 
-Deleting a team is **guarded**: `DELETE /v1/admin/teams/{team_id}` is refused with `409` (RFC 7807 body carries `team_has_projects: true` and `project_count`) while the team still owns any **non-archived** project, and with `422` (`team_has_active_scans: true`) while any project has a queued/running scan. Archive every project first (Project Settings → Archive), then delete the team. Archived projects do not block the delete — the team delete CASCADE-removes them (and their scans/findings) once no live project remains.
+Deleting a team is **guarded**: `DELETE /v1/admin/teams/{team_id}` is refused with `409` (RFC 7807 body carries `team_has_projects: true` and `project_count`) while the team still owns any **non-archived** project, and with `422` (`team_has_active_scans: true`) while any project has a queued/running scan. Archive every project first (Project Settings → Archive), then delete the team. Archived projects do not block the delete: the team delete CASCADE-removes them (and their scans/findings) once no live project remains. A delete waits while a policy change, a change request decision or a group move in the same organization is being written; past 10 seconds it returns `503` (`Group Hierarchy Busy`) and nothing is deleted.
 
 ## Sessions
 

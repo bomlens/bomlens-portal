@@ -191,6 +191,24 @@ answers 409 `apply_unavailable` when the change can no longer be made, for
 example when the key was narrowed to read-only after the request. Under `off`
 none of this applies and the writes keep their old checks.
 
+A declaration or designation made while its gate observes or warns applies
+directly, since it loosens nothing then. So that it cannot neutralise a later
+block unapproved, a check policy write that makes a gate block (on a group or
+the organization) is a loosening under `loosening_only` or `all` for every
+live project that has such an exemption no change request approved. Each of
+those projects is listed in `loosened` with its `project_id`, `field`
+`enforcement_mode` and `after` `block`. A declaration or designation records
+the request that approved it; one made directly, or made before this rule
+existed, counts as unapproved, and withdrawing a declaration drops its
+approval. A group move preview names these projects too.
+
+Narrowing an API key to read-only or revoking it always takes effect at once,
+in every mode: a key that may be compromised does not wait for approval. Its
+designations stop counting, and the gate fails closed: no upload counts as
+baseline evidence for that gate until another key is designated, so its open
+findings stay open. On a blocking gate that new designation is itself a
+loosening change.
+
 Moving a group or deleting one is not held for approval. The audit row of a
 move or a delete records how many live projects would be gated more weakly
 (`policy_loosened_project_count`) and their ids (`policy_loosened_project_ids`,
