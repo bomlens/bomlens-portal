@@ -6,6 +6,7 @@ import { Link } from "react-router-dom";
 
 import { Skeleton } from "@/components/primer/Skeleton";
 import { useProjectGovernance } from "@/features/projects/api/governance";
+import { useRiskV2Enabled } from "@/features/risk/useRiskV2Enabled";
 import { formatNumber, resolveLocale } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -41,6 +42,7 @@ export function ProjectHeaderMeta({ projectId }: ProjectHeaderMetaProps) {
   const { t, i18n } = useTranslation("project_detail");
   const locale = resolveLocale(i18n);
   const query = useProjectGovernance(projectId);
+  const riskV2Enabled = useRiskV2Enabled();
 
   if (query.isPending) {
     return <Skeleton className="h-4 w-64" data-testid="project-header-meta-loading" />;
@@ -89,6 +91,16 @@ export function ProjectHeaderMeta({ projectId }: ProjectHeaderMetaProps) {
       )}
     </Item>,
   ];
+
+  if (riskV2Enabled && band.risk_v2) {
+    items.splice(
+      2,
+      0,
+      <Item key="unknown-axes" label={t("risk_v2.unknown_axes")} testId="project-header-unknown-axes">
+        <span className="tabular-nums">{formatNumber(band.risk_v2.unknown_axes, locale)}</span>
+      </Item>,
+    );
+  }
 
   return (
     <div

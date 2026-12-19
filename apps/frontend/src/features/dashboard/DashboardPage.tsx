@@ -65,6 +65,7 @@ import RelativeTime from "@/components/RelativeTime";
 import { SavedSearchesPanel } from "@/features/dashboard/components/SavedSearchesPanel";
 import { ActionQueuePanel } from "@/features/dashboard/ActionQueuePanel";
 import { PortfolioGrid } from "@/features/dashboard/PortfolioGrid";
+import { ServicesRiskPanel } from "@/features/dashboard/ServicesRiskPanel";
 import {
   OnboardingChecklist,
   useOnboardingChecklist,
@@ -367,6 +368,10 @@ export function DashboardPage() {
           {/* Who is carrying it: the one view that says which team the totals
               belong to. */}
           <PortfolioGrid />
+
+          {/* The same totals per deployed service, while services and the
+              per-check risk model are on. */}
+          <ServicesRiskPanel />
 
           <SummaryBox
             title={t("recent_scans.heading")}

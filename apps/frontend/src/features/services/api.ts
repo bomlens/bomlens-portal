@@ -106,6 +106,17 @@ export function useService(serviceId: string) {
   });
 }
 
+/** The details of several services, each under the same key as `useService`. */
+export function useServiceDetails(ids: readonly string[]) {
+  return useQueries({
+    queries: ids.map((id) => ({
+      queryKey: [...KEY, "detail", id],
+      queryFn: async () => (await api.get<ServiceDetail>(`/v1/services/${id}`)).data,
+      retry: false,
+    })),
+  });
+}
+
 export function useServiceHistory(serviceId: string, page: number) {
   return useQuery({
     queryKey: [...KEY, "history", serviceId, page],
