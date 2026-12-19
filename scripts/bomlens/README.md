@@ -34,3 +34,47 @@ It refuses, changing nothing:
 `--upstream` is a BomLens checkout with the release tags (`git fetch --tags`
 first). Without it, the report marks the CHANGELOG, `schemas/` and contract
 version parts as "not checked".
+
+## Recapturing the fixtures (`recapture-fixtures.py`)
+
+Re-records the fixtures under `apps/backend/tests/fixtures/bomlens/` and
+`bomlens-plan/` that follow the pinned engine version.
+
+```sh
+python3 scripts/bomlens/recapture-fixtures.py --runner-version 1.15.7 \
+  --bundle ~/.cache/bomlens-portal/recapture-bundle \
+  --bomlens-repo <BomLens checkout with release tags> --check
+```
+
+`--check` writes nothing in the repository and exits 0 (no difference), 1
+(differences) or 2 (a case failed, degraded or did not run, or an input is
+missing). Without it the captures replace the fixtures, and only when every case
+ran cleanly. `--case NAME` (with `--check`) limits the run; the others are
+listed as `NOT RUN` and the exit status is 2.
+
+It needs Docker (with `linux/arm64`), registry access for the pinned images,
+and the backend virtual environment. For another `--runner-version` it installs
+that release into a temporary virtual environment and leaves yours alone.
+`--extra-ca FILE` trusts a TLS-inspecting proxy. Captures stay in
+`~/.cache/bomlens-portal/recapture-work/` (or `--work-dir`), and the Docker
+network `bomlens-recapture` stays for the next run.
+
+### Input bundle
+
+```text
+<bundle>/trivy-db/db/trivy.db
+<bundle>/trivy-db/db/metadata.json
+<bundle>/go-proxy/golang.org/x/...      # GOPROXY layout
+```
+
+The hashes of every file are in `recapture-inputs.lock.json`, and the script
+refuses a bundle that does not match. Keep the bundle: Trivy does not publish
+old databases again. To make a new one, then record it:
+
+```sh
+trivy image --download-db-only --cache-dir <bundle>/trivy-db
+(cd scripts/bomlens/recapture-inputs/go-vulndb &&
+  GOMODCACHE=/tmp/gomod GOFLAGS=-modcacherw go mod download all)
+mkdir -p <bundle>/go-proxy && cp -R /tmp/gomod/cache/download/golang.org <bundle>/go-proxy/
+python3 scripts/bomlens/recapture-fixtures.py --runner-version 1.15.7 --bundle <bundle> --update-lock
+```

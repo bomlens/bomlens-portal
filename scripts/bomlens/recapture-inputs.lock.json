@@ -1,0 +1,57 @@
+{
+  "platform": "linux/arm64",
+  "images": {
+    "distroless": "gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab",
+    "alpine": "alpine:3.19.0@sha256:51b67269f354137895d43f3b3d810bfacd3945438e94dc5ac55fdac340352f48"
+  },
+  "android_fixture": {
+    "ref": "v1.13.5",
+    "path": "tests/fixtures/android-kotlin-dsl",
+    "files": [
+      "app/build.gradle.kts",
+      "build.gradle.kts",
+      "settings.gradle.kts"
+    ]
+  },
+  "trivy_db": {
+    "trivy.db": "f229158e874a4ebf300a47046610aebfd1756b2646abd7ea86e3b5780329a9d4",
+    "metadata.json": "4b6972d680177f7391f31da7c77c0e8fc40170174dda08a8063ba55db68e57ec"
+  },
+  "go_proxy": {
+    "golang.org/x/crypto/@v/list": "b6d6c5a037cce47a8b713dc0906341d4b1d8525d542ca8acb6c7ac41d7222b96",
+    "golang.org/x/crypto/@v/v0.14.0.info": "0556585ba7560f82be831939e82b1c88d877bd0d49cffa621816ab4533769198",
+    "golang.org/x/crypto/@v/v0.14.0.mod": "336a220466eb3ced51eb4489762a3264a5cfb6cb710358870096660099a9caa7",
+    "golang.org/x/crypto/@v/v0.14.0.zip": "a72c57e71d0fbd460d8493c958fb2841357e3babbb32d7fe2cd533564b1d66b7",
+    "golang.org/x/crypto/@v/v0.14.0.ziphash": "e2f75bf500ca08f9f8088e672e8cd23c46168726a709597d0e3044d62f85a3b8",
+    "golang.org/x/mod/@v/list": "7dfe51344c2f4d648ce2c54465c531fdc19f823c3aaf0ce9e8d4393416436ce2",
+    "golang.org/x/mod/@v/v0.8.0.info": "1471d10d86fe1bf2c2a1f963dee3559a8c3481c72b8c8feb668d74a47d597b9f",
+    "golang.org/x/mod/@v/v0.8.0.mod": "624567459c6e9947ac4abde0b7034ee61dcbb6a9373f5970094c0bb3e8121964",
+    "golang.org/x/mod/@v/v0.8.0.zip": "4ae8176799d8cda819e70731ba6855735003e7e4930436e34584c75c96c496e0",
+    "golang.org/x/mod/@v/v0.8.0.ziphash": "14ad65ce7aa319f954e6921f2b52c2b326d7c1bac4508b75cb2716809077a512",
+    "golang.org/x/net/@v/list": "6a3af52fc45d4d44da571603218a7509b399b8c3694be82441271d61641bd937",
+    "golang.org/x/net/@v/v0.17.0.info": "c58da9bec7b254f8d5fb40461226b7a1377abac8213beddbaaff5ab4447ce2a6",
+    "golang.org/x/net/@v/v0.17.0.mod": "cba6184b8b8e0d54560bf5a65f136ccd76a734c49c066ed803eb70bd06c17696",
+    "golang.org/x/net/@v/v0.17.0.zip": "d99428e95af6fd8fdc23285d69b8f6e7c52c964c990295e45183718e33ebeb5a",
+    "golang.org/x/net/@v/v0.17.0.ziphash": "4956bb5c107c9ac2d4594089beb9451b34389762c48dd6d7bee80fd67f5397f5",
+    "golang.org/x/sys/@v/list": "f9a397ab92ada6170545b1faf0600dc4679a9d81b9ddaaf222b620a47c73863f",
+    "golang.org/x/sys/@v/v0.13.0.info": "b12cf83ad173ddcc50f1286fee26f5c809589b7882e729bbaee6f7b420aa985f",
+    "golang.org/x/sys/@v/v0.13.0.mod": "f033333096fe198f3151deed93f2deba74e50bbfe7739134045bc3b7ce4a5024",
+    "golang.org/x/sys/@v/v0.13.0.zip": "3d149afc9939980354374c0d47461dcdbd1d3980eb2f77e60304b23fee6f3d37",
+    "golang.org/x/sys/@v/v0.13.0.ziphash": "200e7319ae9fce9e8b067c296d8c0306b0217b0f77a1e4784089cedf10e19065",
+    "golang.org/x/term/@v/list": "f9a397ab92ada6170545b1faf0600dc4679a9d81b9ddaaf222b620a47c73863f",
+    "golang.org/x/term/@v/v0.13.0.info": "93e89bc4c30b3b2c6fc6a630bd2ac2daff6c1f6c79d3b6cb01add9e353f18034",
+    "golang.org/x/term/@v/v0.13.0.mod": "26277b0b5bc33d0241f2337839e8a663d2a6c603058870f27ced9df1fee7e357",
+    "golang.org/x/term/@v/v0.13.0.zip": "a2140133ab5edea486ec9239da01995e606e6261d66d1a673cd2add33d080fdd",
+    "golang.org/x/term/@v/v0.13.0.ziphash": "99d29127f18b7b38c2ad11247a4706d31b9221f43764de83a5ae036c396c0ba3",
+    "golang.org/x/text/@v/list": "f9a397ab92ada6170545b1faf0600dc4679a9d81b9ddaaf222b620a47c73863f",
+    "golang.org/x/text/@v/v0.13.0.info": "1ae1444a983b24d6880faa36aff4cabf027e071c4a75416839e1cef015f13dec",
+    "golang.org/x/text/@v/v0.13.0.mod": "151e6a1839491c4b50dfe9c33451f06328d5518bd8ee4a0061de02b7ad332fb2",
+    "golang.org/x/text/@v/v0.13.0.zip": "ed544fb017e967c053892df7b068612fce707ba32b57f35824cb041e31c6ae0f",
+    "golang.org/x/text/@v/v0.13.0.ziphash": "585e3940cc4504b67138fd48748adbc76df75f9232090a59832d5213393776d2",
+    "golang.org/x/tools/@v/list": "613ff7316ed558079973b8e02ce8dac763243297e0f4c8a584958c579f6e86fd",
+    "golang.org/x/tools/@v/v0.6.0.info": "c82ff3c0e15703206ca80f7cbdc84f3a152e1de59e8a36d505013061baebb7d1",
+    "golang.org/x/tools/@v/v0.6.0.mod": "830ed78dcd3e9927c412e2641230308447749d513d31024d276e2443b2016609",
+    "golang.org/x/tools/@v/v0.6.0.zip": "9a29c8904c2acd4b65825e916cbdaf417086f35bb68c54af9a6283a0e1341e85",
+    "golang.org/x/tools/@v/v0.6.0.ziphash": "92ca9a14b552da180e0825e090a976ef1ff1413a8f724392708e2e62a2900cf5"
+  }
+}

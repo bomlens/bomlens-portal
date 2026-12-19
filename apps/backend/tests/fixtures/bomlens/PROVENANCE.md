@@ -101,10 +101,13 @@ Before that, the `1.13.2` captures had replaced ones from `sha-34010b6`
 same result apart from the image fields, the run times and the number of
 days in the stale database's detail.
 
-### Contract 1.4.0 images
+### Version-following images
 
-The BomLens v1.15.7 release, both images built from the same commit:
+The images of the pinned BomLens release, both built from the same commit.
+`scripts/bomlens/recapture-fixtures.py` rewrites the marked blocks of this
+section.
 
+<!-- recapture:begin images -->
 | | |
 |---|---|
 | Image | `ghcr.io/sktelecom/bomlens:1.15.7` |
@@ -114,11 +117,16 @@ The BomLens v1.15.7 release, both images built from the same commit:
 | Source commit | image label `org.opencontainers.image.revision=5529d5ab`, the commit the `v1.15.7` tag in `sktelecom/bomlens` names (engine contract `1.4.0`) |
 | Trivy in the image | 0.75.0 |
 | Trivy database | schema 2, `UpdatedAt` 2026-11-22T19:00Z, downloaded with Trivy 0.76.1 `trivy image --download-db-only`, mounted read-only at `/trivy-db` |
+<!-- recapture:end images -->
 
+<!-- recapture:begin captured -->
 Used for `image-os-licenses`, `source-trivy-db`, `source-trivy-db-stale`,
 `image-registry-alpine` and `source-deep-license-trivy-db`, captured on
-2026-11-28. The source cases ran through the `bomlens-runner` package
-`1.15.7` from PyPI on Docker, which runs the plan's stages with the same
+2026-11-28.
+<!-- recapture:end captured -->
+
+The source cases ran through the `bomlens-runner` package
+from PyPI on Docker, which runs the plan's stages with the same
 mounts and limits as before, with `fetch_license=False` and `BOMLENS_TRIVY_DB_MAX_AGE_DAYS=9` for stage 2
 and, for the deep-license case, `LICENSE_REGISTRY=true` and
 `LICENSE_REGISTRY_BUDGET=0`. The image cases ran through the same package's
@@ -127,8 +135,9 @@ network's TLS-inspection CA bundle given as the policy's `extra_ca_file`, which
 the package mounts read-only and names in `BOMLENS_EXTRA_CA_CERTS`; no capture
 records its path. `source-trivy-db-stale`
 used a copy of the same database whose `metadata.json` dates are twelve days
-earlier (`UpdatedAt` 2026-11-10T19:00Z).
+earlier than the fresh copy's.
 
+<!-- recapture:begin replaces -->
 They replace captures of the same cases from the `1.15.3` release (2026-11-23,
 same database). The steps, statuses, reasons and details are the same, and so are
 the SBOM components, licences and Trivy findings. The differences are the image
@@ -137,6 +146,7 @@ timestamps, the report IDs and the output digests. The manifests say contract
 `1.4.0` and the engine `1.15.7`. Stage 1 of the source cases is
 `cdxgen-alpine-node24:13.8.0`, and `source-go-vulndb` ran with the Go module
 proxy served from a local cache.
+<!-- recapture:end replaces -->
 
 Before that they replaced captures of the same cases from the `1.13.5` release
 (2026-10-15). The steps, statuses, reasons and details are the same, with one
@@ -148,6 +158,26 @@ findings follow the newer database: `node` has two CVEs (`CVE-2025-13465`,
 image has four advisories (`DLA-4845-1`, `DLA-4792-1`, `DLA-4854-1`,
 `DLA-4867-1`). SBOM component counts are the same: 1 for the source cases, 955
 for the distroless image, 96 entries for Alpine.
+
+### Recapturing
+
+```sh
+python3 scripts/bomlens/recapture-fixtures.py --runner-version <version> \
+  --bundle <bundle folder> --bomlens-repo <BomLens checkout> --check
+```
+
+Without `--check` it writes these cases, the plan fixtures and both
+PROVENANCE.md files. The inputs are pinned in
+`scripts/bomlens/recapture-inputs.lock.json`: the platform (`linux/arm64`),
+the image inputs by digest, the Trivy database and the Go module cache by
+sha256. An archived database is moved forward by whole days when it is a day
+old or more, and the stale copy is twelve days behind the fresh one.
+The Go vulnerability database is the snapshot inside the pinned image; the
+script lifts its age limit (`BOMLENS_GO_VULNDB_MAX_AGE_DAYS`) so a later
+capture does not degrade.
+`scripts/bomlens/README.md` describes the bundle. The captures of
+2026-11-28 were made by hand, before the script, with a Trivy database that was
+not archived, so they cannot be reproduced exactly.
 
 ## What is kept from each run
 
