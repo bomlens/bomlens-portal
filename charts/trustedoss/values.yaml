@@ -111,6 +111,11 @@ env:
   # governance responses. Off by default. Not supported before 0.32.0.
   riskV2: false
 
+  # SECURITY_CHECK_REPORTED_SERVICE_ENABLED: the optional service and
+  # environment upload fields, stored as reported values and shown only as
+  # service link suggestions. Off by default. Not supported before 0.31.0.
+  reportedService: false
+
   # ---- Anything the chart does not spell out ------------------------------
   #
   # Every other key in this file is named explicitly, which says clearly what

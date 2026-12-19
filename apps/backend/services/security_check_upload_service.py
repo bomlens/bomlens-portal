@@ -410,6 +410,8 @@ async def accept_upload(
         run_key=fields.run_key,
         run_key_principal=run_key_principal,
         reported_outcome=fields.reported_outcome,
+        reported_service=fields.reported_service,
+        reported_environment=fields.reported_environment,
         executed_at=executed_at,
         received_at=received_at,
         baseline_designation_id=assessment.designation_id,

@@ -44,6 +44,7 @@ POST   /v1/services
 GET    /v1/services/{service_id}
 PATCH  /v1/services/{service_id}
 GET    /v1/services/{service_id}/history
+GET    /v1/services/{service_id}/link-suggestions
 POST   /v1/services/{service_id}/projects
 DELETE /v1/services/{service_id}/projects/{project_id}
 ```
@@ -143,8 +144,38 @@ Both lists take `page` and `page_size` (default 50, at most 200) and return
 `items`, `total`, `page` and `page_size`. `GET /v1/services` also takes
 `owner_group_id` to list one group's services.
 
+## Link suggestions {#link-suggestions}
+
+`GET /v1/services/{service_id}/link-suggestions` lists projects whose CI
+reported this service in a security check upload
+([reported service and environment](sarif-upload-api.md#reported-service)) and
+that are not linked to it yet. It needs `SECURITY_CHECK_REPORTED_SERVICE_ENABLED`
+as well as `SERVICES_ENABLED`; with either off it answers 404 like a path that
+does not exist, and it is left out of the OpenAPI schema.
+
+It answers in the order of a link: 404 when you cannot see the service, then
+403 when you are not Team Admin of the owner group (or a super admin). A
+project is listed when all of these hold:
+
+- you could link it: you may read it, it is in the owner group's organization
+  and tree now, and it is not archived;
+- the newest upload of the project that reported a service names this
+  service, compared without case. A newer report naming another service
+  replaces an older one.
+
+Each item has `project_id`, `project_name`, `project_slug`, `group_id`,
+`reported_service`, `reported_environment` (from the same upload, or `null`)
+and `reported_at`, when the server received that upload. Newest report first,
+with `page` and `page_size` as above.
+
+The values are reported by whoever holds the upload key. The list links
+nothing: linking is the `POST /v1/services/{service_id}/projects` request, by a
+person. A report never changes the service's exposure or environment, and
+`reported_environment` is shown next to the service's own environment, not
+instead of it.
+
 ## See also
 
-- [Environment variables](env-variables.md): `SERVICES_ENABLED`
+- [Environment variables](env-variables.md): `SERVICES_ENABLED`, `SECURITY_CHECK_REPORTED_SERVICE_ENABLED`
 - [API overview](api-overview.md)
 - [Services](../user-guide/services.md): the screens

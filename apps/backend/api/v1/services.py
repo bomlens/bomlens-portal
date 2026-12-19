@@ -29,7 +29,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.routing import Match
 from starlette.types import Receive, Scope, Send
 
-from core.config import services_enabled
+from core.config import security_check_reported_service_enabled, services_enabled
 from core.db import get_db
 from core.errors import problem_response
 from core.pagination import Page, PageParams
@@ -39,11 +39,13 @@ from schemas.service import (
     ServiceDetailOut,
     ServiceHistoryEntryOut,
     ServiceLinkedProjectOut,
+    ServiceLinkSuggestionOut,
     ServiceOut,
     ServiceProjectLinkIn,
     ServiceUpdateIn,
 )
 from services import service_catalog as catalog
+from services import service_link_suggestions as suggestions
 
 
 class _ServicesRoute(APIRoute):
@@ -80,6 +82,31 @@ class _ServicesRoute(APIRoute):
 
     async def handle(self, scope: Scope, receive: Receive, send: Send) -> None:
         if not services_enabled():
+            raise StarletteHTTPException(status_code=status.HTTP_404_NOT_FOUND)
+        await super().handle(scope, receive, send)
+
+
+class _ReportedServiceRoute(_ServicesRoute):
+    """A services route that is also not there while
+    ``SECURITY_CHECK_REPORTED_SERVICE_ENABLED`` is off (unit 3-09): the same
+    three places, each reading both flags when it is asked.
+    ``core.openapi.install_openapi`` keys its cache on both."""
+
+    @property
+    def include_in_schema(self) -> bool:
+        return services_enabled() and security_check_reported_service_enabled()
+
+    @include_in_schema.setter
+    def include_in_schema(self, value: bool) -> None:
+        del value
+
+    def matches(self, scope: Scope) -> tuple[Match, Scope]:
+        if not security_check_reported_service_enabled():
+            return Match.NONE, {}
+        return super().matches(scope)
+
+    async def handle(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if not security_check_reported_service_enabled():
             raise StarletteHTTPException(status_code=status.HTTP_404_NOT_FOUND)
         await super().handle(scope, receive, send)
 
@@ -261,6 +288,50 @@ async def service_history_endpoint(
     except catalog.ServiceCatalogError as exc:
         return _problem(request, exc)
     return Page.of([_history_out(e) for e in entries], total=total, params=page)
+
+
+async def link_suggestions_endpoint(
+    request: Request,
+    service_id: uuid.UUID,
+    page: PageParams = Depends(),
+    session: AsyncSession = Depends(get_db),
+    actor: CurrentUser = Depends(require_role("viewer")),
+) -> Response | Page[ServiceLinkSuggestionOut]:
+    try:
+        rows, total = await suggestions.link_suggestions(
+            session, actor, service_id, limit=page.limit, offset=page.offset
+        )
+    except catalog.ServiceCatalogError as exc:
+        return _problem(request, exc)
+    items = [
+        ServiceLinkSuggestionOut(
+            project_id=r.project_id,
+            project_name=r.project_name,
+            project_slug=r.project_slug,
+            group_id=r.group_id,
+            reported_service=r.reported_service,
+            reported_environment=r.reported_environment,  # type: ignore[arg-type]
+            reported_at=r.reported_at,
+        )
+        for r in rows
+    ]
+    return Page.of(items, total=total, params=page)
+
+
+# Added by hand: the decorators take no route class of their own.
+router.add_api_route(
+    "/{service_id}/link-suggestions",
+    link_suggestions_endpoint,
+    methods=["GET"],
+    response_model=Page[ServiceLinkSuggestionOut],
+    summary="Projects whose CI reported this service, for a Team Admin to link",
+    description=(
+        "Reported values: an upload key holder chose them. Listing a project "
+        "here links nothing and changes no priority, exposure or environment."
+    ),
+    responses={403: _FORBIDDEN, 404: _NOT_FOUND},
+    route_class_override=_ReportedServiceRoute,
+)
 
 
 @router.post(

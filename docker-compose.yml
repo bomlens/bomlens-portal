@@ -618,6 +618,10 @@ x-backend-env: &backend-env
   # Per-axis risk model (stage 3, unit 3-08). Off by default; off means the
   # overview and governance responses carry no risk_v2.
   RISK_V2_ENABLED: ${RISK_V2_ENABLED:-false}
+  # Optional service and environment upload fields (stage 3, unit 3-09). Off
+  # by default; off means the upload ignores them and the link suggestions
+  # route is 404.
+  SECURITY_CHECK_REPORTED_SERVICE_ENABLED: ${SECURITY_CHECK_REPORTED_SERVICE_ENABLED:-false}
   # Per-gate check policy API (stage 4, unit 4-05a). Off by default; off
   # means every /v1/check-policies route is 404.
   CHECK_POLICIES_WRITE_ENABLED: ${CHECK_POLICIES_WRITE_ENABLED:-false}

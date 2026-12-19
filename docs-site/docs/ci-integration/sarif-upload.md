@@ -39,6 +39,8 @@ whether the job passed. One file holds the output of one tool.
 | `TRUSTEDOSS_API_KEY` | A read-write [API key](../admin-guide/api-keys.md), used by pull request and merge request jobs |
 | `TRUSTEDOSS_BASELINE_API_KEY` | The key whose uploads count as evidence. Keep it where pull request and merge request jobs cannot read it |
 | `TRUSTEDOSS_SCAN_TARGET` | Empty for a whole-repository scan. See [scanning in parts](#scan-target) |
+| `TRUSTEDOSS_SERVICE` | Optional. The service this pipeline deploys to. Sent only when set; a [reported value](../reference/sarif-upload-api.md#reported-service) that only suggests a service link |
+| `TRUSTEDOSS_ENVIRONMENT` | Optional. `production` or `non_production`. Sent only when set; it never changes a priority or a service's environment |
 
 The key's issuer, or its service account, needs the Developer role or higher on
 the project's team.

@@ -165,6 +165,33 @@ Evidence runs are compared within one project, check, tool and `scan_target`,
 ordered by `executed_at`, or by the receipt time without it. An older run is
 recorded and does not replace a newer one.
 
+## Reported service and environment {#reported-service}
+
+From 0.31.0, with `SECURITY_CHECK_REPORTED_SERVICE_ENABLED` turned on, the
+upload takes two more optional fields. They keep contract version 1: a server
+that does not know them (before 0.31.0, or with the setting off) ignores them
+and lists them in `ignored_fields`, so a pipeline can send them to any server.
+
+| Field | Value |
+|---|---|
+| `service` | The service this pipeline deployed to. Unicode normalized (NFKC), runs of white space folded to one space, trimmed, then 1 to 255 characters, each a letter, mark or digit of any script, a space, or one of `. _ - / :` |
+| `environment` | `production` or `non_production`, compared without case and surrounding space |
+
+A value outside these rules does not refuse the upload: it is not stored, and
+the field name is listed in `ignored_fields`. A repeated field is still 422.
+
+Both are reported values: whoever holds the upload key chooses them. The
+server stores them on the run as sent and uses them for one thing, a
+[link suggestion](services-api.md#link-suggestions) shown to Team Admins of a
+service whose name matches. They never change a finding's priority, a
+service's exposure or environment, or a link; only a person does that. A
+pipeline that reports `non_production` for a production service therefore
+lowers nothing. A run sent again with the same `run_key` keeps the values of
+its first upload.
+
+<!-- docs-uat: id=sarif-upload-api-suggestions-off-404 kind=api auth=admin url=/v1/services/00000000-0000-0000-0000-000000000000/link-suggestions expect=status:404 tier=nightly -->
+- While the setting is off, the link suggestions route answers 404, like a path that does not exist.
+
 ## Versioning {#versioning}
 
 Added optional fields, response fields, reason codes, problem types and looser

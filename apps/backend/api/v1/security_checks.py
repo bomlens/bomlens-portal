@@ -43,7 +43,10 @@ from core.security_check_auth import (
     still_sees_project,
 )
 from models import SecurityCheckRun
-from models.security_check_vocab import BASELINE_INELIGIBLE_API_REASONS
+from models.security_check_vocab import (
+    BASELINE_INELIGIBLE_API_REASONS,
+    REPORTED_ENVIRONMENT_VALUES,
+)
 from schemas.security_check import SecurityCheckRunRead, SecurityCheckUploadAccepted
 from services.security_check_access import (
     Uploader,
@@ -65,6 +68,7 @@ from services.security_check_errors import (
     UploadRateLimited,
     UploadRoleInsufficient,
 )
+from services.security_check_fields import REPORTED_SERVICE_MAX_CHARS
 from services.security_check_multipart import (
     ParsedUpload,
     SarifUploadParser,
@@ -102,6 +106,25 @@ _REQUEST_BODY_SCHEMA = {
                     "ref": {"type": "string"},
                     "ci_run_url": {"type": "string"},
                     "reported_outcome": {"type": "string"},
+                    # Unit 3-09; left out of the document while
+                    # SECURITY_CHECK_REPORTED_SERVICE_ENABLED is off
+                    # (core.openapi.SWITCHED_REQUEST_FIELDS).
+                    "service": {
+                        "type": "string",
+                        "maxLength": REPORTED_SERVICE_MAX_CHARS,
+                        "description": (
+                            "Reported value: the service this pipeline deployed to. "
+                            "Only suggests a service link; never changes priority."
+                        ),
+                    },
+                    "environment": {
+                        "type": "string",
+                        "enum": list(REPORTED_ENVIRONMENT_VALUES),
+                        "description": (
+                            "Reported value: the environment this pipeline deployed to. "
+                            "Never changes priority or a service's environment."
+                        ),
+                    },
                     "sarif": {
                         "type": "string",
                         "format": "binary",
