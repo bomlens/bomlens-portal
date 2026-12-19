@@ -102,6 +102,38 @@ DELETE /v1/services/{service_id}/projects/{project_id}
 끝날 때까지 기다렸다가 그 결과를 기준으로 다시 검사합니다. 그사이 접근할 수 없는 그룹으로
 옮겨진 서비스는 404, 그사이 보관된 프로젝트는 409를 돌려줍니다.
 
+### 변경 승인을 켠 조직의 노출과 환경 {#approval}
+
+노출이나 환경을 낮추면 서비스에 속한 프로젝트의 모든 결과 우선순위가 낮아지므로, 조직
+설정 `policy_change_approval`([검사 정책 API](check-policies-api.md) 참고)이 노출과
+환경에도 적용됩니다. 기본값 `off`에서는 `PATCH`가 위에 적은 대로 응답합니다. 다른 값에서는
+다음과 같습니다.
+
+- `loosening_only`: 노출이나 환경을 낮추는 변경(`internet`이나 `unknown`에서 `internal`로,
+  `production`이나 `unknown`에서 `non_production`으로)은 아무것도 바꾸지 않고 종류가
+  `service_attribute`인 [변경 요청](change-requests-api.md)을 엽니다. 응답은 202이고
+  본문은 검사 정책 쓰기와 같습니다. `outcome`은 `requested`이고 `change_request_id`가
+  있으며, 낮아지는 필드는 `loosened`에 들어 있습니다. 올리는 변경과 `internet`과
+  `unknown`(또는 `production`과 `unknown`) 사이의 변경은 바로 적용하고 200을 돌려줍니다.
+- `all`: 노출이나 환경을 바꾸는 모든 변경이 요청을 엽니다(아무것도 낮추지 않으면
+  `classification`이 `other`). 다른 필드의 변경은 바로 적용합니다.
+
+요청을 여는 변경은 따로 보내야 합니다. 같은 `PATCH`에서 이름, 데이터 등급, 소유 팀을
+바꾸거나 서비스를 옮기면 422(`reason` `attribute_change_alone`)로 거절하고 아무것도 바꾸지
+않습니다. 본문에는 선택 항목 `justification`을 넣을 수 있으며, 서비스가 아니라 요청에
+기록됩니다. 대기 중인 요청이 있는 서비스에 두 번째 요청을 보내면 409(`already_open`)이고,
+`CHANGE_REQUESTS_ENABLED`가 꺼져 있으면 요청이 필요한 변경은 적용하지 않고
+409(`change_requests_disabled`)로 거절합니다.
+
+소유 그룹의 다른 Team Admin이나 super admin이 요청을 승인합니다. 승인하면 직접 바꿀 때와
+같은 감사 행과 이력 항목을 남기며 변경을 적용하고, 다음 조회부터 서비스의 등급에 새 값이
+반영됩니다. 요청 이후 정책이 바뀌었으면 승인은 409(`revision_conflict`)입니다. 노출이나
+환경을 적용하는 모든 변경은 직접이든 승인이든 조직의 `policy_revision`을 올립니다.
+요청자가 더는 소유 그룹의 Team Admin이 아니면 409(`requester_not_authorized`)이고 요청은
+대기 상태로 남습니다. 서비스가 사라졌거나 다른 조직으로 옮겨졌거나 서비스 기능이 꺼져
+있으면 409(`apply_unavailable`)입니다. 같은 조직의 다른 그룹으로 옮긴 서비스는 요청도 함께
+옮겨 가며, 그 그룹의 관리자가 결정합니다.
+
 ## 노출과 환경의 이력 {#history}
 
 `GET /v1/services/{service_id}/history`는 서비스가 처음 가진 값과 그 뒤 노출이나 환경의

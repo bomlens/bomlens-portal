@@ -163,6 +163,9 @@ Content-Type: application/json
   해제하는 쓰기(`.../security-checks/{check_type}/baseline-keys`). 세 가지 모두 막는
   게이트의 증거로 인정되는 업로드를 바꾸므로 완화입니다.
 
+서비스의 노출과 환경도 같은 설정을 따릅니다. 방식은 [서비스 API](services-api.md#approval)에
+적었습니다.
+
 `loosening_only`나 `all`에서 게이트 정책 쓰기는 게이트가 바뀌는 모든 그룹의 관리 권한도
 필요합니다(403 `not_group_admin`). 두 종류의 쓰기 모두 조직 잠금을 잡은 뒤 조회 권한과
 역할을 다시 확인합니다. 승인하면 변경은 요청자 이름으로 적용됩니다. 선언, 지정, 해제의

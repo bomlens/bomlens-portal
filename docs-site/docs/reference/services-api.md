@@ -118,6 +118,46 @@ being linked, that has not finished yet, and is checked again against the
 result. A service moved out of your reach in the meantime answers 404, and a
 project archived in the meantime answers 409.
 
+### Exposure and environment under change approval {#approval}
+
+The organization's `policy_change_approval` setting (see the
+[check policies API](check-policies-api.md)) also covers exposure and
+environment, because lowering one lowers the priority of every finding of the
+service's projects. Under `off`, the default, a `PATCH` answers exactly as
+described above. Under the other values:
+
+- `loosening_only`: a change that lowers exposure or environment (to
+  `internal` from `internet` or `unknown`, or to `non_production` from
+  `production` or `unknown`) changes nothing and opens a
+  [change request](change-requests-api.md) of kind `service_attribute`
+  instead. The answer is 202 with the same body as a check policy write:
+  `outcome` `requested`, `change_request_id`, and the lowered fields in
+  `loosened`. A raise, or a change between `internet` and `unknown` (or
+  `production` and `unknown`), applies directly with 200.
+- `all`: every change of exposure or environment opens a request
+  (`classification` `other` when it does not lower anything). Changes of the
+  other fields apply directly.
+
+A change that opens a request must come on its own: the same `PATCH` renaming
+the service, changing its data classification or owner team, or moving it
+answers 422 (`reason` `attribute_change_alone`) and changes nothing. The body
+takes an optional `justification`, recorded on the request and not on the
+service. A second request on the same service while one is pending answers
+409 (`already_open`), and with `CHANGE_REQUESTS_ENABLED` off a change that
+would need one answers 409 (`change_requests_disabled`) rather than applying.
+
+Another Team Admin of the owner group, or a super admin, approves the
+request. Approval applies the change with the same audit row and history
+entry a direct change writes, and the service's tier shows the new value on
+the next read. Approval answers 409 when the policy changed after the request
+(`revision_conflict`: every change of exposure or environment that applies,
+directly or approved, raises the organization's `policy_revision`), when the
+requester is no longer Team Admin of the owner group
+(`requester_not_authorized`, the request stays pending), and when the service
+is gone, moved to another organization or services are switched off
+(`apply_unavailable`). A service moved to another group in its organization
+takes its request with it: that group's administrators decide it.
+
 ## History of exposure and environment {#history}
 
 `GET /v1/services/{service_id}/history` lists the values the service started

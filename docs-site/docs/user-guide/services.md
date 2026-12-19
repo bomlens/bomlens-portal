@@ -46,6 +46,15 @@ value counts like an internet-facing production service. Changing a value to
 **Internal** or **Non-production** can lower priorities, and the history marks
 that change.
 
+When your organization asks for approval of policy changes, such a change
+does not apply when you save it. It becomes a
+[change request](../reference/change-requests-api.md) that another Team Admin
+of the owner group, or a super admin, has to approve, and the service keeps
+its current values until then. The portal has no screen for these requests
+yet; they are read and decided through the API. Raising exposure or
+environment applies at once. Save a change that needs approval on its own,
+without renaming or moving the service in the same edit.
+
 ## On a service page {#detail}
 
 - **Linked projects**: only the projects you can see.

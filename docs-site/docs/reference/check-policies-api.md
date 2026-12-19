@@ -182,6 +182,9 @@ answer carries no `ETag`, because the row has not changed.
   for that check is `block`. Each of the three changes which uploads count as
   evidence for a blocking gate, so each is a loosening.
 
+A service's exposure and environment follow the same setting; the
+[services API](services-api.md#approval) describes how.
+
 Under `loosening_only` or `all` a gate policy write also needs administration
 of every group whose gate it changes (403 `not_group_admin`), and both kinds
 of writes check visibility and role again once they hold the organization's
