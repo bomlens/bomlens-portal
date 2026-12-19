@@ -232,6 +232,14 @@ def _golden_requests(s: Scene) -> list[tuple[str, dict[str, str], dict[str, str]
         ("stranger", s.stranger(), {}),
         ("stranger-older-scan", s.stranger(), {"scan_id": str(s.older)}),
         ("anonymous", {}, {}),
+        # Malformed values FastAPI refuses before the handler runs: 422 even
+        # for callers outside the project, as on main (pre-existing).
+        ("member-malformed-scan", s.member(), {"scan_id": "not-a-uuid"}),
+        ("stranger-malformed-scan", s.stranger(), {"scan_id": "not-a-uuid"}),
+        ("sibling-key-malformed-scan", s.other_key(), {"scan_id": "not-a-uuid"}),
+        ("stranger-long-ref", s.stranger(), {"ref": "r" * 256}),
+        ("stranger-long-release", s.stranger(), {"release": "v" * 101}),
+        ("anonymous-malformed-scan", {}, {"scan_id": "not-a-uuid"}),
     ]
 
 

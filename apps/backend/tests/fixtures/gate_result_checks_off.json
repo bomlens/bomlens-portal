@@ -4,6 +4,11 @@
     "content_type": "application/problem+json",
     "status": 401
   },
+  "anonymous-malformed-scan": {
+    "body": "{\"type\":\"about:blank\",\"title\":\"Authentication required\",\"status\":401,\"detail\":\"Authentication required\",\"instance\":\"/v1/projects/<project>/gate-result\"}",
+    "content_type": "application/problem+json",
+    "status": 401
+  },
   "key": {
     "body": "{\"gate\":\"fail\",\"reason\":\"1 critical CVE detected\",\"critical_cve_count\":1,\"forbidden_license_count\":0,\"epss_gate_count\":0,\"epss_threshold\":null,\"malicious_component_count\":0,\"malicious_scan_assessed\":false,\"component_outcome\":null,\"epss_outcome\":\"not_configured\",\"epss_on_missing_data\":\"allow\",\"kev_gate_count\":0,\"kev_gate_enabled\":false,\"kev_outcome\":\"not_configured\",\"kev_on_missing_data\":\"allow\",\"eol_gate_count\":0,\"eol_gate_enabled\":false,\"eol_outcome\":\"not_configured\",\"eol_on_missing_data\":\"allow\",\"incomplete_scan_gate_enabled\":false,\"incomplete_scan_outcome\":\"not_configured\",\"incomplete_scan_basis\":null,\"incomplete_scan_on_unknown\":\"allow\",\"malicious_gate_enforced\":true,\"reachable_critical_cve_count\":0,\"reachable_gate_enforced\":false,\"project_id\":\"<project>\",\"scan_id\":\"<current-scan>\",\"evaluated_at\":\"<time>\"}",
     "content_type": "application/json",
@@ -38,6 +43,11 @@
     "body": "{\"gate\":\"fail\",\"reason\":\"1 critical CVE detected\",\"critical_cve_count\":1,\"forbidden_license_count\":0,\"epss_gate_count\":0,\"epss_threshold\":null,\"malicious_component_count\":0,\"malicious_scan_assessed\":false,\"component_outcome\":null,\"epss_outcome\":\"not_configured\",\"epss_on_missing_data\":\"allow\",\"kev_gate_count\":0,\"kev_gate_enabled\":false,\"kev_outcome\":\"not_configured\",\"kev_on_missing_data\":\"allow\",\"eol_gate_count\":0,\"eol_gate_enabled\":false,\"eol_outcome\":\"not_configured\",\"eol_on_missing_data\":\"allow\",\"incomplete_scan_gate_enabled\":false,\"incomplete_scan_outcome\":\"not_configured\",\"incomplete_scan_basis\":null,\"incomplete_scan_on_unknown\":\"allow\",\"malicious_gate_enforced\":true,\"reachable_critical_cve_count\":0,\"reachable_gate_enforced\":false,\"project_id\":\"<project>\",\"scan_id\":\"<current-scan>\",\"evaluated_at\":\"<time>\"}",
     "content_type": "application/json",
     "status": 200
+  },
+  "member-malformed-scan": {
+    "body": "{\"type\":\"about:blank\",\"title\":\"Validation Error\",\"status\":422,\"detail\":\"One or more request parameters were invalid.\",\"instance\":\"/v1/projects/<project>/gate-result\",\"errors\":[{\"type\":\"uuid_parsing\",\"loc\":[\"query\",\"scan_id\"],\"msg\":\"<redacted>\",\"input\":\"<redacted>\",\"ctx\":\"<redacted>\"}]}",
+    "content_type": "application/problem+json",
+    "status": 422
   },
   "member-missing-release": {
     "body": "{\"type\":\"about:blank\",\"title\":\"Scan Snapshot Not Found\",\"status\":404,\"detail\":\"No succeeded scan matching that anchor exists for this project.\",\"instance\":\"/v1/projects/<project>/gate-result\"}",
@@ -89,10 +99,30 @@
     "content_type": "application/problem+json",
     "status": 404
   },
+  "sibling-key-malformed-scan": {
+    "body": "{\"type\":\"about:blank\",\"title\":\"Validation Error\",\"status\":422,\"detail\":\"One or more request parameters were invalid.\",\"instance\":\"/v1/projects/<project>/gate-result\",\"errors\":[{\"type\":\"uuid_parsing\",\"loc\":[\"query\",\"scan_id\"],\"msg\":\"<redacted>\",\"input\":\"<redacted>\",\"ctx\":\"<redacted>\"}]}",
+    "content_type": "application/problem+json",
+    "status": 422
+  },
   "stranger": {
     "body": "{\"type\":\"about:blank\",\"title\":\"Project Not Found\",\"status\":404,\"detail\":\"project <project> not found\",\"instance\":\"/v1/projects/<project>/gate-result\"}",
     "content_type": "application/problem+json",
     "status": 404
+  },
+  "stranger-long-ref": {
+    "body": "{\"type\":\"about:blank\",\"title\":\"Validation Error\",\"status\":422,\"detail\":\"One or more request parameters were invalid.\",\"instance\":\"/v1/projects/<project>/gate-result\",\"errors\":[{\"type\":\"string_too_long\",\"loc\":[\"query\",\"ref\"],\"msg\":\"<redacted>\",\"input\":\"<redacted>\",\"ctx\":\"<redacted>\"}]}",
+    "content_type": "application/problem+json",
+    "status": 422
+  },
+  "stranger-long-release": {
+    "body": "{\"type\":\"about:blank\",\"title\":\"Validation Error\",\"status\":422,\"detail\":\"One or more request parameters were invalid.\",\"instance\":\"/v1/projects/<project>/gate-result\",\"errors\":[{\"type\":\"string_too_long\",\"loc\":[\"query\",\"release\"],\"msg\":\"<redacted>\",\"input\":\"<redacted>\",\"ctx\":\"<redacted>\"}]}",
+    "content_type": "application/problem+json",
+    "status": 422
+  },
+  "stranger-malformed-scan": {
+    "body": "{\"type\":\"about:blank\",\"title\":\"Validation Error\",\"status\":422,\"detail\":\"One or more request parameters were invalid.\",\"instance\":\"/v1/projects/<project>/gate-result\",\"errors\":[{\"type\":\"uuid_parsing\",\"loc\":[\"query\",\"scan_id\"],\"msg\":\"<redacted>\",\"input\":\"<redacted>\",\"ctx\":\"<redacted>\"}]}",
+    "content_type": "application/problem+json",
+    "status": 422
   },
   "stranger-older-scan": {
     "body": "{\"type\":\"about:blank\",\"title\":\"Project Not Found\",\"status\":404,\"detail\":\"project <project> not found\",\"instance\":\"/v1/projects/<project>/gate-result\"}",
