@@ -1,0 +1,102 @@
+{
+  "anonymous": {
+    "body": "{\"type\":\"about:blank\",\"title\":\"Authentication required\",\"status\":401,\"detail\":\"Authentication required\",\"instance\":\"/v1/projects/<project>/gate-result\"}",
+    "content_type": "application/problem+json",
+    "status": 401
+  },
+  "key": {
+    "body": "{\"gate\":\"fail\",\"reason\":\"1 critical CVE detected\",\"critical_cve_count\":1,\"forbidden_license_count\":0,\"epss_gate_count\":0,\"epss_threshold\":null,\"malicious_component_count\":0,\"malicious_scan_assessed\":false,\"component_outcome\":null,\"epss_outcome\":\"not_configured\",\"epss_on_missing_data\":\"allow\",\"kev_gate_count\":0,\"kev_gate_enabled\":false,\"kev_outcome\":\"not_configured\",\"kev_on_missing_data\":\"allow\",\"eol_gate_count\":0,\"eol_gate_enabled\":false,\"eol_outcome\":\"not_configured\",\"eol_on_missing_data\":\"allow\",\"incomplete_scan_gate_enabled\":false,\"incomplete_scan_outcome\":\"not_configured\",\"incomplete_scan_basis\":null,\"incomplete_scan_on_unknown\":\"allow\",\"malicious_gate_enforced\":true,\"reachable_critical_cve_count\":0,\"reachable_gate_enforced\":false,\"project_id\":\"<project>\",\"scan_id\":\"<current-scan>\",\"evaluated_at\":\"<time>\"}",
+    "content_type": "application/json",
+    "status": 200
+  },
+  "key-commit": {
+    "body": "{\"gate\":\"fail\",\"reason\":\"1 critical CVE detected\",\"critical_cve_count\":1,\"forbidden_license_count\":0,\"epss_gate_count\":0,\"epss_threshold\":null,\"malicious_component_count\":0,\"malicious_scan_assessed\":false,\"component_outcome\":null,\"epss_outcome\":\"not_configured\",\"epss_on_missing_data\":\"allow\",\"kev_gate_count\":0,\"kev_gate_enabled\":false,\"kev_outcome\":\"not_configured\",\"kev_on_missing_data\":\"allow\",\"eol_gate_count\":0,\"eol_gate_enabled\":false,\"eol_outcome\":\"not_configured\",\"eol_on_missing_data\":\"allow\",\"incomplete_scan_gate_enabled\":false,\"incomplete_scan_outcome\":\"not_configured\",\"incomplete_scan_basis\":null,\"incomplete_scan_on_unknown\":\"allow\",\"malicious_gate_enforced\":true,\"reachable_critical_cve_count\":0,\"reachable_gate_enforced\":false,\"project_id\":\"<project>\",\"scan_id\":\"<current-scan>\",\"evaluated_at\":\"<time>\"}",
+    "content_type": "application/json",
+    "status": 200
+  },
+  "key-older-scan": {
+    "body": "{\"gate\":\"fail\",\"reason\":\"1 critical CVE detected\",\"critical_cve_count\":1,\"forbidden_license_count\":0,\"epss_gate_count\":0,\"epss_threshold\":null,\"malicious_component_count\":0,\"malicious_scan_assessed\":false,\"component_outcome\":null,\"epss_outcome\":\"not_configured\",\"epss_on_missing_data\":\"allow\",\"kev_gate_count\":0,\"kev_gate_enabled\":false,\"kev_outcome\":\"not_configured\",\"kev_on_missing_data\":\"allow\",\"eol_gate_count\":0,\"eol_gate_enabled\":false,\"eol_outcome\":\"not_configured\",\"eol_on_missing_data\":\"allow\",\"incomplete_scan_gate_enabled\":false,\"incomplete_scan_outcome\":\"not_configured\",\"incomplete_scan_basis\":null,\"incomplete_scan_on_unknown\":\"allow\",\"malicious_gate_enforced\":true,\"reachable_critical_cve_count\":0,\"reachable_gate_enforced\":false,\"project_id\":\"<project>\",\"scan_id\":\"<older-scan>\",\"evaluated_at\":\"<time>\"}",
+    "content_type": "application/json",
+    "status": 200
+  },
+  "member": {
+    "body": "{\"gate\":\"fail\",\"reason\":\"1 critical CVE detected\",\"critical_cve_count\":1,\"forbidden_license_count\":0,\"epss_gate_count\":0,\"epss_threshold\":null,\"malicious_component_count\":0,\"malicious_scan_assessed\":false,\"component_outcome\":null,\"epss_outcome\":\"not_configured\",\"epss_on_missing_data\":\"allow\",\"kev_gate_count\":0,\"kev_gate_enabled\":false,\"kev_outcome\":\"not_configured\",\"kev_on_missing_data\":\"allow\",\"eol_gate_count\":0,\"eol_gate_enabled\":false,\"eol_outcome\":\"not_configured\",\"eol_on_missing_data\":\"allow\",\"incomplete_scan_gate_enabled\":false,\"incomplete_scan_outcome\":\"not_configured\",\"incomplete_scan_basis\":null,\"incomplete_scan_on_unknown\":\"allow\",\"malicious_gate_enforced\":true,\"reachable_critical_cve_count\":0,\"reachable_gate_enforced\":false,\"project_id\":\"<project>\",\"scan_id\":\"<current-scan>\",\"evaluated_at\":\"<time>\"}",
+    "content_type": "application/json",
+    "status": 200
+  },
+  "member-bad-commit": {
+    "body": "{\"gate\":\"fail\",\"reason\":\"1 critical CVE detected\",\"critical_cve_count\":1,\"forbidden_license_count\":0,\"epss_gate_count\":0,\"epss_threshold\":null,\"malicious_component_count\":0,\"malicious_scan_assessed\":false,\"component_outcome\":null,\"epss_outcome\":\"not_configured\",\"epss_on_missing_data\":\"allow\",\"kev_gate_count\":0,\"kev_gate_enabled\":false,\"kev_outcome\":\"not_configured\",\"kev_on_missing_data\":\"allow\",\"eol_gate_count\":0,\"eol_gate_enabled\":false,\"eol_outcome\":\"not_configured\",\"eol_on_missing_data\":\"allow\",\"incomplete_scan_gate_enabled\":false,\"incomplete_scan_outcome\":\"not_configured\",\"incomplete_scan_basis\":null,\"incomplete_scan_on_unknown\":\"allow\",\"malicious_gate_enforced\":true,\"reachable_critical_cve_count\":0,\"reachable_gate_enforced\":false,\"project_id\":\"<project>\",\"scan_id\":\"<current-scan>\",\"evaluated_at\":\"<time>\"}",
+    "content_type": "application/json",
+    "status": 200
+  },
+  "member-commit": {
+    "body": "{\"gate\":\"fail\",\"reason\":\"1 critical CVE detected\",\"critical_cve_count\":1,\"forbidden_license_count\":0,\"epss_gate_count\":0,\"epss_threshold\":null,\"malicious_component_count\":0,\"malicious_scan_assessed\":false,\"component_outcome\":null,\"epss_outcome\":\"not_configured\",\"epss_on_missing_data\":\"allow\",\"kev_gate_count\":0,\"kev_gate_enabled\":false,\"kev_outcome\":\"not_configured\",\"kev_on_missing_data\":\"allow\",\"eol_gate_count\":0,\"eol_gate_enabled\":false,\"eol_outcome\":\"not_configured\",\"eol_on_missing_data\":\"allow\",\"incomplete_scan_gate_enabled\":false,\"incomplete_scan_outcome\":\"not_configured\",\"incomplete_scan_basis\":null,\"incomplete_scan_on_unknown\":\"allow\",\"malicious_gate_enforced\":true,\"reachable_critical_cve_count\":0,\"reachable_gate_enforced\":false,\"project_id\":\"<project>\",\"scan_id\":\"<current-scan>\",\"evaluated_at\":\"<time>\"}",
+    "content_type": "application/json",
+    "status": 200
+  },
+  "member-current-scan": {
+    "body": "{\"gate\":\"fail\",\"reason\":\"1 critical CVE detected\",\"critical_cve_count\":1,\"forbidden_license_count\":0,\"epss_gate_count\":0,\"epss_threshold\":null,\"malicious_component_count\":0,\"malicious_scan_assessed\":false,\"component_outcome\":null,\"epss_outcome\":\"not_configured\",\"epss_on_missing_data\":\"allow\",\"kev_gate_count\":0,\"kev_gate_enabled\":false,\"kev_outcome\":\"not_configured\",\"kev_on_missing_data\":\"allow\",\"eol_gate_count\":0,\"eol_gate_enabled\":false,\"eol_outcome\":\"not_configured\",\"eol_on_missing_data\":\"allow\",\"incomplete_scan_gate_enabled\":false,\"incomplete_scan_outcome\":\"not_configured\",\"incomplete_scan_basis\":null,\"incomplete_scan_on_unknown\":\"allow\",\"malicious_gate_enforced\":true,\"reachable_critical_cve_count\":0,\"reachable_gate_enforced\":false,\"project_id\":\"<project>\",\"scan_id\":\"<current-scan>\",\"evaluated_at\":\"<time>\"}",
+    "content_type": "application/json",
+    "status": 200
+  },
+  "member-missing-release": {
+    "body": "{\"type\":\"about:blank\",\"title\":\"Scan Snapshot Not Found\",\"status\":404,\"detail\":\"No succeeded scan matching that anchor exists for this project.\",\"instance\":\"/v1/projects/<project>/gate-result\"}",
+    "content_type": "application/problem+json",
+    "status": 404
+  },
+  "member-missing-scan": {
+    "body": "{\"type\":\"about:blank\",\"title\":\"Scan Snapshot Not Found\",\"status\":404,\"detail\":\"No succeeded scan with that id exists for this project.\",\"instance\":\"/v1/projects/<project>/gate-result\"}",
+    "content_type": "application/problem+json",
+    "status": 404
+  },
+  "member-older-scan": {
+    "body": "{\"gate\":\"fail\",\"reason\":\"1 critical CVE detected\",\"critical_cve_count\":1,\"forbidden_license_count\":0,\"epss_gate_count\":0,\"epss_threshold\":null,\"malicious_component_count\":0,\"malicious_scan_assessed\":false,\"component_outcome\":null,\"epss_outcome\":\"not_configured\",\"epss_on_missing_data\":\"allow\",\"kev_gate_count\":0,\"kev_gate_enabled\":false,\"kev_outcome\":\"not_configured\",\"kev_on_missing_data\":\"allow\",\"eol_gate_count\":0,\"eol_gate_enabled\":false,\"eol_outcome\":\"not_configured\",\"eol_on_missing_data\":\"allow\",\"incomplete_scan_gate_enabled\":false,\"incomplete_scan_outcome\":\"not_configured\",\"incomplete_scan_basis\":null,\"incomplete_scan_on_unknown\":\"allow\",\"malicious_gate_enforced\":true,\"reachable_critical_cve_count\":0,\"reachable_gate_enforced\":false,\"project_id\":\"<project>\",\"scan_id\":\"<older-scan>\",\"evaluated_at\":\"<time>\"}",
+    "content_type": "application/json",
+    "status": 200
+  },
+  "member-older-scan-bad-commit": {
+    "body": "{\"gate\":\"fail\",\"reason\":\"1 critical CVE detected\",\"critical_cve_count\":1,\"forbidden_license_count\":0,\"epss_gate_count\":0,\"epss_threshold\":null,\"malicious_component_count\":0,\"malicious_scan_assessed\":false,\"component_outcome\":null,\"epss_outcome\":\"not_configured\",\"epss_on_missing_data\":\"allow\",\"kev_gate_count\":0,\"kev_gate_enabled\":false,\"kev_outcome\":\"not_configured\",\"kev_on_missing_data\":\"allow\",\"eol_gate_count\":0,\"eol_gate_enabled\":false,\"eol_outcome\":\"not_configured\",\"eol_on_missing_data\":\"allow\",\"incomplete_scan_gate_enabled\":false,\"incomplete_scan_outcome\":\"not_configured\",\"incomplete_scan_basis\":null,\"incomplete_scan_on_unknown\":\"allow\",\"malicious_gate_enforced\":true,\"reachable_critical_cve_count\":0,\"reachable_gate_enforced\":false,\"project_id\":\"<project>\",\"scan_id\":\"<older-scan>\",\"evaluated_at\":\"<time>\"}",
+    "content_type": "application/json",
+    "status": 200
+  },
+  "member-other-commit": {
+    "body": "{\"gate\":\"fail\",\"reason\":\"1 critical CVE detected\",\"critical_cve_count\":1,\"forbidden_license_count\":0,\"epss_gate_count\":0,\"epss_threshold\":null,\"malicious_component_count\":0,\"malicious_scan_assessed\":false,\"component_outcome\":null,\"epss_outcome\":\"not_configured\",\"epss_on_missing_data\":\"allow\",\"kev_gate_count\":0,\"kev_gate_enabled\":false,\"kev_outcome\":\"not_configured\",\"kev_on_missing_data\":\"allow\",\"eol_gate_count\":0,\"eol_gate_enabled\":false,\"eol_outcome\":\"not_configured\",\"eol_on_missing_data\":\"allow\",\"incomplete_scan_gate_enabled\":false,\"incomplete_scan_outcome\":\"not_configured\",\"incomplete_scan_basis\":null,\"incomplete_scan_on_unknown\":\"allow\",\"malicious_gate_enforced\":true,\"reachable_critical_cve_count\":0,\"reachable_gate_enforced\":false,\"project_id\":\"<project>\",\"scan_id\":\"<current-scan>\",\"evaluated_at\":\"<time>\"}",
+    "content_type": "application/json",
+    "status": 200
+  },
+  "member-ref-elsewhere": {
+    "body": "{\"gate\":\"pass\",\"reason\":null,\"critical_cve_count\":0,\"forbidden_license_count\":0,\"epss_gate_count\":0,\"epss_threshold\":null,\"malicious_component_count\":0,\"malicious_scan_assessed\":false,\"component_outcome\":null,\"epss_outcome\":\"not_configured\",\"epss_on_missing_data\":\"allow\",\"kev_gate_count\":0,\"kev_gate_enabled\":false,\"kev_outcome\":\"not_configured\",\"kev_on_missing_data\":\"allow\",\"eol_gate_count\":0,\"eol_gate_enabled\":false,\"eol_outcome\":\"not_configured\",\"eol_on_missing_data\":\"allow\",\"incomplete_scan_gate_enabled\":false,\"incomplete_scan_outcome\":\"not_configured\",\"incomplete_scan_basis\":null,\"incomplete_scan_on_unknown\":\"allow\",\"malicious_gate_enforced\":false,\"reachable_critical_cve_count\":0,\"reachable_gate_enforced\":false,\"project_id\":\"<project>\",\"scan_id\":null,\"evaluated_at\":\"<time>\"}",
+    "content_type": "application/json",
+    "status": 200
+  },
+  "member-ref-main": {
+    "body": "{\"gate\":\"fail\",\"reason\":\"1 critical CVE detected\",\"critical_cve_count\":1,\"forbidden_license_count\":0,\"epss_gate_count\":0,\"epss_threshold\":null,\"malicious_component_count\":0,\"malicious_scan_assessed\":false,\"component_outcome\":null,\"epss_outcome\":\"not_configured\",\"epss_on_missing_data\":\"allow\",\"kev_gate_count\":0,\"kev_gate_enabled\":false,\"kev_outcome\":\"not_configured\",\"kev_on_missing_data\":\"allow\",\"eol_gate_count\":0,\"eol_gate_enabled\":false,\"eol_outcome\":\"not_configured\",\"eol_on_missing_data\":\"allow\",\"incomplete_scan_gate_enabled\":false,\"incomplete_scan_outcome\":\"not_configured\",\"incomplete_scan_basis\":null,\"incomplete_scan_on_unknown\":\"allow\",\"malicious_gate_enforced\":true,\"reachable_critical_cve_count\":0,\"reachable_gate_enforced\":false,\"project_id\":\"<project>\",\"scan_id\":\"<current-scan>\",\"evaluated_at\":\"<time>\"}",
+    "content_type": "application/json",
+    "status": 200
+  },
+  "member-release": {
+    "body": "{\"gate\":\"fail\",\"reason\":\"1 critical CVE detected\",\"critical_cve_count\":1,\"forbidden_license_count\":0,\"epss_gate_count\":0,\"epss_threshold\":null,\"malicious_component_count\":0,\"malicious_scan_assessed\":false,\"component_outcome\":null,\"epss_outcome\":\"not_configured\",\"epss_on_missing_data\":\"allow\",\"kev_gate_count\":0,\"kev_gate_enabled\":false,\"kev_outcome\":\"not_configured\",\"kev_on_missing_data\":\"allow\",\"eol_gate_count\":0,\"eol_gate_enabled\":false,\"eol_outcome\":\"not_configured\",\"eol_on_missing_data\":\"allow\",\"incomplete_scan_gate_enabled\":false,\"incomplete_scan_outcome\":\"not_configured\",\"incomplete_scan_basis\":null,\"incomplete_scan_on_unknown\":\"allow\",\"malicious_gate_enforced\":true,\"reachable_critical_cve_count\":0,\"reachable_gate_enforced\":false,\"project_id\":\"<project>\",\"scan_id\":\"<older-scan>\",\"evaluated_at\":\"<time>\"}",
+    "content_type": "application/json",
+    "status": 200
+  },
+  "sibling-key": {
+    "body": "{\"type\":\"about:blank\",\"title\":\"Project Not Found\",\"status\":404,\"detail\":\"project <project> not found\",\"instance\":\"/v1/projects/<project>/gate-result\"}",
+    "content_type": "application/problem+json",
+    "status": 404
+  },
+  "sibling-key-bad-commit": {
+    "body": "{\"type\":\"about:blank\",\"title\":\"Project Not Found\",\"status\":404,\"detail\":\"project <project> not found\",\"instance\":\"/v1/projects/<project>/gate-result\"}",
+    "content_type": "application/problem+json",
+    "status": 404
+  },
+  "stranger": {
+    "body": "{\"type\":\"about:blank\",\"title\":\"Project Not Found\",\"status\":404,\"detail\":\"project <project> not found\",\"instance\":\"/v1/projects/<project>/gate-result\"}",
+    "content_type": "application/problem+json",
+    "status": 404
+  },
+  "stranger-older-scan": {
+    "body": "{\"type\":\"about:blank\",\"title\":\"Project Not Found\",\"status\":404,\"detail\":\"project <project> not found\",\"instance\":\"/v1/projects/<project>/gate-result\"}",
+    "content_type": "application/problem+json",
+    "status": 404
+  }
+}
