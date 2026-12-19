@@ -849,16 +849,18 @@ def test_a_trivy_database_past_its_age_fails_the_scan_without_findings(
 def test_a_go_run_with_the_go_vulndb_step_persists_trivy_findings_and_succeeds(
     tmp_path: Path, sync_session: Session
 ) -> None:
-    """Real BomLens 1.15.1 output of a Go module with two components. The Go
+    """Real BomLens 1.15.16 output of a Go module with two components. The Go
     vulnerability database lookup ran (``go-vulndb`` ok) and found nothing Trivy
-    had not, so its output is empty and the 23 findings are Trivy's."""
+    had not, so its output is empty and the 25 findings are Trivy's. The two
+    more than the 1.15.1 capture had are golang.org/x/net advisories published
+    after it (CVE-2026-97044, CVE-2026-97047); the SBOM is the same."""
     from tasks.bomlens_result import apply_bomlens_result
 
     scan_id = _seed_running_source_scan()
     apply_bomlens_result(scan_uuid=scan_id, output_dir=_copy_fixture("source-go-vulndb", tmp_path))
     assert _component_count(sync_session, scan_id) == 2
     found = _finding_ids(sync_session, scan_id)
-    assert len(found) == 23
+    assert len(found) == 25
     assert "CVE-2023-45288" in found and "CVE-2026-56852" in found
     assert so.degraded_stages(_metadata(sync_session, scan_id)) == []
 
@@ -1208,10 +1210,15 @@ def test_an_image_from_the_next_release_counts_as_the_engine_counts_it(
     before = _seed_running_source_scan()
     apply_bomlens_result(
         scan_uuid=before,
-        output_dir=_copy_fixture("image-registry-alpine", tmp_path / "before"),
+        output_dir=shutil.copytree(NEXT / "image-registry-alpine-1.13.5", tmp_path / "before"),
         container_image=True,
     )
-    after = _apply_image(tmp_path, "image-registry-alpine")
+    after = _seed_running_source_scan()
+    apply_bomlens_result(
+        scan_uuid=after,
+        output_dir=_copy_fixture("image-registry-alpine", tmp_path / "after"),
+        container_image=True,
+    )
 
     stored = _stored(sync_session, after)
     assert len(stored) == 15

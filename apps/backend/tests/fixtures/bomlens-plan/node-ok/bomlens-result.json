@@ -4,9 +4,9 @@
     "version": "1.4.0"
   },
   "engine": {
-    "version": "1.15.7",
-    "image": "ghcr.io/sktelecom/bomlens:1.15.7",
-    "image_digest": "sha256:f5fd2d0ec129b9b8d0d02b777f1efc0db035d499f6fbcf63de8b40cfb73b8290"
+    "version": "1.15.16",
+    "image": "ghcr.io/sktelecom/bomlens:1.15.16",
+    "image_digest": "sha256:f92ee1c753d0b12e1d3c1cfe0d086706a460732a3f687537b0cc53af3b68464d"
   },
   "input": {
     "kind": "source",
@@ -16,8 +16,8 @@
   "run": {
     "status": "succeeded",
     "reason": null,
-    "started_at": "2026-11-28T12:22:59Z",
-    "ended_at": "2026-11-28T12:23:00Z",
+    "started_at": "2026-12-19T05:54:55Z",
+    "ended_at": "2026-12-19T05:54:55Z",
     "exit_code": 0
   },
   "steps": [
@@ -26,13 +26,13 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-11-28T12:22:59Z",
-      "ended_at": "2026-11-28T12:23:00Z",
+      "started_at": "2026-12-19T05:54:55Z",
+      "ended_at": "2026-12-19T05:54:55Z",
       "stage": 2
     }
   ],
   "tools": {
-    "syft": "1.54.1"
+    "syft": "1.57.2"
   },
   "engines": [],
   "data_sources": {
@@ -43,8 +43,8 @@
     {
       "role": "plan",
       "path": "bomlens-plan.json",
-      "sha256": "b543200495059097ad354ab8ac83cfaa1aeeaa2d7e6e0035c7efacc813d0edae",
-      "bytes": 21792
+      "sha256": "804d039bf1bb58299b085b556d0018c77891b2fd10d48141e1e994a181cc3cb3",
+      "bytes": 23117
     }
   ]
 }

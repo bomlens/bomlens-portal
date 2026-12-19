@@ -3391,9 +3391,123 @@
       "supplier": {
         "name": "Alpine"
       }
+    },
+    {
+      "bom-ref": "a17401e89848f647",
+      "name": "alpine",
+      "properties": [
+        {
+          "name": "bomlens:scan-target",
+          "value": "true"
+        },
+        {
+          "name": "bomlens:licenseClass",
+          "value": "uncategorized"
+        }
+      ],
+      "purl": "pkg:oci/alpine@sha256%3Aa70bcfbd89c9620d4085f6bc2a3e2eef32e8f3cdf5a90e35a1f95dcbd7f71548?arch=arm64&repository_url=docker.io/library/alpine&tag=3.19.0",
+      "type": "container",
+      "version": "3.19.0"
     }
   ],
   "dependencies": [
+    {
+      "dependsOn": [
+        "a17401e89848f647"
+      ],
+      "ref": "bomlens-root:image@1.0.0"
+    },
+    {
+      "dependsOn": [
+        "012957e6c8614b2e",
+        "013ee20f9f6352e3",
+        "067bc334b561804d",
+        "0e056c13e80b89b8",
+        "0e92b34f32739bf7",
+        "0f72984650db39df",
+        "11cbf42cab6620fc",
+        "16fa630bb926cf51",
+        "1b44d73658ce6c93",
+        "1bba94932de07101",
+        "1c6b4ba5281aa6a7",
+        "227b3fb99810f7a1",
+        "257c2bbc3ed491a6",
+        "25ed6e9e3824d57d",
+        "2abbe4c6d8ffbdbb",
+        "2b8aaec6b9ee2e51",
+        "2e28345fd320ba83",
+        "2ea7d88092156c9c",
+        "3327504d09e5024b",
+        "3e547a138321ead5",
+        "4588ccff14d159fa",
+        "4692e8308afb4d89",
+        "46bd3d0ca8f77e3e",
+        "4b73f7e28de98b63",
+        "5136d687399f290e",
+        "56f95af21fe16826",
+        "57c66d61fc9b1167",
+        "5e0692bc46e0b455",
+        "6460d8b4b66ea94e",
+        "66037dda34749395",
+        "6a2c7609c017f398",
+        "6bb7fb804a6a9ca3",
+        "7107bb15fe0ec62e",
+        "71aefeda71ce2d0d",
+        "75818745b0de3aed",
+        "774cd4ed80728f46",
+        "78429547d072007a",
+        "7a36551392bbf408",
+        "7b92c72b8525cfb0",
+        "7e2ffed6e8c6a6cb",
+        "88e0c3f8d48e2f53",
+        "8dbf4ad9baca6d10",
+        "8edef6aecdb416ec",
+        "8f588f89c2a22e7a",
+        "91b1b5577f9acec2",
+        "97e8693eb9173546",
+        "a940c59ce6a5c26c",
+        "ac5107f57d839429",
+        "adcca23975188935",
+        "ae39d87b9a58e16a",
+        "b5f45e4c88935c01",
+        "b70427063f4ac67a",
+        "b7ce2e27f8e1ccd4",
+        "b813406073c78b06",
+        "b90721715dda242c",
+        "b9ebc8dceb64f136",
+        "be279311196badf0",
+        "c462e4031f9b5ef5",
+        "c52d8adb2e1ff553",
+        "c8b85284645007aa",
+        "cb0d5f8eaa2869ba",
+        "cb1db3a996963eeb",
+        "cbae4b3e4f8687df",
+        "d0d28521c19ebc38",
+        "d19b9c004ffe7b9e",
+        "d55a2fe75a4c22a8",
+        "d5a150d9d41ba428",
+        "d6e03b06cbe719f0",
+        "d96f15cb6c64a897",
+        "e047cd247127103d",
+        "e5f3d3ed2ce80fd4",
+        "e70ec4b0abe3d671",
+        "e981f8676016c980",
+        "e99b176763556249",
+        "e9f420dbe9451ae9",
+        "f301c6054969cc1f",
+        "f54852261d122f37",
+        "f970b7701f82c381",
+        "fc26f025a0997f7a",
+        "fe674664db5d5652",
+        "os:alpine@3.19.0",
+        "pkg:apk/alpine/alpine-baselayout@3.4.3-r2?arch=aarch64&distro=alpine-3.19.0&package-id=ae5da50cd31875e4",
+        "pkg:apk/alpine/alpine-keys@2.4-r1?arch=aarch64&distro=alpine-3.19.0&package-id=036fe7a39afd42ca",
+        "pkg:apk/alpine/apk-tools@2.14.0-r5?arch=aarch64&distro=alpine-3.19.0&package-id=4dcf969c92b2d7d5",
+        "pkg:apk/alpine/libc-utils@0.7.2-r5?arch=aarch64&distro=alpine-3.19.0&package-id=e2645a41a2a74799&upstream=libc-dev",
+        "pkg:apk/alpine/ssl_client@1.36.1-r15?arch=aarch64&distro=alpine-3.19.0&package-id=4014a2f177b200c4&upstream=busybox"
+      ],
+      "ref": "a17401e89848f647"
+    },
     {
       "dependsOn": [
         "pkg:apk/alpine/alpine-baselayout-data@3.4.3-r2?arch=aarch64&distro=alpine-3.19.0&package-id=88e54d10be37e2b7&upstream=alpine-baselayout",
@@ -3473,14 +3587,14 @@
   "metadata": {
     "authors": [
       {
-        "name": "BomLens 1.15.7"
+        "name": "BomLens 1.15.16"
       }
     ],
     "component": {
-      "bom-ref": "a17401e89848f647",
-      "name": "alpine",
+      "bom-ref": "bomlens-root:image@1.0.0",
+      "name": "image",
       "type": "container",
-      "version": "3.19.0"
+      "version": "1.0.0"
     },
     "lifecycles": [
       {
@@ -3497,31 +3611,33 @@
         "value": "tool"
       }
     ],
-    "timestamp": "2026-11-28T12:11:12Z",
+    "timestamp": "2026-12-19T05:52:31Z",
     "tools": {
       "components": [
         {
           "author": "anchore",
           "name": "syft",
           "type": "application",
-          "version": "1.54.1"
+          "version": "1.57.2"
         },
         {
           "name": "BomLens",
           "publisher": "SK Telecom",
           "type": "application",
-          "version": "1.15.7"
+          "version": "1.15.16"
         }
       ]
     }
   },
-  "serialNumber": "urn:uuid:912bce51-e31e-403c-ba8c-8df68802b1ed",
+  "serialNumber": "urn:uuid:df60aedf-b515-43eb-84c4-13bd0e6f87ff",
   "specVersion": "1.6",
   "version": 1,
   "compositions": [
     {
       "aggregate": "unknown",
       "dependencies": [
+        "a17401e89848f647",
+        "bomlens-root:image@1.0.0",
         "pkg:apk/alpine/alpine-baselayout@3.4.3-r2?arch=aarch64&distro=alpine-3.19.0&package-id=ae5da50cd31875e4",
         "pkg:apk/alpine/apk-tools@2.14.0-r5?arch=aarch64&distro=alpine-3.19.0&package-id=4dcf969c92b2d7d5",
         "pkg:apk/alpine/busybox-binsh@1.36.1-r15?arch=aarch64&distro=alpine-3.19.0&package-id=c7043335a3b1bd75&upstream=busybox",

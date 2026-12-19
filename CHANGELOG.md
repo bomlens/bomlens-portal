@@ -5,6 +5,23 @@ All notable changes to BomLens Portal are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- The BomLens scan engine is updated from 1.15.7 to 1.15.16. Results can
+  differ from earlier scans of the same target: the engine lists Go modules
+  for one target platform, leaves some Maven, Android and Ruby build-only
+  packages out, and adds OS package vulnerabilities on Oracle Linux,
+  AlmaLinux and Amazon Linux. See the
+  [BomLens changelog](https://github.com/sktelecom/bomlens/blob/v1.15.16/CHANGELOG.md).
+- The scanned image, binary or firmware, which the engine now lists among the
+  components of its SBOM, is not counted as a dependency.
+- The engine now names the Go standard library `pkg:github/golang/go@go<version>`.
+  BomLens Portal keeps `pkg:golang/stdlib@<version>` in its inventory and
+  findings, so triage decisions carry over. A downloaded SBOM is the engine's
+  own file and has the new name.
+
 ## [0.30.1] - 2026-12-18
 
 ### Upgrade notes

@@ -3,9 +3,9 @@
   "Trivy": {
     "Version": "0.75.0"
   },
-  "ReportID": "01a28cdb-ec88-75ac-ba79-1c758d7f71a0",
-  "CreatedAt": "2026-12-19T05:52:32.904373098Z",
-  "ArtifactName": "/tmp/tmp.7uvJb2TM4Y",
+  "ReportID": "01a22211-1bf8-79ec-89a4-e3514701804c",
+  "CreatedAt": "2026-11-28T12:11:16.344653243Z",
+  "ArtifactName": "image_1.0.0_bom.json",
   "ArtifactType": "cyclonedx",
   "Metadata": {
     "OS": {
@@ -16,7 +16,7 @@
   },
   "Results": [
     {
-      "Target": "/tmp/tmp.7uvJb2TM4Y (alpine 3.19.0)",
+      "Target": "image_1.0.0_bom.json (alpine 3.19.0)",
       "Class": "os-pkgs",
       "Type": "alpine",
       "Packages": [
@@ -323,7 +323,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:b327439ca4dd17d970585c40f77e5206122b5526db5bf0e5a7a32e9f09edfe51",
+          "Fingerprint": "sha256:826f7395057c0daa0a599e4a9d351ffd2530daf5c04da054b00b651026d84052",
           "Title": "busybox: use-after-free in awk",
           "Description": "A use-after-free vulnerability was discovered in xasprintf function in xfuncs_printf.c:344 in BusyBox v.1.36.1.",
           "Severity": "MEDIUM",
@@ -359,9 +359,9 @@
           "LastModifiedDate": "2026-06-17T06:23:46.477Z",
           "introducedBy": [
             {
-              "name": "alpine-baselayout",
-              "version": "3.4.3-r2",
-              "purl": "pkg:apk/alpine/alpine-baselayout@3.4.3-r2?arch=aarch64&distro=3.19.0",
+              "name": "busybox-binsh",
+              "version": "1.36.1-r15",
+              "purl": "pkg:apk/alpine/busybox-binsh@1.36.1-r15?arch=aarch64&distro=3.19.0",
               "direct": false
             }
           ]
@@ -385,7 +385,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:4cefe8d2ec602532389ad1a07d4cbe0f232e980022fe07de34f3caaff8ef1202",
+          "Fingerprint": "sha256:a75700617c26e59247a6233cbe5e311a4f8d7fc1326923aff5473916350a379f",
           "Title": "busybox: use-after-free",
           "Description": "A use-after-free vulnerability in BusyBox v.1.36.1 allows attackers to cause a denial of service via a crafted awk pattern in the awk.c evaluate function.",
           "Severity": "MEDIUM",
@@ -423,9 +423,9 @@
           "LastModifiedDate": "2026-06-17T06:23:46.627Z",
           "introducedBy": [
             {
-              "name": "alpine-baselayout",
-              "version": "3.4.3-r2",
-              "purl": "pkg:apk/alpine/alpine-baselayout@3.4.3-r2?arch=aarch64&distro=3.19.0",
+              "name": "busybox-binsh",
+              "version": "1.36.1-r15",
+              "purl": "pkg:apk/alpine/busybox-binsh@1.36.1-r15?arch=aarch64&distro=3.19.0",
               "direct": false
             }
           ]
@@ -449,7 +449,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:8c7dc26a1a8af2a4eb9ff9ef40c740cff92c833a12abc8a2fc71403c2ebc9c7e",
+          "Fingerprint": "sha256:bb8ead79af649985cf83915400b4b14e84e85200bc4fb2b9e326540e6c1d1203",
           "Title": "busybox: use-after-free",
           "Description": "A use-after-free vulnerability was discovered in BusyBox v.1.36.1 via a crafted awk pattern in the awk.c copyvar function.",
           "Severity": "MEDIUM",
@@ -487,9 +487,9 @@
           "LastModifiedDate": "2026-06-17T06:23:46.837Z",
           "introducedBy": [
             {
-              "name": "alpine-baselayout",
-              "version": "3.4.3-r2",
-              "purl": "pkg:apk/alpine/alpine-baselayout@3.4.3-r2?arch=aarch64&distro=3.19.0",
+              "name": "busybox-binsh",
+              "version": "1.36.1-r15",
+              "purl": "pkg:apk/alpine/busybox-binsh@1.36.1-r15?arch=aarch64&distro=3.19.0",
               "direct": false
             }
           ]
@@ -513,7 +513,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:bcd060a2f31c62fea1d59aad6b11b448ec50c9f36390fa604b427596347926b3",
+          "Fingerprint": "sha256:c3265b7173a85fb88ef7f7863a02b14c4e9776220801592e7a9b740839a17e2a",
           "Title": "busybox: A heap-buffer-overflow",
           "Description": "A heap-buffer-overflow was discovered in BusyBox v.1.36.1 in the next_token function at awk.c:1159.",
           "Severity": "MEDIUM",
@@ -548,9 +548,9 @@
           "LastModifiedDate": "2026-10-08T22:17:24.96Z",
           "introducedBy": [
             {
-              "name": "alpine-baselayout",
-              "version": "3.4.3-r2",
-              "purl": "pkg:apk/alpine/alpine-baselayout@3.4.3-r2?arch=aarch64&distro=3.19.0",
+              "name": "busybox-binsh",
+              "version": "1.36.1-r15",
+              "purl": "pkg:apk/alpine/busybox-binsh@1.36.1-r15?arch=aarch64&distro=3.19.0",
               "direct": false
             }
           ]
@@ -573,7 +573,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:ca979388680b7e0fec698fc3d5b66ccd5cc313f62392706052ab1e749f7470a2",
+          "Fingerprint": "sha256:99259627cc4dd8508b801b3e8a4662267b13f27a3cc949cf9847bc3d632536a9",
           "Title": "In netstat in BusyBox through 1.37.0, local users can launch of networ ...",
           "Description": "In netstat in BusyBox through 1.37.0, local users can launch of network application with an argv[0] containing an ANSI terminal escape sequence, leading to a denial of service (terminal locked up) when netstat is used by a victim.",
           "Severity": "MEDIUM",
@@ -594,9 +594,9 @@
           "LastModifiedDate": "2026-06-17T08:14:42.853Z",
           "introducedBy": [
             {
-              "name": "alpine-baselayout",
-              "version": "3.4.3-r2",
-              "purl": "pkg:apk/alpine/alpine-baselayout@3.4.3-r2?arch=aarch64&distro=3.19.0",
+              "name": "busybox-binsh",
+              "version": "1.36.1-r15",
+              "purl": "pkg:apk/alpine/busybox-binsh@1.36.1-r15?arch=aarch64&distro=3.19.0",
               "direct": false
             }
           ]
@@ -620,7 +620,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:0a08588b814a2470ef965e68e29d2e19930791b0ba2d6af111a278193d851b10",
+          "Fingerprint": "sha256:11223ba368b092726592e6cf107dd469354666da11b166f9840eeae1c2f90c30",
           "Title": "In tar in BusyBox through 1.37.0, a TAR archive can have filenames hid ...",
           "Description": "In tar in BusyBox through 1.37.0, a TAR archive can have filenames hidden from a listing through the use of terminal escape sequences.",
           "Severity": "LOW",
@@ -653,9 +653,9 @@
           "LastModifiedDate": "2026-06-17T09:26:20.32Z",
           "introducedBy": [
             {
-              "name": "alpine-baselayout",
-              "version": "3.4.3-r2",
-              "purl": "pkg:apk/alpine/alpine-baselayout@3.4.3-r2?arch=aarch64&distro=3.19.0",
+              "name": "busybox-binsh",
+              "version": "1.36.1-r15",
+              "purl": "pkg:apk/alpine/busybox-binsh@1.36.1-r15?arch=aarch64&distro=3.19.0",
               "direct": false
             }
           ]
@@ -679,7 +679,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:e78444919facc0d1511f25906113f04714d4acf67295b208b13e69259c61c010",
+          "Fingerprint": "sha256:35761ebd563ea3bb652f1adf00200aff75290a13ffb368b09588daf5a1739514",
           "Title": "busybox: use-after-free in awk",
           "Description": "A use-after-free vulnerability was discovered in xasprintf function in xfuncs_printf.c:344 in BusyBox v.1.36.1.",
           "Severity": "MEDIUM",
@@ -715,10 +715,10 @@
           "LastModifiedDate": "2026-06-17T06:23:46.477Z",
           "introducedBy": [
             {
-              "name": "alpine-baselayout",
-              "version": "3.4.3-r2",
-              "purl": "pkg:apk/alpine/alpine-baselayout@3.4.3-r2?arch=aarch64&distro=3.19.0",
-              "direct": false
+              "name": "busybox-binsh",
+              "version": "1.36.1-r15",
+              "purl": "pkg:apk/alpine/busybox-binsh@1.36.1-r15?arch=aarch64&distro=3.19.0",
+              "direct": true
             }
           ]
         },
@@ -741,7 +741,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:34193c5f448908e6e6d9326fa6b366ce9057eeaa4d3475600a13951f209dd19f",
+          "Fingerprint": "sha256:192150a10d9c9c64e1b484c6b1f3fadb59a989c213331ea9138fa4bf7b9afb38",
           "Title": "busybox: use-after-free",
           "Description": "A use-after-free vulnerability in BusyBox v.1.36.1 allows attackers to cause a denial of service via a crafted awk pattern in the awk.c evaluate function.",
           "Severity": "MEDIUM",
@@ -779,10 +779,10 @@
           "LastModifiedDate": "2026-06-17T06:23:46.627Z",
           "introducedBy": [
             {
-              "name": "alpine-baselayout",
-              "version": "3.4.3-r2",
-              "purl": "pkg:apk/alpine/alpine-baselayout@3.4.3-r2?arch=aarch64&distro=3.19.0",
-              "direct": false
+              "name": "busybox-binsh",
+              "version": "1.36.1-r15",
+              "purl": "pkg:apk/alpine/busybox-binsh@1.36.1-r15?arch=aarch64&distro=3.19.0",
+              "direct": true
             }
           ]
         },
@@ -805,7 +805,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:93b33e29cafc35cc4eb34b93bc81e42b97d1ffd7cab5c5834e4d17b15a7ece7f",
+          "Fingerprint": "sha256:74c61b65aa633c161177e032a6ddbdf3cae8d01855ed4aa7baa6f4c982129480",
           "Title": "busybox: use-after-free",
           "Description": "A use-after-free vulnerability was discovered in BusyBox v.1.36.1 via a crafted awk pattern in the awk.c copyvar function.",
           "Severity": "MEDIUM",
@@ -843,10 +843,10 @@
           "LastModifiedDate": "2026-06-17T06:23:46.837Z",
           "introducedBy": [
             {
-              "name": "alpine-baselayout",
-              "version": "3.4.3-r2",
-              "purl": "pkg:apk/alpine/alpine-baselayout@3.4.3-r2?arch=aarch64&distro=3.19.0",
-              "direct": false
+              "name": "busybox-binsh",
+              "version": "1.36.1-r15",
+              "purl": "pkg:apk/alpine/busybox-binsh@1.36.1-r15?arch=aarch64&distro=3.19.0",
+              "direct": true
             }
           ]
         },
@@ -869,7 +869,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:5f6d4a210143697250d6b0bf3230a55cd6d6612e7388ab919f4364e46562c2e0",
+          "Fingerprint": "sha256:2a7dd6c85cf1e3193cbe0ce09579f745dcc93bd0031a84df618fbfd0895a9c94",
           "Title": "busybox: A heap-buffer-overflow",
           "Description": "A heap-buffer-overflow was discovered in BusyBox v.1.36.1 in the next_token function at awk.c:1159.",
           "Severity": "MEDIUM",
@@ -904,10 +904,10 @@
           "LastModifiedDate": "2026-10-08T22:17:24.96Z",
           "introducedBy": [
             {
-              "name": "alpine-baselayout",
-              "version": "3.4.3-r2",
-              "purl": "pkg:apk/alpine/alpine-baselayout@3.4.3-r2?arch=aarch64&distro=3.19.0",
-              "direct": false
+              "name": "busybox-binsh",
+              "version": "1.36.1-r15",
+              "purl": "pkg:apk/alpine/busybox-binsh@1.36.1-r15?arch=aarch64&distro=3.19.0",
+              "direct": true
             }
           ]
         },
@@ -929,7 +929,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:fd05a56e7e1e44fd401f85b0982c54cdda85d887c75730ff530c724175df61de",
+          "Fingerprint": "sha256:d311c96e691ec9cbe591e05bdfe79f46236749987ec27932c34a66a5bbe30e5b",
           "Title": "In netstat in BusyBox through 1.37.0, local users can launch of networ ...",
           "Description": "In netstat in BusyBox through 1.37.0, local users can launch of network application with an argv[0] containing an ANSI terminal escape sequence, leading to a denial of service (terminal locked up) when netstat is used by a victim.",
           "Severity": "MEDIUM",
@@ -950,10 +950,10 @@
           "LastModifiedDate": "2026-06-17T08:14:42.853Z",
           "introducedBy": [
             {
-              "name": "alpine-baselayout",
-              "version": "3.4.3-r2",
-              "purl": "pkg:apk/alpine/alpine-baselayout@3.4.3-r2?arch=aarch64&distro=3.19.0",
-              "direct": false
+              "name": "busybox-binsh",
+              "version": "1.36.1-r15",
+              "purl": "pkg:apk/alpine/busybox-binsh@1.36.1-r15?arch=aarch64&distro=3.19.0",
+              "direct": true
             }
           ]
         },
@@ -976,7 +976,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:676bcfeebbdc18a8d4fe9de66fedf4a282c6fea0b137ddfeb5f969fe8b42590e",
+          "Fingerprint": "sha256:c856a97de1d6ae8a43ee98d2df7ccea9dcea0f45f3716aebbed7df0ae2b8881a",
           "Title": "In tar in BusyBox through 1.37.0, a TAR archive can have filenames hid ...",
           "Description": "In tar in BusyBox through 1.37.0, a TAR archive can have filenames hidden from a listing through the use of terminal escape sequences.",
           "Severity": "LOW",
@@ -1009,10 +1009,10 @@
           "LastModifiedDate": "2026-06-17T09:26:20.32Z",
           "introducedBy": [
             {
-              "name": "alpine-baselayout",
-              "version": "3.4.3-r2",
-              "purl": "pkg:apk/alpine/alpine-baselayout@3.4.3-r2?arch=aarch64&distro=3.19.0",
-              "direct": false
+              "name": "busybox-binsh",
+              "version": "1.36.1-r15",
+              "purl": "pkg:apk/alpine/busybox-binsh@1.36.1-r15?arch=aarch64&distro=3.19.0",
+              "direct": true
             }
           ]
         },
@@ -1035,7 +1035,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:947b25fd493500cd6e8949c94aafed07f3920482a7cc3c1a3414079c4c27da5e",
+          "Fingerprint": "sha256:13d8742840765176722ae2c2961ae295f682979c8af2ac3324e9f62c62cb2458",
           "Title": "openssl: Possible denial of service in X.509 name checks",
           "Description": "Issue summary: Applications performing certificate name checks (e.g., TLS\nclients checking server certificates) may attempt to read an invalid memory\naddress resulting in abnormal termination of the application process.\n\nImpact summary: Abnormal termination of an application can a cause a denial of\nservice.\n\nApplications performing certificate name checks (e.g., TLS clients checking\nserver certificates) may attempt to read an invalid memory address when\ncomparing the expected name with an `otherName` subject alternative name of an\nX.509 certificate. This may result in an exception that terminates the\napplication program.\n\nNote that basic certificate chain validation (signatures, dates, ...) is not\naffected, the denial of service can occur only when the application also\nspecifies an expected DNS name, Email address or IP address.\n\nTLS servers rarely solicit client certificates, and even when they do, they\ngenerally don't perform a name check against a reference identifier (expected\nidentity), but rather extract the presented identity after checking the\ncertificate chain.  So TLS servers are generally not affected and the severity\nof the issue is Moderate.\n\nThe FIPS modules in 3.3, 3.2, 3.1 and 3.0 are not affected by this issue.",
           "Severity": "HIGH",
@@ -1104,16 +1104,10 @@
           "LastModifiedDate": "2026-06-17T08:17:19.693Z",
           "introducedBy": [
             {
-              "name": "apk-tools",
-              "version": "2.14.0-r5",
-              "purl": "pkg:apk/alpine/apk-tools@2.14.0-r5?arch=aarch64&distro=3.19.0",
-              "direct": false
-            },
-            {
-              "name": "ssl_client",
-              "version": "1.36.1-r15",
-              "purl": "pkg:apk/alpine/ssl_client@1.36.1-r15?arch=aarch64&distro=3.19.0",
-              "direct": false
+              "name": "libcrypto3",
+              "version": "3.1.4-r2",
+              "purl": "pkg:apk/alpine/libcrypto3@3.1.4-r2?arch=aarch64&distro=3.19.0",
+              "direct": true
             }
           ]
         },
@@ -1136,7 +1130,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:c3dd0a204f0666abe45c4cc7f143b43fe0f26fa524b5207f0f9132bc84fd304a",
+          "Fingerprint": "sha256:4d97cbe05e6457056573e33bd6f94dd0c8169f7bd8be095d11829eba792e0f9e",
           "Title": "openssl: POLY1305 MAC implementation corrupts vector registers on PowerPC",
           "Description": "Issue summary: The POLY1305 MAC (message authentication code) implementation\ncontains a bug that might corrupt the internal state of applications running\non PowerPC CPU based platforms if the CPU provides vector instructions.\n\nImpact summary: If an attacker can influence whether the POLY1305 MAC\nalgorithm is used, the application state might be corrupted with various\napplication dependent consequences.\n\nThe POLY1305 MAC (message authentication code) implementation in OpenSSL for\nPowerPC CPUs restores the contents of vector registers in a different order\nthan they are saved. Thus the contents of some of these vector registers\nare corrupted when returning to the caller. The vulnerable code is used only\non newer PowerPC processors supporting the PowerISA 2.07 instructions.\n\nThe consequences of this kind of internal application state corruption can\nbe various - from no consequences, if the calling application does not\ndepend on the contents of non-volatile XMM registers at all, to the worst\nconsequences, where the attacker could get complete control of the application\nprocess. However unless the compiler uses the vector registers for storing\npointers, the most likely consequence, if any, would be an incorrect result\nof some application dependent calculations or a crash leading to a denial of\nservice.\n\nThe POLY1305 MAC algorithm is most frequently used as part of the\nCHACHA20-POLY1305 AEAD (authenticated encryption with associated data)\nalgorithm. The most common usage of this AEAD cipher is with TLS protocol\nversions 1.2 and 1.3. If this cipher is enabled on the server a malicious\nclient can influence whether this AEAD cipher is used. This implies that\nTLS server applications using OpenSSL can be potentially impacted. However\nwe are currently not aware of any concrete application that would be affected\nby this issue therefore we consider this a Low severity security issue.",
           "Severity": "MEDIUM",
@@ -1218,16 +1212,10 @@
           "LastModifiedDate": "2026-10-14T23:17:18.96Z",
           "introducedBy": [
             {
-              "name": "apk-tools",
-              "version": "2.14.0-r5",
-              "purl": "pkg:apk/alpine/apk-tools@2.14.0-r5?arch=aarch64&distro=3.19.0",
-              "direct": false
-            },
-            {
-              "name": "ssl_client",
-              "version": "1.36.1-r15",
-              "purl": "pkg:apk/alpine/ssl_client@1.36.1-r15?arch=aarch64&distro=3.19.0",
-              "direct": false
+              "name": "libcrypto3",
+              "version": "3.1.4-r2",
+              "purl": "pkg:apk/alpine/libcrypto3@3.1.4-r2?arch=aarch64&distro=3.19.0",
+              "direct": true
             }
           ]
         },
@@ -1250,7 +1238,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:3f4c09efc03f35e2ef934b618184d16389a0ebcbc903f002997d4c217e9ff6e3",
+          "Fingerprint": "sha256:5bc1f62ee9c44e57827100e11227b061a50b764994f730bbec320a862a8b2ae2",
           "Title": "openssl: denial of service via null dereference",
           "Description": "Issue summary: Processing a maliciously formatted PKCS12 file may lead OpenSSL\nto crash leading to a potential Denial of Service attack\n\nImpact summary: Applications loading files in the PKCS12 format from untrusted\nsources might terminate abruptly.\n\nA file in PKCS12 format can contain certificates and keys and may come from an\nuntrusted source. The PKCS12 specification allows certain fields to be NULL, but\nOpenSSL does not correctly check for this case. This can lead to a NULL pointer\ndereference that results in OpenSSL crashing. If an application processes PKCS12\nfiles from an untrusted source using the OpenSSL APIs then that application will\nbe vulnerable to this issue.\n\nOpenSSL APIs that are vulnerable to this are: PKCS12_parse(),\nPKCS12_unpack_p7data(), PKCS12_unpack_p7encdata(), PKCS12_unpack_authsafes()\nand PKCS12_newpass().\n\nWe have also fixed a similar issue in SMIME_write_PKCS7(). However since this\nfunction is related to writing data we do not consider it security significant.\n\nThe FIPS modules in 3.2, 3.1 and 3.0 are not affected by this issue.",
           "Severity": "MEDIUM",
@@ -1259,7 +1247,7 @@
           ],
           "VendorSeverity": {
             "alma": 2,
-            "amazon": 3,
+            "amazon": 2,
             "azure": 2,
             "cbl-mariner": 2,
             "ghsa": 2,
@@ -1342,16 +1330,10 @@
           "LastModifiedDate": "2026-10-15T01:17:18.263Z",
           "introducedBy": [
             {
-              "name": "apk-tools",
-              "version": "2.14.0-r5",
-              "purl": "pkg:apk/alpine/apk-tools@2.14.0-r5?arch=aarch64&distro=3.19.0",
-              "direct": false
-            },
-            {
-              "name": "ssl_client",
-              "version": "1.36.1-r15",
-              "purl": "pkg:apk/alpine/ssl_client@1.36.1-r15?arch=aarch64&distro=3.19.0",
-              "direct": false
+              "name": "libcrypto3",
+              "version": "3.1.4-r2",
+              "purl": "pkg:apk/alpine/libcrypto3@3.1.4-r2?arch=aarch64&distro=3.19.0",
+              "direct": true
             }
           ]
         },
@@ -1373,7 +1355,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:992bfc45f4b23715efd1428848a0f03ab5c1a1058eecf5f361614ca06fe4c524",
+          "Fingerprint": "sha256:c0e56c10c01d92d05afb7e2c0b0d1eeb519504cabbfc92564e4b029701ba48cb",
           "Title": "openssl: Out-of-bounds read & write in RFC 3211 KEK Unwrap",
           "Description": "Issue summary: An application trying to decrypt CMS messages encrypted using\npassword based encryption can trigger an out-of-bounds read and write.\n\nImpact summary: This out-of-bounds read may trigger a crash which leads to\nDenial of Service for an application. The out-of-bounds write can cause\na memory corruption which can have various consequences including\na Denial of Service or Execution of attacker-supplied code.\n\nAlthough the consequences of a successful exploit of this vulnerability\ncould be severe, the probability that the attacker would be able to\nperform it is low. Besides, password based (PWRI) encryption support in CMS\nmessages is very rarely used. For that reason the issue was assessed as\nModerate severity according to our Security Policy.\n\nThe FIPS modules in 3.5, 3.4, 3.3, 3.2, 3.1 and 3.0 are not affected by this\nissue, as the CMS implementation is outside the OpenSSL FIPS module\nboundary.",
           "Severity": "MEDIUM",
@@ -1440,16 +1422,10 @@
           "LastModifiedDate": "2026-11-09T20:57:31.21Z",
           "introducedBy": [
             {
-              "name": "apk-tools",
-              "version": "2.14.0-r5",
-              "purl": "pkg:apk/alpine/apk-tools@2.14.0-r5?arch=aarch64&distro=3.19.0",
-              "direct": false
-            },
-            {
-              "name": "ssl_client",
-              "version": "1.36.1-r15",
-              "purl": "pkg:apk/alpine/ssl_client@1.36.1-r15?arch=aarch64&distro=3.19.0",
-              "direct": false
+              "name": "libcrypto3",
+              "version": "3.1.4-r2",
+              "purl": "pkg:apk/alpine/libcrypto3@3.1.4-r2?arch=aarch64&distro=3.19.0",
+              "direct": true
             }
           ]
         },
@@ -1471,7 +1447,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:b8499b49e13f779a5fcf74844d5ac640b7d38b7395f22222b244e03a78b92070",
+          "Fingerprint": "sha256:398b6a253df4a7772d180350f2794e4239a5c85c3b2e9d21d5daca853583e465",
           "Title": "openssl: Excessive time spent checking invalid RSA public keys",
           "Description": "Issue summary: Checking excessively long invalid RSA public keys may take\na long time.\n\nImpact summary: Applications that use the function EVP_PKEY_public_check()\nto check RSA public keys may experience long delays. Where the key that\nis being checked has been obtained from an untrusted source this may lead\nto a Denial of Service.\n\nWhen function EVP_PKEY_public_check() is called on RSA public keys,\na computation is done to confirm that the RSA modulus, n, is composite.\nFor valid RSA keys, n is a product of two or more large primes and this\ncomputation completes quickly. However, if n is an overly large prime,\nthen this computation would take a long time.\n\nAn application that calls EVP_PKEY_public_check() and supplies an RSA key\nobtained from an untrusted source could be vulnerable to a Denial of Service\nattack.\n\nThe function EVP_PKEY_public_check() is not called from other OpenSSL\nfunctions however it is called from the OpenSSL pkey command line\napplication. For that reason that application is also vulnerable if used\nwith the '-pubin' and '-check' options on untrusted data.\n\nThe OpenSSL SSL/TLS implementation is not affected by this issue.\n\nThe OpenSSL 3.0 and 3.1 FIPS providers are affected by this issue.",
           "Severity": "LOW",
@@ -1542,16 +1518,10 @@
           "LastModifiedDate": "2026-11-10T14:05:10.233Z",
           "introducedBy": [
             {
-              "name": "apk-tools",
-              "version": "2.14.0-r5",
-              "purl": "pkg:apk/alpine/apk-tools@2.14.0-r5?arch=aarch64&distro=3.19.0",
-              "direct": false
-            },
-            {
-              "name": "ssl_client",
-              "version": "1.36.1-r15",
-              "purl": "pkg:apk/alpine/ssl_client@1.36.1-r15?arch=aarch64&distro=3.19.0",
-              "direct": false
+              "name": "libcrypto3",
+              "version": "3.1.4-r2",
+              "purl": "pkg:apk/alpine/libcrypto3@3.1.4-r2?arch=aarch64&distro=3.19.0",
+              "direct": true
             }
           ]
         },
@@ -1573,7 +1543,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:0f67882260b4b672b0dfb70d527bbf882ae3e0c4c648a8df04851f8f3b3d12ca",
+          "Fingerprint": "sha256:e6568db6aeb99693b6e852f2a2fab2c4472c5ca9ab682bcfaa7a7defc9df49d1",
           "Title": "openssl: Timing side-channel in ECDSA signature computation",
           "Description": "Issue summary: A timing side-channel which could potentially allow recovering\nthe private key exists in the ECDSA signature computation.\n\nImpact summary: A timing side-channel in ECDSA signature computations\ncould allow recovering the private key by an attacker. However, measuring\nthe timing would require either local access to the signing application or\na very fast network connection with low latency.\n\nThere is a timing signal of around 300 nanoseconds when the top word of\nthe inverted ECDSA nonce value is zero. This can happen with significant\nprobability only for some of the supported elliptic curves. In particular\nthe NIST P-521 curve is affected. To be able to measure this leak, the attacker\nprocess must either be located in the same physical computer or must\nhave a very fast network connection with low latency. For that reason\nthe severity of this vulnerability is Low.\n\nThe FIPS modules in 3.4, 3.3, 3.2, 3.1 and 3.0 are affected by this issue.",
           "Severity": "LOW",
@@ -1605,7 +1575,6 @@
           "References": [
             "http://www.openwall.com/lists/oss-security/2025/01/20/2",
             "https://access.redhat.com/errata/RHSA-2025:15699",
-            "https://access.redhat.com/errata/RHSA-2025:16046",
             "https://access.redhat.com/security/cve/CVE-2024-13176",
             "https://bugzilla.redhat.com/2359885",
             "https://bugzilla.redhat.com/2359888",
@@ -1766,7 +1735,7 @@
             "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2025-50102",
             "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2025-50104",
             "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2025-5399",
-            "https://errata.almalinux.org/9/ALSA-2025-16046.html",
+            "https://errata.almalinux.org/10/ALSA-2025-15699.html",
             "https://errata.rockylinux.org/RLSA-2025:15699",
             "https://github.com/advisories/GHSA-r9fv-h47r-823f",
             "https://github.com/openssl/openssl/commit/07272b05b04836a762b4baa874958af51d513844",
@@ -1797,16 +1766,10 @@
           "LastModifiedDate": "2026-11-09T20:22:46.043Z",
           "introducedBy": [
             {
-              "name": "apk-tools",
-              "version": "2.14.0-r5",
-              "purl": "pkg:apk/alpine/apk-tools@2.14.0-r5?arch=aarch64&distro=3.19.0",
-              "direct": false
-            },
-            {
-              "name": "ssl_client",
-              "version": "1.36.1-r15",
-              "purl": "pkg:apk/alpine/ssl_client@1.36.1-r15?arch=aarch64&distro=3.19.0",
-              "direct": false
+              "name": "libcrypto3",
+              "version": "3.1.4-r2",
+              "purl": "pkg:apk/alpine/libcrypto3@3.1.4-r2?arch=aarch64&distro=3.19.0",
+              "direct": true
             }
           ]
         },
@@ -1828,7 +1791,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:52301a5ebc353a8a49fb4f97da7bc8b9121b15519e6c2cb66f051a2dcdbde7b9",
+          "Fingerprint": "sha256:364aa417913504e12c29fbdb5a67db48284f592762282d6fb18982043a48c23e",
           "Title": "openssl: Unbounded memory growth with session handling in TLSv1.3",
           "Description": "Issue summary: Some non-default TLS server configurations can cause unbounded\nmemory growth when processing TLSv1.3 sessions\n\nImpact summary: An attacker may exploit certain server configurations to trigger\nunbounded memory growth that would lead to a Denial of Service\n\nThis problem can occur in TLSv1.3 if the non-default SSL_OP_NO_TICKET option is\nbeing used (but not if early_data support is also configured and the default\nanti-replay protection is in use). In this case, under certain conditions, the\nsession cache can get into an incorrect state and it will fail to flush properly\nas it fills. The session cache will continue to grow in an unbounded manner. A\nmalicious client could deliberately create the scenario for this failure to\nforce a Denial of Service. It may also happen by accident in normal operation.\n\nThis issue only affects TLS servers supporting TLSv1.3. It does not affect TLS\nclients.\n\nThe FIPS modules in 3.2, 3.1 and 3.0 are not affected by this issue. OpenSSL\n1.0.2 is also not affected by this issue.",
           "Severity": "LOW",
@@ -1905,16 +1868,10 @@
           "LastModifiedDate": "2026-11-06T19:29:12.633Z",
           "introducedBy": [
             {
-              "name": "apk-tools",
-              "version": "2.14.0-r5",
-              "purl": "pkg:apk/alpine/apk-tools@2.14.0-r5?arch=aarch64&distro=3.19.0",
-              "direct": false
-            },
-            {
-              "name": "ssl_client",
-              "version": "1.36.1-r15",
-              "purl": "pkg:apk/alpine/ssl_client@1.36.1-r15?arch=aarch64&distro=3.19.0",
-              "direct": false
+              "name": "libcrypto3",
+              "version": "3.1.4-r2",
+              "purl": "pkg:apk/alpine/libcrypto3@3.1.4-r2?arch=aarch64&distro=3.19.0",
+              "direct": true
             }
           ]
         },
@@ -1936,7 +1893,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:7d8d02eec666312f666e9f989340943df436f8f1fe041f313a6a5074635452a2",
+          "Fingerprint": "sha256:9da609d366170866524a243e84bf2ebb0c46deec905b9bfd5fbd2b4a71c024a5",
           "Title": "openssl: Excessive time spent checking DSA keys and parameters",
           "Description": "Issue summary: Checking excessively long DSA keys or parameters may be very\nslow.\n\nImpact summary: Applications that use the functions EVP_PKEY_param_check()\nor EVP_PKEY_public_check() to check a DSA public key or DSA parameters may\nexperience long delays. Where the key or parameters that are being checked\nhave been obtained from an untrusted source this may lead to a Denial of\nService.\n\nThe functions EVP_PKEY_param_check() or EVP_PKEY_public_check() perform\nvarious checks on DSA parameters. Some of those computations take a long time\nif the modulus (`p` parameter) is too large.\n\nTrying to use a very large modulus is slow and OpenSSL will not allow using\npublic keys with a modulus which is over 10,000 bits in length for signature\nverification. However the key and parameter check functions do not limit\nthe modulus size when performing the checks.\n\nAn application that calls EVP_PKEY_param_check() or EVP_PKEY_public_check()\nand supplies a key or parameters obtained from an untrusted source could be\nvulnerable to a Denial of Service attack.\n\nThese functions are not called by OpenSSL itself on untrusted DSA keys so\nonly applications that directly call these functions may be vulnerable.\n\nAlso vulnerable are the OpenSSL pkey and pkeyparam command line applications\nwhen using the `-check` option.\n\nThe OpenSSL SSL/TLS implementation is not affected by this issue.\n\nThe OpenSSL 3.0 and 3.1 FIPS providers are affected by this issue.",
           "Severity": "LOW",
@@ -2002,16 +1959,10 @@
           "LastModifiedDate": "2026-11-09T16:20:11.16Z",
           "introducedBy": [
             {
-              "name": "apk-tools",
-              "version": "2.14.0-r5",
-              "purl": "pkg:apk/alpine/apk-tools@2.14.0-r5?arch=aarch64&distro=3.19.0",
-              "direct": false
-            },
-            {
-              "name": "ssl_client",
-              "version": "1.36.1-r15",
-              "purl": "pkg:apk/alpine/ssl_client@1.36.1-r15?arch=aarch64&distro=3.19.0",
-              "direct": false
+              "name": "libcrypto3",
+              "version": "3.1.4-r2",
+              "purl": "pkg:apk/alpine/libcrypto3@3.1.4-r2?arch=aarch64&distro=3.19.0",
+              "direct": true
             }
           ]
         },
@@ -2033,7 +1984,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:5b5dab8f0148aaa902e4c527288f1d596d679d9c1195de4882309f89ca21578c",
+          "Fingerprint": "sha256:d94b58f2e07c47550ad3c0eaf2d560e45853e8e4729a98c5453782bd7f182d98",
           "Title": "openssl: Use After Free with SSL_free_buffers",
           "Description": "Issue summary: Calling the OpenSSL API function SSL_free_buffers may cause\nmemory to be accessed that was previously freed in some situations\n\nImpact summary: A use after free can have a range of potential consequences such\nas the corruption of valid data, crashes or execution of arbitrary code.\nHowever, only applications that directly call the SSL_free_buffers function are\naffected by this issue. Applications that do not call this function are not\nvulnerable. Our investigations indicate that this function is rarely used by\napplications.\n\nThe SSL_free_buffers function is used to free the internal OpenSSL buffer used\nwhen processing an incoming record from the network. The call is only expected\nto succeed if the buffer is not currently in use. However, two scenarios have\nbeen identified where the buffer is freed even when still in use.\n\nThe first scenario occurs where a record header has been received from the\nnetwork and processed by OpenSSL, but the full record body has not yet arrived.\nIn this case calling SSL_free_buffers will succeed even though a record has only\nbeen partially processed and the buffer is still in use.\n\nThe second scenario occurs where a full record containing application data has\nbeen received and processed by OpenSSL but the application has only read part of\nthis data. Again a call to SSL_free_buffers will succeed even though the buffer\nis still in use.\n\nWhile these scenarios could occur accidentally during normal operation a\nmalicious attacker could attempt to engineer a stituation where this occurs.\nWe are not aware of this issue being actively exploited.\n\nThe FIPS modules in 3.3, 3.2, 3.1 and 3.0 are not affected by this issue.",
           "Severity": "LOW",
@@ -2046,7 +1997,7 @@
             "azure": 3,
             "cbl-mariner": 3,
             "julia": 3,
-            "oracle-oval": 1,
+            "oracle-oval": 3,
             "photon": 4,
             "redhat": 1,
             "rocky": 1,
@@ -2064,11 +2015,9 @@
           },
           "References": [
             "https://access.redhat.com/errata/RHSA-2024:9333",
+            "https://access.redhat.com/errata/RHSA-2026:97212",
             "https://access.redhat.com/security/cve/CVE-2024-4741",
-            "https://bugzilla.redhat.com/2274020",
-            "https://bugzilla.redhat.com/2281029",
             "https://bugzilla.redhat.com/2283757",
-            "https://bugzilla.redhat.com/2294581",
             "https://bugzilla.redhat.com/show_bug.cgi?id=2274020",
             "https://bugzilla.redhat.com/show_bug.cgi?id=2281029",
             "https://bugzilla.redhat.com/show_bug.cgi?id=2283757",
@@ -2078,7 +2027,7 @@
             "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2024-4603",
             "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2024-4741",
             "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2024-5535",
-            "https://errata.almalinux.org/9/ALSA-2024-9333.html",
+            "https://errata.almalinux.org/10/ALSA-2026-97212.html",
             "https://errata.rockylinux.org/RLSA-2024:9333",
             "https://github.com/advisories/GHSA-6vgq-8qjq-h578",
             "https://github.com/openssl/openssl/commit/704f725b96aa373ee45ecfb23f6abfe8be8d9177",
@@ -2087,7 +2036,7 @@
             "https://github.com/openssl/openssl/commit/e5093133c35ca82874ad83697af76f4b0f7e3bd8",
             "https://github.openssl.org/openssl/extended-releases/commit/f7a045f3143fc6da2ee66bf52d8df04829590dd4",
             "https://linux.oracle.com/cve/CVE-2024-4741.html",
-            "https://linux.oracle.com/errata/ELSA-2026-97212.html",
+            "https://linux.oracle.com/errata/ELSA-2026-50323.html",
             "https://lists.debian.org/debian-lts-announce/2024/10/msg00033.html",
             "https://lists.debian.org/debian-lts-announce/2024/11/msg00000.html",
             "https://nvd.nist.gov/vuln/detail/CVE-2024-4741",
@@ -2102,16 +2051,10 @@
           "LastModifiedDate": "2026-11-09T17:27:44.183Z",
           "introducedBy": [
             {
-              "name": "apk-tools",
-              "version": "2.14.0-r5",
-              "purl": "pkg:apk/alpine/apk-tools@2.14.0-r5?arch=aarch64&distro=3.19.0",
-              "direct": false
-            },
-            {
-              "name": "ssl_client",
-              "version": "1.36.1-r15",
-              "purl": "pkg:apk/alpine/ssl_client@1.36.1-r15?arch=aarch64&distro=3.19.0",
-              "direct": false
+              "name": "libcrypto3",
+              "version": "3.1.4-r2",
+              "purl": "pkg:apk/alpine/libcrypto3@3.1.4-r2?arch=aarch64&distro=3.19.0",
+              "direct": true
             }
           ]
         },
@@ -2133,7 +2076,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:1fff0a661b36274b74c0459dd271c2ef0ac258553e044088c8c761210421583c",
+          "Fingerprint": "sha256:371b72b3fe8810ee33c06928d033c06af608260a80acb625264dfd786f2df658",
           "Title": "openssl: SSL_select_next_proto buffer overread",
           "Description": "Issue summary: Calling the OpenSSL API function SSL_select_next_proto with an\nempty supported client protocols buffer may cause a crash or memory contents to\nbe sent to the peer.\n\nImpact summary: A buffer overread can have a range of potential consequences\nsuch as unexpected application beahviour or a crash. In particular this issue\ncould result in up to 255 bytes of arbitrary private data from memory being sent\nto the peer leading to a loss of confidentiality. However, only applications\nthat directly call the SSL_select_next_proto function with a 0 length list of\nsupported client protocols are affected by this issue. This would normally never\nbe a valid scenario and is typically not under attacker control but may occur by\naccident in the case of a configuration or programming error in the calling\napplication.\n\nThe OpenSSL API function SSL_select_next_proto is typically used by TLS\napplications that support ALPN (Application Layer Protocol Negotiation) or NPN\n(Next Protocol Negotiation). NPN is older, was never standardised and\nis deprecated in favour of ALPN. We believe that ALPN is significantly more\nwidely deployed than NPN. The SSL_select_next_proto function accepts a list of\nprotocols from the server and a list of protocols from the client and returns\nthe first protocol that appears in the server list that also appears in the\nclient list. In the case of no overlap between the two lists it returns the\nfirst item in the client list. In either case it will signal whether an overlap\nbetween the two lists was found. In the case where SSL_select_next_proto is\ncalled with a zero length client list it fails to notice this condition and\nreturns the memory immediately following the client list pointer (and reports\nthat there was no overlap in the lists).\n\nThis function is typically called from a server side application callback for\nALPN or a client side application callback for NPN. In the case of ALPN the list\nof protocols supplied by the client is guaranteed by libssl to never be zero in\nlength. The list of server protocols comes from the application and should never\nnormally be expected to be of zero length. In this case if the\nSSL_select_next_proto function has been called as expected (with the list\nsupplied by the client passed in the client/client_len parameters), then the\napplication will not be vulnerable to this issue. If the application has\naccidentally been configured with a zero length server list, and has\naccidentally passed that zero length server list in the client/client_len\nparameters, and has additionally failed to correctly handle a \"no overlap\"\nresponse (which would normally result in a handshake failure in ALPN) then it\nwill be vulnerable to this problem.\n\nIn the case of NPN, the protocol permits the client to opportunistically select\na protocol when there is no overlap. OpenSSL returns the first client protocol\nin the no overlap case in support of this. The list of client protocols comes\nfrom the application and should never normally be expected to be of zero length.\nHowever if the SSL_select_next_proto function is accidentally called with a\nclient_len of 0 then an invalid memory pointer will be returned instead. If the\napplication uses this output as the opportunistic protocol then the loss of\nconfidentiality will occur.\n\nThis issue has been assessed as Low severity because applications are most\nlikely to be vulnerable if they are using NPN instead of ALPN - but NPN is not\nwidely used. It also requires an application configuration or programming error.\nFinally, this issue would not typically be under attacker control making active\nexploitation unlikely.\n\nThe FIPS modules in 3.3, 3.2, 3.1 and 3.0 are not affected by this issue.\n\nDue to the low severity of this issue we are not issuing new releases of\nOpenSSL at this time. The fix will be included in the next releases when they\nbecome available.",
           "Severity": "LOW",
@@ -2265,16 +2208,10 @@
           "LastModifiedDate": "2026-11-10T14:31:44.263Z",
           "introducedBy": [
             {
-              "name": "apk-tools",
-              "version": "2.14.0-r5",
-              "purl": "pkg:apk/alpine/apk-tools@2.14.0-r5?arch=aarch64&distro=3.19.0",
-              "direct": false
-            },
-            {
-              "name": "ssl_client",
-              "version": "1.36.1-r15",
-              "purl": "pkg:apk/alpine/ssl_client@1.36.1-r15?arch=aarch64&distro=3.19.0",
-              "direct": false
+              "name": "libcrypto3",
+              "version": "3.1.4-r2",
+              "purl": "pkg:apk/alpine/libcrypto3@3.1.4-r2?arch=aarch64&distro=3.19.0",
+              "direct": true
             }
           ]
         },
@@ -2296,7 +2233,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:9eb57112b63aaf1c697eca10ce97500c7e63f2abab049ec1e605d5af4695cc59",
+          "Fingerprint": "sha256:5c00c392d4bf49e31c5c7fcdb1ce76f07c6a9d895ecf54b95a32f01129ccf7b2",
           "Title": "openssl: Low-level invalid GF(2^m) parameters lead to OOB memory access",
           "Description": "Issue summary: Use of the low-level GF(2^m) elliptic curve APIs with untrusted\nexplicit values for the field polynomial can lead to out-of-bounds memory reads\nor writes.\n\nImpact summary: Out of bound memory writes can lead to an application crash or\neven a possibility of a remote code execution, however, in all the protocols\ninvolving Elliptic Curve Cryptography that we're aware of, either only \"named\ncurves\" are supported, or, if explicit curve parameters are supported, they\nspecify an X9.62 encoding of binary (GF(2^m)) curves that can't represent\nproblematic input values. Thus the likelihood of existence of a vulnerable\napplication is low.\n\nIn particular, the X9.62 encoding is used for ECC keys in X.509 certificates,\nso problematic inputs cannot occur in the context of processing X.509\ncertificates.  Any problematic use-cases would have to be using an \"exotic\"\ncurve encoding.\n\nThe affected APIs include: EC_GROUP_new_curve_GF2m(), EC_GROUP_new_from_params(),\nand various supporting BN_GF2m_*() functions.\n\nApplications working with \"exotic\" explicit binary (GF(2^m)) curve parameters,\nthat make it possible to represent invalid field polynomials with a zero\nconstant term, via the above or similar APIs, may terminate abruptly as a\nresult of reading or writing outside of array bounds.  Remote code execution\ncannot easily be ruled out.\n\nThe FIPS modules in 3.3, 3.2, 3.1 and 3.0 are not affected by this issue.",
           "Severity": "LOW",
@@ -2352,16 +2289,10 @@
           "LastModifiedDate": "2026-11-09T15:56:44.17Z",
           "introducedBy": [
             {
-              "name": "apk-tools",
-              "version": "2.14.0-r5",
-              "purl": "pkg:apk/alpine/apk-tools@2.14.0-r5?arch=aarch64&distro=3.19.0",
-              "direct": false
-            },
-            {
-              "name": "ssl_client",
-              "version": "1.36.1-r15",
-              "purl": "pkg:apk/alpine/ssl_client@1.36.1-r15?arch=aarch64&distro=3.19.0",
-              "direct": false
+              "name": "libcrypto3",
+              "version": "3.1.4-r2",
+              "purl": "pkg:apk/alpine/libcrypto3@3.1.4-r2?arch=aarch64&distro=3.19.0",
+              "direct": true
             }
           ]
         },
@@ -2383,7 +2314,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:7d19ff77d1fece6a033a73346b09868fd01d3bdec72b6560a2a9515108b04571",
+          "Fingerprint": "sha256:8feddec22102bb313dc77561522c121a40c4eb661051ff35026c85eeaa4f4eea",
           "Title": "openssl: Out-of-bounds read in HTTP client no_proxy handling",
           "Description": "Issue summary: An application using the OpenSSL HTTP client API functions may\ntrigger an out-of-bounds read if the 'no_proxy' environment variable is set and\nthe host portion of the authority component of the HTTP URL is an IPv6 address.\n\nImpact summary: An out-of-bounds read can trigger a crash which leads to\nDenial of Service for an application.\n\nThe OpenSSL HTTP client API functions can be used directly by applications\nbut they are also used by the OCSP client functions and CMP (Certificate\nManagement Protocol) client implementation in OpenSSL. However the URLs used\nby these implementations are unlikely to be controlled by an attacker.\n\nIn this vulnerable code the out of bounds read can only trigger a crash.\nFurthermore the vulnerability requires an attacker-controlled URL to be\npassed from an application to the OpenSSL function and the user has to have\na 'no_proxy' environment variable set. For the aforementioned reasons the\nissue was assessed as Low severity.\n\nThe vulnerable code was introduced in the following patch releases:\n3.0.16, 3.1.8, 3.2.4, 3.3.3, 3.4.0 and 3.5.0.\n\nThe FIPS modules in 3.5, 3.4, 3.3, 3.2, 3.1 and 3.0 are not affected by this\nissue, as the HTTP client implementation is outside the OpenSSL FIPS module\nboundary.",
           "Severity": "LOW",
@@ -2432,16 +2363,10 @@
           "LastModifiedDate": "2026-11-09T21:02:53.39Z",
           "introducedBy": [
             {
-              "name": "apk-tools",
-              "version": "2.14.0-r5",
-              "purl": "pkg:apk/alpine/apk-tools@2.14.0-r5?arch=aarch64&distro=3.19.0",
-              "direct": false
-            },
-            {
-              "name": "ssl_client",
-              "version": "1.36.1-r15",
-              "purl": "pkg:apk/alpine/ssl_client@1.36.1-r15?arch=aarch64&distro=3.19.0",
-              "direct": false
+              "name": "libcrypto3",
+              "version": "3.1.4-r2",
+              "purl": "pkg:apk/alpine/libcrypto3@3.1.4-r2?arch=aarch64&distro=3.19.0",
+              "direct": true
             }
           ]
         },
@@ -2464,7 +2389,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:29f01c2f8437b262188990815a78d25043c1ba355b9f0f44fe8a5e51b71359e0",
+          "Fingerprint": "sha256:27b77353ffe1f4c2c469f7314c7df1bfa8b095305b1415fa3e40b2d2c71c7ce7",
           "Title": "openssl: Possible denial of service in X.509 name checks",
           "Description": "Issue summary: Applications performing certificate name checks (e.g., TLS\nclients checking server certificates) may attempt to read an invalid memory\naddress resulting in abnormal termination of the application process.\n\nImpact summary: Abnormal termination of an application can a cause a denial of\nservice.\n\nApplications performing certificate name checks (e.g., TLS clients checking\nserver certificates) may attempt to read an invalid memory address when\ncomparing the expected name with an `otherName` subject alternative name of an\nX.509 certificate. This may result in an exception that terminates the\napplication program.\n\nNote that basic certificate chain validation (signatures, dates, ...) is not\naffected, the denial of service can occur only when the application also\nspecifies an expected DNS name, Email address or IP address.\n\nTLS servers rarely solicit client certificates, and even when they do, they\ngenerally don't perform a name check against a reference identifier (expected\nidentity), but rather extract the presented identity after checking the\ncertificate chain.  So TLS servers are generally not affected and the severity\nof the issue is Moderate.\n\nThe FIPS modules in 3.3, 3.2, 3.1 and 3.0 are not affected by this issue.",
           "Severity": "HIGH",
@@ -2533,16 +2458,10 @@
           "LastModifiedDate": "2026-06-17T08:17:19.693Z",
           "introducedBy": [
             {
-              "name": "apk-tools",
-              "version": "2.14.0-r5",
-              "purl": "pkg:apk/alpine/apk-tools@2.14.0-r5?arch=aarch64&distro=3.19.0",
-              "direct": false
-            },
-            {
-              "name": "ssl_client",
-              "version": "1.36.1-r15",
-              "purl": "pkg:apk/alpine/ssl_client@1.36.1-r15?arch=aarch64&distro=3.19.0",
-              "direct": false
+              "name": "libssl3",
+              "version": "3.1.4-r2",
+              "purl": "pkg:apk/alpine/libssl3@3.1.4-r2?arch=aarch64&distro=3.19.0",
+              "direct": true
             }
           ]
         },
@@ -2565,7 +2484,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:44076798453e87d66fbb4ceb606febdfaec7dd1b1a6cbe8037009e867ab53a24",
+          "Fingerprint": "sha256:636447d6bc370e0ed189c625e516d769ec9d466701da1d71cb7ec1215f7a66ba",
           "Title": "openssl: POLY1305 MAC implementation corrupts vector registers on PowerPC",
           "Description": "Issue summary: The POLY1305 MAC (message authentication code) implementation\ncontains a bug that might corrupt the internal state of applications running\non PowerPC CPU based platforms if the CPU provides vector instructions.\n\nImpact summary: If an attacker can influence whether the POLY1305 MAC\nalgorithm is used, the application state might be corrupted with various\napplication dependent consequences.\n\nThe POLY1305 MAC (message authentication code) implementation in OpenSSL for\nPowerPC CPUs restores the contents of vector registers in a different order\nthan they are saved. Thus the contents of some of these vector registers\nare corrupted when returning to the caller. The vulnerable code is used only\non newer PowerPC processors supporting the PowerISA 2.07 instructions.\n\nThe consequences of this kind of internal application state corruption can\nbe various - from no consequences, if the calling application does not\ndepend on the contents of non-volatile XMM registers at all, to the worst\nconsequences, where the attacker could get complete control of the application\nprocess. However unless the compiler uses the vector registers for storing\npointers, the most likely consequence, if any, would be an incorrect result\nof some application dependent calculations or a crash leading to a denial of\nservice.\n\nThe POLY1305 MAC algorithm is most frequently used as part of the\nCHACHA20-POLY1305 AEAD (authenticated encryption with associated data)\nalgorithm. The most common usage of this AEAD cipher is with TLS protocol\nversions 1.2 and 1.3. If this cipher is enabled on the server a malicious\nclient can influence whether this AEAD cipher is used. This implies that\nTLS server applications using OpenSSL can be potentially impacted. However\nwe are currently not aware of any concrete application that would be affected\nby this issue therefore we consider this a Low severity security issue.",
           "Severity": "MEDIUM",
@@ -2647,16 +2566,10 @@
           "LastModifiedDate": "2026-10-14T23:17:18.96Z",
           "introducedBy": [
             {
-              "name": "apk-tools",
-              "version": "2.14.0-r5",
-              "purl": "pkg:apk/alpine/apk-tools@2.14.0-r5?arch=aarch64&distro=3.19.0",
-              "direct": false
-            },
-            {
-              "name": "ssl_client",
-              "version": "1.36.1-r15",
-              "purl": "pkg:apk/alpine/ssl_client@1.36.1-r15?arch=aarch64&distro=3.19.0",
-              "direct": false
+              "name": "libssl3",
+              "version": "3.1.4-r2",
+              "purl": "pkg:apk/alpine/libssl3@3.1.4-r2?arch=aarch64&distro=3.19.0",
+              "direct": true
             }
           ]
         },
@@ -2679,7 +2592,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:2e7367dce34b974006fefa002616b17cc7967f072e1345941031fec46c5edd6c",
+          "Fingerprint": "sha256:c4ff12410b075e6f80b81613f0c502cc22d323142ec918738b3d0574b4b550de",
           "Title": "openssl: denial of service via null dereference",
           "Description": "Issue summary: Processing a maliciously formatted PKCS12 file may lead OpenSSL\nto crash leading to a potential Denial of Service attack\n\nImpact summary: Applications loading files in the PKCS12 format from untrusted\nsources might terminate abruptly.\n\nA file in PKCS12 format can contain certificates and keys and may come from an\nuntrusted source. The PKCS12 specification allows certain fields to be NULL, but\nOpenSSL does not correctly check for this case. This can lead to a NULL pointer\ndereference that results in OpenSSL crashing. If an application processes PKCS12\nfiles from an untrusted source using the OpenSSL APIs then that application will\nbe vulnerable to this issue.\n\nOpenSSL APIs that are vulnerable to this are: PKCS12_parse(),\nPKCS12_unpack_p7data(), PKCS12_unpack_p7encdata(), PKCS12_unpack_authsafes()\nand PKCS12_newpass().\n\nWe have also fixed a similar issue in SMIME_write_PKCS7(). However since this\nfunction is related to writing data we do not consider it security significant.\n\nThe FIPS modules in 3.2, 3.1 and 3.0 are not affected by this issue.",
           "Severity": "MEDIUM",
@@ -2688,7 +2601,7 @@
           ],
           "VendorSeverity": {
             "alma": 2,
-            "amazon": 3,
+            "amazon": 2,
             "azure": 2,
             "cbl-mariner": 2,
             "ghsa": 2,
@@ -2771,16 +2684,10 @@
           "LastModifiedDate": "2026-10-15T01:17:18.263Z",
           "introducedBy": [
             {
-              "name": "apk-tools",
-              "version": "2.14.0-r5",
-              "purl": "pkg:apk/alpine/apk-tools@2.14.0-r5?arch=aarch64&distro=3.19.0",
-              "direct": false
-            },
-            {
-              "name": "ssl_client",
-              "version": "1.36.1-r15",
-              "purl": "pkg:apk/alpine/ssl_client@1.36.1-r15?arch=aarch64&distro=3.19.0",
-              "direct": false
+              "name": "libssl3",
+              "version": "3.1.4-r2",
+              "purl": "pkg:apk/alpine/libssl3@3.1.4-r2?arch=aarch64&distro=3.19.0",
+              "direct": true
             }
           ]
         },
@@ -2802,7 +2709,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:71ce5f8d81444a24df9a627c65d3d2c06b96ad291c9a40979f885b46f8bcb9c5",
+          "Fingerprint": "sha256:43be4c6088c615fd34dc62c2344303a3ad9f469f4b7118b2fb5a931476d99e85",
           "Title": "openssl: Out-of-bounds read & write in RFC 3211 KEK Unwrap",
           "Description": "Issue summary: An application trying to decrypt CMS messages encrypted using\npassword based encryption can trigger an out-of-bounds read and write.\n\nImpact summary: This out-of-bounds read may trigger a crash which leads to\nDenial of Service for an application. The out-of-bounds write can cause\na memory corruption which can have various consequences including\na Denial of Service or Execution of attacker-supplied code.\n\nAlthough the consequences of a successful exploit of this vulnerability\ncould be severe, the probability that the attacker would be able to\nperform it is low. Besides, password based (PWRI) encryption support in CMS\nmessages is very rarely used. For that reason the issue was assessed as\nModerate severity according to our Security Policy.\n\nThe FIPS modules in 3.5, 3.4, 3.3, 3.2, 3.1 and 3.0 are not affected by this\nissue, as the CMS implementation is outside the OpenSSL FIPS module\nboundary.",
           "Severity": "MEDIUM",
@@ -2869,16 +2776,10 @@
           "LastModifiedDate": "2026-11-09T20:57:31.21Z",
           "introducedBy": [
             {
-              "name": "apk-tools",
-              "version": "2.14.0-r5",
-              "purl": "pkg:apk/alpine/apk-tools@2.14.0-r5?arch=aarch64&distro=3.19.0",
-              "direct": false
-            },
-            {
-              "name": "ssl_client",
-              "version": "1.36.1-r15",
-              "purl": "pkg:apk/alpine/ssl_client@1.36.1-r15?arch=aarch64&distro=3.19.0",
-              "direct": false
+              "name": "libssl3",
+              "version": "3.1.4-r2",
+              "purl": "pkg:apk/alpine/libssl3@3.1.4-r2?arch=aarch64&distro=3.19.0",
+              "direct": true
             }
           ]
         },
@@ -2900,7 +2801,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:989b3a07f709ecbef481a95abf06a43835331ae7e97c2d68f4044b573a56d6d6",
+          "Fingerprint": "sha256:c2127874f1df95cf15ef9aad2cead6406924a1a3d085eec1199ef490392b6e75",
           "Title": "openssl: Excessive time spent checking invalid RSA public keys",
           "Description": "Issue summary: Checking excessively long invalid RSA public keys may take\na long time.\n\nImpact summary: Applications that use the function EVP_PKEY_public_check()\nto check RSA public keys may experience long delays. Where the key that\nis being checked has been obtained from an untrusted source this may lead\nto a Denial of Service.\n\nWhen function EVP_PKEY_public_check() is called on RSA public keys,\na computation is done to confirm that the RSA modulus, n, is composite.\nFor valid RSA keys, n is a product of two or more large primes and this\ncomputation completes quickly. However, if n is an overly large prime,\nthen this computation would take a long time.\n\nAn application that calls EVP_PKEY_public_check() and supplies an RSA key\nobtained from an untrusted source could be vulnerable to a Denial of Service\nattack.\n\nThe function EVP_PKEY_public_check() is not called from other OpenSSL\nfunctions however it is called from the OpenSSL pkey command line\napplication. For that reason that application is also vulnerable if used\nwith the '-pubin' and '-check' options on untrusted data.\n\nThe OpenSSL SSL/TLS implementation is not affected by this issue.\n\nThe OpenSSL 3.0 and 3.1 FIPS providers are affected by this issue.",
           "Severity": "LOW",
@@ -2971,16 +2872,10 @@
           "LastModifiedDate": "2026-11-10T14:05:10.233Z",
           "introducedBy": [
             {
-              "name": "apk-tools",
-              "version": "2.14.0-r5",
-              "purl": "pkg:apk/alpine/apk-tools@2.14.0-r5?arch=aarch64&distro=3.19.0",
-              "direct": false
-            },
-            {
-              "name": "ssl_client",
-              "version": "1.36.1-r15",
-              "purl": "pkg:apk/alpine/ssl_client@1.36.1-r15?arch=aarch64&distro=3.19.0",
-              "direct": false
+              "name": "libssl3",
+              "version": "3.1.4-r2",
+              "purl": "pkg:apk/alpine/libssl3@3.1.4-r2?arch=aarch64&distro=3.19.0",
+              "direct": true
             }
           ]
         },
@@ -3002,7 +2897,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:3b9c22c9c104fe2f1c77bd3c03359333c0016c7ce97ccc6cc74525ec7935fd06",
+          "Fingerprint": "sha256:87f99713f9363dc227f430ddc860bedaea69e04af31ddff5c67f5b87e225299d",
           "Title": "openssl: Timing side-channel in ECDSA signature computation",
           "Description": "Issue summary: A timing side-channel which could potentially allow recovering\nthe private key exists in the ECDSA signature computation.\n\nImpact summary: A timing side-channel in ECDSA signature computations\ncould allow recovering the private key by an attacker. However, measuring\nthe timing would require either local access to the signing application or\na very fast network connection with low latency.\n\nThere is a timing signal of around 300 nanoseconds when the top word of\nthe inverted ECDSA nonce value is zero. This can happen with significant\nprobability only for some of the supported elliptic curves. In particular\nthe NIST P-521 curve is affected. To be able to measure this leak, the attacker\nprocess must either be located in the same physical computer or must\nhave a very fast network connection with low latency. For that reason\nthe severity of this vulnerability is Low.\n\nThe FIPS modules in 3.4, 3.3, 3.2, 3.1 and 3.0 are affected by this issue.",
           "Severity": "LOW",
@@ -3034,7 +2929,6 @@
           "References": [
             "http://www.openwall.com/lists/oss-security/2025/01/20/2",
             "https://access.redhat.com/errata/RHSA-2025:15699",
-            "https://access.redhat.com/errata/RHSA-2025:16046",
             "https://access.redhat.com/security/cve/CVE-2024-13176",
             "https://bugzilla.redhat.com/2359885",
             "https://bugzilla.redhat.com/2359888",
@@ -3195,7 +3089,7 @@
             "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2025-50102",
             "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2025-50104",
             "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2025-5399",
-            "https://errata.almalinux.org/9/ALSA-2025-16046.html",
+            "https://errata.almalinux.org/10/ALSA-2025-15699.html",
             "https://errata.rockylinux.org/RLSA-2025:15699",
             "https://github.com/advisories/GHSA-r9fv-h47r-823f",
             "https://github.com/openssl/openssl/commit/07272b05b04836a762b4baa874958af51d513844",
@@ -3226,16 +3120,10 @@
           "LastModifiedDate": "2026-11-09T20:22:46.043Z",
           "introducedBy": [
             {
-              "name": "apk-tools",
-              "version": "2.14.0-r5",
-              "purl": "pkg:apk/alpine/apk-tools@2.14.0-r5?arch=aarch64&distro=3.19.0",
-              "direct": false
-            },
-            {
-              "name": "ssl_client",
-              "version": "1.36.1-r15",
-              "purl": "pkg:apk/alpine/ssl_client@1.36.1-r15?arch=aarch64&distro=3.19.0",
-              "direct": false
+              "name": "libssl3",
+              "version": "3.1.4-r2",
+              "purl": "pkg:apk/alpine/libssl3@3.1.4-r2?arch=aarch64&distro=3.19.0",
+              "direct": true
             }
           ]
         },
@@ -3257,7 +3145,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:83dbed950c8fc5bbd1ce07695782dd551a3b1f3bfc3f9ef5be792890d41b346f",
+          "Fingerprint": "sha256:6a509e048706a14ca75417201b860b15a250f8af8d10c1c160daa9fce0d88d01",
           "Title": "openssl: Unbounded memory growth with session handling in TLSv1.3",
           "Description": "Issue summary: Some non-default TLS server configurations can cause unbounded\nmemory growth when processing TLSv1.3 sessions\n\nImpact summary: An attacker may exploit certain server configurations to trigger\nunbounded memory growth that would lead to a Denial of Service\n\nThis problem can occur in TLSv1.3 if the non-default SSL_OP_NO_TICKET option is\nbeing used (but not if early_data support is also configured and the default\nanti-replay protection is in use). In this case, under certain conditions, the\nsession cache can get into an incorrect state and it will fail to flush properly\nas it fills. The session cache will continue to grow in an unbounded manner. A\nmalicious client could deliberately create the scenario for this failure to\nforce a Denial of Service. It may also happen by accident in normal operation.\n\nThis issue only affects TLS servers supporting TLSv1.3. It does not affect TLS\nclients.\n\nThe FIPS modules in 3.2, 3.1 and 3.0 are not affected by this issue. OpenSSL\n1.0.2 is also not affected by this issue.",
           "Severity": "LOW",
@@ -3334,16 +3222,10 @@
           "LastModifiedDate": "2026-11-06T19:29:12.633Z",
           "introducedBy": [
             {
-              "name": "apk-tools",
-              "version": "2.14.0-r5",
-              "purl": "pkg:apk/alpine/apk-tools@2.14.0-r5?arch=aarch64&distro=3.19.0",
-              "direct": false
-            },
-            {
-              "name": "ssl_client",
-              "version": "1.36.1-r15",
-              "purl": "pkg:apk/alpine/ssl_client@1.36.1-r15?arch=aarch64&distro=3.19.0",
-              "direct": false
+              "name": "libssl3",
+              "version": "3.1.4-r2",
+              "purl": "pkg:apk/alpine/libssl3@3.1.4-r2?arch=aarch64&distro=3.19.0",
+              "direct": true
             }
           ]
         },
@@ -3365,7 +3247,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:19732649905e1242d934332d7fc448f5c7a2a2bddddb38abb6c52efd83c5c182",
+          "Fingerprint": "sha256:00d43010592d71eea50f1a9a972b4356e6c9b23c00484cbf59b8ac37341d3849",
           "Title": "openssl: Excessive time spent checking DSA keys and parameters",
           "Description": "Issue summary: Checking excessively long DSA keys or parameters may be very\nslow.\n\nImpact summary: Applications that use the functions EVP_PKEY_param_check()\nor EVP_PKEY_public_check() to check a DSA public key or DSA parameters may\nexperience long delays. Where the key or parameters that are being checked\nhave been obtained from an untrusted source this may lead to a Denial of\nService.\n\nThe functions EVP_PKEY_param_check() or EVP_PKEY_public_check() perform\nvarious checks on DSA parameters. Some of those computations take a long time\nif the modulus (`p` parameter) is too large.\n\nTrying to use a very large modulus is slow and OpenSSL will not allow using\npublic keys with a modulus which is over 10,000 bits in length for signature\nverification. However the key and parameter check functions do not limit\nthe modulus size when performing the checks.\n\nAn application that calls EVP_PKEY_param_check() or EVP_PKEY_public_check()\nand supplies a key or parameters obtained from an untrusted source could be\nvulnerable to a Denial of Service attack.\n\nThese functions are not called by OpenSSL itself on untrusted DSA keys so\nonly applications that directly call these functions may be vulnerable.\n\nAlso vulnerable are the OpenSSL pkey and pkeyparam command line applications\nwhen using the `-check` option.\n\nThe OpenSSL SSL/TLS implementation is not affected by this issue.\n\nThe OpenSSL 3.0 and 3.1 FIPS providers are affected by this issue.",
           "Severity": "LOW",
@@ -3431,16 +3313,10 @@
           "LastModifiedDate": "2026-11-09T16:20:11.16Z",
           "introducedBy": [
             {
-              "name": "apk-tools",
-              "version": "2.14.0-r5",
-              "purl": "pkg:apk/alpine/apk-tools@2.14.0-r5?arch=aarch64&distro=3.19.0",
-              "direct": false
-            },
-            {
-              "name": "ssl_client",
-              "version": "1.36.1-r15",
-              "purl": "pkg:apk/alpine/ssl_client@1.36.1-r15?arch=aarch64&distro=3.19.0",
-              "direct": false
+              "name": "libssl3",
+              "version": "3.1.4-r2",
+              "purl": "pkg:apk/alpine/libssl3@3.1.4-r2?arch=aarch64&distro=3.19.0",
+              "direct": true
             }
           ]
         },
@@ -3462,7 +3338,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:c738c04811c892f4ffd7a37ab746e015bdcf260688049554be886ff8107d1a92",
+          "Fingerprint": "sha256:d50af7e6ceef9ba7cd2762c86f516e1fdb4cd13cb043f9b0ccd52e06c0825bb2",
           "Title": "openssl: Use After Free with SSL_free_buffers",
           "Description": "Issue summary: Calling the OpenSSL API function SSL_free_buffers may cause\nmemory to be accessed that was previously freed in some situations\n\nImpact summary: A use after free can have a range of potential consequences such\nas the corruption of valid data, crashes or execution of arbitrary code.\nHowever, only applications that directly call the SSL_free_buffers function are\naffected by this issue. Applications that do not call this function are not\nvulnerable. Our investigations indicate that this function is rarely used by\napplications.\n\nThe SSL_free_buffers function is used to free the internal OpenSSL buffer used\nwhen processing an incoming record from the network. The call is only expected\nto succeed if the buffer is not currently in use. However, two scenarios have\nbeen identified where the buffer is freed even when still in use.\n\nThe first scenario occurs where a record header has been received from the\nnetwork and processed by OpenSSL, but the full record body has not yet arrived.\nIn this case calling SSL_free_buffers will succeed even though a record has only\nbeen partially processed and the buffer is still in use.\n\nThe second scenario occurs where a full record containing application data has\nbeen received and processed by OpenSSL but the application has only read part of\nthis data. Again a call to SSL_free_buffers will succeed even though the buffer\nis still in use.\n\nWhile these scenarios could occur accidentally during normal operation a\nmalicious attacker could attempt to engineer a stituation where this occurs.\nWe are not aware of this issue being actively exploited.\n\nThe FIPS modules in 3.3, 3.2, 3.1 and 3.0 are not affected by this issue.",
           "Severity": "LOW",
@@ -3475,7 +3351,7 @@
             "azure": 3,
             "cbl-mariner": 3,
             "julia": 3,
-            "oracle-oval": 1,
+            "oracle-oval": 3,
             "photon": 4,
             "redhat": 1,
             "rocky": 1,
@@ -3493,11 +3369,9 @@
           },
           "References": [
             "https://access.redhat.com/errata/RHSA-2024:9333",
+            "https://access.redhat.com/errata/RHSA-2026:97212",
             "https://access.redhat.com/security/cve/CVE-2024-4741",
-            "https://bugzilla.redhat.com/2274020",
-            "https://bugzilla.redhat.com/2281029",
             "https://bugzilla.redhat.com/2283757",
-            "https://bugzilla.redhat.com/2294581",
             "https://bugzilla.redhat.com/show_bug.cgi?id=2274020",
             "https://bugzilla.redhat.com/show_bug.cgi?id=2281029",
             "https://bugzilla.redhat.com/show_bug.cgi?id=2283757",
@@ -3507,7 +3381,7 @@
             "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2024-4603",
             "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2024-4741",
             "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2024-5535",
-            "https://errata.almalinux.org/9/ALSA-2024-9333.html",
+            "https://errata.almalinux.org/10/ALSA-2026-97212.html",
             "https://errata.rockylinux.org/RLSA-2024:9333",
             "https://github.com/advisories/GHSA-6vgq-8qjq-h578",
             "https://github.com/openssl/openssl/commit/704f725b96aa373ee45ecfb23f6abfe8be8d9177",
@@ -3516,7 +3390,7 @@
             "https://github.com/openssl/openssl/commit/e5093133c35ca82874ad83697af76f4b0f7e3bd8",
             "https://github.openssl.org/openssl/extended-releases/commit/f7a045f3143fc6da2ee66bf52d8df04829590dd4",
             "https://linux.oracle.com/cve/CVE-2024-4741.html",
-            "https://linux.oracle.com/errata/ELSA-2026-97212.html",
+            "https://linux.oracle.com/errata/ELSA-2026-50323.html",
             "https://lists.debian.org/debian-lts-announce/2024/10/msg00033.html",
             "https://lists.debian.org/debian-lts-announce/2024/11/msg00000.html",
             "https://nvd.nist.gov/vuln/detail/CVE-2024-4741",
@@ -3531,16 +3405,10 @@
           "LastModifiedDate": "2026-11-09T17:27:44.183Z",
           "introducedBy": [
             {
-              "name": "apk-tools",
-              "version": "2.14.0-r5",
-              "purl": "pkg:apk/alpine/apk-tools@2.14.0-r5?arch=aarch64&distro=3.19.0",
-              "direct": false
-            },
-            {
-              "name": "ssl_client",
-              "version": "1.36.1-r15",
-              "purl": "pkg:apk/alpine/ssl_client@1.36.1-r15?arch=aarch64&distro=3.19.0",
-              "direct": false
+              "name": "libssl3",
+              "version": "3.1.4-r2",
+              "purl": "pkg:apk/alpine/libssl3@3.1.4-r2?arch=aarch64&distro=3.19.0",
+              "direct": true
             }
           ]
         },
@@ -3562,7 +3430,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:ecd090412a669d8aff545372d6078fe631caf4608703cf0b938acde289f1ccd1",
+          "Fingerprint": "sha256:c697e3890d5de324d72913753d23f2b29f0cbf2ddbd3f4ce8f7fba96e2dc2b53",
           "Title": "openssl: SSL_select_next_proto buffer overread",
           "Description": "Issue summary: Calling the OpenSSL API function SSL_select_next_proto with an\nempty supported client protocols buffer may cause a crash or memory contents to\nbe sent to the peer.\n\nImpact summary: A buffer overread can have a range of potential consequences\nsuch as unexpected application beahviour or a crash. In particular this issue\ncould result in up to 255 bytes of arbitrary private data from memory being sent\nto the peer leading to a loss of confidentiality. However, only applications\nthat directly call the SSL_select_next_proto function with a 0 length list of\nsupported client protocols are affected by this issue. This would normally never\nbe a valid scenario and is typically not under attacker control but may occur by\naccident in the case of a configuration or programming error in the calling\napplication.\n\nThe OpenSSL API function SSL_select_next_proto is typically used by TLS\napplications that support ALPN (Application Layer Protocol Negotiation) or NPN\n(Next Protocol Negotiation). NPN is older, was never standardised and\nis deprecated in favour of ALPN. We believe that ALPN is significantly more\nwidely deployed than NPN. The SSL_select_next_proto function accepts a list of\nprotocols from the server and a list of protocols from the client and returns\nthe first protocol that appears in the server list that also appears in the\nclient list. In the case of no overlap between the two lists it returns the\nfirst item in the client list. In either case it will signal whether an overlap\nbetween the two lists was found. In the case where SSL_select_next_proto is\ncalled with a zero length client list it fails to notice this condition and\nreturns the memory immediately following the client list pointer (and reports\nthat there was no overlap in the lists).\n\nThis function is typically called from a server side application callback for\nALPN or a client side application callback for NPN. In the case of ALPN the list\nof protocols supplied by the client is guaranteed by libssl to never be zero in\nlength. The list of server protocols comes from the application and should never\nnormally be expected to be of zero length. In this case if the\nSSL_select_next_proto function has been called as expected (with the list\nsupplied by the client passed in the client/client_len parameters), then the\napplication will not be vulnerable to this issue. If the application has\naccidentally been configured with a zero length server list, and has\naccidentally passed that zero length server list in the client/client_len\nparameters, and has additionally failed to correctly handle a \"no overlap\"\nresponse (which would normally result in a handshake failure in ALPN) then it\nwill be vulnerable to this problem.\n\nIn the case of NPN, the protocol permits the client to opportunistically select\na protocol when there is no overlap. OpenSSL returns the first client protocol\nin the no overlap case in support of this. The list of client protocols comes\nfrom the application and should never normally be expected to be of zero length.\nHowever if the SSL_select_next_proto function is accidentally called with a\nclient_len of 0 then an invalid memory pointer will be returned instead. If the\napplication uses this output as the opportunistic protocol then the loss of\nconfidentiality will occur.\n\nThis issue has been assessed as Low severity because applications are most\nlikely to be vulnerable if they are using NPN instead of ALPN - but NPN is not\nwidely used. It also requires an application configuration or programming error.\nFinally, this issue would not typically be under attacker control making active\nexploitation unlikely.\n\nThe FIPS modules in 3.3, 3.2, 3.1 and 3.0 are not affected by this issue.\n\nDue to the low severity of this issue we are not issuing new releases of\nOpenSSL at this time. The fix will be included in the next releases when they\nbecome available.",
           "Severity": "LOW",
@@ -3694,16 +3562,10 @@
           "LastModifiedDate": "2026-11-10T14:31:44.263Z",
           "introducedBy": [
             {
-              "name": "apk-tools",
-              "version": "2.14.0-r5",
-              "purl": "pkg:apk/alpine/apk-tools@2.14.0-r5?arch=aarch64&distro=3.19.0",
-              "direct": false
-            },
-            {
-              "name": "ssl_client",
-              "version": "1.36.1-r15",
-              "purl": "pkg:apk/alpine/ssl_client@1.36.1-r15?arch=aarch64&distro=3.19.0",
-              "direct": false
+              "name": "libssl3",
+              "version": "3.1.4-r2",
+              "purl": "pkg:apk/alpine/libssl3@3.1.4-r2?arch=aarch64&distro=3.19.0",
+              "direct": true
             }
           ]
         },
@@ -3725,7 +3587,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:1625658bdc40af43cfbbaff2ea458366167b36859c110c58d55c31dd2721bcee",
+          "Fingerprint": "sha256:65644ce8b7f497d206a0f49fa9ec8dfcf5370d3b7cb78dcbcafb08229a261b5d",
           "Title": "openssl: Low-level invalid GF(2^m) parameters lead to OOB memory access",
           "Description": "Issue summary: Use of the low-level GF(2^m) elliptic curve APIs with untrusted\nexplicit values for the field polynomial can lead to out-of-bounds memory reads\nor writes.\n\nImpact summary: Out of bound memory writes can lead to an application crash or\neven a possibility of a remote code execution, however, in all the protocols\ninvolving Elliptic Curve Cryptography that we're aware of, either only \"named\ncurves\" are supported, or, if explicit curve parameters are supported, they\nspecify an X9.62 encoding of binary (GF(2^m)) curves that can't represent\nproblematic input values. Thus the likelihood of existence of a vulnerable\napplication is low.\n\nIn particular, the X9.62 encoding is used for ECC keys in X.509 certificates,\nso problematic inputs cannot occur in the context of processing X.509\ncertificates.  Any problematic use-cases would have to be using an \"exotic\"\ncurve encoding.\n\nThe affected APIs include: EC_GROUP_new_curve_GF2m(), EC_GROUP_new_from_params(),\nand various supporting BN_GF2m_*() functions.\n\nApplications working with \"exotic\" explicit binary (GF(2^m)) curve parameters,\nthat make it possible to represent invalid field polynomials with a zero\nconstant term, via the above or similar APIs, may terminate abruptly as a\nresult of reading or writing outside of array bounds.  Remote code execution\ncannot easily be ruled out.\n\nThe FIPS modules in 3.3, 3.2, 3.1 and 3.0 are not affected by this issue.",
           "Severity": "LOW",
@@ -3781,16 +3643,10 @@
           "LastModifiedDate": "2026-11-09T15:56:44.17Z",
           "introducedBy": [
             {
-              "name": "apk-tools",
-              "version": "2.14.0-r5",
-              "purl": "pkg:apk/alpine/apk-tools@2.14.0-r5?arch=aarch64&distro=3.19.0",
-              "direct": false
-            },
-            {
-              "name": "ssl_client",
-              "version": "1.36.1-r15",
-              "purl": "pkg:apk/alpine/ssl_client@1.36.1-r15?arch=aarch64&distro=3.19.0",
-              "direct": false
+              "name": "libssl3",
+              "version": "3.1.4-r2",
+              "purl": "pkg:apk/alpine/libssl3@3.1.4-r2?arch=aarch64&distro=3.19.0",
+              "direct": true
             }
           ]
         },
@@ -3812,7 +3668,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:6d8d44b91bcdb2b17a122adf61f4f415d1b80251dfe39ff510c4351ff88abac5",
+          "Fingerprint": "sha256:38dc835205ebc666ce15b6f51e035a18a74824ee5152c349e3b9d685d3fb3c9b",
           "Title": "openssl: Out-of-bounds read in HTTP client no_proxy handling",
           "Description": "Issue summary: An application using the OpenSSL HTTP client API functions may\ntrigger an out-of-bounds read if the 'no_proxy' environment variable is set and\nthe host portion of the authority component of the HTTP URL is an IPv6 address.\n\nImpact summary: An out-of-bounds read can trigger a crash which leads to\nDenial of Service for an application.\n\nThe OpenSSL HTTP client API functions can be used directly by applications\nbut they are also used by the OCSP client functions and CMP (Certificate\nManagement Protocol) client implementation in OpenSSL. However the URLs used\nby these implementations are unlikely to be controlled by an attacker.\n\nIn this vulnerable code the out of bounds read can only trigger a crash.\nFurthermore the vulnerability requires an attacker-controlled URL to be\npassed from an application to the OpenSSL function and the user has to have\na 'no_proxy' environment variable set. For the aforementioned reasons the\nissue was assessed as Low severity.\n\nThe vulnerable code was introduced in the following patch releases:\n3.0.16, 3.1.8, 3.2.4, 3.3.3, 3.4.0 and 3.5.0.\n\nThe FIPS modules in 3.5, 3.4, 3.3, 3.2, 3.1 and 3.0 are not affected by this\nissue, as the HTTP client implementation is outside the OpenSSL FIPS module\nboundary.",
           "Severity": "LOW",
@@ -3861,16 +3717,10 @@
           "LastModifiedDate": "2026-11-09T21:02:53.39Z",
           "introducedBy": [
             {
-              "name": "apk-tools",
-              "version": "2.14.0-r5",
-              "purl": "pkg:apk/alpine/apk-tools@2.14.0-r5?arch=aarch64&distro=3.19.0",
-              "direct": false
-            },
-            {
-              "name": "ssl_client",
-              "version": "1.36.1-r15",
-              "purl": "pkg:apk/alpine/ssl_client@1.36.1-r15?arch=aarch64&distro=3.19.0",
-              "direct": false
+              "name": "libssl3",
+              "version": "3.1.4-r2",
+              "purl": "pkg:apk/alpine/libssl3@3.1.4-r2?arch=aarch64&distro=3.19.0",
+              "direct": true
             }
           ]
         },
@@ -3893,7 +3743,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:6c472aafed4bdf5313ba51df5f7c6f1bcf40c1f3162e1974e22d0844123b4a2f",
+          "Fingerprint": "sha256:abeac5d3a35e6f145e0d19a02f63a84790bc7c5a500386e9c95f6158bae9af6f",
           "Title": "musl libc 0.9.13 through 1.2.5 before 1.2.6 has an out-of-bounds write ...",
           "Description": "musl libc 0.9.13 through 1.2.5 before 1.2.6 has an out-of-bounds write vulnerability when an attacker can trigger iconv conversion of untrusted EUC-KR text to UTF-8.",
           "Severity": "HIGH",
@@ -3901,14 +3751,9 @@
             "CWE-787"
           ],
           "VendorSeverity": {
-            "julia": 3,
             "nvd": 3
           },
           "CVSS": {
-            "julia": {
-              "V3Vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:H",
-              "V3Score": 7
-            },
             "nvd": {
               "V3Vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:H",
               "V3Score": 7
@@ -3923,30 +3768,16 @@
             "http://www.openwall.com/lists/oss-security/2025/02/14/6",
             "https://git.musl-libc.org/cgit/musl/commit/?id=c47ad25ea3b484e10326f933e927c0bc8cded3da",
             "https://git.musl-libc.org/cgit/musl/commit/?id=e5adcd97b5196e29991b524237381a0202a60659",
-            "https://github.com/advisories/GHSA-xpv5-92cc-8f65",
-            "https://nvd.nist.gov/vuln/detail/CVE-2025-26519",
             "https://www.openwall.com/lists/oss-security/2025/02/13/2"
           ],
           "PublishedDate": "2025-02-14T04:15:09.05Z",
           "LastModifiedDate": "2026-06-17T09:01:57.26Z",
           "introducedBy": [
             {
-              "name": "apk-tools",
-              "version": "2.14.0-r5",
-              "purl": "pkg:apk/alpine/apk-tools@2.14.0-r5?arch=aarch64&distro=3.19.0",
-              "direct": false
-            },
-            {
-              "name": "ssl_client",
-              "version": "1.36.1-r15",
-              "purl": "pkg:apk/alpine/ssl_client@1.36.1-r15?arch=aarch64&distro=3.19.0",
-              "direct": false
-            },
-            {
-              "name": "libc-utils",
-              "version": "0.7.2-r5",
-              "purl": "pkg:apk/alpine/libc-utils@0.7.2-r5?arch=aarch64&distro=3.19.0",
-              "direct": false
+              "name": "musl",
+              "version": "1.2.4_git20230717-r4",
+              "purl": "pkg:apk/alpine/musl@1.2.4_git20230717-r4?arch=aarch64&distro=3.19.0",
+              "direct": true
             }
           ]
         },
@@ -3968,7 +3799,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:11eae0a113c011f5a593e5395e9b2f64c3488e612e572d37a648eaf28820b2a7",
+          "Fingerprint": "sha256:cad98a2361a69e058c27a3234feb3834397ae4a47aa8ff7eaf36a3b1307d7c97",
           "Title": "musl: musl libc: Arbitrary code execution and denial of service via stack-based memory corruption in qsort",
           "Description": "An issue was discovered in musl libc 0.7.10 through 1.2.6. Stack-based memory corruption can occur during qsort of very large arrays, due to incorrectly implemented double-word primitives. The number of elements must exceed about seven million, i.e., the 32nd Leonardo number on 32-bit platforms (or the 64th Leonardo number on 64-bit platforms, which is not practical).",
           "Severity": "HIGH",
@@ -3976,14 +3807,9 @@
             "CWE-670"
           ],
           "VendorSeverity": {
-            "julia": 3,
             "redhat": 3
           },
           "CVSS": {
-            "julia": {
-              "V3Vector": "CVSS:3.1/AV:L/AC:H/PR:N/UI:N/S:C/C:H/I:H/A:H",
-              "V3Score": 8.2
-            },
             "redhat": {
               "V3Vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:C/C:H/I:H/A:H",
               "V3Score": 7.8
@@ -4001,22 +3827,10 @@
           "LastModifiedDate": "2026-06-17T10:44:51.887Z",
           "introducedBy": [
             {
-              "name": "apk-tools",
-              "version": "2.14.0-r5",
-              "purl": "pkg:apk/alpine/apk-tools@2.14.0-r5?arch=aarch64&distro=3.19.0",
-              "direct": false
-            },
-            {
-              "name": "ssl_client",
-              "version": "1.36.1-r15",
-              "purl": "pkg:apk/alpine/ssl_client@1.36.1-r15?arch=aarch64&distro=3.19.0",
-              "direct": false
-            },
-            {
-              "name": "libc-utils",
-              "version": "0.7.2-r5",
-              "purl": "pkg:apk/alpine/libc-utils@0.7.2-r5?arch=aarch64&distro=3.19.0",
-              "direct": false
+              "name": "musl",
+              "version": "1.2.4_git20230717-r4",
+              "purl": "pkg:apk/alpine/musl@1.2.4_git20230717-r4?arch=aarch64&distro=3.19.0",
+              "direct": true
             }
           ]
         },
@@ -4038,7 +3852,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:529d5633a3906d24a30c88260c55c4a81147f6f588de85884e73f412c5aa52a5",
+          "Fingerprint": "sha256:99d3669f03673470e220402a9aee2e0963e414a95860b7f5cd484a11313066e4",
           "Title": "musl libc: GB18030 4-byte Decoder: musl libc: Denial of Service via inefficient algorithmic complexity in iconv",
           "Description": "A security flaw has been discovered in musl libc up to 1.2.6. Affected is the function iconv of the file src/locale/iconv.c of the component GB18030 4-byte Decoder. Performing a manipulation results in inefficient algorithmic complexity. The attack must be initiated from a local position. To fix this issue, it is recommended to deploy a patch.",
           "Severity": "MEDIUM",
@@ -4070,22 +3884,10 @@
           "LastModifiedDate": "2026-10-26T21:10:00.17Z",
           "introducedBy": [
             {
-              "name": "apk-tools",
-              "version": "2.14.0-r5",
-              "purl": "pkg:apk/alpine/apk-tools@2.14.0-r5?arch=aarch64&distro=3.19.0",
-              "direct": false
-            },
-            {
-              "name": "ssl_client",
-              "version": "1.36.1-r15",
-              "purl": "pkg:apk/alpine/ssl_client@1.36.1-r15?arch=aarch64&distro=3.19.0",
-              "direct": false
-            },
-            {
-              "name": "libc-utils",
-              "version": "0.7.2-r5",
-              "purl": "pkg:apk/alpine/libc-utils@0.7.2-r5?arch=aarch64&distro=3.19.0",
-              "direct": false
+              "name": "musl",
+              "version": "1.2.4_git20230717-r4",
+              "purl": "pkg:apk/alpine/musl@1.2.4_git20230717-r4?arch=aarch64&distro=3.19.0",
+              "direct": true
             }
           ]
         },
@@ -4108,7 +3910,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:52d1fe5d5248b84f419202529c7a6b7df39ec0f16bb45c75a30deeb97938cb79",
+          "Fingerprint": "sha256:ca70536602bf6d74a15f53d288b75f10f9e4616363f5db388355b1c8cc58fd05",
           "Title": "musl libc 0.9.13 through 1.2.5 before 1.2.6 has an out-of-bounds write ...",
           "Description": "musl libc 0.9.13 through 1.2.5 before 1.2.6 has an out-of-bounds write vulnerability when an attacker can trigger iconv conversion of untrusted EUC-KR text to UTF-8.",
           "Severity": "HIGH",
@@ -4116,14 +3918,9 @@
             "CWE-787"
           ],
           "VendorSeverity": {
-            "julia": 3,
             "nvd": 3
           },
           "CVSS": {
-            "julia": {
-              "V3Vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:H",
-              "V3Score": 7
-            },
             "nvd": {
               "V3Vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:H",
               "V3Score": 7
@@ -4138,18 +3935,16 @@
             "http://www.openwall.com/lists/oss-security/2025/02/14/6",
             "https://git.musl-libc.org/cgit/musl/commit/?id=c47ad25ea3b484e10326f933e927c0bc8cded3da",
             "https://git.musl-libc.org/cgit/musl/commit/?id=e5adcd97b5196e29991b524237381a0202a60659",
-            "https://github.com/advisories/GHSA-xpv5-92cc-8f65",
-            "https://nvd.nist.gov/vuln/detail/CVE-2025-26519",
             "https://www.openwall.com/lists/oss-security/2025/02/13/2"
           ],
           "PublishedDate": "2025-02-14T04:15:09.05Z",
           "LastModifiedDate": "2026-06-17T09:01:57.26Z",
           "introducedBy": [
             {
-              "name": "libc-utils",
-              "version": "0.7.2-r5",
-              "purl": "pkg:apk/alpine/libc-utils@0.7.2-r5?arch=aarch64&distro=3.19.0",
-              "direct": false
+              "name": "musl-utils",
+              "version": "1.2.4_git20230717-r4",
+              "purl": "pkg:apk/alpine/musl-utils@1.2.4_git20230717-r4?arch=aarch64&distro=3.19.0",
+              "direct": true
             }
           ]
         },
@@ -4171,7 +3966,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:2e167ca73c3b33b0ae18eea03df8f0c8eafd4180f1f44083334bb70129fe6320",
+          "Fingerprint": "sha256:6a795573a767a7990aa2d98fc9472991eba49fdd0ab6c050788d57e185c80d32",
           "Title": "musl: musl libc: Arbitrary code execution and denial of service via stack-based memory corruption in qsort",
           "Description": "An issue was discovered in musl libc 0.7.10 through 1.2.6. Stack-based memory corruption can occur during qsort of very large arrays, due to incorrectly implemented double-word primitives. The number of elements must exceed about seven million, i.e., the 32nd Leonardo number on 32-bit platforms (or the 64th Leonardo number on 64-bit platforms, which is not practical).",
           "Severity": "HIGH",
@@ -4179,14 +3974,9 @@
             "CWE-670"
           ],
           "VendorSeverity": {
-            "julia": 3,
             "redhat": 3
           },
           "CVSS": {
-            "julia": {
-              "V3Vector": "CVSS:3.1/AV:L/AC:H/PR:N/UI:N/S:C/C:H/I:H/A:H",
-              "V3Score": 8.2
-            },
             "redhat": {
               "V3Vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:C/C:H/I:H/A:H",
               "V3Score": 7.8
@@ -4204,10 +3994,10 @@
           "LastModifiedDate": "2026-06-17T10:44:51.887Z",
           "introducedBy": [
             {
-              "name": "libc-utils",
-              "version": "0.7.2-r5",
-              "purl": "pkg:apk/alpine/libc-utils@0.7.2-r5?arch=aarch64&distro=3.19.0",
-              "direct": false
+              "name": "musl-utils",
+              "version": "1.2.4_git20230717-r4",
+              "purl": "pkg:apk/alpine/musl-utils@1.2.4_git20230717-r4?arch=aarch64&distro=3.19.0",
+              "direct": true
             }
           ]
         },
@@ -4229,7 +4019,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:9db2bdc108f23658346b28dd2d22dce435570b9be676b13fc5d1d9174e602ccc",
+          "Fingerprint": "sha256:7786419d78e411ee0322998cac080d558b06eaab3ebf366e950de1535482b765",
           "Title": "musl libc: GB18030 4-byte Decoder: musl libc: Denial of Service via inefficient algorithmic complexity in iconv",
           "Description": "A security flaw has been discovered in musl libc up to 1.2.6. Affected is the function iconv of the file src/locale/iconv.c of the component GB18030 4-byte Decoder. Performing a manipulation results in inefficient algorithmic complexity. The attack must be initiated from a local position. To fix this issue, it is recommended to deploy a patch.",
           "Severity": "MEDIUM",
@@ -4261,10 +4051,10 @@
           "LastModifiedDate": "2026-10-26T21:10:00.17Z",
           "introducedBy": [
             {
-              "name": "libc-utils",
-              "version": "0.7.2-r5",
-              "purl": "pkg:apk/alpine/libc-utils@0.7.2-r5?arch=aarch64&distro=3.19.0",
-              "direct": false
+              "name": "musl-utils",
+              "version": "1.2.4_git20230717-r4",
+              "purl": "pkg:apk/alpine/musl-utils@1.2.4_git20230717-r4?arch=aarch64&distro=3.19.0",
+              "direct": true
             }
           ]
         },
@@ -4287,7 +4077,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:12276b9960aeadfce9ddb8d37b702a16f714cbc247b029c87b075ef5e0098117",
+          "Fingerprint": "sha256:be4b5ead32c17798a6d539bdbb65ca2a976c2abf359ed503c7eca862368cee41",
           "Title": "busybox: use-after-free in awk",
           "Description": "A use-after-free vulnerability was discovered in xasprintf function in xfuncs_printf.c:344 in BusyBox v.1.36.1.",
           "Severity": "MEDIUM",
@@ -4321,14 +4111,7 @@
           ],
           "PublishedDate": "2023-11-27T22:15:07.94Z",
           "LastModifiedDate": "2026-06-17T06:23:46.477Z",
-          "introducedBy": [
-            {
-              "name": "ssl_client",
-              "version": "1.36.1-r15",
-              "purl": "pkg:apk/alpine/ssl_client@1.36.1-r15?arch=aarch64&distro=3.19.0",
-              "direct": true
-            }
-          ]
+          "introducedBy": []
         },
         {
           "VulnerabilityID": "CVE-2023-42364",
@@ -4349,7 +4132,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:f30e6996c10e6a0df7493d0fbc2a1148ad7c2e6b157c64c315d39830b450521f",
+          "Fingerprint": "sha256:7b4a3e9628e3e06ff20e5e863f86debcceb4d72fbd6a52c14e4fe4293201d065",
           "Title": "busybox: use-after-free",
           "Description": "A use-after-free vulnerability in BusyBox v.1.36.1 allows attackers to cause a denial of service via a crafted awk pattern in the awk.c evaluate function.",
           "Severity": "MEDIUM",
@@ -4385,14 +4168,7 @@
           ],
           "PublishedDate": "2023-11-27T23:15:07.313Z",
           "LastModifiedDate": "2026-06-17T06:23:46.627Z",
-          "introducedBy": [
-            {
-              "name": "ssl_client",
-              "version": "1.36.1-r15",
-              "purl": "pkg:apk/alpine/ssl_client@1.36.1-r15?arch=aarch64&distro=3.19.0",
-              "direct": true
-            }
-          ]
+          "introducedBy": []
         },
         {
           "VulnerabilityID": "CVE-2023-42365",
@@ -4413,7 +4189,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:4b76dd14b855f5a4161dae1246cb5f609311f9fe6aead106d118747a161e297c",
+          "Fingerprint": "sha256:7c07268407f22a8245e48344b6949178040918ddb4ce2ce78a841e02f26bda09",
           "Title": "busybox: use-after-free",
           "Description": "A use-after-free vulnerability was discovered in BusyBox v.1.36.1 via a crafted awk pattern in the awk.c copyvar function.",
           "Severity": "MEDIUM",
@@ -4449,14 +4225,7 @@
           ],
           "PublishedDate": "2023-11-27T23:15:07.373Z",
           "LastModifiedDate": "2026-06-17T06:23:46.837Z",
-          "introducedBy": [
-            {
-              "name": "ssl_client",
-              "version": "1.36.1-r15",
-              "purl": "pkg:apk/alpine/ssl_client@1.36.1-r15?arch=aarch64&distro=3.19.0",
-              "direct": true
-            }
-          ]
+          "introducedBy": []
         },
         {
           "VulnerabilityID": "CVE-2023-42366",
@@ -4477,7 +4246,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:5705dbc3c44a802cd2438efb121ebb4b4f947ff82aae9e01ad7a1740c4394c46",
+          "Fingerprint": "sha256:4450055bdcd36a7cc9597286783eb79346b75457fc31793d12c2c0274a24c616",
           "Title": "busybox: A heap-buffer-overflow",
           "Description": "A heap-buffer-overflow was discovered in BusyBox v.1.36.1 in the next_token function at awk.c:1159.",
           "Severity": "MEDIUM",
@@ -4510,14 +4279,7 @@
           ],
           "PublishedDate": "2023-11-27T23:15:07.42Z",
           "LastModifiedDate": "2026-10-08T22:17:24.96Z",
-          "introducedBy": [
-            {
-              "name": "ssl_client",
-              "version": "1.36.1-r15",
-              "purl": "pkg:apk/alpine/ssl_client@1.36.1-r15?arch=aarch64&distro=3.19.0",
-              "direct": true
-            }
-          ]
+          "introducedBy": []
         },
         {
           "VulnerabilityID": "CVE-2024-58251",
@@ -4537,7 +4299,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:eda5e4a3dbf947a9ecb60f513b68cb0360d2043f8da3b6ab742a3a124b92d59f",
+          "Fingerprint": "sha256:437bd02afba6ffbdc85a5d12a9d1956794989494fd6ce124f84dc11e8ee55458",
           "Title": "In netstat in BusyBox through 1.37.0, local users can launch of networ ...",
           "Description": "In netstat in BusyBox through 1.37.0, local users can launch of network application with an argv[0] containing an ANSI terminal escape sequence, leading to a denial of service (terminal locked up) when netstat is used by a victim.",
           "Severity": "MEDIUM",
@@ -4556,14 +4318,7 @@
           ],
           "PublishedDate": "2025-04-23T18:16:03.057Z",
           "LastModifiedDate": "2026-06-17T08:14:42.853Z",
-          "introducedBy": [
-            {
-              "name": "ssl_client",
-              "version": "1.36.1-r15",
-              "purl": "pkg:apk/alpine/ssl_client@1.36.1-r15?arch=aarch64&distro=3.19.0",
-              "direct": true
-            }
-          ]
+          "introducedBy": []
         },
         {
           "VulnerabilityID": "CVE-2025-46394",
@@ -4584,7 +4339,7 @@
             "Name": "Alpine Secdb",
             "URL": "https://secdb.alpinelinux.org/"
           },
-          "Fingerprint": "sha256:214ee7b9454aa2bbab96c162c75944a78319a1873a8806f5da38b86a59f9ca64",
+          "Fingerprint": "sha256:2cba3cce07424d95591e80fc6bb474745b18be6aaa44fd1cca887ddc01da8baa",
           "Title": "In tar in BusyBox through 1.37.0, a TAR archive can have filenames hid ...",
           "Description": "In tar in BusyBox through 1.37.0, a TAR archive can have filenames hidden from a listing through the use of terminal escape sequences.",
           "Severity": "LOW",
@@ -4615,14 +4370,7 @@
           ],
           "PublishedDate": "2025-04-23T16:15:48.713Z",
           "LastModifiedDate": "2026-06-17T09:26:20.32Z",
-          "introducedBy": [
-            {
-              "name": "ssl_client",
-              "version": "1.36.1-r15",
-              "purl": "pkg:apk/alpine/ssl_client@1.36.1-r15?arch=aarch64&distro=3.19.0",
-              "direct": true
-            }
-          ]
+          "introducedBy": []
         }
       ]
     }
