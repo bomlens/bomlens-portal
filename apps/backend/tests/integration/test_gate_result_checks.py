@@ -582,6 +582,10 @@ async def test_a_project_key_reads_the_checks(world, db_factory, client, on) -> 
         {"commit_sha": SHA},
         {"scan_id": "older"},
         {"scan_id": "missing"},
+        {"scan_id": "not-a-uuid"},
+        {"ref": "r" * 256},
+        {"release": "v" * 101},
+        {"scan_id": "not-a-uuid", "commit_sha": "zz", "ref": "r" * 256},
     ],
 )
 @pytest.mark.parametrize("who", ["stranger", "sibling-key"])
@@ -599,6 +603,19 @@ async def test_callers_outside_the_project_get_the_projects_404_first(
     assert response.json()["title"] == "Project Not Found"
 
 
+@pytest.mark.parametrize(
+    "params", [{"scan_id": "not-a-uuid"}, {"ref": "r" * 256}, {"release": "v" * 101}]
+)
+async def test_a_reader_still_gets_the_validation_422(
+    world, db_factory, client, on, params: dict[str, str]
+) -> None:
+    s = await scene(world, db_factory)
+    for headers in (s.member(), s.api_key()):
+        response = await get(client, s, headers, **params)
+        assert response.status_code == 422, response.text
+        assert response.json()["title"] == "Validation Error"
+
+
 async def test_an_anonymous_caller_is_a_401(world, db_factory, client, on) -> None:
     s = await scene(world, db_factory)
     response = await get(client, s, {}, commit_sha="zz", scan_id=str(s.older))
@@ -610,63 +627,122 @@ async def test_an_anonymous_caller_is_a_401(world, db_factory, client, on) -> No
 # ---------------------------------------------------------------------------
 
 
-async def test_snapshot_not_fresh_never_reaches_the_client(
+async def test_the_snapshot_starts_on_a_session_with_no_transaction(
     world, db_factory, client, on, monkeypatch
 ) -> None:
-    """The route ends the access checks' transaction before the checks'
-    snapshot; should one still be open it rolls back and asks once more."""
-    from api.v1 import policy_gate as route
-    from services import gate_checks
-
-    calls: list[bool] = []
-
-    async def refusing_once(session: Any, *args: Any, **kwargs: Any) -> Any:
-        calls.append(session.in_transaction())
-        if len(calls) == 1:
-            await session.execute(sa.text("SELECT 1"))
-            raise gate_checks.SnapshotNotFresh("still open")
-        return await gate_checks.evaluate_checks(session, *args, **kwargs)
-
-    s = await scene(world, db_factory)
-    monkeypatch.setattr(route, "evaluate_checks", refusing_once)
-    response = await get(client, s, commit_sha=SHA)
-    assert response.status_code == 200, response.text
-    assert response.json()["overall"] == "pass"
-    # The first call came on a session whose access checks had been ended.
-    assert calls == [False, False]
-
-
-async def test_the_checks_run_in_their_own_snapshot(
-    world, db_factory, client, on, monkeypatch
-) -> None:
-    """The legacy reads leave a transaction open; the route must end it, or
-    ``evaluate_checks`` refuses (no retry would be needed)."""
+    """Why ``SnapshotNotFresh`` cannot reach the client: the route commits
+    the access checks' transaction and runs no statement before the
+    snapshot, so the session has none open when the snapshot starts."""
     from api.v1 import policy_gate as route
     from services import gate_checks
 
     seen: list[bool] = []
 
-    async def watching(session: Any, *args: Any, **kwargs: Any) -> Any:
+    def watching(session: Any) -> Any:
         seen.append(session.in_transaction())
-        return await gate_checks.evaluate_checks(session, *args, **kwargs)
+        return gate_checks.checks_snapshot(session)
 
     s = await scene(world, db_factory)
-    monkeypatch.setattr(route, "evaluate_checks", watching)
-    assert (await get(client, s)).status_code == 200
-    assert seen == [False]
+    monkeypatch.setattr(route, "checks_snapshot", watching)
+    for headers in (s.member(), s.api_key()):
+        assert (await get(client, s, headers, commit_sha=SHA)).status_code == 200
+    assert seen == [False, False]
 
 
-async def test_a_pinned_scan_gone_before_the_checks_is_a_404(
+async def test_gate_and_checks_read_one_snapshot(
     world, db_factory, client, on, monkeypatch
 ) -> None:
+    """A scan finishing after the legacy fields were read is seen neither by
+    them nor by ``checks``: both read the current scan of the snapshot."""
     from api.v1 import policy_gate as route
-    from services import gate_checks
-
-    async def gone(*args: Any, **kwargs: Any) -> Any:
-        raise gate_checks.ChecksScanNotFound("deleted between the reads")
+    from services import policy_gate as gate_service
 
     s = await scene(world, db_factory)
-    monkeypatch.setattr(route, "evaluate_checks", gone)
-    response = await get(client, s, scan_id=str(s.current))
-    assert response.status_code == 404
-    assert response.json()["title"] == "Scan Snapshot Not Found"
+    landed: list[uuid.UUID] = []
+
+    async def then_a_scan_lands(*args: Any, **kwargs: Any) -> Any:
+        result = await gate_service.evaluate_gate(*args, **kwargs)
+        newer = scan_with_sha(world, "f" * 40, created_at=T0 + timedelta(hours=5))
+        world.link(world.persist(newer))
+        landed.append(newer)
+        return result
+
+    monkeypatch.setattr(route, "evaluate_gate", then_a_scan_lands)
+    body = (await get(client, s)).json()
+    assert landed
+    assert body["scan_id"] == check(body, "sca")["scan_id"] == str(s.current)
+    assert check(body, "sca")["state"] == "pass"
+    # Outside the snapshot the new scan is the current result.
+    monkeypatch.undo()
+    monkeypatch.setenv("GATE_CHECKS_ENABLED", "true")
+    after = (await get(client, s)).json()
+    assert after["scan_id"] == check(after, "sca")["scan_id"] == str(landed[0])
+
+
+async def test_a_pin_is_judged_in_the_snapshot_it_is_evaluated_in(
+    world, db_factory, client, on, monkeypatch
+) -> None:
+    """The pin check and the evaluation share the snapshot: a newer scan of
+    the same commit landing between them changes neither."""
+    from api.v1 import policy_gate as route
+    from services import policy_gate as gate_service
+
+    s = await scene(world, db_factory)
+
+    async def then_a_scan_lands(*args: Any, **kwargs: Any) -> Any:
+        result = await gate_service.evaluate_gate(*args, **kwargs)
+        world.link(
+            world.persist(scan_with_sha(world, OTHER_SHA, created_at=T0 + timedelta(hours=5)))
+        )
+        return result
+
+    monkeypatch.setattr(route, "evaluate_gate", then_a_scan_lands)
+    response = await get(client, s, scan_id=str(s.older), commit_sha=OTHER_SHA)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["scan_id"] == check(body, "sca")["scan_id"] == str(s.older)
+    # Afterwards the older scan is no longer the newest of its commit.
+    monkeypatch.undo()
+    monkeypatch.setenv("GATE_CHECKS_ENABLED", "true")
+    again = await get(client, s, scan_id=str(s.older), commit_sha=OTHER_SHA)
+    assert (again.status_code, again.json()["type"]) == (422, NOT_SELECTABLE)
+
+
+# ---------------------------------------------------------------------------
+# An older scan of the same commit (review item 1)
+# ---------------------------------------------------------------------------
+
+SHA2 = hashlib.sha1(b"4-09 same commit twice").hexdigest()
+
+
+async def test_only_the_newest_scan_of_a_commit_may_be_pinned(
+    world, db_factory, client, on, monkeypatch
+) -> None:
+    s = await scene(world, db_factory, excepted=False)
+    passing = scan_with_sha(
+        world, SHA2, created_at=T0 + timedelta(hours=2), scan_metadata={"release": "2.0"}
+    )
+    blocking = scan_with_sha(world, SHA2, created_at=T0 + timedelta(hours=3))
+    world.link(world.persist(blocking))
+    later = scan_with_sha(world, "a" * 40, created_at=T0 + timedelta(hours=4))
+    # The older scan alone passes: what a stale pin would have bought.
+    monkeypatch.setenv("GATE_CHECKS_ENABLED", "false")
+    assert (await get(client, s, scan_id=str(passing))).json()["gate"] == "pass"
+    monkeypatch.setenv("GATE_CHECKS_ENABLED", "true")
+    for headers in (s.member(), s.api_key()):
+        for params in (
+            {"scan_id": str(passing), "commit_sha": SHA2},
+            {"release": "2.0", "commit_sha": SHA2},
+        ):
+            response = await get(client, s, headers, **params)
+            assert (response.status_code, response.json()["type"]) == (422, NOT_SELECTABLE)
+    # The newest scan of the commit is accepted although it is not current.
+    response = await get(client, s, scan_id=str(blocking), commit_sha=SHA2)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["scan_id"] == check(body, "sca")["scan_id"] == str(blocking)
+    assert check(body, "sca")["state"] == "violation" and body["overall"] == "fail"
+    # Without a pin the commit is judged on that same scan.
+    body = (await get(client, s, commit_sha=SHA2)).json()
+    assert check(body, "sca")["scan_id"] == str(blocking)
+    assert later != blocking

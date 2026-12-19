@@ -201,7 +201,8 @@ reach a state-derived 409:
                                           ChangeRequestRevisionConflict /
                                           ChangeRequestApplyUnavailable)
   - build gate per-gate checks (4-09) × malformed commit, older scan,
-    older scan of another commit, missing scan
+    older scan of another commit, missing scan, malformed scan_id, overlong
+    ref or release (FastAPI's validation 422, switch on only)
                                        → Project Not Found 404 (stranger, a
                                           key of another project) (not the
                                           422 or the scan 404 a member or the
@@ -1414,6 +1415,9 @@ async def test_security_findings_read_hides_the_project_before_any_state(
         ("older-scan-other-commit", 422, "Scan Not Selectable"),
         ("missing-scan", 404, "Scan Snapshot Not Found"),
         ("bad-commit-missing-scan", 422, "Invalid Commit"),
+        ("malformed-scan", 422, "Validation Error"),
+        ("long-ref", 422, "Validation Error"),
+        ("long-release", 422, "Validation Error"),
     ],
 )
 async def test_gate_checks_hide_the_project_before_any_state(
@@ -1454,6 +1458,9 @@ async def test_gate_checks_hide_the_project_before_any_state(
         "older-scan-other-commit": {"scan_id": str(older.id), "commit_sha": "a" * 40},
         "missing-scan": {"scan_id": str(uuid.uuid4())},
         "bad-commit-missing-scan": {"commit_sha": "zz", "scan_id": str(uuid.uuid4())},
+        "malformed-scan": {"scan_id": "not-a-uuid"},
+        "long-ref": {"ref": "r" * 256},
+        "long-release": {"release": "v" * 101},
     }[probe]
 
     app = build_app()
