@@ -26,6 +26,7 @@ import pytest
 
 from tasks import scan_source
 from tasks.scan_source import (
+    ancestry_depths,
     build_git_fetch_commands,
     build_pinned_fetch_commands,
     build_ref_deepen_command,
@@ -143,24 +144,99 @@ def test_a_sha256_pin_initialises_a_sha256_repository() -> None:
     assert sha256[1:] == [[a.replace(SHA1, SHA256) for a in c] for c in sha1[1:]]
 
 
-def test_the_deepen_command_keeps_the_pin_and_the_separator() -> None:
+@pytest.mark.parametrize("commits_only", [True, False])
+def test_the_deepen_command_keeps_the_pin_and_the_separator(commits_only: bool) -> None:
+    """Commits only unless the fallback asks otherwise; the pin and ``--``
+    either way."""
     assert build_ref_deepen_command(
         target=TARGET,
         stated_ref="refs/heads/main",
         resolve_option="http.curloptResolve=git.example.com:443:203.0.113.7",
         depth=64,
+        commits_only=commits_only,
     ) == [
         "git",
         "-C",
         str(TARGET),
         *_PIN,
         "fetch",
+        *(["--filter=tree:0"] if commits_only else []),
         "--depth",
         "64",
         "origin",
         "--",
         "refs/heads/main",
     ]
+
+
+@pytest.mark.parametrize(
+    ("limit", "depths"),
+    [
+        (1, [1]),
+        (64, [64]),
+        (65, [64, 65]),
+        (1024, [64, 1024]),
+        (10000, [64, 1024, 10000]),
+    ],
+)
+def test_the_search_deepens_in_steps_up_to_the_bound(limit: int, depths: list[int]) -> None:
+    assert ancestry_depths(limit) == depths
+
+
+@pytest.mark.parametrize(
+    ("raw", "value"),
+    [(None, 10000), ("", 10000), ("250", 250), ("0", 1), ("-5", 1), ("junk", 10000),
+     ("5000000", 1_000_000)],
+)  # fmt: skip
+def test_the_bound_setting(monkeypatch: pytest.MonkeyPatch, raw: str | None, value: int) -> None:
+    from core.config import commit_pinned_scan_max_ancestry_commits
+
+    if raw is None:
+        monkeypatch.delenv("COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS", raising=False)
+    else:
+        monkeypatch.setenv("COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS", raw)
+    assert commit_pinned_scan_max_ancestry_commits() == value
+
+
+def test_a_server_that_refuses_the_filter_gets_a_plain_fetch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The filtered fetch fails; the same fetch without the filter follows,
+    and the promisor config is cleared after the filtered attempt."""
+    from tasks import scan_source
+
+    issued: list[list[str]] = []
+
+    def _fake(cmd: list[str], *, timeout: int, credential: str | None = None) -> Any:
+        issued.append(cmd)
+        refused = "--filter=tree:0" in cmd
+        return scan_source.GitResult(128 if refused else 0, "", "filter refused" if refused else "")
+
+    monkeypatch.setattr(scan_source, "run_git", _fake)
+    scan_source._deepen_probe(
+        probe=TARGET, stated_ref="refs/heads/main", resolve_option=None, credential=None, depth=64
+    )
+    fetches = [c for c in issued if "fetch" in c]
+    assert ["--filter=tree:0" in c for c in fetches] == [True, False]
+    unsets = [c[-1] for c in issued if "--unset-all" in c]
+    assert unsets == ["remote.origin.promisor", "remote.origin.partialclonefilter"]
+    assert issued.index(fetches[1]) > max(i for i, c in enumerate(issued) if "--unset-all" in c)
+
+
+def test_a_server_that_refuses_both_fails_the_scan(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tasks import scan_source
+
+    monkeypatch.setattr(
+        scan_source, "run_git", lambda cmd, **_k: scan_source.GitResult(128, "", "nope")
+    )
+    with pytest.raises(scan_source._FetchAborted) as caught:
+        scan_source._deepen_probe(
+            probe=TARGET, stated_ref="refs/heads/main", resolve_option=None, credential=None,
+            depth=64,
+        )  # fmt: skip
+    assert str(caught.value) == (
+        "the stated ref refs/heads/main could not be fetched (git exited 128): nope"
+    )
 
 
 @pytest.mark.parametrize(

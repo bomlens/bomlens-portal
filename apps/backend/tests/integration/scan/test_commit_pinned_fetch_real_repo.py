@@ -12,6 +12,9 @@ on disk is the remote, and ``fetch_pinned_commit`` (or, without a pin,
   - a commit that is not on the stated ref (a fork's or another branch's)
     fails the scan, as does a stated ref that will not fetch;
   - a pull request's merge ref is checked as its head ref;
+  - the search is bounded by ``COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS`` and
+    fetches commit objects only, leaving no partial-clone config behind;
+  - the ref tip the commit was checked against is recorded with it;
   - a 64-digit commit is fetched into a SHA-256 repository;
   - a requested commit that cannot be fetched fails the scan and never falls
     back to the default branch (the fallback recorder and the default-branch
@@ -164,9 +167,10 @@ def test_pinned_commit_is_checked_out_exactly_and_recorded(
     sha = remote.shas["old"]
     source_dir = _run(remote, tmp_path, ref="refs/heads/main", pinned_sha=sha)
     assert _checked_out(source_dir) == "old"
-    assert [(c["scanned_sha"], c["sha_source"], c["required"]) for c in recorded["sha"]] == [
-        (sha, "pinned", True)
-    ]
+    assert [
+        (c["scanned_sha"], c["sha_source"], c["required"], c["ref_tip_sha"])
+        for c in recorded["sha"]
+    ] == [(sha, "pinned", True, remote.shas["main"])]
     assert recorded["fallback"] == []
     assert recorded["default_clone"] == []
 
@@ -228,6 +232,86 @@ def test_a_commit_far_behind_the_tip_is_found_by_fetching_deeper(
     source_dir = _run(remote, tmp_path, ref="refs/heads/main", pinned_sha=sha)
     assert _checked_out(source_dir) == "main"
     assert [(c["scanned_sha"], c["sha_source"]) for c in recorded["sha"]] == [(sha, "pinned")]
+
+
+def _push_later_commits(remote: _Remote, tmp_path: Path, count: int) -> str:
+    work = tmp_path / "work"
+    for index in range(count):
+        _commit(work, f"later-{index}")
+    _git("push", "-q", str(remote.path), "main", cwd=work)
+    return _git("rev-parse", "HEAD", cwd=work)
+
+
+@pytest.mark.parametrize(("limit", "found"), [("50", False), ("71", True)])
+def test_the_search_stops_at_the_configured_number_of_commits(
+    tmp_path: Path,
+    recorded: dict[str, list[dict[str, Any]]],
+    monkeypatch: pytest.MonkeyPatch,
+    limit: str,
+    found: bool,
+) -> None:
+    """The pinned commit is 70 commits behind ``main``'s tip: a bound of 50
+    fails with the bound in the message (not "is not on", which would claim
+    the ref was searched to its root), and a bound of 71 reaches it."""
+    from tasks.scan_source import _FetchAborted
+
+    monkeypatch.setenv("COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS", limit)
+    remote = _make_remote(tmp_path)
+    tip = _push_later_commits(remote, tmp_path, 70)
+    sha = remote.shas["main"]
+    if found:
+        source_dir = _run(remote, tmp_path, ref="refs/heads/main", pinned_sha=sha)
+        assert _checked_out(source_dir) == "main"
+        assert [c["ref_tip_sha"] for c in recorded["sha"]] == [tip]
+        return
+    with pytest.raises(_FetchAborted) as caught:
+        _run(remote, tmp_path, ref="refs/heads/main", pinned_sha=sha)
+    assert str(caught.value) == (
+        f"the requested commit {sha} is not within 50 commits of refs/heads/main"
+        f" (its tip is {tip})"
+    )
+    assert recorded == {"sha": [], "fallback": [], "default_clone": []}
+
+
+@pytest.mark.parametrize("allow_filter", [True, False])
+def test_the_history_is_fetched_as_commits_only_and_left_without_a_promisor(
+    remote: _Remote, tmp_path: Path, allow_filter: bool
+) -> None:
+    """With a server that accepts ``--filter=tree:0`` only commits arrive (the
+    tree of an old commit is missing); with one that ignores it the search
+    still works. Either way no promisor config is left, so git never fetches
+    a missing object later on its own, without the address pin."""
+    from tasks.scan_source import find_on_ref
+
+    _git("config", "uploadpack.allowFilter", "true" if allow_filter else "false", cwd=remote.path)
+    probe = tmp_path / "probe.git"
+    tip = find_on_ref(
+        probe=probe,
+        clone_url=f"file://{remote.path}",
+        stated_ref="refs/heads/main",
+        resolve_option=None,
+        credential=None,
+        pinned_sha=remote.shas["old"],
+    )
+    assert tip == remote.shas["main"]
+    tree = subprocess.run(
+        ["git", "-C", str(probe), "cat-file", "-e", f"{remote.shas['old']}^{{tree}}"],
+        env=_GIT_ENV,
+        capture_output=True,
+        check=False,
+    )
+    assert (tree.returncode != 0) is allow_filter
+    config = _git("config", "--list", "--local", cwd=probe)
+    assert "promisor" not in config
+    assert "partialclonefilter" not in config
+
+
+def test_the_history_repository_is_removed_after_the_check(
+    remote: _Remote, tmp_path: Path, recorded: dict[str, list[dict[str, Any]]]
+) -> None:
+    """It holds the clone URL in its config; only the scan tree stays."""
+    _run(remote, tmp_path, ref="refs/heads/main", pinned_sha=remote.shas["old"])
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["remote.git", "source", "work"]
 
 
 def test_a_pull_requests_merge_ref_is_checked_as_its_head_ref(

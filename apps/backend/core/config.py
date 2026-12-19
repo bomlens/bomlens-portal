@@ -2784,6 +2784,19 @@ def commit_pinned_scans_enabled() -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
+def commit_pinned_scan_max_ancestry_commits() -> int:
+    """``COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS``: how far back on its ref a
+    pinned commit is looked for (unit 4-06, PR #851 review L1).
+
+    The worker proves a pinned commit is on the scan's ref by fetching the
+    ref's history (commit objects only) until it finds the commit. This bounds
+    that search: a commit further back than this many commits fails the scan
+    with "not within N commits of the ref". Default 10000, at least 1, at most
+    1000000. Read at call time (rule #11).
+    """
+    return _int_env("COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS", 10000, minimum=1, maximum=1_000_000)
+
+
 def security_finding_api_lock_timeout_seconds() -> int:
     """Longest wait for the judgment lock in an API request on the findings layer.
 

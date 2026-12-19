@@ -40,15 +40,16 @@ commit-pinned scan names the commit instead.
   `loc` is `["body", "commit_sha"]`).
 - Only a source scan of the project's git repository can be pinned. A
   container scan or an uploaded archive with `commit_sha` is refused with 422.
-- The ref still names the scan's retention group: a scan that succeeds
-  supersedes the earlier scans of the same ref. So the commit must be on that
-  ref (see below). Without a ref, the commit must be on the default branch.
+- The ref still names the scan's retention group, so the commit must be on
+  that ref (see below). Without a ref, the commit must be on the default
+  branch.
 
 The worker fetches the ref and the commit and checks that the commit is on
 the ref: an ancestor of the ref's tip (`git merge-base --is-ancestor`). An
 older commit of the ref passes; the worker fetches more of the ref's history
-until it finds the commit. A commit that is only on another branch or only in
-a fork fails. A pull request's merge ref (`refs/pull/N/merge`,
+(commit objects only) until it finds the commit, at most
+`COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS` commits back (default 10000). A
+commit that is only on another branch or only in a fork fails. A pull request's merge ref (`refs/pull/N/merge`,
 `refs/merge-requests/N/merge`) is checked as its head ref, because the merge
 ref is missing while the request has conflicts.
 
@@ -57,13 +58,27 @@ when:
 
 - the ref or the commit cannot be fetched (the commit never existed, or it
   was force-pushed away and the host has cleaned it up);
-- the commit is not on the ref;
+- the commit is not on the ref, or not within
+  `COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS` commits of its tip;
 - the ref is not a plain ref (refspec syntax such as `:` or `*`);
 - the checked-out commit is not the requested one.
 
 It never falls back to the ref or the default branch, and a failed scan
 supersedes nothing: the ref's earlier result stays the current one. A
 64-character commit is fetched into a SHA-256 repository.
+
+### Which scan is the ref's current result {#current-result}
+
+A scan that succeeds replaces the earlier result of its ref (the earlier
+scans are superseded) only when it scanned the ref's current code:
+
+- an unpinned scan, as before;
+- a pinned scan whose commit is the ref's tip when the worker checked it.
+
+A pinned scan of an older commit of the ref (a re-run of an old CI job, a
+late webhook) succeeds and stays the result for that commit, but the ref's
+current result does not change. The scan row records the tip the commit was
+checked against in `ref_tip_sha`.
 
 ## A scan already running {#conflict}
 
@@ -112,19 +127,23 @@ one follow-up for the ref, and B is scanned once the ref is free:
   so the newest commit wins.
 - None is left when the running scan already pins the same commit.
 - The follow-up retries with the same backoff as the capacity retry (about
-  one to three hours). It is dropped when a scan of the ref was started after
-  it was left (that scan covers newer code), or when its attempts run out.
+  one to three hours). It is dropped when a scan of the ref started after it
+  was left has succeeded and covers its commit: pinned to that commit, or
+  unpinned (it scanned the ref's head after the push). A failed scan, or one
+  pinned to another commit, does not drop it. It is also dropped when its
+  attempts run out.
 - The follow-up scan's metadata is the delivery's, plus `followup: true`.
 
 ## Which commit was scanned {#recorded}
 
 Every source scan of a git repository records the commit it checked out
-(`git rev-parse HEAD`), pinned or not. The scan row holds three values:
+(`git rev-parse HEAD`), pinned or not. The scan row holds these values:
 
 | Column | Meaning |
 |---|---|
 | `requested_sha` | The commit the request or webhook asked for. Empty when none was named. |
 | `scanned_sha` | The commit the worker checked out and scanned. Empty for container scans, uploaded archives, SBOM uploads, scans from before this feature, and when git could not say. |
+| `ref_tip_sha` | For a pinned scan, the tip of the ref the commit was checked against. Equal to `scanned_sha` when the scan pinned the ref's current code. |
 | `sha_source` | How `scanned_sha` relates to the request: `pinned` (the requested commit, verified), `ref_head` (the head of the named ref when it was fetched), `default_branch` (no ref was named), or `ref_fallback` (the named ref was gone and the default branch was scanned). |
 
 A pinned scan cannot record a commit other than the one it asked for; the
@@ -146,5 +165,5 @@ of a git repository stores:
   default branch was scanned. The webhook and CI guides always described this
   record, but it was never saved; this is a bug fix.
 
-The `scan_followups` table (migration 0127) stays empty while the setting is
-off.
+The `scan_followups` table and the `scans.ref_tip_sha` column (migration
+0127) stay empty while the setting is off.

@@ -1496,11 +1496,16 @@ def run_git(cmd: list[str], *, timeout: int, credential: str | None = None) -> G
     )
 
 
-#: git's own "no limit" depth (``--unshallow`` means ``--depth=2147483647``).
-_FULL_DEPTH = 2147483647
-#: Depths the stated ref is fetched to while the pinned commit is not yet
-#: found on it: a recent commit costs one small fetch, an old one more.
-_ANCESTRY_DEPTHS = (64, 1024, _FULL_DEPTH)
+#: Depths the stated ref's history is fetched to while the pinned commit is
+#: not yet found on it, below the configured bound: a recent commit costs one
+#: small fetch, an old one more.
+_ANCESTRY_STEPS = (64, 1024)
+
+
+def ancestry_depths(limit: int) -> list[int]:
+    """The deepening steps, ending at *limit*
+    (``COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS``)."""
+    return [*(step for step in _ANCESTRY_STEPS if step < limit), limit]
 #: A pull or merge request's merge ref, which exists only while it merges
 #: cleanly; the head ref names the same request's commits.
 _REVIEW_MERGE_REF = re.compile(r"refs/(pull|merge-requests)/([0-9]+)/merge")
@@ -1559,14 +1564,146 @@ def build_pinned_fetch_commands(
     ]
 
 
-def build_ref_deepen_command(
-    *, target: Path, stated_ref: str, resolve_option: str | None, depth: int
-) -> list[str]:
-    """Fetch *stated_ref* again, *depth* commits deep (see ``_ANCESTRY_DEPTHS``)."""
-    pin = [*NO_REDIRECTS, *(["-c", resolve_option] if resolve_option else [])]
+def build_ancestry_probe_commands(
+    *, probe: Path, clone_url: str, pinned_sha: str
+) -> list[list[str]]:
+    """A bare repository beside the scan tree, for the ref's history.
+
+    Separate from the scan tree because the history is fetched with
+    ``--filter=tree:0`` (commit objects only): in the scan tree that would
+    leave the pinned commit's trees missing for the checkout.
+    """
+    object_format = ["--object-format=sha256"] if len(pinned_sha) == 64 else []
     return [
-        "git", "-C", str(target), *pin, "fetch", "--depth", str(depth), "origin", "--", stated_ref,
+        ["git", "init", "--quiet", "--bare", *object_format, str(probe)],
+        ["git", "-C", str(probe), "remote", "add", "origin", clone_url],
+    ]
+
+
+def build_ref_deepen_command(
+    *,
+    target: Path,
+    stated_ref: str,
+    resolve_option: str | None,
+    depth: int,
+    commits_only: bool = True,
+) -> list[str]:
+    """Fetch *stated_ref*'s history *depth* commits deep (see :func:`ancestry_depths`).
+
+    ``--filter=tree:0`` asks for commit objects only, which is all
+    ``merge-base --is-ancestor`` reads; *commits_only* False is the fallback
+    for a server that refuses the filter.
+    """
+    pin = [*NO_REDIRECTS, *(["-c", resolve_option] if resolve_option else [])]
+    commits = ["--filter=tree:0"] if commits_only else []
+    return [
+        "git", "-C", str(target), *pin, "fetch", *commits, "--depth", str(depth), "origin", "--",
+        stated_ref,
     ]  # fmt: skip
+
+
+#: Config a filtered fetch writes. Removed straight after, so git never
+#: fetches a missing object on its own later: a lazy fetch would not carry
+#: the redirect refusal or the address pin.
+_PARTIAL_CLONE_CONFIG = ("remote.origin.promisor", "remote.origin.partialclonefilter")
+
+
+def _forget_partial_clone(probe: Path) -> None:
+    for key in _PARTIAL_CLONE_CONFIG:
+        # Exit 5 when the key is absent (the server refused the filter); fine.
+        run_git(["git", "-C", str(probe), "config", "--unset-all", key], timeout=60)
+
+
+def _deepen_probe(
+    *,
+    probe: Path,
+    stated_ref: str,
+    resolve_option: str | None,
+    credential: str | None,
+    depth: int,
+) -> None:
+    """One deepening fetch: commits only, or everything if the filter is refused."""
+    filtered = build_ref_deepen_command(
+        target=probe, stated_ref=stated_ref, resolve_option=resolve_option, depth=depth
+    )
+    completed = run_git(filtered, timeout=600, credential=credential)
+    _forget_partial_clone(probe)
+    if completed.returncode == 0:
+        return
+    log.info("scan_source_ancestry_filter_refused", ref=stated_ref, returncode=completed.returncode)
+    plain = build_ref_deepen_command(
+        target=probe,
+        stated_ref=stated_ref,
+        resolve_option=resolve_option,
+        depth=depth,
+        commits_only=False,
+    )
+    completed = run_git(plain, timeout=600, credential=credential)
+    if completed.returncode != 0:
+        raise _FetchAborted(
+            f"the stated ref {stated_ref} could not be fetched"
+            f" (git exited {completed.returncode}): {completed.stderr}"
+        )
+
+
+def find_on_ref(
+    *,
+    probe: Path,
+    clone_url: str,
+    stated_ref: str,
+    resolve_option: str | None,
+    credential: str | None,
+    pinned_sha: str,
+) -> str:
+    """Prove *pinned_sha* is on *stated_ref*; return the ref tip it was checked against.
+
+    Deepens the ref's history in *probe* step by step, up to
+    ``COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS``. Fails with "is not on" when
+    the ref's whole history was fetched without finding the commit, and with
+    "is not within N commits of" when the bound was reached first.
+    """
+    from core.config import commit_pinned_scan_max_ancestry_commits
+
+    limit = commit_pinned_scan_max_ancestry_commits()
+    for cmd in build_ancestry_probe_commands(
+        probe=probe, clone_url=clone_url, pinned_sha=pinned_sha
+    ):
+        completed = run_git(cmd, timeout=600, credential=credential)
+        if completed.returncode != 0:
+            raise _FetchAborted(
+                f"git {_git_step(cmd)} exited {completed.returncode}: {completed.stderr}"
+            )
+    tip = ""
+    for depth in ancestry_depths(limit):
+        _deepen_probe(
+            probe=probe,
+            stated_ref=stated_ref,
+            resolve_option=resolve_option,
+            credential=credential,
+            depth=depth,
+        )
+        # The ref may have moved on since the scan tree's fetch; a newer tip
+        # still has the same ancestors.
+        tip = _read_fetched_tip(probe, stated_ref)
+        if _is_ancestor(probe, pinned_sha, tip):
+            return tip
+        if not _is_shallow(probe):
+            break
+    else:
+        raise _FetchAborted(
+            f"the requested commit {pinned_sha} is not within {limit} commits of"
+            f" {stated_ref} (its tip is {tip})"
+        )
+    raise _FetchAborted(
+        f"the requested commit {pinned_sha} is not on {stated_ref} (its tip is {tip})"
+    )
+
+
+def _is_shallow(repository: Path) -> bool:
+    completed = run_git(
+        ["git", "-C", str(repository), "rev-parse", "--is-shallow-repository"], timeout=60
+    )
+    return completed.stdout.strip() != "false"
 
 
 def fetch_pinned_commit(
@@ -1614,30 +1751,34 @@ def fetch_pinned_commit(
         if index == 2:
             tip = _read_fetched_tip(target, stated_ref)
     assert tip is not None  # set by the stated ref's fetch above
-    depths = iter(_ANCESTRY_DEPTHS)
-    while not _is_ancestor(target, pinned_sha, tip):
-        depth = next(depths, None)
-        if depth is None:
-            raise _FetchAborted(
-                f"the requested commit {pinned_sha} is not on {stated_ref} (its tip is {tip})"
+    if tip != pinned_sha:
+        probe = source_dir.parent / "ref-history.git"
+        try:
+            tip = find_on_ref(
+                probe=probe,
+                clone_url=clone_url,
+                stated_ref=stated_ref,
+                resolve_option=resolve_option,
+                credential=credential,
+                pinned_sha=pinned_sha,
             )
-        deepen = build_ref_deepen_command(
-            target=target, stated_ref=stated_ref, resolve_option=resolve_option, depth=depth
-        )
-        completed = run_git(deepen, timeout=600, credential=credential)
-        if completed.returncode != 0:
-            raise _FetchAborted(
-                f"the stated ref {stated_ref} could not be fetched"
-                f" (git exited {completed.returncode}): {completed.stderr}"
-            )
-        # The ref may have moved on since the first fetch; a newer tip still
-        # has the same ancestors.
-        tip = _read_fetched_tip(target, stated_ref)
+        finally:
+            # It holds the clone URL (with any credential) in its config.
+            shutil.rmtree(probe, ignore_errors=True)
     checkout = ["git", "-C", str(target), "checkout", "--quiet", "--detach", pinned_sha]
     completed = run_git(checkout, timeout=600, credential=credential)
     if completed.returncode != 0:
         raise _FetchAborted(f"git checkout exited {completed.returncode}: {completed.stderr}")
-    confirm_checkout(scan_uuid=scan_uuid, target=target, pinned_sha=pinned_sha, sha_source="pinned")
+    # The ref's tip goes on the row: a scan of an older commit of the ref is
+    # that commit's result but does not replace the ref's current one
+    # (tasks._scan_pipeline.mark_succeeded).
+    confirm_checkout(
+        scan_uuid=scan_uuid,
+        target=target,
+        pinned_sha=pinned_sha,
+        sha_source="pinned",
+        ref_tip_sha=tip,
+    )
     return source_dir
 
 
@@ -1708,6 +1849,7 @@ def confirm_checkout(
     target: Path,
     pinned_sha: str | None,
     sha_source: str,
+    ref_tip_sha: str | None = None,
 ) -> str | None:
     """Read the checked-out commit, enforce the pin, and record it on the scan.
 
@@ -1731,6 +1873,7 @@ def confirm_checkout(
         scanned_sha=head,
         sha_source=sha_source,
         required=pinned_sha is not None,
+        ref_tip_sha=ref_tip_sha,
     )
     return head
 
@@ -1741,8 +1884,9 @@ def _record_scanned_sha(
     scanned_sha: str,
     sha_source: str,
     required: bool,
+    ref_tip_sha: str | None = None,
 ) -> None:
-    """Write ``scanned_sha`` and ``sha_source`` on the scan row.
+    """Write ``scanned_sha``, ``sha_source`` and ``ref_tip_sha`` on the scan row.
 
     *required* (a pinned scan): a write that fails aborts the scan, because a
     pinned scan without its confirmed commit cannot back a verdict for it.
@@ -1755,6 +1899,7 @@ def _record_scanned_sha(
                 return
             scan.scanned_sha = scanned_sha
             scan.sha_source = sha_source
+            scan.ref_tip_sha = ref_tip_sha
             # sync_session_scope does not commit on exit.
             session.commit()
     except Exception as exc:
@@ -1988,6 +2133,7 @@ def _reset_scan_for_rerun(session: Session, scan: Scan) -> None:
     # afresh rather than inherited from the run that died.
     scan.scanned_sha = None
     scan.sha_source = None
+    scan.ref_tip_sha = None
 
 
 def _mark_running(session: Session, scan: Scan) -> None:

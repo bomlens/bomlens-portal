@@ -275,6 +275,20 @@ def test_0127_adds_an_empty_follow_up_table_that_matches_the_model(
                 )
             )
         }
+        tip = conn.execute(
+            sa.text(
+                "SELECT data_type, character_maximum_length, is_nullable,"
+                " (SELECT count(*) FROM scans WHERE ref_tip_sha IS NOT NULL)"
+                " FROM information_schema.columns"
+                " WHERE table_name = 'scans' AND column_name = 'ref_tip_sha'"
+            )
+        ).one()
+        tip_check = conn.execute(
+            sa.text(
+                "SELECT pg_get_constraintdef(oid) FROM pg_constraint"
+                " WHERE conname = 'ck_scans_ref_tip_sha'"
+            )
+        ).scalar_one()
         project_id = conn.execute(sa.text("SELECT id FROM projects LIMIT 1")).scalar_one()
         conn.execute(
             sa.text(
@@ -288,6 +302,10 @@ def test_0127_adds_an_empty_follow_up_table_that_matches_the_model(
         # ON DELETE CASCADE: a removed project leaves no follow-up behind.
         assert conn.execute(sa.text("SELECT count(*) FROM scan_followups")).scalar_one() == 0
     assert after == before
+    # The pinned scan's ref tip: nullable, empty for every existing row.
+    assert tuple(tip) == ("character varying", 64, "YES", 0)
+    assert tip_check.endswith("NOT VALID")
+    assert "ref_tip_sha IS NULL" in tip_check
     assert constraints["uq_scan_followups_project_ref"] == (
         "UNIQUE NULLS NOT DISTINCT (project_id, ref)"
     )

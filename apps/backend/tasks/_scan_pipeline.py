@@ -378,6 +378,20 @@ def _record_security_check_run(session: Session, scan: Scan) -> None:
         log.error("self_scan_run_not_recorded", scan_id=str(scan.id), exc_info=True)
 
 
+def replaces_ref_result(scan: Scan) -> bool:
+    """Whether a succeeded scan becomes its ref's current result (unit 4-06).
+
+    An unpinned scan does, as always. A pinned scan does only when the commit
+    it scanned is the tip of the ref the worker checked it against: an older
+    commit of the ref (a re-run, a late CI job) is that commit's result, and
+    replacing the ref's current result with it would report old code as the
+    ref's state. A pinned scan without a recorded tip never replaces it.
+    """
+    if scan.requested_sha is None:
+        return True
+    return scan.scanned_sha is not None and scan.scanned_sha == scan.ref_tip_sha
+
+
 def mark_succeeded(scan_uuid: uuid.UUID) -> None:
     with sync_session_scope() as session:
         scan = session.get(Scan, scan_uuid)
@@ -389,12 +403,21 @@ def mark_succeeded(scan_uuid: uuid.UUID) -> None:
         # ref, so prior succeeded same-ref scans (without an explicit release
         # label) are superseded in the same transaction. No-op when the scan
         # carries no ref — those are reclaimed by the keep-last/max-age sweep.
-        supersede_prior_ref_scans(
-            session,
-            project_id=scan.project_id,
-            winner_scan_id=scan.id,
-            ref=scan.ref,
-        )
+        if replaces_ref_result(scan):
+            supersede_prior_ref_scans(
+                session,
+                project_id=scan.project_id,
+                winner_scan_id=scan.id,
+                ref=scan.ref,
+            )
+        else:
+            log.info(
+                "scan_supersede_skipped_older_commit",
+                scan_id=str(scan.id),
+                ref=scan.ref,
+                scanned_sha=scan.scanned_sha,
+                ref_tip_sha=scan.ref_tip_sha,
+            )
         # Layer 1b: if this scan names a version, it becomes the snapshot that
         # version resolves to — prior succeeded scans carrying the SAME label
         # step aside. Rescanning a shipped version is routine (failed first

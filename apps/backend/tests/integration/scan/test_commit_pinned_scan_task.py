@@ -245,14 +245,14 @@ def test_a_rerun_does_not_inherit_the_dead_runs_commit(
 
 
 @pytest.mark.usefixtures("pipeline")
-@pytest.mark.parametrize(("label", "retired"), [("old", True), ("fork", False)])
-def test_only_a_commit_on_the_ref_retires_the_refs_verdict(
-    remote: tuple[Path, dict[str, str]], sync_session: Session, label: str, retired: bool
+@pytest.mark.parametrize("label", ["main", "old", "fork"])
+def test_only_a_pin_of_the_refs_tip_replaces_its_result(
+    remote: tuple[Path, dict[str, str]], sync_session: Session, label: str
 ) -> None:
-    """An old commit of main scans and, like any success on the ref, retires
-    the earlier verdict. A commit main does not have fails, and the earlier
-    verdict stays live: the ref's verdict is never replaced by one for code
-    the ref does not contain."""
+    """A pin of main's tip scans and, like an unpinned scan, replaces the
+    earlier result of the ref. An older commit of main scans and is that
+    commit's result, but the ref's current result stays: old code is not the
+    ref's state. A commit main does not have fails and replaces nothing."""
     _, shas = remote
     scan_id, prior_id = _seed_with_prior(
         requested_sha=shas[label], ref="refs/heads/main", prior=True
@@ -261,17 +261,25 @@ def test_only_a_commit_on_the_ref_retires_the_refs_verdict(
     prior = sync_session.get(Scan, prior_id)
     assert prior is not None
     sync_session.refresh(prior)
-    if retired:
-        assert scan.status == "succeeded", scan.error_message
-        assert (scan.scanned_sha, scan.sha_source) == (shas["old"], "pinned")
-        assert prior.superseded_by_scan_id == scan_id
-    else:
+    if label == "fork":
         assert scan.status == "failed"
         assert scan.error_message == (
             f"fetch aborted: the requested commit {shas['fork']} is not on"
             f" refs/heads/main (its tip is {shas['main']})"
         )
-        assert (scan.scanned_sha, scan.sha_source) == (None, None)
+        assert (scan.scanned_sha, scan.sha_source, scan.ref_tip_sha) == (None, None, None)
+        assert (prior.superseded_at, prior.superseded_by_scan_id) == (None, None)
+        return
+    assert scan.status == "succeeded", scan.error_message
+    assert (scan.scanned_sha, scan.sha_source, scan.ref_tip_sha) == (
+        shas[label],
+        "pinned",
+        shas["main"],
+    )
+    assert scan.superseded_at is None
+    if label == "main":
+        assert prior.superseded_by_scan_id == scan_id
+    else:
         assert (prior.superseded_at, prior.superseded_by_scan_id) == (None, None)
 
 

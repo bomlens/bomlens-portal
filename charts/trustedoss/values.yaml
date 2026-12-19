@@ -98,6 +98,9 @@ env:
   # may name commit_sha; the worker checks out exactly that commit and fails
   # the scan when it cannot. Off by default; off refuses commit_sha with 422.
   commitPinnedScans: false
+  # COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS: how far back on its ref a pinned
+  # commit is looked for; a commit further back fails the scan.
+  commitPinnedScanMaxAncestryCommits: 10000
 
   # PRIORITY_STORAGE_ENABLED: stored finding priorities, recomputed when an
   # input changes and backfilled daily. Off by default; off means nothing

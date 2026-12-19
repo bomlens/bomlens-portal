@@ -113,6 +113,14 @@ def test_the_follow_up_table_uses_the_same_commit_shape() -> None:
         if c.name == "ck_scan_followups_commit_sha"
     }
     assert checks == {"ck_scan_followups_commit_sha": f"commit_sha ~ '{COMMIT_SHA_PATTERN}'"}
+    tip = {
+        c.name: str(c.sqltext)  # type: ignore[attr-defined]
+        for c in Base.metadata.tables["scans"].constraints
+        if c.name == "ck_scans_ref_tip_sha"
+    }
+    assert tip == {
+        "ck_scans_ref_tip_sha": f"ref_tip_sha IS NULL OR ref_tip_sha ~ '{COMMIT_SHA_PATTERN}'"
+    }
 
 
 def test_the_migration_is_frozen_to_the_model_vocabulary() -> None:

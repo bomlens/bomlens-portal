@@ -510,6 +510,10 @@ class Scan(Base):
     requested_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
     scanned_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
     sha_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    #: 0127: for a pinned scan, the tip of its ref the commit was proven an
+    #: ancestor of. A pinned scan replaces the ref's current result only when
+    #: it scanned that tip (tasks._scan_pipeline.mark_succeeded).
+    ref_tip_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=NOW
     )
@@ -554,6 +558,10 @@ class Scan(Base):
         CheckConstraint(
             "requested_sha IS NULL OR scanned_sha IS NULL OR scanned_sha = requested_sha",
             name="ck_scans_pinned_sha_matches",
+        ),
+        CheckConstraint(
+            f"ref_tip_sha IS NULL OR ref_tip_sha ~ '{COMMIT_SHA_PATTERN}'",
+            name="ck_scans_ref_tip_sha",
         ),
         Index("ix_scans_project_id", "project_id"),
         # Project-history view (project detail page).
