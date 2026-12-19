@@ -192,3 +192,11 @@ def test_the_bundle_comes_from_locked_inputs() -> None:
     assert 'if [ "$got" != "$WANT" ]; then' in _runs("trivy-db-archive")
     prepare = _runs("prepare")
     assert 'want="$TRIVY_DB_ARCHIVE_SHA256"' in prepare and "bundle-problems.txt" in prepare
+
+
+def test_every_ref_lookup_matches_the_exact_ref() -> None:
+    text = WORKFLOW.read_text()
+    lookups = re.findall(r"git ls-remote origin [^\n]*", text)
+    assert len(lookups) == 6
+    for line in lookups:
+        assert "awk -v r=" in line and "'$2 == r {print $1}'" in line, line

@@ -121,7 +121,8 @@ jobs:
           set -euo pipefail
           # The bump branch as it is before anything runs: publish pushes
           # only over this commit (its lease), never over a later one.
-          tip="$(git ls-remote origin "refs/heads/$BUMP_BRANCH" | cut -f1)"
+          # ls-remote matches refs by suffix; every lookup keeps the exact ref only.
+          tip="$(git ls-remote origin "refs/heads/$BUMP_BRANCH" | awk -v r="refs/heads/$BUMP_BRANCH" '$2 == r {print $1}')"
           {
             echo "ref=$DEFAULT_BRANCH"
             echo "sha=$(git rev-parse HEAD)"
@@ -552,12 +553,12 @@ jobs:
             echo "::error::the artifact was not made by this run for $BASE_SHA and $TARGET"
             exit 1
           fi
-          tip="$(git ls-remote origin "refs/heads/$BASE_REF" | cut -f1)"
+          tip="$(git ls-remote origin "refs/heads/$BASE_REF" | awk -v r="refs/heads/$BASE_REF" '$2 == r {print $1}')"
           if [ "$tip" != "$BASE_SHA" ]; then
             echo "::notice::$BASE_REF moved from $BASE_SHA to $tip; dropping this stale result"
             exit 0
           fi
-          live="$(git ls-remote origin "refs/heads/$BUMP_BRANCH" | cut -f1)"
+          live="$(git ls-remote origin "refs/heads/$BUMP_BRANCH" | awk -v r="refs/heads/$BUMP_BRANCH" '$2 == r {print $1}')"
           if [ "$live" != "$BUMP_TIP" ]; then
             echo "::warning::$BUMP_BRANCH moved from '$BUMP_TIP' to '$live' during this run; leaving it"
             exit 0
@@ -623,11 +624,11 @@ jobs:
           set -euo pipefail
           # Any early stop also stops the PR body step below.
           echo "stopped=true" >> "$GITHUB_OUTPUT"
-          if [ "$(git ls-remote origin "refs/heads/$BASE_REF" | cut -f1)" != "$BASE_SHA" ]; then
+          if [ "$(git ls-remote origin "refs/heads/$BASE_REF" | awk -v r="refs/heads/$BASE_REF" '$2 == r {print $1}')" != "$BASE_SHA" ]; then
             echo "::notice::$BASE_REF moved; dropping this result"
             exit 0
           fi
-          if [ "$(git ls-remote origin "refs/heads/$BUMP_BRANCH" | cut -f1)" != "$BUMP_TIP" ]; then
+          if [ "$(git ls-remote origin "refs/heads/$BUMP_BRANCH" | awk -v r="refs/heads/$BUMP_BRANCH" '$2 == r {print $1}')" != "$BUMP_TIP" ]; then
             echo "::warning::$BUMP_BRANCH moved during this run; leaving it"
             exit 0
           fi
@@ -660,7 +661,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "head=" >> "$GITHUB_OUTPUT"
-          head="$(git ls-remote origin "refs/heads/$BUMP_BRANCH" | cut -f1)"
+          head="$(git ls-remote origin "refs/heads/$BUMP_BRANCH" | awk -v r="refs/heads/$BUMP_BRANCH" '$2 == r {print $1}')"
           if [ -z "$head" ]; then
             exit 0
           fi
