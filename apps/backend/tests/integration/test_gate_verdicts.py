@@ -1137,8 +1137,11 @@ async def test_every_suffix_taken_is_refused(
         )
         await session.commit()
     async with db_factory() as session:
+        await session.execute(text("SET LOCAL lock_timeout = '3s'"))
         with pytest.raises(service.StatusNameUnavailable):
             await status_name_for(session, project)
+        # Restored on the refusal: status_name_for runs outside a savepoint.
+        assert await _lock_timeout_of(session) == "3s"
     assert older.id != project.id
 
 
