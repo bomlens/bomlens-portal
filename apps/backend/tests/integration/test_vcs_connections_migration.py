@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 BomLens Portal contributors
-"""Migration 0130 (unit 4-07) on a throwaway database migrated to 0128 and
-seeded with an app credential as 0128 left it.
+"""Migration 0130 (unit 4-07) on a throwaway database migrated to 0129 and
+seeded with an app credential as 0129 left it.
 
 What this pins: existing app credentials keep every value and read
 ``post_commit_statuses = false``; the two new tables and their constraints
@@ -27,7 +27,7 @@ from tests._db_required import migrate_to_head
 pytestmark = pytest.mark.integration
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
-FROM = "0128"
+FROM = "0129"
 TO = "0130"
 
 

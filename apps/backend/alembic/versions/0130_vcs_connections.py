@@ -1,7 +1,7 @@
 """code host connections and the commit-status switch on app credentials (stage 4)
 
 Revision ID: 0130
-Revises: 0128
+Revises: 0129
 Create Date: 2026-12-19
 
 Phase: DevSecOps stage 4, unit 4-07
@@ -37,8 +37,6 @@ Notes:
     adds it without a table rewrite; ``lock_timeout`` is 10 seconds as in
     0125 to 0127.
   - Nothing writes to the new tables while ``VCS_CONNECTIONS_ENABLED`` is off.
-  - ``down_revision`` is 0128. Unit 3-x's 0129 (PR #858) may land first; this
-    file is then re-parented onto 0129 and nothing else changes.
 """
 
 from collections.abc import Sequence
@@ -49,7 +47,7 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 revision: str = "0130"
-down_revision: str | None = "0128"
+down_revision: str | None = "0129"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
