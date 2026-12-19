@@ -59,6 +59,7 @@ const sidebars: SidebarsConfig = {
         "contributor-guide/testing-guide",
         "contributor-guide/documentation",
         "contributor-guide/releasing",
+        "contributor-guide/engine-upgrades",
       ],
     },
     {
