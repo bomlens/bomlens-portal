@@ -23,12 +23,17 @@ from models.gate_verdict import (
     GATE_VERDICT_OVERALL_VALUES,
     GATE_VERDICT_SHA_SOURCES,
     GATE_VERDICT_TARGET_STATES,
+    MAX_CHECKS,
+    MAX_CHECKS_BYTES,
+    MAX_EVIDENCE_RUN_IDS,
+    MAX_EXCEPTION_IDS,
     STATUS_NAME_PATTERN,
     GateVerdict,
 )
 from models.scan import COMMIT_SHA_PATTERN
 from services.gate_checks import CheckResult, SeverityCounts
 from services.gate_verdict_service import (
+    SUFFIX_LENGTHS,
     check_record,
     evidence_of,
     repository_key,
@@ -252,6 +257,32 @@ def test_the_migration_freezes_the_model_vocabularies() -> None:
     }
     assert migration._COMMIT_SHA_PATTERN == COMMIT_SHA_PATTERN
     assert migration._STATUS_NAME_PATTERN == STATUS_NAME_PATTERN
+
+
+def test_the_migration_freezes_the_model_size_bounds() -> None:
+    migration = _migration()
+    assert migration._MAX_CHECKS == MAX_CHECKS == 32
+    assert migration._MAX_CHECKS_BYTES == MAX_CHECKS_BYTES == 262144
+    assert migration._MAX_RUN_IDS == MAX_EVIDENCE_RUN_IDS == 500
+    assert migration._MAX_EXCEPTION_IDS == MAX_EXCEPTION_IDS == 1000
+    assert str(MAX_CHECKS) in _model_check("ck_gate_verdicts_checks_size")
+    assert str(MAX_CHECKS_BYTES) in _model_check("ck_gate_verdicts_checks_size")
+    assert str(MAX_EVIDENCE_RUN_IDS) in _model_check("ck_gate_verdicts_evidence_run_ids")
+    assert str(MAX_EXCEPTION_IDS) in _model_check("ck_gate_verdicts_exception_ids")
+
+
+@pytest.mark.parametrize("length", SUFFIX_LENGTHS)
+def test_each_suffix_length_is_a_valid_name_of_its_length(length: int) -> None:
+    name = status_name_of("api", PID, length)
+    assert name == f"bomlens-portal/api-{PID.hex[:length]}"
+    assert validate_status_name(name) == name
+    assert len(status_name_of("x" * 300, PID, length)) == 255
+
+
+def test_suffix_lengths_grow_and_start_at_eight() -> None:
+    assert SUFFIX_LENGTHS[0] == 8
+    assert list(SUFFIX_LENGTHS) == sorted(set(SUFFIX_LENGTHS))
+    assert SUFFIX_LENGTHS[-1] == 32
 
 
 @pytest.mark.parametrize(

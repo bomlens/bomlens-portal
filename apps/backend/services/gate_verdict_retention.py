@@ -13,10 +13,22 @@ Two directions:
   ``services.security_check_retention`` (content and run rows). Past the
   window only the verdict's per-gate JSON is kept (revision 1 of the stage 3
   plan), and a verdict whose evidence went keeps its state.
-* Verdict rows. Non-head rows older than ``AUDIT_LOG_RETENTION_DAYS`` are
-  removed (D4-13), each with an explicit audit row since a Core ``DELETE``
-  passes no ORM listener. Head rows stay: each is the answer in force for
-  its commit. ``0`` keeps every row.
+* Verdict rows. Rows older than ``AUDIT_LOG_RETENTION_DAYS`` are removed
+  (D4-13), each with an explicit audit row since a Core ``DELETE`` passes no
+  ORM listener. A head goes too once it is also outside the repost window
+  (it no longer pins anything, and nothing reposts it). ``0`` keeps every
+  row.
+
+Racing a verdict write. :func:`record_verdict
+<services.gate_verdict_service.record_verdict>` takes the head lock, then
+``FOR KEY SHARE`` of the evidence scan, then of the runs. A sweep never waits
+on any of these: it locks the verdict rows its delete would touch and the
+scans or runs it removes ``FOR UPDATE SKIP LOCKED`` (verdict rows first, the
+same order), so evidence a verdict is being written on is passed over, and a
+verdict that comes after the sweep's lock waits for its commit and finds the
+row gone. The pin is checked again in the ``DELETE`` itself, whose snapshot
+is taken after the locks: a verdict committed between the sweep's read and
+its lock is seen there.
 
 With no verdict rows every predicate here is empty and the sweeps remove
 exactly what they removed before.
@@ -25,15 +37,16 @@ exactly what they removed before.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
 import structlog
-from sqlalchemy import ColumnElement, delete, exists, func, select
+from sqlalchemy import ColumnElement, any_, delete, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from core.config import audit_log_retention_days, gate_verdict_repost_window_days
-from models import AuditLog, GateVerdict, Project, Scan
+from models import AuditLog, GateVerdict, Project, Scan, SecurityCheckRun
 
 log = structlog.get_logger("gate_verdict.retention")
 
@@ -59,6 +72,60 @@ def scan_pinned_by_verdict(now: datetime) -> ColumnElement[bool]:
     )
 
 
+def run_pinned_by_verdict(now: datetime) -> ColumnElement[bool]:
+    """SQL condition on ``security_check_runs``: a head verdict inside the
+    window names it."""
+    return exists(
+        select(GateVerdict.id).where(
+            SecurityCheckRun.id == any_(GateVerdict.evidence_run_ids), *_pinning(now)
+        )
+    )
+
+
+def lock_removable_scans(
+    session: Session, scan_ids: Sequence[uuid.UUID], now: datetime
+) -> list[uuid.UUID]:
+    """Of ``scan_ids``, the scans this transaction may delete, locked.
+
+    First the verdict rows naming them (their ``evidence_scan_id`` is set to
+    NULL by the delete) ``FOR UPDATE SKIP LOCKED``: a scan named by a verdict
+    row another transaction holds is left out. Then the scans themselves, not
+    pinned, ``FOR UPDATE SKIP LOCKED``: a scan a verdict is being written on
+    is held ``FOR KEY SHARE`` and left out. Never waits. The caller deletes
+    with :func:`scan_pinned_by_verdict` in the ``DELETE`` too.
+    """
+    if not scan_ids:
+        return []
+    wanted = list(scan_ids)
+    held = set(
+        session.execute(
+            select(GateVerdict.id)
+            .where(GateVerdict.evidence_scan_id.in_(wanted))
+            .with_for_update(skip_locked=True)
+        ).scalars()
+    )
+    blocked = {
+        row.evidence_scan_id
+        for row in session.execute(
+            select(GateVerdict.id, GateVerdict.evidence_scan_id).where(
+                GateVerdict.evidence_scan_id.in_(wanted)
+            )
+        )
+        if row.id not in held
+    }
+    free = [i for i in wanted if i not in blocked]
+    if not free:
+        return []
+    locked = set(
+        session.execute(
+            select(Scan.id)
+            .where(Scan.id.in_(free), ~scan_pinned_by_verdict(now))
+            .with_for_update(of=Scan, skip_locked=True)
+        ).scalars()
+    )
+    return [i for i in free if i in locked]
+
+
 def pinned_run_ids(session: Session, project_id: uuid.UUID, now: datetime) -> set[uuid.UUID]:
     """Security check runs of the project a head verdict inside the window
     names."""
@@ -68,8 +135,15 @@ def pinned_run_ids(session: Session, project_id: uuid.UUID, now: datetime) -> se
     return set(session.execute(statement).scalars())
 
 
+def _prunable(cutoff: datetime, now: datetime) -> ColumnElement[bool]:
+    return (GateVerdict.created_at < cutoff) & or_(
+        GateVerdict.is_head.is_(False), GateVerdict.created_at < repost_cutoff(now)
+    )
+
+
 def prune_old_verdicts(session: Session, *, retention_days: int | None = None) -> int:
-    """Remove non-head verdict rows older than the audit log retention.
+    """Remove verdict rows older than the audit log retention: every
+    non-head row, and a head once it is also outside the repost window.
 
     Commits after each batch. Returns how many rows went.
     """
@@ -86,10 +160,11 @@ def prune_old_verdicts(session: Session, *, retention_days: int | None = None) -
                 GateVerdict.project_id,
                 GateVerdict.commit_sha,
                 GateVerdict.status_name,
+                GateVerdict.is_head,
                 GateVerdict.target_state,
                 GateVerdict.created_at,
             )
-            .where(GateVerdict.is_head.is_(False), GateVerdict.created_at < cutoff)
+            .where(_prunable(cutoff, now))
             .order_by(GateVerdict.created_at, GateVerdict.id)
             .limit(PRUNE_BATCH)
             .with_for_update(skip_locked=True)
@@ -105,15 +180,12 @@ def prune_old_verdicts(session: Session, *, retention_days: int | None = None) -
                 )
             )
         }
-        # The head is re-checked in the DELETE: a row is never promoted back,
-        # but the predicate costs nothing and keeps the rule in one place.
+        # The rule is checked again in the DELETE, so the read and the delete
+        # cannot disagree.
         deleted = set(
             session.execute(
                 delete(GateVerdict)
-                .where(
-                    GateVerdict.id.in_([row.id for row in rows]),
-                    GateVerdict.is_head.is_(False),
-                )
+                .where(GateVerdict.id.in_([row.id for row in rows]), _prunable(cutoff, now))
                 .returning(GateVerdict.id),
                 execution_options={"synchronize_session": False},
             ).scalars()
@@ -143,6 +215,7 @@ def _audit_row(row: Any, team_id: uuid.UUID | None, days: int) -> AuditLog:
             "project_id": str(row.project_id),
             "commit_sha": row.commit_sha,
             "status_name": row.status_name,
+            "is_head": row.is_head,
             "target_state": row.target_state,
             "created_at": row.created_at.isoformat(),
         },
@@ -152,8 +225,10 @@ def _audit_row(row: Any, team_id: uuid.UUID | None, days: int) -> AuditLog:
 __all__ = [
     "AUDIT_REQUEST_ID",
     "PRUNE_BATCH",
+    "lock_removable_scans",
     "pinned_run_ids",
     "prune_old_verdicts",
     "repost_cutoff",
+    "run_pinned_by_verdict",
     "scan_pinned_by_verdict",
 ]

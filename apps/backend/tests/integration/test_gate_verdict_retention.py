@@ -11,9 +11,11 @@
 * With no verdict rows both sweeps remove the same scans and runs as the
   pinned case removes besides the pinned ones (the table being empty changes
   nothing).
-* The verdict prune removes non-head rows older than the audit log
-  retention, writes an audit row for each, and keeps head rows, young rows,
-  and every row with retention 0.
+* The verdict prune removes rows older than the audit log retention (a head
+  only once also past the repost window), writes an audit row for each, and
+  keeps young rows, heads inside the window, and every row with retention 0.
+* A sweep and a verdict write racing for the same scan or run, in both
+  orders: the evidence a committed verdict names is never removed.
 """
 
 from __future__ import annotations
@@ -332,22 +334,35 @@ def test_with_no_verdicts_the_check_sweep_removes_what_it_did(project: Any) -> N
 # ---------------------------------------------------------------------------
 
 
-def test_old_non_head_verdicts_are_pruned_with_an_audit_row(sync_session: Session) -> None:
+def test_old_verdicts_are_pruned_with_an_audit_row(
+    sync_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Retention 10 days, repost window 30: a head between the two is kept.
+    monkeypatch.setenv("AUDIT_LOG_RETENTION_DAYS", "10")
     pid, team_id = _seed_project(sync_session)
-    old_demoted = verdict(sync_session, pid, is_head=False, days=100, commit_sha="1" * 40)
-    old_head = verdict(sync_session, pid, days=100, commit_sha="2" * 40)
-    young_demoted = verdict(sync_session, pid, is_head=False, days=10, commit_sha="3" * 40)
+    old_demoted = verdict(sync_session, pid, is_head=False, days=20, commit_sha="1" * 40)
+    head_in_window = verdict(sync_session, pid, days=20, commit_sha="2" * 40)
+    young_demoted = verdict(sync_session, pid, is_head=False, days=5, commit_sha="3" * 40)
+    head_past_window = verdict(sync_session, pid, days=31, commit_sha="4" * 40)
+    young_head = verdict(sync_session, pid, days=5, commit_sha="5" * 40)
 
     result = gate_verdict_retention_task.apply().get()
 
     assert result["status"] == "ran"
-    assert result["retention_days"] == 90
-    assert result["deleted"] >= 1
+    assert result["retention_days"] == 10
+    assert result["deleted"] >= 2
     sync_session.expire_all()
     left = set(
         sync_session.execute(select(GateVerdict.id).where(GateVerdict.project_id == pid)).scalars()
     )
-    assert left == {old_head, young_demoted}
+    assert left == {head_in_window, young_demoted, young_head}
+    head_audit = sync_session.execute(
+        select(AuditLog.diff).where(
+            AuditLog.target_id == str(head_past_window),
+            AuditLog.request_id == gate_verdict_retention.AUDIT_REQUEST_ID,
+        )
+    ).scalar_one()
+    assert head_audit["is_head"] is True
     audit = sync_session.execute(
         select(AuditLog.action, AuditLog.team_id, AuditLog.actor_user_id, AuditLog.diff).where(
             AuditLog.target_table == "gate_verdicts",
@@ -361,6 +376,7 @@ def test_old_non_head_verdicts_are_pruned_with_an_audit_row(sync_session: Sessio
     assert audit.diff["reason"] == "retention"
     assert audit.diff["commit_sha"] == "1" * 40
     assert audit.diff["target_state"] == "failure"
+    assert audit.diff["is_head"] is False
 
 
 def test_the_prune_runs_in_batches(sync_session: Session, monkeypatch: pytest.MonkeyPatch) -> None:

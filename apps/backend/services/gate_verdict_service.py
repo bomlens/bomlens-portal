@@ -1,64 +1,90 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 BomLens Portal contributors
 """Stored gate verdicts (stage 4, unit 4-10): write a head, read it, list
-the history. Async SQLAlchemy, for the API (unit 4-11) and re-evaluation
-(unit 4-13). No route uses this yet.
+the history, and the status name a project posts under. Async SQLAlchemy,
+for the API (unit 4-11) and re-evaluation (unit 4-13). No route uses this
+yet.
 
 Writing a verdict replaces the head of ``(project_id, commit_sha,
-status_name)`` in one transaction:
+status_name)`` in one transaction. Locks are taken in one order, here and
+nowhere else in the opposite order:
 
-1. a transaction-level advisory lock on that key, so two writers of the same
-   commit and status name take turns even when no head exists yet (a row
-   lock has nothing to lock then, and the second insert would fail on the
-   partial unique index instead of waiting);
-2. ``SELECT ... FOR UPDATE`` of the current head, which 4-11 and 4-13 re-read
-   before posting so a slower writer cannot post an older answer last;
-3. the previous head is demoted and the new row inserted, both through the
-   ORM so the audit listener records them under the project's group
-   (``bind_audit_team``).
+1. the repository's status name lock, only while the project has no
+   reserved name yet (:func:`_claim_status_name`);
+2. the head lock: a transaction-level advisory lock on the key, so two
+   writers of the same commit and status name take turns even when no head
+   exists yet, then ``SELECT ... FOR UPDATE`` of the current head, which
+   4-11 and 4-13 re-read before posting;
+3. ``FOR KEY SHARE`` of the evidence scan, then of the evidence runs (in id
+   order). A retention sweep locks the rows it removes ``FOR UPDATE SKIP
+   LOCKED``, so it passes over evidence a verdict is being written on, and a
+   verdict that comes second finds the row gone.
 
-The caller owns the commit. A verdict whose evidence is gone is never
-written as ``success``: :class:`EvidenceMissing` is raised and the head keeps
-its last state (closed).
+Retention takes none of the first two locks, so the order cannot be crossed.
+
+The previous head is demoted and the new row inserted through the ORM so the
+audit listener records them under the project's group (``bind_audit_team``).
+The caller owns the commit.
+
+Evidence must belong to the project. A ``success`` needs evidence that still
+exists (:class:`EvidenceMissing`), and at least some unless every gate is
+``not_applicable`` (:class:`EvidenceRequired`). Any other state is stored
+whatever is gone: the ids stay in ``checks`` and the gone ones are left out
+of the evidence columns.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import AsyncIterator, Iterable, Sequence
+from contextlib import asynccontextmanager
 from typing import Any
 from urllib.parse import urlsplit
 
 from sqlalchemy import func, select, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.audit import bind_audit_team
-from models import Project, Scan, SecurityCheckRun
+from models import AuditLog, Project, Scan, SecurityCheckRun
 from models.gate_verdict import (
     GATE_VERDICT_OVERALL_VALUES,
     GATE_VERDICT_SHA_SOURCES,
     GATE_VERDICT_TARGET_STATES,
+    MAX_CHECKS,
+    MAX_CHECKS_BYTES,
+    MAX_EVIDENCE_RUN_IDS,
+    MAX_EXCEPTION_IDS,
     STATUS_NAME_MAX_LENGTH,
     STATUS_NAME_PATTERN,
     STATUS_NAME_PREFIX,
     GateVerdict,
+    GateVerdictStatusName,
 )
 from services.gate_checks import CheckResult, SeverityCounts, normalize_commit_sha
 
-#: ``pg_advisory_xact_lock`` class of the head lock ("GVDT"); distinct from
-#: the security check judgment lock class.
+#: ``pg_advisory_xact_lock`` class of the head and status name locks
+#: ("GVDT"); distinct from the security check judgment lock class.
 HEAD_LOCK_CLASS = 0x47564454
-_HEAD_LOCK_SQL = text("SELECT pg_advisory_xact_lock(:class_id, hashtext(:key))")
-#: How long a writer waits for the head lock before failing (seconds).
+_ADVISORY_LOCK_SQL = text("SELECT pg_advisory_xact_lock(:class_id, hashtext(:key))")
+#: How long a writer waits for one of its locks before failing (seconds).
 HEAD_LOCK_TIMEOUT_SECONDS = 10
-#: Length of the project id suffix added on a status name collision.
-SUFFIX_LENGTH = 8
+#: Lengths of the project id suffix tried, in order, on a name collision.
+SUFFIX_LENGTHS: tuple[int, ...] = (8, 12, 16, 32)
+SUFFIX_LENGTH = SUFFIX_LENGTHS[0]
 #: Status in which a verdict needs its evidence to exist.
 SUCCESS = "success"
+NOT_APPLICABLE = "not_applicable"
 #: Default and largest page of :func:`verdict_history`.
 HISTORY_LIMIT = 50
 HISTORY_MAX_LIMIT = 500
+#: Longest ``gate_verdict_status_names.repository_key``.
+REPOSITORY_KEY_MAX_LENGTH = 2048
+#: ``audit_logs.request_id`` of the row a project deletion writes.
+PROJECT_DELETION_REQUEST_ID = "gate_verdict_project_deleted"
 
 _STATUS_NAME = re.compile(STATUS_NAME_PATTERN)
 _NOT_SLUG = re.compile(r"[^a-z0-9._-]+")
@@ -75,8 +101,88 @@ class EvidenceMissing(Exception):
         self.missing_run_ids = tuple(missing_run_ids)
 
 
+class EvidenceRequired(Exception):
+    """A ``success`` verdict named no evidence while a gate was applicable."""
+
+
+class EvidenceForeign(Exception):
+    """A verdict named a scan or run of another project."""
+
+
 class ProjectMissing(Exception):
     """The project a verdict is for does not exist."""
+
+
+class StatusNameTaken(Exception):
+    """The status name is another project's, or not the one this project
+    posts under."""
+
+
+class StatusNameUnavailable(Exception):
+    """No candidate status name was free (every suffix length was taken)."""
+
+
+# ---------------------------------------------------------------------------
+# Locks
+# ---------------------------------------------------------------------------
+
+
+@asynccontextmanager
+async def _lock_timeout(session: AsyncSession) -> AsyncIterator[None]:
+    """Bound the lock waits inside the block, then give the caller's
+    transaction back its own ``lock_timeout``.
+
+    A lock or statement error aborts the transaction, which drops the local
+    setting with it; any other exception and a normal exit restore it.
+    """
+    previous = await session.scalar(select(func.current_setting("lock_timeout")))
+    await session.execute(
+        select(func.set_config("lock_timeout", f"{HEAD_LOCK_TIMEOUT_SECONDS * 1000}ms", True))
+    )
+    try:
+        yield
+    except DBAPIError:
+        raise
+    except BaseException:
+        await session.execute(select(func.set_config("lock_timeout", previous, True)))
+        raise
+    await session.execute(select(func.set_config("lock_timeout", previous, True)))
+
+
+async def _advisory_lock(session: AsyncSession, key: str) -> None:
+    await session.execute(_ADVISORY_LOCK_SQL, {"class_id": HEAD_LOCK_CLASS, "key": key})
+
+
+async def _lock_head_row(
+    session: AsyncSession, project_id: uuid.UUID, commit_sha: str, status_name: str
+) -> GateVerdict | None:
+    await _advisory_lock(session, f"{project_id}:{commit_sha}:{status_name}")
+    head: GateVerdict | None = await session.scalar(
+        select(GateVerdict)
+        .where(
+            GateVerdict.project_id == project_id,
+            GateVerdict.commit_sha == commit_sha,
+            GateVerdict.status_name == status_name,
+            GateVerdict.is_head.is_(True),
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return head
+
+
+async def lock_head(
+    session: AsyncSession, project_id: uuid.UUID, commit_sha: str, status_name: str
+) -> GateVerdict | None:
+    """Take the head lock of the key and return its head ``FOR UPDATE``.
+
+    Held until the transaction ends. 4-11 and 4-13 call this to re-read the
+    head before posting. The commit is normalised as everywhere else.
+    """
+    sha = normalize_commit_sha(commit_sha)
+    assert sha is not None
+    async with _lock_timeout(session):
+        return await _lock_head_row(session, project_id, sha, status_name)
 
 
 # ---------------------------------------------------------------------------
@@ -93,10 +199,12 @@ def status_slug(slug: str) -> str:
     return value or "project"
 
 
-def status_name_of(slug: str, project_id: uuid.UUID | None = None) -> str:
-    """``bomlens-portal/<slug>``, with ``-<first 8 hex of the project id>``
-    when ``project_id`` is given; at most 255 characters."""
-    suffix = f"-{project_id.hex[:SUFFIX_LENGTH]}" if project_id is not None else ""
+def status_name_of(
+    slug: str, project_id: uuid.UUID | None = None, suffix_length: int = SUFFIX_LENGTH
+) -> str:
+    """``bomlens-portal/<slug>``, with ``-<first suffix_length hex of the
+    project id>`` when ``project_id`` is given; at most 255 characters."""
+    suffix = f"-{project_id.hex[:suffix_length]}" if project_id is not None else ""
     room = STATUS_NAME_MAX_LENGTH - len(STATUS_NAME_PREFIX) - len(suffix)
     body = _EDGE.sub("", status_slug(slug)[:room]) or "project"
     name = f"{STATUS_NAME_PREFIX}{body}{suffix}"
@@ -125,60 +233,120 @@ def repository_key(git_url: str | None) -> str | None:
     return f"{host.lower()}/{path.lower()}"
 
 
-async def status_name_for(session: AsyncSession, project: Project) -> str:
-    """The status name the project posts under (D4-9).
+def validate_status_name(status_name: str) -> str:
+    if len(status_name) > STATUS_NAME_MAX_LENGTH or not _STATUS_NAME.match(status_name):
+        raise ValueError("status_name must be bomlens-portal/<ascii slug>, at most 255 characters")
+    return status_name
 
-    A project that already has a verdict keeps the name of its newest one,
-    so a name the host requires never changes under it. Otherwise it is
-    ``bomlens-portal/<slug>``, unless a project of the same repository was
-    created earlier with the same slug or already posts under that name: then
-    the short id suffix is added.
-    """
-    used = await session.scalar(
-        select(GateVerdict.status_name)
-        .where(GateVerdict.project_id == project.id)
-        .order_by(GateVerdict.created_at.desc(), GateVerdict.id.desc())
-        .limit(1)
+
+async def _reserved_name(session: AsyncSession, project_id: uuid.UUID) -> str | None:
+    name: str | None = await session.scalar(
+        select(GateVerdictStatusName.status_name).where(
+            GateVerdictStatusName.project_id == project_id
+        )
     )
-    if used is not None:
-        return used
-    plain = status_name_of(project.slug)
-    key = repository_key(project.git_url)
-    if key is None:
-        return plain
-    # Narrowed in SQL by the repository path, compared exactly below.
+    return name
+
+
+async def _same_repository(session: AsyncSession, project: Project, key: str) -> list[Any]:
+    """Other projects whose clone URL is the same repository."""
     path = key.split("/", 1)[1]
     others = (
         await session.execute(
             select(Project.id, Project.slug, Project.git_url, Project.created_at).where(
                 Project.id != project.id,
+                # Narrowed in SQL by the repository path, compared exactly below.
                 func.lower(Project.git_url).contains(path, autoescape=True),
             )
         )
     ).all()
-    same_repo = [row for row in others if repository_key(row.git_url) == key]
-    earlier = any(
-        status_name_of(row.slug) == plain
-        and (row.created_at, row.id) < (project.created_at, project.id)
-        for row in same_repo
-    )
-    taken = bool(same_repo) and (
-        await session.scalar(
-            select(func.count())
-            .select_from(GateVerdict)
-            .where(
-                GateVerdict.project_id.in_([row.id for row in same_repo]),
-                GateVerdict.status_name == plain,
-            )
+    return [row for row in others if repository_key(row.git_url) == key]
+
+
+async def _name_free(session: AsyncSession, key: str, name: str) -> bool:
+    """Not reserved by another project of the repository."""
+    holder = await session.scalar(
+        select(GateVerdictStatusName.project_id).where(
+            GateVerdictStatusName.repository_key == key,
+            GateVerdictStatusName.status_name == name,
         )
     )
-    return status_name_of(project.slug, project.id) if earlier or taken else plain
+    return holder is None
 
 
-def validate_status_name(status_name: str) -> str:
-    if len(status_name) > STATUS_NAME_MAX_LENGTH or not _STATUS_NAME.match(status_name):
-        raise ValueError("status_name must be bomlens-portal/<ascii slug>, at most 255 characters")
-    return status_name
+def reservation_key(git_url: str | None, project_id: uuid.UUID) -> str:
+    """The key a project's name is reserved under: its repository key, a
+    hash of it past the column's length, or ``project/<id>`` when the
+    project has no repository URL (a repository of its own)."""
+    key = repository_key(git_url)
+    if key is None:
+        return f"project/{project_id}"
+    if len(key) > REPOSITORY_KEY_MAX_LENGTH:
+        return "sha256/" + hashlib.sha256(key.encode()).hexdigest()
+    return key
+
+
+async def _claim_status_name(session: AsyncSession, project: Project, wanted: str | None) -> str:
+    """Reserve a name for the project; the caller holds no head lock yet
+    (lock order). With ``wanted`` that name or :class:`StatusNameTaken`;
+    without, the first free candidate.
+    """
+    key = reservation_key(project.git_url, project.id)
+    # A reservation is never changed, so one already there is read without
+    # the lock; only claiming one serialises the repository.
+    reserved = await _reserved_name(session, project.id)
+    if reserved is None:
+        await _advisory_lock(session, f"repository:{key}")
+        reserved = await _reserved_name(session, project.id)
+    if reserved is not None:
+        if wanted is not None and wanted != reserved:
+            raise StatusNameTaken(reserved)
+        return reserved
+    shared = repository_key(project.git_url)
+    same_repo = await _same_repository(session, project, shared) if shared else []
+    if wanted is not None:
+        candidates = [wanted]
+    else:
+        plain = status_name_of(project.slug)
+        earlier = any(
+            status_name_of(row.slug) == plain
+            and (row.created_at, row.id) < (project.created_at, project.id)
+            for row in same_repo
+        )
+        candidates = []
+        if not earlier:
+            candidates.append(plain)
+        candidates.extend(status_name_of(project.slug, project.id, n) for n in SUFFIX_LENGTHS)
+    for name in dict.fromkeys(candidates):
+        if await _name_free(session, key, name):
+            session.add(
+                GateVerdictStatusName(project_id=project.id, repository_key=key, status_name=name)
+            )
+            await session.flush()
+            return name
+    if wanted is not None:
+        raise StatusNameTaken(wanted)
+    raise StatusNameUnavailable()
+
+
+async def status_name_for(session: AsyncSession, project: Project) -> str:
+    """The status name the project posts under (D4-9), reserved for it.
+
+    A project with a reserved name keeps it, so a name the host requires
+    never changes under it (a slug change included). Otherwise it is
+    ``bomlens-portal/<slug>``, unless a project of the same repository was
+    created earlier with the same slug or holds that name: then the id
+    suffix is added, 8 hex digits first and longer while that is taken too.
+
+    Takes the repository lock: call it before :func:`record_verdict` in a
+    transaction, never after it (lock order).
+    """
+    reserved = await _reserved_name(session, project.id)
+    if reserved is not None:
+        return reserved
+    bind_audit_team(project.group_id)
+    async with _lock_timeout(session):
+        return await _claim_status_name(session, project, None)
 
 
 # ---------------------------------------------------------------------------
@@ -240,7 +408,7 @@ def evidence_of(checks: Iterable[CheckResult]) -> tuple[uuid.UUID | None, list[u
 
 
 # ---------------------------------------------------------------------------
-# Write and read
+# Input checks
 # ---------------------------------------------------------------------------
 
 
@@ -250,51 +418,123 @@ def _one_of(value: str, allowed: tuple[str, ...], field: str) -> str:
     return value
 
 
-async def _missing_evidence(
-    session: AsyncSession, scan_id: uuid.UUID | None, run_ids: Sequence[uuid.UUID]
-) -> tuple[bool, list[uuid.UUID]]:
-    missing_scan = False
-    if scan_id is not None:
-        missing_scan = await session.scalar(select(Scan.id).where(Scan.id == scan_id)) is None
-    found: set[uuid.UUID] = set()
-    if run_ids:
-        found = set(
-            (
-                await session.execute(
-                    select(SecurityCheckRun.id).where(SecurityCheckRun.id.in_(list(run_ids)))
-                )
-            ).scalars()
-        )
-    return missing_scan, [r for r in run_ids if r not in found]
+def _uuid(value: Any, field: str) -> uuid.UUID:
+    """A UUID, or one written as a string; anything else (None included) is
+    refused."""
+    if isinstance(value, uuid.UUID):
+        return value
+    if isinstance(value, str):
+        try:
+            return uuid.UUID(value)
+        except ValueError:
+            pass
+    raise ValueError(f"{field} must hold UUIDs only")
 
 
-async def lock_head(
-    session: AsyncSession, project_id: uuid.UUID, commit_sha: str, status_name: str
-) -> GateVerdict | None:
-    """Take the head lock of the key and return its head ``FOR UPDATE``.
+def _uuid_list(values: Iterable[Any], field: str, limit: int) -> list[uuid.UUID]:
+    if isinstance(values, str | bytes):
+        raise ValueError(f"{field} must be a list of UUIDs")
+    ids = list(dict.fromkeys(_uuid(value, field) for value in values))
+    if len(ids) > limit:
+        raise ValueError(f"{field} holds at most {limit} ids")
+    return ids
 
-    Held until the transaction ends. 4-11 and 4-13 call this to re-read the
-    head before posting.
+
+def _check_records(checks: Sequence[CheckResult | dict[str, Any]]) -> list[dict[str, Any]]:
+    """The per-gate JSON, each entry validated where the evidence and the
+    state are read from it; bounded in entries and bytes."""
+    if isinstance(checks, str | bytes | dict):
+        raise ValueError("checks must be a list of per-gate results")
+    if len(checks) > MAX_CHECKS:
+        raise ValueError(f"checks holds at most {MAX_CHECKS} entries")
+    records: list[dict[str, Any]] = []
+    for check in checks:
+        record = check_record(check) if isinstance(check, CheckResult) else check
+        if not isinstance(record, dict):
+            raise ValueError("each check must be a CheckResult or an object")
+        scan_id = record.get("scan_id")
+        if scan_id is not None:
+            _uuid(scan_id, "checks[].scan_id")
+        run_ids = record.get("run_ids", [])
+        if not isinstance(run_ids, list):
+            raise ValueError("checks[].run_ids must be a list")
+        for run_id in run_ids:
+            _uuid(run_id, "checks[].run_ids")
+        records.append(record)
+    try:
+        size = len(json.dumps(records, separators=(",", ":"), ensure_ascii=False).encode())
+    except (TypeError, ValueError) as exc:
+        raise ValueError("checks must be JSON") from exc
+    if size > MAX_CHECKS_BYTES:
+        raise ValueError(f"checks is at most {MAX_CHECKS_BYTES} bytes of JSON")
+    return records
+
+
+def _evidence_in(records: Sequence[dict[str, Any]]) -> tuple[uuid.UUID | None, list[uuid.UUID]]:
+    """The scan (first named) and the runs the per-gate JSON names."""
+    scan_id: uuid.UUID | None = None
+    run_ids: list[uuid.UUID] = []
+    for record in records:
+        if scan_id is None and record.get("scan_id") is not None:
+            scan_id = _uuid(record["scan_id"], "checks[].scan_id")
+        for run_id in record.get("run_ids", []):
+            value = _uuid(run_id, "checks[].run_ids")
+            if value not in run_ids:
+                run_ids.append(value)
+    return scan_id, run_ids
+
+
+def _all_not_applicable(records: Sequence[dict[str, Any]]) -> bool:
+    return bool(records) and all(r.get("state") == NOT_APPLICABLE for r in records)
+
+
+# ---------------------------------------------------------------------------
+# Write and read
+# ---------------------------------------------------------------------------
+
+
+async def _lock_evidence(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    scan_id: uuid.UUID | None,
+    run_ids: Sequence[uuid.UUID],
+) -> tuple[uuid.UUID | None, list[uuid.UUID], bool, list[uuid.UUID]]:
+    """``FOR KEY SHARE`` the evidence, scan first, runs in id order, and
+    return what exists: ``(scan or None, runs, scan gone, runs gone)``.
+
+    A sweep holding a row ``FOR UPDATE`` makes this wait until it commits;
+    the row is then gone. Evidence of another project is refused.
     """
-    await session.execute(
-        select(func.set_config("lock_timeout", f"{HEAD_LOCK_TIMEOUT_SECONDS * 1000}ms", True))
-    )
-    await session.execute(
-        _HEAD_LOCK_SQL,
-        {"class_id": HEAD_LOCK_CLASS, "key": f"{project_id}:{commit_sha}:{status_name}"},
-    )
-    head: GateVerdict | None = await session.scalar(
-        select(GateVerdict)
-        .where(
-            GateVerdict.project_id == project_id,
-            GateVerdict.commit_sha == commit_sha,
-            GateVerdict.status_name == status_name,
-            GateVerdict.is_head.is_(True),
+    found_scan: uuid.UUID | None = None
+    scan_gone = False
+    if scan_id is not None:
+        row = (
+            await session.execute(
+                select(Scan.id, Scan.project_id)
+                .where(Scan.id == scan_id)
+                .with_for_update(key_share=True)
+            )
+        ).first()
+        if row is None:
+            scan_gone = True
+        elif row.project_id != project_id:
+            raise EvidenceForeign()
+        else:
+            found_scan = row.id
+    found_runs: dict[uuid.UUID, uuid.UUID] = {}
+    if run_ids:
+        rows = await session.execute(
+            select(SecurityCheckRun.id, SecurityCheckRun.project_id)
+            .where(SecurityCheckRun.id.in_(list(run_ids)))
+            .order_by(SecurityCheckRun.id)
+            .with_for_update(key_share=True)
         )
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-    return head
+        found_runs = {row.id: row.project_id for row in rows}
+        if any(owner != project_id for owner in found_runs.values()):
+            raise EvidenceForeign()
+    kept = [r for r in run_ids if r in found_runs]
+    gone = [r for r in run_ids if r not in found_runs]
+    return found_scan, kept, scan_gone, gone
 
 
 async def record_verdict(
@@ -303,7 +543,7 @@ async def record_verdict(
     project_id: uuid.UUID,
     commit_sha: str,
     status_name: str,
-    checks: Sequence[dict[str, Any]],
+    checks: Sequence[CheckResult | dict[str, Any]],
     overall: str,
     target_state: str,
     evidence_scan_id: uuid.UUID | None = None,
@@ -317,10 +557,14 @@ async def record_verdict(
 ) -> GateVerdict:
     """Insert a verdict as the new head and demote the previous one.
 
-    Raises ``ValueError`` for a malformed commit, status name or vocabulary
-    value, :class:`ProjectMissing`, and :class:`EvidenceMissing` for a
-    ``success`` whose scan or runs are gone (nothing is written then). The
-    caller commits.
+    ``checks`` is the 4-09 results (or their stored JSON). When the caller
+    names no evidence it is taken from them. Raises ``ValueError`` for
+    malformed or oversized input, :class:`ProjectMissing`,
+    :class:`StatusNameTaken` when the project posts under another name or
+    the name is another project's, :class:`EvidenceForeign`, and for a
+    ``success`` :class:`EvidenceMissing` (its scan or runs are gone) or
+    :class:`EvidenceRequired` (no evidence while a gate applies). Nothing is
+    written when it raises. The caller commits.
     """
     sha = normalize_commit_sha(commit_sha)
     assert sha is not None
@@ -333,17 +577,34 @@ async def record_verdict(
         raise ValueError("a verdict is created by a user or an API key, not both")
     if delivery_connection_id is not None and delivery_app_credential_id is not None:
         raise ValueError("a verdict is delivered through a connection or a credential, not both")
-    team_id = await session.scalar(select(Project.group_id).where(Project.id == project_id))
-    if team_id is None:
-        raise ProjectMissing()
-    bind_audit_team(team_id)
+    records = _check_records(checks)
+    scan_id = _uuid(evidence_scan_id, "evidence_scan_id") if evidence_scan_id is not None else None
+    run_ids = _uuid_list(evidence_run_ids, "evidence_run_ids", MAX_EVIDENCE_RUN_IDS)
+    exceptions = _uuid_list(exception_ids, "exception_ids", MAX_EXCEPTION_IDS)
+    if scan_id is None and not run_ids:
+        scan_id, run_ids = _evidence_in(records)
+        if len(run_ids) > MAX_EVIDENCE_RUN_IDS:
+            raise ValueError(f"evidence_run_ids holds at most {MAX_EVIDENCE_RUN_IDS} ids")
+    if (
+        target_state == SUCCESS
+        and scan_id is None
+        and not run_ids
+        and not _all_not_applicable(records)
+    ):
+        raise EvidenceRequired()
 
-    previous = await lock_head(session, project_id, sha, status_name)
-    run_ids = list(dict.fromkeys(evidence_run_ids))
-    if target_state == SUCCESS:
-        missing_scan, missing_runs = await _missing_evidence(session, evidence_scan_id, run_ids)
-        if missing_scan or missing_runs:
-            raise EvidenceMissing(missing_scan, missing_runs)
+    project = await session.get(Project, project_id)
+    if project is None:
+        raise ProjectMissing()
+    bind_audit_team(project.group_id)
+    async with _lock_timeout(session):
+        await _claim_status_name(session, project, status_name)
+        previous = await _lock_head_row(session, project_id, sha, status_name)
+        scan_id, kept_runs, scan_gone, gone_runs = await _lock_evidence(
+            session, project_id, scan_id, run_ids
+        )
+    if target_state == SUCCESS and (scan_gone or gone_runs):
+        raise EvidenceMissing(scan_gone, gone_runs)
     if previous is not None:
         previous.is_head = False
         # The demotion reaches the partial unique index before the insert.
@@ -353,13 +614,13 @@ async def record_verdict(
         commit_sha=sha,
         status_name=status_name,
         is_head=True,
-        checks=list(checks),
+        checks=records,
         overall=overall,
         target_state=target_state,
-        evidence_scan_id=evidence_scan_id,
-        evidence_run_ids=run_ids,
+        evidence_scan_id=scan_id,
+        evidence_run_ids=kept_runs,
         sha_source=sha_source,
-        exception_ids=list(dict.fromkeys(exception_ids)),
+        exception_ids=exceptions,
         created_by_user_id=created_by_user_id,
         created_by_api_key_id=created_by_api_key_id,
         delivery_connection_id=delivery_connection_id,
@@ -368,6 +629,40 @@ async def record_verdict(
     session.add(verdict)
     await session.flush()
     return verdict
+
+
+async def record_project_deletion(session: AsyncSession, project: Project) -> int:
+    """Before a project is deleted: one audit row with the number of its
+    verdicts, which go with it on CASCADE (no row of their own is written).
+    Returns the number; writes nothing when it is 0."""
+    count = int(
+        await session.scalar(
+            select(func.count())
+            .select_from(GateVerdict)
+            .where(GateVerdict.project_id == project.id)
+        )
+        or 0
+    )
+    if count:
+        session.add(
+            AuditLog(
+                action="delete",
+                target_table="gate_verdicts",
+                target_id=str(project.id),
+                actor_user_id=None,
+                team_id=project.group_id,
+                request_id=PROJECT_DELETION_REQUEST_ID,
+                # team_id goes NULL when the group goes in the same delete.
+                diff={
+                    "reason": "project_deleted",
+                    "project_id": str(project.id),
+                    "group_id": str(project.group_id),
+                    "count": count,
+                },
+            )
+        )
+        await session.flush()
+    return count
 
 
 async def head_verdict(
@@ -409,14 +704,21 @@ async def verdict_history(
 
 __all__ = [
     "HEAD_LOCK_CLASS",
+    "PROJECT_DELETION_REQUEST_ID",
+    "EvidenceForeign",
     "EvidenceMissing",
+    "EvidenceRequired",
     "ProjectMissing",
+    "StatusNameTaken",
+    "StatusNameUnavailable",
     "check_record",
     "evidence_of",
     "head_verdict",
     "lock_head",
+    "record_project_deletion",
     "record_verdict",
     "repository_key",
+    "reservation_key",
     "status_name_for",
     "status_name_of",
     "status_slug",

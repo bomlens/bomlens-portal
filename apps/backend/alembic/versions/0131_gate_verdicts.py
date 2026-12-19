@@ -5,7 +5,7 @@ Revises: 0129
 Create Date: 2026-12-20
 
 Phase: DevSecOps stage 4, unit 4-10 (G5-2)
-Kind: schema (one new empty table; no data migration)
+Kind: schema (two new empty tables; no data migration)
 Forward-only: yes
 
 What:
@@ -39,12 +39,23 @@ What:
   - Partial unique index ``uq_gate_verdicts_head``: one head per
     (project_id, commit_sha, status_name) WHERE is_head. The writer demotes
     the previous head in the transaction that inserts the new one.
+  - Size bounds: at most 32 per-gate entries and 256 KiB of ``checks``, at
+    most 500 run ids and 1000 exception ids, no NULL in either array.
   - Indexes: the history of a project, the scan FK (also the scan retention
-    pin lookup), the old non-head rows the retention prunes, the two
-    creator FKs.
+    pin lookup), ``created_at`` for the retention prune, the two creator FKs.
+  - ``gate_verdict_status_names``: the status name each project posts under,
+    unique per repository (``repository_key``, ``host/path`` of the clone
+    URL, ``project/<id>`` without one) and one per project. Claimed under an advisory lock on the
+    repository, so two projects of one repository never take one name::
+        project_id            UUID NOT NULL  -- FK projects, CASCADE, unique
+        repository_key        VARCHAR(2048)
+        status_name           VARCHAR(255)   -- same CHECK as above
+        created_at
   - GRANT SELECT, INSERT, UPDATE, DELETE on ``gate_verdicts`` to
     ``trustedoss_app``: rows are demoted and their delivery updated, and the
-    retention beat (run as the app role) removes old non-head rows.
+    retention beat (run as the app role) removes old rows. SELECT, INSERT on
+    ``gate_verdict_status_names``: a name is never changed, and goes only
+    with its project (the FK action runs as the table owner).
 
 Why:
   - Stage 4 units plan (2026-12-18), unit 4-10, with revision 1 of the stage
@@ -60,6 +71,9 @@ Notes:
   - ``evidence_scan_id`` is SET NULL: retention never removes a scan a
     current head verdict stands on, but a person may still delete a scan,
     and the verdict then keeps its target_state (it never turns success).
+    A non-success verdict citing a scan already gone is stored with NULL
+    here and the id in ``checks``; ``evidence_run_ids`` likewise lists only
+    runs that existed.
   - The vocabularies are written out below and frozen with this revision;
     the same tuples live in ``models.gate_verdict`` and a contract test holds
     the copies and the live CHECKs together.
@@ -91,6 +105,12 @@ _TARGET_STATES = ("success", "failure", "pending", "error")
 _SHA_SOURCES = ("pinned", "ref_head", "default_branch", "ref_fallback", "caller")
 _COMMIT_SHA_PATTERN = "^([0-9a-f]{40}|[0-9a-f]{64})$"
 _STATUS_NAME_PATTERN = "^bomlens-portal/[a-z0-9]([a-z0-9._-]*[a-z0-9])?$"
+# Size bounds, frozen with this revision (``models.gate_verdict`` holds the
+# same numbers and a unit test compares them).
+_MAX_CHECKS = 32
+_MAX_CHECKS_BYTES = 262144
+_MAX_RUN_IDS = 500
+_MAX_EXCEPTION_IDS = 1000
 
 #: Vocabulary CHECKs by name, read by the contract tests.
 _VOCAB_CHECKS: dict[str, tuple[str, ...]] = {
@@ -163,6 +183,22 @@ def _create_gate_verdicts() -> None:
         ),
         sa.CheckConstraint("jsonb_typeof(checks) = 'array'", name=f"ck_{t}_checks_array"),
         sa.CheckConstraint(
+            f"CASE WHEN jsonb_typeof(checks) = 'array' "
+            f"THEN jsonb_array_length(checks) <= {_MAX_CHECKS} ELSE true END "
+            f"AND octet_length(checks::text) <= {_MAX_CHECKS_BYTES}",
+            name=f"ck_{t}_checks_size",
+        ),
+        sa.CheckConstraint(
+            f"cardinality(evidence_run_ids) <= {_MAX_RUN_IDS} "
+            "AND array_position(evidence_run_ids, NULL) IS NULL",
+            name=f"ck_{t}_evidence_run_ids",
+        ),
+        sa.CheckConstraint(
+            f"cardinality(exception_ids) <= {_MAX_EXCEPTION_IDS} "
+            "AND array_position(exception_ids, NULL) IS NULL",
+            name=f"ck_{t}_exception_ids",
+        ),
+        sa.CheckConstraint(
             "delivery_posted = (delivery_posted_at IS NOT NULL)",
             name=f"ck_{t}_posted_at_when_posted",
         ),
@@ -192,15 +228,31 @@ def _create_gate_verdicts() -> None:
     op.create_index(f"ix_{t}_project_created_at", t, ["project_id", "created_at"])
     # The scans FK, and the scan retention's "a head stands on it" lookup.
     op.create_index(f"ix_{t}_evidence_scan_id", t, ["evidence_scan_id"])
-    # The old non-head rows the retention beat prunes.
-    op.create_index(
-        f"ix_{t}_not_head_created_at",
-        t,
-        ["created_at"],
-        postgresql_where=sa.text("NOT is_head"),
-    )
+    # The old rows the retention beat prunes.
+    op.create_index(f"ix_{t}_created_at", t, ["created_at"])
     op.create_index(f"ix_{t}_created_by_user_id", t, ["created_by_user_id"])
     op.create_index(f"ix_{t}_created_by_api_key_id", t, ["created_by_api_key_id"])
+
+
+def _create_status_names() -> None:
+    t = "gate_verdict_status_names"
+    op.create_table(
+        t,
+        sa.Column("id", sa.UUID(as_uuid=True), primary_key=True, server_default=GEN_UUID),
+        sa.Column(
+            "project_id",
+            sa.UUID(as_uuid=True),
+            sa.ForeignKey("projects.id", ondelete="CASCADE"),
+            nullable=False,
+        ),
+        sa.Column("repository_key", sa.String(2048), nullable=False),
+        sa.Column("status_name", sa.String(255), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=NOW),
+        sa.UniqueConstraint("project_id", name=f"uq_{t}_project_id"),
+        sa.UniqueConstraint("repository_key", "status_name", name=f"uq_{t}_repository_name"),
+        sa.CheckConstraint(f"status_name ~ '{_STATUS_NAME_PATTERN}'", name=f"ck_{t}_status_name"),
+        sa.CheckConstraint("btrim(repository_key) <> ''", name=f"ck_{t}_repository_key"),
+    )
 
 
 def _grant() -> None:
@@ -211,6 +263,8 @@ def _grant() -> None:
         BEGIN
             IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'trustedoss_app') THEN
                 GRANT SELECT, INSERT, UPDATE, DELETE ON gate_verdicts TO trustedoss_app;
+                GRANT SELECT, INSERT ON gate_verdict_status_names TO trustedoss_app;
+                REVOKE UPDATE, DELETE ON gate_verdict_status_names FROM trustedoss_app;
             ELSE
                 RAISE NOTICE 'trustedoss_app role not found - '
                     'single-role legacy mode (no-op)';
@@ -225,6 +279,7 @@ def upgrade() -> None:
     # Fail fast rather than queue behind a running worker (see Notes).
     op.execute("SET LOCAL lock_timeout = '10s'")
     _create_gate_verdicts()
+    _create_status_names()
     _grant()
     # Later revisions in the same run keep the server's setting.
     op.execute("RESET lock_timeout")

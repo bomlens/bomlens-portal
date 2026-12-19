@@ -60,6 +60,7 @@ from .gate_policy import (  # noqa: E402,F401  (imported for metadata side effec
 )
 from .gate_verdict import (  # noqa: E402,F401  (imported for metadata side effects)
     GateVerdict,
+    GateVerdictStatusName,
 )
 from .github_app import (  # noqa: E402,F401  (imported for metadata side effects)
     GitHubAppCredential,
@@ -204,6 +205,7 @@ __all__ = [
     "ComponentVersion",
     "EolSyncState",
     "GateVerdict",
+    "GateVerdictStatusName",
     "MaliciousSyncState",
     "GitHubAppCredential",
     "GitHubAppInstallation",

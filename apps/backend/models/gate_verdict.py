@@ -12,14 +12,17 @@ and posts them; unit 4-13 re-evaluates and reposts. Writes go through
   status_name)``. A partial unique index allows one head; the writer demotes
   the previous head in the transaction that inserts the new one, so the
   history of a commit stays readable as non-head rows.
-* ``status_name``: ``bomlens-portal/<project-slug>``, with a short id suffix
-  when another project of the same repository already has that name (D4-9).
+* ``status_name``: ``bomlens-portal/<project-slug>``, with an id suffix when
+  another project of the same repository already has that name (D4-9). The
+  name a project posts under is reserved in ``gate_verdict_status_names``.
 * ``checks``: the per-gate results (the ``GateCheck`` shape of 4-09) as they
-  were when the verdict was decided. They stay when the evidence is gone.
+  were when the verdict was decided. They stay when the evidence is gone and
+  keep every scan and run id they named.
 * ``evidence_scan_id`` and ``evidence_run_ids``: the scan and the security
-  check runs the verdict stands on. Retention leaves them alone while a head
-  verdict inside the repost window names them (revision 1 of the stage 3
-  plan: after the window only the JSON is kept).
+  check runs of the project the verdict stands on, as they existed when it
+  was written (a scan or run already gone is not stored here). Retention
+  leaves them alone while a head verdict inside the repost window names them
+  (revision 1 of the stage 3 plan: after the window only the JSON is kept).
 * ``target_state``: what the host is told: ``success``, ``failure``,
   ``pending`` or ``error``. A verdict whose evidence is gone keeps its state
   (closed: it never becomes success).
@@ -30,8 +33,9 @@ and posts them; unit 4-13 re-evaluates and reposts. Writes go through
 * ``created_by_*``: the user or API key the verdict was asked for by, neither
   for a re-evaluation by the portal.
 
-Rows follow the audit log retention (D4-13): non-head rows older than
-``AUDIT_LOG_RETENTION_DAYS`` are removed by ``tasks.gate_verdict_retention``.
+Rows follow the audit log retention (D4-13): rows older than
+``AUDIT_LOG_RETENTION_DAYS``, heads among them only once also outside the
+repost window, are removed by ``tasks.gate_verdict_retention``.
 """
 
 from __future__ import annotations
@@ -48,6 +52,7 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    UniqueConstraint,
     false,
     text,
     true,
@@ -77,6 +82,11 @@ STATUS_NAME_PREFIX = "bomlens-portal/"
 #: letter or digit.
 STATUS_NAME_PATTERN = "^bomlens-portal/[a-z0-9]([a-z0-9._-]*[a-z0-9])?$"
 STATUS_NAME_MAX_LENGTH = 255
+#: Size bounds, also CHECKs in migration 0131.
+MAX_CHECKS = 32
+MAX_CHECKS_BYTES = 262144
+MAX_EVIDENCE_RUN_IDS = 500
+MAX_EXCEPTION_IDS = 1000
 
 
 class GateVerdict(Base):
@@ -101,6 +111,22 @@ class GateVerdict(Base):
             name="ck_gate_verdicts_sha_source",
         ),
         CheckConstraint("jsonb_typeof(checks) = 'array'", name="ck_gate_verdicts_checks_array"),
+        CheckConstraint(
+            f"CASE WHEN jsonb_typeof(checks) = 'array' "
+            f"THEN jsonb_array_length(checks) <= {MAX_CHECKS} ELSE true END "
+            f"AND octet_length(checks::text) <= {MAX_CHECKS_BYTES}",
+            name="ck_gate_verdicts_checks_size",
+        ),
+        CheckConstraint(
+            f"cardinality(evidence_run_ids) <= {MAX_EVIDENCE_RUN_IDS} "
+            "AND array_position(evidence_run_ids, NULL) IS NULL",
+            name="ck_gate_verdicts_evidence_run_ids",
+        ),
+        CheckConstraint(
+            f"cardinality(exception_ids) <= {MAX_EXCEPTION_IDS} "
+            "AND array_position(exception_ids, NULL) IS NULL",
+            name="ck_gate_verdicts_exception_ids",
+        ),
         CheckConstraint(
             "delivery_posted = (delivery_posted_at IS NOT NULL)",
             name="ck_gate_verdicts_posted_at_when_posted",
@@ -128,11 +154,7 @@ class GateVerdict(Base):
         ),
         Index("ix_gate_verdicts_project_created_at", "project_id", "created_at"),
         Index("ix_gate_verdicts_evidence_scan_id", "evidence_scan_id"),
-        Index(
-            "ix_gate_verdicts_not_head_created_at",
-            "created_at",
-            postgresql_where=text("NOT is_head"),
-        ),
+        Index("ix_gate_verdicts_created_at", "created_at"),
         Index("ix_gate_verdicts_created_by_user_id", "created_by_user_id"),
         Index("ix_gate_verdicts_created_by_api_key_id", "created_by_api_key_id"),
     )
@@ -188,12 +210,56 @@ class GateVerdict(Base):
     )
 
 
+class GateVerdictStatusName(Base):
+    """The status name one project posts under, unique per repository (D4-9).
+
+    Claimed once, under an advisory lock on the repository, by
+    ``services.gate_verdict_service``; never changed afterwards, so a name
+    the host requires stays put. Goes with its project.
+    """
+
+    __tablename__ = "gate_verdict_status_names"
+    __table_args__ = (
+        UniqueConstraint("project_id", name="uq_gate_verdict_status_names_project_id"),
+        UniqueConstraint(
+            "repository_key", "status_name", name="uq_gate_verdict_status_names_repository_name"
+        ),
+        CheckConstraint(
+            f"status_name ~ '{STATUS_NAME_PATTERN}'",
+            name="ck_gate_verdict_status_names_status_name",
+        ),
+        CheckConstraint(
+            "btrim(repository_key) <> ''", name="ck_gate_verdict_status_names_repository_key"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID_PK, primary_key=True, default=uuid.uuid4, server_default=GEN_UUID
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID_PK, ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    #: ``host/path`` of the project's clone URL
+    #: (``services.gate_verdict_service.repository_key``), or
+    #: ``project/<id>`` for a project without a repository URL.
+    repository_key: Mapped[str] = mapped_column(String(2048), nullable=False)
+    status_name: Mapped[str] = mapped_column(String(STATUS_NAME_MAX_LENGTH), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=NOW
+    )
+
+
 __all__ = [
     "GATE_VERDICT_OVERALL_VALUES",
     "GATE_VERDICT_SHA_SOURCES",
     "GATE_VERDICT_TARGET_STATES",
+    "MAX_CHECKS",
+    "MAX_CHECKS_BYTES",
+    "MAX_EVIDENCE_RUN_IDS",
+    "MAX_EXCEPTION_IDS",
     "STATUS_NAME_MAX_LENGTH",
     "STATUS_NAME_PATTERN",
     "STATUS_NAME_PREFIX",
     "GateVerdict",
+    "GateVerdictStatusName",
 ]

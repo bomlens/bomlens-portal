@@ -77,6 +77,10 @@
       "SELECT",
       "UPDATE"
     ],
+    "gate_verdict_status_names": [
+      "INSERT",
+      "SELECT"
+    ],
     "gate_verdicts": [
       "DELETE",
       "INSERT",

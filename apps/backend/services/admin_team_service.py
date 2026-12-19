@@ -751,6 +751,14 @@ async def delete_team(
 
     preview = await preview_delete(session, organization_id=team.organization_id, group_id=team.id)
     set_audit_extras(team, preview.audit_extras())
+    # Unit 4-10: the archived projects' gate verdicts go on CASCADE with no
+    # row of their own in the audit log; one row per project counts them.
+    from services.gate_verdict_service import record_project_deletion
+
+    for project in (
+        await session.execute(select(Project).where(Project.team_id == team_id))
+    ).scalars():
+        await record_project_deletion(session, project)
     await session.delete(team)
     await session.commit()
     for member_id in member_ids:
