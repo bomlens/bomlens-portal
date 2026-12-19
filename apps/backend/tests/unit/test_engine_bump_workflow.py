@@ -101,22 +101,29 @@ def test_publish_checks_before_it_pushes() -> None:
         "git apply --index",
         "config.py changes more than the engine images",
         "requirements.txt changes more than the runner pin",
-        "changes more than the runner",
+        "changes more than the bomlens-runner block",
         "git push",
         "gh pr create",
     ]
     positions = [run.index(fragment) for fragment in order]
     assert positions == sorted(positions), order
     assert '--force-with-lease="refs/heads/$BUMP_BRANCH:$old"' in run
+    # Changed lines cannot pass for diff headers, and a NUL byte cannot hide them.
+    assert "--text -U0" in run and "--output-indicator-new='>'" in run
+    assert "binary change outside the fixtures" in run
     assert "compare/$BASE_REF...$BUMP_BRANCH" in run
     assert "${{" not in run
 
 
 def test_the_allowlist() -> None:
     run = _runs("publish")
-    allow = re.search(r"allow='([^']+)'", run)
-    assert allow
-    pattern = re.compile(allow.group(1).replace("[^[:cntrl:]]", r"[^\x00-\x1f]"))
+    fixtures = re.search(r"fixtures='([^']+)'", run)
+    assert fixtures
+    pattern = re.compile(
+        r"apps/backend/requirements\.txt|apps/backend/requirements(-dev)?\.lock"
+        rf"|apps/backend/core/config\.py|{fixtures.group(1)}"
+    )
+    assert 'allow="^(apps/backend/requirements\\.txt|' in run
     for ok in (
         "apps/backend/requirements.txt",
         "apps/backend/requirements.lock",
@@ -132,6 +139,8 @@ def test_the_allowlist() -> None:
         "apps/backend/tests/fixtures/other/x.json",
         "scripts/bomlens/bump-engine.py",
         "apps/backend/requirements.in",
+        "apps/backend/tests/fixtures/bomlens/../../../../.github/workflows/x.yml",
+        "apps/backend/tests/fixtures/bomlens/a b.json",
     ):
         assert not pattern.fullmatch(bad), bad
 

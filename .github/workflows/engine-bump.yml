@@ -430,20 +430,29 @@ jobs:
           fi
 
           # Paths: pins, lockfiles, BomLens fixtures (PROVENANCE.md included).
-          allow='^(apps/backend/requirements\.txt|apps/backend/requirements(-dev)?\.lock|apps/backend/core/config\.py|apps/backend/tests/fixtures/bomlens[^/]*/[^[:cntrl:]]+)$'
-          git apply --numstat -z "$BUMP/bump.patch" | tr '\0' '\n' | cut -f3 > "$RUNNER_TEMP/paths"
+          # Plain names only: no "." or ".." segment and no dot file (such as a
+          # .gitattributes), whatever git apply allows.
+          fixtures='apps/backend/tests/fixtures/bomlens[A-Za-z0-9_-]*/([A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9_-][A-Za-z0-9._-]*'
+          allow="^(apps/backend/requirements\.txt|apps/backend/requirements(-dev)?\.lock|apps/backend/core/config\.py|$fixtures)\$"
+          git apply --numstat -z "$BUMP/bump.patch" | tr '\0' '\n' > "$RUNNER_TEMP/numstat"
+          cut -f3 "$RUNNER_TEMP/numstat" > "$RUNNER_TEMP/paths"
           if [ ! -s "$RUNNER_TEMP/paths" ]; then
             echo "::error::the patch changes nothing"
             exit 1
           fi
-          if bad="$(grep -Ev "$allow" "$RUNNER_TEMP/paths")"; then
+          if bad="$(grep -Ev "$allow" "$RUNNER_TEMP/paths")" || bad="$(grep -E '(^|/)\.\.?(/|$)' "$RUNNER_TEMP/paths")"; then
             echo "::error::the patch touches paths outside the allowlist: $bad"
+            exit 1
+          fi
+          # A binary hunk would hide its lines from the checks below.
+          if bad="$(grep -P '^-\t-\t' "$RUNNER_TEMP/numstat" | cut -f3 | grep -Ev "^$fixtures\$")"; then
+            echo "::error::binary change outside the fixtures: $bad"
             exit 1
           fi
           git apply --index --whitespace=nowarn "$BUMP/bump.patch"
           # No renames, symlinks, submodules or mode changes.
-          if git diff --cached --summary --no-renames | grep -Eq 'mode|rename'; then
-            echo "::error::the patch changes a file mode or renames a file"
+          if git diff --cached --summary --no-renames | grep -Eq '^ (mode change|rename|create mode 1[26]0000|delete mode 1[26]0000)'; then
+            echo "::error::the patch changes a file mode, renames a file or adds a link"
             git diff --cached --summary --no-renames
             exit 1
           fi
@@ -453,21 +462,38 @@ jobs:
           fi
 
           # Pins only: config.py may change the two image strings, and
-          # requirements.txt the runner line. A lockfile may change the
-          # runner's pin, hashes and comments; a new or changed other package
-          # is refused and needs a bump by hand.
-          changed() { git diff --cached -U0 --no-renames -- "$1" | grep -E '^[-+]' | grep -Ev '^(\+\+\+|---) ' || true; }
-          if bad="$(changed apps/backend/core/config.py | grep -Ev '^[-+]    "(ghcr\.io/sktelecom/bomlens(-deep-license)?:[0-9A-Za-z._-]+|@sha256:[0-9a-f]{64})"$')"; then
+          # requirements.txt the runner line. Changed lines are marked < and
+          # > so no content line can pass for a diff header, and --text keeps
+          # a NUL byte from turning the file into an unchecked binary diff.
+          changed() {
+            git diff --cached --text -U0 --no-renames \
+              --output-indicator-old='<' --output-indicator-new='>' -- "$1" \
+              | grep -E '^[<>]' || true
+          }
+          if bad="$(changed apps/backend/core/config.py | grep -Ev '^[<>]    "(ghcr\.io/sktelecom/bomlens(-deep-license)?:[0-9A-Za-z._-]+|@sha256:[0-9a-f]{64})"$')"; then
             echo "::error::config.py changes more than the engine images: $bad"
             exit 1
           fi
-          if bad="$(changed apps/backend/requirements.txt | grep -Ev '^[-+]bomlens-runner==[0-9A-Za-z.]+$')"; then
+          if bad="$(changed apps/backend/requirements.txt | grep -Ev '^[<>]bomlens-runner==[0-9A-Za-z.]+$')"; then
             echo "::error::requirements.txt changes more than the runner pin: $bad"
             exit 1
           fi
+          # A lockfile may change the runner's own block (pin, hashes, via
+          # comments) and nothing else: with that block removed, the old and
+          # the new file must be equal. A new or changed other package needs
+          # a bump by hand.
+          without_runner() {
+            awk '/^bomlens-runner==/ {skip=1; next} skip && /^[ \t]/ {next} {skip=0; print}'
+          }
           for lock in apps/backend/requirements.lock apps/backend/requirements-dev.lock; do
-            if bad="$(changed "$lock" | grep -Ev '^[-+](bomlens-runner==[0-9A-Za-z.]+ \\| +--hash=sha256:[0-9a-f]{64}( \\)?| *#.*)$')"; then
-              echo "::error::$lock changes more than the runner: $bad"
+            if ! cmp -s <(git show "HEAD:$lock" | without_runner) <(git show ":$lock" | without_runner); then
+              echo "::error::$lock changes more than the bomlens-runner block"
+              diff <(git show "HEAD:$lock" | without_runner) <(git show ":$lock" | without_runner) | head -20 || true
+              exit 1
+            fi
+            if [ "$(git show ":$lock" | grep -c '^bomlens-runner==')" != "1" ] \
+               || git show ":$lock" | grep -q -P '[\x00-\x08\x0b-\x1f\x7f]'; then
+              echo "::error::$lock must pin bomlens-runner once and hold no control character"
               exit 1
             fi
           done
