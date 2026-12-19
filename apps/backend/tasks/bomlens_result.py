@@ -278,7 +278,7 @@ def _component_for_persistence(
     if component.get("type") in _NON_PACKAGE_TYPES and not component.get("purl"):
         return None
     out = dict(component)
-    if "purl" in out:
+    if go_stdlib.is_stdlib_component(out):
         out["purl"] = go_stdlib.portal_purl(out["purl"])
     purl = out.get("purl")
     if container_image and isinstance(purl, str):
@@ -635,7 +635,7 @@ def apply_bomlens_result(
         log.error("bomlens_vulnerability_scan_failed", stage="persist", problem=problem)
         raise BomLensVulnerabilityScanFailed(problem or "the run recorded no Trivy report")
 
-    trivy_report = go_stdlib.portal_trivy_report(trivy.document)
+    trivy_report = go_stdlib.portal_trivy_report(trivy.document, sbom.document)
     trivy_path = _keep_verified(keep_dir, trivy)
     _persist_artifact(scan_uuid, kind="trivy_sbom_report", path=trivy_path, sha256=trivy.sha256)
 

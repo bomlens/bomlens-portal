@@ -15,6 +15,7 @@ file that does not match its recorded digest.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import uuid
 from pathlib import Path
@@ -1218,18 +1219,11 @@ def test_an_image_from_the_next_release_counts_as_the_engine_counts_it(
     assert stored == _stored(sync_session, before)
 
 
-def test_a_rematch_of_a_preserved_next_release_sbom_keeps_stdlib_findings(
-    tmp_path: Path, sync_session: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The rematch runs Trivy on the preserved engine SBOM, which names the Go
-    standard library in a form Trivy does not match. The stand-in matches the
-    standard library only under the old purl, as Trivy does."""
-    from integrations.trivy import TrivyResult
+def _preserved_go_image_scan(tmp_path: Path, sync_session: Session) -> uuid.UUID:
+    """A succeeded scan of the 1.15.16 Go image capture with its SBOM preserved."""
     from services.source_preservation_service import preserve_scan_source
-    from tasks import vulnerability_rematch
     from tasks.bomlens_result import apply_bomlens_result
 
-    monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path / "ws"))
     scan_id = _seed_running_source_scan()
     folder = tmp_path / "out"
     shutil.copytree(NEXT / "image-go-binary", folder)
@@ -1247,28 +1241,66 @@ def test_a_rematch_of_a_preserved_next_release_sbom_keeps_stdlib_findings(
     )
     scan.status = "succeeded"
     sync_session.commit()
+    return scan_id
 
-    report = json.loads(
-        (NEXT / "image-go-binary-1.15.7" / "image_1.0.0_security.json").read_text("utf-8")
-    )
 
-    def _trivy(*, sbom_path: Path, output_dir: Path) -> TrivyResult:
-        purls = {
-            c.get("purl") for c in json.loads(sbom_path.read_text("utf-8"))["components"]
-        }
-        answer = json.loads(json.dumps(report))
-        if "pkg:golang/stdlib@1.20.5" not in purls:
-            for block in answer["Results"]:
-                block["Vulnerabilities"] = [
-                    v for v in block["Vulnerabilities"] if v["PkgName"] != "stdlib"
-                ]
-        output_dir.mkdir(parents=True, exist_ok=True)
-        return TrivyResult(report_path=output_dir / "trivy-sbom.json", report=answer)
+def _trivy_database_present() -> bool:
+    cache = os.environ.get("TRIVY_CACHE_DIR")
+    roots = [Path(cache)] if cache else [
+        Path.home() / "Library/Caches/trivy",
+        Path.home() / ".cache/trivy",
+    ]
+    return any((root / "db" / "trivy.db").is_file() for root in roots)
 
-    monkeypatch.setattr(vulnerability_rematch, "run_trivy_sbom", _trivy)
+
+@pytest.mark.skipif(
+    shutil.which("trivy") is None or not _trivy_database_present(),
+    reason="needs the trivy binary and a downloaded vulnerability database",
+)
+def test_a_rematch_with_trivy_keeps_the_stdlib_findings_of_a_next_release_sbom(
+    tmp_path: Path, sync_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The preserved SBOM extractor and the real ``trivy sbom``, no stand-in."""
+    from tasks import vulnerability_rematch
+
+    monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path / "ws"))
+    monkeypatch.setenv("TRUSTEDOSS_SCAN_BACKEND", "real")
+    monkeypatch.setenv("TRIVY_DB_BOOTSTRAP_ON_START", "false")
     monkeypatch.setattr(vulnerability_rematch, "_dispatch_notifications", lambda _d: 0)
+    scan_id = _preserved_go_image_scan(tmp_path, sync_session)
 
     summary = vulnerability_rematch.rematch_scan_findings.run(str(scan_id))
 
     assert summary["skipped"] is False, summary
+    stdlib = [c for c, p in _finding_keys(sync_session, scan_id) if p == "pkg:golang/stdlib@1.20.5"]
+    # A later database may add advisories; the captured ones must all still match.
+    assert "CVE-2024-24790" in stdlib
+    assert len(stdlib) >= 95
+
+
+def test_a_rematch_skips_when_the_stdlib_rewrite_fails(
+    tmp_path: Path, sync_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from integrations.bomlens import go_stdlib
+    from tasks import vulnerability_rematch
+
+    monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path / "ws"))
+    scan_id = _preserved_go_image_scan(tmp_path, sync_session)
+
+    def _fails(sbom_path: Path, *, workspace: Path) -> Path:
+        raise go_stdlib.GoStdlibRewriteError("OSError")
+
+    def _not_called(**_kwargs: Any) -> None:
+        raise AssertionError("trivy must not run on the unrewritten SBOM")
+
+    monkeypatch.setattr(go_stdlib, "trivy_view", _fails)
+    monkeypatch.setattr(vulnerability_rematch, "run_trivy_sbom", _not_called)
+
+    summary = vulnerability_rematch.rematch_scan_findings.run(str(scan_id))
+
+    assert summary["skipped_reason"] == "go_stdlib_rewrite_failed"
     assert len(_finding_keys(sync_session, scan_id)) == 96
+    scan = sync_session.get(Scan, scan_id)
+    assert scan is not None
+    sync_session.refresh(scan)
+    assert scan.last_rematched_at is None
