@@ -515,7 +515,9 @@ async def test_an_adapter_closes_only_the_client_it_opened(monkeypatch: pytest.M
         return client
 
     monkeypatch.setattr("integrations.vcs.base.httpx.AsyncClient", factory)
-    credential = VcsCredential(host_kind="gitlab", api_base_url=GL_BASE, token=TOKEN)
+    credential = VcsCredential(
+        host_kind="gitlab", api_base_url=GL_BASE, token=TOKEN, source="deployment_default"
+    )
     async with adapter_for(credential, timeout=3.0) as adapter:
         await adapter.get_token_user()
     assert opened[0].is_closed
@@ -549,3 +551,160 @@ async def test_the_token_is_in_no_log_line_or_error(caplog: pytest.LogCaptureFix
     assert all(TOKEN not in e for e in errors), errors
     assert TOKEN not in json.dumps(logs, default=str)
     assert TOKEN not in caplog.text
+
+
+# -- PR #861 review: connection paths ---------------------------------------
+
+
+def _connection(host_kind: str, base: str, **over: Any) -> VcsCredential:
+    fields: dict[str, Any] = {
+        "host_kind": host_kind,
+        "api_base_url": base,
+        "token": TOKEN,
+        "token_user_id": "4021",
+    }
+    fields.update(over)
+    return VcsCredential(**fields)
+
+
+def _injected(credential: VcsCredential, recorder: Recorder) -> Any:
+    client = httpx.AsyncClient(transport=httpx.MockTransport(recorder))
+    return adapter_for(credential, http_client=client)
+
+
+MARKER = "<!-- bomlens-portal:sca-comment -->"
+
+
+@pytest.mark.parametrize("source", ["connection", "app_installation"])
+async def test_a_planted_github_comment_is_not_ours_on_a_connection(source: str) -> None:
+    planted = {"id": 11, "body": MARKER + " planted", "user": {"id": 999, "login": "mallory"}}
+    recorder = Recorder([(200, [planted]), (201, {"id": 12, "html_url": "https://x/12"})])
+    adapter = _injected(_connection("github", GH_BASE, source=source), recorder)
+    result = await adapter.upsert_change_note(
+        repo_full_name="acme/widgets", number=7, body=MARKER + " ours", marker=MARKER
+    )
+    assert result.status == "posted"
+    assert [c.method for c in recorder.calls] == ["GET", "POST"]
+
+
+async def test_our_own_github_comment_is_updated_on_a_connection() -> None:
+    ours = {"id": 11, "body": MARKER + " old", "user": {"id": 4021, "login": "probe-owner"}}
+    recorder = Recorder([(200, [ours]), (200, {"id": 11, "html_url": "https://x/11"})])
+    adapter = _injected(_connection("github", GH_BASE), recorder)
+    result = await adapter.upsert_change_note(
+        repo_full_name="acme/widgets", number=7, body=MARKER + " new", marker=MARKER
+    )
+    assert result.status == "updated"
+    assert [c.method for c in recorder.calls] == ["GET", "PATCH"]
+
+
+async def test_without_a_known_account_no_comment_is_ours() -> None:
+    ours = {"id": 11, "body": MARKER + " old", "user": {"id": 4021}}
+    recorder = Recorder([(200, [ours]), (201, {"id": 12})])
+    adapter = _injected(_connection("github", GH_BASE, token_user_id=None), recorder)
+    result = await adapter.upsert_change_note(
+        repo_full_name="acme/widgets", number=7, body=MARKER, marker=MARKER
+    )
+    assert result.status == "posted"
+
+
+async def test_the_deployment_default_keeps_the_marker_rule() -> None:
+    planted = {"id": 11, "body": MARKER + " planted", "user": {"id": 999}}
+    recorder = Recorder([(200, [planted]), (200, {"id": 11})])
+    adapter = _injected(_connection("github", GH_BASE, source="deployment_default"), recorder)
+    result = await adapter.upsert_change_note(
+        repo_full_name="acme/widgets", number=7, body=MARKER, marker=MARKER
+    )
+    assert result.status == "updated"
+
+
+@pytest.mark.parametrize(("author_id", "verbs"), [(999, ["GET", "POST"]), (4021, ["GET", "PUT"])])
+async def test_a_gitlab_note_is_ours_only_by_author(author_id: int, verbs: list[str]) -> None:
+    note = {"id": 31, "body": "x " + MARKER, "author": {"id": author_id}}
+    recorder = Recorder([(200, [note]), (200 if author_id == 4021 else 201, {"id": 31})])
+    adapter = _injected(_connection("gitlab", GL_BASE), recorder)
+    await adapter.upsert_change_note(
+        repo_full_name="osp/gate-probe", number=3, body=MARKER, marker=MARKER
+    )
+    assert [c.method for c in recorder.calls] == verbs
+
+
+@pytest.mark.parametrize(
+    ("host_kind", "base", "repo"),
+    [
+        ("github", GH_BASE, "acme/widgets/extra"),
+        ("github", GH_BASE, "../widgets"),
+        ("github", GH_BASE, "acme/widgets?x=1"),
+        ("gitlab", GL_BASE, "solo"),
+        ("gitlab", GL_BASE, "osp/../admin"),
+    ],
+)
+async def test_change_notes_refuse_a_bad_repository_before_any_request(
+    host_kind: str, base: str, repo: str
+) -> None:
+    recorder = Recorder([])
+    adapter = _injected(_connection(host_kind, base, source="deployment_default"), recorder)
+    with pytest.raises(VcsInputError):
+        await adapter.upsert_change_note(repo_full_name=repo, number=1, body="b", marker=MARKER)
+    if host_kind == "github":
+        with pytest.raises(VcsInputError):
+            await adapter._find_existing_comment(repo_full_name=repo, pr_number=1, marker=MARKER)
+        with pytest.raises(VcsInputError):
+            await adapter._create_comment(repo_full_name=repo, pr_number=1, body="b")
+        with pytest.raises(VcsInputError):
+            await adapter._update_comment(repo_full_name=repo, comment_id=1, body="b")
+    assert recorder.calls == []
+
+
+LEAKY = f"connect failed for https://u:{TOKEN}@gitlab.example.com/secret-path"
+
+
+@pytest.mark.parametrize("host_kind", ["github", "gitlab"])
+@pytest.mark.parametrize("step", [0, 1, 2])
+async def test_connection_note_errors_name_only_the_class(
+    host_kind: str, step: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Listing, creating and updating a note, each failing in transport."""
+    caplog.set_level(logging.DEBUG)
+    base = GH_BASE if host_kind == "github" else GL_BASE
+    repo = "acme/widgets"
+    user_key = "user" if host_kind == "github" else "author"
+    ours = {"id": 5, "body": MARKER, user_key: {"id": 4021}}
+    scripts = [
+        [httpx.ConnectError(LEAKY)],
+        [(200, []), httpx.ConnectError(LEAKY)],
+        [(200, [ours]), httpx.ConnectError(LEAKY)],
+    ]
+    adapter = _injected(_connection(host_kind, base), Recorder(scripts[step]))
+    with capture_logs() as logs, pytest.raises(VcsBadGateway) as caught:
+        await adapter.upsert_change_note(repo_full_name=repo, number=2, body=MARKER, marker=MARKER)
+    text = f"{caught.value!r} {caught.value}"
+    assert text.endswith("ConnectError"), text
+    for secret in (TOKEN, "secret-path"):
+        assert secret not in text
+        assert secret not in json.dumps(logs, default=str)
+        assert secret not in caplog.text
+
+
+@pytest.mark.parametrize("host_kind", ["github", "gitlab"])
+async def test_connection_status_errors_name_only_the_class(host_kind: str) -> None:
+    base = GH_BASE if host_kind == "github" else GL_BASE
+    adapter = _injected(_connection(host_kind, base), Recorder([httpx.ConnectError(LEAKY)] * 2))
+    with pytest.raises(VcsBadGateway) as posted:
+        await adapter.post_commit_status(
+            repo_full_name="acme/widgets", sha=SHA, state="success", name="ci", pipeline_id=9
+        )
+    with pytest.raises(VcsBadGateway) as listed:
+        await adapter.list_commit_statuses(repo_full_name="acme/widgets", sha=SHA)
+    for caught in (posted, listed):
+        assert TOKEN not in str(caught.value) and "secret-path" not in str(caught.value)
+        assert str(caught.value).endswith("ConnectError")
+
+
+async def test_the_deployment_default_keeps_the_transport_text() -> None:
+    adapter = _injected(
+        _connection("github", GH_BASE, source="deployment_default"),
+        Recorder([httpx.ConnectError("boom at the host")]),
+    )
+    with pytest.raises(VcsBadGateway, match="github get-comments failed: boom at the host"):
+        await adapter.upsert_change_note(repo_full_name="a/b", number=1, body="b", marker=MARKER)

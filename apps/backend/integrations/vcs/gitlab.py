@@ -218,7 +218,7 @@ class GitLabAdapter(VcsAdapter):
         that the comment thread is noise and posting a new note is better than
         reading forever.
         """
-        project = gitlab_project_path(repo_full_name)
+        project = _project(repo_full_name)
         for page in range(1, 6):
             url = (
                 f"{self._base}/projects/{project}/merge_requests/{mr_iid}/notes"
@@ -227,7 +227,9 @@ class GitLabAdapter(VcsAdapter):
             try:
                 response = await self._send("GET", url)
             except httpx.HTTPError as exc:
-                raise VcsBadGateway(f"gitlab get-notes failed: {exc}") from exc
+                raise VcsBadGateway(
+                    f"gitlab get-notes failed: {self._transport_reason(exc)}"
+                ) from exc
 
             if response.status_code in (401, 403):
                 raise VcsUnauthorized(
@@ -251,19 +253,23 @@ class GitLabAdapter(VcsAdapter):
             if not isinstance(notes, list):
                 raise VcsBadGateway("gitlab notes response was not a list")
             for note in notes:
-                if isinstance(note, dict) and marker in (note.get("body") or ""):
+                if (
+                    isinstance(note, dict)
+                    and marker in (note.get("body") or "")
+                    and self._owns_note(note.get("author"))
+                ):
                     return note
             if len(notes) < 100:
                 return None
         return None
 
     async def _create_note(self, *, repo_full_name: str, mr_iid: int, body: str) -> dict[str, Any]:
-        project = gitlab_project_path(repo_full_name)
+        project = _project(repo_full_name)
         url = f"{self._base}/projects/{project}/merge_requests/{mr_iid}/notes"
         try:
             response = await self._send("POST", url, json={"body": body})
         except httpx.HTTPError as exc:
-            raise VcsBadGateway(f"gitlab post-note failed: {exc}") from exc
+            raise VcsBadGateway(f"gitlab post-note failed: {self._transport_reason(exc)}") from exc
 
         if response.status_code in (401, 403):
             raise VcsUnauthorized(
@@ -286,12 +292,12 @@ class GitLabAdapter(VcsAdapter):
         self, *, repo_full_name: str, mr_iid: int, note_id: int, body: str
     ) -> dict[str, Any]:
         """PUT, where the GitHub client PATCHes; the note is scoped under the MR."""
-        project = gitlab_project_path(repo_full_name)
+        project = _project(repo_full_name)
         url = f"{self._base}/projects/{project}/merge_requests/{mr_iid}/notes/{note_id}"
         try:
             response = await self._send("PUT", url, json={"body": body})
         except httpx.HTTPError as exc:
-            raise VcsBadGateway(f"gitlab put-note failed: {exc}") from exc
+            raise VcsBadGateway(f"gitlab put-note failed: {self._transport_reason(exc)}") from exc
 
         if response.status_code in (401, 403):
             raise VcsUnauthorized(
@@ -319,6 +325,7 @@ class GitLabAdapter(VcsAdapter):
         marker: str,
     ) -> NoteResult:
         """Update the note that contains ``marker``, or create one."""
+        _project(repo_full_name)
         existing = await self._find_existing_note(
             repo_full_name=repo_full_name, mr_iid=number, marker=marker
         )

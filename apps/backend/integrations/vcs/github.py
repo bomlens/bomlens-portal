@@ -8,7 +8,12 @@ decision 12-18); the fixtures in the tests are the documented examples.
 
 The change-note methods are the PR comment client that lived in
 ``services.sca_comment`` until 4-07, moved without changing a URL, header,
-verb or message: the comment output is held to a golden test.
+verb or message for the deployment default credential: the comment output is
+held to a golden test. On a connection path (PR #861 review) a transport
+error names only its class, and an existing comment is ours only when its
+author is the token's account (:meth:`VcsAdapter._owns_note`). Every
+change-note method checks the repository shape first, like the status
+methods.
 """
 
 from __future__ import annotations
@@ -196,15 +201,18 @@ class GitHubAdapter(VcsAdapter):
         bot noise we cap at 5 pages (500 comments) - beyond that we fall back
         to creating a new comment rather than scanning indefinitely.
         """
+        repo = _repo(repo_full_name)
         for page in range(1, 6):
             url = (
-                f"{self._base}/repos/{repo_full_name}/issues/{pr_number}/comments"
+                f"{self._base}/repos/{repo}/issues/{pr_number}/comments"
                 f"?per_page=100&page={page}"
             )
             try:
                 response = await self._send("GET", url)
             except httpx.HTTPError as exc:
-                raise VcsBadGateway(f"github get-comments failed: {exc}") from exc
+                raise VcsBadGateway(
+                    f"github get-comments failed: {self._transport_reason(exc)}"
+                ) from exc
 
             if response.status_code in (401, 403):
                 raise VcsUnauthorized(
@@ -232,7 +240,11 @@ class GitHubAdapter(VcsAdapter):
                 raise VcsBadGateway("github comments response was not a list")
             for entry in items:
                 body = (entry or {}).get("body") or ""
-                if isinstance(body, str) and body.startswith(marker):
+                if (
+                    isinstance(body, str)
+                    and body.startswith(marker)
+                    and self._owns_note((entry or {}).get("user"))
+                ):
                     return dict(entry)
             if len(items) < 100:
                 return None
@@ -241,11 +253,13 @@ class GitHubAdapter(VcsAdapter):
     async def _create_comment(
         self, *, repo_full_name: str, pr_number: int, body: str
     ) -> dict[str, Any]:
-        url = f"{self._base}/repos/{repo_full_name}/issues/{pr_number}/comments"
+        url = f"{self._base}/repos/{_repo(repo_full_name)}/issues/{pr_number}/comments"
         try:
             response = await self._send("POST", url, json={"body": body})
         except httpx.HTTPError as exc:
-            raise VcsBadGateway(f"github post-comment failed: {exc}") from exc
+            raise VcsBadGateway(
+                f"github post-comment failed: {self._transport_reason(exc)}"
+            ) from exc
 
         if response.status_code in (401, 403):
             raise VcsUnauthorized(
@@ -267,11 +281,13 @@ class GitHubAdapter(VcsAdapter):
     async def _update_comment(
         self, *, repo_full_name: str, comment_id: int, body: str
     ) -> dict[str, Any]:
-        url = f"{self._base}/repos/{repo_full_name}/issues/comments/{comment_id}"
+        url = f"{self._base}/repos/{_repo(repo_full_name)}/issues/comments/{comment_id}"
         try:
             response = await self._send("PATCH", url, json={"body": body})
         except httpx.HTTPError as exc:
-            raise VcsBadGateway(f"github patch-comment failed: {exc}") from exc
+            raise VcsBadGateway(
+                f"github patch-comment failed: {self._transport_reason(exc)}"
+            ) from exc
 
         if response.status_code in (401, 403):
             raise VcsUnauthorized(
@@ -299,6 +315,7 @@ class GitHubAdapter(VcsAdapter):
         marker: str,
     ) -> NoteResult:
         """Update the comment that starts with ``marker``, or create one."""
+        repo_full_name = _repo(repo_full_name)
         existing = await self._find_existing_comment(
             repo_full_name=repo_full_name, pr_number=number, marker=marker
         )

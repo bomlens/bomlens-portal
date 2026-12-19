@@ -21,12 +21,23 @@ Outbound safety lives here so both hosts get the same:
   line, not in an exception message, and not in :class:`VcsCredential`'s
   ``repr``. Response bodies are never echoed into errors.
 
+On a connection path (any credential but the deployment default, which keeps
+the PR comment's behaviour byte for byte):
+
+- The client the adapter opens dials one screened address for its whole life
+  and ignores proxy settings from the environment
+  (:mod:`integrations.vcs.pinning`).
+- A transport error is reported by its class name only, never ``str(exc)``.
+- A change note is ours only when its author is the token's account
+  (``token_user_id``); a planted note carrying the marker is left alone.
+
 Host-specific behaviour (auth header, update verb, the GitLab same-state
 answer) lives in the subclasses.
 """
 
 from __future__ import annotations
 
+import asyncio
 import re
 import uuid
 from dataclasses import dataclass, field
@@ -37,6 +48,8 @@ import httpx
 import structlog
 
 from core.product_identity import user_agent
+from core.url_guard import CodeHostValidationError, screen_code_host
+from integrations.vcs.pinning import pinned_client
 
 log = structlog.get_logger("integrations.vcs")
 
@@ -124,6 +137,14 @@ class VcsCredential:
     connection_id: uuid.UUID | None = None
     #: The account the token posts as, when known (a stored connection).
     token_user_id: str | None = None
+    #: The address the host name was screened to, when the caller already
+    #: resolved it. The adapter dials it instead of resolving again.
+    pinned_address: str | None = None
+
+    @property
+    def is_deployment_default(self) -> bool:
+        """The PR comment's environment token, whose behaviour is frozen."""
+        return self.source == "deployment_default"
 
 
 @dataclass(frozen=True)
@@ -293,7 +314,7 @@ class VcsAdapter:
         """One request, after the host check. Transport errors propagate."""
         self._check_url(url)
         if self._client is None:
-            self._client = httpx.AsyncClient(timeout=self._timeout)
+            self._client = await self._open_client()
             self._owns_client = True
         return await self._client.request(
             method,
@@ -303,6 +324,51 @@ class VcsAdapter:
             params=params,
             follow_redirects=False,
         )
+
+    async def _open_client(self) -> httpx.AsyncClient:
+        """The client this adapter owns.
+
+        The deployment default keeps the plain client the PR comment always
+        used. A connection resolves its host once, screens every address, and
+        dials the first one for the rest of the adapter's life, without the
+        environment's proxy. An injected client is used as given.
+        """
+        if self._credential.is_deployment_default:
+            return httpx.AsyncClient(timeout=self._timeout)
+        host = self._netloc[0]
+        try:
+            # getaddrinfo blocks; off the event loop. A pinned address the
+            # caller passed is an IP literal and is screened without DNS.
+            address = await asyncio.to_thread(
+                screen_code_host, self._credential.pinned_address or host
+            )
+        except CodeHostValidationError as exc:
+            raise VcsHostNotAllowed(
+                f"{self.host_kind} host address is not allowed: {type(exc).__name__}"
+            ) from exc
+        return pinned_client(host=host, address=address, timeout=self._timeout)
+
+    def _transport_reason(self, exc: Exception) -> str:
+        """What a transport error says: the legacy text, or only its class name."""
+        if self._credential.is_deployment_default:
+            return str(exc)
+        return type(exc).__name__
+
+    def _owns_note(self, author: Any) -> bool:
+        """Whether a note carrying the marker was written by this token.
+
+        The deployment default keeps the PR comment's rule (the marker alone).
+        On a connection path the note's author must be the account the token
+        posts as; with that account unknown, no note is ours and a new one is
+        created rather than overwriting one somebody else planted.
+        """
+        if self._credential.is_deployment_default:
+            return True
+        expected = self._credential.token_user_id
+        if not expected or not isinstance(author, dict):
+            return False
+        actual = author.get("id")
+        return actual is not None and str(actual) == expected
 
     async def aclose(self) -> None:
         """Close the client this adapter opened itself; an injected one stays open."""

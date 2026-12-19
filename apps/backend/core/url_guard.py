@@ -459,15 +459,17 @@ def _is_never_a_code_host(ip: ipaddress._BaseAddress) -> bool:
     )
 
 
-def screen_code_host(host: str) -> None:
-    """Resolve a code host and refuse it if any address is never a code host.
+def screen_code_host(host: str) -> str:
+    """Resolve a code host, refuse it if any address is never a code host,
+    and return the address to dial.
 
     Called when a connection is stored and again each time one is resolved
     for an outbound call, so a host whose DNS later points somewhere refused
-    stops being used. Not IP-pinned, like :func:`validate_http_url`: the
-    address is re-screened at use rather than reused from an earlier call.
-    Messages name the host, which is not secret (the API returns it), and
-    never a URL.
+    stops being used. The caller dials the returned address for the rest of
+    that use (``integrations.vcs.pinning``) and does not resolve the name
+    again, which closes the window a DNS rebinding would use. A literal IP is
+    screened without DNS and returned as is. Messages name the host, which is
+    not secret (the API returns it), and never a URL.
     """
     name = (host or "").strip().lower()
     if not name:
@@ -482,6 +484,7 @@ def screen_code_host(host: str) -> None:
             raise CodeHostValidationError(
                 f"code host {name!r} resolves to a loopback, link-local or metadata address"
             )
+    return str(addresses[0])
 
 
 __all__ = [
