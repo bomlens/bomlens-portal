@@ -84,6 +84,20 @@ the project overview, Components, the dashboard and the project list keep
 showing the earlier result, even though the pinned scan is newer. The scan
 row records the tip the commit was checked against in `ref_tip_sha`.
 
+Two exceptions:
+
+- When a ref has no current result at all, only pinned scans of older
+  commits, the build gate for that ref (`gate-result` and its SARIF report,
+  with `ref` and no `scan_id`) evaluates the newest of them. Judging old code
+  of the ref is more conservative than the pass a ref without any succeeded
+  scan gets. A ref with no succeeded scan still gets that pass.
+- The component drawer (`GET /v1/components/{id}`) shows the latest scan that
+  saw the component, as before, so a component only an older-commit pin saw
+  still opens.
+
+Such scans are removed by the keep-last and max-age policy, like ref-less
+scans, because no later scan supersedes them.
+
 ## A scan already running {#conflict}
 
 One scan per project and ref may be queued or running. A second request for
