@@ -137,7 +137,14 @@ class TestWorkflow:
     def test_the_nightly_alert_still_follows_the_schedule_only(self) -> None:
         alert = _workflow()["jobs"]["nightly-alert"]
         assert alert["if"] == "${{ always() && github.event_name == 'schedule' }}"
-        assert alert["needs"] == "golden"
+        # The container images are part of the BomLens gate, so their job
+        # failing opens the issue too.
+        assert alert["needs"] == ["golden", "golden-containers", "golden-summary"]
+        failed = alert["steps"][-1]["with"]["failed"]
+        assert "needs.golden.result == 'failure'" in failed
+        assert "needs.golden-containers.result == 'failure'" in failed
+        # A run whose summary is not clean (or did not finish) opens it too.
+        assert "needs.golden-summary.result != 'success'" in failed
 
 
 # ---------------------------------------------------------------------------

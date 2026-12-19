@@ -1,0 +1,729 @@
+name: engine-bump
+
+# Keeps one pull request open that moves the BomLens engine to the newest
+# bomlens-runner release on PyPI (PyPI only gets a release after the upstream
+# release gate, so it is the "released" signal). Plan unit E3.
+#
+# Five jobs, split by what they may do:
+# - detect (contents: read): asks PyPI through scripts/bomlens/bump-engine.py
+#   and stops the run when nothing is newer than the pin in requirements.txt.
+#   It records the default branch commit and the bump branch tip every later
+#   job works from.
+# - trivy-db-archive (contents: read): keeps the Trivy database archive the
+#   fixtures are captured with in the Actions cache. Daily, so the entry is
+#   never evicted; it pulls the archive by digest only on a miss.
+# - prepare (contents: read, no secrets, credentials not kept): the only job
+#   that runs the engine. On native arm64 it rewrites the pins
+#   (bump-engine.py), rebuilds the recapture input bundle and re-records the
+#   fixtures (recapture-fixtures.py). Its output is a patch, the judgement
+#   report and the recapture summary, as an artifact.
+# - publish (contents: write, pull-requests: write) and golden (actions:
+#   write) run only for the schedule or a dispatch on the default branch, so
+#   every command they run is the default branch's; a pull request that
+#   changes this file runs detect and prepare only. publish checks the patch
+#   with scripts/bomlens/check-bump.py (only existing files of the pins and
+#   the BomLens fixtures, the pins equal to ones rebuilt from PyPI), commits
+#   it on the recorded default branch commit and force-pushes that single
+#   commit to engine/bomlens-next with a lease on the tip detect recorded.
+#   It leaves the branch alone when the default branch moved, the branch
+#   moved during the run, its tip is not a commit this workflow made (a
+#   person's work), or the open PR has the label engine-bump:hold. Then it
+#   brings the PR body up to date, and golden dispatches golden-nightly with
+#   the BomLens engine unless a run for that commit already exists, so a
+#   failed edit or dispatch is repaired by the next run.
+#
+# Opening the PR, once: the repository does not let GitHub Actions create
+# pull requests (Settings > Actions > General, left off on purpose). The
+# first run that pushes engine/bomlens-next therefore cannot open the PR; it
+# puts a compare link in its job summary and a maintainer opens the PR from
+# it. Every later run edits that PR's body. Pull request CI on a commit
+# pushed by GITHUB_TOKEN does not start by itself: a maintainer clicks
+# "Approve and run" on the PR's checks (or closes and reopens the PR), so the
+# required checks run with a person's approval. No GitHub App is used.
+#
+# Runs are serialized (concurrency below), so two runs never push the branch
+# at once; a queued run that finds a newer base or the hold label stops.
+
+on:
+  schedule:
+    - cron: "40 1 * * *" # 10:40 KST, after PyPI uploads of the upstream evening releases
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "bomlens-runner version to bump to (default: newest stable on PyPI)"
+        type: string
+        required: false
+        default: ""
+  # A change to this workflow runs detect and prepare on its pull request,
+  # read-only, so the capture can be tried before the file is on the default
+  # branch. publish and golden never run for a pull request.
+  pull_request:
+    paths:
+      - ".github/workflows/engine-bump.yml"
+
+permissions: {}
+
+# Pull request runs (read-only) queue apart from the default branch's, so
+# pushes to a PR never displace a pending scheduled run.
+concurrency:
+  group: engine-bump-${{ github.event_name == 'pull_request' && github.ref || 'default' }}
+  cancel-in-progress: false
+
+env:
+  BUMP_BRANCH: engine/bomlens-next
+  HOLD_LABEL: "engine-bump:hold"
+  UPSTREAM_GIT: https://github.com/sktelecom/bomlens.git
+  # Where prepare rebuilds the recapture input bundle from, so CI captures
+  # with the bytes scripts/bomlens/recapture-inputs.lock.json records (the
+  # script checks every file against it). Kept here, not in the tree, because
+  # prepare checks out the default branch and this file is what a run on a
+  # pull request tries. The archive is pulled by digest, checked against its
+  # sha256 and kept in the Actions cache; trivy.db is unpacked as is and
+  # metadata.json gets TRIVY_DB_DOWNLOADED_AT in place of the archive's zero
+  # DownloadedAt (what `trivy image --download-db-only` wrote when the bundle
+  # was made on 2026-12-19). The Go module cache is `go mod download all` of
+  # scripts/bomlens/recapture-inputs/go-vulndb from the public proxy. A new
+  # bundle (scripts/bomlens/README.md) changes these and the lock together.
+  TRIVY_DB_SOURCE: ghcr.io/aquasecurity/trivy-db@sha256:e9d487ca12706345d8e44239ba7ee750425bedac1c4469f8ec96bbaa22b3f0f7
+  TRIVY_DB_ARCHIVE_SHA256: 97da0facc9af91c9e3f9ee886f83c9c21cf146fcd9fc423349d35e06c39bdcac
+  TRIVY_DB_DOWNLOADED_AT: "2026-12-19T01:55:48.843157Z"
+  GO_PROXY_SOURCE: scripts/bomlens/recapture-inputs/go-vulndb
+  GO_PROXY_URL: https://proxy.golang.org
+
+jobs:
+  detect:
+    name: detect
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      proceed: ${{ steps.pypi.outputs.proceed }}
+      target: ${{ steps.pypi.outputs.target }}
+      current: ${{ steps.pypi.outputs.current }}
+      base_sha: ${{ steps.base.outputs.sha }}
+      base_ref: ${{ steps.base.outputs.ref }}
+      bump_tip: ${{ steps.base.outputs.bump_tip }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: |
+            apps/backend/requirements.txt
+            scripts/bomlens
+
+      - name: Base commit
+        id: base
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          # The bump branch as it is before anything runs: publish pushes
+          # only over this commit (its lease), never over a later one.
+          # ls-remote matches refs by suffix; every lookup keeps the exact ref only.
+          tip="$(git ls-remote origin "refs/heads/$BUMP_BRANCH" | awk -v r="refs/heads/$BUMP_BRANCH" '$2 == r {print $1}')"
+          {
+            echo "ref=$DEFAULT_BRANCH"
+            echo "sha=$(git rev-parse HEAD)"
+            echo "bump_tip=$tip"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # bump-engine.py's only third-party import; the version the backend lock pins.
+      - name: Install packaging
+        run: python -m pip install --quiet packaging==26.3
+
+      - name: Compare the pin with PyPI
+        id: pypi
+        env:
+          REQUESTED: ${{ github.event.inputs.version || '' }}
+        run: |
+          set -euo pipefail
+          if [ -n "$REQUESTED" ] && ! printf '%s' "$REQUESTED" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(\.post[0-9]+)?$'; then
+            echo "::error::version must look like 1.15.16 or 1.15.16.post1"
+            exit 1
+          fi
+          python - <<'EOF'
+          import importlib.util
+          import os
+          import sys
+          from pathlib import Path
+
+          from packaging.version import Version
+
+          spec = importlib.util.spec_from_file_location("bump", "scripts/bomlens/bump-engine.py")
+          bump = importlib.util.module_from_spec(spec)
+          sys.modules["bump"] = bump  # dataclasses look the module up there
+          spec.loader.exec_module(bump)
+          current = bump.current_version(Path("apps/backend/requirements.txt").read_text())
+          requested = os.environ.get("REQUESTED") or None
+          target = bump.select_version(bump.fetch_index(), requested)
+          if requested:
+              proceed = target != current
+          else:
+              proceed = Version(target) > Version(current)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"current={current}\ntarget={target}\nproceed={str(proceed).lower()}\n")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+              verdict = "bumping" if proceed else "nothing to do"
+              out.write(f"Pinned bomlens-runner {current}, PyPI {target}: {verdict}.\n")
+          EOF
+
+  trivy-db-archive:
+    name: trivy-db archive
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      key: ${{ steps.lock.outputs.key }}
+    steps:
+      - name: Read the archive lock
+        id: lock
+        run: |
+          set -euo pipefail
+          printf '%s' "$TRIVY_DB_ARCHIVE_SHA256" | grep -Eq '^[0-9a-f]{64}$'
+          printf '%s' "$TRIVY_DB_SOURCE" | grep -Eq '^ghcr\.io/aquasecurity/trivy-db@sha256:[0-9a-f]{64}$'
+          {
+            echo "sha256=$TRIVY_DB_ARCHIVE_SHA256"
+            echo "source=$TRIVY_DB_SOURCE"
+            echo "key=engine-bump-trivy-db-$TRIVY_DB_ARCHIVE_SHA256"
+          } >> "$GITHUB_OUTPUT"
+
+      # Restoring it every day is what keeps the entry from being evicted.
+      - name: Restore the archive
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/trivy-archive/db.tar.gz
+          key: ${{ steps.lock.outputs.key }}
+
+      - name: Set up ORAS
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6  # v1.2.4
+        with:
+          version: 1.2.0
+
+      - name: Pull the archive by digest
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          SOURCE: ${{ steps.lock.outputs.source }}
+          WANT: ${{ steps.lock.outputs.sha256 }}
+          DEST: ${{ runner.temp }}/trivy-archive
+        run: |
+          set -euo pipefail
+          oras pull "$SOURCE" --output "$DEST"
+          got="$(sha256sum "$DEST/db.tar.gz" | cut -d' ' -f1)"
+          if [ "$got" != "$WANT" ]; then
+            echo "::error::$SOURCE yields sha256 $got, not $WANT. The archived database is gone; make a new bundle (scripts/bomlens/README.md) and update the TRIVY_DB_* values here and recapture-inputs.lock.json."
+            exit 1
+          fi
+
+      - name: Save the archive
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/trivy-archive/db.tar.gz
+          key: ${{ steps.lock.outputs.key }}
+
+  prepare:
+    name: prepare (arm64)
+    needs: [detect, trivy-db-archive]
+    if: ${{ needs.detect.outputs.proceed == 'true' }}
+    # The fixtures were first recorded on ARM64; the engine images are
+    # multi-platform, so another architecture can record other manifests.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.current.outputs.unchanged != 'true' }}
+    env:
+      TARGET: ${{ needs.detect.outputs.target }}
+      CURRENT: ${{ needs.detect.outputs.current }}
+      BASE_SHA: ${{ needs.detect.outputs.base_sha }}
+      BUMP_TIP: ${{ needs.detect.outputs.bump_tip }}
+    steps:
+      # Outside the checkout, so `git add -A` sees only the bump.
+      - name: Work folders
+        run: |
+          {
+            echo "OUT=$RUNNER_TEMP/engine-bump"
+            echo "BUNDLE=$RUNNER_TEMP/recapture-bundle"
+            echo "UPSTREAM=$RUNNER_TEMP/bomlens-upstream"
+          } >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BASE_SHA }}
+          persist-credentials: false
+
+      - name: Free runner disk for the engine images
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h /
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # pip-tools as ci.yml installs it, so the lockfiles match its check.
+      - name: Install the bump tools
+        run: python -m pip install --quiet pip-tools packaging==26.3
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache: false
+
+      - name: Restore the Trivy database archive
+        id: archive
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/trivy-archive/db.tar.gz
+          key: ${{ needs.trivy-db-archive.outputs.key }}
+
+      # Every part is checked again by recapture-fixtures.py against
+      # recapture-inputs.lock.json. A part that cannot be rebuilt is written
+      # to bundle-problems.txt and left out, so the recapture stops on it by
+      # name and the report says so; nothing is skipped silently.
+      - name: Rebuild the recapture input bundle
+        env:
+          CACHE_HIT: ${{ steps.archive.outputs.cache-hit }}
+          ARCHIVE: ${{ runner.temp }}/trivy-archive/db.tar.gz
+        run: |
+          # Problems are recorded, not fatal: the recapture then names them.
+          set +e -u
+          mkdir -p "$OUT" "$BUNDLE/trivy-db/db"
+          : > "$OUT/bundle-problems.txt"
+          want="$TRIVY_DB_ARCHIVE_SHA256"
+          downloaded="$TRIVY_DB_DOWNLOADED_AT"
+          if [ "$CACHE_HIT" != "true" ]; then
+            echo "Trivy database: no Actions cache entry for the archive (see the trivy-db archive job)" >> "$OUT/bundle-problems.txt"
+          elif [ "$(sha256sum "$ARCHIVE" | cut -d' ' -f1)" != "$want" ]; then
+            echo "Trivy database: the cached archive does not match archive_sha256" >> "$OUT/bundle-problems.txt"
+          elif ! tar -xzf "$ARCHIVE" -C "$BUNDLE/trivy-db/db" trivy.db metadata.json; then
+            echo "Trivy database: the archive does not unpack" >> "$OUT/bundle-problems.txt"
+          else
+            zero='"DownloadedAt":"0001-01-01T00:00:00Z"'
+            if [ "$(grep -c "$zero" "$BUNDLE/trivy-db/db/metadata.json")" != "1" ]; then
+              echo "Trivy database: the archive's metadata.json has no zero DownloadedAt to replace" >> "$OUT/bundle-problems.txt"
+            else
+              sed -i "s/$zero/\"DownloadedAt\":\"$downloaded\"/" "$BUNDLE/trivy-db/db/metadata.json"
+            fi
+          fi
+          gomod="$RUNNER_TEMP/gomod"
+          src="$GO_PROXY_SOURCE"
+          if (cd "$src" && GOMODCACHE="$gomod" GOFLAGS=-modcacherw GOPROXY="$GO_PROXY_URL" GOTOOLCHAIN=local go mod download all); then
+            mkdir -p "$BUNDLE/go-proxy"
+            cp -R "$gomod/cache/download/golang.org" "$BUNDLE/go-proxy/"
+          else
+            echo "Go module cache: go mod download failed for $src" >> "$OUT/bundle-problems.txt"
+          fi
+          cat "$OUT/bundle-problems.txt"
+          exit 0
+
+      - name: Fetch the upstream release tags
+        run: git clone --quiet --filter=blob:none --no-checkout "$UPSTREAM_GIT" "$UPSTREAM"
+
+      - name: Rewrite the pins
+        run: |
+          set -euo pipefail
+          python scripts/bomlens/bump-engine.py --version "$TARGET" \
+            --upstream "$UPSTREAM" --report "$OUT/report.md" | tee "$OUT/bump.log"
+
+      # A capture carries values that change on every run (serial numbers,
+      # report ids), so the same bump never has the same bytes twice. When
+      # the branch already holds this version on this base, its fixtures are
+      # compared after normalisation (recapture-fixtures.py --check), and an
+      # equal result publishes nothing: the PR keeps its commit and its CI.
+      - name: Is the open bump current?
+        id: current
+        run: |
+          # A difference (exit 1) or a failed case (2) means a new bump, not
+          # a failed job.
+          set +e -uo pipefail
+          echo "unchanged=false" >> "$GITHUB_OUTPUT"
+          old="$BUMP_TIP"
+          [ -n "$old" ] || exit 0
+          git fetch --quiet --depth=2 origin "$old" || exit 0
+          parent="$(git rev-parse "${old}^" 2>/dev/null)"
+          pin="$(git show "$old:apps/backend/requirements.txt" | grep '^bomlens-runner==')"
+          if [ "$parent" != "$BASE_SHA" ] || [ "$pin" != "bomlens-runner==$TARGET" ]; then
+            echo "the branch holds $pin on $parent; making a new bump"
+            exit 0
+          fi
+          bot="41898282+github-actions[bot]@users.noreply.github.com"
+          if [ "$(git show -s --format='%ae %ce' "$old")" != "$bot $bot" ]; then
+            echo "the branch tip is not this workflow's commit; publish decides what to do"
+            exit 0
+          fi
+          # Only a commit this workflow could have made counts: the pins equal
+          # the ones just rewritten, nothing outside the allowlist changed,
+          # no file was removed or added, and every fixture is a plain file
+          # (a link would make the check read files on the runner).
+          pinfiles="apps/backend/requirements.txt apps/backend/requirements.lock apps/backend/requirements-dev.lock apps/backend/core/config.py"
+          # shellcheck disable=SC2086
+          if ! git diff --quiet "$old" -- $pinfiles; then
+            echo "the branch's pins differ from this rewrite; making a new bump"
+            exit 0
+          fi
+          outside="$(git diff --name-only "$BASE_SHA" "$old" | grep -Ev '^(apps/backend/requirements\.txt|apps/backend/requirements(-dev)?\.lock|apps/backend/core/config\.py|apps/backend/tests/fixtures/bomlens[A-Za-z0-9_-]*/.*)$')"
+          added="$(git diff --name-only --diff-filter=ADRCT "$BASE_SHA" "$old")"
+          links="$(git ls-tree -r "$old" -- apps/backend/tests/fixtures | awk '$1 != "100644"')"
+          if [ -n "$outside$added$links" ]; then
+            echo "the branch changes more than a bump would (paths, added or removed files, or links); making a new bump"
+            exit 0
+          fi
+          root="$RUNNER_TEMP/branch-fixtures"
+          mkdir -p "$root"
+          git archive "$old" apps/backend/tests/fixtures | tar -x -C "$root"
+          python scripts/bomlens/recapture-fixtures.py --runner-version "$TARGET" \
+            --bundle "$BUNDLE" --bomlens-repo "$UPSTREAM" --check \
+            --fixtures-root "$root/apps/backend/tests/fixtures" 2>&1 | tee "$OUT/check.log"
+          status="${PIPESTATUS[0]}"
+          if [ "$status" = "0" ]; then
+            echo "unchanged=true" >> "$GITHUB_OUTPUT"
+            msg="$BUMP_BRANCH already holds this bump (same result after normalisation); nothing to publish. If no PR is open for it, open one from $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$BUMP_BRANCH?expand=1"
+            echo "::notice::$msg"
+            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "the branch's fixtures differ from this capture (check exit $status); making a new bump"
+          fi
+
+      # Exit 2 means a case failed or an input is missing; the script then
+      # writes no fixture, and the summary below names the cases.
+      - name: Re-record the fixtures
+        id: recapture
+        if: steps.current.outputs.unchanged != 'true'
+        run: |
+          # Actions runs bash with -e: turn it off so a failing capture (exit
+          # 2) still records its status for the summary below.
+          set +e -uo pipefail
+          python scripts/bomlens/recapture-fixtures.py --runner-version "$TARGET" \
+            --bundle "$BUNDLE" --bomlens-repo "$UPSTREAM" 2>&1 | tee "$OUT/recapture.log"
+          echo "status=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+
+      - name: Recapture summary
+        env:
+          STATUS: ${{ steps.recapture.outputs.status }}
+          UNCHANGED: ${{ steps.current.outputs.unchanged }}
+        run: |
+          set -euo pipefail
+          if [ "$UNCHANGED" = "true" ]; then
+            {
+              echo "### Fixture recapture (bomlens-runner $TARGET, linux/arm64)"
+              echo
+              echo "Run $GITHUB_RUN_ID captured every case again and compared it with the fixtures on $BUMP_BRANCH after normalisation: the same, so the branch keeps its commit."
+              echo
+              echo '```text'
+              grep -E '^(SAME|DIFFERS|FAILED|NOT RUN) ' "$OUT/check.log" || true
+              echo '```'
+            } > "$OUT/recapture-summary.md"
+            cat "$OUT/recapture-summary.md" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          {
+            echo "### Fixture recapture (bomlens-runner $TARGET, linux/arm64)"
+            echo
+            case "$STATUS" in
+              0) echo "Every case ran cleanly and the fixtures in this PR are the new captures." ;;
+              *) echo "**The fixtures were not re-recorded** (recapture-fixtures.py exit $STATUS): this PR carries the pins only, so the fixture consistency tests fail until the cases below are fixed." ;;
+            esac
+            if [ -s "$OUT/bundle-problems.txt" ]; then
+              echo
+              echo "Input bundle parts that could not be rebuilt in CI:"
+              echo
+              sed 's/^/- /' "$OUT/bundle-problems.txt"
+            fi
+            echo
+            echo '```text'
+            grep -E '^(SAME|DIFFERS|FAILED|NOT RUN) |^error: ' "$OUT/recapture.log" || echo "(no case lines: see recapture.log in the artifact)"
+            echo '```'
+          } > "$OUT/recapture-summary.md"
+          cat "$OUT/recapture-summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build the patch
+        env:
+          UNCHANGED: ${{ steps.current.outputs.unchanged }}
+        run: |
+          set -euo pipefail
+          changed=true
+          if [ "$UNCHANGED" = "true" ]; then
+            changed=false
+          fi
+          jq -n --arg base "$BASE_SHA" --arg target "$TARGET" --arg current "$CURRENT" \
+            --arg run "$GITHUB_RUN_ID" --arg tip "$BUMP_TIP" --argjson changed "$changed" \
+            '{base_sha: $base, target: $target, current: $current, run_id: $run, bump_tip: $tip, changed: $changed}' > "$OUT/meta.json"
+          if [ "$changed" = "false" ]; then
+            exit 0
+          fi
+          git add -A
+          git diff --cached --binary --no-renames > "$OUT/bump.patch"
+          git diff --cached --name-only --no-renames | tee "$OUT/paths.txt"
+          if [ ! -s "$OUT/bump.patch" ]; then
+            echo "::error::the bump changed no file"
+            exit 1
+          fi
+
+      - name: Upload the bump
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine-bump
+          path: ${{ runner.temp }}/engine-bump/
+          retention-days: 14
+          if-no-files-found: error
+
+
+  publish:
+    name: publish
+    needs: [detect, prepare]
+    # Never for a pull request: only the default branch's own definition and
+    # code get a write token.
+    if: >-
+      ${{ needs.prepare.result == 'success'
+      && github.event_name != 'pull_request'
+      && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      head: ${{ steps.reconcile.outputs.head }}
+    env:
+      BASE_SHA: ${{ needs.detect.outputs.base_sha }}
+      BASE_REF: ${{ needs.detect.outputs.base_ref }}
+      BUMP_TIP: ${{ needs.detect.outputs.bump_tip }}
+      TARGET: ${{ needs.detect.outputs.target }}
+      BOT_EMAIL: "41898282+github-actions[bot]@users.noreply.github.com"
+    steps:
+      - name: Work folder
+        run: echo "BUMP=$RUNNER_TEMP/engine-bump" >> "$GITHUB_ENV"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: engine-bump
+          path: ${{ runner.temp }}/engine-bump
+
+      # The default branch commit detect recorded: check-bump.py and
+      # bump-engine.py run from it. Credentials are not kept; the push step
+      # passes the token itself.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BASE_SHA }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # check-bump.py's only third-party import, as a wheel with the hashes
+      # the backend lockfile pins.
+      - name: Install packaging
+        run: |
+          set -euo pipefail
+          awk '/^packaging==/ {p=1; print; next} p && /^    --hash=/ {print; next} p {exit}' \
+            apps/backend/requirements.lock > "$RUNNER_TEMP/packaging.txt"
+          python -m pip install --quiet --no-deps --only-binary=:all: --require-hashes \
+            -r "$RUNNER_TEMP/packaging.txt"
+
+      # Stop here, changing nothing, unless the run still works from the
+      # current default branch and the branch as it was, and that branch is
+      # this workflow's own.
+      - name: Check the branch
+        id: branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          echo "go=false" >> "$GITHUB_OUTPUT"
+          if [ "$(jq -r .run_id "$BUMP/meta.json")" != "$RUN_ID" ] \
+             || [ "$(jq -r .base_sha "$BUMP/meta.json")" != "$BASE_SHA" ] \
+             || [ "$(jq -r .bump_tip "$BUMP/meta.json")" != "$BUMP_TIP" ] \
+             || [ "$(jq -r .target "$BUMP/meta.json")" != "$TARGET" ]; then
+            echo "::error::the artifact was not made by this run for $BASE_SHA and $TARGET"
+            exit 1
+          fi
+          tip="$(git ls-remote origin "refs/heads/$BASE_REF" | awk -v r="refs/heads/$BASE_REF" '$2 == r {print $1}')"
+          if [ "$tip" != "$BASE_SHA" ]; then
+            echo "::notice::$BASE_REF moved from $BASE_SHA to $tip; dropping this stale result"
+            exit 0
+          fi
+          live="$(git ls-remote origin "refs/heads/$BUMP_BRANCH" | awk -v r="refs/heads/$BUMP_BRANCH" '$2 == r {print $1}')"
+          if [ "$live" != "$BUMP_TIP" ]; then
+            echo "::warning::$BUMP_BRANCH moved from '$BUMP_TIP' to '$live' during this run; leaving it"
+            exit 0
+          fi
+          if [ -n "$BUMP_TIP" ]; then
+            git fetch --quiet --depth=2 origin "$BUMP_TIP"
+            if ! python scripts/bomlens/check-bump.py owner --tip "$BUMP_TIP"; then
+              echo "::warning::$BUMP_BRANCH holds a commit this workflow did not make; leaving it. Delete the branch, or let a maintainer reset it, to resume the automated bump."
+              exit 0
+            fi
+            parent="$(git rev-parse "$BUMP_TIP^")"
+            status="$(gh api "repos/$REPO/compare/$parent...$BASE_SHA" --jq .status)"
+            if [ "$status" != "ahead" ] && [ "$status" != "identical" ]; then
+              echo "::warning::$BUMP_BRANCH is not based on $BASE_REF history ($status); leaving it"
+              exit 0
+            fi
+          fi
+          pr="$(gh pr list --repo "$REPO" --head "$BUMP_BRANCH" --state open --json number,labels \
+            --jq '.[0] // empty')"
+          if [ -n "$pr" ] && jq -e --arg l "$HOLD_LABEL" 'any(.labels[]; .name == $l)' <<<"$pr" >/dev/null; then
+            echo "::notice::PR #$(jq -r .number <<<"$pr") has $HOLD_LABEL; leaving it as it is"
+            exit 0
+          fi
+          echo "go=true" >> "$GITHUB_OUTPUT"
+
+      # The patch goes to the index only (nothing is written to the work
+      # tree), then check-bump.py compares the staged tree with the base.
+      - name: Check and commit the bump
+        id: commit
+        if: steps.branch.outputs.go == 'true'
+        run: |
+          set -euo pipefail
+          echo "new=" >> "$GITHUB_OUTPUT"
+          if [ "$(jq -r .changed "$BUMP/meta.json")" != "true" ]; then
+            echo "prepare found the branch current; nothing to commit"
+            exit 0
+          fi
+          git apply --cached --check "$BUMP/bump.patch"
+          git apply --cached "$BUMP/bump.patch"
+          python scripts/bomlens/check-bump.py patch --target "$TARGET"
+          tree="$(git write-tree)"
+          if [ -n "$BUMP_TIP" ] && [ "$tree" = "$(git rev-parse "$BUMP_TIP^{tree}")" ]; then
+            echo "::notice::$BUMP_BRANCH already holds this tree; nothing to push"
+            exit 0
+          fi
+          new="$(GIT_AUTHOR_NAME="github-actions[bot]" GIT_AUTHOR_EMAIL="$BOT_EMAIL" \
+            GIT_COMMITTER_NAME="github-actions[bot]" GIT_COMMITTER_EMAIL="$BOT_EMAIL" \
+            git commit-tree "$tree" -p "$BASE_SHA" \
+              -m "Bump the BomLens engine to $TARGET" \
+              -m "Pins, lockfiles and recaptured fixtures from engine-bump run $GITHUB_RUN_ID.")"
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+
+      # Checked again just before the push: the default branch, the branch
+      # tip and the hold label may have changed while the patch was checked.
+      - name: Push
+        id: push
+        if: steps.commit.outputs.new != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NEW: ${{ steps.commit.outputs.new }}
+        run: |
+          set -euo pipefail
+          # Any early stop also stops the PR body step below.
+          echo "stopped=true" >> "$GITHUB_OUTPUT"
+          if [ "$(git ls-remote origin "refs/heads/$BASE_REF" | awk -v r="refs/heads/$BASE_REF" '$2 == r {print $1}')" != "$BASE_SHA" ]; then
+            echo "::notice::$BASE_REF moved; dropping this result"
+            exit 0
+          fi
+          if [ "$(git ls-remote origin "refs/heads/$BUMP_BRANCH" | awk -v r="refs/heads/$BUMP_BRANCH" '$2 == r {print $1}')" != "$BUMP_TIP" ]; then
+            echo "::warning::$BUMP_BRANCH moved during this run; leaving it"
+            exit 0
+          fi
+          held="$(gh pr list --repo "$REPO" --head "$BUMP_BRANCH" --state open --json labels \
+            --jq "any(.[].labels[]; .name == \"$HOLD_LABEL\")")"
+          if [ "$held" = "true" ]; then
+            echo "::notice::the PR got $HOLD_LABEL; leaving it"
+            exit 0
+          fi
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+            push --quiet --force-with-lease="refs/heads/$BUMP_BRANCH:$BUMP_TIP" \
+            origin "$NEW:refs/heads/$BUMP_BRANCH"
+          echo "stopped=false" >> "$GITHUB_OUTPUT"
+          echo "pushed $NEW to $BUMP_BRANCH"
+
+      # Runs whether or not this run pushed (not when the push step stopped
+      # early), so a body edit that failed before is made now. The body's
+      # first line names the commit. check-bump.py writes it: the engine
+      # job's summary and report go in as plain text blocks.
+      - name: Bring the PR up to date
+        id: reconcile
+        if: steps.branch.outputs.go == 'true' && steps.push.outputs.stopped != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SERVER: ${{ github.server_url }}
+          RUN_ID: ${{ github.run_id }}
+          NEW: ${{ steps.commit.outputs.new }}
+        run: |
+          set -euo pipefail
+          echo "head=" >> "$GITHUB_OUTPUT"
+          head="$(git ls-remote origin "refs/heads/$BUMP_BRANCH" | awk -v r="refs/heads/$BUMP_BRANCH" '$2 == r {print $1}')"
+          if [ -z "$head" ]; then
+            exit 0
+          fi
+          if [ "$head" != "$NEW" ] && [ "$head" != "$BUMP_TIP" ]; then
+            echo "::warning::$BUMP_BRANCH is at $head, which this run did not expect; leaving it"
+            exit 0
+          fi
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+          marker="<!-- engine-bump head=$head -->"
+          body="$RUNNER_TEMP/body.md"
+          python scripts/bomlens/check-bump.py body --target "$TARGET" --head "$head" \
+            --run-url "$SERVER/$REPO/actions/runs/$RUN_ID" --hold-label "$HOLD_LABEL" \
+            --summary "$BUMP/recapture-summary.md" --report "$BUMP/report.md" \
+            --out "$body" --fenced-out "$RUNNER_TEMP/body-fenced.md"
+          pr="$(gh pr list --repo "$REPO" --head "$BUMP_BRANCH" --state open --json number,body \
+            --jq '.[0] // empty')"
+          if [ -n "$pr" ]; then
+            if [ "$(jq -r .body <<<"$pr" | head -1)" = "$marker" ]; then
+              echo "PR #$(jq -r .number <<<"$pr") already describes $head"
+            else
+              gh pr edit "$(jq -r .number <<<"$pr")" --repo "$REPO" \
+                --title "Bump the BomLens engine to $TARGET" --body-file "$body"
+            fi
+          elif ! gh pr create --repo "$REPO" --base "$BASE_REF" --head "$BUMP_BRANCH" \
+                 --title "Bump the BomLens engine to $TARGET" --body-file "$body" 2>"$RUNNER_TEMP/pr-error"; then
+            cat "$RUNNER_TEMP/pr-error"
+            url="$SERVER/$REPO/compare/$BASE_REF...$BUMP_BRANCH?expand=1"
+            echo "::warning::GitHub Actions may not open pull requests in this repository. Open it once from $url; later runs update it."
+            {
+              echo "### Open the bump PR once"
+              echo
+              echo "This repository does not let GitHub Actions open pull requests. Open it from [$BASE_REF...$BUMP_BRANCH]($url) and paste the body below; every later run edits it."
+              echo
+              cat "$RUNNER_TEMP/body-fenced.md"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  golden:
+    name: golden dispatch
+    needs: publish
+    if: ${{ needs.publish.result == 'success' && needs.publish.outputs.head != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      # Once per commit: a run that exists for it (running, or finished with
+      # a result) is left; one that was cancelled or never started is
+      # dispatched again.
+      - name: Dispatch golden-nightly on the bump branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD: ${{ needs.publish.outputs.head }}
+        run: |
+          set -euo pipefail
+          runs="$(gh run list --repo "$REPO" --workflow golden-nightly.yml --branch "$BUMP_BRANCH" \
+            --event workflow_dispatch --limit 50 --json headSha,status,conclusion)"
+          if jq -e --arg h "$HEAD" \
+               'any(.[]; .headSha == $h and (.status != "completed" or .conclusion == "success" or .conclusion == "failure"))' \
+               <<<"$runs" >/dev/null; then
+            echo "golden-nightly already ran for $HEAD"
+            exit 0
+          fi
+          gh workflow run golden-nightly.yml --repo "$REPO" --ref "$BUMP_BRANCH" -f engine=bomlens

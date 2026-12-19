@@ -78,3 +78,35 @@ trivy image --download-db-only --cache-dir <bundle>/trivy-db
 mkdir -p <bundle>/go-proxy && cp -R /tmp/gomod/cache/download/golang.org <bundle>/go-proxy/
 python3 scripts/bomlens/recapture-fixtures.py --runner-version 1.15.7 --bundle <bundle> --update-lock
 ```
+
+`.github/workflows/engine-bump.yml` rebuilds the same bundle in CI: it pulls
+the Trivy database archive by digest (`TRIVY_DB_SOURCE`,
+`TRIVY_DB_ARCHIVE_SHA256`), writes the `DownloadedAt` the bundle's
+`metadata.json` holds (`TRIVY_DB_DOWNLOADED_AT`), and downloads the Go modules
+again. With a new bundle, set those three values from it as well: the archive
+is the one `oras pull ghcr.io/aquasecurity/trivy-db@<digest>` returns for the
+database you downloaded (`gh api /orgs/aquasecurity/packages/container/trivy-db/versions`
+lists the digests by date).
+
+## Automated bump (`engine-bump.yml`)
+
+Daily, or when dispatched on the default branch, the workflow bumps to the
+newest release and force-pushes one commit to `engine/bomlens-next`. A pull
+request that changes the workflow runs only its read-only jobs (detect and
+the capture); pushing and dispatching happen only from the default branch.
+Before it pushes, `check-bump.py` checks the patch: only existing files of the
+pins and the BomLens fixtures may change, as plain files, and the four pin
+files must equal the ones it rebuilds from the base commit and PyPI.
+
+GitHub Actions may not open pull requests in this repository, so the first
+push leaves a compare link in the run summary and a maintainer opens the PR
+from it once; later runs edit its body (each run repairs a body or a
+golden-nightly dispatch an earlier run did not finish). CI on that PR waits for
+a maintainer's "Approve and run".
+
+The workflow only replaces a branch whose tip is its own commit. Once someone
+pushes a commit of their own (for example the component and finding counts in
+`tests/integration/scan/test_bomlens_result.py`, which move with a
+result-changing bump), runs leave the branch alone; add the label
+`engine-bump:hold` first so the PR says so. Delete the branch after merging or
+abandoning the PR to resume the automated bump.

@@ -29,6 +29,7 @@ they are only valid when the worker image's scancode runs. Check the nightly's
 | `maven` | maven | 8 |
 | `gradle`, `gradle-kts` | gradle | 7 |
 | `go` | go modules | 1 |
+| `go-multiplatform` | go modules, one dependency built for windows only | 1 |
 | `rust` | cargo | 8 |
 | `ruby` | bundler | 6 |
 | `multi-component` | npm + maven | 69 |

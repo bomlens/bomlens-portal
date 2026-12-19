@@ -125,7 +125,14 @@ def test_a_real_go_run_records_the_go_vulndb_step_and_leaves_the_stage_outcomes_
     step = result.step("go-vulndb")
     assert step is not None
     assert (step.status, step.reason) == ("ok", None)
-    assert step.counts == {"components": 2, "findings": 0, "already_reported": 25}
+    # Every Go finding is one Trivy already reported, so the count follows the
+    # capture's security report rather than a number a recapture would move.
+    security = json.loads((FIXTURES / "source-go-vulndb" / "go_1.0.0_security.json").read_text())
+    trivy = {
+        v["VulnerabilityID"] for r in security["Results"] for v in r.get("Vulnerabilities") or []
+    }
+    assert trivy
+    assert step.counts == {"components": 2, "findings": 0, "already_reported": len(trivy)}
     assert result.run_status == "succeeded"
     assert stages.stage_outcomes(result) == []
     roles = {o["role"] for o in _manifest("source-go-vulndb")["outputs"]}
