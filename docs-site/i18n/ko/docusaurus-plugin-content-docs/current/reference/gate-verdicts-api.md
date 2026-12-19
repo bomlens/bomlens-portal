@@ -1,0 +1,186 @@
+---
+id: gate-verdicts-api
+title: 게이트 판정과 커밋 상태
+description: POST gate-verdicts로 커밋의 게이트 판정을 기록하고 GitHub나 GitLab에 커밋 상태로 게시합니다.
+sidebar_label: 게이트 판정
+---
+
+# 게이트 판정과 커밋 상태
+
+:::note 설정으로 켜는 기능
+이 엔드포인트는 기본으로 꺼져 있습니다. `GATE_VERDICTS_ENABLED=true`
+(Helm은 `env.gateVerdicts=true`)로 켭니다. 꺼져 있는 동안
+`POST /v1/projects/{project_id}/gate-verdicts`는 404로 답하고 OpenAPI 문서에도
+나오지 않습니다. 상태를 게시하려면
+[코드 호스트 연결](../admin-guide/vcs-connections.md)(`VCS_CONNECTIONS_ENABLED=true`)도
+필요합니다. 연결이 없으면 판정만 저장하고, 응답에 게시하지 않았다고 적습니다.
+:::
+
+CI 잡은 파이프라인이 끝나면 이 엔드포인트를 부릅니다. 포털은 그 커밋의 모든
+게이트를 평가하고([게이트별 결과](gate-result-checks.md)와 같은 결과), 판정을
+저장한 뒤, 프로젝트의 코드 호스트 연결로 그 커밋에 커밋 상태를 게시합니다.
+머지 요청이나 풀 리퀘스트에는 파이프라인의 상태 옆에 포털의 상태가 함께
+보이고, 이 상태를 필수로 지정한 브랜치 규칙은 상태가 실패인 동안 병합을
+막습니다.
+
+## 요청 {#request}
+
+API 키나 사용자의 액세스 토큰을 받습니다. 호출자는 SARIF 업로드와 마찬가지로
+프로젝트에서 `developer` 역할이 있어야 합니다. 프로젝트 API 키는 자기 프로젝트에만
+쓸 수 있고, 읽기 전용 키는 거절됩니다.
+
+본문은 JSON입니다.
+
+- `commit_sha`(필수): 파이프라인이 빌드한 커밋입니다. 16진수 40자나 64자입니다
+  (GitLab `CI_COMMIT_SHA`, GitHub `github.sha`).
+- `pipeline_id`: 호스트의 파이프라인 id입니다(GitLab `CI_PIPELINE_ID`). GitLab은
+  상태를 파이프라인에 붙이므로, GitLab에서는 이 값이 있을 때만 게시합니다.
+  GitHub에서는 쓰지 않습니다.
+- `scan_id`: 잡이 시작한 스캔입니다. `commit_sha`를 체크아웃해 성공한 이 프로젝트의
+  스캔이어야 하고, 그중 가장 최근 스캔이어야 합니다. 없으면 SCA 게이트는 그 커밋의
+  가장 최근 스캔을 씁니다.
+- `repository`: 잡이 실행된 저장소입니다(GitLab `CI_PROJECT_PATH`, GitHub
+  `github.repository`). 값을 보내면 대소문자를 구분하지 않고 상태를 게시할 저장소와
+  비교합니다. 다른 프로젝트의 id를 보낸 파이프라인은 아무것도 쓰기 전에 거절됩니다.
+
+<!-- docs-uat: id=gate-verdicts-request kind=manual tier=manual -->
+```bash
+printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+  curl -q -K - -fsS -X POST \
+    "${TRUSTEDOSS_API_URL}/v1/projects/${TRUSTEDOSS_PROJECT_ID}/gate-verdicts" \
+    -H "Content-Type: application/json" \
+    -d "{\"commit_sha\":\"${CI_COMMIT_SHA}\",\"pipeline_id\":${CI_PIPELINE_ID},\"repository\":\"${CI_PROJECT_PATH}\"}"
+```
+
+## 상태가 말하는 것 {#status}
+
+게이트마다 커밋 상태 모드(`checks[].policy.commit_status_enforcement_mode`)에 따라
+셉니다.
+
+| 모드 | 게이트가 실패하면 | 게이트가 대기 중이면 |
+|---|---|---|
+| `block` | 상태는 `failed`, 설명은 `Blocked:`로 시작합니다 | 상태는 `pending`입니다(다른 게이트가 실패하지 않았을 때) |
+| `warn` | 상태는 `success`로 두고 설명에 `Warning:`을 더합니다 | 영향 없음 |
+| `observe` | 상태는 `success`로 두고 설명에 차단했을 결과 수를 적습니다 | 영향 없음 |
+
+커밋 상태 모드는 게이트의 `enforcement_mode`와 같습니다. 다만 컨테이너와 DAST,
+그리고 지금은 SAST, 시크릿 탐지, IaC도 `observe`로 제한됩니다. 업로드는 CI 잡이
+보고하는 값이라, 상태를 정하는 업로드에 쓸 보호된 키를 프로젝트가 지정할 수 있기
+전까지는 푸시 권한이 있는 사람이 빈 보고서를 보낼 수 있기 때문입니다. 이 게이트들도
+`overall`과 종료 코드는 `enforcement_mode`대로 정합니다.
+
+실행이 없는 것은 통과가 아닙니다. 그 커밋에 완료된 실행이 없는 게이트는
+`no_run`이고, `missing_run_mode`(기본값 `failed`)에 따라 실패 판정이 됩니다.
+아직 진행 중인 스캔은 `pending`입니다. 스캔이 아예 없을 때 `gate` 필드가 통과로
+답하는 `GET gate-result`와 다른 점입니다. 이번 시간대나 직전 시간대에 이
+프로젝트로 올린 업로드가 거절된 적이 있으면 설명에 HTTP 상태 코드를 적어, 실행이
+없는 경우와 업로드가 거절된 경우를 구분할 수 있게 합니다.
+
+## 상태 이름 {#status-name}
+
+상태는 `bomlens-portal/<프로젝트 슬러그>`라는 이름으로 게시합니다. 슬러그는 ASCII로
+바꿉니다. 소문자로 쓰고, 영문자·숫자·`.`·`_`·`-`가 아닌 글자가 이어진 부분은 `-`
+하나로 바꾸며, 영문자나 숫자로 시작하고 끝납니다. 같은 저장소의 다른 프로젝트가
+같은 슬러그로 먼저 만들어졌거나 이미 그 이름으로 게시하고 있으면 id 앞 8자를
+붙입니다(`bomlens-portal/payments-api-1a2b3c4d`). 프로젝트는 처음 게시한 이름을
+계속 씁니다. 나중에 슬러그를 바꿔도 이름은 그대로이므로, 이 이름을 필수로 지정한
+브랜치 규칙이 계속 동작합니다. 이름은 255자를 넘지 않습니다.
+
+저장된 판정은 이 형식의 이름만 받습니다. 아래 쿼리가 데이터베이스 규칙과 대조합니다.
+
+<!-- docs-uat: id=gate-verdicts-status-name-rule kind=sql ctx=postgres expect=rows:1 tier=nightly -->
+```sql
+WITH rule AS (
+  SELECT substring(pg_get_constraintdef(oid) FROM '''(\^[^'']+)''') AS pattern
+  FROM pg_constraint WHERE conname = 'ck_gate_verdicts_status_name'
+)
+SELECT pattern FROM rule
+WHERE 'bomlens-portal/payments-api' ~ pattern
+  AND 'bomlens-portal/payments-api-1a2b3c4d' ~ pattern
+  AND 'bomlens-portal/payments.api_v2' ~ pattern
+  AND NOT 'bomlens-portal/Payments' ~ pattern
+  AND NOT 'bomlens-portal/-api' ~ pattern
+  AND NOT 'other/payments-api' ~ pattern;
+```
+
+## 응답 {#response}
+
+판정을 저장하면 `201 Created`로 답합니다.
+
+```json
+{
+  "id": "0b6e…",
+  "project_id": "5d1a…",
+  "commit_sha": "4f2c9a1b7d3e5081ac6420f9e8b1d7c3a5920e64",
+  "status_name": "bomlens-portal/payments-api",
+  "overall": "fail",
+  "target_state": "failure",
+  "description": "Blocked: sca 2 at or above critical",
+  "sha_source": "ref_head",
+  "evidence_scan_id": "6f1c…",
+  "evidence_run_ids": [],
+  "checks": [{"check_type": "sca", "state": "violation", "verdict": "fail"}],
+  "posted": true,
+  "reason": null,
+  "created_at": "2026-12-20T09:14:03.120Z"
+}
+```
+
+`checks`는 [게이트별 결과](gate-result-checks.md#response)와 같은 필드입니다(여기서는
+줄였습니다). `overall`은 빌드의 결론이고 `target_state`는 커밋 상태입니다.
+`overall`을 정하는 게이트가 커밋 상태에서 `observe`로 제한되거나 `warn`, `observe`로
+설정되어 있으면 둘이 다릅니다.
+
+게시에 실패해도 요청은 실패하지 않습니다. 판정은 저장되고 `posted`는 `false`이며
+`reason`은 다음 중 하나입니다.
+
+| `reason` | 뜻 |
+|---|---|
+| `no_connection` | 프로젝트에 쓸 연결이 없습니다. `VCS_CONNECTIONS_ENABLED`가 꺼져 있거나, 프로젝트에 저장소 주소가 없거나, 그 저장소를 맡는 연결이나 앱 설치가 없습니다. |
+| `pipeline_id_required` | GitLab 연결인데 요청에 `pipeline_id`가 없습니다. |
+| `host_unauthorized` | 호스트가 연결의 자격 증명을 거절했습니다(401, 403). |
+| `host_not_found` | 호스트가 404로 답했습니다. 저장소나 커밋이 없거나, 파이프라인이 다른 커밋의 것입니다. |
+| `host_unavailable` | 호스트에 닿지 못했거나, 제한 시간을 넘겼거나, 오류로 답했습니다. |
+| `host_refused` | 포털이 요청을 보내기 전에 거절했습니다. |
+
+응답과 서버 로그에는 호스트의 응답 본문이나 연결의 토큰이 들어가지 않습니다.
+판정 행에는 게시 성공 여부, 호스트의 상태 코드, 시도 횟수, 게시한 계정을 남깁니다.
+
+## 쓰기 순서 {#ordering}
+
+같은 커밋에 대한 두 요청은 하나씩 처리합니다. 두 번째 요청은 첫 번째 요청이 판정을
+저장하고 게시를 마칠 때까지 기다린 뒤, 그 시점의 상태로 게이트를 평가합니다. 그래서
+상태는 판정을 저장한 순서대로 호스트에 도착하고, 오래된 판정이 새 판정을 호스트에서
+덮어쓰지 않습니다. 10초 넘게 기다린 두 번째 요청은 409 `verdict-busy`로 거절되므로
+다시 보냅니다.
+
+같은 커밋과 같은 스캔 대상에 새 업로드가 오면, 다음 판정은 이전 업로드 대신 새
+업로드를 씁니다. 이미 저장된 판정은 평가에 쓴 스캔과 실행을 그대로 가리킵니다.
+
+## 오류 {#errors}
+
+오류는 `application/problem+json`이며 다음 순서로 판정합니다.
+
+| 경우 | 상태 | `type` |
+|---|---|---|
+| 토큰이 없거나 유효하지 않음 | `401` | `about:blank` |
+| 읽기 전용 API 키 | `403` | `about:blank` |
+| 없는 프로젝트, 호출자가 볼 수 없는 프로젝트, 다른 프로젝트의 API 키 | `404`(`Project Not Found`) | `about:blank` |
+| `developer` 미만의 역할 | `403` | `…/gate-verdict-role-insufficient` |
+| JSON 객체가 아닌 본문, 모르는 필드나 형식이 틀린 필드, 16KiB를 넘는 본문 | `422` | `…/gate-verdict-invalid-body` |
+| 40~64자이지만 16진수 커밋 id가 아닌 `commit_sha` | `422` | `…/gate-verdict-invalid-commit-sha` |
+| 이 프로젝트의 성공한 스캔이 아닌 `scan_id` | `404` | `…/gate-verdict-scan-not-found` |
+| 다른 커밋을 체크아웃한 `scan_id` | `422` | `…/gate-verdict-commit-mismatch` |
+| 그 커밋의 가장 최근 스캔이 아닌 `scan_id` | `422` | `…/gate-verdict-scan-not-selectable` |
+| 상태를 게시할 저장소가 아닌 `repository` | `422` | `…/gate-verdict-repository-mismatch` |
+| 보관된 프로젝트 | `409` | `…/gate-verdict-project-archived` |
+| 같은 커밋의 다른 요청이 10초 넘게 처리 중 | `409` | `…/gate-verdict-verdict-busy` |
+| 그 저장소에서 프로젝트가 쓸 상태 이름이 남아 있지 않음 | `409` | `…/gate-verdict-status-name-unavailable` |
+| 판정을 쓰는 사이에 근거가 바뀜 | `409` | `…/gate-verdict-evidence-changed` |
+
+`…`는 `https://docs.trustedoss.io/errors`를 줄인 것입니다. 프로젝트의 404와 역할의
+403이 언제나 먼저이므로, 프로젝트 밖의 호출자는 본문의 형식이나 프로젝트의 상태를
+알 수 없습니다.
+
+<!-- docs-uat: id=gate-verdicts-off-404 kind=api method=POST auth=admin url=/v1/projects/00000000-0000-0000-0000-000000000000/gate-verdicts expect=status:404 tier=nightly -->
+- 기본값처럼 설정이 꺼져 있으면 이 경로는 누구에게나 404로 답합니다.

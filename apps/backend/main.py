@@ -40,6 +40,7 @@ from api.v1 import (
     external_packages_router,
     gate_observations_router,
     gate_policies_router,
+    gate_verdicts_router,
     github_app_router,
     groups_router,
     health_router,
@@ -527,6 +528,7 @@ app.include_router(webhooks_gitlab_router)
 # Phase 5 PR #17: build-gate result + SCA PR-comment endpoints. Both routes
 # accept JWT or API-key bearer tokens so CI runners can call them.
 app.include_router(policy_gate_router)
+app.include_router(gate_verdicts_router)
 # Chore A2: in-app notification center + per-user notification preferences.
 # /v1/notifications and /v1/users/me/notification-prefs.
 app.include_router(notifications_router)

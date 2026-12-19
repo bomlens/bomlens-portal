@@ -248,6 +248,11 @@ jobs:
           DOCS_UAT_API_BASE: http://localhost:8000
         run: node tools/docs-uat/run.mjs --tier=nightly --doc=reference/gate-result-checks.md
 
+      - name: docs-uat nightly - gate verdicts
+        env:
+          DOCS_UAT_API_BASE: http://localhost:8000
+        run: node tools/docs-uat/run.mjs --tier=nightly --doc=reference/gate-verdicts-api.md
+
       - name: Run nightly assertions — admin-guide/users-and-teams.md
         env:
           DOCS_UAT_API_BASE: http://localhost:8000

@@ -112,6 +112,10 @@ env:
   # service runs) and priority model p2. Off by default; off means the
   # deployment routes answer 404 and priorities stay on model p1.
   deploymentRecords: false
+  # GATE_VERDICTS_ENABLED: POST /v1/projects/{id}/gate-verdicts, which stores
+  # a commit's verdict and posts it as a commit status (needs vcsConnections
+  # to post). Off by default; off means the route answers 404.
+  gateVerdicts: false
   # GATE_VERDICT_REPOST_WINDOW_DAYS: days a stored gate verdict may be
   # reposted and keeps its scan and runs out of retention (1 to 3650).
   gateVerdictRepostWindowDays: 30

@@ -200,6 +200,9 @@ class ResolvedPublisher:
     credential: VcsCredential
     repo_full_name: str
     project_id: uuid.UUID
+    #: The app credential an installation token was minted from, for the
+    #: verdict's delivery record; None on a token connection.
+    app_credential_id: uuid.UUID | None = None
 
 
 async def _view(session: AsyncSession, row: VcsConnection) -> VcsConnectionView:
@@ -816,6 +819,7 @@ async def _app_publisher(
         ),
         repo_full_name=repo,
         project_id=project.id,
+        app_credential_id=credential.id,
     )
 
 

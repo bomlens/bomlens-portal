@@ -31,7 +31,8 @@ def _flagged_routes_on(monkeypatch: pytest.MonkeyPatch) -> None:
     """Routes behind a feature flag leave the schema while the flag is off
     (``SERVICES_ENABLED``, ``CHANGE_REQUESTS_ENABLED``,
     ``CHECK_POLICIES_WRITE_ENABLED``), and so do the parameters behind
-    ``PRIORITY_STORAGE_ENABLED`` and ``GATE_CHECKS_ENABLED``. The gates here
+    ``PRIORITY_STORAGE_ENABLED`` and ``GATE_CHECKS_ENABLED``, and the route
+    behind ``GATE_VERDICTS_ENABLED``. The gates here
     cover the whole surface, so they build the schema with the flags on; the
     cache is keyed on the flags."""
     monkeypatch.setenv("SERVICES_ENABLED", "true")
@@ -39,6 +40,7 @@ def _flagged_routes_on(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CHECK_POLICIES_WRITE_ENABLED", "true")
     monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "true")
     monkeypatch.setenv("GATE_CHECKS_ENABLED", "true")
+    monkeypatch.setenv("GATE_VERDICTS_ENABLED", "true")
 
 
 def _signature() -> dict[str, list[str]]:

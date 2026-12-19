@@ -91,7 +91,7 @@ def _gates(method: str, path: str) -> tuple[list[Any], list[str]]:
                     floors.append(role)
             # Authentication only; the service judges the project role. The
             # permission baseline checks these against the service constants.
-            if qualname == "require_security_check_uploader":
+            if qualname in ("require_security_check_uploader", "require_gate_verdict_poster"):
                 floors.append(UPLOAD_MIN_ROLE)
             elif qualname == "require_security_check_reader":
                 floors.append(READ_MIN_ROLE)

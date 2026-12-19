@@ -751,6 +751,39 @@ async def _write_verdict(
     return verdict
 
 
+async def record_delivery(
+    session: AsyncSession,
+    verdict: GateVerdict,
+    *,
+    posted: bool,
+    attempted: bool,
+    response_code: int | None,
+    poster_user_id: str | None,
+) -> None:
+    """Write the outcome of one post of ``verdict`` (unit 4-11).
+
+    Called while the head lock taken for the verdict is still held, so the
+    row records the post that reached the host for it and no later one.
+    ``delivery_posted_at`` is set only when the post succeeded (CHECK
+    ``ck_gate_verdicts_delivery_posted``), and ``delivery_poster_user_id``
+    only then: it is the host account the status was posted as. The caller
+    commits."""
+    if response_code is not None and not 100 <= response_code <= 599:
+        raise ValueError("response_code must be an HTTP status")
+    group_id = await session.scalar(
+        select(Project.group_id).where(Project.id == verdict.project_id)
+    )
+    if group_id is not None:
+        bind_audit_team(group_id)
+    if attempted:
+        verdict.delivery_attempts = (verdict.delivery_attempts or 0) + 1
+    verdict.delivery_posted = posted
+    verdict.delivery_posted_at = await session.scalar(select(func.now())) if posted else None
+    verdict.delivery_response_code = response_code
+    verdict.delivery_poster_user_id = poster_user_id[:64] if posted and poster_user_id else None
+    await session.flush()
+
+
 async def record_project_deletion(session: AsyncSession, project: Project) -> int:
     """Before a project is deleted: one audit row with the number of its
     verdicts, which go with it on CASCADE (no row of their own is written).
@@ -837,6 +870,7 @@ __all__ = [
     "evidence_of",
     "head_verdict",
     "lock_head",
+    "record_delivery",
     "record_project_deletion",
     "record_verdict",
     "repository_key",

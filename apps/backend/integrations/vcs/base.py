@@ -81,10 +81,18 @@ SHA_RE = re.compile(r"\A([0-9a-f]{40}|[0-9a-f]{64})\Z")
 
 
 class VcsError(Exception):
-    """Base class. ``status_code`` is what an API route answers with."""
+    """Base class. ``status_code`` is what an API route answers with.
+
+    ``response_code`` is the host's HTTP status when one was received, None
+    when the host was not reached or the adapter refused before a request.
+    """
 
     status_code: int = 502
     title: str = "Code Host Error"
+
+    def __init__(self, *args: object, response_code: int | None = None) -> None:
+        super().__init__(*args)
+        self.response_code = response_code
 
 
 class VcsBadGateway(VcsError):
@@ -410,17 +418,18 @@ class VcsAdapter:
             response = await self._send(method, url, json=json, params=params)
         except httpx.HTTPError as exc:
             raise VcsBadGateway(f"{self.host_kind} {what} failed: {type(exc).__name__}") from exc
-        if response.status_code in (401, 403):
+        code = response.status_code
+        if code in (401, 403):
             raise VcsUnauthorized(
-                f"{self.host_kind} rejected the token for {what}: {response.status_code}"
+                f"{self.host_kind} rejected the token for {what}: {code}", response_code=code
             )
-        if response.status_code == 404:
-            raise VcsNotFound(f"{self.host_kind} returned 404 for {what}")
-        if response.status_code >= 500:
-            raise VcsBadGateway(f"{self.host_kind} returned {response.status_code} for {what}")
-        if response.status_code not in ok:
+        if code == 404:
+            raise VcsNotFound(f"{self.host_kind} returned 404 for {what}", response_code=code)
+        if code >= 500:
+            raise VcsBadGateway(f"{self.host_kind} returned {code} for {what}", response_code=code)
+        if code not in ok:
             raise VcsBadGateway(
-                f"{self.host_kind} returned unexpected {response.status_code} for {what}"
+                f"{self.host_kind} returned unexpected {code} for {what}", response_code=code
             )
         try:
             return response.json()

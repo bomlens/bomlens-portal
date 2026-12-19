@@ -142,6 +142,21 @@ async def require_security_check_reader(
     return Uploader(user=await _jwt_user(request, session))
 
 
+async def require_gate_verdict_poster(
+    request: Request,
+    session: AsyncSession = Depends(get_db),
+) -> Uploader:
+    """Dependency of the gate verdict write (unit 4-11): an API key or a JWT.
+
+    The steps of :func:`require_security_check_reader` (a read-only key is
+    refused here, the route is a POST), and nothing is recorded as an upload
+    rejection. The role (``developer``, as for an upload) and the key's scope
+    are judged by ``services.security_check_access.authorize_upload`` in the
+    route, after this.
+    """
+    return await require_security_check_reader(request, session)
+
+
 async def reauthenticate_uploader(
     request: Request, session: AsyncSession, uploader: Uploader
 ) -> Uploader:

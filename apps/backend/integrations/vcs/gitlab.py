@@ -146,18 +146,19 @@ class GitLabAdapter(VcsAdapter):
             raise VcsBadGateway(f"gitlab post-status failed: {type(exc).__name__}") from exc
         if response.status_code == 400 and _is_same_state(response):
             return PostedStatus(status=None, unchanged=True)
-        if response.status_code in (401, 403):
+        code = response.status_code
+        if code in (401, 403):
             raise VcsUnauthorized(
-                f"gitlab rejected the token for post-status: {response.status_code}"
+                f"gitlab rejected the token for post-status: {code}", response_code=code
             )
-        if response.status_code == 404:
+        if code == 404:
             # 4-00 a: also the answer when pipeline_id belongs to another commit.
-            raise VcsNotFound("gitlab returned 404 for post-status")
-        if response.status_code >= 500:
-            raise VcsBadGateway(f"gitlab returned {response.status_code} for post-status")
-        if response.status_code != 201:
+            raise VcsNotFound("gitlab returned 404 for post-status", response_code=code)
+        if code >= 500:
+            raise VcsBadGateway(f"gitlab returned {code} for post-status", response_code=code)
+        if code != 201:
             raise VcsBadGateway(
-                f"gitlab returned unexpected {response.status_code} for post-status"
+                f"gitlab returned unexpected {code} for post-status", response_code=code
             )
         try:
             payload = response.json()

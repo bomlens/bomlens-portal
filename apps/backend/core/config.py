@@ -2872,6 +2872,23 @@ def vcs_connections_enabled() -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
+def gate_verdicts_enabled() -> bool:
+    """``GATE_VERDICTS_ENABLED``: the gate verdict endpoint (stage 4, unit
+    4-11).
+
+    Off by default. While it is off ``POST /v1/projects/{id}/gate-verdicts``
+    answers 404 like a path that does not exist and is left out of the
+    OpenAPI document, so nothing writes a verdict or posts a commit status.
+    While it is on the route stores a verdict for a commit and posts it as a
+    commit status through the project's code host connection, which also
+    needs ``VCS_CONNECTIONS_ENABLED`` (without it the verdict is stored and
+    answered with ``posted: false``). Only ``true`` / ``1`` / ``yes`` /
+    ``on`` turn it on. Read at call time (rule #11).
+    """
+    raw = os.getenv("GATE_VERDICTS_ENABLED", "false").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
 def gate_verdict_repost_window_days() -> int:
     """``GATE_VERDICT_REPOST_WINDOW_DAYS``: how long a stored gate verdict
     stays live (stage 4, unit 4-10, D4-13).

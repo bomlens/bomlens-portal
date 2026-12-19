@@ -622,6 +622,9 @@ x-backend-env: &backend-env
   # Deployment records (stage 3, unit 3-14). Off by default; off means the
   # deployment routes answer 404 and priorities stay on model p1.
   DEPLOYMENT_RECORDS_ENABLED: ${DEPLOYMENT_RECORDS_ENABLED:-false}
+  # The gate verdict endpoint (stage 4, unit 4-11). Off by default; off means
+  # POST gate-verdicts answers 404 and no commit status is posted.
+  GATE_VERDICTS_ENABLED: ${GATE_VERDICTS_ENABLED:-false}
   # Stored gate verdicts (stage 4, unit 4-10): days a head verdict pins its
   # evidence against retention and may be reposted.
   GATE_VERDICT_REPOST_WINDOW_DAYS: ${GATE_VERDICT_REPOST_WINDOW_DAYS:-30}
