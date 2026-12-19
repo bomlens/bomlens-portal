@@ -71,6 +71,16 @@ def host(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[Any]]:
     """A fake code host behind the adapters' own client construction."""
     seen: dict[str, list[Any]] = {"requests": [], "screened": []}
     real = httpx.AsyncClient
+    # The proxy branch is unit-tested; here the pinned branch always applies.
+    for name in (
+        "HTTPS_PROXY",
+        "https_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+    ):
+        monkeypatch.delenv(name, raising=False)
 
     def handle(request: httpx.Request) -> httpx.Response:
         seen["requests"].append(request)

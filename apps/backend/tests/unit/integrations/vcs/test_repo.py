@@ -178,3 +178,28 @@ def test_screen_allows_private_and_public_addresses(host: str) -> None:
 def test_screen_refuses_an_empty_host() -> None:
     with pytest.raises(CodeHostValidationError):
         screen_code_host("")
+
+
+def test_the_name_screen_needs_no_dns(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What still runs when a proxy carries the request (PR #861 review)."""
+    import socket
+
+    from core.url_guard import CodeHostValidationError, screen_code_host_name
+
+    def no_dns(*_: object, **__: object) -> None:
+        raise AssertionError("the name screen must not resolve")
+
+    monkeypatch.setattr(socket, "getaddrinfo", no_dns)
+    assert screen_code_host_name(" GitLab.Example.com ") == "gitlab.example.com"
+    assert screen_code_host_name("10.1.2.3") == "10.1.2.3"
+    for bad in (
+        "",
+        "localhost",
+        "a.localhost",
+        "metadata",
+        "127.0.0.1",
+        "169.254.169.254",
+        "[::1]",
+    ):
+        with pytest.raises(CodeHostValidationError):
+            screen_code_host_name(bad)

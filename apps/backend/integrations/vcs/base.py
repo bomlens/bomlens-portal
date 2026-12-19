@@ -24,9 +24,9 @@ Outbound safety lives here so both hosts get the same:
 On a connection path (any credential but the deployment default, which keeps
 the PR comment's behaviour byte for byte):
 
-- The client the adapter opens dials one screened address for its whole life
-  and ignores proxy settings from the environment
-  (:mod:`integrations.vcs.pinning`).
+- The client the adapter opens dials one screened address for its whole life,
+  unless the environment proxy applies to the host, in which case it goes
+  through the proxy unpinned (:mod:`integrations.vcs.pinning`).
 - A transport error is reported by its class name only, never ``str(exc)``.
 - A change note is ours only when its author is the token's account
   (``token_user_id``); a planted note carrying the marker is left alone.
@@ -48,8 +48,8 @@ import httpx
 import structlog
 
 from core.product_identity import user_agent
-from core.url_guard import CodeHostValidationError, screen_code_host
-from integrations.vcs.pinning import pinned_client
+from core.url_guard import CodeHostValidationError, screen_code_host, screen_code_host_name
+from integrations.vcs.pinning import environment_proxy_for, pinned_client, proxied_client
 
 log = structlog.get_logger("integrations.vcs")
 
@@ -329,13 +329,25 @@ class VcsAdapter:
         """The client this adapter owns.
 
         The deployment default keeps the plain client the PR comment always
-        used. A connection resolves its host once, screens every address, and
-        dials the first one for the rest of the adapter's life, without the
-        environment's proxy. An injected client is used as given.
+        used. A connection whose host the environment proxy applies to goes
+        through that proxy, unpinned: the proxy resolves the name and owns
+        egress policy, and the backend checks only what needs no DNS. Any
+        other connection resolves its host once, screens every address, and
+        dials the first one for the rest of the adapter's life. An injected
+        client is used as given.
         """
         if self._credential.is_deployment_default:
             return httpx.AsyncClient(timeout=self._timeout)
         host = self._netloc[0]
+        proxy = environment_proxy_for(self._base)
+        if proxy is not None:
+            try:
+                screen_code_host_name(host)
+            except CodeHostValidationError as exc:
+                raise VcsHostNotAllowed(
+                    f"{self.host_kind} host is not allowed: {type(exc).__name__}"
+                ) from exc
+            return proxied_client(proxy=proxy, timeout=self._timeout)
         try:
             # getaddrinfo blocks; off the event loop. A pinned address the
             # caller passed is an IP literal and is screened without DNS.

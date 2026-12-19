@@ -18,7 +18,15 @@ import httpx
 import pytest
 
 from integrations.vcs import VcsBadGateway, VcsCredential, VcsHostNotAllowed, adapter_for
-from integrations.vcs.pinning import PinnedNetworkBackend, PinnedTransport, pinned_client
+from integrations.vcs.pinning import (
+    PinnedNetworkBackend,
+    PinnedTransport,
+    environment_proxy_for,
+    pinned_client,
+)
+
+PROXY_VARS = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy")
+NO_PROXY_VARS = ("NO_PROXY", "no_proxy")
 
 TOKEN = "glpat-pinning-test-token"  # noqa: S105
 PUBLIC = "203.0.113.10"
@@ -72,6 +80,13 @@ class RecordingBackend(httpcore.AsyncNetworkBackend):
 
     async def sleep(self, seconds: float) -> None:
         del seconds
+
+
+@pytest.fixture(autouse=True)
+def _no_environment_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every test starts without proxy variables; the proxy tests set their own."""
+    for name in PROXY_VARS + NO_PROXY_VARS:
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture
@@ -213,3 +228,97 @@ async def test_a_dial_failure_names_only_the_class(
         await adapter_for(_credential()).get_token_user()
     assert str(caught.value).endswith("ConnectError")
     assert backend.dialled == [(PUBLIC, 443)]
+
+
+# -- the environment proxy (PR #861 review decision) --------------------------
+
+PROXY = "http://proxy.corp.example:3128"
+
+
+def _proxied(client: httpx.AsyncClient) -> list[str]:
+    """The proxy URLs a client's mounted transports send through."""
+    urls = []
+    for transport in client._mounts.values():  # noqa: SLF001
+        pool = getattr(transport, "_pool", None)
+        proxy_url = getattr(pool, "_proxy_url", None)
+        if proxy_url is not None:
+            urls.append(f"{proxy_url.scheme.decode()}://{proxy_url.host.decode()}:{proxy_url.port}")
+    return urls
+
+
+@pytest.mark.parametrize("variable", ["HTTPS_PROXY", "https_proxy", "ALL_PROXY"])
+async def test_a_proxy_that_applies_carries_the_request_unpinned(
+    monkeypatch: pytest.MonkeyPatch, network: RecordingBackend, variable: str
+) -> None:
+    """Air-gapped installs reach the host only through the proxy."""
+    monkeypatch.setenv(variable, PROXY)
+    monkeypatch.setenv("NO_PROXY", "localhost,.internal.example")
+    asked = _resolver(monkeypatch, ["127.0.0.1"])
+    adapter = adapter_for(_credential(pinned_address=PUBLIC))
+    client = await adapter._open_client()  # noqa: SLF001
+    try:
+        assert not isinstance(client._transport, PinnedTransport)  # noqa: SLF001
+        assert _proxied(client) == [PROXY]
+        assert client.trust_env is False
+    finally:
+        await client.aclose()
+    # The proxy resolves the name; the backend does not, and dials nothing.
+    assert asked == []
+    assert network.dialled == []
+
+
+@pytest.mark.parametrize(
+    "no_proxy", ["gitlab.example.com", ".example.com", "example.com", "*", "gitlab.example.com:443"]
+)
+async def test_a_host_in_no_proxy_is_pinned(
+    monkeypatch: pytest.MonkeyPatch, network: RecordingBackend, no_proxy: str
+) -> None:
+    monkeypatch.setenv("HTTPS_PROXY", PROXY)
+    monkeypatch.setenv("NO_PROXY", no_proxy)
+    asked = _resolver(monkeypatch, [PUBLIC, "127.0.0.1"])
+    async with adapter_for(_credential()) as adapter:
+        await adapter.get_token_user()
+    assert asked == ["gitlab.example.com"]
+    assert network.dialled == [(PUBLIC, 443)]
+
+
+async def test_through_a_proxy_the_name_checks_still_run(
+    monkeypatch: pytest.MonkeyPatch, network: RecordingBackend
+) -> None:
+    monkeypatch.setenv("HTTPS_PROXY", PROXY)
+    for base in ("https://169.254.169.254/api/v4", "https://metadata.google.internal/api/v4"):
+        with pytest.raises(VcsHostNotAllowed):
+            await adapter_for(_credential(api_base_url=base)).get_token_user()
+    assert network.dialled == []
+
+
+def test_which_environment_proxy_applies(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert environment_proxy_for("https://gitlab.example.com/api/v4") is None
+    monkeypatch.setenv("HTTP_PROXY", "http://plain.example:80")
+    # An http proxy does not carry an https request.
+    assert environment_proxy_for("https://gitlab.example.com/api/v4") is None
+    assert environment_proxy_for("http://gitlab.example.com/api/v4") == "http://plain.example:80"
+    monkeypatch.setenv("ALL_PROXY", "http://all.example:1080")
+    assert environment_proxy_for("https://gitlab.example.com/api/v4") == "http://all.example:1080"
+    monkeypatch.setenv("HTTPS_PROXY", PROXY)
+    assert environment_proxy_for("https://gitlab.example.com/api/v4") == PROXY
+    monkeypatch.setenv("NO_PROXY", "corp.example")
+    assert environment_proxy_for("https://gitlab.corp.example:8443/api/v4") is None
+    assert environment_proxy_for("https://gitlab.example.com/api/v4") == PROXY
+    assert environment_proxy_for("no-host") is None
+
+
+async def test_the_service_screen_follows_the_same_decision(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from services.vcs_connection_service import VcsConnectionError, _screen
+
+    asked = _resolver(monkeypatch, [PUBLIC])
+    monkeypatch.setenv("HTTPS_PROXY", PROXY)
+    assert await _screen("https://gitlab.example.com/api/v4") is None
+    assert asked == []
+    with pytest.raises(VcsConnectionError):
+        await _screen("https://localhost/api/v4")
+    monkeypatch.setenv("NO_PROXY", "gitlab.example.com")
+    assert await _screen("https://gitlab.example.com/api/v4") == PUBLIC
+    assert asked == ["gitlab.example.com"]

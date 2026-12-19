@@ -34,8 +34,9 @@ group twice.
 Outbound calls
 --------------
 The host name is resolved and screened once per use; the adapter dials that
-address and never resolves the name again, without the environment's proxy
-(``integrations.vcs.pinning``).
+address and never resolves the name again (``integrations.vcs.pinning``).
+When the environment proxy applies to the host, the request goes through the
+proxy unpinned and only the checks that need no DNS run.
 
 Secrets
 -------
@@ -82,8 +83,9 @@ from core.crypto import (
     decrypt_secret,
     encrypt_secret,
 )
-from core.url_guard import CodeHostValidationError, screen_code_host
+from core.url_guard import CodeHostValidationError, screen_code_host, screen_code_host_name
 from integrations.vcs import VcsCredential, VcsError, adapter_for
+from integrations.vcs.pinning import environment_proxy_for
 from integrations.vcs.repo import (
     HostMismatch,
     RepoAddressError,
@@ -304,10 +306,18 @@ def _addresses(host_kind: str, base_url: str) -> tuple[str, str]:
     return normalized, api_base
 
 
-async def _screen(api_base_url: str) -> str:
-    """Resolve and screen the API host once; the address is what gets dialled."""
+async def _screen(api_base_url: str) -> str | None:
+    """Resolve and screen the API host once; the address is what gets dialled.
+
+    ``None`` when the environment proxy applies to the host: the request goes
+    through the proxy unpinned, so only the checks that need no DNS run
+    (``integrations.vcs.pinning.environment_proxy_for``).
+    """
     host = urlsplit(api_base_url).hostname or ""
     try:
+        if environment_proxy_for(api_base_url) is not None:
+            screen_code_host_name(host)
+            return None
         # getaddrinfo blocks; off the event loop.
         return await asyncio.to_thread(screen_code_host, host)
     except CodeHostValidationError as exc:
@@ -319,7 +329,7 @@ async def _verify_token(
     api_base_url: str,
     token: str,
     *,
-    address: str,
+    address: str | None,
     http_client: httpx.AsyncClient | None,
 ) -> tuple[str, str | None]:
     """Ask the host who the token is. The answer is the posting account."""

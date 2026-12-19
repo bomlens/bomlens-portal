@@ -16,11 +16,22 @@ connections, because a proxy would make its own resolution and the screened
 address would no longer be the one reached. The TLS trust set still honours
 ``SSL_CERT_FILE`` and ``SSL_CERT_DIR`` (``httpx.create_ssl_context``), so a
 private certificate authority keeps working.
+
+When the environment proxy applies to the host, the request goes through the
+proxy instead and nothing is pinned (PR #861 review decision): air-gapped and
+enterprise installs often reach code hosts only through a proxy, and the
+proxy then owns egress policy. "Applies" is the standard library's reading of
+the environment (:func:`environment_proxy_for`): the scheme's proxy
+(``HTTPS_PROXY`` for https) or ``ALL_PROXY`` is set, and ``NO_PROXY`` does not
+match the host. Only the environment is read, never the operating system's
+proxy settings, so the decision is the same on every platform.
 """
 
 from __future__ import annotations
 
 import typing
+import urllib.request
+from urllib.parse import urlsplit
 
 import httpcore
 import httpx
@@ -97,4 +108,50 @@ def pinned_client(*, host: str, address: str, timeout: float) -> httpx.AsyncClie
     )
 
 
-__all__ = ["PinnedNetworkBackend", "PinnedTransport", "pinned_client"]
+def environment_proxy_for(url: str) -> str | None:
+    """The environment proxy that applies to ``url``, or ``None``.
+
+    The scheme's variable wins over ``ALL_PROXY``; ``NO_PROXY`` is matched
+    with :func:`urllib.request.proxy_bypass_environment` (exact host, a domain
+    suffix, ``*`` for every host, an optional port).
+    """
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    if not host:
+        return None
+    proxies = urllib.request.getproxies_environment()
+    proxy = proxies.get(parts.scheme) or proxies.get("all")
+    if not proxy:
+        return None
+    # With the effective port, so a NO_PROXY entry that names one matches.
+    port = parts.port or {"https": 443, "http": 80}.get(parts.scheme)
+    netloc = f"{host}:{port}" if port else host
+    # Present in every supported Python but missing from typeshed.
+    if urllib.request.proxy_bypass_environment(netloc, proxies):  # type: ignore[attr-defined]
+        return None
+    return proxy
+
+
+def proxied_client(*, proxy: str, timeout: float) -> httpx.AsyncClient:
+    """A client that sends every request through ``proxy``, unpinned.
+
+    The proxy is passed explicitly and the rest of the environment is not
+    read again, so this client and :func:`environment_proxy_for` cannot
+    disagree about whether the proxy applies. TLS trust still follows
+    ``SSL_CERT_FILE``.
+    """
+    return httpx.AsyncClient(
+        timeout=timeout,
+        proxy=proxy,
+        verify=httpx.create_ssl_context(),
+        trust_env=False,
+    )
+
+
+__all__ = [
+    "PinnedNetworkBackend",
+    "PinnedTransport",
+    "environment_proxy_for",
+    "pinned_client",
+    "proxied_client",
+]
