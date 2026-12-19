@@ -666,16 +666,16 @@ overdue, sends no breach alert, and the build gate does not read it. The API
 returns it as `manual_due_on`, which is `null` whenever an SLA deadline
 applies (the person's date then takes part in that deadline).
 
-<!-- docs-uat: id=vulns-person-date-not-a-deadline kind=sql ctx=postgres expect=rows:0 tier=nightly -->
 A package finding with no status never holds an SLA deadline, whatever date a
 person set on it:
 
-   ```sql
-   SELECT id FROM security_findings
-    WHERE check_type IN ('sca', 'container')
-      AND status IS NULL
-      AND due_on IS NOT NULL;
-   ```
+<!-- docs-uat: id=vulns-person-date-not-a-deadline kind=sql ctx=postgres expect=rows:0 tier=nightly -->
+```sql
+SELECT count(*) FROM security_findings
+ WHERE check_type IN ('sca', 'container')
+   AND status IS NULL
+   AND due_on IS NOT NULL;
+```
 
 What changes at the move: before it, a finding's deadline was its first
 detection, in any scan, plus the window, to the minute. After it, the window
@@ -1008,14 +1008,16 @@ After triaging:
 <!-- docs-uat: id=vulns-status-badge-updates kind=ui harness=vulnStatusUpdates(portal-web) tier=nightly -->
 1. The status badge updates immediately in the table.
 <!-- docs-uat: id=vulns-audit-recorded kind=sql ctx=postgres expect=rows:>0 tier=nightly -->
-2. The audit log records `target_table=vulnerability_findings&action=update` with `previous_status`, `new_status`, `justification` in the diff.
+2. The audit log records `target_table=security_findings&action=update` with the new `verdict_status`, the earlier one under `previous`, and `analysis_justification` when you gave one.
 
    ```sql
    SELECT count(*) FROM audit_logs
-    WHERE target_table = 'vulnerability_findings'
+    WHERE target_table = 'security_findings'
       AND action = 'update'
-      AND diff ? 'previous_status'
-      AND diff ? 'new_status'
+      AND diff ->> 'reason' = 'sca_verdict'
+      AND diff ? 'verdict_status'
+      AND diff -> 'previous' ? 'verdict_status'
+      AND diff ? 'analysis_justification'
       AND created_at > now() - interval '1 hour';
    ```
 <!-- docs-uat: id=vulns-excluded-risk-score kind=manual tier=manual -->

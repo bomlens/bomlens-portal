@@ -165,7 +165,7 @@ curl -sS \
 
 ### "모든 프로젝트에 걸쳐 CVE-2024-12345를 누가 억제했나?"
 
-필터: `target_table=vulnerability_findings&action=update`, 그 후 각 행의 diff를 펼쳐 — `diff.new_state == "suppressed"`이면서 매칭 CVE ID인 행이 답입니다. (1급 CVE 필터는 로드맵 항목)
+필터: `target_table=security_findings&action=update`를 적용한 뒤 각 행의 diff를 펼칩니다. `diff.verdict_status`가 `suppressed`인 행이 억제한 기록입니다. diff에는 CVE ID가 없습니다. 행의 `target_id`가 결과의 ID이므로, 해당 프로젝트의 [결과 목록](../user-guide/devsecops-findings.md#drawer)에서 `?finding=<target_id>`로 열어 확인합니다. 프로젝트의 판정을 결과 층으로 옮기기 전의 변경은 `target_table=vulnerability_findings`에 `diff.status`로 남아 있습니다. (1급 CVE 필터는 로드맵 항목)
 
 ### "한 요청을 end-to-end 추적"
 
