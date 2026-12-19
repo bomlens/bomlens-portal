@@ -95,4 +95,8 @@ Daily, the workflow bumps to the newest release and force-pushes one commit to
 repository, so the first push leaves a compare link in the run summary and a
 maintainer opens the PR from it once; later runs edit its body. CI on that PR
 waits for a maintainer's "Approve and run". The label `engine-bump:hold` stops
-the workflow from changing the branch while someone reviews it.
+the workflow from changing the branch while someone reviews it. Tests that
+state what the engine reports (component and finding counts in
+`tests/integration/scan/test_bomlens_result.py`) move with a result-changing
+bump: add the label first, then commit their updates to the bump branch, since
+any commit beyond the bump's own makes the next run replace the branch.

@@ -317,6 +317,12 @@ jobs:
       - name: Fetch the upstream release tags
         run: git clone --quiet --filter=blob:none --no-checkout "$UPSTREAM_GIT" "$UPSTREAM"
 
+      - name: Rewrite the pins
+        run: |
+          set -euo pipefail
+          python scripts/bomlens/bump-engine.py --version "$TARGET" \
+            --upstream "$UPSTREAM" --report "$OUT/report.md" | tee "$OUT/bump.log"
+
       # A capture carries values that change on every run (serial numbers,
       # report ids), so the same bump never has the same bytes twice. When
       # the branch already holds this version on this base, its fixtures are
@@ -338,6 +344,23 @@ jobs:
             echo "the branch holds $pin on $parent; making a new bump"
             exit 0
           fi
+          # Only a commit this workflow could have made counts: the pins equal
+          # the ones just rewritten, nothing outside the allowlist changed,
+          # no file was removed or added, and every fixture is a plain file
+          # (a link would make the check read files on the runner).
+          pinfiles="apps/backend/requirements.txt apps/backend/requirements.lock apps/backend/requirements-dev.lock apps/backend/core/config.py"
+          # shellcheck disable=SC2086
+          if ! git diff --quiet "$old" -- $pinfiles; then
+            echo "the branch's pins differ from this rewrite; making a new bump"
+            exit 0
+          fi
+          outside="$(git diff --name-only "$BASE_SHA" "$old" | grep -Ev '^(apps/backend/requirements\.txt|apps/backend/requirements(-dev)?\.lock|apps/backend/core/config\.py|apps/backend/tests/fixtures/bomlens[A-Za-z0-9_-]*/.*)$')"
+          added="$(git diff --name-only --diff-filter=ADRCT "$BASE_SHA" "$old")"
+          links="$(git ls-tree -r "$old" -- apps/backend/tests/fixtures | awk '$1 != "100644"')"
+          if [ -n "$outside$added$links" ]; then
+            echo "the branch changes more than a bump would (paths, added or removed files, or links); making a new bump"
+            exit 0
+          fi
           root="$RUNNER_TEMP/branch-fixtures"
           mkdir -p "$root"
           git archive "$old" apps/backend/tests/fixtures | tar -x -C "$root"
@@ -347,17 +370,12 @@ jobs:
           status="${PIPESTATUS[0]}"
           if [ "$status" = "0" ]; then
             echo "unchanged=true" >> "$GITHUB_OUTPUT"
-            echo "$BUMP_BRANCH already holds this bump (same result after normalisation); nothing to publish." >> "$GITHUB_STEP_SUMMARY"
+            msg="$BUMP_BRANCH already holds this bump (same result after normalisation); nothing to publish. If no PR is open for it, open one from $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$BUMP_BRANCH?expand=1"
+            echo "::notice::$msg"
+            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "the branch's fixtures differ from this capture (check exit $status); making a new bump"
           fi
-
-      - name: Rewrite the pins
-        if: steps.current.outputs.unchanged != 'true'
-        run: |
-          set -euo pipefail
-          python scripts/bomlens/bump-engine.py --version "$TARGET" \
-            --upstream "$UPSTREAM" --report "$OUT/report.md" | tee "$OUT/bump.log"
 
       # Exit 2 means a case failed or an input is missing; the script then
       # writes no fixture, and the summary below names the cases.
