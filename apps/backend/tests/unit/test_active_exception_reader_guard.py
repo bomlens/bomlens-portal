@@ -161,3 +161,101 @@ def test_the_function_finder_names_the_function() -> None:
         "X = dict(active_exception_id=1)\n"
     )
     assert _touching_functions(tree) == {"a", "<module>"}
+
+
+# ---------------------------------------------------------------------------
+# The gate path (unit 4-08, stage 3 plan revision 1: the guard by function)
+# ---------------------------------------------------------------------------
+
+#: The read service's one exception reader for a gate. It compares the last
+#: day and the exception's status itself, so a caller cannot forget either.
+GATE_READER_MODULE = "services/security_finding_read_service.py"
+GATE_READER = "gate_exception_in_force"
+
+#: Who on the gate path may call it, by function. The legacy gate
+#: (``evaluate_gate``, the PR comment, the gate route) calls it nowhere:
+#: ``gate`` does not reflect exceptions during the stage 4 patch releases
+#: (D4-10). The per-gate checks call it where they count findings.
+GATE_READER_CALLERS: dict[str, frozenset[str]] = {
+    "services/gate_checks.py": frozenset({"_sca_counts", "_upload_counts"}),
+}
+
+#: Names that would read an exception some other way: the model, or the
+#: read service's private helpers, which compare the day but not the status.
+GATE_FORBIDDEN_NAMES = frozenset({"FindingException", "_in_force", "_excepted_now"})
+
+
+def _gate_path_modules() -> frozenset[str]:
+    from tests.unit.test_judgment_read_sites import PR_GATE_PATH_MODULES
+
+    return PR_GATE_PATH_MODULES
+
+
+def _callers_of(tree: ast.AST, name: str) -> set[str]:
+    """Top-level functions that call or refer to ``name`` (``<module>`` outside)."""
+    found: set[str] = set()
+    for node in getattr(tree, "body", []):
+        owner = (
+            node.name if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) else "<module>"
+        )
+        for inner in ast.walk(node):
+            if isinstance(inner, ast.Name) and inner.id == name:
+                found.add(owner)
+            elif isinstance(inner, ast.Attribute) and inner.attr == name:
+                found.add(owner)
+    return found
+
+
+def _imported_names(tree: ast.AST) -> set[str]:
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            names.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.Import):
+            names.update(alias.name.rsplit(".", 1)[-1] for alias in node.names)
+    return names
+
+
+def test_the_gate_path_reads_exceptions_only_through_the_read_service() -> None:
+    assert set(GATE_READER_CALLERS) <= _gate_path_modules()
+    for rel in sorted(_gate_path_modules()):
+        tree = ast.parse((BACKEND / rel).read_text(encoding="utf-8"), filename=rel)
+        assert not _module_touches(tree), rel
+        assert not _imported_names(tree) & GATE_FORBIDDEN_NAMES, rel
+        callers = _callers_of(tree, GATE_READER) - {"<module>"}
+        assert callers == GATE_READER_CALLERS.get(rel, frozenset()), rel
+        if callers:
+            imports = [
+                node
+                for node in ast.walk(tree)
+                if isinstance(node, ast.ImportFrom)
+                and any(a.name == GATE_READER for a in node.names)
+            ]
+            assert [n.module for n in imports] == ["services.security_finding_read_service"], rel
+
+
+def test_the_gate_reader_compares_the_day_and_the_status() -> None:
+    tree = ast.parse((BACKEND / GATE_READER_MODULE).read_text(encoding="utf-8"))
+    reader = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == GATE_READER
+    )
+    attributes = {n.attr for n in ast.walk(reader) if isinstance(n, ast.Attribute)}
+    names = {n.id for n in ast.walk(reader) if isinstance(n, ast.Name)}
+    assert {"expires_on", "status", "active_exception_id", "scope_kind"} <= attributes
+    assert "EXCEPTION_ACTIVE_STATUS" in names
+
+
+def test_the_caller_finder_names_the_function() -> None:
+    tree = ast.parse(
+        "from services.security_finding_read_service import gate_exception_in_force\n"
+        "def a(F):\n    return gate_exception_in_force(F)\n\n"
+        "def b(F):\n    return read.gate_exception_in_force(F)\n\n"
+        "def c(F):\n    return F\n"
+    )
+    assert _callers_of(tree, GATE_READER) == {"a", "b"}
+    assert _imported_names(ast.parse("from models import FindingException\nimport x.y")) == {
+        "FindingException",
+        "y",
+    }

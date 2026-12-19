@@ -1348,12 +1348,13 @@ def test_the_2b_09b_site_is_held_by_its_view_calls() -> None:
 
 
 def test_the_gate_path_does_not_read_the_applied_exception() -> None:
-    """D2b-13: the build gate, PR comment and SARIF filter do not read
-    ``security_findings.active_exception_id`` (an exception does not release
-    the gate before stage 4, and 2a-15 noted PR-only rows can match
-    exceptions whose ``location_uri`` the uploader controls). The gate
-    modules left the direct-read list in 2b-06, which held this flag for
-    them, so the gate path list holds it from here."""
+    """D2b-13: no module on the gate path reads
+    ``security_findings.active_exception_id`` itself (2a-15 noted PR-only rows
+    can match exceptions whose ``location_uri`` the uploader controls). The
+    gate modules left the direct-read list in 2b-06, which held this flag for
+    them, so the gate path list holds it from here. Since unit 4-08 the
+    per-gate checks read an exception, through the read service only, from
+    the functions ``test_active_exception_reader_guard`` names."""
     for module in sorted(PR_GATE_PATH_MODULES):
         assert not _module_reads_active_exception_id(BACKEND / module), module
 
@@ -1612,12 +1613,18 @@ ACCESSOR = "services/sca_verdict.py"
 ACCESSOR_MODULE = "services.sca_verdict"
 VIEW_FUNCTIONS = frozenset({"verdict_view", "verdict_select"})
 
-#: Modules on the PR gate path (build gate, PR comment, SARIF filter). Kept
-#: here rather than read from the direct-read list, so a module that stops
-#: reading the snapshot columns directly (unit 2b-06) is still held to
-#: ``scan_pinned`` when it calls the view (D2b-18).
+#: Modules on the PR gate path (build gate, PR comment, SARIF filter, and
+#: since unit 4-08 the per-gate checks). Kept here rather than read from the
+#: direct-read list, so a module that stops reading the snapshot columns
+#: directly (unit 2b-06) is still held to ``scan_pinned`` when it calls the
+#: view (D2b-18).
 PR_GATE_PATH_MODULES = frozenset(
-    {"api/v1/policy_gate.py", "services/policy_gate.py", "services/sca_comment.py"}
+    {
+        "api/v1/policy_gate.py",
+        "services/policy_gate.py",
+        "services/sca_comment.py",
+        "services/gate_checks.py",
+    }
 )
 
 

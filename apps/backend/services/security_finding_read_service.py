@@ -80,7 +80,11 @@ from models import (
 )
 from models.scan import VULN_SEVERITY_VALUES
 from models.security_check_vocab import BASELINE_SOURCE_CHECK_TYPES, CHECK_TYPE_VALUES
-from models.security_finding_vocab import OBSERVED_BY_PORTAL, PACKAGE_CHECK_TYPES
+from models.security_finding_vocab import (
+    EXCEPTION_ACTIVE_STATUS,
+    OBSERVED_BY_PORTAL,
+    PACKAGE_CHECK_TYPES,
+)
 from schemas.security_finding_read import (
     BaselineSourceSummary,
     FindingChangeItem,
@@ -492,6 +496,48 @@ def _excepted_now() -> ColumnElement[bool]:
             FindingException.expires_on >= datetime.now(tz=UTC).date(),
         )
         .correlate(F)
+    )
+
+
+def gate_exception_in_force(finding: Any = F, *, today: date | None = None) -> ColumnElement[bool]:
+    """The finding's recorded exception releases it from a gate check today
+    (unit 4-08, ``services.gate_checks``). The one way the gate path reads an
+    exception.
+
+    Stricter than :func:`_excepted_now` in two ways, both of which only keep
+    a finding counted:
+
+    * the exception must still be ``approved``: one revoked in a transaction
+      whose recompute has not run yet does not release;
+    * a pull request only row (no baseline run has seen it,
+      :func:`is_pr_only`) is not released by a ``path_pattern`` exception.
+      Its ``location_uri`` comes from an upload under a key that is not the
+      baseline key, so whoever sends it could place a finding under a
+      covered path (the 2a-15 note on the gate path). A finding or rule
+      exception still releases it (D4-14).
+
+    Past its last day an exception releases nothing, whether or not the
+    expiry sweep has cleared the column yet. ``finding`` is
+    :class:`SecurityFinding` or an alias of it in the caller's statement;
+    ``today`` defaults to the UTC date, as for :func:`_excepted_now`.
+    """
+    day = today if today is not None else datetime.now(tz=UTC).date()
+    pr_only = and_(
+        finding.first_seen_baseline_at.is_(None),
+        ~and_(
+            finding.observed_by.contains([OBSERVED_BY_PORTAL]),
+            finding.sla_started_at.is_not(None),
+        ),
+    )
+    return exists(
+        select(literal(1))
+        .where(
+            FindingException.id == finding.active_exception_id,
+            FindingException.status == EXCEPTION_ACTIVE_STATUS,
+            FindingException.expires_on >= day,
+            or_(~pr_only, FindingException.scope_kind != "path_pattern"),
+        )
+        .correlate(finding)
     )
 
 
@@ -1081,6 +1127,7 @@ __all__ = [
     "decode_cursor",
     "encode_cursor",
     "finding_detail",
+    "gate_exception_in_force",
     "list_findings",
     "run_finding_changes",
 ]
