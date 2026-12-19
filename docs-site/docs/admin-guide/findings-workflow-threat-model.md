@@ -335,15 +335,20 @@ a passing one. What it can change is where people look first.
 ### A lowered declaration hides urgency {#lowered-declaration}
 
 Declaring a service `internal` or `non_production` can lower the tier its
-findings have on that service's page and in `service_priorities`. One Team
-Admin can do this alone. The stored tier of a finding and the order of the
-findings list do not change.
+findings have on that service's page and in `service_priorities`. While the
+organization's `policy_change_approval` is `off`, the default in this
+release, one Team Admin can do this alone. The stored tier of a finding and
+the order of the findings list do not change.
 
 Defenses: only the owner group's Team Admin, the history marks the change as
-`lowered`, and the audit entry keeps the previous value.
+`lowered`, and the audit entry keeps the previous value. Under
+`loosening_only` or `all` the change becomes a `service_attribute`
+[change request](../reference/services-api.md#approval) that another Team
+Admin of the owner group, or a super admin, has to approve.
 
-Accepted: no second person approves it in this release. Lowering exposure or
-environment is recorded in the audit log and shown in the service's history.
+Accepted: with `policy_change_approval` at `off` no second person approves
+it. Lowering exposure or environment is then recorded in the audit log and
+shown in the service's history.
 
 ### What a reported value cannot do {#reported-values}
 

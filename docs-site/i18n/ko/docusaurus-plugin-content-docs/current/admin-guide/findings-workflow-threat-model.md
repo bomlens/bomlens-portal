@@ -299,14 +299,17 @@ SCA와 컨테이너 검사에는 출처가 둘 있으며, SARIF 업로드에 상
 ### 낮춘 선언이 긴급한 결과를 가릴 수 있음 {#lowered-declaration}
 
 서비스를 `internal`이나 `non_production`으로 선언하면 그 서비스 화면과
-`service_priorities`에서 결과의 등급이 낮아질 수 있습니다. 팀 관리자 한 사람이 할 수
+`service_priorities`에서 결과의 등급이 낮아질 수 있습니다. 조직의
+`policy_change_approval`이 이번 릴리스의 기본값인 `off`이면 팀 관리자 한 사람이 할 수
 있습니다. 결과에 저장된 등급과 결과 목록의 순서는 바뀌지 않습니다.
 
 방어 수단: 소유 그룹의 팀 관리자만 바꿀 수 있고, 이력은 그 변경을 `lowered`로 표시하며,
-감사 항목은 이전 값을 남깁니다.
+감사 항목은 이전 값을 남깁니다. `loosening_only`나 `all`에서는 이 변경이
+`service_attribute` [변경 요청](../reference/services-api.md#approval)이 되어 소유 그룹의
+다른 팀 관리자나 super admin이 승인해야 합니다.
 
-받아들이는 위험: 이번 릴리스에는 두 번째 사람의 승인이 없습니다. 노출이나 환경을 낮추면
-감사 로그에 기록되고 서비스 이력에 표시됩니다.
+받아들이는 위험: `policy_change_approval`이 `off`이면 두 번째 사람의 승인이 없습니다.
+이때 노출이나 환경을 낮추면 감사 로그에 기록되고 서비스 이력에 표시됩니다.
 
 ### 보고된 값으로 할 수 없는 일 {#reported-values}
 
