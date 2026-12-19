@@ -20,7 +20,7 @@ import {
 import { writeRefusal } from "@/lib/policyWrite";
 import { problemMessage } from "@/lib/problemMessage";
 
-import { FIELD_VALUES, loosenedFields } from "./checkPolicyModel";
+import { FIELD_VALUES, inheritedValue, loosenedFields } from "./checkPolicyModel";
 import { useWriteCheckPolicy } from "./useCheckPolicies";
 import { WriteRefusedNotice, WriteRequestedNotice } from "./WriteNotices";
 import { valueLabel } from "./checkPolicyLabels";
@@ -32,16 +32,18 @@ export interface CheckPolicyEditTarget {
   scopeName: string;
   checkType: string;
   own: CheckPolicyValues | null;
-  effective: EffectiveCheckPolicy;
   floor: EffectiveCheckPolicy;
 }
 
 export function CheckPolicyEditDialog({
   target,
+  inherited,
   approvalOn,
   onClose,
 }: {
   target: CheckPolicyEditTarget;
+  /** The nearest ancestor group values; all null for the organization. */
+  inherited: CheckPolicyValues;
   approvalOn: boolean;
   onClose: () => void;
 }) {
@@ -55,12 +57,14 @@ export function CheckPolicyEditDialog({
   }));
   const [justification, setJustification] = useState("");
 
-  const loosened = loosenedFields({
+  const judged = {
+    scope: target.scope,
+    checkType: target.checkType,
     own: target.own,
-    next: values,
-    effective: target.effective,
+    inherited,
     floor: target.floor,
-  });
+  };
+  const loosened = loosenedFields({ ...judged, next: values });
   const changed = CHECK_POLICY_FIELDS.some(
     (field) => values[field] !== (target.own?.[field] ?? null),
   );
@@ -130,7 +134,7 @@ export function CheckPolicyEditDialog({
             >
               <option value="">
                 {t("checks.inherit_option", {
-                  value: valueLabel(field, target.floor[field], t),
+                  value: valueLabel(field, inheritedValue(judged, field), t),
                 })}
               </option>
               {FIELD_VALUES[field].map((value) => (

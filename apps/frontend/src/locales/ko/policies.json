@@ -197,7 +197,7 @@
     "edit": "편집",
     "edit_aria": "{{check}} 정책 편집",
     "edit_title": "{{scope}}의 {{check}} 정책",
-    "inherit_option": "상속 (하한: {{value}})",
+    "inherit_option": "상속 ({{value}})",
     "save": "저장",
     "cancel": "취소",
     "close": "닫기",

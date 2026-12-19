@@ -12,11 +12,19 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ToastProvider } from "@/components/primer/toast";
 import { CheckPolicySection } from "@/features/policies/CheckPolicySection";
-import { isLooser, loosenedFields } from "@/features/policies/checkPolicyModel";
+import {
+  inheritedFrom,
+  inheritedValue,
+  isLooser,
+  loosenedFields,
+} from "@/features/policies/checkPolicyModel";
 import { GatePolicyPanel } from "@/features/policies/GatePolicyPanel";
 import { api } from "@/lib/api";
-import type { EffectiveCheckPolicy } from "@/lib/checkPoliciesApi";
+import { ProblemError } from "@/lib/problem";
+import { CHECK_POLICY_FIELDS, type EffectiveCheckPolicy } from "@/lib/checkPoliciesApi";
 import { useAuthStore, type AuthUser } from "@/stores/authStore";
+
+import cases from "../../../../../backend/tests/fixtures/check_policy_loosening_cases.json";
 
 function effective(
   check: string,
@@ -42,13 +50,18 @@ function effective(
 
 let features: Record<string, boolean>;
 let approval: string;
+let memberRole: string;
 
 beforeEach(() => {
   features = { check_policies: true };
   approval = "loosening_only";
+  memberRole = "group_admin";
   vi.restoreAllMocks();
   vi.spyOn(api, "get").mockImplementation((async (url: string) => {
     if (url === "/v1/about") return { data: { features, documents: [] } };
+    if (url === "/v1/groups/g1/members") {
+      return { data: { direct: [], inherited: [{ user_id: "u1", role: memberRole }] } };
+    }
     if (url === "/v1/check-policies/groups/g1") {
       return {
         data: {
@@ -123,6 +136,14 @@ function renderNode(node: React.ReactNode) {
 
 const groups = [{ id: "g1", label: "Platform" }];
 
+function builtIn(check: string) {
+  return {
+    enforcement_mode: check === "sca" ? "block" : "observe",
+    block_severity: "critical",
+    missing_run_mode: "failed",
+  };
+}
+
 describe("strictness order", () => {
   it("reads the loosest value first", () => {
     expect(isLooser("enforcement_mode", "observe", "block")).toBe(true);
@@ -130,16 +151,47 @@ describe("strictness order", () => {
     expect(isLooser("missing_run_mode", "pending", "failed")).toBe(true);
     expect(isLooser("enforcement_mode", "block", "observe")).toBe(false);
   });
+});
 
-  it("marks only the fields an edit loosens", () => {
-    const base = {
-      own: { enforcement_mode: "warn", block_severity: null, missing_run_mode: null },
-      effective: effective("sast", "warn"),
-      floor: effective("sast", "observe"),
+const NONE = { enforcement_mode: null, block_severity: null, missing_run_mode: null };
+
+// The cases `tests/unit/test_check_policy_judge.py` runs against the server's
+// judgement, so the marker and the "inherit" label cannot drift from it.
+describe("the marker agrees with the server", () => {
+  it.each(cases)("$name", (item) => {
+    const scope = item.scope === "organization" ? "organizations" : "groups";
+    const org = item.organization ?? NONE;
+    // What the organization view calls the floor: its row, else the default.
+    const defaults = builtIn(item.check_type);
+    const floor = {
+      ...effective(item.check_type, "observe"),
+      enforcement_mode: org.enforcement_mode ?? defaults.enforcement_mode,
+      block_severity: org.block_severity ?? defaults.block_severity,
+      missing_run_mode: org.missing_run_mode ?? defaults.missing_run_mode,
     };
-    const next = { enforcement_mode: null, block_severity: "info", missing_run_mode: null };
-    expect(loosenedFields({ ...base, next })).toEqual(["enforcement_mode"]);
-    expect(loosenedFields({ ...base, next: base.own })).toEqual([]);
+    const inherited = inheritedFrom({
+      ancestors: item.ancestors.map((row, i) => ({ groupId: `a${i}`, row })),
+      effective: floor,
+    });
+    const input = {
+      scope: scope as "groups" | "organizations",
+      checkType: item.check_type,
+      own: item.own,
+      inherited,
+      floor,
+    };
+    expect(loosenedFields({ ...input, next: item.next ?? NONE })).toEqual(item.loosened);
+    for (const field of CHECK_POLICY_FIELDS) {
+      expect(inheritedValue(input, field)).toBe(item.inherit[field]);
+    }
+  });
+
+  it("takes an unreadable ancestor from what applies here", () => {
+    const applies = effective("sast", "block", "group");
+    applies.sources.enforcement_mode = { origin: "group", group_id: "p", floored_group_id: null };
+    expect(
+      inheritedFrom({ ancestors: [{ groupId: "p", row: undefined }], effective: applies }),
+    ).toEqual({ ...NONE, enforcement_mode: "block" });
   });
 });
 
@@ -153,12 +205,20 @@ describe("CheckPolicySection", () => {
   });
 
   it("shows each value with its source and offers no edit to a developer", async () => {
+    memberRole = "developer";
     signIn("developer");
     renderNode(<CheckPolicySection groups={groups} />);
     const row = await screen.findByTestId("check-policy-row");
     expect(row).toHaveTextContent("Warn");
     expect(row).toHaveTextContent("This group");
     expect(screen.queryByTestId("check-policy-edit")).not.toBeInTheDocument();
+  });
+
+  it("offers the edit to an administrator by cascade from an ancestor", async () => {
+    // u1 has no direct membership here: the role comes from the member list.
+    useAuthStore.getState().setUser({ id: "u1", isSuperuser: false, teams: [] } as unknown as AuthUser);
+    renderNode(<CheckPolicySection groups={groups} />);
+    expect(await screen.findByTestId("check-policy-edit")).toBeInTheDocument();
   });
 
   it("marks a loosening edit and keeps a request from reading as saved", async () => {
@@ -221,7 +281,6 @@ describe("GatePolicyPanel under approval", () => {
   });
 
   it("says why the server refused to open another one", async () => {
-    const { ProblemError } = await import("@/lib/problem");
     vi.spyOn(api, "delete").mockRejectedValue(
       new ProblemError("no", {
         status: 409,
@@ -237,5 +296,49 @@ describe("GatePolicyPanel under approval", () => {
       "data-error",
       "already_open",
     );
+  });
+
+  const refusal = (status: number, reason: string) =>
+    new ProblemError("no", {
+      status,
+      title: "no",
+      detail: "no",
+      problem: { type: "about:blank", title: "no", status, detail: "no", reason },
+    });
+  const requestedAnswer = { status: 202, data: { outcome: "requested" }, headers: {} };
+
+  it("puts the stored row back after a save became a request", async () => {
+    vi.spyOn(api, "put").mockResolvedValue(requestedAnswer as never);
+    signIn("group_admin");
+    renderNode(<GatePolicyPanel teamId="g1" canEdit />);
+    const malicious = await screen.findByTestId("gate-malicious");
+    await userEvent.click(malicious);
+    expect(malicious).toHaveAttribute("aria-checked", "false");
+    await userEvent.click(screen.getByTestId("gate-policy-save"));
+    await screen.findByTestId("gate-policy-requested");
+    expect(screen.getByTestId("gate-malicious")).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("says a reset became a request", async () => {
+    vi.spyOn(api, "delete").mockResolvedValue(requestedAnswer as never);
+    signIn("group_admin");
+    renderNode(<GatePolicyPanel teamId="g1" canEdit />);
+    await userEvent.click(await screen.findByTestId("gate-policy-reset"));
+    expect(await screen.findByTestId("gate-policy-requested")).toBeInTheDocument();
+  });
+
+  it("drops the other write's message when a new one starts", async () => {
+    vi.spyOn(api, "put").mockRejectedValue(refusal(409, "already_open"));
+    vi.spyOn(api, "delete").mockResolvedValue(requestedAnswer as never);
+    signIn("group_admin");
+    renderNode(<GatePolicyPanel teamId="g1" canEdit />);
+    await userEvent.click(await screen.findByTestId("gate-policy-save"));
+    expect(await screen.findByTestId("gate-policy-refused")).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId("gate-policy-reset"));
+    expect(await screen.findByTestId("gate-policy-requested")).toBeInTheDocument();
+    expect(screen.queryByTestId("gate-policy-refused")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByTestId("gate-policy-save"));
+    expect(await screen.findByTestId("gate-policy-refused")).toBeInTheDocument();
+    expect(screen.queryByTestId("gate-policy-requested")).not.toBeInTheDocument();
   });
 });

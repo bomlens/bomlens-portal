@@ -1,0 +1,328 @@
+[
+  {
+    "name": "clearing a group value nothing above sets loosens, even when the floor hides it",
+    "scope": "group",
+    "check_type": "sast",
+    "organization": null,
+    "ancestors": [],
+    "own": {
+      "enforcement_mode": "observe",
+      "block_severity": null,
+      "missing_run_mode": null
+    },
+    "next": null,
+    "loosened": [
+      "enforcement_mode"
+    ],
+    "inherit": {
+      "enforcement_mode": "observe",
+      "block_severity": "critical",
+      "missing_run_mode": "failed"
+    }
+  },
+  {
+    "name": "clearing a group value nothing above sets loosens",
+    "scope": "group",
+    "check_type": "sast",
+    "organization": null,
+    "ancestors": [],
+    "own": {
+      "enforcement_mode": "warn",
+      "block_severity": null,
+      "missing_run_mode": null
+    },
+    "next": null,
+    "loosened": [
+      "enforcement_mode"
+    ],
+    "inherit": {
+      "enforcement_mode": "observe",
+      "block_severity": "critical",
+      "missing_run_mode": "failed"
+    }
+  },
+  {
+    "name": "clearing a group value under a stricter organization floor still loosens",
+    "scope": "group",
+    "check_type": "sast",
+    "organization": {
+      "enforcement_mode": "block",
+      "block_severity": null,
+      "missing_run_mode": null
+    },
+    "ancestors": [],
+    "own": {
+      "enforcement_mode": "warn",
+      "block_severity": null,
+      "missing_run_mode": null
+    },
+    "next": null,
+    "loosened": [
+      "enforcement_mode"
+    ],
+    "inherit": {
+      "enforcement_mode": "block",
+      "block_severity": "critical",
+      "missing_run_mode": "failed"
+    }
+  },
+  {
+    "name": "clearing down to a stricter parent value does not loosen",
+    "scope": "group",
+    "check_type": "sast",
+    "organization": null,
+    "ancestors": [
+      {
+        "enforcement_mode": "block",
+        "block_severity": null,
+        "missing_run_mode": null
+      }
+    ],
+    "own": {
+      "enforcement_mode": "warn",
+      "block_severity": null,
+      "missing_run_mode": null
+    },
+    "next": null,
+    "loosened": [],
+    "inherit": {
+      "enforcement_mode": "block",
+      "block_severity": "critical",
+      "missing_run_mode": "failed"
+    }
+  },
+  {
+    "name": "clearing down to a looser parent value loosens",
+    "scope": "group",
+    "check_type": "sast",
+    "organization": null,
+    "ancestors": [
+      {
+        "enforcement_mode": "observe",
+        "block_severity": null,
+        "missing_run_mode": null
+      }
+    ],
+    "own": {
+      "enforcement_mode": "warn",
+      "block_severity": null,
+      "missing_run_mode": null
+    },
+    "next": null,
+    "loosened": [
+      "enforcement_mode"
+    ],
+    "inherit": {
+      "enforcement_mode": "observe",
+      "block_severity": "critical",
+      "missing_run_mode": "failed"
+    }
+  },
+  {
+    "name": "the grandparent supplies what the parent leaves unset",
+    "scope": "group",
+    "check_type": "sast",
+    "organization": null,
+    "ancestors": [
+      {
+        "enforcement_mode": null,
+        "block_severity": "high",
+        "missing_run_mode": null
+      },
+      {
+        "enforcement_mode": "block",
+        "block_severity": null,
+        "missing_run_mode": null
+      }
+    ],
+    "own": {
+      "enforcement_mode": "warn",
+      "block_severity": "low",
+      "missing_run_mode": null
+    },
+    "next": null,
+    "loosened": [
+      "block_severity"
+    ],
+    "inherit": {
+      "enforcement_mode": "block",
+      "block_severity": "high",
+      "missing_run_mode": "failed"
+    }
+  },
+  {
+    "name": "a value looser than the parent's loosens",
+    "scope": "group",
+    "check_type": "sast",
+    "organization": null,
+    "ancestors": [
+      {
+        "enforcement_mode": "block",
+        "block_severity": null,
+        "missing_run_mode": null
+      }
+    ],
+    "own": null,
+    "next": {
+      "enforcement_mode": "warn",
+      "block_severity": null,
+      "missing_run_mode": null
+    },
+    "loosened": [
+      "enforcement_mode"
+    ],
+    "inherit": {
+      "enforcement_mode": "block",
+      "block_severity": "critical",
+      "missing_run_mode": "failed"
+    }
+  },
+  {
+    "name": "a value under the floor where no group decided does not loosen",
+    "scope": "group",
+    "check_type": "sca",
+    "organization": null,
+    "ancestors": [],
+    "own": null,
+    "next": {
+      "enforcement_mode": "observe",
+      "block_severity": null,
+      "missing_run_mode": null
+    },
+    "loosened": [],
+    "inherit": {
+      "enforcement_mode": "block",
+      "block_severity": "critical",
+      "missing_run_mode": "failed"
+    }
+  },
+  {
+    "name": "raising a value the floor hides does not loosen",
+    "scope": "group",
+    "check_type": "sca",
+    "organization": null,
+    "ancestors": [],
+    "own": {
+      "enforcement_mode": "observe",
+      "block_severity": null,
+      "missing_run_mode": null
+    },
+    "next": {
+      "enforcement_mode": "warn",
+      "block_severity": null,
+      "missing_run_mode": null
+    },
+    "loosened": [],
+    "inherit": {
+      "enforcement_mode": "block",
+      "block_severity": "critical",
+      "missing_run_mode": "failed"
+    }
+  },
+  {
+    "name": "each field is judged on its own",
+    "scope": "group",
+    "check_type": "sast",
+    "organization": null,
+    "ancestors": [],
+    "own": {
+      "enforcement_mode": null,
+      "block_severity": "low",
+      "missing_run_mode": "failed"
+    },
+    "next": {
+      "enforcement_mode": null,
+      "block_severity": "high",
+      "missing_run_mode": "pending"
+    },
+    "loosened": [
+      "block_severity",
+      "missing_run_mode"
+    ],
+    "inherit": {
+      "enforcement_mode": "observe",
+      "block_severity": "critical",
+      "missing_run_mode": "failed"
+    }
+  },
+  {
+    "name": "removing an organization value equal to the built-in default does not loosen",
+    "scope": "organization",
+    "check_type": "sast",
+    "organization": null,
+    "ancestors": [],
+    "own": {
+      "enforcement_mode": "observe",
+      "block_severity": null,
+      "missing_run_mode": null
+    },
+    "next": null,
+    "loosened": [],
+    "inherit": {
+      "enforcement_mode": "observe",
+      "block_severity": "critical",
+      "missing_run_mode": "failed"
+    }
+  },
+  {
+    "name": "removing an organization value stricter than the default loosens",
+    "scope": "organization",
+    "check_type": "sast",
+    "organization": null,
+    "ancestors": [],
+    "own": {
+      "enforcement_mode": "block",
+      "block_severity": null,
+      "missing_run_mode": null
+    },
+    "next": null,
+    "loosened": [
+      "enforcement_mode"
+    ],
+    "inherit": {
+      "enforcement_mode": "observe",
+      "block_severity": "critical",
+      "missing_run_mode": "failed"
+    }
+  },
+  {
+    "name": "an organization value under the default loosens",
+    "scope": "organization",
+    "check_type": "sca",
+    "organization": null,
+    "ancestors": [],
+    "own": null,
+    "next": {
+      "enforcement_mode": "warn",
+      "block_severity": null,
+      "missing_run_mode": null
+    },
+    "loosened": [
+      "enforcement_mode"
+    ],
+    "inherit": {
+      "enforcement_mode": "block",
+      "block_severity": "critical",
+      "missing_run_mode": "failed"
+    }
+  },
+  {
+    "name": "removing an organization value looser than the default does not loosen",
+    "scope": "organization",
+    "check_type": "sca",
+    "organization": null,
+    "ancestors": [],
+    "own": {
+      "enforcement_mode": "warn",
+      "block_severity": null,
+      "missing_run_mode": null
+    },
+    "next": null,
+    "loosened": [],
+    "inherit": {
+      "enforcement_mode": "block",
+      "block_severity": "critical",
+      "missing_run_mode": "failed"
+    }
+  }
+]

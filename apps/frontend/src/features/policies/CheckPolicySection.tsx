@@ -6,8 +6,8 @@
  *
  * Rendered only while the deployment serves the per-gate policies
  * (`features.check_policies`). Who may write is the server's answer; the edit
- * button is offered to an administrator of the group, and for the
- * organization to a super admin.
+ * button is offered to an administrator of the group (or of an ancestor, as
+ * the cascade gives it), and for the organization to a super admin.
  */
 import { useState } from "react";
 import { Select } from "@primer/react";
@@ -20,6 +20,7 @@ import { SegmentedControl } from "@/components/primer/SegmentedControl";
 import { Skeleton } from "@/components/primer/Skeleton";
 import { TableFrame } from "@/components/primer/TableFrame";
 import { useAbout } from "@/features/about/api/useAbout";
+import { useGroupRole } from "@/features/groups/useGroupRole";
 import { usePermissions } from "@/hooks/usePermissions";
 import {
   CHECK_POLICY_FIELDS,
@@ -32,7 +33,12 @@ import { problemMessage } from "@/lib/problemMessage";
 import { CheckPolicyEditDialog, type CheckPolicyEditTarget } from "./CheckPolicyEditDialog";
 import { valueLabel } from "./checkPolicyLabels";
 import { ObservationCountSlot } from "./ObservationCountSlot";
-import { useGroupCheckPolicies, useOrganizationCheckPolicies } from "./useCheckPolicies";
+import { inheritedFrom } from "./checkPolicyModel";
+import {
+  useAncestorCheckPolicies,
+  useGroupCheckPolicies,
+  useOrganizationCheckPolicies,
+} from "./useCheckPolicies";
 
 export interface ScopeGroup {
   id: string;
@@ -47,7 +53,7 @@ export function CheckPolicySection({ groups }: { groups: ScopeGroup[] }) {
 
 function Section({ groups }: { groups: ScopeGroup[] }) {
   const { t } = useTranslation("policies");
-  const { isSuperAdmin, roleForTeam } = usePermissions();
+  const { isSuperAdmin } = usePermissions();
   const [picked, setPicked] = useState("");
   const [scope, setScope] = useState<"group" | "organization">("group");
   const [editing, setEditing] = useState<CheckPolicyEditTarget | null>(null);
@@ -57,6 +63,12 @@ function Section({ groups }: { groups: ScopeGroup[] }) {
   const groupId = picked || groups[0]?.id || null;
   const group = useGroupCheckPolicies(groupId);
   const organization = useOrganizationCheckPolicies(group.data?.organization_id ?? null);
+  // Clearing a group's value hands the field to the groups above it.
+  const ancestorIds = group.data?.chain.slice(1) ?? [];
+  const ancestors = useAncestorCheckPolicies(ancestorIds);
+  // Memberships of an ancestor reach this group too, so the role is read from
+  // the group's member list rather than the reader's direct memberships.
+  const groupRole = useGroupRole(isSuperAdmin ? null : groupId);
   const groupName = groups.find((item) => item.id === groupId)?.label ?? "";
   const approvalOn =
     (organization.data?.settings.policy_change_approval ?? "off") !== "off";
@@ -64,11 +76,12 @@ function Section({ groups }: { groups: ScopeGroup[] }) {
   if (groupId === null) return null;
 
   const error = group.error ?? organization.error;
-  const loading = !organization.data || !group.data;
+  const loading =
+    !organization.data || !group.data || ancestors.some((query) => query.isPending);
   const onOrg = scope === "organization";
   const effective = onOrg ? organization.data?.floors : group.data?.effective;
   const rows: CheckPolicyRow[] = (onOrg ? organization.data?.rows : group.data?.rows) ?? [];
-  const mayEdit = onOrg ? isSuperAdmin : isSuperAdmin || roleForTeam(groupId) === "group_admin";
+  const mayEdit = isSuperAdmin || (!onOrg && groupRole === "group_admin");
   const scopeName = onOrg ? t("checks.scope.organization") : groupName;
 
   const sourceText = (policy: EffectiveCheckPolicy, field: CheckPolicyField) => {
@@ -94,7 +107,6 @@ function Section({ groups }: { groups: ScopeGroup[] }) {
       scopeName,
       checkType: policy.check_type,
       own,
-      effective: policy,
       floor,
     });
   };
@@ -235,6 +247,22 @@ function Section({ groups }: { groups: ScopeGroup[] }) {
         <CheckPolicyEditDialog
           key={`${editing.scope}:${editing.scopeId}:${editing.checkType}`}
           target={editing}
+          inherited={inheritedFrom({
+            ancestors:
+              editing.scope === "groups"
+                ? ancestorIds.map((id, i) => ({
+                    groupId: id,
+                    row: ancestors[i]?.data
+                      ? (ancestors[i].data.rows.find(
+                          (row) => row.check_type === editing.checkType,
+                        ) ?? null)
+                      : undefined,
+                  }))
+                : [],
+            effective:
+              group.data?.effective.find((p) => p.check_type === editing.checkType) ??
+              editing.floor,
+          })}
           approvalOn={approvalOn}
           onClose={() => setEditing(null)}
         />
