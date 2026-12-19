@@ -1,0 +1,481 @@
+{
+  "audit": [
+    {
+      "action": "update",
+      "actor_user_id": "<id0>",
+      "diff": {
+        "exposure": "internal",
+        "exposure_lowered": true,
+        "lowered": true,
+        "previous_exposure": "internet"
+      },
+      "group_id": "<id1>",
+      "target_id": "<id2>",
+      "target_table": "services"
+    },
+    {
+      "action": "update",
+      "actor_user_id": "<id0>",
+      "diff": {
+        "environment": "non_production",
+        "environment_lowered": true,
+        "lowered": true,
+        "previous_environment": "production"
+      },
+      "group_id": "<id1>",
+      "target_id": "<id2>",
+      "target_table": "services"
+    },
+    {
+      "action": "update",
+      "actor_user_id": "<id0>",
+      "diff": {
+        "exposure": "internet",
+        "exposure_lowered": false,
+        "lowered": false,
+        "previous_exposure": "internal"
+      },
+      "group_id": "<id1>",
+      "target_id": "<id2>",
+      "target_table": "services"
+    },
+    {
+      "action": "update",
+      "actor_user_id": "<id0>",
+      "diff": {
+        "exposure": "unknown",
+        "exposure_lowered": false,
+        "lowered": false,
+        "previous_exposure": "internet"
+      },
+      "group_id": "<id1>",
+      "target_id": "<id2>",
+      "target_table": "services"
+    },
+    {
+      "action": "update",
+      "actor_user_id": "<id0>",
+      "diff": {
+        "environment": "production",
+        "environment_lowered": false,
+        "lowered": false,
+        "name": "payments-api",
+        "previous_environment": "non_production"
+      },
+      "group_id": "<id1>",
+      "target_id": "<id2>",
+      "target_table": "services"
+    },
+    {
+      "action": "update",
+      "actor_user_id": "<id0>",
+      "diff": {
+        "data_classification": "confidential"
+      },
+      "group_id": "<id1>",
+      "target_id": "<id2>",
+      "target_table": "services"
+    },
+    {
+      "action": "update",
+      "actor_user_id": "<id3>",
+      "diff": {
+        "exposure": "internal",
+        "exposure_lowered": true,
+        "lowered": true,
+        "previous_exposure": "unknown"
+      },
+      "group_id": "<id1>",
+      "target_id": "<id2>",
+      "target_table": "services"
+    },
+    {
+      "action": "update",
+      "actor_user_id": "<id4>",
+      "diff": {
+        "exposure": "internet",
+        "exposure_lowered": false,
+        "lowered": false,
+        "previous_exposure": "internal"
+      },
+      "group_id": "<id1>",
+      "target_id": "<id2>",
+      "target_table": "services"
+    },
+    {
+      "action": "service.moved_in",
+      "actor_user_id": "<id0>",
+      "diff": {
+        "organization_id": "<id5>",
+        "owner_group_id": "<id6>",
+        "previous_organization_id": "<id5>",
+        "previous_owner_group_id": "<id1>"
+      },
+      "group_id": "<id6>",
+      "target_id": "<id2>",
+      "target_table": "services"
+    },
+    {
+      "action": "update",
+      "actor_user_id": "<id0>",
+      "diff": {
+        "environment": "non_production",
+        "environment_lowered": true,
+        "lowered": true,
+        "owner_group_id": "<id6>",
+        "previous_environment": "production"
+      },
+      "group_id": "<id1>",
+      "target_id": "<id2>",
+      "target_table": "services"
+    }
+  ],
+  "steps": [
+    {
+      "body": {
+        "created_at": "<timestamp>",
+        "data_classification": "unknown",
+        "environment": "production",
+        "exposure": "internal",
+        "id": "<id2>",
+        "linked_project_count": 1,
+        "name": "payments",
+        "organization_id": "<id5>",
+        "owner_group_id": "<id1>",
+        "owner_group_name": "<owner_group_name>",
+        "owner_team": null,
+        "updated_at": "<timestamp>"
+      },
+      "content_type": "application/json",
+      "status": 200,
+      "step": "lower_exposure"
+    },
+    {
+      "body": {
+        "created_at": "<timestamp>",
+        "data_classification": "unknown",
+        "environment": "non_production",
+        "exposure": "internal",
+        "id": "<id2>",
+        "linked_project_count": 1,
+        "name": "payments",
+        "organization_id": "<id5>",
+        "owner_group_id": "<id1>",
+        "owner_group_name": "<owner_group_name>",
+        "owner_team": null,
+        "updated_at": "<timestamp>"
+      },
+      "content_type": "application/json",
+      "status": 200,
+      "step": "lower_environment"
+    },
+    {
+      "body": {
+        "created_at": "<timestamp>",
+        "data_classification": "unknown",
+        "environment": "non_production",
+        "exposure": "internet",
+        "id": "<id2>",
+        "linked_project_count": 1,
+        "name": "payments",
+        "organization_id": "<id5>",
+        "owner_group_id": "<id1>",
+        "owner_group_name": "<owner_group_name>",
+        "owner_team": null,
+        "updated_at": "<timestamp>"
+      },
+      "content_type": "application/json",
+      "status": 200,
+      "step": "raise_exposure"
+    },
+    {
+      "body": {
+        "created_at": "<timestamp>",
+        "data_classification": "unknown",
+        "environment": "non_production",
+        "exposure": "unknown",
+        "id": "<id2>",
+        "linked_project_count": 1,
+        "name": "payments",
+        "organization_id": "<id5>",
+        "owner_group_id": "<id1>",
+        "owner_group_name": "<owner_group_name>",
+        "owner_team": null,
+        "updated_at": "<timestamp>"
+      },
+      "content_type": "application/json",
+      "status": 200,
+      "step": "exposure_unknown"
+    },
+    {
+      "body": {
+        "created_at": "<timestamp>",
+        "data_classification": "unknown",
+        "environment": "non_production",
+        "exposure": "unknown",
+        "id": "<id2>",
+        "linked_project_count": 1,
+        "name": "payments",
+        "organization_id": "<id5>",
+        "owner_group_id": "<id1>",
+        "owner_group_name": "<owner_group_name>",
+        "owner_team": null,
+        "updated_at": "<timestamp>"
+      },
+      "content_type": "application/json",
+      "status": 200,
+      "step": "same_value"
+    },
+    {
+      "body": {
+        "created_at": "<timestamp>",
+        "data_classification": "unknown",
+        "environment": "production",
+        "exposure": "unknown",
+        "id": "<id2>",
+        "linked_project_count": 1,
+        "name": "payments-api",
+        "organization_id": "<id5>",
+        "owner_group_id": "<id1>",
+        "owner_group_name": "<owner_group_name>",
+        "owner_team": null,
+        "updated_at": "<timestamp>"
+      },
+      "content_type": "application/json",
+      "status": 200,
+      "step": "name_and_environment"
+    },
+    {
+      "body": {
+        "created_at": "<timestamp>",
+        "data_classification": "confidential",
+        "environment": "production",
+        "exposure": "unknown",
+        "id": "<id2>",
+        "linked_project_count": 1,
+        "name": "payments-api",
+        "organization_id": "<id5>",
+        "owner_group_id": "<id1>",
+        "owner_group_name": "<owner_group_name>",
+        "owner_team": null,
+        "updated_at": "<timestamp>"
+      },
+      "content_type": "application/json",
+      "status": 200,
+      "step": "data_classification"
+    },
+    {
+      "body": {
+        "detail": "changing a service needs Team Admin of its owner group",
+        "instance": "/v1/services/<id2>",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "about:blank"
+      },
+      "content_type": "application/problem+json",
+      "status": 403,
+      "step": "viewer"
+    },
+    {
+      "body": {
+        "detail": "service <id2> not found",
+        "instance": "/v1/services/<id2>",
+        "status": 404,
+        "title": "Service Not Found",
+        "type": "about:blank"
+      },
+      "content_type": "application/problem+json",
+      "status": 404,
+      "step": "outsider"
+    },
+    {
+      "body": {
+        "detail": "changing a service needs Team Admin of its owner group",
+        "instance": "/v1/services/<id2>",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "about:blank"
+      },
+      "content_type": "application/problem+json",
+      "status": 403,
+      "step": "parent_admin_child_viewer"
+    },
+    {
+      "body": {
+        "created_at": "<timestamp>",
+        "data_classification": "confidential",
+        "environment": "production",
+        "exposure": "internal",
+        "id": "<id2>",
+        "linked_project_count": 1,
+        "name": "payments-api",
+        "organization_id": "<id5>",
+        "owner_group_id": "<id1>",
+        "owner_group_name": "<owner_group_name>",
+        "owner_team": null,
+        "updated_at": "<timestamp>"
+      },
+      "content_type": "application/json",
+      "status": 200,
+      "step": "second_admin"
+    },
+    {
+      "body": {
+        "created_at": "<timestamp>",
+        "data_classification": "confidential",
+        "environment": "production",
+        "exposure": "internet",
+        "id": "<id2>",
+        "linked_project_count": 1,
+        "name": "payments-api",
+        "organization_id": "<id5>",
+        "owner_group_id": "<id1>",
+        "owner_group_name": "<owner_group_name>",
+        "owner_team": null,
+        "updated_at": "<timestamp>"
+      },
+      "content_type": "application/json",
+      "status": 200,
+      "step": "super_admin"
+    },
+    {
+      "body": {
+        "created_at": "<timestamp>",
+        "data_classification": "confidential",
+        "environment": "non_production",
+        "exposure": "internet",
+        "id": "<id2>",
+        "linked_project_count": 1,
+        "name": "payments-api",
+        "organization_id": "<id5>",
+        "owner_group_id": "<id6>",
+        "owner_group_name": "<owner_group_name>",
+        "owner_team": null,
+        "updated_at": "<timestamp>"
+      },
+      "content_type": "application/json",
+      "status": 200,
+      "step": "move_and_lower"
+    },
+    {
+      "body": {
+        "items": [
+          {
+            "action": "update",
+            "actor_user_id": "<id0>",
+            "at": "<timestamp>",
+            "environment": "non_production",
+            "environment_lowered": true,
+            "exposure": null,
+            "exposure_lowered": false,
+            "lowered": true,
+            "previous_environment": "production",
+            "previous_exposure": null
+          },
+          {
+            "action": "update",
+            "actor_user_id": "<id4>",
+            "at": "<timestamp>",
+            "environment": null,
+            "environment_lowered": false,
+            "exposure": "internet",
+            "exposure_lowered": false,
+            "lowered": false,
+            "previous_environment": null,
+            "previous_exposure": "internal"
+          },
+          {
+            "action": "update",
+            "actor_user_id": "<id3>",
+            "at": "<timestamp>",
+            "environment": null,
+            "environment_lowered": false,
+            "exposure": "internal",
+            "exposure_lowered": true,
+            "lowered": true,
+            "previous_environment": null,
+            "previous_exposure": "unknown"
+          },
+          {
+            "action": "update",
+            "actor_user_id": "<id0>",
+            "at": "<timestamp>",
+            "environment": "production",
+            "environment_lowered": false,
+            "exposure": null,
+            "exposure_lowered": false,
+            "lowered": false,
+            "previous_environment": "non_production",
+            "previous_exposure": null
+          },
+          {
+            "action": "update",
+            "actor_user_id": "<id0>",
+            "at": "<timestamp>",
+            "environment": null,
+            "environment_lowered": false,
+            "exposure": "unknown",
+            "exposure_lowered": false,
+            "lowered": false,
+            "previous_environment": null,
+            "previous_exposure": "internet"
+          },
+          {
+            "action": "update",
+            "actor_user_id": "<id0>",
+            "at": "<timestamp>",
+            "environment": null,
+            "environment_lowered": false,
+            "exposure": "internet",
+            "exposure_lowered": false,
+            "lowered": false,
+            "previous_environment": null,
+            "previous_exposure": "internal"
+          },
+          {
+            "action": "update",
+            "actor_user_id": "<id0>",
+            "at": "<timestamp>",
+            "environment": "non_production",
+            "environment_lowered": true,
+            "exposure": null,
+            "exposure_lowered": false,
+            "lowered": true,
+            "previous_environment": "production",
+            "previous_exposure": null
+          },
+          {
+            "action": "update",
+            "actor_user_id": "<id0>",
+            "at": "<timestamp>",
+            "environment": null,
+            "environment_lowered": false,
+            "exposure": "internal",
+            "exposure_lowered": true,
+            "lowered": true,
+            "previous_environment": null,
+            "previous_exposure": "internet"
+          },
+          {
+            "action": "create",
+            "actor_user_id": "<id0>",
+            "at": "<timestamp>",
+            "environment": "production",
+            "environment_lowered": false,
+            "exposure": "internet",
+            "exposure_lowered": false,
+            "lowered": false,
+            "previous_environment": null,
+            "previous_exposure": null
+          }
+        ],
+        "page": 1,
+        "page_size": 50,
+        "total": 9
+      },
+      "content_type": "application/json",
+      "status": 200,
+      "step": "history"
+    }
+  ]
+}
