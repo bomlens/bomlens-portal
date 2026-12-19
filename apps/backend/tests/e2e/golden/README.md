@@ -98,16 +98,20 @@ A baseline update (`update_baselines=true`) writes a shard's baselines only
 when every case produced a capture of a succeeded, not degraded scan; any
 other case fails the shard and nothing is uploaded.
 
-On a dispatch for a branch with an open PR, `golden-comment.yml` posts the
-table as one comment on that PR and edits it on later runs. It runs on
-`workflow_run` from the default branch, with the default branch's
-`golden_comment.py`: the scanned branch's run is read as data (its jobs from
-the API, its records, the scanned commit's golden folder) and every value is
-validated and escaped. It posts only for a gate run of a branch of this
-repository, when that branch's single open PR still has the scanned commit as
-its head, and never over a newer run or attempt. It cannot run before it is on
-the default branch; try it on downloaded artifacts with
-`golden_comment.py --dry-run`.
+For the engine-bump branch (`engine/bomlens-next`), `golden-comment.yml`
+posts the table as one comment on its PR and edits it on later runs. A run
+executes its branch's code, which writes the records, so no other branch
+gets a comment: a branch could report whatever it likes. The comment is
+posted only when the scanned commit is still the branch tip and passes the
+engine-bump publish job's ownership check (the default branch's
+`scripts/bomlens/check-bump.py`: one commit by the workflow, changing only
+engine pins and BomLens fixtures, on default-branch history). The workflow
+runs on `workflow_run` from the default branch, with the default branch's
+`golden_comment.py` and the default branch's expected cases and baselines;
+records are validated and escaped, and the comment says it is not a merge
+gate. It never posts over a newer run or attempt. It cannot run before it is
+on the default branch; try the rendering on downloaded artifacts with
+`golden_comment.py --dry-run --no-source-check`.
 
 ## Shadow run (in-process vs BomLens engine)
 Dispatch `golden-nightly` with `shadow=true` (`gh workflow run golden-nightly.yml

@@ -5,17 +5,22 @@ name: golden-comment
 #
 # workflow_run runs this file and its code from the default branch only, so
 # the job that holds a pull-requests write token never runs a definition or
-# code from the scanned branch. What the branch's run produced is read as
-# data: its jobs from the API, its outcome records (golden-results-*), and
-# the golden folder of the scanned commit (which cases are expected). The
-# default branch's golden_comment.py validates the records and renders the
-# Markdown, escaping every value. A same-repo writer can still make their
-# own run report what they like; the comment is a summary, not a check.
+# code from the scanned branch. But the run it reports executed the branch's
+# code, which writes the records: escaping them cannot make them true. So it
+# posts only for the engine-bump branch (engine/bomlens-next), and only when
+# the scanned commit is still that branch's tip and passes the ownership
+# check the engine-bump publish job uses (the default branch's
+# scripts/bomlens/check-bump.py: one commit by the workflow, changing only
+# engine pins and BomLens fixtures, whose parent is on default-branch
+# history). Such a run is the default branch's code with a new engine. The
+# expected cases and baselines come from the default branch's golden folder,
+# the jobs from the API, and the records are validated and escaped. The
+# comment says it is not a merge gate. Until check-bump.py is on the default
+# branch, nothing is posted.
 #
-# It posts only for a gate run dispatched from a branch of this repository,
-# when exactly one open PR has that branch as its head and that PR's head is
-# the scanned commit; an older result than the one posted (by run id, then
-# attempt) is dropped.
+# It posts only for a gate run whose branch has exactly one open PR with the
+# scanned commit as its head; an older result than the one posted (by run
+# id, then attempt) is dropped.
 #
 # A workflow_run workflow cannot be tried before it is on the default branch.
 # golden_comment.py has unit tests (tests/unit/test_golden_outcomes.py) and a
@@ -35,7 +40,7 @@ jobs:
       ${{ github.event.workflow_run.event == 'workflow_dispatch'
       && github.event.workflow_run.path == '.github/workflows/golden-nightly.yml'
       && github.event.workflow_run.head_repository.full_name == github.repository
-      && github.event.workflow_run.head_branch != '' }}
+      && github.event.workflow_run.head_branch == 'engine/bomlens-next' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -43,7 +48,7 @@ jobs:
       contents: read
       pull-requests: write
     concurrency:
-      group: golden-comment-${{ github.event.workflow_run.head_branch }}
+      group: golden-comment-engine-bump
       cancel-in-progress: false
     env:
       RUN_ID: ${{ github.event.workflow_run.id }}
@@ -54,20 +59,34 @@ jobs:
       RUN_URL: ${{ github.event.workflow_run.html_url }}
       REPO: ${{ github.repository }}
     steps:
-      # The code: the default branch's.
+      # The code, the expected cases and the baselines: the default branch's.
       - uses: actions/checkout@v4
         with:
           path: trusted
           persist-credentials: false
-          sparse-checkout: apps/backend/tests/e2e/golden
+          sparse-checkout: |
+            apps/backend/tests/e2e/golden
+            scripts/bomlens
 
-      # The data: the scanned commit's golden folder, read, never run.
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.workflow_run.head_sha }}
-          path: scanned
-          persist-credentials: false
-          sparse-checkout: apps/backend/tests/e2e/golden
+      # The scanned commit and its parent, for the ownership check (read as
+      # git objects, never checked out), and where its parent sits.
+      - name: The scanned commit
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          tip="$(git -C trusted ls-remote origin "refs/heads/$BRANCH" | cut -f1)"
+          history=""
+          if [ "$tip" = "$HEAD_SHA" ] && git -C trusted fetch -q --depth=2 origin "$HEAD_SHA"; then
+            parent="$(git -C trusted rev-parse --verify -q "$HEAD_SHA^" || true)"
+            if [ -n "$parent" ]; then
+              history="$(gh api "repos/$REPO/compare/$parent...$(git -C trusted rev-parse HEAD)" \
+                --jq .status || true)"
+            fi
+          fi
+          echo "tip=$tip" >> "$GITHUB_OUTPUT"
+          echo "history=$history" >> "$GITHUB_OUTPUT"
 
       - name: The run's jobs
         env:
@@ -90,10 +109,14 @@ jobs:
 
       - name: Build the comment
         id: build
+        env:
+          LIVE_TIP: ${{ steps.source.outputs.tip }}
+          HISTORY: ${{ steps.source.outputs.history }}
         run: |
           set +e -uo pipefail
           python3 trusted/apps/backend/tests/e2e/golden/golden_comment.py \
-            --title "$TITLE" --root scanned/apps/backend/tests/e2e/golden \
+            --title "$TITLE" --root trusted/apps/backend/tests/e2e/golden \
+            --repo trusted --branch "$BRANCH" --live-tip "$LIVE_TIP" --history "$HISTORY" \
             --results "$RUNNER_TEMP/golden-results" --jobs-json "$RUNNER_TEMP/jobs.json" \
             --run-id "$RUN_ID" --attempt "$ATTEMPT" --head-sha "$HEAD_SHA" \
             --run-url "$RUN_URL" --out "$RUNNER_TEMP/golden-comment.md"

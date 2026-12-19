@@ -443,6 +443,7 @@ class TestCommentWorkflow:
             "github.event.workflow_run.event == 'workflow_dispatch'",
             "github.event.workflow_run.path == '.github/workflows/golden-nightly.yml'",
             "github.event.workflow_run.head_repository.full_name == github.repository",
+            "github.event.workflow_run.head_branch == 'engine/bomlens-next'",
         ):
             assert fragment in job["if"]
         assert job["permissions"] == {"actions": "read", "contents": "read",
@@ -452,13 +453,18 @@ class TestCommentWorkflow:
     def test_it_runs_only_default_branch_code_and_reads_the_branch_as_data(self) -> None:
         steps = _comment_job()["steps"]
         checkouts = [s for s in steps if s.get("uses", "").startswith("actions/checkout")]
-        trusted, scanned = checkouts
+        # One checkout, of the default branch: code, expected cases, baselines
+        # and the ownership check all come from it.
+        (trusted,) = checkouts
         assert "ref" not in trusted["with"] and trusted["with"]["path"] == "trusted"
-        assert scanned["with"]["ref"] == "${{ github.event.workflow_run.head_sha }}"
-        assert all(c["with"]["persist-credentials"] is False for c in checkouts)
+        assert trusted["with"]["persist-credentials"] is False
+        assert trusted["with"]["sparse-checkout"].split() == [
+            "apps/backend/tests/e2e/golden", "scripts/bomlens"]
         runs = "\n".join(s.get("run", "") for s in steps)
         assert "python3 trusted/apps/backend/tests/e2e/golden/golden_comment.py" in runs
-        assert "scanned/" not in runs.replace("--root scanned/", "")
+        assert "--root trusted/apps/backend/tests/e2e/golden" in runs
+        assert ('--repo trusted --branch "$BRANCH" --live-tip "$LIVE_TIP" '
+                '--history "$HISTORY"') in runs
         assert "${{" not in runs
         download = next(s for s in steps if "download-artifact" in s.get("uses", ""))
         assert download["with"]["run-id"] == "${{ github.event.workflow_run.id }}"
@@ -475,6 +481,15 @@ class TestCommentWorkflow:
                      if s.get("name") == "Build the comment")
         assert "3) echo \"post=false\"" in build
 
+    def test_it_gives_the_ownership_check_the_live_tip_and_its_parents_place(self) -> None:
+        steps = _comment_job()["steps"]
+        names = [s.get("name") for s in steps]
+        assert names.index("The scanned commit") < names.index("Build the comment")
+        source = steps[names.index("The scanned commit")]["run"]
+        assert 'ls-remote origin "refs/heads/$BRANCH"' in source
+        assert 'if [ "$tip" = "$HEAD_SHA" ] && git -C trusted fetch -q --depth=2' in source
+        assert "compare/$parent...$(git -C trusted rev-parse HEAD)" in source
+
 
 class TestComment:
     URL = "https://github.com/o/r/actions/runs/4242"
@@ -486,6 +501,12 @@ class TestComment:
                       "jobs": [{"name": "golden (node)", "conclusion": "success"}]}
         args.update(over)
         return args
+
+    def test_the_header_says_it_is_a_branch_run_and_not_a_gate(self, tmp_path: Path) -> None:
+        body = gc.comment(**self._args(tmp_path))
+        assert body is not None
+        assert body.splitlines()[2] == gc.HEADER
+        assert "not a merge gate" in gc.HEADER and "`engine/bomlens-next`" in gc.HEADER
 
     def test_a_clean_run_and_its_identity_line(self, tmp_path: Path) -> None:
         for name in gs.expected_cases("inprocess"):
@@ -539,7 +560,141 @@ class TestComment:
         argv = ["--title", "golden-nightly gate engine=inprocess", "--root", str(GOLDEN),
                 "--results", str(tmp_path / "none"), "--jobs-json", str(jobs),
                 "--run-id", RUN_ID, "--attempt", "1", "--head-sha", SHA,
-                "--run-url", self.URL, "--dry-run"]
+                "--run-url", self.URL, "--dry-run", "--no-source-check"]
         assert gc.main(argv) == 0
         assert capsys.readouterr().out.startswith(gc.MARKER)
         assert gc.main([*argv[:1], "golden-nightly update engine=bomlens", *argv[2:]]) == 3
+
+
+TIP = "c" * 40
+
+
+class TestSource:
+    """Only the engine-bump branch's current, bot-made tip gets a comment."""
+
+    def _ok(self, **over: object) -> list[str]:
+        args: dict = {
+            "branch": "engine/bomlens-next",
+            "head_sha": TIP,
+            "live_tip": TIP,
+            "history": "ahead",
+            "owner": [],
+        }
+        args.update(over)
+        problems: list[str] = gc.source_problems(**args)
+        return problems
+
+    def test_the_bump_tip_passes(self) -> None:
+        assert self._ok() == [] and self._ok(history="identical") == []
+
+    @pytest.mark.parametrize(
+        "branch", ["main", "engine/golden-compare-hardening", "engine/bomlens-next-x", ""]
+    )
+    def test_any_other_branch_is_refused(self, branch: str) -> None:
+        assert self._ok(branch=branch) == [f"{branch!r} is not engine/bomlens-next"]
+
+    def test_a_moved_or_missing_tip_is_refused(self) -> None:
+        assert "not the scanned commit" in self._ok(live_tip="d" * 40)[0]
+        assert "nothing" in self._ok(live_tip="")[0]
+
+    @pytest.mark.parametrize("history", ["behind", "diverged", ""])
+    def test_a_parent_off_default_history_is_refused(self, history: str) -> None:
+        assert "default-branch history" in self._ok(history=history)[0]
+
+    def test_ownership_problems_refuse(self) -> None:
+        assert self._ok(owner=["x was written by someone"]) == ["x was written by someone"]
+
+    def _repo(self, tmp_path: Path, body: str) -> Path:
+        check = tmp_path / "scripts" / "bomlens" / "check-bump.py"
+        check.parent.mkdir(parents=True)
+        check.write_text(body)
+        return tmp_path
+
+    def test_the_default_branchs_check_runs_in_its_checkout(self, tmp_path: Path) -> None:
+        repo = self._repo(
+            tmp_path,
+            "import os\n"
+            "def check_owner(tip):\n"
+            f"    ok = os.getcwd() == os.path.realpath({str(tmp_path)!r}) and tip == {TIP!r}\n"
+            "    return [] if ok else ['wrong']\n",
+        )
+        here = Path.cwd()
+        assert gc.owner_problems(repo, TIP) == []
+        assert Path.cwd() == here
+        assert gc.owner_problems(repo, "e" * 40) == ["wrong"]
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            "def check_owner(tip):\n    raise RuntimeError('git failed')\n",
+            "def check_owner(tip):\n    return None\n",
+            "def check_owner(tip):\n    return [1]\n",
+            "raise SystemExit(0)\n",
+            "x = 1\n",
+        ],
+    )
+    def test_a_failing_check_refuses(self, tmp_path: Path, body: str) -> None:
+        problems = gc.owner_problems(self._repo(tmp_path, body), TIP)
+        assert problems and problems != []
+
+    def test_no_check_on_the_default_branch_refuses(self, tmp_path: Path) -> None:
+        assert gc.owner_problems(tmp_path, TIP) == [
+            "the default branch has no scripts/bomlens/check-bump.py"
+        ]
+
+    def _argv(self, tmp_path: Path, *extra: str) -> list[str]:
+        jobs = tmp_path / "jobs.json"
+        jobs.write_text("[]")
+        return [
+            "--title",
+            "golden-nightly gate engine=inprocess",
+            "--root",
+            str(GOLDEN),
+            "--results",
+            str(tmp_path / "none"),
+            "--jobs-json",
+            str(jobs),
+            "--run-id",
+            RUN_ID,
+            "--attempt",
+            "1",
+            "--head-sha",
+            TIP,
+            "--run-url",
+            TestComment.URL,
+            "--out",
+            str(tmp_path / "out.md"),
+            *extra,
+        ]
+
+    def test_main_posts_nothing_for_a_refused_source(self, tmp_path: Path) -> None:
+        repo = self._repo(tmp_path, "def check_owner(tip):\n    return ['a person']\n")
+        for extra in (
+            ["--branch", "main", "--live-tip", TIP, "--history", "ahead"],
+            ["--branch", "engine/bomlens-next", "--live-tip", TIP, "--history", "ahead"],
+            ["--branch", "engine/bomlens-next", "--live-tip", "", "--history", "ahead"],
+        ):
+            assert gc.main(self._argv(tmp_path, "--repo", str(repo), *extra)) == 3
+            assert not (tmp_path / "out.md").exists()
+
+    def test_main_posts_for_the_bump_tip(self, tmp_path: Path) -> None:
+        repo = self._repo(tmp_path, "def check_owner(tip):\n    return []\n")
+        argv = self._argv(
+            tmp_path,
+            "--repo",
+            str(repo),
+            "--branch",
+            "engine/bomlens-next",
+            "--live-tip",
+            TIP,
+            "--history",
+            "ahead",
+        )
+        assert gc.main(argv) == 0
+        assert (tmp_path / "out.md").read_text().startswith(gc.MARKER)
+
+    def test_the_source_check_is_skipped_only_in_a_dry_run(self, tmp_path: Path) -> None:
+        with pytest.raises(SystemExit):
+            gc.main(self._argv(tmp_path, "--no-source-check"))
+        with pytest.raises(SystemExit):
+            gc.main(self._argv(tmp_path))
