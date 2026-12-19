@@ -3950,3 +3950,91 @@ async def test_gate_policy_reach_is_answered_before_the_precondition(
                 precondition=WritePrecondition(if_match=(if_match,)),
             )
         assert type(raised.value) is error, (person, type(raised.value))
+
+
+# ---------------------------------------------------------------------------
+# service link suggestions x reported service (unit 3-09)
+# ---------------------------------------------------------------------------
+
+_SUGGESTION_STATES = ("reported", "not_reported")
+
+
+def _expected_suggestion_error(role: str) -> str | None:
+    """Visibility, then grade, and only then the reports: a 404 or 403 is the
+    same whether a project of the tree reported the service or not."""
+    if role in ("stranger", "outsider"):
+        return "ServiceNotFound"
+    if role in ("viewer", "developer"):
+        return "ServiceForbidden"
+    return None
+
+
+@pytest.mark.parametrize("state", _SUGGESTION_STATES)
+@pytest.mark.parametrize("role", _LINK_ROLES)
+async def test_service_link_suggestions_answer_visibility_then_grade(
+    db_session: AsyncSession, state: str, role: str
+) -> None:
+    from models import SecurityCheckRun
+    from services import service_catalog as catalog
+    from services import service_link_suggestions as suggestions
+
+    org = await make_organization(db_session)
+    owner = await make_team(db_session, organization=org)
+    child = await make_team(db_session, organization=org, parent=owner)
+    sibling = await make_team(db_session, organization=org)
+    other_org = await make_organization(db_session)
+    other_group = await make_team(db_session, organization=other_org)
+    project = await make_project(db_session, team=child)
+    memberships = {
+        "stranger": [(other_group, "group_admin")],
+        "outsider": [(sibling, "group_admin")],
+        "viewer": [(owner, "viewer")],
+        "developer": [(owner, "developer")],
+        "admin": [(owner, "group_admin")],
+        "admin_both": [(owner, "group_admin"), (sibling, "viewer"), (other_group, "viewer")],
+    }[role]
+    user = await make_user(db_session)
+    for group, grade in memberships:
+        await make_membership(db_session, user=user, team=group, role=grade)
+    actor = await principal_loaded_from_db(db_session, user=user)
+    root = CurrentUser(
+        id=uuid.uuid4(), email="r@example.com", role="super_admin", is_superuser=True
+    )
+    name = f"svc-{uuid.uuid4().hex[:8]}"
+    view = await catalog.create_service(
+        db_session,
+        root,
+        owner_group_id=owner.id,
+        name=name,
+        owner_team=None,
+        exposure="unknown",
+        environment="unknown",
+        data_classification="unknown",
+    )
+    service_id, project_id = view.service.id, project.id
+    db_session.add(
+        SecurityCheckRun(
+            project_id=project_id,
+            check_type="sast",
+            source="sarif_upload",
+            processing_status="queued",
+            document_sha256="0" * 64,
+            document_bytes=2,
+            reported_service=name if state == "reported" else "another",
+            reported_environment="production",
+        )
+    )
+    await db_session.commit()
+
+    expected = _expected_suggestion_error(role)
+    if expected is None:
+        rows, total = await suggestions.link_suggestions(
+            db_session, actor, service_id, limit=50, offset=0
+        )
+        assert [r.project_id for r in rows] == ([project_id] if state == "reported" else [])
+        assert total == len(rows)
+        return
+    with pytest.raises(catalog.ServiceCatalogError) as caught:
+        await suggestions.link_suggestions(db_session, actor, service_id, limit=50, offset=0)
+    assert type(caught.value).__name__ == expected, caught.value
+    assert name not in str(caught.value)

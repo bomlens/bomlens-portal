@@ -60,6 +60,7 @@ from core.config import (
     commit_pinned_scans_enabled,
     priority_storage_enabled,
     risk_v2_enabled,
+    security_check_reported_service_enabled,
     services_enabled,
 )
 from core.errors import PROBLEM_CONTENT_TYPE
@@ -275,10 +276,32 @@ SWITCHED_QUERY_VALUES: tuple[tuple[str, str, str, str, str, Any], ...] = (
 )
 
 
+#: Request body properties that exist only while a switch is on: ``(path,
+#: method, media type, property, switch)``. With the switch off the route
+#: treats the name as an unknown field (listed in ``ignored_fields``), so the
+#: document leaves it out.
+SWITCHED_REQUEST_FIELDS: tuple[tuple[str, str, str, str, Any], ...] = tuple(
+    (
+        "/v1/projects/{project_id}/security-checks/sarif",
+        "post",
+        "multipart/form-data",
+        name,
+        security_check_reported_service_enabled,
+    )
+    for name in ("service", "environment")
+)
+
+
 def _hide_switched_off_parameters(schema: dict[str, Any]) -> None:
     """Drop each :data:`SWITCHED_PARAMETERS` parameter and each
     :data:`SWITCHED_QUERY_VALUES` value whose switch is off."""
     paths = schema.get("paths", {})
+    for path, method, media, name, enabled in SWITCHED_REQUEST_FIELDS:
+        operation = paths.get(path, {}).get(method)
+        if enabled() or operation is None:
+            continue
+        body = operation.get("requestBody", {}).get("content", {}).get(media, {})
+        body.get("schema", {}).get("properties", {}).pop(name, None)
     for path, method, name, enabled in SWITCHED_PARAMETERS:
         operation = paths.get(path, {}).get(method)
         if enabled() or operation is None:
@@ -332,7 +355,9 @@ def install_openapi(app: FastAPI) -> None:
         # ``CHECK_POLICIES_WRITE_ENABLED``, see ``api.v1.check_policies``;
         # ``PRIORITY_STORAGE_ENABLED``, see :data:`SWITCHED_PARAMETERS`;
         # ``RISK_V2_ENABLED``, see :data:`SWITCHED_FIELDS`;
-        # ``COMMIT_PINNED_SCANS_ENABLED``, see :data:`SWITCHED_FIELDS`), so a
+        # ``COMMIT_PINNED_SCANS_ENABLED``, see :data:`SWITCHED_FIELDS`;
+        # ``SECURITY_CHECK_REPORTED_SERVICE_ENABLED``, see
+        # :data:`SWITCHED_REQUEST_FIELDS` and ``api.v1.services``), so a
         # document built under one value is not served under the other.
         key = (
             services_enabled(),
@@ -341,6 +366,7 @@ def install_openapi(app: FastAPI) -> None:
             priority_storage_enabled(),
             risk_v2_enabled(),
             commit_pinned_scans_enabled(),
+            security_check_reported_service_enabled(),
         )
         if app.openapi_schema and getattr(app.state, "openapi_schema_key", None) == key:
             return app.openapi_schema

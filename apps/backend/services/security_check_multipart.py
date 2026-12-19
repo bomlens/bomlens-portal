@@ -49,9 +49,10 @@ from services.security_check_errors import (
 )
 from services.security_check_fields import (
     FILE_PART_NAME,
-    KNOWN_FIELDS,
+    REPORTED_FIELDS,
     UploadFields,
     has_control_characters,
+    known_fields,
     validate_upload_fields,
 )
 
@@ -276,6 +277,8 @@ class SarifUploadParser:
 
     def __init__(self, boundary: bytes, *, max_document_bytes: int) -> None:
         self._max_document_bytes = max_document_bytes
+        # Read once, so one upload never sees the switch change mid-body.
+        self._known = known_fields()
         self._seen_names: set[str] = set()
         self._values: dict[str, str] = {}
         self._ignored: list[str] = []
@@ -374,7 +377,7 @@ class SarifUploadParser:
         if self._field_parts > MAX_FIELD_PARTS:
             raise UploadTooManyParts(f"at most {MAX_FIELD_PARTS} field parts are allowed")
         if name in self._seen_names:
-            raise UploadDuplicateField(field=name if name in KNOWN_FIELDS else None)
+            raise UploadDuplicateField(field=name if name in self._known else None)
         self._seen_names.add(name)
         self._part_name = name
 
@@ -408,6 +411,7 @@ class SarifUploadParser:
             raise UploadMultipartOrder("check_type must be sent before the sarif file part")
         # Every field is judged before the first byte of the file.
         self._fields = validate_upload_fields(self._values)
+        self._ignored.extend(self._fields.unused_fields)
         self._sink = DocumentSink(self._max_document_bytes)
         self._in_file = True
 
@@ -424,12 +428,17 @@ class SarifUploadParser:
         if self._in_file or self._part_name is None:
             return
         name = self._part_name
-        if name not in KNOWN_FIELDS:
+        if name not in self._known:
             self._ignored.append(name)
             return
         try:
             self._values[name] = bytes(self._field_buffer).decode("utf-8")
         except UnicodeDecodeError as exc:
+            if name in REPORTED_FIELDS:
+                # A reported value decides nothing (D3-8): an undecodable one
+                # is left out like any other value outside its rules.
+                self._ignored.append(name)
+                return
             raise UploadInvalidField(f"{name} is not valid UTF-8", field=name) from exc
 
     def _on_end(self) -> None:

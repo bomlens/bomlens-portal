@@ -228,6 +228,10 @@ def test_run_columns_are_the_ones_the_normalizer_owns() -> None:
         "scan_starter",
         "scan_requester_id",
         "reported_outcome",
+        # 3-09 (0128): the CI-reported service and environment, set by
+        # the upload route from request fields, never by the normalizer.
+        "reported_service",
+        "reported_environment",
         "executed_at",
         "received_at",
         "baseline_designation_id",

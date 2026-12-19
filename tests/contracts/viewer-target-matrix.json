@@ -308,6 +308,7 @@
     ["GET", "/v1/services/{service_id}"],
     ["PATCH", "/v1/services/{service_id}"],
     ["GET", "/v1/services/{service_id}/history"],
+    ["GET", "/v1/services/{service_id}/link-suggestions"],
     ["POST", "/v1/services/{service_id}/projects"],
     ["DELETE", "/v1/services/{service_id}/projects/{project_id}"]
   ],

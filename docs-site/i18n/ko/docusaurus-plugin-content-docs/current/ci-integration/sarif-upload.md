@@ -39,6 +39,8 @@ GitLab CI, Jenkins 템플릿으로 그 단계를 설정하는 방법을 설명�
 | `TRUSTEDOSS_API_KEY` | 읽기·쓰기 [API 키](../admin-guide/api-keys.md). PR·MR 잡이 사용합니다 |
 | `TRUSTEDOSS_BASELINE_API_KEY` | 업로드가 근거로 인정되는 키. PR·MR 잡이 읽을 수 없는 곳에 둡니다 |
 | `TRUSTEDOSS_SCAN_TARGET` | 저장소 전체를 검사하면 비워 둡니다. [나눠서 검사하기](#scan-target) 참고 |
+| `TRUSTEDOSS_SERVICE` | 선택. 이 파이프라인이 배포하는 서비스입니다. 값이 있을 때만 보냅니다. 서비스 연결을 제안하는 데만 쓰는 [보고된 값](../reference/sarif-upload-api.md#reported-service)입니다 |
+| `TRUSTEDOSS_ENVIRONMENT` | 선택. `production` 또는 `non_production`. 값이 있을 때만 보냅니다. 우선순위나 서비스의 환경을 바꾸지 않습니다 |
 
 키 발급자(서비스 계정 키는 서비스 계정)는 프로젝트 팀에서 Developer 이상의 역할이
 있어야 합니다.
