@@ -34,6 +34,7 @@ from models.change_request import ChangeRequest
 from models.service import Service, ServiceProject
 from tests._db_required import migrate_to_head
 from tests._existing_policy_writes import bearer, factory_of
+from tests._helpers import make_project
 from tests._service_attribute_writes import (
     ServiceWorld,
     decide,
@@ -921,6 +922,66 @@ async def test_a_request_without_its_previous_values_is_not_applied(client: Asyn
         row = await session.get(ChangeRequest, uuid.UUID(request_id))
         assert row is not None
         row.payload = {**row.payload, "previous": {}}
+        await session.commit()
+    response = await decide(client, x.w.child_admin2, request_id)
+    _problem(response, 409, "apply_unavailable")
+    assert (await stored(client, x.service_id)).exposure == "internet"
+
+
+async def test_a_project_linked_after_the_request_opened_is_not_applied(
+    client: AsyncClient,
+) -> None:
+    """The decider approved the change for the projects linked when the
+    request opened. A project linked directly since (it raises its tier, so
+    no request) would widen what the approval reaches: refused."""
+    x = await seed_service_world(client)
+    request_id = await _requested(client, x, exposure="internal")
+    [request] = await _requests_of(client, x.service_id)
+    assert request.payload["linked_projects"]["count"] == 1
+    assert len(request.payload["linked_projects"]["sha256"]) == 64
+    assert str(x.w.p_grand.id) not in str(request.payload)
+    async with factory_of(client)() as session:
+        project = await make_project(session, team=x.w.empty)
+    linked = await client.post(
+        f"/v1/services/{x.service_id}/projects",
+        json={"project_id": str(project.id)},
+        headers=bearer(x.w.child_admin),
+    )
+    assert linked.status_code == 201, linked.text
+    response = await decide(client, x.w.child_admin2, request_id)
+    _problem(response, 409, "apply_unavailable")
+    assert "linked projects changed" in response.json()["detail"]
+    assert (await stored(client, x.service_id)).exposure == "internet"
+    [request] = await _requests_of(client, x.service_id)
+    assert request.state == "pending"
+
+
+async def test_a_project_replaced_after_the_request_opened_is_not_applied(
+    client: AsyncClient,
+) -> None:
+    """Same count, other projects: the hash tells them apart."""
+    x = await seed_service_world(client)
+    request_id = await _requested(client, x, exposure="internal")
+    async with factory_of(client)() as session:
+        project = await make_project(session, team=x.w.empty)
+        await session.execute(
+            update(ServiceProject)
+            .where(ServiceProject.service_id == x.service_id)
+            .values(project_id=project.id)
+        )
+        await session.commit()
+    response = await decide(client, x.w.child_admin2, request_id)
+    _problem(response, 409, "apply_unavailable")
+    assert (await stored(client, x.service_id)).exposure == "internet"
+
+
+async def test_a_request_without_its_linked_projects_is_not_applied(client: AsyncClient) -> None:
+    x = await seed_service_world(client)
+    request_id = await _requested(client, x, exposure="internal")
+    async with factory_of(client)() as session:
+        row = await session.get(ChangeRequest, uuid.UUID(request_id))
+        assert row is not None
+        row.payload = {k: v for k, v in row.payload.items() if k != "linked_projects"}
         await session.commit()
     response = await decide(client, x.w.child_admin2, request_id)
     _problem(response, 409, "apply_unavailable")

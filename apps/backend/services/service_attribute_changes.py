@@ -36,8 +36,12 @@ of target kind ``service_attribute`` like the other policy writes:
   source organization asks for approval or a request on the service waits;
   a request whose service got there anyway is not applied.
 * The applier changes nothing unless the service still has the values the
-  request recorded as ``previous`` (409 ``apply_unavailable``), besides the
-  revision check.
+  request recorded as ``previous`` and the same linked projects (409
+  ``apply_unavailable``), besides the revision check. The request records
+  the linked set as a count and a SHA-256 of the sorted project ids
+  (:func:`linked_reach`), never the ids, which the requester may not see; a
+  project linked or unlinked since, directly, would otherwise widen or
+  narrow what the decider approved.
 
 Priority. A finding row stores the tier computed without a service; a
 service's tier is computed when it is read (stage 3, revision 1). Neither a
@@ -49,13 +53,14 @@ Importing this module registers the ``service_attribute`` applier.
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
 import structlog
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -209,18 +214,35 @@ async def principal_after_lock(session: AsyncSession, actor: CurrentUser) -> Cur
     return await crs.principal_of(session, actor.id)
 
 
-async def all_linked_count(session: AsyncSession, service_id: uuid.UUID) -> int:
-    """Every project linked to the service, seen or not: a request records
-    the count, never the projects, so the decider sees the whole reach."""
+@dataclass(frozen=True)
+class LinkedReach:
+    """Every project linked to a service, seen or not, as a count and a
+    SHA-256 of the sorted ids: a request records this, never the projects,
+    so the decider sees the whole reach and the applier can tell whether it
+    is still the one approved."""
+
+    count: int
+    sha256: str
+
+    def payload(self) -> dict[str, Any]:
+        return {"count": self.count, "sha256": self.sha256}
+
+
+async def linked_reach(session: AsyncSession, service_id: uuid.UUID) -> LinkedReach:
+    """The service's linked projects now (with the service row held, so a
+    link or an unlink cannot land in between)."""
     from models.service import ServiceProject
 
-    return int(
-        (
+    ids = sorted(
+        str(project_id)
+        for project_id in (
             await session.execute(
-                select(func.count()).where(ServiceProject.service_id == service_id)
+                select(ServiceProject.project_id).where(ServiceProject.service_id == service_id)
             )
-        ).scalar_one()
+        ).scalars()
     )
+    digest = hashlib.sha256("\n".join(ids).encode()).hexdigest()
+    return LinkedReach(count=len(ids), sha256=digest)
 
 
 async def pending_requests(session: AsyncSession, service_id: uuid.UUID) -> list[ChangeRequest]:
@@ -266,14 +288,14 @@ async def request_if_asked(
     changed: Mapping[str, tuple[str, str]],
     *,
     other_fields_change: bool,
-    linked_project_count: int,
+    linked: LinkedReach,
     justification: str | None,
 ) -> WriteResult | None:
     """Open the change request the organization's setting asks for (it
     commits), or None to apply the write directly."""
     if not gate.gated or not changed:
         return None
-    judgment = judge(service, changed, linked_project_count)
+    judgment = judge(service, changed, linked.count)
     if not needs_request(gate.mode, judgment.is_loosening):
         return None
     if other_fields_change:
@@ -293,6 +315,7 @@ async def request_if_asked(
             "service_id": str(service.id),
             "changes": {name: after for name, (_before, after) in changed.items()},
             "previous": {name: before for name, (before, _after) in changed.items()},
+            "linked_projects": linked.payload(),
             **judgment.payload(),
         },
         classification=judgment.classification,
@@ -355,6 +378,21 @@ def _refuse_unless_as_recorded(
             )
 
 
+async def _refuse_unless_same_reach(
+    session: AsyncSession, request: ChangeRequest, service: Service
+) -> None:
+    """The decider approved the change for the projects linked when the
+    request opened: refuse when a project was linked or unlinked since."""
+    recorded = request.payload.get("linked_projects") if isinstance(request.payload, dict) else None
+    if not isinstance(recorded, dict):
+        raise _unappliable("the request does not say which projects it reaches")
+    now = await linked_reach(session, service.id)
+    if recorded.get("count") != now.count or recorded.get("sha256") != now.sha256:
+        raise _unappliable(
+            "the service's linked projects changed since the request opened; ask again"
+        )
+
+
 async def _locked_service(session: AsyncSession, request: ChangeRequest) -> Service | None:
     """The request's service, locked ``FOR UPDATE`` and read fresh.
 
@@ -415,6 +453,7 @@ async def apply_service_attribute_request(
     if service.organization_id != request.organization_id:
         raise _unappliable("the service moved to another organization; ask again there")
     _refuse_unless_as_recorded(request, service, changes)
+    await _refuse_unless_same_reach(session, request, service)
     bind_audit_team(service.owner_group_id)
     for name, value in changes.items():
         if getattr(service, name) != value:
@@ -447,7 +486,8 @@ __all__ = [
     "SERVICE_REQUEST_KINDS",
     "ServiceAttributeChangeAlone",
     "ServiceGate",
-    "all_linked_count",
+    "LinkedReach",
+    "linked_reach",
     "applied",
     "apply_service_attribute_request",
     "attribute_changes",

@@ -691,7 +691,7 @@ async def _update_service(
             service,
             changed,
             other_fields_change=_other_fields_change(service, changes, new_owner_group),
-            linked_project_count=await attr_changes.all_linked_count(session, service.id),
+            linked=await attr_changes.linked_reach(session, service.id),
             justification=justification,
         )
         if requested is not None:
