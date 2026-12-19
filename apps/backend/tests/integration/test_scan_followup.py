@@ -249,6 +249,7 @@ async def test_it_waits_while_the_ref_is_busy_then_scans_the_newest_commit(
         ({"requested_sha": SHA_B, "scanned_sha": SHA_B, "sha_source": "pinned"}, "succeeded",
          True),
         ({"scanned_sha": SHA_B, "sha_source": "ref_head"}, "succeeded", True),
+        ({"scanned_sha": SHA_B, "sha_source": "ref_fallback"}, "succeeded", True),
         ({"scanned_sha": SHA_C, "sha_source": "ref_head"}, "failed", False),
         ({"requested_sha": SHA_B}, "failed", False),
         ({"requested_sha": SHA_C, "scanned_sha": SHA_C, "sha_source": "pinned"}, "succeeded",
@@ -259,7 +260,8 @@ async def test_it_waits_while_the_ref_is_busy_then_scans_the_newest_commit(
         ({"scanned_sha": SHA_C, "sha_source": "default_branch"}, "succeeded", False),
         ({}, "succeeded", False),
     ],
-    ids=["ref-head-ok", "same-pin-ok", "same-commit-ref-head-ok", "ref-head-failed",
+    ids=["ref-head-ok", "same-pin-ok", "same-commit-ref-head-ok", "same-commit-fallback-ok",
+         "ref-head-failed",
          "same-pin-failed", "other-pin", "older-pin", "ref-fallback", "default-branch",
          "no-commit"],
 )  # fmt: skip
