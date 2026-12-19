@@ -187,30 +187,163 @@ async def test_a_pin_without_a_recorded_tip_is_never_current(db_session: AsyncSe
     assert await latest_succeeded_scan_id(db_session, project_id, ref="main") == b_id
 
 
-#: Every reader of the current result. Readers of history or of an explicit
-#: label or scan id (releases, snapshot anchors, retention, the approval
-#: license set, the stale-scan check) are deliberately not on it.
-CURRENT_STATE_READERS = (
-    "services/scan_resolution.py",
-    "services/project_list_enrichment.py",
-    "services/dashboard_service.py",
-    "services/dashboard_trends_service.py",
-    "services/project_governance_service.py",
-    "services/project_detail_service.py",
-    "services/sbom_signature.py",
-    "services/security_check_self_scan.py",
-    "services/vulnerability_service.py",
-    "services/sca_verdict_cutover.py",
-    "services/iso18974_evidence_service.py",
-    "tasks/vuln_sla_sweep.py",
-    "tasks/vulnerability_rematch.py",
-    "tasks/scan_source.py",
-    "tasks/_scan_pipeline.py",
-)
+async def test_a_component_seen_only_in_an_older_commits_pin_still_opens(
+    db_session: AsyncSession,
+) -> None:
+    """The component drawer reads "the latest scan that observed the
+    component" (superseded scans included), not the current result, so a
+    component only an older-commit pin saw still opens, as on main."""
+    from models import Component, ComponentVersion, ScanComponent
+    from services.project_detail_service import get_component_detail
+    from tests._helpers import make_membership, make_user, principal_for, unique_suffix
+
+    project_id, _b_id, pin_id = await _seed(db_session, "old-pin")
+    purl = f"pkg:npm/old-pin-only-{unique_suffix()}"
+    component = Component(purl=purl, package_type="npm", name=purl.rsplit("/", 1)[-1])
+    db_session.add(component)
+    await db_session.flush()
+    cv = ComponentVersion(
+        component_id=component.id, version="1.0.0", purl_with_version=f"{purl}@1.0.0"
+    )
+    db_session.add(cv)
+    await db_session.flush()
+    db_session.add(ScanComponent(scan_id=pin_id, component_version_id=cv.id))
+    from models import Project
+
+    project = await db_session.get(Project, project_id)
+    assert project is not None
+    user = await make_user(db_session)
+    from models import Team
+
+    team = await db_session.get(Team, project.team_id)
+    assert team is not None
+    await make_membership(db_session, user=user, team=team, role="developer")
+    await db_session.commit()
+
+    detail = await get_component_detail(
+        db_session,
+        component_version_id=cv.id,
+        actor=principal_for(user, team_ids=[project.team_id]),
+    )
+    # Opened, anchored on the only project that saw it.
+    assert (detail["id"], detail["project_id"]) == (cv.id, project_id)
 
 
-@pytest.mark.parametrize("path", CURRENT_STATE_READERS)
-def test_each_current_state_reader_calls_the_shared_predicate(path: str) -> None:
+async def _due_finding(session: AsyncSession, scan_id: uuid.UUID) -> None:
+    """One open critical finding on *scan_id*, past its SLA date."""
+    from models import Component, ComponentVersion, Vulnerability, VulnerabilityFinding
+    from tests._helpers import unique_suffix
+
+    suffix = unique_suffix()
+    purl = f"pkg:npm/pin-sla-{suffix}"
+    component = Component(purl=purl, package_type="npm", name=f"pin-sla-{suffix}")
+    session.add(component)
+    await session.flush()
+    cv = ComponentVersion(
+        component_id=component.id, version="1.0.0", purl_with_version=f"{purl}@1.0.0"
+    )
+    vuln = Vulnerability(
+        external_id=f"CVE-2099-PIN-{suffix}", source="NVD", severity="critical", summary="x"
+    )
+    session.add_all([cv, vuln])
+    await session.flush()
+    finding = VulnerabilityFinding(
+        scan_id=scan_id, component_version_id=cv.id, vulnerability_id=vuln.id
+    )
+    session.add(finding)
+    await session.commit()
+    finding_id = finding.id
+
+    from tests._verdicts import give_verdict_sync
+
+    with sync_session_scope() as sync:
+        row = sync.get(VulnerabilityFinding, finding_id)
+        give_verdict_sync(
+            sync, row, status="new", first_detected_at=datetime.now(UTC) - timedelta(days=8)
+        )
+
+
+@pytest.mark.parametrize("later", ["old-pin", "tip-pin"])
+async def test_the_sla_sweep_reads_the_current_result_not_an_older_pin(
+    db_session: AsyncSession, later: str
+) -> None:
+    """A breach on a later pin of an older commit is not the project's state,
+    so the sweep counts nothing for it; the same breach on a pin of the tip
+    is counted."""
+    from tasks.vuln_sla_sweep import _breached_counts
+
+    project_id, _b_id, late_id = await _seed(db_session, later)
+    await _due_finding(db_session, late_id)
+    now = datetime.now(UTC)
+    with sync_session_scope() as session:
+        breached = _breached_counts(session, window_start=now - timedelta(days=2), now=now)
+    if LATER[later][1]:
+        assert breached[project_id][2] == {"critical": 1}
+    else:
+        assert project_id not in breached
+
+
+@pytest.mark.parametrize("later", list(LATER))
+async def test_rematch_picks_the_current_result_not_an_older_pin(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, later: str
+) -> None:
+    """The rematch beat enqueues live snapshots: B and a later tip pin or
+    unpinned scan, never a later pin of an older commit."""
+    from tasks import vulnerability_rematch as rematch
+
+    project_id, b_id, late_id = await _seed(db_session, later)
+    offered: list[uuid.UUID] = []
+
+    def _has_sbom(*, scan_id: uuid.UUID, project_id: uuid.UUID) -> bool:
+        offered.append(scan_id)
+        return False  # counted ineligible; nothing is dispatched
+
+    monkeypatch.setenv("VULN_REMATCH_BATCH_SIZE", "5000")
+    monkeypatch.setattr(rematch, "preserved_tarball_has_sbom", _has_sbom)
+    summary = rematch.enqueue_due_rematches()
+    if summary["checked"] >= 5000:
+        pytest.skip("more due scans than one batch; membership is not decidable")
+    # B is the ref's live snapshot only until a later current result
+    # supersedes it, and nothing here supersedes, so it is always offered.
+    assert b_id in offered
+    assert (late_id in offered) is LATER[later][1]
+
+
+#: How many times each module calls ``current_result_candidate``. Readers of
+#: the current result call it once per query; readers of history, of an
+#: explicit release label or scan id, or of the latest scan that observed a
+#: component (the drawer, superseded scans included) call it zero times on
+#: purpose. ``tasks/scan_retention.py`` calls it to let the keep-last sweep
+#: retire older-commit pins.
+CALL_SITES = {
+    "services/scan_resolution.py": 2,
+    "services/project_list_enrichment.py": 1,
+    "services/dashboard_service.py": 1,
+    "services/dashboard_trends_service.py": 4,
+    "services/project_governance_service.py": 1,
+    "services/sbom_signature.py": 1,
+    "services/security_check_self_scan.py": 1,
+    "services/vulnerability_service.py": 1,
+    "services/sca_verdict_cutover.py": 1,
+    "services/iso18974_evidence_service.py": 1,
+    "tasks/vuln_sla_sweep.py": 1,
+    "tasks/vulnerability_rematch.py": 1,
+    "tasks/scan_source.py": 1,
+    "tasks/_scan_pipeline.py": 1,
+    "tasks/scan_retention.py": 1,
+    "services/project_detail_service.py": 0,
+    "services/component_approval_service.py": 0,
+    "services/release_snapshot_service.py": 0,
+    "api/v1/_snapshot_anchor.py": 0,
+    "services/action_queue_service.py": 0,
+    "services/security_check_baseline_source.py": 0,
+}
+
+
+@pytest.mark.parametrize(("path", "expected"), list(CALL_SITES.items()))
+def test_each_reader_calls_the_shared_predicate_as_often_as_it_queries(
+    path: str, expected: int
+) -> None:
     tree = ast.parse((BACKEND / path).read_text(encoding="utf-8"))
     calls = [
         node
@@ -219,4 +352,4 @@ def test_each_current_state_reader_calls_the_shared_predicate(path: str) -> None
         and isinstance(node.func, ast.Name)
         and node.func.id == "current_result_candidate"
     ]
-    assert calls, f"{path} reads the current result without current_result_candidate()"
+    assert len(calls) == expected, f"{path}: {len(calls)} call(s), expected {expected}"
