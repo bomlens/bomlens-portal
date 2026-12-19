@@ -226,6 +226,64 @@ def test_batches_of_one_reach_every_row(
     assert all(marks[run_id] is not None for run_id in ids)
 
 
+def test_each_batch_starts_after_the_last_id_marked(
+    at_0131: tuple[sa.Engine, Callable[[str], subprocess.CompletedProcess[str]]],
+) -> None:
+    engine, _ = at_0131
+    module = _migration()
+    seen: list[tuple[uuid.UUID, list[uuid.UUID]]] = []
+    with engine.begin() as conn:
+        _seed_more(conn)
+        real = conn.execute
+
+        def spy(statement: Any, params: Any = None, *args: Any, **kwargs: Any) -> Any:
+            result = real(statement, params, *args, **kwargs)
+            if statement is module._MARK:
+                rows = list(result.scalars())
+                seen.append((params["after"], rows))
+                return _Rows(rows)
+            return result
+
+        conn.execute = spy  # type: ignore[method-assign,assignment]
+        assert module.mark_pruned_runs(conn, batch=2) == 3
+    assert [len(rows) for _, rows in seen] == [2, 1, 0]
+    assert seen[0][0] == uuid.UUID(int=0)
+    for (after, rows), (next_after, _) in zip(seen, seen[1:], strict=False):
+        assert all(r > after for r in rows)
+        assert next_after == max(rows)
+    assert seen[-1][1] == []
+
+
+def test_a_batch_takes_no_id_at_or_before_the_last(
+    at_0131: tuple[sa.Engine, Callable[[str], subprocess.CompletedProcess[str]]],
+) -> None:
+    engine, _ = at_0131
+    module = _migration()
+    with engine.begin() as conn:
+        ids = sorted(_seed_more(conn))
+        rows = (
+            conn.execute(
+                module._MARK,
+                {"no_document": ["secret_detection"], "batch": 10, "after": ids[1]},
+            )
+            .scalars()
+            .all()
+        )
+        assert rows == [ids[2]]
+        conn.rollback()
+
+
+class _Rows:
+    def __init__(self, rows: list[uuid.UUID]) -> None:
+        self._rows = rows
+
+    def scalars(self) -> _Rows:
+        return self
+
+    def all(self) -> list[uuid.UUID]:
+        return self._rows
+
+
 def _seed_more(conn: sa.Connection) -> list[uuid.UUID]:
     project = conn.execute(sa.text("SELECT id FROM projects LIMIT 1")).scalar_one()
     ids = []

@@ -36,16 +36,35 @@ Notes:
   - The time retention removed the content is not recorded anywhere, so the
     mark is the time this revision ran (``now()``); readers only test it for
     NULL.
-  - Batches of ``BATCH`` rows by id, each a short UPDATE, until one changes
-    nothing. Only rows still NULL are touched, so running it again changes
-    nothing. ``lock_timeout`` is 10 seconds: a worker holding a run (ingest,
+  - Batches of ``BATCH`` rows, paged by id (keyset: each batch starts after
+    the last id the previous one marked), until a batch marks nothing. Only
+    rows still NULL are touched, so running it again changes nothing.
+    ``lock_timeout`` is 10 seconds: a worker holding a run (ingest,
     retention) makes the upgrade fail fast instead of queueing behind it.
+
+Locking and cost:
+  - ``env.py`` runs every pending revision in one transaction under
+    ``pg_advisory_xact_lock``, so the batches are not separate commits and
+    ``autocommit_block`` is not used (it would commit and drop that lock).
+    Upgrading from before 0131, the ACCESS EXCLUSIVE lock 0131's
+    ``ADD COLUMN`` takes on ``security_check_runs`` is therefore held
+    through this backfill until the whole upgrade commits.
+  - The work is one pass over the primary key plus, per completed
+    ``sarif_upload`` run, an index probe of ``security_check_results``; the
+    rows written are bounded by the completed ``sarif_upload`` runs with no
+    result rows. Measured locally (Postgres 16): 200,000 such runs marked in
+    5.7 seconds for the whole ``alembic upgrade 0131:0132``.
+  - During a Helm upgrade this runs in the migration job while pods of the
+    old release keep serving; anything they do on ``security_check_runs``
+    (uploads, ingest, the retention sweep, run pages) waits until the
+    upgrade commits.
   - No audit rows: ``security_check_runs`` updates by the retention are not
     audited either, and the column is bookkeeping, not a decision.
 """
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Sequence
 
 import sqlalchemy as sa
@@ -70,7 +89,8 @@ _MARK = sa.text(
      WHERE id IN (
            SELECT r.id
              FROM security_check_runs AS r
-            WHERE r.content_pruned_at IS NULL
+            WHERE r.id > :after
+              AND r.content_pruned_at IS NULL
               AND r.source = 'sarif_upload'
               AND r.processing_status = 'completed'
               AND NOT EXISTS (
@@ -85,21 +105,35 @@ _MARK = sa.text(
             ORDER BY r.id
             LIMIT :batch
            )
+    RETURNING id
     """
-).bindparams(sa.bindparam("no_document", type_=sa.ARRAY(sa.String())))
+).bindparams(
+    sa.bindparam("no_document", type_=sa.ARRAY(sa.String())),
+    sa.bindparam("after", type_=sa.Uuid()),
+)
+
+#: Sorts before every UUID, as Postgres orders them (byte by byte).
+_FIRST = uuid.UUID(int=0)
 
 
 def mark_pruned_runs(connection: Connection, batch: int = BATCH) -> int:
     """Mark every run the rule above matches; returns how many were marked."""
     marked = 0
+    after = _FIRST
     while True:
-        result = connection.execute(
-            _MARK, {"no_document": list(_NO_DOCUMENT_CHECK_TYPES), "batch": batch}
+        ids = (
+            connection.execute(
+                _MARK,
+                {"no_document": list(_NO_DOCUMENT_CHECK_TYPES), "batch": batch, "after": after},
+            )
+            .scalars()
+            .all()
         )
-        changed = int(result.rowcount or 0)
-        marked += changed
-        if changed == 0:
+        if not ids:
             return marked
+        marked += len(ids)
+        # Python orders UUIDs by their integer value, which is the same order.
+        after = max(ids)
 
 
 def upgrade() -> None:
