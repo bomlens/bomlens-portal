@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 BomLens Portal contributors
+/**
+ * Policy change requests (`/v1/change-requests`, stage 4). The routes answer
+ * only while `features.change_requests` of `GET /v1/about` is true.
+ */
+import { api } from "@/lib/api";
+
+export const CHANGE_REQUEST_KINDS = [
+  "check_policy",
+  "gate_policy",
+  "not_applicable",
+  "baseline_key",
+  "org_setting",
+  "service_attribute",
+  "service_link",
+] as const;
+
+export type ChangeRequestKind = (typeof CHANGE_REQUEST_KINDS)[number];
+
+export interface ChangeRequest {
+  id: string;
+  organization_id: string;
+  group_id: string | null;
+  target_kind: ChangeRequestKind;
+  target_id: string;
+  target_key: string;
+  payload: Record<string, unknown>;
+  base_revision: number;
+  classification: "loosening" | "other";
+  state: "pending" | "applied" | "rejected" | "cancelled" | "expired";
+  justification: string | null;
+  requested_by_user_id: string | null;
+  decided_by_user_id: string | null;
+  decision_note: string | null;
+  closed_at: string | null;
+  expires_at: string;
+  created_at: string;
+}
+
+export interface ChangeRequestList {
+  items: ChangeRequest[];
+  total: number;
+}
+
+export async function listPendingChangeRequests(): Promise<ChangeRequestList> {
+  const { data } = await api.get<ChangeRequestList>("/v1/change-requests", {
+    params: { state: "pending" },
+  });
+  return data;
+}
+
+export async function getChangeRequest(id: string): Promise<ChangeRequest> {
+  const { data } = await api.get<ChangeRequest>(`/v1/change-requests/${id}`);
+  return data;
+}
+
+export async function decideChangeRequest(
+  id: string,
+  body: { approve: boolean; note: string | null },
+): Promise<ChangeRequest> {
+  const { data } = await api.post<ChangeRequest>(
+    `/v1/change-requests/${id}/decision`,
+    body,
+  );
+  return data;
+}
+
+export async function cancelChangeRequest(id: string): Promise<ChangeRequest> {
+  const { data } = await api.post<ChangeRequest>(`/v1/change-requests/${id}/cancel`);
+  return data;
+}

@@ -12,6 +12,7 @@ import { PrimerDialog } from "@/components/primer/PrimerDialog";
 import { SegmentedControl } from "@/components/primer/SegmentedControl";
 import { Skeleton } from "@/components/primer/Skeleton";
 import { StatusPill } from "@/components/primer/status-pill";
+import { WriteRequestedNotice } from "@/features/policies/WriteNotices";
 import { ProblemError } from "@/lib/problem";
 import { problemMessage } from "@/lib/problemMessage";
 import { cn } from "@/lib/utils";
@@ -180,6 +181,7 @@ export function BaselineKeys({
           confirmLabel={t("baseline.revoke")}
           submitting={revoke.isPending}
           error={revoke.error}
+          requested={Boolean(revoke.data?.requested)}
           onClose={() => {
             setRevoking(null);
             revoke.reset();
@@ -187,7 +189,11 @@ export function BaselineKeys({
           onConfirm={(reason) =>
             revoke.mutate(
               { checkType, id: revoking.id, reason },
-              { onSuccess: () => setRevoking(null) },
+              {
+                onSuccess: (result) => {
+                  if (!result.requested) setRevoking(null);
+                },
+              },
             )
           }
         />
@@ -220,6 +226,7 @@ function DesignateDialog({
   );
   const complete = apiKeyId !== "" && DECLARATIONS.every((d) => checked[d]);
   const problem = designate.error;
+  const requested = Boolean(designate.data?.requested);
   const reason =
     problem instanceof ProblemError &&
     typeof problem.problem?.reason_code === "string"
@@ -239,11 +246,11 @@ function DesignateDialog({
       footer={
         <>
           <Button type="button" variant="outline" onClick={onClose}>
-            {t("dialog.cancel")}
+            {t(requested ? "dialog.close" : "dialog.cancel")}
           </Button>
           <Button
             type="button"
-            disabled={!complete || designate.isPending}
+            disabled={!complete || designate.isPending || requested}
             onClick={() =>
               designate.mutate(
                 {
@@ -252,7 +259,11 @@ function DesignateDialog({
                   declaration_note: note.trim() === "" ? null : note.trim(),
                   replaces: replaces?.id ?? null,
                 },
-                { onSuccess: onClose },
+                {
+                  onSuccess: (result) => {
+                    if (!result.requested) onClose();
+                  },
+                },
               )
             }
             data-testid="devsecops-designate-confirm"
@@ -310,6 +321,9 @@ function DesignateDialog({
           />
         </div>
         <p className="text-xs text-muted-foreground">{t("baseline.secret_hint")}</p>
+        {requested ? (
+          <WriteRequestedNotice testId="devsecops-write-requested" />
+        ) : null}
         {problem ? (
           <Notice tone="error">
             {reason

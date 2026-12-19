@@ -161,6 +161,30 @@ sidebar_position: 6
 <!-- docs-uat: id=approvals-findings-queue-api kind=api auth=admin url=/v1/transition-approvals expect=status:200 tier=nightly -->
 패널이 읽는 큐는 `GET /v1/transition-approvals`입니다. 항목마다 `check_type`, `vulnerability_finding_id`(Vulnerabilities 탭이 여는 스캔 행. 스캔 행이 없는 결과는 null), `subject_ref`, `subject_package_purl`, `subject_location`, `severity`가 들어 있습니다. 사이드바와 프로젝트 헤더의 건수는 컴포넌트 요청의 건수이고 이 상태 변경은 세지 않습니다. 패널 제목 옆의 건수는 패널에 나온 행의 수입니다.
 
+## 변경 요청 {#change-requests}
+
+변경 요청이 켜진 배포(`CHANGE_REQUESTS_ENABLED=true`)에서는 이 페이지에 두 번째
+탭 **변경 요청**이 있고 대기 중인 수가 함께 표시됩니다. 변경 요청은 조직이 두
+번째 사람의 확인을 요구하는 상태에서, 적용을 약하게 만드는 정책 변경입니다.
+승인되기 전에는 아무것도 바뀌지 않습니다.
+
+행마다 변경 종류, 대상, 요청자, 요청 시각, 만료 시각, 요청 이후 정책이 바뀌었는지
+(**요청 이후 정책**)가 나옵니다. 행을 열면 요청 사유와 항목별 변경 전후 값을 볼 수
+있습니다.
+
+변경이 미치는 그룹의 관리자 가운데 요청자가 아닌 사람이 **승인**하거나
+**거절**하며, 의견은 선택입니다. 조직 전체에 적용되는 변경은 최고 관리자가
+결정합니다. 요청자는 **요청 철회**를 할 수 있습니다. 결정이 거절되면 이유가
+표시됩니다. 예를 들면 다음과 같습니다.
+
+- 직접 요청한 변경이라 다른 관리자가 결정해야 합니다.
+- 요청한 뒤 정책이 바뀌어 적용하지 않았습니다. 거절하거나 다시 요청하세요.
+- 지금 상태로는 적용할 수 없습니다(배포 설정이나 대상이 바뀜). 거절, 철회, 만료
+  전까지 대기 상태로 남습니다.
+
+그룹 구성원이 아닌 요청자는 짧은 ID로 표시됩니다. 변경 종류와 규칙은
+[변경 요청 API](../reference/change-requests-api.md)에 있습니다.
+
 ## 외부 검토 시스템 통합
 
 포털은 Webhook을 통해 승인 요청을 외부 시스템(예: Jira)에 게시할 수 있습니다. [admin 알림](../admin-guide/vulnerability-data.md#알림) 참고. **승인 요청** 트리거가 같은 이벤트를 이메일, Slack, Teams, outbound HTTP POST로 연결합니다.

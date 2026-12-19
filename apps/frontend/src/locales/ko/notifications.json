@@ -148,15 +148,15 @@
     },
     "change_request_applied": {
       "title": "변경 요청 적용됨",
-      "body": "{{target_kind}} 변경 요청이 승인되어 적용되었습니다."
+      "body": "{{target}} 변경 요청이 승인되어 적용되었습니다."
     },
     "change_request_rejected": {
       "title": "변경 요청 거절됨",
-      "body": "{{target_kind}} 변경 요청이 거절되었습니다. 정책은 바뀌지 않았습니다."
+      "body": "{{target}} 변경 요청이 거절되었습니다. {{unchanged}}"
     },
     "change_request_expired": {
       "title": "변경 요청 만료됨",
-      "body": "{{target_kind}} 변경 요청이 기한 안에 결정되지 않아 만료되었습니다. 정책은 바뀌지 않았습니다."
+      "body": "{{target}} 변경 요청이 기한 안에 결정되지 않아 만료되었습니다. {{unchanged}}"
     }
   },
   "prefs": {
@@ -190,5 +190,35 @@
     "mark_all_failed": "모두 읽음 표시하지 못했습니다.",
     "prefs_load_failed": "알림 설정을 불러오지 못했습니다.",
     "prefs_save_failed": "알림 설정을 저장하지 못했습니다."
+  },
+  "change_target": {
+    "check_policy": {
+      "name": "검사별 게이트 정책",
+      "unchanged": "정책은 바뀌지 않았습니다."
+    },
+    "gate_policy": {
+      "name": "빌드 게이트 기준",
+      "unchanged": "정책은 바뀌지 않았습니다."
+    },
+    "not_applicable": {
+      "name": "검사 해당 없음",
+      "unchanged": "선언은 바뀌지 않았습니다."
+    },
+    "baseline_key": {
+      "name": "기준 업로드 키",
+      "unchanged": "기준 키는 바뀌지 않았습니다."
+    },
+    "org_setting": {
+      "name": "조직 정책 설정",
+      "unchanged": "설정은 바뀌지 않았습니다."
+    },
+    "service_attribute": {
+      "name": "서비스 노출 또는 환경",
+      "unchanged": "서비스는 바뀌지 않았습니다."
+    },
+    "service_link": {
+      "name": "서비스의 프로젝트 연결",
+      "unchanged": "연결은 바뀌지 않았습니다."
+    }
   }
 }

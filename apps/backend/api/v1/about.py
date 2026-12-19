@@ -26,6 +26,8 @@ from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import PlainTextResponse
 
 from core.config import (
+    change_requests_enabled,
+    check_policies_write_enabled,
     external_package_lookup_enabled,
     group_cascade_enabled,
     intake_requests_enabled,
@@ -93,6 +95,10 @@ async def get_about(
             # The overview shows v1 beside `risk_v2`, and the dashboard lists
             # services by it, only while the responses carry it.
             "risk_v2": risk_v2_enabled(),
+            # The policy screens read the per-gate policies and the change
+            # requests only while their routes answer (unit 4-16).
+            "check_policies": check_policies_write_enabled(),
+            "change_requests": change_requests_enabled(),
         },
     )
 

@@ -193,6 +193,32 @@ Vulnerabilities tab opens, null for a finding no scan row stands behind),
 The sidebar count and the project header count are component requests, not
 these status changes; the panel heading counts the rows it lists.
 
+## Change requests {#change-requests}
+
+Where change requests are on (`CHANGE_REQUESTS_ENABLED=true`), the page has a
+second tab, **Change requests**, with the number of pending ones. A request is a
+policy change that would weaken enforcement while the organization asks for a
+second person. Nothing has changed until it is approved.
+
+Each row shows the kind of change, its target, who asked, when, when it expires
+and whether the policy moved since the request (**Policy since request**). Open
+a row to read the reason given and every value before and after.
+
+An administrator of the group the change reaches, other than the requester, can
+**Approve** or **Reject** it, with an optional note. A change for the whole
+organization is decided by a super admin. The requester can **Withdraw** it.
+The portal shows why a decision was refused, for example:
+
+- you asked for the change, so another administrator has to decide it,
+- the policy changed after the request, so it was not applied; reject it or ask
+  again,
+- the change cannot be applied as it stands (a deployment setting or the target
+  changed); it stays pending until rejected, withdrawn or expired.
+
+The requester column shows a short id for somebody who is not a member of the
+group. The kinds and their rules are listed in the
+[change requests API](../reference/change-requests-api.md).
+
 ## Integration with external review systems
 
 The portal can post approval requests to an external system (e.g., Jira) via webhooks. See [admin notifications](../admin-guide/vulnerability-data.md#notifications) — the **approval requested** trigger wires the same event to email, Slack, Teams, and an outbound HTTP POST.

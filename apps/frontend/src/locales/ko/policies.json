@@ -158,5 +158,66 @@
     "retry": "다시 시도",
     "conflict": "이 화면을 연 뒤 다른 사람이 팀의 빌드 게이트 정책을 먼저 저장해서 변경 사항이 반영되지 않았습니다. 정책을 다시 불러와 현재 내용을 확인한 뒤 변경 사항을 다시 적용하세요.",
     "conflict_reload": "정책 다시 불러오기"
+  },
+  "checks": {
+    "title": "검사별 게이트 정책",
+    "description": "각 보안 검사에 적용되는 값과 그 값의 출처입니다.",
+    "scope": {
+      "label": "정책 범위",
+      "group": "그룹",
+      "organization": "조직",
+      "group_label": "그룹"
+    },
+    "column": {
+      "check": "검사",
+      "actions": "작업"
+    },
+    "field": {
+      "enforcement_mode": "적용 방식",
+      "block_severity": "차단 심각도",
+      "missing_run_mode": "실행이 없을 때"
+    },
+    "enforcement": {
+      "observe": "관찰",
+      "warn": "경고",
+      "block": "차단"
+    },
+    "missing": {
+      "pending": "대기",
+      "failed": "실패"
+    },
+    "source": {
+      "this_group": "이 그룹",
+      "parent_group": "상위 그룹",
+      "organization": "조직",
+      "default": "기본값",
+      "floored": "조직 하한이 그룹 값보다 우선함"
+    },
+    "commit_status_observe": "커밋 상태는 관찰만 함",
+    "edit": "편집",
+    "edit_aria": "{{check}} 정책 편집",
+    "edit_title": "{{scope}}의 {{check}} 정책",
+    "inherit_option": "상속 ({{value}})",
+    "save": "저장",
+    "cancel": "취소",
+    "close": "닫기",
+    "saved": "{{check}} 정책을 저장했습니다.",
+    "loosening": "정책이 완화됩니다: {{fields}}.",
+    "loosening_approval": "다른 사람이 승인해야 적용됩니다.",
+    "justification": "사유 (선택)",
+    "load_failed": "게이트 정책을 불러오지 못했습니다.",
+    "save_failed": "정책을 저장하지 못했습니다."
+  },
+  "write": {
+    "requested": "아직 바뀐 것이 없습니다. 다른 사람의 승인이 필요해 변경 요청을 만들었습니다.",
+    "view_requests": "변경 요청 보기",
+    "refusal": {
+      "already_open": "이 정책에 대한 변경 요청이 이미 대기 중입니다. 먼저 결정하거나 철회하세요.",
+      "change_requests_disabled": "이 변경은 다른 사람의 승인이 필요한데, 이 배포에서는 변경 요청이 꺼져 있습니다.",
+      "busy": "다른 정책 변경이 저장 중입니다. 잠시 뒤 다시 시도하세요.",
+      "not_group_admin": "이 변경이 미치는 모든 그룹의 관리자가 아닙니다.",
+      "not_super_admin": "조직 정책은 최고 관리자만 바꿀 수 있습니다.",
+      "not_set": "삭제할 정책이 없습니다."
+    }
   }
 }
