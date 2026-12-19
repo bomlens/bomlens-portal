@@ -67,6 +67,7 @@ before it ships is exactly the security review #385 requires before merge.
 from __future__ import annotations
 
 import ipaddress
+import re
 import socket
 from urllib.parse import urlsplit
 
@@ -175,6 +176,40 @@ def _strip_scp_form(url: str) -> str | None:
     return f"ssh://{userinfo}@{host}/{path}"
 
 
+#: What an SCP-style user part may hold. Narrow on purpose: no ``:``, ``/``,
+#: ``@``, brackets or spaces, so the URL splits into user, host and path the
+#: same way here as in ``git`` (see :func:`_scp_split_differs`).
+_SCP_USER_RE = re.compile(r"\A[A-Za-z0-9._~+-]+\Z")
+
+#: What an SCP-style host may hold: a DNS name or an IPv4 literal, letters,
+#: digits, ``.`` and ``-`` only (no ``#``, ``?``, spaces, brackets, ``/`` or
+#: ``@``). A trailing dot is refused separately.
+_SCP_HOST_RE = re.compile(r"\A[A-Za-z0-9.-]+\Z")
+
+
+def _scp_split_differs(url: str) -> bool:
+    """Whether ``git`` would split this SCP-style URL differently from us.
+
+    :func:`_strip_scp_form` takes the user part up to the first ``@`` and the
+    host up to the next ``:``. ``git`` takes everything before the first
+    ``:`` as ``user@host`` and reads a ``/`` before that colon as a local
+    path. The two agree only when the user part is plain and the host is a
+    plain name (:data:`_SCP_HOST_RE`, no trailing dot); any other SCP-style
+    string is refused rather than interpreted.
+    """
+    if _strip_scp_form(url) is None:
+        return False
+    userinfo, _, rest = url.partition("@")
+    host = rest.partition(":")[0]
+    git_host_part = url.partition(":")[0]
+    return (
+        not _SCP_USER_RE.match(userinfo)
+        or not _SCP_HOST_RE.match(host)
+        or host.endswith(".")
+        or git_host_part != f"{userinfo}@{host}"
+    )
+
+
 def _resolve_host_addresses(
     host: str, *, field_name: str, error_cls: type[UrlValidationError]
 ) -> list[ipaddress._BaseAddress]:
@@ -276,9 +311,22 @@ def _validate_and_resolve(
     # urlsplit treats scp form as path-only, which would let internal hosts
     # slip past the scheme/host checks otherwise. Only git URLs are ever
     # written in this shorthand.
+    if strip_scp_form and _scp_split_differs(candidate):
+        raise error_cls(
+            f"{field_name} in SCP form must be user@host:path with a plain user "
+            "part (letters, digits, '.', '_', '~', '+' or '-') and a plain host "
+            "name (letters, digits, '.' or '-', no trailing dot); use an ssh:// "
+            "URL otherwise"
+        )
     parsed_input = (_strip_scp_form(candidate) if strip_scp_form else None) or candidate
 
-    parts = urlsplit(parsed_input)
+    try:
+        # urlsplit raises ValueError on a malformed bracketed host such as
+        # ``ssh://[git@host/x``; callers expect this module's error class.
+        parts = urlsplit(parsed_input)
+        hostname = parts.hostname
+    except ValueError as exc:
+        raise error_cls(f"{field_name} is not a valid URL: {exc}") from exc
     scheme = (parts.scheme or "").lower()
     if scheme not in allowed_schemes:
         raise error_cls(
@@ -286,7 +334,7 @@ def _validate_and_resolve(
             f"use one of {sorted(allowed_schemes)}"
         )
 
-    host = (parts.hostname or "").lower()
+    host = (hostname or "").lower()
     if not host:
         raise error_cls(f"{field_name} is missing a host component")
 
