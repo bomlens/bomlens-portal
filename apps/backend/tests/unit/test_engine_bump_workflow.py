@@ -85,6 +85,11 @@ def test_the_writing_jobs_run_nothing_from_the_tree_or_the_artifact() -> None:
     assert not any("checkout" in u for u in _uses("golden"))
     publish = _jobs()["publish"]
     assert publish["needs"] == ["detect", "prepare"]
+    # A bump equal to the branch's after normalisation publishes nothing.
+    assert "needs.prepare.outputs.changed == 'true'" in publish["if"]
+    prepare = _jobs()["prepare"]
+    assert prepare["outputs"]["changed"] == "${{ steps.current.outputs.unchanged != 'true' }}"
+    assert "--check" in _runs("prepare") and "--fixtures-root" in _runs("prepare")
     # Pull requests from forks never reach the job with a write token.
     assert "github.event.pull_request.head.repo.full_name == github.repository" in publish["if"]
 

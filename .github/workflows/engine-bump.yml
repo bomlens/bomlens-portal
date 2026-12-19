@@ -227,6 +227,8 @@ jobs:
     timeout-minutes: 150
     permissions:
       contents: read
+    outputs:
+      changed: ${{ steps.current.outputs.unchanged != 'true' }}
     env:
       TARGET: ${{ needs.detect.outputs.target }}
       CURRENT: ${{ needs.detect.outputs.current }}
@@ -315,7 +317,41 @@ jobs:
       - name: Fetch the upstream release tags
         run: git clone --quiet --filter=blob:none --no-checkout "$UPSTREAM_GIT" "$UPSTREAM"
 
+      # A capture carries values that change on every run (serial numbers,
+      # report ids), so the same bump never has the same bytes twice. When
+      # the branch already holds this version on this base, its fixtures are
+      # compared after normalisation (recapture-fixtures.py --check), and an
+      # equal result publishes nothing: the PR keeps its commit and its CI.
+      - name: Is the open bump current?
+        id: current
+        run: |
+          set -uo pipefail
+          echo "unchanged=false" >> "$GITHUB_OUTPUT"
+          old="$(git ls-remote origin "refs/heads/$BUMP_BRANCH" | cut -f1)"
+          [ -n "$old" ] || exit 0
+          git fetch --quiet --depth=2 origin "$old" || exit 0
+          parent="$(git rev-parse "${old}^" 2>/dev/null)"
+          pin="$(git show "$old:apps/backend/requirements.txt" | grep '^bomlens-runner==')"
+          if [ "$parent" != "$BASE_SHA" ] || [ "$pin" != "bomlens-runner==$TARGET" ]; then
+            echo "the branch holds $pin on $parent; making a new bump"
+            exit 0
+          fi
+          root="$RUNNER_TEMP/branch-fixtures"
+          mkdir -p "$root"
+          git archive "$old" apps/backend/tests/fixtures | tar -x -C "$root"
+          python scripts/bomlens/recapture-fixtures.py --runner-version "$TARGET" \
+            --bundle "$BUNDLE" --bomlens-repo "$UPSTREAM" --check \
+            --fixtures-root "$root/apps/backend/tests/fixtures" 2>&1 | tee "$OUT/check.log"
+          status="${PIPESTATUS[0]}"
+          if [ "$status" = "0" ]; then
+            echo "unchanged=true" >> "$GITHUB_OUTPUT"
+            echo "$BUMP_BRANCH already holds this bump (same result after normalisation); nothing to publish." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "the branch's fixtures differ from this capture (check exit $status); making a new bump"
+          fi
+
       - name: Rewrite the pins
+        if: steps.current.outputs.unchanged != 'true'
         run: |
           set -euo pipefail
           python scripts/bomlens/bump-engine.py --version "$TARGET" \
@@ -325,6 +361,7 @@ jobs:
       # writes no fixture, and the summary below names the cases.
       - name: Re-record the fixtures
         id: recapture
+        if: steps.current.outputs.unchanged != 'true'
         run: |
           set -uo pipefail
           python scripts/bomlens/recapture-fixtures.py --runner-version "$TARGET" \
@@ -332,6 +369,7 @@ jobs:
           echo "status=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
 
       - name: Recapture summary
+        if: steps.current.outputs.unchanged != 'true'
         env:
           STATUS: ${{ steps.recapture.outputs.status }}
         run: |
@@ -357,6 +395,7 @@ jobs:
           cat "$OUT/recapture-summary.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build the patch
+        if: steps.current.outputs.unchanged != 'true'
         run: |
           set -euo pipefail
           git add -A
@@ -371,6 +410,7 @@ jobs:
             '{base_sha: $base, target: $target, current: $current, run_id: $run}' > "$OUT/meta.json"
 
       - name: Upload the bump
+        if: steps.current.outputs.unchanged != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: engine-bump
@@ -381,7 +421,7 @@ jobs:
   publish:
     name: publish
     needs: [detect, prepare]
-    if: ${{ needs.prepare.result == 'success' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    if: ${{ needs.prepare.result == 'success' && needs.prepare.outputs.changed == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
