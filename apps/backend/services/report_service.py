@@ -45,6 +45,7 @@ from urllib.parse import urlsplit
 import structlog
 
 from models import REPORT_COMPONENT_COLUMNS, REPORT_VULNERABILITY_COLUMNS
+from services.risk_score import RISK_MODEL_V1
 
 log = structlog.get_logger("report.service")
 
@@ -365,6 +366,7 @@ def _render_risk_summary(risk_score: float, total_components: int) -> str:
         f'      <div class="value">{int(total_components)}</div>\n'
         "    </div>\n"
         "  </div>\n"
+        f'  <p class="muted">Risk model: {RISK_MODEL_V1}</p>\n'
         "</section>"
     )
 

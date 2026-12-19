@@ -43,7 +43,7 @@ from api.v1._csv_export_response import csv_stream_response
 from api.v1._snapshot_anchor import snapshot_anchor
 from core.api_key_auth import require_role_or_api_key
 from core.audit import bind_audit_team, get_audit_context, mask_sensitive_columns
-from core.config import csv_export_rate_limit, scan_trigger_rate_limit
+from core.config import csv_export_rate_limit, risk_v2_enabled, scan_trigger_rate_limit
 from core.db import get_db
 from core.errors import problem_response
 from core.pagination import PAGE_MAX
@@ -99,6 +99,7 @@ from services.project_service import (
     update_project,
 )
 from services.release_snapshot_service import list_release_snapshots
+from services.risk_v2 import project_risk_v2
 from services.sca_verdict_cutover import DEFAULT_BRANCH_STATES, project_pair_states
 from services.scan_resolution import SnapshotScanNotFound, resolve_snapshot_scan_id
 from services.scan_service import (
@@ -653,6 +654,20 @@ async def get_project_overview_endpoint(
     except ProjectError as exc:
         return _problem_for_project_error(request, exc)
 
+    # A current view only: a pinned snapshot keeps the v1 scores (D3-6). The
+    # call above authorized the project.
+    risk_v2 = None
+    if scan_id is None and risk_v2_enabled():
+        risk_v2 = await project_risk_v2(
+            session,
+            project_id,
+            license_distribution=(
+                payload["license_distribution"]
+                if payload["last_succeeded_scan_at"] is not None
+                else None
+            ),
+        )
+
     body = ProjectOverviewResponse(
         project_id=payload["project_id"],
         project_name=payload["project_name"],
@@ -668,6 +683,7 @@ async def get_project_overview_endpoint(
         risk_score=payload["risk_score"],
         security_score=payload["security_score"],
         license_score=payload["license_score"],
+        risk_v2=risk_v2,
         recent_scans=[ScanSummary.model_validate(s) for s in payload["recent_scans"]],
         last_scan_at=payload["last_scan_at"],
         last_succeeded_scan_at=payload["last_succeeded_scan_at"],

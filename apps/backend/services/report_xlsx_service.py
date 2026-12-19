@@ -44,6 +44,8 @@ from openpyxl import Workbook
 from openpyxl.styles import Font
 from openpyxl.worksheet.worksheet import Worksheet
 
+from services.risk_score import RISK_MODEL_V1
+
 # openpyxl rewrites ``docProps/core.xml``'s ``<dcterms:modified>`` with
 # ``datetime.now()`` at save time regardless of ``wb.properties.modified`` — so
 # it must be re-pinned in the produced bytes (see ``_normalize_zip_timestamps``).
@@ -122,6 +124,8 @@ def _build_overview_sheet(
     ws.append([_safe("Risk score"), _safe(risk_score)])
     ws.append([_safe("Total components"), _safe(total_components)])
     ws.append([_safe("Total vulnerabilities"), _safe(total_vulnerabilities)])
+    # Last, so the rows above keep their positions.
+    ws.append([_safe("Risk model"), _safe(RISK_MODEL_V1)])
 
     ws.append([])
     section = ws.cell(row=ws.max_row + 1, column=1, value="Severity distribution")

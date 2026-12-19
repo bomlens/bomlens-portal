@@ -334,6 +334,10 @@ class ProjectDiff(BaseModel):
 
     base: DiffSnapshotRef
     target: DiffSnapshotRef
+    risk_model: Literal["v1"] = Field(
+        default="v1",
+        description="The risk model behind `summary.risk_score`.",
+    )
     summary: DiffSummary = Field(default_factory=DiffSummary)
     components: DiffComponents = Field(default_factory=DiffComponents)
     vulnerabilities: DiffVulnerabilities = Field(default_factory=DiffVulnerabilities)

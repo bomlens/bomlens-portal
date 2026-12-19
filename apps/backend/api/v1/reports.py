@@ -82,6 +82,7 @@ from services.report_service import (
     render_report_pdf,
 )
 from services.report_xlsx_service import XLSX_MIME, build_report_xlsx
+from services.risk_score import RISK_MODEL_V1
 from services.scan_resolution import latest_succeeded_scan_id
 from services.vulnerability_service import list_project_vulnerabilities
 
@@ -104,6 +105,10 @@ _REPORT_ROW_LIMIT = 1000
 # header), then carry the original name percent-encoded in the UTF-8 extended
 # parameter so the user still sees a readable download name.
 _FILENAME_SAFE_RE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+#: Tells a client which risk model the score inside the file comes from.
+RISK_MODEL_HEADER = "x-risk-model"
 
 
 def _safe_filename_token(name: str) -> str:
@@ -387,6 +392,7 @@ async def get_vulnerability_report_pdf_endpoint(
 
     headers = {
         "content-disposition": _format_content_disposition(overview["project_name"]),
+        RISK_MODEL_HEADER: RISK_MODEL_V1,
     }
     return Response(
         content=pdf_bytes,
@@ -505,6 +511,7 @@ async def get_vulnerability_report_xlsx_endpoint(
 
     headers = {
         "content-disposition": _format_content_disposition(overview["project_name"], ext="xlsx"),
+        RISK_MODEL_HEADER: RISK_MODEL_V1,
     }
     return Response(
         content=xlsx_bytes,

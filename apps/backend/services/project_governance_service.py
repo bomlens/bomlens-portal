@@ -68,6 +68,7 @@ from sqlalchemy import String, cast, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.authz import assert_team_access
+from core.config import risk_v2_enabled
 from core.security import CurrentUser
 from models import Scan
 from schemas.project_governance import (
@@ -82,6 +83,7 @@ from services.policy_gate import evaluate_gate
 from services.project_detail_service import _load_project, distributions_for_scan
 from services.project_service import ProjectForbidden
 from services.release_snapshot_service import _severity_distribution_by_scan
+from services.risk_v2 import project_risk_v2
 
 log = structlog.get_logger("project_governance.service")
 
@@ -159,6 +161,7 @@ async def get_project_governance(
     # in the band three pixels above it. Sharing the query is what makes that
     # class of drift impossible rather than merely tested for.
     score = 0.0
+    licenses: dict[str, int] | None = None
     if current_scan_id:
         severity, licenses, _ = await distributions_for_scan(
             session, scan_id=current_scan_id
@@ -183,10 +186,17 @@ async def get_project_governance(
         _pending_approvals(session, project_ids=[project_id]),
     )
 
+    risk_v2 = (
+        await project_risk_v2(session, project_id, license_distribution=licenses)
+        if risk_v2_enabled()
+        else None
+    )
+
     governance = ProjectGovernance(
         project_id=project_id,
         scanned=current_scan_id is not None,
         risk_score=score,
+        risk_v2=risk_v2,
         gate=GovernanceGate(
             # `evaluate_gate` reports a verdict even with no scan to judge;
             # the band shows "never scanned" instead, so the status is only

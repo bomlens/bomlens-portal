@@ -226,6 +226,30 @@ Both axes refresh after every scan and after every CVE re-detection. Read them a
 Screenshots taken before  W1 show a single gauge labelled "Risk". The two-axis card replaces it. The numbers are not strictly comparable between the old single score and either of the two new axes — re-baseline against your portfolio after the upgrade.
 :::
 
+### Risk model v2 (API) {#risk-model-v2}
+
+With `RISK_V2_ENABLED` on, `GET /v1/projects/{id}/overview` and `GET /v1/projects/{id}/governance` also return `risk_v2`, the risk of the project as it is now, one axis per check. It is off by default and no screen shows it yet. The fields above keep their v1 meaning.
+
+| Field | Meaning |
+|---|---|
+| `model` | `v2`. |
+| `overall` | The highest known axis, or `null` when no axis is known. |
+| `axes` | One entry per axis: `axis`, `state` and `score`. |
+| `unknown_axes` | How many listed axes have a `null` score. |
+
+The axes are `dependency` (SCA), `container`, `code` (SAST), `secret` (secret detection), `configuration` (IaC), `runtime` (DAST) and `license`. A check declared not applicable has no axis.
+
+`state` is the check's state: `covered`, `stale`, `failed` or `never`. For `license` it is judged from the portal's own scans. `score` is `null`, which means unknown and never zero, in these cases:
+
+- the state is `never` or `failed`;
+- the findings of the check are not judged yet: no run the portal treats as a baseline has been judged, or the [findings workflow](./devsecops-findings.md) is turned off.
+
+Otherwise the score is 0 to 100 from the open findings of that check, using the security bands described above for every check. Findings closed as not affected, false positive or fixed leave the score. A suppressed package finding (SCA or container) stays open, as it does for the build gate. Any open secret keeps the `secret` axis at 50 or higher. Findings of severity info or unknown add nothing, except to the secret axis.
+
+The dependency axis can differ from the v1 security score, which counts components of the latest scan and does not apply verdicts.
+
+Releases, the release comparison and the PDF and Excel reports stay on v1 and say so: `risk_model: "v1"` in the API responses, and a `Risk model` line and an `x-risk-model` header for the reports. An overview request pinned to a past scan (`scan_id`) has no `risk_v2`.
+
 ## Build gate verdict (Overview tab)
 
 The **Overview** tab shows a **Build gate** card next to the risk gauge. It surfaces the same build-blocking verdict the CI integration computes — so you can read the gate result in the portal without opening a CI log. The card evaluates the project's **main line** — the newest successful scan whose branch matches the project's default branch (falling back to `main`, and to the newest successful scan of any branch if neither matched). A project scanned on several branches therefore shows a stable verdict instead of one that flips to whichever branch finished last.

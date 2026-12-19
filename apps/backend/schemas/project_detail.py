@@ -46,7 +46,16 @@ import uuid
 from datetime import date, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+    model_validator,
+)
+
+from schemas.risk import RiskV2
 
 # Severity / license enum values mirror models.scan but we re-declare them as
 # Literals here so OpenAPI receives a precise enum (rather than a free string).
@@ -345,6 +354,14 @@ class ProjectOverviewResponse(BaseModel):
             "badge and to drive the set/rotate/clear control."
         ),
     )
+    risk_v2: RiskV2 | None = Field(
+        default=None,
+        description=(
+            "The per-axis risk of the project now. Present only while "
+            "`RISK_V2_ENABLED` is on and no `scan_id` pins an earlier snapshot; "
+            "the three scores above stay v1."
+        ),
+    )
     current_user_role: TeamScopedRole = Field(
         description=(
             "The requesting user's effective role *within this project's owning "
@@ -356,6 +373,19 @@ class ProjectOverviewResponse(BaseModel):
             "actions such as vulnerability suppression (BUG-005)."
         ),
     )
+
+    @model_serializer(mode="wrap")
+    def _without_absent_risk_v2(  # type: ignore[no-untyped-def]
+        self, handler: SerializerFunctionWrapHandler
+    ):
+        """Leave ``risk_v2`` out when there is none (the switch is off, or a
+        ``scan_id`` pins a past snapshot), so the response reads byte for byte
+        as before. No return annotation: one would replace the model's
+        schema."""
+        data = handler(self)
+        if isinstance(data, dict) and self.risk_v2 is None:
+            data.pop("risk_v2", None)
+        return data
 
 
 # ---------------------------------------------------------------------------

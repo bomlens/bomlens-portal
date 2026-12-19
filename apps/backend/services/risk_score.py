@@ -61,6 +61,36 @@ trends.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from typing import Final
+
+#: The model the single-scan scores below implement. Release rows, scan
+#: comparison and reports stay on it, because no score is stored and a newer
+#: model would silently re-score past releases (stage 3, D3-6).
+RISK_MODEL_V1: Final = "v1"
+#: The per-axis model of the current views (``services.risk_v2``).
+RISK_MODEL_V2: Final = "v2"
+
+#: The v2 axis of each security gate, in the order the API lists the axes.
+#: The licence axis comes last; it has no gate of its own.
+AXIS_BY_CHECK_TYPE: Final[dict[str, str]] = {
+    "sca": "dependency",
+    "container": "container",
+    "sast": "code",
+    "secret_detection": "secret",
+    "iac": "configuration",
+    "dast": "runtime",
+}
+LICENSE_AXIS: Final = "license"
+RISK_AXIS_VALUES: tuple[str, ...] = (*AXIS_BY_CHECK_TYPE.values(), LICENSE_AXIS)
+
+#: States in which a gate's findings are unknown, so its axis has no score.
+UNKNOWN_STATES: tuple[str, ...] = ("never", "failed")
+#: Left out of the axes altogether.
+NOT_APPLICABLE_STATE: Final = "not_applicable"
+
+#: Lowest score of the secret axis while any secret is open: the floor of the
+#: High band (stage 3, D3-2).
+SECRET_FLOOR: Final = 50.0
 
 # Within-band shape constant. Larger K => the score climbs toward the band
 # ceiling more slowly (each additional finding matters less). K=4 gives a
@@ -120,6 +150,21 @@ def license_score(license_distribution: Mapping[str, int]) -> float:
 def overall_risk_score(security: float, license_: float) -> float:
     """Back-compat single score: the worse of the two axes."""
     return max(security, license_)
+
+
+def gate_axis_score(check_type: str, open_by_severity: Mapping[str, int]) -> float:
+    """v2 score of one gate from its open findings per severity.
+
+    Every gate uses the security bands (one normalised severity scale). Any
+    open secret keeps the secret axis at or above the High band, whatever its
+    severity. ``info`` and ``unknown`` score nothing, as in v1.
+    """
+    score = security_score(open_by_severity)
+    if AXIS_BY_CHECK_TYPE[check_type] == "secret" and any(
+        count > 0 for count in open_by_severity.values()
+    ):
+        return max(score, SECRET_FLOOR)
+    return score
 
 
 def compute_risk_score(

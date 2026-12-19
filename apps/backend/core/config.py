@@ -1121,6 +1121,19 @@ def priority_storage_enabled() -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
+def risk_v2_enabled() -> bool:
+    """``RISK_V2_ENABLED``: the per-axis risk model of DevSecOps stage 3 (unit
+    3-08), ``risk_v2`` on the project overview and governance responses.
+
+    Off by default until the release that shows v1 and v2 side by side. While
+    it is off the field is left out of both responses and of the API
+    document, so they read as before. Only an explicit true token turns it
+    on; a typo leaves it off. Read at call time (rule #11).
+    """
+    raw = os.getenv("RISK_V2_ENABLED", "false").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
 def demo_read_only() -> bool:
     """v2.1 Track B (B5) — live-demo read-only guard.
 

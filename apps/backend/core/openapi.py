@@ -58,6 +58,7 @@ from core.config import (
     change_requests_enabled,
     check_policies_write_enabled,
     priority_storage_enabled,
+    risk_v2_enabled,
     services_enabled,
 )
 from core.errors import PROBLEM_CONTENT_TYPE
@@ -222,6 +223,12 @@ def describe_security(schema: dict[str, Any]) -> dict[str, Any]:
 #: (``include_in_schema``); a field of a shared model has no route of its own,
 #: so it is taken out here.
 SWITCHED_FIELDS: tuple[tuple[str, str, Any, tuple[str, ...]], ...] = (
+    # The per-axis risk of the current views (unit 3-08). The responses leave
+    # the field out themselves while there is none.
+    *(
+        (model, "risk_v2", risk_v2_enabled, ("RiskV2", "RiskAxis"))
+        for model in ("ProjectOverviewResponse", "ProjectGovernance")
+    ),
     (
         "TransitionApprovalListOut",
         "change_requests",
@@ -318,13 +325,15 @@ def install_openapi(app: FastAPI) -> None:
         # ``api.v1.services``; ``CHANGE_REQUESTS_ENABLED``, see
         # ``api.v1.change_requests`` and :data:`SWITCHED_FIELDS`;
         # ``CHECK_POLICIES_WRITE_ENABLED``, see ``api.v1.check_policies``;
-        # ``PRIORITY_STORAGE_ENABLED``, see :data:`SWITCHED_PARAMETERS`), so a
-        # document built under one value is not served under the other.
+        # ``PRIORITY_STORAGE_ENABLED``, see :data:`SWITCHED_PARAMETERS`;
+        # ``RISK_V2_ENABLED``, see :data:`SWITCHED_FIELDS`), so a document
+        # built under one value is not served under the other.
         key = (
             services_enabled(),
             change_requests_enabled(),
             check_policies_write_enabled(),
             priority_storage_enabled(),
+            risk_v2_enabled(),
         )
         if app.openapi_schema and getattr(app.state, "openapi_schema_key", None) == key:
             return app.openapi_schema
