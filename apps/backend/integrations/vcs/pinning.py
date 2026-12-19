@@ -11,9 +11,8 @@ loopback address a moment later (DNS rebinding) cannot move the request.
 Only the TCP dial changes. The URL keeps the host name, so the ``Host``
 header, the TLS SNI name and certificate verification all use the name, not
 the address. The client is built with ``trust_env=False``: no proxy from the
-environment and no ``.netrc``. A deployment proxy is not used for code host
-connections, because a proxy would make its own resolution and the screened
-address would no longer be the one reached. The TLS trust set still honours
+environment and no ``.netrc``; the proxy case is the separate branch below.
+The TLS trust set still honours
 ``SSL_CERT_FILE`` and ``SSL_CERT_DIR`` (``httpx.create_ssl_context``), so a
 private certificate authority keeps working.
 

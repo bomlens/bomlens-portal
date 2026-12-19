@@ -814,6 +814,39 @@ async def test_the_nearest_binding_for_the_host_is_not_widened_by_a_parent(
 
 @pytest.mark.usefixtures("enabled", "host")
 @pytest.mark.parametrize(
+    "child_base_url",
+    ["https://gitlab.example.test/gitlab/", "https://gitlab.example.test:8443/"],
+)
+async def test_a_bound_host_with_another_address_does_not_fall_back_to_a_parent(
+    client, monkeypatch, child_base_url: str
+) -> None:
+    """The child's binding names the host but not this port or path prefix:
+    it still decides, so the parent's unlimited binding is not used."""
+    monkeypatch.setenv("GROUP_CASCADE_ENABLED", "true")
+    factory = await _factory(client)
+    async with factory() as session:
+        org = await make_organization(session)
+        root = await make_team(session, organization=org)
+        child = await make_team(session, organization=org, parent=root)
+        admin = await make_user(session, is_superuser=True)
+    await _connection(client, admin, [root.id])
+    await _connection(
+        client,
+        admin,
+        None,
+        token=TOKEN_B,
+        base_url=child_base_url,
+        bindings=[{"group_id": str(child.id), "allowed_namespaces": ["team-a"]}],
+    )
+    (in_child,) = await _projects(client, child, "team-b/api")
+    (in_root,) = await _projects(client, root, "team-b/api")
+    assert not await _resolves(client, in_child)
+    # The parent's own projects are unaffected.
+    assert await _resolves(client, in_root)
+
+
+@pytest.mark.usefixtures("enabled", "host")
+@pytest.mark.parametrize(
     "bindings",
     [
         [{"allowed_namespaces": ["team-a"]}],

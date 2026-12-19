@@ -295,6 +295,18 @@ def _host_of(base_url: str) -> str:
     return (urlsplit(base_url).hostname or "").lower()
 
 
+def _git_url_host(git_url: str | None) -> str:
+    """The host name of a ``git_url`` in URL or SCP form, lower case, or ""."""
+    candidate = (git_url or "").strip()
+    if "://" in candidate:
+        try:
+            return (urlsplit(candidate).hostname or "").lower()
+        except ValueError:
+            return ""
+    head = candidate.partition(":")[0]
+    return head.rpartition("@")[2].lower()
+
+
 def _addresses(host_kind: str, base_url: str) -> tuple[str, str]:
     if host_kind not in VCS_HOST_KINDS:
         raise VcsConnectionError(f"host_kind must be one of {list(VCS_HOST_KINDS)}")
@@ -816,6 +828,15 @@ async def _connection_publisher(
                     project.git_url, host_kind=connection.host_kind, base_url=connection.base_url
                 )
             except HostMismatch:
+                if _host_of(connection.base_url) == _git_url_host(project.git_url):
+                    # Same host name, other port or path prefix: this is still
+                    # the nearest binding for the host, so it decides and a
+                    # broader one further up is not consulted.
+                    log.warning(
+                        "vcs_connection.address_mismatch_on_bound_host",
+                        connection_id=str(connection.id),
+                    )
+                    return None
                 continue
             except RepoAddressError:
                 return None
