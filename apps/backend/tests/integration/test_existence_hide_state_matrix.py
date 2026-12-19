@@ -14,6 +14,8 @@ reach a state-derived 409:
 
   - scan delete   × active scan        → ScanNotFound  (not ScanDeleteConflict)
   - scan trigger  × scan-in-progress   → ScanForbidden (not ScanInProgressConflict)
+  - scan trigger with a commit × scan-in-progress (any pin, unit 4-06)
+                                       → ScanForbidden (not ScanInProgressConflict)
   - sbom-ingest   × scan-in-progress   → ScanForbidden (not ScanInProgressConflict)
   - sbom-ingest   × archived project   → ScanForbidden (not ScanArchivedConflict)
   - vuln status   × stale if_match     → VulnerabilityNotFound (not VulnerabilityConflict)
@@ -364,6 +366,37 @@ async def test_outsider_never_learns_the_active_scan_id(
 
     # Belt and braces: the denial carries no extensions at all, so no future
     # edit can leak the id by widening what ScanForbidden reports.
+    assert not isinstance(raised.value, ScanInProgressConflict)
+    assert getattr(raised.value, "extensions", {}) == {}
+
+
+@pytest.mark.parametrize("active_sha", [None, "a" * 40, "b" * 40])
+async def test_outsider_with_a_commit_never_learns_what_the_active_scan_pins(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    active_sha: str | None,
+) -> None:
+    """Unit 4-06 adds a 409 state (``active_scan_commit_differs``) that says
+    whether the busy scan pins the caller's commit. Comparing commits is a
+    peek at the project's state, so the permission denial fires first
+    whatever the active scan pins: never the 409 with or without the id."""
+    from schemas.scan import ScanCreate
+    from services.scan_service import ScanForbidden, ScanInProgressConflict, trigger_scan
+
+    monkeypatch.setenv("COMMIT_PINNED_SCANS_ENABLED", "true")
+    actor, owning_team = await _outsider_and_resource_team(db_session)
+    project = await make_project(db_session, team=owning_team)
+    scan = await make_scan(db_session, project=project, status="running")
+    scan.requested_sha = active_sha
+    await db_session.commit()
+
+    with pytest.raises(ScanForbidden) as raised:
+        await trigger_scan(
+            db_session,
+            project_id=project.id,
+            payload=ScanCreate(kind="source", commit_sha="a" * 40),
+            actor=actor,
+        )
     assert not isinstance(raised.value, ScanInProgressConflict)
     assert getattr(raised.value, "extensions", {}) == {}
 

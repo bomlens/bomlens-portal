@@ -83,6 +83,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.security import CurrentUser
 from models import Scan, Vulnerability, VulnerabilityFinding
+from models.scan import current_result_candidate
 from models.security_finding_vocab import VERDICT_READ_SCAN_PINNED
 from schemas.dashboard_trends import (
     DashboardTrends,
@@ -154,6 +155,7 @@ def _ordered_scans_cte(
         )
         .where(Scan.project_id.in_(project_ids))
         .where(cast(Scan.status, String) == "succeeded")
+        .where(current_result_candidate())
         .where(Scan.created_at < end_ts)
         .cte("ordered_scans")
     )
@@ -303,6 +305,7 @@ def _level_scan_ids(
         select(Scan.id)
         .where(Scan.project_id.in_(project_ids))
         .where(cast(Scan.status, String) == "succeeded")
+        .where(current_result_candidate())
         .where(Scan.created_at >= start_ts)
         .where(Scan.created_at < end_ts)
     )
@@ -346,6 +349,7 @@ async def _window_scan_rows(
         select(Scan.id, Scan.project_id, Scan.created_at)
         .where(Scan.project_id.in_(project_ids))
         .where(cast(Scan.status, String) == "succeeded")
+        .where(current_result_candidate())
         .where(Scan.created_at >= start_ts)
         .where(Scan.created_at < end_ts)
         .order_by(Scan.created_at, Scan.id)
@@ -373,6 +377,7 @@ def _anchor_scan_stmt(
         .distinct(Scan.project_id)
         .where(Scan.project_id.in_(project_ids))
         .where(cast(Scan.status, String) == "succeeded")
+        .where(current_result_candidate())
         .where(Scan.created_at < start_ts)
         .order_by(Scan.project_id, Scan.created_at.desc(), Scan.id.desc())
     )

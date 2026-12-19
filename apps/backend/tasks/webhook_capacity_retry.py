@@ -162,12 +162,29 @@ def _process_capacity_retry(
 
     reason = capacity_guard_reason_sync(session, team_id=project.team_id)
     if reason is None:
-        scan_id = enqueue_system_triggered_scan_sync(session, project, metadata=metadata)
+        scan_id = enqueue_system_triggered_scan_sync(
+            session, project, metadata=metadata, commit_sha=metadata.get("commit_sha")
+        )
         status = "enqueued" if scan_id else "skipped_active_scan"
         delivery.outcome = status
         if scan_id is not None:
             delivery.enqueued_scan_id = scan_id
         session.commit()
+        if scan_id is None:
+            # Unit 4-06: a commit accepted with the delivery and turned away by
+            # a scan of another commit gets its follow-up, as on the direct
+            # webhook path (services.webhook_service._queue_followup).
+            from services.scan_followup_service import queue_followup_scan_sync
+
+            try:
+                queue_followup_scan_sync(session, project_id=project_id, metadata=metadata)
+            except Exception as exc:  # noqa: BLE001 - the outcome is already stored
+                session.rollback()
+                log.warning(
+                    "webhook.capacity_retry.followup_not_queued",
+                    delivery_id=str(delivery_id),
+                    error=str(exc)[:200],
+                )
         log.info(
             "webhook.capacity_retry.resolved",
             delivery_id=str(delivery_id),

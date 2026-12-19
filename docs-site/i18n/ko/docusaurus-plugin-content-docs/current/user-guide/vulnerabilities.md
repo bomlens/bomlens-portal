@@ -599,15 +599,15 @@ SLA 기한이 없는 결과도 있습니다. 기본 브랜치 스캔이 아직 �
 `manual_due_on`으로 돌려주며, SLA 기한이 있으면 `null`입니다(그때는 사람이 정한 날짜가
 그 기한 계산에 들어갑니다).
 
-<!-- docs-uat: id=vulns-person-date-not-a-deadline kind=sql ctx=postgres expect=rows:0 tier=nightly -->
 상태가 없는 패키지 결과에는 사람이 어떤 날짜를 정했든 SLA 기한이 없습니다.
 
-   ```sql
-   SELECT id FROM security_findings
-    WHERE check_type IN ('sca', 'container')
-      AND status IS NULL
-      AND due_on IS NOT NULL;
-   ```
+<!-- docs-uat: id=vulns-person-date-not-a-deadline kind=sql ctx=postgres expect=rows:0 tier=nightly -->
+```sql
+SELECT count(*) FROM security_findings
+ WHERE check_type IN ('sca', 'container')
+   AND status IS NULL
+   AND due_on IS NOT NULL;
+```
 
 옮기면서 달라지는 점은 다음과 같습니다. 옮기기 전에는 어느 스캔에서든 처음 발견한
 시각에 조치 기간을 더한 시각이 기한이었습니다. 옮긴 뒤에는 기본 브랜치 스캔이 그
@@ -937,14 +937,16 @@ Trivy DB가 갱신되어 새 CVE가 도착하면 **자동 재매칭** Celery bea
 <!-- docs-uat: id=vulns-status-badge-updates kind=ui harness=vulnStatusUpdates(portal-web) tier=nightly -->
 1. status 배지가 테이블에서 즉시 갱신.
 <!-- docs-uat: id=vulns-audit-recorded kind=sql ctx=postgres expect=rows:>0 tier=nightly -->
-2. 감사 로그에 `target_table=vulnerability_findings&action=update`가 `previous_status`, `new_status`, `justification`을 diff에 담아 기록.
+2. 감사 로그에 `target_table=security_findings&action=update` 행이 남음. diff에는 새 `verdict_status`, `previous` 아래의 이전 값, 사유를 적었다면 `analysis_justification`이 담김.
 
    ```sql
    SELECT count(*) FROM audit_logs
-    WHERE target_table = 'vulnerability_findings'
+    WHERE target_table = 'security_findings'
       AND action = 'update'
-      AND diff ? 'previous_status'
-      AND diff ? 'new_status'
+      AND diff ->> 'reason' = 'sca_verdict'
+      AND diff ? 'verdict_status'
+      AND diff -> 'previous' ? 'verdict_status'
+      AND diff ? 'analysis_justification'
       AND created_at > now() - interval '1 hour';
    ```
 

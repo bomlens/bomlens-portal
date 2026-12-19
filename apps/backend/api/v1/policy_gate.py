@@ -88,7 +88,11 @@ from services.sca_comment import (
     post_pr_comment,
 )
 from services.sca_verdict import verdict_view
-from services.scan_resolution import SnapshotScanNotFound, resolve_snapshot_scan_id
+from services.scan_resolution import (
+    SnapshotScanNotFound,
+    gate_fallback_scan_id,
+    resolve_snapshot_scan_id,
+)
 from services.scan_service import normalize_ref
 from services.upgrade_recommendation import (
     FindingSignal,
@@ -443,6 +447,11 @@ async def get_gate_result_sarif_endpoint(
     project = await session.get(Project, project_id)
     project_name = project.slug if project is not None else str(project_id)
 
+    named_ref = normalize_ref(ref)
+    if resolved_scan_id is None and scan_id is None and named_ref is not None:
+        # Same fallback as the gate result (services.policy_gate.evaluate_gate):
+        # the newest pinned scan of a ref that has no current result.
+        resolved_scan_id = await gate_fallback_scan_id(session, project_id, named_ref)
     findings: list[dict[str, Any]] = []
     if resolved_scan_id is not None:
         findings = await _open_findings_for_sarif(session, scan_id=resolved_scan_id)

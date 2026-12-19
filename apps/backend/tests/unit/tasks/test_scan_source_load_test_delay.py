@@ -42,6 +42,8 @@ class _FakeScan:
     id: uuid.UUID
     # S8: scan_source_task snapshots scan.ref before the pipeline runs.
     ref: str | None = None
+    # Unit 4-06: the task also snapshots the requested commit.
+    requested_sha: str | None = None
 
 
 class _FakeProject:

@@ -33,6 +33,7 @@ from sqlalchemy.orm import Session, selectinload
 from core.audit import bind_audit_team as _bind_audit_team
 from core.audit import get_audit_context
 from core.authz import can_access_group, is_super_admin, super_admin_reaches, team_scope_filter
+from core.config import commit_pinned_scans_enabled
 from core.pii_mask import mask_pii
 from core.security import CurrentUser
 from models import (
@@ -117,7 +118,13 @@ class ScanInProgressConflict(ScanError):
     status_code = 409
     title = "Scan Already In Progress"
 
-    def __init__(self, detail: str, *, active_scan_id: uuid.UUID | None = None) -> None:
+    def __init__(
+        self,
+        detail: str,
+        *,
+        active_scan_id: uuid.UUID | None = None,
+        commit_differs: bool = False,
+    ) -> None:
         """Carry the id of the scan that is holding the slot, when we know it.
 
         A CI client that hits this has nothing useful to do with a bare 409: it
@@ -133,17 +140,23 @@ class ScanInProgressConflict(ScanError):
         """
         super().__init__(detail)
         self.active_scan_id = active_scan_id
+        #: Unit 4-06: the slot is held by a scan of a different commit, so its
+        #: id is withheld (see ``_in_progress_conflict``).
+        self.commit_differs = commit_differs
         self.extensions = (
             {"active_scan_id": str(active_scan_id)} if active_scan_id is not None else {}
         )
+        if commit_differs:
+            self.extensions["active_scan_commit_differs"] = True
 
 
-async def _active_scan_id_for_ref(
+async def _active_scan_for_ref(
     session: AsyncSession,
     project_id: uuid.UUID,
     ref: str | None,
-) -> uuid.UUID | None:
-    """Find the queued/running scan occupying ``(project_id, ref)``.
+) -> tuple[uuid.UUID, str | None] | None:
+    """Find the queued/running scan occupying ``(project_id, ref)``: its id and
+    the commit it requested.
 
     Called only after the partial unique index has already rejected an insert,
     so a row is expected — but it may have finished in between, hence the
@@ -154,15 +167,43 @@ async def _active_scan_id_for_ref(
     would evaluate to NULL and match nothing.
     """
     stmt = (
-        select(Scan.id)
+        select(Scan.id, Scan.requested_sha)
         .where(Scan.project_id == project_id)
         .where(Scan.ref.is_not_distinct_from(ref))
         .where(Scan.status.in_(("queued", "running")))
         .order_by(Scan.created_at.desc())
         .limit(1)
     )
-    result = await session.execute(stmt)
-    return result.scalar_one_or_none()
+    row = (await session.execute(stmt)).first()
+    if row is None:
+        return None
+    return row.id, row.requested_sha
+
+
+async def _in_progress_conflict(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    ref: str | None,
+    requested_sha: str | None,
+) -> ScanInProgressConflict:
+    """The 409 for an insert the active-scan index rejected.
+
+    A caller that named no commit gets what it always got: the active scan's
+    id, whatever that scan is checking out. A caller that named a commit
+    (unit 4-06) gets the id only when the active scan asked for the same
+    commit. Otherwise the active scan's verdict says nothing about the code
+    this caller asked for, and naming it would let a CI client attach to it
+    and grade the wrong commit; ``active_scan_commit_differs`` tells the
+    caller to wait and trigger again instead.
+    """
+    detail = _in_progress_detail(project_id, ref)
+    active = await _active_scan_for_ref(session, project_id, ref)
+    if active is None:
+        return ScanInProgressConflict(detail)
+    active_id, active_sha = active
+    if requested_sha is not None and active_sha != requested_sha:
+        return ScanInProgressConflict(detail, commit_differs=True)
+    return ScanInProgressConflict(detail, active_scan_id=active_id)
 
 
 def _in_progress_detail(project_id: object, ref: str | None) -> str:
@@ -927,6 +968,7 @@ async def trigger_scan(
     # MissingGreenlet. Plain locals are safe.
     project_id_value = project.id
     project_team_id = project.team_id
+    requested_sha = payload.commit_sha
 
     # Defence in depth: even though `ScanCreate._validate_metadata` already
     # bounds size + depth, we mask any nested credential-shaped keys so the
@@ -947,7 +989,13 @@ async def trigger_scan(
         # ref-keyed retire query (run when this scan later succeeds) is
         # index-driven. NULL when the trigger carried no ref (ad-hoc scans).
         ref=normalize_ref(safe_metadata.get("ref")),
+        # Commit-pinned scans (unit 4-06). Always None while the switch is
+        # off: the schema refuses commit_sha then.
+        requested_sha=requested_sha,
     )
+    # A plain local, for the same reason as project_id_value above: the 409
+    # path reads it after a rollback has expired the row.
+    scan_ref = scan.ref
     session.add(scan)
     # Flush so `scan.id` is populated; we need it to update
     # `project.latest_scan_id` in the same transaction.
@@ -961,11 +1009,8 @@ async def trigger_scan(
         # active-scan one — projects are validated above and the FK target
         # exists.
         await session.rollback()
-        raise ScanInProgressConflict(
-            _in_progress_detail(project_id_value, scan.ref),
-            active_scan_id=await _active_scan_id_for_ref(
-                session, project_id_value, scan.ref
-            ),
+        raise await _in_progress_conflict(
+            session, project_id_value, scan_ref, requested_sha
         ) from exc
 
     # I-2: keep the project.latest_scan_id pointer in sync so list pages
@@ -983,11 +1028,8 @@ async def trigger_scan(
         # primary check, but commit-time constraint validation is also
         # possible if the txn was held briefly). Translate identically.
         await session.rollback()
-        raise ScanInProgressConflict(
-            _in_progress_detail(project_id_value, scan.ref),
-            active_scan_id=await _active_scan_id_for_ref(
-                session, project_id_value, scan.ref
-            ),
+        raise await _in_progress_conflict(
+            session, project_id_value, scan_ref, requested_sha
         ) from exc
 
     await session.refresh(scan)
@@ -1442,11 +1484,52 @@ def _disk_over_hard_limit() -> bool:
     return False
 
 
+def system_requested_sha(commit_sha: object) -> str | None:
+    """The commit a webhook delivery pins when it is accepted, or None (unit 4-06).
+
+    The webhook receiver hands over the commit its delivery names. It is
+    signed by the webhook secret, but it is still a value from outside, so it
+    is checked here as the API schema checks ``commit_sha``: only a full hex
+    commit id, and only while ``COMMIT_PINNED_SCANS_ENABLED`` is on. Anything
+    else pins nothing, and the scan behaves as it did before 0126. An
+    all-zero id (a deleted branch's ``after``) is not a commit.
+
+    The switch is read here, at acceptance, and only here. What it accepts
+    goes into the delivery's scan metadata, and a later replay of that
+    delivery (the capacity retry, the follow-up scan) pins the same commit
+    through :func:`accepted_commit_sha` whatever the switch says by then.
+    """
+    if not commit_pinned_scans_enabled():
+        return None
+    return accepted_commit_sha(commit_sha)
+
+
+def accepted_commit_sha(commit_sha: object) -> str | None:
+    """A commit id already accepted for a delivery, checked again, or None.
+
+    No switch: a delivery accepted while commit-pinned scans were on stays
+    pinned when it is replayed after they were turned off, and one accepted
+    while they were off carries no commit to replay. The shape is checked
+    again because the value comes back through a task's arguments.
+    """
+    if not isinstance(commit_sha, str) or _SYSTEM_COMMIT_SHA.fullmatch(commit_sha) is None:
+        return None
+    lowered = commit_sha.lower()
+    if lowered.strip("0") == "":
+        return None
+    return lowered
+
+
+#: A full commit id from a webhook delivery (40 or 64 hex digits).
+_SYSTEM_COMMIT_SHA = re.compile(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}")
+
+
 async def enqueue_system_triggered_scan_async(
     session: AsyncSession,
     project: Project,
     *,
     metadata: dict[str, object],
+    commit_sha: str | None = None,
 ) -> uuid.UUID | None:
     """Create a queued ``kind='source'`` Scan with no human actor, and dispatch it.
 
@@ -1477,6 +1560,7 @@ async def enqueue_system_triggered_scan_async(
         started_by_system=True,
         scan_metadata=metadata,
         ref=normalize_ref(metadata.get("ref")),  # type: ignore[arg-type]
+        requested_sha=accepted_commit_sha(commit_sha),
     )
     session.add(scan)
     try:
@@ -1526,6 +1610,7 @@ def enqueue_system_triggered_scan_sync(
     metadata: dict[str, object],
     requested_by_user_id: uuid.UUID | None = None,
     started_by_system: bool = True,
+    commit_sha: str | None = None,
 ) -> uuid.UUID | None:
     """Sync twin of :func:`enqueue_system_triggered_scan_async`, for Celery.
 
@@ -1557,6 +1642,7 @@ def enqueue_system_triggered_scan_sync(
         started_by_system=started_by_system,
         scan_metadata=metadata,
         ref=normalize_ref(metadata.get("ref")),  # type: ignore[arg-type]
+        requested_sha=accepted_commit_sha(commit_sha),
     )
     session.add(scan)
     try:
@@ -1623,5 +1709,7 @@ __all__ = [
     "list_scans_for_project",
     "normalize_ref",
     "prepare_scan_target",
+    "accepted_commit_sha",
+    "system_requested_sha",
     "trigger_scan",
 ]

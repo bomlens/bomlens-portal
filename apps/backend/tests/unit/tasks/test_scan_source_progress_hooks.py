@@ -49,6 +49,10 @@ class _FakeScan:
         # Same short-circuit for the label-keyed retire: an unlabelled scan
         # returns before touching the session.
         self.scan_metadata: dict[str, Any] = {}
+        # Unit 4-06: an unpinned scan replaces its ref's result.
+        self.requested_sha: str | None = None
+        self.scanned_sha: str | None = None
+        self.ref_tip_sha: str | None = None
 
 
 class _FakeSession:

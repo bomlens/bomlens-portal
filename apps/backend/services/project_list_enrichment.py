@@ -87,6 +87,7 @@ from models import (
     VulnerabilityFinding,
 )
 from models.auth import Group
+from models.scan import current_result_candidate
 from schemas.group import GroupBreadcrumbEntry
 
 # Higher rank = "worse". Mirrors ``dashboard_service`` / ``project_detail_service``
@@ -216,6 +217,7 @@ async def _latest_succeeded_scan_id_map(
         .distinct(Scan.project_id)
         .where(_among(Scan.project_id, project_ids))
         .where(cast(Scan.status, String) == "succeeded")
+        .where(current_result_candidate())
         # scan-retention: a superseded snapshot is never the live posture, its
         # ref already has a newer winner, so it must not drive the risk badge.
         .where(Scan.superseded_at.is_(None))

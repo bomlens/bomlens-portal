@@ -62,6 +62,7 @@ from models import Project, WebhookDelivery
 from services.scan_service import (
     capacity_guard_reason,
     enqueue_system_triggered_scan_async,
+    system_requested_sha,
 )
 
 log = structlog.get_logger("webhook.service")
@@ -562,6 +563,27 @@ async def _finish_delivery(
         )
 
 
+async def _queue_followup(
+    session: AsyncSession, *, project_id: uuid.UUID, metadata: dict[str, Any]
+) -> None:
+    """Leave a follow-up scan for a pinned commit the active scan turned away.
+
+    Unit 4-06 (PR #851 review): only a delivery whose commit was accepted
+    while ``COMMIT_PINNED_SCANS_ENABLED`` was on carries ``commit_sha`` in its
+    metadata, so with the switch off this does nothing and the delivery ends
+    as it always did. The answer to the Git host stays
+    ``skipped_active_scan`` either way; a failure here is logged, never
+    turned into an error response.
+    """
+    from services.scan_followup_service import queue_followup_scan_async
+
+    try:
+        await queue_followup_scan_async(session, project_id=project_id, metadata=metadata)
+    except Exception as exc:  # noqa: BLE001 - the delivery is already answered
+        await session.rollback()
+        log.warning("webhook.followup_not_queued", project_id=str(project_id), error=str(exc)[:200])
+
+
 def _schedule_capacity_retry(
     *,
     delivery_row_id: uuid.UUID,
@@ -793,6 +815,7 @@ async def process_github_webhook(
         "delivery_id": delivery_id,
         "ref": _github_ref(payload, event_type),
     }
+    _add_commit_sha(scan_metadata, _github_commit_sha(payload, event_type))
     sender = _github_sender(payload)
     if sender is not None:
         scan_metadata["vcs_sender"] = sender
@@ -820,9 +843,13 @@ async def process_github_webhook(
         return WebhookProcessResult(status=capacity_block, delivery=delivery)
 
     # Step 7: enqueue source scan.
-    scan_id = await _enqueue_source_scan(session, project, metadata=scan_metadata)
+    scan_id = await _enqueue_source_scan(
+        session, project, metadata=scan_metadata, commit_sha=scan_metadata.get("commit_sha")
+    )
     status = "enqueued" if scan_id else "skipped_active_scan"
     await _finish_delivery(session, delivery, status, scan_id=scan_id)
+    if scan_id is None:
+        await _queue_followup(session, project_id=project_id_value, metadata=scan_metadata)
 
     log.info(
         "webhook.github.processed",
@@ -873,6 +900,47 @@ def _gitlab_ref(payload: dict[str, Any], event_header: str) -> str | None:
         return None
     ref = payload.get("ref")
     return ref if isinstance(ref, str) else None
+
+
+def _github_commit_sha(payload: dict[str, Any], event_type: str) -> object:
+    """The commit a GitHub delivery names (unit 4-06), unchecked.
+
+    ``after`` on ``push``; the pull request's head on ``pull_request``. The
+    head, not the merge ref's commit: a commit status attaches to the head
+    (decision D4-8), and the merge commit is not in the payload.
+    """
+    if event_type == "pull_request":
+        head = (payload.get("pull_request") or {}).get("head")
+        return head.get("sha") if isinstance(head, dict) else None
+    return payload.get("after")
+
+
+def _gitlab_commit_sha(payload: dict[str, Any], event_header: str) -> object:
+    """The commit a GitLab delivery names (unit 4-06), unchecked.
+
+    ``checkout_sha`` on push and tag push (for an annotated tag ``after`` is
+    the tag object, not a commit); ``object_attributes.last_commit.id`` on a
+    merge request, the source branch head that ``refs/merge-requests/N/head``
+    points at.
+    """
+    if event_header == "Merge Request Hook":
+        last_commit = (payload.get("object_attributes") or {}).get("last_commit")
+        return last_commit.get("id") if isinstance(last_commit, dict) else None
+    return payload.get("checkout_sha")
+
+
+def _add_commit_sha(scan_metadata: dict[str, Any], candidate: object) -> None:
+    """Put the delivery's commit in the scan metadata when it pins the scan.
+
+    Nothing is added while ``COMMIT_PINNED_SCANS_ENABLED`` is off, or when the
+    value is not a full commit id, so the metadata stays byte for byte what
+    it was before unit 4-06. Kept in the metadata (not only passed along) so
+    the capacity retry, which replays the metadata minutes later, pins the
+    same commit.
+    """
+    sha = system_requested_sha(candidate)
+    if sha is not None:
+        scan_metadata["commit_sha"] = sha
 
 
 #: Longest VCS account name kept (GitLab allows 255, GitHub 39).
@@ -1092,6 +1160,7 @@ async def process_gitlab_webhook(
         "delivery_id": delivery_id,
         "ref": _gitlab_ref(payload, event_header),
     }
+    _add_commit_sha(scan_metadata, _gitlab_commit_sha(payload, event_header))
     sender = _gitlab_sender(payload)
     if sender is not None:
         scan_metadata["vcs_sender"] = sender
@@ -1116,9 +1185,13 @@ async def process_gitlab_webhook(
         )
         return WebhookProcessResult(status=capacity_block, delivery=delivery)
 
-    scan_id = await _enqueue_source_scan(session, project, metadata=scan_metadata)
+    scan_id = await _enqueue_source_scan(
+        session, project, metadata=scan_metadata, commit_sha=scan_metadata.get("commit_sha")
+    )
     status = "enqueued" if scan_id else "skipped_active_scan"
     await _finish_delivery(session, delivery, status, scan_id=scan_id)
+    if scan_id is None:
+        await _queue_followup(session, project_id=project_id_value, metadata=scan_metadata)
 
     log.info(
         "webhook.gitlab.processed",

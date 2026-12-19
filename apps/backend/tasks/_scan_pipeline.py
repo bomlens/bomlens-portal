@@ -378,6 +378,25 @@ def _record_security_check_run(session: Session, scan: Scan) -> None:
         log.error("self_scan_run_not_recorded", scan_id=str(scan.id), exc_info=True)
 
 
+def replaces_ref_result(session: Session, scan: Scan) -> bool:
+    """Whether a succeeded scan becomes its ref's current result (unit 4-06).
+
+    Evaluates :func:`models.scan.current_result_candidate` on the stored row,
+    the same predicate every reader of the current result applies, so the
+    write side and the read side cannot disagree. An unpinned scan does, as
+    always; a pinned scan of an older commit of the ref (a re-run, a late CI
+    job) is that commit's result only.
+    """
+    from models.scan import current_result_candidate
+
+    return (
+        session.execute(
+            select(Scan.id).where(Scan.id == scan.id).where(current_result_candidate())
+        ).first()
+        is not None
+    )
+
+
 def mark_succeeded(scan_uuid: uuid.UUID) -> None:
     with sync_session_scope() as session:
         scan = session.get(Scan, scan_uuid)
@@ -389,12 +408,23 @@ def mark_succeeded(scan_uuid: uuid.UUID) -> None:
         # ref, so prior succeeded same-ref scans (without an explicit release
         # label) are superseded in the same transaction. No-op when the scan
         # carries no ref — those are reclaimed by the keep-last/max-age sweep.
-        supersede_prior_ref_scans(
-            session,
-            project_id=scan.project_id,
-            winner_scan_id=scan.id,
-            ref=scan.ref,
-        )
+        # Without a ref there is nothing to supersede, so the predicate is
+        # only read for a scan that has one.
+        if scan.ref is not None and replaces_ref_result(session, scan):
+            supersede_prior_ref_scans(
+                session,
+                project_id=scan.project_id,
+                winner_scan_id=scan.id,
+                ref=scan.ref,
+            )
+        elif scan.ref is not None:
+            log.info(
+                "scan_supersede_skipped_older_commit",
+                scan_id=str(scan.id),
+                ref=scan.ref,
+                scanned_sha=scan.scanned_sha,
+                ref_tip_sha=scan.ref_tip_sha,
+            )
         # Layer 1b: if this scan names a version, it becomes the snapshot that
         # version resolves to — prior succeeded scans carrying the SAME label
         # step aside. Rescanning a shipped version is routine (failed first

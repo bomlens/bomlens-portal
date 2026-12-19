@@ -58,6 +58,7 @@ from typing import Any
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
     ForeignKey,
@@ -67,11 +68,13 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    or_,
     text,
 )
 from sqlalchemy.dialects.postgresql import ENUM as PG_ENUM
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship, synonym
+from sqlalchemy.sql.elements import ColumnElement
 
 from . import Base
 
@@ -347,6 +350,15 @@ class Project(Base):
 # ---------------------------------------------------------------------------
 
 
+#: A full git commit id: 40 (SHA-1) or 64 (SHA-256) lowercase hex digits.
+#: Shared by the ``scans`` CHECK constraints (0126), the scan request schema
+#: and the worker, so the three cannot disagree on what a commit looks like.
+COMMIT_SHA_PATTERN = "^([0-9a-f]{40}|[0-9a-f]{64})$"
+
+#: Values of ``scans.sha_source``.
+SHA_SOURCE_VALUES: tuple[str, ...] = ("pinned", "ref_head", "default_branch", "ref_fallback")
+
+
 class Scan(Base):
     """
     One execution of the scan pipeline for a project.
@@ -478,6 +490,32 @@ class Scan(Base):
         ForeignKey("scans.id", ondelete="SET NULL"),
         nullable=True,
     )
+    # Commit-pinned scans (DevSecOps stage 4, unit 4-06, migration 0126).
+    #
+    # ``requested_sha``: the commit the trigger asked for (the API's
+    # ``commit_sha``, or the commit a webhook delivery names). NULL when the
+    # trigger named none, which is every scan while
+    # ``COMMIT_PINNED_SCANS_ENABLED`` is off. When set, the worker checks out
+    # exactly this commit and fails the scan if it cannot; it never falls back
+    # to the default branch.
+    #
+    # ``scanned_sha``: ``git rev-parse HEAD`` of the tree the worker actually
+    # scanned, recorded after every git checkout. NULL for upload, container
+    # and SBOM-ingest scans (no git tree) and for scans before 0126. This, not
+    # ``requested_sha`` or any caller-reported value, is the commit a verdict
+    # may be published for (decision D4-1).
+    #
+    # ``sha_source``: how ``scanned_sha`` relates to the request. ``pinned``
+    # (the requested commit, verified), ``ref_head`` (the named ref's head at
+    # fetch time), ``default_branch`` (no ref was named) or ``ref_fallback``
+    # (the named ref was gone and the default branch was scanned instead).
+    requested_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    scanned_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    sha_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    #: 0127: for a pinned scan, the tip of its ref the commit was proven an
+    #: ancestor of. A pinned scan replaces the ref's current result only when
+    #: it scanned that tip (tasks._scan_pipeline.mark_succeeded).
+    ref_tip_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=NOW
     )
@@ -503,6 +541,30 @@ class Scan(Base):
     )
 
     __table_args__ = (
+        # Commit-pinned scans (0126). Full lowercase hex only, the same shape
+        # as ``security_check_runs.commit_sha``; a pinned scan cannot record a
+        # commit other than the one it was asked for.
+        CheckConstraint(
+            f"requested_sha IS NULL OR requested_sha ~ '{COMMIT_SHA_PATTERN}'",
+            name="ck_scans_requested_sha",
+        ),
+        CheckConstraint(
+            f"scanned_sha IS NULL OR scanned_sha ~ '{COMMIT_SHA_PATTERN}'",
+            name="ck_scans_scanned_sha",
+        ),
+        CheckConstraint(
+            "sha_source IS NULL OR sha_source IN "
+            "('pinned', 'ref_head', 'default_branch', 'ref_fallback')",
+            name="ck_scans_sha_source",
+        ),
+        CheckConstraint(
+            "requested_sha IS NULL OR scanned_sha IS NULL OR scanned_sha = requested_sha",
+            name="ck_scans_pinned_sha_matches",
+        ),
+        CheckConstraint(
+            f"ref_tip_sha IS NULL OR ref_tip_sha ~ '{COMMIT_SHA_PATTERN}'",
+            name="ck_scans_ref_tip_sha",
+        ),
         Index("ix_scans_project_id", "project_id"),
         # Project-history view (project detail page).
         Index("ix_scans_project_created_at", "project_id", "created_at"),
@@ -576,6 +638,25 @@ class Scan(Base):
 # ---------------------------------------------------------------------------
 # ScanArtifact
 # ---------------------------------------------------------------------------
+
+
+def current_result_candidate(scan: Any = None) -> ColumnElement[bool]:
+    """Whether a scan may be its ref's (and project's) current result (unit 4-06).
+
+    The one rule every reader of "the latest succeeded scan" applies, and the
+    one ``tasks._scan_pipeline.replaces_ref_result`` evaluates before a scan
+    supersedes the earlier scans of its ref. An unpinned scan always may, as
+    before. A pinned scan may only when the commit it scanned is the tip of
+    the ref the worker checked it against (``scanned_sha = ref_tip_sha``): a
+    pinned scan of an older commit of the ref is that commit's result, never
+    the ref's current one. With ``COMMIT_PINNED_SCANS_ENABLED`` off no scan is
+    pinned, so the predicate holds for every row.
+
+    *scan* is ``Scan`` or an alias of it.
+    """
+    table = Scan if scan is None else scan
+    # scanned_sha = ref_tip_sha is NULL (not true) when either is NULL.
+    return or_(table.requested_sha.is_(None), table.scanned_sha == table.ref_tip_sha)
 
 
 class ScanArtifact(Base):

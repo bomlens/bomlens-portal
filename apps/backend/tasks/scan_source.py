@@ -67,7 +67,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, NamedTuple
 from urllib.parse import quote, urlsplit, urlunsplit
 
 import structlog
@@ -137,6 +137,7 @@ from models import (
     ScanArtifact,
     ScanComponent,
 )
+from models.scan import COMMIT_SHA_PATTERN, current_result_candidate
 from models.scan_fingerprint import compute_scan_fingerprint
 from services import (
     sbom_component_walk,
@@ -323,6 +324,8 @@ def _run_source_task(self: Any, scan_id: str, *, engine: str) -> None:
             # for the SAME (project_id, ref), snapshotted here for the same
             # session-detach reason as scan_metadata above.
             scan_ref = scan.ref
+            # Unit 4-06: the commit this scan must check out, or None.
+            requested_sha = scan.requested_sha
 
         # M1/M2 (concurrency-scaling plan) load-test mode: hold this worker
         # slot busy for a fixed delay instead of running cdxgen/scancode/Trivy,
@@ -345,6 +348,7 @@ def _run_source_task(self: Any, scan_id: str, *, engine: str) -> None:
                 scan_metadata=scan_metadata,
                 ref=scan_ref,
                 engine=engine,
+                requested_sha=requested_sha,
             )
     except bomlens_engine.EngineScanCancelled as exc:
         # The BomLens engine noticed the scan was cancelled: the row already
@@ -424,6 +428,7 @@ def _run_pipeline(
     scan_metadata: dict[str, Any] | None = None,
     ref: str | None = None,
     engine: str = "inprocess",
+    requested_sha: str | None = None,
 ) -> None:
     """Execute the scan stages, each with its own commit.
 
@@ -450,6 +455,7 @@ def _run_pipeline(
         project_id=project_id,
         scan_metadata=scan_metadata or {},
         mock_only=False,
+        requested_sha=requested_sha,
     )
 
     # The PROJECT root vs the workspace parent: the git path clones into
@@ -1131,6 +1137,7 @@ def _fetch_source(
     project_id: uuid.UUID | None = None,
     scan_metadata: dict[str, Any] | None = None,
     mock_only: bool = True,
+    requested_sha: str | None = None,
 ) -> Path:
     """Stage 2 fetch — git clone (default) or uploaded-zip extraction.
 
@@ -1164,6 +1171,22 @@ def _fetch_source(
     # canonical strip().lower() so worker and API agree on the source strategy
     # and neither relies on the schema being the sole gatekeeper.
     source_type = str(metadata.get("source_type", "git")).strip().lower()
+
+    # Unit 4-06: a commit-pinned scan checks out that commit or does not run.
+    # The value is checked again here, not trusted from the row: it reaches
+    # the git command line. An invalid one fails the scan; it never turns
+    # into an unpinned scan of whatever the ref or default branch holds.
+    pinned_sha: str | None = None
+    stated_ref: str | None = None
+    if requested_sha is not None:
+        pinned_sha = pinned_sha_to_fetch(requested_sha)
+        if pinned_sha is None:
+            raise _FetchAborted("the requested commit is not a full commit id")
+        if source_type == "upload" or not git_url:
+            raise _FetchAborted("a commit-pinned scan needs the project's git repository")
+        stated_ref = pinned_ref_to_check(metadata)
+        if stated_ref is None:
+            raise _FetchAborted("the ref of a commit-pinned scan is not a plain ref")
 
     # feat/zip-upload: extract an uploaded archive instead of cloning.
     if source_type == "upload":
@@ -1262,12 +1285,31 @@ def _fetch_source(
         f"http.curloptResolve={host}:{port}:{resolved_ip}" if scheme in ("http", "https") else None
     )
     ref = git_ref_to_fetch(metadata)  # pragma: no cover
-    commands = build_git_fetch_commands(  # pragma: no cover
-        clone_url=clone_url,
-        target=target,
-        ref=ref,
-        resolve_option=resolve_option,
-    )
+
+    def _fetch(url: str) -> Path:  # pragma: no cover
+        if pinned_sha is not None and stated_ref is not None:
+            return fetch_pinned_commit(
+                scan_uuid=scan_uuid,
+                clone_url=url,
+                target=target,
+                stated_ref=stated_ref,
+                resolve_option=resolve_option,
+                credential=credential,
+                source_dir=source_dir,
+                pinned_sha=pinned_sha,
+            )
+        return run_git_fetch_commands(
+            build_git_fetch_commands(
+                clone_url=url, target=target, ref=ref, resolve_option=resolve_option
+            ),
+            scan_uuid=scan_uuid,
+            clone_url=url,
+            target=target,
+            ref=ref,
+            resolve_option=resolve_option,
+            credential=credential,
+            source_dir=source_dir,
+        )
 
     # subprocess is imported at module scope so the prep helper can use it
     # too; the dead-code branch below shares that import.
@@ -1284,18 +1326,10 @@ def _fetch_source(
         port=port,
         credential_injected=credential_injected,
         ref=ref,
+        pinned_sha=pinned_sha,
     )
     try:  # pragma: no cover
-        return run_git_fetch_commands(
-            commands,
-            scan_uuid=scan_uuid,
-            clone_url=clone_url,
-            target=target,
-            ref=ref,
-            resolve_option=resolve_option,
-            credential=credential,
-            source_dir=source_dir,
-        )
+        return _fetch(clone_url)
     except _FetchAborted as exc:  # pragma: no cover
         # Redirects are refused (NO_REDIRECTS). The one redirect a forge
         # routinely answers with is "add .git" (GitLab answers 301 to a project
@@ -1305,18 +1339,7 @@ def _fetch_source(
             raise
         log.info("scan_source_fetch_retry_with_git_suffix", host=host)
         shutil.rmtree(target, ignore_errors=True)
-        return run_git_fetch_commands(
-            build_git_fetch_commands(
-                clone_url=retry_url, target=target, ref=ref, resolve_option=resolve_option
-            ),
-            scan_uuid=scan_uuid,
-            clone_url=retry_url,
-            target=target,
-            ref=ref,
-            resolve_option=resolve_option,
-            credential=credential,
-            source_dir=source_dir,
-        )
+        return _fetch(retry_url)
 
 
 _REDIRECT_ERROR_RE = re.compile(r"returned error: 30[1278]\b")
@@ -1366,33 +1389,22 @@ def run_git_fetch_commands(
     can reject you. Those stay covered by the unit tests on
     ``build_authenticated_clone_url`` and ``_scrub_clone_stderr``.
 
+    Unit 4-06: after the checkout the commit actually checked out is read
+    with ``git rev-parse HEAD`` and recorded on the scan
+    (:func:`confirm_checkout`). A commit-pinned scan does not come here; it
+    goes through :func:`fetch_pinned_commit`, which never falls back.
+
     Returns ``source_dir``. Raises :class:`_FetchAborted` when a fetch that
     named no ref fails, which is terminal.
     """
     for cmd in commands:
-        completed = subprocess.run(  # noqa: S603
-            # cmd is built from validate_git_url_with_ip output (allowlisted
-            # scheme, screened IP) plus a ref that git_ref_to_fetch has already
-            # constrained — there is no shell execution and no user-controlled
-            # arguments past those. Bandit's "untrusted input" warning is a
-            # false positive for this controlled invocation.
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=600,
-            check=False,
-        )
+        # run_git scrubs stderr (git can echo the remote URL with its
+        # credential on an auth failure) and turns a timeout into a
+        # _FetchAborted that carries no command line.
+        completed = run_git(cmd, timeout=600, credential=credential)
         if completed.returncode == 0:
             continue
-        # git can echo the remote URL (with credential) into stderr on auth
-        # failure ("fatal: could not read Username for 'https://...':"). The
-        # single-quote/trailing-colon wrapping defeats a per-token urlsplit, so
-        # scrub via `_scrub_clone_stderr`, which regex-redacts the
-        # scheme://userinfo@ shape anywhere in the string AND (belt-and-
-        # suspenders) replaces the raw + URL-encoded `credential` value. This is
-        # the only sink for the credential on this failure path; the message
-        # lands in `scan.error_message` (surfaced in the UI / audit).
-        safe_stderr = _scrub_clone_stderr(completed.stderr.strip(), credential)
+        safe_stderr = completed.stderr
         if ref is None:
             raise _FetchAborted(f"git clone exited {completed.returncode}: {safe_stderr}")
         # A named ref that will not fetch is usually gone rather than wrong: a
@@ -1410,14 +1422,500 @@ def run_git_fetch_commands(
         )
         _record_ref_fallback(scan_uuid=scan_uuid, ref=ref, reason=safe_stderr)
         shutil.rmtree(target, ignore_errors=True)
-        return _clone_default_branch(
+        _clone_default_branch(
             clone_url=clone_url,
             target=target,
             resolve_option=resolve_option,
             credential=credential,
             source_dir=source_dir,
         )
+        confirm_checkout(
+            scan_uuid=scan_uuid, target=target, pinned_sha=None, sha_source="ref_fallback"
+        )
+        return source_dir
+    confirm_checkout(
+        scan_uuid=scan_uuid,
+        target=target,
+        pinned_sha=None,
+        sha_source="default_branch" if ref is None else "ref_head",
+    )
     return source_dir
+
+
+class GitResult(NamedTuple):
+    """What a git command left behind, with its stderr already scrubbed."""
+
+    returncode: int
+    stdout: str
+    stderr: str
+
+
+def _git_step(cmd: list[str]) -> str:
+    """The git subcommand in *cmd* (``fetch``, ``clone``), skipping ``-C``/``-c``."""
+    index = 1
+    while index < len(cmd) and cmd[index] in ("-C", "-c"):
+        index += 2
+    return cmd[index] if index < len(cmd) else "git"
+
+
+def run_git(cmd: list[str], *, timeout: int, credential: str | None = None) -> GitResult:
+    """Run one git command; the only place the worker starts git.
+
+    The command line can hold the clone URL with an injected credential.
+    ``subprocess.TimeoutExpired`` and ``CalledProcessError`` keep the whole
+    argv, and an exception that escapes reaches ``log.exception`` and
+    ``scan.error_message`` (the task body formats it). So no subprocess
+    exception leaves this function: a timeout or a git that cannot start
+    becomes a :class:`_FetchAborted` naming only the subcommand, raised
+    outside the ``except`` block so it has no context to chain, and stderr
+    is returned scrubbed (:func:`_scrub_clone_stderr`).
+    """
+    step = _git_step(cmd)
+    failure: str | None = None
+    try:
+        completed = subprocess.run(  # noqa: S603
+            # cmd is built from validate_git_url_with_ip output (allowlisted
+            # scheme, screened IP), a ref git_ref_to_fetch constrained, and
+            # commit ids checked as hex: no shell and no free-form arguments.
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        failure = f"git {step} timed out after {timeout}s"
+    except (subprocess.SubprocessError, OSError) as exc:
+        failure = f"git {step} could not run ({type(exc).__name__})"
+    if failure is not None:
+        raise _FetchAborted(failure) from None
+    return GitResult(
+        completed.returncode,
+        completed.stdout or "",
+        _scrub_clone_stderr((completed.stderr or "").strip(), credential),
+    )
+
+
+#: Depths the stated ref's history is fetched to while the pinned commit is
+#: not yet found on it, below the configured bound: a recent commit costs one
+#: small fetch, an old one more.
+_ANCESTRY_STEPS = (64, 1024)
+
+
+def ancestry_depths(limit: int) -> list[int]:
+    """The deepening steps, ending at *limit*
+    (``COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS``)."""
+    return [*(step for step in _ANCESTRY_STEPS if step < limit), limit]
+#: A pull or merge request's merge ref, which exists only while it merges
+#: cleanly; the head ref names the same request's commits.
+_REVIEW_MERGE_REF = re.compile(r"refs/(pull|merge-requests)/([0-9]+)/merge")
+#: Refspec syntax a plain ref never needs: a ``:`` names a destination, a
+#: leading ``+`` forces, the others are patterns or revision syntax.
+_REFSPEC_CHARS = frozenset(":*?[\\^~")
+
+
+def pinned_ref_to_check(scan_metadata: dict[str, Any] | None) -> str | None:
+    """The ref a pinned commit must be on, or None when the stated ref is unusable.
+
+    A scan names a commit and a ref, and its verdict is filed under the ref
+    (it retires the ref's previous scan). A commit that is not on the ref,
+    an old commit or one only a fork has, would replace the ref's real
+    verdict with one for other code. No ref means the remote's default
+    branch (``HEAD``). A pull or merge request's merge ref is checked as its
+    head ref: the pinned commit is the request's head (D4-8), and the merge
+    ref is missing while the request has conflicts. A ref that
+    :func:`git_ref_to_fetch` refuses, or that carries refspec syntax, makes
+    the pinned scan fail instead of being checked against something else.
+    """
+    raw = scan_metadata.get("ref") if isinstance(scan_metadata, dict) else None
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return "HEAD"
+    ref = git_ref_to_fetch(scan_metadata)
+    if ref is None or ref.startswith("+") or any(ch in _REFSPEC_CHARS for ch in ref):
+        return None
+    review = _REVIEW_MERGE_REF.fullmatch(ref)
+    if review is not None:
+        return f"refs/{review.group(1)}/{review.group(2)}/head"
+    return ref
+
+
+def build_pinned_fetch_commands(
+    *,
+    clone_url: str,
+    target: Path,
+    stated_ref: str,
+    resolve_option: str | None,
+    pinned_sha: str,
+) -> list[list[str]]:
+    """Set up *target* and fetch the stated ref's tip and the pinned commit.
+
+    ``--object-format=sha256`` for a 64-digit commit: ``git init`` makes a
+    SHA-1 repository otherwise, and that cannot hold a SHA-256 commit.
+    Both values come after ``--``; *pinned_sha* has passed
+    :func:`pinned_sha_to_fetch` and *stated_ref* :func:`pinned_ref_to_check`.
+    """
+    pin = [*NO_REDIRECTS, *(["-c", resolve_option] if resolve_option else [])]
+    object_format = ["--object-format=sha256"] if len(pinned_sha) == 64 else []
+    return [
+        ["git", "init", "--quiet", *object_format, str(target)],
+        ["git", "-C", str(target), "remote", "add", "origin", clone_url],
+        ["git", "-C", str(target), *pin, "fetch", "--depth", "1", "origin", "--", stated_ref],
+        ["git", "-C", str(target), *pin, "fetch", "--depth", "1", "origin", "--", pinned_sha],
+    ]
+
+
+def build_ancestry_probe_commands(
+    *, probe: Path, clone_url: str, pinned_sha: str
+) -> list[list[str]]:
+    """A bare repository beside the scan tree, for the ref's history.
+
+    Separate from the scan tree because the history is fetched with
+    ``--filter=tree:0`` (commit objects only): in the scan tree that would
+    leave the pinned commit's trees missing for the checkout.
+    """
+    object_format = ["--object-format=sha256"] if len(pinned_sha) == 64 else []
+    return [
+        ["git", "init", "--quiet", "--bare", *object_format, str(probe)],
+        ["git", "-C", str(probe), "remote", "add", "origin", clone_url],
+    ]
+
+
+def build_ref_deepen_command(
+    *,
+    target: Path,
+    stated_ref: str,
+    resolve_option: str | None,
+    depth: int,
+    commits_only: bool = True,
+) -> list[str]:
+    """Fetch *stated_ref*'s history *depth* commits deep (see :func:`ancestry_depths`).
+
+    ``--filter=tree:0`` asks for commit objects only, which is all
+    ``merge-base --is-ancestor`` reads; *commits_only* False is the fallback
+    for a server that refuses the filter.
+    """
+    pin = [*NO_REDIRECTS, *(["-c", resolve_option] if resolve_option else [])]
+    commits = ["--filter=tree:0"] if commits_only else []
+    return [
+        "git", "-C", str(target), *pin, "fetch", *commits, "--depth", str(depth), "origin", "--",
+        stated_ref,
+    ]  # fmt: skip
+
+
+#: Config a filtered fetch writes. Removed straight after, so git never
+#: fetches a missing object on its own later: a lazy fetch would not carry
+#: the redirect refusal or the address pin.
+_PARTIAL_CLONE_CONFIG = ("remote.origin.promisor", "remote.origin.partialclonefilter")
+
+
+#: ``git config --unset-all``: 0 removed the key, 5 it was not set (the
+#: server ignored the filter). Anything else means the key may still be there.
+_UNSET_OK = frozenset({0, 5})
+
+
+def _forget_partial_clone(probe: Path) -> None:
+    for key in _PARTIAL_CLONE_CONFIG:
+        cmd = ["git", "-C", str(probe), "config", "--unset-all", key]
+        completed = run_git(cmd, timeout=60)
+        if completed.returncode not in _UNSET_OK:
+            raise _FetchAborted(
+                f"git config could not clear {key} (git exited {completed.returncode}):"
+                f" {completed.stderr}"
+            )
+
+
+def _deepen_probe(
+    *,
+    probe: Path,
+    stated_ref: str,
+    resolve_option: str | None,
+    credential: str | None,
+    depth: int,
+) -> None:
+    """One deepening fetch: commits only, or everything if the filter is refused."""
+    filtered = build_ref_deepen_command(
+        target=probe, stated_ref=stated_ref, resolve_option=resolve_option, depth=depth
+    )
+    completed = run_git(filtered, timeout=600, credential=credential)
+    _forget_partial_clone(probe)
+    if completed.returncode == 0:
+        return
+    log.info("scan_source_ancestry_filter_refused", ref=stated_ref, returncode=completed.returncode)
+    plain = build_ref_deepen_command(
+        target=probe,
+        stated_ref=stated_ref,
+        resolve_option=resolve_option,
+        depth=depth,
+        commits_only=False,
+    )
+    completed = run_git(plain, timeout=600, credential=credential)
+    if completed.returncode != 0:
+        raise _FetchAborted(
+            f"the stated ref {stated_ref} could not be fetched"
+            f" (git exited {completed.returncode}): {completed.stderr}"
+        )
+
+
+def find_on_ref(
+    *,
+    probe: Path,
+    clone_url: str,
+    stated_ref: str,
+    resolve_option: str | None,
+    credential: str | None,
+    pinned_sha: str,
+) -> str:
+    """Prove *pinned_sha* is on *stated_ref*; return the ref tip it was checked against.
+
+    Deepens the ref's history in *probe* step by step, up to
+    ``COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS``. Fails with "is not on" when
+    the ref's whole history was fetched without finding the commit, and with
+    "is not within N commits of" when the bound was reached first.
+    """
+    from core.config import commit_pinned_scan_max_ancestry_commits
+
+    limit = commit_pinned_scan_max_ancestry_commits()
+    for cmd in build_ancestry_probe_commands(
+        probe=probe, clone_url=clone_url, pinned_sha=pinned_sha
+    ):
+        completed = run_git(cmd, timeout=600, credential=credential)
+        if completed.returncode != 0:
+            raise _FetchAborted(
+                f"git {_git_step(cmd)} exited {completed.returncode}: {completed.stderr}"
+            )
+    tip = ""
+    for depth in ancestry_depths(limit):
+        _deepen_probe(
+            probe=probe,
+            stated_ref=stated_ref,
+            resolve_option=resolve_option,
+            credential=credential,
+            depth=depth,
+        )
+        # The ref may have moved on since the scan tree's fetch; a newer tip
+        # still has the same ancestors.
+        tip = _read_fetched_tip(probe, stated_ref)
+        if _is_ancestor(probe, pinned_sha, tip):
+            return tip
+        if not _is_shallow(probe):
+            break
+    else:
+        raise _FetchAborted(
+            f"the requested commit {pinned_sha} is not within {limit} commits of"
+            f" {stated_ref} (its tip is {tip})"
+        )
+    raise _FetchAborted(
+        f"the requested commit {pinned_sha} is not on {stated_ref} (its tip is {tip})"
+    )
+
+
+def _is_shallow(repository: Path) -> bool:
+    completed = run_git(
+        ["git", "-C", str(repository), "rev-parse", "--is-shallow-repository"], timeout=60
+    )
+    return completed.stdout.strip() != "false"
+
+
+def fetch_pinned_commit(
+    *,
+    scan_uuid: uuid.UUID,
+    clone_url: str,
+    target: Path,
+    stated_ref: str,
+    resolve_option: str | None,
+    credential: str | None,
+    source_dir: Path,
+    pinned_sha: str,
+) -> Path:
+    """Check out *pinned_sha*, after proving it is on *stated_ref* (unit 4-06).
+
+    Every failure is terminal and nothing falls back: the stated ref or the
+    commit will not fetch, the commit is not an ancestor of the ref's tip
+    (``git merge-base --is-ancestor``, after fetching the ref deeper in
+    steps), or the checked-out HEAD is not the commit. A failed scan
+    retires no earlier scan of the ref.
+    """
+    setup = build_pinned_fetch_commands(
+        clone_url=clone_url,
+        target=target,
+        stated_ref=stated_ref,
+        resolve_option=resolve_option,
+        pinned_sha=pinned_sha,
+    )
+    tip: str | None = None
+    for index, cmd in enumerate(setup):
+        completed = run_git(cmd, timeout=600, credential=credential)
+        if completed.returncode != 0:
+            code, stderr = completed.returncode, completed.stderr
+            if index == 2:
+                raise _FetchAborted(
+                    f"the stated ref {stated_ref} could not be fetched"
+                    f" (git exited {code}): {stderr}"
+                )
+            if index == 3:
+                raise _FetchAborted(
+                    f"the requested commit {pinned_sha} could not be fetched"
+                    f" (git exited {code}): {stderr}"
+                )
+            raise _FetchAborted(f"git {_git_step(cmd)} exited {code}: {stderr}")
+        if index == 2:
+            tip = _read_fetched_tip(target, stated_ref)
+    assert tip is not None  # set by the stated ref's fetch above
+    if tip != pinned_sha:
+        probe = source_dir.parent / "ref-history.git"
+        try:
+            tip = find_on_ref(
+                probe=probe,
+                clone_url=clone_url,
+                stated_ref=stated_ref,
+                resolve_option=resolve_option,
+                credential=credential,
+                pinned_sha=pinned_sha,
+            )
+        finally:
+            # It holds the clone URL (with any credential) in its config.
+            shutil.rmtree(probe, ignore_errors=True)
+    checkout = ["git", "-C", str(target), "checkout", "--quiet", "--detach", pinned_sha]
+    completed = run_git(checkout, timeout=600, credential=credential)
+    if completed.returncode != 0:
+        raise _FetchAborted(f"git checkout exited {completed.returncode}: {completed.stderr}")
+    # The ref's tip goes on the row: a scan of an older commit of the ref is
+    # that commit's result but does not replace the ref's current one
+    # (tasks._scan_pipeline.mark_succeeded).
+    confirm_checkout(
+        scan_uuid=scan_uuid,
+        target=target,
+        pinned_sha=pinned_sha,
+        sha_source="pinned",
+        ref_tip_sha=tip,
+    )
+    return source_dir
+
+
+def _read_fetched_tip(target: Path, stated_ref: str) -> str:
+    tip = _rev_parse(target, "FETCH_HEAD^{commit}")
+    if tip is None:
+        raise _FetchAborted(f"the tip of {stated_ref} could not be read")
+    return tip
+
+
+def _is_ancestor(target: Path, commit: str, tip: str) -> bool:
+    """``git merge-base --is-ancestor``: exit 0 only when *commit* is reachable
+    from *tip* in what has been fetched so far (also when they are equal)."""
+    completed = run_git(
+        # Both are hex commit ids the caller already checked.
+        ["git", "-C", str(target), "merge-base", "--is-ancestor", commit, tip],
+        timeout=600,
+    )
+    return completed.returncode == 0
+
+
+#: A full commit id as the worker accepts it: lowercase hex, 40 or 64 digits.
+_PINNED_SHA = re.compile(COMMIT_SHA_PATTERN)
+
+
+def pinned_sha_to_fetch(requested_sha: object) -> str | None:
+    """The commit a pinned scan fetches, or None when the value is not one.
+
+    The API schema and the ``ck_scans_requested_sha`` constraint both allow
+    only full lowercase hex, so None here means the row was changed past
+    both. Checked anyway because the value becomes a git argument: plain hex
+    cannot start with a dash, hold a space or ``..``, or name a ref.
+    """
+    if not isinstance(requested_sha, str) or _PINNED_SHA.match(requested_sha) is None:
+        return None
+    # ``re.match`` with ``$`` accepts one trailing newline; refuse it.
+    if requested_sha != requested_sha.strip():
+        return None
+    return requested_sha
+
+
+def read_checked_out_sha(target: Path) -> str | None:
+    """``git rev-parse HEAD`` of *target*, or None when git cannot say.
+
+    ``--verify`` with ``^{commit}`` makes git print exactly one commit id or
+    fail; the output is checked against the commit pattern before anyone
+    trusts it.
+    """
+    return _rev_parse(target, "HEAD^{commit}")
+
+
+def _rev_parse(target: Path, revision: str) -> str | None:
+    """One commit id for *revision* in *target*, or None."""
+    completed = run_git(
+        # Fixed arguments plus our own workspace path; nothing from outside.
+        ["git", "-C", str(target), "rev-parse", "--verify", "--quiet", revision],
+        timeout=60,
+    )
+    if completed.returncode != 0:
+        return None
+    head = completed.stdout.strip()
+    return head if _PINNED_SHA.match(head) and head == head.strip() else None
+
+
+def confirm_checkout(
+    *,
+    scan_uuid: uuid.UUID,
+    target: Path,
+    pinned_sha: str | None,
+    sha_source: str,
+    ref_tip_sha: str | None = None,
+) -> str | None:
+    """Read the checked-out commit, enforce the pin, and record it on the scan.
+
+    A pinned scan whose HEAD is anything but *pinned_sha* (or unreadable)
+    fails: whatever was checked out is not the code the caller asked about.
+    An unpinned scan records what it can and runs as before when git cannot
+    say (the commit is then simply not known), which keeps every scan without
+    a requested commit behaving exactly as it did before unit 4-06.
+    """
+    head = read_checked_out_sha(target)
+    if pinned_sha is not None and head != pinned_sha:
+        raise _FetchAborted(
+            f"the checked-out commit {head or 'unknown'} is not the requested"
+            f" commit {pinned_sha}"
+        )
+    if head is None:
+        log.warning("scan_source_head_unreadable", scan_id=str(scan_uuid))
+        return None
+    _record_scanned_sha(
+        scan_uuid=scan_uuid,
+        scanned_sha=head,
+        sha_source=sha_source,
+        required=pinned_sha is not None,
+        ref_tip_sha=ref_tip_sha,
+    )
+    return head
+
+
+def _record_scanned_sha(
+    *,
+    scan_uuid: uuid.UUID,
+    scanned_sha: str,
+    sha_source: str,
+    required: bool,
+    ref_tip_sha: str | None = None,
+) -> None:
+    """Write ``scanned_sha``, ``sha_source`` and ``ref_tip_sha`` on the scan row.
+
+    *required* (a pinned scan): a write that fails aborts the scan, because a
+    pinned scan without its confirmed commit cannot back a verdict for it.
+    Otherwise the write is bookkeeping and a failure is only logged.
+    """
+    try:
+        with sync_session_scope() as session:
+            scan = session.get(Scan, scan_uuid)
+            if scan is None:
+                return
+            scan.scanned_sha = scanned_sha
+            scan.sha_source = sha_source
+            scan.ref_tip_sha = ref_tip_sha
+            # sync_session_scope does not commit on exit.
+            session.commit()
+    except Exception as exc:
+        if required:
+            raise _FetchAborted("the checked-out commit could not be recorded") from exc
+        log.warning("scan_source_scanned_sha_not_recorded", scan_id=str(scan_uuid))
 
 
 def git_ref_to_fetch(scan_metadata: dict[str, Any] | None) -> str | None:
@@ -1474,6 +1972,8 @@ def build_git_fetch_commands(
     it must be repeated on every command that touches the network. Passing it
     only to the first would leave the fetch — the one that actually transfers
     the repository — free to follow a rotated DNS answer.
+
+    A commit-pinned scan (unit 4-06) uses :func:`build_pinned_fetch_commands`.
     """
     # http.followRedirects=false: the SSRF guard validated this URL's host and
     # pinned its address; a redirect (git's default follows the first one)
@@ -1509,7 +2009,7 @@ def _record_ref_fallback(*, scan_uuid: uuid.UUID, ref: str, reason: str) -> None
     Best-effort: the scan is about to run either way, so a bookkeeping failure
     must not abort it.
     """
-    try:  # pragma: no cover - exercised through the live fetch path
+    try:
         with sync_session_scope() as session:
             scan = session.get(Scan, scan_uuid)
             if scan is None:
@@ -1520,6 +2020,9 @@ def _record_ref_fallback(*, scan_uuid: uuid.UUID, ref: str, reason: str) -> None
                 "reason": reason[:500],
             }
             scan.scan_metadata = metadata
+            # sync_session_scope does not commit on exit; without this the
+            # flag was never stored.
+            session.commit()
     except Exception:  # noqa: BLE001  # pragma: no cover
         log.warning("scan_source_ref_fallback_not_recorded", scan_id=str(scan_uuid))
 
@@ -1536,16 +2039,9 @@ def _clone_default_branch(
     cmd = build_git_fetch_commands(
         clone_url=clone_url, target=target, ref=None, resolve_option=resolve_option
     )[0]
-    completed = subprocess.run(  # noqa: S603
-        cmd,
-        capture_output=True,
-        text=True,
-        timeout=600,
-        check=False,
-    )
+    completed = run_git(cmd, timeout=600, credential=credential)
     if completed.returncode != 0:
-        safe_stderr = _scrub_clone_stderr(completed.stderr.strip(), credential)
-        raise _FetchAborted(f"git clone exited {completed.returncode}: {safe_stderr}")
+        raise _FetchAborted(f"git clone exited {completed.returncode}: {completed.stderr}")
     return source_dir
 
 
@@ -1643,6 +2139,11 @@ def _reset_scan_for_rerun(session: Session, scan: Scan) -> None:
     )
     session.execute(delete(ScanComponent).where(ScanComponent.scan_id == scan.id))
     session.execute(delete(ScanArtifact).where(ScanArtifact.scan_id == scan.id))
+    # Unit 4-06: a re-run fetches again; the commit it checks out is recorded
+    # afresh rather than inherited from the run that died.
+    scan.scanned_sha = None
+    scan.sha_source = None
+    scan.ref_tip_sha = None
 
 
 def _mark_running(session: Session, scan: Scan) -> None:
@@ -1956,6 +2457,7 @@ def _find_reusable_prior_scan(
                 Scan.project_id == project_id,
                 ref_filter,
                 Scan.status == "succeeded",
+                current_result_candidate(),
                 Scan.id != scan_uuid,
             )
             .order_by(Scan.created_at.desc())

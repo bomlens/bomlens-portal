@@ -210,6 +210,17 @@ def _problem_for_scan_error(request: Request, exc: ScanError) -> Response:
                 scan_already_in_progress=True,
                 active_scan_id=str(exc.active_scan_id),
             )
+        if exc.commit_differs:
+            # Unit 4-06: busy with another commit. No id to attach to; the
+            # caller waits and triggers again.
+            return problem_response(
+                status_code=exc.status_code,
+                title=exc.title,
+                detail=str(exc) or exc.title,
+                instance=request.url.path,
+                scan_already_in_progress=True,
+                active_scan_commit_differs=True,
+            )
         return problem_response(
             status_code=exc.status_code,
             title=exc.title,

@@ -59,6 +59,7 @@ const sidebars: SidebarsConfig = {
         "contributor-guide/testing-guide",
         "contributor-guide/documentation",
         "contributor-guide/releasing",
+        "contributor-guide/engine-upgrades",
       ],
     },
     {
@@ -135,6 +136,7 @@ const sidebars: SidebarsConfig = {
         "reference/services-api",
         "reference/change-requests-api",
         "reference/check-policies-api",
+        "reference/commit-pinned-scans",
         "reference/postman-collection",
         "reference/python-sdk",
         "reference/data-sources",
