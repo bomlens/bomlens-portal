@@ -386,6 +386,18 @@
       "SELECT",
       "UPDATE"
     ],
+    "vcs_connection_groups": [
+      "DELETE",
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
+    "vcs_connections": [
+      "DELETE",
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
     "vulnerabilities": [
       "DELETE",
       "INSERT",

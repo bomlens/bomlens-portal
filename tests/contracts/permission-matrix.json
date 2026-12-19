@@ -145,6 +145,11 @@
       "gate": "super_admin_404"
     },
     {
+      "method": "PUT",
+      "path": "/v1/admin/github-app-credentials/{credential_id}/commit-statuses",
+      "gate": "super_admin_404"
+    },
+    {
       "method": "GET",
       "path": "/v1/admin/health",
       "gate": "super_admin_404"
@@ -327,6 +332,36 @@
     {
       "method": "PATCH",
       "path": "/v1/admin/users/{user_id}/role",
+      "gate": "super_admin_404"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/admin/vcs-connections",
+      "gate": "super_admin_404"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/admin/vcs-connections",
+      "gate": "super_admin_404"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/admin/vcs-connections/{connection_id}",
+      "gate": "super_admin_404"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/admin/vcs-connections/{connection_id}",
+      "gate": "super_admin_404"
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/admin/vcs-connections/{connection_id}",
+      "gate": "super_admin_404"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/admin/vcs-connections/{connection_id}/token",
       "gate": "super_admin_404"
     },
     {

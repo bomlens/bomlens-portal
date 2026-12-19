@@ -122,6 +122,9 @@ _SENSITIVE_COLUMNS = frozenset(
         # ``ticket_credentials`` never copies the ciphertext into
         # ``audit_logs.diff``.
         "api_token_encrypted",
+        # Unit 4-07 - code host connection token (``vcs_connections``).
+        # Fernet ciphertext; masked for the same reason as the row above.
+        "token_encrypted",
     }
 )
 

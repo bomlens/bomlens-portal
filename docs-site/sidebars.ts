@@ -90,6 +90,7 @@ const sidebars: SidebarsConfig = {
         "admin-guide/api-keys",
         "admin-guide/github-app",
         "admin-guide/ticket-integration",
+        "admin-guide/vcs-connections",
         "admin-guide/notice-templates",
         "admin-guide/report-format-templates",
       ],

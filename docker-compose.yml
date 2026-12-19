@@ -616,6 +616,9 @@ x-backend-env: &backend-env
   # Per-gate checks on the build gate (stage 4, unit 4-09). Off by default;
   # off means GET gate-result answers exactly as before.
   GATE_CHECKS_ENABLED: ${GATE_CHECKS_ENABLED:-false}
+  # Code host connections (stage 4, unit 4-07). Off by default; off means the
+  # connection admin routes answer 404 and no project resolves a connection.
+  VCS_CONNECTIONS_ENABLED: ${VCS_CONNECTIONS_ENABLED:-false}
   # Stored finding priorities (stage 3). Off until 0.31.0; off writes nothing.
   PRIORITY_STORAGE_ENABLED: ${PRIORITY_STORAGE_ENABLED:-false}
   # Per-axis risk model (stage 3, unit 3-08). Off by default; off means the

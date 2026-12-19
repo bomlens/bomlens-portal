@@ -1,0 +1,118 @@
+{
+  "_comment": "GitLab 19.5 answers recorded in unit 4-00 (devsecops-stage4-gitlab-probe-2026-12-18.md, items a and b), reduced to the fields the adapter reads plus the documented rest. Ids, SHA and host are replaced; the shapes and messages are as recorded.",
+  "post_status_201": {
+    "id": 5712863,
+    "sha": "01638f42a1b2c3d4e5f60718293a4b5c6d7e8f90",
+    "ref": "refs/merge-requests/5/merge",
+    "status": "pending",
+    "name": "bomlens-portal/probe-a",
+    "target_url": "https://portal.example.com/projects/p",
+    "description": "BomLens Portal gate",
+    "pipeline_id": 3045182,
+    "allow_failure": false,
+    "coverage": null,
+    "created_at": "2026-12-18T05:01:02.000Z",
+    "started_at": null,
+    "finished_at": null,
+    "author": {
+      "id": 4021,
+      "username": "probe-owner",
+      "name": "Probe Owner",
+      "state": "active",
+      "locked": false,
+      "avatar_url": "https://gitlab.example.com/uploads/-/system/user/avatar/4021/avatar.png",
+      "public_email": "",
+      "web_url": "https://gitlab.example.com/probe-owner"
+    }
+  },
+  "post_status_running_201": {
+    "id": 5712863,
+    "sha": "01638f42a1b2c3d4e5f60718293a4b5c6d7e8f90",
+    "ref": "refs/merge-requests/5/merge",
+    "status": "running",
+    "name": "bomlens-portal/probe-a",
+    "target_url": "https://portal.example.com/projects/p",
+    "description": "BomLens Portal gate",
+    "pipeline_id": 3045182,
+    "allow_failure": false,
+    "coverage": null,
+    "created_at": "2026-12-18T05:01:02.000Z",
+    "started_at": "2026-12-18T05:01:03.000Z",
+    "finished_at": null,
+    "author": {
+      "id": 4021,
+      "username": "probe-owner",
+      "name": "Probe Owner",
+      "state": "active",
+      "locked": false,
+      "avatar_url": "https://gitlab.example.com/uploads/-/system/user/avatar/4021/avatar.png",
+      "public_email": "",
+      "web_url": "https://gitlab.example.com/probe-owner"
+    }
+  },
+  "same_state_400_pending": {
+    "message": "Cannot transition status via :enqueue from :pending"
+  },
+  "same_state_400_running": {
+    "message": "Cannot transition status via :run from :running"
+  },
+  "description_400": {
+    "message": {
+      "description": [
+        "is too long (maximum is 255 characters)"
+      ]
+    }
+  },
+  "target_url_400": {
+    "message": {
+      "target_url": [
+        "Only allowed schemes are http, https"
+      ]
+    }
+  },
+  "pipeline_mismatch_404": {
+    "message": "404 Not found"
+  },
+  "list_statuses_default": [
+    {
+      "id": 5712865,
+      "sha": "01638f42a1b2c3d4e5f60718293a4b5c6d7e8f90",
+      "ref": "refs/merge-requests/5/merge",
+      "status": "canceled",
+      "name": "bomlens-portal/probe-a",
+      "target_url": "https://portal.example.com/projects/p",
+      "description": "BomLens Portal gate",
+      "pipeline_id": 3045182,
+      "allow_failure": false,
+      "coverage": null,
+      "created_at": "2026-12-18T05:01:02.000Z",
+      "started_at": null,
+      "finished_at": "2026-12-18T05:02:00.000Z",
+      "author": {
+        "id": 4021,
+        "username": "probe-owner",
+        "name": "Probe Owner",
+        "state": "active",
+        "locked": false,
+        "avatar_url": "https://gitlab.example.com/uploads/-/system/user/avatar/4021/avatar.png",
+        "public_email": "",
+        "web_url": "https://gitlab.example.com/probe-owner"
+      }
+    }
+  ],
+  "user": {
+    "id": 4021,
+    "username": "probe-owner",
+    "name": "Probe Owner",
+    "state": "active"
+  },
+  "project": {
+    "id": 45031,
+    "path_with_namespace": "osp/gate-probe",
+    "default_branch": "main",
+    "only_allow_merge_if_pipeline_succeeds": true,
+    "allow_merge_on_skipped_pipeline": null,
+    "merge_pipelines_enabled": true,
+    "merge_trains_enabled": false
+  }
+}
