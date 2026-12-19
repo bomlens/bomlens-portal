@@ -1127,3 +1127,148 @@ def test_a_rerun_does_not_inherit_the_completeness_records(
     assert so.LICENSE_ENRICHMENT_KEY not in second
     assert second["scope_filter"]["excluded_manifests"] == []
     assert _detected(sync_session, scan_id) == []
+
+
+# ---------------------------------------------------------------------------
+# BomLens 1.15.13+ output (tests/fixtures/bomlens-next, see its PROVENANCE.md)
+# ---------------------------------------------------------------------------
+
+NEXT = FIXTURES.parent / "bomlens-next"
+
+
+def _stored(session: Session, scan_id: uuid.UUID) -> dict[str, tuple[str, bool, int | None]]:
+    """``{purl: (version, direct, depth)}`` of the scan's components."""
+    session.expire_all()
+    rows = session.execute(
+        select(
+            ComponentVersion.purl_with_version,
+            ComponentVersion.version,
+            ScanComponent.direct,
+            ScanComponent.depth,
+        )
+        .join(ScanComponent, ScanComponent.component_version_id == ComponentVersion.id)
+        .where(ScanComponent.scan_id == scan_id)
+    ).all()
+    return {purl: (version, direct, depth) for purl, version, direct, depth in rows}
+
+
+def _finding_keys(session: Session, scan_id: uuid.UUID) -> list[tuple[str, str]]:
+    session.expire_all()
+    rows = session.execute(
+        select(Vulnerability.external_id, ComponentVersion.purl_with_version)
+        .join(VulnerabilityFinding, VulnerabilityFinding.vulnerability_id == Vulnerability.id)
+        .join(ComponentVersion, ComponentVersion.id == VulnerabilityFinding.component_version_id)
+        .where(VulnerabilityFinding.scan_id == scan_id)
+    ).all()
+    return sorted((cve, purl) for cve, purl in rows)
+
+
+def _apply_image(tmp_path: Path, case: str) -> uuid.UUID:
+    from tasks.bomlens_result import apply_bomlens_result
+
+    scan_id = _seed_running_source_scan()
+    folder = tmp_path / case
+    shutil.copytree(NEXT / case, folder)
+    apply_bomlens_result(scan_uuid=scan_id, output_dir=folder, container_image=True)
+    return scan_id
+
+
+def test_the_scan_target_is_not_a_dependency_and_stdlib_keeps_its_identity(
+    tmp_path: Path, sync_session: Session
+) -> None:
+    """The same image through 1.15.7 and 1.15.16. 1.15.16 adds the scanned image
+    as a component with a ``pkg:oci`` purl and renames the Go standard library;
+    the inventory, the graph depth and every finding must not move. The 3 is
+    upstream's own count for the capture (``components 3``)."""
+    old = _apply_image(tmp_path, "image-go-binary-1.15.7")
+    new = _apply_image(tmp_path, "image-go-binary")
+
+    stored = _stored(sync_session, new)
+    assert set(stored) == {
+        "pkg:golang/github.com/gorilla/websocket@v1.4.2",
+        "pkg:golang/github.com/traefik/whoami@v1.10.1",
+        "pkg:golang/stdlib@1.20.5",
+    }
+    assert stored == _stored(sync_session, old)
+    assert stored["pkg:golang/github.com/traefik/whoami@v1.10.1"][1] is True
+    findings = _finding_keys(sync_session, new)
+    assert len(findings) == 96
+    assert sum(purl == "pkg:golang/stdlib@1.20.5" for _, purl in findings) == 95
+    assert findings == _finding_keys(sync_session, old)
+
+
+def test_an_image_from_the_next_release_counts_as_the_engine_counts_it(
+    tmp_path: Path, sync_session: Session
+) -> None:
+    """alpine 3.19.0 through 1.15.16: 15 packages, not 16 with the image
+    itself, at the depths the 1.13.5 capture of the same image has."""
+    from tasks.bomlens_result import apply_bomlens_result
+
+    before = _seed_running_source_scan()
+    apply_bomlens_result(
+        scan_uuid=before,
+        output_dir=_copy_fixture("image-registry-alpine", tmp_path / "before"),
+        container_image=True,
+    )
+    after = _apply_image(tmp_path, "image-registry-alpine")
+
+    stored = _stored(sync_session, after)
+    assert len(stored) == 15
+    assert not any(purl.startswith("pkg:oci/") for purl in stored)
+    assert stored == _stored(sync_session, before)
+
+
+def test_a_rematch_of_a_preserved_next_release_sbom_keeps_stdlib_findings(
+    tmp_path: Path, sync_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The rematch runs Trivy on the preserved engine SBOM, which names the Go
+    standard library in a form Trivy does not match. The stand-in matches the
+    standard library only under the old purl, as Trivy does."""
+    from integrations.trivy import TrivyResult
+    from services.source_preservation_service import preserve_scan_source
+    from tasks import vulnerability_rematch
+    from tasks.bomlens_result import apply_bomlens_result
+
+    monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path / "ws"))
+    scan_id = _seed_running_source_scan()
+    folder = tmp_path / "out"
+    shutil.copytree(NEXT / "image-go-binary", folder)
+    applied = apply_bomlens_result(scan_uuid=scan_id, output_dir=folder, container_image=True)
+    scan = sync_session.get(Scan, scan_id)
+    assert scan is not None
+    source = tmp_path / "source"
+    source.mkdir()
+    assert preserve_scan_source(
+        scan_id=scan_id,
+        project_id=scan.project_id,
+        source_dir=source,
+        scancode_json_path=None,
+        sbom_path=applied.sbom_path,
+    )
+    scan.status = "succeeded"
+    sync_session.commit()
+
+    report = json.loads(
+        (NEXT / "image-go-binary-1.15.7" / "image_1.0.0_security.json").read_text("utf-8")
+    )
+
+    def _trivy(*, sbom_path: Path, output_dir: Path) -> TrivyResult:
+        purls = {
+            c.get("purl") for c in json.loads(sbom_path.read_text("utf-8"))["components"]
+        }
+        answer = json.loads(json.dumps(report))
+        if "pkg:golang/stdlib@1.20.5" not in purls:
+            for block in answer["Results"]:
+                block["Vulnerabilities"] = [
+                    v for v in block["Vulnerabilities"] if v["PkgName"] != "stdlib"
+                ]
+        output_dir.mkdir(parents=True, exist_ok=True)
+        return TrivyResult(report_path=output_dir / "trivy-sbom.json", report=answer)
+
+    monkeypatch.setattr(vulnerability_rematch, "run_trivy_sbom", _trivy)
+    monkeypatch.setattr(vulnerability_rematch, "_dispatch_notifications", lambda _d: 0)
+
+    summary = vulnerability_rematch.rematch_scan_findings.run(str(scan_id))
+
+    assert summary["skipped"] is False, summary
+    assert len(_finding_keys(sync_session, scan_id)) == 96

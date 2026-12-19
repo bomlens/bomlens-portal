@@ -1,0 +1,277 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
+  "bomFormat": "CycloneDX",
+  "components": [
+    {
+      "bom-ref": "e3c5ceb70bb08ab9",
+      "hashes": [
+        {
+          "alg": "SHA-1",
+          "content": "6aa721a76b8fa35d39e76fe5f88d2b6b1e81324a"
+        },
+        {
+          "alg": "SHA-256",
+          "content": "aedfe0ef602850f066f82e7bd16c5835f21763f0dae158c7118f1b3468a82a3c"
+        }
+      ],
+      "name": "/whoami",
+      "properties": [
+        {
+          "name": "bomlens:licenseClass",
+          "value": "uncategorized"
+        }
+      ],
+      "type": "file"
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/gorilla/websocket@v1.4.2?package-id=80b2896e62e37719",
+      "cpe": "cpe:2.3:a:gorilla:websocket:v1.4.2:*:*:*:*:*:*:*",
+      "name": "github.com/gorilla/websocket",
+      "properties": [
+        {
+          "name": "syft:package:foundBy",
+          "value": "go-module-binary-cataloger"
+        },
+        {
+          "name": "syft:package:language",
+          "value": "go"
+        },
+        {
+          "name": "syft:package:type",
+          "value": "go-module"
+        },
+        {
+          "name": "syft:package:metadataType",
+          "value": "go-module-buildinfo-entry"
+        },
+        {
+          "name": "syft:location:0:layerID",
+          "value": "sha256:ef52476c67f1892a19458ca9cd95a41c6867db85f427c8c9ec3d028f591b277e"
+        },
+        {
+          "name": "syft:location:0:path",
+          "value": "/whoami"
+        },
+        {
+          "name": "syft:metadata:architecture",
+          "value": "arm64"
+        },
+        {
+          "name": "syft:metadata:goCompiledVersion",
+          "value": "go1.20.5"
+        },
+        {
+          "name": "syft:metadata:h1Digest",
+          "value": "h1:+/TMaTYc4QFitKJxsQ7Yye35DkWvkdLcvGKqM+x0Ufc="
+        },
+        {
+          "name": "syft:metadata:mainModule",
+          "value": "github.com/traefik/whoami"
+        },
+        {
+          "name": "bomlens:licenseClass",
+          "value": "uncategorized"
+        }
+      ],
+      "purl": "pkg:golang/github.com/gorilla/websocket@v1.4.2",
+      "type": "library",
+      "version": "v1.4.2"
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/traefik/whoami@v1.10.1?package-id=276384956504b1f9",
+      "cpe": "cpe:2.3:a:traefik:whoami:v1.10.1:*:*:*:*:*:*:*",
+      "name": "github.com/traefik/whoami",
+      "properties": [
+        {
+          "name": "syft:package:foundBy",
+          "value": "go-module-binary-cataloger"
+        },
+        {
+          "name": "syft:package:language",
+          "value": "go"
+        },
+        {
+          "name": "syft:package:type",
+          "value": "go-module"
+        },
+        {
+          "name": "syft:package:metadataType",
+          "value": "go-module-buildinfo-entry"
+        },
+        {
+          "name": "syft:location:0:layerID",
+          "value": "sha256:ef52476c67f1892a19458ca9cd95a41c6867db85f427c8c9ec3d028f591b277e"
+        },
+        {
+          "name": "syft:location:0:path",
+          "value": "/whoami"
+        },
+        {
+          "name": "syft:metadata:architecture",
+          "value": "arm64"
+        },
+        {
+          "name": "syft:metadata:goCompiledVersion",
+          "value": "go1.20.5"
+        },
+        {
+          "name": "syft:metadata:mainModule",
+          "value": "github.com/traefik/whoami"
+        },
+        {
+          "name": "bomlens:licenseClass",
+          "value": "uncategorized"
+        }
+      ],
+      "purl": "pkg:golang/github.com/traefik/whoami@v1.10.1",
+      "type": "library",
+      "version": "v1.10.1"
+    },
+    {
+      "bom-ref": "pkg:golang/stdlib@1.20.5?package-id=1cbad4772d653438",
+      "cpe": "cpe:2.3:a:golang:go:1.20.5:-:*:*:*:*:*:*",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "name": "stdlib",
+      "properties": [
+        {
+          "name": "syft:package:foundBy",
+          "value": "go-module-binary-cataloger"
+        },
+        {
+          "name": "syft:package:language",
+          "value": "go"
+        },
+        {
+          "name": "syft:package:type",
+          "value": "go-module"
+        },
+        {
+          "name": "syft:package:metadataType",
+          "value": "go-module-buildinfo-entry"
+        },
+        {
+          "name": "syft:location:0:layerID",
+          "value": "sha256:ef52476c67f1892a19458ca9cd95a41c6867db85f427c8c9ec3d028f591b277e"
+        },
+        {
+          "name": "syft:location:0:path",
+          "value": "/whoami"
+        },
+        {
+          "name": "syft:metadata:goCompiledVersion",
+          "value": "go1.20.5"
+        },
+        {
+          "name": "bomlens:licenseClass",
+          "value": "permissive"
+        }
+      ],
+      "purl": "pkg:golang/stdlib@1.20.5",
+      "type": "library",
+      "version": "go1.20.5"
+    }
+  ],
+  "dependencies": [
+    {
+      "dependsOn": [
+        "pkg:golang/github.com/gorilla/websocket@v1.4.2?package-id=80b2896e62e37719",
+        "pkg:golang/stdlib@1.20.5?package-id=1cbad4772d653438"
+      ],
+      "ref": "pkg:golang/github.com/traefik/whoami@v1.10.1?package-id=276384956504b1f9"
+    }
+  ],
+  "metadata": {
+    "authors": [
+      {
+        "name": "BomLens 1.15.7"
+      }
+    ],
+    "component": {
+      "bom-ref": "256aa0ff2bb3ebbd",
+      "name": "traefik/whoami",
+      "type": "container",
+      "version": "v1.10.1"
+    },
+    "lifecycles": [
+      {
+        "phase": "post-build"
+      }
+    ],
+    "properties": [
+      {
+        "name": "syft:image:labels:org.opencontainers.image.created",
+        "value": "2023-07-12T14:02:18Z"
+      },
+      {
+        "name": "syft:image:labels:org.opencontainers.image.description",
+        "value": "Tiny Go webserver that prints OS information and HTTP request to output"
+      },
+      {
+        "name": "syft:image:labels:org.opencontainers.image.documentation",
+        "value": "https://github.com/traefik/whoami"
+      },
+      {
+        "name": "syft:image:labels:org.opencontainers.image.revision",
+        "value": "87f25fc35b3e9051117dddfd11bbae5fbc986581"
+      },
+      {
+        "name": "syft:image:labels:org.opencontainers.image.source",
+        "value": "https://github.com/traefik/whoami"
+      },
+      {
+        "name": "syft:image:labels:org.opencontainers.image.title",
+        "value": "whoami"
+      },
+      {
+        "name": "syft:image:labels:org.opencontainers.image.url",
+        "value": "https://github.com/traefik/whoami"
+      },
+      {
+        "name": "syft:image:labels:org.opencontainers.image.version",
+        "value": "1.10.1"
+      },
+      {
+        "name": "bomlens:undeclared-fields",
+        "value": "unknown-to-author"
+      },
+      {
+        "name": "bomlens:sbom-author-source",
+        "value": "tool"
+      }
+    ],
+    "timestamp": "2026-12-19T06:03:06Z",
+    "tools": {
+      "components": [
+        {
+          "author": "anchore",
+          "name": "syft",
+          "type": "application",
+          "version": "1.54.1"
+        },
+        {
+          "name": "BomLens",
+          "publisher": "SK Telecom",
+          "type": "application",
+          "version": "1.15.7"
+        }
+      ]
+    }
+  },
+  "serialNumber": "urn:uuid:8906e82c-d7e6-4697-9b89-6f6c6691bc57",
+  "specVersion": "1.6",
+  "version": 1,
+  "compositions": [
+    {
+      "aggregate": "unknown",
+      "dependencies": [
+        "pkg:golang/github.com/traefik/whoami@v1.10.1?package-id=276384956504b1f9"
+      ]
+    }
+  ]
+}
