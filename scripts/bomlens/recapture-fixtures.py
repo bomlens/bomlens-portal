@@ -59,6 +59,9 @@ VOLATILE_PATHS: tuple[tuple[str, ...], ...] = (
     # Trivy report
     ("CreatedAt",),
     ("ReportID",),
+    # an image scan's report names the mktemp folder the image was unpacked
+    # in, and Trivy derives each finding's fingerprint from that name
+    ("Results", "*", "Vulnerabilities", "*", "Fingerprint"),
     # result manifest: run times, and the digests that follow from them
     ("run", "started_at"),
     ("run", "ended_at"),
@@ -75,6 +78,8 @@ VOLATILE_PATHS: tuple[tuple[str, ...], ...] = (
     ("headers", "*", "duration"),
 )
 _TEMP_NAME = re.compile(r"/tmp/(bomlens-[A-Za-z-]+)\.[A-Za-z0-9]{6}")
+#: ``mktemp -d`` with its default template, as the image scan uses (1.15.16).
+_MKTEMP_NAME = re.compile(r"/tmp/tmp\.[A-Za-z0-9]{10}\b")
 #: cdxgen writes the day it ran into its annotation.
 _ANNOTATION_DATE = re.compile(r"(document was created on )\w+day, \w+ \d{1,2}, \d{4}")
 _VOLATILE = "<volatile>"
@@ -110,6 +115,7 @@ def _clean_strings(node: Any, work_dirs: tuple[str, ...]) -> Any:
         for folder in work_dirs:
             node = node.replace(folder, "<work>")
         node = _ANNOTATION_DATE.sub(r"\1<date>", node)
+        node = _MKTEMP_NAME.sub("/tmp/tmp.<random>", node)
         return _TEMP_NAME.sub(r"/tmp/\1.<random>", node)
     return node
 
