@@ -89,6 +89,28 @@ def test_a_change_outside_the_volatile_fields_is_reported(change: Any) -> None:
     assert _diff(old, new)
 
 
+def test_an_image_scan_temporary_folder_and_its_fingerprints_do_not_differ() -> None:
+    # 1.15.16 image scans: Trivy names the mktemp folder and fingerprints from it.
+    def report(folder: str, fingerprint: str) -> dict[str, Any]:
+        return {
+            "ArtifactName": folder,
+            "Results": [
+                {
+                    "Target": f"{folder} (alpine 3.19.0)",
+                    "Vulnerabilities": [
+                        {"VulnerabilityID": "CVE-2024-1", "Fingerprint": fingerprint}
+                    ],
+                }
+            ],
+        }
+
+    old = report("/tmp/tmp.ipoD48ysVj", "sha256:" + "a" * 64)
+    assert _diff(old, report("/tmp/tmp.3SVs1ouS7F", "sha256:" + "b" * 64)) == []
+    changed = report("/tmp/tmp.3SVs1ouS7F", "sha256:" + "b" * 64)
+    changed["Results"][0]["Vulnerabilities"][0]["VulnerabilityID"] = "CVE-2024-2"
+    assert _diff(old, changed)
+
+
 def test_a_work_folder_is_replaced_wherever_it_appears() -> None:
     value = recapture.normalise({"a": ["/w/1/src/x"]}, ("/w/1",))
     assert value == {"a": ["<work>/src/x"]}

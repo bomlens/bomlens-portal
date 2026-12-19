@@ -325,7 +325,9 @@ jobs:
       - name: Is the open bump current?
         id: current
         run: |
-          set -uo pipefail
+          # A difference (exit 1) or a failed case (2) means a new bump, not
+          # a failed job.
+          set +e -uo pipefail
           echo "unchanged=false" >> "$GITHUB_OUTPUT"
           old="$(git ls-remote origin "refs/heads/$BUMP_BRANCH" | cut -f1)"
           [ -n "$old" ] || exit 0
