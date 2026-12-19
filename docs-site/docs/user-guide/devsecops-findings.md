@@ -29,7 +29,7 @@ out next to their colour. The source says who reported the finding: **Upload**
 for a SARIF upload, **Portal scan** for the portal's own SCA and container
 scans, or both.
 
-<!-- docs-uat: id=devsecops-findings-source kind=ui harness=devsecopsFindingsSource(portal-web) tier=nightly -->
+<!-- docs-uat: id=devsecops-findings-source kind=ui harness=devsecopsFindingsSource(portal-api) tier=nightly -->
 The filters above the list narrow it by check, status and severity, and the sort
 control orders it by severity, last seen or first seen. Source, assignee (anyone,
 you, or nobody) and exception (covered by one or not) are under **Add filter**. A
@@ -369,7 +369,7 @@ model `p1`. How priority relates to services and risk model v2 is in
 
 ### Priority on the screens {#priority-screens}
 
-<!-- docs-uat: id=devsecops-findings-priority kind=ui harness=devsecopsFindingsPriority(portal-web) tier=nightly -->
+<!-- docs-uat: id=devsecops-findings-priority kind=ui harness=devsecopsFindingsPriority(portal-api) tier=nightly -->
 Priority is shown only where `PRIORITY_STORAGE_ENABLED` is on. With it off, the
 findings list and the Vulnerabilities tab have no priority column, filter or sort.
 
