@@ -31,7 +31,9 @@ Steps 1 and 2 leave alone the runs
 unit, whatever their age; their results then protect the findings and rules.
 A unit with a stored row is active while that row is not retired; without one
 its activity is computed from its last baseline run (R2). Step 1 also leaves
-alone the runs of open holds, whose release reads them. Step 2 keeps every run
+alone the runs of open holds, whose release reads them. Both steps leave alone
+the runs a head gate verdict inside the repost window stands on (unit 4-10,
+:func:`services.gate_verdict_retention.pinned_run_ids`). Step 2 keeps every run
 a ``RESTRICT`` FK points at (any hold's run, each unit's current and previous
 current run, retired or not), whose removal would fail the batch; such a run
 may still lose its content in step 1. The FKs handled are listed in
@@ -90,6 +92,7 @@ from models.security_finding_vocab import (
     TARGET_STATE_HELD,
 )
 from services import security_check_files as files
+from services.gate_verdict_retention import pinned_run_ids
 from services.security_check_ingest_service import TERMINAL_STATUSES, acquire_judgment_lock
 from services.security_check_units import (
     BaselineRun,
@@ -235,8 +238,10 @@ def protected_run_ids(
     session: Session, project_id: uuid.UUID, check_type: str, now: datetime
 ) -> set[uuid.UUID]:
     """Runs whose content step 1 keeps: what each active verdict unit stands
-    on, and the runs of open holds. Step 2 keeps more (:func:`_referenced_run_ids`)."""
+    on, the runs of open holds and the evidence of live gate verdicts. Step 2
+    keeps more (:func:`_referenced_run_ids`)."""
     protected = _open_hold_run_ids(session, project_id, check_type)
+    protected |= pinned_run_ids(session, project_id, now)
     for _, selection in _active_units(session, project_id, check_type, now):
         protected |= selection.keep
     return protected
@@ -337,6 +342,7 @@ def delete_old_runs(
     units = _active_units(session, project_id, check_type, now)
     keep = _state_run_ids(session, project_id, check_type)
     keep |= _referenced_run_ids(session, project_id, check_type)
+    keep |= pinned_run_ids(session, project_id, now)
     for _, selection in units:
         keep |= selection.keep
     while True:

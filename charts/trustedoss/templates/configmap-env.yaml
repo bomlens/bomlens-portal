@@ -56,6 +56,7 @@ data:
   GATE_CHECKS_ENABLED: {{ .Values.env.gateChecks | quote }}
   # Code host connections (stage 4). Off by default: the admin routes are 404.
   VCS_CONNECTIONS_ENABLED: {{ .Values.env.vcsConnections | quote }}
+  GATE_VERDICT_REPOST_WINDOW_DAYS: {{ .Values.env.gateVerdictRepostWindowDays | quote }}
 
   # Stored finding priorities (stage 3). Read by the backend, the security
   # check worker and beat. Off by default: nothing writes them.

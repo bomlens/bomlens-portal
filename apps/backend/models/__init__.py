@@ -58,6 +58,9 @@ from .epss_sync_state import (  # noqa: E402,F401  (imported for metadata side e
 from .gate_policy import (  # noqa: E402,F401  (imported for metadata side effects)
     GatePolicy,
 )
+from .gate_verdict import (  # noqa: E402,F401  (imported for metadata side effects)
+    GateVerdict,
+)
 from .github_app import (  # noqa: E402,F401  (imported for metadata side effects)
     GitHubAppCredential,
     GitHubAppInstallation,
@@ -200,6 +203,7 @@ __all__ = [
     "ComponentDependencyEdge",
     "ComponentVersion",
     "EolSyncState",
+    "GateVerdict",
     "MaliciousSyncState",
     "GitHubAppCredential",
     "GitHubAppInstallation",
