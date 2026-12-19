@@ -746,3 +746,77 @@ async def test_only_the_newest_scan_of_a_commit_may_be_pinned(
     body = (await get(client, s, commit_sha=SHA2)).json()
     assert check(body, "sca")["scan_id"] == str(blocking)
     assert later != blocking
+
+
+async def test_a_malformed_project_id_is_still_the_validation_422(
+    world, db_factory, client, on
+) -> None:
+    s = await scene(world, db_factory)
+    response = await client.get(
+        "/v1/projects/not-a-uuid/gate-result", headers=s.member(), params={"scan_id": "x"}
+    )
+    assert response.status_code == 422
+    assert response.json()["title"] == "Validation Error"
+
+
+async def test_the_access_probe_hides_nothing_without_a_caller(world, db_factory, on) -> None:
+    """The auth dependency answers 401 before validation, so the probe never
+    meets an anonymous caller; if it did, it would leave the 422 alone."""
+    from starlette.requests import Request
+
+    from api.v1.policy_gate import _project_hidden
+
+    s = await scene(world, db_factory)
+    app = build_app()
+    request = Request(
+        {
+            "type": "http",
+            "app": app,
+            "method": "GET",
+            "path": s.url,
+            "headers": [],
+            "query_string": b"",
+            "path_params": {"project_id": str(s.project_id)},
+        }
+    )
+    try:
+        assert await _project_hidden(request) is None
+        member = Request(
+            {
+                **request.scope,
+                "headers": [(b"authorization", s.member()["authorization"].encode())],
+            }
+        )
+        assert await _project_hidden(member) is None
+        stranger = Request(
+            {
+                **request.scope,
+                "headers": [(b"authorization", s.stranger()["authorization"].encode())],
+            }
+        )
+        hidden = await _project_hidden(stranger)
+        assert hidden is not None and hidden.status_code == 404
+    finally:
+        engine = getattr(app.state, "engine", None)
+        if engine is not None:
+            await engine.dispose()
+
+
+async def test_a_scan_landing_before_the_snapshot_is_seen_by_the_pin_check(
+    world, db_factory, client, on, monkeypatch
+) -> None:
+    """A newer scan of the pinned commit committed just before the snapshot
+    starts makes the pin stale: the pin check reads the snapshot the
+    evaluation reads, so it refuses instead of judging the older scan."""
+    from api.v1 import policy_gate as route
+    from services import gate_checks
+
+    s = await scene(world, db_factory)
+
+    def landing_first(session: Any) -> Any:
+        scan_with_sha(world, OTHER_SHA, created_at=T0 + timedelta(hours=5))
+        return gate_checks.checks_snapshot(session)
+
+    monkeypatch.setattr(route, "checks_snapshot", landing_first)
+    response = await get(client, s, scan_id=str(s.older), commit_sha=OTHER_SHA)
+    assert (response.status_code, response.json()["type"]) == (422, NOT_SELECTABLE)
