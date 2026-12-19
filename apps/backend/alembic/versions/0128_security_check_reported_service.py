@@ -1,7 +1,7 @@
 """security_check_runs: the service and environment a CI reported (stage 3)
 
 Revision ID: 0128
-Revises: 0125
+Revises: 0127
 Create Date: 2026-12-19
 
 Phase: DevSecOps stage 3, unit 3-09
@@ -29,9 +29,7 @@ Why:
     a rank.
 
 Notes:
-  - Revises 0125, the head of main when this was written. 0126 and 0127
-    belong to unit 4-06, not merged yet; whichever of the two lands second
-    points its first revision at the other's last one.
+  - Revises 0127 (unit 4-06), merged first.
   - The CHECKs are added ``NOT VALID``: every existing row holds NULL and
     passes them. New writes are checked from this revision on.
   - Plain DDL inside the revision's transaction, no ``CONCURRENTLY`` (the
@@ -58,7 +56,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "0128"
-down_revision: str | None = "0125"
+down_revision: str | None = "0127"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
