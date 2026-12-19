@@ -73,7 +73,9 @@ def remote(tmp_path: Path) -> tuple[Path, dict[str, str]]:
 
 
 @pytest.fixture
-def pipeline(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, remote: tuple[Path, dict[str, str]]) -> None:
+def pipeline(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, remote: tuple[Path, dict[str, str]]
+) -> None:
     """The mock scan backend, with the remote standing in for the forge."""
     from integrations.trivy import TrivyResult
 
@@ -170,7 +172,11 @@ def test_a_pinned_scan_of_a_missing_commit_fails_and_records_no_commit(
 @pytest.mark.usefixtures("pipeline")
 @pytest.mark.parametrize(
     ("ref", "source"),
-    [(None, "default_branch"), ("refs/heads/main", "ref_head"), ("refs/heads/gone", "ref_fallback")],
+    [
+        (None, "default_branch"),
+        ("refs/heads/main", "ref_head"),
+        ("refs/heads/gone", "ref_fallback"),
+    ],
 )
 def test_an_unpinned_scan_runs_as_before_and_records_its_commit(
     remote: tuple[Path, dict[str, str]], sync_session: Session, ref: str | None, source: str
@@ -186,17 +192,18 @@ def test_an_unpinned_scan_runs_as_before_and_records_its_commit(
 
 
 @pytest.mark.usefixtures("pipeline")
-def test_a_rerun_records_the_commit_afresh(
-    remote: tuple[Path, dict[str, str]], sync_session: Session
+def test_a_rerun_does_not_inherit_the_dead_runs_commit(
+    sync_session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A redelivered task re-fetches; a commit left by the run that died is
-    cleared first, so a re-run that cannot read HEAD does not inherit it."""
-    _, shas = remote
+    """A redelivered task re-fetches. A commit left by the run that died is
+    cleared first, so a re-run whose HEAD cannot be read records nothing
+    rather than the old run's commit."""
     scan_id = _seed(requested_sha=None, ref=None)
-    stale = "e" * 40
     row = sync_session.get(Scan, scan_id)
     assert row is not None
-    row.status, row.scanned_sha, row.sha_source = "running", stale, "ref_head"
+    row.status, row.scanned_sha, row.sha_source = "running", "e" * 40, "ref_head"
     sync_session.commit()
+    monkeypatch.setattr("tasks.scan_source.read_checked_out_sha", lambda _target: None)
     scan = _run(scan_id, sync_session)
-    assert (scan.scanned_sha, scan.sha_source) == (shas["main"], "default_branch")
+    assert scan.status == "succeeded", scan.error_message
+    assert (scan.scanned_sha, scan.sha_source) == (None, None)

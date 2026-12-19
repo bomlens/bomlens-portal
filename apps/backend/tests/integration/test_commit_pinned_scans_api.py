@@ -108,7 +108,10 @@ async def _seed(client: AsyncClient) -> tuple[User, uuid.UUID]:
 async def _scan_row(client: AsyncClient, scan_id: str) -> Scan:
     factory = await _factory(client)
     async with factory() as session:
-        return (await session.execute(select(Scan).where(Scan.id == uuid.UUID(scan_id)))).scalar_one()
+        scan: Scan = (
+            await session.execute(select(Scan).where(Scan.id == uuid.UUID(scan_id)))
+        ).scalar_one()
+        return scan
 
 
 async def _scan_count(client: AsyncClient, project_id: uuid.UUID) -> int:
@@ -118,9 +121,7 @@ async def _scan_count(client: AsyncClient, project_id: uuid.UUID) -> int:
         return len(rows)
 
 
-async def _trigger(
-    client: AsyncClient, user: User, project_id: uuid.UUID, **body: Any
-) -> Any:
+async def _trigger(client: AsyncClient, user: User, project_id: uuid.UUID, **body: Any) -> Any:
     return await client.post(f"/v1/projects/{project_id}/scans", headers=_bearer(user), json=body)
 
 
@@ -350,7 +351,9 @@ async def test_the_database_refuses_what_the_schema_refuses(
     _user, project_id = await _seed(client)
     factory = await _factory(client)
     async with factory() as session:
-        session.add(Scan(project_id=project_id, kind="source", status="succeeded", **{column: value}))
+        session.add(
+            Scan(project_id=project_id, kind="source", status="succeeded", **{column: value})
+        )
         with pytest.raises(IntegrityError) as caught:
             await session.commit()
     assert constraint in str(caught.value)

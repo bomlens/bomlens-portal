@@ -88,7 +88,15 @@ def test_pinned_commands_fetch_and_check_out_the_commit_itself() -> None:
     )
     assert commands == [
         ["git", "init", "--quiet", str(TARGET)],
-        ["git", "-C", str(TARGET), "remote", "add", "origin", "https://git.example.com/acme/api.git"],
+        [
+            "git",
+            "-C",
+            str(TARGET),
+            "remote",
+            "add",
+            "origin",
+            "https://git.example.com/acme/api.git",
+        ],
         [
             "git",
             "-C",
@@ -184,7 +192,7 @@ def no_subprocess(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
         calls.append(args)
         raise AssertionError("git must not run")
 
-    monkeypatch.setattr(scan_source.subprocess, "run", _refuse)
+    monkeypatch.setattr("tasks.scan_source.subprocess.run", _refuse)
     return calls
 
 

@@ -31,8 +31,16 @@ PAGES = (
 
 @pytest.mark.parametrize(
     ("raw", "on"),
-    [(None, False), ("", False), ("false", False), ("ture", False), ("true", True), ("1", True),
-     ("YES", True), (" on ", True)],
+    [
+        (None, False),
+        ("", False),
+        ("false", False),
+        ("ture", False),
+        ("true", True),
+        ("1", True),
+        ("YES", True),
+        (" on ", True),
+    ],
 )
 def test_only_an_explicit_yes_turns_it_on(
     monkeypatch: pytest.MonkeyPatch, raw: str | None, on: bool
@@ -113,7 +121,7 @@ def test_each_guide_states_the_api_contract(page: Path) -> None:
     for promise in (
         "422",
         "409",
-        '`loc`',
+        "`loc`",
         '["body", "commit_sha"]',
         "`scan_already_in_progress: true`",
         "`active_scan_id`",
@@ -125,3 +133,21 @@ def test_each_guide_states_the_api_contract(page: Path) -> None:
         "`object_attributes.last_commit.id`",
     ):
         assert promise in text, (page, promise)
+
+
+def test_the_openapi_document_shows_commit_sha_only_while_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The document follows the switch both ways (the cache is keyed on it)."""
+    from main import app
+
+    def _has_field() -> bool:
+        schema = app.openapi()["components"]["schemas"]["ScanCreate"]
+        return "commit_sha" in schema["properties"]
+
+    monkeypatch.delenv("COMMIT_PINNED_SCANS_ENABLED", raising=False)
+    assert not _has_field()
+    monkeypatch.setenv("COMMIT_PINNED_SCANS_ENABLED", "true")
+    assert _has_field()
+    monkeypatch.setenv("COMMIT_PINNED_SCANS_ENABLED", "false")
+    assert not _has_field()

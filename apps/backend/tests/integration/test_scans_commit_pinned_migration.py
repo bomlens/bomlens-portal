@@ -26,7 +26,8 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.engine import make_url
 
-from models.scan import SHA_SOURCE_VALUES, Scan
+from models import Base
+from models.scan import SHA_SOURCE_VALUES
 from tests._db_required import migrate_to_head
 
 pytestmark = pytest.mark.integration
@@ -120,17 +121,23 @@ def upgraded(
     engine, upgrade = at_0125
     with engine.begin() as conn:
         conn.execute(sa.text(_SEED))
-        before = [tuple(r) for r in conn.execute(sa.text(f"SELECT {_COLUMNS} FROM scans ORDER BY id"))]
+        before = [
+            tuple(r) for r in conn.execute(sa.text(f"SELECT {_COLUMNS} FROM scans ORDER BY id"))
+        ]
     assert len(before) == 5
     result = upgrade("0126")
     assert result.returncode == 0, result.stderr[-2000:]
     return engine, before
 
 
-def test_existing_scans_keep_every_value(upgraded: tuple[sa.Engine, list[tuple[object, ...]]]) -> None:
+def test_existing_scans_keep_every_value(
+    upgraded: tuple[sa.Engine, list[tuple[object, ...]]],
+) -> None:
     engine, before = upgraded
     with engine.connect() as conn:
-        after = [tuple(r) for r in conn.execute(sa.text(f"SELECT {_COLUMNS} FROM scans ORDER BY id"))]
+        after = [
+            tuple(r) for r in conn.execute(sa.text(f"SELECT {_COLUMNS} FROM scans ORDER BY id"))
+        ]
         new = conn.execute(
             sa.text("SELECT requested_sha, scanned_sha, sha_source FROM scans")
         ).all()
@@ -152,7 +159,9 @@ def test_constraints_exist_not_valid_under_the_model_names(
         ).all()
     assert {r.conname: r.convalidated for r in rows} == dict.fromkeys(CHECKS, False)
     model_names = {
-        c.name for c in Scan.__table__.constraints if isinstance(c, sa.CheckConstraint)
+        c.name
+        for c in Base.metadata.tables["scans"].constraints
+        if isinstance(c, sa.CheckConstraint)
     }
     assert CHECKS <= model_names
 

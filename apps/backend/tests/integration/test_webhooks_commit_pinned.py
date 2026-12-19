@@ -90,9 +90,10 @@ async def _scan(client: AsyncClient, result: dict[str, Any]) -> Scan:
     assert result["status"] == "enqueued", result
     factory = await _factory(client)
     async with factory() as session:
-        return (
+        scan: Scan = (
             await session.execute(select(Scan).where(Scan.id == uuid.UUID(str(result["scan_id"]))))
         ).scalar_one()
+        return scan
 
 
 async def _github(client: AsyncClient, event: str, payload: dict[str, Any], secret: str) -> Any:
@@ -172,7 +173,9 @@ async def _deliver(client: AsyncClient, case: str, value: object = None) -> Scan
         return await _scan(client, await _github(client, "pull_request", _github_pr(url), secret))
     if case == "gitlab_push":
         url, secret = await _project(client, "gitlab")
-        return await _scan(client, await _gitlab(client, "Push Hook", _gitlab_push(url, value), secret))
+        return await _scan(
+            client, await _gitlab(client, "Push Hook", _gitlab_push(url, value), secret)
+        )
     url, secret = await _project(client, "gitlab")
     # A fresh head per run: GitLab deliveries without a header id are keyed
     # on it, and the fixture's own value would collide across runs. The
