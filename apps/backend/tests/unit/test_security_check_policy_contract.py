@@ -154,10 +154,12 @@ def test_every_gate_but_sca_is_observe_only_on_commit_statuses() -> None:
 #: Unit 4-05b adds two more that only judge: whether a not applicable
 #: declaration or a baseline key change touches a blocking gate, and which
 #: projects a group move or delete would loosen. Neither changes a verdict.
-#: Unit 4-08 adds the gate evaluation module here when it wires the resolver in.
+#: Unit 4-08 wires it into the per-gate checks (``services.gate_checks``),
+#: which no route exposes until 4-09 and which leaves ``evaluate_gate`` alone.
 ALLOWED_IMPORTERS: frozenset[str] = frozenset(
     {
         "services/check_policy_service.py",
+        "services/gate_checks.py",
         "services/policy_loosening_preview.py",
         "services/project_check_changes.py",
     }

@@ -171,6 +171,18 @@ def _open(verdict: Subquery) -> ColumnElement[bool]:
     return cast(verdict.c.status, String).notin_(_CLOSED_FINDING_STATUSES)
 
 
+def gate_verdict_view() -> Subquery:
+    """:func:`_gate_verdict`, for the per-gate checks (``services.gate_checks``,
+    unit 4-08), so the SCA check counts the rows this gate counts and no
+    second definition of the gate's verdict can drift from this one."""
+    return _gate_verdict()
+
+
+def gate_open_condition(verdict: Subquery) -> ColumnElement[bool]:
+    """:func:`_open`, for the same reader as :func:`gate_verdict_view`."""
+    return _open(verdict)
+
+
 @dataclass(frozen=True)
 class GateResult:
     """Verdict computed by :func:`evaluate_gate`.
@@ -1583,6 +1595,8 @@ __all__ = [
     "GateOutcome",
     "GateResult",
     "evaluate_gate",
+    "gate_open_condition",
+    "gate_verdict_view",
     "load_flagged_purls_batch",
     "load_scan_license_rows_batch",
 ]

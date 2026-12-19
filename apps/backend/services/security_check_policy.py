@@ -49,8 +49,8 @@ the worker confirmed. Whether an SCA verdict that rests on an uploaded
 baseline needs the same cap is for the verdict endpoint (4-11) to decide per
 run; this module does not see runs.
 
-No existing gate path calls this module (a guard test holds that until
-unit 4-08 wires it in), so adding it changes no verdict.
+``evaluate_gate`` does not call this module. Unit 4-08's per-gate checks
+(``services.gate_checks``) do; a guard test lists every importer.
 
 What callers must keep:
 
