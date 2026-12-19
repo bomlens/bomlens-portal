@@ -19,8 +19,12 @@ output content vs a baseline** is what surfaces that drift.
 - `baselines-bomlens/<fixture>.json` - the same for the BomLens engine, with the
   engine name and degraded stages. `GOLDEN_ENGINE` (`inprocess`, the default
   here, or `bomlens`) picks the folder.
-- `container_images.json` - the container images of the engine comparison
-  run, pinned by digest (no baselines).
+- `baselines-bomlens/containers/<image>.json` - the BomLens engine's
+  snapshots of the container images in `container_images.json`. One folder
+  down, so the source fixture lists never see them.
+- `container_images.json` - the container images, pinned by digest.
+- `golden_summary.py` - one table of every gate case's outcome (see
+  "Outcomes and the PR comment").
 
 ## Run (needs a live stack with real cdxgen/scancode/Trivy)
 ```bash
@@ -54,6 +58,43 @@ and download the artifact. `refresh_trivy_db=true` does the same against a newly
 downloaded Trivy database (kept in the Actions cache) and also uploads the
 matching `trivy-db.lock.json`.
 
+Every BomLens run also starts the `golden (containers)` job: it scans the
+images in `container_images.json` with `SCAN_CONTAINER_ENGINE=bomlens`
+against the same pinned database and diffs each with
+`baselines-bomlens/containers/<image>.json`, failing on a difference like a
+source shard. An update or refresh dispatch rewrites those baselines and
+uploads them as `golden-baselines-containers`. The weekly in-process run
+scans no images.
+
+```bash
+GOLDEN_ENGINE=bomlens python run_golden.py --api http://localhost:8000 \
+  --images container_images.json [--update] [--results-out golden-results]
+```
+
+## Outcomes and the PR comment
+Each gate case writes one record (`GOLDEN_RESULTS_DIR` for the pytest
+wrapper, `--results-out` for the harness) with one of four outcomes:
+
+- `same`: the capture equals its baseline.
+- `different`: a field differs; the record names the fields.
+- `missing`: the case did not run (no fixture, no baseline, or no record at
+  all because its shard died or was cancelled).
+- `degraded`: the scan failed, an engine step degraded, or the harness could
+  not drive the scan. Such a case compared nothing, even if it equals its
+  baseline.
+
+The `golden-summary` job reads every shard's records against the committed
+baselines (`golden_summary.py`) and writes one table to the job summary and
+the `golden-summary` artifact. It reads as clean only when every expected
+case ran and was `same`, and fails the run otherwise.
+
+On a dispatch for a branch that has an open PR, `golden-pr-comment` posts the
+table as one comment on that PR and edits it on later runs. It is the only
+job with a write permission (`pull-requests: write`), checks out nothing and
+runs no engine. It posts only when the artifact names this run id and commit
+and the PR head is still that commit; a result for an older head, or older
+than the run already posted, is dropped.
+
 ## Shadow run (in-process vs BomLens engine)
 Dispatch `golden-nightly` with `shadow=true` (`gh workflow run golden-nightly.yml
 -f shadow=true --ref <branch>`). Instead of diffing baselines, each shard scans
@@ -86,7 +127,7 @@ The first scan per language includes pulling its cdxgen image; the two
 BomLens images are pulled before the pass.
 
 ### Container images in the engine comparison run
-The same dispatch starts a `golden (containers)` job, which scans the images
+In a shadow dispatch the `golden (containers)` job scans the images
 listed in `container_images.json` (each pinned to its index digest, with the
 reason it was chosen) through the container scan API (`kind: container`,
 `metadata.image_ref`). The first pass dispatches with
@@ -108,8 +149,9 @@ pulled before the second pass.
 
 The captures land in the same folders as the source fixtures' and the report
 shows them in the same summary table, with `container` in its `Input` column,
-after a `Container images` section that lists each reference. The images have
-no baseline: `run_golden.py --images` runs only with `--shadow-out`.
+after a `Container images` section that lists each reference. A shadow run
+reads the live database and has no baseline for the images; the BomLens gate
+above is where they are diffed.
 
 ```bash
 python run_golden.py --api http://localhost:8000 --images container_images.json \

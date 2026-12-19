@@ -53,15 +53,31 @@ name: golden-nightly
 #   saves it under the locked key, if upstream still serves those exact bytes.
 #   No baseline changes.
 #
+# Container images (job golden-containers): every BomLens run, scheduled or
+# dispatched, also scans the images in container_images.json with the BomLens
+# engine (SCAN_CONTAINER_ENGINE=bomlens) against the pinned database and diffs
+# them with baselines-bomlens/containers/, failing on a difference as the
+# source shards do. The in-process run does not scan images.
+#
+# Outcomes: each gate case writes a record (same, different, missing,
+# degraded or failed). The golden-summary job reads every shard's records
+# against the committed baselines, so a case that never ran is listed as
+# missing, and puts one table in the job summary and the golden-summary
+# artifact. On a dispatch for a branch with an open PR, golden-pr-comment
+# posts that table as one PR comment, edited in place on later runs. It is
+# the only job with a write permission; it checks out nothing, runs no
+# engine, and posts only when the artifact names this run and the PR head is
+# still the commit this run scanned.
+#
 # Shadow run (dispatch with shadow=true): measures the BomLens scan engine
 # against the in-process one instead of diffing baselines. Each shard scans its
 # fixtures with the in-process engine, switches the same stack to the BomLens
 # engine (compose.bomlens.yml) and scans them again; both passes read one Trivy
 # database. The shadow-report job turns the captures into a difference table
 # (job summary and artifact). Nothing in a shadow run fails on a difference.
-# The golden-containers job runs in the same dispatch only: it scans the
-# container images in container_images.json with both engines
-# (SCAN_CONTAINER_ENGINE) and its captures join the same report.
+# In a shadow dispatch the golden-containers job scans the container images
+# with both engines (SCAN_CONTAINER_ENGINE) instead, and its captures join
+# the same report.
 
 on:
   schedule:
@@ -219,7 +235,7 @@ jobs:
           - shard: jvm
             names: "maven gradle gradle-kts"
           - shard: native
-            names: "go rust ruby"
+            names: "go go-multiplatform rust ruby"
           - shard: multi
             names: "multi-component"
           - shard: scancode
@@ -533,9 +549,21 @@ jobs:
           GOLDEN_STRICT: "1"
           # A BomLens scan can include pulling a language image.
           GOLDEN_POLL_TIMEOUT: "1200"
+          # One outcome record per case, for the golden-summary job.
+          GOLDEN_RESULTS_DIR: ${{ github.workspace }}/golden-results
         # Runs on the runner, not in the container: run_golden is stdlib-only and
         # drives the published API at localhost:8000.
         run: cd apps/backend && python -m pytest -m golden tests/e2e/golden -q -rs
+
+      # Also after a failure: a missing record is reported as a case that did
+      # not run, so the records of the cases that did must reach the summary.
+      - name: Upload gate outcomes
+        if: always() && env.UPDATE_BASELINES != 'true' && env.SHADOW != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: golden-results-${{ matrix.shard }}
+          path: golden-results/
+          if-no-files-found: ignore
 
       - name: Regenerate baselines (review the diff before committing)
         if: env.UPDATE_BASELINES == 'true' && env.SHADOW != 'true'
@@ -651,21 +679,34 @@ jobs:
         if: always()
         run: docker-compose down -v || true
 
-  # Engine comparison run only (dispatch with shadow=true): the container
-  # images in container_images.json, scanned with the in-process engine
-  # (SCAN_CONTAINER_ENGINE=inprocess) and then with the BomLens engine
-  # (SCAN_CONTAINER_ENGINE=bomlens) on one stack, both reading one Trivy
-  # database. A job of its own, so the nightly and its baseline gate never
-  # start it. Its captures go to the same folders as the source shards' and
-  # the shadow-report job puts them in the same report.
+  # The container images in container_images.json, in two modes.
+  # - BomLens gate (every run of the BomLens engine): the images are scanned
+  #   with SCAN_CONTAINER_ENGINE=bomlens against the pinned Trivy database and
+  #   diffed with baselines-bomlens/containers/ (or rewritten there by an
+  #   update or refresh dispatch). A difference fails the job.
+  # - Engine comparison (dispatch with shadow=true): scanned with the
+  #   in-process engine and then with the BomLens engine on one stack, both
+  #   reading one live Trivy database. The captures go to the same folders as
+  #   the source shards' and the shadow-report job puts them in one report.
+  # The weekly in-process run does not start this job.
   golden-containers:
     name: golden (containers)
-    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.shadow == 'true' }}
+    needs: trivy-db-snapshot
+    # The weekly cron string must match the one under `on.schedule`.
+    if: ${{ !cancelled() && needs.trivy-db-snapshot.result != 'failure' && (github.event.inputs.shadow == 'true' || (github.event.schedule != '0 20 * * 6' && github.event.inputs.engine != 'inprocess')) }}
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     env:
-      # The dev stack plus the two keys container scans need (see that file).
-      COMPOSE_FILE: docker-compose.dev.yml:apps/backend/tests/e2e/golden/compose.containers.yml
+      # The dev stack plus the two keys container scans need (see that file);
+      # outside a shadow run also the pinned-database override.
+      COMPOSE_FILE: ${{ github.event.inputs.shadow == 'true' && 'docker-compose.dev.yml:apps/backend/tests/e2e/golden/compose.containers.yml' || 'docker-compose.dev.yml:apps/backend/tests/e2e/golden/compose.containers.yml:apps/backend/tests/e2e/golden/compose.trivy-db.yml' }}
+      # Read by compose.trivy-db.yml: the gate never downloads a database.
+      GOLDEN_LIVE_TRIVY_DB: "false"
+      TRIVY_DB_REFRESH_SHA256: ${{ needs.trivy-db-snapshot.outputs.sha256 }}
+      UPDATE_BASELINES: ${{ (github.event.inputs.update_baselines == 'true' || github.event.inputs.refresh_trivy_db == 'true') && 'true' || 'false' }}
+      SHADOW: ${{ github.event.inputs.shadow || 'false' }}
+      # Container baselines exist for this engine only (run_golden.py).
+      GOLDEN_ENGINE: bomlens
       TRUSTEDOSS_SCAN_BACKEND: real
       SECRET_KEY: golden-nightly-fixture-secret-key-for-workflow-runs
       RATELIMIT_DISABLED: "1"
@@ -710,6 +751,86 @@ jobs:
           services: backend celery-worker
           token: ${{ secrets.GITHUB_TOKEN }}
 
+      # ---- Pinned Trivy database (every run but a shadow run) -------------
+      # The same steps as the source shards'.
+      - name: Resolve the pinned Trivy database
+        id: trivydb
+        if: env.SHADOW != 'true'
+        run: |
+          set -euo pipefail
+          sha="${TRIVY_DB_REFRESH_SHA256:-}"
+          if [ -z "$sha" ] || [ "$UPDATE_BASELINES" != "true" ]; then
+            sha="$(jq -r .sha256 "$TRIVY_DB_LOCK")"
+          fi
+          if ! printf '%s' "$sha" | grep -Eq '^[0-9a-f]{64}$'; then
+            echo "::error::$TRIVY_DB_LOCK has no valid sha256: $sha"
+            exit 1
+          fi
+          echo "pinned Trivy database sha256: $sha"
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the pinned Trivy database
+        id: trivydb-cache
+        if: env.SHADOW != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.TRIVY_DB_CACHE_PATH }}/db.tar.gz
+          key: golden-trivy-db-${{ steps.trivydb.outputs.sha256 }}
+
+      - name: Verify the pinned Trivy database
+        id: trivydb-verify
+        if: env.SHADOW != 'true'
+        env:
+          CACHE_HIT: ${{ steps.trivydb-cache.outputs.cache-hit }}
+          WANT: ${{ steps.trivydb.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          if [ "$CACHE_HIT" != "true" ]; then
+            echo "::error::No Actions cache entry golden-trivy-db-$WANT. It was evicted (unused for 7 days) or saved on another branch. The gate does not fall back to the live database. Dispatch golden-nightly on main with reseed_trivy_db=true (same database, if upstream still serves it) or refresh_trivy_db=true (new database and baselines)."
+            exit 1
+          fi
+          got="$(sha256sum "$TRIVY_DB_CACHE_PATH/db.tar.gz" | cut -d' ' -f1)"
+          if [ "$got" != "$WANT" ]; then
+            echo "::error::cached database sha256 $got does not match the lock ($WANT)"
+            exit 1
+          fi
+          # The UpdatedAt the worker must report after the scans. On a
+          # refresh the lock is the old one, so the new tarball is the source.
+          updated="$(tar -xzOf "$TRIVY_DB_CACHE_PATH/db.tar.gz" metadata.json | jq -r .UpdatedAt)"
+          if [ "$UPDATE_BASELINES" != "true" ] || [ -z "${TRIVY_DB_REFRESH_SHA256:-}" ]; then
+            locked="$(jq -r .db_updated_at "$TRIVY_DB_LOCK")"
+            if [ "$updated" != "$locked" ]; then
+              echo "::error::database UpdatedAt $updated does not match the lock's db_updated_at ($locked)"
+              exit 1
+            fi
+          fi
+          echo "updated_at=$updated" >> "$GITHUB_OUTPUT"
+
+      # As the worker image's own user, so the volume keeps its ownership.
+      # The worker reads /var/lib/trivy/db (TRIVY_CACHE_DIR in the dev file).
+      - name: Seed the worker's Trivy cache
+        id: trivydb-seed
+        if: env.SHADOW != 'true'
+        env:
+          PINNED_UPDATED_AT: ${{ steps.trivydb-verify.outputs.updated_at }}
+        run: |
+          set -euo pipefail
+          updated="$PINNED_UPDATED_AT"
+          tar -xzOf "$TRIVY_DB_CACHE_PATH/db.tar.gz" metadata.json > "$TRIVY_DB_CACHE_PATH/metadata.json"
+          if [ "$GOLDEN_ENGINE" = "bomlens" ]; then
+            # The engine fails a scan whose database is over 30 days old,
+            # judged by this field. Advisory data is unchanged.
+            updated="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            jq --arg now "$updated" '.UpdatedAt = $now' "$TRIVY_DB_CACHE_PATH/metadata.json" > "$TRIVY_DB_CACHE_PATH/metadata.new"
+            mv "$TRIVY_DB_CACHE_PATH/metadata.new" "$TRIVY_DB_CACHE_PATH/metadata.json"
+          fi
+          chmod 644 "$TRIVY_DB_CACHE_PATH/metadata.json"
+          docker-compose run --rm --no-deps \
+            -v "$TRIVY_DB_CACHE_PATH:/seed:ro" \
+            --entrypoint sh celery-worker -c \
+            'rm -rf /var/lib/trivy/db && mkdir -p /var/lib/trivy/db && tar -xzf /seed/db.tar.gz -C /var/lib/trivy/db && cp /seed/metadata.json /var/lib/trivy/db/metadata.json && test -s /var/lib/trivy/db/trivy.db && cat /var/lib/trivy/db/metadata.json'
+          echo "updated_at=$updated" >> "$GITHUB_OUTPUT"
+
       - name: Start db + migrate
         env:
           COMPOSE_DOCKER_CLI_BUILD: "1"
@@ -743,6 +864,7 @@ jobs:
       # shards; its metadata is kept before the first pass and after the
       # second.
       - name: "Comparison: wait for the Trivy database"
+        if: env.SHADOW == 'true'
         run: |
           mkdir -p golden-shadow/trivy-db
           for _ in $(seq 1 90); do
@@ -761,6 +883,7 @@ jobs:
       # syft; a local copy would reach neither. Both passes' scan times
       # include downloading the image.
       - name: "Comparison pass 1: in-process engine"
+        if: env.SHADOW == 'true'
         env:
           GOLDEN_API: http://localhost:8000
           GOLDEN_EMAIL: admin@demo.trustedoss.dev
@@ -776,7 +899,7 @@ jobs:
       # and its socket proxy start beside it, as in the source shards.
       - name: "Comparison: switch the stack to the BomLens engine"
         env:
-          COMPOSE_FILE: docker-compose.dev.yml:apps/backend/tests/e2e/golden/compose.containers.yml:apps/backend/tests/e2e/golden/compose.bomlens.yml
+          COMPOSE_FILE: ${{ env.COMPOSE_FILE }}:apps/backend/tests/e2e/golden/compose.bomlens.yml
           COMPOSE_PROFILES: bomlens-engine
           GOLDEN_ENGINE_ENV_FILE: ${{ runner.temp }}/golden-engine.env
           SCAN_CONTAINER_ENGINE: bomlens
@@ -862,7 +985,47 @@ jobs:
           docker-compose logs --no-color worker-engine | grep " ready\."
           df -h /
 
+      - name: Container gate (BomLens engine)
+        if: env.UPDATE_BASELINES != 'true' && env.SHADOW != 'true'
+        env:
+          GOLDEN_API: http://localhost:8000
+          GOLDEN_EMAIL: admin@demo.trustedoss.dev
+          GOLDEN_PASSWORD: DemoTest2026!
+          GOLDEN_POLL_TIMEOUT: "1200"
+        run: |
+          python apps/backend/tests/e2e/golden/run_golden.py \
+            --api "$GOLDEN_API" --images "$GOLDEN_IMAGES" \
+            --results-out golden-results
+
+      - name: Regenerate container baselines (review the diff before committing)
+        if: env.UPDATE_BASELINES == 'true' && env.SHADOW != 'true'
+        env:
+          GOLDEN_API: http://localhost:8000
+          GOLDEN_EMAIL: admin@demo.trustedoss.dev
+          GOLDEN_PASSWORD: DemoTest2026!
+          GOLDEN_POLL_TIMEOUT: "1200"
+        run: |
+          python apps/backend/tests/e2e/golden/run_golden.py \
+            --api "$GOLDEN_API" --images "$GOLDEN_IMAGES" --update
+
+      - name: Upload regenerated container baselines
+        if: env.UPDATE_BASELINES == 'true' && env.SHADOW != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: golden-baselines-containers
+          path: apps/backend/tests/e2e/golden/baselines-bomlens/containers/
+          if-no-files-found: error
+
+      - name: Upload gate outcomes
+        if: always() && env.UPDATE_BASELINES != 'true' && env.SHADOW != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: golden-results-${{ env.GOLDEN_SHARD }}
+          path: golden-results/
+          if-no-files-found: ignore
+
       - name: "Comparison pass 2: BomLens engine"
+        if: env.SHADOW == 'true'
         env:
           GOLDEN_API: http://localhost:8000
           GOLDEN_EMAIL: admin@demo.trustedoss.dev
@@ -874,7 +1037,7 @@ jobs:
             --shadow-out golden-shadow/bomlens
 
       - name: "Comparison: Trivy database after both passes"
-        if: always()
+        if: always() && env.SHADOW == 'true'
         run: |
           mkdir -p golden-shadow/trivy-db
           docker-compose exec -T celery-worker cat /var/lib/trivy/db/metadata.json \
@@ -882,7 +1045,7 @@ jobs:
           cat "golden-shadow/trivy-db/${GOLDEN_SHARD}-after.json" || true
 
       - name: "Comparison: engine worker log"
-        if: always()
+        if: always() && env.SHADOW == 'true'
         run: |
           df -h / || true
           mkdir -p golden-shadow/engine-log
@@ -895,7 +1058,7 @@ jobs:
           done
 
       - name: Upload the comparison captures
-        if: always()
+        if: always() && env.SHADOW == 'true'
         uses: actions/upload-artifact@v4
         with:
           # The report job collects every golden-shadow-* artifact.
@@ -903,16 +1066,31 @@ jobs:
           path: golden-shadow/
           if-no-files-found: warn
 
+      # Fails the job unless the worker still holds the seeded database, as
+      # in the source shards.
+      - name: Trivy database the scans read
+        if: always() && env.SHADOW != 'true' && steps.trivydb-verify.outcome == 'success'
+        env:
+          PINNED_UPDATED_AT: ${{ steps.trivydb-seed.outputs.updated_at }}
+        run: |
+          set -euo pipefail
+          docker-compose logs --no-color celery-worker | grep -E "trivy_db_(download|bootstrap)" || true
+          docker-compose exec -T celery-worker cat /var/lib/trivy/db/metadata.json \
+            | python apps/backend/tests/e2e/golden/check_trivy_db.py "$PINNED_UPDATED_AT"
+
       - name: Dump compose logs on failure
         if: failure()
         run: |
           docker-compose ps || true
           docker-compose logs --tail=300 backend celery-worker || true
+          for c in $(docker ps -aq --filter label=com.docker.compose.service=worker-engine); do
+            docker logs --tail=300 "$c" || true
+          done
 
       - name: Tear down
         if: always()
         env:
-          COMPOSE_FILE: docker-compose.dev.yml:apps/backend/tests/e2e/golden/compose.containers.yml:apps/backend/tests/e2e/golden/compose.bomlens.yml
+          COMPOSE_FILE: ${{ env.COMPOSE_FILE }}:apps/backend/tests/e2e/golden/compose.bomlens.yml
           COMPOSE_PROFILES: bomlens-engine
         run: |
           docker-compose down -v --remove-orphans || true
@@ -958,12 +1136,151 @@ jobs:
           path: golden-shadow-report/
           if-no-files-found: warn
 
+  # Every gate run (not a shadow run, not a baseline update): one table of
+  # each case's outcome. The expected cases are the committed baselines, so a
+  # shard that died or was cancelled shows its cases as missing. Read-only;
+  # fails when any case is not the same.
+  golden-summary:
+    name: golden-summary
+    if: ${{ always() && github.event.inputs.shadow != 'true' && github.event.inputs.update_baselines != 'true' && github.event.inputs.refresh_trivy_db != 'true' }}
+    needs: [golden, golden-containers]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      # As in the golden job; a shadow run never reaches this job.
+      GOLDEN_ENGINE: ${{ (github.event.schedule == '0 20 * * 6' || github.event.inputs.engine == 'inprocess') && 'inprocess' || 'bomlens' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: apps/backend/tests/e2e/golden
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # No records at all (every shard died early) is not an error here: the
+      # summary then lists every case as missing.
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: golden-results-*
+          path: golden-results
+          merge-multiple: true
+
+      - name: Build the outcome table
+        env:
+          RUN_ID: ${{ github.run_id }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -uo pipefail
+          python apps/backend/tests/e2e/golden/golden_summary.py \
+            --results golden-results --engine "$GOLDEN_ENGINE" \
+            --run-id "$RUN_ID" --head-sha "$HEAD_SHA" \
+            --out-md golden-summary/summary.md --out-json golden-summary/summary.json
+          status=$?
+          cat golden-summary/summary.md >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Upload the outcome table
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: golden-summary
+          path: golden-summary/
+          if-no-files-found: error
+
+  # Dispatch only: the outcome table as one comment on the open PR of the
+  # dispatched branch, edited in place by later runs. This job checks out
+  # nothing and runs nothing from the branch; it reads two files from this
+  # run's golden-summary artifact. It posts only when the artifact names this
+  # run and this commit and the PR head is still that commit; a result for an
+  # older head is dropped, as is one older than the run already posted.
+  golden-pr-comment:
+    name: golden-pr-comment
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && (needs.golden-summary.result == 'success' || needs.golden-summary.result == 'failure') }}
+    needs: golden-summary
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    concurrency:
+      group: golden-pr-comment-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: golden-summary
+          path: ${{ runner.temp }}/golden-summary
+
+      - name: Post or update the PR comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          BRANCH: ${{ github.ref_name }}
+          RUN_ID: ${{ github.run_id }}
+          HEAD_SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SUMMARY_DIR: ${{ runner.temp }}/golden-summary
+        run: |
+          set -euo pipefail
+          meta="$SUMMARY_DIR/summary.json"
+          table="$SUMMARY_DIR/summary.md"
+          art_run="$(jq -r '.run_id' "$meta")"
+          art_sha="$(jq -r '.head_sha' "$meta")"
+          if [ "$art_run" != "$RUN_ID" ] || [ "$art_sha" != "$HEAD_SHA" ]; then
+            echo "::error::the summary artifact names run $art_run at $art_sha, not this run ($RUN_ID at $HEAD_SHA)"
+            exit 1
+          fi
+
+          prs="$(gh api -X GET "repos/$REPO/pulls" -f state=open -f head="$OWNER:$BRANCH" \
+            --jq '[.[] | {number: .number, sha: .head.sha}]')"
+          if [ "$(jq 'length' <<<"$prs")" != "1" ]; then
+            echo "::notice::no single open PR has $BRANCH as its head; nothing to post"
+            exit 0
+          fi
+          number="$(jq -r '.[0].number' <<<"$prs")"
+          pr_sha="$(jq -r '.[0].sha' <<<"$prs")"
+          if [ "$pr_sha" != "$HEAD_SHA" ]; then
+            echo "::notice::PR #$number moved to $pr_sha after this run scanned $HEAD_SHA; dropping the stale result"
+            exit 0
+          fi
+
+          marker='<!-- golden-nightly-summary -->'
+          existing="$(gh api --paginate "repos/$REPO/issues/$number/comments" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | {id: .id, body: .body}" \
+            | jq -s '.[0] // empty')"
+          if [ -n "$existing" ]; then
+            posted_run="$(jq -r '.body' <<<"$existing" | sed -n 's/^<!-- run_id=\([0-9]*\) .*/\1/p' | head -1)"
+            if [ -n "$posted_run" ] && [ "$posted_run" -gt "$RUN_ID" ]; then
+              echo "::notice::run $posted_run already posted a newer result; dropping this one"
+              exit 0
+            fi
+          fi
+
+          body="$RUNNER_TEMP/golden-comment.md"
+          {
+            echo "$marker"
+            echo "<!-- run_id=$RUN_ID head=$HEAD_SHA -->"
+            head -c 60000 "$table"
+            echo
+            echo "[Run log and artifacts]($RUN_URL)"
+          } > "$body"
+          if [ -n "$existing" ]; then
+            id="$(jq -r '.id' <<<"$existing")"
+            gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@"$body" --jq '.html_url'
+          else
+            gh api -X POST "repos/$REPO/issues/$number/comments" -F body=@"$body" --jq '.html_url'
+          fi
+
   # One alert issue per engine: a green daily run must not close the weekly
   # in-process run's issue.
   nightly-alert:
     name: nightly-alert
     if: ${{ always() && github.event_name == 'schedule' }}
-    needs: golden
+    needs: [golden, golden-containers]
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     permissions:
@@ -977,10 +1294,11 @@ jobs:
         with:
           label: ${{ github.event.schedule == '0 20 * * 6' && 'nightly-golden-inprocess' || 'nightly-golden' }}
           title: ${{ github.event.schedule == '0 20 * * 6' && 'Weekly golden-fixture gate (in-process engine) is failing' || 'Nightly golden-fixture gate is failing' }}
-          failed: ${{ needs.golden.result == 'failure' && 'true' || 'false' }}
+          failed: ${{ (needs.golden.result == 'failure' || needs.golden-containers.result == 'failure') && 'true' || 'false' }}
           details: |
-            A golden shard failed. The run log names the shard and the baseline
-            that drifted, with a field-level diff.
+            A golden shard failed. The golden-summary job lists each case as
+            same, different, missing or degraded; the shard's log has the
+            field-level diff.
 
             Drift is either a product regression or an intended change. For an
             intended change, dispatch this workflow with update_baselines=true,

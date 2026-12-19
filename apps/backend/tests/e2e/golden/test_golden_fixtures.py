@@ -45,6 +45,8 @@ BASELINES = rg.parse_names(
     os.getenv("GOLDEN_NAMES", ""), sorted(p.stem for p in rg.BASELINE_DIR.glob("*.json"))
 )
 STRICT = rg.strict_from_env()
+#: Set by the nightly: one outcome record per case, for golden_summary.py.
+RESULTS = rg.results_dir_from_env()
 
 
 def _unavailable(reason: str) -> None:
@@ -91,14 +93,21 @@ def test_fixture_matches_baseline(name: str, _auth) -> None:
     token, team = _auth
     src = _resolve_fixture(name)
     if src is None:
+        rg.write_result(RESULTS, name, "source", rg.missing("fixture missing"))
         _unavailable(f"fixture {name} not present (external corpus or in-repo)")
-    got = rg.scan_fixture(API, token, team, name, src)
+    try:
+        got = rg.scan_fixture(API, token, team, name, src)
+    except Exception as exc:
+        rg.write_result(RESULTS, name, "source", rg.harness_error(exc))
+        raise
     want = json.loads((rg.BASELINE_DIR / f"{name}.json").read_text())
     # Everything is compared, vulnerability findings included: the nightly
     # seeds the worker with the Trivy database pinned in trivy-db.lock.json.
-    keys = rg.drift(got, want)
-    assert not keys, (
-        f"golden drift for {name} in {keys}:\n"
+    result = rg.classify(got, want)
+    rg.write_result(RESULTS, name, "source", result)
+    keys = result["drift"]
+    assert result["outcome"] == "same", (
+        f"golden {result['outcome']} for {name} {result['detail']} in {keys}:\n"
         + json.dumps(
             {"baseline": {k: want.get(k) for k in keys}, "got": {k: got.get(k) for k in keys}},
             indent=2,

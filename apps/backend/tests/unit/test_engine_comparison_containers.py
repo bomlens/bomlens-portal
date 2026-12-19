@@ -1,14 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 BomLens Portal contributors
-"""Container images in the engine comparison run.
+"""Container images in the BomLens gate and the engine comparison run.
 
-``golden-nightly.yml`` dispatched with ``shadow=true`` also starts the
-``golden-containers`` job: it scans the images in ``container_images.json``
-with ``SCAN_CONTAINER_ENGINE=inprocess``, switches the stack to
-``SCAN_CONTAINER_ENGINE=bomlens`` and scans them again. The job only runs on
-dispatch, so its wiring is checked here, along with the harness's container
-capture and the report's container rows, against captures built from the two
-engines' real output (``tests/fixtures/engine_comparison/container-alpine``).
+``golden-nightly.yml`` starts the ``golden-containers`` job on every BomLens
+run. Outside a shadow run it scans the images in ``container_images.json``
+with ``SCAN_CONTAINER_ENGINE=bomlens`` against the pinned Trivy database and
+diffs them with ``baselines-bomlens/containers/``. Dispatched with
+``shadow=true`` it scans them with ``SCAN_CONTAINER_ENGINE=inprocess``,
+switches the stack to ``SCAN_CONTAINER_ENGINE=bomlens`` and scans them again.
+The job only runs in CI, so its wiring is checked here, along with the
+harness's container capture and the report's container rows, against
+captures built from the two engines' real output
+(``tests/fixtures/engine_comparison/container-alpine``).
 """
 
 from __future__ import annotations
@@ -65,13 +68,87 @@ def _real(side: str) -> dict:
 # ---------------------------------------------------------------------------
 
 
+SHADOW_COMPOSE = "docker-compose.dev.yml:apps/backend/tests/e2e/golden/compose.containers.yml"
+GATE_COMPOSE = SHADOW_COMPOSE + ":apps/backend/tests/e2e/golden/compose.trivy-db.yml"
+
+
 class TestJob:
-    def test_it_runs_only_in_a_dispatched_comparison(self) -> None:
-        # Job-level: the nightly schedule never starts a runner for it.
-        assert _job()["if"] == (
-            "${{ github.event_name == 'workflow_dispatch' && "
-            "github.event.inputs.shadow == 'true' }}"
+    def test_it_runs_for_the_bomlens_gate_and_the_comparison_only(self) -> None:
+        cond = _job()["if"]
+        # Every BomLens run and every shadow dispatch; never the weekly
+        # in-process run or an in-process dispatch.
+        assert "github.event.inputs.shadow == 'true'" in cond
+        assert "github.event.schedule != '0 20 * * 6'" in cond
+        assert "github.event.inputs.engine != 'inprocess'" in cond
+        weekly = _load(WORKFLOW)
+        triggers = weekly.get("on", weekly.get(True))
+        assert triggers["schedule"][1]["cron"] == "0 20 * * 6"
+        # A failed database snapshot means a stale pin, as for the shards.
+        assert _job()["needs"] == "trivy-db-snapshot"
+        assert "needs.trivy-db-snapshot.result != 'failure'" in cond
+        assert _job()["env"]["GOLDEN_ENGINE"] == "bomlens"
+
+    def test_the_gate_reads_the_pinned_database(self) -> None:
+        env = _job()["env"]
+        assert env["COMPOSE_FILE"] == (
+            "${{ github.event.inputs.shadow == 'true' && "
+            f"'{SHADOW_COMPOSE}' || '{GATE_COMPOSE}' }}}}"
         )
+        assert env["GOLDEN_LIVE_TRIVY_DB"] == "false"
+        golden = {s.get("name"): s for s in _load(WORKFLOW)["jobs"]["golden"]["steps"]}
+        mine = {s.get("name"): s for s in _job()["steps"]}
+        # The same pinned-database steps as the source shards, word for word.
+        for name in (
+            "Resolve the pinned Trivy database",
+            "Restore the pinned Trivy database",
+            "Verify the pinned Trivy database",
+            "Seed the worker's Trivy cache",
+            "Trivy database the scans read",
+        ):
+            assert mine[name] == golden[name], name
+        names = [s.get("name", "") for s in _job()["steps"]]
+        assert names.index("Seed the worker's Trivy cache") < names.index(
+            "Bring up backend + worker"
+        )
+
+    def test_the_gate_diffs_the_container_baselines(self) -> None:
+        gate = _step("Container gate (BomLens engine)")
+        assert gate["if"] == "env.UPDATE_BASELINES != 'true' && env.SHADOW != 'true'"
+        assert '--images "$GOLDEN_IMAGES"' in gate["run"]
+        assert "--results-out golden-results" in gate["run"]
+        assert "--shadow-out" not in gate["run"] and "--update" not in gate["run"]
+        update = _step("Regenerate container baselines")
+        assert update["if"] == "env.UPDATE_BASELINES == 'true' && env.SHADOW != 'true'"
+        assert "--update" in update["run"]
+        upload = _step("Upload regenerated container baselines")
+        assert upload["with"]["path"].endswith("baselines-bomlens/containers/")
+        outcomes = _step("Upload gate outcomes")
+        assert outcomes["if"].startswith("always()")
+        assert outcomes["with"]["name"] == "golden-results-${{ env.GOLDEN_SHARD }}"
+        names = [s.get("name", "") for s in _job()["steps"]]
+        assert names.index("Comparison: switch the stack to the BomLens engine") < names.index(
+            "Container gate (BomLens engine)"
+        )
+
+    def test_every_comparison_step_runs_only_in_a_shadow_run(self) -> None:
+        steps = [
+            s for s in _job()["steps"]
+            if s.get("name", "").startswith(("Comparison", "Upload the comparison"))
+            and not s["name"].startswith("Comparison: switch")
+        ]
+        assert len(steps) >= 6, [s["name"] for s in steps]
+        for step in steps:
+            assert "env.SHADOW == 'true'" in step["if"], step["name"]
+
+    def test_every_baseline_image_is_listed_and_every_listed_image_has_one(self) -> None:
+        folder = rg.container_baseline_dir("bomlens")
+        assert {p.stem for p in folder.glob("*.json")} == {
+            i["name"] for i in rg.load_images()
+        }
+        for path in folder.glob("*.json"):
+            record = json.loads(path.read_text())
+            assert record["engine"] == "bomlens", path.name
+            assert "shadow" not in record, path.name
 
     def test_the_gate_job_has_no_container_shard(self) -> None:
         golden = _load(WORKFLOW)["jobs"]["golden"]
@@ -83,9 +160,6 @@ class TestJob:
     def test_the_first_pass_dispatches_in_process(self) -> None:
         env = _job()["env"]
         assert env["SCAN_CONTAINER_ENGINE"] == "inprocess"
-        assert env["COMPOSE_FILE"] == (
-            "docker-compose.dev.yml:apps/backend/tests/e2e/golden/compose.containers.yml"
-        )
         run = _step("Bring up backend + worker")["run"]
         assert "printenv SCAN_CONTAINER_ENGINE" in run
         assert '[ "$engine" != "inprocess" ]' in run
@@ -106,7 +180,7 @@ class TestJob:
         assert switch["env"]["SCAN_CONTAINER_ENGINE"] == "bomlens"
         assert switch["env"]["COMPOSE_PROFILES"] == "bomlens-engine"
         assert switch["env"]["COMPOSE_FILE"] == (
-            _job()["env"]["COMPOSE_FILE"] + ":apps/backend/tests/e2e/golden/compose.bomlens.yml"
+            "${{ env.COMPOSE_FILE }}:apps/backend/tests/e2e/golden/compose.bomlens.yml"
         )
         lines = [line.strip() for line in switch["run"].splitlines()]
         remove = lines.index("docker-compose rm -fs backend")
@@ -158,7 +232,7 @@ class TestJob:
 
     def test_the_captures_reach_the_report(self) -> None:
         upload = _step("Upload the comparison captures")
-        assert upload["if"] == "always()"
+        assert upload["if"] == "always() && env.SHADOW == 'true'"
         assert upload["with"]["name"] == "golden-shadow-${{ env.GOLDEN_SHARD }}"
         assert upload["with"]["path"] == "golden-shadow/"
         report = _load(WORKFLOW)["jobs"]["shadow-report"]
@@ -351,13 +425,14 @@ class TestHarness:
     @pytest.mark.parametrize(
         "argv",
         [
-            ["--images", "x.json"],
+            ["--images", str(rg.IMAGE_LIST), "--fixtures", "f"],
             ["--images", "x.json", "--shadow-out", "o", "--fixtures", "f"],
             ["--images", "x.json", "--shadow-out", "o", "--update"],
+            ["--images", "x.json", "--shadow-out", "o", "--results-out", "r"],
             ["--names", "node"],
         ],
     )
-    def test_images_are_only_scanned_for_the_comparison(
+    def test_refused_image_arguments(
         self, monkeypatch: pytest.MonkeyPatch, argv: list[str]
     ) -> None:
         monkeypatch.setattr(sys, "argv", ["run_golden.py", *argv])

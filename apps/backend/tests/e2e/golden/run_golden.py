@@ -20,7 +20,10 @@ Usage:
   python run_golden.py ... --update      # (re)write baselines instead of diffing
   python run_golden.py ... --shadow-out <dir>   # record for shadow_report.py
   python run_golden.py --api ... --images container_images.json --shadow-out <dir>
-      # engine comparison run only: scan the listed container images
+      # engine comparison run: scan the listed container images
+  python run_golden.py --api ... --images container_images.json [--update]
+      # BomLens engine only: diff (or rewrite) the container baselines
+  ... --results-out <dir>   # also write one outcome record per case
 
 Exit code 0 = all match (or baselines written); 1 = drift / error.
 """
@@ -57,6 +60,16 @@ def baseline_dir(engine: str) -> Path:
 
 
 BASELINE_DIR = baseline_dir(os.getenv("GOLDEN_ENGINE") or "inprocess")
+
+#: Container image baselines sit one folder down, so the source fixture globs
+#: (``BASELINE_DIR.glob("*.json")``) never pick them up. Only the BomLens
+#: engine has them: the in-process run does not scan images.
+CONTAINER_BASELINE_SUBDIR = "containers"
+
+
+def container_baseline_dir(engine: str) -> Path:
+    """The container image baseline folder of ``engine``."""
+    return baseline_dir(engine) / CONTAINER_BASELINE_SUBDIR
 POLL_TIMEOUT_S = int(os.getenv("GOLDEN_POLL_TIMEOUT", "240"))
 
 
@@ -227,20 +240,24 @@ def _stage_reasons(meta: dict) -> dict:
     }
 
 
-def scan_image(api, token, team, name, image_ref: str) -> dict:
-    """Scan one container image through the API, for the engine comparison run.
+def scan_image(api, token, team, name, image_ref: str, *, shadow: bool = True) -> dict:
+    """Scan one container image through the API.
 
     The same capture as a source fixture: a container scan is triggered with
     ``kind: container`` and ``metadata.image_ref``, polled to an end and read
-    back through the same endpoints. There is no baseline for an image; this
-    is called by :func:`shadow_main` only.
+    back through the same endpoints. The engine comparison run records the
+    shadow part; the BomLens gate (``shadow=False``) records the engine fields
+    instead and diffs against ``baselines-bomlens/containers/``.
     """
     pid = _create_project(api, token, team, name)
     sid, status, scan, started = _run_scan(
         api, token, pid, {"kind": "container", "metadata": {"image_ref": image_ref}},
     )
     got = _capture(api, token, pid, sid, status)
-    got["shadow"] = _shadow_capture(api, token, pid, scan, time.time() - started)
+    if shadow:
+        got["shadow"] = _shadow_capture(api, token, pid, scan, time.time() - started)
+    else:
+        got.update(engine_fields(scan))
     return got
 
 
@@ -343,6 +360,65 @@ def drift(got: dict, want: dict) -> list[str]:
     return sorted(k for k in set(got) | set(want) if got.get(k) != want.get(k))
 
 
+#: The four outcomes a case can have in a gate run, in report order.
+#: ``degraded`` covers a failed scan, a degraded engine step and a harness
+#: error: in each the comparison says nothing about the engine's result.
+OUTCOMES = ("same", "different", "missing", "degraded")
+
+
+def classify(got: dict, want: dict) -> dict:
+    """The outcome of one capture against its baseline.
+
+    A scan that did not succeed, or that degraded a stage, is ``degraded``
+    even when it happens to equal its baseline: a baseline recorded from a
+    degraded run would otherwise make "same" mean "broken the same way".
+    The drift keys are kept in every case so the report can show them.
+    """
+    keys = drift(got, want)
+    status = got.get("scan_status")
+    stages = _as_dict(got.get("stage_outcomes"))
+    if status != "succeeded":
+        return {"outcome": "degraded", "detail": f"scan {status}", "drift": keys}
+    if stages:
+        named = ", ".join(f"{k}={v}" for k, v in sorted(stages.items()))
+        return {"outcome": "degraded", "detail": f"degraded steps: {named}", "drift": keys}
+    if keys:
+        return {"outcome": "different", "detail": "", "drift": keys}
+    return {"outcome": "same", "detail": "", "drift": []}
+
+
+def harness_error(exc: BaseException) -> dict:
+    """The outcome of a case whose scan could not be driven or read."""
+    text = f"{type(exc).__name__}: {str(exc)[:_SHADOW_TEXT_MAX]}"
+    return {"outcome": "degraded", "detail": text, "drift": []}
+
+
+def missing(detail: str) -> dict:
+    """The outcome of a case that did not run (no fixture, no baseline)."""
+    return {"outcome": "missing", "detail": detail, "drift": []}
+
+
+def write_result(out_dir: Path | None, name: str, kind: str, result: dict) -> None:
+    """Write one case's outcome as ``<out_dir>/<name>.json`` (no-op without a folder).
+
+    golden_summary.py reads these. A case with no file is reported as missing,
+    so a shard that dies before writing anything cannot look clean.
+    """
+    if out_dir is None:
+        return
+    if result.get("outcome") not in OUTCOMES:
+        raise ValueError(f"unknown outcome {result.get('outcome')!r} for {name}")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    record = {"name": name, "kind": kind, **result}
+    (out_dir / f"{name}.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
+
+
+def results_dir_from_env() -> Path | None:
+    """``GOLDEN_RESULTS_DIR``: where the pytest gate writes its outcome records."""
+    raw = os.getenv("GOLDEN_RESULTS_DIR", "")
+    return Path(raw) if raw else None
+
+
 def _as_dict(value: object) -> dict:
     return value if isinstance(value, dict) else {}
 
@@ -420,18 +496,35 @@ def main() -> int:
     )
     ap.add_argument(
         "--images",
-        help="with --shadow-out: scan the container images in this list file "
-        "(container_images.json) instead of source fixtures; --names picks a subset",
+        help="scan the container images in this list file (container_images.json) "
+        "instead of source fixtures; --names picks a subset. With --shadow-out "
+        "they are recorded for the comparison report; otherwise they are diffed "
+        "against (or, with --update, written to) the BomLens container baselines",
+    )
+    ap.add_argument(
+        "--results-out",
+        help="also write one outcome record per case (same, different, missing, "
+        "degraded) to this folder, for golden_summary.py",
     )
     args = ap.parse_args()
     if args.shadow_out and args.update:
         ap.error("--shadow-out and --update are exclusive")
+    if args.shadow_out and args.results_out:
+        ap.error("--results-out records gate outcomes; a shadow run has none")
+    results = Path(args.results_out) if args.results_out else None
     if args.images:
-        # Images have no baseline: the gate and --update never see them.
-        if not args.shadow_out or args.fixtures:
-            ap.error("--images needs --shadow-out and takes no --fixtures")
+        if args.fixtures:
+            ap.error("--images takes no --fixtures")
         images = select_images(load_images(Path(args.images)), args.names or [])
-        return image_main(args.api, images, Path(args.shadow_out))
+        if args.shadow_out:
+            return image_main(args.api, images, Path(args.shadow_out))
+        # Images have baselines for the BomLens engine only.
+        if (os.getenv("GOLDEN_ENGINE") or "inprocess") != "bomlens":
+            ap.error("container baselines exist for GOLDEN_ENGINE=bomlens only")
+        return image_gate_main(
+            args.api, images, container_baseline_dir("bomlens"), update=args.update,
+            results=results,
+        )
     if not args.fixtures or not args.names:
         ap.error("--fixtures and --names are required")
     if args.shadow_out:
@@ -445,36 +538,70 @@ def main() -> int:
         src = Path(args.fixtures) / name
         if not src.is_dir():
             print(f"MISSING {name}")
+            write_result(results, name, "source", missing("fixture missing"))
             drifted += 1
             continue
-        try:
-            got = scan_fixture(args.api, token, team, name, src)
-        except Exception as exc:  # noqa: BLE001
-            print(f"ERROR {name}: {exc}")
-            drifted += 1
-            continue
-        bl = BASELINE_DIR / f"{name}.json"
-        if args.update:
-            bl.write_text(json.dumps(got, indent=2, sort_keys=True) + "\n")
-            print(f"WROTE {name}: comps={got['components']['count']} "
-                  f"nix={got['components']['nix_spurious']} lic={len(got['licenses'])}")
-            continue
-        if not bl.exists():
-            print(f"NO BASELINE {name} (run --update)")
-            drifted += 1
-            continue
-        want = json.loads(bl.read_text())
-        keys = drift(got, want)
-        if not keys:
-            print(f"OK {name}")
-        else:
-            drifted += 1
-            print(f"DRIFT {name}:")
-            for k in keys:
-                print(f"   {k}: baseline={want.get(k)} got={got.get(k)}")
+        drifted += _gate_one(
+            name, "source", BASELINE_DIR / f"{name}.json",
+            lambda src=src, name=name: scan_fixture(args.api, token, team, name, src),
+            update=args.update, results=results,
+        )
     print(f"=== golden: {'updated' if args.update else 'checked'} "
           f"{len(args.names)} fixtures, drift={drifted} ===")
     return 1 if (drifted and not args.update) else 0
+
+
+def _gate_one(name: str, kind: str, bl: Path, scan, *, update: bool,
+              results: Path | None) -> int:
+    """Scan one case and diff (or write) its baseline; 1 if it did not match."""
+    if not update and not bl.exists():
+        print(f"NO BASELINE {name} (run --update)")
+        write_result(results, name, kind, missing("no baseline"))
+        return 1
+    try:
+        got = scan()
+    except Exception as exc:  # noqa: BLE001
+        print(f"ERROR {name}: {exc}")
+        write_result(results, name, kind, harness_error(exc))
+        return 1
+    if update:
+        bl.parent.mkdir(parents=True, exist_ok=True)
+        bl.write_text(json.dumps(got, indent=2, sort_keys=True) + "\n")
+        print(f"WROTE {name}: comps={got['components']['count']} "
+              f"nix={got['components']['nix_spurious']} lic={len(got['licenses'])}")
+        return 0
+    want = json.loads(bl.read_text())
+    result = classify(got, want)
+    write_result(results, name, kind, result)
+    if result["outcome"] == "same":
+        print(f"OK {name}")
+        return 0
+    print(f"{result['outcome'].upper()} {name} {result['detail']}".rstrip())
+    for k in result["drift"]:
+        print(f"   {k}: baseline={want.get(k)} got={got.get(k)}")
+    return 1
+
+
+def image_gate_main(api: str, images: list[dict], base: Path, *, update: bool,
+                    results: Path | None) -> int:
+    """Diff each container image's capture against its baseline in ``base``.
+
+    The same capture and comparison as a source fixture. With ``update`` the
+    captures are written as the new baselines instead.
+    """
+    token = login(api)
+    team = _team(api, token)
+    failed = 0
+    for image in images:
+        name, ref = image["name"], image["ref"]
+        failed += _gate_one(
+            name, "container", base / f"{name}.json",
+            lambda name=name, ref=ref: scan_image(api, token, team, name, ref, shadow=False),
+            update=update, results=results,
+        )
+    print(f"=== golden images: {'updated' if update else 'checked'} "
+          f"{len(images)} images, drift={failed} ===")
+    return 1 if (failed and not update) else 0
 
 
 def shadow_main(api: str, fixtures: Path, names: list[str], out_dir: Path) -> int:
