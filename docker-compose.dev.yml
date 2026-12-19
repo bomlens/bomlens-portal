@@ -136,6 +136,8 @@ x-backend-env: &backend-env
   # Stored finding priorities and risk model v2, both off unless .env says so.
   PRIORITY_STORAGE_ENABLED: ${PRIORITY_STORAGE_ENABLED:-false}
   RISK_V2_ENABLED: ${RISK_V2_ENABLED:-false}
+  # Per-gate checks on GET gate-result, off unless .env says so.
+  GATE_CHECKS_ENABLED: ${GATE_CHECKS_ENABLED:-false}
   EXTERNAL_PACKAGE_LOOKUP_ENABLED: ${EXTERNAL_PACKAGE_LOOKUP_ENABLED:-true}
   EXTERNAL_PACKAGE_LOOKUP_RATE_LIMIT: ${EXTERNAL_PACKAGE_LOOKUP_RATE_LIMIT:-10/minute}
   EXTERNAL_ADVISORY_LOOKUP_RATE_LIMIT: ${EXTERNAL_ADVISORY_LOOKUP_RATE_LIMIT:-20/minute}

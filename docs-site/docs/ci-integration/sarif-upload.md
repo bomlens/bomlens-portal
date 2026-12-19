@@ -161,6 +161,30 @@ revision would report a commit that exists only on the build agent.
 The request itself is described under
 [`POST /v1/projects/{project_id}/security-checks/sarif`](../reference/sarif-upload-api.md).
 
+## Reading the result per gate {#gate-checks}
+
+With `GATE_CHECKS_ENABLED=true` on the server, the build gate also answers
+for every gate on the commit the job built. Pass the same commit the upload
+step reported:
+
+<!-- docs-uat: id=sarif-upload-guide-gate-checks kind=manual tier=manual -->
+```bash
+printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+  curl -q -K - -fsS --get \
+    "${TRUSTEDOSS_API_URL}/v1/projects/${TRUSTEDOSS_PROJECT_ID}/gate-result" \
+    --data-urlencode "ref=${CI_COMMIT_REF_NAME}" --data-urlencode "commit_sha=${CI_COMMIT_SHA}" |
+  jq '{gate, overall, checks: [.checks[] | {check_type, state, verdict, decides_overall}]}'
+```
+
+`overall` is `fail` when a gate whose enforcement mode is `block` fails,
+`pending` when one of them still waits for a result, and `pass` otherwise.
+Gates set to `warn` or `observe` are reported but never change it. `gate`
+keeps its old meaning, so a job that already reads `gate` is not affected.
+Do not pin an older `scan_id` to get a passing answer: with the setting on,
+the server refuses a scan that is neither the current result nor a scan of
+the given commit (422). The fields, the rules and the errors are described
+under [Per-gate checks on the build gate](../reference/gate-result-checks.md).
+
 ## Evidence uploads {#evidence}
 
 Only uploads made with a designated key count as evidence that a result was

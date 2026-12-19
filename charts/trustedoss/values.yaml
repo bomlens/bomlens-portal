@@ -101,6 +101,9 @@ env:
   # COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS: how far back on its ref a pinned
   # commit is looked for; a commit further back fails the scan.
   commitPinnedScanMaxAncestryCommits: 10000
+  # GATE_CHECKS_ENABLED: per-gate checks on GET gate-result (checks, overall,
+  # excepted_count, commit_sha). Off by default; off answers as before.
+  gateChecks: false
 
   # PRIORITY_STORAGE_ENABLED: stored finding priorities, recomputed when an
   # input changes and backfilled daily. Off by default; off means nothing

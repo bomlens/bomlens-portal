@@ -158,6 +158,28 @@ scope)는 0.26.0 이상의 템플릿에만 적용합니다. 0.25.0 이하에서�
 [`POST /v1/projects/{project_id}/security-checks/sarif`](../reference/sarif-upload-api.md)에서
 설명합니다.
 
+## 게이트별 결과 읽기 {#gate-checks}
+
+서버에서 `GATE_CHECKS_ENABLED=true`이면 빌드 게이트가 잡이 빌드한 커밋에 대해
+게이트마다 결과를 함께 돌려줍니다. 업로드 단계가 보고한 커밋을 그대로 넘깁니다.
+
+<!-- docs-uat: id=sarif-upload-guide-gate-checks kind=manual tier=manual -->
+```bash
+printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+  curl -q -K - -fsS --get \
+    "${TRUSTEDOSS_API_URL}/v1/projects/${TRUSTEDOSS_PROJECT_ID}/gate-result" \
+    --data-urlencode "ref=${CI_COMMIT_REF_NAME}" --data-urlencode "commit_sha=${CI_COMMIT_SHA}" |
+  jq '{gate, overall, checks: [.checks[] | {check_type, state, verdict, decides_overall}]}'
+```
+
+`overall`은 강제 모드가 `block`인 게이트가 실패하면 `fail`, 그중 결과를 아직 기다리는
+게이트가 있으면 `pending`, 그 밖에는 `pass`입니다. `warn`이나 `observe`로 둔 게이트는
+결과에 나오지만 `overall`을 바꾸지 않습니다. `gate`의 뜻은 그대로이므로 이미 `gate`를
+읽는 잡에는 영향이 없습니다. 통과 결과를 얻으려고 지난 `scan_id`를 지정하지 마십시오.
+설정을 켜면 서버는 현재 결과도 아니고 주어진 커밋의 스캔도 아닌 스캔을 422로
+거절합니다. 필드, 규칙, 오류는 [빌드 게이트의 게이트별 결과](../reference/gate-result-checks.md)에
+있습니다.
+
 ## 근거로 인정되는 업로드 {#evidence}
 
 지정한 키로 올린 업로드만 결과가 해결됐다는 근거로 인정됩니다. 프로젝트의

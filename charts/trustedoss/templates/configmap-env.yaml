@@ -52,6 +52,8 @@ data:
   # API accepts commit_sha and the worker checks it out.
   COMMIT_PINNED_SCANS_ENABLED: {{ .Values.env.commitPinnedScans | quote }}
   COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS: {{ .Values.env.commitPinnedScanMaxAncestryCommits | quote }}
+  # Per-gate checks on the build gate (stage 4). Off by default.
+  GATE_CHECKS_ENABLED: {{ .Values.env.gateChecks | quote }}
 
   # Stored finding priorities (stage 3). Read by the backend, the security
   # check worker and beat. Off by default: nothing writes them.

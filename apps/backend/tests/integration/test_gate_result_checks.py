@@ -32,10 +32,12 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from sqlalchemy.orm import Session
 
 from api.v1.policy_gate import router as gate_router
-from models import FindingException, Project, Scan
+from models import FindingException, Project, Scan, SecurityCheckPolicy
 from tests._db_required import migrate_to_head
+from tests._security_check_ingest import ingest_run, seed_upload
 from tests._security_check_upload import build_app, issue_key, jwt_for
 from tests.integration._sca_verdict_world import MINIMIST, World, keys_of
+from tests.unit.integrations.sarif import _fixtures as fx
 
 pytestmark = pytest.mark.integration
 
@@ -156,24 +158,18 @@ def sca_exception(world: World, finding_id: uuid.UUID, *, days: int = 10) -> uui
     return row.id
 
 
-async def scene(
-    world: World, factory: async_sessionmaker[Any], *, excepted: bool = True
-) -> Scene:
+async def scene(world: World, factory: async_sessionmaker[Any], *, excepted: bool = True) -> Scene:
     """An older scan of another commit with a release label, and the current
     scan of ``SHA`` whose one critical an exception releases (D4-10: the
     legacy fields still count it)."""
-    older = scan_with_sha(
-        world, OTHER_SHA, created_at=T0, scan_metadata={"release": "1.0"}
-    )
+    older = scan_with_sha(world, OTHER_SHA, created_at=T0, scan_metadata={"release": "1.0"})
     world.link(world.persist(older))
     current = scan_with_sha(world, SHA, created_at=T0 + timedelta(hours=1))
     rows = world.persist(current)
     identities = world.link(rows)
     world.cut_over()
     if excepted:
-        critical = next(
-            k for k in keys_of(rows, MINIMIST) if k[0] == world.cve("CVE-2021-44906")
-        )
+        critical = next(k for k in keys_of(rows, MINIMIST) if k[0] == world.cve("CVE-2021-44906"))
         sca_exception(world, identities[critical])
     sibling = Project(
         team_id=world.group.id,
@@ -263,3 +259,406 @@ async def test_the_switch_off_answers_as_before(
         GOLDEN.write_text(json.dumps(snapshot, indent=2, sort_keys=True) + "\n")
     expected = json.loads(GOLDEN.read_text())
     assert snapshot == expected
+
+
+# ---------------------------------------------------------------------------
+# The switch on
+# ---------------------------------------------------------------------------
+
+CHECK_ORDER = ["secret_detection", "sast", "sca", "container", "iac", "dast"]
+NOT_SELECTABLE = "https://docs.trustedoss.io/errors/gate-scan-not-selectable"
+INVALID_COMMIT = "https://docs.trustedoss.io/errors/invalid-commit-sha"
+SEMGREP = fx.encode(fx.load(fx.SEMGREP))
+
+
+@pytest.fixture
+def on(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GATE_CHECKS_ENABLED", "true")
+
+
+async def get(
+    client: AsyncClient, s: Scene, headers: dict[str, str] | None = None, **params: str
+) -> Any:
+    return await client.get(
+        s.url, headers=s.member() if headers is None else headers, params=params
+    )
+
+
+def check(body: dict[str, Any], check_type: str) -> dict[str, Any]:
+    return next(c for c in body["checks"] if c["check_type"] == check_type)
+
+
+def policy(world: World, check_type: str, **values: Any) -> None:
+    world.s.add(
+        SecurityCheckPolicy(
+            organization_id=world.group.organization_id,
+            group_id=None,
+            check_type=check_type,
+            **values,
+        )
+    )
+    world.s.commit()
+
+
+def upload(world: World, data: bytes, *, commit_sha: str = SHA, **columns: Any) -> uuid.UUID:
+    run_id = seed_upload(
+        world.project.id,
+        data,
+        check_type="sast",
+        commit_sha=commit_sha,
+        received_at=T0 + timedelta(hours=2),
+        **columns,
+    )
+    assert ingest_run(run_id)["status"] == "completed"
+    return run_id
+
+
+def _legacy(body: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in body.items() if k not in ("checks", "overall", "excepted_count")}
+
+
+async def test_the_switch_on_adds_checks_and_keeps_every_legacy_field(
+    world, db_factory, client, on
+) -> None:
+    s = await scene(world, db_factory)
+    response = await get(client, s)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    # D4-10: the exception releases the critical for the SCA check only.
+    golden = json.loads(json.loads(GOLDEN.read_text())["member"]["body"])
+    legacy = json.loads(_normalised(s, json.dumps(_legacy(body))))
+    legacy["evaluated_at"] = "<time>"
+    assert legacy == golden
+    assert list(body)[: len(golden)] == list(golden)
+    assert (body["gate"], body["critical_cve_count"]) == ("fail", 1)
+    assert [c["check_type"] for c in body["checks"]] == CHECK_ORDER
+    sca = check(body, "sca")
+    assert (sca["state"], sca["verdict"], sca["decides_overall"]) == ("pass", "pass", True)
+    assert (sca["excepted_count"], sca["excepted_counts"]["critical"]) == (1, 1)
+    assert sca["blocking_count"] == 0 and sca["counts"]["critical"] == 0
+    assert (sca["scan_id"], sca["commit_sha"], sca["sha_source"]) == (
+        str(s.current),
+        SHA,
+        "ref_head",
+    )
+    assert sca["run_ids"] == [] and sca["reason_codes"] == []
+    assert sca["policy"]["enforcement_mode"] == "block"
+    assert sca["policy"]["sources"]["enforcement_mode"] == {
+        "origin": "default",
+        "group_id": None,
+        "floored_group_id": None,
+    }
+    sast = check(body, "sast")
+    # No upload for the scan's commit: a failed no_run, but SAST observes.
+    assert (sast["state"], sast["verdict"], sast["decides_overall"]) == ("no_run", "fail", False)
+    assert sast["commit_sha"] == SHA and sast["sha_source"] == "caller"
+    assert sast["policy"]["commit_status_observe_reason"] == "no_protected_verdict_key"
+    assert (body["overall"], body["excepted_count"]) == ("pass", 1)
+
+
+async def test_overall_fails_on_a_failing_block_gate(world, db_factory, client, on) -> None:
+    s = await scene(world, db_factory, excepted=False)
+    body = (await get(client, s)).json()
+    assert check(body, "sca")["state"] == "violation"
+    assert (body["overall"], body["excepted_count"]) == ("fail", 0)
+
+
+async def test_a_warn_gate_never_fails_overall(world, db_factory, client, on) -> None:
+    s = await scene(world, db_factory, excepted=False)
+    policy(world, "sca", enforcement_mode="warn")
+    body = (await get(client, s)).json()
+    sca = check(body, "sca")
+    assert (sca["state"], sca["verdict"], sca["decides_overall"]) == ("violation", "fail", False)
+    assert sca["policy"]["sources"]["enforcement_mode"]["origin"] == "organization"
+    assert body["overall"] == "pass"
+    assert body["gate"] == "fail"
+
+
+async def test_an_observe_upload_gate_never_fails_overall_and_block_does(
+    world, db_factory, client, on
+) -> None:
+    s = await scene(world, db_factory)
+    run_id = upload(world, SEMGREP)
+    policy(world, "sast", block_severity="high")
+    body = (await get(client, s, commit_sha=SHA)).json()
+    sast = check(body, "sast")
+    assert (sast["state"], sast["decides_overall"]) == ("violation", False)
+    assert sast["run_ids"] == [str(run_id)] and sast["blocking_count"] == 3
+    assert body["overall"] == "pass"
+
+    world.s.execute(
+        sa.update(SecurityCheckPolicy)
+        .where(
+            SecurityCheckPolicy.organization_id == world.group.organization_id,
+            SecurityCheckPolicy.check_type == "sast",
+        )
+        .values(enforcement_mode="block")
+    )
+    world.s.commit()
+    body = (await get(client, s, commit_sha=SHA)).json()
+    assert check(body, "sast")["decides_overall"] is True
+    assert body["overall"] == "fail"
+
+
+async def test_a_pending_block_gate_makes_overall_pending(world, db_factory, client, on) -> None:
+    s = await scene(world, db_factory)
+    policy(world, "sast", enforcement_mode="block", missing_run_mode="pending")
+    body = (await get(client, s, commit_sha=SHA)).json()
+    assert check(body, "sca")["verdict"] == "pass"
+    assert (check(body, "sast")["state"], check(body, "sast")["verdict"]) == ("no_run", "pending")
+    assert body["overall"] == "pending"
+
+
+async def test_fail_wins_over_pending(world, db_factory, client, on) -> None:
+    s = await scene(world, db_factory, excepted=False)
+    policy(world, "sast", enforcement_mode="block", missing_run_mode="pending")
+    body = (await get(client, s, commit_sha=SHA)).json()
+    assert check(body, "sast")["verdict"] == "pending"
+    assert body["overall"] == "fail"
+
+
+async def test_a_commit_judges_the_scan_of_that_commit(world, db_factory, client, on) -> None:
+    s = await scene(world, db_factory, excepted=False)
+    body = (await get(client, s, commit_sha=OTHER_SHA)).json()
+    sca = check(body, "sca")
+    assert (sca["scan_id"], sca["commit_sha"], sca["state"]) == (
+        str(s.older),
+        OTHER_SHA,
+        "violation",
+    )
+    assert body["overall"] == "fail"
+    # The legacy fields still read the current scan.
+    assert body["scan_id"] == str(s.current)
+
+
+async def test_a_commit_without_a_scan_is_no_run(world, db_factory, client, on) -> None:
+    s = await scene(world, db_factory)
+    body = (await get(client, s, commit_sha="c" * 40)).json()
+    assert (check(body, "sca")["state"], check(body, "sca")["verdict"]) == ("no_run", "fail")
+    assert body["overall"] == "fail"
+
+
+async def test_a_ref_without_a_scan_does_not_borrow_the_main_line(
+    world, db_factory, client, on
+) -> None:
+    s = await scene(world, db_factory)
+    body = (await get(client, s, ref="feature/none")).json()
+    assert body["gate"] == "pass" and body["scan_id"] is None
+    assert check(body, "sca")["state"] == "no_run"
+    assert body["overall"] == "fail"
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["c" * 40, "C" * 40, "d" * 64, f"  {'e' * 40}  "],
+)
+async def test_a_full_commit_is_accepted(world, db_factory, client, on, value: str) -> None:
+    s = await scene(world, db_factory)
+    response = await get(client, s, commit_sha=value)
+    assert response.status_code == 200, response.text
+    assert check(response.json(), "sast")["commit_sha"] == value.strip().lower()
+
+
+@pytest.mark.parametrize("value", ["zz", "c" * 39, "c" * 41, "c" * 63, "g" * 40, "", "c" * 7])
+async def test_a_malformed_commit_is_a_422(world, db_factory, client, on, value: str) -> None:
+    s = await scene(world, db_factory)
+    for headers in (s.member(), s.api_key()):
+        response = await get(client, s, headers, commit_sha=value)
+        assert response.status_code == 422, response.text
+        assert response.headers["content-type"].startswith("application/problem+json")
+        assert response.json()["type"] == INVALID_COMMIT
+
+
+async def test_the_commit_is_checked_before_a_missing_scan(world, db_factory, client, on) -> None:
+    s = await scene(world, db_factory)
+    response = await get(client, s, commit_sha="zz", scan_id=str(uuid.uuid4()))
+    assert (response.status_code, response.json()["type"]) == (422, INVALID_COMMIT)
+
+
+# ---------------------------------------------------------------------------
+# Which scan a caller may pin (4-08 review item 8)
+# ---------------------------------------------------------------------------
+
+
+async def test_an_older_scan_alone_is_refused(world, db_factory, client, on) -> None:
+    s = await scene(world, db_factory)
+    for headers in (s.member(), s.api_key()):
+        response = await get(client, s, headers, scan_id=str(s.older))
+        assert response.status_code == 422, response.text
+        assert response.headers["content-type"].startswith("application/problem+json")
+        assert response.json()["type"] == NOT_SELECTABLE
+
+
+async def test_an_older_release_is_refused_like_its_scan(world, db_factory, client, on) -> None:
+    s = await scene(world, db_factory)
+    response = await get(client, s, release="1.0")
+    assert (response.status_code, response.json()["type"]) == (422, NOT_SELECTABLE)
+    response = await get(client, s, release="1.0", commit_sha=OTHER_SHA)
+    assert response.status_code == 200, response.text
+    assert check(response.json(), "sca")["scan_id"] == str(s.older)
+
+
+async def test_an_older_scan_of_another_commit_is_refused(world, db_factory, client, on) -> None:
+    s = await scene(world, db_factory)
+    response = await get(client, s, scan_id=str(s.older), commit_sha=SHA)
+    assert (response.status_code, response.json()["type"]) == (422, NOT_SELECTABLE)
+
+
+async def test_an_older_scan_of_the_given_commit_is_accepted(world, db_factory, client, on) -> None:
+    s = await scene(world, db_factory)
+    response = await get(client, s, s.api_key(), scan_id=str(s.older), commit_sha=OTHER_SHA)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert check(body, "sca")["scan_id"] == str(s.older) and body["scan_id"] == str(s.older)
+
+
+async def test_the_current_scan_is_accepted_and_names_a_commit_mismatch(
+    world, db_factory, client, on
+) -> None:
+    s = await scene(world, db_factory)
+    response = await get(client, s, scan_id=str(s.current))
+    assert response.status_code == 200, response.text
+    assert check(response.json(), "sca")["state"] == "pass"
+    response = await get(client, s, scan_id=str(s.current), commit_sha=OTHER_SHA)
+    assert response.status_code == 200, response.text
+    sca = check(response.json(), "sca")
+    assert (sca["state"], sca["verdict"]) == ("baseline_sha_mismatch", "fail")
+
+
+async def test_a_refs_current_scan_is_accepted_with_that_ref(world, db_factory, client, on) -> None:
+    s = await scene(world, db_factory)
+    branch = world.scan(ref="feature/x")
+    response = await get(client, s, scan_id=str(branch), ref="feature/x")
+    assert response.status_code == 200, response.text
+    assert check(response.json(), "sca")["scan_id"] == str(branch)
+    # Without the ref it is not the project's current result (the main line is).
+    response = await get(client, s, scan_id=str(branch))
+    assert (response.status_code, response.json()["type"]) == (422, NOT_SELECTABLE)
+
+
+async def test_a_scan_with_no_recorded_commit_matches_no_commit(
+    world, db_factory, client, on
+) -> None:
+    s = await scene(world, db_factory)
+    unpinned = scan_with_sha(world, None, created_at=T0 - timedelta(hours=1))
+    response = await get(client, s, scan_id=str(unpinned), commit_sha=SHA)
+    assert (response.status_code, response.json()["type"]) == (422, NOT_SELECTABLE)
+    response = await get(client, s, scan_id=str(unpinned))
+    assert (response.status_code, response.json()["type"]) == (422, NOT_SELECTABLE)
+
+
+async def test_a_missing_scan_is_still_a_404(world, db_factory, client, on) -> None:
+    s = await scene(world, db_factory)
+    response = await get(client, s, scan_id=str(uuid.uuid4()))
+    assert response.status_code == 404
+    assert response.json()["title"] == "Scan Snapshot Not Found"
+
+
+# ---------------------------------------------------------------------------
+# Callers
+# ---------------------------------------------------------------------------
+
+
+async def test_a_project_key_reads_the_checks(world, db_factory, client, on) -> None:
+    s = await scene(world, db_factory)
+    response = await get(client, s, s.api_key(), commit_sha=SHA)
+    assert response.status_code == 200, response.text
+    assert [c["check_type"] for c in response.json()["checks"]] == CHECK_ORDER
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {},
+        {"commit_sha": "zz"},
+        {"commit_sha": SHA},
+        {"scan_id": "older"},
+        {"scan_id": "missing"},
+    ],
+)
+@pytest.mark.parametrize("who", ["stranger", "sibling-key"])
+async def test_callers_outside_the_project_get_the_projects_404_first(
+    world, db_factory, client, on, params: dict[str, str], who: str
+) -> None:
+    s = await scene(world, db_factory)
+    resolved = {
+        k: {"older": str(s.older), "missing": str(uuid.uuid4())}.get(v, v)
+        for k, v in params.items()
+    }
+    headers = s.stranger() if who == "stranger" else s.other_key()
+    response = await get(client, s, headers, **resolved)
+    assert response.status_code == 404, response.text
+    assert response.json()["title"] == "Project Not Found"
+
+
+async def test_an_anonymous_caller_is_a_401(world, db_factory, client, on) -> None:
+    s = await scene(world, db_factory)
+    response = await get(client, s, {}, commit_sha="zz", scan_id=str(s.older))
+    assert response.status_code == 401
+
+
+# ---------------------------------------------------------------------------
+# The snapshot
+# ---------------------------------------------------------------------------
+
+
+async def test_snapshot_not_fresh_never_reaches_the_client(
+    world, db_factory, client, on, monkeypatch
+) -> None:
+    """The route ends the access checks' transaction before the checks'
+    snapshot; should one still be open it rolls back and asks once more."""
+    from api.v1 import policy_gate as route
+    from services import gate_checks
+
+    calls: list[bool] = []
+
+    async def refusing_once(session: Any, *args: Any, **kwargs: Any) -> Any:
+        calls.append(session.in_transaction())
+        if len(calls) == 1:
+            await session.execute(sa.text("SELECT 1"))
+            raise gate_checks.SnapshotNotFresh("still open")
+        return await gate_checks.evaluate_checks(session, *args, **kwargs)
+
+    s = await scene(world, db_factory)
+    monkeypatch.setattr(route, "evaluate_checks", refusing_once)
+    response = await get(client, s, commit_sha=SHA)
+    assert response.status_code == 200, response.text
+    assert response.json()["overall"] == "pass"
+    # The first call came on a session whose access checks had been ended.
+    assert calls == [False, False]
+
+
+async def test_the_checks_run_in_their_own_snapshot(
+    world, db_factory, client, on, monkeypatch
+) -> None:
+    """The legacy reads leave a transaction open; the route must end it, or
+    ``evaluate_checks`` refuses (no retry would be needed)."""
+    from api.v1 import policy_gate as route
+    from services import gate_checks
+
+    seen: list[bool] = []
+
+    async def watching(session: Any, *args: Any, **kwargs: Any) -> Any:
+        seen.append(session.in_transaction())
+        return await gate_checks.evaluate_checks(session, *args, **kwargs)
+
+    s = await scene(world, db_factory)
+    monkeypatch.setattr(route, "evaluate_checks", watching)
+    assert (await get(client, s)).status_code == 200
+    assert seen == [False]
+
+
+async def test_a_pinned_scan_gone_before_the_checks_is_a_404(
+    world, db_factory, client, on, monkeypatch
+) -> None:
+    from api.v1 import policy_gate as route
+    from services import gate_checks
+
+    async def gone(*args: Any, **kwargs: Any) -> Any:
+        raise gate_checks.ChecksScanNotFound("deleted between the reads")
+
+    s = await scene(world, db_factory)
+    monkeypatch.setattr(route, "evaluate_checks", gone)
+    response = await get(client, s, scan_id=str(s.current))
+    assert response.status_code == 404
+    assert response.json()["title"] == "Scan Snapshot Not Found"

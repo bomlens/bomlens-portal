@@ -41,6 +41,103 @@ GateOutcome = Literal["pass", "fail"]
 # ---------------------------------------------------------------------------
 
 
+class GateCheckCounts(BaseModel):
+    """Findings by severity."""
+
+    critical: int = Field(ge=0)
+    high: int = Field(ge=0)
+    medium: int = Field(ge=0)
+    low: int = Field(ge=0)
+    info: int = Field(ge=0)
+    unknown: int = Field(ge=0)
+
+
+class GateCheckPolicySource(BaseModel):
+    """Where one effective policy value came from."""
+
+    origin: Literal["group", "organization", "default"]
+    group_id: uuid.UUID | None = Field(
+        default=None, description="The group whose row decided, for origin `group`."
+    )
+    floored_group_id: uuid.UUID | None = Field(
+        default=None,
+        description=(
+            "Set when the nearest group set a looser value that the "
+            "organization floor overrode."
+        ),
+    )
+
+
+class GateCheckPolicy(BaseModel):
+    """The gate's effective policy and where each value came from."""
+
+    block_severity: str
+    enforcement_mode: Literal["observe", "warn", "block"]
+    missing_run_mode: str
+    commit_status_enforcement_mode: str = Field(
+        description=(
+            "What a posted commit status would enforce: `enforcement_mode`, or "
+            "`observe` for a gate capped by `commit_status_observe_reason`."
+        )
+    )
+    commit_status_observe_reason: str | None = None
+    sources: dict[str, GateCheckPolicySource] = Field(
+        description="Per field (`block_severity`, `enforcement_mode`, `missing_run_mode`)."
+    )
+
+
+class GateCheck(BaseModel):
+    """One gate's result for the commit or scan asked about."""
+
+    check_type: str
+    state: Literal[
+        "pass", "violation", "no_run", "processing", "not_applicable", "baseline_sha_mismatch"
+    ]
+    verdict: Literal["pass", "fail", "pending"] = Field(
+        description=(
+            "What the state means for a gate that blocks. `no_run` follows "
+            "the policy's `missing_run_mode`."
+        )
+    )
+    decides_overall: bool = Field(
+        description=(
+            "Whether this gate's verdict counts towards `overall` "
+            "(`enforcement_mode` is `block`)."
+        )
+    )
+    counts: GateCheckCounts = Field(
+        description="Open findings left after closed and excepted ones."
+    )
+    excepted_counts: GateCheckCounts = Field(description="Open findings an exception released.")
+    excepted_count: int = Field(ge=0)
+    blocking_count: int = Field(
+        ge=0, description="`counts` at or above the policy's `block_severity`."
+    )
+    policy: GateCheckPolicy
+    scan_id: uuid.UUID | None = Field(
+        default=None, description="The portal scan the SCA gate read; `null` for upload gates."
+    )
+    run_ids: list[uuid.UUID] = Field(
+        description="The SARIF upload runs an upload gate counted; empty for SCA."
+    )
+    commit_sha: str | None = None
+    sha_source: str | None = Field(
+        default=None,
+        description=(
+            "How the commit was established: the scan's own record for SCA, "
+            "`caller` for upload gates (the commit the CI reported)."
+        ),
+    )
+    reason_codes: list[str] = Field(
+        description=(
+            "Why the state is what it is, as codes: `commit_unknown`, "
+            "`runs_failed`, `evidence_truncated`, and for SCA the legacy "
+            "blockers other than the severity count (`forbidden_license`, "
+            "`epss`, `kev`, `eol`, `incomplete_scan`, `malicious`)."
+        )
+    )
+
+
 class GateResultResponse(BaseModel):
     """Build-gate verdict for the project's latest successful scan."""
 
@@ -284,6 +381,33 @@ class GateResultResponse(BaseModel):
     )
     evaluated_at: datetime = Field(
         description="Server timestamp at which the verdict was computed (UTC, " "ISO-8601).",
+    )
+    # Unit 4-09, only while ``GATE_CHECKS_ENABLED`` is on. The route leaves
+    # the three fields out of the body while it is off, and the OpenAPI
+    # document leaves them out too (``core.openapi.SWITCHED_FIELDS``).
+    checks: list[GateCheck] | None = Field(
+        default=None,
+        description=(
+            "One entry per gate, in this order: secret_detection, sast, sca, "
+            "container, iac, dast. Each is judged on its own evidence and "
+            "policy. Exceptions release findings here; they never change "
+            "`gate` or the other legacy fields during the patch releases."
+        ),
+    )
+    overall: Literal["pass", "fail", "pending"] | None = Field(
+        default=None,
+        description=(
+            "The build's answer from `checks`. Only gates whose "
+            "`enforcement_mode` is `block` decide: one with verdict `fail` "
+            "makes it `fail`, otherwise one with verdict `pending` makes it "
+            "`pending`, otherwise `pass`. A `warn` or `observe` gate never "
+            "changes it."
+        ),
+    )
+    excepted_count: int | None = Field(
+        default=None,
+        ge=0,
+        description="Findings an exception released, summed over `checks`.",
     )
 
 

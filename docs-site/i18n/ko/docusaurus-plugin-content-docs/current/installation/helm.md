@@ -463,6 +463,7 @@ pre-upgrade 마이그레이션 Job이 새 파드 롤아웃 전에 새 스키마�
 | `env.checkPoliciesWrite` | `false` | 게이트별 정책 API인 `CHECK_POLICIES_WRITE_ENABLED`입니다. `false`인 동안 [검사 정책 API](../reference/check-policies-api.md)는 404로 응답합니다. |
 | `env.commitPinnedScans` | `false` | [커밋 고정 스캔](../reference/commit-pinned-scans.md)인 `COMMIT_PINNED_SCANS_ENABLED`입니다. `false`인 동안 `commit_sha`를 담은 스캔 요청은 422로 거절됩니다. |
 | `env.commitPinnedScanMaxAncestryCommits` | `10000` | `COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS`입니다. 고정한 커밋을 ref의 몇 커밋 전까지 찾을지 정합니다([커밋 고정 스캔](../reference/commit-pinned-scans.md#request)). |
+| `env.gateChecks` | `false` | `GET gate-result`의 [게이트별 결과](../reference/gate-result-checks.md)인 `GATE_CHECKS_ENABLED`입니다. `false`인 동안 응답은 이전과 똑같습니다. |
 | `env.securityFindingStates` | `true` | 보안 검사 결과 관리 기능인 `SECURITY_FINDING_STATES_ENABLED`입니다. `false`로 두면 업로드와 적용 범위만 씁니다. 운영 중인 설치에서 바꾸기 전에 [결과 관리 기능 켜기](../admin-guide/security-check-uploads.md#findings-workflow-first-boot)를 보십시오. |
 | `env.services` | `false` | [서비스 API](../reference/services-api.md)를 켜는 `SERVICES_ENABLED`입니다. 꺼져 있으면 `/v1/services` 아래 모든 경로가 404로 응답합니다. 0.31.0 전에는 지원하지 않습니다. |
 | `env.priorityStorage` | `false` | [결과 우선순위](../user-guide/devsecops-findings.md#priority-storage) 저장을 켜는 `PRIORITY_STORAGE_ENABLED`입니다. 꺼져 있으면 아무것도 이 값을 쓰지 않습니다. 0.31.0 전에는 지원하지 않습니다. |

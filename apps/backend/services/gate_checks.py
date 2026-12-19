@@ -5,9 +5,11 @@
 :func:`evaluate_checks` answers, for each of the six gates, one of
 :data:`CHECK_STATES` with the counts by severity it rests on, the effective
 policy (``services.security_check_policy``) and where it came from, the scan
-or runs it read, and how many findings an exception released. It only reads:
-no route exposes it yet (4-09 does), and nothing here changes
-``evaluate_gate`` or the ``gate`` its callers already return (D4-10).
+or runs it read, and how many findings an exception released. It only reads.
+``GET /v1/projects/{id}/gate-result`` returns it as ``checks`` while
+``GATE_CHECKS_ENABLED`` is on (unit 4-09), and :func:`overall_verdict` folds
+it into ``overall``. Nothing here changes ``evaluate_gate`` or the ``gate``
+its callers already return (D4-10).
 
 SCA. The portal's own scan is the evidence. The check takes
 ``evaluate_gate``'s result for that scan and replaces only its critical
@@ -269,6 +271,23 @@ def verdict_of(state: CheckState, missing_run_mode: str) -> CheckVerdict:
     return "fail"
 
 
+Overall = Literal["pass", "fail", "pending"]
+
+
+def overall_verdict(checks: Iterable[CheckResult]) -> Overall:
+    """The build's answer from its gates (unit 4-09). Only gates whose
+    ``enforcement_mode`` is ``block`` decide: one that fails makes it
+    ``fail``, else one pending makes it ``pending``, else ``pass``. A
+    ``warn`` or ``observe`` gate never changes it, whatever its verdict. No
+    blocking gate at all is ``pass``."""
+    deciding = [c.verdict for c in checks if c.policy.enforcement_mode == "block"]
+    if "fail" in deciding:
+        return "fail"
+    if "pending" in deciding:
+        return "pending"
+    return "pass"
+
+
 def sca_blockers(result: GateResult) -> tuple[str, ...]:
     """The ``evaluate_gate`` blockers other than its critical clause, by
     code. The conditions are ``policy_gate._build_reason``'s, read off the
@@ -318,6 +337,7 @@ async def _resolve_sca_scan(
     project_id: uuid.UUID,
     commit_sha: str | None,
     scan_id: uuid.UUID | None,
+    ref: str | None = None,
 ) -> _ScaScan:
     if scan_id is not None:
         row = (
@@ -362,7 +382,7 @@ async def _resolve_sca_scan(
             )
         ).scalar_one_or_none()
         return _ScaScan("processing" if in_flight is not None else "no_run")
-    current = await latest_succeeded_scan_id(session, project_id)
+    current = await latest_succeeded_scan_id(session, project_id, ref=ref)
     if current is None:
         return _ScaScan("no_run")
     latest = await _scan_row(session, current)
@@ -785,9 +805,10 @@ async def _evaluate(
     project_id: uuid.UUID,
     commit_sha: str | None,
     scan_id: uuid.UUID | None,
+    ref: str | None,
 ) -> tuple[CheckResult, ...]:
     policies = await resolve_check_policies(session, project_id)
-    resolved = await _resolve_sca_scan(session, project_id, commit_sha, scan_id)
+    resolved = await _resolve_sca_scan(session, project_id, commit_sha, scan_id, ref)
     sca = await _sca_check(session, project_id, policies[SCA], resolved)
     # Without a commit asked for, the upload gates read the commit the
     # scan's worker verified, if it recorded one.
@@ -803,10 +824,15 @@ async def evaluate_checks(
     *,
     commit_sha: str | None = None,
     scan_id: uuid.UUID | None = None,
+    ref: str | None = None,
 ) -> ChecksEvaluation:
     """Every gate's result for ``project`` at ``commit_sha`` or ``scan_id``
     (both: the scan must have scanned that commit), in one read-only
-    REPEATABLE READ snapshot. See the module docstring."""
+    REPEATABLE READ snapshot. See the module docstring.
+
+    ``ref`` (normalised) matters only when neither is given: the SCA scan
+    is then that ref's current result instead of the project's, and a ref
+    with none is ``no_run`` (no other branch's scan stands in)."""
     project_id = project.id if isinstance(project, Project) else project
     commit = normalize_commit_sha(commit_sha)
     if session.in_transaction():
@@ -818,7 +844,7 @@ async def evaluate_checks(
         execution_options={"isolation_level": "REPEATABLE READ", "postgresql_readonly": True}
     )
     try:
-        checks = await _evaluate(session, project_id, commit, scan_id)
+        checks = await _evaluate(session, project_id, commit, scan_id, ref)
     finally:
         await session.rollback()
     log.info(
@@ -844,6 +870,7 @@ __all__ = [
     "CheckResult",
     "CheckState",
     "ChecksEvaluation",
+    "Overall",
     "ChecksScanNotFound",
     "SeverityCounts",
     "SnapshotNotFresh",
@@ -851,6 +878,7 @@ __all__ = [
     "counts_against",
     "evaluate_checks",
     "normalize_commit_sha",
+    "overall_verdict",
     "sca_blockers",
     "verdict_of",
 ]
