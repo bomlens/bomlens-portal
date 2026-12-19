@@ -21,6 +21,7 @@ from typing import Any
 import httpx
 import pytest
 from openpyxl import load_workbook
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from models import (
@@ -349,6 +350,31 @@ async def test_every_axis_carries_the_reason_for_a_missing_score(
     assert reasons["configuration"] == (None, "failed")
     assert reasons["container"] == (None, "never")
     assert reasons["license"] == (None, "never")
+
+
+async def test_the_open_count_reads_each_pairs_source_once(session: AsyncSession) -> None:
+    """A subquery run per finding row inflated the cost estimate until
+    PostgreSQL compiled the statement (JIT), which cost far more than running
+    it. Every subquery of the count must be evaluated once per statement."""
+    project_id = await _project(session)
+    captured: list[tuple[str, Any]] = []
+
+    def grab(_c: Any, _cur: Any, statement: str, parameters: Any, *_: Any) -> None:
+        if "FROM security_findings" in statement and "count(*)" in statement:
+            captured.append((statement, parameters))
+
+    connection = await session.connection()
+    event.listen(connection.sync_connection, "before_cursor_execute", grab)
+    try:
+        await project_risk_v2(session, project_id, license_distribution=None)
+    finally:
+        event.remove(connection.sync_connection, "before_cursor_execute", grab)
+
+    assert len(captured) == 1
+    statement, parameters = captured[0]
+    plan = (await connection.exec_driver_sql("EXPLAIN " + statement, parameters)).scalars().all()
+    assert "InitPlan" in "\n".join(plan)
+    assert "SubPlan" not in "\n".join(plan), "\n".join(plan)
 
 
 # ---------------------------------------------------------------------------

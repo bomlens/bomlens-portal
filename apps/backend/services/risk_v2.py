@@ -18,12 +18,14 @@ Callers authorize the project first; this module takes only its id.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from typing import cast as type_cast
 
 from sqlalchemy import String, and_, cast, exists, false, func, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
 from core.config import (
     devsecops_applied_window_days,
@@ -58,20 +60,32 @@ async def _open_counts(
 ) -> dict[str, dict[str, int]]:
     """Open findings per gate and severity, as the findings list shows them:
     portal observations and the secondary source left out (secrets never
-    are secondary)."""
-    secondary = or_(
-        false(),
-        *(
-            and_(F.check_type == gate, row_secondary_condition(project_id, gate))
-            for gate in BASELINE_SOURCE_CHECK_TYPES
-        ),
-    )
+    are secondary).
+
+    Both conditions are built per gate with the gate as a literal, so the
+    pair's source and cutover are read once per statement. Left to the row's
+    own ``check_type`` they become subqueries run for every row, and the cost
+    estimate then makes PostgreSQL compile the statement (JIT), which took far
+    longer than running it.
+    """
+
+    def either_gate(condition: Callable[[uuid.UUID, str], ColumnElement[bool]]) -> Any:
+        return or_(
+            false(),
+            *(
+                and_(F.check_type == gate, condition(project_id, gate))
+                for gate in BASELINE_SOURCE_CHECK_TYPES
+            ),
+        )
+
+    secondary = either_gate(row_secondary_condition)
+    observation = either_gate(portal_observation_condition)
     rows = await session.execute(
         select(F.check_type, cast(F.severity, String), func.count())
         .where(
             F.project_id == project_id,
             open_condition(None),
-            ~portal_observation_condition(project_id),
+            not_(observation),
             or_(not_(secondary), F.secret_category.is_(True)),
         )
         .group_by(F.check_type, F.severity)
