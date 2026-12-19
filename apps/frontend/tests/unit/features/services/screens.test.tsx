@@ -4,6 +4,7 @@
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -102,6 +103,47 @@ describe("Services screens", () => {
     expect(screen.getByTestId("service-link")).toBeInTheDocument();
     expect(screen.getByTestId("service-unlink")).toBeInTheDocument();
     expect(screen.queryByTestId("service-read-only")).toBeNull();
+  });
+
+  it("keep the form and say so when a save opens a change request", async () => {
+    signIn("group_admin");
+    const patch = vi.spyOn(api, "patch").mockResolvedValue({
+      status: 202,
+      data: { outcome: "requested", change_request_id: "cr1", classification: "loosening" },
+    } as never);
+    renderAt();
+    await userEvent.click(await screen.findByTestId("service-edit"));
+    await userEvent.selectOptions(screen.getByTestId("service-form-exposure"), "internal");
+    const reads = () =>
+      vi.mocked(api.get).mock.calls.filter((call) => call[0] === "/v1/services/s1").length;
+    const before = reads();
+    await userEvent.click(screen.getByTestId("service-form-submit"));
+    expect(await screen.findByTestId("service-form-requested")).toHaveTextContent(
+      "another Team Admin",
+    );
+    expect(patch).toHaveBeenCalledWith(
+      "/v1/services/s1",
+      expect.objectContaining({ exposure: "internal" }),
+    );
+    // Nothing was saved: the dialog stays open with the chosen value, and the
+    // service is read again so the page shows what is stored.
+    expect(screen.getByTestId("service-form-dialog")).toBeInTheDocument();
+    expect(screen.getByTestId("service-form-exposure")).toHaveValue("internal");
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    expect(screen.getByTestId("service-attributes")).toHaveTextContent("Internet");
+  });
+
+  it("close the form when a save applies", async () => {
+    signIn("group_admin");
+    vi.spyOn(api, "patch").mockResolvedValue({
+      status: 200,
+      data: { ...service, exposure: "internet", name: "Web shop 2" },
+    } as never);
+    renderAt();
+    await userEvent.click(await screen.findByTestId("service-edit"));
+    await userEvent.click(screen.getByTestId("service-form-submit"));
+    await waitFor(() => expect(screen.queryByTestId("service-form-dialog")).toBeNull());
+    expect(screen.queryByTestId("service-form-requested")).toBeNull();
   });
 
   it("are read-only for a developer", async () => {

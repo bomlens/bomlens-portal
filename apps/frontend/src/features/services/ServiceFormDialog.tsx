@@ -53,6 +53,8 @@ export function ServiceFormDialog({
   );
   const create = useCreateService();
   const update = useUpdateService(service?.id ?? "");
+  /** Set when the last save opened a change request instead of saving. */
+  const [requested, setRequested] = useState(false);
   const mutation = service ? update : create;
   const call = service ? "update" : "create";
   const canSubmit = name.trim() !== "" && (service !== null || owner !== null);
@@ -67,9 +69,17 @@ export function ServiceFormDialog({
       environment,
       data_classification: classification,
     };
-    const options = { onSuccess: onSaved };
-    if (service) update.mutate(input, options);
-    else if (owner) create.mutate({ ...input, owner_group_id: owner.id }, options);
+    setRequested(false);
+    if (service) {
+      update.mutate(input, {
+        onSuccess: (result) => {
+          // A change request: nothing was saved, so the form keeps the
+          // values the person chose and stays open to say so.
+          if (result.outcome === "requested") setRequested(true);
+          else onSaved(result.service);
+        },
+      });
+    } else if (owner) create.mutate({ ...input, owner_group_id: owner.id }, { onSuccess: onSaved });
   }
 
   return (
@@ -167,6 +177,11 @@ export function ServiceFormDialog({
             </Select>
           </div>
         </div>
+        {requested && !mutation.isError ? (
+          <Notice tone="info" data-testid="service-form-requested">
+            {t("form.requested")}
+          </Notice>
+        ) : null}
         {mutation.isError ? (
           <Notice
             tone="error"

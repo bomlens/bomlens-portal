@@ -154,11 +154,31 @@ export function useCreateService() {
   });
 }
 
+/**
+ * What a PATCH did. When the organization asks for approval of policy
+ * changes, lowering exposure or environment changes nothing and answers 202
+ * with the change request it opened (D3-9); another Team Admin decides it.
+ */
+export type ServiceUpdateResult =
+  | { outcome: "saved"; service: Service }
+  | { outcome: "requested"; changeRequestId: string };
+
 export function useUpdateService(serviceId: string) {
   const refresh = useRefresh();
   return useMutation({
-    mutationFn: async (input: Partial<ServiceInput>) =>
-      (await api.patch<Service>(`/v1/services/${serviceId}`, input)).data,
+    mutationFn: async (input: Partial<ServiceInput>): Promise<ServiceUpdateResult> => {
+      const response = await api.patch<Service | { change_request_id: string }>(
+        `/v1/services/${serviceId}`,
+        input,
+      );
+      if (response.status === 202) {
+        const body = response.data as { change_request_id: string };
+        return { outcome: "requested", changeRequestId: body.change_request_id };
+      }
+      return { outcome: "saved", service: response.data as Service };
+    },
+    // Refetch either way: a request leaves the service as it was, and the
+    // page shows the stored values, not the form's.
     onSuccess: refresh,
   });
 }
