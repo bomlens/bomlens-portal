@@ -52,7 +52,7 @@ The boxes read four endpoints (`/v1/dashboard/action-queue`, `/v1/dashboard/tren
 While both `SERVICES_ENABLED` and [`RISK_V2_ENABLED`](./projects.md#risk-model-v2) are on, a **Services** box follows the portfolio. It lists the [services](./services.md) you can see, by name, each linked to its page:
 
 - **Risk score (v2)** is the highest v2 overall score among the service's linked projects. **Unknown** means no linked project has a known score, not that the service is safe.
-- **Coverage** says when the score may understate the risk: some checks are unknown, a project could not be read, or the service links more projects than the box reads.
+- **Coverage** says when the score may understate the risk: some checks are unknown, a project could not be read or has no v2 score, or the service links more projects than the box reads.
 
 The box shows the first 8 services and reads up to 10 linked projects of each. Open **All services** for the rest.
 

@@ -151,7 +151,8 @@
       "unknown": "Some checks unknown",
       "capped": "Not all projects read",
       "failed": "Some projects could not be read",
-      "none": "No linked projects"
+      "none": "No linked projects",
+      "unavailable": "Risk v2 not available for some projects"
     }
   }
 }

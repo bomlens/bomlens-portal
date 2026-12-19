@@ -9,7 +9,9 @@
  *
  * Shown only while both `SERVICES_ENABLED` and `RISK_V2_ENABLED` are on
  * (`features.services`, `features.risk_v2`). The number of requests is bounded
- * by the two limits below, which the box states.
+ * by the two limits below, which the box states, and the per-project
+ * governance reads run a few at a time. Follow-up: replace them with a server
+ * aggregate before `RISK_V2_ENABLED` or `SERVICES_ENABLED` defaults to on.
  */
 import { ServerIcon } from "@primer/octicons-react";
 import { useQueries } from "@tanstack/react-query";
@@ -33,11 +35,27 @@ import {
   type ServiceDetail,
 } from "@/features/services/api";
 import { formatNumber, resolveLocale } from "@/lib/format";
+import { createLimiter } from "@/lib/limitConcurrency";
 
-import { summarizeServiceRisk, type ServiceRiskSummary } from "./serviceRisk";
+import {
+  summarizeServiceRisk,
+  type ServiceRiskRead,
+  type ServiceRiskSummary,
+} from "./serviceRisk";
 
 export const SERVICE_ROW_LIMIT = 8;
 export const SERVICE_PROJECT_LIMIT = 10;
+export const GOVERNANCE_IN_FLIGHT_LIMIT = 4;
+
+const limitGovernance = createLimiter(GOVERNANCE_IN_FLIGHT_LIMIT);
+
+/** The panel's reads neither poll nor retry: a failed one says so in its row. */
+const PANEL_QUERY = {
+  staleTime: 5 * 60_000,
+  refetchInterval: false,
+  refetchOnWindowFocus: false,
+  retry: false,
+} as const;
 
 export function ServicesRiskPanel() {
   const services = useDeploymentFeatures().services === true;
@@ -48,9 +66,9 @@ export function ServicesRiskPanel() {
 function ServicesRiskBox() {
   const { t, i18n } = useTranslation("dashboard");
   const locale = resolveLocale(i18n);
-  const list = useServices(1);
+  const list = useServices(1, PANEL_QUERY);
   const shown: Service[] = list.data?.items.slice(0, SERVICE_ROW_LIMIT) ?? [];
-  const details = useServiceDetails(shown.map((s) => s.id));
+  const details = useServiceDetails(shown.map((s) => s.id), PANEL_QUERY);
   const projectIds = [
     ...new Set(
       details.flatMap((d) =>
@@ -60,9 +78,10 @@ function ServicesRiskBox() {
   ];
   const bands = useQueries({
     queries: projectIds.map((id) => ({
+      ...PANEL_QUERY,
       queryKey: [...GOVERNANCE_QUERY_KEY, id],
-      queryFn: () => getProjectGovernance(id),
-      staleTime: 60_000,
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        limitGovernance(() => getProjectGovernance(id), signal),
     })),
   });
   const bandById = new Map(projectIds.map((id, index) => [id, bands[index]]));
@@ -71,7 +90,9 @@ function ServicesRiskBox() {
     const reads = detail.projects.slice(0, SERVICE_PROJECT_LIMIT).map((p) => bandById.get(p.id));
     if (reads.some((r) => !r || r.isPending)) return null;
     return summarizeServiceRisk(
-      reads.map((r) => (r?.isError ? null : (r?.data?.risk_v2 ?? null))),
+      reads.map((r): ServiceRiskRead =>
+        r?.isError ? "failed" : (r?.data?.risk_v2 ?? "unavailable"),
+      ),
       detail.projects.length,
     );
   }
