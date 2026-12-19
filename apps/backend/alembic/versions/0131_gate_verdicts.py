@@ -1,7 +1,7 @@
 """gate_verdicts: the stored build-gate verdict of a commit (stage 4)
 
 Revision ID: 0131
-Revises: 0129
+Revises: 0130
 Create Date: 2026-12-20
 
 Phase: DevSecOps stage 4, unit 4-10 (G5-2)
@@ -66,8 +66,7 @@ Why:
 Notes:
   - The delivery ids carry no foreign key: a verdict is evidence and must
     keep naming the connection or credential that posted it after that is
-    removed (SET NULL would erase it, CASCADE would erase the verdict). The
-    connections table of unit 4-07 is not on this revision's path either.
+    removed (SET NULL would erase it, CASCADE would erase the verdict).
   - ``evidence_scan_id`` is SET NULL: retention never removes a scan a
     current head verdict stands on, but a person may still delete a scan,
     and the verdict then keeps its target_state (it never turns success).
@@ -92,7 +91,7 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 revision: str = "0131"
-down_revision: str | None = "0129"
+down_revision: str | None = "0130"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
