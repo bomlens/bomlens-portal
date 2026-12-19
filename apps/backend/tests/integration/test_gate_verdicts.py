@@ -1532,3 +1532,23 @@ async def test_the_size_bound_is_the_one_the_check_measures(
             {"id": verdict.id},
         )
     assert stored == service.checks_size(wide)
+
+
+async def test_a_moved_project_keeps_its_suffixed_name_where_it_is_free(
+    db_factory: async_sessionmaker[Any],
+) -> None:
+    old_url = f"https://github.com/acme/{uuid.uuid4().hex}"
+    await _project_in_new_team(db_factory, slug="api", git_url=old_url)
+    later = await _project_in_new_team(db_factory, slug="api", git_url=old_url)
+    suffixed = f"bomlens-portal/api-{later.id.hex[:8]}"
+    async with db_factory() as session:
+        assert await status_name_for(session, later) == suffixed
+        await session.commit()
+        row = await session.get(Project, later.id)
+        assert row is not None
+        row.git_url = f"https://github.com/acme/{uuid.uuid4().hex}"
+        await session.commit()
+        await session.refresh(row)
+        # Alone on the new repository the plain name would do; the name the
+        # host already requires is kept instead.
+        assert await status_name_for(session, row) == suffixed
