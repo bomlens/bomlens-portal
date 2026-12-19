@@ -342,7 +342,8 @@ findings list do not change.
 Defenses: only the owner group's Team Admin, the history marks the change as
 `lowered`, and the audit entry keeps the previous value.
 
-Accepted: no second person approves it in this release.
+Accepted: no second person approves it in this release. Lowering exposure or
+environment is recorded in the audit log and shown in the service's history.
 
 ### What a reported value cannot do {#reported-values}
 
