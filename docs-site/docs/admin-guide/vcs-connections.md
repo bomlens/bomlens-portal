@@ -97,6 +97,30 @@ The token is stored encrypted with the same key as other stored credentials
 returns it. The response carries the connection's id, address, posting
 account and bound groups.
 
+### Code hosts behind a proxy {#proxy}
+
+Air-gapped and enterprise installs often reach a code host only through a
+proxy. Connections and app installations that post statuses follow the
+backend's environment:
+
+- When the environment proxy applies to the host, the request goes through
+  the proxy. It applies when `HTTPS_PROXY` (or `HTTP_PROXY` for an `http`
+  address) or `ALL_PROXY` is set and `NO_PROXY` does not match the host.
+  `NO_PROXY` takes host names, domain suffixes such as `.corp.example`, an
+  optional `:port`, or `*` for every host.
+- Through a proxy the portal does not resolve the host itself and does not
+  pin an address: the proxy resolves the name and owns egress policy. The
+  portal still refuses `localhost`, cloud metadata names and loopback,
+  link-local or metadata addresses written as the host.
+- When the proxy does not apply, for example a self-hosted GitLab listed in
+  `NO_PROXY`, the portal resolves the host, checks the address and connects
+  to it directly, as described under [Outbound calls](#outbound).
+
+Only the environment variables are read, not the operating system's proxy
+settings. The pull request comment with `GITHUB_TOKEN` or `GITLAB_TOKEN`,
+GitHub App token requests and repository clones keep their existing proxy
+behaviour.
+
 What the token needs: on GitLab, the `api` scope and at least the Developer
 role on the projects it posts to. On GitHub, write access to commit statuses
 on the repositories.
@@ -171,14 +195,13 @@ error by its type only.
   address), multicast or reserved is refused. Private network addresses are
   allowed, because a self-hosted GitLab on the company network is the usual
   case and only a super_admin can enter the address.
-- Each use resolves the host name once. The portal connects to the address it
-  checked and does not resolve the name again, so a name that changes its
-  answer between the check and the request cannot redirect it. The request
-  still carries the host name for the `Host` header and for TLS.
-- A deployment proxy is not used for code host connections. Proxy settings
-  from the environment (`HTTPS_PROXY` and the like) are ignored on these
-  calls, because a proxy would resolve the name itself. The backend must be
-  able to reach the code host directly.
+- Without a proxy, each use resolves the host name once. The portal connects
+  to the address it checked and does not resolve the name again, so a name
+  that changes its answer between the check and the request cannot redirect
+  it. The request still carries the host name for the `Host` header and for
+  TLS.
+- Through a proxy, the request is sent to the proxy and nothing is pinned;
+  see [Code hosts behind a proxy](#proxy).
 - A private certificate authority on the host is configured as for every
   other outbound call; see [Private certificate authority](./private-ca.md).
 
