@@ -206,12 +206,13 @@ export async function upsertTeamGatePolicy(
 export async function upsertOrgGatePolicy(
   organizationId: string,
   payload: GatePolicyUpsertIn,
-): Promise<GatePolicyOut> {
-  const { data } = await api.put<GatePolicyOut>(
+): Promise<GatePolicyOut | { requested: PolicyWriteOut }> {
+  const response = await api.put<GatePolicyOut>(
     `/v1/gate-policies/org/${organizationId}`,
     payload,
   );
-  return data;
+  const requested = requestedWrite(response);
+  return requested ? { requested } : response.data;
 }
 
 /** Drop a team's row so it follows its organization again. */

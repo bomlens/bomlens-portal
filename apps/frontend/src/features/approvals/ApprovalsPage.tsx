@@ -751,9 +751,7 @@ export function ApprovalsPage() {
       {changesEnabled ? (
         <Tabs
           value={tab}
-          onValueChange={(next) => {
-            setSearchParams(next === "changes" ? { tab: "changes" } : {});
-          }}
+          onValueChange={(next) => setParam("tab", next === "changes" ? next : null)}
           className="flex-1"
         >
           <TabsList aria-label={t("changes.tabs.label")} className="px-6">
