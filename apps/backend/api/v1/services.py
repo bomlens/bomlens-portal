@@ -131,6 +131,7 @@ def _problem(request: Request, exc: catalog.ServiceCatalogError) -> Response:
         detail=str(exc),
         instance=request.url.path,
         type_=exc.type_,
+        **getattr(exc, "extensions", {}),
     )
 
 

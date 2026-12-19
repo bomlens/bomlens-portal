@@ -804,10 +804,6 @@ async def test_a_move_previews_and_audits_the_projects_it_loosens(
         "affected_project_count": 1,
         "loosened_project_count": 1,
         "loosened_project_ids": [str(x.w.p_grand.id)],
-        # No service: no tier to lower, and the move is not refused (D3-9).
-        "service_tier_lowered_project_count": 0,
-        "service_tier_lowered_services": [],
-        "refused": False,
     }
     # Under child again: nothing moves.
     same = await client.get(
@@ -845,10 +841,6 @@ async def test_a_move_that_tightens_records_none(client: AsyncClient, requests_o
         "affected_project_count": 1,
         "loosened_project_count": 0,
         "loosened_project_ids": [],
-        # No service: no tier to lower, and the move is not refused (D3-9).
-        "service_tier_lowered_project_count": 0,
-        "service_tier_lowered_services": [],
-        "refused": False,
     }
     await client.post(
         f"/v1/admin/teams/{x.w.grand.id}/reparent",

@@ -135,6 +135,50 @@ async def project_contexts(
     ]
 
 
+async def owner_move_lowering(
+    session: AsyncSession,
+    service: Service,
+    new_owner_id: uuid.UUID,
+    new_organization_id: uuid.UUID,
+) -> ReparentLowering:
+    """What moving *service* to *new_owner_id* does to the effective service
+    tier of its live linked projects.
+
+    Before: the project's contexts as the gate counts them now
+    (:func:`project_contexts`). After: the same without this service, plus
+    this service when the project is in the new owner's tree by
+    :func:`subtree_scope_filter` (so ``GROUP_CASCADE_ENABLED`` counts as for
+    reads) and the link survives the move, which prunes links outside the
+    old owner's stored tree. The same lowering test as the link gate."""
+    rows = (
+        await session.execute(
+            select(Project.id, Project.group_id)
+            .join(ServiceProject, ServiceProject.project_id == Project.id)
+            .where(ServiceProject.service_id == service.id, Project.archived_at.is_(None))
+            .order_by(Project.id)
+        )
+    ).all()
+    lowered = 0
+    for row in rows:
+        linked = await project_contexts(session, row.id)
+        before = {context for _service_id, context in linked}
+        after = {context for service_id, context in linked if service_id != service.id}
+        counted_after = await session.execute(
+            select(Group.id).where(
+                Group.id == row.group_id,
+                subtree_scope_filter([new_owner_id]),
+                Group.organization_id == new_organization_id,
+                (Group.id == service.owner_group_id)
+                | Group.path.contains([service.owner_group_id]),
+            )
+        )
+        if counted_after.first() is not None:
+            after.add((service.exposure, service.environment))
+        if service_set_change_lowers_priority(before, after):
+            lowered += 1
+    return ReparentLowering(project_count=lowered, service_names=(service.name,) if lowered else ())
+
+
 @dataclass(frozen=True)
 class ReparentLowering:
     """The live projects of a moved subtree whose effective service tier the
@@ -450,6 +494,7 @@ __all__ = [
     "judge",
     "label",
     "labels",
+    "owner_move_lowering",
     "project_contexts",
     "reparent_lowering",
     "request_if_lowered",

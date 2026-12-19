@@ -12,13 +12,14 @@ nothing applies directly; ``off`` is as before.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient, Response
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 
 from models import Team
 from models.change_request import ChangeRequest
@@ -565,8 +566,8 @@ async def test_off_a_group_move_that_lowers_a_tier_applies(client: AsyncClient) 
     x = await seed_service_world(client, "off")
     await _with_grand_sandbox(client, x)
     preview = await _move_preview(client, x, x.w.grand, x.w.sibling)
-    assert preview["service_tier_lowered_project_count"] == 1
-    assert preview["refused"] is False
+    # Under off the preview answers as before D3-9: no tier fields.
+    assert set(preview) == PREVIEW_KEYS_BEFORE
     moved = await _move(client, x, x.w.grand, x.w.sibling)
     assert moved.status_code == 200, moved.text
     assert await _parent_of(client, x.w.grand.id) == x.w.sibling.id
@@ -627,3 +628,153 @@ async def test_with_the_cascade_off_the_gate_counts_links_as_reads_do(
     assert request.payload["previous"] == []
     assert request.payload["next"] == ["internal/non_production"]
     assert sandbox not in await _linked(client, x.w.p_grand.id)
+
+
+# ---------------------------------------------------------------------------
+# PR #858 final review
+# ---------------------------------------------------------------------------
+
+#: The move preview's fields before D3-9 (main), all ``off`` answers.
+PREVIEW_KEYS_BEFORE = {"affected_project_count", "loosened_project_count", "loosened_project_ids"}
+OWNER_MOVE_TYPE = "https://docs.trustedoss.io/errors/service-owner-move-lowers-service-tier"
+
+
+async def test_off_the_move_preview_answers_as_before(client: AsyncClient) -> None:
+    x = await seed_service_world(client, "off")
+    await _with_grand_sandbox(client, x)
+    preview = await _move_preview(client, x, x.w.grand, x.w.sibling)
+    assert set(preview) == PREVIEW_KEYS_BEFORE
+    await set_approval(client, x, "loosening_only")
+    gated = await _move_preview(client, x, x.w.grand, x.w.sibling)
+    assert set(gated) == PREVIEW_KEYS_BEFORE | {
+        "service_tier_lowered_project_count",
+        "service_tier_lowered_services",
+        "refused",
+    }
+
+
+async def _until_a_waiter(client: AsyncClient) -> None:
+    for _ in range(200):
+        async with factory_of(client)() as session:
+            waiting = (
+                await session.execute(
+                    text(
+                        "SELECT count(*) FROM pg_stat_activity "
+                        "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                    )
+                )
+            ).scalar_one()
+        if waiting >= 1:
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError("nothing ever waited")
+
+
+@pytest.mark.parametrize("action", ["link", "unlink"])
+async def test_approval_switched_on_while_a_link_waits_is_honoured(
+    client: AsyncClient, action: str
+) -> None:
+    """Another session holds the organization and the service and switches
+    approval on. The link or unlink, sent while the setting still read
+    ``off``, waits for the organization, reads the setting under its lock
+    and opens a request. Read before the lock, it saw ``off`` and applied."""
+    x = await seed_service_world(client, "off")
+    if action == "link":
+        target = await _low_service(client, x)
+        project_id = await _new_project(client, x)
+    else:
+        await _with_grand_sandbox(client, x)
+        target, project_id = x.service_id, x.w.p_grand.id
+    before = await _linked(client, project_id)
+    async with factory_of(client)() as holder:
+        await holder.execute(
+            text("SELECT id FROM organizations WHERE id = :org FOR UPDATE"), {"org": x.w.org.id}
+        )
+        await holder.execute(select(Service.id).where(Service.id == target).with_for_update())
+        await holder.execute(
+            text(
+                "UPDATE organizations SET policy_change_approval = 'loosening_only' WHERE id = :org"
+            ),
+            {"org": x.w.org.id},
+        )
+        call = _link if action == "link" else _unlink
+        task = asyncio.create_task(call(client, x.w.child_admin, target, project_id))
+        await _until_a_waiter(client)
+        await holder.commit()
+        response = await task
+    assert response.status_code == 202, response.text
+    assert await _linked(client, project_id) == before
+
+
+async def _owner_world(client: AsyncClient, mode: str) -> tuple[ServiceWorld, uuid.UUID, Any]:
+    """``edge`` (internet, production) and ``grand-sandbox`` (internal,
+    non-production), both owned by ``grand`` and linked to ``p_grand``, and a
+    user who is Team Admin of ``grand`` and of ``child`` directly, so the
+    move works with the cascade off too."""
+    x = await seed_service_world(client, mode)
+    await _with_grand_sandbox(client, x)
+    created = await client.post(
+        "/v1/services",
+        json={
+            "owner_group_id": str(x.w.grand.id),
+            "name": "edge",
+            "exposure": "internet",
+            "environment": "production",
+        },
+        headers=bearer(x.w.child_admin),
+    )
+    assert created.status_code == 201, created.text
+    edge = uuid.UUID(created.json()["id"])
+    assert (await _link(client, x.w.child_admin, edge, x.w.p_grand.id)).status_code == 201
+    async with factory_of(client)() as session:
+        admin = await make_user(session)
+        await make_membership(session, user=admin, team=x.w.grand, role="group_admin")
+        await make_membership(session, user=admin, team=x.w.child, role="group_admin")
+    return x, edge, admin
+
+
+async def _owner_of(client: AsyncClient, service_id: uuid.UUID) -> uuid.UUID:
+    async with factory_of(client)() as session:
+        owner: uuid.UUID = (
+            await session.execute(select(Service.owner_group_id).where(Service.id == service_id))
+        ).scalar_one()
+        return owner
+
+
+@pytest.mark.parametrize("mode", ["loosening_only", "all"])
+async def test_an_owner_move_that_lowers_a_tier_is_refused_while_approval_is_asked(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    """With the cascade off, moving ``edge`` from ``grand`` to its parent
+    ``child`` is allowed by the tree, but reads stop counting its link to
+    ``p_grand``, which keeps only ``grand-sandbox``: refused."""
+    x, edge, admin = await _owner_world(client, mode)
+    monkeypatch.setenv("GROUP_CASCADE_ENABLED", "false")
+    moved = await patch(client, admin, edge, owner_group_id=str(x.w.child.id))
+    assert moved.status_code == 409, moved.text
+    body = moved.json()
+    assert body["type"] == OWNER_MOVE_TYPE
+    assert body["reason"] == "service_tier_lowered"
+    assert body["lowered_services"] == ["edge"]
+    assert body["lowered_project_count"] == 1
+    assert await _owner_of(client, edge) == x.w.grand.id
+
+
+async def test_an_owner_move_that_lowers_nothing_applies_while_approval_is_asked(
+    client: AsyncClient,
+) -> None:
+    """With the cascade on, ``p_grand`` stays in ``child``'s tree."""
+    x, edge, admin = await _owner_world(client, "all")
+    moved = await patch(client, admin, edge, owner_group_id=str(x.w.child.id))
+    assert moved.status_code == 200, moved.text
+    assert await _owner_of(client, edge) == x.w.child.id
+
+
+async def test_off_an_owner_move_that_lowers_a_tier_applies(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    x, edge, admin = await _owner_world(client, "off")
+    monkeypatch.setenv("GROUP_CASCADE_ENABLED", "false")
+    moved = await patch(client, admin, edge, owner_group_id=str(x.w.child.id))
+    assert moved.status_code == 200, moved.text
+    assert await _owner_of(client, edge) == x.w.child.id

@@ -381,6 +381,9 @@ async def reparent_preview_endpoint(
         preview = await reparent_preview(session, group_id=group_id, new_parent_id=new_parent_id)
     except (AdminTeamError, GroupHierarchyError) as exc:
         return _problem_for_admin_team_error(request, exc)
+    if not preview.approval_asked:
+        # ``off``: the response the endpoint gave before D3-9, field for field.
+        return _preview_response(preview.policy)
     return _preview_response(
         preview.policy,
         service_tier_lowered_project_count=preview.service_tier_lowered_project_count,

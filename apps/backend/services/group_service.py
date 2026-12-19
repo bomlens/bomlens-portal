@@ -841,9 +841,12 @@ async def _approval_asked(session: AsyncSession, organization_id: uuid.UUID) -> 
 @dataclass(frozen=True)
 class ReparentPreview:
     """What a move does: the policy loosening (4-05b) and the service tiers
-    it lowers (D3-9). ``refused`` when the move itself would refuse them."""
+    it lowers (D3-9). ``refused`` when the move itself would refuse them.
+    ``approval_asked`` False (``off``): the tiers are not judged, and the
+    endpoint answers the response it had before D3-9."""
 
     policy: LooseningPreview
+    approval_asked: bool = False
     service_tier_lowered_project_count: int = 0
     service_tier_lowered_services: tuple[str, ...] = ()
     refused: bool = False
@@ -886,7 +889,10 @@ async def reparent_preview(
             )
         new_parent_path = list(new_parent.path or [])
     if moved.parent_group_id == new_parent_id:
-        return ReparentPreview(policy=LooseningPreview())
+        return ReparentPreview(
+            policy=LooseningPreview(),
+            approval_asked=await _approval_asked(session, moved.organization_id),
+        )
     policy = await preview_reparent(
         session,
         organization_id=moved.organization_id,
@@ -894,6 +900,8 @@ async def reparent_preview(
         new_parent_id=new_parent_id,
         new_parent_path=new_parent_path,
     )
+    if not await _approval_asked(session, moved.organization_id):
+        return ReparentPreview(policy=policy)
     lowering = await reparent_lowering(
         session,
         organization_id=moved.organization_id,
@@ -903,10 +911,10 @@ async def reparent_preview(
     )
     return ReparentPreview(
         policy=policy,
+        approval_asked=True,
         service_tier_lowered_project_count=lowering.project_count,
         service_tier_lowered_services=lowering.service_names,
-        refused=bool(lowering.project_count)
-        and await _approval_asked(session, moved.organization_id),
+        refused=bool(lowering.project_count),
     )
 
 
