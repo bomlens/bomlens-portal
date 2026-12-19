@@ -10,7 +10,6 @@ here.
 
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 
@@ -18,7 +17,6 @@ import yaml
 
 REPO = Path(__file__).resolve().parents[4]
 WORKFLOW = REPO / ".github/workflows/engine-bump.yml"
-SOURCE_LOCK = REPO / "scripts/bomlens/recapture-inputs.source.json"
 
 
 def _workflow() -> dict:
@@ -153,14 +151,14 @@ def test_golden_is_dispatched_only_after_a_push() -> None:
 
 
 def test_the_bundle_comes_from_locked_inputs() -> None:
-    lock = json.loads(SOURCE_LOCK.read_text())
-    db = lock["trivy_db"]
-    assert re.fullmatch(r"ghcr\.io/aquasecurity/trivy-db@sha256:[0-9a-f]{64}", db["source"])
-    assert re.fullmatch(r"[0-9a-f]{64}", db["archive_sha256"])
+    env = _workflow()["env"]
+    source = env["TRIVY_DB_SOURCE"]
+    assert re.fullmatch(r"ghcr\.io/aquasecurity/trivy-db@sha256:[0-9a-f]{64}", source)
+    assert re.fullmatch(r"[0-9a-f]{64}", env["TRIVY_DB_ARCHIVE_SHA256"])
+    assert (REPO / env["GO_PROXY_SOURCE"] / "go.mod").is_file()
     archive = _jobs()["trivy-db-archive"]
     restore = next(s for s in archive["steps"] if s.get("id") == "cache")
     assert set(restore["with"]) == {"path", "key"}  # exact key, no fallback
     assert 'if [ "$got" != "$WANT" ]; then' in _runs("trivy-db-archive")
     prepare = _runs("prepare")
-    assert "archive_sha256" in prepare and "bundle-problems.txt" in prepare
-    assert (REPO / lock["go_proxy"]["source"]).parts[-1] == "go-vulndb"
+    assert 'want="$TRIVY_DB_ARCHIVE_SHA256"' in prepare and "bundle-problems.txt" in prepare

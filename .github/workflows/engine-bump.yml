@@ -67,7 +67,22 @@ env:
   BUMP_BRANCH: engine/bomlens-next
   HOLD_LABEL: "engine-bump:hold"
   UPSTREAM_GIT: https://github.com/sktelecom/bomlens.git
-  SOURCE_LOCK: scripts/bomlens/recapture-inputs.source.json
+  # Where prepare rebuilds the recapture input bundle from, so CI captures
+  # with the bytes scripts/bomlens/recapture-inputs.lock.json records (the
+  # script checks every file against it). Kept here, not in the tree, because
+  # prepare checks out the default branch and this file is what a run on a
+  # pull request tries. The archive is pulled by digest, checked against its
+  # sha256 and kept in the Actions cache; trivy.db is unpacked as is and
+  # metadata.json gets TRIVY_DB_DOWNLOADED_AT in place of the archive's zero
+  # DownloadedAt (what `trivy image --download-db-only` wrote when the bundle
+  # was made on 2026-12-19). The Go module cache is `go mod download all` of
+  # scripts/bomlens/recapture-inputs/go-vulndb from the public proxy. A new
+  # bundle (scripts/bomlens/README.md) changes these and the lock together.
+  TRIVY_DB_SOURCE: ghcr.io/aquasecurity/trivy-db@sha256:e9d487ca12706345d8e44239ba7ee750425bedac1c4469f8ec96bbaa22b3f0f7
+  TRIVY_DB_ARCHIVE_SHA256: 97da0facc9af91c9e3f9ee886f83c9c21cf146fcd9fc423349d35e06c39bdcac
+  TRIVY_DB_DOWNLOADED_AT: "2026-12-19T01:55:48.843157Z"
+  GO_PROXY_SOURCE: scripts/bomlens/recapture-inputs/go-vulndb
+  GO_PROXY_URL: https://proxy.golang.org
 
 jobs:
   detect:
@@ -154,23 +169,16 @@ jobs:
     outputs:
       key: ${{ steps.lock.outputs.key }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          sparse-checkout: scripts/bomlens
-
       - name: Read the archive lock
         id: lock
         run: |
           set -euo pipefail
-          sha="$(jq -r .trivy_db.archive_sha256 "$SOURCE_LOCK")"
-          src="$(jq -r .trivy_db.source "$SOURCE_LOCK")"
-          printf '%s' "$sha" | grep -Eq '^[0-9a-f]{64}$'
-          printf '%s' "$src" | grep -Eq '^ghcr\.io/aquasecurity/trivy-db@sha256:[0-9a-f]{64}$'
+          printf '%s' "$TRIVY_DB_ARCHIVE_SHA256" | grep -Eq '^[0-9a-f]{64}$'
+          printf '%s' "$TRIVY_DB_SOURCE" | grep -Eq '^ghcr\.io/aquasecurity/trivy-db@sha256:[0-9a-f]{64}$'
           {
-            echo "sha256=$sha"
-            echo "source=$src"
-            echo "key=engine-bump-trivy-db-$sha"
+            echo "sha256=$TRIVY_DB_ARCHIVE_SHA256"
+            echo "source=$TRIVY_DB_SOURCE"
+            echo "key=engine-bump-trivy-db-$TRIVY_DB_ARCHIVE_SHA256"
           } >> "$GITHUB_OUTPUT"
 
       # Restoring it every day is what keeps the entry from being evicted.
@@ -198,7 +206,7 @@ jobs:
           oras pull "$SOURCE" --output "$DEST"
           got="$(sha256sum "$DEST/db.tar.gz" | cut -d' ' -f1)"
           if [ "$got" != "$WANT" ]; then
-            echo "::error::$SOURCE yields sha256 $got, not $WANT. The archived database is gone; make a new bundle (scripts/bomlens/README.md) and update $SOURCE_LOCK and recapture-inputs.lock.json."
+            echo "::error::$SOURCE yields sha256 $got, not $WANT. The archived database is gone; make a new bundle (scripts/bomlens/README.md) and update the TRIVY_DB_* values here and recapture-inputs.lock.json."
             exit 1
           fi
 
@@ -273,17 +281,19 @@ jobs:
           CACHE_HIT: ${{ steps.archive.outputs.cache-hit }}
           ARCHIVE: ${{ runner.temp }}/trivy-archive/db.tar.gz
         run: |
-          set -uo pipefail
+          # Problems are recorded, not fatal: the recapture then names them.
+          set +e -u
           mkdir -p "$OUT" "$BUNDLE/trivy-db/db"
           : > "$OUT/bundle-problems.txt"
-          want="$(jq -r .trivy_db.archive_sha256 "$SOURCE_LOCK")"
-          downloaded="$(jq -r .trivy_db.downloaded_at "$SOURCE_LOCK")"
+          want="$TRIVY_DB_ARCHIVE_SHA256"
+          downloaded="$TRIVY_DB_DOWNLOADED_AT"
           if [ "$CACHE_HIT" != "true" ]; then
             echo "Trivy database: no Actions cache entry for the archive (see the trivy-db archive job)" >> "$OUT/bundle-problems.txt"
           elif [ "$(sha256sum "$ARCHIVE" | cut -d' ' -f1)" != "$want" ]; then
             echo "Trivy database: the cached archive does not match archive_sha256" >> "$OUT/bundle-problems.txt"
+          elif ! tar -xzf "$ARCHIVE" -C "$BUNDLE/trivy-db/db" trivy.db metadata.json; then
+            echo "Trivy database: the archive does not unpack" >> "$OUT/bundle-problems.txt"
           else
-            tar -xzf "$ARCHIVE" -C "$BUNDLE/trivy-db/db" trivy.db metadata.json
             zero='"DownloadedAt":"0001-01-01T00:00:00Z"'
             if [ "$(grep -c "$zero" "$BUNDLE/trivy-db/db/metadata.json")" != "1" ]; then
               echo "Trivy database: the archive's metadata.json has no zero DownloadedAt to replace" >> "$OUT/bundle-problems.txt"
@@ -292,15 +302,15 @@ jobs:
             fi
           fi
           gomod="$RUNNER_TEMP/gomod"
-          src="$(jq -r .go_proxy.source "$SOURCE_LOCK")"
-          goproxy="$(jq -r .go_proxy.goproxy "$SOURCE_LOCK")"
-          if (cd "$src" && GOMODCACHE="$gomod" GOFLAGS=-modcacherw GOPROXY="$goproxy" GOTOOLCHAIN=local go mod download all); then
+          src="$GO_PROXY_SOURCE"
+          if (cd "$src" && GOMODCACHE="$gomod" GOFLAGS=-modcacherw GOPROXY="$GO_PROXY_URL" GOTOOLCHAIN=local go mod download all); then
             mkdir -p "$BUNDLE/go-proxy"
             cp -R "$gomod/cache/download/golang.org" "$BUNDLE/go-proxy/"
           else
             echo "Go module cache: go mod download failed for $src" >> "$OUT/bundle-problems.txt"
           fi
           cat "$OUT/bundle-problems.txt"
+          exit 0
 
       - name: Fetch the upstream release tags
         run: git clone --quiet --filter=blob:none --no-checkout "$UPSTREAM_GIT" "$UPSTREAM"
