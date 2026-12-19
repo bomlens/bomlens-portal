@@ -304,7 +304,9 @@ def test_runs_a_live_head_stands_on_keep_content_and_row(project: Any) -> None:
 
     assert results_of(content_pinned)
     assert get_run(content_pinned).document_path is not None
+    assert get_run(content_pinned).content_pruned_at is None
     assert not results_of(content_plain)
+    assert get_run(content_plain).content_pruned_at is not None
     assert exists_run(row_pinned) and results_of(row_pinned)
     assert not exists_run(row_plain)
     assert not exists_run(stale)

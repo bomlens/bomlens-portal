@@ -291,7 +291,8 @@ def prune_run_content(
         return []
     # Unit 4-10: a run a verdict is being written on is held FOR KEY SHARE
     # and skipped; the pin is checked again in the UPDATE, whose snapshot
-    # follows the lock, before any result is removed.
+    # follows the lock, before any result is removed. ``content_pruned_at``
+    # tells a later verdict the run's content is gone (a success refuses it).
     locked = session.execute(
         select(run.id, run.document_path)
         .where(
@@ -308,7 +309,7 @@ def prune_run_content(
         session.execute(
             update(run)
             .where(run.id.in_([row.id for row in locked]), ~run_pinned_by_verdict(now))
-            .values(document_path=None, cleaned_document_sha256=None)
+            .values(document_path=None, cleaned_document_sha256=None, content_pruned_at=now)
             .returning(run.id),
             execution_options={"synchronize_session": False},
         ).scalars()

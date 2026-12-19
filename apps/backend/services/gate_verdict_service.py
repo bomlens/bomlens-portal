@@ -93,12 +93,19 @@ _SCP_URL = re.compile(r"^(?:[^@/\s]+@)?(?P<host>[^:/\s]+):(?P<path>[^/].*)$")
 
 
 class EvidenceMissing(Exception):
-    """A ``success`` verdict named a scan or run that no longer exists."""
+    """A ``success`` verdict named a scan or run that no longer exists, or a
+    run whose results retention removed."""
 
-    def __init__(self, missing_scan: bool, missing_run_ids: Sequence[uuid.UUID]) -> None:
+    def __init__(
+        self,
+        missing_scan: bool,
+        missing_run_ids: Sequence[uuid.UUID],
+        pruned_run_ids: Sequence[uuid.UUID] = (),
+    ) -> None:
         super().__init__("the evidence of a success verdict is gone")
         self.missing_scan = missing_scan
         self.missing_run_ids = tuple(missing_run_ids)
+        self.pruned_run_ids = tuple(pruned_run_ids)
 
 
 class EvidenceRequired(Exception):
@@ -239,13 +246,17 @@ def validate_status_name(status_name: str) -> str:
     return status_name
 
 
-async def _reserved_name(session: AsyncSession, project_id: uuid.UUID) -> str | None:
-    name: str | None = await session.scalar(
-        select(GateVerdictStatusName.status_name).where(
-            GateVerdictStatusName.project_id == project_id
+async def _reservation(
+    session: AsyncSession, project_id: uuid.UUID
+) -> GateVerdictStatusName | None:
+    """The project's live reservation (not released), if any."""
+    row: GateVerdictStatusName | None = await session.scalar(
+        select(GateVerdictStatusName).where(
+            GateVerdictStatusName.project_id == project_id,
+            GateVerdictStatusName.released_at.is_(None),
         )
     )
-    return name
+    return row
 
 
 async def _same_repository(session: AsyncSession, project: Project, key: str) -> list[Any]:
@@ -269,6 +280,7 @@ async def _name_free(session: AsyncSession, key: str, name: str) -> bool:
         select(GateVerdictStatusName.project_id).where(
             GateVerdictStatusName.repository_key == key,
             GateVerdictStatusName.status_name == name,
+            GateVerdictStatusName.released_at.is_(None),
         )
     )
     return holder is None
@@ -287,21 +299,26 @@ def reservation_key(git_url: str | None, project_id: uuid.UUID) -> str:
 
 
 async def _claim_status_name(session: AsyncSession, project: Project, wanted: str | None) -> str:
-    """Reserve a name for the project; the caller holds no head lock yet
-    (lock order). With ``wanted`` that name or :class:`StatusNameTaken`;
-    without, the first free candidate.
+    """Reserve a name for the project on its current repository; the caller
+    holds no head lock yet (lock order). With ``wanted`` that name or
+    :class:`StatusNameTaken`; without, the first free candidate.
+
+    A live reservation on the current repository is the answer and never
+    changes. One on another repository (the clone URL changed) is released,
+    kept as history, and the project reserves again here: its old name first
+    when that is free on this repository, else the usual candidates.
     """
     key = reservation_key(project.git_url, project.id)
-    # A reservation is never changed, so one already there is read without
-    # the lock; only claiming one serialises the repository.
-    reserved = await _reserved_name(session, project.id)
-    if reserved is None:
+    # A live reservation is never changed, so one already on this repository
+    # is read without the lock; only claiming one serialises the repository.
+    current = await _reservation(session, project.id)
+    if current is None or current.repository_key != key:
         await _advisory_lock(session, f"repository:{key}")
-        reserved = await _reserved_name(session, project.id)
-    if reserved is not None:
-        if wanted is not None and wanted != reserved:
-            raise StatusNameTaken(reserved)
-        return reserved
+        current = await _reservation(session, project.id)
+    if current is not None and current.repository_key == key:
+        if wanted is not None and wanted != current.status_name:
+            raise StatusNameTaken(current.status_name)
+        return current.status_name
     shared = repository_key(project.git_url)
     same_repo = await _same_repository(session, project, shared) if shared else []
     if wanted is not None:
@@ -313,12 +330,16 @@ async def _claim_status_name(session: AsyncSession, project: Project, wanted: st
             and (row.created_at, row.id) < (project.created_at, project.id)
             for row in same_repo
         )
-        candidates = []
+        candidates = [current.status_name] if current is not None else []
         if not earlier:
             candidates.append(plain)
         candidates.extend(status_name_of(project.slug, project.id, n) for n in SUFFIX_LENGTHS)
     for name in dict.fromkeys(candidates):
         if await _name_free(session, key, name):
+            if current is not None:
+                current.released_at = await session.scalar(select(func.now()))
+                # Out of the live unique index before the new row goes in.
+                await session.flush()
             session.add(
                 GateVerdictStatusName(project_id=project.id, repository_key=key, status_name=name)
             )
@@ -332,8 +353,10 @@ async def _claim_status_name(session: AsyncSession, project: Project, wanted: st
 async def status_name_for(session: AsyncSession, project: Project) -> str:
     """The status name the project posts under (D4-9), reserved for it.
 
-    A project with a reserved name keeps it, so a name the host requires
-    never changes under it (a slug change included). Otherwise it is
+    A project with a reserved name on its current repository keeps it, so a
+    name the host requires never changes under it (a slug change included);
+    after its clone URL moved to another repository it reserves again there,
+    its old name first when free. Otherwise it is
     ``bomlens-portal/<slug>``, unless a project of the same repository was
     created earlier with the same slug or holds that name: then the id
     suffix is added, 8 hex digits first and longer while that is taken too.
@@ -341,9 +364,11 @@ async def status_name_for(session: AsyncSession, project: Project) -> str:
     Takes the repository lock: call it before :func:`record_verdict` in a
     transaction, never after it (lock order).
     """
-    reserved = await _reserved_name(session, project.id)
-    if reserved is not None:
-        return reserved
+    current = await _reservation(session, project.id)
+    if current is not None and current.repository_key == reservation_key(
+        project.git_url, project.id
+    ):
+        return current.status_name
     bind_audit_team(project.group_id)
     async with _lock_timeout(session):
         return await _claim_status_name(session, project, None)
@@ -462,7 +487,7 @@ def _check_records(checks: Sequence[CheckResult | dict[str, Any]]) -> list[dict[
             _uuid(run_id, "checks[].run_ids")
         records.append(record)
     try:
-        size = len(json.dumps(records, separators=(",", ":"), ensure_ascii=False).encode())
+        size = checks_size(records)
     except (TypeError, ValueError) as exc:
         raise ValueError("checks must be JSON") from exc
     if size > MAX_CHECKS_BYTES:
@@ -470,18 +495,29 @@ def _check_records(checks: Sequence[CheckResult | dict[str, Any]]) -> list[dict[
     return records
 
 
-def _evidence_in(records: Sequence[dict[str, Any]]) -> tuple[uuid.UUID | None, list[uuid.UUID]]:
-    """The scan (first named) and the runs the per-gate JSON names."""
-    scan_id: uuid.UUID | None = None
+def checks_size(records: Sequence[dict[str, Any]]) -> int:
+    """Bytes of the per-gate JSON as the ``ck_gate_verdicts_checks_size``
+    CHECK measures it (``octet_length(checks::text)``): Postgres writes
+    ``jsonb`` with ``", "`` and ``": "`` between items, and so does
+    ``json.dumps`` by default. Key order differs, the length does not."""
+    return len(json.dumps(list(records), ensure_ascii=False).encode())
+
+
+def _evidence_in(records: Sequence[dict[str, Any]]) -> tuple[list[uuid.UUID], list[uuid.UUID]]:
+    """Every scan and every run the per-gate JSON names, each once, in
+    order."""
+    scan_ids: list[uuid.UUID] = []
     run_ids: list[uuid.UUID] = []
     for record in records:
-        if scan_id is None and record.get("scan_id") is not None:
-            scan_id = _uuid(record["scan_id"], "checks[].scan_id")
+        if record.get("scan_id") is not None:
+            value = _uuid(record["scan_id"], "checks[].scan_id")
+            if value not in scan_ids:
+                scan_ids.append(value)
         for run_id in record.get("run_ids", []):
             value = _uuid(run_id, "checks[].run_ids")
             if value not in run_ids:
                 run_ids.append(value)
-    return scan_id, run_ids
+    return scan_ids, run_ids
 
 
 def _all_not_applicable(records: Sequence[dict[str, Any]]) -> bool:
@@ -498,12 +534,14 @@ async def _lock_evidence(
     project_id: uuid.UUID,
     scan_id: uuid.UUID | None,
     run_ids: Sequence[uuid.UUID],
-) -> tuple[uuid.UUID | None, list[uuid.UUID], bool, list[uuid.UUID]]:
+) -> tuple[uuid.UUID | None, list[uuid.UUID], bool, list[uuid.UUID], list[uuid.UUID]]:
     """``FOR KEY SHARE`` the evidence, scan first, runs in id order, and
-    return what exists: ``(scan or None, runs, scan gone, runs gone)``.
+    return what exists: ``(scan or None, runs, scan gone, runs gone, runs
+    whose content retention removed)``.
 
     A sweep holding a row ``FOR UPDATE`` makes this wait until it commits;
-    the row is then gone. Evidence of another project is refused.
+    the row is then gone, or (the content step) read again with its
+    ``content_pruned_at`` set. Evidence of another project is refused.
     """
     found_scan: uuid.UUID | None = None
     scan_gone = False
@@ -522,19 +560,27 @@ async def _lock_evidence(
         else:
             found_scan = row.id
     found_runs: dict[uuid.UUID, uuid.UUID] = {}
+    pruned: set[uuid.UUID] = set()
     if run_ids:
-        rows = await session.execute(
-            select(SecurityCheckRun.id, SecurityCheckRun.project_id)
-            .where(SecurityCheckRun.id.in_(list(run_ids)))
-            .order_by(SecurityCheckRun.id)
-            .with_for_update(key_share=True)
-        )
+        rows = (
+            await session.execute(
+                select(
+                    SecurityCheckRun.id,
+                    SecurityCheckRun.project_id,
+                    SecurityCheckRun.content_pruned_at,
+                )
+                .where(SecurityCheckRun.id.in_(list(run_ids)))
+                .order_by(SecurityCheckRun.id)
+                .with_for_update(key_share=True)
+            )
+        ).all()
         found_runs = {row.id: row.project_id for row in rows}
         if any(owner != project_id for owner in found_runs.values()):
             raise EvidenceForeign()
+        pruned = {row.id for row in rows if row.content_pruned_at is not None}
     kept = [r for r in run_ids if r in found_runs]
     gone = [r for r in run_ids if r not in found_runs]
-    return found_scan, kept, scan_gone, gone
+    return found_scan, kept, scan_gone, gone, [r for r in kept if r in pruned]
 
 
 async def record_verdict(
@@ -557,14 +603,16 @@ async def record_verdict(
 ) -> GateVerdict:
     """Insert a verdict as the new head and demote the previous one.
 
-    ``checks`` is the 4-09 results (or their stored JSON). When the caller
-    names no evidence it is taken from them. Raises ``ValueError`` for
-    malformed or oversized input, :class:`ProjectMissing`,
+    ``checks`` is the 4-09 results (or their stored JSON). The evidence is
+    every scan and run they name, with any ids the caller passes added; a
+    verdict stands on one scan at most. Raises ``ValueError`` for malformed
+    or oversized input or two scans, :class:`ProjectMissing`,
     :class:`StatusNameTaken` when the project posts under another name or
     the name is another project's, :class:`EvidenceForeign`, and for a
-    ``success`` :class:`EvidenceMissing` (its scan or runs are gone) or
-    :class:`EvidenceRequired` (no evidence while a gate applies). Nothing is
-    written when it raises. The caller commits.
+    ``success`` :class:`EvidenceMissing` (a scan or run is gone, or a run's
+    results were removed by retention) or :class:`EvidenceRequired` (no
+    evidence while a gate applies). Nothing is written when it raises, the
+    status name reservation included (one savepoint). The caller commits.
     """
     sha = normalize_commit_sha(commit_sha)
     assert sha is not None
@@ -578,13 +626,19 @@ async def record_verdict(
     if delivery_connection_id is not None and delivery_app_credential_id is not None:
         raise ValueError("a verdict is delivered through a connection or a credential, not both")
     records = _check_records(checks)
-    scan_id = _uuid(evidence_scan_id, "evidence_scan_id") if evidence_scan_id is not None else None
-    run_ids = _uuid_list(evidence_run_ids, "evidence_run_ids", MAX_EVIDENCE_RUN_IDS)
+    named_scan = (
+        [_uuid(evidence_scan_id, "evidence_scan_id")] if evidence_scan_id is not None else []
+    )
+    named_runs = _uuid_list(evidence_run_ids, "evidence_run_ids", MAX_EVIDENCE_RUN_IDS)
     exceptions = _uuid_list(exception_ids, "exception_ids", MAX_EXCEPTION_IDS)
-    if scan_id is None and not run_ids:
-        scan_id, run_ids = _evidence_in(records)
-        if len(run_ids) > MAX_EVIDENCE_RUN_IDS:
-            raise ValueError(f"evidence_run_ids holds at most {MAX_EVIDENCE_RUN_IDS} ids")
+    check_scans, check_runs = _evidence_in(records)
+    scans = list(dict.fromkeys([*named_scan, *check_scans]))
+    if len(scans) > 1:
+        raise ValueError("a verdict stands on one scan; its checks and evidence name several")
+    scan_id = scans[0] if scans else None
+    run_ids = list(dict.fromkeys([*named_runs, *check_runs]))
+    if len(run_ids) > MAX_EVIDENCE_RUN_IDS:
+        raise ValueError(f"evidence_run_ids holds at most {MAX_EVIDENCE_RUN_IDS} ids")
     if (
         target_state == SUCCESS
         and scan_id is None
@@ -597,14 +651,57 @@ async def record_verdict(
     if project is None:
         raise ProjectMissing()
     bind_audit_team(project.group_id)
+    # One savepoint around everything written: a refusal (or a lock error)
+    # rolls the reservation and the demotion back with it, so a caller that
+    # catches the exception and commits keeps nothing of a refused verdict.
+    # The lock_timeout set inside goes with the savepoint on an error.
+    async with session.begin_nested():
+        return await _write_verdict(
+            session,
+            project=project,
+            sha=sha,
+            status_name=status_name,
+            records=records,
+            overall=overall,
+            target_state=target_state,
+            scan_id=scan_id,
+            run_ids=run_ids,
+            sha_source=sha_source,
+            exceptions=exceptions,
+            created_by_user_id=created_by_user_id,
+            created_by_api_key_id=created_by_api_key_id,
+            delivery_connection_id=delivery_connection_id,
+            delivery_app_credential_id=delivery_app_credential_id,
+        )
+
+
+async def _write_verdict(
+    session: AsyncSession,
+    *,
+    project: Project,
+    sha: str,
+    status_name: str,
+    records: list[dict[str, Any]],
+    overall: str,
+    target_state: str,
+    scan_id: uuid.UUID | None,
+    run_ids: list[uuid.UUID],
+    sha_source: str | None,
+    exceptions: list[uuid.UUID],
+    created_by_user_id: uuid.UUID | None,
+    created_by_api_key_id: uuid.UUID | None,
+    delivery_connection_id: uuid.UUID | None,
+    delivery_app_credential_id: uuid.UUID | None,
+) -> GateVerdict:
+    project_id = project.id
     async with _lock_timeout(session):
         await _claim_status_name(session, project, status_name)
         previous = await _lock_head_row(session, project_id, sha, status_name)
-        scan_id, kept_runs, scan_gone, gone_runs = await _lock_evidence(
+        scan_id, kept_runs, scan_gone, gone_runs, pruned_runs = await _lock_evidence(
             session, project_id, scan_id, run_ids
         )
-    if target_state == SUCCESS and (scan_gone or gone_runs):
-        raise EvidenceMissing(scan_gone, gone_runs)
+    if target_state == SUCCESS and (scan_gone or gone_runs or pruned_runs):
+        raise EvidenceMissing(scan_gone, gone_runs, pruned_runs)
     if previous is not None:
         previous.is_head = False
         # The demotion reaches the partial unique index before the insert.
@@ -712,6 +809,7 @@ __all__ = [
     "StatusNameTaken",
     "StatusNameUnavailable",
     "check_record",
+    "checks_size",
     "evidence_of",
     "head_verdict",
     "lock_head",

@@ -26,6 +26,7 @@ import asyncio
 import hashlib
 import uuid
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -1193,3 +1194,341 @@ async def test_deleting_a_group_counts_its_projects_verdicts_in_the_audit_log(
         "group_id": str(team.id),
         "count": 3,
     }
+
+
+# ---------------------------------------------------------------------------
+# Second review of PR #864
+# ---------------------------------------------------------------------------
+
+
+async def test_the_evidence_is_every_id_in_the_checks_and_the_named_ones(
+    db_factory: async_sessionmaker[Any], project: Project
+) -> None:
+    async with db_factory() as session:
+        scan = await make_scan(session, project=project, status="succeeded")
+    named, in_checks = (seed_upload(project.id, b"{}", write_file=False) for _ in range(2))
+    checks = [
+        {"check_type": "sca", "state": "pass", "scan_id": str(scan.id), "run_ids": []},
+        {"check_type": "sast", "state": "pass", "run_ids": [str(in_checks)]},
+        {"check_type": "secret", "state": "pass", "scan_id": str(scan.id), "run_ids": []},
+    ]
+    verdict = await write(
+        db_factory,
+        project.id,
+        target_state="success",
+        overall="pass",
+        checks=checks,
+        evidence_run_ids=[named],
+    )
+    assert verdict.evidence_scan_id == scan.id
+    assert verdict.evidence_run_ids == [named, in_checks]
+
+
+async def test_a_named_run_does_not_hide_a_gone_scan_in_the_checks(
+    db_factory: async_sessionmaker[Any], project: Project
+) -> None:
+    named = seed_upload(project.id, b"{}", write_file=False)
+    gone_scan, gone_run = uuid.uuid4(), uuid.uuid4()
+    checks = [
+        {"check_type": "sca", "state": "pass", "scan_id": str(gone_scan), "run_ids": []},
+        {"check_type": "sast", "state": "pass", "run_ids": [str(gone_run)]},
+    ]
+    with pytest.raises(EvidenceMissing) as caught:
+        await write(
+            db_factory,
+            project.id,
+            target_state="success",
+            overall="pass",
+            checks=checks,
+            evidence_run_ids=[named],
+        )
+    assert caught.value.missing_scan
+    assert caught.value.missing_run_ids == (gone_run,)
+    assert await rows(db_factory, project.id) == []
+
+
+async def test_a_named_run_does_not_hide_a_foreign_run_in_the_checks(
+    db_factory: async_sessionmaker[Any], project: Project
+) -> None:
+    named = seed_upload(project.id, b"{}", write_file=False)
+    other = await _other_project(db_factory)
+    foreign = seed_upload(other.id, b"{}", write_file=False)
+    checks = [{"check_type": "sast", "state": "pass", "run_ids": [str(foreign)]}]
+    for target_state in ("success", "failure"):
+        with pytest.raises(EvidenceForeign):
+            await write(
+                db_factory,
+                project.id,
+                target_state=target_state,
+                checks=checks,
+                evidence_run_ids=[named],
+            )
+    assert await rows(db_factory, project.id) == []
+
+
+async def test_a_verdict_stands_on_one_scan(
+    db_factory: async_sessionmaker[Any], project: Project
+) -> None:
+    async with db_factory() as session:
+        first = await make_scan(session, project=project, status="succeeded")
+        second = await make_scan(session, project=project, status="succeeded")
+    two = [
+        {"check_type": "sca", "state": "pass", "scan_id": str(first.id)},
+        {"check_type": "license", "state": "pass", "scan_id": str(second.id)},
+    ]
+    with pytest.raises(ValueError, match="one scan"):
+        await write(db_factory, project.id, checks=two)
+    one = [{"check_type": "sca", "state": "pass", "scan_id": str(first.id)}]
+    with pytest.raises(ValueError, match="one scan"):
+        await write(db_factory, project.id, checks=one, evidence_scan_id=second.id)
+    verdict = await write(db_factory, project.id, checks=one, evidence_scan_id=first.id)
+    assert verdict.evidence_scan_id == first.id
+
+
+@pytest.mark.parametrize("target_state", ["success", "failure"])
+async def test_a_run_whose_content_was_pruned_is_not_success_evidence(
+    db_factory: async_sessionmaker[Any], project: Project, target_state: str
+) -> None:
+    from models import SecurityCheckRun
+
+    run = seed_upload(project.id, b"{}", write_file=False)
+    async with db_factory() as session:
+        await session.execute(
+            sa.update(SecurityCheckRun)
+            .where(SecurityCheckRun.id == run)
+            .values(content_pruned_at=func.now())
+        )
+        await session.commit()
+    checks = [{"check_type": "sast", "state": "pass", "run_ids": [str(run)]}]
+    if target_state == "success":
+        with pytest.raises(EvidenceMissing) as caught:
+            await write(
+                db_factory, project.id, target_state="success", overall="pass", checks=checks
+            )
+        assert caught.value.pruned_run_ids == (run,)
+        assert caught.value.missing_run_ids == ()
+        assert await rows(db_factory, project.id) == []
+    else:
+        verdict = await write(db_factory, project.id, checks=checks)
+        # The row is still there, so a failure keeps naming it.
+        assert verdict.evidence_run_ids == [run]
+
+
+async def test_a_moved_repository_reserves_again_and_keeps_the_old_row(
+    db_factory: async_sessionmaker[Any],
+) -> None:
+    old_url = f"https://github.com/acme/{uuid.uuid4().hex}"
+    new_url = f"https://github.com/acme/{uuid.uuid4().hex}"
+    moving = await _project_in_new_team(db_factory, slug="api", git_url=old_url)
+    resident = await _project_in_new_team(db_factory, slug="api", git_url=new_url)
+    async with db_factory() as session:
+        assert await status_name_for(session, moving) == "bomlens-portal/api"
+        assert await status_name_for(session, resident) == "bomlens-portal/api"
+        await session.commit()
+
+    async with db_factory() as session:
+        row = await session.get(Project, moving.id)
+        assert row is not None
+        row.git_url = new_url
+        await session.commit()
+        await session.refresh(row)
+        # "api" is the resident's on the new repository: the mover takes a
+        # suffix there, and keeps it.
+        moved_name = f"bomlens-portal/api-{moving.id.hex[:8]}"
+        assert await status_name_for(session, row) == moved_name
+        await session.commit()
+        assert await status_name_for(session, row) == moved_name
+        with pytest.raises(StatusNameTaken):
+            await record_verdict(
+                session,
+                project_id=row.id,
+                commit_sha=SHA,
+                status_name="bomlens-portal/api",
+                checks=CHECKS,
+                overall="fail",
+                target_state="failure",
+            )
+        await session.rollback()
+
+    async with db_factory() as session:
+        reservations = (
+            await session.execute(
+                select(
+                    GateVerdictStatusName.repository_key,
+                    GateVerdictStatusName.status_name,
+                    GateVerdictStatusName.released_at,
+                )
+                .where(GateVerdictStatusName.project_id == moving.id)
+                .order_by(GateVerdictStatusName.created_at)
+            )
+        ).all()
+    assert [(r.repository_key, r.status_name) for r in reservations] == [
+        (service.reservation_key(old_url, moving.id), "bomlens-portal/api"),
+        (service.reservation_key(new_url, moving.id), moved_name),
+    ]
+    assert reservations[0].released_at is not None
+    assert reservations[1].released_at is None
+    # The old repository's "api" is free again for another of its projects.
+    newcomer = await _project_in_new_team(db_factory, slug="api", git_url=old_url)
+    async with db_factory() as session:
+        assert await status_name_for(session, newcomer) == "bomlens-portal/api"
+
+
+async def test_a_moved_repository_keeps_the_name_when_it_is_free_there(
+    db_factory: async_sessionmaker[Any], project: Project
+) -> None:
+    async with db_factory() as session:
+        name = await status_name_for(session, project)
+        await session.commit()
+    await write(db_factory, project.id, status_name=name)
+    async with db_factory() as session:
+        row = await session.get(Project, project.id)
+        assert row is not None
+        row.git_url = f"git@gitlab.example.com:grp/{uuid.uuid4().hex}.git"
+        await session.commit()
+        await session.refresh(row)
+    # The writer re-reserves on the new repository by itself.
+    verdict = await write(db_factory, project.id, status_name=name, commit_sha=SHA256)
+    assert verdict.status_name == name
+    async with db_factory() as session:
+        live = await session.scalar(
+            select(GateVerdictStatusName.repository_key).where(
+                GateVerdictStatusName.project_id == project.id,
+                GateVerdictStatusName.released_at.is_(None),
+            )
+        )
+    assert live == service.reservation_key(row.git_url, project.id)
+
+
+async def test_the_live_reservation_indexes(db_factory: async_sessionmaker[Any]) -> None:
+    url = f"https://github.com/acme/{uuid.uuid4().hex}"
+    a = await _project_in_new_team(db_factory, slug="api", git_url=url)
+    key = service.reservation_key(url, a.id)
+    async with db_factory() as session:
+        session.add(
+            GateVerdictStatusName(
+                project_id=a.id,
+                repository_key=key,
+                status_name=NAME,
+                released_at=datetime.now(tz=UTC),
+            )
+        )
+        session.add(GateVerdictStatusName(project_id=a.id, repository_key=key, status_name=NAME))
+        # A released row does not count: one live row per project and name.
+        await session.commit()
+
+
+@pytest.mark.parametrize("refusal", ["missing", "foreign", "taken_head_lock"])
+async def test_a_refused_verdict_leaves_no_reservation_or_demotion(
+    db_factory: async_sessionmaker[Any],
+    project: Project,
+    refusal: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if refusal == "taken_head_lock":
+        # A head written first, so the refused write would demote it.
+        name = f"bomlens-portal/{project.slug}"
+        async with db_factory() as session:
+            await session.execute(
+                sa.insert(GateVerdict).values(
+                    project_id=project.id,
+                    commit_sha=SHA,
+                    status_name=name,
+                    checks=[],
+                    overall="fail",
+                    target_state="failure",
+                )
+            )
+            await session.commit()
+        monkeypatch.setattr(service, "HEAD_LOCK_TIMEOUT_SECONDS", 1)
+        async with db_factory() as holder, db_factory() as session:
+            await service.lock_head(holder, project.id, SHA, name)
+            await session.execute(text("SET LOCAL lock_timeout = '3s'"))
+            with pytest.raises(sa.exc.DBAPIError, match="lock timeout"):
+                await record_verdict(
+                    session,
+                    project_id=project.id,
+                    commit_sha=SHA,
+                    status_name=name,
+                    checks=CHECKS,
+                    overall="fail",
+                    target_state="failure",
+                )
+            # The savepoint took the error: the transaction goes on, with
+            # the caller's own lock_timeout.
+            assert await _lock_timeout_of(session) == "3s"
+            await session.commit()
+            await holder.rollback()
+        name_value = name
+    else:
+        name_value = f"bomlens-portal/{project.slug}"
+        if refusal == "missing":
+            values: dict[str, Any] = {"evidence_scan_id": uuid.uuid4()}
+            expected: type[Exception] = EvidenceMissing
+        else:
+            other = await _other_project(db_factory)
+            values = {"evidence_run_ids": [seed_upload(other.id, b"{}", write_file=False)]}
+            expected = EvidenceForeign
+        async with db_factory() as session:
+            with pytest.raises(expected):
+                await record_verdict(
+                    session,
+                    project_id=project.id,
+                    commit_sha=SHA,
+                    status_name=name_value,
+                    checks=CHECKS,
+                    overall="pass",
+                    target_state="success",
+                    **values,
+                )
+            # The caller catches the refusal and commits anyway.
+            await session.commit()
+    async with db_factory() as session:
+        reserved = await session.scalar(
+            select(func.count())
+            .select_from(GateVerdictStatusName)
+            .where(GateVerdictStatusName.project_id == project.id)
+        )
+        heads = (
+            (
+                await session.execute(
+                    select(GateVerdict.is_head).where(GateVerdict.project_id == project.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert reserved == 0
+    assert list(heads) == ([True] if refusal == "taken_head_lock" else [])
+    assert name_value
+
+
+async def test_the_size_bound_is_the_one_the_check_measures(
+    db_factory: async_sessionmaker[Any], project: Project
+) -> None:
+    def payload(size: int) -> list[dict[str, Any]]:
+        records: list[dict[str, Any]] = [
+            {"check_type": "sca", "state": "fail", "reason_codes": ["a", "b"], "note": ""}
+        ]
+        records[0]["note"] = "x" * (size - service.checks_size(records))
+        assert service.checks_size(records) == size
+        return records
+
+    verdict = await write(db_factory, project.id, checks=payload(MAX_CHECKS_BYTES))
+    async with db_factory() as session:
+        stored = await session.scalar(
+            text("SELECT octet_length(checks::text) FROM gate_verdicts WHERE id = :id"),
+            {"id": verdict.id},
+        )
+    assert stored == MAX_CHECKS_BYTES
+    with pytest.raises(ValueError, match="bytes"):
+        await write(db_factory, project.id, checks=payload(MAX_CHECKS_BYTES + 1))
+    # Non-ASCII text is counted in UTF-8 bytes on both sides.
+    wide = [{"check_type": "sca", "note": "판정" * 10}]
+    verdict = await write(db_factory, project.id, checks=wide, commit_sha=SHA256)
+    async with db_factory() as session:
+        stored = await session.scalar(
+            text("SELECT octet_length(checks::text) FROM gate_verdicts WHERE id = :id"),
+            {"id": verdict.id},
+        )
+    assert stored == service.checks_size(wide)
