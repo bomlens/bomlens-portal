@@ -148,15 +148,15 @@
     },
     "change_request_applied": {
       "title": "Change request applied",
-      "body": "Your {{target_kind}} change request was approved and applied."
+      "body": "Your {{target}} change request was approved and applied."
     },
     "change_request_rejected": {
       "title": "Change request rejected",
-      "body": "Your {{target_kind}} change request was rejected. The policy did not change."
+      "body": "Your {{target}} change request was rejected. {{unchanged}}"
     },
     "change_request_expired": {
       "title": "Change request expired",
-      "body": "Your {{target_kind}} change request was not decided in time and expired. The policy did not change."
+      "body": "Your {{target}} change request was not decided in time and expired. {{unchanged}}"
     }
   },
   "prefs": {
@@ -190,5 +190,35 @@
     "mark_all_failed": "Could not mark all as read.",
     "prefs_load_failed": "Could not load notification preferences.",
     "prefs_save_failed": "Could not save notification preferences."
+  },
+  "change_target": {
+    "check_policy": {
+      "name": "gate policy",
+      "unchanged": "The policy did not change."
+    },
+    "gate_policy": {
+      "name": "build gate",
+      "unchanged": "The policy did not change."
+    },
+    "not_applicable": {
+      "name": "not applicable",
+      "unchanged": "The declaration did not change."
+    },
+    "baseline_key": {
+      "name": "baseline key",
+      "unchanged": "The baseline key did not change."
+    },
+    "org_setting": {
+      "name": "organization setting",
+      "unchanged": "The setting did not change."
+    },
+    "service_attribute": {
+      "name": "service exposure or environment",
+      "unchanged": "The service did not change."
+    },
+    "service_link": {
+      "name": "service project link",
+      "unchanged": "The link did not change."
+    }
   }
 }

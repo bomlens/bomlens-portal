@@ -117,6 +117,8 @@ async def test_about_reports_the_findings_flag_at_request_time(
         ("services", "SERVICES_ENABLED"),
         ("finding_priority", "PRIORITY_STORAGE_ENABLED"),
         ("group_cascade", "GROUP_CASCADE_ENABLED"),
+        ("check_policies", "CHECK_POLICIES_WRITE_ENABLED"),
+        ("change_requests", "CHANGE_REQUESTS_ENABLED"),
         ("risk_v2", "RISK_V2_ENABLED"),
     ],
 )

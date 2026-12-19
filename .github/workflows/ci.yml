@@ -1728,6 +1728,9 @@ jobs:
       INTAKE_REQUESTS_ENABLED: "true"
       # services.spec.ts drives one scenario against the real services API.
       SERVICES_ENABLED: "true"
+      # policy_changes.spec.ts drives a loosening through two administrators.
+      CHECK_POLICIES_WRITE_ENABLED: "true"
+      CHANGE_REQUESTS_ENABLED: "true"
     steps:
       - uses: actions/checkout@v4
 

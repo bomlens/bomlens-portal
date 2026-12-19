@@ -12,6 +12,7 @@
 import type { AxiosRequestConfig } from "axios";
 
 import { api } from "@/lib/api";
+import { requestedWrite, type PolicyWriteOut } from "@/lib/policyWrite";
 import { ProblemError } from "@/lib/problem";
 
 /**
@@ -187,12 +188,15 @@ export async function upsertTeamGatePolicy(
   teamId: string,
   payload: GatePolicyUpsertIn,
   basis?: GatePolicyBasis,
-): Promise<TeamGatePolicyRead> {
+): Promise<TeamGatePolicyRead | { requested: PolicyWriteOut }> {
   const response = await api.put<GatePolicyOut>(
     `/v1/gate-policies/teams/${teamId}`,
     payload,
     { headers: preconditionHeaders(basis) },
   );
+  // Nothing was stored: a second person has to approve it first.
+  const requested = requestedWrite(response);
+  if (requested) return { requested };
   // The saved row's tag, so the editor's next save is based on this one and
   // not refused as a conflict with the caller's own previous save.
   const etag = (response.headers["etag"] as string | undefined) ?? "";
@@ -211,8 +215,11 @@ export async function upsertOrgGatePolicy(
 }
 
 /** Drop a team's row so it follows its organization again. */
-export async function deleteTeamGatePolicy(teamId: string): Promise<void> {
-  await api.delete(`/v1/gate-policies/teams/${teamId}`);
+export async function deleteTeamGatePolicy(
+  teamId: string,
+): Promise<{ requested: PolicyWriteOut | null }> {
+  const response = await api.delete(`/v1/gate-policies/teams/${teamId}`);
+  return { requested: requestedWrite(response) };
 }
 
 export interface EpssAvailabilityOut {
