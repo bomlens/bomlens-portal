@@ -10,8 +10,9 @@ sidebar_label: Commit-pinned scans
 :::note Switched by a setting
 Commit-pinned scans are off by default. `COMMIT_PINNED_SCANS_ENABLED=true`
 (`env.commitPinnedScans=true` for Helm) turns them on. While the setting is
-off, a scan request that names `commit_sha` is refused with 422, webhooks pin
-nothing, and the OpenAPI document (`/openapi.json`) leaves the field out.
+off, a scan request that names `commit_sha` (even as `null`) is refused with
+422 exactly as an unknown field is, webhooks pin nothing, and the OpenAPI
+document (`/openapi.json`) leaves the field out.
 :::
 
 A source scan normally fetches a ref (a branch, a tag, `refs/pull/N/merge`)
@@ -39,14 +40,30 @@ commit-pinned scan names the commit instead.
   `loc` is `["body", "commit_sha"]`).
 - Only a source scan of the project's git repository can be pinned. A
   container scan or an uploaded archive with `commit_sha` is refused with 422.
-- The ref still names the scan's retention group (which earlier scans the new
-  one supersedes). It is not what is checked out.
+- The ref still names the scan's retention group: a scan that succeeds
+  supersedes the earlier scans of the same ref. So the commit must be on that
+  ref (see below). Without a ref, the commit must be on the default branch.
 
-The worker fetches the commit by its id and checks it out. If the commit
-cannot be fetched (it never existed, or it was force-pushed away and the host
-has cleaned it up), or if the checked-out commit is not the requested one,
-the scan fails with an `error_message` that starts with `fetch aborted:`.
-It never falls back to the ref or the default branch.
+The worker fetches the ref and the commit and checks that the commit is on
+the ref: an ancestor of the ref's tip (`git merge-base --is-ancestor`). An
+older commit of the ref passes; the worker fetches more of the ref's history
+until it finds the commit. A commit that is only on another branch or only in
+a fork fails. A pull request's merge ref (`refs/pull/N/merge`,
+`refs/merge-requests/N/merge`) is checked as its head ref, because the merge
+ref is missing while the request has conflicts.
+
+The scan fails with an `error_message` that starts with `fetch aborted:`
+when:
+
+- the ref or the commit cannot be fetched (the commit never existed, or it
+  was force-pushed away and the host has cleaned it up);
+- the commit is not on the ref;
+- the ref is not a plain ref (refspec syntax such as `:` or `*`);
+- the checked-out commit is not the requested one.
+
+It never falls back to the ref or the default branch, and a failed scan
+supersedes nothing: the ref's earlier result stays the current one. A
+64-character commit is fetched into a SHA-256 repository.
 
 ## A scan already running {#conflict}
 
@@ -75,6 +92,30 @@ With the setting on, a webhook scan pins the commit its delivery names:
 A value that is not a full commit id (a deleted branch's all-zero `after`,
 for example) pins nothing, and the scan runs as an unpinned scan.
 
+A pinned pull request or merge request scan covers the head commit of the
+request, not the result of merging it into the target branch. The commit
+status attaches to the head commit, so that is the commit the scan
+describes.
+
+A delivery keeps the pin it was accepted with. When the capacity retry or a
+follow-up scan (below) replays it later, it pins the same commit even if the
+setting was turned off in between. A delivery accepted while the setting was
+off is never pinned later.
+
+### A newer commit while the ref is busy {#followup}
+
+A push of commit B while a scan of commit A runs on the same ref is still
+answered `skipped_active_scan`. With the setting on, the delivery also leaves
+one follow-up for the ref, and B is scanned once the ref is free:
+
+- At most one follow-up waits per ref. A later delivery replaces its commit,
+  so the newest commit wins.
+- None is left when the running scan already pins the same commit.
+- The follow-up retries with the same backoff as the capacity retry (about
+  one to three hours). It is dropped when a scan of the ref was started after
+  it was left (that scan covers newer code), or when its attempts run out.
+- The follow-up scan's metadata is the delivery's, plus `followup: true`.
+
 ## Which commit was scanned {#recorded}
 
 Every source scan of a git repository records the commit it checked out
@@ -90,4 +131,20 @@ A pinned scan cannot record a commit other than the one it asked for; the
 database refuses it. A build gate that publishes a result for a commit uses
 `scanned_sha`, never a commit a caller reported.
 
-These columns are not in the scan API responses yet.
+These columns are not in the scan API responses yet; they are added when a
+reader needs them.
+
+## For administrators: what changes with the setting off {#setting-off}
+
+With `COMMIT_PINNED_SCANS_ENABLED` off, scan requests, webhooks and their
+answers behave as before, with two accepted differences in what a source scan
+of a git repository stores:
+
+- `scanned_sha` and `sha_source` are written on the scan row (bookkeeping;
+  no request or answer changes).
+- `metadata.ref_fallback` is now stored when the named ref was gone and the
+  default branch was scanned. The webhook and CI guides always described this
+  record, but it was never saved; this is a bug fix.
+
+The `scan_followups` table (migration 0127) stays empty while the setting is
+off.
