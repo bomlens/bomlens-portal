@@ -129,6 +129,22 @@ const FINDINGS_PATH = /^\/v1\/projects\/[^/]+\/findings(\/[^/]+)?$/;
 const VULNERABILITIES_PATH = /^\/v1\/projects\/[^/]+\/vulnerabilities$/;
 
 /**
+ * A findings list sorted or filtered by priority. The capture runs with the
+ * switch off, so no such answer is ever stored: asking for the file would
+ * only put a 404 in the browser console before the list engine answers.
+ */
+export function asksPriority(pathAndQuery: string): boolean {
+  const [path, query = ""] = pathAndQuery.split("?");
+  if (!FINDINGS_PATH.test(path)) return false;
+  const params = new URLSearchParams(query);
+  return (
+    params.get("sort") === "priority" ||
+    params.has("priority_tier") ||
+    params.has("priority_reason")
+  );
+}
+
+/**
  * The stored body for `path` with the demo's priority values: the feature
  * switch on `/v1/about`, and the fields on findings and vulnerability rows.
  */

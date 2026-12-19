@@ -52,7 +52,7 @@ import {
   fullListRequest,
   listFor,
 } from "@/lib/demoStatic/lists/index";
-import { decorateWithPriority } from "@/lib/demoStatic/lists/priority";
+import { asksPriority, decorateWithPriority } from "@/lib/demoStatic/lists/priority";
 import { shiftDates, shiftSince } from "@/lib/demoStatic/timeShift";
 import {
   answerDemoServices,
@@ -536,7 +536,8 @@ export function createStaticDemoAdapter(
     }
     const key = canonicalRequestKey(method, pathAndQuery);
     const stored =
-      (await lookup(role, key)) ?? (await fromList(role, pathAndQuery));
+      (asksPriority(pathAndQuery) ? null : await lookup(role, key)) ??
+      (await fromList(role, pathAndQuery));
     if (stored) {
       const decorated =
         stored.status === 200 && stored.body !== undefined
