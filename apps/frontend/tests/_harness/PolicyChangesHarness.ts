@@ -124,11 +124,20 @@ export class PolicyChangesHarness {
     await this.page.getByTestId("change-request-approve").click();
   }
 
-  async expectRefusal(reason: string): Promise<void> {
-    await expect(this.page.getByTestId("change-request-refusal")).toHaveAttribute(
-      "data-error",
-      reason,
+  async expectNoDecision(): Promise<void> {
+    await expect(this.page.getByTestId("change-request-cancel")).toBeVisible();
+    await expect(this.page.getByTestId("change-request-approve")).toHaveCount(0);
+    await expect(this.page.getByTestId("change-request-reject")).toHaveCount(0);
+  }
+
+  /** Approve through the API, expecting a refusal; its `reason`. */
+  async apiApproveRefusal(token: string, id: string): Promise<string> {
+    const res = await this.page.request.post(
+      `${this.apiBase}/v1/change-requests/${id}/decision`,
+      { headers: { Authorization: `Bearer ${token}` }, data: { approve: true } },
     );
+    if (res.ok()) throw new Error("the requester approved their own request");
+    return String(((await res.json()) as { reason?: string }).reason);
   }
 
   async expectState(state: string): Promise<void> {

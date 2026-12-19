@@ -15,6 +15,7 @@ import { PrimerDialog } from "@/components/primer/PrimerDialog";
 import { Skeleton } from "@/components/primer/Skeleton";
 import { Textarea } from "@/components/primer/Textarea";
 import { useToast } from "@/components/primer/toast";
+import { useGroupRole } from "@/features/groups/useGroupRole";
 import { usePermissions } from "@/hooks/usePermissions";
 import type { ChangeRequest } from "@/lib/changeRequestsApi";
 import { problemMessage } from "@/lib/problemMessage";
@@ -75,7 +76,8 @@ export function ChangeRequestDrawer({
 function Detail({ request }: { request: ChangeRequest }) {
   const { t, i18n } = useTranslation("approvals");
   const { toast } = useToast();
-  const { isSuperAdmin, isTeamAdminOrAbove } = usePermissions();
+  const { isSuperAdmin } = usePermissions();
+  const groupRole = useGroupRole(isSuperAdmin ? null : request.group_id);
   const me = useAuthStore((s) => s.user?.id ?? null);
   const revision = useBaseRevisionState(request);
   const decide = useDecideChangeRequest(request.id);
@@ -85,8 +87,9 @@ function Detail({ request }: { request: ChangeRequest }) {
 
   const pending = request.state === "pending";
   const mine = me !== null && request.requested_by_user_id === me;
-  const mayDecide =
-    pending && (request.group_id === null ? isSuperAdmin : isTeamAdminOrAbove);
+  // Nobody decides their own request; otherwise an administrator of the
+  // request's group (none for an organization-wide one) or a super admin.
+  const mayDecide = pending && !mine && (isSuperAdmin || groupRole === "group_admin");
   const rows = changeRows(request, t);
   const loosenedProjects = Number(request.payload.loosened_project_count ?? 0);
   const failure = decide.isError

@@ -5,9 +5,9 @@
  * server's reason on screen when a decision is refused.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ToastProvider } from "@/components/primer/toast";
@@ -127,6 +127,15 @@ describe("changeRows", () => {
 let features: Record<string, boolean>;
 let pending: ChangeRequest[];
 let revision: number;
+/** The group's members as the server lists them: direct and by cascade. */
+let members: { direct: unknown[]; inherited: unknown[] };
+
+const member = (id: string, role: string, name = id) => ({
+  user_id: id,
+  full_name: name,
+  email: `${id}@example.com`,
+  role,
+});
 
 beforeEach(() => {
   features = { change_requests: true, check_policies: true };
@@ -138,6 +147,10 @@ beforeEach(() => {
     }),
   ];
   revision = 3;
+  members = {
+    direct: [member("u1", "group_admin", "Kim Admin"), member("u2", "group_admin")],
+    inherited: [],
+  };
   vi.restoreAllMocks();
   vi.spyOn(api, "get").mockImplementation((async (url: string) => {
     if (url === "/v1/about") return { data: { features, documents: [] } };
@@ -149,14 +162,7 @@ beforeEach(() => {
       return { data: { policy_revision: revision, settings: {}, rows: [], floors: [] } };
     }
     if (url === "/v1/groups/g1") return { data: { name: "Platform" } };
-    if (url === "/v1/groups/g1/members") {
-      return {
-        data: {
-          direct: [{ user_id: "u1", full_name: "Kim Admin", email: "k@example.com" }],
-          inherited: [],
-        },
-      };
-    }
+    if (url === "/v1/groups/g1/members") return { data: members };
     if (url === "/v1/transition-approvals") return { data: { items: [], total: 0 } };
     return { data: { items: [], total: 0 } };
   }) as never);
@@ -171,6 +177,10 @@ function signIn(id: string, role = "group_admin") {
   } as unknown as AuthUser);
 }
 
+function Location() {
+  return <span data-testid="location">{useLocation().search}</span>;
+}
+
 function renderAt(path: string) {
   render(
     <QueryClientProvider
@@ -179,11 +189,18 @@ function renderAt(path: string) {
       <ToastProvider>
         <MemoryRouter initialEntries={[path]}>
           <ApprovalsPage />
+          <Location />
         </MemoryRouter>
       </ToastProvider>
     </QueryClientProvider>,
   );
 }
+
+describe("changeRows of a kind this build does not know", () => {
+  it("has no rows", () => {
+    expect(changeRows(request("new_kind" as ChangeRequestKind, { values: {} }), t)).toEqual([]);
+  });
+});
 
 describe("Change requests on /approvals", () => {
   it("is not there while CHANGE_REQUESTS_ENABLED is off", async () => {
@@ -212,23 +229,61 @@ describe("Change requests on /approvals", () => {
     expect(await screen.findByTestId("change-request-outdated")).toBeInTheDocument();
   });
 
-  it("shows the server's reason when the requester approves their own request", async () => {
-    vi.spyOn(api, "post").mockRejectedValue(
-      new ProblemError("no", {
-        status: 403,
-        title: "no",
-        detail: "no",
-        problem: { type: "about:blank", title: "no", status: 403, detail: "no", reason: "self_decision" },
-      }),
-    );
+  it("offers the requester the withdrawal only", async () => {
     signIn("u1");
     renderAt("/approvals?tab=changes&change=cr1");
-    const detail = await screen.findByTestId("change-request-detail");
-    expect(within(detail).getByTestId("change-request-cancel")).toBeInTheDocument();
-    await userEvent.click(within(detail).getByTestId("change-request-approve"));
+    expect(await screen.findByTestId("change-request-cancel")).toBeInTheDocument();
+    expect(screen.queryByTestId("change-request-approve")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("change-request-reject")).not.toBeInTheDocument();
+  });
+
+  it("offers the decision to an administrator by cascade from an ancestor", async () => {
+    members = { direct: [], inherited: [member("u3", "group_admin")] };
+    signIn("u3", "developer");
+    renderAt("/approvals?tab=changes&change=cr1");
+    expect(await screen.findByTestId("change-request-approve")).toBeInTheDocument();
+  });
+
+  it("offers none where a direct role overrides the ancestor's", async () => {
+    members = {
+      direct: [member("u3", "developer")],
+      inherited: [member("u3", "group_admin")],
+    };
+    signIn("u3", "group_admin");
+    renderAt("/approvals?tab=changes&change=cr1");
+    await screen.findByTestId("change-request-detail");
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith("/v1/groups/g1/members"));
+    expect(screen.queryByTestId("change-request-approve")).not.toBeInTheDocument();
+  });
+
+  it("shows the server's reason when a decision is refused", async () => {
+    vi.spyOn(api, "post").mockRejectedValue(
+      new ProblemError("no", {
+        status: 409,
+        title: "no",
+        detail: "no",
+        problem: { type: "about:blank", title: "no", status: 409, detail: "no", reason: "revision_conflict" },
+      }),
+    );
+    signIn("u2");
+    renderAt("/approvals?tab=changes&change=cr1");
+    await userEvent.click(await screen.findByTestId("change-request-approve"));
     const refusal = await screen.findByTestId("change-request-refusal");
-    expect(refusal).toHaveAttribute("data-error", "self_decision");
-    expect(refusal).toHaveTextContent("Another administrator has to decide it");
+    expect(refusal).toHaveAttribute("data-error", "revision_conflict");
+    expect(refusal).toHaveTextContent("The policy changed after this was asked");
+  });
+
+  it("keeps the queue's parameters when the tab changes", async () => {
+    signIn("u2");
+    renderAt("/approvals?status=approved&tab=changes");
+    await userEvent.click(await screen.findByTestId("approvals-tab-queue"));
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent("?status=approved"),
+    );
+    await userEvent.click(screen.getByTestId("approvals-tab-changes"));
+    expect(screen.getByTestId("location")).toHaveTextContent(
+      "?status=approved&tab=changes",
+    );
   });
 
   it("sends the decision with its note", async () => {
@@ -247,7 +302,8 @@ describe("Change requests on /approvals", () => {
     );
   });
 
-  it("offers no decision to a developer, nor on an organization-wide request to a group admin", async () => {
+  it("offers no decision to a developer", async () => {
+    members = { direct: [member("u2", "developer")], inherited: [] };
     signIn("u2", "developer");
     renderAt("/approvals?tab=changes&change=cr1");
     await screen.findByTestId("change-request-detail");

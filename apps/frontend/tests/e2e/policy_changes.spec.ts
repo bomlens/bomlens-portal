@@ -12,7 +12,7 @@ import { expect, test } from "@playwright/test";
 
 import { AuthHarness } from "../_harness/auth";
 import { PolicyChangesHarness } from "../_harness/PolicyChangesHarness";
-import { seedE2eUser, type SeedSummary } from "../_harness/seed";
+import { seedE2eUser } from "../_harness/seed";
 
 test.describe("@policy-changes a loosening two people agree on", () => {
   test.beforeEach(async ({ page }) => {
@@ -22,18 +22,14 @@ test.describe("@policy-changes a loosening two people agree on", () => {
   test("one administrator asks, another approves, then it applies", async ({
     page,
   }, testInfo) => {
-    let seed: SeedSummary;
-    try {
-      seed = seedE2eUser({
-        projectNames: [`p416-${Date.now().toString(36)}`],
-        superAdmin: true,
-        extraMembers: 1,
-        extraTeamAdmin: true,
-      });
-    } catch (err) {
-      testInfo.skip(true, `seed precondition failed: ${String(err)}`);
-      return;
-    }
+    // A seed that fails is a failure here: a skip would leave the two-person
+    // rule untested without anybody noticing.
+    const seed = seedE2eUser({
+      projectNames: [`p416-${Date.now().toString(36)}`],
+      superAdmin: true,
+      extraMembers: 1,
+      extraTeamAdmin: true,
+    });
     const approver = seed.extra_members?.[0];
     expect(approver, "the seed did not produce a second team admin").toBeTruthy();
 
@@ -57,8 +53,9 @@ test.describe("@policy-changes a loosening two people agree on", () => {
     const requestId = await policies.apiPendingRequestId(token, seed.team_id);
     await policies.openChangeRequest(requestId);
     await policies.expectDiff("enforcement_mode", "Warn", "Observe");
-    await policies.approve();
-    await policies.expectRefusal("self_decision");
+    // The requester is offered no decision, and the server refuses one.
+    await policies.expectNoDecision();
+    expect(await policies.apiApproveRefusal(token, requestId)).toBe("self_decision");
     await policies.expectState("pending");
 
     await auth.clearAuthState();
