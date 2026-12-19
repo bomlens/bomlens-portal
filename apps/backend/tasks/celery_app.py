@@ -188,6 +188,10 @@ _TASK_INCLUDES = [
     # happens. Not a beat entry - each delivery schedules its own chain of
     # attempts via apply_async(countdown=...).
     "tasks.webhook_capacity_retry",
+    # Stage 4 (4-06): the follow-up scan for a newer pinned commit that a
+    # delivery left while another scan held its ref. Dispatched by
+    # services.scan_followup_service, not a beat entry.
+    "tasks.scan_followup",
     # #383 - global sweep for user_anonymisation_requests rows whose
     # approval window closed without anyone touching that subject again (the
     # service's lazy expiry only fires from open_request/approve, both

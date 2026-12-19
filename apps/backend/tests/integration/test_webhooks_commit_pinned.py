@@ -251,3 +251,51 @@ async def test_switch_off_leaves_the_scan_as_before(
     assert {"trigger", "source", "provider", "event_type", "delivery_id", "ref"} <= set(
         scan.scan_metadata
     )
+
+
+# ---------------------------------------------------------------------------
+# A newer commit while the ref is busy (PR #851 review item 5)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("switch", "follows_up"), [("true", True), ("false", False)])
+async def test_a_push_while_another_commit_scans_leaves_one_follow_up(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, switch: str, follows_up: bool
+) -> None:
+    """Push A scans; pushes B and C arrive while it runs. The Git host is
+    answered ``skipped_active_scan`` as before. With the switch on one
+    follow-up is left for the ref, holding C (the newest); with it off
+    nothing is, exactly as before."""
+    from models import ScanFollowup
+
+    dispatched: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        "tasks.scan_followup.scan_followup_task.apply_async",
+        lambda *_a, **kw: dispatched.append(kw),
+    )
+    monkeypatch.setenv("COMMIT_PINNED_SCANS_ENABLED", switch)
+    url, secret = await _project(client, "github")
+    first = await _github(client, "push", _github_push(url, "a" * 40), secret)
+    scan = await _scan(client, first)
+    for commit in ("b" * 40, "c" * 40):
+        result = await _github(client, "push", _github_push(url, commit), secret)
+        assert result["status"] == "skipped_active_scan"
+        assert result.get("scan_id") is None
+
+    factory = await _factory(client)
+    async with factory() as session:
+        rows = (
+            await session.execute(
+                select(ScanFollowup.ref, ScanFollowup.commit_sha).where(
+                    ScanFollowup.project_id == scan.project_id
+                )
+            )
+        ).all()
+    if follows_up:
+        assert [(r.ref, r.commit_sha) for r in rows] == [("main", "c" * 40)]
+        assert [d["kwargs"] for d in dispatched] == [
+            {"project_id": str(scan.project_id), "ref": "main"}
+        ] * 2
+    else:
+        assert rows == []
+        assert dispatched == []

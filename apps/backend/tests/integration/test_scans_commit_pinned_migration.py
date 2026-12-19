@@ -245,3 +245,56 @@ def test_a_sha256_commit_is_accepted(upgraded: tuple[sa.Engine, list[tuple[objec
         conn.execute(
             sa.text("UPDATE scans SET requested_sha = NULL, scanned_sha = NULL WHERE ref = 'pr-12'")
         )
+
+
+# ---------------------------------------------------------------------------
+# 0127: scan_followups (PR #851 review item 5). Kept last: it moves the
+# module's database past 0126.
+# ---------------------------------------------------------------------------
+
+
+def test_0127_adds_an_empty_follow_up_table_that_matches_the_model(
+    upgraded: tuple[sa.Engine, list[tuple[object, ...]]],
+    at_0125: tuple[sa.Engine, Callable[[str], subprocess.CompletedProcess[str]]],
+) -> None:
+    engine, before = upgraded
+    _, upgrade = at_0125
+    result = upgrade("0127")
+    assert result.returncode == 0, result.stderr[-2000:]
+    with engine.begin() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM scan_followups")).scalar_one() == 0
+        after = [
+            tuple(r) for r in conn.execute(sa.text(f"SELECT {_COLUMNS} FROM scans ORDER BY id"))
+        ]
+        constraints = {
+            r.conname: r.definition
+            for r in conn.execute(
+                sa.text(
+                    "SELECT conname, pg_get_constraintdef(oid) AS definition FROM pg_constraint"
+                    " WHERE conrelid = 'scan_followups'::regclass"
+                )
+            )
+        }
+        project_id = conn.execute(sa.text("SELECT id FROM projects LIMIT 1")).scalar_one()
+        conn.execute(
+            sa.text(
+                "INSERT INTO scan_followups (project_id, ref, commit_sha, scan_metadata)"
+                " VALUES (:p, 'main', :s, '{}')"
+            ),
+            {"p": project_id, "s": SHA},
+        )
+        conn.execute(sa.text("DELETE FROM scans WHERE project_id = :p"), {"p": project_id})
+        conn.execute(sa.text("DELETE FROM projects WHERE id = :p"), {"p": project_id})
+        # ON DELETE CASCADE: a removed project leaves no follow-up behind.
+        assert conn.execute(sa.text("SELECT count(*) FROM scan_followups")).scalar_one() == 0
+    assert after == before
+    assert constraints["uq_scan_followups_project_ref"] == (
+        "UNIQUE NULLS NOT DISTINCT (project_id, ref)"
+    )
+    assert "ON DELETE CASCADE" in constraints["fk_scan_followups_project_id"]
+    model = Base.metadata.tables["scan_followups"]
+    model_names = {c.name for c in model.constraints if isinstance(c.name, str)}
+    assert model_names | {"fk_scan_followups_project_id"} >= set(constraints) - {
+        "scan_followups_pkey"
+    }
+    assert {"ck_scan_followups_commit_sha", "uq_scan_followups_project_ref"} <= model_names

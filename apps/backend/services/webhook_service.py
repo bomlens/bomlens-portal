@@ -563,6 +563,27 @@ async def _finish_delivery(
         )
 
 
+async def _queue_followup(
+    session: AsyncSession, *, project_id: uuid.UUID, metadata: dict[str, Any]
+) -> None:
+    """Leave a follow-up scan for a pinned commit the active scan turned away.
+
+    Unit 4-06 (PR #851 review): only a delivery whose commit was accepted
+    while ``COMMIT_PINNED_SCANS_ENABLED`` was on carries ``commit_sha`` in its
+    metadata, so with the switch off this does nothing and the delivery ends
+    as it always did. The answer to the Git host stays
+    ``skipped_active_scan`` either way; a failure here is logged, never
+    turned into an error response.
+    """
+    from services.scan_followup_service import queue_followup_scan_async
+
+    try:
+        await queue_followup_scan_async(session, project_id=project_id, metadata=metadata)
+    except Exception as exc:  # noqa: BLE001 - the delivery is already answered
+        await session.rollback()
+        log.warning("webhook.followup_not_queued", project_id=str(project_id), error=str(exc)[:200])
+
+
 def _schedule_capacity_retry(
     *,
     delivery_row_id: uuid.UUID,
@@ -827,6 +848,8 @@ async def process_github_webhook(
     )
     status = "enqueued" if scan_id else "skipped_active_scan"
     await _finish_delivery(session, delivery, status, scan_id=scan_id)
+    if scan_id is None:
+        await _queue_followup(session, project_id=project_id_value, metadata=scan_metadata)
 
     log.info(
         "webhook.github.processed",
@@ -1167,6 +1190,8 @@ async def process_gitlab_webhook(
     )
     status = "enqueued" if scan_id else "skipped_active_scan"
     await _finish_delivery(session, delivery, status, scan_id=scan_id)
+    if scan_id is None:
+        await _queue_followup(session, project_id=project_id_value, metadata=scan_metadata)
 
     log.info(
         "webhook.gitlab.processed",

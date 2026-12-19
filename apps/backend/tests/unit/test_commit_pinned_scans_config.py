@@ -97,6 +97,24 @@ def _migration_0126() -> object:
     return module
 
 
+def test_the_follow_up_table_uses_the_same_commit_shape() -> None:
+    """0127's CHECK and the model's are the scan columns' pattern, frozen."""
+    from models import Base
+
+    path = BACKEND / "alembic" / "versions" / "0127_scan_followups.py"
+    spec = importlib.util.spec_from_file_location("mig0127", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module._SHA == COMMIT_SHA_PATTERN
+    checks = {
+        c.name: str(c.sqltext)  # type: ignore[attr-defined]
+        for c in Base.metadata.tables["scan_followups"].constraints
+        if c.name == "ck_scan_followups_commit_sha"
+    }
+    assert checks == {"ck_scan_followups_commit_sha": f"commit_sha ~ '{COMMIT_SHA_PATTERN}'"}
+
+
 def test_the_migration_is_frozen_to_the_model_vocabulary() -> None:
     module = _migration_0126()
     checks = dict(module._CHECKS)  # type: ignore[attr-defined]
