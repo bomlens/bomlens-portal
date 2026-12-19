@@ -7,6 +7,7 @@ import { Button } from "@/components/primer/Button";
 import { Notice } from "@/components/primer/Notice";
 import { PrimerDialog } from "@/components/primer/PrimerDialog";
 import { Textarea } from "@/components/primer/Textarea";
+import { WriteRequestedNotice } from "@/features/policies/WriteNotices";
 import { problemMessage } from "@/lib/problemMessage";
 
 /** A confirmation that needs a written reason: applicability and revocation. */
@@ -16,6 +17,7 @@ export function ReasonDialog({
   confirmLabel,
   submitting,
   error,
+  requested = false,
   onClose,
   onConfirm,
 }: {
@@ -24,6 +26,8 @@ export function ReasonDialog({
   confirmLabel: string;
   submitting: boolean;
   error: unknown;
+  /** The write opened a change request instead: stay open and say so. */
+  requested?: boolean;
   onClose: () => void;
   onConfirm: (reason: string) => void;
 }) {
@@ -42,11 +46,11 @@ export function ReasonDialog({
       footer={
         <>
           <Button type="button" variant="outline" onClick={onClose}>
-            {t("dialog.cancel")}
+            {t(requested ? "dialog.close" : "dialog.cancel")}
           </Button>
           <Button
             type="button"
-            disabled={submitting || reason.trim().length === 0}
+            disabled={submitting || requested || reason.trim().length === 0}
             onClick={() => onConfirm(reason.trim())}
             data-testid="devsecops-reason-confirm"
           >
@@ -68,6 +72,9 @@ export function ReasonDialog({
           onChange={(event) => setReason(event.target.value)}
           data-testid="devsecops-reason-input"
         />
+        {requested ? (
+          <WriteRequestedNotice testId="devsecops-write-requested" />
+        ) : null}
         {error ? (
           <Notice tone="error">
             {problemMessage(error, t, { action: "dialog.failed" })}

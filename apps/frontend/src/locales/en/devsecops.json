@@ -107,7 +107,8 @@
   "dialog": {
     "cancel": "Cancel",
     "reason": "Reason",
-    "failed": "Could not save the change."
+    "failed": "Could not save the change.",
+    "close": "Close"
   },
   "stage": {
     "title": "Where each check ran",
