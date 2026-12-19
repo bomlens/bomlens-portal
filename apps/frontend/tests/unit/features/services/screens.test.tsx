@@ -34,13 +34,18 @@ const service = {
 
 let features: Record<string, boolean>;
 let detail: () => Promise<unknown>;
+let approval: string;
 
 beforeEach(() => {
   features = { services: true };
   detail = async () => service;
+  approval = "off";
   vi.restoreAllMocks();
   vi.spyOn(api, "get").mockImplementation((async (url: string) => {
     if (url === "/v1/about") return { data: { features, documents: [] } };
+    if (url === "/v1/check-policies/organizations/o1") {
+      return { data: { settings: { policy_change_approval: approval } } };
+    }
     if (url === "/v1/services/s1") return { data: await detail() };
     if (url === "/v1/services/s1/history") {
       return { data: { items: [], total: 0, page: 1, page_size: 50 } };
@@ -131,6 +136,49 @@ describe("Services screens", () => {
     expect(screen.getByTestId("service-form-exposure")).toHaveValue("internal");
     await waitFor(() => expect(reads()).toBeGreaterThan(before));
     expect(screen.getByTestId("service-attributes")).toHaveTextContent("Internet");
+  });
+
+  it("send a reason with the save when the organization asks for approval", async () => {
+    approval = "loosening_only";
+    signIn("group_admin");
+    const patch = vi.spyOn(api, "patch").mockResolvedValue({
+      status: 202,
+      data: { outcome: "requested", change_request_id: "cr1", classification: "loosening" },
+    } as never);
+    renderAt();
+    await userEvent.click(await screen.findByTestId("service-edit"));
+    await userEvent.type(
+      await screen.findByTestId("service-form-justification"),
+      "  Moved behind the VPN  ",
+    );
+    await userEvent.selectOptions(screen.getByTestId("service-form-exposure"), "internal");
+    await userEvent.click(screen.getByTestId("service-form-submit"));
+    await screen.findByTestId("service-form-requested");
+    expect(patch).toHaveBeenCalledWith(
+      "/v1/services/s1",
+      expect.objectContaining({ exposure: "internal", justification: "Moved behind the VPN" }),
+    );
+  });
+
+  it("offer no reason field and send none while approval is off", async () => {
+    signIn("group_admin");
+    const patch = vi.spyOn(api, "patch").mockResolvedValue({
+      status: 200,
+      data: service,
+    } as never);
+    renderAt();
+    await userEvent.click(await screen.findByTestId("service-edit"));
+    await waitFor(() =>
+      expect(
+        vi.mocked(api.get).mock.calls.some(
+          (call) => call[0] === "/v1/check-policies/organizations/o1",
+        ),
+      ).toBe(true),
+    );
+    expect(screen.queryByTestId("service-form-justification")).toBeNull();
+    await userEvent.click(screen.getByTestId("service-form-submit"));
+    await waitFor(() => expect(patch).toHaveBeenCalled());
+    expect(patch.mock.calls[0][1]).not.toHaveProperty("justification");
   });
 
   it("close the form when a save applies", async () => {

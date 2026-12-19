@@ -163,10 +163,32 @@ export type ServiceUpdateResult =
   | { outcome: "saved"; service: Service }
   | { outcome: "requested"; changeRequestId: string };
 
+/**
+ * Whether the organization asks for approval of policy changes
+ * (`policy_change_approval` other than `off`). False while loading and when
+ * the setting cannot be read: the form then simply offers no reason field.
+ */
+export function useApprovalOn(organizationId: string | undefined) {
+  return useQuery({
+    queryKey: ["policy-change-approval", organizationId],
+    enabled: Boolean(organizationId),
+    retry: false,
+    queryFn: async () => {
+      const { data } = await api.get<{ settings?: { policy_change_approval?: string } }>(
+        `/v1/check-policies/organizations/${organizationId}`,
+      );
+      const mode = data?.settings?.policy_change_approval;
+      return mode === "loosening_only" || mode === "all";
+    },
+  });
+}
+
 export function useUpdateService(serviceId: string) {
   const refresh = useRefresh();
   return useMutation({
-    mutationFn: async (input: Partial<ServiceInput>): Promise<ServiceUpdateResult> => {
+    mutationFn: async (
+      input: Partial<ServiceInput> & { justification?: string },
+    ): Promise<ServiceUpdateResult> => {
       const response = await api.patch<Service | { change_request_id: string }>(
         `/v1/services/${serviceId}`,
         input,

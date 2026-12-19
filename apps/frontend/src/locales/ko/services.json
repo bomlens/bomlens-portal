@@ -79,6 +79,8 @@
     "create": "만들기",
     "create_title": "새 서비스",
     "edit_title": "서비스 수정",
+    "justification": "사유(선택)",
+    "justification_help": "조직이 노출이나 환경을 낮출 때 승인을 요구합니다. 입력한 사유는 결정할 사람을 위해 변경 요청에 기록됩니다.",
     "owner_help": "이 그룹의 Team Admin이어야 합니다. 이 그룹과 하위 그룹의 프로젝트를 연결할 수 있습니다.",
     "owner_placeholder": "그룹 선택",
     "requested": "아직 저장하지 않았습니다. 변경 요청을 열었으며, 소유 그룹의 다른 Team Admin이나 super admin이 승인해야 합니다.",

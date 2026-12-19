@@ -79,6 +79,8 @@
     "create": "Create",
     "create_title": "New service",
     "edit_title": "Edit service",
+    "justification": "Reason (optional)",
+    "justification_help": "Your organization asks for approval of lowered exposure or environment. The reason goes on the change request for whoever decides it.",
     "owner_help": "You need Team Admin of this group. Its projects, and those of groups below it, can be linked.",
     "owner_placeholder": "Choose a group",
     "requested": "Nothing was saved yet. A change request was opened: another Team Admin of the owner group, or a super admin, has to approve it.",
