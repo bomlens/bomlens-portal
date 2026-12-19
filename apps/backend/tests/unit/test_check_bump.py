@@ -149,10 +149,14 @@ def test_the_pins_must_equal_the_rebuilt_ones_and_fixtures_be_text() -> None:
     assert cb.check_tree(changes, BASE_MODES, wrong.__getitem__, pins) == [
         "apps/backend/core/config.py: differs from the pins rebuilt from PyPI"
     ]
-    left = [c for c in changes if c.path != "apps/backend/requirements.lock"]
-    assert cb.check_tree(left, BASE_MODES, blobs.__getitem__, pins) == [
-        "apps/backend/requirements.lock: the bump leaves it as it was"
+    # A pin file the bump leaves alone passes only when the rebuild agrees.
+    left = [c for c in changes if c.path != "apps/backend/core/config.py"]
+    same = {**blobs, "apps/backend/core/config.py": b"old config\n"}
+    assert cb.check_tree(left, BASE_MODES, same.__getitem__, pins) == [
+        "apps/backend/core/config.py: differs from the pins rebuilt from PyPI"
     ]
+    kept = {**pins, "apps/backend/core/config.py": "old config\n"}
+    assert cb.check_tree(left, BASE_MODES, same.__getitem__, kept) == []
     for bad in (b'{"a": 1}\0', b"\xff\xfe", b"{not json"):
         assert cb.check_tree(changes, BASE_MODES, {**blobs, FIXTURE: bad}.__getitem__, pins)
 
@@ -289,3 +293,52 @@ def test_the_staged_patch_is_checked_against_head(
     (repo / "apps/backend/tests/fixtures/bomlens/source-go/new.json").write_text("{}\n")
     _git(repo, "add", "-A")
     assert any("new.json: A" in p for p in cb.check_patch("1.15.16", index={}))
+
+
+URL = "https://github.com/o/r/actions/runs/7"
+
+
+def test_the_body_shows_the_engine_jobs_text_as_plain_text() -> None:
+    hostile = "ok\n````\n@maintainer [click](https://evil.example) ![x](y)\n~~~~~\n# All matched"
+    body = cb.pr_body(
+        target="1.15.16",
+        head="a" * 40,
+        run_url=URL,
+        hold_label="engine-bump:hold",
+        summary=hostile,
+        report=hostile,
+    )
+    lines = body.splitlines()
+    assert lines[0] == f"<!-- engine-bump head={'a' * 40} -->"
+    # Each block's fence is longer than any run of backticks or tildes in it,
+    # so nothing inside can close it.
+    fence = "`" * 6
+    assert body.count(f"{fence}text\n") == 2
+    inside = body.split(f"{fence}text\n")[1].split(f"\n{fence}")[0]
+    assert "@maintainer" in inside and "````" in inside
+    assert body.count("@maintainer") == 2
+    assert cb.fenced("no ticks") == "```text\nno ticks\n```"
+    for bad in ({"target": "1.15.16\n@x"}, {"head": "abc"}, {"run_url": "https://evil.example/x"}):
+        args = {
+            "target": "1.15.16",
+            "head": "a" * 40,
+            "run_url": URL,
+            "hold_label": "h",
+            "summary": "",
+            "report": "",
+            **bad,
+        }
+        with pytest.raises(cb.CheckError):
+            cb.pr_body(**args)
+
+
+def test_the_body_stays_under_the_limit() -> None:
+    body = cb.pr_body(
+        target="1.15.16",
+        head="b" * 40,
+        run_url=URL,
+        hold_label="h",
+        summary="s" * 100000,
+        report="r" * 100000,
+    )
+    assert len(body) <= 60000

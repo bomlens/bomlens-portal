@@ -46,7 +46,11 @@ def test_triggers_and_serialisation() -> None:
     # The pull request trigger exists to try the file; only its own changes run it.
     assert triggers["pull_request"]["paths"] == [".github/workflows/engine-bump.yml"]
     assert wf["permissions"] == {}
-    assert wf["concurrency"] == {"group": "engine-bump", "cancel-in-progress": False}
+    assert wf["concurrency"] == {
+        "group": "engine-bump-${{ github.event_name == 'pull_request' "
+        "&& github.ref || 'default' }}",
+        "cancel-in-progress": False,
+    }
     assert wf["env"]["BUMP_BRANCH"] == "engine/bomlens-next"
     assert wf["env"]["HOLD_LABEL"] == "engine-bump:hold"
 
@@ -146,8 +150,17 @@ def test_unfinished_publication_is_repaired_by_the_next_run() -> None:
     reconcile = _step("publish", "Bring the PR up to date")
     # Runs whether or not this run pushed, and edits only a body that does
     # not name the branch's commit.
-    assert reconcile["if"] == "steps.branch.outputs.go == 'true'"
+    assert reconcile["if"] == (
+        "steps.branch.outputs.go == 'true' && steps.push.outputs.stopped != 'true'"
+    )
     assert 'marker="<!-- engine-bump head=$head -->"' in reconcile["run"]
+    # The body is written by the default branch's code; the artifact's text
+    # is never copied in as Markdown.
+    assert "check-bump.py body" in reconcile["run"]
+    assert 'cat "$BUMP/' not in reconcile["run"]
+    push = _step("publish", "Push")["run"]
+    assert push.index('echo "stopped=true"') < push.index("git -c")
+    assert push.index("git -c") < push.index('echo "stopped=false"')
     assert "gh pr edit" in reconcile["run"]
     assert "compare/$BASE_REF...$BUMP_BRANCH" in reconcile["run"]
     golden = _jobs()["golden"]

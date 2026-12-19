@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 from collections.abc import Callable, Iterable, Mapping
@@ -183,11 +184,10 @@ def check_tree(
     if problems:
         return problems
     changed = {c.path for c in changes}
+    # Every pin file, changed or not: a release that keeps an image digest
+    # leaves config.py as it was, and that is right when the rebuild agrees.
     for path, text in pins.items():
-        new = blob(path) if path in changed else None
-        if new is None:
-            problems.append(f"{path}: the bump leaves it as it was")
-        elif new != text.encode("utf-8"):
+        if blob(path) != text.encode("utf-8"):
             problems.append(f"{path}: differs from the pins rebuilt from PyPI")
     for path in sorted(changed - set(pins)):
         problems += check_fixture(path, blob(path))
@@ -252,6 +252,54 @@ def check_owner(tip: str) -> list[str]:
     return problems
 
 
+# --------------------------------------------------------------------------
+# The PR body
+# --------------------------------------------------------------------------
+
+
+def fenced(text: str) -> str:
+    """``text`` as a plain text block no line of it can close or format."""
+    longest = max((len(m) for m in re.findall(r"`+|~+", text)), default=0)
+    fence = "`" * max(3, longest + 1)
+    return f"{fence}text\n{text.rstrip()}\n{fence}"
+
+
+def pr_body(
+    *,
+    target: str,
+    head: str,
+    run_url: str,
+    hold_label: str,
+    summary: str,
+    report: str,
+    limit: int = 60000,
+) -> str:
+    """The bump PR's body. Only the first lines are this workflow's own
+    words; the engine job's summary and report follow as plain text."""
+    if not re.fullmatch(r"[0-9A-Za-z.]+", target) or not re.fullmatch(r"[0-9a-f]{40}", head):
+        raise CheckError("unexpected target or head")
+    if not re.fullmatch(r"https://github\.com/[\w.-]+/[\w.-]+/actions/runs/[0-9]+", run_url):
+        raise CheckError("unexpected run URL")
+    head_lines = [
+        f"<!-- engine-bump head={head} -->",
+        f"Automated bump of the BomLens engine to bomlens-runner {target} "
+        f"(commit {head}, [engine-bump run]({run_url})).",
+        "",
+        "Pull request CI does not start by itself on a commit pushed by GitHub Actions: a "
+        'maintainer clicks "Approve and run" on the checks (or closes and reopens this PR). '
+        "golden-nightly runs with the BomLens engine on this branch and posts its outcome "
+        f"table below. Add the label `{hold_label}` before pushing commits of your own here; "
+        "the workflow leaves a branch with a commit it did not make alone.",
+        "",
+        "The recapture summary and the judgement report below were written by the job that "
+        "ran the engine, and are shown as plain text.",
+        "",
+    ]
+    budget = max(0, (limit - len("\n".join(head_lines)) - 200) // 2)
+    parts = [fenced(summary[:budget]), "", fenced(report[:budget]), ""]
+    return "\n".join(head_lines + parts)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -259,7 +307,33 @@ def main(argv: list[str] | None = None) -> int:
     patch.add_argument("--target", required=True)
     owner = sub.add_parser("owner", help="check that the bump branch tip is the bot's")
     owner.add_argument("--tip", required=True)
+    body = sub.add_parser("body", help="write the bump PR's body")
+    for flag in (
+        "--target",
+        "--head",
+        "--run-url",
+        "--hold-label",
+        "--summary",
+        "--report",
+        "--out",
+    ):
+        body.add_argument(flag, required=True)
+    body.add_argument("--fenced-out", help="also write the body as one plain text block")
     args = parser.parse_args(argv)
+    if args.command == "body":
+        Path(args.out).write_text(
+            pr_body(
+                target=args.target,
+                head=args.head,
+                run_url=args.run_url,
+                hold_label=args.hold_label,
+                summary=Path(args.summary).read_text(encoding="utf-8", errors="replace"),
+                report=Path(args.report).read_text(encoding="utf-8", errors="replace"),
+            )
+        )
+        if args.fenced_out:
+            Path(args.fenced_out).write_text(fenced(Path(args.out).read_text()) + "\n")
+        return 0
     try:
         problems = check_patch(args.target) if args.command == "patch" else check_owner(args.tip)
     except Exception as exc:  # any failure refuses the push

@@ -63,8 +63,10 @@ on:
 
 permissions: {}
 
+# Pull request runs (read-only) queue apart from the default branch's, so
+# pushes to a PR never displace a pending scheduled run.
 concurrency:
-  group: engine-bump
+  group: engine-bump-${{ github.event_name == 'pull_request' && github.ref || 'default' }}
   cancel-in-progress: false
 
 env:
@@ -611,6 +613,7 @@ jobs:
       # Checked again just before the push: the default branch, the branch
       # tip and the hold label may have changed while the patch was checked.
       - name: Push
+        id: push
         if: steps.commit.outputs.new != ''
         env:
           GH_TOKEN: ${{ github.token }}
@@ -618,6 +621,8 @@ jobs:
           NEW: ${{ steps.commit.outputs.new }}
         run: |
           set -euo pipefail
+          # Any early stop also stops the PR body step below.
+          echo "stopped=true" >> "$GITHUB_OUTPUT"
           if [ "$(git ls-remote origin "refs/heads/$BASE_REF" | cut -f1)" != "$BASE_SHA" ]; then
             echo "::notice::$BASE_REF moved; dropping this result"
             exit 0
@@ -636,13 +641,16 @@ jobs:
           git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
             push --quiet --force-with-lease="refs/heads/$BUMP_BRANCH:$BUMP_TIP" \
             origin "$NEW:refs/heads/$BUMP_BRANCH"
+          echo "stopped=false" >> "$GITHUB_OUTPUT"
           echo "pushed $NEW to $BUMP_BRANCH"
 
-      # Runs whether or not this run pushed, so a body edit that failed
-      # before is made now. The body's first line names the commit.
+      # Runs whether or not this run pushed (not when the push step stopped
+      # early), so a body edit that failed before is made now. The body's
+      # first line names the commit. check-bump.py writes it: the engine
+      # job's summary and report go in as plain text blocks.
       - name: Bring the PR up to date
         id: reconcile
-        if: steps.branch.outputs.go == 'true'
+        if: steps.branch.outputs.go == 'true' && steps.push.outputs.stopped != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -663,16 +671,10 @@ jobs:
           echo "head=$head" >> "$GITHUB_OUTPUT"
           marker="<!-- engine-bump head=$head -->"
           body="$RUNNER_TEMP/body.md"
-          {
-            echo "$marker"
-            echo "Automated bump of the BomLens engine to bomlens-runner $TARGET (commit $head, engine-bump run [$RUN_ID]($SERVER/$REPO/actions/runs/$RUN_ID))."
-            echo
-            echo "Pull request CI does not start by itself on a commit pushed by GitHub Actions: a maintainer clicks \"Approve and run\" on the checks (or closes and reopens this PR). golden-nightly runs with the BomLens engine on this branch and posts its outcome table below. Add the label \`$HOLD_LABEL\` before pushing commits of your own here; the workflow leaves a branch with a commit it did not make alone."
-            echo
-            cat "$BUMP/recapture-summary.md"
-            echo
-            cat "$BUMP/report.md"
-          } | head -c 60000 > "$body"
+          python scripts/bomlens/check-bump.py body --target "$TARGET" --head "$head" \
+            --run-url "$SERVER/$REPO/actions/runs/$RUN_ID" --hold-label "$HOLD_LABEL" \
+            --summary "$BUMP/recapture-summary.md" --report "$BUMP/report.md" \
+            --out "$body" --fenced-out "$RUNNER_TEMP/body-fenced.md"
           pr="$(gh pr list --repo "$REPO" --head "$BUMP_BRANCH" --state open --json number,body \
             --jq '.[0] // empty')"
           if [ -n "$pr" ]; then
@@ -692,9 +694,7 @@ jobs:
               echo
               echo "This repository does not let GitHub Actions open pull requests. Open it from [$BASE_REF...$BUMP_BRANCH]($url) and paste the body below; every later run edits it."
               echo
-              echo '````markdown'
-              cat "$body"
-              echo '````'
+              cat "$RUNNER_TEMP/body-fenced.md"
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
