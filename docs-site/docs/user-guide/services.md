@@ -1,0 +1,78 @@
+---
+title: Services
+description: Group the projects you run into services, see their security checks and most urgent findings, and track changes to exposure and environment.
+---
+
+# Services
+
+A service is something you run, such as a web shop or a payments backend. It
+belongs to one owner group and is built from projects of that group or of a
+group below it. The **Services** pages list them and show, for each one, what
+its projects check and what to look at first.
+
+<!-- docs-uat: id=services-guide-login kind=ui harness=login(dev@demo.trustedoss.dev,DemoTest2026!) tier=nightly -->
+Sign in to the portal.
+
+:::note Off by default
+Services are turned on by `SERVICES_ENABLED`, which is off by default and not
+supported before 0.31.0. See the [Services API](../reference/services-api.md).
+:::
+
+<!-- docs-uat: id=services-guide-hidden-when-off kind=ui harness=servicesHiddenWhenOff tier=nightly -->
+While it is off, the sidebar has no **Services** entry and the `/services`
+address answers like any address that does not exist.
+
+## The list {#list}
+
+Open **Portfolio > Services**. The list shows every service whose owner group
+you can reach: name, owner group, owner team, exposure, environment and the
+number of linked projects you can see.
+
+## Creating and changing a service {#manage}
+
+A Team Admin of the owner group and super admins see **New service**, **Edit**, **Link project** and
+**Unlink**. Everyone else reads the same pages without them. With the group
+cascade on, a Team Admin of a group above the owner group counts too: the
+nearest group on the way up where you are a direct member decides your role.
+
+1. Choose **New service**, pick the owner group, and give the service a name.
+   Exposure, environment and data classification start as **Unknown**.
+2. On the service page choose **Link project**, search by name, and link a
+   project. Only projects of the owner group's tree can be linked. A project can
+   belong to several services, for example a shared library.
+
+Leaving exposure or environment unknown never lowers a priority: an unknown
+value counts like an internet-facing production service. Changing a value to
+**Internal** or **Non-production** can lower priorities, and the history marks
+that change.
+
+## On a service page {#detail}
+
+- **Linked projects**: only the projects you can see.
+- **Security checks by project**: the state of the six checks of each linked
+  project, the same states as on the project's [DevSecOps tab](./devsecops.md).
+- **Highest priority open findings**: the ten most urgent findings that are
+  new, being analyzed or exploitable, ordered by the tier they have **for this
+  service**, then known exploitation and severity. The tier is computed from the
+  service's exposure and environment, so the same finding can have another tier
+  on another service. See [how priority is computed](./devsecops-findings.md#priority).
+  This section needs the priority storage and findings features of the
+  deployment; without them it says so.
+- **Exposure and environment history**: the starting values and each later
+  change, newest first, with a **Lowers priority** mark where it applies. Who
+  made a change is shown only to a Team Admin of the owner group and super
+  admins.
+
+The checks and findings sections read at most the first 20 linked projects and
+say so when there are more.
+
+## In the static demo {#demo}
+
+The public demo has one example service. The super admin role can create,
+edit, link and unlink; the changes stay in your browser session, and each demo
+role keeps its own copy.
+
+## See also
+
+- [Services API](../reference/services-api.md)
+- [Findings](./devsecops-findings.md)

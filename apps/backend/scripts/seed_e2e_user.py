@@ -496,6 +496,19 @@ def _stage_preserved_source(
         shutil.rmtree(staging_root, ignore_errors=True)
 
 
+def _extra_member_role(index: int, count: int, *, team_admin: bool, viewer: bool) -> str:
+    """The role of the extra member at ``index`` out of ``count``.
+
+    ``--extra-team-admin`` makes the first one a group admin and
+    ``--extra-viewer`` makes the last one a viewer; the rest are developers.
+    """
+    if team_admin and index == 0:
+        return "group_admin"
+    if viewer and index == count - 1:
+        return "viewer"
+    return "developer"
+
+
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Seed an e2e user + projects.")
     parser.add_argument(
@@ -713,6 +726,15 @@ def _parse_args() -> argparse.Namespace:
             "Phase 4 PR #13. When combined with --extra-members, the *first* "
             "extra user is given the ``team_admin`` role instead of "
             "``developer``. Used by the role-management scenarios."
+        ),
+    )
+    parser.add_argument(
+        "--extra-viewer",
+        action="store_true",
+        default=False,
+        help=(
+            "When combined with --extra-members, the *last* extra user is "
+            "given the ``viewer`` role. Used by the read-only scenarios."
         ),
     )
     # ── group-hierarchy Phase 5 PR 5-B, admin_teams_hierarchy.spec.ts ──────
@@ -985,6 +1007,7 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
     super_admin: bool = False,
     extra_members: int = 0,
     extra_team_admin: bool = False,
+    extra_viewer: bool = False,
     with_subgroup: bool = False,
     extra_root_group: bool = False,
     with_oauth_identity: str | None = None,
@@ -1172,10 +1195,8 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
             if extra_members > 0:
                 hashed = hash_password(chosen_password)
                 for i in range(extra_members):
-                    role = (
-                        "group_admin"
-                        if extra_team_admin and i == 0
-                        else "developer"
+                    role = _extra_member_role(
+                        i, extra_members, team_admin=extra_team_admin, viewer=extra_viewer
                     )
                     extra_email = f"e2e-extra-{i}-{suffix}@example.com"
                     extra_user = User(
@@ -2279,6 +2300,7 @@ def main() -> int:
                 super_admin=args.super_admin,
                 extra_members=args.extra_members,
                 extra_team_admin=args.extra_team_admin,
+                extra_viewer=args.extra_viewer,
                 with_subgroup=args.with_subgroup,
                 extra_root_group=args.extra_root_group,
                 with_oauth_identity=args.with_oauth_identity,

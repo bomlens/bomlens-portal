@@ -117,6 +117,13 @@ const MAIN_NAV: NavGroup[] = [
         testId: "nav-devsecops",
       },
       {
+        to: "/services",
+        labelKey: "nav.services",
+        icon: NAV_ICON["/services"],
+        testId: "nav-services",
+        feature: "services",
+      },
+      {
         to: "/groups",
         labelKey: "nav.groups",
         icon: NAV_ICON["/groups"],

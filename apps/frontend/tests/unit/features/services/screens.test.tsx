@@ -1,0 +1,127 @@
+/**
+ * The Services screens: what the switch hides, what a reader without rights
+ * sees, and the not-found answer of a hidden service.
+ */
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { ServiceDetailPage } from "@/features/services/ServiceDetailPage";
+import { ServicesGate } from "@/features/services/ServicesGate";
+import { api } from "@/lib/api";
+import { ProblemError } from "@/lib/problem";
+import { useAuthStore, type AuthUser } from "@/stores/authStore";
+
+const service = {
+  id: "s1",
+  organization_id: "o1",
+  owner_group_id: "g1",
+  owner_group_name: "Platform",
+  name: "Web shop",
+  owner_team: null,
+  exposure: "internet",
+  environment: "production",
+  data_classification: "unknown",
+  linked_project_count: 1,
+  created_at: "2026-12-01T00:00:00Z",
+  updated_at: "2026-12-01T00:00:00Z",
+  projects: [
+    { id: "p1", name: "shop-api", slug: "shop-api", group_id: "g1", linked_at: "2026-12-01T00:00:00Z" },
+  ],
+};
+
+let features: Record<string, boolean>;
+let detail: () => Promise<unknown>;
+
+beforeEach(() => {
+  features = { services: true };
+  detail = async () => service;
+  vi.restoreAllMocks();
+  vi.spyOn(api, "get").mockImplementation((async (url: string) => {
+    if (url === "/v1/about") return { data: { features, documents: [] } };
+    if (url === "/v1/services/s1") return { data: await detail() };
+    if (url === "/v1/services/s1/history") {
+      return { data: { items: [], total: 0, page: 1, page_size: 50 } };
+    }
+    return { data: { gates: [] } };
+  }) as never);
+});
+
+function signIn(role: string) {
+  useAuthStore.getState().setUser({
+    id: "u1",
+    isSuperuser: false,
+    teams: [{ id: "g1", name: "Platform", role }],
+  } as unknown as AuthUser);
+}
+
+function renderAt(path = "/services/s1") {
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route
+            path="services/:serviceId"
+            element={
+              <ServicesGate>
+                <ServiceDetailPage />
+              </ServicesGate>
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe("Services screens", () => {
+  it("are an unknown path while SERVICES_ENABLED is off", async () => {
+    features = {};
+    signIn("group_admin");
+    renderAt();
+    expect(await screen.findByTestId("not-found-page")).toBeInTheDocument();
+    expect(api.get).not.toHaveBeenCalledWith("/v1/services/s1");
+  });
+
+  it("show the same not-found screen for a hidden or missing service", async () => {
+    signIn("developer");
+    detail = async () => {
+      throw new ProblemError("nf", { status: 404, title: "nf", detail: "nf", problem: null });
+    };
+    renderAt();
+    expect(await screen.findByTestId("not-found-page")).toBeInTheDocument();
+  });
+
+  it("offer a Team Admin of the owner group the write controls", async () => {
+    signIn("group_admin");
+    renderAt();
+    expect(await screen.findByTestId("service-edit")).toBeInTheDocument();
+    expect(screen.getByTestId("service-link")).toBeInTheDocument();
+    expect(screen.getByTestId("service-unlink")).toBeInTheDocument();
+    expect(screen.queryByTestId("service-read-only")).toBeNull();
+  });
+
+  it("are read-only for a developer", async () => {
+    signIn("developer");
+    renderAt();
+    expect(await screen.findByTestId("service-read-only")).toBeInTheDocument();
+    expect(screen.queryByTestId("service-edit")).toBeNull();
+    expect(screen.queryByTestId("service-link")).toBeNull();
+    expect(screen.queryByTestId("service-unlink")).toBeNull();
+    expect(screen.getByTestId("service-project-row")).toHaveTextContent("shop-api");
+  });
+
+  it("say priority is off instead of asking for a sort the server refuses", async () => {
+    // Findings are on, so only the priority switch can be what holds it back.
+    features = { services: true, security_finding_states: true };
+    signIn("developer");
+    renderAt();
+    expect(await screen.findByTestId("service-findings-unavailable")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("service-history-empty")).toBeInTheDocument());
+    const urls = vi.mocked(api.get).mock.calls.map((call) => call[0]);
+    expect(urls).not.toContain("/v1/projects/p1/findings");
+  });
+});

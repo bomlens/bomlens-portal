@@ -695,6 +695,11 @@ EXCLUDED: Mapping[str, str] = {
     "/v1/projects/{project_id}/security-checks/upload-keys": (
         "Upload keys belong to the CI set-up view, which the read-only demo does not offer."
     ),
+    "/v1/services": "Imitated by the static adapter (demoStatic/services.ts).",
+    "/v1/services/{service_id}": "Imitated by the static adapter (demoStatic/services.ts).",
+    "/v1/services/{service_id}/history": (
+        "Imitated by the static adapter (demoStatic/services.ts)."
+    ),
 }
 
 # Never captured, whatever the plan says. Matched against the path template

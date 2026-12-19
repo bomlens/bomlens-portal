@@ -1,0 +1,249 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 BomLens Portal contributors
+/**
+ * The services API (apps/backend/api/v1/services.py, unit 3-05) and its query
+ * hooks. Every key starts with `["services"]`, so one invalidation after a
+ * write refreshes the list, the detail and the history.
+ *
+ * Whether the server turned services on (`SERVICES_ENABLED`) comes from
+ * `/v1/about` (`features.services`). With it off the routes answer 404.
+ */
+import {
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+
+import { getGroup } from "@/features/groups/api/groupsApi";
+import type { SecuritySummary } from "@/features/projects/devsecops/api";
+import type { SecurityFindingPage } from "@/features/projects/devsecops/findingsApi";
+import { api } from "@/lib/api";
+import { listProjects } from "@/lib/projectsApi";
+
+import { collectServiceFindings, type ProjectFindings } from "./priority";
+import type { DataClassification, Environment, Exposure } from "./vocabulary";
+
+export interface Service {
+  id: string;
+  organization_id: string;
+  owner_group_id: string;
+  owner_group_name: string;
+  name: string;
+  owner_team: string | null;
+  exposure: Exposure;
+  environment: Environment;
+  data_classification: DataClassification;
+  /** Only the linked projects the caller can see. */
+  linked_project_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LinkedProject {
+  id: string;
+  name: string;
+  slug: string;
+  group_id: string;
+  linked_at: string;
+}
+
+export interface ServiceDetail extends Service {
+  projects: LinkedProject[];
+}
+
+export interface ServiceHistoryEntry {
+  at: string;
+  action: "create" | "update";
+  /** Null unless the caller is a Team Admin of the owner group or super admin. */
+  actor_user_id: string | null;
+  exposure: Exposure | null;
+  previous_exposure: Exposure | null;
+  exposure_lowered: boolean;
+  environment: Environment | null;
+  previous_environment: Environment | null;
+  environment_lowered: boolean;
+  lowered: boolean;
+}
+
+export interface Page<T> {
+  items: T[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface ServiceInput {
+  name: string;
+  owner_team: string | null;
+  exposure: Exposure;
+  environment: Environment;
+  data_classification: DataClassification;
+}
+
+export const SERVICES_PAGE_SIZE = 50;
+const HISTORY_PAGE_SIZE = 50;
+const KEY = ["services"] as const;
+
+export function useServices(page: number) {
+  return useQuery({
+    queryKey: [...KEY, "list", page],
+    queryFn: async () =>
+      (
+        await api.get<Page<Service>>("/v1/services", {
+          params: { page, page_size: SERVICES_PAGE_SIZE },
+        })
+      ).data,
+  });
+}
+
+export function useService(serviceId: string) {
+  return useQuery({
+    queryKey: [...KEY, "detail", serviceId],
+    queryFn: async () =>
+      (await api.get<ServiceDetail>(`/v1/services/${serviceId}`)).data,
+    retry: false,
+  });
+}
+
+export function useServiceHistory(serviceId: string, page: number) {
+  return useQuery({
+    queryKey: [...KEY, "history", serviceId, page],
+    queryFn: async () =>
+      (
+        await api.get<Page<ServiceHistoryEntry>>(
+          `/v1/services/${serviceId}/history`,
+          { params: { page, page_size: HISTORY_PAGE_SIZE } },
+        )
+      ).data,
+  });
+}
+
+function useRefresh() {
+  const client = useQueryClient();
+  return () => client.invalidateQueries({ queryKey: KEY });
+}
+
+export function useCreateService() {
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: async (input: ServiceInput & { owner_group_id: string }) =>
+      (await api.post<Service>("/v1/services", input)).data,
+    onSuccess: refresh,
+  });
+}
+
+export function useUpdateService(serviceId: string) {
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: async (input: Partial<ServiceInput>) =>
+      (await api.patch<Service>(`/v1/services/${serviceId}`, input)).data,
+    onSuccess: refresh,
+  });
+}
+
+export function useLinkProject(serviceId: string) {
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: async (projectId: string) =>
+      (
+        await api.post<LinkedProject>(`/v1/services/${serviceId}/projects`, {
+          project_id: projectId,
+        })
+      ).data,
+    onSuccess: refresh,
+  });
+}
+
+export function useUnlinkProject(serviceId: string) {
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: async (projectId: string) => {
+      await api.delete(`/v1/services/${serviceId}/projects/${projectId}`);
+    },
+    onSuccess: refresh,
+  });
+}
+
+/** Projects whose name matches, for the link dialog. */
+export function useProjectSearch(q: string, enabled: boolean) {
+  return useQuery({
+    queryKey: [...KEY, "project-search", q],
+    queryFn: () => listProjects({ q: q || undefined, size: 20 }),
+    enabled,
+  });
+}
+
+/** The ancestors of the owner group, to tell a Team Admin from a parent group. */
+export function useOwnerAncestors(groupId: string | undefined, enabled: boolean) {
+  return useQuery({
+    queryKey: ["groups", "detail", groupId],
+    queryFn: () => getGroup(groupId as string),
+    enabled: enabled && !!groupId,
+    retry: false,
+  });
+}
+
+/** The check status of each linked project (the DevSecOps tab's own read). */
+export function useProjectChecks(projects: readonly LinkedProject[]) {
+  return useQueries({
+    queries: projects.map((project) => ({
+      queryKey: ["security-checks", project.id, "summary"],
+      queryFn: async () =>
+        (
+          await api.get<SecuritySummary>(
+            `/v1/projects/${project.id}/security-checks`,
+          )
+        ).data,
+    })),
+  });
+}
+
+/** Statuses that count as open (the ones a person still has to act on). */
+export const OPEN_STATUSES = ["new", "analyzing", "exploitable"] as const;
+export const TOP_FINDINGS_LIMIT = 10;
+/** Pages of one project's list read before the result is marked partial. */
+const MAX_PAGES = 3;
+const PAGE_LIMIT = 100;
+
+/**
+ * The open findings of each linked project that can be among the service's
+ * most urgent. The server orders by the stored priority, which assumes the
+ * worst exposure and environment; a service can only lower a tier, so pages
+ * are read until the service's top ten cannot change any more.
+ */
+export function useServiceFindings(
+  serviceId: string,
+  projects: readonly LinkedProject[],
+  enabled: boolean,
+) {
+  return useQueries({
+    queries: projects.map((project) => ({
+      // Under the project's security checks so a write on the tab refreshes it.
+      queryKey: ["security-checks", project.id, "service-priority", serviceId],
+      enabled,
+      queryFn: (): Promise<ProjectFindings> =>
+        collectServiceFindings(
+          project,
+          serviceId,
+          async (cursor) =>
+            (
+              await api.get<SecurityFindingPage>(
+                `/v1/projects/${project.id}/findings`,
+                {
+                  params: {
+                    status: OPEN_STATUSES,
+                    sort: "priority",
+                    limit: PAGE_LIMIT,
+                    cursor: cursor ?? undefined,
+                  },
+                  // Repeated keys, not `status[]=`.
+                  paramsSerializer: { indexes: null },
+                },
+              )
+            ).data,
+          { limit: TOP_FINDINGS_LIMIT, maxPages: MAX_PAGES },
+        ),
+    })),
+  });
+}

@@ -1,0 +1,147 @@
+{
+  "checks": {
+    "load_failed": "Could not load",
+    "title": "Security checks by project"
+  },
+  "classification": {
+    "confidential": "Confidential",
+    "internal": "Internal",
+    "public": "Public",
+    "restricted": "Restricted",
+    "unknown": "Unknown"
+  },
+  "detail": {
+    "back": "All services",
+    "capped": "Checks and findings cover the first {{shown}} of {{total}} projects.",
+    "edit": "Edit",
+    "link_project": "Link project",
+    "load_failed": "Could not load the service.",
+    "no_projects": "No project is linked yet.",
+    "no_visible_projects": "No linked project that you can see.",
+    "projects_title": "Linked projects ({{count}})",
+    "read_only": "You can view this service. Changing it needs Team Admin of the owner group.",
+    "unlink": "Unlink",
+    "unlink_named": "Unlink {{name}}"
+  },
+  "environment": {
+    "non_production": "Non-production",
+    "production": "Production",
+    "unknown": "Unknown"
+  },
+  "errors": {
+    "already_linked": "This project is already linked.",
+    "failed": {
+      "create": "Could not create the service.",
+      "link": "Could not link the project.",
+      "unlink": "Could not unlink the project.",
+      "update": "Could not save the service."
+    },
+    "forbidden": "This needs Team Admin of the owner group.",
+    "group_not_found": "That group was not found.",
+    "move_leaves_link": "A linked project would fall outside the new owner group. Unlink it first.",
+    "name_taken": "The owner group already has a service with this name.",
+    "not_found": "This was not found. It may have changed since the page loaded.",
+    "project_archived": "This project is archived. Restore it first.",
+    "project_not_found": "That project cannot be linked: it is not in the owner group's tree."
+  },
+  "exposure": {
+    "internal": "Internal",
+    "internet": "Internet",
+    "unknown": "Unknown"
+  },
+  "field": {
+    "data_classification": "Data classification",
+    "environment": "Environment",
+    "exposure": "Exposure",
+    "name": "Name",
+    "owner_group": "Owner group",
+    "owner_team": "Owner team",
+    "project": "Project",
+    "projects": "Projects"
+  },
+  "findings": {
+    "check": "Check",
+    "empty": "No open finding with a priority.",
+    "finding": "Finding",
+    "load_failed": "Some projects' findings could not be loaded.",
+    "partial": "A project has too many open findings to read them all; the list may miss some.",
+    "reasons": "Reasons",
+    "severity": "Severity",
+    "tier": "Priority",
+    "title": "Highest priority open findings",
+    "unavailable": "Priority ordering is not turned on in this deployment."
+  },
+  "form": {
+    "cancel": "Cancel",
+    "create": "Create",
+    "create_title": "New service",
+    "edit_title": "Edit service",
+    "owner_help": "You need Team Admin of this group. Its projects, and those of groups below it, can be linked.",
+    "owner_placeholder": "Choose a group",
+    "save": "Save"
+  },
+  "history": {
+    "changed": "{{from}} to {{to}}",
+    "created": "Initial values",
+    "effect": "Effect",
+    "empty": "No history to show.",
+    "load_failed": "Could not load the history.",
+    "lowered": "Lowers priority",
+    "title": "Exposure and environment history",
+    "when": "When",
+    "who": "Changed by"
+  },
+  "link": {
+    "action": "Link",
+    "action_named": "Link {{name}}",
+    "description": "Only projects of the owner group or a group below it can be linked.",
+    "empty": "No project to link.",
+    "search": "Search projects",
+    "search_failed": "Could not search projects.",
+    "title": "Link a project"
+  },
+  "list": {
+    "create": "New service",
+    "empty_description": "Create a service and link the projects it is built from.",
+    "empty_read_only": "A Team Admin of a group creates services.",
+    "empty_title": "No services yet",
+    "load_failed": "Could not load the services.",
+    "subtitle": "What you run, and the projects each one is built from.",
+    "title": "Services",
+    "total": "{{count}} services"
+  },
+  "pager": {
+    "next": "Next",
+    "previous": "Previous",
+    "summary": "Page {{page}} of {{pages}}"
+  },
+  "reason": {
+    "environment_unknown": "Environment unknown",
+    "epss_high": "High EPSS",
+    "epss_unknown": "EPSS unknown",
+    "exposure_unknown": "Exposure unknown",
+    "fix_available": "Fix available",
+    "fix_unknown": "Fix unknown",
+    "internet_exposed": "Internet-facing",
+    "kev": "Known exploited",
+    "kev_unknown": "Exploitation unknown",
+    "production": "Production",
+    "reachability_unknown": "Reachability unknown",
+    "reachable": "Reachable",
+    "secret": "Leaked secret",
+    "severity_unknown": "Severity unknown",
+    "unreachable": "Not reachable"
+  },
+  "retry": "Try again",
+  "tier": {
+    "high": "High",
+    "low": "Low",
+    "medium": "Medium",
+    "urgent": "Urgent"
+  },
+  "unlink": {
+    "confirm": "Unlink",
+    "description": "Remove {{name}} from this service? The project itself is not changed.",
+    "title": "Unlink project"
+  }
+}

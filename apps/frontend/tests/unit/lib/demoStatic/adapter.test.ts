@@ -456,3 +456,60 @@ describe("static demo adapter defaults", () => {
     }
   });
 });
+
+describe("static demo services", () => {
+  const json = (body: unknown): StoredResponse => ({
+    status: 200,
+    headers: { "content-type": "application/json" },
+    body,
+  });
+
+  beforeEach(async () => {
+    await setup({
+      explore: {
+        "GET /auth/me": meResponse(EXPLORE_ID, true),
+        "GET /v1/about": json({ features: { intake_requests: true } }),
+        "GET /v1/projects?static_demo_list=full": json({ items: [], total: 0 }),
+      },
+      dev: {
+        "GET /auth/me": meResponse("dev-user", false),
+        "GET /v1/projects?static_demo_list=full": json({ items: [], total: 0 }),
+      },
+    });
+    storage.setItem(STATIC_DEMO_ROLE_STORAGE_KEY, "explore");
+  });
+
+  it("keeps each role's services apart", async () => {
+    await client.post("/v1/services", { owner_group_id: "g1", name: "Billing" });
+    storage.setItem(STATIC_DEMO_ROLE_STORAGE_KEY, "dev");
+    const list = await client.get("/v1/services", { params: { page: 1, page_size: 50 } });
+    expect(list.data.items).toEqual([]);
+  });
+
+  it("answers members only for a demo service's owner group", async () => {
+    await client.post("/v1/services", { owner_group_id: "g1", name: "Billing" });
+    const owner = await client.get("/v1/groups/g1/members");
+    expect(owner.data).toEqual({ direct: [], inherited: [] });
+    expect(reportMissing).not.toHaveBeenCalled();
+
+    const other = await client.get("/v1/groups/g2/members").catch((e: unknown) => e);
+    expect(other).toBeInstanceOf(AxiosError);
+    expect(reportMissing).toHaveBeenCalledTimes(1);
+  });
+
+  it("turns the screens on and answers the service routes itself", async () => {
+    const about = await client.get("/v1/about");
+    expect(about.data.features).toEqual({ intake_requests: true, services: true });
+
+    const created = await client.post("/v1/services", { owner_group_id: "g1", name: "Billing" });
+    expect(created.status).toBe(201);
+    const list = await client.get("/v1/services", { params: { page: 1, page_size: 50 } });
+    expect(list.data.items.map((s: { name: string }) => s.name)).toEqual(["Billing"]);
+    expect(reportMissing).not.toHaveBeenCalled();
+  });
+
+  it("leaves every other write read-only", async () => {
+    const refused = await client.post("/v1/projects", {}).catch((e: unknown) => e);
+    expect((refused as AxiosError).response?.status).toBe(403);
+  });
+});

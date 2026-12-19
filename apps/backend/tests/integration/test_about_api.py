@@ -111,6 +111,30 @@ async def test_about_reports_the_findings_flag_at_request_time(
     assert second["security_finding_states"] is (not expected)
 
 
+@pytest.mark.parametrize(
+    ("key", "variable"),
+    [
+        ("services", "SERVICES_ENABLED"),
+        ("finding_priority", "PRIORITY_STORAGE_ENABLED"),
+        ("group_cascade", "GROUP_CASCADE_ENABLED"),
+    ],
+)
+@pytest.mark.parametrize(("value", "expected"), [("true", True), ("false", False)])
+async def test_about_reports_the_services_screen_flags(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    key: str,
+    variable: str,
+    value: str,
+    expected: bool,
+) -> None:
+    """The SPA draws the Services screens and their write controls from these."""
+    monkeypatch.setenv(variable, value)
+    features = (await client.get("/v1/about")).json()["features"]
+
+    assert features[key] is expected
+
+
 async def test_about_document_list_carries_sizes(client: AsyncClient) -> None:
     """Sizes are real in a complete deployment — a null would mean a missing file."""
     response = await client.get("/v1/about")
