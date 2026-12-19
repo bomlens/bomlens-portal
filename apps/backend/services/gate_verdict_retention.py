@@ -124,7 +124,8 @@ def prune_old_verdicts(session: Session, *, retention_days: int | None = None) -
         session.commit()
         removed += len(deleted)
         log.info("gate_verdict.retention.batch", deleted=len(deleted), retention_days=days)
-        if len(rows) < PRUNE_BATCH:
+        # A batch that removed nothing would be read again: stop instead.
+        if not deleted or len(rows) < PRUNE_BATCH:
             return removed
 
 
