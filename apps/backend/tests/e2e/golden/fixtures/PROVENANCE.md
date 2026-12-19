@@ -16,6 +16,7 @@ written by hand, and no dependency source or `node_modules` is stored.
 | fixture | manifest pins | lock | produced with |
 |---|---|---|---|
 | `go` | `github.com/google/uuid v1.5.0` | `go.sum` | go 1.25.5, `go mod tidy` |
+| `go-multiplatform` | `github.com/google/uuid v1.5.0`, `golang.org/x/sys v0.0.0-20220315194320-039c03cc5b86` | `go.sum` | go 1.27.3, `go mod tidy` |
 | `maven` | guava 32.1.3-jre, commons-lang3 3.12.0 | none (Maven has none) | - |
 | `gradle`, `gradle-kts` | guava 32.1.3-jre | none | - |
 | `node-yarn` | lodash 4.17.21 | `yarn.lock` (Yarn 4 format) | yarn 4.13.0, `install --mode=update-lockfile` |
@@ -31,6 +32,26 @@ engine resolves them and took the newest releases while they were unpinned.
 
 `python-pip` pins all five packages, transitive ones included. It pinned only
 `requests` before, and two other packages moved between runs.
+
+## The Go multi-platform fixture
+
+`go-multiplatform` (added 2026-12-19) imports `golang.org/x/sys/windows` only
+from a file with `//go:build windows`, so `golang.org/x/sys` is compiled into
+the windows build and into no other (`GOOS=linux go list -deps .` does not
+list it). The engine from 1.15.14 on reports such a module with scope
+`excluded`. The `x/sys` pin is from March 2022, before the fix for
+CVE-2022-29526, so the findings would also show whether such a module counts.
+
+Both baselines were recorded in CI on 2026-12-19 with `update_baselines=true`
+(golden-nightly runs 50433021233 for the BomLens engine at bomlens-runner
+1.15.7 and 50433024065 for the in-process engine). Both engines list
+`github.com/google/uuid` only and leave `golang.org/x/sys` out, so an engine
+that lists it with scope `excluded` changes the component list and fails the
+gate. The same runs re-recorded `go`, `rust` and `ruby` byte for byte.
+
+The container baselines in `../baselines-bomlens/containers/` were recorded by
+the same BomLens run, against the pinned Trivy database, from the images in
+`../container_images.json` on linux/amd64.
 
 ## License text in the scancode fixtures
 
