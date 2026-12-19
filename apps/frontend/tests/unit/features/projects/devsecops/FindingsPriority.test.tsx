@@ -33,7 +33,8 @@ vi.mock("react-virtuoso", async (importOriginal) => ({
 }));
 
 const priority = vi.hoisted(() => ({ on: true }));
-vi.mock("@/features/priority/usePriorityEnabled", () => ({
+vi.mock("@/features/priority/usePriorityEnabled", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/priority/usePriorityEnabled")>()),
   usePriorityEnabled: () => priority.on,
 }));
 

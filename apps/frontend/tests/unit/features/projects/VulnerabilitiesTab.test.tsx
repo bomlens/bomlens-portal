@@ -58,7 +58,8 @@ vi.mock("@/features/projects/api/vulnReportApi", async () => {
 
 /** PRIORITY_STORAGE_ENABLED as the deployment would report it. */
 const priority = vi.hoisted(() => ({ on: false }));
-vi.mock("@/features/priority/usePriorityEnabled", () => ({
+vi.mock("@/features/priority/usePriorityEnabled", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/priority/usePriorityEnabled")>()),
   usePriorityEnabled: () => priority.on,
 }));
 
