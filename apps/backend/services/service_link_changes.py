@@ -41,10 +41,12 @@ Importing this module registers the ``service_link`` applier.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from typing import Any
 
 import structlog
-from sqlalchemy import any_, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -95,19 +97,122 @@ async def project_contexts(
 ) -> list[tuple[uuid.UUID, ServiceContext]]:
     """Each service the project is linked to, with its context, leaving out
     a stale link (the project outside the service's organization or owner
-    tree now), which no read shows."""
-    rows = await session.execute(
-        select(Service.id, Service.exposure, Service.environment)
-        .join(ServiceProject, ServiceProject.service_id == Service.id)
-        .join(Project, Project.id == ServiceProject.project_id)
-        .join(Group, Group.id == Project.group_id)
-        .where(
-            ServiceProject.project_id == project_id,
-            Group.organization_id == Service.organization_id,
-            (Group.id == Service.owner_group_id) | (Service.owner_group_id == any_(Group.path)),
+    tree now), which no read shows.
+
+    The owner tree is :func:`subtree_scope_filter`, the predicate every read
+    uses (:func:`services.service_catalog.linked_project_scope`), so the
+    gate follows ``GROUP_CASCADE_ENABLED`` as the reads do: with the cascade
+    off, only a project of the owner group itself counts."""
+    rows = (
+        await session.execute(
+            select(
+                Service.id,
+                Service.owner_group_id,
+                Service.exposure,
+                Service.environment,
+                Project.group_id,
+            )
+            .join(ServiceProject, ServiceProject.service_id == Service.id)
+            .join(Project, Project.id == ServiceProject.project_id)
+            .join(Group, Group.id == Project.group_id)
+            .where(
+                ServiceProject.project_id == project_id,
+                Group.organization_id == Service.organization_id,
+            )
         )
-    )
-    return [(service_id, (exposure, environment)) for service_id, exposure, environment in rows]
+    ).all()
+    in_tree: dict[uuid.UUID, bool] = {}
+    for row in rows:
+        if row.owner_group_id not in in_tree:
+            found = await session.execute(
+                select(Group.id).where(
+                    Group.id == row.group_id, subtree_scope_filter([row.owner_group_id])
+                )
+            )
+            in_tree[row.owner_group_id] = found.first() is not None
+    return [
+        (row.id, (row.exposure, row.environment)) for row in rows if in_tree[row.owner_group_id]
+    ]
+
+
+@dataclass(frozen=True)
+class ReparentLowering:
+    """The live projects of a moved subtree whose effective service tier the
+    move lowers, counted, and the services whose links make it so, by name."""
+
+    project_count: int = 0
+    service_names: tuple[str, ...] = ()
+
+
+async def reparent_lowering(
+    session: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    group_id: uuid.UUID,
+    new_parent_id: uuid.UUID | None,
+    new_parent_path: Sequence[uuid.UUID] | None,
+) -> ReparentLowering:
+    """What moving *group_id* under *new_parent_id* does to service tiers.
+
+    A move changes the paths of the moved subtree only, and a link counts
+    when its project is in the service's owner tree
+    (:func:`services.group_service.in_subtree`, the in-memory form of the
+    reads' predicate). So only the subtree's live projects can change: a
+    link the move leaves outside its owner tree stops counting, one it
+    brings back in counts again. Each project's contexts before and after
+    go through the link gate's own test
+    (:func:`services.finding_priority.service_set_change_lowers_priority`).
+    """
+    from services.group_service import in_subtree
+    from services.policy_loosening_preview import _live_projects, _subtree, moved_path
+
+    subtree = await _subtree(session, group_id)
+    projects = await _live_projects(session, list(subtree))
+    if not projects:
+        return ReparentLowering()
+    group_of = dict(projects)
+    links = (
+        await session.execute(
+            select(
+                ServiceProject.project_id,
+                Service.name,
+                Service.owner_group_id,
+                Service.exposure,
+                Service.environment,
+            )
+            .join(Service, Service.id == ServiceProject.service_id)
+            .where(
+                ServiceProject.project_id.in_(list(group_of)),
+                Service.organization_id == organization_id,
+            )
+        )
+    ).all()
+    by_project: dict[uuid.UUID, list[Any]] = {}
+    for link in links:
+        by_project.setdefault(link.project_id, []).append(link)
+    lowered = 0
+    names: set[str] = set()
+    for project_id, project_links in by_project.items():
+        project_group = group_of[project_id]
+        before_path = subtree[project_group]
+        after_path = moved_path(before_path, group_id, new_parent_path, new_parent_id)
+        counted_before = {
+            link
+            for link in project_links
+            if in_subtree(project_group, before_path, link.owner_group_id)
+        }
+        counted_after = {
+            link
+            for link in project_links
+            if in_subtree(project_group, after_path, link.owner_group_id)
+        }
+        if service_set_change_lowers_priority(
+            {(link.exposure, link.environment) for link in counted_before},
+            {(link.exposure, link.environment) for link in counted_after},
+        ):
+            lowered += 1
+            names.update(link.name for link in counted_before ^ counted_after)
+    return ReparentLowering(project_count=lowered, service_names=tuple(sorted(names)))
 
 
 def contexts_after(
@@ -339,11 +444,13 @@ __all__ = [
     "LINK",
     "SERVICE_LINK",
     "UNLINK",
+    "ReparentLowering",
     "apply_service_link_request",
     "contexts_after",
     "judge",
     "label",
     "labels",
     "project_contexts",
+    "reparent_lowering",
     "request_if_lowered",
 ]

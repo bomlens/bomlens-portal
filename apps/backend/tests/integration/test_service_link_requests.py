@@ -20,11 +20,12 @@ import pytest
 from httpx import ASGITransport, AsyncClient, Response
 from sqlalchemy import select, update
 
+from models import Team
 from models.change_request import ChangeRequest
 from models.service import Service, ServiceProject
 from tests._db_required import migrate_to_head
 from tests._existing_policy_writes import bearer, factory_of
-from tests._helpers import make_project
+from tests._helpers import make_membership, make_project, make_user
 from tests._service_attribute_writes import (
     ServiceWorld,
     decide,
@@ -475,3 +476,153 @@ async def test_an_unlink_whose_link_is_gone_is_not_applied(client: AsyncClient) 
     _problem(response, 409, "apply_unavailable")
     assert "no longer linked" in response.json()["detail"]
     assert await _linked(client, x.w.p_grand.id) == {low, exposed}
+
+
+# ---------------------------------------------------------------------------
+# Group moves (PR #858 security review, round 2)
+# ---------------------------------------------------------------------------
+
+GROUP_MOVE_TYPE = "https://docs.trustedoss.io/errors/group-move-lowers-service-tier"
+
+
+async def _move(client: AsyncClient, x: ServiceWorld, group: Any, parent: Any) -> Response:
+    return await client.post(
+        f"/v1/admin/teams/{group.id}/reparent",
+        json={"new_parent_id": str(parent.id) if parent is not None else None},
+        headers=bearer(x.w.super_admin),
+    )
+
+
+async def _move_preview(client: AsyncClient, x: ServiceWorld, group: Any, parent: Any) -> Any:
+    response = await client.get(
+        f"/v1/admin/teams/{group.id}/reparent-preview",
+        params={"new_parent_id": str(parent.id)},
+        headers=bearer(x.w.super_admin),
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def _parent_of(client: AsyncClient, group_id: uuid.UUID) -> uuid.UUID | None:
+    async with factory_of(client)() as session:
+        return (
+            await session.execute(select(Team.parent_group_id).where(Team.id == group_id))
+        ).scalar_one()
+
+
+async def _grand_service(client: AsyncClient, x: ServiceWorld, user: Any) -> uuid.UUID:
+    """A service of ``grand``, internal and non-production, made directly."""
+    created = await client.post(
+        "/v1/services",
+        json={
+            "owner_group_id": str(x.w.grand.id),
+            "name": "grand-sandbox",
+            "exposure": "internal",
+            "environment": "non_production",
+        },
+        headers=bearer(user),
+    )
+    assert created.status_code == 201, created.text
+    return uuid.UUID(created.json()["id"])
+
+
+async def _with_grand_sandbox(client: AsyncClient, x: ServiceWorld) -> uuid.UUID:
+    """``p_grand`` also linked to the low ``grand-sandbox``, which raises
+    nothing. Without it, dropping ``payments`` leaves the stored tier
+    (``unknown``), which ranks with ``internet`` and lowers nothing."""
+    sandbox = await _grand_service(client, x, x.w.child_admin)
+    assert (await _link(client, x.w.child_admin, sandbox, x.w.p_grand.id)).status_code == 201
+    return sandbox
+
+
+@pytest.mark.parametrize("mode", ["loosening_only", "all"])
+async def test_a_group_move_that_lowers_a_tier_is_refused_while_approval_is_asked(
+    client: AsyncClient, mode: str
+) -> None:
+    """``grand`` moving under ``sibling`` leaves ``p_grand``'s link to
+    ``payments`` (owned by ``child``) outside its owner tree, so reads drop
+    it and the project keeps only the low ``grand-sandbox``: refused, with
+    the preview saying so first. ``grand-sandbox`` stays counted and is not
+    named."""
+    x = await seed_service_world(client, mode)
+    await _with_grand_sandbox(client, x)
+    preview = await _move_preview(client, x, x.w.grand, x.w.sibling)
+    assert preview["service_tier_lowered_project_count"] == 1
+    assert preview["service_tier_lowered_services"] == ["payments"]
+    assert preview["refused"] is True
+    moved = await _move(client, x, x.w.grand, x.w.sibling)
+    assert moved.status_code == 409, moved.text
+    body = moved.json()
+    assert body["type"] == GROUP_MOVE_TYPE
+    assert body["reason"] == "service_tier_lowered"
+    assert body["lowered_services"] == ["payments"]
+    assert body["lowered_project_count"] == 1
+    assert await _parent_of(client, x.w.grand.id) == x.w.child.id
+
+
+async def test_off_a_group_move_that_lowers_a_tier_applies(client: AsyncClient) -> None:
+    x = await seed_service_world(client, "off")
+    await _with_grand_sandbox(client, x)
+    preview = await _move_preview(client, x, x.w.grand, x.w.sibling)
+    assert preview["service_tier_lowered_project_count"] == 1
+    assert preview["refused"] is False
+    moved = await _move(client, x, x.w.grand, x.w.sibling)
+    assert moved.status_code == 200, moved.text
+    assert await _parent_of(client, x.w.grand.id) == x.w.sibling.id
+
+
+async def test_a_group_move_that_lowers_nothing_applies_while_approval_is_asked(
+    client: AsyncClient,
+) -> None:
+    """``grand`` moving under ``empty`` stays in ``child``'s tree: the link
+    still counts, nothing is lowered."""
+    x = await seed_service_world(client, "all")
+    await _with_grand_sandbox(client, x)
+    preview = await _move_preview(client, x, x.w.grand, x.w.empty)
+    assert preview["service_tier_lowered_project_count"] == 0
+    assert preview["service_tier_lowered_services"] == []
+    assert preview["refused"] is False
+    moved = await _move(client, x, x.w.grand, x.w.empty)
+    assert moved.status_code == 200, moved.text
+    assert await _parent_of(client, x.w.grand.id) == x.w.empty.id
+
+
+async def test_a_group_move_after_the_unlink_request_is_approved_applies(
+    client: AsyncClient,
+) -> None:
+    """The way the refusal names: unlink through a request, then move."""
+    x = await seed_service_world(client)
+    await _with_grand_sandbox(client, x)
+    unlinked = await _unlink(client, x.w.child_admin, x.service_id, x.w.p_grand.id)
+    assert unlinked.status_code == 202, unlinked.text
+    approved = await decide(client, x.w.child_admin2, unlinked.json()["change_request_id"])
+    assert approved.status_code == 200, approved.text
+    moved = await _move(client, x, x.w.grand, x.w.sibling)
+    assert moved.status_code == 200, moved.text
+
+
+# ---------------------------------------------------------------------------
+# GROUP_CASCADE_ENABLED off (round 2)
+# ---------------------------------------------------------------------------
+
+
+async def test_with_the_cascade_off_the_gate_counts_links_as_reads_do(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the cascade off, ``p_grand``'s link to ``payments`` (owned by
+    ``child``) is stale for every read, so the project shows no service.
+    Linking it to a low service of ``grand`` lowers its tier from the
+    stored one: a request, not a link. Counting the stale link would have
+    seen ``internet/production`` and linked directly."""
+    x = await seed_service_world(client)
+    async with factory_of(client)() as session:
+        grand_admin = await make_user(session)
+        await make_membership(session, user=grand_admin, team=x.w.grand, role="group_admin")
+    monkeypatch.setenv("GROUP_CASCADE_ENABLED", "false")
+    sandbox = await _grand_service(client, x, grand_admin)
+    linked = await _link(client, grand_admin, sandbox, x.w.p_grand.id)
+    assert linked.status_code == 202, linked.text
+    [request] = [r for r in await _requests(client) if r.target_id == sandbox]
+    assert request.payload["previous"] == []
+    assert request.payload["next"] == ["internal/non_production"]
+    assert sandbox not in await _linked(client, x.w.p_grand.id)
