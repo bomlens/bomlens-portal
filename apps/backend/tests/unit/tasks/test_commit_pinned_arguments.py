@@ -223,11 +223,47 @@ def test_a_server_that_refuses_the_filter_gets_a_plain_fetch(
     assert issued.index(fetches[1]) > max(i for i, c in enumerate(issued) if "--unset-all" in c)
 
 
+@pytest.mark.parametrize(("code", "ok"), [(0, True), (5, True), (1, False), (128, False)])
+def test_clearing_the_promisor_config_accepts_only_removed_or_absent(
+    monkeypatch: pytest.MonkeyPatch, code: int, ok: bool
+) -> None:
+    """``config --unset-all`` exits 0 (removed) or 5 (not set). Any other exit
+    may leave the promisor config in place, which would let git fetch missing
+    objects on its own later, so the scan fails."""
+    from tasks import scan_source
+
+    def _fake(cmd: list[str], *, timeout: int, credential: str | None = None) -> Any:
+        if "--unset-all" in cmd:
+            return scan_source.GitResult(code, "", "could not lock config file")
+        return scan_source.GitResult(0, "", "")
+
+    monkeypatch.setattr(scan_source, "run_git", _fake)
+    deepen = {
+        "probe": TARGET,
+        "stated_ref": "refs/heads/main",
+        "resolve_option": None,
+        "credential": None,
+        "depth": 64,
+    }
+    if ok:
+        scan_source._deepen_probe(**deepen)
+        return
+    with pytest.raises(scan_source._FetchAborted) as caught:
+        scan_source._deepen_probe(**deepen)
+    assert str(caught.value) == (
+        f"git config could not clear remote.origin.promisor (git exited {code}):"
+        " could not lock config file"
+    )
+
+
 def test_a_server_that_refuses_both_fails_the_scan(monkeypatch: pytest.MonkeyPatch) -> None:
     from tasks import scan_source
 
+    # The fetches fail; the config key is simply absent (exit 5).
     monkeypatch.setattr(
-        scan_source, "run_git", lambda cmd, **_k: scan_source.GitResult(128, "", "nope")
+        scan_source,
+        "run_git",
+        lambda cmd, **_k: scan_source.GitResult(5 if "--unset-all" in cmd else 128, "", "nope"),
     )
     with pytest.raises(scan_source._FetchAborted) as caught:
         scan_source._deepen_probe(

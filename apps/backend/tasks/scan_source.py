@@ -137,7 +137,7 @@ from models import (
     ScanArtifact,
     ScanComponent,
 )
-from models.scan import COMMIT_SHA_PATTERN
+from models.scan import COMMIT_SHA_PATTERN, current_result_candidate
 from models.scan_fingerprint import compute_scan_fingerprint
 from services import (
     sbom_component_walk,
@@ -1608,10 +1608,20 @@ def build_ref_deepen_command(
 _PARTIAL_CLONE_CONFIG = ("remote.origin.promisor", "remote.origin.partialclonefilter")
 
 
+#: ``git config --unset-all``: 0 removed the key, 5 it was not set (the
+#: server ignored the filter). Anything else means the key may still be there.
+_UNSET_OK = frozenset({0, 5})
+
+
 def _forget_partial_clone(probe: Path) -> None:
     for key in _PARTIAL_CLONE_CONFIG:
-        # Exit 5 when the key is absent (the server refused the filter); fine.
-        run_git(["git", "-C", str(probe), "config", "--unset-all", key], timeout=60)
+        cmd = ["git", "-C", str(probe), "config", "--unset-all", key]
+        completed = run_git(cmd, timeout=60)
+        if completed.returncode not in _UNSET_OK:
+            raise _FetchAborted(
+                f"git config could not clear {key} (git exited {completed.returncode}):"
+                f" {completed.stderr}"
+            )
 
 
 def _deepen_probe(
@@ -2447,6 +2457,7 @@ def _find_reusable_prior_scan(
                 Scan.project_id == project_id,
                 ref_filter,
                 Scan.status == "succeeded",
+                current_result_candidate(),
                 Scan.id != scan_uuid,
             )
             .order_by(Scan.created_at.desc())
