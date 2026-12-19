@@ -538,12 +538,14 @@ async def _until_a_waiter(client: AsyncClient) -> None:
     raise AssertionError("nothing ever waited for the organization row")
 
 
+@pytest.mark.parametrize(("change", "status"), [("demote", 403), ("deactivate", 404)])
 async def test_a_write_takes_the_organization_first_and_is_judged_again_after_the_wait(
-    client: AsyncClient,
+    client: AsyncClient, change: str, status: int
 ) -> None:
     """The write waits on the organization row before it locks the service;
-    a Team Admin demoted while it waited is refused as they are now."""
-    from models import Organization
+    a Team Admin demoted while it waited is refused as they are now (403),
+    and one deactivated meets the service as hidden (404)."""
+    from models import Organization, User
 
     x = await seed_service_world(client)
     async with factory_of(client)() as holder:
@@ -561,14 +563,21 @@ async def test_a_write_takes_the_organization_first_and_is_judged_again_after_th
                 select(Service.id).where(Service.id == x.service_id).with_for_update()
             )
             await probe.rollback()
-        await holder.execute(
-            update(Membership)
-            .where(Membership.user_id == x.w.child_admin.id, Membership.team_id == x.w.child.id)
-            .values(role="developer")
-        )
+        if change == "demote":
+            await holder.execute(
+                update(Membership)
+                .where(
+                    Membership.user_id == x.w.child_admin.id, Membership.team_id == x.w.child.id
+                )
+                .values(role="developer")
+            )
+        else:
+            await holder.execute(
+                update(User).where(User.id == x.w.child_admin.id).values(is_active=False)
+            )
         await holder.commit()
         response = await write
-    assert response.status_code == 403, response.text
+    assert response.status_code == status, response.text
     assert await _requests_of(client, x.service_id) == []
 
 
@@ -654,3 +663,29 @@ async def test_the_applier_compares_the_revision_itself(client: AsyncClient) -> 
             )
         await session.rollback()
     assert (await stored(client, x.service_id)).exposure == "internet"
+
+
+async def test_reading_where_the_service_is_locks_it_until_the_decision_ends(
+    client: AsyncClient,
+) -> None:
+    """The group the decider and the requester are judged on is the group the
+    change is applied in: an owner move waits for the decision."""
+    from sqlalchemy.exc import DBAPIError
+
+    from services.service_attribute_changes import service_group
+
+    x = await seed_service_world(client)
+    request_id = await _requested(client, x, exposure="internal")
+    async with factory_of(client)() as session:
+        row = await session.get(ChangeRequest, uuid.UUID(request_id))
+        assert row is not None
+        assert await service_group(session, row) == x.w.child.id
+        async with factory_of(client)() as mover:
+            with pytest.raises(DBAPIError):
+                await mover.execute(
+                    select(Service.id)
+                    .where(Service.id == x.service_id)
+                    .with_for_update(nowait=True)
+                )
+            await mover.rollback()
+        await session.rollback()

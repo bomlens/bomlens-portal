@@ -270,11 +270,21 @@ def _requested_changes(request: ChangeRequest) -> dict[str, str]:
     return dict(changes)
 
 
-async def _service(session: AsyncSession, request: ChangeRequest) -> Service | None:
+async def _locked_service(session: AsyncSession, request: ChangeRequest) -> Service | None:
+    """The request's service, locked ``FOR UPDATE`` and read fresh.
+
+    A decision reads the owner group here, under the organization's and the
+    request's locks, judges authority on it and then applies. An owner move
+    takes no organization lock, so without the service's own lock a move
+    could land between the judgment and the write. Held to the end of the
+    decision's transaction; the lock order is organization, request, service,
+    and a direct write takes the organization before the service too.
+    """
     service: Service | None = (
         await session.execute(
             select(Service)
             .where(Service.id == request.target_id)
+            .with_for_update()
             .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
@@ -282,9 +292,10 @@ async def _service(session: AsyncSession, request: ChangeRequest) -> Service | N
 
 
 async def service_group(session: AsyncSession, request: ChangeRequest) -> uuid.UUID | None:
-    """The service's owner group now; the stored group when the service is
-    gone or now belongs to another organization (the applier refuses it)."""
-    service = await _service(session, request)
+    """The service's owner group now, with the service row locked; the
+    stored group when the service is gone or now belongs to another
+    organization (the applier refuses it)."""
+    service = await _locked_service(session, request)
     if service is None or service.organization_id != request.organization_id:
         return request.group_id
     return service.owner_group_id
@@ -313,14 +324,7 @@ async def apply_service_attribute_request(
         )
     await recheck_revision(session, request)
     changes = _requested_changes(request)
-    service = (
-        await session.execute(
-            select(Service)
-            .where(Service.id == request.target_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-    ).scalar_one_or_none()
+    service = await _locked_service(session, request)
     if service is None:
         raise _unappliable("the service is gone")
     if service.organization_id != request.organization_id:
