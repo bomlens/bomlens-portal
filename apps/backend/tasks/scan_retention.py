@@ -31,7 +31,10 @@ Absolute protections (never reclaimed):
   - the project's ``latest_scan_id``;
   - any scan carrying a non-blank string ``metadata.release`` label;
   - the ref-keyed live snapshot (succeeded + ref set + superseded_at NULL) —
-    excluded from the keep-last sweep because retire owns it.
+    excluded from the keep-last sweep because retire owns it;
+  - (unit 4-10) any scan a head gate verdict inside the repost window stands
+    on (``services.gate_verdict_retention.scan_pinned_by_verdict``), in both
+    reclaim steps, re-asserted in each DELETE.
 
 Audit (security review Critical): hard delete leaves no row in
 ``session.deleted`` (Core ``DELETE``) and the sync session installs no audit
@@ -72,6 +75,7 @@ from models import (
 )
 from models.scan import current_result_candidate
 from services.finding_priority_store import is_deadlock, request_recompute
+from services.gate_verdict_retention import lock_removable_scans, scan_pinned_by_verdict
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.scan_retention")
@@ -403,6 +407,7 @@ def _reclaim_superseded(session: Session, *, now: datetime, grace_days: int) -> 
             Scan.superseded_at.is_not(None),
             Scan.superseded_at < cutoff,
             _release_absent(),
+            ~scan_pinned_by_verdict(now),
         )
     ).all()
     if not pre:
@@ -418,12 +423,21 @@ def _reclaim_superseded(session: Session, *, now: datetime, grace_days: int) -> 
         ).all()
     }
 
-    deleted_ids = {
-        row[0]
-        for row in session.execute(
-            delete(Scan).where(Scan.id.in_(ids)).returning(Scan.id)
-        )
-    }
+    # Unit 4-10: delete only what is locked here, and check the pin again in
+    # the DELETE (a verdict committed after the read above is seen there).
+    locked_ids = lock_removable_scans(session, ids, now)
+    deleted_ids = (
+        {
+            row[0]
+            for row in session.execute(
+                delete(Scan)
+                .where(Scan.id.in_(locked_ids), ~scan_pinned_by_verdict(now))
+                .returning(Scan.id)
+            )
+        }
+        if locked_ids
+        else set()
+    )
     for sid, ref, pid in pre:
         if sid not in deleted_ids:
             continue
@@ -475,6 +489,8 @@ def _reclaim_aged(
             Scan.ref.is_(None),
             current_result_candidate().is_not(true()),
         ),
+        # Unit 4-10: the evidence of a live gate verdict.
+        ~scan_pinned_by_verdict(now),
     )
 
     project_ids = list(
@@ -501,6 +517,11 @@ def _reclaim_aged(
         if not stale_ids:
             continue
 
+        # Unit 4-10: only the scans locked here, verdict rows first.
+        stale_ids = lock_removable_scans(session, stale_ids, now)
+        if not stale_ids:
+            session.commit()
+            continue
         counts = _child_counts_bulk(session, stale_ids)
         # Re-assert every protection atomically in the DELETE so a concurrent
         # trigger/finalize between the read above and here cannot lose a scan
@@ -523,6 +544,7 @@ def _reclaim_aged(
                 _release_absent(),
                 cast(Scan.status, String).notin_(_ACTIVE_SCAN_STATES),
                 Scan.id.is_distinct_from(latest_sq),
+                ~scan_pinned_by_verdict(now),
             )
             .returning(Scan.id, Scan.ref)
         ).all()

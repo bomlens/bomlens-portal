@@ -77,6 +77,17 @@
       "SELECT",
       "UPDATE"
     ],
+    "gate_verdict_status_names": [
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
+    "gate_verdicts": [
+      "DELETE",
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
     "github_app_credentials": [
       "INSERT",
       "SELECT",

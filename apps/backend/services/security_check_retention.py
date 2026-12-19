@@ -31,7 +31,9 @@ Steps 1 and 2 leave alone the runs
 unit, whatever their age; their results then protect the findings and rules.
 A unit with a stored row is active while that row is not retired; without one
 its activity is computed from its last baseline run (R2). Step 1 also leaves
-alone the runs of open holds, whose release reads them. Step 2 keeps every run
+alone the runs of open holds, whose release reads them. Both steps leave alone
+the runs a head gate verdict inside the repost window stands on (unit 4-10,
+:func:`services.gate_verdict_retention.pinned_run_ids`). Step 2 keeps every run
 a ``RESTRICT`` FK points at (any hold's run, each unit's current and previous
 current run, retired or not), whose removal would fail the batch; such a run
 may still lose its content in step 1. The FKs handled are listed in
@@ -90,6 +92,7 @@ from models.security_finding_vocab import (
     TARGET_STATE_HELD,
 )
 from services import security_check_files as files
+from services.gate_verdict_retention import pinned_run_ids, run_pinned_by_verdict
 from services.security_check_ingest_service import TERMINAL_STATUSES, acquire_judgment_lock
 from services.security_check_units import (
     BaselineRun,
@@ -235,8 +238,10 @@ def protected_run_ids(
     session: Session, project_id: uuid.UUID, check_type: str, now: datetime
 ) -> set[uuid.UUID]:
     """Runs whose content step 1 keeps: what each active verdict unit stands
-    on, and the runs of open holds. Step 2 keeps more (:func:`_referenced_run_ids`)."""
+    on, the runs of open holds and the evidence of live gate verdicts. Step 2
+    keeps more (:func:`_referenced_run_ids`)."""
     protected = _open_hold_run_ids(session, project_id, check_type)
+    protected |= pinned_run_ids(session, project_id, now)
     for _, selection in _active_units(session, project_id, check_type, now):
         protected |= selection.keep
     return protected
@@ -284,22 +289,33 @@ def prune_run_content(
     wanted = [i for i in session.execute(candidates).scalars() if i not in protected]
     if not wanted:
         return []
+    # Unit 4-10: a run a verdict is being written on is held FOR KEY SHARE
+    # and skipped; the pin is checked again in the UPDATE, whose snapshot
+    # follows the lock, before any result is removed. ``content_pruned_at``
+    # tells a later verdict the run's content is gone (a success refuses it).
     locked = session.execute(
         select(run.id, run.document_path)
-        .where(run.id.in_(wanted[:RUN_BATCH]), run.processing_status == "completed")
+        .where(
+            run.id.in_(wanted[:RUN_BATCH]),
+            run.processing_status == "completed",
+            ~run_pinned_by_verdict(now),
+        )
         .with_for_update(skip_locked=True)
     ).all()
-    ids = [row.id for row in locked]
-    if not ids:
+    if not locked:
         return []
     _require_storage([row.document_path for row in locked])
-    session.execute(delete(SecurityCheckResult).where(SecurityCheckResult.run_id.in_(ids)))
-    session.execute(
-        update(run)
-        .where(run.id.in_(ids))
-        .values(document_path=None, cleaned_document_sha256=None),
-        execution_options={"synchronize_session": False},
+    ids = list(
+        session.execute(
+            update(run)
+            .where(run.id.in_([row.id for row in locked]), ~run_pinned_by_verdict(now))
+            .values(document_path=None, cleaned_document_sha256=None, content_pruned_at=now)
+            .returning(run.id),
+            execution_options={"synchronize_session": False},
+        ).scalars()
     )
+    if ids:
+        session.execute(delete(SecurityCheckResult).where(SecurityCheckResult.run_id.in_(ids)))
     return ids
 
 
@@ -337,6 +353,7 @@ def delete_old_runs(
     units = _active_units(session, project_id, check_type, now)
     keep = _state_run_ids(session, project_id, check_type)
     keep |= _referenced_run_ids(session, project_id, check_type)
+    keep |= pinned_run_ids(session, project_id, now)
     for _, selection in units:
         keep |= selection.keep
     while True:
@@ -347,6 +364,7 @@ def delete_old_runs(
                 run.check_type == check_type,
                 run.processing_status.in_(TERMINAL_STATUSES),
                 run.received_at < now - timedelta(days=security_check_run_retention_days()),
+                ~run_pinned_by_verdict(now),
             )
             .order_by(run.received_at, run.id)
             .limit(RUN_BATCH)
@@ -373,10 +391,14 @@ def delete_old_runs(
             break
     removed = set(ids)
     _require_storage([row.document_path for row in locked if row.id in removed])
-    session.execute(
-        delete(run).where(run.id.in_(ids)), execution_options={"synchronize_session": False}
+    # Unit 4-10: the pin is checked again here, after the lock (``keep`` was
+    # read before the loop).
+    return list(
+        session.execute(
+            delete(run).where(run.id.in_(ids), ~run_pinned_by_verdict(now)).returning(run.id),
+            execution_options={"synchronize_session": False},
+        ).scalars()
     )
-    return ids
 
 
 def _removable_finding_condition(now: datetime) -> Any:

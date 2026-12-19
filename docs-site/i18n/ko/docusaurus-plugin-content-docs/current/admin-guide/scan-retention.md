@@ -170,6 +170,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 - `metadata.release` 라벨이 붙어 있습니다 — release 스캔은 영구입니다. UI나 API에서 스캔 metadata를 확인하십시오.
 - `SCAN_RETENTION_KEEP_LAST` 하한 안에 있습니다 — 프로젝트당 최신 N개에 든 ref-less·실패 스캔은 나이와 무관하게 보호됩니다.
 - grace 윈도우가 아직 지나지 않았습니다 — superseded 스캔은 sweep이 가져가기 전 `SCAN_RETENTION_SUPERSEDED_GRACE_DAYS` 동안 생존합니다.
+- 저장된 게이트 판정의 근거입니다. 커밋의 머리 판정은 판정을 만든 뒤 `GATE_VERDICT_REPOST_WINDOW_DAYS`(기본 30일) 동안 그 스캔을 남깁니다. [데이터 보존 → 게이트 판정](./data-retention.md#gate-verdicts)을 봅니다.
 
 ### sweep 회수보다 디스크가 더 빨리 참 {#disk-fills-faster-than-sweep}
 
