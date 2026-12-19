@@ -118,7 +118,11 @@ export function useUpsertOrgGatePolicy(organizationId: string | null) {
   return useMutation({
     mutationFn: (payload: GatePolicyUpsertIn) =>
       upsertOrgGatePolicy(organizationId as string, payload),
-    onSuccess: () => {
+    onSuccess: (data) => {
+      if ("requested" in data) {
+        void client.invalidateQueries({ queryKey: ["change-requests"] });
+        return;
+      }
       // An organization change reaches every team that did not override the
       // field, so nothing under this prefix can be assumed still current.
       void client.invalidateQueries({ queryKey: ["gate-policies"] });

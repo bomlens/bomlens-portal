@@ -169,6 +169,8 @@ export function GatePolicyPanel({ teamId, canEdit }: GatePolicyPanelProps) {
   const draft = seeded.draft;
   const setDraft = (update: (d: Draft) => Draft) =>
     setSeeded((s) => (s === null ? s : { ...s, draft: update(s.draft) }));
+  // A request changed nothing: show the stored row again, not the edit.
+  const restoreDraft = () => setDraft(() => draftFrom(query.data?.policy ?? null));
 
   const hasRow = query.data !== null && query.data !== undefined;
   const conflict = isGatePolicyConflict(upsert.error);
@@ -378,7 +380,8 @@ export function GatePolicyPanel({ teamId, canEdit }: GatePolicyPanelProps) {
             type="button"
             size="sm"
             disabled={epssInvalid || upsert.isPending}
-            onClick={() =>
+            onClick={() => {
+              remove.reset();
               upsert.mutate(
                 {
                   teamId,
@@ -391,7 +394,10 @@ export function GatePolicyPanel({ teamId, canEdit }: GatePolicyPanelProps) {
                   // produced, or it is refused as a conflict with itself.
                   onSuccess: (saved) => {
                     // A request leaves the row as it was: the basis stands.
-                    if ("requested" in saved) return;
+                    if ("requested" in saved) {
+                      restoreDraft();
+                      return;
+                    }
                     setSeeded((s) =>
                       s !== null && s.teamId === teamId
                         ? { ...s, name: saved.policy.name, basis: { etag: saved.etag } }
@@ -399,8 +405,8 @@ export function GatePolicyPanel({ teamId, canEdit }: GatePolicyPanelProps) {
                     );
                   },
                 },
-              )
-            }
+              );
+            }}
             data-testid="gate-policy-save"
           >
             {t("gate.save")}
@@ -411,7 +417,14 @@ export function GatePolicyPanel({ teamId, canEdit }: GatePolicyPanelProps) {
               size="sm"
               variant="outline"
               disabled={remove.isPending}
-              onClick={() => remove.mutate()}
+              onClick={() => {
+                upsert.reset();
+                remove.mutate(undefined, {
+                  onSuccess: (result) => {
+                    if (result.requested) restoreDraft();
+                  },
+                });
+              }}
               data-testid="gate-policy-reset"
             >
               {t("gate.reset")}
