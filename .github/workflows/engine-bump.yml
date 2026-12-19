@@ -122,12 +122,14 @@ jobs:
           python - <<'EOF'
           import importlib.util
           import os
+          import sys
           from pathlib import Path
 
           from packaging.version import Version
 
           spec = importlib.util.spec_from_file_location("bump", "scripts/bomlens/bump-engine.py")
           bump = importlib.util.module_from_spec(spec)
+          sys.modules["bump"] = bump  # dataclasses look the module up there
           spec.loader.exec_module(bump)
           current = bump.current_version(Path("apps/backend/requirements.txt").read_text())
           requested = os.environ.get("REQUESTED") or None
