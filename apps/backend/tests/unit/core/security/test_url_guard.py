@@ -409,3 +409,128 @@ def test_http_url_error_is_value_error_subclass() -> None:
         validate_http_url("")
     with pytest.raises(TicketUrlValidationError):
         validate_http_url("")
+
+
+# ---------------------------------------------------------------------------
+# SCP form: our split must be git's split
+# ---------------------------------------------------------------------------
+
+
+def _git_ssh_target(url: str, tmp_path: Any) -> list[str] | None:
+    """The arguments ``git`` hands to ssh for ``url``, or None if it calls no ssh.
+
+    ``GIT_SSH_COMMAND`` points at a script that records its arguments and
+    fails, so nothing leaves the machine. A string git reads as a local path
+    never reaches ssh.
+    """
+    import os
+    import shutil
+    import subprocess
+
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    out = tmp_path / "ssh-args.txt"
+    script = tmp_path / "fake-ssh.sh"
+    script.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$FAKE_SSH_OUT"\nexit 1\n')
+    script.chmod(0o755)
+    env = {
+        **os.environ,
+        "GIT_SSH_COMMAND": str(script),
+        "GIT_SSH_VARIANT": "simple",
+        "FAKE_SSH_OUT": str(out),
+        "GIT_TERMINAL_PROMPT": "0",
+    }
+    subprocess.run(  # noqa: S603
+        ["git", "ls-remote", url],  # noqa: S607
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        timeout=30,
+        check=False,
+    )
+    if not out.exists():
+        return None
+    lines: list[str] = out.read_text().splitlines()
+    return lines
+
+
+def _public_dns(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "core.url_guard.socket.getaddrinfo",
+        lambda host, port: [(socket.AF_INET, 0, 0, "", ("140.82.121.4", 0))],
+    )
+
+
+@pytest.mark.parametrize(
+    ("url", "user_host", "path"),
+    [
+        ("git@github.com:team-a/api.git", "git@github.com", "team-a/api.git"),
+        (
+            "deploy-bot@gitlab.example.com:group/sub/project.git",
+            "deploy-bot@gitlab.example.com",
+            "group/sub/project.git",
+        ),
+        (
+            "org.name_1@ssh.dev.example.com:v3/org/repo",
+            "org.name_1@ssh.dev.example.com",
+            "v3/org/repo",
+        ),
+    ],
+)
+def test_accepted_scp_forms_split_the_same_way_in_git(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any, url: str, user_host: str, path: str
+) -> None:
+    from urllib.parse import urlsplit
+
+    from core.url_guard import _strip_scp_form, validate_git_url
+
+    _public_dns(monkeypatch)
+    assert validate_git_url(url) == url
+    ours = urlsplit(_strip_scp_form(url) or "")
+    assert f"{ours.username}@{ours.hostname}" == user_host
+    args = _git_ssh_target(url, tmp_path)
+    assert args is not None
+    # simple variant: <user@host> <command>
+    assert args[-2] == user_host
+    assert args[-1] == f"git-upload-pack '{path}'"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "evil.example:x@github.com:team-a/api.git",
+        "a/b@github.com:team-a/api.git",
+        "a@b@github.com:team-a/api.git",
+        "git@github.com/x:team-a/api.git",
+        "us er@github.com:team-a/api.git",
+        "[git]@github.com:team-a/api.git",
+    ],
+)
+def test_refuses_scp_style_urls_whose_user_part_is_not_plain(
+    monkeypatch: pytest.MonkeyPatch, url: str
+) -> None:
+    """Refuse SCP-style git URLs whose user part contains a colon, and any
+    other SCP-style string git would split differently from this parser."""
+    from core.url_guard import GitUrlValidationError, validate_git_url, validate_git_url_with_ip
+
+    _public_dns(monkeypatch)
+    with pytest.raises(GitUrlValidationError, match="SCP form"):
+        validate_git_url(url)
+    with pytest.raises(GitUrlValidationError, match="SCP form"):
+        validate_git_url_with_ip(url)
+
+
+def test_the_colon_user_part_regression(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    """A colon in the user part: git and this parser split it differently."""
+    from urllib.parse import urlsplit
+
+    from core.url_guard import GitUrlValidationError, _strip_scp_form, validate_git_url
+
+    url = "evil.example:x@github.com:team-a/api.git"
+    _public_dns(monkeypatch)
+    with pytest.raises(GitUrlValidationError, match="SCP form"):
+        validate_git_url(url)
+    ours = urlsplit(_strip_scp_form(url) or "")
+    args = _git_ssh_target(url, tmp_path)
+    assert args is not None
+    assert args[-2] != f"{ours.username}@{ours.hostname}"

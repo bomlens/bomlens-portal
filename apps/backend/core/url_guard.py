@@ -67,6 +67,7 @@ before it ships is exactly the security review #385 requires before merge.
 from __future__ import annotations
 
 import ipaddress
+import re
 import socket
 from urllib.parse import urlsplit
 
@@ -175,6 +176,35 @@ def _strip_scp_form(url: str) -> str | None:
     return f"ssh://{userinfo}@{host}/{path}"
 
 
+#: What an SCP-style user part may hold. Narrow on purpose: no ``:``, ``/``,
+#: ``@``, brackets or spaces, so the URL splits into user, host and path the
+#: same way here as in ``git`` (see :func:`_scp_split_differs`).
+_SCP_USER_RE = re.compile(r"\A[A-Za-z0-9._~+-]+\Z")
+
+
+def _scp_split_differs(url: str) -> bool:
+    """Whether ``git`` would split this SCP-style URL differently from us.
+
+    :func:`_strip_scp_form` takes the user part up to the first ``@`` and the
+    host up to the next ``:``. ``git`` takes everything before the first
+    ``:`` as ``user@host`` and reads a ``/`` before that colon as a local
+    path. The two agree only when the user part is plain and the host has no
+    ``/`` or ``@``; any other SCP-style string is refused rather than
+    interpreted.
+    """
+    if _strip_scp_form(url) is None:
+        return False
+    userinfo, _, rest = url.partition("@")
+    host = rest.partition(":")[0]
+    git_host_part = url.partition(":")[0]
+    return (
+        not _SCP_USER_RE.match(userinfo)
+        or "/" in host
+        or "@" in host
+        or git_host_part != f"{userinfo}@{host}"
+    )
+
+
 def _resolve_host_addresses(
     host: str, *, field_name: str, error_cls: type[UrlValidationError]
 ) -> list[ipaddress._BaseAddress]:
@@ -276,6 +306,12 @@ def _validate_and_resolve(
     # urlsplit treats scp form as path-only, which would let internal hosts
     # slip past the scheme/host checks otherwise. Only git URLs are ever
     # written in this shorthand.
+    if strip_scp_form and _scp_split_differs(candidate):
+        raise error_cls(
+            f"{field_name} in SCP form must be user@host:path with a plain user "
+            "part (letters, digits, '.', '_', '~', '+' or '-'); use an ssh:// URL "
+            "otherwise"
+        )
     parsed_input = (_strip_scp_form(candidate) if strip_scp_form else None) or candidate
 
     parts = urlsplit(parsed_input)
