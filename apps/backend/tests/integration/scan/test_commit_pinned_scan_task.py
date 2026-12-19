@@ -185,10 +185,13 @@ def test_an_unpinned_scan_runs_as_before_and_records_its_commit(
     scan = _run(_seed(requested_sha=None, ref=ref), sync_session)
     assert scan.status == "succeeded", scan.error_message
     assert (scan.requested_sha, scan.scanned_sha, scan.sha_source) == (None, shas["main"], source)
-    # Not asserted: ``metadata.ref_fallback``. ``_record_ref_fallback`` does
-    # not commit, so the key is never stored (found here, left as it is on
-    # main because unpinned scans must not change in this unit; reported in
-    # the 4-06 report). ``sha_source = 'ref_fallback'`` now records the fact.
+    fallback = scan.scan_metadata.get("ref_fallback")
+    if source == "ref_fallback":
+        assert isinstance(fallback, dict)
+        assert fallback["requested_ref"] == "refs/heads/gone"
+        assert fallback["reason"]
+    else:
+        assert fallback is None
 
 
 @pytest.mark.usefixtures("pipeline")

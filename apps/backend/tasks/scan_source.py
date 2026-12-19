@@ -1683,7 +1683,7 @@ def _record_ref_fallback(*, scan_uuid: uuid.UUID, ref: str, reason: str) -> None
     Best-effort: the scan is about to run either way, so a bookkeeping failure
     must not abort it.
     """
-    try:  # pragma: no cover - exercised through the live fetch path
+    try:
         with sync_session_scope() as session:
             scan = session.get(Scan, scan_uuid)
             if scan is None:
@@ -1694,6 +1694,9 @@ def _record_ref_fallback(*, scan_uuid: uuid.UUID, ref: str, reason: str) -> None
                 "reason": reason[:500],
             }
             scan.scan_metadata = metadata
+            # sync_session_scope does not commit on exit; without this the
+            # flag was never stored.
+            session.commit()
     except Exception:  # noqa: BLE001  # pragma: no cover
         log.warning("scan_source_ref_fallback_not_recorded", scan_id=str(scan_uuid))
 
