@@ -4,11 +4,15 @@
 Commit-pinned checkout with real git (DevSecOps stage 4, unit 4-06).
 
 Same approach as ``test_git_fetch_against_a_real_repo.py``: a bare repository
-on disk is the remote, and ``run_git_fetch_commands`` runs real git against
-it. What this file pins:
+on disk is the remote, and ``fetch_pinned_commit`` (or, without a pin,
+``run_git_fetch_commands``) runs real git against it. What this file pins:
 
-  - a requested commit is checked out exactly, even when the ref says
-    something else, and the commit is recorded as ``pinned``;
+  - a requested commit is checked out exactly when it is on the stated ref,
+    however far back, and the commit is recorded as ``pinned``;
+  - a commit that is not on the stated ref (a fork's or another branch's)
+    fails the scan, as does a stated ref that will not fetch;
+  - a pull request's merge ref is checked as its head ref;
+  - a 64-digit commit is fetched into a SHA-256 repository;
   - a requested commit that cannot be fetched fails the scan and never falls
     back to the default branch (the fallback recorder and the default-branch
     clone are both asserted untouched);
@@ -52,22 +56,37 @@ class _Remote:
         self.shas = shas
 
 
-@pytest.fixture
-def remote(tmp_path: Path) -> _Remote:
-    """``main`` has three commits; ``old`` is the first, ``main`` the last."""
+def _commit(work: Path, label: str) -> str:
+    (work / "which.txt").write_text(f"{label}\n", encoding="utf-8")
+    _git("add", "which.txt", cwd=work)
+    _git("commit", "-q", "-m", label, cwd=work)
+    return _git("rev-parse", "HEAD", cwd=work)
+
+
+def _make_remote(tmp_path: Path, *, object_format: str | None = None) -> _Remote:
+    """``main``: ``old``, ``middle``, ``main``. ``fork`` branches off
+    ``middle`` with one commit that ``main`` does not have, the shape a fork's
+    commit has (GitHub serves a fork's commits from the parent repository by
+    id). ``refs/pull/7/head`` points at the fork commit and there is no merge
+    ref, as when the request has conflicts."""
     work = tmp_path / "work"
     work.mkdir()
-    _git("init", "-b", "main", ".", cwd=work)
-    shas: dict[str, str] = {}
-    for label in ("old", "middle", "main"):
-        (work / "which.txt").write_text(f"{label}\n", encoding="utf-8")
-        _git("add", "which.txt", cwd=work)
-        _git("commit", "-m", label, cwd=work)
-        shas[label] = _git("rev-parse", "HEAD", cwd=work)
+    fmt = [f"--object-format={object_format}"] if object_format else []
+    _git("init", "-q", *fmt, "-b", "main", ".", cwd=work)
+    shas = {label: _commit(work, label) for label in ("old", "middle", "main")}
+    _git("checkout", "-q", "-b", "fork", shas["middle"], cwd=work)
+    shas["fork"] = _commit(work, "fork")
+    _git("checkout", "-q", "main", cwd=work)
     bare = tmp_path / "remote.git"
-    _git("clone", "--bare", str(work), str(bare), cwd=tmp_path)
+    _git("clone", "-q", "--bare", str(work), str(bare), cwd=tmp_path)
     _git("symbolic-ref", "HEAD", "refs/heads/main", cwd=bare)
+    _git("update-ref", "refs/pull/7/head", shas["fork"], cwd=bare)
     return _Remote(bare, shas)
+
+
+@pytest.fixture
+def remote(tmp_path: Path) -> _Remote:
+    return _make_remote(tmp_path)
 
 
 @pytest.fixture
@@ -105,12 +124,21 @@ def _run(remote: _Remote, tmp_path: Path, *, ref: str | None, pinned_sha: str | 
     source_dir = tmp_path / "source"
     source_dir.mkdir(exist_ok=True)
     target = source_dir / "repo"
+    if pinned_sha is not None:
+        stated_ref = scan_source.pinned_ref_to_check({"ref": ref})
+        assert stated_ref is not None
+        return scan_source.fetch_pinned_commit(
+            scan_uuid=uuid.uuid4(),
+            clone_url=str(remote.path),
+            target=target,
+            stated_ref=stated_ref,
+            resolve_option=None,
+            credential=None,
+            source_dir=source_dir,
+            pinned_sha=pinned_sha,
+        )
     commands = scan_source.build_git_fetch_commands(
-        clone_url=str(remote.path),
-        target=target,
-        ref=ref,
-        resolve_option=None,
-        pinned_sha=pinned_sha,
+        clone_url=str(remote.path), target=target, ref=ref, resolve_option=None
     )
     return scan_source.run_git_fetch_commands(
         commands,
@@ -121,7 +149,6 @@ def _run(remote: _Remote, tmp_path: Path, *, ref: str | None, pinned_sha: str | 
         resolve_option=None,
         credential=None,
         source_dir=source_dir,
-        pinned_sha=pinned_sha,
     )
 
 
@@ -132,7 +159,8 @@ def _checked_out(source_dir: Path) -> str:
 def test_pinned_commit_is_checked_out_exactly_and_recorded(
     remote: _Remote, tmp_path: Path, recorded: dict[str, list[dict[str, Any]]]
 ) -> None:
-    """The ref names ``main``; the pin names an older commit; the pin wins."""
+    """The ref names ``main``; the pin names an older commit on it; the pin
+    is what is checked out."""
     sha = remote.shas["old"]
     source_dir = _run(remote, tmp_path, ref="refs/heads/main", pinned_sha=sha)
     assert _checked_out(source_dir) == "old"
@@ -161,6 +189,90 @@ def test_unfetchable_commit_fails_without_falling_back(
     assert recorded["default_clone"] == []
     assert recorded["sha"] == []
     assert not (tmp_path / "source" / "repo" / "which.txt").exists()
+
+
+@pytest.mark.parametrize("ref", ["refs/heads/main", None])
+def test_a_commit_that_is_not_on_the_stated_ref_fails(
+    remote: _Remote,
+    tmp_path: Path,
+    recorded: dict[str, list[dict[str, Any]]],
+    ref: str | None,
+) -> None:
+    """The fork commit fetches (the remote serves it by id) but ``main`` (or
+    the default branch, with no ref) does not contain it. Nothing is checked
+    out or recorded, and nothing falls back."""
+    from tasks.scan_source import _FetchAborted
+
+    sha = remote.shas["fork"]
+    with pytest.raises(_FetchAborted) as caught:
+        _run(remote, tmp_path, ref=ref, pinned_sha=sha)
+    stated = ref or "HEAD"
+    assert str(caught.value) == (
+        f"the requested commit {sha} is not on {stated} (its tip is {remote.shas['main']})"
+    )
+    assert recorded == {"sha": [], "fallback": [], "default_clone": []}
+    assert not (tmp_path / "source" / "repo" / "which.txt").exists()
+
+
+def test_a_commit_far_behind_the_tip_is_found_by_fetching_deeper(
+    tmp_path: Path, recorded: dict[str, list[dict[str, Any]]]
+) -> None:
+    """70 commits behind ``main``: past the first deepening step (64), so the
+    check needs the second one."""
+    remote = _make_remote(tmp_path)
+    work = tmp_path / "work"
+    for index in range(70):
+        _commit(work, f"later-{index}")
+    _git("push", "-q", str(remote.path), "main", cwd=work)
+    sha = remote.shas["main"]
+    source_dir = _run(remote, tmp_path, ref="refs/heads/main", pinned_sha=sha)
+    assert _checked_out(source_dir) == "main"
+    assert [(c["scanned_sha"], c["sha_source"]) for c in recorded["sha"]] == [(sha, "pinned")]
+
+
+def test_a_pull_requests_merge_ref_is_checked_as_its_head_ref(
+    remote: _Remote, tmp_path: Path, recorded: dict[str, list[dict[str, Any]]]
+) -> None:
+    """The remote has ``refs/pull/7/head`` and no merge ref; the pinned head
+    commit passes because the head ref is what it is checked against."""
+    sha = remote.shas["fork"]
+    source_dir = _run(remote, tmp_path, ref="refs/pull/7/merge", pinned_sha=sha)
+    assert _checked_out(source_dir) == "fork"
+    assert [(c["scanned_sha"], c["sha_source"]) for c in recorded["sha"]] == [(sha, "pinned")]
+
+
+def test_a_stated_ref_that_will_not_fetch_fails_without_falling_back(
+    remote: _Remote, tmp_path: Path, recorded: dict[str, list[dict[str, Any]]]
+) -> None:
+    from tasks.scan_source import _FetchAborted
+
+    with pytest.raises(_FetchAborted, match="the stated ref refs/heads/gone could not be fetched"):
+        _run(remote, tmp_path, ref="refs/heads/gone", pinned_sha=remote.shas["old"])
+    assert recorded == {"sha": [], "fallback": [], "default_clone": []}
+
+
+def _git_supports_sha256(tmp_path: Path) -> bool:
+    probe = tmp_path / "sha256-probe"
+    completed = subprocess.run(
+        ["git", "init", "-q", "--object-format=sha256", str(probe)],
+        env=_GIT_ENV,
+        capture_output=True,
+        check=False,
+    )
+    return completed.returncode == 0
+
+
+def test_a_sha256_commit_is_fetched_into_a_sha256_repository(
+    tmp_path: Path, recorded: dict[str, list[dict[str, Any]]]
+) -> None:
+    if not _git_supports_sha256(tmp_path):
+        pytest.skip("the installed git cannot create a SHA-256 repository")
+    remote = _make_remote(tmp_path, object_format="sha256")
+    sha = remote.shas["old"]
+    assert len(sha) == 64
+    source_dir = _run(remote, tmp_path, ref="refs/heads/main", pinned_sha=sha)
+    assert _checked_out(source_dir) == "old"
+    assert [(c["scanned_sha"], c["sha_source"]) for c in recorded["sha"]] == [(sha, "pinned")]
 
 
 def test_head_that_differs_from_the_pin_fails_the_scan(

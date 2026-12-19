@@ -66,6 +66,14 @@ def remote(tmp_path: Path) -> tuple[Path, dict[str, str]]:
         _git("add", "package.json", cwd=work)
         _git("commit", "-m", label, cwd=work)
         shas[label] = _git("rev-parse", "HEAD", cwd=work)
+    # A commit main does not have, as a fork's commit would be.
+    _git("checkout", "-q", "-b", "fork", shas["old"], cwd=work)
+    (work / "package.json").write_text(
+        json.dumps({"name": "pinned-fork", "version": "1.0.0"}), encoding="utf-8"
+    )
+    _git("commit", "-q", "-am", "fork", cwd=work)
+    shas["fork"] = _git("rev-parse", "HEAD", cwd=work)
+    _git("checkout", "-q", "main", cwd=work)
     bare = tmp_path / "remote.git"
     _git("clone", "--bare", str(work), str(bare), cwd=tmp_path)
     _git("symbolic-ref", "HEAD", "refs/heads/main", cwd=bare)
@@ -98,11 +106,20 @@ def pipeline(
 
 
 def _seed(*, requested_sha: str | None, ref: str | None) -> uuid.UUID:
+    return _seed_with_prior(requested_sha=requested_sha, ref=ref, prior=False)[0]
+
+
+def _seed_with_prior(
+    *, requested_sha: str | None, ref: str | None, prior: bool
+) -> tuple[uuid.UUID, uuid.UUID | None]:
+    """The queued scan, and with *prior* an earlier succeeded scan of the
+    same ref: the live verdict a new success on the ref retires."""
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
     from core.config import database_url
+    from services.scan_service import normalize_ref
 
-    async def _build() -> uuid.UUID:
+    async def _build() -> tuple[uuid.UUID, uuid.UUID | None]:
         engine = create_async_engine(database_url(), future=True)
         factory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
         async with factory() as s:
@@ -113,6 +130,20 @@ def _seed(*, requested_sha: str | None, ref: str | None) -> uuid.UUID:
             project = await make_project(
                 s, team=team, git_url=f"https://github.com/acme/pinned-{uuid.uuid4().hex[:8]}"
             )
+            prior_id: uuid.UUID | None = None
+            if prior:
+                earlier = Scan(
+                    project_id=project.id,
+                    kind="source",
+                    status="succeeded",
+                    progress_percent=100,
+                    requested_by_user_id=user.id,
+                    scan_metadata={"ref": ref} if ref else {},
+                    ref=normalize_ref(ref),
+                )
+                s.add(earlier)
+                await s.flush()
+                prior_id = earlier.id
             scan = Scan(
                 project_id=project.id,
                 kind="source",
@@ -120,13 +151,14 @@ def _seed(*, requested_sha: str | None, ref: str | None) -> uuid.UUID:
                 progress_percent=0,
                 requested_by_user_id=user.id,
                 scan_metadata={"ref": ref} if ref else {},
+                ref=normalize_ref(ref) if prior else None,
                 requested_sha=requested_sha,
             )
             s.add(scan)
             await s.commit()
             scan_id = scan.id
         await engine.dispose()
-        return scan_id
+        return scan_id, prior_id
 
     return asyncio.run(_build())
 
@@ -210,3 +242,93 @@ def test_a_rerun_does_not_inherit_the_dead_runs_commit(
     scan = _run(scan_id, sync_session)
     assert scan.status == "succeeded", scan.error_message
     assert (scan.scanned_sha, scan.sha_source) == (None, None)
+
+
+@pytest.mark.usefixtures("pipeline")
+@pytest.mark.parametrize(("label", "retired"), [("old", True), ("fork", False)])
+def test_only_a_commit_on_the_ref_retires_the_refs_verdict(
+    remote: tuple[Path, dict[str, str]], sync_session: Session, label: str, retired: bool
+) -> None:
+    """An old commit of main scans and, like any success on the ref, retires
+    the earlier verdict. A commit main does not have fails, and the earlier
+    verdict stays live: the ref's verdict is never replaced by one for code
+    the ref does not contain."""
+    _, shas = remote
+    scan_id, prior_id = _seed_with_prior(
+        requested_sha=shas[label], ref="refs/heads/main", prior=True
+    )
+    scan = _run(scan_id, sync_session)
+    prior = sync_session.get(Scan, prior_id)
+    assert prior is not None
+    sync_session.refresh(prior)
+    if retired:
+        assert scan.status == "succeeded", scan.error_message
+        assert (scan.scanned_sha, scan.sha_source) == (shas["old"], "pinned")
+        assert prior.superseded_by_scan_id == scan_id
+    else:
+        assert scan.status == "failed"
+        assert scan.error_message == (
+            f"fetch aborted: the requested commit {shas['fork']} is not on"
+            f" refs/heads/main (its tip is {shas['main']})"
+        )
+        assert (scan.scanned_sha, scan.sha_source) == (None, None)
+        assert (prior.superseded_at, prior.superseded_by_scan_id) == (None, None)
+
+
+_TOKEN = "s3cr3t-token-value"
+_URL = f"https://x-access-token:{_TOKEN}@git.example.invalid/acme/api"
+
+
+@pytest.mark.usefixtures("pipeline")
+@pytest.mark.parametrize("pinned", [False, True])
+def test_a_git_timeout_leaves_the_credential_nowhere(
+    remote: tuple[Path, dict[str, str]],
+    sync_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    pinned: bool,
+) -> None:
+    """The clone URL carries the project's credential. A git that times out
+    used to raise ``TimeoutExpired`` with that URL in its argv into the task's
+    catch-all, which logs the traceback and writes ``str(exc)`` to the scan."""
+    import structlog
+
+    _, shas = remote
+    monkeypatch.setattr(
+        "tasks.scan_source.validate_git_url_with_ip",
+        lambda _url: ("https://git.example.invalid/acme/api", "203.0.113.7"),
+    )
+    monkeypatch.setattr("tasks.scan_source._decrypt_project_credential", lambda **_kwargs: _TOKEN)
+    real_run = subprocess.run
+    seen: list[list[str]] = []
+
+    def _time_out(cmd: Any, *args: Any, **kwargs: Any) -> Any:
+        """Networked git times out, with the authenticated URL in its argv
+        (clone) or in what it printed (fetch reads the URL from the remote)."""
+        if isinstance(cmd, list) and cmd and cmd[0] == "git":
+            seen.append(cmd)
+            if "clone" in cmd or "fetch" in cmd:
+                raise subprocess.TimeoutExpired(cmd, 600, output=_URL, stderr=_URL)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr("tasks.scan_source.subprocess.run", _time_out)
+    scan_id = _seed(requested_sha=shas["main"] if pinned else None, ref=None)
+    with structlog.testing.capture_logs() as logs:
+        scan = _run(scan_id, sync_session)
+    # The credential did reach git's argv (clone, or remote add before a
+    # fetch): the test exercises the real hazard.
+    assert any(_TOKEN in arg for cmd in seen for arg in cmd)
+    step = "fetch" if pinned else "clone"
+    assert scan.status == "failed"
+    assert scan.error_message == f"fetch aborted: git {step} timed out after 600s"
+    out, err = capfd.readouterr()
+    for text in (
+        scan.error_message,
+        json.dumps(scan.scan_metadata),
+        repr(logs),
+        out,
+        err,
+    ):
+        assert _TOKEN not in text
+    assert not [entry for entry in logs if entry.get("event") == "scan_source_unhandled_error"]

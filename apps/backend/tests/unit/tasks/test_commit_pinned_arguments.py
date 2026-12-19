@@ -16,6 +16,8 @@ look like options pin that none of them reaches git as an option.
 
 from __future__ import annotations
 
+import subprocess
+import traceback
 import uuid
 from pathlib import Path
 from typing import Any
@@ -25,8 +27,12 @@ import pytest
 from tasks import scan_source
 from tasks.scan_source import (
     build_git_fetch_commands,
+    build_pinned_fetch_commands,
+    build_ref_deepen_command,
     git_ref_to_fetch,
+    pinned_ref_to_check,
     pinned_sha_to_fetch,
+    run_git,
 )
 
 TARGET = Path("/w/source/repo")
@@ -77,12 +83,21 @@ def test_worker_refuses_non_strings(value: Any) -> None:
     assert pinned_sha_to_fetch(value) is None
 
 
-def test_pinned_commands_fetch_and_check_out_the_commit_itself() -> None:
-    """The commit, not the ref and not FETCH_HEAD, after ``--``."""
-    commands = build_git_fetch_commands(
+_PIN = [
+    "-c",
+    "http.followRedirects=false",
+    "-c",
+    "http.curloptResolve=git.example.com:443:203.0.113.7",
+]
+
+
+def test_pinned_commands_fetch_the_stated_ref_and_the_commit() -> None:
+    """The stated ref's tip (for the ancestry check) and the commit itself,
+    each after ``--`` and each with the redirect refusal and the address pin."""
+    commands = build_pinned_fetch_commands(
         clone_url="https://git.example.com/acme/api.git",
         target=TARGET,
-        ref="refs/heads/main",
+        stated_ref="refs/heads/main",
         resolve_option="http.curloptResolve=git.example.com:443:203.0.113.7",
         pinned_sha=SHA1,
     )
@@ -101,22 +116,93 @@ def test_pinned_commands_fetch_and_check_out_the_commit_itself() -> None:
             "git",
             "-C",
             str(TARGET),
-            "-c",
-            "http.followRedirects=false",
-            "-c",
-            "http.curloptResolve=git.example.com:443:203.0.113.7",
+            *_PIN,
             "fetch",
             "--depth",
             "1",
             "origin",
             "--",
-            SHA1,
+            "refs/heads/main",
         ],
-        ["git", "-C", str(TARGET), "checkout", "--quiet", "--detach", SHA1],
+        ["git", "-C", str(TARGET), *_PIN, "fetch", "--depth", "1", "origin", "--", SHA1],
     ]
-    flat = [arg for command in commands for arg in command]
-    assert "refs/heads/main" not in flat
-    assert "FETCH_HEAD" not in flat
+    assert "FETCH_HEAD" not in [arg for command in commands for arg in command]
+
+
+def test_a_sha256_pin_initialises_a_sha256_repository() -> None:
+    """``git init`` makes a SHA-1 repository unless told otherwise, and a
+    SHA-1 repository cannot fetch a SHA-256 commit."""
+    sha256 = build_pinned_fetch_commands(
+        clone_url="u", target=TARGET, stated_ref="HEAD", resolve_option=None, pinned_sha=SHA256
+    )
+    sha1 = build_pinned_fetch_commands(
+        clone_url="u", target=TARGET, stated_ref="HEAD", resolve_option=None, pinned_sha=SHA1
+    )
+    assert sha256[0] == ["git", "init", "--quiet", "--object-format=sha256", str(TARGET)]
+    assert sha1[0] == ["git", "init", "--quiet", str(TARGET)]
+    assert sha256[1:] == [[a.replace(SHA1, SHA256) for a in c] for c in sha1[1:]]
+
+
+def test_the_deepen_command_keeps_the_pin_and_the_separator() -> None:
+    assert build_ref_deepen_command(
+        target=TARGET,
+        stated_ref="refs/heads/main",
+        resolve_option="http.curloptResolve=git.example.com:443:203.0.113.7",
+        depth=64,
+    ) == [
+        "git",
+        "-C",
+        str(TARGET),
+        *_PIN,
+        "fetch",
+        "--depth",
+        "64",
+        "origin",
+        "--",
+        "refs/heads/main",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("metadata", "expected"),
+    [
+        ({}, "HEAD"),
+        ({"ref": None}, "HEAD"),
+        ({"ref": "  "}, "HEAD"),
+        ({"ref": "refs/heads/main"}, "refs/heads/main"),
+        ({"ref": "main"}, "main"),
+        ({"ref": "refs/tags/v1.2.0"}, "refs/tags/v1.2.0"),
+        ({"ref": "refs/pull/12/merge"}, "refs/pull/12/head"),
+        ({"ref": "refs/pull/12/head"}, "refs/pull/12/head"),
+        ({"ref": "refs/merge-requests/7/merge"}, "refs/merge-requests/7/head"),
+        ({"ref": "refs/merge-requests/7/head"}, "refs/merge-requests/7/head"),
+    ],
+)
+def test_the_ref_a_pin_is_checked_against(metadata: dict[str, Any], expected: str) -> None:
+    assert pinned_ref_to_check(metadata) == expected
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        "main:refs/heads/evil",
+        "+refs/heads/main",
+        "refs/heads/*",
+        "refs/heads/ma?n",
+        "refs/heads/[m]ain",
+        "main^",
+        "main~1",
+        "refs\\heads\\main",
+        "--upload-pack=x",
+        "main..feature",
+        "refs/heads/a b",
+        42,
+    ],
+)
+def test_a_ref_that_is_not_plain_fails_a_pinned_scan(ref: Any) -> None:
+    """Never checked against the default branch instead: the scan would be
+    filed under a ref nobody verified."""
+    assert pinned_ref_to_check({"ref": ref}) is None
 
 
 def test_unpinned_commands_are_unchanged() -> None:
@@ -238,3 +324,84 @@ def test_fetch_source_fails_a_pin_without_a_git_repository(
             mock_only=False,
         )
     assert no_subprocess == []
+
+
+def test_fetch_source_fails_a_pin_whose_ref_is_not_plain(
+    tmp_path: Path, no_subprocess: list[Any]
+) -> None:
+    with pytest.raises(scan_source._FetchAborted, match="is not a plain ref"):
+        scan_source._fetch_source(
+            scan_uuid=uuid.uuid4(),
+            workspace=tmp_path,
+            git_url="https://github.com/acme/api.git",
+            scan_metadata={"ref": "main:refs/heads/x"},
+            requested_sha=SHA1,
+            mock_only=False,
+        )
+    assert no_subprocess == []
+
+
+# ---------------------------------------------------------------------------
+# run_git: no subprocess exception carries the command line out
+# ---------------------------------------------------------------------------
+
+_TOKEN = "s3cr3t-token-value"
+_URL = f"https://x-access-token:{_TOKEN}@git.example.com/acme/api.git"
+_CMD = ["git", "-c", "http.followRedirects=false", "clone", "--depth", "1", _URL, "/w/repo"]
+
+
+@pytest.mark.parametrize(
+    ("raised", "message"),
+    [
+        (
+            subprocess.TimeoutExpired(_CMD, 600, output=_URL, stderr=_URL),
+            "git clone timed out after 600s",
+        ),
+        (
+            subprocess.CalledProcessError(128, _CMD, output=_URL, stderr=_URL),
+            "git clone could not run (CalledProcessError)",
+        ),
+        (FileNotFoundError(2, "No such file", _URL), "git clone could not run (FileNotFoundError)"),
+    ],
+)
+def test_a_git_that_times_out_or_cannot_run_leaves_no_command_line(
+    raised: BaseException, message: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _raise(*_args: Any, **_kwargs: Any) -> Any:
+        raise raised
+
+    monkeypatch.setattr("tasks.scan_source.subprocess.run", _raise)
+    with pytest.raises(scan_source._FetchAborted) as caught:
+        run_git(_CMD, timeout=600, credential=_TOKEN)
+    assert str(caught.value) == message
+    assert caught.value.__cause__ is None
+    assert caught.value.__context__ is None
+    rendered = "".join(traceback.format_exception(caught.value))
+    assert _TOKEN not in rendered
+    assert "git.example.com" not in rendered
+
+
+def test_run_git_scrubs_the_credential_from_stderr(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _fail(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(
+            cmd, 128, "", f"fatal: could not read Username for '{_URL}': {_TOKEN}\n"
+        )
+
+    monkeypatch.setattr("tasks.scan_source.subprocess.run", _fail)
+    result = run_git(_CMD, timeout=600, credential=_TOKEN)
+    assert result.returncode == 128
+    assert _TOKEN not in result.stderr
+    assert result.stderr.startswith("fatal: could not read Username for 'https://***@")
+
+
+@pytest.mark.parametrize(
+    ("cmd", "step"),
+    [
+        (["git", "init", "--quiet", "/w"], "init"),
+        (["git", "-C", "/w", "-c", "a=b", "-c", "c=d", "fetch", "origin"], "fetch"),
+        (["git", "-c", "a=b", "clone", "u", "/w"], "clone"),
+        (["git", "-C", "/w"], "git"),
+    ],
+)
+def test_the_step_named_in_a_git_failure(cmd: list[str], step: str) -> None:
+    assert scan_source._git_step(cmd) == step
