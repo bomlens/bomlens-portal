@@ -609,6 +609,9 @@ x-backend-env: &backend-env
   # Policy change requests (stage 4, unit 4-03). Off until the release that
   # turns them on; only true/1/yes/on turns them on.
   CHANGE_REQUESTS_ENABLED: ${CHANGE_REQUESTS_ENABLED:-false}
+  # Commit-pinned source scans (stage 4, unit 4-06). Read by backend, workers
+  # and webhooks alike; off means a scan request naming commit_sha is a 422.
+  COMMIT_PINNED_SCANS_ENABLED: ${COMMIT_PINNED_SCANS_ENABLED:-false}
   # Stored finding priorities (stage 3). Off until 0.31.0; off writes nothing.
   PRIORITY_STORAGE_ENABLED: ${PRIORITY_STORAGE_ENABLED:-false}
   # Per-axis risk model (stage 3, unit 3-08). Off by default; off means the

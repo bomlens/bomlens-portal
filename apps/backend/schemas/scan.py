@@ -35,6 +35,7 @@ from pydantic import (
     model_validator,
 )
 
+from core.config import commit_pinned_scans_enabled
 from core.pii_mask import mask_git_url
 from core.url_guard import GitUrlValidationError, validate_git_url
 from schemas.group import GroupBreadcrumbEntry
@@ -903,6 +904,10 @@ class ProjectListResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+#: A full commit id as a caller may send it; stored lowercased.
+_COMMIT_SHA_INPUT = re.compile(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}")
+
+
 class ScanCreate(BaseModel):
     """
     Inbound payload for POST /v1/projects/{project_id}/scans.
@@ -917,6 +922,39 @@ class ScanCreate(BaseModel):
 
     kind: ScanKind = "source"
     metadata: dict[str, Any] = Field(default_factory=dict)
+    #: Commit-pinned scans (unit 4-06): the full commit id the worker must
+    #: check out. Only while ``COMMIT_PINNED_SCANS_ENABLED`` is on; with it
+    #: off the field is refused as it was before it existed.
+    commit_sha: str | None = Field(
+        default=None,
+        description=(
+            "Full commit id (40 or 64 hexadecimal characters) to scan. The worker "
+            "checks out exactly this commit and fails the scan when it cannot; it "
+            "never falls back to another commit or the default branch."
+        ),
+    )
+
+    @field_validator("commit_sha")
+    @classmethod
+    def _validate_commit_sha(cls, value: str | None) -> str | None:
+        """Accept only a full hex commit id, and only while the switch is on.
+
+        A full id, not an abbreviation or a ref name: what a pinned scan
+        checks out must be exactly one commit, and the value reaches the git
+        command line, so anything that is not plain hex (a leading dash, a
+        space, ``..``, a ref that looks like an option) is refused here, long
+        before a worker sees it. The worker checks it again.
+        """
+        if value is None:
+            return None
+        if not commit_pinned_scans_enabled():
+            raise ValueError(
+                "commit_sha is not accepted: commit-pinned scans are not enabled"
+                " on this server"
+            )
+        if not isinstance(value, str) or _COMMIT_SHA_INPUT.fullmatch(value) is None:
+            raise ValueError("commit_sha must be 40 or 64 hexadecimal characters")
+        return value.lower()
 
     @field_validator("metadata")
     @classmethod
@@ -1004,6 +1042,23 @@ class ScanCreate(BaseModel):
             )
 
         return value
+
+    @model_validator(mode="after")
+    def _commit_sha_needs_a_git_source(self) -> ScanCreate:
+        """A pinned commit only means something for a git checkout.
+
+        A container scan reads an image and an upload scan reads an archive;
+        neither has a commit to check out, so accepting ``commit_sha`` would
+        record a pin nobody verified.
+        """
+        if self.commit_sha is None:
+            return self
+        source_type = str(self.metadata.get("source_type", "git")).strip().lower()
+        if self.kind != "source" or source_type != "git":
+            raise ValueError(
+                "commit_sha applies only to a source scan of the project's git repository"
+            )
+        return self
 
     @model_validator(mode="after")
     def _require_image_ref_for_container_scans(self) -> ScanCreate:

@@ -156,6 +156,7 @@ def test_failed_scan_keeps_its_log_after_the_task_cleans_up(
         scan_metadata = {"image_ref": "alpine:3.19"}
         id = scan_uuid
         ref = None
+        requested_sha = None  # unit 4-06
 
     class _FakeProject:
         id = _FakeScan.project_id
@@ -369,6 +370,7 @@ def test_rerun_separates_attempts_and_gets_a_fresh_line_budget(
         scan_metadata = {"image_ref": "alpine:3.19"}
         id = scan_uuid
         ref = None
+        requested_sha = None  # unit 4-06
 
     class _FakeProject:
         id = _FakeScan.project_id

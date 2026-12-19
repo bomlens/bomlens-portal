@@ -155,6 +155,45 @@ async def test_capacity_clearing_enqueues_the_scan_and_updates_outcome(
     assert refreshed.enqueued_scan_id is not None
 
 
+@pytest.mark.parametrize(("switch", "pinned"), [("true", True), ("false", False)])
+async def test_the_retry_pins_the_commit_the_delivery_named(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, switch: str, pinned: bool
+) -> None:
+    """Unit 4-06: the webhook keeps the delivery's commit in the metadata the
+    retry replays, so the retried scan pins the same commit (and nothing
+    while the switch is off)."""
+    from models import Scan
+
+    delivery, project = await _seed_delivery(
+        db_session, outcome="skipped_team_at_capacity", with_blocker=False
+    )
+    delivery_id, project_id = delivery.id, project.id
+    monkeypatch.setattr(
+        "services.scan_service.enqueue_scan", MagicMock(return_value="celery-task-fake"),
+        raising=False,
+    )
+    monkeypatch.setenv("SCAN_CONCURRENCY_CAP_PER_TEAM", "1")
+    monkeypatch.setenv("COMMIT_PINNED_SCANS_ENABLED", switch)
+    sha = "ab" * 20
+
+    from tasks.webhook_capacity_retry import _process_capacity_retry
+
+    with sync_session_scope() as sync_session:
+        result = _process_capacity_retry(
+            sync_session,
+            delivery_id=delivery_id,
+            project_id=project_id,
+            metadata={**_scan_metadata(delivery), "commit_sha": sha},
+            attempt=0,
+        )
+    assert result["outcome"] == "enqueued"
+    db_session.expire_all()
+    scan = (
+        await db_session.execute(select(Scan).where(Scan.id == uuid.UUID(str(result["scan_id"]))))
+    ).scalar_one()
+    assert scan.requested_sha == (sha if pinned else None)
+
+
 async def test_still_blocked_with_attempts_remaining_leaves_delivery_untouched(
     db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:

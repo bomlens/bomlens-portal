@@ -1,0 +1,250 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+"""
+Webhook deliveries pin the commit they name (unit 4-06), on real Postgres.
+
+  - With ``COMMIT_PINNED_SCANS_ENABLED`` on, the scan's ``requested_sha`` is
+    the delivery's commit: GitHub ``after`` (push) and
+    ``pull_request.head.sha``; GitLab ``checkout_sha`` (push) and
+    ``object_attributes.last_commit.id``. The pull request and merge request
+    payloads are the recorded fixtures the webhook tests already use.
+  - With it off, the scan and its metadata are what they were before 4-06.
+  - A value that is not a full commit (a deleted branch's all-zero ``after``,
+    an option-shaped string) pins nothing and the scan runs unpinned.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import secrets
+import uuid
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
+
+from core.crypto import encrypt_secret
+from models import Scan
+from tests._db_required import migrate_to_head
+from tests._helpers import make_organization, make_project, make_team, unique_suffix
+
+pytestmark = pytest.mark.integration
+
+FIXTURES = Path(__file__).resolve().parent.parent / "fixtures" / "webhooks"
+GITHUB_PR_HEAD = "4f2c9a1b7d3e5081ac6420f9e8b1d7c3a5920e64"
+GITLAB_MR_HEAD = "e83f4b71c0a29d6e5148b3f7a920dc61e473805b"
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _migrate_once() -> None:
+    migrate_to_head()
+
+
+@pytest.fixture
+async def client() -> AsyncIterator[AsyncClient]:
+    from main import app
+
+    transport = ASGITransport(app=app, raise_app_exceptions=False)
+    async with AsyncClient(transport=transport, base_url="http://testserver") as ac:
+        yield ac
+
+
+@pytest.fixture(autouse=True)
+def _no_celery(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "services.scan_service.enqueue_scan", lambda scan: f"celery-{scan.id}", raising=False
+    )
+
+
+async def _factory(client: AsyncClient) -> Any:
+    app = client._transport.app  # type: ignore[attr-defined]
+    factory = getattr(app.state, "session_factory", None)
+    if factory is None:
+        from core.db import _ensure_state
+
+        factory = _ensure_state(app)
+    return factory
+
+
+async def _project(client: AsyncClient, provider: str) -> tuple[str, str]:
+    factory = await _factory(client)
+    async with factory() as session:
+        org = await make_organization(session)
+        team = await make_team(session, organization=org)
+        project = await make_project(session, team=team)
+        host = "github.com" if provider == "github" else "gitlab.com"
+        project.git_url = f"https://{host}/acme/pinned-{unique_suffix()}"
+        secret = secrets.token_urlsafe(32)
+        project.webhook_secret_encrypted = encrypt_secret(secret)
+        project.webhook_provider = provider
+        await session.commit()
+        return str(project.git_url), secret
+
+
+async def _scan(client: AsyncClient, result: dict[str, Any]) -> Scan:
+    assert result["status"] == "enqueued", result
+    factory = await _factory(client)
+    async with factory() as session:
+        return (
+            await session.execute(select(Scan).where(Scan.id == uuid.UUID(str(result["scan_id"]))))
+        ).scalar_one()
+
+
+async def _github(client: AsyncClient, event: str, payload: dict[str, Any], secret: str) -> Any:
+    body = json.dumps(payload).encode()
+    digest = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+    response = await client.post(
+        "/v1/webhooks/github",
+        content=body,
+        headers={
+            "Content-Type": "application/json",
+            "X-Hub-Signature-256": f"sha256={digest}",
+            "X-GitHub-Event": event,
+            "X-GitHub-Delivery": str(uuid.uuid4()),
+        },
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def _gitlab(client: AsyncClient, event: str, payload: dict[str, Any], secret: str) -> Any:
+    response = await client.post(
+        "/v1/webhooks/gitlab",
+        content=json.dumps(payload).encode(),
+        headers={
+            "Content-Type": "application/json",
+            "X-Gitlab-Token": secret,
+            "X-Gitlab-Event": event,
+            "X-Gitlab-Webhook-UUID": str(uuid.uuid4()),
+        },
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _github_push(url: str, after: object) -> dict[str, Any]:
+    return {
+        "ref": "refs/heads/main",
+        "after": after,
+        "repository": {"clone_url": url, "html_url": url},
+        "pusher": {"name": "octocat"},
+    }
+
+
+def _github_pr(url: str) -> dict[str, Any]:
+    payload: dict[str, Any] = json.loads(
+        (FIXTURES / "github_pull_request_opened.json").read_text(encoding="utf-8")
+    )
+    payload["repository"]["clone_url"] = url
+    payload["repository"]["html_url"] = url
+    return payload
+
+
+def _gitlab_push(url: str, checkout_sha: object) -> dict[str, Any]:
+    return {
+        "object_kind": "push",
+        "ref": "refs/heads/main",
+        "checkout_sha": checkout_sha,
+        "project": {"git_http_url": url, "web_url": url},
+    }
+
+
+def _gitlab_mr(url: str) -> dict[str, Any]:
+    payload: dict[str, Any] = json.loads(
+        (FIXTURES / "gitlab_merge_request_update.json").read_text(encoding="utf-8")
+    )
+    payload["project"]["git_http_url"] = url
+    payload["project"]["web_url"] = url
+    return payload
+
+
+async def _deliver(client: AsyncClient, case: str, value: object = None) -> Scan:
+    if case == "github_push":
+        url, secret = await _project(client, "github")
+        return await _scan(client, await _github(client, "push", _github_push(url, value), secret))
+    if case == "github_pr":
+        url, secret = await _project(client, "github")
+        return await _scan(client, await _github(client, "pull_request", _github_pr(url), secret))
+    if case == "gitlab_push":
+        url, secret = await _project(client, "gitlab")
+        return await _scan(client, await _gitlab(client, "Push Hook", _gitlab_push(url, value), secret))
+    url, secret = await _project(client, "gitlab")
+    # A fresh head per run: GitLab deliveries without a header id are keyed
+    # on it, and the fixture's own value would collide across runs. The
+    # header id is sent here, so the fixture value is kept.
+    return await _scan(client, await _gitlab(client, "Merge Request Hook", _gitlab_mr(url), secret))
+
+
+_PUSHED = "c0ffee" + "0" * 33 + "1"
+
+
+@pytest.mark.parametrize(
+    ("case", "value", "expected"),
+    [
+        ("github_push", _PUSHED, _PUSHED),
+        ("github_push", _PUSHED.upper(), _PUSHED),
+        ("github_pr", None, GITHUB_PR_HEAD),
+        ("gitlab_push", _PUSHED, _PUSHED),
+        ("gitlab_mr", None, GITLAB_MR_HEAD),
+    ],
+)
+async def test_a_delivery_pins_the_commit_it_names(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+    value: object,
+    expected: str,
+) -> None:
+    monkeypatch.setenv("COMMIT_PINNED_SCANS_ENABLED", "true")
+    scan = await _deliver(client, case, value)
+    assert scan.requested_sha == expected
+    assert scan.scan_metadata["commit_sha"] == expected
+    assert (scan.scanned_sha, scan.sha_source) == (None, None)
+
+
+@pytest.mark.parametrize(
+    ("case", "value"),
+    [
+        ("github_push", "0" * 40),
+        ("github_push", "--upload-pack=touch /tmp/pwned"),
+        ("github_push", "a" * 39),
+        ("github_push", None),
+        ("github_push", 12345),
+        ("gitlab_push", "0" * 40),
+        ("gitlab_push", "a" * 40 + " x"),
+    ],
+)
+async def test_a_value_that_is_not_a_commit_pins_nothing(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, case: str, value: object
+) -> None:
+    monkeypatch.setenv("COMMIT_PINNED_SCANS_ENABLED", "true")
+    scan = await _deliver(client, case, value)
+    assert scan.requested_sha is None
+    assert "commit_sha" not in scan.scan_metadata
+
+
+@pytest.mark.parametrize("case", ["github_push", "github_pr", "gitlab_push", "gitlab_mr"])
+async def test_switch_off_leaves_the_scan_as_before(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """Golden: the metadata keys a webhook scan carried before unit 4-06."""
+    monkeypatch.delenv("COMMIT_PINNED_SCANS_ENABLED", raising=False)
+    scan = await _deliver(client, case, _PUSHED)
+    assert scan.requested_sha is None
+    assert set(scan.scan_metadata) <= {
+        "trigger",
+        "source",
+        "provider",
+        "event_type",
+        "delivery_id",
+        "ref",
+        "vcs_sender",
+    }
+    assert {"trigger", "source", "provider", "event_type", "delivery_id", "ref"} <= set(
+        scan.scan_metadata
+    )

@@ -162,7 +162,9 @@ def _process_capacity_retry(
 
     reason = capacity_guard_reason_sync(session, team_id=project.team_id)
     if reason is None:
-        scan_id = enqueue_system_triggered_scan_sync(session, project, metadata=metadata)
+        scan_id = enqueue_system_triggered_scan_sync(
+            session, project, metadata=metadata, commit_sha=metadata.get("commit_sha")
+        )
         status = "enqueued" if scan_id else "skipped_active_scan"
         delivery.outcome = status
         if scan_id is not None:

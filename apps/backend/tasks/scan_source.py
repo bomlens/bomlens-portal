@@ -137,6 +137,7 @@ from models import (
     ScanArtifact,
     ScanComponent,
 )
+from models.scan import COMMIT_SHA_PATTERN
 from models.scan_fingerprint import compute_scan_fingerprint
 from services import (
     sbom_component_walk,
@@ -323,6 +324,8 @@ def _run_source_task(self: Any, scan_id: str, *, engine: str) -> None:
             # for the SAME (project_id, ref), snapshotted here for the same
             # session-detach reason as scan_metadata above.
             scan_ref = scan.ref
+            # Unit 4-06: the commit this scan must check out, or None.
+            requested_sha = scan.requested_sha
 
         # M1/M2 (concurrency-scaling plan) load-test mode: hold this worker
         # slot busy for a fixed delay instead of running cdxgen/scancode/Trivy,
@@ -345,6 +348,7 @@ def _run_source_task(self: Any, scan_id: str, *, engine: str) -> None:
                 scan_metadata=scan_metadata,
                 ref=scan_ref,
                 engine=engine,
+                requested_sha=requested_sha,
             )
     except bomlens_engine.EngineScanCancelled as exc:
         # The BomLens engine noticed the scan was cancelled: the row already
@@ -424,6 +428,7 @@ def _run_pipeline(
     scan_metadata: dict[str, Any] | None = None,
     ref: str | None = None,
     engine: str = "inprocess",
+    requested_sha: str | None = None,
 ) -> None:
     """Execute the scan stages, each with its own commit.
 
@@ -450,6 +455,7 @@ def _run_pipeline(
         project_id=project_id,
         scan_metadata=scan_metadata or {},
         mock_only=False,
+        requested_sha=requested_sha,
     )
 
     # The PROJECT root vs the workspace parent: the git path clones into
@@ -1131,6 +1137,7 @@ def _fetch_source(
     project_id: uuid.UUID | None = None,
     scan_metadata: dict[str, Any] | None = None,
     mock_only: bool = True,
+    requested_sha: str | None = None,
 ) -> Path:
     """Stage 2 fetch — git clone (default) or uploaded-zip extraction.
 
@@ -1164,6 +1171,18 @@ def _fetch_source(
     # canonical strip().lower() so worker and API agree on the source strategy
     # and neither relies on the schema being the sole gatekeeper.
     source_type = str(metadata.get("source_type", "git")).strip().lower()
+
+    # Unit 4-06: a commit-pinned scan checks out that commit or does not run.
+    # The value is checked again here, not trusted from the row: it reaches
+    # the git command line. An invalid one fails the scan; it never turns
+    # into an unpinned scan of whatever the ref or default branch holds.
+    pinned_sha: str | None = None
+    if requested_sha is not None:
+        pinned_sha = pinned_sha_to_fetch(requested_sha)
+        if pinned_sha is None:
+            raise _FetchAborted("the requested commit is not a full commit id")
+        if source_type == "upload" or not git_url:
+            raise _FetchAborted("a commit-pinned scan needs the project's git repository")
 
     # feat/zip-upload: extract an uploaded archive instead of cloning.
     if source_type == "upload":
@@ -1267,6 +1286,7 @@ def _fetch_source(
         target=target,
         ref=ref,
         resolve_option=resolve_option,
+        pinned_sha=pinned_sha,
     )
 
     # subprocess is imported at module scope so the prep helper can use it
@@ -1284,6 +1304,7 @@ def _fetch_source(
         port=port,
         credential_injected=credential_injected,
         ref=ref,
+        pinned_sha=pinned_sha,
     )
     try:  # pragma: no cover
         return run_git_fetch_commands(
@@ -1295,6 +1316,7 @@ def _fetch_source(
             resolve_option=resolve_option,
             credential=credential,
             source_dir=source_dir,
+            pinned_sha=pinned_sha,
         )
     except _FetchAborted as exc:  # pragma: no cover
         # Redirects are refused (NO_REDIRECTS). The one redirect a forge
@@ -1307,7 +1329,11 @@ def _fetch_source(
         shutil.rmtree(target, ignore_errors=True)
         return run_git_fetch_commands(
             build_git_fetch_commands(
-                clone_url=retry_url, target=target, ref=ref, resolve_option=resolve_option
+                clone_url=retry_url,
+                target=target,
+                ref=ref,
+                resolve_option=resolve_option,
+                pinned_sha=pinned_sha,
             ),
             scan_uuid=scan_uuid,
             clone_url=retry_url,
@@ -1316,6 +1342,7 @@ def _fetch_source(
             resolve_option=resolve_option,
             credential=credential,
             source_dir=source_dir,
+            pinned_sha=pinned_sha,
         )
 
 
@@ -1350,6 +1377,7 @@ def run_git_fetch_commands(
     resolve_option: str | None,
     credential: str | None,
     source_dir: Path,
+    pinned_sha: str | None = None,
 ) -> Path:
     """Run the fetch commands and decide what a failure means.
 
@@ -1366,8 +1394,15 @@ def run_git_fetch_commands(
     can reject you. Those stay covered by the unit tests on
     ``build_authenticated_clone_url`` and ``_scrub_clone_stderr``.
 
+    Unit 4-06: after the checkout the commit actually checked out is read
+    with ``git rev-parse HEAD`` and recorded on the scan
+    (:func:`confirm_checkout`). With *pinned_sha* a failed fetch is terminal
+    (no fallback to the default branch), and so is a HEAD that is not
+    *pinned_sha*.
+
     Returns ``source_dir``. Raises :class:`_FetchAborted` when a fetch that
-    named no ref fails, which is terminal.
+    named no ref fails, when a pinned fetch fails, and when the checked-out
+    commit is not the pinned one, all of which are terminal.
     """
     for cmd in commands:
         completed = subprocess.run(  # noqa: S603
@@ -1393,6 +1428,14 @@ def run_git_fetch_commands(
         # the only sink for the credential on this failure path; the message
         # lands in `scan.error_message` (surfaced in the UI / audit).
         safe_stderr = _scrub_clone_stderr(completed.stderr.strip(), credential)
+        if pinned_sha is not None:
+            # A pinned scan describes one commit or nothing. Falling back to
+            # the default branch here would publish a verdict for code nobody
+            # asked about under the requested commit's name.
+            raise _FetchAborted(
+                f"the requested commit {pinned_sha} could not be fetched"
+                f" (git exited {completed.returncode}): {safe_stderr}"
+            )
         if ref is None:
             raise _FetchAborted(f"git clone exited {completed.returncode}: {safe_stderr}")
         # A named ref that will not fetch is usually gone rather than wrong: a
@@ -1410,14 +1453,129 @@ def run_git_fetch_commands(
         )
         _record_ref_fallback(scan_uuid=scan_uuid, ref=ref, reason=safe_stderr)
         shutil.rmtree(target, ignore_errors=True)
-        return _clone_default_branch(
+        _clone_default_branch(
             clone_url=clone_url,
             target=target,
             resolve_option=resolve_option,
             credential=credential,
             source_dir=source_dir,
         )
+        confirm_checkout(
+            scan_uuid=scan_uuid, target=target, pinned_sha=None, sha_source="ref_fallback"
+        )
+        return source_dir
+    if pinned_sha is not None:
+        sha_source = "pinned"
+    elif ref is None:
+        sha_source = "default_branch"
+    else:
+        sha_source = "ref_head"
+    confirm_checkout(
+        scan_uuid=scan_uuid, target=target, pinned_sha=pinned_sha, sha_source=sha_source
+    )
     return source_dir
+
+
+#: A full commit id as the worker accepts it: lowercase hex, 40 or 64 digits.
+_PINNED_SHA = re.compile(COMMIT_SHA_PATTERN)
+
+
+def pinned_sha_to_fetch(requested_sha: object) -> str | None:
+    """The commit a pinned scan fetches, or None when the value is not one.
+
+    The API schema and the ``ck_scans_requested_sha`` constraint both allow
+    only full lowercase hex, so None here means the row was changed past
+    both. Checked anyway because the value becomes a git argument: plain hex
+    cannot start with a dash, hold a space or ``..``, or name a ref.
+    """
+    if not isinstance(requested_sha, str) or _PINNED_SHA.match(requested_sha) is None:
+        return None
+    # ``re.match`` with ``$`` accepts one trailing newline; refuse it.
+    if requested_sha != requested_sha.strip():
+        return None
+    return requested_sha
+
+
+def read_checked_out_sha(target: Path) -> str | None:
+    """``git rev-parse HEAD`` of *target*, or None when git cannot say.
+
+    ``--verify`` with ``^{commit}`` makes git print exactly one commit id or
+    fail; the output is checked against the commit pattern before anyone
+    trusts it.
+    """
+    completed = subprocess.run(  # noqa: S603
+        # Fixed arguments plus our own workspace path; nothing from outside.
+        ["git", "-C", str(target), "rev-parse", "--verify", "--quiet", "HEAD^{commit}"],  # noqa: S607
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    if completed.returncode != 0:
+        return None
+    head = completed.stdout.strip()
+    return head if _PINNED_SHA.match(head) and head == head.strip() else None
+
+
+def confirm_checkout(
+    *,
+    scan_uuid: uuid.UUID,
+    target: Path,
+    pinned_sha: str | None,
+    sha_source: str,
+) -> str | None:
+    """Read the checked-out commit, enforce the pin, and record it on the scan.
+
+    A pinned scan whose HEAD is anything but *pinned_sha* (or unreadable)
+    fails: whatever was checked out is not the code the caller asked about.
+    An unpinned scan records what it can and runs as before when git cannot
+    say (the commit is then simply not known), which keeps every scan without
+    a requested commit behaving exactly as it did before unit 4-06.
+    """
+    head = read_checked_out_sha(target)
+    if pinned_sha is not None and head != pinned_sha:
+        raise _FetchAborted(
+            f"the checked-out commit {head or 'unknown'} is not the requested"
+            f" commit {pinned_sha}"
+        )
+    if head is None:
+        log.warning("scan_source_head_unreadable", scan_id=str(scan_uuid))
+        return None
+    _record_scanned_sha(
+        scan_uuid=scan_uuid,
+        scanned_sha=head,
+        sha_source=sha_source,
+        required=pinned_sha is not None,
+    )
+    return head
+
+
+def _record_scanned_sha(
+    *,
+    scan_uuid: uuid.UUID,
+    scanned_sha: str,
+    sha_source: str,
+    required: bool,
+) -> None:
+    """Write ``scanned_sha`` and ``sha_source`` on the scan row.
+
+    *required* (a pinned scan): a write that fails aborts the scan, because a
+    pinned scan without its confirmed commit cannot back a verdict for it.
+    Otherwise the write is bookkeeping and a failure is only logged.
+    """
+    try:
+        with sync_session_scope() as session:
+            scan = session.get(Scan, scan_uuid)
+            if scan is None:
+                return
+            scan.scanned_sha = scanned_sha
+            scan.sha_source = sha_source
+            # sync_session_scope does not commit on exit.
+            session.commit()
+    except Exception as exc:
+        if required:
+            raise _FetchAborted("the checked-out commit could not be recorded") from exc
+        log.warning("scan_source_scanned_sha_not_recorded", scan_id=str(scan_uuid))
 
 
 def git_ref_to_fetch(scan_metadata: dict[str, Any] | None) -> str | None:
@@ -1456,6 +1614,7 @@ def build_git_fetch_commands(
     target: Path,
     ref: str | None,
     resolve_option: str | None,
+    pinned_sha: str | None = None,
 ) -> list[list[str]]:
     """The git invocations that put *ref* (or the default branch) in *target*.
 
@@ -1474,6 +1633,12 @@ def build_git_fetch_commands(
     it must be repeated on every command that touches the network. Passing it
     only to the first would leave the fetch — the one that actually transfers
     the repository — free to follow a rotated DNS answer.
+
+    With *pinned_sha* (unit 4-06) the commit itself is fetched and checked
+    out, whatever *ref* says: the ref only names the scan's retention group
+    then. Hosts serve a commit by id (measured in unit 4-00 for the token
+    host; GitHub documents the same). *pinned_sha* must already have passed
+    :func:`pinned_sha_to_fetch`.
     """
     # http.followRedirects=false: the SSRF guard validated this URL's host and
     # pinned its address; a redirect (git's default follows the first one)
@@ -1481,6 +1646,15 @@ def build_git_fetch_commands(
     # #522, N-L2). A renamed repository whose old URL only redirects now fails
     # to fetch and has to be updated to its new URL.
     pin = [*NO_REDIRECTS, *(["-c", resolve_option] if resolve_option else [])]
+    if pinned_sha is not None:
+        return [
+            ["git", "init", "--quiet", str(target)],
+            ["git", "-C", str(target), "remote", "add", "origin", clone_url],
+            ["git", "-C", str(target), *pin, "fetch", "--depth", "1", "origin", "--", pinned_sha],
+            # The commit by id, not FETCH_HEAD: what is checked out is named by
+            # the request, and confirm_checkout verifies it afterwards.
+            ["git", "-C", str(target), "checkout", "--quiet", "--detach", pinned_sha],
+        ]
     if ref is None:
         return [["git", *pin, "clone", "--depth", "1", clone_url, str(target)]]
     return [
@@ -1643,6 +1817,10 @@ def _reset_scan_for_rerun(session: Session, scan: Scan) -> None:
     )
     session.execute(delete(ScanComponent).where(ScanComponent.scan_id == scan.id))
     session.execute(delete(ScanArtifact).where(ScanArtifact.scan_id == scan.id))
+    # Unit 4-06: a re-run fetches again; the commit it checks out is recorded
+    # afresh rather than inherited from the run that died.
+    scan.scanned_sha = None
+    scan.sha_source = None
 
 
 def _mark_running(session: Session, scan: Scan) -> None:

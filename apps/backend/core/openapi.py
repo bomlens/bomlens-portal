@@ -57,6 +57,7 @@ from fastapi.openapi.utils import get_openapi
 from core.config import (
     change_requests_enabled,
     check_policies_write_enabled,
+    commit_pinned_scans_enabled,
     priority_storage_enabled,
     risk_v2_enabled,
     services_enabled,
@@ -229,6 +230,10 @@ SWITCHED_FIELDS: tuple[tuple[str, str, Any, tuple[str, ...]], ...] = (
         (model, "risk_v2", risk_v2_enabled, ("RiskV2", "RiskAxis"))
         for model in ("ProjectOverviewResponse", "ProjectGovernance")
     ),
+    # Commit-pinned scans (unit 4-06): the scan request's ``commit_sha``.
+    # With the switch off the schema refuses the field as it refused it
+    # before it existed.
+    ("ScanCreate", "commit_sha", commit_pinned_scans_enabled, ()),
     (
         "TransitionApprovalListOut",
         "change_requests",
@@ -326,14 +331,16 @@ def install_openapi(app: FastAPI) -> None:
         # ``api.v1.change_requests`` and :data:`SWITCHED_FIELDS`;
         # ``CHECK_POLICIES_WRITE_ENABLED``, see ``api.v1.check_policies``;
         # ``PRIORITY_STORAGE_ENABLED``, see :data:`SWITCHED_PARAMETERS`;
-        # ``RISK_V2_ENABLED``, see :data:`SWITCHED_FIELDS`), so a document
-        # built under one value is not served under the other.
+        # ``RISK_V2_ENABLED``, see :data:`SWITCHED_FIELDS`;
+        # ``COMMIT_PINNED_SCANS_ENABLED``, see :data:`SWITCHED_FIELDS`), so a
+        # document built under one value is not served under the other.
         key = (
             services_enabled(),
             change_requests_enabled(),
             check_policies_write_enabled(),
             priority_storage_enabled(),
             risk_v2_enabled(),
+            commit_pinned_scans_enabled(),
         )
         if app.openapi_schema and getattr(app.state, "openapi_schema_key", None) == key:
             return app.openapi_schema

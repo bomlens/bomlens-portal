@@ -2767,6 +2767,23 @@ def check_policies_write_enabled() -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
+def commit_pinned_scans_enabled() -> bool:
+    """``COMMIT_PINNED_SCANS_ENABLED``: commit-pinned source scans (stage 4,
+    unit 4-06).
+
+    Off by default until the release that turns it on: before 0.31.0 only code
+    that changes no behaviour may ship. While it is off a scan request that
+    names ``commit_sha`` is refused with 422 (the same answer as before the
+    field existed), webhooks send no commit, and the in-progress 409 names the
+    active scan as it always has. The worker records the checked-out commit
+    (``scans.scanned_sha``) either way: that is bookkeeping, not behaviour.
+    Only ``true`` / ``1`` / ``yes`` / ``on`` turn it on. Read at call time
+    (rule #11).
+    """
+    raw = os.getenv("COMMIT_PINNED_SCANS_ENABLED", "false").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
 def security_finding_api_lock_timeout_seconds() -> int:
     """Longest wait for the judgment lock in an API request on the findings layer.
 
