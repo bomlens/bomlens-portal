@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -57,8 +58,9 @@ def test_serial_numbers_dates_and_temporary_names_do_not_differ() -> None:
     new["serialNumber"] = "urn:uuid:00000000-0000-0000-0000-000000000000"
     new["metadata"]["timestamp"] = "2030-01-01T00:00:00Z"
     new["annotations"][0]["timestamp"] = "2030-01-01T00:00:00Z"
-    new["annotations"][0]["text"] = old["annotations"][0]["text"].replace(
-        "Saturday, November 28, 2026", "Tuesday, January 1, 2030"
+    # The date is read from the capture: every recapture changes it.
+    new["annotations"][0]["text"] = re.sub(
+        r"\w+day, \w+ \d{1,2}, \d{4}", "Tuesday, January 1, 2030", old["annotations"][0]["text"]
     )
     assert new["annotations"][0]["text"] != old["annotations"][0]["text"]
     assert _diff(old, new) == []

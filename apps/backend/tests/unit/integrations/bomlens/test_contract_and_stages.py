@@ -125,7 +125,7 @@ def test_a_real_go_run_records_the_go_vulndb_step_and_leaves_the_stage_outcomes_
     step = result.step("go-vulndb")
     assert step is not None
     assert (step.status, step.reason) == ("ok", None)
-    assert step.counts == {"components": 2, "findings": 0, "already_reported": 23}
+    assert step.counts == {"components": 2, "findings": 0, "already_reported": 25}
     assert result.run_status == "succeeded"
     assert stages.stage_outcomes(result) == []
     roles = {o["role"] for o in _manifest("source-go-vulndb")["outputs"]}
