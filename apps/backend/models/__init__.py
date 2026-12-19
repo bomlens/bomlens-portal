@@ -183,6 +183,11 @@ from .transition_approval import (  # noqa: E402,F401  (imported for metadata si
 from .user_anonymisation_request import (  # noqa: E402,F401  (imported for metadata side effects)
     UserAnonymisationRequest,
 )
+from .vcs_connection import (  # noqa: E402,F401  (imported for metadata side effects)
+    VCS_HOST_KINDS,
+    VcsConnection,
+    VcsConnectionGroup,
+)
 
 __all__ = [
     "APIKey",
@@ -205,6 +210,9 @@ __all__ = [
     "TaskRun",
     "TASK_RUN_OUTCOME_VALUES",
     "TicketCredential",
+    "VCS_HOST_KINDS",
+    "VcsConnection",
+    "VcsConnectionGroup",
     "DEFAULT_AUTH_SCHEME",
     "License",
     "LicenseFetchCache",

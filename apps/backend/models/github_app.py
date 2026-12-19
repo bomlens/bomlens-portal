@@ -64,12 +64,14 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
+    Boolean,
     DateTime,
     ForeignKey,
     Index,
     String,
     Text,
     UniqueConstraint,
+    event,
     text,
 )
 from sqlalchemy.dialects.postgresql import UUID
@@ -129,6 +131,14 @@ class GitHubAppCredential(Base):
     # registered before its webhook is configured). Masked in the audit diff.
     webhook_secret_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
 
+    # Unit 4-07 (D4-7): whether a super_admin allowed this credential to post
+    # commit statuses. Off for every new row, so re-registering (a new row)
+    # starts off; the ``before_update`` listener below turns it off when the
+    # key or the app changes on an existing row.
+    post_commit_statuses: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+
     created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID_PK,
         ForeignKey("users.id", ondelete="SET NULL"),
@@ -174,6 +184,27 @@ class GitHubAppCredential(Base):
             postgresql_where=text("revoked_at IS NULL"),
         ),
     )
+
+
+#: Columns whose change makes an allowed credential a different credential.
+_COMMIT_STATUS_RESET_COLUMNS = ("private_key_encrypted", "app_id", "revoked_at")
+
+
+@event.listens_for(GitHubAppCredential, "before_update")
+def _reset_commit_statuses_on_key_change(_mapper, _connection, target) -> None:  # type: ignore[no-untyped-def]
+    """Turn ``post_commit_statuses`` off when the key, the app or revocation changes.
+
+    Plan revision 1 (D4-7): replacing or re-registering a credential must not
+    carry the super_admin's permission over to a key they never looked at.
+    Re-registering is a new row and starts off; this covers an in-place change.
+    """
+    from sqlalchemy import inspect
+
+    state = inspect(target)
+    for column in _COMMIT_STATUS_RESET_COLUMNS:
+        if state.attrs[column].history.has_changes():
+            target.post_commit_statuses = False
+            return
 
 
 # ---------------------------------------------------------------------------
