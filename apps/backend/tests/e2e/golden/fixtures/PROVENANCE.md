@@ -40,9 +40,18 @@ from a file with `//go:build windows`, so `golang.org/x/sys` is compiled into
 the windows build and into no other (`GOOS=linux go list -deps .` does not
 list it). The engine from 1.15.14 on reports such a module with scope
 `excluded`. The `x/sys` pin is from March 2022, before the fix for
-CVE-2022-29526, so the findings show whether a module built for another
-platform still counts. Both baselines were recorded in CI with
-`update_baselines=true` on the engine pinned in `core/config.py` at the time.
+CVE-2022-29526, so the findings would also show whether such a module counts.
+
+Both baselines were recorded in CI on 2026-12-19 with `update_baselines=true`
+(golden-nightly runs 50433021233 for the BomLens engine at bomlens-runner
+1.15.7 and 50433024065 for the in-process engine). Both engines list
+`github.com/google/uuid` only and leave `golang.org/x/sys` out, so an engine
+that lists it with scope `excluded` changes the component list and fails the
+gate. The same runs re-recorded `go`, `rust` and `ruby` byte for byte.
+
+The container baselines in `../baselines-bomlens/containers/` were recorded by
+the same BomLens run, against the pinned Trivy database, from the images in
+`../container_images.json` on linux/amd64.
 
 ## License text in the scancode fixtures
 
