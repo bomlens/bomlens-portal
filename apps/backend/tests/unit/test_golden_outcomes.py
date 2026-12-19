@@ -261,6 +261,15 @@ class TestSummary:
 
     def test_table_cells_cannot_break_the_table(self) -> None:
         assert gs._cell("a|b\n`c`") == "a\\|b 'c'"
+        # No HTML, no mention of a user or team from a record's text.
+        assert gs._cell("<img src=x> @org/team") == "&lt;img src=x&gt; &#64;org/team"
+
+    def test_an_unexpected_record_cannot_inject_rows(self, tmp_path: Path) -> None:
+        _write(tmp_path, "stray", {"outcome": "same", "detail": "", "drift": []},
+               kind="x |\n| forged | row")
+        rows = gs.summarise({}, gs.read_results(tmp_path))
+        table = gs.markdown(rows, "bomlens", RUN_ID, SHA)
+        assert "\n| forged" not in table
 
 
 # ---------------------------------------------------------------------------
@@ -299,6 +308,18 @@ class TestWorkflow:
         assert writers == {"golden-pr-comment", "nightly-alert"}
         job = workflow["jobs"]["golden-pr-comment"]
         assert job["permissions"] == {"pull-requests": "write"}
+        # The artifact is read by the id golden-summary's upload returned.
+        download = next(s for s in job["steps"] if "download-artifact" in s.get("uses", ""))
+        assert download["with"]["artifact-ids"] == (
+            "${{ needs.golden-summary.outputs.artifact_id }}"
+        )
+        assert "name" not in download["with"]
+        summary = workflow["jobs"]["golden-summary"]
+        assert summary["outputs"]["artifact_id"] == "${{ steps.upload.outputs.artifact-id }}"
+        for name in ("golden", "golden-containers"):
+            checkout = next(s for s in workflow["jobs"][name]["steps"]
+                            if s.get("uses", "").startswith("actions/checkout"))
+            assert checkout["with"]["persist-credentials"] is False, name
         assert job["needs"] == "golden-summary"
         assert "github.event_name == 'workflow_dispatch'" in job["if"]
         uses = [s.get("uses", "") for s in job["steps"]]

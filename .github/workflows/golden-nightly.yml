@@ -266,7 +266,10 @@ jobs:
       # run starts in-process and switches for its second pass.
       GOLDEN_ENGINE: ${{ (github.event.inputs.shadow == 'true' || github.event.schedule == '0 20 * * 6' || github.event.inputs.engine == 'inprocess') && 'inprocess' || 'bomlens' }}
     steps:
+      # The token is not kept in .git/config next to the engine.
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       # The engine images and the language images stage 1 pulls come on top
       # of the dev images; the runner's preinstalled SDKs are not used here.
@@ -721,6 +724,8 @@ jobs:
       SCAN_CONTAINER_ENGINE: inprocess
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Free runner disk
         run: |
@@ -1148,6 +1153,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
     env:
       # As in the golden job; a shadow run never reaches this job.
       GOLDEN_ENGINE: ${{ (github.event.schedule == '0 20 * * 6' || github.event.inputs.engine == 'inprocess') && 'inprocess' || 'bomlens' }}
@@ -1184,6 +1191,7 @@ jobs:
           exit "$status"
 
       - name: Upload the outcome table
+        id: upload
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -1199,7 +1207,7 @@ jobs:
   # older head is dropped, as is one older than the run already posted.
   golden-pr-comment:
     name: golden-pr-comment
-    if: ${{ always() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && (needs.golden-summary.result == 'success' || needs.golden-summary.result == 'failure') }}
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && needs.golden-summary.outputs.artifact_id != '' }}
     needs: golden-summary
     runs-on: ubuntu-22.04
     timeout-minutes: 5
@@ -1209,10 +1217,15 @@ jobs:
       group: golden-pr-comment-${{ github.ref }}
       cancel-in-progress: false
     steps:
+      # By the id golden-summary's own upload returned, not by name: an
+      # artifact another job of this run uploaded under the same name is
+      # never read.
       - uses: actions/download-artifact@v4
         with:
-          name: golden-summary
+          artifact-ids: ${{ needs.golden-summary.outputs.artifact_id }}
           path: ${{ runner.temp }}/golden-summary
+          # Files straight into path, as a download by name does.
+          merge-multiple: true
 
       - name: Post or update the PR comment
         env:

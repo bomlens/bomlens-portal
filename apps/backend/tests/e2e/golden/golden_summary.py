@@ -106,8 +106,12 @@ def verdict(rows: list[dict]) -> str:
 
 
 def _cell(text: str) -> str:
-    text = re.sub(r"\s+", " ", text).replace("|", "\\|").replace("`", "'")
-    return text[:_DETAIL_MAX]
+    """One table cell: no line break, no table or HTML markup, no mention."""
+    text = re.sub(r"\s+", " ", text)[:_DETAIL_MAX]
+    for raw, safe in (("&", "&amp;"), ("<", "&lt;"), (">", "&gt;"), ("|", "\\|"),
+                      ("`", "'"), ("@", "&#64;")):
+        text = text.replace(raw, safe)
+    return text
 
 
 def markdown(rows: list[dict], engine: str, run_id: str, head_sha: str) -> str:
@@ -129,7 +133,7 @@ def markdown(rows: list[dict], engine: str, run_id: str, head_sha: str) -> str:
     order = {o: i for i, o in enumerate(("different", "degraded", "missing", "same"))}
     for r in sorted(rows, key=lambda r: (order[r["outcome"]], r["name"])):
         lines.append(
-            f"| {_cell(r['name'])} | {r['kind']} | {LABELS[r['outcome']]} | "
+            f"| {_cell(r['name'])} | {_cell(r['kind'])} | {LABELS[r['outcome']]} | "
             f"{_cell(r['detail'])} | {_cell(', '.join(r['drift']))} |"
         )
     return "\n".join(lines) + "\n"
