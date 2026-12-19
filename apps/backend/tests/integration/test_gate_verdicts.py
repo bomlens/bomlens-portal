@@ -34,12 +34,21 @@ from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from models import APIKey, AuditLog, GateVerdict, Project, Scan
+from models import APIKey, AuditLog, GateVerdict, GateVerdictStatusName, Project, Scan
+from models.gate_verdict import (
+    MAX_CHECKS,
+    MAX_CHECKS_BYTES,
+    MAX_EVIDENCE_RUN_IDS,
+    MAX_EXCEPTION_IDS,
+)
 from services import gate_verdict_service as service
 from services.gate_verdict_service import (
     HEAD_LOCK_CLASS,
+    EvidenceForeign,
     EvidenceMissing,
+    EvidenceRequired,
     ProjectMissing,
+    StatusNameTaken,
     head_verdict,
     record_verdict,
     status_name_for,
@@ -47,6 +56,7 @@ from services.gate_verdict_service import (
 )
 from tests._db_required import migrate_to_head
 from tests._helpers import make_organization, make_project, make_scan, make_team, make_user
+from tests._security_check_ingest import seed_upload
 
 pytestmark = pytest.mark.integration
 
@@ -54,6 +64,10 @@ SHA = hashlib.sha1(b"4-10 commit").hexdigest()
 SHA256 = hashlib.sha256(b"4-10 commit").hexdigest()
 NAME = "bomlens-portal/app"
 CHECKS: list[dict[str, Any]] = [{"check_type": "sca", "state": "pass", "verdict": "pass"}]
+#: A success that needs no evidence: no gate applies.
+NOT_APPLICABLE: list[dict[str, Any]] = [
+    {"check_type": "sast", "state": "not_applicable", "verdict": "pass"}
+]
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -133,7 +147,9 @@ async def test_a_new_verdict_demotes_the_previous_head(
     db_factory: async_sessionmaker[Any], project: Project
 ) -> None:
     first = await write(db_factory, project.id, target_state="failure")
-    second = await write(db_factory, project.id, target_state="success", overall="pass")
+    second = await write(
+        db_factory, project.id, target_state="success", overall="pass", checks=NOT_APPLICABLE
+    )
 
     stored = await rows(db_factory, project.id)
     assert [(v.id, v.is_head) for v in stored] == [(first.id, False), (second.id, True)]
@@ -153,21 +169,19 @@ async def test_heads_are_per_commit_and_status_name(
 ) -> None:
     a = await write(db_factory, project.id)
     b = await write(db_factory, project.id, commit_sha=SHA256)
-    c = await write(db_factory, project.id, status_name="bomlens-portal/app-12345678")
+    # A project posts under one name: another is refused, nothing written.
+    with pytest.raises(StatusNameTaken):
+        await write(db_factory, project.id, status_name="bomlens-portal/app-12345678")
 
     assert all(v.is_head for v in await rows(db_factory, project.id))
     async with db_factory() as session:
-        assert [v.id for v in await verdict_history(session, project.id, commit_sha=SHA)] == [
-            c.id,
-            a.id,
-        ]
+        assert [v.id for v in await verdict_history(session, project.id, commit_sha=SHA)] == [a.id]
         only = await verdict_history(session, project.id, commit_sha=SHA, status_name=NAME)
         assert [v.id for v in only] == [a.id]
-        assert [v.id for v in await verdict_history(session, project.id, limit=1)] == [c.id]
+        assert [v.id for v in await verdict_history(session, project.id, limit=1)] == [b.id]
         assert {v.id for v in await verdict_history(session, project.id, limit=0)} <= {
             a.id,
             b.id,
-            c.id,
         }
         assert await head_verdict(session, project.id, SHA, "bomlens-portal/other") is None
 
@@ -178,7 +192,7 @@ async def test_the_stored_row_keeps_evidence_delivery_and_creator(
     async with db_factory() as session:
         user = await make_user(session)
         scan = await make_scan(session, project=project, status="succeeded")
-    run_ids = [uuid.uuid4(), uuid.uuid4()]
+    run_ids = sorted(seed_upload(project.id, b"{}", write_file=False) for _ in range(2))
     exception = uuid.uuid4()
     connection = uuid.uuid4()
     verdict = await write(
@@ -235,9 +249,9 @@ async def test_two_writers_leave_one_head(
                 project_id=project.id,
                 commit_sha=SHA,
                 status_name=NAME,
-                checks=CHECKS,
                 overall="pass",
                 target_state="success",
+                checks=NOT_APPLICABLE,
             )
         )
         await wait_for_head_lock_waiter(db_factory)
@@ -649,3 +663,533 @@ async def test_the_live_checks_and_head_index_match_the_model(
     # projects CASCADE, scans users api_keys SET NULL; no FK on delivery ids.
     assert sorted(fks.values()) == ["c", "n", "n", "n"]
     assert count is not None
+
+
+# ---------------------------------------------------------------------------
+# Review of PR #864: evidence of the project, derived and bounded input
+# ---------------------------------------------------------------------------
+
+
+async def _other_project(factory: async_sessionmaker[Any]) -> Project:
+    async with factory() as session:
+        org = await make_organization(session)
+        team = await make_team(session, organization=org)
+        return await make_project(session, team=team, git_url=None)
+
+
+@pytest.mark.parametrize("kind", ["scan", "run"])
+@pytest.mark.parametrize("target_state", ["success", "failure"])
+async def test_evidence_of_another_project_is_refused(
+    db_factory: async_sessionmaker[Any], project: Project, kind: str, target_state: str
+) -> None:
+    other = await _other_project(db_factory)
+    async with db_factory() as session:
+        scan = await make_scan(session, project=other, status="succeeded")
+    values: dict[str, Any] = (
+        {"evidence_scan_id": scan.id}
+        if kind == "scan"
+        else {"evidence_run_ids": [seed_upload(other.id, b"{}", write_file=False)]}
+    )
+    with pytest.raises(EvidenceForeign):
+        await write(db_factory, project.id, target_state=target_state, **values)
+    assert await rows(db_factory, project.id) == []
+
+
+async def test_evidence_is_taken_from_the_checks_when_not_named(
+    db_factory: async_sessionmaker[Any], project: Project
+) -> None:
+    async with db_factory() as session:
+        scan = await make_scan(session, project=project, status="succeeded")
+    run_a, run_b = (seed_upload(project.id, b"{}", write_file=False) for _ in range(2))
+    checks = [
+        {"check_type": "sca", "state": "pass", "scan_id": str(scan.id), "run_ids": []},
+        {"check_type": "sast", "state": "pass", "scan_id": None, "run_ids": [str(run_a)]},
+        {"check_type": "secret", "state": "pass", "run_ids": [str(run_b), str(run_a)]},
+    ]
+    verdict = await write(
+        db_factory, project.id, target_state="success", overall="pass", checks=checks
+    )
+    assert verdict.evidence_scan_id == scan.id
+    assert verdict.evidence_run_ids == [run_a, run_b]
+
+
+async def test_evidence_is_taken_from_check_results(
+    db_factory: async_sessionmaker[Any], project: Project
+) -> None:
+    from services.gate_checks import CheckResult
+    from services.security_check_policy import ResolvedCheckPolicy
+
+    async with db_factory() as session:
+        scan = await make_scan(session, project=project, status="succeeded")
+    policy = ResolvedCheckPolicy(
+        check_type="sca",
+        block_severity="high",
+        enforcement_mode="block",
+        missing_run_mode="block",
+        commit_status_enforcement_mode="block",
+        commit_status_observe_reason=None,
+    )
+    result = CheckResult(
+        check_type="sca", state="pass", verdict="pass", policy=policy, scan_id=scan.id
+    )
+    verdict = await write(
+        db_factory, project.id, target_state="success", overall="pass", checks=[result]
+    )
+    assert verdict.evidence_scan_id == scan.id
+    assert verdict.checks[0]["scan_id"] == str(scan.id)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"evidence_run_ids": [None]},
+        {"evidence_run_ids": ["not-a-uuid"]},
+        {"evidence_run_ids": "0" * 32},
+        {"exception_ids": [None]},
+        {"evidence_scan_id": "nope"},
+        {"checks": [{"check_type": "sca", "state": "pass", "run_ids": [None]}]},
+        {"checks": [{"check_type": "sca", "state": "pass", "run_ids": "x"}]},
+        {"checks": [{"check_type": "sca", "state": "pass", "scan_id": 7}]},
+        {"checks": ["sca"]},
+        {"checks": {"check_type": "sca"}},
+        {"checks": [{"bad": {1, 2}}]},
+    ],
+)
+async def test_null_and_non_uuid_entries_are_refused(
+    db_factory: async_sessionmaker[Any], project: Project, values: dict[str, Any]
+) -> None:
+    with pytest.raises(ValueError):
+        await write(db_factory, project.id, **values)
+    assert await rows(db_factory, project.id) == []
+
+
+async def test_string_ids_are_accepted_as_uuids(
+    db_factory: async_sessionmaker[Any], project: Project
+) -> None:
+    run = seed_upload(project.id, b"{}", write_file=False)
+    exception = uuid.uuid4()
+    verdict = await write(
+        db_factory, project.id, evidence_run_ids=[str(run)], exception_ids=[str(exception)]
+    )
+    assert verdict.evidence_run_ids == [run]
+    assert verdict.exception_ids == [exception]
+
+
+@pytest.mark.parametrize(
+    ("checks", "refused"),
+    [
+        (CHECKS, True),
+        ([], True),
+        ([*NOT_APPLICABLE, *CHECKS], True),
+        (NOT_APPLICABLE, False),
+        ([*NOT_APPLICABLE, {"check_type": "secret", "state": "not_applicable"}], False),
+    ],
+)
+async def test_a_success_needs_evidence_unless_no_gate_applies(
+    db_factory: async_sessionmaker[Any],
+    project: Project,
+    checks: list[dict[str, Any]],
+    refused: bool,
+) -> None:
+    if refused:
+        with pytest.raises(EvidenceRequired):
+            await write(
+                db_factory, project.id, target_state="success", overall="pass", checks=checks
+            )
+        assert await rows(db_factory, project.id) == []
+    else:
+        verdict = await write(
+            db_factory, project.id, target_state="success", overall="pass", checks=checks
+        )
+        assert verdict.evidence_scan_id is None and verdict.evidence_run_ids == []
+    # A failure needs none.
+    failure = await write(db_factory, project.id, checks=checks, commit_sha=SHA256)
+    assert failure.is_head
+
+
+@pytest.mark.parametrize("target_state", ["failure", "pending", "error"])
+async def test_a_non_success_citing_gone_evidence_is_stored(
+    db_factory: async_sessionmaker[Any], project: Project, target_state: str
+) -> None:
+    async with db_factory() as session:
+        scan = await make_scan(session, project=project, status="succeeded")
+    kept_run = seed_upload(project.id, b"{}", write_file=False)
+    gone_scan, gone_run = scan.id, uuid.uuid4()
+    async with db_factory() as session:
+        await session.execute(delete(Scan).where(Scan.id == gone_scan))
+        await session.commit()
+    checks = [
+        {"check_type": "sca", "state": "violation", "scan_id": str(gone_scan), "run_ids": []},
+        {"check_type": "sast", "state": "pass", "run_ids": [str(gone_run), str(kept_run)]},
+    ]
+    verdict = await write(
+        db_factory, project.id, target_state=target_state, overall="fail", checks=checks
+    )
+    async with db_factory() as session:
+        stored = await session.get(GateVerdict, verdict.id)
+        assert stored is not None and stored.is_head
+        assert stored.evidence_scan_id is None
+        assert stored.evidence_run_ids == [kept_run]
+        assert stored.checks == checks
+
+
+@pytest.mark.parametrize(
+    ("values", "match"),
+    [
+        ({"checks": CHECKS * (MAX_CHECKS + 1)}, "at most 32 entries"),
+        ({"checks": [{"check_type": "sca", "note": "x" * MAX_CHECKS_BYTES}]}, "bytes"),
+        (
+            {"evidence_run_ids": [uuid.uuid4() for _ in range(MAX_EVIDENCE_RUN_IDS + 1)]},
+            "at most 500",
+        ),
+        ({"exception_ids": [uuid.uuid4() for _ in range(MAX_EXCEPTION_IDS + 1)]}, "at most 1000"),
+        (
+            {
+                "checks": [
+                    {
+                        "check_type": f"c{i}",
+                        "run_ids": [str(uuid.uuid4()) for _ in range(30)],
+                    }
+                    for i in range(20)
+                ]
+            },
+            "at most 500",
+        ),
+    ],
+)
+async def test_oversized_input_is_refused(
+    db_factory: async_sessionmaker[Any], project: Project, values: dict[str, Any], match: str
+) -> None:
+    with pytest.raises(ValueError, match=match):
+        await write(db_factory, project.id, **values)
+
+
+async def test_the_largest_input_is_accepted(
+    db_factory: async_sessionmaker[Any], project: Project
+) -> None:
+    verdict = await write(
+        db_factory,
+        project.id,
+        checks=CHECKS * MAX_CHECKS,
+        exception_ids=[uuid.uuid4() for _ in range(MAX_EXCEPTION_IDS)],
+    )
+    assert len(verdict.checks) == MAX_CHECKS
+
+
+@pytest.mark.parametrize(
+    ("values", "constraint"),
+    [
+        ({"checks": [{}] * (MAX_CHECKS + 1)}, "ck_gate_verdicts_checks_size"),
+        ({"checks": [{"x": "y" * MAX_CHECKS_BYTES}]}, "ck_gate_verdicts_checks_size"),
+        ({"evidence_run_ids": [None]}, "ck_gate_verdicts_evidence_run_ids"),
+        (
+            {"evidence_run_ids": [uuid.uuid4() for _ in range(MAX_EVIDENCE_RUN_IDS + 1)]},
+            "ck_gate_verdicts_evidence_run_ids",
+        ),
+        ({"exception_ids": [uuid.uuid4(), None]}, "ck_gate_verdicts_exception_ids"),
+        (
+            {"exception_ids": [uuid.uuid4() for _ in range(MAX_EXCEPTION_IDS + 1)]},
+            "ck_gate_verdicts_exception_ids",
+        ),
+    ],
+)
+async def test_the_size_checks_refuse_what_the_service_would(
+    db_factory: async_sessionmaker[Any],
+    project: Project,
+    values: dict[str, Any],
+    constraint: str,
+) -> None:
+    row: dict[str, Any] = {
+        "project_id": project.id,
+        "commit_sha": SHA,
+        "status_name": NAME,
+        "checks": [],
+        "overall": "pass",
+        "target_state": "success",
+        **values,
+    }
+    async with db_factory() as session:
+        with pytest.raises(IntegrityError, match=constraint):
+            await session.execute(sa.insert(GateVerdict).values(**row))
+
+
+# ---------------------------------------------------------------------------
+# Review of PR #864: commit case, lock_timeout
+# ---------------------------------------------------------------------------
+
+
+async def test_lock_head_normalises_the_commit(
+    db_factory: async_sessionmaker[Any], project: Project
+) -> None:
+    verdict = await write(db_factory, project.id)
+    async with db_factory() as session:
+        head = await service.lock_head(session, project.id, f" {SHA.upper()} ", NAME)
+        assert head is not None and head.id == verdict.id
+        await session.rollback()
+        with pytest.raises(ValueError):
+            await service.lock_head(session, project.id, "abc", NAME)
+
+
+async def _lock_timeout_of(session: AsyncSession) -> str:
+    value = await session.scalar(text("SELECT current_setting('lock_timeout')"))
+    assert isinstance(value, str)
+    return value
+
+
+async def test_the_lock_timeout_does_not_leak_to_the_caller(
+    db_factory: async_sessionmaker[Any], project: Project
+) -> None:
+    async with db_factory() as session:
+        await session.execute(text("SET LOCAL lock_timeout = '3s'"))
+        await record_verdict(
+            session,
+            project_id=project.id,
+            commit_sha=SHA,
+            status_name=NAME,
+            checks=CHECKS,
+            overall="fail",
+            target_state="failure",
+        )
+        assert await _lock_timeout_of(session) == "3s"
+        await service.lock_head(session, project.id, SHA, NAME)
+        assert await _lock_timeout_of(session) == "3s"
+        # Restored when the service refuses inside the block too.
+        with pytest.raises(StatusNameTaken):
+            await record_verdict(
+                session,
+                project_id=project.id,
+                commit_sha=SHA,
+                status_name="bomlens-portal/elsewhere",
+                checks=CHECKS,
+                overall="fail",
+                target_state="failure",
+            )
+        assert await _lock_timeout_of(session) == "3s"
+        async with db_factory() as other:
+            other_scan = await make_scan(
+                other, project=await _other_project(db_factory), status="succeeded"
+            )
+        with pytest.raises(EvidenceForeign):
+            await record_verdict(
+                session,
+                project_id=project.id,
+                commit_sha=SHA,
+                status_name=NAME,
+                checks=CHECKS,
+                overall="fail",
+                target_state="failure",
+                evidence_scan_id=other_scan.id,
+            )
+        assert await _lock_timeout_of(session) == "3s"
+        await session.rollback()
+    async with db_factory() as session:
+        await service.status_name_for(session, project)
+        # The session default, not the service's 10 s.
+        assert await _lock_timeout_of(session) != "10s"
+
+
+# ---------------------------------------------------------------------------
+# Review of PR #864: status name reserved per repository
+# ---------------------------------------------------------------------------
+
+
+async def _project_with_id(
+    factory: async_sessionmaker[Any], *, project_id: uuid.UUID, slug: str, git_url: str
+) -> Project:
+    async with factory() as session:
+        org = await make_organization(session)
+        team = await make_team(session, organization=org)
+        project = Project(
+            id=project_id, team_id=team.id, name=f"P {slug}", slug=slug, git_url=git_url
+        )
+        session.add(project)
+        await session.commit()
+        await session.refresh(project)
+        return project
+
+
+async def test_a_suffixed_name_another_project_holds_gets_a_longer_suffix(
+    db_factory: async_sessionmaker[Any],
+) -> None:
+    url = f"https://github.com/acme/{uuid.uuid4().hex}"
+    # Another group's "api", created first, takes the plain name.
+    first_api = await _project_in_new_team(db_factory, slug="api", git_url=url)
+    # A project whose slug is "api-deadbeef" takes that plain name.
+    literal = await _project_in_new_team(db_factory, slug="api-deadbeef", git_url=url)
+    # A later "api" whose id starts with deadbeef: its 8-digit suffix name is
+    # the literal project's plain name.
+    later_id = uuid.UUID("deadbeef" + uuid.uuid4().hex[8:])
+    later = await _project_with_id(db_factory, project_id=later_id, slug="api", git_url=url)
+
+    async with db_factory() as session:
+        assert await status_name_for(session, first_api) == "bomlens-portal/api"
+        assert await status_name_for(session, literal) == "bomlens-portal/api-deadbeef"
+        assert await status_name_for(session, later) == f"bomlens-portal/api-{later_id.hex[:12]}"
+        await session.commit()
+    # Reserved: the same answer every time, and posting under another
+    # project's name is refused.
+    async with db_factory() as session:
+        assert await status_name_for(session, later) == f"bomlens-portal/api-{later_id.hex[:12]}"
+    with pytest.raises(StatusNameTaken):
+        await write(db_factory, later.id, status_name="bomlens-portal/api-deadbeef")
+    verdict = await write(
+        db_factory, later.id, status_name=f"bomlens-portal/api-{later_id.hex[:12]}"
+    )
+    assert verdict.is_head
+
+
+async def test_two_projects_claiming_one_name_at_once_get_two(
+    db_factory: async_sessionmaker[Any],
+) -> None:
+    url = f"https://github.com/acme/{uuid.uuid4().hex}"
+    a = await _project_in_new_team(db_factory, slug="api", git_url=url)
+    b = await _project_in_new_team(db_factory, slug="api", git_url=url)
+    async with db_factory() as first, db_factory() as second:
+        # b claims first and holds the repository lock, uncommitted; a waits.
+        # The plain name is the older project's, so b takes a suffix even
+        # while nothing holds the plain name yet.
+        name_b = await status_name_for(first, b)
+        racing = asyncio.create_task(status_name_for(second, a))
+        await wait_for_head_lock_waiter(db_factory)
+        await first.commit()
+        name_a = await asyncio.wait_for(racing, timeout=10)
+        await second.commit()
+    assert name_a == "bomlens-portal/api"
+    assert name_b == f"bomlens-portal/api-{b.id.hex[:8]}"
+
+
+async def test_a_written_name_wins_over_a_racing_claim(
+    db_factory: async_sessionmaker[Any],
+) -> None:
+    url = f"https://github.com/acme/{uuid.uuid4().hex}"
+    a = await _project_in_new_team(db_factory, slug="one", git_url=url)
+    b = await _project_in_new_team(db_factory, slug="two", git_url=url)
+    async with db_factory() as first, db_factory() as second:
+        # a posts under "shared" (a caller-chosen name), uncommitted.
+        await record_verdict(
+            first,
+            project_id=a.id,
+            commit_sha=SHA,
+            status_name="bomlens-portal/shared",
+            checks=CHECKS,
+            overall="fail",
+            target_state="failure",
+        )
+        racing = asyncio.create_task(
+            record_verdict(
+                second,
+                project_id=b.id,
+                commit_sha=SHA,
+                status_name="bomlens-portal/shared",
+                checks=CHECKS,
+                overall="fail",
+                target_state="failure",
+            )
+        )
+        await wait_for_head_lock_waiter(db_factory)
+        await first.commit()
+        with pytest.raises(StatusNameTaken):
+            await asyncio.wait_for(racing, timeout=10)
+        await second.rollback()
+
+
+async def test_the_reservation_table_refuses_a_shared_name(
+    db_factory: async_sessionmaker[Any],
+) -> None:
+    url = f"https://github.com/acme/{uuid.uuid4().hex}"
+    a = await _project_in_new_team(db_factory, slug="api", git_url=url)
+    b = await _project_in_new_team(db_factory, slug="api", git_url=url)
+    key = service.reservation_key(url, a.id)
+    async with db_factory() as session:
+        session.add(GateVerdictStatusName(project_id=a.id, repository_key=key, status_name=NAME))
+        await session.commit()
+    async with db_factory() as session:
+        session.add(GateVerdictStatusName(project_id=b.id, repository_key=key, status_name=NAME))
+        with pytest.raises(IntegrityError, match="uq_gate_verdict_status_names_repository_name"):
+            await session.flush()
+    async with db_factory() as session:
+        session.add(
+            GateVerdictStatusName(
+                project_id=a.id, repository_key=key, status_name="bomlens-portal/b"
+            )
+        )
+        with pytest.raises(IntegrityError, match="uq_gate_verdict_status_names_project_id"):
+            await session.flush()
+
+
+async def test_every_suffix_taken_is_refused(
+    db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = f"https://github.com/acme/{uuid.uuid4().hex}"
+    older = await _project_in_new_team(db_factory, slug="api", git_url=url)
+    project = await _project_in_new_team(db_factory, slug="api", git_url=url)
+    monkeypatch.setattr(service, "SUFFIX_LENGTHS", (8,))
+    key = service.reservation_key(url, project.id)
+    async with db_factory() as session:
+        holder = await _project_in_new_team(db_factory, slug="x", git_url=None)
+        session.add(
+            GateVerdictStatusName(
+                project_id=holder.id,
+                repository_key=key,
+                status_name=f"bomlens-portal/api-{project.id.hex[:8]}",
+            )
+        )
+        await session.commit()
+    async with db_factory() as session:
+        with pytest.raises(service.StatusNameUnavailable):
+            await status_name_for(session, project)
+    assert older.id != project.id
+
+
+def test_the_reservation_key() -> None:
+    project_id = uuid.uuid4()
+    assert service.reservation_key(None, project_id) == f"project/{project_id}"
+    assert service.reservation_key("https://h/a/b.git", project_id) == "h/a/b"
+    long_url = "https://h/" + "a" * 3000
+    key = service.reservation_key(long_url, project_id)
+    assert key.startswith("sha256/") and len(key) == len("sha256/") + 64
+
+
+# ---------------------------------------------------------------------------
+# Review of PR #864: a deleted project's verdicts
+# ---------------------------------------------------------------------------
+
+
+async def test_deleting_a_group_counts_its_projects_verdicts_in_the_audit_log(
+    db_factory: async_sessionmaker[Any],
+) -> None:
+    from services.admin_team_service import delete_team
+    from tests._helpers import principal_for
+
+    async with db_factory() as session:
+        org = await make_organization(session)
+        team = await make_team(session, organization=org)
+        project = await make_project(session, team=team, archived=True, git_url=None)
+        empty = await make_project(session, team=team, archived=True, git_url=None)
+        admin = await make_user(session, is_superuser=True)
+    await write(db_factory, project.id)
+    await write(db_factory, project.id, commit_sha=SHA256)
+    await write(db_factory, project.id)
+
+    async with db_factory() as session:
+        await delete_team(session, actor=principal_for(admin, role="super_admin"), team_id=team.id)
+
+    async with db_factory() as session:
+        assert await rows(db_factory, project.id) == []
+        audit = (
+            await session.execute(
+                select(AuditLog.target_id, AuditLog.team_id, AuditLog.diff).where(
+                    AuditLog.request_id == service.PROJECT_DELETION_REQUEST_ID,
+                    AuditLog.target_id.in_([str(project.id), str(empty.id)]),
+                )
+            )
+        ).all()
+    # The group went in the same delete, so team_id is NULL (SET NULL); the
+    # group is kept in the diff.
+    assert [a.target_id for a in audit] == [str(project.id)]
+    assert audit[0].diff == {
+        "reason": "project_deleted",
+        "project_id": str(project.id),
+        "group_id": str(team.id),
+        "count": 3,
+    }

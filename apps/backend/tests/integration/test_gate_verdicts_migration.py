@@ -27,7 +27,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.engine import make_url
 
-from models import GateVerdict
+from models import GateVerdict, GateVerdictStatusName
 from tests._db_required import migrate_to_head
 
 pytestmark = pytest.mark.integration
@@ -181,6 +181,30 @@ def test_the_schema_matches_the_model(
         ).scalar_one()
     assert actions == {"projects": "c", "scans": "n", "users": "n", "api_keys": "n"}
     assert "WHERE is_head" in head
+
+
+def test_the_status_name_table_matches_the_model(
+    upgraded: tuple[sa.Engine, dict[str, list[tuple[object, ...]]]],
+) -> None:
+    engine, _ = upgraded
+    table = GateVerdictStatusName.__table__
+    assert isinstance(table, sa.Table)
+    inspector = sa.inspect(engine)
+    name = "gate_verdict_status_names"
+    assert {c["name"] for c in inspector.get_columns(name)} == set(table.columns.keys())
+    declared_checks = {c.name for c in table.constraints if isinstance(c, sa.CheckConstraint)}
+    assert {c["name"] for c in inspector.get_check_constraints(name)} == declared_checks
+    declared_unique = {c.name for c in table.constraints if isinstance(c, sa.UniqueConstraint)}
+    assert {c["name"] for c in inspector.get_unique_constraints(name)} == declared_unique
+    with engine.connect() as conn:
+        actions = conn.execute(
+            sa.text(
+                "SELECT confrelid::regclass::text, confdeltype::text FROM pg_constraint "
+                f"WHERE conrelid = '{name}'::regclass AND contype = 'f'"
+            )
+        ).all()
+        assert conn.execute(sa.text(f"SELECT count(*) FROM {name}")).scalar_one() == 0
+    assert [tuple(a) for a in actions] == [("projects", "c")]
 
 
 def test_nothing_is_pinned_on_the_upgraded_database(

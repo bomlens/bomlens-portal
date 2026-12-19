@@ -75,7 +75,7 @@ from models import (
 )
 from models.scan import current_result_candidate
 from services.finding_priority_store import is_deadlock, request_recompute
-from services.gate_verdict_retention import scan_pinned_by_verdict
+from services.gate_verdict_retention import lock_removable_scans, scan_pinned_by_verdict
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.scan_retention")
@@ -423,14 +423,21 @@ def _reclaim_superseded(session: Session, *, now: datetime, grace_days: int) -> 
         ).all()
     }
 
-    deleted_ids = {
-        row[0]
-        for row in session.execute(
-            delete(Scan)
-            .where(Scan.id.in_(ids), ~scan_pinned_by_verdict(now))
-            .returning(Scan.id)
-        )
-    }
+    # Unit 4-10: delete only what is locked here, and check the pin again in
+    # the DELETE (a verdict committed after the read above is seen there).
+    locked_ids = lock_removable_scans(session, ids, now)
+    deleted_ids = (
+        {
+            row[0]
+            for row in session.execute(
+                delete(Scan)
+                .where(Scan.id.in_(locked_ids), ~scan_pinned_by_verdict(now))
+                .returning(Scan.id)
+            )
+        }
+        if locked_ids
+        else set()
+    )
     for sid, ref, pid in pre:
         if sid not in deleted_ids:
             continue
@@ -510,6 +517,11 @@ def _reclaim_aged(
         if not stale_ids:
             continue
 
+        # Unit 4-10: only the scans locked here, verdict rows first.
+        stale_ids = lock_removable_scans(session, stale_ids, now)
+        if not stale_ids:
+            session.commit()
+            continue
         counts = _child_counts_bulk(session, stale_ids)
         # Re-assert every protection atomically in the DELETE so a concurrent
         # trigger/finalize between the read above and here cannot lose a scan
