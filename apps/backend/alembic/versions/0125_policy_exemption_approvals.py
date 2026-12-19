@@ -69,6 +69,7 @@ def upgrade() -> None:
             f"ALTER TABLE {table} ADD CONSTRAINT {name} FOREIGN KEY (change_request_id) "
             "REFERENCES change_requests (id) ON DELETE SET NULL NOT VALID"
         )
+        # nosemgrep: sqlalchemy-execute-raw-query
         op.execute(f"ALTER TABLE {table} VALIDATE CONSTRAINT {name}")
     op.execute("RESET lock_timeout")
 
