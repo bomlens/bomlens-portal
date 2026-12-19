@@ -30,6 +30,8 @@ export function LinkProjectDialog({
   const [q, setQ] = useState("");
   const search = useProjectSearch(q.trim(), true);
   const link = useLinkProject(serviceId);
+  /** Set when the last link opened a change request instead of linking. */
+  const [requested, setRequested] = useState(false);
   const items = (search.data?.items ?? []).filter((p) => !linkedIds.has(p.id));
 
   return (
@@ -76,15 +78,26 @@ export function LinkProjectDialog({
                 disabled={link.isPending}
                 aria-label={t("link.action_named", { name: project.name })}
                 data-testid="service-link-action"
-                onClick={() =>
-                  link.mutate(project.id, { onSuccess: () => onClose() })
-                }
+                onClick={() => {
+                  setRequested(false);
+                  link.mutate(project.id, {
+                    // A change request links nothing: the dialog stays open
+                    // to say so.
+                    onSuccess: (result) =>
+                      result.outcome === "requested" ? setRequested(true) : onClose(),
+                  });
+                }}
               >
                 {t("link.action")}
               </Button>
             </li>
           ))}
         </ul>
+        {requested && !link.isError ? (
+          <Notice tone="info" data-testid="service-link-requested">
+            {t("link.requested")}
+          </Notice>
+        ) : null}
         {link.isError ? (
           <Notice
             tone="error"

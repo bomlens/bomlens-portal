@@ -187,6 +187,22 @@ def registered(*kinds: str, applier: Any = None) -> Iterator[RecordingApplier]:
                 crs.register_target_handler(kind, handler)
 
 
+@contextmanager
+def unregistered(kind: str) -> Iterator[None]:
+    """No handler for ``kind`` for the duration of the block: every target
+    kind has a real applier since D3-9, so the fail-closed path of a kind
+    without one is shown by taking a real one away."""
+    crs.load_appliers()
+    previous = crs.target_handler(kind)
+    crs.unregister_target_handler(kind)
+    try:
+        yield
+    finally:
+        crs.unregister_target_handler(kind)
+        if previous is not None:
+            crs.register_target_handler(kind, previous)
+
+
 __all__ = [
     "RecordingApplier",
     "World",
@@ -197,4 +213,5 @@ __all__ = [
     "principal",
     "registered",
     "seed_world",
+    "unregistered",
 ]

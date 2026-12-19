@@ -238,6 +238,18 @@ SERVICE_DATA_CLASSIFICATION_VALUES: tuple[str, ...] = (
 #: The value each of the three columns starts with.
 SERVICE_ATTRIBUTE_UNKNOWN: Final = "unknown"
 
+#: The order of exposure and environment values by the priority they give,
+#: higher first-ranked: a change to a lower rank lowers priority (a loosening
+#: change, D3-9, opened as a ``service_attribute`` change request), one to a
+#: higher rank raises it, one between equal ranks changes nothing. ``unknown``
+#: ranks with the riskiest value (D3-4). The one place this order is written;
+#: ``tests/unit/test_service_attribute_order.py`` holds it to what
+#: :func:`services.finding_priority.compute_priority` does.
+SERVICE_ATTRIBUTE_PRIORITY_RANK: Final[dict[str, dict[str, int]]] = {
+    "exposure": {"internet": 1, "unknown": 1, "internal": 0},
+    "environment": {"production": 1, "unknown": 1, "non_production": 0},
+}
+
 #: What an exception covers (``finding_exceptions.scope_kind``).
 EXCEPTION_SCOPE_VALUES: tuple[str, ...] = ("finding", "project_rule", "path_pattern", "group_rule")
 
@@ -422,6 +434,7 @@ __all__ = [
     "SCA_VERDICT_FINALIZE_REASONS",
     "SCA_VERDICT_LEFT_STATES",
     "SCA_VERDICT_NEW_PAIR",
+    "SERVICE_ATTRIBUTE_PRIORITY_RANK",
     "SERVICE_ATTRIBUTE_UNKNOWN",
     "SERVICE_DATA_CLASSIFICATION_VALUES",
     "SERVICE_ENVIRONMENT_VALUES",

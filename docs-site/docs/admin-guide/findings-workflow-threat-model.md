@@ -335,15 +335,49 @@ a passing one. What it can change is where people look first.
 ### A lowered declaration hides urgency {#lowered-declaration}
 
 Declaring a service `internal` or `non_production` can lower the tier its
-findings have on that service's page and in `service_priorities`. One Team
-Admin can do this alone. The stored tier of a finding and the order of the
-findings list do not change.
+findings have on that service's page and in `service_priorities`. While the
+organization's `policy_change_approval` is `off`, the default in this
+release, one Team Admin can do this alone. The stored tier of a finding and
+the order of the findings list do not change.
 
 Defenses: only the owner group's Team Admin, the history marks the change as
-`lowered`, and the audit entry keeps the previous value.
+`lowered`, and the audit entry keeps the previous value. Under
+`loosening_only` or `all` the change becomes a `service_attribute`
+[change request](../reference/services-api.md#approval) that another Team
+Admin of the owner group, or a super admin, has to approve. So does a link
+or unlink that lowers a project's effective service tier (`service_link`),
+which closes the route of creating a low-ranked service, linking another
+service's projects to it and unlinking them there. A move to another
+organization, which would leave the approval behind, is refused while the
+organization asks for approval or a request on the service waits. So is a
+group move that would lower a project's effective tier by leaving a link
+outside its owner tree, or bringing a stale one back. An approved
+`service_attribute` request is applied only to the projects linked when it
+was opened (the request records their count and a hash).
 
-Accepted: no second person approves it in this release. Lowering exposure or
-environment is recorded in the audit log and shown in the service's history.
+Accepted: with `policy_change_approval` at `off` no second person approves
+it. Lowering exposure or environment is then recorded in the audit log and
+shown in the service's history.
+
+Operating notes: a `PATCH` that sets exposure or environment, or names an
+owner group, takes the organization's lock in every mode, so it can answer
+503 (`busy`) while another policy change holds the organization; clients
+retry. Every exposure or environment change applied directly raises the
+organization's `policy_revision`, which turns every request pending in the
+organization, whatever it is about, into a `revision_conflict` at approval;
+its requester asks again.
+
+What a member sees: the gate judges a project's effective tier over every
+service linked to it, the stored and authoritative tier, while the findings
+list shows only the services the reader can see. A member who cannot see some
+linked service may therefore see a lower tier for a project than the one the
+gate protects. That per-reader view is not protected by the gate: approval
+guards the tier over all services, and the hidden service's tier still holds
+there. An owner move that would lower a linked project's tier is refused like
+a group move, and changing `GROUP_CASCADE_ENABLED` can change tiers with no
+request, so operators change it deliberately. An unlink's justification travels as
+a query parameter of the `DELETE`, so access logs and proxies record it; it
+should not hold sensitive text.
 
 ### What a reported value cannot do {#reported-values}
 

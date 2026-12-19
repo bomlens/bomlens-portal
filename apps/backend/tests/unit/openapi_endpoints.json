@@ -80,6 +80,7 @@
     "service_account_id"
   ],
   "DELETE /v1/services/{service_id}/projects/{project_id}": [
+    "justification",
     "project_id",
     "service_id"
   ],

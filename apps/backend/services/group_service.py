@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import sqlalchemy as sa
@@ -74,11 +75,14 @@ __all__ = [
     "GroupCycleDetected",
     "GroupHierarchyError",
     "GroupHierarchyNotFound",
+    "GroupMoveLowersServiceTier",
     "GroupSlugConflict",
+    "ReparentPreview",
     "can_access_group",
     "create_subgroup",
     "effective_role_at",
     "group_scoped_subquery_predicate",
+    "in_subtree",
     "project_subtree_predicate",
     "reparent",
     "subtree_roots",
@@ -169,6 +173,16 @@ def subtree_scope_filter(direct_group_ids: Sequence[uuid.UUID]) -> ColumnElement
     if not group_cascade_enabled():
         return Group.id.in_(ids)
     return Group.id.in_(ids) | Group.path.op("&&")(ids)
+
+
+def in_subtree(group_id: uuid.UUID, path: Sequence[uuid.UUID], root_id: uuid.UUID) -> bool:
+    """Whether a group with *path* is in *root_id*'s subtree, as
+    ``subtree_scope_filter([root_id])`` judges it, in memory: for a path the
+    database does not hold yet (a group move judged before it is made).
+    The cascade switch counts the same way: off, only the group itself."""
+    if group_id == root_id:
+        return True
+    return group_cascade_enabled() and root_id in path
 
 
 def group_scoped_subquery_predicate(
@@ -394,6 +408,34 @@ class GroupHierarchyBusy(GroupHierarchyError):
 
     status_code = 503
     title = "Group Hierarchy Busy"
+
+
+class GroupMoveLowersServiceTier(GroupHierarchyError):
+    """409: the organization asks for approval of a lowered service tier
+    (``policy_change_approval`` ``loosening_only`` or ``all``) and the move
+    would lower some project's: a link the move leaves outside its service's
+    owner tree stops counting, or one it brings back in counts again (D3-9,
+    PR #858 review). Nothing moved. Unlink through a ``service_link``
+    request first. The caller is a super admin, so the services are named;
+    the projects are counted."""
+
+    status_code = 409
+    title = "Group Move Lowers a Service Tier"
+
+    def __init__(self, message: str, *, services: Sequence[str], project_count: int) -> None:
+        super().__init__(message)
+        self.extensions = {
+            "type": CONFLICT_GROUP_MOVE_LOWERS_SERVICE_TIER,
+            "reason": "service_tier_lowered",
+            "lowered_services": list(services),
+            "lowered_project_count": project_count,
+        }
+
+
+#: Problem type of :class:`GroupMoveLowersServiceTier`.
+CONFLICT_GROUP_MOVE_LOWERS_SERVICE_TIER = (
+    "https://docs.trustedoss.io/errors/group-move-lowers-service-tier"
+)
 
 
 class GroupSlugConflict(GroupHierarchyError):
@@ -710,6 +752,29 @@ async def _reparent_locked(
         )
         return moved
 
+    # D3-9 (PR #858 review): a move that lowers a project's effective
+    # service tier is refused while the organization asks for approval,
+    # judged under the organization lock this move holds.
+    from services.service_link_changes import reparent_lowering
+
+    new_parent_path = list(locked[new_parent_id].path or []) if new_parent_id else None
+    if await _approval_asked(session, moved.organization_id):
+        lowering = await reparent_lowering(
+            session,
+            organization_id=moved.organization_id,
+            group_id=group_id,
+            new_parent_id=new_parent_id,
+            new_parent_path=new_parent_path,
+        )
+        if lowering.project_count:
+            raise GroupMoveLowersServiceTier(
+                f"the move would lower the service tier of {lowering.project_count} "
+                "project(s) while the organization asks for approval; unlink them "
+                "through a change request first",
+                services=lowering.service_names,
+                project_count=lowering.project_count,
+            )
+
     # Unit 4-05b (stage 3 plan revision 1): no approval step, but the move's
     # own audit row records the live projects whose resolved policy it
     # loosens, computed under the locks this move holds.
@@ -720,7 +785,7 @@ async def _reparent_locked(
         organization_id=moved.organization_id,
         group_id=group_id,
         new_parent_id=new_parent_id,
-        new_parent_path=list(locked[new_parent_id].path or []) if new_parent_id else None,
+        new_parent_path=new_parent_path,
     )
     set_audit_extras(moved, preview.audit_extras())
 
@@ -760,18 +825,47 @@ async def _reparent_locked(
     return moved
 
 
+async def _approval_asked(session: AsyncSession, organization_id: uuid.UUID) -> bool:
+    """``policy_change_approval`` is ``loosening_only`` or ``all``."""
+    from models import Organization
+    from services.policy_change_gate import OFF
+
+    mode = (
+        await session.execute(
+            select(Organization.policy_change_approval).where(Organization.id == organization_id)
+        )
+    ).scalar_one()
+    return bool(mode != OFF)
+
+
+@dataclass(frozen=True)
+class ReparentPreview:
+    """What a move does: the policy loosening (4-05b) and the service tiers
+    it lowers (D3-9). ``refused`` when the move itself would refuse them.
+    ``approval_asked`` False (``off``): the tiers are not judged, and the
+    endpoint answers the response it had before D3-9."""
+
+    policy: LooseningPreview
+    approval_asked: bool = False
+    service_tier_lowered_project_count: int = 0
+    service_tier_lowered_services: tuple[str, ...] = ()
+    refused: bool = False
+
+
 async def reparent_preview(
     session: AsyncSession,
     *,
     group_id: uuid.UUID,
     new_parent_id: uuid.UUID | None,
-) -> LooseningPreview:
+) -> ReparentPreview:
     """The live projects whose resolved policy loosens if *group_id* moves
-    under *new_parent_id* (unit 4-05b). Read-only and unlocked: the move
-    itself computes it again under its locks for the audit row. Refuses the
-    moves :func:`reparent` refuses, with the same errors; a move to the
-    current parent changes nothing."""
+    under *new_parent_id* (unit 4-05b), and those whose effective service
+    tier it lowers (D3-9), with whether the move would be refused for them.
+    Read-only and unlocked: the move itself computes both again under its
+    locks. Refuses the moves :func:`reparent` refuses, with the same errors;
+    a move to the current parent changes nothing."""
     from services.policy_loosening_preview import LooseningPreview, preview_reparent
+    from services.service_link_changes import reparent_lowering
 
     moved = (await session.execute(select(Group).where(Group.id == group_id))).scalar_one_or_none()
     if moved is None:
@@ -795,13 +889,32 @@ async def reparent_preview(
             )
         new_parent_path = list(new_parent.path or [])
     if moved.parent_group_id == new_parent_id:
-        return LooseningPreview()
-    return await preview_reparent(
+        return ReparentPreview(
+            policy=LooseningPreview(),
+            approval_asked=await _approval_asked(session, moved.organization_id),
+        )
+    policy = await preview_reparent(
         session,
         organization_id=moved.organization_id,
         group_id=group_id,
         new_parent_id=new_parent_id,
         new_parent_path=new_parent_path,
+    )
+    if not await _approval_asked(session, moved.organization_id):
+        return ReparentPreview(policy=policy)
+    lowering = await reparent_lowering(
+        session,
+        organization_id=moved.organization_id,
+        group_id=group_id,
+        new_parent_id=new_parent_id,
+        new_parent_path=new_parent_path,
+    )
+    return ReparentPreview(
+        policy=policy,
+        approval_asked=True,
+        service_tier_lowered_project_count=lowering.project_count,
+        service_tier_lowered_services=lowering.service_names,
+        refused=bool(lowering.project_count),
     )
 
 
@@ -851,9 +964,7 @@ async def create_subgroup(
 
     existing_sibling = (
         await session.execute(
-            select(Group.id).where(
-                Group.parent_group_id == parent_group_id, Group.slug == slug
-            )
+            select(Group.id).where(Group.parent_group_id == parent_group_id, Group.slug == slug)
         )
     ).scalar_one_or_none()
     if existing_sibling is not None:
@@ -874,9 +985,7 @@ async def create_subgroup(
     except IntegrityError as exc:
         await session.rollback()
         if not await _parent_group_still_exists(session, parent_group_id):
-            raise GroupHierarchyNotFound(
-                f"group {parent_group_id} not found"
-            ) from exc
+            raise GroupHierarchyNotFound(f"group {parent_group_id} not found") from exc
         raise GroupSlugConflict(
             f"a group with slug {slug!r} already exists under parent {parent_group_id}"
         ) from exc

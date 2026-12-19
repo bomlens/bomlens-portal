@@ -310,7 +310,13 @@ GUARDED_RESOLVER_USERS: dict[str, frozenset[str]] = {
         }
     ),
     "services.policy_loosening_preview": frozenset(
-        {"services/group_service.py", "services/admin_team_service.py"}
+        {
+            "services/group_service.py",
+            "services/admin_team_service.py",
+            # D3-9: the tree helpers to judge whether a group move lowers a
+            # project's service tier; it reads no check policy.
+            "services/service_link_changes.py",
+        }
     ),
 }
 

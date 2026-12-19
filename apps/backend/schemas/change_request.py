@@ -17,6 +17,7 @@ ChangeRequestTargetKind = Literal[
     "baseline_key",
     "org_setting",
     "service_attribute",
+    "service_link",
 ]
 ChangeRequestState = Literal["pending", "applied", "rejected", "cancelled", "expired"]
 ChangeRequestClassification = Literal["loosening", "other"]

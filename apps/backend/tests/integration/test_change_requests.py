@@ -60,6 +60,7 @@ from tests._change_requests import (
     principal,
     registered,
     seed_world,
+    unregistered,
 )
 from tests._db_required import migrate_to_head
 from tests._helpers import make_membership, make_team, make_user
@@ -436,8 +437,9 @@ async def test_a_kind_without_an_applier_is_never_marked_applied(
     world = await _world(client)
     row = await _open(client, world, target_kind="service_attribute", target_id=uuid.uuid4())
     before = await _revision(client, world.org.id)
-    assert "service_attribute" not in crs.registered_target_kinds()
-    response = await _decide(client, world.approver, row.id)
+    with unregistered("service_attribute"):
+        assert "service_attribute" not in crs.registered_target_kinds()
+        response = await _decide(client, world.approver, row.id)
     assert response.status_code == 409
     assert response.json()["reason"] == "apply_unavailable"
     fresh = await _fresh(client, row.id)
@@ -489,13 +491,22 @@ async def test_only_a_super_admin_decides_an_organization_wide_request(
         )
 
 
-async def test_only_the_stage_4_policy_appliers_are_registered_outside_tests() -> None:
+async def test_every_target_kind_has_its_applier_outside_tests() -> None:
     """Unit 4-05a registers check_policy and org_setting, unit 4-05b
-    gate_policy, not_applicable and baseline_key; service_attribute waits for
-    its unit and stays unappliable."""
+    gate_policy, not_applicable and baseline_key, D3-9 service_attribute and
+    service_link."""
     assert crs.registered_target_kinds() == frozenset(
-        {"check_policy", "org_setting", "gate_policy", "not_applicable", "baseline_key"}
+        {
+            "check_policy",
+            "org_setting",
+            "gate_policy",
+            "not_applicable",
+            "baseline_key",
+            "service_attribute",
+            "service_link",
+        }
     )
+    assert crs.registered_target_kinds() == frozenset(CHANGE_REQUEST_TARGET_KINDS)
 
 
 async def test_two_deciders_at_once_end_with_one_decision(
@@ -569,11 +580,16 @@ def target_in(
         reads.append(request.id)
         return where()
 
+    crs.load_appliers()
+    previous = crs.target_handler(kind)
+    crs.unregister_target_handler(kind)
     crs.register_target_handler(kind, crs.TargetHandler(apply=applier, current_group=current_group))
     try:
         yield applier, reads
     finally:
         crs.unregister_target_handler(kind)
+        if previous is not None:
+            crs.register_target_handler(kind, previous)
 
 
 async def _listed(client: AsyncClient, user: User) -> tuple[list[str], list[str]]:

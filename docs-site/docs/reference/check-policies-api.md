@@ -182,6 +182,9 @@ answer carries no `ETag`, because the row has not changed.
   for that check is `block`. Each of the three changes which uploads count as
   evidence for a blocking gate, so each is a loosening.
 
+A service's exposure and environment follow the same setting; the
+[services API](services-api.md#approval) describes how.
+
 Under `loosening_only` or `all` a gate policy write also needs administration
 of every group whose gate it changes (403 `not_group_admin`), and both kinds
 of writes check visibility and role again once they hold the organization's
@@ -224,7 +227,11 @@ GET /v1/admin/teams/{team_id}/delete-preview
 
 Both answer `affected_project_count`, `loosened_project_count` and
 `loosened_project_ids`, and refuse what the move or the delete would refuse
-(404, 409 for a cycle, 422 across organizations). Leave `new_parent_id` out
+(404, 409 for a cycle, 422 across organizations). While the organization asks
+for approval (`loosening_only` or `all`) the move preview also answers `service_tier_lowered_project_count`, `service_tier_lowered_services`
+and `refused`, which is true when the move would be refused because it lowers
+a service tier ([services](services-api.md#link-approval)). Under `off` it
+answers the three fields above only. Leave `new_parent_id` out
 to preview a move to the top of the organization. A group can only be deleted
 once it has no live project and no subgroup, so its delete preview is empty
 today.

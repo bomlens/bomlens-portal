@@ -97,11 +97,107 @@ DELETE /v1/services/{service_id}/projects/{project_id}
 3. 상태 때문에 거절하면 409입니다. 이미 쓰는 이름(`service-name-taken`), 보관된
    프로젝트(`service-project-archived`, 먼저 복원하십시오), 이미 연결된
    프로젝트(`service-project-already-linked`), 연결이 트리 밖에 남는
-   이동(`service-owner-move-leaves-link`)이 해당합니다.
+   이동(`service-owner-move-leaves-link`), 변경 승인 때문에 막힌 다른 조직으로의
+   이동(`service-organization-move-refused`, [아래](#approval) 참고)이 해당합니다.
 
 같은 서비스나 연결하려는 프로젝트에 아직 끝나지 않은 다른 변경이 있으면, 변경은 그것이
 끝날 때까지 기다렸다가 그 결과를 기준으로 다시 검사합니다. 그사이 접근할 수 없는 그룹으로
 옮겨진 서비스는 404, 그사이 보관된 프로젝트는 409를 돌려줍니다.
+
+### 변경 승인을 켠 조직의 노출과 환경 {#approval}
+
+노출이나 환경을 낮추면 서비스에 속한 프로젝트의 모든 결과 우선순위가 낮아지므로, 조직
+설정 `policy_change_approval`([검사 정책 API](check-policies-api.md) 참고)이 노출과
+환경에도 적용됩니다. 기본값 `off`에서는 `PATCH`가 위에 적은 대로 응답합니다. 다른 값에서는
+다음과 같습니다.
+
+- `loosening_only`: 노출이나 환경을 낮추는 변경(`internet`이나 `unknown`에서 `internal`로,
+  `production`이나 `unknown`에서 `non_production`으로)은 아무것도 바꾸지 않고 종류가
+  `service_attribute`인 [변경 요청](change-requests-api.md)을 엽니다. 응답은 202이고
+  본문은 검사 정책 쓰기와 같습니다. `outcome`은 `requested`이고 `change_request_id`가
+  있으며, 낮아지는 필드는 `loosened`에 들어 있습니다. 올리는 변경과 `internet`과
+  `unknown`(또는 `production`과 `unknown`) 사이의 변경은 바로 적용하고 200을 돌려줍니다.
+- `all`: 노출이나 환경을 바꾸는 모든 변경이 요청을 엽니다(아무것도 낮추지 않으면
+  `classification`이 `other`). 다른 필드의 변경은 바로 적용합니다.
+
+요청을 여는 변경은 따로 보내야 합니다. 같은 `PATCH`에서 이름, 데이터 등급, 소유 팀을
+바꾸거나 서비스를 옮기면 422(`reason` `attribute_change_alone`)로 거절하고 아무것도 바꾸지
+않습니다. 본문에는 선택 항목 `justification`을 넣을 수 있으며, 서비스가 아니라 요청에
+기록됩니다. 대기 중인 요청이 있는 서비스에 두 번째 요청을 보내면 409(`already_open`)이고,
+`CHANGE_REQUESTS_ENABLED`가 꺼져 있으면 요청이 필요한 변경은 적용하지 않고
+409(`change_requests_disabled`)로 거절합니다.
+
+소유 그룹의 다른 Team Admin이나 super admin이 요청을 승인합니다. 승인하면 직접 바꿀 때와
+같은 감사 행과 이력 항목을 남기며 변경을 적용하고, 다음 조회부터 서비스의 등급에 새 값이
+반영됩니다. 요청 이후 정책이 바뀌었으면 승인은 409(`revision_conflict`)입니다. 노출이나
+환경을 적용하는 모든 변경은 직접이든 승인이든 조직의 `policy_revision`을 올립니다.
+요청자가 더는 소유 그룹의 Team Admin이 아니면 409(`requester_not_authorized`)이고 요청은
+대기 상태로 남습니다. 서비스가 사라졌거나, 요청이 `previous`에 기록한 값을 더는 갖고 있지
+않거나, 다른 조직에 있거나, 서비스 기능이 꺼져 있으면 409(`apply_unavailable`)입니다.
+요청 이후 서비스에 연결된 프로젝트가 바뀌어도 `apply_unavailable`입니다. 요청은 연결된
+프로젝트를 ID가 아니라 개수와, 정렬한 프로젝트 ID의 SHA-256으로 `linked_projects`에
+기록합니다. 그래서 그 뒤에 연결하거나 해제한 프로젝트가 있으면, 등급을 올리는 연결이라도
+결정자가 승인한 범위가 넓어지거나 좁아지지 않습니다.
+요청자와 결정자의 권한은 결정을 위해 서비스를 잠근 시점의 역할과 그때의 소유 그룹으로
+판단합니다.
+
+요청의 `affected_project_count`는 요청자가 볼 수 없는 프로젝트를 포함해 서비스에 연결된
+모든 프로젝트를 셉니다. 숫자만 기록합니다.
+
+같은 조직의 다른 그룹으로 옮긴 서비스는 대기 중인 요청도 같은 변경에서 함께 옮겨 갑니다.
+그 뒤로는 새 그룹의 관리자가 요청을 읽고 결정하며, 이전 그룹의 구성원은 더는 볼 수
+없습니다. 조직이 승인을 요구하는 동안(`loosening_only`나 `all`)과, `off`라도 서비스에
+대기 중인 요청이 있는 동안에는 서비스를 다른 조직으로 옮기는 것을
+409(`service-organization-move-refused`)로 거절합니다. 배포에는 보통 조직이 하나뿐이라
+드물게 생기는 경우입니다.
+
+#### 변경 승인을 켠 조직의 연결과 해제 {#link-approval}
+
+`loosening_only`나 `all`에서는 프로젝트를 연결하거나 해제하는 것도 우선순위를 낮출 수
+있습니다. 프로젝트의 실효 서비스 등급은 결과 목록이 그 프로젝트에 보여 주는 가장 긴급한
+등급입니다. 연결한 서비스마다 하나씩 보여 주고, 연결한 서비스가 없으면 저장된 등급(노출된
+것으로 계산한 값)을 보여 줍니다. 이 등급을 낮추는 연결이나 해제는 아무것도 바꾸지 않고
+종류가 `service_link`인 변경 요청을 엽니다. 응답은 202이고 본문은 같습니다. `loosened`에는
+프로젝트와, 바뀌기 전후의 서비스 맥락이 `exposure/environment` 형식으로 들어 있습니다.
+예를 들어 내부용·비운영 서비스에도 연결된 프로젝트를 하나뿐인 외부 노출 서비스에서
+해제하는 경우, 서비스가 없는 프로젝트를 그런 서비스에 연결하는 경우가 이에 해당합니다.
+아무것도 낮추지 않는 연결과 해제는 `all`에서도 바로 적용하고, 서비스를 만드는 것은 어느
+프로젝트도 바꾸지 않습니다. `off`에서는 연결과 해제가 위에 적은 대로 응답합니다. 여기서
+연결을 세는 기준은 결과 목록과 같습니다. 프로젝트가 소유 그룹 트리 안에 있어야 하며,
+`GROUP_CASCADE_ENABLED=false`이면 소유 그룹 자체에 있어야 합니다.
+
+`POST .../projects`는 선택 항목 `justification`을, `DELETE .../projects/{project_id}`는
+선택 쿼리 매개변수 `justification`을 받습니다. 쿼리 매개변수는 URL의 일부라서 접근 로그와
+중간 프록시에 기록되므로, 연결 해제 사유에는 민감한 내용을 넣지 마세요. 서비스와 프로젝트 쌍마다 요청 하나만 대기할
+수 있습니다. `service_attribute` 요청의 규칙이 그대로 적용됩니다. 소유 그룹의 다른 Team
+Admin이나 super admin이 승인하고, 요청자는 결정하지 않으며, revision을 확인하고, 적용할 때
+연결을 다시 확인합니다. 프로젝트의 서비스가 `previous`에 기록한 것과 다르거나, 프로젝트가
+보관되었거나 소유 그룹 트리 밖으로 옮겨졌거나, 연결이 사라졌으면 409(`apply_unavailable`)입니다.
+
+그룹 이동도 등급을 낮출 수 있습니다. 그룹을 옮기면 프로젝트의 연결이 서비스 소유 그룹 트리
+밖으로 나가 결과 목록이 그 연결을 더는 세지 않거나, 반대로 세지 않던 연결이 다시 트리 안으로
+들어올 수 있습니다. `loosening_only`나 `all`에서는 이런 이동을
+409(`group-move-lowers-service-tier`)로 거절합니다. 응답의 `reason`은
+`service_tier_lowered`이고, `lowered_services`에 서비스 이름이, `lowered_project_count`에
+프로젝트 수가 들어 있습니다. 먼저 요청을 거쳐 연결을 해제하세요. 이동 미리보기도 옮기기 전에
+같은 내용을 알려 줍니다([그룹 이동](../admin-guide/users-and-teams.md#moving-a-group)).
+
+서비스의 소유 그룹을 옮기는 것도 마찬가지입니다. `GROUP_CASCADE_ENABLED=false`이면 서비스를
+상위 그룹으로 옮기는 것은 트리상 허용되지만, 결과 목록은 이전 소유 그룹 프로젝트로 가는 연결을
+더는 세지 않습니다. `loosening_only`나 `all`에서는 연결된 프로젝트의 등급을 낮추는 소유 그룹
+이동을 409(`service-owner-move-lowers-service-tier`)로 거절하며, 응답에는 같은 `reason`,
+`lowered_services`, `lowered_project_count`가 들어 있습니다.
+
+`GROUP_CASCADE_ENABLED`를 바꾸는 것 자체가 어떤 연결을 셀지 바꾸므로, 요청이나 감사 기록 없이
+실효 서비스 등급을 한꺼번에 올리거나 낮출 수 있습니다. 신중하게 바꾸고, 바꾼 뒤에는 서비스
+등급을 검토하세요.
+
+#### `off`에서 달라지는 점 {#approval-off}
+
+노출이나 환경을 바꾸거나 소유 그룹을 지정하는 `PATCH`와 모든 연결·해제는 모든 모드에서 조직
+잠금을 먼저 잡고 그 잠금 아래에서 설정을 읽습니다. 그래서 다른 정책 변경과 겹치면 503(`reason` `busy`)을 돌려줄 수 있으며, 다시
+시도하면 됩니다. 바로 적용하는 노출이나 환경 변경은 모두 `policy_revision`을 올리고, 그러면
+조직에서 대기 중인 모든 요청이 무엇에 관한 것이든 승인할 때 `revision_conflict`가 됩니다.
 
 ## 노출과 환경의 이력 {#history}
 

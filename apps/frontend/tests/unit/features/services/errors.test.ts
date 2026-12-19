@@ -29,6 +29,23 @@ describe("service write refusals", () => {
     expect(serviceErrorToken(problem(status, type), call)).toBe(token);
   });
 
+  it.each([
+    [422, "attribute_change_alone", "attribute_change_alone"],
+    [409, "already_open", "request_already_open"],
+    [409, "change_requests_disabled", "change_requests_disabled"],
+  ] as const)("an update refused with %s %s reads as %s", (status, reason, token) => {
+    const error = new ProblemError("x", {
+      status,
+      title: "x",
+      detail: "English server text",
+      problem: { type: "about:blank", title: "x", status, detail: "x", reason },
+    });
+    expect(serviceErrorToken(error, "update")).toBe(token);
+    expect(serviceErrorToken(error, "link")).toBe(token);
+    expect(serviceErrorToken(error, "unlink")).toBe(token);
+    expect(serviceErrorMessage(error, i18n.t.bind(i18n), "update")).not.toContain("English");
+  });
+
   it("speaks the reader's language instead of the server's English", async () => {
     await i18n.changeLanguage("ko");
     try {

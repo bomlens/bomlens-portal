@@ -83,6 +83,15 @@ class ServiceUpdateIn(BaseModel):
     exposure: Exposure | None = None
     environment: Environment | None = None
     data_classification: DataClassification | None = None
+    justification: str | None = Field(
+        default=None,
+        max_length=2000,
+        description=(
+            "Why, recorded on the change request when the organization asks "
+            "for approval of this exposure or environment change. Not stored "
+            "on the service."
+        ),
+    )
 
     @field_validator("name")
     @classmethod
@@ -98,6 +107,14 @@ class ServiceProjectLinkIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     project_id: uuid.UUID
+    justification: str | None = Field(
+        default=None,
+        max_length=2000,
+        description=(
+            "Why, recorded on the change request when the organization asks for "
+            "approval and the link lowers the project's service tier."
+        ),
+    )
 
 
 class ServiceOut(BaseModel):

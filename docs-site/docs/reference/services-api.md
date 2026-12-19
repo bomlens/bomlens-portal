@@ -111,13 +111,130 @@ you cannot see:
    nothing about which links exist.
 3. 409 for the state: a taken name (`service-name-taken`), an archived project
    (`service-project-archived`, restore it first), a project already linked
-   (`service-project-already-linked`), or a move that would leave a link outside
-   (`service-owner-move-leaves-link`).
+   (`service-project-already-linked`), a move that would leave a link outside
+   (`service-owner-move-leaves-link`), or a move to another organization that
+   change approval holds back (`service-organization-move-refused`, see
+   [below](#approval)).
 
 A change waits for any other change to the same service, or to the project
 being linked, that has not finished yet, and is checked again against the
 result. A service moved out of your reach in the meantime answers 404, and a
 project archived in the meantime answers 409.
+
+### Exposure and environment under change approval {#approval}
+
+The organization's `policy_change_approval` setting (see the
+[check policies API](check-policies-api.md)) also covers exposure and
+environment, because lowering one lowers the priority of every finding of the
+service's projects. Under `off`, the default, a `PATCH` answers exactly as
+described above. Under the other values:
+
+- `loosening_only`: a change that lowers exposure or environment (to
+  `internal` from `internet` or `unknown`, or to `non_production` from
+  `production` or `unknown`) changes nothing and opens a
+  [change request](change-requests-api.md) of kind `service_attribute`
+  instead. The answer is 202 with the same body as a check policy write:
+  `outcome` `requested`, `change_request_id`, and the lowered fields in
+  `loosened`. A raise, or a change between `internet` and `unknown` (or
+  `production` and `unknown`), applies directly with 200.
+- `all`: every change of exposure or environment opens a request
+  (`classification` `other` when it does not lower anything). Changes of the
+  other fields apply directly.
+
+A change that opens a request must come on its own: the same `PATCH` renaming
+the service, changing its data classification or owner team, or moving it
+answers 422 (`reason` `attribute_change_alone`) and changes nothing. The body
+takes an optional `justification`, recorded on the request and not on the
+service. A second request on the same service while one is pending answers
+409 (`already_open`), and with `CHANGE_REQUESTS_ENABLED` off a change that
+would need one answers 409 (`change_requests_disabled`) rather than applying.
+
+Another Team Admin of the owner group, or a super admin, approves the
+request. Approval applies the change with the same audit row and history
+entry a direct change writes, and the service's tier shows the new value on
+the next read. Approval answers 409 when the policy changed after the request
+(`revision_conflict`: every change of exposure or environment that applies,
+directly or approved, raises the organization's `policy_revision`), when the
+requester is no longer Team Admin of the owner group
+(`requester_not_authorized`, the request stays pending), and when the service
+is gone, no longer has the values the request recorded in `previous`, is in
+another organization, or services are switched off (`apply_unavailable`).
+It answers `apply_unavailable` too when the service's linked projects changed
+after the request: the request records them in `linked_projects` as a count
+and a SHA-256 of the sorted project ids, never the ids, so a project linked or
+unlinked since, even one that raised its tier, does not widen or narrow what
+the decider approved.
+Requester and decider are judged as they are when the service is locked for
+the decision, on the group that owns it then.
+
+The request's `affected_project_count` counts every project linked to the
+service, including those the requester cannot see; it is a number only.
+
+A service moved to another group in its organization takes its pending
+requests with it in the same change: from then on that group's administrators
+read and decide them, and the previous group's members no longer see them.
+Moving a service to another organization is refused with 409
+(`service-organization-move-refused`) while the organization asks for
+approval (`loosening_only` or `all`), and under `off` while any request on
+the service is pending. A deployment normally has one organization, so this
+rarely comes up.
+
+#### Linking and unlinking under change approval {#link-approval}
+
+Under `loosening_only` or `all`, linking or unlinking a project can lower its
+priority too. A project's effective service tier is the most urgent tier the
+findings list shows for it, one per linked service, or the stored tier
+(computed as if exposed) when no service is linked. A link or unlink that
+lowers it changes nothing and opens a change request of kind `service_link`
+(202, the same body; `loosened` names the project and its service contexts
+before and after as `exposure/environment` labels). Examples: unlinking a
+project from its only exposed service while it stays linked to an internal,
+non-production one, or linking a project that has no service to such a
+service. A link or unlink that lowers nothing applies directly, under `all`
+too, and creating a service changes no project. Under `off` links and unlinks
+answer as described above. A link counts here exactly as it does for the
+findings list: the project must be in the owner group's tree, and with
+`GROUP_CASCADE_ENABLED=false` that means the owner group itself.
+
+`POST .../projects` takes an optional `justification`, and `DELETE
+.../projects/{project_id}` an optional `justification` query parameter. A
+query parameter is part of the URL, so access logs and proxies along the way
+record it: do not put anything sensitive in an unlink's justification. One
+request may wait per service and project. The rules of a `service_attribute`
+request apply: another Team Admin of the owner group or a super admin
+approves, the requester does not decide, the revision is checked, and the
+link is checked again when it is applied: 409 `apply_unavailable` when the
+project's services are no longer those recorded in `previous`, the project
+was archived or moved out of the owner group's tree, or the link is gone.
+
+A group move can lower a tier as well: moving a group can leave a project's
+link outside its service's owner tree, so the findings list stops counting it,
+or bring a stale link back in. Under `loosening_only` or `all` such a move is
+refused with 409 `group-move-lowers-service-tier` (`reason`
+`service_tier_lowered`, the services by name in `lowered_services`, and
+`lowered_project_count`); unlink through a request first. The move preview
+reports the same before you move ([group moves](../admin-guide/users-and-teams.md#moving-a-group)).
+
+Moving a service to another owner group can do the same: with
+`GROUP_CASCADE_ENABLED=false`, moving it to a parent group is allowed by the
+tree, but the findings list stops counting its links to projects of the old
+owner group. Under `loosening_only` or `all` an owner move that lowers a linked
+project's tier is refused with 409 `service-owner-move-lowers-service-tier`,
+with the same `reason`, `lowered_services` and `lowered_project_count`.
+
+Changing `GROUP_CASCADE_ENABLED` itself changes which links count, so it can
+raise or lower effective service tiers at once, with no request and no audit
+row. Change it deliberately, and review the services' tiers afterwards.
+
+#### What changes under `off` {#approval-off}
+
+A `PATCH` that sets exposure or environment or names an owner group, and
+every link and unlink, takes the organization's lock first in every mode and
+reads the setting under it, so under contention with another policy change it
+can answer 503 (`reason` `busy`); try again. Every exposure
+or environment change that applies directly raises `policy_revision`, which
+makes every request pending in the organization answer `revision_conflict`
+at approval, whatever it is about.
 
 ## History of exposure and environment {#history}
 

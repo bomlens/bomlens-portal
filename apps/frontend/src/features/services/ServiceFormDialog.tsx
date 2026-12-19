@@ -10,10 +10,16 @@ import { Input } from "@/components/primer/Input";
 import { Label } from "@/components/primer/Label";
 import { Notice } from "@/components/primer/Notice";
 import { PrimerDialog } from "@/components/primer/PrimerDialog";
+import { Textarea } from "@/components/primer/Textarea";
 import { TeamCombobox } from "@/features/projects/components/TeamCombobox";
 import { useAuthStore } from "@/stores/authStore";
 
-import { useCreateService, useUpdateService, type Service } from "./api";
+import {
+  useApprovalOn,
+  useCreateService,
+  useUpdateService,
+  type Service,
+} from "./api";
 import { serviceErrorMessage, serviceErrorToken } from "./errors";
 import {
   DATA_CLASSIFICATIONS,
@@ -53,6 +59,10 @@ export function ServiceFormDialog({
   );
   const create = useCreateService();
   const update = useUpdateService(service?.id ?? "");
+  /** Set when the last save opened a change request instead of saving. */
+  const [requested, setRequested] = useState(false);
+  const [justification, setJustification] = useState("");
+  const approvalOn = useApprovalOn(service?.organization_id).data === true;
   const mutation = service ? update : create;
   const call = service ? "update" : "create";
   const canSubmit = name.trim() !== "" && (service !== null || owner !== null);
@@ -67,9 +77,19 @@ export function ServiceFormDialog({
       environment,
       data_classification: classification,
     };
-    const options = { onSuccess: onSaved };
-    if (service) update.mutate(input, options);
-    else if (owner) create.mutate({ ...input, owner_group_id: owner.id }, options);
+    setRequested(false);
+    if (service) {
+      const reason = justification.trim();
+      const body = approvalOn && reason ? { ...input, justification: reason } : input;
+      update.mutate(body, {
+        onSuccess: (result) => {
+          // A change request: nothing was saved, so the form keeps the
+          // values the person chose and stays open to say so.
+          if (result.outcome === "requested") setRequested(true);
+          else onSaved(result.service);
+        },
+      });
+    } else if (owner) create.mutate({ ...input, owner_group_id: owner.id }, { onSuccess: onSaved });
   }
 
   return (
@@ -167,6 +187,25 @@ export function ServiceFormDialog({
             </Select>
           </div>
         </div>
+        {service && approvalOn ? (
+          <div className="space-y-1">
+            <Label htmlFor="service-justification">{t("form.justification")}</Label>
+            <Textarea
+              id="service-justification"
+              data-testid="service-form-justification"
+              value={justification}
+              maxLength={2000}
+              rows={2}
+              onChange={(e) => setJustification(e.target.value)}
+            />
+            <p className="text-xs text-muted-foreground">{t("form.justification_help")}</p>
+          </div>
+        ) : null}
+        {requested && !mutation.isError ? (
+          <Notice tone="info" data-testid="service-form-requested">
+            {t("form.requested")}
+          </Notice>
+        ) : null}
         {mutation.isError ? (
           <Notice
             tone="error"

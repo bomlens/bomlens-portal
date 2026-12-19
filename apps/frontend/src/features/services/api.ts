@@ -154,24 +154,85 @@ export function useCreateService() {
   });
 }
 
+/**
+ * What a PATCH did. When the organization asks for approval of policy
+ * changes, lowering exposure or environment changes nothing and answers 202
+ * with the change request it opened (D3-9); another Team Admin decides it.
+ */
+export type ServiceUpdateResult =
+  | { outcome: "saved"; service: Service }
+  | { outcome: "requested"; changeRequestId: string };
+
+/**
+ * Whether the organization asks for approval of policy changes
+ * (`policy_change_approval` other than `off`). False while loading and when
+ * the setting cannot be read: the form then simply offers no reason field.
+ */
+export function useApprovalOn(organizationId: string | undefined) {
+  return useQuery({
+    queryKey: ["policy-change-approval", organizationId],
+    enabled: Boolean(organizationId),
+    retry: false,
+    queryFn: async () => {
+      const { data } = await api.get<{ settings?: { policy_change_approval?: string } }>(
+        `/v1/check-policies/organizations/${organizationId}`,
+      );
+      const mode = data?.settings?.policy_change_approval;
+      return mode === "loosening_only" || mode === "all";
+    },
+  });
+}
+
 export function useUpdateService(serviceId: string) {
   const refresh = useRefresh();
   return useMutation({
-    mutationFn: async (input: Partial<ServiceInput>) =>
-      (await api.patch<Service>(`/v1/services/${serviceId}`, input)).data,
+    mutationFn: async (
+      input: Partial<ServiceInput> & { justification?: string },
+    ): Promise<ServiceUpdateResult> => {
+      const response = await api.patch<Service | { change_request_id: string }>(
+        `/v1/services/${serviceId}`,
+        input,
+      );
+      if (response.status === 202) {
+        const body = response.data as { change_request_id: string };
+        return { outcome: "requested", changeRequestId: body.change_request_id };
+      }
+      return { outcome: "saved", service: response.data as Service };
+    },
+    // Refetch either way: a request leaves the service as it was, and the
+    // page shows the stored values, not the form's.
     onSuccess: refresh,
   });
+}
+
+/**
+ * What a link or unlink did. When the organization asks for approval and the
+ * change lowers the project's service tier, nothing changes and the server
+ * answers 202 with the `service_link` change request it opened (D3-9).
+ */
+export type LinkChangeResult =
+  | { outcome: "applied" }
+  | { outcome: "requested"; changeRequestId: string };
+
+function linkChangeResult(response: { status: number; data: unknown }): LinkChangeResult {
+  if (response.status === 202) {
+    const body = response.data as { change_request_id: string };
+    return { outcome: "requested", changeRequestId: body.change_request_id };
+  }
+  return { outcome: "applied" };
 }
 
 export function useLinkProject(serviceId: string) {
   const refresh = useRefresh();
   return useMutation({
-    mutationFn: async (projectId: string) =>
-      (
-        await api.post<LinkedProject>(`/v1/services/${serviceId}/projects`, {
-          project_id: projectId,
-        })
-      ).data,
+    mutationFn: async (projectId: string): Promise<LinkChangeResult> =>
+      linkChangeResult(
+        await api.post<LinkedProject | { change_request_id: string }>(
+          `/v1/services/${serviceId}/projects`,
+          { project_id: projectId },
+        ),
+      ),
+    // Refetch either way: a request leaves the links as they were.
     onSuccess: refresh,
   });
 }
@@ -179,9 +240,8 @@ export function useLinkProject(serviceId: string) {
 export function useUnlinkProject(serviceId: string) {
   const refresh = useRefresh();
   return useMutation({
-    mutationFn: async (projectId: string) => {
-      await api.delete(`/v1/services/${serviceId}/projects/${projectId}`);
-    },
+    mutationFn: async (projectId: string): Promise<LinkChangeResult> =>
+      linkChangeResult(await api.delete(`/v1/services/${serviceId}/projects/${projectId}`)),
     onSuccess: refresh,
   });
 }
