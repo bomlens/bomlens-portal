@@ -818,7 +818,9 @@ async def test_a_document_without_results_is_no_evidence(world, db_factory) -> N
     assert (sast.state, sast.reason, sast.run_ids) == ("no_run", "runs_failed", ())
 
 
-def _truncated_grype(world: World, monkeypatch: Any, cap: int) -> uuid.UUID:
+def _truncated_grype(
+    world: World, monkeypatch: Any, cap: int, document: bytes | None = None, criticals: int = 4
+) -> uuid.UUID:
     """A real ingest of the recorded Grype document under a lowered storage
     cap: the most severe ``cap`` results are stored, the run counts all."""
     from integrations.sarif.normalizer import NormalizerLimits
@@ -827,9 +829,9 @@ def _truncated_grype(world: World, monkeypatch: Any, cap: int) -> uuid.UUID:
     monkeypatch.setattr(
         ingest_service, "_limits", lambda: NormalizerLimits(max_stored_results_per_run=cap)
     )
-    run_id = upload(world, _grype(), check_type="container")
+    run_id = upload(world, document or _grype(), check_type="container")
     run = get_run(run_id)
-    assert run.truncated and run.critical_count == 4 and run.results_stored == cap
+    assert run.truncated and run.critical_count == criticals and run.results_stored == cap
     for finding_id in {r.finding_id for r in results_of(run_id)}:
         world.set_finding(finding_id, verdict_status="false_positive")
     return run_id
@@ -864,6 +866,28 @@ async def test_a_truncated_run_that_stored_every_blocking_row_is_judged_on_them(
     policy(world, "container", block_severity="high")
     high = (await checks(db_factory, world.project.id, commit_sha=SHA)).check("container")
     assert (high.state, high.reason) == ("no_run", "evidence_truncated")
+
+
+def _suppress_criticals(document: dict[str, Any]) -> None:
+    for result in document["runs"][0]["results"]:
+        if result["ruleId"] in _critical_rules():
+            result["suppressions"] = [{"kind": "inSource"}]
+
+
+async def test_tool_suppressed_rows_do_not_stand_in_for_cut_ones(
+    world, db_factory, monkeypatch
+) -> None:
+    """The run's counts leave tool-suppressed results out, so the stored
+    side does too: four suppressed criticals stored ahead of the highs do
+    not make up for three highs the cap cut."""
+    policy(world, "container", block_severity="high")
+    run_id = _truncated_grype(
+        world, monkeypatch, cap=44, document=_grype(_suppress_criticals), criticals=0
+    )
+    run = get_run(run_id)
+    assert (run.high_count, run.tool_suppressed_count) == (43, 4)
+    container = (await checks(db_factory, world.project.id, commit_sha=SHA)).check("container")
+    assert (container.state, container.reason) == ("no_run", "evidence_truncated")
 
 
 async def test_an_sca_exception_expiring_today_releases_and_revoked_does_not(
