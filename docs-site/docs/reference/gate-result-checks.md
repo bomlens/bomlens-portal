@@ -124,9 +124,67 @@ project with no blocking gate is `pass`. `overall` does not apply the commit
 status cap (`commit_status_observe_reason`); that cap concerns the status the
 portal posts on a commit, not this answer.
 
-An exception releases findings in `checks` and so can turn `overall` to
-`pass` while `gate` still says `fail`. From the next minor release `gate`
-reads exceptions too.
+:::warning An SCA gate set to observe
+If a group or the organization sets the SCA gate's `enforcement_mode` to
+`observe` (or `warn`), `overall` is `pass` even when the scan has open
+critical findings. `gate` still fails in that case. Check
+`checks[].decides_overall` for `sca` if you rely on `overall`.
+:::
+
+## Using overall in CI {#ci}
+
+Let a build through only when `overall` is exactly `pass`. Treat `pending`
+as "not decided yet": ask again after a while, and fail the build if it is
+still `pending` when your time limit is reached. Any other value, a missing
+field (the setting is off) or an error answer fails the build.
+
+<!-- docs-uat: id=gate-checks-ci-poll kind=manual tier=manual -->
+```bash
+for attempt in 1 2 3 4 5 6 7 8 9 10; do
+  OVERALL=$(printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+    curl -q -K - -fsS --get \
+      "${TRUSTEDOSS_API_URL}/v1/projects/${TRUSTEDOSS_PROJECT_ID}/gate-result" \
+      --data-urlencode "commit_sha=${CI_COMMIT_SHA}" | jq -r '.overall')
+  [ "${OVERALL}" = "pending" ] || break
+  sleep 30
+done
+test "${OVERALL}" = "pass"
+```
+
+The last line is the whole decision: only `pass` lets the build through, and
+`pending`, `fail` or a missing field (`null`) stop it.
+
+<!-- docs-uat: id=gate-checks-ci-decision kind=shell ctx=host expect=exit:0 tier=nightly -->
+```bash
+passes() { test "$1" = "pass"; }
+passes pass && ! passes pending && ! passes fail && ! passes null
+```
+
+## When gate and overall disagree {#disagree}
+
+`gate` keeps its meaning during the 0.31 patch releases, so the two answers
+can differ. The cases are:
+
+- An exception released a finding: `checks` leaves it out, `gate` still
+  counts it. `gate` is `fail`, `overall` can be `pass`.
+- The SCA gate is set to `warn` or `observe`: `gate` fails on an open
+  critical, `overall` is `pass`.
+- The SCA gate blocks at a lower severity (`block_severity` `high`, for
+  example): open high findings make `overall` `fail` while `gate` is `pass`.
+- An upload gate (secret detection, SAST, container, IaC, DAST) set to
+  `block` fails, has no run for the commit, or is still processing: `gate`
+  does not look at uploads, so it can be `pass` while `overall` is `fail` or
+  `pending`.
+- No scan for the commit: `gate` gives its no-signal `pass`, while the SCA
+  check is `no_run`, which is `fail` (or `pending`, as `missing_run_mode`
+  says).
+- `commit_sha` names another commit than the ref's current scan: `gate`
+  reads the current scan of `ref` (or of the project), `checks` reads the
+  scan of that commit. Compare `scan_id` with `checks[].scan_id` for `sca`.
+
+The other blockers of the legacy gate (forbidden licences, EPSS, KEV, end of
+life, incomplete scans, malicious packages) fail both, and an exception does
+not release them. From the next minor release `gate` reads exceptions too.
 
 ## Pinning a scan {#pinning}
 
@@ -135,20 +193,25 @@ accepted only when it is one of these:
 
 - the project's current result,
 - the current result of the `ref` given in the same request,
-- a scan whose checked-out commit is the `commit_sha` given in the same
-  request.
+- the newest succeeded scan of the `commit_sha` given in the same request,
+  which is the scan the SCA gate judges that commit on.
 
-Any other succeeded scan is an older result, and judging it would let a
-caller pick a past passing result for today's build. Such a request is
-refused with 422 and the problem type
+Any other succeeded scan, an older scan of the same commit included, is an
+older result. Such a request is refused with 422 and the problem type
 `https://docs.trustedoss.io/errors/gate-scan-not-selectable`. The current
 result pinned together with another commit is answered, with the SCA gate in
-state `baseline_sha_mismatch`.
+state `baseline_sha_mismatch`. The pin check, the legacy fields and `checks`
+read one consistent snapshot, so a scan finishing during the request cannot
+change one answer without the others.
+
+This limit prevents mistakes, such as a pipeline judging today's build on a
+scan it pinned weeks ago. It is not a security boundary: a caller who may read
+the project can read every scan of it through the other endpoints.
 
 <!-- docs-uat: id=gate-checks-older-scan-422 kind=manual tier=manual -->
 - With the setting on, `?scan_id=<an older scan>` alone answers 422 with
-  type `gate-scan-not-selectable`, and the same scan with
-  `&commit_sha=<the commit it scanned>` answers 200.
+  type `gate-scan-not-selectable`, and the newest scan of a commit with
+  `&commit_sha=<that commit>` answers 200.
 
 ## Errors {#errors}
 
@@ -158,12 +221,16 @@ Errors are `application/problem+json`, judged in this order:
 |---|---|---|
 | No token, or an invalid one | `401` | `about:blank` |
 | Project that does not exist, that the caller may not read, or another project's API key | `404` (`Project Not Found`) | `about:blank` |
+| Malformed `scan_id`, `ref` over 255 or `release` over 100 characters, for a caller who may read the project | `422` (`Validation Error`) | `about:blank` |
 | `commit_sha` that is not a full hex commit id | `422` | `https://docs.trustedoss.io/errors/invalid-commit-sha` |
 | `scan_id` that is not a succeeded scan of the project | `404` (`Scan Snapshot Not Found`) | `about:blank` |
 | `scan_id` or `release` that may not be pinned | `422` | `https://docs.trustedoss.io/errors/gate-scan-not-selectable` |
 
 The project's 404 always comes first, so a caller outside the project
-learns nothing from a malformed commit or a pinned scan.
+learns nothing from a malformed commit, a malformed or pinned scan, or an
+overlong `ref` or `release`. With the setting off, a malformed `scan_id` or an
+overlong `ref` or `release` is refused with 422 before the project check, as
+in earlier releases.
 
 <!-- docs-uat: id=gate-checks-401 kind=api url=/v1/projects/00000000-0000-0000-0000-000000000000/gate-result?commit_sha=zz expect=status:401 tier=nightly -->
 - Without a token the request answers 401, whatever the parameters.

@@ -174,11 +174,14 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 
 `overall`은 강제 모드가 `block`인 게이트가 실패하면 `fail`, 그중 결과를 아직 기다리는
 게이트가 있으면 `pending`, 그 밖에는 `pass`입니다. `warn`이나 `observe`로 둔 게이트는
-결과에 나오지만 `overall`을 바꾸지 않습니다. `gate`의 뜻은 그대로이므로 이미 `gate`를
-읽는 잡에는 영향이 없습니다. 통과 결과를 얻으려고 지난 `scan_id`를 지정하지 마십시오.
-설정을 켜면 서버는 현재 결과도 아니고 주어진 커밋의 스캔도 아닌 스캔을 422로
-거절합니다. 필드, 규칙, 오류는 [빌드 게이트의 게이트별 결과](../reference/gate-result-checks.md)에
-있습니다.
+결과에 나오지만 `overall`을 바꾸지 않습니다. `overall`로 판정하는 잡은 값이 정확히
+`pass`일 때만 통과합니다. `pending`이면 잠시 뒤 다시 묻고 제한 시간이 다 되면 실패로
+끝내며, 그 밖의 값이나 필드가 없으면 실패로 끝냅니다([예시](../reference/gate-result-checks.md#ci)).
+`gate`의 뜻은 그대로이므로 이미 `gate`를 읽는 잡에는 영향이 없지만, 두 값은 다를 수
+있습니다([경우](../reference/gate-result-checks.md#disagree)). 설정을 켜면 서버는 현재
+결과도 아니고 주어진 커밋의 가장 새 스캔도 아닌 지정 스캔을 422로 거절합니다. 이
+제한은 실수를 막기 위한 것이며 보안 경계는 아닙니다. 필드, 규칙, 오류는
+[빌드 게이트의 게이트별 결과](../reference/gate-result-checks.md)에 있습니다.
 
 ## 근거로 인정되는 업로드 {#evidence}
 

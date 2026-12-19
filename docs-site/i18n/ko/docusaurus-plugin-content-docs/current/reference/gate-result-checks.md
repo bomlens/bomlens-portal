@@ -119,8 +119,65 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 (`commit_status_observe_reason`)을 적용하지 않습니다. 그 제한은 포털이 커밋에
 게시하는 상태에 대한 것이고, 이 응답과는 관계가 없습니다.
 
-예외는 `checks`에서 결과를 풀기 때문에, `gate`가 `fail`인 채로 `overall`이 `pass`가
-될 수 있습니다. 다음 minor 릴리스부터는 `gate`도 예외를 반영합니다.
+:::warning SCA 게이트를 observe로 둔 경우
+그룹이나 조직이 SCA 게이트의 `enforcement_mode`를 `observe`(또는 `warn`)로 두면,
+스캔에 열린 critical 결과가 있어도 `overall`은 `pass`입니다. 이때도 `gate`는
+실패합니다. `overall`로 판정한다면 `sca` 항목의 `checks[].decides_overall`을
+확인하십시오.
+:::
+
+## CI에서 overall 쓰기 {#ci}
+
+`overall`이 정확히 `pass`일 때만 빌드를 통과시킵니다. `pending`은 아직 정해지지
+않았다는 뜻이므로 잠시 뒤 다시 묻고, 제한 시간이 다 될 때까지 `pending`이면 빌드를
+실패로 끝냅니다. 그 밖의 값, 필드가 없는 경우(설정이 꺼져 있음), 오류 응답은 모두
+빌드를 실패로 끝냅니다.
+
+<!-- docs-uat: id=gate-checks-ci-poll kind=manual tier=manual -->
+```bash
+for attempt in 1 2 3 4 5 6 7 8 9 10; do
+  OVERALL=$(printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+    curl -q -K - -fsS --get \
+      "${TRUSTEDOSS_API_URL}/v1/projects/${TRUSTEDOSS_PROJECT_ID}/gate-result" \
+      --data-urlencode "commit_sha=${CI_COMMIT_SHA}" | jq -r '.overall')
+  [ "${OVERALL}" = "pending" ] || break
+  sleep 30
+done
+test "${OVERALL}" = "pass"
+```
+
+판정은 마지막 줄 하나입니다. `pass`만 빌드를 통과시키고, `pending`, `fail`, 필드
+없음(`null`)은 빌드를 멈춥니다.
+
+<!-- docs-uat: id=gate-checks-ci-decision kind=shell ctx=host expect=exit:0 tier=nightly -->
+```bash
+passes() { test "$1" = "pass"; }
+passes pass && ! passes pending && ! passes fail && ! passes null
+```
+
+## gate와 overall이 다를 때 {#disagree}
+
+0.31 patch 릴리스 동안 `gate`의 뜻은 그대로이므로 두 값이 다를 수 있습니다. 경우는
+다음과 같습니다.
+
+- 예외가 결과를 풀었습니다. `checks`는 그 결과를 빼고 `gate`는 여전히 셉니다.
+  `gate`는 `fail`이고 `overall`은 `pass`일 수 있습니다.
+- SCA 게이트를 `warn`이나 `observe`로 두었습니다. 열린 critical이 있으면 `gate`는
+  실패하고 `overall`은 `pass`입니다.
+- SCA 게이트가 더 낮은 심각도에서 차단합니다(예: `block_severity`가 `high`). 열린
+  high 결과 때문에 `overall`은 `fail`이고 `gate`는 `pass`입니다.
+- `block`으로 둔 업로드 게이트(비밀 값 탐지, SAST, 컨테이너, IaC, DAST)가 실패했거나,
+  그 커밋의 실행이 없거나, 아직 처리 중입니다. `gate`는 업로드를 보지 않으므로
+  `pass`이고 `overall`은 `fail`이나 `pending`일 수 있습니다.
+- 그 커밋의 스캔이 없습니다. `gate`는 신호 없음 `pass`를 주고, SCA 항목은 `no_run`이라
+  `fail`(또는 `missing_run_mode`에 따라 `pending`)입니다.
+- `commit_sha`가 ref의 현재 스캔과 다른 커밋입니다. `gate`는 `ref`(또는 프로젝트)의
+  현재 스캔을 읽고, `checks`는 그 커밋의 스캔을 읽습니다. `scan_id`와 `sca` 항목의
+  `checks[].scan_id`를 비교하십시오.
+
+기존 게이트의 다른 차단 사유(금지 라이선스, EPSS, KEV, 지원 종료, 불완전한 스캔,
+악성 패키지)는 둘 다 실패시키며, 예외로 풀리지 않습니다. 다음 minor 릴리스부터는
+`gate`도 예외를 반영합니다.
 
 ## 스캔 지정 {#pinning}
 
@@ -129,17 +186,23 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 
 - 프로젝트의 현재 결과
 - 같은 요청에 준 `ref`의 현재 결과
-- 체크아웃한 커밋이 같은 요청에 준 `commit_sha`인 스캔
+- 같은 요청에 준 `commit_sha`의 가장 새 성공 스캔. SCA 게이트가 그 커밋을 판정하는
+  스캔입니다.
 
-그 밖의 성공한 스캔은 지난 결과입니다. 이를 판정에 쓰면 호출자가 오늘 빌드에 지난
-통과 결과를 골라 쓸 수 있습니다. 그래서 이런 요청은 422와 문제 유형
+같은 커밋의 더 오래된 스캔을 포함해 그 밖의 성공한 스캔은 지난 결과입니다. 이런
+요청은 422와 문제 유형
 `https://docs.trustedoss.io/errors/gate-scan-not-selectable`로 거절합니다. 현재
 결과를 다른 커밋과 함께 지정하면 응답은 하되, SCA 게이트의 상태가
-`baseline_sha_mismatch`가 됩니다.
+`baseline_sha_mismatch`가 됩니다. 스캔 지정 확인, 기존 필드, `checks`는 한 시점의
+같은 데이터를 읽으므로, 요청 도중에 끝난 스캔이 그중 하나만 바꾸는 일은 없습니다.
+
+이 제한은 실수를 막기 위한 것입니다. 예를 들어 몇 주 전에 지정해 둔 스캔으로 오늘
+빌드를 판정하는 일을 막습니다. 보안 경계는 아닙니다. 프로젝트를 읽을 수 있는
+호출자는 다른 엔드포인트로 그 프로젝트의 모든 스캔을 읽을 수 있습니다.
 
 <!-- docs-uat: id=gate-checks-older-scan-422 kind=manual tier=manual -->
 - 설정을 켜고 `?scan_id=<지난 스캔>`만 주면 유형이 `gate-scan-not-selectable`인
-  422를 받고, 같은 스캔에 `&commit_sha=<그 스캔이 스캔한 커밋>`을 더하면 200을 받습니다.
+  422를 받고, 커밋의 가장 새 스캔에 `&commit_sha=<그 커밋>`을 더하면 200을 받습니다.
 
 ## 오류 {#errors}
 
@@ -149,12 +212,15 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 |---|---|---|
 | 토큰이 없거나 잘못됨 | `401` | `about:blank` |
 | 없는 프로젝트, 호출자가 읽을 수 없는 프로젝트, 다른 프로젝트의 API 키 | `404`(`Project Not Found`) | `about:blank` |
+| 프로젝트를 읽을 수 있는 호출자의 잘못된 `scan_id`, 255자를 넘는 `ref`, 100자를 넘는 `release` | `422`(`Validation Error`) | `about:blank` |
 | 전체 16진수 커밋 id가 아닌 `commit_sha` | `422` | `https://docs.trustedoss.io/errors/invalid-commit-sha` |
 | 프로젝트의 성공한 스캔이 아닌 `scan_id` | `404`(`Scan Snapshot Not Found`) | `about:blank` |
 | 지정할 수 없는 `scan_id`나 `release` | `422` | `https://docs.trustedoss.io/errors/gate-scan-not-selectable` |
 
-프로젝트의 404가 항상 먼저 나오므로, 프로젝트 밖의 호출자는 잘못된 커밋이나 지정한
-스캔으로 아무것도 알아낼 수 없습니다.
+프로젝트의 404가 항상 먼저 나오므로, 프로젝트 밖의 호출자는 잘못된 커밋, 잘못되거나
+지정한 스캔, 너무 긴 `ref`나 `release`로 아무것도 알아낼 수 없습니다. 설정이 꺼져
+있으면 이전 릴리스처럼 잘못된 `scan_id`와 너무 긴 `ref`나 `release`는 프로젝트 확인
+전에 422로 거절됩니다.
 
 <!-- docs-uat: id=gate-checks-401 kind=api url=/v1/projects/00000000-0000-0000-0000-000000000000/gate-result?commit_sha=zz expect=status:401 tier=nightly -->
 - 토큰 없이 요청하면 매개변수와 상관없이 401을 받습니다.

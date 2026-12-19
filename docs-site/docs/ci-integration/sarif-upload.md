@@ -178,12 +178,17 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 
 `overall` is `fail` when a gate whose enforcement mode is `block` fails,
 `pending` when one of them still waits for a result, and `pass` otherwise.
-Gates set to `warn` or `observe` are reported but never change it. `gate`
-keeps its old meaning, so a job that already reads `gate` is not affected.
-Do not pin an older `scan_id` to get a passing answer: with the setting on,
-the server refuses a scan that is neither the current result nor a scan of
-the given commit (422). The fields, the rules and the errors are described
-under [Per-gate checks on the build gate](../reference/gate-result-checks.md).
+Gates set to `warn` or `observe` are reported but never change it. A job
+that decides on `overall` passes only when it is exactly `pass`; on
+`pending` it asks again after a while and fails when its time limit is
+reached, and any other value or a missing field fails it
+([example](../reference/gate-result-checks.md#ci)). `gate` keeps its old
+meaning, so a job that already reads `gate` is not affected, but the two can
+disagree ([cases](../reference/gate-result-checks.md#disagree)). With the
+setting on, the server refuses a pinned scan that is neither the current
+result nor the newest scan of the given commit (422); this stops mistakes and
+is not a security boundary. The fields, the rules and the errors are
+described under [Per-gate checks on the build gate](../reference/gate-result-checks.md).
 
 ## Evidence uploads {#evidence}
 
