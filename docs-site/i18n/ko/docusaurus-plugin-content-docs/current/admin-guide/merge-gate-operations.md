@@ -28,7 +28,7 @@ beat 프로세스를 다시 시작합니다. Helm을 쓰면 두 번째 열의 �
 | 2. `CHECK_POLICIES_WRITE_ENABLED`와 `CHANGE_REQUESTS_ENABLED` | `env.checkPoliciesWrite`, `env.changeRequests` | [게이트별 정책](../reference/check-policies-api.md)과 완화 변경의 승인 | 승인을 켜기 전에 그룹마다 관리자 두 명, 또는 최고 관리자 두 명 |
 | 3. `GATE_CHECKS_ENABLED` | `env.gateChecks` | `gate-result`의 게이트별 결과와 [관찰 건수](../reference/gate-result-checks.md#observation-counts) | 없음 |
 | 4. `COMMIT_PINNED_SCANS_ENABLED` | `env.commitPinnedScans` | CI가 빌드한 커밋 그대로의 스캔 | 없음 |
-| 5. `GATE_VERDICTS_ENABLED` | `env.gateVerdicts` | [판정과 커밋 상태](../reference/gate-verdicts-api.md) | 설정 1, 4와 beat 작업 `trustedoss.gate_verdict_repost`(기본 일정에 포함. 없으면 설정은 꺼진 것으로 다루고 로그에 `config.gate_verdicts_without_repost`가 남습니다) |
+| 5. `GATE_VERDICTS_ENABLED` | `env.gateVerdicts` | [판정과 커밋 상태](../reference/gate-verdicts-api.md) | 필수: beat 작업 `trustedoss.gate_verdict_repost`(기본 일정에 포함. 없으면 설정은 꺼진 것으로 다루고 로그에 `config.gate_verdicts_without_repost`가 남습니다). 권장: 상태를 게시하려면 1(없으면 판정은 저장되고 `posted: false`로 답합니다), 커밋을 고정하려면 4(CI의 커밋 상태 모드에 필요합니다) |
 | 6. `COMMIT_STATUS_PENDING_ENABLED` | `env.commitStatusPending` | 파이프라인 시작 때 [대기 상태](./commit-status-guard.md) | 설정 5, beat 작업 `trustedoss.commit_status_guard`, 프로젝트별 웹훅 |
 | 7. `COMMIT_STATUS_FORGERY_CHECK_ENABLED` | `env.commitStatusForgeryCheck` | 5분마다 [위조 검사](./commit-status-guard.md#forgery) | 설정 5와 같은 guard 작업 |
 
@@ -56,9 +56,12 @@ beat 프로세스를 다시 시작합니다. Helm을 쓰면 두 번째 열의 �
 
 ## 호스트에서 상태를 필수로 지정하기 {#require}
 
-먼저 CI 잡을 [커밋 상태 모드](../ci-integration/gate-mode.md)로 한 번 실행해 상태가
-생기게 합니다. 이름은 `bomlens-portal/<project-slug>`이며, 정확한 이름은 판정 응답의
-`status_name`과 커밋 화면에 있습니다.
+먼저 판정을 한 번 게시해 상태가 생기게 합니다. CI 잡을
+[커밋 상태 모드](../ci-integration/gate-mode.md)로 실행하거나
+[전환 절차 3번](#rollout)의 단계를 추가합니다. 상태를 필수로 지정하기 전까지 커밋
+상태 모드의 잡은 아무것도 막지 않으므로, 그동안은 종료 코드 잡을 둡니다. 상태 이름은
+`bomlens-portal/<project-slug>`이며, 정확한 이름은 판정 응답의 `status_name`과 커밋
+화면에 있습니다.
 
 ### GitHub {#require-github}
 
@@ -123,14 +126,19 @@ GitLab에는 필수 상태 이름 목록이 없습니다. 외부 상태는 파�
    [`observation-counts`](../reference/gate-result-checks.md#observation-counts)에서
    건수를 읽습니다. `would_block_commits`가 `block`이었다면 막혔을 커밋 수입니다.
    그 결과를 먼저 고치거나 예외 처리합니다.
-5. 그룹 하나의 SCA 게이트를 `block`으로 올리고(그룹은 조직보다 엄격할 수 있습니다),
-   그 그룹의 잡을 커밋 상태 모드로 전환한 다음에야 호스트에서 상태를 필수로
-   지정합니다. 이 순서를 지키세요. 상태를 먼저 필수로 지정하면 판정이 없는 커밋이
-   모두 막힙니다.
-6. 다음 그룹에 반복합니다. 모든 그룹이 차단하면 조직의 SCA 게이트를 `block`으로
+5. 그룹 하나의 SCA 게이트를 `block`으로 올립니다(그룹은 조직보다 엄격할 수
+   있습니다).
+6. 종료 코드 잡과 3번의 단계를 그대로 둔 채 호스트에서 상태를 필수로 지정합니다.
+   그러면 파이프라인마다 판정이 게시되고, 종료 코드 잡도 계속 막습니다. 아직 판정이
+   없는 커밋의 변경은 파이프라인을 다시 실행할 때까지 막힙니다.
+7. 상태를 필수로 지정한 뒤에만 그 그룹의 잡을 커밋 상태 모드로 전환하고 추가한
+   단계를 없앱니다. 커밋 상태 모드의 잡은 게이트가 실패해도 0으로 끝나므로, 상태를
+   필수로 지정하기 전에 전환하면 아무것도 막지 않습니다.
+8. 다음 그룹에 반복합니다. 모든 그룹이 차단하면 조직의 SCA 게이트를 `block`으로
    되돌려, 새 그룹도 차단으로 시작하게 합니다.
 
-`warn`은 상태를 `success`로 두고 설명에 `Warning:`을 붙입니다.
+`warn`은 상태를 `success`로 두고 설명에 `Warning:`을 붙입니다(`HOST_TEXT_LANGUAGE=ko`면
+`경고:`).
 
 ## 긴급 병합 {#emergency}
 
@@ -153,8 +161,13 @@ GitLab에는 필수 상태 이름 목록이 없습니다. 외부 상태는 파�
 
 ## 끄는 순서 {#rollback}
 
-먼저 호스트의 필수 상태 지정을 없애고, CI를 종료 코드 모드로 되돌린 뒤, 설정을
-끕니다. 순서를 바꾸면 갱신되지 않는 상태 때문에 커밋이 막힌 채로 남습니다.
+1. 종료 코드 잡을 되살리고, 필수 상태가 계속 도착하도록 판정 게시는 유지합니다
+   ([전환 절차 3번](#rollout)의 단계).
+2. 호스트의 필수 상태 지정을 없앱니다.
+3. 판정 단계를 없앤 뒤 설정을 끕니다.
+
+순서를 바꾸면 한동안 아무것도 막지 않거나, 갱신되지 않는 상태 때문에 커밋이 막힌 채로
+남습니다.
 
 ## 현재 버전의 기본값 확인 {#defaults}
 

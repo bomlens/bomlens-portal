@@ -84,6 +84,10 @@ The commit status on the code host links to this page. Its name is
 | `failed` | A blocking gate failed, or a run it needs is missing (the description starts with `Blocked:`). |
 | `pending` | A blocking gate is still waiting for a run, or the pipeline started and no verdict is in yet. |
 
+The API and GitHub name the failed state `failure`. With
+`HOST_TEXT_LANGUAGE=ko` the description words `Warning:` and `Blocked:` read
+`경고:` and `차단:`.
+
 The newest verdict of a commit is the one in force. The portal judges it again
 when something it rests on changes (an exception approved, revoked or expired, a
 policy change, a decision on a finding, a new vulnerability found by rematching)
@@ -120,9 +124,11 @@ the findings:
    **Findings** view of the DevSecOps tab, filtered to that gate and severity
    (for SCA it opens the Vulnerabilities tab).
 2. Open the finding and choose **Ask for an exception**. A developer asks for
-   one finding; a Team Admin can also ask for a rule, a path or a group. Set the
-   last day and say why the risk is accepted
-   ([Exceptions](devsecops-findings.md#exceptions)).
+   that finding; a Team Admin can also choose its rule in the project or a path
+   pattern. A rule for a whole group is requested on the group's page
+   (**Exceptions** tab), not from a finding. Set the last day and say why the
+   risk is accepted
+   ([Ask for an exception](devsecops-findings.md#exceptions-request)).
 3. A Team Admin of the group other than you decides it under
    [Approvals](approvals.md#findings-requests).
 4. Once approved, the portal judges the commit again and posts the new status.

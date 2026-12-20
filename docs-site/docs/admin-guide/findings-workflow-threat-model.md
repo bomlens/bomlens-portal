@@ -412,7 +412,7 @@ that the ways around it on the host are known. See
 
 | Surface | Who can use it | What it can do |
 |---|---|---|
-| `POST /v1/projects/{id}/gate-verdicts` | A `developer` or a project API key | Store a verdict and post a status for any commit of the project, including `failed` |
+| `POST /v1/projects/{id}/gate-verdicts` | A `developer` or a project API key | Store a verdict and post a status for any commit of the project, including `failed` (API value `failure`) |
 | Pipeline and app webhooks | A holder of the project's or app's webhook secret | Post `pending` on a commit of an eligible project, or have its stored verdict posted on a newer GitLab pipeline |
 | Posting account (connection token or GitHub App) | The portal; anyone who obtains the token | Write commit statuses on every repository the token reaches |
 | The status itself | Anyone allowed to write commit statuses on the repository | Post `success` under the gate's name |

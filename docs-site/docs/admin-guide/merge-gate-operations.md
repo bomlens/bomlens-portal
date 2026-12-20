@@ -30,7 +30,7 @@ the second column.
 | 2. `CHECK_POLICIES_WRITE_ENABLED` and `CHANGE_REQUESTS_ENABLED` | `env.checkPoliciesWrite`, `env.changeRequests` | [Per-gate policies](../reference/check-policies-api.md) and approval of weakening changes | Two admins per group, or two super admins, before turning approval on |
 | 3. `GATE_CHECKS_ENABLED` | `env.gateChecks` | Per-gate results in `gate-result`, and [observation counts](../reference/gate-result-checks.md#observation-counts) | Nothing else |
 | 4. `COMMIT_PINNED_SCANS_ENABLED` | `env.commitPinnedScans` | Scans of exactly the commit CI built | Nothing else |
-| 5. `GATE_VERDICTS_ENABLED` | `env.gateVerdicts` | [Verdicts and commit statuses](../reference/gate-verdicts-api.md) | Settings 1 and 4, and the beat task `trustedoss.gate_verdict_repost` (in the default schedule; without it the setting counts as off and the log has `config.gate_verdicts_without_repost`) |
+| 5. `GATE_VERDICTS_ENABLED` | `env.gateVerdicts` | [Verdicts and commit statuses](../reference/gate-verdicts-api.md) | Required: the beat task `trustedoss.gate_verdict_repost` (in the default schedule; without it the setting counts as off and the log has `config.gate_verdicts_without_repost`). Recommended: 1, to post statuses (without it a verdict is stored and answered with `posted: false`), and 4, to pin commits (the CI commit status mode needs it) |
 | 6. `COMMIT_STATUS_PENDING_ENABLED` | `env.commitStatusPending` | [Pending status](./commit-status-guard.md) when a pipeline starts | Setting 5, the beat task `trustedoss.commit_status_guard`, and webhooks on each project |
 | 7. `COMMIT_STATUS_FORGERY_CHECK_ENABLED` | `env.commitStatusForgeryCheck` | [Forgery check](./commit-status-guard.md#forgery) every 5 minutes | Setting 5 and the same guard task |
 
@@ -60,9 +60,12 @@ request comments but never commit statuses.
 
 ## Require the status on the host {#require}
 
-First run the CI job in [commit status mode](../ci-integration/gate-mode.md)
-once, so the status exists. Its name is `bomlens-portal/<project-slug>`; the
-exact name is in the verdict response (`status_name`) and on the commit.
+First post a verdict once, so the status exists: run the CI job in
+[commit status mode](../ci-integration/gate-mode.md), or add the step of
+[rollout step 3](#rollout). Until the status is required, a commit status mode
+job blocks nothing, so keep an exit code job that long. The status name is
+`bomlens-portal/<project-slug>`; the exact name is in the verdict response
+(`status_name`) and on the commit.
 
 ### GitHub {#require-github}
 
@@ -133,13 +136,20 @@ they are zero until verdicts are stored.
    `would_block_commits` is what `block` would have stopped. Fix or except those
    findings first.
 5. Set the SCA gate of one group to `block` (a group may be stricter than the
-   organization), switch that group's jobs to commit status mode, and only then
-   require the status on the host. Keep that order: requiring the status first
-   blocks every commit that has no verdict.
-6. Repeat for the next group. When every group blocks, set the organization's
+   organization).
+6. Require the status on the host while the exit code job and the step from
+   step 3 still run. Every pipeline then posts a verdict, and the exit code job
+   keeps blocking. A change whose commit has no verdict yet stays blocked until
+   its pipeline runs again.
+7. Only after the status is required, switch the group's jobs to commit status
+   mode and remove the extra step. A commit status mode job exits 0 even when
+   the gate fails, so switching before the status is required would leave
+   nothing that blocks.
+8. Repeat for the next group. When every group blocks, set the organization's
    SCA gate back to `block`, so new groups start blocking too.
 
-`warn` keeps the status `success` and adds `Warning:` to its description.
+`warn` keeps the status `success` and adds `Warning:` to its description
+(`경고:` with `HOST_TEXT_LANGUAGE=ko`).
 
 ## Emergency merge {#emergency}
 
@@ -164,9 +174,13 @@ host and the requirement still applies.
 
 ## Turning it off {#rollback}
 
-Remove the required status on the host first, then switch CI back to the exit
-code mode, then turn the settings off. In the other order, commits stay blocked
-on statuses nothing updates.
+1. Bring back the exit code job, and keep posting verdicts (the step of
+   [rollout step 3](#rollout)) so the required status still arrives.
+2. Remove the required status on the host.
+3. Remove the verdict step, then turn the settings off.
+
+In another order, either nothing blocks for a while, or commits stay blocked on
+statuses nothing updates.
 
 ## Check the defaults of your version {#defaults}
 
