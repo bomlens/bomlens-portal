@@ -54,7 +54,7 @@ from integrations.vcs import (
 )
 from models import GateVerdict, Membership, Project, Scan, SecurityCheckPolicy
 from services import gate_verdict_posting as posting
-from services import gate_verdict_service, vcs_connection_service
+from services import gate_verdict_service, sca_comment, vcs_connection_service
 from services.gate_verdict_posting import submit_verdict
 from services.gate_verdict_service import HEAD_LOCK_CLASS
 from services.vcs_connection_service import (
@@ -346,6 +346,7 @@ async def test_a_blocking_sca_violation_posts_failed_and_records_the_delivery(
         "state": "failed",
         "name": body["status_name"],
         "description": body["description"],
+        "target_url": None,
         "pipeline_id": 7,
     }
     [row] = await heads(db_factory, world.project.id)
@@ -361,6 +362,84 @@ async def test_a_blocking_sca_violation_posts_failed_and_records_the_delivery(
     assert row.delivery_pipeline_id == 7
     assert row.delivery_description == body["description"]
     assert row.delivery_attempted_at is not None
+
+
+async def test_the_status_links_to_the_verdict_page_and_the_comment_says_it(
+    world: World, client: AsyncClient, host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PORTAL_PUBLIC_URL", "https://portal.example.com/")
+    scan_id = critical_scan(world)
+    body = (await post(client, world)).json()
+    link = f"https://portal.example.com/projects/{world.project.id}/gate-verdicts/{body['id']}"
+    assert body["verdict_url"] == link
+    assert host.posts[0]["target_url"] == link
+
+    # The response previews only the first lines, so keep the summary too.
+    summaries: list[Any] = []
+    real = sca_comment.post_pr_comment
+
+    async def spy(**values: Any) -> Any:
+        summaries.append(values["summary"])
+        return await real(**values)
+
+    monkeypatch.setattr("api.v1.policy_gate.post_pr_comment", spy)
+    comment = {"repo_full_name": "acme/app", "pr_number": 1, "dry_run": True}
+    path = f"/v1/scans/{scan_id}/post-pr-comment"
+    said = await client.post(path, headers=member(world), json=comment)
+    assert said.status_code == 200, said.text
+    assert "**Commit status**: **FAILED**. Blocked: sca " in said.json()["body_preview"]
+    assert summaries[-1].commit_status.verdict_url == link
+
+    monkeypatch.setenv("GATE_VERDICTS_ENABLED", "false")
+    silent = await client.post(path, headers=member(world), json=comment)
+    assert "Commit status" not in silent.json()["body_preview"]
+    assert summaries[-1].commit_status is None
+
+
+async def test_the_answer_names_the_worst_findings_and_where_to_except_them(
+    world: World, client: AsyncClient, host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PORTAL_PUBLIC_URL", "https://portal.example.com")
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    policy(world, "sca", block_severity="low")
+    scan_id = critical_scan(world)
+    upload(world, SEMGREP, received_at=datetime.now(tz=UTC))
+    policy(world, "sast", block_severity="low")
+    body = (await post(client, world)).json()
+
+    lines = body["summary_lines"]
+    assert lines[0] == "=== BomLens Portal gate verdict ==="
+    listed = lines[lines.index("Most severe findings:") + 1 :]
+    findings = [line for line in listed if line.startswith("  [")]
+    assert len(findings) == 5
+    ranks = [
+        ["critical", "high", "medium", "unknown", "low"].index(f.split("]")[0][3:])
+        for f in findings
+    ]
+    assert ranks == sorted(ranks)
+    total = sum(c["blocking_count"] for c in body["checks"] if c["state"] == "violation")
+    assert listed[len(findings)] == f"  and {total - len(findings)} more"
+    assert any(f.startswith("  [") and "sca: CVE-" in f for f in findings)
+    assert any("gate-verdicts/" + body["id"] in line for line in lines)
+    assert any("gate_check=" in line and "view=findings" in line for line in lines)
+
+    comment = await client.post(
+        f"/v1/scans/{scan_id}/post-pr-comment",
+        headers=member(world),
+        json={"repo_full_name": "acme/app", "pr_number": 1, "dry_run": True},
+    )
+    assert comment.status_code == 200, comment.text
+
+
+async def test_the_korean_setting_reaches_the_status_and_the_log(
+    world: World, client: AsyncClient, host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOST_TEXT_LANGUAGE", "ko")
+    critical_scan(world)
+    body = (await post(client, world)).json()
+    assert body["description"].startswith("차단: sca ")
+    assert host.posts[0]["description"] == body["description"]
+    assert body["summary_lines"][0] == "=== BomLens Portal 게이트 판정 ==="
 
 
 async def test_a_missing_scan_fails_where_the_legacy_gate_passes(

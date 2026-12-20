@@ -59,6 +59,9 @@ data:
   VCS_CONNECTIONS_ENABLED: {{ .Values.env.vcsConnections | quote }}
   # Deployment records (stage 3). Off by default: the routes are 404.
   DEPLOYMENT_RECORDS_ENABLED: {{ .Values.env.deploymentRecords | quote }}
+  # Links sent to a code host. Empty: no links.
+  PORTAL_PUBLIC_URL: {{ .Values.env.portalPublicUrl | quote }}
+  HOST_TEXT_LANGUAGE: {{ .Values.env.hostTextLanguage | quote }}
   # The gate verdict endpoint (stage 4). Off by default: the route is 404.
   GATE_VERDICTS_ENABLED: {{ .Values.env.gateVerdicts | quote }}
   GATE_VERDICT_REPOST_WINDOW_DAYS: {{ .Values.env.gateVerdictRepostWindowDays | quote }}

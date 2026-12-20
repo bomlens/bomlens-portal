@@ -1,0 +1,250 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+"""The words the portal writes on a code host, in English or Korean, and the
+job log summary (stage 4, unit 4-19).
+
+Gate names, severities, blocker codes and finding values stay as they are in
+both languages. Finding values come from scan reports, so :func:`clean`
+takes out what a terminal, a job log or a comment would act on."""
+
+from __future__ import annotations
+
+import unicodedata
+import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from core.config import security_finding_states_enabled
+from services.gate_checks import WORST_FIRST, CheckResult, Violation, counts_against
+from services.portal_urls import gate_findings_url, gate_verdict_url
+
+#: Findings named one by one; the rest are counted.
+TOP_VIOLATIONS = 5
+
+#: Longest finding value shown.
+VALUE_MAX = 120
+
+TEXT: dict[str, dict[str, str]] = {
+    "en": {
+        "blocked": "Blocked",
+        "waiting": "Waiting",
+        "passed": "Passed",
+        "warning": "Warning",
+        "observed": "Observed, would block: {count} finding(s)",
+        "upload_refused": "Upload refused: HTTP {codes}",
+        "evidence_removed": (
+            "Blocked: the scan or runs this verdict was judged on were removed; "
+            "run the pipeline again"
+        ),
+        "more": " +{count} more",
+        "at_or_above": "{count} at or above {severity}",
+        "violation": "violation",
+        "no_run": "no completed run",
+        "processing": "in progress",
+        "other_commit": "scan of another commit",
+        "log_title": "=== BomLens Portal gate verdict ===",
+        "log_note": (
+            "This job does not fail on a failing gate; read the result on the commit status."
+        ),
+        "log_overall": "Overall: {overall} (commit status: {state}, posted: {posted})",
+        "log_gate": "  {check}: {state} [{mode}] blocking={count}",
+        "violations": "Most severe findings:",
+        "remaining": "and {count} more",
+        "details": "Gate verdict details",
+        "exception": "Request an exception (findings of the {check} gate)",
+        "commit_status": "Commit status",
+        "status_success": "PASSED",
+        "status_failure": "FAILED",
+        "status_pending": "PENDING",
+        "status_error": "ERROR",
+        "unconfirmed": " (not confirmed on the code host)",
+        "report_title": "SCA Report",
+        "gate": "Gate",
+        "reason": "Reason",
+        "components": "Components scanned",
+        "vulnerabilities": "Vulnerabilities",
+        "critical": "Critical",
+        "high": "High",
+        "medium": "Medium",
+        "low": "Low",
+        "licenses": "Licenses",
+        "allowed": "Allowed",
+        "conditional": "Conditional",
+        "forbidden": "Forbidden",
+        "upgrades": "Recommended upgrades",
+        "direct": " (direct)",
+        "full_report": "View full report",
+    },
+    "ko": {
+        "blocked": "차단",
+        "waiting": "대기",
+        "passed": "통과",
+        "warning": "경고",
+        "observed": "관찰 중, 차단 대상 {count}건",
+        "upload_refused": "업로드 거절: HTTP {codes}",
+        "evidence_removed": (
+            "차단: 이 판정의 근거인 스캔이나 실행이 삭제되었습니다. 파이프라인을 다시 실행하세요"
+        ),
+        "more": " 외 {count}개",
+        "at_or_above": "{severity} 이상 {count}건",
+        "violation": "위반",
+        "no_run": "완료된 실행 없음",
+        "processing": "실행 중",
+        "other_commit": "다른 커밋의 스캔",
+        "log_title": "=== BomLens Portal 게이트 판정 ===",
+        "log_note": "게이트가 실패해도 이 잡은 실패하지 않습니다. 결과는 커밋 상태에서 확인하세요.",
+        "log_overall": "전체: {overall} (커밋 상태: {state}, 게시: {posted})",
+        "log_gate": "  {check}: {state} [{mode}] 차단 대상={count}",
+        "violations": "심각도가 높은 탐지 결과:",
+        "remaining": "그 밖에 {count}건",
+        "details": "게이트 판정 상세",
+        "exception": "예외 신청({check} 게이트의 탐지 결과)",
+        "commit_status": "커밋 상태",
+        "status_success": "통과",
+        "status_failure": "실패",
+        "status_pending": "대기",
+        "status_error": "오류",
+        "unconfirmed": " (코드 호스트 게시가 확인되지 않음)",
+        "report_title": "SCA 보고서",
+        "gate": "게이트",
+        "reason": "사유",
+        "components": "스캔한 컴포넌트",
+        "vulnerabilities": "취약점",
+        "critical": "치명",
+        "high": "높음",
+        "medium": "중간",
+        "low": "낮음",
+        "licenses": "라이선스",
+        "allowed": "허용",
+        "conditional": "조건부",
+        "forbidden": "금지",
+        "upgrades": "권장 업그레이드",
+        "direct": " (직접)",
+        "full_report": "전체 보고서 보기",
+    },
+}
+
+
+def words(language: str) -> dict[str, str]:
+    return TEXT.get(language, TEXT["en"])
+
+
+def clean(value: str, limit: int = VALUE_MAX) -> str:
+    """One line of a report value: no control or formatting characters, no
+    backtick (it ends a code span), no run a job runner reads as a command
+    (``::``, ``##[``), at most ``limit`` characters. Composed (NFC) before it
+    is cut, and the cut does not separate a character from its marks."""
+    composed = unicodedata.normalize("NFC", value)
+    text = "".join(" " if unicodedata.category(c)[0] in "CZ" else c for c in composed).replace(
+        "`", "'"
+    )
+    while "::" in text:
+        text = text.replace("::", ":")
+    text = " ".join(text.replace("##[", "#[").split())
+    if len(text) <= limit:
+        return text
+    end = limit - 3
+    while end > 0 and unicodedata.category(text[end])[0] == "M":
+        end -= 1
+    return text[:end] + "..."
+
+
+@dataclass(frozen=True)
+class Links:
+    verdict: str | None = None
+    exception: str | None = None
+    #: The gate the exception link filters on.
+    exception_check: str | None = None
+
+
+def verdict_links(
+    project_id: uuid.UUID,
+    verdict_id: uuid.UUID,
+    checks: Sequence[CheckResult],
+    violations: Sequence[Violation],
+) -> Links:
+    """The verdict page, and for the gate of the worst finding its findings,
+    where an exception is requested (only while the findings view exists)."""
+    link = gate_verdict_url(project_id, verdict_id)
+    exception = check_type = None
+    if violations and security_finding_states_enabled():
+        check_type = violations[0].check_type
+        policy = next((c.policy for c in checks if c.check_type == check_type), None)
+        if policy is not None:
+            counted = tuple(s for s in WORST_FIRST if counts_against(s, policy.block_severity))
+            exception = gate_findings_url(project_id, check_type, counted)
+    return Links(link, exception, check_type if exception else None)
+
+
+def violation_lines(
+    violations: Sequence[Violation], remaining: int, language: str, *, code_spans: bool = False
+) -> list[str]:
+    """The list, or nothing when no finding counts. ``code_spans`` wraps the
+    report values for Markdown, where they could otherwise link or mention."""
+    if not violations:
+        return []
+    t = words(language)
+    lines = [t["violations"]]
+    for v in violations:
+        title = clean(v.title)
+        lines.append(
+            f"- [{v.severity}] {v.check_type}: `{title}`"
+            if code_spans
+            else f"  [{v.severity}] {v.check_type}: {title}"
+        )
+    if remaining:
+        more = t["remaining"].format(count=remaining)
+        lines.append(f"- {more}" if code_spans else f"  {more}")
+    return lines
+
+
+def job_log_summary(
+    *,
+    language: str,
+    overall: str,
+    target_state: str,
+    posted: bool,
+    checks: Sequence[CheckResult],
+    violations: Sequence[Violation],
+    remaining: int,
+    links: Links,
+) -> list[str]:
+    """The block the CI job prints in status mode. Words only, so it reads the
+    same without colour."""
+    t = words(language)
+    lines = [
+        t["log_title"],
+        t["log_note"],
+        t["log_overall"].format(
+            overall=overall, state=target_state, posted="true" if posted else "false"
+        ),
+    ]
+    lines.extend(
+        t["log_gate"].format(
+            check=c.check_type,
+            state=c.state,
+            mode=c.policy.commit_status_enforcement_mode,
+            count=c.blocking_count,
+        )
+        for c in checks
+    )
+    lines.extend(violation_lines(violations, remaining, language))
+    if links.verdict:
+        lines.append(f"{t['details']}: {links.verdict}")
+    if links.exception:
+        label = t["exception"].format(check=links.exception_check)
+        lines.append(f"{label}: {links.exception}")
+    lines.append("=" * 35)
+    return lines
+
+
+__all__ = [
+    "TEXT",
+    "TOP_VIOLATIONS",
+    "Links",
+    "clean",
+    "job_log_summary",
+    "verdict_links",
+    "violation_lines",
+    "words",
+]

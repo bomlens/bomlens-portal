@@ -47,6 +47,8 @@ from core.product_identity import PRODUCT_NAME, user_agent
 from integrations.vcs import VcsCredential, VcsError, VcsUnauthorized, adapter_for
 from integrations.vcs.github import github_headers
 from integrations.vcs.gitlab import gitlab_headers
+from services.gate_checks import Violation
+from services.host_text import violation_lines, words
 from services.policy_gate import GateResult
 
 _USER_AGENT = user_agent("sca-comment")
@@ -139,6 +141,47 @@ class RecommendedUpgrade:
 
 
 @dataclass(frozen=True)
+class CommitStatusNote:
+    """The gate verdict of the scanned commit (stage 4, unit 4-19). Its text
+    is built by the portal from gate names, counts and status codes."""
+
+    #: ``gate_verdicts.target_state``: success, failure, pending or error.
+    target_state: str
+    description: str
+    #: ``gate_verdicts.delivery_state``.
+    delivery_state: str
+    verdict_url: str | None = None
+    #: The most severe findings against the failing gates, read when the
+    #: comment is written, and how many more there are.
+    violations: tuple[Violation, ...] = ()
+    remaining: int = 0
+    exception_url: str | None = None
+    exception_check: str | None = None
+
+
+def _commit_status_lines(note: CommitStatusNote, language: str) -> list[str]:
+    """The verdict line first (words, not colour or glyphs), then the worst
+    findings and the two next actions."""
+    t = words(language)
+    word = t.get(f"status_{note.target_state}", "UNKNOWN")
+    unposted = "" if note.delivery_state == "posted" else t["unconfirmed"]
+    lines = [f"**{t['commit_status']}**: **{word}**{unposted}. {note.description}".rstrip()]
+    listed = violation_lines(note.violations, note.remaining, language, code_spans=True)
+    if listed:
+        lines.extend(["", *listed, ""])
+    if note.verdict_url:
+        lines.append(f"[{t['details']}]({note.verdict_url})")
+    if note.exception_url:
+        label = t["exception"].format(check=note.exception_check)
+        # A second line of its own, so the two links do not run together.
+        if note.verdict_url:
+            lines[-1] += "  "
+        lines.append(f"[{label}]({note.exception_url})")
+    lines.append("")
+    return lines
+
+
+@dataclass(frozen=True)
 class CommentSummary:
     """Numbers the Markdown body needs beyond the gate result.
 
@@ -154,6 +197,11 @@ class CommentSummary:
     # scan, already sorted (most urgent first) and capped by the router. Empty
     # when no actionable upgrade was found; the comment then omits the section.
     recommended_upgrades: tuple[RecommendedUpgrade, ...] = ()
+    #: Set only while gate verdicts are on and the commit has one.
+    commit_status: CommitStatusNote | None = None
+    #: ``HOST_TEXT_LANGUAGE``: ``en`` or ``ko``. The gate reason and the
+    #: finding values stay as they are.
+    language: str = "en"
 
 
 def _format_severity_line(label: str, glyph: str, count: int) -> str:
@@ -168,7 +216,7 @@ def _gate_badge(gate: str) -> str:
     return "PASS"
 
 
-def _reachable_mode_advisory(gate_result: GateResult) -> str | None:
+def _reachable_mode_advisory(gate_result: GateResult, language: str = "en") -> str | None:
     """Advisory line surfacing the reachable-only critical mode (display only).
 
     Security-reviewer fix-first (Medium #2): when the opt-in
@@ -191,6 +239,17 @@ def _reachable_mode_advisory(gate_result: GateResult) -> str | None:
     """
     if not gate_result.reachable_gate_enforced:
         return None
+    if language == "ko":
+        if gate_result.reachable_relaxation_applied:
+            return (
+                "> 도달 가능한 치명 취약점만 막는 모드입니다. 도달 가능한 치명 "
+                f"{gate_result.reachable_critical_cve_count}건이며, 도달이 확인되지 않은 "
+                "치명 취약점은 게이트에 넣지 않았습니다."
+            )
+        return (
+            "> 도달 가능한 치명 취약점만 막는 모드를 요청했지만 이 스캔에는 도달 가능성 "
+            "분석이 없어 미해결 치명 취약점을 모두 평가했습니다."
+        )
     if gate_result.reachable_relaxation_applied:
         n = gate_result.reachable_critical_cve_count
         noun = "critical" if n == 1 else "criticals"
@@ -223,7 +282,21 @@ COMPONENT_OUTCOME_ADVISORIES: dict[str, str] = {
 }
 
 
-def _component_outcome_advisory(gate_result: GateResult) -> str | None:
+_COMPONENT_OUTCOME_ADVISORIES_KO: dict[str, str] = {
+    "empty_with_manifests": (
+        "> **경고: 컴포넌트를 찾지 못했습니다.** 소스에 의존성 파일이 있는데 이 스캔은 "
+        "컴포넌트를 만들지 않았습니다. 그래서 아래 건수가 모두 0이며, 통과라고 해도 "
+        "깨끗하다는 뜻이 아닙니다. 판정을 믿기 전에 스캔 로그를 확인하세요."
+    ),
+    "empty_no_manifests": (
+        "> **참고: 컴포넌트를 찾지 못했습니다.** BomLens Portal이 읽는 의존성 파일이 "
+        "소스에 없어 아무것도 스캔하지 않았습니다. 판정을 통과로 보기 전에 이 빌드 "
+        "시스템을 지원하는지 확인하세요."
+    ),
+}
+
+
+def _component_outcome_advisory(gate_result: GateResult, language: str = "en") -> str | None:
     """The warning for a scan that found nothing, or ``None`` for an ordinary scan.
 
     Display only: whether an empty scan fails the build is the
@@ -231,7 +304,8 @@ def _component_outcome_advisory(gate_result: GateResult) -> str | None:
     made by the time this runs. ``None`` also for a scan predating the
     capture, which is unknown rather than either answer.
     """
-    return COMPONENT_OUTCOME_ADVISORIES.get(gate_result.component_outcome or "")
+    table = _COMPONENT_OUTCOME_ADVISORIES_KO if language == "ko" else COMPONENT_OUTCOME_ADVISORIES
+    return table.get(gate_result.component_outcome or "")
 
 
 def build_pr_comment_markdown(
@@ -248,48 +322,51 @@ def build_pr_comment_markdown(
     sev = summary.severity_distribution
     lic = summary.license_distribution
 
+    language = summary.language
+    t = words(language)
     lines: list[str] = []
     lines.append(COMMENT_MARKER)
-    lines.append(f"## {PRODUCT_NAME} SCA Report")
+    lines.append(f"## {PRODUCT_NAME} {t['report_title']}")
     lines.append("")
-    lines.append(f"**Gate**: **{_gate_badge(gate_result.gate)}**")
+    if summary.commit_status is not None:
+        lines.extend(_commit_status_lines(summary.commit_status, language))
+    lines.append(f"**{t['gate']}**: **{_gate_badge(gate_result.gate)}**")
     if gate_result.reason:
-        lines.append(f"**Reason**: {gate_result.reason}")
-    advisory = _reachable_mode_advisory(gate_result)
+        lines.append(f"**{t['reason']}**: {gate_result.reason}")
+    advisory = _reachable_mode_advisory(gate_result, language)
     if advisory:
         lines.append(advisory)
-    empty_advisory = _component_outcome_advisory(gate_result)
+    empty_advisory = _component_outcome_advisory(gate_result, language)
     if empty_advisory:
         lines.append("")
         lines.append(empty_advisory)
     lines.append("")
 
-    lines.append(f"**Components scanned**: {summary.components_count}")
+    lines.append(f"**{t['components']}**: {summary.components_count}")
     lines.append("")
 
-    lines.append("### Vulnerabilities")
-    lines.append(_format_severity_line("Critical", "[!]", int(sev.get("critical", 0))))
-    lines.append(_format_severity_line("High", "[H]", int(sev.get("high", 0))))
-    lines.append(_format_severity_line("Medium", "[M]", int(sev.get("medium", 0))))
-    lines.append(_format_severity_line("Low", "[L]", int(sev.get("low", 0))))
+    lines.append(f"### {t['vulnerabilities']}")
+    for level, glyph in (("critical", "[!]"), ("high", "[H]"), ("medium", "[M]"), ("low", "[L]")):
+        lines.append(_format_severity_line(t[level], glyph, int(sev.get(level, 0))))
     lines.append("")
 
-    lines.append("### Licenses")
-    lines.append(f"- Allowed: {int(lic.get('allowed', 0))}")
-    lines.append(f"- Conditional: {int(lic.get('conditional', 0))}")
-    lines.append(f"- Forbidden: {int(lic.get('forbidden', 0))}")
+    lines.append(f"### {t['licenses']}")
+    for kind in ("allowed", "conditional", "forbidden"):
+        lines.append(f"- {t[kind]}: {int(lic.get(kind, 0))}")
     lines.append("")
 
     # v2.2 2.2-a3 — recommended upgrades ("finding → action"). Only rendered
     # when the engine found at least one actionable upgrade so a clean PR
     # doesn't carry an empty section.
     if summary.recommended_upgrades:
-        lines.append("### Recommended upgrades")
+        lines.append(f"### {t['upgrades']}")
         for rec in summary.recommended_upgrades:
-            marker = " (direct)" if rec.direct else ""
+            marker = t["direct"] if rec.direct else ""
             cve_note = ""
             if rec.cve_ids:
                 cve_note = f" — fixes {', '.join(rec.cve_ids)}"
+            if rec.cve_ids and language == "ko":
+                cve_note = f" (해결: {', '.join(rec.cve_ids)})"
             # `component current → recommended` with a severity tag. All values
             # are package/version/CVE-id tokens (no untrusted free text).
             lines.append(
@@ -302,7 +379,7 @@ def build_pr_comment_markdown(
     if summary.project_url:
         # Markdown auto-links bare URLs, but an explicit anchor reads better
         # in PR review tools that don't auto-link.
-        lines.append(f"[View full report]({summary.project_url})")
+        lines.append(f"[{t['full_report']}]({summary.project_url})")
         lines.append("")
 
     return "\n".join(lines)

@@ -99,6 +99,21 @@ gate-result`와 그 종료 코드는 이 게이트들도 `enforcement_mode`대�
 프로젝트로 올린 업로드가 거절된 적이 있으면 설명에 HTTP 상태 코드를 적어, 실행이
 없는 경우와 업로드가 거절된 경우를 구분할 수 있게 합니다.
 
+설명은 `HOST_TEXT_LANGUAGE`(`en`(기본값) 또는 `ko`)로 작성합니다(위 표의 단어는
+영어 기준입니다). 색 없이 읽을 수 있으며 GitHub은 140자, GitLab은 255자를 넘지
+않습니다. 게이트를 모두 담을 수 없으면 게이트별 상세를 먼저 빼고, 그다음 앞의 두
+개를 넘는 이름을 뺍니다. 맨 앞의 결과 단어는 남습니다. 연결이 없으면 140자 형식으로
+저장합니다.
+
+`PORTAL_PUBLIC_URL`이 사용자 정보, 쿼리, 조각이 없는 https 주소이고 링크가 255자
+이하이면 커밋 상태는 판정 화면
+`<PORTAL_PUBLIC_URL>/projects/{project_id}/gate-verdicts/{verdict_id}`로 연결됩니다.
+그렇지 않으면 링크 없이 게시합니다. 게이트 판정이 켜져 있으면 스캔의 머지 요청·풀
+리퀘스트 코멘트도 검사한 커밋의 커밋 상태, 실패한 게이트의 가장 심각한 탐지 결과
+5건과 나머지 건수, 같은 링크, 그리고 예외를 신청하는 실패 게이트의 탐지 결과 링크로
+시작합니다. 탐지 결과는 코멘트를 쓸 때 읽으므로 저장한 설명의 건수와 다를 수
+있습니다. 응답의 `summary_lines`에는 잡 로그용 같은 목록이 담깁니다.
+
 ## 상태 이름 {#status-name}
 
 상태는 `bomlens-portal/<프로젝트 슬러그>`라는 이름으로 게시합니다. 슬러그는 ASCII로
@@ -139,6 +154,8 @@ WHERE 'bomlens-portal/payments-api' ~ pattern
   "overall": "fail",
   "target_state": "failure",
   "description": "Blocked: sca 2 at or above critical",
+  "verdict_url": "https://portal.example.com/projects/5d1a…/gate-verdicts/0b6e…",
+  "summary_lines": ["=== BomLens Portal gate verdict ===", "…"],
   "sha_source": "ref_head",
   "evidence_scan_id": "6f1c…",
   "evidence_run_ids": [],
@@ -222,7 +239,7 @@ WHERE 'bomlens-portal/payments-api' ~ pattern
 결과, 예외로 해제한 탐지 결과, 실패한 게이트의 탐지 결과로 가는 링크(프로젝트의 현재
 차단 수준 탐지 결과이므로 판정에 저장한 건수와 다를 수 있습니다), 같은 커밋의 다른
 판정을 볼 수 있습니다. 커밋 상태 모드가 `block`이 아닌 게이트는 결과에 반영되지
-않았다고 표시합니다. 상태 문구는 코드 호스트용 영어 문장이며, 한국어 화면에서도
+않았다고 표시합니다. 상태 문구는 `HOST_TEXT_LANGUAGE`로 작성하며, 화면 언어와 상관없이
 게시한 그대로 보여 줍니다. 이 주소의 링크는 비밀번호 로그인이든 통합 로그인(SSO)이든
 로그인 뒤에도 유지됩니다.
 
@@ -249,7 +266,8 @@ WHERE 'bomlens-portal/payments-api' ~ pattern
 뒤에도 주기적인 취약점 재매칭 대상에 남으므로, 새 취약점도 그 판정에 반영됩니다.
 
 다시 평가할 때는 저장된 판정과 같은 SCA 스캔을 쓰고, 업로드 실행은 그 커밋에 지금 있는
-것을 읽습니다. 스캔 없이 평가한 판정은 그 커밋의 스캔이 생기면 다시 평가하지 않고 CI의
+것을 읽습니다. `HOST_TEXT_LANGUAGE`만 바꾸면 아무것도 저장하거나 게시하지 않습니다. 새 판정은
+그때 설정한 언어로 작성하고, 재게시는 저장된 문구를 보냅니다. 스캔 없이 평가한 판정은 그 커밋의 스캔이 생기면 다시 평가하지 않고 CI의
 다음 판정에 맡깁니다. 상태, 설명, `overall`, 판정이 기록하는 예외가 모두 같으면 아무것도
 저장하거나 게시하지 않습니다. 다르면 사람도 키도 아닌 주체로 새 판정을 저장하고, 저장된 `pipeline_id`로
 게시합니다. 이 판정의 감사 로그 행은 요청 ID가 `gate_verdict_reevaluation`이고 원인이 된

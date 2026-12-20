@@ -138,6 +138,7 @@ Drop `.github/workflows/sca.yml` (above) into the repo. On the next PR, the SCA 
 | `commit-status` | Status mode: the commit status BomLens Portal posted (`success`, `failure` or `error`), or `pending` when the wait ran out. Empty in exit-code mode. |
 | `status-posted` | Status mode: `true` when the code host accepted the commit status. Empty in exit-code mode. |
 | `checks` | Status mode: the per-gate results of the verdict as a JSON array. Empty in exit-code mode. |
+| `verdict-url` | Status mode: the verdict's page in the portal, the same link as the commit status. Empty in exit-code mode and when the portal has no https `PORTAL_PUBLIC_URL`. |
 
 Use them in subsequent steps:
 

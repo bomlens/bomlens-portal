@@ -1033,3 +1033,102 @@ def test_the_nightly_yaml_install_updates_the_package_list_first() -> None:
     workflow = (root / ".github/workflows/docs-uat.yml").read_text()
     line = next(x for x in workflow.splitlines() if "python3-yaml" in x)
     assert line.index("apt-get update") < line.index("apt-get install")
+
+
+# ---------------------------------------------------------------------------
+# Job log summary (unit 4-19)
+# ---------------------------------------------------------------------------
+
+LINK = "https://portal.example.com/projects/p1/gate-verdicts/v1"
+LINES = [
+    "=== BomLens Portal gate verdict ===",
+    "This job does not fail on a failing gate; read the result on the commit status.",
+    "Overall: fail (commit status: failure, posted: true)",
+    "  sca: violation [block] blocking=2",
+    "Most severe findings:",
+    "  [critical] sca: CVE-1 a@1",
+    "  and 1 more",
+    f"Gate verdict details: {LINK}",
+    "===================================",
+]
+
+
+def _summary_verdict(**changes: Any) -> tuple[int, str]:
+    values: dict[str, Any] = {
+        "overall": "fail",
+        "target_state": "failure",
+        "summary_lines": LINES,
+        "verdict_url": LINK,
+        **changes,
+    }
+    return verdict(**values)
+
+
+def test_gitlab_status_mode_prints_the_verdict_summary(tmp_path: Path, portal: Portal) -> None:
+    portal.answers = {"verdict": [_summary_verdict()]}
+
+    run = run_gitlab(tmp_path, portal, **STATUS)
+
+    assert run.code == 0, run.stdout + run.stderr
+    assert "\n".join(LINES) + "\n" in run.stdout
+
+
+def test_action_status_mode_prints_the_verdict_summary(tmp_path: Path, portal: Portal) -> None:
+    portal.answers = {"verdict": [_summary_verdict()]}
+
+    run, _ = run_action(tmp_path, portal, inputs=ACTION_STATUS)
+
+    assert run.code == 0, run.stdout + run.stderr
+    assert "\n".join(LINES) + "\n" in run.stdout
+    assert action_outputs(run)["verdict-url"] == LINK
+    assert f"| Details | {LINK} |" in run.files["summary"]
+    assert "  [critical] sca: CVE-1 a@1" in run.files["summary"]
+
+
+@pytest.mark.parametrize("runner", ["gitlab", "action"])
+def test_a_summary_line_cannot_act_as_a_runner_command(
+    runner: str, tmp_path: Path, portal: Portal
+) -> None:
+    hostile = [
+        "::set-output name=a::b",
+        "   ::error::x",
+        "##[group]y",
+        "a\n::warning::z",
+        "```\n::stop-commands::t",
+        7,
+        None,
+    ]
+    portal.answers = {"verdict": [_summary_verdict(summary_lines=hostile)]}
+
+    if runner == "gitlab":
+        run = run_gitlab(tmp_path, portal, **STATUS)
+    else:
+        run, _ = run_action(tmp_path, portal, inputs=ACTION_STATUS)
+
+    assert run.code == 0, run.stdout + run.stderr
+    lines = run.stdout.splitlines()
+    assert not any(line.lstrip().startswith("::") for line in lines if "masked" not in line)
+    assert "##[" not in run.stdout
+    if runner == "action":
+        assert run.files["summary"].count("```") == 2
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://portal.example.com/x",
+        "https://portal.example.com/x y",
+        "https://portal.example.com/x\n::set-output name=a::b",
+        "https://portal.example.com/$(touch pwned)",
+        12,
+    ],
+)
+def test_the_verdict_url_output_is_a_plain_https_link_or_empty(
+    url: object, tmp_path: Path, portal: Portal
+) -> None:
+    portal.answers = {"verdict": [_summary_verdict(verdict_url=url, summary_lines=[])]}
+
+    run, _ = run_action(tmp_path, portal, inputs=ACTION_STATUS)
+
+    assert run.code == 0, run.stdout + run.stderr
+    assert not action_outputs(run).get("verdict-url")

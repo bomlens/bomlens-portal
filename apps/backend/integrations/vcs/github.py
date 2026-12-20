@@ -24,6 +24,7 @@ from urllib.parse import quote
 import httpx
 
 from integrations.vcs.base import (
+    GITHUB_DESCRIPTION_MAX,
     CommitStatus,
     MergeSettings,
     NoteResult,
@@ -118,7 +119,7 @@ class GitHubAdapter(VcsAdapter):
             "state": _TO_GITHUB[validate_state(state)],
             "context": validate_status_name(name),
         }
-        clipped = clip_description(description)
+        clipped = clip_description(description, GITHUB_DESCRIPTION_MAX)
         if clipped is not None:
             body["description"] = clipped
         target = validate_target_url(target_url)

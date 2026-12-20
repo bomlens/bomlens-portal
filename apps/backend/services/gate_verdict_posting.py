@@ -54,7 +54,10 @@ head only when the result differs. ``GATE_VERDICTS_ENABLED`` is treated as
 off, with a configuration error in the log, while the beat schedule lacks
 that task (``core.config.gate_verdicts_enabled``).
 
-What the status says (:func:`plan_status`). Each gate counts with its
+What the status says (:func:`plan_status`). The text is written in
+``HOST_TEXT_LANGUAGE`` (English or Korean) and fits the host's limit (GitHub
+140, GitLab 255 characters). The status links to the verdict's page when
+``PORTAL_PUBLIC_URL`` is an https address (:mod:`services.portal_urls`). Each gate counts with its
 ``commit_status_enforcement_mode`` (unit 4-04: container, DAST and the upload
 gates are capped at ``observe`` until a protected verdict key exists):
 
@@ -103,7 +106,11 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from core.audit import audit_context
-from core.config import gate_verdict_max_concurrent_per_project, gate_verdict_repost_window_days
+from core.config import (
+    gate_verdict_max_concurrent_per_project,
+    gate_verdict_repost_window_days,
+    host_text_language,
+)
 from core.logging import mask_pii
 from integrations.vcs import (
     VcsAdapter,
@@ -115,6 +122,7 @@ from integrations.vcs import (
     VcsUnauthorized,
     adapter_for,
 )
+from integrations.vcs.base import DESCRIPTION_MAX, clip_description, description_limit
 from models import Project, Scan, SecurityCheckUploadRejection
 from models.gate_verdict import (
     DELIVERY_DESCRIPTION_MAX_LENGTH,
@@ -127,9 +135,11 @@ from services.gate_checks import (
     CheckResult,
     ChecksScanNotFound,
     Overall,
+    Violation,
     evaluate_checks_in_snapshot,
     newest_scan_of_commit,
     normalize_commit_sha,
+    top_violations,
 )
 from services.gate_verdict_service import (
     EvidenceMissing,
@@ -146,6 +156,8 @@ from services.gate_verdict_service import (
     status_name_for,
     try_hold_slot,
 )
+from services.host_text import TEXT, TOP_VIOLATIONS, words
+from services.portal_urls import gate_verdict_url
 from services.vcs_connection_service import PublisherTarget, PublisherUnavailable
 
 log = structlog.get_logger("services.gate_verdict_posting")
@@ -279,32 +291,54 @@ class StatusPlan:
         return HOST_STATES[self.target_state]
 
 
-def _gate_detail(check: CheckResult) -> str:
+def _gate_detail(check: CheckResult, t: dict[str, str]) -> str:
     """Why one gate does not pass, in a few words."""
     if check.state == "violation":
         if check.blocking_count:
-            return f"{check.blocking_count} at or above {check.policy.block_severity}"
+            return t["at_or_above"].format(
+                count=check.blocking_count, severity=check.policy.block_severity
+            )
         if check.blocked_by:
             return ", ".join(check.blocked_by)
-        return "violation"
+        return t["violation"]
     if check.state == "no_run":
-        return "no completed run"
+        return t["no_run"]
     if check.state == "processing":
-        return "in progress"
+        return t["processing"]
     if check.state == "baseline_sha_mismatch":
-        return "scan of another commit"
+        return t["other_commit"]
     return check.state
 
 
-def _listed(checks: Sequence[CheckResult]) -> str:
-    return "; ".join(f"{c.check_type} {_gate_detail(c)}" for c in checks)
+def _listed(checks: Sequence[CheckResult], t: dict[str, str]) -> str:
+    return "; ".join(f"{c.check_type} {_gate_detail(c, t)}" for c in checks)
 
 
-def plan_status(checks: Sequence[CheckResult], rejection_codes: Sequence[int] = ()) -> StatusPlan:
+#: Gates named per group in the shortest form of a description.
+_SHORT_NAMES = 2
+
+
+def _names(checks: Sequence[CheckResult], t: dict[str, str], limit: int | None = None) -> str:
+    names = [c.check_type for c in checks]
+    if limit is None or len(names) <= limit:
+        return ", ".join(names)
+    return ", ".join(names[:limit]) + t["more"].format(count=len(names) - limit)
+
+
+def plan_status(
+    checks: Sequence[CheckResult],
+    rejection_codes: Sequence[int] = (),
+    limit: int = DESCRIPTION_MAX,
+    language: str = "en",
+) -> StatusPlan:
     """The status and its description for ``checks`` (see the module text).
 
-    The description is plain ASCII; the adapter clips it to the host's
-    limit (255 characters)."""
+    The description is in ``language`` (``en`` or ``ko``; hosts count
+    characters, so Korean fits the same limits) and at most ``limit``
+    characters: the result word comes first and is never dropped; the detail
+    of each gate is, then the names past the first two, before the text is
+    cut."""
+    t = words(language)
     blocking: list[CheckResult] = []
     waiting: list[CheckResult] = []
     warned: list[CheckResult] = []
@@ -318,21 +352,42 @@ def plan_status(checks: Sequence[CheckResult], rejection_codes: Sequence[int] = 
         elif check.verdict == "fail":
             (warned if mode == "warn" else observed).append(check)
     if blocking:
-        target, head = "failure", f"Blocked: {_listed(blocking)}"
+        target, word, decisive = "failure", t["blocked"], blocking
     elif waiting:
-        target, head = "pending", f"Waiting: {_listed(waiting)}"
+        target, word, decisive = "pending", t["waiting"], waiting
     else:
-        target, head = "success", "Passed"
-    parts = [head]
-    if warned:
-        parts.append(f"Warning: {_listed(warned)}")
-    if observed:
-        would_block = sum(c.blocking_count for c in observed)
-        parts.append(f"Observed, would block: {would_block} finding(s); {_listed(observed)}")
+        target, word, decisive = "success", t["passed"], []
     codes = sorted({int(code) for code in rejection_codes})
-    if codes and any(c.state in _PENDING_STATES for c in checks):
-        parts.append("Upload refused: HTTP " + ", ".join(str(code) for code in codes))
-    return StatusPlan(target_state=target, description=". ".join(parts))
+    refused = (
+        t["upload_refused"].format(codes=", ".join(str(code) for code in codes))
+        if codes and any(c.state in _PENDING_STATES for c in checks)
+        else None
+    )
+    would_block = sum(c.blocking_count for c in observed)
+
+    def compose(level: int) -> str:
+        """Level 0 explains each gate, 1 names them, 2 names the first two."""
+        short = _SHORT_NAMES if level == 2 else None
+
+        def show(group: Sequence[CheckResult]) -> str:
+            return _listed(group, t) if level == 0 else _names(group, t, short)
+
+        parts = [f"{word}: {show(decisive)}" if decisive else word]
+        if warned:
+            parts.append(f"{t['warning']}: {show(warned)}")
+        if observed:
+            count = t["observed"].format(count=would_block)
+            parts.append(f"{count}; {_listed(observed, t)}" if level == 0 else count)
+        if refused:
+            parts.append(refused)
+        return ". ".join(parts)
+
+    description = compose(0)
+    for level in (1, 2):
+        if len(description) <= limit:
+            break
+        description = compose(level)
+    return StatusPlan(target_state=target, description=clip_description(description, limit) or "")
 
 
 def enforced_overall(checks: Sequence[CheckResult]) -> Overall:
@@ -462,6 +517,7 @@ async def deliver(
     host_state: str,
     description: str,
     pipeline_id: int | None,
+    target_url: str | None = None,
     session: AsyncSession | None = None,
     adapter_factory: AdapterFactory | None = None,
     http_client: httpx.AsyncClient | None = None,
@@ -501,6 +557,7 @@ async def deliver(
                     state=host_state,
                     name=status_name,
                     description=description,
+                    target_url=target_url,
                     pipeline_id=pipeline_id,
                 )
     except TimeoutError:
@@ -537,6 +594,11 @@ class SubmittedVerdict:
     delivery: Delivery
     repository: str | None = None
     host_kind: str | None = None
+    #: For the job log summary: the worst findings, how many more, and the
+    #: language the text is written in.
+    violations: tuple[Violation, ...] = ()
+    remaining: int = 0
+    language: str = "en"
 
 
 def _expected_repository(project: Project, target: PublisherTarget | None) -> str | None:
@@ -693,6 +755,7 @@ async def _post_and_record(
         host_state=HOST_STATES[verdict.target_state],
         description=verdict.delivery_description or "",
         pipeline_id=verdict.delivery_pipeline_id,
+        target_url=gate_verdict_url(verdict.project_id, verdict.id),
         session=session,
         adapter_factory=adapter_factory,
         http_client=http_client,
@@ -804,8 +867,13 @@ async def submit_verdict(
                 session, project_id, commit_sha=sha, scan_id=scan_id
             )
             rejection_codes = await recent_rejection_codes(session, project_id)
+            violations, remaining = await top_violations(
+                session, project_id, evaluation.checks, limit=TOP_VIOLATIONS
+            )
         checks = evaluation.checks
-        plan = plan_status(checks, rejection_codes)
+        limit = description_limit(target.host_kind if target else None)
+        language = host_text_language()
+        plan = plan_status(checks, rejection_codes, limit, language)
 
         async with _busy_on_lock_timeout():
             try:
@@ -862,6 +930,9 @@ async def submit_verdict(
         delivery=delivery,
         repository=target.repo_full_name if target else None,
         host_kind=target.host_kind if target else None,
+        violations=violations,
+        remaining=remaining,
+        language=language,
     )
 
 
@@ -932,7 +1003,18 @@ async def repost_head(
 #: stored description so a re-evaluation keeps it (the refusal it names is
 #: no longer in the lookback an hour later, and the post it was part of
 #: has not changed for that).
-_REFUSED_NOTE = re.compile(r"Upload refused: HTTP ([0-9, ]+)$")
+#: The note is read in either language: the setting may have changed since.
+_REFUSED_NOTE = re.compile(
+    "(?:{})([0-9, ]+)$".format(
+        "|".join(re.escape(t["upload_refused"].split("{")[0]) for t in TEXT.values())
+    )
+)
+
+
+def described_language(description: str | None) -> str:
+    """The language a stored description is written in, from its first word."""
+    korean = tuple(TEXT["ko"][key] for key in ("blocked", "waiting", "passed"))
+    return "ko" if (description or "").startswith(korean) else "en"
 
 
 def carried_rejection_codes(description: str | None) -> list[int]:
@@ -993,9 +1075,12 @@ def _result_of(
 REEVALUATION_REQUEST_ID = "gate_verdict_reevaluation"
 #: The status a head gets when the scan or runs it was judged on are gone:
 #: it can no longer be checked, so it no longer passes.
-EVIDENCE_REMOVED_DESCRIPTION = (
-    "Blocked: the scan or runs this verdict was judged on were removed; run the pipeline again"
-)
+#: The English form; :func:`_evidence_removed` writes the configured language.
+EVIDENCE_REMOVED_DESCRIPTION = TEXT["en"]["evidence_removed"]
+
+
+def _evidence_removed_text(language: str, limit: int) -> str:
+    return clip_description(words(language)["evidence_removed"], limit) or ""
 
 
 @dataclass(frozen=True)
@@ -1049,13 +1134,15 @@ async def reevaluate_head(
     ``evidence_gone``).
 
     The result is the status, its description, the stored ``overall`` and
-    the exceptions recorded. When they are the same nothing is written or
-    posted; only the head's ``evaluated_at`` is stamped (a Core UPDATE: a
-    check ran, nothing was decided). Otherwise a new head is written
-    (created by neither a person nor a key; its audit row carries
-    ``cause``) with the old head's pipeline id, and posted through the
-    project's connection while the lock is held. A post that cannot settle
-    yet stays ``unknown`` and the repost picks it up.
+    the exceptions recorded. The description is compared in the language the
+    head was written in, so changing ``HOST_TEXT_LANGUAGE`` alone writes
+    nothing; a new head is written in the current language. When they are
+    the same nothing is written or posted; only the head's ``evaluated_at``
+    is stamped (a Core UPDATE: a check ran, nothing was decided). Otherwise
+    a new head is written (created by neither a person nor a key; its audit
+    row carries ``cause``) with the old head's pipeline id, and posted
+    through the project's connection while the lock is held. A post that
+    cannot settle yet stays ``unknown`` and the repost picks it up.
 
     Raises :class:`VerdictBusy` when no slot is free or the lock is not
     free in time; the head is left to the next trigger or the safety net."""
@@ -1155,16 +1242,19 @@ async def _reevaluate_head(
             await _stamp(session, head.id)
             return Reevaluation("skipped", "scan_appeared", head.id)
         checks = evaluation.checks
-        plan = plan_status(checks, head.carried)
-        overall = enforced_overall(checks)
-        exception_ids = verdict_exception_ids(checks)
-        if _result_of(plan.target_state, overall, plan.description, exception_ids) == head.result:
-            await _stamp(session, head.id)
-            return Reevaluation("unchanged", None, head.id)
-
+        # The host the new post would go to decides the length it is cut to.
         target = await (resolver or vcs_connection_service.resolve_status_target)(
             session, project_id
         )
+        limit = description_limit(target.host_kind if target else None)
+        overall = enforced_overall(checks)
+        exception_ids = verdict_exception_ids(checks)
+        same = plan_status(checks, head.carried, limit, described_language(head.description))
+        if _result_of(same.target_state, overall, same.description, exception_ids) == head.result:
+            await _stamp(session, head.id)
+            return Reevaluation("unchanged", None, head.id)
+
+        plan = plan_status(checks, head.carried, limit, host_text_language())
         async with _busy_on_lock_timeout():
             try:
                 verdict = await record_verdict(
@@ -1237,11 +1327,13 @@ async def _evidence_removed(
 ) -> Reevaluation:
     """The head's evidence is gone: write and post a ``failure`` saying so,
     unless the head already is that failure."""
-    if head.target_state == "failure" and head.description == EVIDENCE_REMOVED_DESCRIPTION:
-        await _stamp(session, head.id)
-        return Reevaluation("skipped", "evidence_gone", head.id)
     resolver, adapter_factory, http_client = seams
     target = await (resolver or vcs_connection_service.resolve_status_target)(session, project_id)
+    limit = description_limit(target.host_kind if target else None)
+    written = {_evidence_removed_text(language, limit) for language in TEXT}
+    if head.target_state == "failure" and head.description in written:
+        await _stamp(session, head.id)
+        return Reevaluation("skipped", "evidence_gone", head.id)
     async with _busy_on_lock_timeout():
         verdict = await record_verdict(
             session,
@@ -1257,7 +1349,7 @@ async def _evidence_removed(
             delivery_connection_id=target.connection_id if target else None,
             delivery_app_credential_id=target.app_credential_id if target else None,
             delivery_pipeline_id=head.pipeline_id,
-            delivery_description=EVIDENCE_REMOVED_DESCRIPTION,
+            delivery_description=_evidence_removed_text(host_text_language(), limit),
             audit_extras={**extras, "evidence_removed": True},
         )
     delivery = await _record_and_post(
@@ -1296,6 +1388,7 @@ __all__ = [
     "VerdictTooManyWrites",
     "carried_rejection_codes",
     "deliver",
+    "described_language",
     "enforced_overall",
     "loggable_repository",
     "pinned_scan_id",

@@ -2888,6 +2888,31 @@ def vcs_connections_enabled() -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
+_HOST_TEXT_LANGUAGES = ("en", "ko")
+_host_text_language_warned = False
+
+
+def host_text_language() -> str:
+    """``HOST_TEXT_LANGUAGE``: the language of the text the portal writes on a
+    code host (stage 4, unit 4-19): the commit status description, the merge
+    request comment and the job log summary.
+
+    ``en`` (default) or ``ko``; anything else is ``en`` and is warned about
+    once per process. One value for the deployment (a per-organisation
+    setting does not exist yet). Read at call time (rule #11).
+    """
+    global _host_text_language_warned
+    raw = (os.getenv("HOST_TEXT_LANGUAGE") or "").strip().lower()
+    if raw in _HOST_TEXT_LANGUAGES:
+        return raw
+    if raw and not _host_text_language_warned:
+        _host_text_language_warned = True
+        import structlog
+
+        structlog.get_logger("config").warning("config.host_text_language_invalid", fallback="en")
+    return "en"
+
+
 def gate_verdicts_enabled() -> bool:
     """``GATE_VERDICTS_ENABLED``: the gate verdict endpoint (stage 4, unit
     4-11).

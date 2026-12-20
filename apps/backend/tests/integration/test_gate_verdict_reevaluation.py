@@ -38,7 +38,14 @@ from sqlalchemy.orm import Session
 
 from core.db import sync_session_scope
 from integrations.vcs import VcsError
-from models import AuditLog, FindingException, GateVerdict, Project, Scan
+from models import (
+    AuditLog,
+    FindingException,
+    GateVerdict,
+    Project,
+    Scan,
+    SecurityCheckPolicy,
+)
 from services import gate_verdict_posting as posting
 from services import gate_verdict_reevaluation as reevaluation
 from services import gate_verdict_service
@@ -964,3 +971,123 @@ async def test_nothing_runs_while_the_setting_is_off(
     }
     assert sent == []
     assert isinstance(world.s.get(Project, world.project.id), Project)
+
+
+# ---------------------------------------------------------------------------
+# The text of reposted and re-evaluated statuses (unit 4-19)
+# ---------------------------------------------------------------------------
+
+
+async def evaluate_again(
+    engine: AsyncEngine, world: World, host: Host, verdict: GateVerdict, kind: str = "gitlab"
+) -> Any:
+    return await reevaluate_head(
+        engine,
+        project_id=world.project.id,
+        commit_sha=SHA,
+        status_name=verdict.status_name,
+        resolver=resolver_for(kind),
+        adapter_factory=host.factory,
+    )
+
+
+async def test_a_change_of_language_alone_writes_nothing_and_a_change_is_in_the_new_one(
+    world: World, db_factory: async_sessionmaker[Any], host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PORTAL_PUBLIC_URL", "https://portal.example.com")
+    monkeypatch.setenv("HOST_TEXT_LANGUAGE", "ko")
+    engine = engine_of(db_factory)
+    scan_id = critical_scan(world, SHA)
+    first = await write(engine, world, host, scan_id=scan_id)
+    assert str(first.delivery_description).startswith("차단: ")
+
+    monkeypatch.setenv("HOST_TEXT_LANGUAGE", "en")
+    same = await evaluate_again(engine, world, host, first)
+    assert same.outcome == "unchanged" and len(host.posts) == 1
+
+    policy(world, "sca", block_severity="high")
+    changed = await evaluate_again(engine, world, host, first)
+    assert changed.outcome == "changed"
+    head = head_of(world.project.id)
+    assert str(head.delivery_description).startswith("Blocked: ")
+    assert host.posts[-1]["description"] == head.delivery_description
+    assert host.posts[-1]["target_url"].endswith(f"/gate-verdicts/{head.id}")
+
+    monkeypatch.setenv("HOST_TEXT_LANGUAGE", "ko")
+    policy_row = world.s.execute(
+        select(SecurityCheckPolicy).where(
+            SecurityCheckPolicy.organization_id == world.group.organization_id
+        )
+    ).scalar_one()
+    policy_row.block_severity = "critical"
+    world.s.commit()
+    assert (await evaluate_again(engine, world, host, first)).outcome == "changed"
+    assert host.posts[-1]["description"].startswith("차단: ")
+
+
+async def test_a_repost_sends_the_korean_text_and_the_link_again(
+    world: World, db_factory: async_sessionmaker[Any], host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PORTAL_PUBLIC_URL", "https://portal.example.com")
+    monkeypatch.setenv("HOST_TEXT_LANGUAGE", "ko")
+    engine = engine_of(db_factory)
+    critical_scan(world, SHA)
+    host.error = VcsError("refused")
+    verdict = await write(engine, world, host)
+    host.error = None
+    monkeypatch.setenv("HOST_TEXT_LANGUAGE", "en")
+
+    delivery = await repost_head(
+        engine,
+        project_id=world.project.id,
+        commit_sha=SHA,
+        status_name=verdict.status_name,
+        resolver=resolver_for(),
+        adapter_factory=host.factory,
+    )
+
+    assert delivery is not None and delivery.state == "posted"
+    [post] = host.posts
+    assert post["description"] == verdict.delivery_description
+    assert post["description"].startswith("차단: ")
+    assert post["target_url"] == f"https://portal.example.com/projects/{world.project.id}" + (
+        f"/gate-verdicts/{verdict.id}"
+    )
+
+
+async def test_a_re_evaluation_keeps_to_the_github_length(
+    world: World, db_factory: async_sessionmaker[Any], host: Host
+) -> None:
+    """The head was written for GitLab (255); the connection is now GitHub."""
+    engine = engine_of(db_factory)
+    scan_id = critical_scan(world, SHA)
+    first = await write(engine, world, host, scan_id=scan_id)
+    assert len(str(first.delivery_description)) > 140
+
+    assert (await evaluate_again(engine, world, host, first, kind="github")).outcome == "changed"
+    assert len(host.posts[-1]["description"]) <= 140
+    # The same result for the same host writes nothing more.
+    again = await evaluate_again(engine, world, host, first, kind="github")
+    assert again.outcome == "unchanged" and len(host.posts) == 2
+
+
+async def test_the_evidence_removed_status_is_korean_and_posted_once(
+    world: World, db_factory: async_sessionmaker[Any], host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOST_TEXT_LANGUAGE", "ko")
+    engine = engine_of(db_factory)
+    scan_id, finding_id = critical_scan_and_finding(world)
+    exception_id = requested_exception(world, finding_id)
+    approve(world, exception_id, finding_id)
+    verdict = await write(engine, world, host, scan_id=scan_id)
+    assert verdict.target_state == "success"
+    world.s.execute(sa.update(Scan).where(Scan.id == scan_id).values(status="failed"))
+    world.s.commit()
+
+    result = await evaluate_again(engine, world, host, verdict)
+    assert (result.outcome, result.reason) == ("changed", "evidence_gone")
+    assert host.posts[-1]["description"].startswith("차단: 이 판정의 근거")
+    monkeypatch.setenv("HOST_TEXT_LANGUAGE", "en")
+    repeated = await evaluate_again(engine, world, host, verdict)
+    assert (repeated.outcome, repeated.reason) == ("skipped", "evidence_gone")
+    assert len(host.posts) == 2

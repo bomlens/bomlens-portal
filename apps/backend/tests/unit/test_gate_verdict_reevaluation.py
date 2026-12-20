@@ -102,6 +102,7 @@ def test_the_refused_upload_note_is_read_back() -> None:
         429,
     ]
     assert carried_rejection_codes("Upload refused: HTTP 413. Passed") == []
+    assert carried_rejection_codes("차단: sca 완료된 실행 없음. 업로드 거절: HTTP 413") == [413]
 
 
 def test_the_pinned_scan_is_the_sca_check_scan() -> None:

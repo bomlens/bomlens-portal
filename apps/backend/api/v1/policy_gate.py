@@ -40,6 +40,7 @@ import typing
 import uuid
 from collections.abc import AsyncGenerator, Callable, Coroutine
 from contextlib import aclosing
+from dataclasses import replace
 from typing import Any
 
 import structlog
@@ -54,7 +55,12 @@ from api.v1._snapshot_anchor import _principal_for_anchor, snapshot_anchor
 from core.api_key_auth import get_api_key_principal
 from core.audit import bind_audit_team, get_audit_context, mask_sensitive_columns
 from core.authz import assert_team_access
-from core.config import gate_checks_enabled, slsa_builder_version
+from core.config import (
+    gate_checks_enabled,
+    gate_verdicts_enabled,
+    host_text_language,
+    slsa_builder_version,
+)
 from core.db import get_db
 from core.errors import problem_response
 from core.security import CurrentUser, get_optional_current_user
@@ -74,6 +80,7 @@ from models import (
 from models import (
     Vulnerability as VulnerabilityModel,
 )
+from models.gate_verdict import GateVerdict
 from schemas.policy_gate import (
     GateCheck,
     GateCheckCounts,
@@ -91,8 +98,10 @@ from services.gate_checks import (
     newest_scan_of_commit,
     normalize_commit_sha,
     overall_verdict,
+    top_violations,
 )
 from services.gate_sarif import build_sarif
+from services.host_text import TOP_VIOLATIONS, verdict_links
 from services.policy_gate import (
     _CLOSED_FINDING_STATUSES,
     GateResult,
@@ -101,6 +110,7 @@ from services.policy_gate import (
 from services.project_service import ProjectError, ProjectNotFound
 from services.sca_comment import (
     CommentSummary,
+    CommitStatusNote,
     RecommendedUpgrade,
     SCACommentError,
     post_pr_comment,
@@ -403,9 +413,7 @@ async def _gate_result_with_checks(
     await session.commit()
     async with checks_snapshot(session):
         try:
-            resolved_scan_id = await resolve_snapshot_scan_id(
-                session, project_id, scan_id, ref=ref
-            )
+            resolved_scan_id = await resolve_snapshot_scan_id(session, project_id, scan_id, ref=ref)
         except SnapshotScanNotFound:
             return _scan_snapshot_not_found(request)
         if scan_id is not None and not await _scan_selectable(
@@ -745,6 +753,46 @@ async def get_gate_result_sarif_endpoint(
     )
 
 
+async def _commit_status_note(
+    session: AsyncSession, project_id: uuid.UUID, commit_sha: str, scan_id: uuid.UUID
+) -> CommitStatusNote | None:
+    """The verdict in force for the commit, for the comment (unit 4-19).
+
+    The findings named are read now, from the caller's snapshot, so an
+    exception granted since the verdict was stored already releases them."""
+    verdict = (
+        await session.execute(
+            select(GateVerdict)
+            .where(
+                GateVerdict.project_id == project_id,
+                GateVerdict.commit_sha == commit_sha,
+                GateVerdict.is_head.is_(True),
+            )
+            .order_by(GateVerdict.created_at.desc(), GateVerdict.id.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if verdict is None:
+        return None
+    evaluation = await evaluate_checks_in_snapshot(
+        session, project_id, commit_sha=commit_sha, scan_id=scan_id
+    )
+    violations, remaining = await top_violations(
+        session, project_id, evaluation.checks, limit=TOP_VIOLATIONS
+    )
+    links = verdict_links(project_id, verdict.id, evaluation.checks, violations)
+    return CommitStatusNote(
+        target_state=verdict.target_state,
+        description=verdict.delivery_description or "",
+        delivery_state=verdict.delivery_state,
+        verdict_url=links.verdict,
+        violations=violations,
+        remaining=remaining,
+        exception_url=links.exception,
+        exception_check=links.exception_check,
+    )
+
+
 # ---------------------------------------------------------------------------
 # POST /v1/scans/{scan_id}/post-pr-comment
 # ---------------------------------------------------------------------------
@@ -780,9 +828,7 @@ def _resolve_gitlab_token() -> str | None:
 
 
 def _resolve_comment_token(provider: str) -> str | None:
-    return (
-        _resolve_gitlab_token() if provider == "gitlab" else _resolve_github_token()
-    )
+    return _resolve_gitlab_token() if provider == "gitlab" else _resolve_github_token()
 
 
 async def _build_recommended_upgrades(
@@ -1041,6 +1087,14 @@ async def post_pr_comment_endpoint(
         project_id=scan_row.project_id,
         scan_id=gate_result.scan_id,
     )
+    summary = replace(summary, language=host_text_language())
+    if gate_verdicts_enabled() and scan_row.status == "succeeded" and scan_row.scanned_sha:
+        summary = replace(
+            summary,
+            commit_status=await _commit_status_note(
+                session, scan_row.project_id, scan_row.scanned_sha, scan_row.id
+            ),
+        )
     # End the snapshot here: the forge call and the audit row below run in a
     # fresh transaction at the default isolation, not in one held open across
     # a network call. The rollback expires the loaded rows, so the team is
