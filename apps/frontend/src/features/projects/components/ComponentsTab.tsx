@@ -158,6 +158,7 @@ const VALID_LICENSE = new Set<LicenseCategoryName>([
 const VALID_SCOPE = new Set<DependencyScopeFilter>([
   "required",
   "optional",
+  "excluded",
   "unspecified",
 ]);
 

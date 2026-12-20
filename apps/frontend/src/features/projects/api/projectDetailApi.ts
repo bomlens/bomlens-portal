@@ -227,7 +227,7 @@ export interface ComponentSummary {
    * Aggregation across multiple reaching paths prefers ``required`` over
    * ``optional`` so the strictest wins.
    */
-  dependency_scope: "required" | "optional" | null;
+  dependency_scope: "required" | "optional" | "excluded" | null;
   /**
    * Phase M — endoflife.date verdict. ``eol`` = past published end-of-life,
    * ``supported`` = tracked and supported, ``unknown`` = tracked but cycle
@@ -339,7 +339,7 @@ export interface ComponentDetailResponse {
    * commercial-SCA-style "Usage" of the chosen (shallowest) path. ``null`` when the
    * scan didn't encode a scope on the edge.
    */
-  dependency_scope: "required" | "optional" | null;
+  dependency_scope: "required" | "optional" | "excluded" | null;
   /** Phase M — endoflife.date verdict (see ComponentSummary.eol_state). */
   /** #26 — known-malicious verdict (see ComponentSummary.malicious_state). */
   malicious_state: MaliciousState | null;
@@ -407,7 +407,11 @@ export type SortOrder = "asc" | "desc";
  * server drops unknown values silently — a query that filters only by unknown
  * values returns an empty page (not a 422).
  */
-export type DependencyScopeFilter = "required" | "optional" | "unspecified";
+export type DependencyScopeFilter =
+  | "required"
+  | "optional"
+  | "excluded"
+  | "unspecified";
 
 export interface ListComponentsParams {
   limit?: number;

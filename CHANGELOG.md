@@ -14,6 +14,12 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   leaves the scanned image out of the components and stores the Go standard
   library as `pkg:golang/stdlib`, so its findings attach, and a VEX statement
   naming `pkg:github/golang/go` also matches that purl.
+- **`DEPENDENCY_SCOPE_EXCLUDED_ENABLED`** (Helm
+  `env.dependencyScopeExcluded`, off by default). On, components an SBOM marks
+  `scope: excluded` show as `Excluded` in the component list, filter, drawer
+  and export, and the build gate no longer fails on their vulnerabilities or
+  forbidden licenses. They stay listed; counts, risk score and NOTICE do not
+  change, and known-malicious and end-of-life components still count.
 
 ## [0.30.1] - 2026-12-18
 

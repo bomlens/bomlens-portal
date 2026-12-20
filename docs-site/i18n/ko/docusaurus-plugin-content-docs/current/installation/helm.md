@@ -464,6 +464,7 @@ pre-upgrade 마이그레이션 Job이 새 파드 롤아웃 전에 새 스키마�
 | `env.commitPinnedScans` | `false` | [커밋 고정 스캔](../reference/commit-pinned-scans.md)인 `COMMIT_PINNED_SCANS_ENABLED`입니다. `false`인 동안 `commit_sha`를 담은 스캔 요청은 422로 거절됩니다. |
 | `env.commitPinnedScanMaxAncestryCommits` | `10000` | `COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS`입니다. 고정한 커밋을 ref의 몇 커밋 전까지 찾을지 정합니다([커밋 고정 스캔](../reference/commit-pinned-scans.md#request)). |
 | `env.gateChecks` | `false` | `GET gate-result`의 [게이트별 결과](../reference/gate-result-checks.md)인 `GATE_CHECKS_ENABLED`입니다. `false`인 동안 응답은 이전과 똑같습니다. |
+| `env.dependencyScopeExcluded` | `false` | `DEPENDENCY_SCOPE_EXCLUDED_ENABLED`, [제외 컴포넌트](../user-guide/components-and-licenses.md#excluded-scope)를 `제외`로 표시하고 빌드 게이트 판정에서 뺍니다. |
 | `env.vcsConnections` | `false` | [코드 호스트 연결](../admin-guide/vcs-connections.md)을 켜는 `VCS_CONNECTIONS_ENABLED`입니다. `false`이면 연결 관리 경로가 404를 응답합니다. |
 | `env.deploymentRecords` | `false` | [배포 기록](../reference/deployment-records-api.md)과 우선순위 모델 p2를 켜는 `DEPLOYMENT_RECORDS_ENABLED`입니다. 모델 p2는 `env.services`도 켜져 있어야 합니다. `false`이면 배포 경로가 404를 응답하고 우선순위는 모델 p1 그대로입니다. |
 | `env.gateVerdicts` | `false` | 커밋의 판정을 저장하고 커밋 상태로 게시하는 [게이트 판정 엔드포인트](../reference/gate-verdicts-api.md)를 켜는 `GATE_VERDICTS_ENABLED`입니다(게시하려면 `env.vcsConnections`도 켜야 합니다). `false`인 동안 이 경로는 404로 답합니다. |

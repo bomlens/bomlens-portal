@@ -104,6 +104,10 @@ env:
   # GATE_CHECKS_ENABLED: per-gate checks on GET gate-result (checks, overall,
   # excepted_count, commit_sha). Off by default; off answers as before.
   gateChecks: false
+  # DEPENDENCY_SCOPE_EXCLUDED_ENABLED: show CycloneDX scope "excluded" and
+  # leave excluded components' vulnerability and license-policy results out of
+  # the build gate. Off by default.
+  dependencyScopeExcluded: false
   # VCS_CONNECTIONS_ENABLED: code host connections (tokens a super_admin
   # binds to groups) and the GitHub App commit-status switch. Off by default;
   # off means those admin routes answer 404.

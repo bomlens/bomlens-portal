@@ -100,6 +100,7 @@ from services.dashboard_service import (
     _among,
     _latest_succeeded_scan_ids,
 )
+from services.dependency_scope import not_excluded
 from services.license_policy_service import get_effective_policy
 from services.malicious import malicious_catalog
 from services.policy_gate import (
@@ -150,6 +151,13 @@ def _scan_verdicts(verdicts: Select[Any], scan_ids: list[uuid.UUID]) -> Subquery
     )
 
 
+def _judged_verdicts() -> Select[Any]:
+    """The pinned verdicts of the findings the build gate judges."""
+    return verdict_select(VERDICT_READ_SCAN_PINNED).where(
+        *not_excluded(VulnerabilityFinding.scan_id, VulnerabilityFinding.component_version_id)
+    )
+
+
 async def _gate_input_counts(
     session: AsyncSession,
     *,
@@ -170,7 +178,7 @@ async def _gate_input_counts(
     if not scan_ids:
         return {}, {}
 
-    verdict = _scan_verdicts(verdict_select(VERDICT_READ_SCAN_PINNED), scan_ids)
+    verdict = _scan_verdicts(_judged_verdicts(), scan_ids)
 
     # Severity lives on the vulnerability, not the finding — the same join
     # `policy_gate._verdict_counts` makes. Reading a `severity`
@@ -198,6 +206,7 @@ async def _gate_input_counts(
         .join(License, License.id == LicenseFinding.license_id)
         .where(LicenseFinding.scan_id.in_(scan_ids))
         .where(cast(License.category, String) == "forbidden")
+        .where(*not_excluded(LicenseFinding.scan_id, LicenseFinding.component_version_id))
         .group_by(LicenseFinding.scan_id)
     )
     forbidden = {
@@ -264,7 +273,7 @@ async def _epss_counts(
         return {}
 
     # Read as the gate reads it, for the reason ``_gate_input_counts`` gives.
-    verdict = _scan_verdicts(verdict_select(VERDICT_READ_SCAN_PINNED), scan_ids)
+    verdict = _scan_verdicts(_judged_verdicts(), scan_ids)
     stmt = (
         select(verdict.c.scan_id, func.count())
         .select_from(verdict)

@@ -386,6 +386,8 @@
       "dependency_scope": {
         "required": "Required",
         "optional": "Optional",
+        "excluded": "Excluded",
+        "excluded_title": "Marked excluded in the SBOM. The build gate does not judge its vulnerabilities or license.",
         "unknown": "—",
         "aria_unknown": "Usage not specified by this scan"
       }
@@ -403,6 +405,7 @@
       "usage": {
         "required": "Required",
         "optional": "Optional",
+        "excluded": "Excluded",
         "unspecified": "Unspecified"
       },
       "eol_label": "End-of-life",

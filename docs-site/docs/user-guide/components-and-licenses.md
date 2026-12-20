@@ -52,6 +52,19 @@ The filter bar above the table has a label to the left of every control, **View*
 
 Filters compose. The URL updates (`?direct=…`, `?dependency_scope=…`, …) so you can share a filtered view.
 
+### Excluded components {#excluded-scope}
+
+A CycloneDX SBOM can mark a component `scope: excluded`. BomLens 1.15.14 and later does this for Go modules that only another platform's build compiles in. By default the portal does not read the value: the component shows no **Usage** and is judged like any other.
+
+With `DEPENDENCY_SCOPE_EXCLUDED_ENABLED=true` on the server:
+
+- **Usage** shows **Excluded**, the filter gains an **Excluded** choice, and the table export and component drawer carry the same value.
+- The [build gate](./triage.md#gate-reach) does not count the component's critical CVEs, EPSS or KEV matches, or its forbidden license. This also applies to the per-gate SCA check and the dashboard list of blocked builds.
+- The component and its findings stay listed. Component counts, the risk score, the NOTICE file, SARIF output and PR comment totals do not change.
+- Known-malicious packages and end-of-life components still count.
+
+A component is excluded only when every dependency path to it in the scan is marked `excluded`. The value comes from the SBOM's own `scope` field, so whoever produces or uploads an SBOM decides it. The setting applies to scans already stored as soon as you turn it on.
+
 ### Runtime-scope filtering {#runtime-scope-filtering}
 
 The table shows the **deployable runtime set**, not everything the build

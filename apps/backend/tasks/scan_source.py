@@ -81,6 +81,7 @@ from core.config import (
     cdxgen_fetch_license,
     cdxgen_scanner_version,
     cdxgen_spec_version,
+    dependency_scope_excluded_enabled,
     eol_enabled,
     license_fetch_consecutive_failure_limit,
     license_fetch_enabled,
@@ -149,6 +150,7 @@ from services.component_approval_service import (
     apply_intake_decisions,
     auto_create_pending_approvals,
 )
+from services.dependency_scope import EXCLUDED_SCOPE
 from services.eol import eol_catalog
 from services.license_expression import evaluate_expression
 from services.license_normalize import normalize_license_name
@@ -4205,6 +4207,14 @@ def _persist_sbom_components_impl(
         existing_row = seen_component_rows.get(dedup_key)
         if existing_row is not None:
             deduplicated_count += 1
+            # With the excluded setting on, a collapsed duplicate that is not
+            # excluded must not stay hidden behind an excluded first entry.
+            if (
+                existing_row.dependency_scope == EXCLUDED_SCOPE
+                and raw.get("scope") != EXCLUDED_SCOPE
+                and dependency_scope_excluded_enabled()
+            ):
+                existing_row.dependency_scope = None
             if isinstance(bom_ref, str) and bom_ref:
                 ref_to_cv_id.setdefault(bom_ref, component_version.id)
                 ref_to_scan_component.setdefault(bom_ref, existing_row)

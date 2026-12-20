@@ -14,6 +14,8 @@ import { cn } from "@/lib/utils";
  *   - `required`   → load-bearing at runtime / build time. Emerald dot.
  *   - `optional`   → optional / dev-only edge. Amber dot (uses the medium
  *     risk token so it stays in-palette with the rest of the row).
+ *   - `excluded`   → the SBOM says the component is not used. Neutral chip;
+ *     only returned while the server's DEPENDENCY_SCOPE_EXCLUDED_ENABLED is on.
  *   - `null`       → cdxgen did not encode a scope on the edge (very common
  *     for SBOMs that don't carry scope at all). Render an em-dash — DO NOT
  *     fall back to "Required", that would be a lie about the SBOM.
@@ -21,7 +23,7 @@ import { cn } from "@/lib/utils";
  * Color is never the only signal — every variant carries a localized label.
  */
 
-export type DependencyScope = "required" | "optional" | null;
+export type DependencyScope = "required" | "optional" | "excluded" | null;
 
 export interface DependencyScopeBadgeProps {
   scope: DependencyScope;
@@ -64,6 +66,20 @@ export function DependencyScopeBadge({
           className="inline-block h-1.5 w-1.5 rounded-full bg-status-warning-foreground"
         />
         <span>{t("components.badge.dependency_scope.optional")}</span>
+      </Badge>
+    );
+  }
+
+  if (scope === "excluded") {
+    return (
+      <Badge
+        variant="muted"
+        data-testid="dependency-scope-badge"
+        data-dependency-scope="excluded"
+        title={t("components.badge.dependency_scope.excluded_title")}
+        className={className}
+      >
+        {t("components.badge.dependency_scope.excluded")}
       </Badge>
     );
   }

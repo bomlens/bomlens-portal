@@ -102,6 +102,7 @@ from models import Vulnerability as VulnerabilityModel
 from models.scan import COMMIT_SHA_PATTERN, VULN_SEVERITY_VALUES
 from models.security_check_vocab import CHECK_TYPE_VALUES
 from models.security_finding_vocab import HUMAN_CLOSED_STATUSES, PACKAGE_CHECK_TYPES
+from services.dependency_scope import not_excluded
 from services.epss_gate_outcome import epss_gate_blocks
 from services.gate_axis_outcome import axis_blocks
 from services.policy_gate import (
@@ -431,6 +432,7 @@ async def _sca_counts(
         .outerjoin(identity, identity.id == verdict.c.security_finding_id)
         .where(finding.scan_id == scan_id)
         .where(gate_open_condition(verdict))
+        .where(*not_excluded(finding.scan_id, finding.component_version_id))
         .group_by(severity, excepted)
     )
     if relax_unreachable_criticals:

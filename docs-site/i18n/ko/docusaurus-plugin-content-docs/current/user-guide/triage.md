@@ -70,6 +70,8 @@ stateDiagram-v2
 
 VEX 분류는 조건 1에 직접 반영됩니다. 발견 항목을 제외 상태로 옮기면 다음 스캔에서 집계에서 빠집니다. 컴포넌트 승인은 **어느 조건에도** 반영되지 않습니다.
 
+[`DEPENDENCY_SCOPE_EXCLUDED_ENABLED`](./components-and-licenses.md#excluded-scope)를 켜면 Critical CVE와 금지 라이선스 조건에서 SBOM이 `excluded`로 표시한 컴포넌트를 건너뜁니다.
+
 ### 컴포넌트 승인은 빌드를 차단하지 않습니다 {#approval-does-not-gate}
 
 :::warning

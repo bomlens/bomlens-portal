@@ -104,6 +104,7 @@ from models import (
     Vulnerability as VulnerabilityModel,
 )
 from services import sbom_completeness, scan_outcome
+from services.dependency_scope import excluded_component_version_ids, not_excluded
 from services.epss_gate_outcome import (
     EPSS_MISSING_ALLOW,
     EPSS_NO_DATA,
@@ -444,6 +445,7 @@ async def _verdict_counts(
         .join(vuln, vuln.id == finding.vulnerability_id)
         .where(finding.scan_id == scan_id)
         .where(_open(verdict))
+        .where(*not_excluded(finding.scan_id, finding.component_version_id))
     )
     if epss_threshold is None and not kev:
         stmt = stmt.where(is_critical)
@@ -665,6 +667,7 @@ async def _count_forbidden_license_components(
         .join(LicenseModel, LicenseModel.id == LicenseFinding.license_id)
         .where(LicenseFinding.scan_id == scan_id)
         .where(cast(LicenseModel.category, String) == "forbidden")
+        .where(*not_excluded(LicenseFinding.scan_id, LicenseFinding.component_version_id))
     )
     result = await session.execute(stmt)
     return int(result.scalar_one())
@@ -1048,6 +1051,7 @@ async def load_scan_license_rows_batch(
             ComponentVersion.id == LicenseFinding.component_version_id,
         )
         .where(LicenseFinding.scan_id.in_(scan_ids))
+        .where(*not_excluded(LicenseFinding.scan_id, LicenseFinding.component_version_id))
         .distinct()
     )
     result = await session.execute(stmt)
@@ -1101,7 +1105,14 @@ async def _count_forbidden_license_components_dynamic(
     the reusable primitive (C3 SBOM profiles consume the same computation).
     """
     verdicts = await compute_component_policy_categories(session, scan_id, policy)
-    return sum(1 for v in verdicts.values() if v.category == "forbidden")
+    # Filtered here, not in the shared computation: the SBOM export profiles
+    # read it too and must keep judging excluded components.
+    excluded = await excluded_component_version_ids(session, scan_id)
+    return sum(
+        1
+        for cv_id, v in verdicts.items()
+        if v.category == "forbidden" and cv_id not in excluded
+    )
 
 
 async def _team_id_for_project(
