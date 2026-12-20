@@ -79,6 +79,8 @@ class Watch:
     project_column: str | None
     #: Whether a new row counts (a new organisation has no project yet).
     inserts: bool = True
+    #: Whether a deleted row counts (a deleted project has no open verdict).
+    deletes: bool = True
     #: An update counts only when one of these changed; None: any column.
     fields: tuple[str, ...] | None = None
     #: A row of a group reaches the projects of that group's subtree.
@@ -99,6 +101,12 @@ WATCHED_TABLES: dict[str, Watch] = {
     "license_policies": _POLICY,
     # The organisation's settings hold the gate policy floor.
     "organizations": Watch(None, inserts=False, fields=("settings",), organization_column="id"),
+    # A project or group moved to another group comes under that group's
+    # policies: the moved project, or the moved group's subtree.
+    "projects": Watch("id", inserts=False, deletes=False, fields=("group_id",)),
+    "groups": Watch(
+        None, inserts=False, deletes=False, fields=("parent_group_id",), group_column="id"
+    ),
     "project_security_check_settings": Watch("project_id"),
     "project_security_check_baseline_keys": Watch("project_id"),
 }
@@ -204,20 +212,52 @@ def _send(kwargs: dict[str, Any]) -> None:
         raise
 
 
-def take_pending() -> dict[str, Any] | None:
-    """What the merged requests reach, taken out of Redis (the scheduled
-    task's first step). The scheduled flag goes first, so a request that
-    arrives while this runs schedules a task of its own instead of being
-    left behind. None when nothing is pending."""
+#: Moves the pending keys (KEYS[1..n]) to the run's processing keys
+#: (KEYS[n+1..2n]) in one step, unless the run holds processing keys
+#: already (a redelivered task: it does that work first, and leaves what
+#: is pending to the task that pending work scheduled). Returns 1 when the
+#: processing keys were there before.
+_TAKE_SCRIPT = """
+local n = #KEYS / 2
+for i = 1, n do
+  if redis.call('EXISTS', KEYS[n + i]) == 1 then return 1 end
+end
+for i = 1, n do
+  if redis.call('EXISTS', KEYS[i]) == 1 then
+    redis.call('RENAME', KEYS[i], KEYS[n + i])
+    redis.call('EXPIRE', KEYS[n + i], ARGV[1])
+  end
+end
+return 0
+"""
+
+
+def _processing_keys(run_id: str) -> tuple[list[str], str]:
+    sets = [f"{key}:processing:{run_id}" for key in PENDING_KEYS.values()]
+    return sets, f"{EVERYTHING_KEY}:processing:{run_id}"
+
+
+def take_pending(run_id: str) -> dict[str, Any] | None:
+    """What the merged requests reach (the scheduled task's first step),
+    moved to processing keys of the run ``run_id`` (the task id) that
+    :func:`finish_pending` deletes once the run succeeded. A task the
+    broker delivers again after a crash (``task_acks_late``) finds its
+    processing keys and runs that work again. The scheduled flag goes
+    first, so a request that arrives while this runs schedules a task of
+    its own instead of being left behind. None when nothing is pending."""
     client = _redis()
     client.delete(SCHEDULED_KEY)
+    sets, everything_key = _processing_keys(run_id)
+    pending = [*PENDING_KEYS.values(), EVERYTHING_KEY]
+    client.eval(
+        _TAKE_SCRIPT, 2 * len(pending), *pending, *sets, everything_key, _PENDING_TTL_SECONDS
+    )
     pipe = client.pipeline(transaction=True)
-    for key in PENDING_KEYS.values():
+    for key in sets:
         pipe.smembers(key)
-    pipe.get(EVERYTHING_KEY)
-    pipe.delete(*PENDING_KEYS.values(), EVERYTHING_KEY)
-    *sets, everything, _deleted = pipe.execute()
-    taken = dict(zip(PENDING_KEYS, (sorted(s) for s in sets), strict=True))
+    pipe.get(everything_key)
+    *members, everything = pipe.execute()
+    taken = dict(zip(PENDING_KEYS, (sorted(s) for s in members), strict=True))
     causes = taken.pop("causes")
     if not (everything or any(taken.values())):
         return None
@@ -227,6 +267,12 @@ def take_pending() -> dict[str, Any] | None:
         "organization_ids": taken["organization_ids"],
         "cause": ",".join(causes) or "unspecified",
     }
+
+
+def finish_pending(run_id: str) -> None:
+    """The run ``run_id`` did the work :func:`take_pending` gave it."""
+    sets, everything_key = _processing_keys(run_id)
+    _redis().delete(*sets, everything_key)
 
 
 #: When the repost beat last finished a run (ISO 8601, UTC), for the admin
@@ -318,7 +364,7 @@ def _drop_on_end(session: Session, transaction: Any) -> None:
 
 def _matters(obj: object, table: str, watch: Watch, kind: str) -> bool:
     if kind == "delete":
-        return True
+        return watch.deletes
     if kind == "insert":
         if table == "finding_exceptions":
             return getattr(obj, "status", None) == _EXCEPTION_IN_FORCE
@@ -394,5 +440,6 @@ __all__ = [
     "record_repost_run",
     "request_reevaluation",
     "request_reevaluation_after_commit",
+    "finish_pending",
     "take_pending",
 ]

@@ -43,7 +43,12 @@ from services.gate_verdict_reevaluation import (
     reevaluate_projects,
     run_repost_sweep,
 )
-from services.gate_verdict_triggers import REEVALUATE_TASK, record_repost_run, take_pending
+from services.gate_verdict_triggers import (
+    REEVALUATE_TASK,
+    finish_pending,
+    record_repost_run,
+    take_pending,
+)
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.gate_verdict_repost")
@@ -96,8 +101,9 @@ def gate_verdict_repost_task() -> dict[str, Any]:
     return result
 
 
-@celery_app.task(name=REEVALUATE_TASK)  # type: ignore[misc]
+@celery_app.task(name=REEVALUATE_TASK, bind=True)  # type: ignore[misc]
 def gate_verdict_reevaluate_task(
+    self: Any,
     project_ids: list[str] | None = None,
     cause: str = "unspecified",
     after: list[str] | None = None,
@@ -113,9 +119,11 @@ def gate_verdict_reevaluate_task(
     next chunk carries the project ids."""
     if not gate_verdicts_enabled():
         return {"enabled": False}
+    run_id = str(self.request.id or "local")
     if pending:
-        taken = take_pending()
+        taken = take_pending(run_id)
         if taken is None:
+            finish_pending(run_id)
             return {"enabled": True, "pending": "empty"}
         project_ids = taken["project_ids"]
         group_ids = taken["group_ids"]
@@ -136,6 +144,10 @@ def gate_verdict_reevaluate_task(
             kwargs={"project_ids": reached, "cause": cause, "after": summary.last.as_list()},
         )
         result["continued"] = True
+    if pending:
+        # Done (the rest, if any, is in the next chunk's arguments): until
+        # now a crash leaves the work in Redis for the redelivered task.
+        finish_pending(run_id)
     log.info("gate_verdict.reevaluate_run_done", cause=cause, **result)
     return result
 

@@ -164,6 +164,63 @@ def test_a_policy_moved_to_another_group_reaches_both(
     ]
 
 
+def test_a_project_moved_to_another_group_reaches_that_project(
+    world: World, sent: list[dict[str, Any]]
+) -> None:
+    """Verification 2: it now comes under the new group's policies."""
+    from models import Team
+
+    suffix = uuid.uuid4().hex[:8]
+    other = Team(
+        organization_id=world.group.organization_id, name=f"N {suffix}", slug=f"n-{suffix}"
+    )
+    world.s.add(other)
+    world.s.commit()
+    sent.clear()
+    world.project.name = f"{world.project.name} renamed"
+    world.s.commit()
+    assert sent == []  # other columns do not count
+
+    world.project.group_id = other.id
+    world.s.commit()
+
+    assert sent == [{"project_ids": [str(world.project.id)], "cause": "projects_write"}]
+
+
+def test_a_group_moved_under_another_reaches_its_subtree(
+    world: World, sent: list[dict[str, Any]]
+) -> None:
+    from models import Team
+
+    suffix = uuid.uuid4().hex[:8]
+    parent = Team(
+        organization_id=world.group.organization_id, name=f"P {suffix}", slug=f"pp-{suffix}"
+    )
+    world.s.add(parent)
+    world.s.commit()
+    sent.clear()
+    world.group.name = f"{world.group.name} renamed"
+    world.s.commit()
+    assert sent == []
+
+    world.group.parent_group_id = parent.id
+    world.s.commit()
+
+    assert sent == [
+        {"project_ids": [], "cause": "groups_write", "group_ids": [str(world.group.id)]}
+    ]
+    sent.clear()
+    # A new group or a deleted one has no project of its own to move.
+    empty = Team(
+        organization_id=world.group.organization_id, name=f"E {suffix}", slug=f"e-{suffix}"
+    )
+    world.s.add(empty)
+    world.s.commit()
+    world.s.delete(empty)
+    world.s.commit()
+    assert sent == []
+
+
 async def test_a_group_reaches_the_projects_of_its_subtree_only(
     world: World, db_factory: async_sessionmaker[Any]
 ) -> None:
@@ -324,9 +381,9 @@ def merged(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[tuple[str, Any, Any
     from services import gate_verdict_triggers as triggers
     from tasks.celery_app import celery_app
 
-    keys = [*triggers.PENDING_KEYS.values(), triggers.EVERYTHING_KEY, triggers.SCHEDULED_KEY]
     client = triggers._redis()
-    assert client.exists(*keys) == 0
+    pattern = f"{triggers._REDIS_PREFIX}:*"
+    assert list(client.scan_iter(pattern)) == []
     queued: list[tuple[str, Any, Any]] = []
     monkeypatch.setattr(triggers, "_send", REAL_SEND)
     monkeypatch.setattr(
@@ -337,7 +394,8 @@ def merged(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[tuple[str, Any, Any
     try:
         yield queued
     finally:
-        client.delete(*keys)
+        for key in list(client.scan_iter(pattern)):
+            client.delete(key)
 
 
 def test_requests_within_the_window_make_one_task(
@@ -353,23 +411,55 @@ def test_requests_within_the_window_make_one_task(
     triggers.request_reevaluation([], cause="gate_policies_write", group_ids=[world.group.id])
     assert merged == [(REEVALUATE_TASK, {"pending": True}, triggers.COLLAPSE_SECONDS)]
 
-    taken = triggers.take_pending()
+    taken = triggers.take_pending("run-1")
     assert taken == {
         "project_ids": sorted([str(one), str(two)]),
         "group_ids": [str(world.group.id)],
         "organization_ids": [],
         "cause": "gate_policies_write,rematch",
     }
-    assert triggers.take_pending() is None
+    triggers.finish_pending("run-1")
+    assert triggers.take_pending("run-2") is None
+    triggers.finish_pending("run-2")
     # Taken: the next request schedules a task of its own.
     triggers.request_reevaluation(None, cause="organizations_write")
     assert len(merged) == 2
-    assert triggers.take_pending() == {
+    assert triggers.take_pending("run-3") == {
         "project_ids": None,
         "group_ids": [],
         "organization_ids": [],
         "cause": "organizations_write",
     }
+
+
+def test_a_run_that_crashes_before_it_finishes_keeps_its_work(
+    world: World, merged: list[tuple[str, Any, Any]]
+) -> None:
+    """Verification 1: with ``task_acks_late`` the broker delivers a task
+    again after its worker died; what it took is still there for it, and
+    requests made meanwhile wait for the task they scheduled."""
+    from services import gate_verdict_triggers as triggers
+
+    first, later = uuid.uuid4(), uuid.uuid4()
+    triggers.request_reevaluation([first], cause="rematch")
+    taken = triggers.take_pending("run-1")
+    assert taken is not None and taken["project_ids"] == [str(first)]
+    # The worker dies here: no finish_pending.
+    triggers.request_reevaluation([later], cause="finding_exceptions_write")
+    assert len(merged) == 2  # the later request scheduled a task of its own
+
+    again = triggers.take_pending("run-1")  # the redelivered task
+    assert again == taken
+    triggers.finish_pending("run-1")
+    assert triggers.take_pending("run-2") == {
+        "project_ids": [str(later)],
+        "group_ids": [],
+        "organization_ids": [],
+        "cause": "finding_exceptions_write",
+    }
+    triggers.finish_pending("run-2")
+    client = triggers._redis()
+    assert list(client.scan_iter(f"{triggers._REDIS_PREFIX}:*")) == []
 
 
 def test_without_redis_a_request_goes_on_its_own(

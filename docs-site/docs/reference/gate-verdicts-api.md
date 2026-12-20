@@ -263,7 +263,8 @@ the status is posted again only when the result is different:
 - a person's verdict or status on a finding;
 - a rematch of the scan the verdict was judged on;
 - a baseline source switched, or a baseline upload key designated or
-  revoked.
+  revoked;
+- a project moved to another group, or a group moved under another one.
 
 A change reaches the verdicts it can move: a project's own row its
 project, a group's policy the projects of that group and its subgroups, an

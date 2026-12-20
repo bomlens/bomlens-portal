@@ -124,8 +124,9 @@ def test_the_watched_tables_and_columns_exist() -> None:
     for table, watch in WATCHED_TABLES.items():
         assert table in tables, table
         columns = {c.key for c in sa_inspect(tables[table].class_).column_attrs}
-        if watch.project_column is not None:
-            assert watch.project_column in columns, (table, watch.project_column)
+        for column in (watch.project_column, watch.group_column, watch.organization_column):
+            if column is not None:
+                assert column in columns, (table, column)
         for name in watch.fields or ():
             assert name in columns, (table, name)
 
@@ -188,7 +189,7 @@ def test_the_merged_task_takes_the_pending_set_and_resolves_groups(
     monkeypatch.setattr(
         gate_verdict_repost,
         "take_pending",
-        lambda: {
+        lambda run_id: {
             "project_ids": [],
             "group_ids": [str(group)],
             "organization_ids": [],
@@ -203,11 +204,14 @@ def test_the_merged_task_takes_the_pending_set_and_resolves_groups(
         return RunSummary(remaining=[last], last=last), [project]
 
     sent: list[dict[str, Any]] = []
+    finished: list[str] = []
     monkeypatch.setattr(gate_verdict_repost, "_reevaluate", fake)
+    monkeypatch.setattr(gate_verdict_repost, "finish_pending", finished.append)
     monkeypatch.setattr(celery_app, "send_task", lambda name, kwargs: sent.append(kwargs))
 
     gate_verdict_repost.gate_verdict_reevaluate_task.run(pending=True)
 
+    assert finished == ["local"]
     assert seen == [([], "gate_policies_write", [group], [])]
     assert sent == [
         {"project_ids": [str(project)], "cause": "gate_policies_write", "after": last.as_list()}
@@ -220,7 +224,8 @@ def test_the_merged_task_with_nothing_pending_does_nothing(
     from tasks import gate_verdict_repost
 
     monkeypatch.setattr(gate_verdict_repost, "gate_verdicts_enabled", lambda: True)
-    monkeypatch.setattr(gate_verdict_repost, "take_pending", lambda: None)
+    monkeypatch.setattr(gate_verdict_repost, "take_pending", lambda run_id: None)
+    monkeypatch.setattr(gate_verdict_repost, "finish_pending", lambda run_id: None)
 
     def never(*_: Any) -> Any:
         raise AssertionError("nothing to run")
@@ -246,3 +251,64 @@ def test_the_repost_run_notes_when_it_finished(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(gate_verdict_repost, "record_repost_run", noted.append)
     gate_verdict_repost.gate_verdict_repost_task.run()
     assert len(noted) == 1 and noted[0].tzinfo is not None
+
+
+def test_a_merged_run_that_fails_leaves_its_work_taken_but_unfinished(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verification 1: the processing keys go only once the run did its
+    work; a run that raises (or a worker that dies) leaves them for the
+    task the broker delivers again, under the same task id."""
+    from tasks import gate_verdict_repost
+
+    monkeypatch.setattr(gate_verdict_repost, "gate_verdicts_enabled", lambda: True)
+    taken: list[str] = []
+    finished: list[str] = []
+
+    def take(run_id: str) -> dict[str, Any]:
+        taken.append(run_id)
+        return {"project_ids": [], "group_ids": [], "organization_ids": [], "cause": "x"}
+
+    async def broken(*_: Any) -> Any:
+        raise RuntimeError("worker lost the database")
+
+    monkeypatch.setattr(gate_verdict_repost, "take_pending", take)
+    monkeypatch.setattr(gate_verdict_repost, "finish_pending", finished.append)
+    monkeypatch.setattr(gate_verdict_repost, "_reevaluate", broken)
+    task = gate_verdict_repost.gate_verdict_reevaluate_task
+    task.push_request(id="task-7")
+    try:
+        with pytest.raises(RuntimeError):
+            task.run(pending=True)
+    finally:
+        task.pop_request()
+    assert (taken, finished) == (["task-7"], [])
+
+
+@pytest.mark.parametrize(
+    ("requested", "scanned", "tip", "superseded", "live"),
+    [
+        (None, None, None, False, True),  # unpinned
+        ("a" * 40, "a" * 40, "a" * 40, False, True),  # the tip's scan
+        ("a" * 40, "a" * 40, "b" * 40, False, False),  # an older commit
+        ("a" * 40, None, None, False, False),  # neither commit known
+        ("a" * 40, None, "a" * 40, False, False),
+        (None, None, None, True, False),  # superseded
+    ],
+)
+def test_a_live_result_needs_the_scanned_commit_to_be_the_tip(
+    requested: str | None, scanned: str | None, tip: str | None, superseded: bool, live: bool
+) -> None:
+    """Verification 3: as in SQL, two missing commits are not equal."""
+    from datetime import UTC, datetime
+
+    from models import Scan
+    from tasks.vulnerability_rematch import _live_result
+
+    scan = Scan(
+        requested_sha=requested,
+        scanned_sha=scanned,
+        ref_tip_sha=tip,
+        superseded_at=datetime.now(tz=UTC) if superseded else None,
+    )
+    assert _live_result(scan) is live
