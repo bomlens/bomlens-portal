@@ -214,13 +214,16 @@ WHERE 'bomlens-portal/payments-api' ~ pattern
 | `GET /v1/projects/{project_id}/gate-verdicts` | 판정을 최신순으로 페이지(`page`, `page_size`)에 담아 줍니다. `heads_only=true`는 커밋별로 지금 적용 중인 판정만, `commit_sha`는 한 커밋의 판정만 남깁니다. |
 | `GET /v1/projects/{project_id}/gate-verdicts/{verdict_id}` | 판정 하나와 게이트별 결과(`checks`), 근거 ID를 줍니다. |
 
-호출자가 볼 수 없는 프로젝트와 그 프로젝트의 것이 아닌 판정은 `404`입니다.
+호출자가 볼 수 없는 프로젝트와 그 프로젝트의 것이 아닌 판정은 `404`입니다. API 키는
+`401`로 거절합니다.
 
 포털에서는 프로젝트의 DevSecOps 탭 **판정**에 커밋별로 적용 중인 판정이 나오고,
 각 판정은 `/projects/{project_id}/gate-verdicts/{verdict_id}`에서 열립니다. 게이트별
 결과, 예외로 해제한 탐지 결과, 실패한 게이트의 탐지 결과로 가는 링크(프로젝트의 현재
 차단 수준 탐지 결과이므로 판정에 저장한 건수와 다를 수 있습니다), 같은 커밋의 다른
-판정을 볼 수 있습니다. 이 주소의 링크는 비밀번호 로그인이든 통합 로그인(SSO)이든
+판정을 볼 수 있습니다. 커밋 상태 모드가 `block`이 아닌 게이트는 결과에 반영되지
+않았다고 표시합니다. 상태 문구는 코드 호스트용 영어 문장이며, 한국어 화면에서도
+게시한 그대로 보여 줍니다. 이 주소의 링크는 비밀번호 로그인이든 통합 로그인(SSO)이든
 로그인 뒤에도 유지됩니다.
 
 <!-- docs-uat: id=gate-verdicts-list-off-404 kind=api auth=admin url=/v1/projects/00000000-0000-0000-0000-000000000000/gate-verdicts expect=status:404 tier=nightly -->

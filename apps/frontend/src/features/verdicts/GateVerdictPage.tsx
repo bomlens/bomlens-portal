@@ -9,18 +9,18 @@
  * reader draws the same not-found page as an unknown address, as does a server
  * without verdicts.
  */
-import { ChevronLeftIcon } from "@primer/octicons-react";
+import { ChevronLeftIcon, InfoIcon } from "@primer/octicons-react";
 import { useTranslation } from "react-i18next";
 import { Link, useParams } from "react-router-dom";
 
 import RelativeTime from "@/components/RelativeTime";
 import { SeverityLabel } from "@/components/primer/SeverityLabel";
 import { Skeleton } from "@/components/primer/Skeleton";
+import { StatusPill } from "@/components/primer/status-pill";
 import { TableFrame } from "@/components/primer/TableFrame";
 import { useAbout } from "@/features/about/api/useAbout";
 import { LoadError } from "@/features/devsecops/LoadError";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
-import { ProblemError } from "@/lib/problem";
 import { NotFoundPage } from "@/pages/NotFoundPage";
 
 import { ExceptedMark } from "./ExceptedMark";
@@ -30,6 +30,7 @@ import { OverallLabel } from "./verdictLabels";
 import {
   useGateVerdict,
   useGateVerdicts,
+  isVerdictNotFound,
   type VerdictCheck,
   type VerdictDetail,
 } from "./verdictsApi";
@@ -37,10 +38,6 @@ import { VerdictTable } from "./VerdictTable";
 
 const COUNT_ORDER = ["critical", "high", "medium", "low", "info", "unknown"] as const;
 const HISTORY_SIZE = 50;
-
-function isNotFound(error: unknown): boolean {
-  return error instanceof ProblemError && (error.status === 404 || error.status === 422);
-}
 
 function GateRow({
   projectId,
@@ -53,6 +50,9 @@ function GateRow({
 }) {
   const { t } = useTranslation("devsecops");
   const links = findingLinks(projectId, check, findingsOn);
+  // The stored `overall` and the commit status follow the commit status mode,
+  // which `warn`, `observe` and a capped upload gate do not have as `block`.
+  const decides = check.policy.commit_status_enforcement_mode === "block";
   const open = COUNT_ORDER.filter((severity) => check.counts[severity] > 0);
   return (
     <tr
@@ -60,14 +60,20 @@ function GateRow({
       data-testid="verdict-gate"
       data-check={check.check_type}
       data-state={check.state}
-      data-failed={check.decides_overall && check.verdict === "fail"}
+      data-failed={decides && check.verdict === "fail"}
     >
       <th scope="row" className="px-3 py-2 text-left font-semibold">
         {t(`check.${check.check_type}`)}
       </th>
       <td className="px-3 py-2">
         <div className="flex flex-col items-start gap-1">
-          <OverallLabel value={check.verdict} />
+          {decides || check.verdict === "pass" ? (
+            <OverallLabel value={check.verdict} />
+          ) : (
+            <StatusPill tone="neutral" icon={InfoIcon} data-testid="verdict-not-deciding">
+              {t(`verdicts.not_deciding.${check.verdict}`)}
+            </StatusPill>
+          )}
           <span className="text-xs text-muted-foreground">
             {t(`verdicts.gate_state.${check.state}`)}
           </span>
@@ -85,6 +91,13 @@ function GateRow({
             severity: t(`common:risk.${check.policy.block_severity}`),
           })}
         </span>
+        {check.policy.commit_status_enforcement_mode !== check.policy.enforcement_mode ? (
+          <span className="block text-xs text-muted-foreground">
+            {t("verdicts.status_mode", {
+              mode: t(`verdicts.mode.${check.policy.commit_status_enforcement_mode}`),
+            })}
+          </span>
+        ) : null}
       </td>
       <td className="px-3 py-2">
         <div className="flex flex-wrap items-center gap-2">
@@ -103,14 +116,21 @@ function GateRow({
       <td className="px-3 py-2">
         <div className="flex flex-col items-start gap-1">
           {links.map((link) => (
-            <Link
-              key={link.kind}
-              to={link.to}
-              className="underline underline-offset-2"
-              data-testid={`verdict-link-${link.kind}`}
-            >
-              {t(`verdicts.link.${link.kind}`)}
-            </Link>
+            <div key={link.kind}>
+              <Link
+                to={link.to}
+                className="underline underline-offset-2"
+                data-testid={`verdict-link-${link.kind}`}
+              >
+                {t(`verdicts.link.${link.kind}`)}
+              </Link>
+              <span
+                className="block max-w-xs text-xs text-muted-foreground"
+                data-testid={`verdict-note-${link.kind}`}
+              >
+                {t(`verdicts.link_note.${link.kind}`)}
+              </span>
+            </div>
           ))}
         </div>
       </td>
@@ -174,7 +194,7 @@ export function GateVerdictPage() {
   );
 
   if (about.isSuccess && !enabled) return <NotFoundPage />;
-  if (query.isError && isNotFound(query.error)) return <NotFoundPage />;
+  if (query.isError && isVerdictNotFound(query.error)) return <NotFoundPage />;
   if (query.isError || about.isError) {
     return (
       <div className="p-6">
@@ -293,7 +313,6 @@ export function GateVerdictPage() {
             </table>
           </TableFrame>
         )}
-        <p className="text-xs text-muted-foreground">{t("verdicts.links_note")}</p>
       </section>
 
       <History verdict={verdict} />

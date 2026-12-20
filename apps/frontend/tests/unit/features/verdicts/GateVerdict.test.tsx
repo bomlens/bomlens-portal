@@ -89,8 +89,15 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-function mount(node: React.ReactNode, path = "/projects/p1/gate-verdicts/v2") {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function mount(
+  node: React.ReactNode,
+  path = "/projects/p1/gate-verdicts/v2",
+  retrying = false,
+) {
+  // `retrying` leaves the client retrying at once, to see what is asked again.
+  const client = new QueryClient({
+    defaultOptions: { queries: retrying ? { retryDelay: 0 } : { retry: false } },
+  });
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[path]}>
@@ -164,6 +171,62 @@ describe("GateVerdictPage", () => {
     mount(<GateVerdictPage />);
     await screen.findByTestId("verdict-history");
     expect(screen.queryByTestId("verdict-excepted")).toBeNull();
+  });
+
+  it.each(["warn", "observe"] as const)(
+    "shows a failing %s gate as not deciding, without the red label",
+    async (mode) => {
+      const base = check();
+      detail = () => ({
+        data: {
+          ...verdict,
+          checks: [
+            check({
+              policy: {
+                ...base.policy,
+                enforcement_mode: mode,
+                commit_status_enforcement_mode: mode,
+              },
+            }),
+          ],
+        },
+      });
+      mount(<GateVerdictPage />);
+      const row = await screen.findByTestId("verdict-gate");
+      expect(row.getAttribute("data-failed")).toBe("false");
+      expect(within(row).getByTestId("verdict-not-deciding").getAttribute("data-tone")).toBe(
+        "neutral",
+      );
+    },
+  );
+
+  it("shows an upload gate capped for the commit status as not deciding", async () => {
+    const base = check();
+    detail = () => ({
+      data: {
+        ...verdict,
+        checks: [check({ policy: { ...base.policy, commit_status_enforcement_mode: "observe" } })],
+      },
+    });
+    mount(<GateVerdictPage />);
+    const row = await screen.findByTestId("verdict-gate");
+    expect(within(row).getByTestId("verdict-not-deciding")).toBeTruthy();
+  });
+
+  it("says under each link what it leaves out", async () => {
+    mount(<GateVerdictPage />);
+    const row = await screen.findByTestId("verdict-gate");
+    expect(within(row).getByTestId("verdict-note-findings").textContent).toContain("exception");
+  });
+
+  it.each([404, 422])("asks once for a verdict that answers %i", async (status) => {
+    detail = () => {
+      throw problem(status);
+    };
+    mount(<GateVerdictPage />, undefined, true);
+    expect(await screen.findByTestId("not-found-page")).toBeTruthy();
+    const calls = vi.mocked(api.get).mock.calls.filter(([url]) => url.endsWith("/v2"));
+    expect(calls).toHaveLength(1);
   });
 
   it("draws the empty state of a verdict with no gates", async () => {

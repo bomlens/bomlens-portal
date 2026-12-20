@@ -234,14 +234,17 @@ API key) with the `viewer` role on the project, and are off with the setting.
 | `GET /v1/projects/{project_id}/gate-verdicts/{verdict_id}` | One verdict with its gates (`checks`) and evidence ids. |
 
 A project the caller may not see, and a verdict that is not the project's,
-answer `404`.
+answer `404`. An API key is refused with `401`.
 
 In the portal, the DevSecOps tab of a project lists the verdict in force per
 commit under **Verdicts**, and each one opens at
 `/projects/{project_id}/gate-verdicts/{verdict_id}`: the result per gate, the
 findings an exception released, links to the findings of a failing gate (the
 project's current findings at the blocking level, which can differ from the
-counts stored with the verdict) and the other verdicts of the commit. A link
+counts stored with the verdict) and the other verdicts of the commit. A gate
+whose commit status mode is not `block` is marked as not having decided the
+result. The status text is written in English for the code host and is shown
+as it was posted, in the Korean interface too. A link
 to that page keeps its address through sign-in, password or single sign-on.
 
 <!-- docs-uat: id=gate-verdicts-list-off-404 kind=api auth=admin url=/v1/projects/00000000-0000-0000-0000-000000000000/gate-verdicts expect=status:404 tier=nightly -->

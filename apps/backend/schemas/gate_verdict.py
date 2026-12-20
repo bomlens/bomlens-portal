@@ -162,7 +162,10 @@ class GateVerdictSummaryOut(BaseModel):
     delivery_state: DeliveryState
     reason: DeliveryReason | None = None
     failed_checks: list[str] = Field(
-        description="Gates that decide `overall` (mode `block`) and whose verdict is `fail`."
+        description=(
+            "Gates that decide `overall` (commit status mode `block`) and whose verdict "
+            "is `fail`."
+        )
     )
     excepted_count: int = Field(ge=0, description="Findings an exception released.")
     created_at: datetime

@@ -57,7 +57,7 @@ export function findingLinks(
   if (check.reason_codes.includes("forbidden_license")) {
     links.push({
       kind: "licenses",
-      to: `${base}?tab=compliance&cview=licenses&license_category=forbidden`,
+      to: `${base}?tab=compliance&compliance_category=forbidden`,
     });
   }
   if (check.excepted_count > 0 && findingsOn) {

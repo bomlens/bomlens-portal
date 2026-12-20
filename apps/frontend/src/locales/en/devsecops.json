@@ -950,10 +950,20 @@
       "licenses": "Open forbidden licenses",
       "exceptions": "Open exceptions"
     },
-    "links_note": "Links show the project's current findings at the blocking level, without closed and excepted ones. They can differ from the counts stored with this verdict.",
     "history": "Verdicts of this commit",
     "history_limited": "Showing the newest {{count}}.",
     "excepted": "{{count}} released by exception",
-    "current": "this verdict"
+    "current": "this verdict",
+    "link_note": {
+      "vulnerabilities": "Latest scan, at these severities. Leaves out closed statuses only: findings released by an exception and unreachable criticals the gate may ignore are still listed.",
+      "findings": "Current findings of this gate at these severities. Leaves out closed findings and ones an exception covers today.",
+      "licenses": "Forbidden licenses of the latest scan. Nothing is left out.",
+      "exceptions": "All exceptions of the project, not only the ones this verdict used."
+    },
+    "not_deciding": {
+      "fail": "Failed, did not decide the result",
+      "pending": "Pending, did not decide the result"
+    },
+    "status_mode": "Commit status: {{mode}}"
   }
 }

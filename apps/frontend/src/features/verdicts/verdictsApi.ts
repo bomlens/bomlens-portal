@@ -5,9 +5,10 @@
  * unit 4-17). The routes answer only while `features.gate_verdicts` of
  * `GET /v1/about` is true.
  */
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "@/lib/api";
+import { ProblemError } from "@/lib/problem";
 
 export type VerdictOverall = "pass" | "fail" | "pending";
 export type VerdictTargetState = "success" | "failure" | "pending" | "error";
@@ -121,10 +122,25 @@ export function useGateVerdicts(
   });
 }
 
+/** A missing or hidden verdict (404), or an id that is not one (422). */
+export function isVerdictNotFound(error: unknown): boolean {
+  return error instanceof ProblemError && (error.status === 404 || error.status === 422);
+}
+
 export function useGateVerdict(projectId: string, verdictId: string, enabled: boolean) {
+  const fallback = useQueryClient().getDefaultOptions().queries?.retry;
   return useQuery({
     queryKey: ["gate-verdicts", projectId, "detail", verdictId],
     queryFn: () => getGateVerdict(projectId, verdictId),
     enabled,
+    // Not found is an answer, not a failure worth asking again. Anything
+    // else keeps the client's own retry setting.
+    retry: (count, error) => {
+      if (isVerdictNotFound(error)) return false;
+      if (typeof fallback === "number") return count < fallback;
+      if (typeof fallback === "boolean") return fallback && count < 3;
+      if (typeof fallback === "function") return fallback(count, error);
+      return count < 3;
+    },
   });
 }

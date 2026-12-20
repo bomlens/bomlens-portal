@@ -345,6 +345,12 @@ def _checks(verdict: GateVerdict) -> list[StoredGateCheck]:
     return [StoredGateCheck.model_validate(record) for record in verdict.checks]
 
 
+def _failed_the_status(check: StoredGateCheck) -> bool:
+    """Whether the gate decided the stored ``overall`` as ``fail``: the same
+    cap as ``gate_verdict_posting.enforced_overall``."""
+    return check.policy.commit_status_enforcement_mode == "block" and check.verdict == "fail"
+
+
 def _summary_fields(verdict: GateVerdict, checks: list[StoredGateCheck]) -> dict[str, Any]:
     return {
         "id": verdict.id,
@@ -357,9 +363,7 @@ def _summary_fields(verdict: GateVerdict, checks: list[StoredGateCheck]) -> dict
         "posted": verdict.delivery_posted,
         "delivery_state": verdict.delivery_state,
         "reason": verdict.delivery_reason,
-        "failed_checks": [
-            c.check_type for c in checks if c.decides_overall and c.verdict == "fail"
-        ],
+        "failed_checks": [c.check_type for c in checks if _failed_the_status(c)],
         "excepted_count": sum(c.excepted_count for c in checks),
         "created_at": verdict.created_at,
     }

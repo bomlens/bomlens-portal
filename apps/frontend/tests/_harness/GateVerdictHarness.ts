@@ -138,16 +138,33 @@ export class GateVerdictHarness extends PortalPage {
     ).toHaveAttribute("data-count", String(count));
   }
 
-  async followFindingsOf(check: string): Promise<void> {
-    await this.page
-      .locator(`[data-testid="verdict-gate"][data-check="${check}"]`)
-      .getByTestId("verdict-link-findings")
-      .click();
+  /** Follow the link and return the query of the list request it causes. */
+  async followFindingsOf(check: string, projectId: string): Promise<URLSearchParams> {
+    const [request] = await Promise.all([
+      this.page.waitForRequest(
+        (r) =>
+          r.method() === "GET" &&
+          new URL(r.url()).pathname.endsWith(`/v1/projects/${projectId}/findings`),
+      ),
+      this.page
+        .locator(`[data-testid="verdict-gate"][data-check="${check}"]`)
+        .getByTestId("verdict-link-findings")
+        .click(),
+    ]);
+    return new URL(request.url()).searchParams;
   }
 
-  async expectFindingsFiltered(check: string): Promise<void> {
-    await expect(this.page.getByTestId("devsecops-tab")).toBeVisible({ timeout: TIMEOUT });
-    await expect(this.page).toHaveURL(new RegExp(`gate_check=${check}`));
+  async expectFindingsFiltered(
+    listed: URLSearchParams,
+    check: string,
+    severities: string[],
+  ): Promise<void> {
+    expect(listed.getAll("check_type")).toEqual([check]);
+    expect(listed.getAll("severity")).toEqual(severities);
+    expect(listed.get("excepted")).toBe("false");
+    await expect(this.page.getByTestId("findings-filter-severity")).toBeVisible({
+      timeout: TIMEOUT,
+    });
   }
 
   async expectNotFound(): Promise<void> {

@@ -1735,8 +1735,25 @@ async def test_the_reads_answer_the_stored_verdicts(
     assert detail["excepted_count"] == sum(c["excepted_count"] for c in detail["checks"])
     # Only a blocking gate that fails is named; a warning gate is not.
     assert detail["failed_checks"] == [
-        c["check_type"] for c in detail["checks"] if c["decides_overall"] and c["verdict"] == "fail"
+        c["check_type"]
+        for c in detail["checks"]
+        if c["policy"]["commit_status_enforcement_mode"] == "block" and c["verdict"] == "fail"
     ]
+
+
+async def test_an_upload_gate_capped_for_the_status_is_not_listed_as_failed(
+    world: World, client: AsyncClient, host: Host
+) -> None:
+    critical_scan(world)
+    policy(world, "sast", enforcement_mode="block")
+    verdict = (await post(client, world)).json()
+    detail = (await read(client, world, f"/{verdict['id']}")).json()
+    sast = next(c for c in detail["checks"] if c["check_type"] == "sast")
+    # A blocking gate whose missing run fails it, capped at observe for the
+    # status: it did not decide the stored verdict.
+    assert (sast["verdict"], sast["decides_overall"]) == ("fail", True)
+    assert sast["policy"]["commit_status_enforcement_mode"] == "observe"
+    assert "sast" not in detail["failed_checks"]
 
 
 async def test_a_warning_gate_is_not_listed_as_failed(
@@ -1793,4 +1810,16 @@ async def test_the_switch_off_hides_the_reads(
     for suffix in ("", f"/{verdict['id']}"):
         assert (await read(client, world, suffix)).status_code == 404
     paths = app.openapi()["paths"]
+    assert "/v1/projects/{project_id}/gate-verdicts" not in paths
     assert "/v1/projects/{project_id}/gate-verdicts/{verdict_id}" not in paths
+
+
+async def test_an_api_key_cannot_read_verdicts(
+    world: World, client: AsyncClient, host: Host, db_factory: async_sessionmaker[Any]
+) -> None:
+    critical_scan(world)
+    verdict = (await post(client, world)).json()
+    _, key = await issue_key(db_factory, issuer=world.member, project_id=world.project.id)
+    for suffix in ("", f"/{verdict['id']}"):
+        response = await read(client, world, suffix, bearer(key))
+        assert response.status_code == 401, (suffix, response.text)

@@ -50,8 +50,8 @@ function stubOf(projectId: string): VerdictsStub {
       block_severity: "high",
       enforcement_mode: "block",
       missing_run_mode: "failed",
-      commit_status_enforcement_mode: "observe",
-      commit_status_observe_reason: "upload_gate",
+      commit_status_enforcement_mode: "block",
+      commit_status_observe_reason: null,
     },
     scan_id: null,
     run_ids: [],
@@ -114,8 +114,8 @@ test.describe("@gate-verdicts stored verdicts", () => {
     await verdicts.expectVerdict("fail");
     await verdicts.expectExcepted("sast", 1);
 
-    await verdicts.followFindingsOf("sast");
-    await verdicts.expectFindingsFiltered("sast");
+    const listed = await verdicts.followFindingsOf("sast", projectId);
+    await verdicts.expectFindingsFiltered(listed, "sast", ["critical", "high"]);
   });
 
   test("the history opens a verdict, and an unknown one is a plain not found", async ({
