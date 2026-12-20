@@ -786,6 +786,68 @@ async def test_two_writes_post_in_verdict_order(
     assert old.delivery_posted_at <= new.delivery_posted_at
 
 
+async def test_a_writer_that_read_first_cannot_post_last(
+    world: World, db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reading happens under the lock too. Writer B reads "no scan" and
+    is held at the end of its read. A clean scan of the commit lands, and
+    writer A starts: A must wait on the head lock instead of reading the new
+    state and posting first. Were the lock taken only when writing, A would
+    post success and B would then post its older failure over it."""
+    host = Host()
+    gate = asyncio.Event()
+    entered = asyncio.Event()
+    real = posting.recent_rejection_codes
+    calls = 0
+
+    async def held_on_first_read(session: AsyncSession, project_id: uuid.UUID) -> list[int]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            entered.set()
+            await gate.wait()
+        return await real(session, project_id)
+
+    monkeypatch.setattr(posting, "recent_rejection_codes", held_on_first_read)
+
+    async def write() -> posting.SubmittedVerdict:
+        async with db_factory() as session:
+            project = await session.get(Project, world.project.id)
+            assert project is not None
+            return await submit_verdict(
+                session,
+                project=project,
+                commit_sha=SHA,
+                pipeline_id=1,
+                resolver=resolver_for(),
+                adapter_factory=host.factory,
+            )
+
+    async with db_factory() as session:
+        project = await session.get(Project, world.project.id)
+        assert project is not None
+        name = await gate_verdict_service.status_name_for(session, project)
+        await session.commit()
+    b = asyncio.create_task(write())
+    await asyncio.wait_for(entered.wait(), 30)
+    scan_of(world, SHA)
+    a = asyncio.create_task(write())
+    for _ in range(200):
+        if a.done() or await _waiting_on_head_lock(
+            db_factory, f"{world.project.id}:{SHA}:{name}"
+        ):
+            break
+        await asyncio.sleep(0.05)
+    waited = not a.done()
+    gate.set()
+    first, second = await asyncio.wait_for(asyncio.gather(b, a), 60)
+    assert waited, "the second writer read and posted while the first held the lock"
+    assert [p["state"] for p in host.posts] == ["failed", "success"]
+    assert (first.plan.target_state, second.plan.target_state) == ("failure", "success")
+    newest = (await heads(db_factory, world.project.id))[-1]
+    assert newest.is_head and newest.target_state == "success"
+
+
 async def test_a_failed_first_post_does_not_block_the_second(
     world: World, db_factory: async_sessionmaker[Any]
 ) -> None:
