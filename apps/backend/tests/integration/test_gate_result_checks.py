@@ -32,7 +32,14 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from sqlalchemy.orm import Session
 
 from api.v1.policy_gate import router as gate_router
-from models import FindingException, Project, Scan, SecurityCheckPolicy
+from models import (
+    ComponentVersion,
+    FindingException,
+    Project,
+    Scan,
+    ScanComponent,
+    SecurityCheckPolicy,
+)
 from tests._db_required import migrate_to_head
 from tests._security_check_ingest import ingest_run, seed_upload
 from tests._security_check_upload import build_app, issue_key, jwt_for
@@ -168,6 +175,26 @@ async def scene(world: World, factory: async_sessionmaker[Any], *, excepted: boo
     rows = world.persist(current)
     identities = world.link(rows)
     world.cut_over()
+    # The catalog rows are shared by every test on this database, and another
+    # one may have stamped a malicious verdict on them. The golden answers were
+    # recorded with these components never assessed.
+    world.s.execute(
+        sa.update(ComponentVersion)
+        .where(
+            ComponentVersion.id.in_(
+                sa.select(ScanComponent.component_version_id).where(
+                    ScanComponent.scan_id.in_([older, current])
+                )
+            )
+        )
+        .values(
+            malicious_state=None,
+            malicious_id=None,
+            malicious_source=None,
+            malicious_evaluated_at=None,
+        )
+    )
+    world.s.commit()
     if excepted:
         critical = next(k for k in keys_of(rows, MINIMIST) if k[0] == world.cve("CVE-2021-44906"))
         sca_exception(world, identities[critical])

@@ -1,7 +1,7 @@
 """``DEPENDENCY_SCOPE_EXCLUDED_ENABLED``: CycloneDX ``scope: excluded``.
 
 The components come from a real BomLens 1.15.16 result
-(``tests/fixtures/bomlens/source-go-excluded``): ``golang.org/x/sys`` is built
+(``tests/fixtures/bomlens_scope_excluded``): ``golang.org/x/sys`` is built
 only for Windows and marked ``excluded``, ``github.com/google/uuid`` is
 ``required``. The result is written by ``apply_bomlens_result``. Each gate test
 then puts the only failing finding on the excluded module.
@@ -52,7 +52,7 @@ from tests._verdicts import give_verdict
 
 pytestmark = pytest.mark.integration
 
-FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "bomlens" / "source-go-excluded"
+FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "bomlens_scope_excluded"
 SETTING = "DEPENDENCY_SCOPE_EXCLUDED_ENABLED"
 
 
