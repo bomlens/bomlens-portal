@@ -32,6 +32,10 @@ TEXT: dict[str, dict[str, str]] = {
         "warning": "Warning",
         "observed": "Observed, would block: {count} finding(s)",
         "upload_refused": "Upload refused: HTTP {codes}",
+        "evidence_removed": (
+            "Blocked: the scan or runs this verdict was judged on were removed; "
+            "run the pipeline again"
+        ),
         "more": " +{count} more",
         "at_or_above": "{count} at or above {severity}",
         "violation": "violation",
@@ -78,6 +82,9 @@ TEXT: dict[str, dict[str, str]] = {
         "warning": "경고",
         "observed": "관찰 중, 차단 대상 {count}건",
         "upload_refused": "업로드 거절: HTTP {codes}",
+        "evidence_removed": (
+            "차단: 이 판정의 근거인 스캔이나 실행이 삭제되었습니다. 파이프라인을 다시 실행하세요"
+        ),
         "more": " 외 {count}개",
         "at_or_above": "{severity} 이상 {count}건",
         "violation": "위반",

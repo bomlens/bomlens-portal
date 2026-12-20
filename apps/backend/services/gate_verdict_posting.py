@@ -156,7 +156,7 @@ from services.gate_verdict_service import (
     status_name_for,
     try_hold_slot,
 )
-from services.host_text import TOP_VIOLATIONS, words
+from services.host_text import TEXT, TOP_VIOLATIONS, words
 from services.portal_urls import gate_verdict_url
 from services.vcs_connection_service import PublisherTarget, PublisherUnavailable
 
@@ -1003,7 +1003,18 @@ async def repost_head(
 #: stored description so a re-evaluation keeps it (the refusal it names is
 #: no longer in the lookback an hour later, and the post it was part of
 #: has not changed for that).
-_REFUSED_NOTE = re.compile(r"Upload refused: HTTP ([0-9, ]+)$")
+#: The note is read in either language: the setting may have changed since.
+_REFUSED_NOTE = re.compile(
+    "(?:{})([0-9, ]+)$".format(
+        "|".join(re.escape(t["upload_refused"].split("{")[0]) for t in TEXT.values())
+    )
+)
+
+
+def described_language(description: str | None) -> str:
+    """The language a stored description is written in, from its first word."""
+    korean = tuple(TEXT["ko"][key] for key in ("blocked", "waiting", "passed"))
+    return "ko" if (description or "").startswith(korean) else "en"
 
 
 def carried_rejection_codes(description: str | None) -> list[int]:
@@ -1064,9 +1075,12 @@ def _result_of(
 REEVALUATION_REQUEST_ID = "gate_verdict_reevaluation"
 #: The status a head gets when the scan or runs it was judged on are gone:
 #: it can no longer be checked, so it no longer passes.
-EVIDENCE_REMOVED_DESCRIPTION = (
-    "Blocked: the scan or runs this verdict was judged on were removed; run the pipeline again"
-)
+#: The English form; :func:`_evidence_removed` writes the configured language.
+EVIDENCE_REMOVED_DESCRIPTION = TEXT["en"]["evidence_removed"]
+
+
+def _evidence_removed_text(language: str, limit: int) -> str:
+    return clip_description(words(language)["evidence_removed"], limit) or ""
 
 
 @dataclass(frozen=True)
@@ -1120,13 +1134,15 @@ async def reevaluate_head(
     ``evidence_gone``).
 
     The result is the status, its description, the stored ``overall`` and
-    the exceptions recorded. When they are the same nothing is written or
-    posted; only the head's ``evaluated_at`` is stamped (a Core UPDATE: a
-    check ran, nothing was decided). Otherwise a new head is written
-    (created by neither a person nor a key; its audit row carries
-    ``cause``) with the old head's pipeline id, and posted through the
-    project's connection while the lock is held. A post that cannot settle
-    yet stays ``unknown`` and the repost picks it up.
+    the exceptions recorded. The description is compared in the language the
+    head was written in, so changing ``HOST_TEXT_LANGUAGE`` alone writes
+    nothing; a new head is written in the current language. When they are
+    the same nothing is written or posted; only the head's ``evaluated_at``
+    is stamped (a Core UPDATE: a check ran, nothing was decided). Otherwise
+    a new head is written (created by neither a person nor a key; its audit
+    row carries ``cause``) with the old head's pipeline id, and posted
+    through the project's connection while the lock is held. A post that
+    cannot settle yet stays ``unknown`` and the repost picks it up.
 
     Raises :class:`VerdictBusy` when no slot is free or the lock is not
     free in time; the head is left to the next trigger or the safety net."""
@@ -1226,16 +1242,19 @@ async def _reevaluate_head(
             await _stamp(session, head.id)
             return Reevaluation("skipped", "scan_appeared", head.id)
         checks = evaluation.checks
-        plan = plan_status(checks, head.carried)
-        overall = enforced_overall(checks)
-        exception_ids = verdict_exception_ids(checks)
-        if _result_of(plan.target_state, overall, plan.description, exception_ids) == head.result:
-            await _stamp(session, head.id)
-            return Reevaluation("unchanged", None, head.id)
-
+        # The host the new post would go to decides the length it is cut to.
         target = await (resolver or vcs_connection_service.resolve_status_target)(
             session, project_id
         )
+        limit = description_limit(target.host_kind if target else None)
+        overall = enforced_overall(checks)
+        exception_ids = verdict_exception_ids(checks)
+        same = plan_status(checks, head.carried, limit, described_language(head.description))
+        if _result_of(same.target_state, overall, same.description, exception_ids) == head.result:
+            await _stamp(session, head.id)
+            return Reevaluation("unchanged", None, head.id)
+
+        plan = plan_status(checks, head.carried, limit, host_text_language())
         async with _busy_on_lock_timeout():
             try:
                 verdict = await record_verdict(
@@ -1308,11 +1327,13 @@ async def _evidence_removed(
 ) -> Reevaluation:
     """The head's evidence is gone: write and post a ``failure`` saying so,
     unless the head already is that failure."""
-    if head.target_state == "failure" and head.description == EVIDENCE_REMOVED_DESCRIPTION:
-        await _stamp(session, head.id)
-        return Reevaluation("skipped", "evidence_gone", head.id)
     resolver, adapter_factory, http_client = seams
     target = await (resolver or vcs_connection_service.resolve_status_target)(session, project_id)
+    limit = description_limit(target.host_kind if target else None)
+    written = {_evidence_removed_text(language, limit) for language in TEXT}
+    if head.target_state == "failure" and head.description in written:
+        await _stamp(session, head.id)
+        return Reevaluation("skipped", "evidence_gone", head.id)
     async with _busy_on_lock_timeout():
         verdict = await record_verdict(
             session,
@@ -1328,7 +1349,7 @@ async def _evidence_removed(
             delivery_connection_id=target.connection_id if target else None,
             delivery_app_credential_id=target.app_credential_id if target else None,
             delivery_pipeline_id=head.pipeline_id,
-            delivery_description=EVIDENCE_REMOVED_DESCRIPTION,
+            delivery_description=_evidence_removed_text(host_text_language(), limit),
             audit_extras={**extras, "evidence_removed": True},
         )
     delivery = await _record_and_post(
@@ -1367,6 +1388,7 @@ __all__ = [
     "VerdictTooManyWrites",
     "carried_rejection_codes",
     "deliver",
+    "described_language",
     "enforced_overall",
     "loggable_repository",
     "pinned_scan_id",

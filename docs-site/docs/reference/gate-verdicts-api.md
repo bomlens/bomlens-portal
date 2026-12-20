@@ -297,7 +297,9 @@ after its branch has moved on to newer commits, so a new vulnerability
 still reaches that verdict.
 
 The new judgement uses the same SCA scan as the stored verdict and the
-upload runs the commit has now. A verdict that was judged without a scan
+upload runs the commit has now. Changing `HOST_TEXT_LANGUAGE` alone stores
+and posts nothing; a new verdict is written in the language set then, and a
+repost sends the stored text. A verdict that was judged without a scan
 is left alone once a scan of the commit exists: the next verdict from CI
 decides. When the status, its description, `overall` and the exceptions
 the verdict records are the same, nothing is stored or posted. Otherwise a
