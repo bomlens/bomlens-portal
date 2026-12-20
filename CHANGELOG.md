@@ -5,6 +5,16 @@ All notable changes to BomLens Portal are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `BOMLENS_FORMAT_COMPAT_ENABLED` (off by default) reads the SBOM shape of
+  BomLens 1.15.13+ outside the engine's own scans. An uploaded BomLens SBOM
+  leaves the scanned image out of the components and stores the Go standard
+  library as `pkg:golang/stdlib`, so its findings attach, and a VEX statement
+  naming `pkg:github/golang/go` also matches that purl.
+
 ## [0.30.1] - 2026-12-18
 
 ### Upgrade notes

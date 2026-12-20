@@ -58,6 +58,10 @@ data:
   VCS_CONNECTIONS_ENABLED: {{ .Values.env.vcsConnections | quote }}
   GATE_VERDICT_REPOST_WINDOW_DAYS: {{ .Values.env.gateVerdictRepostWindowDays | quote }}
 
+  # BomLens 1.15.13+ shape in uploaded SBOMs and imported VEX. Read by the
+  # backend and the workers. Off by default.
+  BOMLENS_FORMAT_COMPAT_ENABLED: {{ .Values.env.bomlensFormatCompat | quote }}
+
   # Stored finding priorities (stage 3). Read by the backend, the security
   # check worker and beat. Off by default: nothing writes them.
   PRIORITY_STORAGE_ENABLED: {{ .Values.env.priorityStorage | quote }}

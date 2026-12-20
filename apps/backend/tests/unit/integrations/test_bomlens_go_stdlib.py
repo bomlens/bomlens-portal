@@ -125,3 +125,34 @@ def test_trivy_view_raises_rather_than_hand_back_the_unrewritten_sbom(
 
     with pytest.raises(go_stdlib.GoStdlibRewriteError):
         go_stdlib.trivy_view(sbom, workspace=tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("purl", "alias"),
+    [
+        ("pkg:github/golang/go@go1.20.5", "pkg:golang/stdlib@1.20.5"),
+        ("pkg:github/golang/go@v1.20.5", None),
+        ("pkg:github/golang/tools@go1.20.5", None),
+        ("pkg:golang/stdlib@1.20.5", None),
+    ],
+)
+def test_only_the_standard_librarys_new_purl_has_a_stored_alias(
+    purl: str, alias: str | None
+) -> None:
+    assert go_stdlib.stored_purl_alias(purl) == alias
+
+
+@pytest.mark.parametrize(
+    ("value", "enabled"),
+    [(None, False), ("false", False), ("yess", False), ("TRUE", True), ("1", True)],
+)
+def test_the_format_setting_is_off_unless_clearly_on(
+    monkeypatch: pytest.MonkeyPatch, value: str | None, enabled: bool
+) -> None:
+    from core.config import bomlens_format_compat_enabled
+
+    if value is None:
+        monkeypatch.delenv("BOMLENS_FORMAT_COMPAT_ENABLED", raising=False)
+    else:
+        monkeypatch.setenv("BOMLENS_FORMAT_COMPAT_ENABLED", value)
+    assert bomlens_format_compat_enabled() is enabled

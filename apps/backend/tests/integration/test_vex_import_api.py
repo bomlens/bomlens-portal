@@ -845,3 +845,146 @@ async def test_import_empty_project_no_scan_all_skipped(client: AsyncClient) -> 
     assert summary["applied"] == 0
     assert summary["matched"] == 0
     assert summary["skipped"] == 1
+
+
+# ---------------------------------------------------------------------------
+# The Go standard library under BomLens 1.15.13+'s purl
+# (BOMLENS_FORMAT_COMPAT_ENABLED). The product purls are those of the BomLens
+# 1.15.16 capture in tests/fixtures/bomlens-next/image-go-binary.
+# ---------------------------------------------------------------------------
+
+_NEW_STDLIB = "pkg:github/golang/go@go1.20.5"
+_STORED_STDLIB = "pkg:golang/stdlib@1.20.5"
+
+
+async def _seed_purl_finding(
+    client: AsyncClient, *, scan_id: uuid.UUID, cve_id: str, purl: str
+) -> uuid.UUID:
+    """A finding on the component version ``purl``, shared across tests."""
+    from sqlalchemy import select
+
+    from models import Component, ComponentVersion, Vulnerability, VulnerabilityFinding
+
+    base, version = purl.rsplit("@", 1)
+    factory = await _factory(client)
+    async with factory() as session:
+        component = await session.scalar(select(Component).where(Component.purl == base))
+        if component is None:
+            component = Component(purl=base, package_type=base[4:].split("/")[0], name="stdlib")
+            session.add(component)
+            await session.flush()
+        cv = await session.scalar(
+            select(ComponentVersion).where(ComponentVersion.purl_with_version == purl)
+        )
+        if cv is None:
+            cv = ComponentVersion(
+                component_id=component.id, version=version, purl_with_version=purl
+            )
+            session.add(cv)
+            await session.flush()
+        vuln = await session.scalar(
+            select(Vulnerability).where(Vulnerability.external_id == cve_id)
+        )
+        if vuln is None:
+            vuln = Vulnerability(external_id=cve_id, source="NVD", severity="high", summary="t")
+            session.add(vuln)
+            await session.flush()
+        vf = VulnerabilityFinding(
+            scan_id=scan_id, component_version_id=cv.id, vulnerability_id=vuln.id
+        )
+        session.add(vf)
+        await session.commit()
+        await give_verdict(session, vf, status="new")
+        return vf.id
+
+
+async def _import_statement(
+    client: AsyncClient, user: User, project_id: uuid.UUID, raw: bytes
+) -> dict:
+    response = await client.post(
+        f"/v1/projects/{project_id}/vex/import",
+        headers=_bearer_for(user),
+        files=_upload(raw),
+    )
+    assert response.status_code == 200, response.text
+    body: dict = response.json()
+    return body
+
+
+def _exploitable(cve: str, purl: str) -> bytes:
+    return _openvex_bytes(
+        [{"vulnerability": {"name": cve}, "products": [{"@id": purl}], "status": "affected"}]
+    )
+
+
+def _cyclonedx_exploitable(cve: str, purl: str) -> bytes:
+    return json.dumps(
+        {
+            "bomFormat": "CycloneDX",
+            "specVersion": "1.6",
+            "vulnerabilities": [
+                {"id": cve, "analysis": {"state": "exploitable"}, "affects": [{"ref": purl}]}
+            ],
+        }
+    ).encode()
+
+
+@pytest.mark.parametrize("build", [_exploitable, _cyclonedx_exploitable])
+async def test_import_new_stdlib_purl_applies_to_the_stored_finding(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, build
+) -> None:
+    monkeypatch.setenv("BOMLENS_FORMAT_COMPAT_ENABLED", "true")
+    _, user, project, scan = await _seed_project(client)
+    cve = f"CVE-2099-{unique_suffix()}"
+    finding = await _seed_purl_finding(client, scan_id=scan.id, cve_id=cve, purl=_STORED_STDLIB)
+
+    body = await _import_statement(client, user, project.id, build(cve, _NEW_STDLIB))
+
+    assert (body["matched"], body["applied"], body["skipped"]) == (1, 1, 0), body
+    assert (await _read_finding(client, finding)).status == "exploitable"
+
+
+async def test_import_new_stdlib_purl_is_not_matched_with_the_setting_off(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("BOMLENS_FORMAT_COMPAT_ENABLED", raising=False)
+    _, user, project, scan = await _seed_project(client)
+    cve = f"CVE-2099-{unique_suffix()}"
+    await _seed_purl_finding(client, scan_id=scan.id, cve_id=cve, purl=_STORED_STDLIB)
+
+    body = await _import_statement(client, user, project.id, _exploitable(cve, _NEW_STDLIB))
+
+    assert (body["matched"], body["skipped"]) == (0, 1)
+    assert body["errors"][0]["reason"] == "unknown_component"
+
+
+async def test_import_an_exact_match_wins_over_the_stdlib_alias(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BOMLENS_FORMAT_COMPAT_ENABLED", "true")
+    _, user, project, scan = await _seed_project(client)
+    cve = f"CVE-2099-{unique_suffix()}"
+    exact = await _seed_purl_finding(client, scan_id=scan.id, cve_id=cve, purl=_NEW_STDLIB)
+    alias = await _seed_purl_finding(client, scan_id=scan.id, cve_id=cve, purl=_STORED_STDLIB)
+
+    body = await _import_statement(client, user, project.id, _exploitable(cve, _NEW_STDLIB))
+
+    assert (body["matched"], body["applied"], body["skipped"]) == (1, 1, 0), body
+    assert (await _read_finding(client, exact)).status == "exploitable"
+    assert (await _read_finding(client, alias)).status == "new"
+
+
+async def test_import_a_stdlib_purl_with_no_stored_finding_keeps_its_skip_reason(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BOMLENS_FORMAT_COMPAT_ENABLED", "true")
+    _, user, project, scan = await _seed_project(client)
+    cve = f"CVE-2099-{unique_suffix()}"
+    await _seed_purl_finding(client, scan_id=scan.id, cve_id=cve, purl=_STORED_STDLIB)
+    other = "pkg:github/golang/go@go1.21.0"
+
+    body = await _import_statement(client, user, project.id, _exploitable(cve, other))
+
+    assert (body["matched"], body["skipped"]) == (0, 1)
+    assert body["errors"][0]["product"] == other
+    assert body["errors"][0]["reason"] == "unknown_component"

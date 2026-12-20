@@ -1106,6 +1106,20 @@ def services_enabled() -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
+def bomlens_format_compat_enabled() -> bool:
+    """``BOMLENS_FORMAT_COMPAT_ENABLED``: read the SBOM shape of BomLens
+    1.15.13+ in an uploaded SBOM and in an imported VEX document.
+
+    While it is on, an uploaded BomLens SBOM stores the Go standard library as
+    ``pkg:golang/stdlib`` and leaves the scan target out of the components,
+    and a VEX statement naming ``pkg:github/golang/go`` also matches the stored
+    purl. The BomLens scan result path does this regardless. Off by default;
+    only an explicit true token turns it on. Read at call time (rule #11).
+    """
+    raw = os.getenv("BOMLENS_FORMAT_COMPAT_ENABLED", "false").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
 def priority_storage_enabled() -> bool:
     """``PRIORITY_STORAGE_ENABLED``: stored finding priorities of DevSecOps
     stage 3 (unit 3-06).

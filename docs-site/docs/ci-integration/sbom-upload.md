@@ -221,6 +221,15 @@ An uploaded SBOM carries only what the producing tool wrote into it, so BomLens 
 
 If you need detected licenses, signing, or source preservation, run a source scan against the repository instead — see [Scans](../user-guide/scans.md).
 
+## SBOMs written by BomLens 1.15.13 or later {#bomlens-format}
+
+BomLens 1.15.13 lists the scanned image, binary or firmware as a component of its own, and names the Go standard library `pkg:github/golang/go@go<version>`, which Trivy does not match. With `BOMLENS_FORMAT_COMPAT_ENABLED=true` (off by default, see [Environment variables](../reference/env-variables.md)), an uploaded CycloneDX document whose `metadata.tools` names BomLens is read as BomLens Portal reads the engine's own scans:
+
+- The scanned artifact (the `bomlens:scan-target` component) is left out of the components and the dependency graph.
+- The standard library is stored as `pkg:golang/stdlib@<version>`, and Trivy reads a copy that uses the same name, so its findings attach.
+
+The uploaded file is not changed. SPDX uploads and documents from other tools are read as before.
+
 ## Operating-system packages
 
 A vulnerability scanner matches an operating-system package — an rpm, a deb, an apk — against that distribution's advisory database, and it chooses the database from an `operating-system` component in the document rather than from the package identifiers. An SBOM can therefore list every rpm on an image, each PURL well formed, and still report zero vulnerabilities because it never names the distribution.

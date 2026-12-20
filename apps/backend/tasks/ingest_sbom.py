@@ -55,8 +55,13 @@ from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
-from core.config import scan_soft_time_limit_seconds, workspace_root
+from core.config import (
+    bomlens_format_compat_enabled,
+    scan_soft_time_limit_seconds,
+    workspace_root,
+)
 from core.db import sync_session_scope
+from integrations.bomlens import go_stdlib, scan_target
 from integrations.trivy import (
     TrivyError,
     TrivyFailed,
@@ -65,7 +70,7 @@ from integrations.trivy import (
     run_trivy_sbom,
 )
 from models import Project, SbomConformance, Scan
-from services import sbom_conformance, scan_inputs
+from services import sbom_component_walk, sbom_conformance, scan_inputs
 from services.sbom_convert import UnsupportedSbomFormat, to_cyclonedx
 from services.vulnerability_matching import persist_trivy_findings
 from tasks._progress import (
@@ -321,6 +326,7 @@ def _run_pipeline(
     # tree, so the Node lockfile predicate could not run anyway. Pinned by
     # tests/unit/tasks/test_ingest_sbom_no_scope_filter.py.
     _set_stage(scan_uuid, "components")
+    stdlib_renamed = _apply_bomlens_format_compat(sbom_dict)
     with sync_session_scope() as session:
         persist_sbom_components(
             session,
@@ -358,6 +364,13 @@ def _run_pipeline(
         scan_uuid=scan_uuid,
         line_callback=make_line_callback(scan_uuid, stage="trivy"),
     )
+    # Trivy does not match the new stdlib purl, so it reads a copy naming the
+    # one the components were stored under. A copy that cannot be written fails
+    # the scan rather than reading as "no stdlib findings".
+    if stdlib_renamed:
+        trivy_input = go_stdlib.trivy_view(
+            trivy_input, workspace=workspace, require_marker=False
+        )
     trivy_result = run_trivy_sbom(
         sbom_path=trivy_input,
         output_dir=workspace / "trivy",
@@ -393,6 +406,36 @@ def _run_pipeline(
     # publishes the final frame — so a separate set_stage("finalize") would be a
     # redundant frame. We rely on it directly (matching the documented contract).
     mark_succeeded(scan_uuid)
+
+
+def _apply_bomlens_format_compat(sbom: dict[str, Any]) -> int:
+    """Shape an uploaded BomLens 1.15.13+ SBOM as the engine's own result is
+    shaped, and return how many standard library components were renamed.
+
+    ``sbom`` is this task's parsed copy and is changed in place; the uploaded
+    file is not. Only with ``BOMLENS_FORMAT_COMPAT_ENABLED`` and only for a
+    document whose ``metadata.tools`` names BomLens, the test the rematch beat
+    applies to the same files: another tool's component named ``stdlib`` is
+    its own.
+    """
+    if not bomlens_format_compat_enabled() or not go_stdlib.written_by_bomlens(sbom):
+        return 0
+    components = sbom.get("components")
+    if not isinstance(components, list):
+        return 0
+    components, dependencies, targets = scan_target.without_scan_targets(sbom, components)
+    if targets:
+        sbom["components"] = components
+        sbom["dependencies"] = dependencies
+    renamed = 0
+    # The walk persistence uses, so nothing deeper is visited here.
+    for component in sbom_component_walk.iter_components(components):
+        if go_stdlib.is_stdlib_component(component):
+            component["purl"] = go_stdlib.portal_purl(component["purl"])
+            renamed += 1
+    if targets or renamed:
+        log.info("ingest_sbom_bomlens_format", scan_targets=targets, stdlib=renamed)
+    return renamed
 
 
 def _ai_subjects(raw: bytes) -> dict[str, Any] | None:

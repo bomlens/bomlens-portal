@@ -45,6 +45,12 @@ def portal_purl(purl: str) -> str:
     return _OLD_PREFIX + purl[len(_NEW_PREFIX) :]
 
 
+def stored_purl_alias(purl: str) -> str | None:
+    """The purl BomLens Portal stores for ``purl`` when it names the standard
+    library in BomLens' new form, else ``None``."""
+    return portal_purl(purl) if purl.startswith(_NEW_PREFIX) else None
+
+
 def _walk(components: Any) -> Iterator[dict[str, Any]]:
     if not isinstance(components, list):
         return
@@ -104,7 +110,7 @@ def _portal_vulnerability(vuln: Any, refs: set[str], purls: set[str]) -> Any:
     }
 
 
-def _written_by_bomlens(document: dict[str, Any]) -> bool:
+def written_by_bomlens(document: dict[str, Any]) -> bool:
     metadata = document.get("metadata")
     tools = metadata.get("tools") if isinstance(metadata, dict) else None
     if isinstance(tools, dict):
@@ -114,7 +120,7 @@ def _written_by_bomlens(document: dict[str, Any]) -> bool:
     )
 
 
-def trivy_view(sbom_path: Path, *, workspace: Path) -> Path:
+def trivy_view(sbom_path: Path, *, workspace: Path, require_marker: bool = True) -> Path:
     """The SBOM Trivy should read: ``sbom_path``, or a rewritten copy.
 
     For the rematch beat, which runs Trivy on the preserved SBOM exactly as the
@@ -122,6 +128,10 @@ def trivy_view(sbom_path: Path, *, workspace: Path) -> Path:
     such a document as it is would let the reconcile delete the standard
     library's findings. Raises :class:`GoStdlibRewriteError` when the document
     may need the rewrite and it cannot be made; the caller must then not match.
+
+    ``require_marker`` skips the parse of a file whose bytes never spell the new
+    purl. A caller that has parsed the document and found the standard library
+    passes ``False``: an uploaded file may write ``/`` as ``\\/``.
     """
     try:
         try:
@@ -129,10 +139,10 @@ def trivy_view(sbom_path: Path, *, workspace: Path) -> Path:
         except FileNotFoundError:
             # Nothing to match: ``run_trivy_sbom`` reports the missing file.
             return sbom_path
-        if _NEW_PREFIX.encode() not in data:
+        if require_marker and _NEW_PREFIX.encode() not in data:
             return sbom_path
         document = json.loads(data)
-        if not _written_by_bomlens(document):
+        if not written_by_bomlens(document):
             return sbom_path
         stdlib = [c for c in _walk(document.get("components")) if is_stdlib_component(c)]
         if not stdlib:
@@ -153,5 +163,7 @@ __all__ = [
     "is_stdlib_component",
     "portal_purl",
     "portal_trivy_report",
+    "stored_purl_alias",
     "trivy_view",
+    "written_by_bomlens",
 ]
