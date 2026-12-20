@@ -627,10 +627,13 @@ async def test_a_malformed_body_is_422_after_access(
 
 
 async def test_an_oversized_body_is_422(world: World, client: AsyncClient, host: Host) -> None:
-    response = await client.post(
-        url(world), headers=member(world), content=b"{" + b" " * 20000 + b"}"
-    )
+    """A valid body padded past the cap is refused for its size alone."""
+    valid = f'{{"commit_sha": "{SHA}", "pipeline_id": 7}}'.encode()
+    padded = valid[:-1] + b" " * 17000 + b"}"
+    response = await client.post(url(world), headers=member(world), content=padded)
     assert response.status_code == 422
+    assert "16384 bytes" in response.json()["detail"]
+    assert (await client.post(url(world), headers=member(world), content=valid)).status_code == 201
 
 
 async def test_the_scan_checks_in_order(
@@ -649,6 +652,31 @@ async def test_the_scan_checks_in_order(
     ok = await post(client, world, scan_id=str(newest))
     assert ok.status_code == 201, ok.text
     assert ok.json()["evidence_scan_id"] == str(newest)
+
+
+async def test_another_projects_scan_of_the_commit_is_404(
+    world: World, client: AsyncClient, host: Host, sync_session: Session
+) -> None:
+    other = World(sync_session)
+    foreign = scan_of(other, SHA)
+    response = await post(client, world, scan_id=str(foreign))
+    assert (response.status_code, response.json()["type"]) == (404, PROBLEM + "scan-not-found")
+
+
+async def test_a_stale_scan_is_422_before_the_project_state(
+    world: World, client: AsyncClient, host: Host
+) -> None:
+    """The scan checks come before the 409s, an archived project included."""
+    older = scan_of(world, SHA, created_at=datetime.now(tz=UTC) - timedelta(days=1))
+    scan_of(world, SHA)
+    world.s.execute(
+        sa.update(Project)
+        .where(Project.id == world.project.id)
+        .values(archived_at=datetime.now(tz=UTC))
+    )
+    world.s.commit()
+    response = await post(client, world, scan_id=str(older))
+    assert (response.status_code, response.json()["type"]) == (422, PROBLEM + "scan-not-selectable")
 
 
 async def test_a_repository_that_is_not_the_connection_is_refused(
@@ -833,9 +861,7 @@ async def test_a_writer_that_read_first_cannot_post_last(
     scan_of(world, SHA)
     a = asyncio.create_task(write())
     for _ in range(200):
-        if a.done() or await _waiting_on_head_lock(
-            db_factory, f"{world.project.id}:{SHA}:{name}"
-        ):
+        if a.done() or await _waiting_on_head_lock(db_factory, f"{world.project.id}:{SHA}:{name}"):
             break
         await asyncio.sleep(0.05)
     waited = not a.done()
