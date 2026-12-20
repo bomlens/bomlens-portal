@@ -2862,8 +2862,9 @@ def dependency_scope_excluded_enabled() -> bool:
     Off by default. While it is off a component whose SBOM says ``excluded``
     is shown with no usage value and judged like any other. While it is on the
     component API, table export and screens show ``excluded``, and the build
-    gate leaves out the vulnerability and license-policy results of a
-    component whose every path in the scan is excluded. They stay listed.
+    gate leaves out the vulnerability and license-policy results of a Go module
+    whose every path in a BomLens engine scan is excluded (see
+    ``services.dependency_scope``). They stay listed.
     Only ``true`` / ``1`` / ``yes`` / ``on`` turn it on. Read at call time
     (rule #11).
     """

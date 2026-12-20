@@ -387,7 +387,7 @@
         "required": "Required",
         "optional": "Optional",
         "excluded": "Excluded",
-        "excluded_title": "Marked excluded in the SBOM. The build gate does not judge its vulnerabilities or license.",
+        "excluded_title": "Marked excluded in the SBOM. The build gate leaves out only Go modules that a BomLens engine scan marked.",
         "unknown": "—",
         "aria_unknown": "Usage not specified by this scan"
       }

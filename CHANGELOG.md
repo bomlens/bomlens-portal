@@ -17,9 +17,12 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - **`DEPENDENCY_SCOPE_EXCLUDED_ENABLED`** (Helm
   `env.dependencyScopeExcluded`, off by default). On, components an SBOM marks
   `scope: excluded` show as `Excluded` in the component list, filter, drawer
-  and export, and the build gate no longer fails on their vulnerabilities or
-  forbidden licenses. They stay listed; counts, risk score and NOTICE do not
-  change, and known-malicious and end-of-life components still count.
+  and export. The build gate stops counting the vulnerabilities and forbidden
+  licenses only of Go modules that a BomLens engine scan marks so; uploaded
+  SBOMs and built-in cdxgen scans are judged as before. The gate result and PR
+  comment say how many components were left out. Counts, risk score, NOTICE
+  and the malicious and end-of-life conditions do not change. Scans stored
+  before this version are not affected until they are scanned again.
 
 ## [0.30.1] - 2026-12-18
 

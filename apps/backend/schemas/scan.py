@@ -46,6 +46,7 @@ from schemas.group import GroupBreadcrumbEntry
 # depends on structlog and nothing else in the tree, so no cycle can form. The
 # alternative — a second SPDX syntax check living in the schema layer — would
 # be a copy of a hardened parser, which is worse than an unusual import.
+from services.dependency_scope import SCOPE_RULE_KEY
 from services.license_expression import validate_expression_syntax
 
 # ---------------------------------------------------------------------------
@@ -1193,6 +1194,12 @@ class ScanPublic(BaseModel):
             pub.project_name = project.name
             pub.project_slug = project.slug
         return pub
+
+    @field_validator("metadata")
+    @classmethod
+    def _hide_internal_keys(cls, value: dict[str, Any]) -> dict[str, Any]:
+        """Drop the persist step's own mark; it says nothing to a client."""
+        return {k: v for k, v in value.items() if k != SCOPE_RULE_KEY}
 
     @model_validator(mode="after")
     def _derive_release(self) -> ScanPublic:

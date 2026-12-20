@@ -56,14 +56,19 @@ Filters compose. The URL updates (`?direct=…`, `?dependency_scope=…`, …) s
 
 A CycloneDX SBOM can mark a component `scope: excluded`. BomLens 1.15.14 and later does this for Go modules that only another platform's build compiles in. By default the portal does not read the value: the component shows no **Usage** and is judged like any other.
 
-With `DEPENDENCY_SCOPE_EXCLUDED_ENABLED=true` on the server:
+With `DEPENDENCY_SCOPE_EXCLUDED_ENABLED=true` on the server, **Usage** shows **Excluded** for every such component, the filter gains an **Excluded** choice, and the table export and component drawer carry the same value. A component is shown as excluded only when every dependency path to it in the scan is marked `excluded`.
 
-- **Usage** shows **Excluded**, the filter gains an **Excluded** choice, and the table export and component drawer carry the same value.
-- The [build gate](./triage.md#gate-reach) does not count the component's critical CVEs, EPSS or KEV matches, or its forbidden license. This also applies to the per-gate SCA check and the dashboard list of blocked builds.
-- The component and its findings stay listed. Component counts, the risk score, the NOTICE file, SARIF output and PR comment totals do not change.
-- Known-malicious packages and end-of-life components still count.
+The [build gate](./triage.md#gate-reach) leaves a component out only when all of these also hold:
 
-A component is excluded only when every dependency path to it in the scan is marked `excluded`. The value comes from the SBOM's own `scope` field, so whoever produces or uploads an SBOM decides it. The setting applies to scans already stored as soon as you turn it on.
+- The scan was run by the BomLens engine. An uploaded SBOM and a scan run by the built-in cdxgen pipeline are judged as before, whatever their `scope` says.
+- The component is a Go module (`pkg:golang/`).
+- The scan was stored by a portal version that has this setting. Earlier scans may have merged a required and an excluded entry into one, so scan the project again. Scans stored since then are covered as soon as you turn the setting on, including those stored while it was off.
+
+For such a component the gate does not count critical CVEs, EPSS or KEV matches, or a forbidden license. The same applies to the per-gate SCA check, including a lower `block_severity` and its excepted counts, and to the dashboard list of blocked builds. When something was left out, the gate result says how many components in `excluded_component_count` and in its reason, which the PR comment shows, even when the gate passes.
+
+The components and their findings stay listed. Component counts, the risk score, the NOTICE file, SARIF output and PR comment totals do not change. Known-malicious packages and end-of-life components still count.
+
+The component drawer and the full component page read the most recent successful scan that contains the component version. When the list is pinned to an older scan, the **Usage** they show can differ from the list's; the list is the one that matches the gate's scan.
 
 ### Runtime-scope filtering {#runtime-scope-filtering}
 

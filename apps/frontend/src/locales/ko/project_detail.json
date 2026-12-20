@@ -387,7 +387,7 @@
         "required": "필수",
         "optional": "선택",
         "excluded": "제외",
-        "excluded_title": "SBOM에 제외(excluded)로 표시된 컴포넌트입니다. 빌드 게이트는 이 컴포넌트의 취약점과 라이선스를 판정에 넣지 않습니다.",
+        "excluded_title": "SBOM에 제외(excluded)로 표시된 컴포넌트입니다. 빌드 게이트는 BomLens 엔진 스캔이 표시한 Go 모듈만 판정에서 뺍니다.",
         "unknown": "—",
         "aria_unknown": "이 스캔에 용도가 지정되지 않았습니다"
       }

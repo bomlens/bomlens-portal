@@ -81,7 +81,6 @@ from core.config import (
     cdxgen_fetch_license,
     cdxgen_scanner_version,
     cdxgen_spec_version,
-    dependency_scope_excluded_enabled,
     eol_enabled,
     license_fetch_consecutive_failure_limit,
     license_fetch_enabled,
@@ -150,7 +149,11 @@ from services.component_approval_service import (
     apply_intake_decisions,
     auto_create_pending_approvals,
 )
-from services.dependency_scope import EXCLUDED_SCOPE
+from services.dependency_scope import (
+    EXCLUDED_SCOPE,
+    SCOPE_RULE_KEY,
+    SCOPE_RULE_VERSION,
+)
 from services.eol import eol_catalog
 from services.license_expression import evaluate_expression
 from services.license_normalize import normalize_license_name
@@ -3938,6 +3941,7 @@ def persist_sbom_components(
     scan_uuid: uuid.UUID,
     sbom: dict[str, Any],
     source_dir: Path | None = None,
+    engine_result: bool = False,
 ) -> None:
     """Upsert components / component versions / scan components / license
     findings from a cdxgen CycloneDX SBOM. See ``_persist_sbom_components_impl``
@@ -3968,7 +3972,28 @@ def persist_sbom_components(
             )
     finally:
         _prefetch_local.value = None
+    _record_scope_rule(session, scan_uuid, engine_result=engine_result)
     _record_license_enrichment(session, scan_uuid, budget)
+
+
+def _record_scope_rule(session: Session, scan_uuid: uuid.UUID, *, engine_result: bool) -> None:
+    """Mark a scan whose rows the BomLens engine result path wrote.
+
+    ``services.dependency_scope`` leaves a component out of the gate only in a
+    marked scan. Any other persist removes the mark, so a value a client put in
+    ``metadata`` does not survive. Commits with the rows it describes.
+    """
+    # Some unit tests persist through a fake session that has no ``get``.
+    get = getattr(session, "get", None)
+    scan = get(Scan, scan_uuid) if get is not None else None
+    if scan is None:
+        return
+    metadata = dict(scan.scan_metadata or {})
+    if engine_result:
+        metadata[SCOPE_RULE_KEY] = SCOPE_RULE_VERSION
+    elif metadata.pop(SCOPE_RULE_KEY, None) is None:
+        return
+    scan.scan_metadata = metadata
 
 
 def _record_license_enrichment(
@@ -4207,12 +4232,12 @@ def _persist_sbom_components_impl(
         existing_row = seen_component_rows.get(dedup_key)
         if existing_row is not None:
             deduplicated_count += 1
-            # With the excluded setting on, a collapsed duplicate that is not
-            # excluded must not stay hidden behind an excluded first entry.
+            # A collapsed duplicate that is not excluded must not stay hidden
+            # behind an excluded first entry. Applied whatever the setting, so
+            # that turning it on later judges the rows correctly.
             if (
                 existing_row.dependency_scope == EXCLUDED_SCOPE
                 and raw.get("scope") != EXCLUDED_SCOPE
-                and dependency_scope_excluded_enabled()
             ):
                 existing_row.dependency_scope = None
             if isinstance(bom_ref, str) and bom_ref:
@@ -4254,6 +4279,10 @@ def _persist_sbom_components_impl(
         elif npm_lock is not None and package_type == "npm":
             scope_value = npm_lock.scope_for_purl(purl)
         else:
+            scope_value = None
+        # Only the exact word excludes: not a value that becomes it once
+        # control characters are stripped.
+        if scope_value == EXCLUDED_SCOPE and raw.get("scope") != EXCLUDED_SCOPE:
             scope_value = None
         scan_component = ScanComponent(
             scan_id=scan_uuid,

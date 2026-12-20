@@ -150,7 +150,18 @@ class GateResultResponse(BaseModel):
     reason: str | None = Field(
         default=None,
         description="Human-readable explanation when ``gate == 'fail'``. ``null`` "
-        "for passing builds.",
+        "for passing builds, except when scope-excluded components were left "
+        "out (see ``excluded_component_count``).",
+    )
+    excluded_component_count: int | None = Field(
+        default=None,
+        ge=0,
+        # Left out of the body while the setting is off, so it is unchanged.
+        exclude_if=lambda value: value is None,
+        description="Components with a finding or forbidden license this verdict "
+        "left out because the BomLens engine marked them ``scope: excluded``. "
+        "Present only while ``DEPENDENCY_SCOPE_EXCLUDED_ENABLED`` is on; when "
+        "above 0 ``reason`` says so, also on a pass.",
     )
     critical_cve_count: int = Field(
         ge=0,

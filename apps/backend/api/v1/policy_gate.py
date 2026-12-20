@@ -240,6 +240,7 @@ def _build_response_body(result: GateResult) -> GateResultResponse:
     return GateResultResponse(
         gate=result.gate,
         reason=result.reason,
+        excluded_component_count=result.excluded_component_count,
         critical_cve_count=result.critical_cve_count,
         forbidden_license_count=result.forbidden_license_count,
         epss_gate_count=result.epss_gate_count,

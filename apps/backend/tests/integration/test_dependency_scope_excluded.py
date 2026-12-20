@@ -18,8 +18,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from structlog.testing import capture_logs
 
 from core.security import CurrentUser
 from models import (
@@ -30,10 +31,12 @@ from models import (
     Organization,
     Scan,
     ScanComponent,
+    SecurityCheckPolicy,
     Team,
     Vulnerability,
     VulnerabilityFinding,
 )
+from services.dependency_scope import SCOPE_RULE_KEY
 from tests._db_required import migrate_to_head
 from tests._helpers import (
     make_membership,
@@ -133,12 +136,17 @@ async def scanned(session: AsyncSession, tmp_path: Path) -> Scanned:
 
 
 async def _critical_on(
-    session: AsyncSession, scanned: Scanned, cv_id: uuid.UUID, *, epss: float | None = None
+    session: AsyncSession,
+    scanned: Scanned,
+    cv_id: uuid.UUID,
+    *,
+    epss: float | None = None,
+    severity: str = "critical",
 ) -> None:
     vuln = Vulnerability(
         external_id=f"CVE-2026-{unique_suffix()}",
         source="NVD",
-        severity="critical",
+        severity=severity,
         summary="excluded scope fixture",
         epss_score=epss,
     )
@@ -235,6 +243,16 @@ async def test_a_path_that_is_not_excluded_wins(
     from services.project_detail_service import get_component_detail, list_components_for_project
 
     monkeypatch.setenv(SETTING, "true")
+    # The drawer reads the shallowest path: make that the excluded one.
+    await session.execute(
+        update(ScanComponent)
+        .where(
+            ScanComponent.scan_id == scanned.scan_id,
+            ScanComponent.component_version_id == scanned.excluded_cv,
+        )
+        .values(depth=1)
+    )
+    await session.commit()
     await _second_path(session, scanned, other)
     await _critical_on(session, scanned, scanned.excluded_cv)
     await _forbidden_license_on(session, scanned)
@@ -313,11 +331,15 @@ async def test_a_forbidden_license(enabled: bool, scanned: Scanned, session: Asy
     assert ("forbidden_license" in sca.blocked_by) is not enabled
 
 
+@pytest.mark.parametrize("other_path", [None, "required"], ids=["only-path", "two-paths"])
 async def test_a_license_the_team_policy_forbids(
-    enabled: bool, scanned: Scanned, session: AsyncSession
+    enabled: bool, scanned: Scanned, session: AsyncSession, other_path: str | None
 ) -> None:
     # Allowed in the catalogue, forbidden only by the team's policy: the
     # dynamic count is the one that has to leave it out.
+    if other_path:
+        await _second_path(session, scanned, other_path)
+    left_out = enabled and not other_path
     spdx_id = await _forbidden_license_on(session, scanned, category="allowed")
     session.add(
         LicensePolicy(
@@ -330,48 +352,232 @@ async def test_a_license_the_team_policy_forbids(
 
     gate, queue, _ = await _verdicts(session, scanned)
 
-    assert gate.forbidden_license_count == (0 if enabled else 1)
-    assert [q.forbidden_license_count for q in queue] == ([] if enabled else [1])
+    assert gate.forbidden_license_count == (0 if left_out else 1)
+    assert [q.forbidden_license_count for q in queue] == ([] if left_out else [1])
 
 
 # --- collapsed duplicates and the feature list --------------------------------
 
 
-def test_a_collapsed_duplicate_that_is_not_excluded(enabled: bool) -> None:
+async def _persist_entries(
+    session: AsyncSession,
+    scanned: Scanned,
+    *scopes: str,
+    engine: bool = True,
+    ecosystem: str = "golang",
+) -> tuple[uuid.UUID, str | None]:
+    """Persist one new component listed once per scope, as identical entries."""
     from core.db import sync_session_scope
     from tasks.scan_source import persist_sbom_components
 
-    async def _scan() -> uuid.UUID:
-        from core.config import database_url
+    purl = f"pkg:{ecosystem}/example.com/dup-{unique_suffix()}@1.0.0"
+    entries = [{"purl": purl, "name": "dup", "version": "1.0.0", "scope": s} for s in scopes]
 
-        engine = create_async_engine(database_url(), future=True)
-        factory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
-        async with factory() as s:
-            org = await make_organization(s)
-            team = await make_team(s, organization=org)
-            project = await make_project(s, team=team)
-            scan = await make_scan(s, project=project, status="running")
-        await engine.dispose()
-        return scan.id
+    def _persist() -> None:
+        with sync_session_scope() as s:
+            persist_sbom_components(
+                s,
+                scan_uuid=scanned.scan_id,
+                sbom={"components": entries},
+                engine_result=engine,
+            )
+            s.commit()
 
-    scan_id = asyncio.run(_scan())
-    purl = f"pkg:golang/example.com/dup-{unique_suffix()}@v1.0.0"
-    entry = {"type": "library", "purl": purl, "name": "dup", "version": "v1.0.0"}
-    with sync_session_scope() as s:
-        scan = s.get(Scan, scan_id)
-        assert scan is not None
-        persist_sbom_components(
-            s,
-            scan_uuid=scan_id,
-            sbom={"components": [{**entry, "scope": "excluded"}, {**entry, "scope": "required"}]},
+    await asyncio.to_thread(_persist)
+    row = (
+        await session.execute(
+            select(ScanComponent.component_version_id, ScanComponent.dependency_scope)
+            .join(ComponentVersion, ComponentVersion.id == ScanComponent.component_version_id)
+            .where(
+                ScanComponent.scan_id == scanned.scan_id,
+                ComponentVersion.purl_with_version == purl,
+            )
         )
-        s.commit()
-    with sync_session_scope() as s:
-        stored = s.execute(
-            select(ScanComponent.dependency_scope).where(ScanComponent.scan_id == scan_id)
-        ).scalars()
-        expected: list[str | None] = [None] if enabled else ["excluded"]
-        assert list(stored) == expected
+    ).one()
+    await session.commit()
+    return row.component_version_id, row.dependency_scope
+
+
+@pytest.mark.parametrize(
+    "scopes",
+    [("excluded", "required"), ("required", "excluded"), ("excl\nuded",)],
+    ids=["excluded-first", "required-first", "not-the-exact-word"],
+)
+async def test_rows_stored_with_the_setting_off_are_judged_once_it_is_on(
+    scanned: Scanned,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    scopes: tuple[str, ...],
+) -> None:
+    from services.project_detail_service import get_component_detail, list_components_for_project
+
+    monkeypatch.setenv(SETTING, "false")
+    cv_id, stored = await _persist_entries(session, scanned, *scopes)
+    assert stored != "excluded"
+    await _critical_on(session, scanned, cv_id)
+    expected = "required" if scopes[0] == "required" else None
+
+    for on in ("false", "true"):
+        monkeypatch.setenv(SETTING, on)
+        items, _ = await list_components_for_project(
+            session, project_id=scanned.project_id, actor=scanned.actor
+        )
+        detail = await get_component_detail(
+            session, component_version_id=cv_id, actor=scanned.actor
+        )
+        shown = {i["id"]: i["dependency_scope"] for i in items}[cv_id]
+        assert (shown, detail["dependency_scope"]) == (expected, expected)
+        gate, queue, sca = await _verdicts(session, scanned)
+        assert gate.critical_cve_count == 1 and queue and sca.blocking_count == 1
+
+
+async def test_a_scan_stored_before_the_rule_is_never_exempted(
+    scanned: Scanned, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from services.project_detail_service import list_components_for_project
+
+    monkeypatch.setenv(SETTING, "true")
+    scan = await session.get(Scan, scanned.scan_id)
+    assert scan is not None and scan.scan_metadata[SCOPE_RULE_KEY] == 1
+    scan.scan_metadata = {k: v for k, v in scan.scan_metadata.items() if k != SCOPE_RULE_KEY}
+    await session.commit()
+    await _critical_on(session, scanned, scanned.excluded_cv)
+    await _forbidden_license_on(session, scanned, category="forbidden")
+
+    gate, queue, sca = await _verdicts(session, scanned)
+    assert (gate.critical_cve_count, gate.forbidden_license_count) == (1, 1)
+    assert queue and sca.blocking_count == 1
+    assert gate.excluded_component_count == 0
+    # Still shown as the SBOM says; only the gate keeps judging it.
+    items, _ = await list_components_for_project(
+        session, project_id=scanned.project_id, actor=scanned.actor
+    )
+    assert {i["id"]: i["dependency_scope"] for i in items}[scanned.excluded_cv] == "excluded"
+
+
+@pytest.mark.parametrize(
+    ("ecosystem", "engine"),
+    [("golang", False), ("maven", False), ("maven", True)],
+    ids=["uploaded-or-in-process-go", "in-process-maven", "engine-maven"],
+)
+async def test_only_engine_go_modules_are_left_out(
+    scanned: Scanned,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    ecosystem: str,
+    engine: bool,
+) -> None:
+    from services.project_detail_service import list_components_for_project
+
+    monkeypatch.setenv(SETTING, "true")
+    if not engine:
+        # A client can write metadata; a persist that is not the engine's
+        # removes the mark.
+        scan = await session.get(Scan, scanned.scan_id)
+        assert scan is not None
+        scan.scan_metadata = {**scan.scan_metadata, SCOPE_RULE_KEY: 1}
+        await session.commit()
+    cv_id, stored = await _persist_entries(
+        session, scanned, "excluded", engine=engine, ecosystem=ecosystem
+    )
+    assert stored == "excluded"
+    await _critical_on(session, scanned, cv_id)
+
+    gate, queue, sca = await _verdicts(session, scanned)
+
+    assert gate.critical_cve_count == 1 and queue and sca.blocking_count == 1
+    assert gate.excluded_component_count == 0
+    items, _ = await list_components_for_project(
+        session, project_id=scanned.project_id, actor=scanned.actor
+    )
+    assert {i["id"]: i["dependency_scope"] for i in items}[cv_id] == "excluded"
+
+
+async def test_what_was_left_out_is_said(
+    enabled: bool, scanned: Scanned, session: AsyncSession
+) -> None:
+    from api.v1.policy_gate import _build_response_body
+    from services.sca_comment import CommentSummary, build_pr_comment_markdown
+
+    await _critical_on(session, scanned, scanned.excluded_cv)
+    await _forbidden_license_on(session, scanned)
+
+    with capture_logs() as logs:
+        gate, _, _ = await _verdicts(session, scanned)
+
+    events = [e for e in logs if e["event"] == "policy_gate.scope_excluded"]
+    body = _build_response_body(gate).model_dump(mode="json")
+    comment = build_pr_comment_markdown(
+        gate_result=gate,
+        summary=CommentSummary(
+            components_count=2, severity_distribution={}, license_distribution={}
+        ),
+    )
+    note = "1 scope-excluded component left out of this verdict"
+    if enabled:
+        # One component, though two things on it were left out.
+        assert (gate.gate, gate.reason, gate.excluded_component_count) == ("pass", note, 1)
+        assert body["excluded_component_count"] == 1
+        assert note in comment
+        assert events and all(
+            e
+            == {
+                "event": e["event"],
+                "log_level": "info",
+                "scan_id": str(scanned.scan_id),
+                "count": 1,
+            }
+            for e in events
+        )
+    else:
+        assert gate.excluded_component_count is None
+        assert "excluded_component_count" not in body
+        assert "scope-excluded" not in comment
+        assert not events
+
+
+async def test_an_engine_row_stored_with_the_setting_off_is_left_out_once_on(
+    scanned: Scanned, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(SETTING, "false")
+    cv_id, _ = await _persist_entries(session, scanned, "excluded")
+    await _critical_on(session, scanned, cv_id)
+    monkeypatch.setenv(SETTING, "true")
+
+    gate, queue, sca = await _verdicts(session, scanned)
+
+    assert gate.critical_cve_count == 0 and not queue and sca.blocking_count == 0
+
+
+async def test_block_severity_high_and_an_excluded_component(
+    enabled: bool, scanned: Scanned, session: AsyncSession
+) -> None:
+    session.add(
+        SecurityCheckPolicy(organization_id=scanned.org.id, check_type="sca", block_severity="high")
+    )
+    await session.commit()
+    await _critical_on(session, scanned, scanned.excluded_cv, severity="high")
+
+    _, _, sca = await _verdicts(session, scanned)
+
+    assert sca.verdict == ("pass" if enabled else "fail")
+    assert (sca.counts.high, sca.blocking_count) == ((0, 0) if enabled else (1, 1))
+
+
+async def test_the_scan_response_does_not_carry_the_mark(
+    scanned: Scanned, session: AsyncSession
+) -> None:
+    from schemas.scan import ScanPublic
+
+    scan = await session.get(Scan, scanned.scan_id)
+    assert scan is not None and SCOPE_RULE_KEY in scan.scan_metadata
+    await session.refresh(scan)
+
+    assert SCOPE_RULE_KEY not in ScanPublic.model_validate(scan).metadata
+    assert SCOPE_RULE_KEY in scan.scan_metadata
+
+
+# --- the feature list ----------------------------------------------------------
 
 
 def test_the_feature_is_listed_only_while_on(enabled: bool) -> None:

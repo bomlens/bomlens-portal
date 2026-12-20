@@ -222,13 +222,11 @@ export function ComponentsToolbar({
       })),
   ];
 
-  // "Excluded" only where the server has it on, or where a shared link already
-  // selected it, so the choice can still be seen and removed.
+  // "Excluded" only where the server has it on.
   const features = useDeploymentFeatures();
-  const usageOptions =
-    features.dependency_scope_excluded || dependencyScope.includes("excluded")
-      ? [...USAGE_OPTIONS, "excluded" as const]
-      : USAGE_OPTIONS;
+  const usageOptions = features.dependency_scope_excluded
+    ? [...USAGE_OPTIONS, "excluded" as const]
+    : USAGE_OPTIONS;
 
   return (
     <div

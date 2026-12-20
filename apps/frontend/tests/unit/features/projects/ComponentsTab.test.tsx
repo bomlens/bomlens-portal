@@ -501,7 +501,7 @@ describe("ComponentsTab", () => {
   it.each([
     [false, "/projects/proj-1", false],
     [true, "/projects/proj-1", true],
-    [false, "/projects/proj-1?dependency_scope=excluded", true],
+    [false, "/projects/proj-1?dependency_scope=excluded", false],
   ])(
     "offers the Excluded usage filter (server on: %s, url: %s)",
     async (on, url, offered) => {
@@ -518,6 +518,42 @@ describe("ComponentsTab", () => {
       delete features.dependency_scope_excluded;
     },
   );
+
+  it("selecting Excluded asks the server for dependency_scope=['excluded']", async () => {
+    features.dependency_scope_excluded = true;
+    mockedList.mockResolvedValue(listResponse([comp("Alpha")]));
+    renderTab();
+    await screen.findAllByTestId("component-row");
+    mockedList.mockClear();
+
+    await userEvent.click(screen.getByTestId("components-usage-filter"));
+    const excluded = await waitFor(() => {
+      const option = screen
+        .getAllByTestId("components-usage-filter-option")
+        .find((el) => el.getAttribute("data-value") === "excluded");
+      if (!option) throw new Error("excluded option not mounted");
+      return option;
+    });
+    await userEvent.click(excluded);
+
+    await waitFor(() => {
+      expect(mockedList).toHaveBeenCalledWith(
+        "proj-1",
+        expect.objectContaining({ dependency_scope: ["excluded"] }),
+      );
+    });
+    delete features.dependency_scope_excluded;
+  });
+
+  it("shows everything for a shared excluded filter the server does not list", async () => {
+    mockedList.mockResolvedValue(listResponse([comp("Alpha")]));
+    renderTab(["/projects/proj-1?dependency_scope=excluded"]);
+    await screen.findAllByTestId("component-row");
+    expect(mockedList.mock.calls.length).toBeGreaterThan(0);
+    for (const [, params] of mockedList.mock.calls) {
+      expect(params?.dependency_scope ?? []).toEqual([]);
+    }
+  });
 
   it("puts the Table/Graph switch in the toolbar row, after Columns and Export", async () => {
     mockedList.mockResolvedValueOnce(listResponse([comp("Alpha")]));

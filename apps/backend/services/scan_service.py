@@ -46,6 +46,7 @@ from models import (
     VulnerabilityFinding,
 )
 from schemas.scan import ScanCreate
+from services.dependency_scope import SCOPE_RULE_KEY
 from services.source_archive_service import (
     SourceArchiveError,
     resolve_existing_archive,
@@ -975,6 +976,8 @@ async def trigger_scan(
     # audit listener (core.audit) cannot accidentally persist a secret into
     # the audit log diff JSONB. The mask returns a fresh deep copy.
     safe_metadata = mask_pii(dict(payload.metadata))
+    # The persist step owns this key (services.dependency_scope).
+    safe_metadata.pop(SCOPE_RULE_KEY, None)
 
     scan = Scan(
         project_id=project_id_value,

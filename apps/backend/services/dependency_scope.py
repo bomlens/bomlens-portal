@@ -3,6 +3,20 @@
 """
 CycloneDX ``scope: excluded`` (``DEPENDENCY_SCOPE_EXCLUDED_ENABLED``).
 
+Showing and judging are separate. With the setting on, every component whose
+rows all say ``excluded`` is *shown* as excluded. It is *left out of the gate*
+only when, besides:
+
+* the scan's rows were written by the BomLens engine result path, which stamps
+  :data:`SCOPE_RULE_KEY`. An uploaded SBOM or an in-process cdxgen scan says
+  whatever its author wrote, so it is judged as before. The stamp also proves
+  the rows went through the collapse rule: rows written earlier kept the first
+  of two collapsed entries, where an ``excluded`` may hide a required one.
+  ``scan_metadata``'s own engine record is not used for this, because a client
+  writes ``metadata`` when it creates a scan;
+* the component is a Go module (:data:`EXEMPT_PURL_PREFIX`), the case the
+  engine marks from the build (only another platform compiles it in).
+
 A component version is excluded *in a scan* when every one of its rows in that
 scan says ``excluded``. One path that says anything else, including nothing
 (CycloneDX reads an absent scope as ``required``), keeps it judged.
@@ -22,13 +36,21 @@ from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
 from core.config import dependency_scope_excluded_enabled
-from models import ScanComponent
+from models import ComponentVersion, Scan, ScanComponent
 
 EXCLUDED_SCOPE = "excluded"
 
+#: ``scan_metadata`` key the persist step stamps on a BomLens engine result.
+#: Internal, not part of the API's ``metadata``.
+SCOPE_RULE_KEY = "dependency_scope_rule"
+SCOPE_RULE_VERSION = 1
+
+#: The only ecosystem the gate exemption applies to.
+EXEMPT_PURL_PREFIX = "pkg:golang/"
+
 
 def not_excluded(scan_id: Any, component_version_id: Any) -> list[ColumnElement[bool]]:
-    """``WHERE`` criteria that drop rows of excluded components; ``[]`` when off.
+    """``WHERE`` criteria that drop rows of exempted components; ``[]`` when off.
 
     Splat into ``.where()`` with the two columns of the row being judged.
     """
@@ -36,6 +58,21 @@ def not_excluded(scan_id: Any, component_version_id: Any) -> list[ColumnElement[
         return []
     marked = aliased(ScanComponent)
     other = aliased(ScanComponent)
+    scan = aliased(Scan)
+    version = aliased(ComponentVersion)
+    engine_scan = (
+        select(scan.id)
+        .where(scan.id == scan_id, scan.scan_metadata[SCOPE_RULE_KEY].astext.is_not(None))
+        .exists()
+    )
+    exempt_ecosystem = (
+        select(version.id)
+        .where(
+            version.id == component_version_id,
+            version.purl_with_version.startswith(EXEMPT_PURL_PREFIX),
+        )
+        .exists()
+    )
     says_excluded = (
         select(marked.id)
         .where(
@@ -54,18 +91,24 @@ def not_excluded(scan_id: Any, component_version_id: Any) -> list[ColumnElement[
         )
         .exists()
     )
-    return [not_(and_(says_excluded, not_(says_otherwise)))]
+    return [not_(and_(engine_scan, exempt_ecosystem, says_excluded, not_(says_otherwise)))]
 
 
 async def excluded_component_version_ids(
     session: AsyncSession, scan_id: uuid.UUID
 ) -> frozenset[uuid.UUID]:
-    """The component versions excluded in ``scan_id``; empty when off."""
+    """The component versions the gate leaves out of ``scan_id``; empty when off."""
     if not dependency_scope_excluded_enabled():
         return frozenset()
     rows = await session.execute(
         select(ScanComponent.component_version_id)
-        .where(ScanComponent.scan_id == scan_id)
+        .join(ComponentVersion, ComponentVersion.id == ScanComponent.component_version_id)
+        .join(Scan, Scan.id == ScanComponent.scan_id)
+        .where(
+            ScanComponent.scan_id == scan_id,
+            Scan.scan_metadata[SCOPE_RULE_KEY].astext.is_not(None),
+            ComponentVersion.purl_with_version.startswith(EXEMPT_PURL_PREFIX),
+        )
         .group_by(ScanComponent.component_version_id)
         .having(func.bool_and(func.coalesce(ScanComponent.dependency_scope, "") == EXCLUDED_SCOPE))
     )
