@@ -128,7 +128,7 @@ WITH rule AS (
   SELECT substring(pg_get_constraintdef(oid) FROM '''(\^[^'']+)''') AS pattern
   FROM pg_constraint WHERE conname = 'ck_gate_verdicts_status_name'
 )
-SELECT pattern FROM rule
+SELECT count(*) FROM rule
 WHERE 'bomlens-portal/payments-api' ~ pattern
   AND 'bomlens-portal/payments-api-1a2b3c4d' ~ pattern
   AND 'bomlens-portal/payments.api_v2' ~ pattern
