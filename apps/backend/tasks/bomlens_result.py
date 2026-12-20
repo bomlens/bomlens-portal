@@ -578,7 +578,13 @@ def apply_bomlens_result(
     persisted, left_out = sbom_for_persistence(sbom.document, container_image=container_image)
     detected_failed = False
     with sync_session_scope() as session:
-        persist_sbom_components(session, scan_uuid=scan_uuid, sbom=persisted, source_dir=source_dir)
+        persist_sbom_components(
+            session,
+            scan_uuid=scan_uuid,
+            sbom=persisted,
+            source_dir=source_dir,
+            engine_result=True,
+        )
         if license_scan.detections:
             detected_failed = _persist_detected_licenses_or_skip(
                 session,

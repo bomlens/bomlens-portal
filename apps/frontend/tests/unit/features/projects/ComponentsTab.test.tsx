@@ -31,6 +31,17 @@ vi.mock("@/features/projects/api/projectDetailApi", async () => {
   };
 });
 
+const features: Record<string, boolean> = {};
+vi.mock(
+  "@/features/about/api/useDeploymentFeatures",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("@/features/about/api/useDeploymentFeatures")
+    >()),
+    useDeploymentFeatures: () => features,
+  }),
+);
+
 vi.mock("react-virtuoso", () => ({
   Virtuoso: <T,>({
     data,
@@ -473,6 +484,75 @@ describe("ComponentsTab", () => {
     expect(badges[2].querySelector(".rounded-full")).toBeNull();
     expect(badges[2].className).toContain("text-muted-foreground");
     expect(badges[2].querySelector("[aria-hidden]")?.textContent).toBe("\u2014");
+  });
+
+  it("shows an excluded component with a neutral badge", async () => {
+    mockedList.mockResolvedValueOnce(
+      listResponse([comp("Alpha", { dependency_scope: "excluded" })]),
+    );
+    renderTab();
+    const badge = await screen.findByTestId("dependency-scope-badge");
+    expect(badge).toHaveAttribute("data-dependency-scope", "excluded");
+    expect(badge).toHaveTextContent("Excluded");
+    expect(badge.className).toContain("bg-muted");
+    expect(badge.className).not.toMatch(/risk-|status-/);
+  });
+
+  it.each([
+    [false, "/projects/proj-1", false],
+    [true, "/projects/proj-1", true],
+    [false, "/projects/proj-1?dependency_scope=excluded", false],
+  ])(
+    "offers the Excluded usage filter (server on: %s, url: %s)",
+    async (on, url, offered) => {
+      features.dependency_scope_excluded = on;
+      mockedList.mockResolvedValue(listResponse([comp("Alpha")]));
+      renderTab([url]);
+      await userEvent.click(
+        await screen.findByTestId("components-usage-filter"),
+      );
+      expect(
+        screen.queryByRole("option", { name: "Excluded" }) !== null ||
+          screen.queryByRole("menuitemcheckbox", { name: "Excluded" }) !== null,
+      ).toBe(offered);
+      delete features.dependency_scope_excluded;
+    },
+  );
+
+  it("selecting Excluded asks the server for dependency_scope=['excluded']", async () => {
+    features.dependency_scope_excluded = true;
+    mockedList.mockResolvedValue(listResponse([comp("Alpha")]));
+    renderTab();
+    await screen.findAllByTestId("component-row");
+    mockedList.mockClear();
+
+    await userEvent.click(screen.getByTestId("components-usage-filter"));
+    const excluded = await waitFor(() => {
+      const option = screen
+        .getAllByTestId("components-usage-filter-option")
+        .find((el) => el.getAttribute("data-value") === "excluded");
+      if (!option) throw new Error("excluded option not mounted");
+      return option;
+    });
+    await userEvent.click(excluded);
+
+    await waitFor(() => {
+      expect(mockedList).toHaveBeenCalledWith(
+        "proj-1",
+        expect.objectContaining({ dependency_scope: ["excluded"] }),
+      );
+    });
+    delete features.dependency_scope_excluded;
+  });
+
+  it("shows everything for a shared excluded filter the server does not list", async () => {
+    mockedList.mockResolvedValue(listResponse([comp("Alpha")]));
+    renderTab(["/projects/proj-1?dependency_scope=excluded"]);
+    await screen.findAllByTestId("component-row");
+    expect(mockedList.mock.calls.length).toBeGreaterThan(0);
+    for (const [, params] of mockedList.mock.calls) {
+      expect(params?.dependency_scope ?? []).toEqual([]);
+    }
   });
 
   it("puts the Table/Graph switch in the toolbar row, after Columns and Export", async () => {

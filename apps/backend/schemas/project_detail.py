@@ -428,14 +428,16 @@ class ComponentSummary(BaseModel):
             "graph was unavailable."
         ),
     )
-    dependency_scope: Literal["required", "optional"] | None = Field(
+    dependency_scope: Literal["required", "optional", "excluded"] | None = Field(
         default=None,
         description=(
             "W2 #31 — commercial-SCA-style 'Usage' for the component, derived from the "
             "CycloneDX ``component.scope`` field cdxgen emits. The value is "
             "aggregated across the same cv's dependency paths (``required`` "
             "wins over ``optional`` — a component used at runtime from any "
-            "path is reported as ``required``). ``null`` when every path "
+            "path is reported as ``required``). ``excluded`` only with "
+            "``DEPENDENCY_SCOPE_EXCLUDED_ENABLED``, when every path says so. "
+            "``null`` when every path "
             "left scope unset (the common case for ecosystems whose SBOMs "
             "do not encode scope) — the UI renders that as '—' rather than "
             "guessing."
@@ -638,7 +640,7 @@ class ComponentDetailResponse(BaseModel):
         default=False,
         description="True when this is a direct dependency (graph depth 1).",
     )
-    dependency_scope: Literal["required", "optional"] | None = Field(
+    dependency_scope: Literal["required", "optional", "excluded"] | None = Field(
         default=None,
         description=(
             "W2 #31 — commercial-SCA-style 'Usage' for the chosen (shallowest) path. "

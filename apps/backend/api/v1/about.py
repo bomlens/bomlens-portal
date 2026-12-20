@@ -28,6 +28,7 @@ from fastapi.responses import PlainTextResponse
 from core.config import (
     change_requests_enabled,
     check_policies_write_enabled,
+    dependency_scope_excluded_enabled,
     deployment_records_enabled,
     external_package_lookup_enabled,
     gate_checks_enabled,
@@ -111,6 +112,13 @@ async def get_about(
             # The service page shows reported deployments only while the
             # deployment routes answer (they also need `services`).
             "deployment_records": services_enabled() and deployment_records_enabled(),
+            # The components screen offers the "Excluded" usage filter. Left
+            # out entirely while off.
+            **(
+                {"dependency_scope_excluded": True}
+                if dependency_scope_excluded_enabled()
+                else {}
+            ),
         },
     )
 

@@ -2856,6 +2856,22 @@ def gate_checks_enabled() -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
+def dependency_scope_excluded_enabled() -> bool:
+    """``DEPENDENCY_SCOPE_EXCLUDED_ENABLED``: treat CycloneDX ``scope: excluded``.
+
+    Off by default. While it is off a component whose SBOM says ``excluded``
+    is shown with no usage value and judged like any other. While it is on the
+    component API, table export and screens show ``excluded``, and the build
+    gate leaves out the vulnerability and license-policy results of a Go module
+    whose every path in a BomLens engine scan is excluded (see
+    ``services.dependency_scope``). They stay listed.
+    Only ``true`` / ``1`` / ``yes`` / ``on`` turn it on. Read at call time
+    (rule #11).
+    """
+    raw = os.getenv("DEPENDENCY_SCOPE_EXCLUDED_ENABLED", "false").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
 def vcs_connections_enabled() -> bool:
     """``VCS_CONNECTIONS_ENABLED``: code host connections (stage 4, unit 4-07).
 

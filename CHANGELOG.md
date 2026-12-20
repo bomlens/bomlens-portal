@@ -14,6 +14,18 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   leaves the scanned image out of the components and stores the Go standard
   library as `pkg:golang/stdlib`, so its findings attach, and a VEX statement
   naming `pkg:github/golang/go` also matches that purl.
+- **`DEPENDENCY_SCOPE_EXCLUDED_ENABLED`** (Helm
+  `env.dependencyScopeExcluded`, off by default). On, components an SBOM marks
+  `scope: excluded` show as `Excluded` in the component list, filter, drawer
+  and export. The build gate stops counting the vulnerabilities and forbidden
+  licenses only of Go modules that a BomLens engine scan marks so; uploaded
+  SBOMs and built-in cdxgen scans are judged as before. The gate result and PR
+  comment say how many components were left out. Counts, risk score, NOTICE
+  and the malicious and end-of-life conditions do not change. Scans stored
+  before this version are not affected until they are scanned again.
+- API contract change while that setting is on: the gate result's `reason`
+  (and the scan action's `reason` output) can be set on a pass, saying how many
+  components were left out. Read `gate`, not the presence of `reason`.
 
 ## [0.30.1] - 2026-12-18
 

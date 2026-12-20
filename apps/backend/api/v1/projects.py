@@ -781,7 +781,8 @@ async def list_project_components_endpoint(
         default=None,
         description=(
             "W2 #31 — commercial-SCA-style 'Usage' facet. Repeatable; accepted values: "
-            "``required``, ``optional``, ``unspecified`` (the NULL-scope "
+            "``required``, ``optional``, ``excluded`` (only with "
+            "``DEPENDENCY_SCOPE_EXCLUDED_ENABLED``), ``unspecified`` (the NULL-scope "
             "bucket — common for SBOMs that don't encode scope). Unknown "
             "values are dropped, so a query that filters only by unknown "
             "values returns an empty page (not a 422). Omit to include all."
