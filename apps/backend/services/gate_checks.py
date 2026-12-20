@@ -104,7 +104,7 @@ from models import Vulnerability as VulnerabilityModel
 from models.scan import COMMIT_SHA_PATTERN, VULN_SEVERITY_VALUES
 from models.security_check_vocab import CHECK_TYPE_VALUES
 from models.security_finding_vocab import HUMAN_CLOSED_STATUSES, PACKAGE_CHECK_TYPES
-from services.dependency_scope import not_excluded
+from services.dependency_scope import excluded_component_version_ids, not_excluded
 from services.epss_gate_outcome import epss_gate_blocks
 from services.gate_axis_outcome import axis_blocks
 from services.policy_gate import (
@@ -113,6 +113,7 @@ from services.policy_gate import (
     gate_open_condition,
     gate_verdict_view,
     incomplete_scan_blocks,
+    left_out_component_version_ids,
 )
 from services.scan_resolution import latest_succeeded_scan_id
 from services.security_check_policy import ResolvedCheckPolicy, resolve_check_policies
@@ -151,6 +152,10 @@ SHA_SOURCE_CALLER = "caller"
 REASON_COMMIT_UNKNOWN = "commit_unknown"
 REASON_RUNS_FAILED = "runs_failed"
 REASON_EVIDENCE_TRUNCATED = "evidence_truncated"
+#: SCA: findings or licenses of components the engine marked ``scope:
+#: excluded`` were left out (``CheckResult.excluded_component_count``). Said
+#: beside the state, not instead of it.
+REASON_SCOPE_EXCLUDED = "scope_excluded"
 
 #: The person's verdicts that close a container finding (its verdict is
 #: ``verdict_status`` since 0117; ``suppressed`` stays open on a package
@@ -237,6 +242,21 @@ class CheckResult:
     #: The exceptions that released the findings of ``excepted_counts``
     #: (unit 4-13: recorded on the gate verdict), sorted.
     exception_ids: tuple[uuid.UUID, ...] = ()
+    #: SCA: components the scope exclusion took a finding or forbidden license
+    #: of, that would have counted here. None when there is none, which is
+    #: always so while ``DEPENDENCY_SCOPE_EXCLUDED_ENABLED`` is off.
+    excluded_component_count: int | None = None
+
+    @property
+    def reason_codes(self) -> list[str]:
+        """What the API answers and the verdict stores."""
+        codes = [self.reason] if self.reason is not None else []
+        if self.evidence_truncated and REASON_EVIDENCE_TRUNCATED not in codes:
+            codes.append(REASON_EVIDENCE_TRUNCATED)
+        codes.extend(self.blocked_by)
+        if self.excluded_component_count:
+            codes.append(REASON_SCOPE_EXCLUDED)
+        return codes
 
     @property
     def excepted_count(self) -> int:
@@ -457,6 +477,15 @@ async def _sca_exception_ids(
 
 
 def _sca_open_rows(stmt: Any, scan_id: uuid.UUID, identity: Any, relax: bool) -> Any:
+    """The rows the check counts: :func:`_sca_gate_rows` without the
+    scope-excluded components."""
+    finding = VulnerabilityFinding
+    return _sca_gate_rows(stmt, scan_id, identity, relax).where(
+        *not_excluded(finding.scan_id, finding.component_version_id)
+    )
+
+
+def _sca_gate_rows(stmt: Any, scan_id: uuid.UUID, identity: Any, relax: bool) -> Any:
     """The scan's open rows by the gate's verdict, joined to their identity."""
     verdict = gate_verdict_view()
     finding = VulnerabilityFinding
@@ -467,13 +496,61 @@ def _sca_open_rows(stmt: Any, scan_id: uuid.UUID, identity: Any, relax: bool) ->
         .outerjoin(identity, identity.id == verdict.c.security_finding_id)
         .where(finding.scan_id == scan_id)
         .where(gate_open_condition(verdict))
-        .where(*not_excluded(finding.scan_id, finding.component_version_id))
     )
     if relax:
         # evaluate_gate's reachable-only relaxation, on the same rows.
         severity = cast(VulnerabilityModel.severity, String)
         stmt = stmt.where(~and_(severity == "critical", finding.reachable.is_(False)))
     return stmt
+
+
+async def _sca_left_out(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    scan_id: uuid.UUID,
+    gate: GateResult,
+    *,
+    block_severity: str,
+    current_scan: bool,
+) -> int | None:
+    """How many components the scope exclusion took something from that this
+    check would have counted: a finding at or above ``block_severity`` that no
+    exception releases, or what :func:`sca_blockers` reads from excluded rows
+    (EPSS, KEV, forbidden license). None for none."""
+    excluded = await excluded_component_version_ids(session, scan_id)
+    if not excluded:
+        return None
+    identity = aliased(SecurityFinding, name="sca_identity")
+    severity = cast(VulnerabilityModel.severity, String)
+    counted = [s for s in VULN_SEVERITY_VALUES if counts_against(s, block_severity)]
+    released = case(
+        (gate_exception_in_force(identity, path_patterns=current_scan), True), else_=False
+    )
+    finding = VulnerabilityFinding
+    stmt = (
+        _sca_gate_rows(
+            select(finding.component_version_id),
+            scan_id,
+            identity,
+            gate.reachable_relaxation_applied,
+        )
+        .where(
+            finding.component_version_id.in_(excluded),
+            severity.in_(counted),
+            released.is_(False),
+        )
+        .distinct()
+    )
+    left_out = set((await session.execute(stmt)).scalars())
+    left_out |= await left_out_component_version_ids(
+        session,
+        project_id=project_id,
+        scan_id=scan_id,
+        excluded=excluded,
+        epss_threshold=gate.epss_threshold,
+        kev=gate.kev_gate_enabled,
+    )
+    return len(left_out) or None
 
 
 def _split(rows: Iterable[Any]) -> tuple[SeverityCounts, SeverityCounts]:
@@ -517,6 +594,14 @@ async def _sca_check(
     )
     blocking = counts.at_or_above(policy.block_severity)
     blockers = sca_blockers(gate)
+    left_out = await _sca_left_out(
+        session,
+        project_id,
+        resolved.scan_id,
+        gate,
+        block_severity=policy.block_severity,
+        current_scan=resolved.scan_id == current,
+    )
     state: CheckState = "violation" if blocking > 0 or blockers else "pass"
     return CheckResult(
         state=state,
@@ -527,6 +612,7 @@ async def _sca_check(
         blocked_by=blockers,
         gate_result=gate,
         exception_ids=exception_ids,
+        excluded_component_count=left_out,
         **base,
     )
 

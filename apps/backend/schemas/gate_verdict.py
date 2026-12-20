@@ -163,6 +163,9 @@ class StoredGateCheck(BaseModel):
     commit_sha: str | None = None
     sha_source: str | None = None
     reason_codes: list[str] = Field(default_factory=list)
+    excluded_component_count: int | None = Field(
+        default=None, ge=1, exclude_if=lambda value: value is None
+    )
 
 
 class GateVerdictSummaryOut(BaseModel):

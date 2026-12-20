@@ -364,9 +364,12 @@ def plan_status(
         else None
     )
     would_block = sum(c.blocking_count for c in observed)
+    # Why a passing SCA gate passed, when something was left out of it.
+    left_out = sum(c.excluded_component_count or 0 for c in checks if c.verdict == "pass")
 
-    def compose(level: int) -> str:
-        """Level 0 explains each gate, 1 names them, 2 names the first two."""
+    def compose(level: int, note: bool = True) -> str:
+        """Level 0 explains each gate, 1 names them, 2 names the first two.
+        ``note`` keeps what the scope exclusion left out."""
         short = _SHORT_NAMES if level == 2 else None
 
         def show(group: Sequence[CheckResult]) -> str:
@@ -378,6 +381,9 @@ def plan_status(
         if observed:
             count = t["observed"].format(count=would_block)
             parts.append(f"{count}; {_listed(observed, t)}" if level == 0 else count)
+        # Before the refusal note, which is read back from the end.
+        if note and left_out:
+            parts.append(t["scope_excluded"].format(count=left_out))
         if refused:
             parts.append(refused)
         return ". ".join(parts)
@@ -387,6 +393,10 @@ def plan_status(
         if len(description) <= limit:
             break
         description = compose(level)
+    # The scope note gives way first: the gate verdict still carries it, while
+    # a cut refusal note would be lost to the next re-evaluation.
+    if len(description) > limit and left_out:
+        description = compose(2, note=False)
     return StatusPlan(target_state=target, description=clip_description(description, limit) or "")
 
 

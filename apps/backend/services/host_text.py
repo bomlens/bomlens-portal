@@ -32,6 +32,7 @@ TEXT: dict[str, dict[str, str]] = {
         "warning": "Warning",
         "observed": "Observed, would block: {count} finding(s)",
         "upload_refused": "Upload refused: HTTP {codes}",
+        "scope_excluded": "Scope-excluded components left out: {count}",
         "evidence_removed": (
             "Blocked: the scan or runs this verdict was judged on were removed; "
             "run the pipeline again"
@@ -82,6 +83,7 @@ TEXT: dict[str, dict[str, str]] = {
         "warning": "경고",
         "observed": "관찰 중, 차단 대상 {count}건",
         "upload_refused": "업로드 거절: HTTP {codes}",
+        "scope_excluded": "범위 제외로 뺀 컴포넌트: {count}개",
         "evidence_removed": (
             "차단: 이 판정의 근거인 스캔이나 실행이 삭제되었습니다. 파이프라인을 다시 실행하세요"
         ),

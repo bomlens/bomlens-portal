@@ -127,6 +127,24 @@ describe("GateVerdictPage", () => {
     expect(within(history).getByTestId("verdict-row").getAttribute("aria-current")).toBe("true");
   });
 
+  it("says how many scope-excluded components were left out", async () => {
+    detail = () => ({
+      data: {
+        ...verdict,
+        checks: [
+          check({
+            check_type: "sca",
+            reason_codes: ["scope_excluded"],
+            excluded_component_count: 2,
+          }),
+        ],
+      },
+    });
+    mount(<GateVerdictPage />);
+    const row = await screen.findByTestId("verdict-gate");
+    expect(row.textContent).toContain("Scope-excluded components left out: 2");
+  });
+
   it("shows the loading state while the verdict is on its way", async () => {
     detail = () => new Promise(() => {});
     mount(<GateVerdictPage />);

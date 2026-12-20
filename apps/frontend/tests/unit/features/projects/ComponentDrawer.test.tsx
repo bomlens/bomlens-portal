@@ -282,6 +282,100 @@ describe("ComponentDrawer", () => {
     ).toBeInTheDocument();
   });
 
+  const windowsOnly = {
+    purl: "pkg:golang/golang.org/x/sys@v0.1.0",
+    raw_data: {
+      properties: [
+        { name: "bomlens:go-build-platforms", value: "windows/amd64" },
+      ],
+    },
+  };
+
+  it("names the Go build platforms beside an excluded usage", async () => {
+    mockedGet.mockResolvedValueOnce(
+      detail({ ...windowsOnly, dependency_scope: "excluded" }),
+    );
+    renderDrawer("alpha-id");
+    const row = await screen.findByTestId("component-drawer-usage");
+    expect(row).toContainElement(
+      screen.getByTestId("component-drawer-build-platforms"),
+    );
+    expect(
+      screen.getByTestId("component-drawer-build-platforms"),
+    ).toHaveTextContent("Built for: windows/amd64");
+  });
+
+  it("names no platforms while the usage is not excluded", async () => {
+    // What the server answers with DEPENDENCY_SCOPE_EXCLUDED_ENABLED off.
+    mockedGet.mockResolvedValueOnce(
+      detail({ ...windowsOnly, dependency_scope: null }),
+    );
+    renderDrawer("alpha-id");
+    await screen.findByTestId("component-drawer-usage");
+    expect(
+      screen.queryByTestId("component-drawer-build-platforms"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("names no platforms for a component that is not a Go module", async () => {
+    mockedGet.mockResolvedValueOnce(
+      detail({
+        ...windowsOnly,
+        purl: "pkg:npm/alpha@1.0.0",
+        dependency_scope: "excluded",
+      }),
+    );
+    renderDrawer("alpha-id");
+    await screen.findByTestId("component-drawer-usage");
+    expect(
+      screen.queryByTestId("component-drawer-build-platforms"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("takes the first value that is not blank", async () => {
+    const name = "bomlens:go-build-platforms";
+    mockedGet.mockResolvedValueOnce(
+      detail({
+        purl: windowsOnly.purl,
+        dependency_scope: "excluded",
+        raw_data: {
+          properties: [
+            { name, value: "  " },
+            { name, value: "darwin/arm64" },
+            { name, value: "windows/amd64" },
+          ],
+        },
+      }),
+    );
+    renderDrawer("alpha-id");
+    expect(
+      await screen.findByTestId("component-drawer-build-platforms"),
+    ).toHaveTextContent("Built for: darwin/arm64");
+  });
+
+  it.each([
+    ["no properties", {}],
+    ["properties that are not a list", { properties: 5 }],
+    ["another property", { properties: [null, { name: "other", value: "y" }] }],
+    [
+      "a value that is not text",
+      { properties: [{ name: "bomlens:go-build-platforms", value: 3 }] },
+    ],
+  ])("names no platforms for %s", async (_label, raw_data) => {
+    mockedGet.mockResolvedValueOnce(
+      detail({
+        purl: windowsOnly.purl,
+        raw_data,
+        dependency_scope: "excluded",
+      }),
+    );
+    renderDrawer("alpha-id");
+    await screen.findByTestId("component-drawer-usage");
+    expect(
+      screen.queryByTestId("component-drawer-build-platforms"),
+    ).not.toBeInTheDocument();
+  });
+
   it("toggles the raw_data accordion on demand", async () => {
     mockedGet.mockResolvedValueOnce(detail());
     renderDrawer("alpha-id");

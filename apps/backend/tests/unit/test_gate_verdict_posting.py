@@ -7,9 +7,12 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
+import json
 import re
 import time
 import uuid
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -31,14 +34,18 @@ from integrations.vcs import (
     VcsRefused,
     VcsUnauthorized,
 )
+from integrations.vcs.base import GITHUB_DESCRIPTION_MAX
+from schemas.policy_gate import GateCheck
+from services import gate_checks
 from services import gate_verdict_posting as posting
-from services.gate_checks import CheckResult, SeverityCounts, verdict_of
+from services.gate_checks import CheckResult, SeverityCounts, sca_blockers, verdict_of
 from services.gate_verdict_posting import (
     DELIVERY_REASONS,
     HOST_STATES,
     POST_DEADLINE_SECONDS,
     POST_TIMEOUT_SECONDS,
     StatusPlan,
+    carried_rejection_codes,
     deliver,
     enforced_overall,
     loggable_repository,
@@ -778,3 +785,48 @@ def test_the_switch_stays_off_until_the_repost_task_is_scheduled(
         {"task": config.GATE_VERDICT_REPOST_TASK, "schedule": 60.0},
     )
     assert config.gate_verdicts_enabled() is True
+
+
+@pytest.mark.parametrize(("language", "note"), [("en", "left out: 2"), ("ko", "컴포넌트: 2개")])
+def test_a_passing_sca_gate_says_what_the_scope_exclusion_left_out(
+    language: str, note: str
+) -> None:
+    checks = [replace(gate(), excluded_component_count=2), gate("sast", "no_run")]
+    plan = plan_status(checks, [413], language=language)
+    assert note in plan.description
+    # The refusal note stays last: a re-evaluation reads it back from the end.
+    assert carried_rejection_codes(plan.description) == [413]
+
+
+@pytest.mark.parametrize("language", ["en", "ko"])
+def test_the_scope_note_gives_way_to_the_refusal_note_at_the_github_limit(
+    language: str,
+) -> None:
+    checks = [
+        replace(gate(), excluded_component_count=3),
+        gate("sast", "no_run", missing="pending"),
+        gate("secret_detection", "no_run", missing="pending"),
+        gate("iac", "violation", mode="warn", blocking=1),
+        gate("container", "violation", mode="observe", blocking=1),
+        gate("dast", "violation", mode="observe", blocking=1),
+    ]
+    plan = plan_status(checks, [413, 422], GITHUB_DESCRIPTION_MAX, language)
+    assert len(plan.description) <= GITHUB_DESCRIPTION_MAX
+    assert carried_rejection_codes(plan.description) == [413, 422]
+
+
+def test_a_failing_sca_gate_does_not_say_it_as_the_reason_to_pass() -> None:
+    failing = replace(gate(state="violation", blocking=1), excluded_component_count=2)
+    assert plan_status([failing]).description == "Blocked: sca 1 at or above critical"
+
+
+@pytest.mark.parametrize("language", ["en", "ko"])
+def test_every_reason_code_the_checks_give_has_a_label(language: str) -> None:
+    """The codes of ``CheckResult.reason_codes`` and the verdict page's labels."""
+    codes = {v for k, v in vars(gate_checks).items() if k.startswith("REASON_")}
+    codes |= set(re.findall(r'blockers\.append\("(\w+)"\)', inspect.getsource(sca_blockers)))
+    path = ROOT / "apps/frontend/src/locales" / language / "devsecops.json"
+    labels = json.loads(path.read_text(encoding="utf-8"))["verdicts"]["reason"]
+    assert codes == set(labels)
+    description = GateCheck.model_fields["reason_codes"].description or ""
+    assert codes <= set(re.findall(r"`(\w+)`", description))

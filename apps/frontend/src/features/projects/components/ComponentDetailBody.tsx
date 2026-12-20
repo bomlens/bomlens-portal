@@ -87,6 +87,28 @@ function isHttpUrl(link: string): boolean {
   }
 }
 
+/** The CycloneDX property BomLens writes on a Go module built only elsewhere. */
+const GO_BUILD_PLATFORMS_PROPERTY = "bomlens:go-build-platforms";
+
+/** The property's value from the stored component, which an SBOM author writes. */
+function goBuildPlatforms(raw: Record<string, unknown>): string | null {
+  const properties = Array.isArray(raw.properties) ? raw.properties : [];
+  for (const property of properties as unknown[]) {
+    const { name, value } = (property ?? {}) as {
+      name?: unknown;
+      value?: unknown;
+    };
+    if (
+      name === GO_BUILD_PLATFORMS_PROPERTY &&
+      typeof value === "string" &&
+      value.trim()
+    ) {
+      return value.trim();
+    }
+  }
+  return null;
+}
+
 export interface ComponentDetailBodyProps {
   /** The loaded component detail row. */
   detail: ComponentDetailResponse;
@@ -98,6 +120,13 @@ export function ComponentDetailBody({ detail }: ComponentDetailBodyProps) {
   // the body, so it lives here instead of on the surface — closing the
   // drawer (or navigating away from the page) naturally resets it.
   const [rawOpen, setRawOpen] = useState(false);
+  // Only an excluded component names them, and `excluded` is only answered
+  // while the server's DEPENDENCY_SCOPE_EXCLUDED_ENABLED is on.
+  const platforms =
+    detail.dependency_scope === "excluded" &&
+    detail.purl?.startsWith("pkg:golang/")
+      ? goBuildPlatforms(detail.raw_data)
+      : null;
 
   return (
     <div className="flex flex-col gap-5">
@@ -160,6 +189,14 @@ export function ComponentDetailBody({ detail }: ComponentDetailBodyProps) {
             {t("drawer.usage_label")}
           </span>
           <DependencyScopeBadge scope={detail.dependency_scope} />
+          {platforms ? (
+            <span
+              className="min-w-0 break-all text-muted-foreground"
+              data-testid="component-drawer-build-platforms"
+            >
+              {t("drawer.build_platforms", { platforms })}
+            </span>
+          ) : null}
         </div>
         {/*
           * #26 — known-malicious row. Rendered ONLY when flagged, unlike the
