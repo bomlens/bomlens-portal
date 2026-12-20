@@ -8,7 +8,8 @@ import RelativeTime from "@/components/RelativeTime";
 import { TableFrame } from "@/components/primer/TableFrame";
 
 import { ExceptedMark } from "./ExceptedMark";
-import { OverallLabel, shortSha } from "./verdictLabels";
+import { shortSha } from "./shortSha";
+import { OverallLabel } from "./verdictLabels";
 import type { VerdictSummary } from "./verdictsApi";
 
 export function VerdictTable({

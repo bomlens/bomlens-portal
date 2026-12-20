@@ -72,7 +72,7 @@ let detail: () => unknown;
 let list: () => unknown;
 
 function problem(status: number) {
-  return new ProblemError(status, { type: "about:blank", title: "x", status }, "x");
+  return new ProblemError("x", { status, title: "x", detail: "x", problem: null });
 }
 
 beforeEach(() => {

@@ -31,7 +31,3 @@ export function OverallLabel({ value }: { value: VerdictOverall }) {
     </StatusPill>
   );
 }
-
-export function shortSha(sha: string): string {
-  return sha.slice(0, 12);
-}

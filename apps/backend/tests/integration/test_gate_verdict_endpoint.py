@@ -1735,9 +1735,7 @@ async def test_the_reads_answer_the_stored_verdicts(
     assert detail["excepted_count"] == sum(c["excepted_count"] for c in detail["checks"])
     # Only a blocking gate that fails is named; a warning gate is not.
     assert detail["failed_checks"] == [
-        c["check_type"]
-        for c in detail["checks"]
-        if c["decides_overall"] and c["verdict"] == "fail"
+        c["check_type"] for c in detail["checks"] if c["decides_overall"] and c["verdict"] == "fail"
     ]
 
 

@@ -25,7 +25,8 @@ import { NotFoundPage } from "@/pages/NotFoundPage";
 
 import { ExceptedMark } from "./ExceptedMark";
 import { findingLinks } from "./findingLinks";
-import { OverallLabel, shortSha } from "./verdictLabels";
+import { shortSha } from "./shortSha";
+import { OverallLabel } from "./verdictLabels";
 import {
   useGateVerdict,
   useGateVerdicts,
