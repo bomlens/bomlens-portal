@@ -154,6 +154,18 @@ describe("GateVerdictPage", () => {
     expect(screen.queryByTestId("not-found-page")).toBeNull();
   });
 
+  it("marks nothing where no exception released a finding", async () => {
+    detail = () => ({
+      data: { ...verdict, excepted_count: 0, checks: [check({ excepted_count: 0 })] },
+    });
+    list = () => ({
+      data: { items: [{ ...verdict, excepted_count: 0 }], total: 1, page: 1, page_size: 50 },
+    });
+    mount(<GateVerdictPage />);
+    await screen.findByTestId("verdict-history");
+    expect(screen.queryByTestId("verdict-excepted")).toBeNull();
+  });
+
   it("draws the empty state of a verdict with no gates", async () => {
     detail = () => ({ data: { ...verdict, checks: [] } });
     mount(<GateVerdictPage />);
@@ -222,6 +234,16 @@ describe("the links of a gate", () => {
     const links = findingLinks(
       "p1",
       check({ state: "pass", blocking_count: 0, excepted_count: 0 }),
+      true,
+    );
+    expect(links).toEqual([]);
+  });
+
+  it("offers no findings link for a violation that counts no blocking finding", () => {
+    // SCA can be a violation for its licences alone.
+    const links = findingLinks(
+      "p1",
+      check({ check_type: "sca", blocking_count: 0, excepted_count: 0 }),
       true,
     );
     expect(links).toEqual([]);
