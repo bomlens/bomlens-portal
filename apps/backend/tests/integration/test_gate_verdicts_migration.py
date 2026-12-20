@@ -33,8 +33,8 @@ from tests._db_required import migrate_to_head
 pytestmark = pytest.mark.integration
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
-#: What migration 0133 (unit 4-11) added to ``gate_verdicts``.
-ADDED_BY_0133_COLUMNS = {
+#: What migration 0134 (unit 4-11) added to ``gate_verdicts``.
+ADDED_BY_0134_COLUMNS = {
     "delivery_state",
     "delivery_reason",
     "delivery_pipeline_id",
@@ -42,7 +42,7 @@ ADDED_BY_0133_COLUMNS = {
     "delivery_attempted_at",
     "delivery_maybe_sent_at",
 }
-ADDED_BY_0133_CHECKS = {
+ADDED_BY_0134_CHECKS = {
     "ck_gate_verdicts_delivery_state",
     "ck_gate_verdicts_delivery_reason",
     "ck_gate_verdicts_posted_state",
@@ -193,12 +193,12 @@ def test_the_schema_matches_the_model(
     table = GateVerdict.__table__
     assert isinstance(table, sa.Table)
     inspector = sa.inspect(engine)
-    # The model is at head; what 0133 added is checked after that revision.
-    columns = set(table.columns.keys()) - ADDED_BY_0133_COLUMNS
+    # The model is at head; what 0134 added is checked after that revision.
+    columns = set(table.columns.keys()) - ADDED_BY_0134_COLUMNS
     assert {c["name"] for c in inspector.get_columns("gate_verdicts")} == columns
     declared_checks = {
         c.name for c in table.constraints if isinstance(c, sa.CheckConstraint)
-    } - ADDED_BY_0133_CHECKS
+    } - ADDED_BY_0134_CHECKS
     assert {c["name"] for c in inspector.get_check_constraints("gate_verdicts")} == declared_checks
     declared_indexes = {i.name for i in table.indexes}
     assert {i["name"] for i in inspector.get_indexes("gate_verdicts")} == declared_indexes
@@ -291,15 +291,15 @@ def test_a_head_can_be_written_and_a_second_is_refused(
             conn.execute(insert, {"sha": SHA})
 
 
-def test_0133_adds_the_delivery_state_and_existing_rows_read_none(
+def test_0134_adds_the_delivery_state_and_existing_rows_read_none(
     before: tuple[sa.Engine, Callable[[str], subprocess.CompletedProcess[str]]],
     upgraded: tuple[sa.Engine, dict[str, list[tuple[object, ...]]]],
 ) -> None:
-    """Migration 0133 (unit 4-11), run last on the same database: the verdict
+    """Migration 0134 (unit 4-11), run last on the same database: the verdict
     written above keeps its values and reads ``none``; the table then matches
     the model at head; a posted state without an accepted post is refused."""
     engine, upgrade = before
-    result = upgrade("0133")
+    result = upgrade("0134")
     assert result.returncode == 0, result.stderr[-2000:]
     table = GateVerdict.__table__
     assert isinstance(table, sa.Table)

@@ -79,7 +79,7 @@ GATE_VERDICT_TARGET_STATES: tuple[str, ...] = ("success", "failure", "pending", 
 #: How the commit was learnt: a scan's ``sha_source``, or ``caller`` when the
 #: CI reported it (an upload gate, D4-1).
 GATE_VERDICT_SHA_SOURCES: tuple[str, ...] = (*SHA_SOURCE_VALUES, "caller")
-#: Where the status stands on the host (migration 0133). ``none``: nothing
+#: Where the status stands on the host (migration 0134). ``none``: nothing
 #: was sent; ``unknown``: a request was sent and its outcome is not known (a
 #: timeout, or the process stopped mid-post), or an earlier post of the same
 #: key that is unknown may still land after this one; ``posted``: the host
@@ -87,7 +87,7 @@ GATE_VERDICT_SHA_SOURCES: tuple[str, ...] = (*SHA_SOURCE_VALUES, "caller")
 #: refused it, or it was not sent because of the host.
 GATE_VERDICT_DELIVERY_STATES: tuple[str, ...] = ("none", "unknown", "posted", "failed")
 #: Why a verdict is not ``posted`` (``delivery_reason``, the answer's
-#: ``reason``). Frozen in migration 0133's CHECK.
+#: ``reason``). Frozen in migration 0134's CHECK.
 GATE_VERDICT_DELIVERY_REASONS: tuple[str, ...] = (
     "no_connection",
     "pipeline_id_required",

@@ -1,7 +1,7 @@
 """gate_verdicts: delivery state and what a repost needs
 
-Revision ID: 0133
-Revises: 0132
+Revision ID: 0134
+Revises: 0133
 Create Date: 2026-12-20
 
 Phase: DevSecOps stage 4, unit 4-11 (G5-3)
@@ -45,8 +45,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "0133"
-down_revision: str | None = "0132"
+revision: str = "0134"
+down_revision: str | None = "0133"
 branch_labels: str | None = None
 depends_on: str | None = None
 

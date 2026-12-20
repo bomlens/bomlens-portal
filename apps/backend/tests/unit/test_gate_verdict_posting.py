@@ -620,7 +620,7 @@ def test_the_delivery_reasons_match_the_response_schema() -> None:
     assert set(get_args(DeliveryReason)) == set(DELIVERY_REASONS)
 
 
-def test_the_delivery_vocabularies_match_migration_0133() -> None:
+def test_the_delivery_vocabularies_match_migration_0134() -> None:
     import importlib.util
     from typing import get_args
 
@@ -628,9 +628,9 @@ def test_the_delivery_vocabularies_match_migration_0133() -> None:
     from schemas.gate_verdict import DeliveryState
 
     path = (
-        Path(__file__).resolve().parents[2] / "alembic/versions/0133_gate_verdict_delivery_state.py"
+        Path(__file__).resolve().parents[2] / "alembic/versions/0134_gate_verdict_delivery_state.py"
     )
-    spec = importlib.util.spec_from_file_location("m0133", path)
+    spec = importlib.util.spec_from_file_location("m0134", path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
