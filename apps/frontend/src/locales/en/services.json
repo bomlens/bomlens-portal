@@ -139,6 +139,7 @@
     "summary": "Page {{page}} of {{pages}}"
   },
   "reason": {
+    "deployed_production": "Deployed to production",
     "environment_unknown": "Environment unknown",
     "epss_high": "High EPSS",
     "epss_unknown": "EPSS unknown",

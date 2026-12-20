@@ -139,6 +139,7 @@
     "summary": "{{pages}}쪽 중 {{page}}쪽"
   },
   "reason": {
+    "deployed_production": "운영 배포됨",
     "environment_unknown": "환경 알 수 없음",
     "epss_high": "EPSS 높음",
     "epss_unknown": "EPSS 알 수 없음",
