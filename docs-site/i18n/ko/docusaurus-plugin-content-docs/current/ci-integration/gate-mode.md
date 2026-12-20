@@ -1,0 +1,132 @@
+---
+id: gate-mode
+title: 커밋 상태 모드
+description: CI 잡을 게이트로 실패시키는 대신, 파이프라인이 빌드한 커밋에 BomLens Portal이 커밋 상태를 게시하게 합니다.
+sidebar_label: 커밋 상태 모드
+---
+
+# 커밋 상태 모드
+
+[GitLab CI 템플릿](gitlab-ci.md)과 [GitHub Action](github-actions.md)은 병합을
+두 가지 방식으로 막을 수 있습니다. 기본 방식에서는 게이트가 실패하면 CI 잡이
+실패합니다. 커밋 상태 모드에서는 잡이 빌드한 커밋의 판정을 BomLens Portal에
+요청하고, 포털이 그 커밋에 커밋 상태를 게시하며, 코드 호스트의 병합 규칙이 그
+상태를 읽습니다. [Jenkins 예시](jenkins.md)는 종료 코드 방식을 유지하고, 스캔을
+커밋에 고정하는 설정만 제공합니다.
+
+## 두 가지 모드 {#modes}
+
+| 모드 | GitLab | Action | 병합을 정하는 것 |
+|---|---|---|---|
+| 종료 코드(기본) | `TRUSTEDOSS_GATE_MODE: exit_code` | `gate-mode: exit-code` | `GET gate-result`로 정한 잡의 종료 코드 |
+| 커밋 상태 | `TRUSTEDOSS_GATE_MODE: status` | `gate-mode: status` | `POST gate-verdicts`로 BomLens Portal이 게시한 커밋 상태 |
+
+둘 다 설정하지 않은 파이프라인은 종료 코드 모드로 동작하며 이전과 똑같이
+실행됩니다. 보내는 요청, 출력, 종료 코드가 모두 같습니다.
+
+커밋 상태 모드에서 잡은 다음 순서로 동작합니다.
+
+1. 빌드한 커밋을 정확히 스캔하도록 요청합니다(스캔 요청의 `commit_sha`).
+2. 이전처럼 스캔이 끝나기를 기다립니다.
+3. 그 커밋을 [`POST /v1/projects/{id}/gate-verdicts`](../reference/gate-verdicts-api.md)로
+   보내고, 판정이 대기 중이면 다시 요청합니다.
+4. 이전처럼 머지 요청이나 풀 리퀘스트에 코멘트를 남깁니다.
+5. 커밋 상태가 게시되면 판정과 관계없이 0으로 끝납니다.
+
+## 켜는 방법 {#turn-on}
+
+포털에는 `GATE_VERDICTS_ENABLED`와 `COMMIT_PINNED_SCANS_ENABLED`가 켜져 있어야
+하고, 프로젝트 저장소에 상태를 게시할 수 있는 코드 호스트 연결이 있어야 합니다.
+앞의 설정이 꺼져 있으면 판정 요청이 404로, 뒤의 설정이 꺼져 있으면 스캔 요청이
+422로 답합니다. 두 경우 모두 잡이 해당 설정 이름을 출력합니다.
+
+GitLab에서는 파이프라인 전체에 변수를 설정합니다. 프로젝트 CI/CD 변수나 최상위
+`variables:`에 두어야 SARIF 업로드 잡도 같은 값을 읽습니다.
+
+```yaml
+variables:
+  TRUSTEDOSS_GATE_MODE: status
+```
+
+`.trustedoss-sca` 잡의 `variables:`에만 두지 마세요. 그러면 업로드 잡이 상태를
+게시하는 커밋 대신 소스 브랜치의 헤드를 계속 기록합니다. 판정은 그 커밋으로 올린
+업로드를 세므로, SCA 잡은 SARIF 결과를 올리는 잡보다 뒤에 실행합니다
+(`.trustedoss-sarif`를 확장한 잡의 stage를 SCA 잡보다 앞에 둡니다).
+
+GitHub Actions에서는 다음과 같이 씁니다.
+
+```yaml
+- uses: bomlens/bomlens-portal/actions/scan@<commit>
+  with:
+    api-url: ${{ vars.TRUSTEDOSS_API_URL }}
+    api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
+    project-id: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
+    gate-mode: status
+```
+
+호스트의 병합 설정에서 이 커밋 상태를 필수 검사로 지정하세요. 필수로 지정하지
+않은 상태는 아무것도 막지 않습니다.
+
+## 어느 커밋에 게시하나 {#which-commit}
+
+코드 호스트는 파이프라인이 빌드한 커밋에서 상태를 찾으므로, 상태도 그 커밋에
+게시합니다.
+
+- GitLab: `CI_COMMIT_SHA`입니다. 병합 결과 파이프라인에서는 소스 브랜치 헤드가
+  아니라 병합 결과 커밋입니다. 커밋 상태 모드에서는 SARIF 업로드 잡도 같은
+  커밋을 기록합니다.
+- GitHub: 풀 리퀘스트의 헤드 커밋이나 푸시한 커밋입니다. 다른 커밋을 쓰려면
+  `commit-sha`를 지정합니다. 풀 리퀘스트 병합 ref의 커밋은 쓰지 않습니다. 그
+  커밋에 게시한 상태는 풀 리퀘스트에 보이지 않기 때문입니다.
+
+값은 16진수 40자나 64자의 전체 커밋 id여야 합니다. 그 밖의 값이면 첫 요청을
+보내기 전에 잡이 멈춥니다. 컨테이너 스캔은 커밋을 체크아웃하지 않으므로 커밋에
+고정하지 않으며, 이때 판정 요청은 스캔을 지정하지 않고 커밋만 보냅니다.
+
+## 판정이 정해질 때까지 기다리기 {#waiting}
+
+`block` 모드인 게이트가 아직 끝나지 않은 실행을 기다리면 판정은 대기 중
+(pending)입니다. 그러면 잡은 판정이 정해질 때까지 `TRUSTEDOSS_POLL_INTERVAL`초
+(Action에서는 `poll-interval-seconds`)마다 다시 요청하며, 최대
+`TRUSTEDOSS_VERDICT_TIMEOUT`초(`verdict-timeout-seconds`, 기본 600)까지
+기다립니다. 같은 커밋의 다른 판정을 쓰는 중이라는 답(409)이나 요청 한도에
+걸렸다는 답(429)을 받아도 같은 한도 안에서 기다렸다가 다시 요청합니다. 시간이
+다 되면 설정 이름을 알려 주는 메시지와 함께 잡이 실패하고, 커밋 상태는 대기
+중으로 남습니다.
+
+## 종료 코드 {#exit-codes}
+
+| 모드 | 상황 | 종료 코드 |
+|---|---|---|
+| `exit_code` | 게이트 통과 | 0 |
+| `exit_code` | 게이트 실패 | 1 |
+| `exit_code` | 게이트 실패, fail-on-gate가 false | 0 |
+| `exit_code` | 포털이 게이트 요청에 오류로 답함 | 1 |
+| `status` | 커밋 상태 게시, 판정은 통과 | 0 |
+| `status` | 커밋 상태 게시, 판정은 실패 | 0 |
+| `status` | 판정은 저장했지만 커밋 상태를 게시하지 못함 | 1 |
+| `status` | 기다리는 시간이 끝날 때까지 게이트가 실행 중 | 1 |
+| `status` | 포털에 연결할 수 없음 | 1 |
+| `status` | 포털에서 게이트 판정이 꺼져 있음 | 1 |
+| 둘 다 | 게이트 모드나 커밋 id가 올바르지 않음 | 1 |
+
+Action에서는 첫 모드를 `exit-code`로 쓰고, fail-on-gate는 `fail-on-gate`
+입력입니다. GitLab 템플릿에서는 `TRUSTEDOSS_FAIL_ON_GATE`입니다.
+
+저장소를 체크아웃한 곳에서 이 표를 템플릿과 대조하려면 저장소 루트에서 다음을
+실행합니다(PyYAML이 있는 Python 3, bash, dash, curl, jq가 필요합니다).
+
+<!-- docs-uat: id=ci-gate-mode-exit-codes kind=shell ctx=host expect=exit:0 tier=nightly -->
+```bash
+python3 tools/ci-exit-codes/check.py docs-site/docs/ci-integration/gate-mode.md
+```
+
+## 커밋 상태 모드 없이 스캔만 커밋에 고정하기 {#pinning}
+
+GitLab 템플릿과 Jenkins 예시의 `TRUSTEDOSS_PIN_COMMIT: "true"`, Action의
+`pin-commit: 'true'`를 쓰면 종료 코드 모드의 스캔도 브랜치의 최신 상태 대신
+파이프라인이 빌드한 커밋을 정확히 체크아웃합니다. 포털에
+`COMMIT_PINNED_SCANS_ENABLED`가 켜져 있어야 합니다. Jenkins에서는 그 커밋이
+`GIT_COMMIT`입니다. 대상 브랜치를 로컬에서 병합하는 풀 리퀘스트 빌드는 코드
+호스트에 없는 커밋을 만들어 포털이 가져올 수 없으므로, 이 설정을 켤 때는 풀
+리퀘스트 자체의 리비전을 빌드하세요.

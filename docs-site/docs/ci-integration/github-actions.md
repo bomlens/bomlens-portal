@@ -112,13 +112,17 @@ Drop `.github/workflows/sca.yml` (above) into the repo. On the next PR, the SCA 
 | `sarif-file` | no | - | Path to write the scan's open findings to as a SARIF 2.1.0 document, for upload to the repository's Code scanning tab. Empty writes nothing. See [Publish findings to code scanning](#publish-findings-to-code-scanning). |
 | `poll-timeout-seconds` | no | `1800` | Max seconds to wait for the scan to reach a terminal state. |
 | `poll-interval-seconds` | no | `30` | Seconds between scan-status polls. |
+| `gate-mode` | no | `exit-code` | `exit-code` exits 1 when the gate fails. `status` asks BomLens Portal to post a commit status and exits 1 only when it could not. See [Commit status mode](gate-mode.md). |
+| `commit-sha` | no | - | Commit to scan and judge in status mode, a full commit id. Empty means the pull request's head commit, or the pushed commit. |
+| `pin-commit` | no | `false` | `true` makes an exit-code mode scan check out exactly that commit instead of the ref. |
+| `verdict-timeout-seconds` | no | `600` | Status mode: seconds to wait while a gate is still running. |
 
 ## Outputs
 
 | Name | Description |
 |---|---|
 | `scan-id` | UUID of the scan that was enqueued and evaluated. |
-| `gate` | `pass` or `fail`. |
+| `gate` | `pass` or `fail`. In status mode, the verdict the commit status was posted for. |
 | `reason` | Human-readable reason when `gate == 'fail'`; empty otherwise. |
 | `critical-cve-count` | Open critical-severity findings on the evaluated scan. |
 | `forbidden-license-count` | Distinct components carrying a forbidden-classification license. |
@@ -131,6 +135,9 @@ Drop `.github/workflows/sca.yml` (above) into the repo. On the next PR, the SCA 
 | `eol-gate-count` | Components on the evaluated scan whose release line is past end of life. `0` when the end-of-life axis is off (the default). |
 | `eol-outcome` | What the end-of-life axis was able to judge, with the same four values. `partial` is the ordinary state: the lifecycle catalog covers a curated set of runtimes and frameworks, so most application dependencies have no entry. |
 | `component-outcome` | What the scan's SBOM ended up containing. `components_found` is the ordinary case. `empty_no_manifests` and `empty_with_manifests` both mean the scan produced no components, so a passing gate reflects the absence of anything to judge rather than a clean result: the first is expected for a build system BomLens Portal does not read, the second points at a scan failure. Empty on a portal too old to report it. |
+| `commit-status` | Status mode: the commit status BomLens Portal posted (`success`, `failure` or `error`), or `pending` when the wait ran out. Empty in exit-code mode. |
+| `status-posted` | Status mode: `true` when the code host accepted the commit status. Empty in exit-code mode. |
+| `checks` | Status mode: the per-gate results of the verdict as a JSON array. Empty in exit-code mode. |
 
 Use them in subsequent steps:
 

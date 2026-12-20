@@ -89,6 +89,9 @@ masked 플래그는 잡 로그에 Key가 그대로 노출되는 것을 막습니
 | `TRUSTEDOSS_FAIL_ON_GATE` | no | `true` | `false`(대소문자 무관)일 때만 권고 모드입니다. 게이트가 실패해도 잡은 계속되고 그 사실을 출력합니다. 그 밖의 값은 게이트 실패 시 1로 종료합니다. |
 | `TRUSTEDOSS_POLL_TIMEOUT` | no | `1800` | 최종 상태까지 기다리는 최대 초. |
 | `TRUSTEDOSS_POLL_INTERVAL` | no | `30` | 폴링 간격(초). |
+| `TRUSTEDOSS_GATE_MODE` | no | `exit_code` | `exit_code`는 게이트가 실패하면 1로 끝납니다. `status`는 BomLens Portal에 `CI_COMMIT_SHA`의 커밋 상태 게시를 요청하고, 게시하지 못했을 때만 1로 끝납니다. 파이프라인 전체에 설정합니다. [커밋 상태 모드](gate-mode.md)를 보세요. |
+| `TRUSTEDOSS_PIN_COMMIT` | no | `false` | `true`이면 exit_code 모드의 스캔도 브랜치 대신 `CI_COMMIT_SHA`를 정확히 체크아웃합니다. |
+| `TRUSTEDOSS_VERDICT_TIMEOUT` | no | `600` | status 모드에서 게이트가 아직 실행 중일 때 기다리는 최대 초. |
 | `TRUSTEDOSS_POST_MR_COMMENT` | no | `true` | 향후 GitLab Notes API 통합용 예약. 현재 릴리스에서는 요청이 스테이징되지만 백엔드가 전송할 수 없습니다 — 위 경고 참고. |
 
 게이트 결과의 `gate` 값은 `pass` 또는 `fail`입니다. 그 밖의 값이 오면 판정을 기록하기 전에 `FATAL:` 줄을 남기고 종료 코드 1로 작업을 멈춥니다. 게이트 엔드포인트가 예상하지 못한 HTTP 상태를 돌려줄 때와 같은 처리이고, `TRUSTEDOSS_FAIL_ON_GATE`가 `false`여도 마찬가지입니다. 템플릿이 읽지 못한 판정을 통과로 다루지 않기 위해서입니다.

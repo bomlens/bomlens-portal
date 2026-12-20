@@ -180,6 +180,10 @@ The build stays green; the gate verdict is recorded in the console log only.
 
 The full [`templates/Jenkinsfile.example`](https://github.com/bomlens/bomlens-portal/blob/main/templates/Jenkinsfile.example) has a setting for this, `TRUSTEDOSS_FAIL_ON_GATE`. Only `false`, in any letter case, is advisory, and the log then says the build continues with a failed gate. A verdict other than `pass` or `fail` always fails the build.
 
+### Pin the scan to the built commit
+
+Set `TRUSTEDOSS_PIN_COMMIT = 'true'` in the example's `environment` block to scan exactly `GIT_COMMIT` instead of the branch's latest state. The portal needs `COMMIT_PINNED_SCANS_ENABLED`. Build the pull request's own revision when you turn this on: a build that merges the target branch locally has a commit the code host never saw. The Jenkins example keeps gating on the exit code; [commit status mode](gate-mode.md) is in the GitLab template and the GitHub Action.
+
 ### Post the SBOM as a build artifact
 
 The SBOM export endpoint does **not** accept API keys in this release — it

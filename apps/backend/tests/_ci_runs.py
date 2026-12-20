@@ -28,7 +28,20 @@ from urllib.parse import urlsplit
 
 import yaml  # type: ignore[import-untyped]  # PyYAML ships no stubs
 
-from tests._sarif_templates import read_template, repo_root
+# No pytest and nothing else of the backend: tools/ci-exit-codes/check.py
+# loads this file by path on a CI runner that has only Python and PyYAML.
+
+
+def repo_root() -> Path:
+    for parent in Path(__file__).resolve().parents:
+        if (parent / "templates" / "gitlab-ci.yml").is_file():
+            return parent
+    raise FileNotFoundError("repository root not reachable: backend-only checkout")
+
+
+def read_template(name: str) -> str:
+    return (repo_root() / "templates" / name).read_text(encoding="utf-8")
+
 
 KEY = "tos_abc_S3cr3t-value.1"
 SHA = "0123456789abcdef0123456789abcdef01234567"
@@ -138,6 +151,10 @@ def running_portal() -> Iterator[Portal]:
                 )
             )
             status, text, headers = stub.answer(step)
+            if status == 0:
+                # Hang up without an answer, as an unreachable portal would.
+                self.close_connection = True
+                return
             self.send_response(status)
             self.send_header("Retry-After", headers.get("Retry-After", "0"))
             self.send_header("Content-Length", str(len(text.encode())))
@@ -257,7 +274,7 @@ def _tools(tmp: Path) -> tuple[Path, Path]:
     real_curl = shutil.which("curl")
     assert real_curl, "curl is required"
     bin_dir = tmp / "bin"
-    bin_dir.mkdir(exist_ok=True)
+    bin_dir.mkdir(parents=True, exist_ok=True)
     argv_log = tmp / "curl-argv"
     shim = bin_dir / "curl"
     # One NUL-ended record per call: `echo` would expand the `\\n` in `-w`.
@@ -380,7 +397,7 @@ def run_action(
     context = action_context(base_inputs, {**GITHUB_PULL_REQUEST, **(github or {})})
     ran: list[str] = []
     outputs_dir = tmp / "outputs"
-    outputs_dir.mkdir(exist_ok=True)
+    outputs_dir.mkdir(parents=True, exist_ok=True)
     summary = tmp / "summary"
     last = Run(0, "", "", {}, [])
     stdout = stderr = ""
@@ -396,7 +413,9 @@ def run_action(
         output = outputs_dir / f"{index}"
         env["GITHUB_OUTPUT"] = str(output)
         env["GITHUB_STEP_SUMMARY"] = str(summary)
-        last = run_shell(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]], tmp, env)
+        last = run_shell(
+            ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]], tmp, env
+        )
         ran.append(step["name"])
         stdout += last.stdout
         stderr += last.stderr
