@@ -735,7 +735,10 @@ def test_the_openapi_cache_is_keyed_on_the_switch(monkeypatch: pytest.MonkeyPatc
     off = set(app.openapi()["paths"])
     monkeypatch.setenv("GATE_VERDICTS_ENABLED", "true")
     on = set(app.openapi()["paths"])
-    assert on - off == {"/v1/projects/{project_id}/gate-verdicts"}
+    assert on - off == {
+        "/v1/projects/{project_id}/gate-verdicts",
+        "/v1/projects/{project_id}/gate-verdicts/{verdict_id}",
+    }
     operation = app.openapi()["paths"]["/v1/projects/{project_id}/gate-verdicts"]["post"]
     schema = operation["requestBody"]["content"]["application/json"]["schema"]
     assert schema["required"] == ["commit_sha"]
