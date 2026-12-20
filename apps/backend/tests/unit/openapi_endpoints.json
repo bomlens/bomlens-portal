@@ -1048,9 +1048,11 @@
     "X-Hub-Signature-256"
   ],
   "POST /v1/webhooks/gitlab": [
+    "Idempotency-Key",
     "X-Gitlab-Event",
     "X-Gitlab-Token",
-    "X-Gitlab-Webhook-UUID"
+    "X-Gitlab-Webhook-UUID",
+    "webhook-id"
   ],
   "PUT /v1/admin/organizations/{organization_id}/registry-credentials": [
     "organization_id"

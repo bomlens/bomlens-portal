@@ -363,6 +363,41 @@ async def test_valid_token_push_hook_enqueues_scan(
     assert len(captured_dispatches) == 1
 
 
+async def test_a_resent_push_is_a_duplicate_by_its_idempotency_key(
+    client: AsyncClient, captured_dispatches: list[str]
+) -> None:
+    """GitLab 17.4+ keeps ``Idempotency-Key`` across its retries and a
+    manual resend, and draws a new ``X-Gitlab-Webhook-UUID`` for every
+    request. The resend is recognised by the key and scans nothing; another
+    push with its own key is a delivery of its own."""
+    project, secret = await _make_gitlab_project(client)
+    body = json.dumps(_push_payload(project.git_url)).encode()
+    key = str(uuid.uuid4())
+
+    def headers(idempotency_key: str) -> dict[str, str]:
+        return {
+            "Content-Type": "application/json",
+            "X-Gitlab-Token": secret,
+            "X-Gitlab-Event": "Push Hook",
+            "X-Gitlab-Webhook-UUID": str(uuid.uuid4()),
+            "Idempotency-Key": idempotency_key,
+        }
+
+    first = await client.post("/v1/webhooks/gitlab", content=body, headers=headers(key))
+    resent = await client.post("/v1/webhooks/gitlab", content=body, headers=headers(key))
+    assert first.json()["status"] == "enqueued"
+    assert first.json()["delivery_id"] == f"key:{key}"
+    assert resent.json()["status"] == "duplicate"
+    assert len(captured_dispatches) == 1
+
+    other = json.dumps(_push_payload(project.git_url)).encode()
+    again = await client.post(
+        "/v1/webhooks/gitlab", content=other, headers=headers(str(uuid.uuid4()))
+    )
+    # Not a duplicate: it reaches the scan step (a scan is still active).
+    assert again.json()["status"] == "skipped_active_scan"
+
+
 async def test_merge_request_hook_enqueues_scan(
     client: AsyncClient, captured_dispatches: list[str]
 ) -> None:
