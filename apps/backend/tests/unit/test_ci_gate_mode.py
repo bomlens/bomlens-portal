@@ -732,6 +732,35 @@ def test_gitlab_refuses_a_wait_value_too_long_to_add(
     assert portal.requests == []
 
 
+@pytest.mark.parametrize("body", ["null", "[]", "<html>"])
+def test_a_201_that_is_not_a_verdict_stops_with_its_own_message(
+    body: str, tmp_path: Path, portal: Portal
+) -> None:
+    portal.defaults["verdict"] = (201, body)
+
+    gitlab = run_gitlab(tmp_path / "g", portal, **STATUS)
+    action, _ = run_action(tmp_path / "a", portal, inputs=ACTION_STATUS)
+
+    for run in (gitlab, action):
+        assert run.code == 1
+        assert "answered 201 with a body that is not a verdict." in run.stdout
+        assert "target_state" not in run.stdout
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("poll-interval-seconds", "12345"), ("verdict-timeout-seconds", "123456")],
+)
+def test_action_refuses_a_wait_value_too_long_to_add(
+    name: str, value: str, tmp_path: Path, portal: Portal
+) -> None:
+    run, _ = run_action(tmp_path, portal, inputs={**ACTION_STATUS, name: value})
+
+    assert run.code == 1
+    assert f"::error::{name} must be a number of seconds" in run.stdout
+    assert portal.requests == []
+
+
 def test_the_verdict_step_checks_the_wait_values_again(tmp_path: Path, portal: Portal) -> None:
     """The verdict step must not rely on the trigger step for its arithmetic."""
     definition = action_definition()
