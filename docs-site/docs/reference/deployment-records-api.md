@@ -67,6 +67,10 @@ The answers, in this order:
 
 The body is read only after the project's 404 and 403 and the rate limit,
 so a caller who may not write to the project learns nothing from the body.
+Once the body has arrived the credential and the role are judged again, as
+for the SARIF upload: a key revoked, made read-only or orphaned while the
+body arrived gets 401 or 403, a role lost meanwhile gets 403, and nothing is
+stored.
 
 ## Read the records of a service {#read}
 
@@ -128,8 +132,9 @@ priority and the service page.
 - There is no way to withdraw a record. Report the version that runs now
   instead.
 - A finding's own stored tier counts every current production record of its
-  project, including records for services the reader cannot see; the reason
-  code names no service.
+  project from a service it is still linked to, including services the
+  reader cannot see; the reason code names no service. A record whose link
+  is gone stays in the history and raises nothing.
 
 ## Retention {#retention}
 

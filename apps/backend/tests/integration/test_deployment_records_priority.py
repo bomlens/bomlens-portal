@@ -64,6 +64,8 @@ def _migrate_once() -> None:
 @pytest.fixture(autouse=True)
 def _storage_on(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "true")
+    # Model p2 needs services on as well; a test that asks otherwise says so.
+    monkeypatch.setenv("SERVICES_ENABLED", "true")
 
 
 # ---------------------------------------------------------------------------
@@ -350,6 +352,69 @@ def test_two_services_each_with_a_current_record_both_count(
     _recompute(project)
     assert _stored(fa) == _expected("p2", True)
     assert _stored(fb) == _expected("p2", True)
+
+
+def test_with_services_off_the_model_stays_p1(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DEPLOYMENT_RECORDS_ENABLED", "true")
+    monkeypatch.delenv("SERVICES_ENABLED", raising=False)
+    project, service, _g = _project()
+    scan = _scan(project)
+    finding = _finding(project)
+    _seen_by(scan, finding)
+    _record(service, project, scan_id=scan)
+    _recompute(project)
+    assert _stored(finding) == _expected("p1", False)
+
+
+def test_lifecycle_link_record_unlink_recompute(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A raise lasts only as long as the link that explains it."""
+    monkeypatch.setenv("DEPLOYMENT_RECORDS_ENABLED", "true")
+    project, service, _g = _project()
+    scan = _scan(project)
+    finding = _finding(project)
+    _seen_by(scan, finding)
+    _record(service, project, scan_id=scan)
+    _recompute(project)
+    assert _stored(finding) == _expected("p2", True)
+
+    with sync_session_scope() as s:
+        link = s.execute(
+            select(ServiceProject).where(
+                ServiceProject.service_id == service, ServiceProject.project_id == project
+            )
+        ).scalar_one()
+        s.delete(link)
+        s.commit()
+    _recompute(project)
+    assert _stored(finding) == _expected("p2", False)
+
+    # Linked again, the record still current: the raise comes back.
+    with sync_session_scope() as s:
+        s.add(ServiceProject(service_id=service, project_id=project))
+        s.commit()
+    _recompute(project)
+    assert _stored(finding) == _expected("p2", True)
+
+
+def test_a_stale_link_raises_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A project moved out of the owner group's tree keeps its link row until
+    an owner move prunes it; every read drops it, and so does the raise."""
+    monkeypatch.setenv("DEPLOYMENT_RECORDS_ENABLED", "true")
+    project, service, group = _project()
+    scan = _scan(project)
+    finding = _finding(project)
+    _seen_by(scan, finding)
+    _record(service, project, scan_id=scan)
+    with sync_session_scope() as s:
+        org_id = s.get(Team, group).organization_id  # type: ignore[union-attr]
+        suffix = uuid.uuid4().hex[:8]
+        elsewhere = Team(organization_id=org_id, name=f"E {suffix}", slug=f"e-{suffix}")
+        s.add(elsewhere)
+        s.flush()
+        s.execute(sa.update(Project).where(Project.id == project).values(team_id=elsewhere.id))
+        s.commit()
+    _recompute(project)
+    assert _stored(finding) == _expected("p2", False)
 
 
 # ---------------------------------------------------------------------------

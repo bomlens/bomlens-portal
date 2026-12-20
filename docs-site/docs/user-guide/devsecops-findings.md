@@ -453,8 +453,8 @@ returns both.
 
 ### Reported deployments, model p2 {#priority-deployments}
 
-With `DEPLOYMENT_RECORDS_ENABLED` on, priorities are computed with model
-`p2`; with it off they stay on model `p1`, and `p1` is what this page
+With `DEPLOYMENT_RECORDS_ENABLED` and `SERVICES_ENABLED` both on,
+priorities are computed with model `p2`; otherwise they stay on model `p1`, and `p1` is what this page
 describes everywhere else. Model `p2` is `p1` plus one rule. A person or CI
 [reports which scan or release of a project a service runs](../reference/deployment-records-api.md).
 A finding that a scan of a current production record saw gets
@@ -464,7 +464,13 @@ whose other inputs are the same the ones running in production come first.
 A deployment record is a reported value: the portal does not check that the
 scan is what runs. It only raises. A newer record that names another scan
 takes the raise away from findings that are not in that scan, and puts them
-back where model `p1` would put them, never lower. Turning the setting on or
+back where model `p1` would put them, never lower. Only records of a
+service the project is still linked to count, by the rule every read uses.
+An unlink, applied directly or through a change request, and an owner move
+that removes links already outside the tree recompute the project at once,
+and the raise goes with the link. A link that a group move leaves outside
+the tree stops counting at the project's next recompute or the daily
+backfill. Turning the setting on or
 off changes the model; each stored value moves to the other model at its
 next recompute or the daily backfill, and until then its service tiers are
 not shown.

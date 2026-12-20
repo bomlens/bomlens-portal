@@ -53,7 +53,7 @@ from typing import Any
 
 import structlog
 from limits import parse as parse_limit
-from sqlalchemy import String, and_, cast, func, select, union
+from sqlalchemy import String, and_, any_, cast, func, or_, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
@@ -63,12 +63,14 @@ from core.config import security_check_upload_rate_limit
 from core.ratelimit import limiter
 from core.security import CurrentUser, _has_at_least
 from models import APIKey, Project, Scan, VulnerabilityFinding
+from models.auth import Group
 from models.deployment_record import (
     DEPLOYMENT_PRODUCTION,
     DEPLOYMENT_SOURCE_CI,
     DEPLOYMENT_SOURCE_HUMAN,
     DeploymentRecord,
 )
+from models.security_finding_vocab import PRIORITY_MODEL_DEPLOYMENT
 from models.service import Service, ServiceProject
 from services import service_catalog as catalog
 from services.security_check_access import (
@@ -197,11 +199,39 @@ def _label_matches(label: Any) -> ColumnElement[bool]:
     )
 
 
+def _linked_now() -> ColumnElement[bool]:
+    """The record's project is linked to its service now, and the link is not
+    stale: the project's group is the owner group or below it, in the same
+    organization (the rule of ``service_catalog._in_structural_tree``). A
+    record of an unlinked project raises nothing, so no raise outlives the
+    link that every read already drops."""
+    project_group = (
+        select(Group.id)
+        .join(Project, Project.group_id == Group.id)
+        .join(Service, Service.id == DR.service_id)
+        .where(
+            Project.id == DR.project_id,
+            Group.organization_id == Service.organization_id,
+            or_(Group.id == Service.owner_group_id, Service.owner_group_id == any_(Group.path)),
+        )
+    )
+    link = select(ServiceProject.id).where(
+        ServiceProject.service_id == DR.service_id,
+        ServiceProject.project_id == DR.project_id,
+    )
+    return and_(link.exists(), project_group.exists())
+
+
 def _current_production(project_id: uuid.UUID) -> Any:
-    """The current production record of each service for one project."""
+    """The current production record of each service still linked to one
+    project."""
     return (
         select(DR.service_id, DR.scan_id, DR.release_label)
-        .where(DR.project_id == project_id, DR.environment == DEPLOYMENT_PRODUCTION)
+        .where(
+            DR.project_id == project_id,
+            DR.environment == DEPLOYMENT_PRODUCTION,
+            _linked_now(),
+        )
         .distinct(DR.service_id)
         .order_by(DR.service_id, DR.reported_at.desc(), DR.id.desc())
         .subquery("current_production")
@@ -296,6 +326,23 @@ async def _resolved_scans(
             s for s, _c in sorted(found.items(), key=lambda kv: (kv[1], kv[0]), reverse=True)
         ]
     return out
+
+
+def request_recompute_after_unlink(session: AsyncSession, project_ids: Sequence[uuid.UUID]) -> None:
+    """After a link goes, recompute the projects' priorities once the
+    transaction commits, so a ``deployed_production`` raise from that
+    service's records does not stay with no link to explain it. Only under
+    model p2: under p1 a link changes no stored value."""
+    from services.finding_priority_store import (
+        current_priority_model,
+        request_recompute_after_commit,
+    )
+
+    if not project_ids or current_priority_model() != PRIORITY_MODEL_DEPLOYMENT:
+        return
+    request_recompute_after_commit(
+        session.sync_session, project_ids=list(project_ids), cause="service_unlink"
+    )
 
 
 # ---------------------------------------------------------------------------

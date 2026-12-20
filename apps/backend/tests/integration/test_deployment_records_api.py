@@ -583,3 +583,98 @@ async def test_resolved_scans_follow_the_reported_scan_and_label(
     [listed] = (await _list(client, w)).json()["items"]
     assert set(listed["resolved_scan_ids"]) == {str(named.id), str(labelled.id)}
     assert listed["scan_id"] == str(named.id) and listed["release_label"] == "r7"
+
+
+# ---------------------------------------------------------------------------
+# The credential judged again after the body (security review, low)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("change", "status"),
+    [("nothing", 201), ("revoked", 401), ("narrowed", 403), ("demoted", 403)],
+)
+async def test_a_key_changed_while_the_body_arrives_stores_nothing(
+    client: AsyncClient, on: Any, change: str, status: int
+) -> None:
+    from datetime import UTC, datetime
+
+    from models import APIKey, Membership
+    from tests._security_check_upload import BodyProbe
+
+    w = await _world(client)
+    factory = await _factory(client)
+    key_id, token = await issue_key(
+        factory, issuer=w.users["developer"], project_id=w.projects["own"].id
+    )
+
+    async def meanwhile() -> None:
+        async with factory() as session:
+            if change == "revoked":
+                await session.execute(
+                    sa.update(APIKey)
+                    .where(APIKey.id == key_id)
+                    .values(revoked_at=datetime.now(tz=UTC))
+                )
+            elif change == "narrowed":
+                await session.execute(
+                    sa.update(APIKey)
+                    .where(APIKey.id == key_id)
+                    .values(permission_breadth="read_only")
+                )
+            elif change == "demoted":
+                await session.execute(
+                    sa.update(Membership)
+                    .where(Membership.user_id == w.users["developer"].id)
+                    .values(role="viewer")
+                )
+            await session.commit()
+
+    body = json.dumps(
+        {"service_id": w.service, "environment": "production", "release_label": "v1"}
+    ).encode()
+    probe = BodyProbe(body, chunk=8, on_start=meanwhile)
+    response = await client.post(
+        f"/v1/projects/{w.projects['own'].id}/deployments",
+        content=probe.stream(),
+        headers={**_bearer(token), "Content-Type": "application/json"},
+    )
+    assert probe.errors == []
+    assert probe.served == len(body)
+    assert response.status_code == status, response.text
+    rows = await _rows(client, w.projects["own"].id)
+    assert len(rows) == (1 if status == 201 else 0)
+
+
+# ---------------------------------------------------------------------------
+# An unlink asks for a recompute (security review, medium)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("services_switch", "sent"), [("true", True), (None, False)])
+async def test_an_unlink_asks_for_a_recompute_under_model_p2(
+    client: AsyncClient,
+    on: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    services_switch: str | None,
+    sent: bool,
+) -> None:
+    monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "true")
+    w = await _world(client)
+    assert (await _report(client, w)).status_code == 201
+    on.clear()
+    from services import finding_priority_store as store
+
+    # Model p2 needs both switches; the unlink route itself needs services,
+    # so the "off" case reads the model the hook sees with services off.
+    if services_switch is None:
+        monkeypatch.setattr(store, "deployment_priority_enabled", lambda: False)
+    response = await client.delete(
+        f"/v1/services/{w.service}/projects/{w.projects['own'].id}",
+        headers=_auth(w.users["admin"]),
+    )
+    assert response.status_code == 204, response.text
+    expected = [
+        {"project_ids": [w.projects["own"].id], "check_types": None, "cause": "service_unlink"}
+    ]
+    assert on == (expected if sent else [])

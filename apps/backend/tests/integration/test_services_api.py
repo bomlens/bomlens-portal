@@ -1036,8 +1036,15 @@ async def test_history_shows_the_actor_only_to_team_admin(
 
 @pytest.mark.parametrize("where", ["other_subtree", "other_organization"])
 async def test_owner_move_removes_links_already_outside_the_tree(
-    client: AsyncClient, enabled: None, where: str
+    client: AsyncClient, enabled: None, where: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Unit 3-14: a pruned link asks for a priority recompute under model p2.
+    from services import finding_priority_store as store
+
+    monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "true")
+    monkeypatch.setenv("DEPLOYMENT_RECORDS_ENABLED", "true")
+    sent: list[dict[str, Any]] = []
+    monkeypatch.setattr(store, "request_recompute", lambda **kw: sent.append(kw))
     w = await _world(client)
     created = await _create(client, w)
     assert (await _link(client, w, created["id"], "child")).status_code == 201
@@ -1085,6 +1092,9 @@ async def test_owner_move_removes_links_already_outside_the_tree(
     assert [r.action for r in rows] == ["create", "delete"]
     assert rows[1].group_id == w.p.id  # bound to the group that owned it
     assert rows[1].actor_user_id == both.id
+    assert sent == [
+        {"project_ids": [w.projects["child"].id], "check_types": None, "cause": "service_unlink"}
+    ]
 
 
 async def test_owner_move_keeps_links_inside_the_tree(client: AsyncClient, enabled: None) -> None:
