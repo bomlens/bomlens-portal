@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 BomLens Portal contributors
+/**
+ * The stored gate verdicts of a project (apps/backend/api/v1/gate_verdicts.py,
+ * unit 4-17). The routes answer only while `features.gate_verdicts` of
+ * `GET /v1/about` is true.
+ */
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+
+import { api } from "@/lib/api";
+
+export type VerdictOverall = "pass" | "fail" | "pending";
+export type VerdictTargetState = "success" | "failure" | "pending" | "error";
+export type DeliveryState = "none" | "unknown" | "posted" | "failed";
+
+export interface VerdictCounts {
+  critical: number;
+  high: number;
+  medium: number;
+  low: number;
+  info: number;
+  unknown: number;
+}
+
+export interface VerdictCheck {
+  check_type: string;
+  state:
+    | "pass"
+    | "violation"
+    | "no_run"
+    | "processing"
+    | "not_applicable"
+    | "baseline_sha_mismatch";
+  verdict: VerdictOverall;
+  decides_overall: boolean;
+  counts: VerdictCounts;
+  excepted_counts: VerdictCounts;
+  excepted_count: number;
+  blocking_count: number;
+  policy: {
+    block_severity: "critical" | "high" | "medium" | "low" | "info";
+    enforcement_mode: "observe" | "warn" | "block";
+    missing_run_mode: string;
+    commit_status_enforcement_mode: string;
+    commit_status_observe_reason: string | null;
+  };
+  scan_id: string | null;
+  run_ids: string[];
+  reason_codes: string[];
+}
+
+export interface VerdictSummary {
+  id: string;
+  project_id: string;
+  commit_sha: string;
+  status_name: string;
+  is_head: boolean;
+  overall: VerdictOverall;
+  target_state: VerdictTargetState;
+  posted: boolean;
+  delivery_state: DeliveryState;
+  reason: string | null;
+  failed_checks: string[];
+  excepted_count: number;
+  created_at: string;
+}
+
+export interface VerdictDetail extends VerdictSummary {
+  description: string | null;
+  sha_source: string | null;
+  evidence_scan_id: string | null;
+  evidence_run_ids: string[];
+  checks: VerdictCheck[];
+}
+
+export interface VerdictPage {
+  items: VerdictSummary[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface VerdictListParams {
+  page: number;
+  page_size: number;
+  heads_only?: boolean;
+  commit_sha?: string;
+}
+
+export async function listGateVerdicts(
+  projectId: string,
+  params: VerdictListParams,
+): Promise<VerdictPage> {
+  const { data } = await api.get<VerdictPage>(
+    `/v1/projects/${projectId}/gate-verdicts`,
+    { params },
+  );
+  return data;
+}
+
+export async function getGateVerdict(
+  projectId: string,
+  verdictId: string,
+): Promise<VerdictDetail> {
+  const { data } = await api.get<VerdictDetail>(
+    `/v1/projects/${projectId}/gate-verdicts/${verdictId}`,
+  );
+  return data;
+}
+
+export function useGateVerdicts(
+  projectId: string,
+  params: VerdictListParams,
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: ["gate-verdicts", projectId, params],
+    queryFn: () => listGateVerdicts(projectId, params),
+    placeholderData: keepPreviousData,
+    enabled,
+  });
+}
+
+export function useGateVerdict(projectId: string, verdictId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["gate-verdicts", projectId, "detail", verdictId],
+    queryFn: () => getGateVerdict(projectId, verdictId),
+    enabled,
+  });
+}

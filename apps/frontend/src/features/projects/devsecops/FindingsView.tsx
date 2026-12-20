@@ -41,7 +41,6 @@ import { FindingDrawer } from "./FindingDrawer";
 import { findingErrorMessage } from "./findingErrors";
 import { FindingPackageDetails } from "./FindingPackageDetails";
 import {
-  DEFAULT_FILTERS,
   FINDING_PARAM,
   isFindingsDisabled,
   useFindings,
@@ -53,6 +52,11 @@ import {
 import { FindingsBulkBar } from "./FindingsBulkBar";
 import { HOLDS_PARAM } from "./holdsApi";
 import { HoldsPanel } from "./HoldsPanel";
+import {
+  filtersFromAddress,
+  GATE_CHECK_PARAM,
+  GATE_SEVERITY_PARAM,
+} from "./gateFilter";
 import {
   FINDING_SEVERITIES,
   FINDING_SORTS,
@@ -112,7 +116,9 @@ export function FindingsView({
 }) {
   const { t } = useTranslation("devsecops");
   const [params, setParams] = useSearchParams();
-  const [filters, setFilters] = useState<FindingFilters>(DEFAULT_FILTERS);
+  const [filters, setFilters] = useState<FindingFilters>(() =>
+    filtersFromAddress(params),
+  );
   // Whether the status filter in force is the one the priority sort set.
   const [statusFromSort, setStatusFromSort] = useState(false);
   const priorityOn = usePriorityEnabled();
@@ -203,6 +209,17 @@ export function FindingsView({
       fromSort = false;
     }
     setFilters(next);
+    if (params.has(GATE_CHECK_PARAM)) {
+      setParams(
+        (prev) => {
+          const merged = new URLSearchParams(prev);
+          merged.delete(GATE_CHECK_PARAM);
+          merged.delete(GATE_SEVERITY_PARAM);
+          return merged;
+        },
+        { replace: true },
+      );
+    }
     setStatusFromSort(fromSort);
     setSelected(new Map());
   }

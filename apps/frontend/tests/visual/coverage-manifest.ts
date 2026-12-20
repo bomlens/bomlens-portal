@@ -71,6 +71,12 @@ export const VISUAL_COVERAGE: Record<string, VisualCoverage> = {
       "Wide evidence table under the shared DevSecOps header and sub " +
       "navigation, with the not-a-certification notice above it.",
   },
+  GateVerdictPage: {
+    exempt:
+      "Draws stored verdicts only, which the gates' seed cannot make while " +
+      "GATE_VERDICTS_ENABLED needs the repost task (unit 4-13); the templates " +
+      "(heading, definition list, plain tables) are guarded by other screens.",
+  },
   SearchPage: {
     exempt:
       "Tabs + inline filter bar + paginated rows — the same three templates " +

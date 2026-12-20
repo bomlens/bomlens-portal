@@ -4,7 +4,8 @@
     "posture": "Status",
     "findings": "Findings",
     "ci": "CI integration",
-    "evidence": "Evidence"
+    "evidence": "Evidence",
+    "verdicts": "Verdicts"
   },
   "load_failed": "Could not load the security checks.",
   "reported_note": "Results, commits and run times are the values CI reported. The last run is ordered by the time the portal received it.",
@@ -859,5 +860,100 @@
         "load": "The exceptions could not be loaded."
       }
     }
+  },
+  "verdicts": {
+    "title": "Gate verdict",
+    "heading": "Verdict for commit {{sha}}",
+    "back": "Verdict history",
+    "unavailable": "This server does not record gate verdicts.",
+    "empty": {
+      "title": "No verdicts yet",
+      "text": "A CI job records a verdict for a commit when it calls the gate verdict API."
+    },
+    "page": "Page {{page}} of {{total}}",
+    "previous": "Previous",
+    "next": "Next",
+    "overall": {
+      "pass": "Passed",
+      "fail": "Failed",
+      "pending": "Pending"
+    },
+    "column": {
+      "commit": "Commit",
+      "result": "Result",
+      "failed": "Failed gates",
+      "status": "Commit status",
+      "when": "Judged",
+      "gate": "Gate",
+      "policy": "Policy",
+      "findings": "Findings counted",
+      "links": "Look into it"
+    },
+    "superseded": "superseded",
+    "superseded_note": "A newer verdict for this commit replaced this one.",
+    "delivery": {
+      "none": "Not sent",
+      "unknown": "Not confirmed",
+      "posted": "Posted",
+      "failed": "Not posted"
+    },
+    "delivery_reason": {
+      "no_connection": "no code host connection",
+      "pipeline_id_required": "the job sent no pipeline id",
+      "host_unauthorized": "the host refused the credential",
+      "host_not_found": "the host did not find the repository or commit",
+      "host_unavailable": "the host was unavailable",
+      "host_refused": "the host refused the status",
+      "host_timeout": "the host did not answer in time",
+      "credential_unavailable": "the credential could not be used",
+      "earlier_post_unsettled": "an earlier post may still arrive"
+    },
+    "field": {
+      "commit": "Commit",
+      "status_name": "Status name",
+      "posted": "Commit status",
+      "description": "Status text",
+      "judged": "Judged",
+      "scan": "Scan"
+    },
+    "open_scan": "Open the scan",
+    "gates": "Results by gate",
+    "no_gates": "This verdict holds no gate results.",
+    "gate_state": {
+      "pass": "No findings at the blocking level",
+      "violation": "Findings at the blocking level",
+      "no_run": "No result for this commit",
+      "processing": "Still processing",
+      "not_applicable": "Declared not applicable",
+      "baseline_sha_mismatch": "The named scan is of another commit"
+    },
+    "reason": {
+      "forbidden_license": "Forbidden license",
+      "epss": "Exploit probability (EPSS)",
+      "kev": "Known exploited vulnerability",
+      "eol": "End of life component",
+      "incomplete_scan": "Incomplete scan",
+      "malicious": "Malicious package",
+      "commit_unknown": "The commit is not known",
+      "runs_failed": "The runs failed",
+      "evidence_truncated": "Results were cut short"
+    },
+    "mode": {
+      "observe": "Observe",
+      "warn": "Warn",
+      "block": "Block"
+    },
+    "blocks_at": "from {{severity}}",
+    "link": {
+      "vulnerabilities": "Open vulnerabilities",
+      "findings": "Open findings",
+      "licenses": "Open forbidden licenses",
+      "exceptions": "Open exceptions"
+    },
+    "links_note": "Links show the project's current findings at the blocking level, without closed and excepted ones. They can differ from the counts stored with this verdict.",
+    "history": "Verdicts of this commit",
+    "history_limited": "Showing the newest {{count}}.",
+    "excepted": "{{count}} released by exception",
+    "current": "this verdict"
   }
 }

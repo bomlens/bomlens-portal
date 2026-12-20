@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 BomLens Portal contributors
+/**
+ * The verdict page and history (unit 4-17): the four states, the generic
+ * not-found page for a hidden or missing verdict, the excepted mark and the
+ * links to what a failing gate counted.
+ */
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { filtersFromAddress } from "@/features/projects/devsecops/gateFilter";
+import { DEFAULT_FILTERS } from "@/features/projects/devsecops/findingsApi";
+import { findingLinks, severitiesAtOrAbove } from "@/features/verdicts/findingLinks";
+import { GateVerdictPage } from "@/features/verdicts/GateVerdictPage";
+import type { VerdictCheck, VerdictDetail } from "@/features/verdicts/verdictsApi";
+import { VerdictsView } from "@/features/verdicts/VerdictsView";
+import { api } from "@/lib/api";
+import { ProblemError } from "@/lib/problem";
+
+const zero = { critical: 0, high: 0, medium: 0, low: 0, info: 0, unknown: 0 };
+
+function check(patch: Partial<VerdictCheck> = {}): VerdictCheck {
+  return {
+    check_type: "sast",
+    state: "violation",
+    verdict: "fail",
+    decides_overall: true,
+    counts: { ...zero, high: 2 },
+    excepted_counts: { ...zero, critical: 1 },
+    excepted_count: 1,
+    blocking_count: 2,
+    policy: {
+      block_severity: "high",
+      enforcement_mode: "block",
+      missing_run_mode: "failed",
+      commit_status_enforcement_mode: "block",
+      commit_status_observe_reason: null,
+    },
+    scan_id: null,
+    run_ids: [],
+    reason_codes: [],
+    ...patch,
+  };
+}
+
+const verdict: VerdictDetail = {
+  id: "v2",
+  project_id: "p1",
+  commit_sha: "a".repeat(40),
+  status_name: "bomlens-portal/demo",
+  is_head: false,
+  overall: "fail",
+  target_state: "failure",
+  posted: false,
+  delivery_state: "failed",
+  reason: "host_refused",
+  failed_checks: ["sast"],
+  excepted_count: 1,
+  created_at: "2026-12-20T00:00:00Z",
+  description: "Blocked: sast 2 findings",
+  sha_source: "caller",
+  evidence_scan_id: "s1",
+  evidence_run_ids: [],
+  checks: [check()],
+};
+
+let features: Record<string, boolean>;
+let detail: () => unknown;
+let list: () => unknown;
+
+function problem(status: number) {
+  return new ProblemError(status, { type: "about:blank", title: "x", status }, "x");
+}
+
+beforeEach(() => {
+  features = { gate_verdicts: true, security_finding_states: true };
+  detail = () => ({ data: verdict });
+  list = () => ({ data: { items: [verdict], total: 1, page: 1, page_size: 25 } });
+  vi.restoreAllMocks();
+  vi.spyOn(api, "get").mockImplementation((async (url: string) => {
+    if (url === "/v1/about") return { data: { features, documents: [] } };
+    if (url === "/v1/projects/p1/gate-verdicts") return list();
+    if (url === "/v1/projects/p1/gate-verdicts/v2") return detail();
+    throw problem(404);
+  }) as typeof api.get);
+});
+afterEach(cleanup);
+
+function mount(node: React.ReactNode, path = "/projects/p1/gate-verdicts/v2") {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/projects/:id/gate-verdicts/:verdictId" element={node} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe("GateVerdictPage", () => {
+  it("draws the gates, the excepted mark, the delivery and the history", async () => {
+    mount(<GateVerdictPage />);
+    const page = await screen.findByTestId("verdict-page");
+    expect(within(page).getByTestId("verdict-superseded")).toBeTruthy();
+    expect(within(page).getByTestId("verdict-delivery").textContent).toContain(
+      "the host refused the status",
+    );
+    const row = within(page).getByTestId("verdict-gate");
+    expect(row.getAttribute("data-failed")).toBe("true");
+    expect(within(row).getByTestId("verdict-excepted").getAttribute("data-count")).toBe("1");
+    expect(within(row).getByTestId("verdict-link-findings").getAttribute("href")).toBe(
+      "/projects/p1?tab=devsecops&view=findings&gate_check=sast&gate_severity=critical,high",
+    );
+    const history = await within(page).findByTestId("verdict-history");
+    expect(within(history).getByTestId("verdict-row").getAttribute("aria-current")).toBe("true");
+  });
+
+  it("shows the loading state while the verdict is on its way", async () => {
+    detail = () => new Promise(() => {});
+    mount(<GateVerdictPage />);
+    expect(await screen.findByTestId("verdict-loading")).toBeTruthy();
+    expect(screen.queryByTestId("verdict-page")).toBeNull();
+  });
+
+  it.each([404, 422])("draws the generic not-found page for %i", async (status) => {
+    detail = () => {
+      throw problem(status);
+    };
+    mount(<GateVerdictPage />);
+    expect(await screen.findByTestId("not-found-page")).toBeTruthy();
+    expect(screen.queryByTestId("verdict-error")).toBeNull();
+  });
+
+  it("draws the not-found page while verdicts are off, without asking", async () => {
+    features = { gate_verdicts: false };
+    mount(<GateVerdictPage />);
+    expect(await screen.findByTestId("not-found-page")).toBeTruthy();
+    expect(vi.mocked(api.get)).not.toHaveBeenCalledWith(
+      "/v1/projects/p1/gate-verdicts/v2",
+    );
+  });
+
+  it("says a failed read is a failure, not an absent verdict", async () => {
+    detail = () => {
+      throw problem(500);
+    };
+    mount(<GateVerdictPage />);
+    expect(await screen.findByTestId("verdict-error")).toBeTruthy();
+    expect(screen.queryByTestId("not-found-page")).toBeNull();
+  });
+
+  it("draws the empty state of a verdict with no gates", async () => {
+    detail = () => ({ data: { ...verdict, checks: [] } });
+    mount(<GateVerdictPage />);
+    expect(await screen.findByTestId("verdict-no-gates")).toBeTruthy();
+  });
+});
+
+describe("VerdictsView", () => {
+  it("lists the verdict in force per commit", async () => {
+    mount(<VerdictsView projectId="p1" available />);
+    expect(await screen.findByTestId("verdicts-table")).toBeTruthy();
+    expect(vi.mocked(api.get)).toHaveBeenCalledWith("/v1/projects/p1/gate-verdicts", {
+      params: { page: 1, page_size: 25, heads_only: true },
+    });
+  });
+
+  it("has an empty, an error and a loading state", async () => {
+    list = () => ({ data: { items: [], total: 0, page: 1, page_size: 25 } });
+    mount(<VerdictsView projectId="p1" available />);
+    expect(await screen.findByTestId("verdicts-empty")).toBeTruthy();
+    cleanup();
+    list = () => {
+      throw problem(500);
+    };
+    mount(<VerdictsView projectId="p1" available />);
+    expect(await screen.findByTestId("verdicts-error")).toBeTruthy();
+    cleanup();
+    list = () => new Promise(() => {});
+    mount(<VerdictsView projectId="p1" available />);
+    expect(await screen.findByTestId("verdicts-loading")).toBeTruthy();
+  });
+
+  it("says so and asks nothing while verdicts are off", async () => {
+    mount(<VerdictsView projectId="p1" available={false} />);
+    expect(await screen.findByTestId("verdicts-unavailable")).toBeTruthy();
+    expect(vi.mocked(api.get)).not.toHaveBeenCalled();
+  });
+
+  it("pages", async () => {
+    list = () => ({ data: { items: [verdict], total: 30, page: 1, page_size: 25 } });
+    mount(<VerdictsView projectId="p1" available />);
+    await userEvent.click(await screen.findByTestId("verdicts-next"));
+    expect(vi.mocked(api.get)).toHaveBeenCalledWith("/v1/projects/p1/gate-verdicts", {
+      params: { page: 2, page_size: 25, heads_only: true },
+    });
+  });
+});
+
+describe("the links of a gate", () => {
+  it("orders severities as the gate does, unknown as medium", () => {
+    expect(severitiesAtOrAbove("critical")).toEqual(["critical"]);
+    expect(severitiesAtOrAbove("medium")).toEqual(["critical", "high", "medium", "unknown"]);
+  });
+
+  it("sends SCA to the vulnerabilities and licences, uploads to the findings", () => {
+    const sca = findingLinks(
+      "p1",
+      check({ check_type: "sca", reason_codes: ["forbidden_license"], excepted_count: 0 }),
+      false,
+    );
+    expect(sca.map((l) => l.kind)).toEqual(["vulnerabilities", "licenses"]);
+    expect(findingLinks("p1", check(), false)).toEqual([]);
+  });
+
+  it("offers no findings link for a gate that does not block anything", () => {
+    const links = findingLinks(
+      "p1",
+      check({ state: "pass", blocking_count: 0, excepted_count: 0 }),
+      true,
+    );
+    expect(links).toEqual([]);
+  });
+
+  it("reads the address into the findings filter, ignoring unknown values", () => {
+    const filters = filtersFromAddress(
+      new URLSearchParams("gate_check=sast&gate_severity=critical,bogus"),
+    );
+    expect(filters.check_type).toEqual(["sast"]);
+    expect(filters.severity).toEqual(["critical"]);
+    expect(filters.excepted).toBe(false);
+    expect(filtersFromAddress(new URLSearchParams("gate_check=bogus"))).toEqual(
+      DEFAULT_FILTERS,
+    );
+  });
+});

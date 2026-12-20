@@ -136,6 +136,11 @@ const ServiceDetailPage = lazy(() =>
     default: m.ServiceDetailPage,
   })),
 );
+const GateVerdictPage = lazy(() =>
+  import("@/features/verdicts/GateVerdictPage").then((m) => ({
+    default: m.GateVerdictPage,
+  })),
+);
 const DevSecOpsEvidencePage = lazy(() =>
   import("@/features/devsecops/EvidencePage").then((m) => ({ default: m.EvidencePage })),
 );
@@ -251,6 +256,12 @@ export function AppRoutes() {
           <Route path="groups/:groupId" element={<GroupDetailPage />} />
           <Route path="projects/:id" element={<ProjectDetailPage />} />
           <Route path="projects/:id/compare" element={<ComparePage />} />
+          {/* A stored gate verdict (GATE_VERDICTS_ENABLED); the page draws the
+              not-found screen while it is off. */}
+          <Route
+            path="projects/:id/gate-verdicts/:verdictId"
+            element={<GateVerdictPage />}
+          />
           {/*
            * W10-B: dedicated full-page surface for a single vulnerability
            * finding. Complements the existing drawer surface at

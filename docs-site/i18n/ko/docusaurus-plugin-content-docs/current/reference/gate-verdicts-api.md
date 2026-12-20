@@ -204,6 +204,28 @@ WHERE 'bomlens-portal/payments-api' ~ pattern
 연결을 정해진 시간 넘게 잡지 못하고, 커밋 잠금도 그 시간을 넘겨 잡지 못합니다. 상태를 게시할
 곳은 쓰기 슬롯을 잡기 전에 설정만으로 정하고, 자격 증명은 그 6초 안에서만 만듭니다.
 
+## 저장한 판정 읽기 {#reads}
+
+저장한 내용은 읽기 요청 두 개로 가져옵니다. 로그인한 사용자의 토큰(API 키 아님)과
+프로젝트의 `viewer` 역할이 필요하며, 설정이 꺼져 있으면 함께 꺼집니다.
+
+| 요청 | 응답 |
+|---|---|
+| `GET /v1/projects/{project_id}/gate-verdicts` | 판정을 최신순으로 페이지(`page`, `page_size`)에 담아 줍니다. `heads_only=true`는 커밋별로 지금 적용 중인 판정만, `commit_sha`는 한 커밋의 판정만 남깁니다. |
+| `GET /v1/projects/{project_id}/gate-verdicts/{verdict_id}` | 판정 하나와 게이트별 결과(`checks`), 근거 ID를 줍니다. |
+
+호출자가 볼 수 없는 프로젝트와 그 프로젝트의 것이 아닌 판정은 `404`입니다.
+
+포털에서는 프로젝트의 DevSecOps 탭 **판정**에 커밋별로 적용 중인 판정이 나오고,
+각 판정은 `/projects/{project_id}/gate-verdicts/{verdict_id}`에서 열립니다. 게이트별
+결과, 예외로 해제한 탐지 결과, 실패한 게이트의 탐지 결과로 가는 링크(프로젝트의 현재
+차단 수준 탐지 결과이므로 판정에 저장한 건수와 다를 수 있습니다), 같은 커밋의 다른
+판정을 볼 수 있습니다. 이 주소의 링크는 비밀번호 로그인이든 통합 로그인(SSO)이든
+로그인 뒤에도 유지됩니다.
+
+<!-- docs-uat: id=gate-verdicts-list-off-404 kind=api auth=admin url=/v1/projects/00000000-0000-0000-0000-000000000000/gate-verdicts expect=status:404 tier=nightly -->
+- 설정이 꺼져 있으면(기본값) 읽기 요청도 누구에게나 404를 답합니다.
+
 ## 한도 {#limits}
 
 `GATE_VERDICT_RATE_LIMIT`(기본값 `60/minute`)는 API 키마다, 사용자 토큰이면 사람마다
