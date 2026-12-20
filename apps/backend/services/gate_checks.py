@@ -664,11 +664,11 @@ def _human_closed(finding: Any) -> ColumnElement[bool]:
 
 #: Worst first, for "the most severe occurrence": ``unknown`` sits with
 #: ``medium`` (as against a block severity), above ``low``.
-_WORST_FIRST: tuple[str, ...] = ("critical", "high", "medium", "unknown", "low", "info")
+WORST_FIRST: tuple[str, ...] = ("critical", "high", "medium", "unknown", "low", "info")
 
 
 def _rank(severity: Any) -> ColumnElement[int]:
-    return case(*[(severity == s, i) for i, s in enumerate(_WORST_FIRST)], else_=len(_WORST_FIRST))
+    return case(*[(severity == s, i) for i, s in enumerate(WORST_FIRST)], else_=len(WORST_FIRST))
 
 
 async def _upload_counts(
@@ -696,7 +696,7 @@ async def _upload_counts(
     ).group_by(per_finding.c.check_type, per_finding.c.rank, per_finding.c.excepted)
     grouped: dict[str, list[Any]] = {}
     for check_type, rank, exc, count in (await session.execute(stmt)).all():
-        grouped.setdefault(check_type, []).append((_WORST_FIRST[rank], exc, count))
+        grouped.setdefault(check_type, []).append((WORST_FIRST[rank], exc, count))
     return {t: _split(rows) for t, rows in grouped.items()}
 
 
@@ -844,35 +844,30 @@ class Violation:
 async def _sca_violations(
     session: AsyncSession, project_id: uuid.UUID, check: CheckResult, limit: int
 ) -> list[Violation]:
-    """The worst findings behind the SCA count, by the same conditions as
-    :func:`_sca_counts`."""
+    """The worst findings behind the SCA count, on the same rows and the same
+    rule as :func:`_sca_counts` (:func:`_sca_open_rows`)."""
     if check.scan_id is None or check.gate_result is None:
         return []
-    verdict = gate_verdict_view()
+    current = check.scan_id == await latest_succeeded_scan_id(session, project_id)
+    identity = aliased(SecurityFinding, name="sca_identity")
     vuln = VulnerabilityModel
     finding = VulnerabilityFinding
-    identity = aliased(SecurityFinding, name="sca_identity")
     severity = cast(vuln.severity, String)
-    current = check.scan_id == await latest_succeeded_scan_id(session, project_id)
     counted = [s for s in VULN_SEVERITY_VALUES if counts_against(s, check.policy.block_severity)]
     excepted = case((gate_exception_in_force(identity, path_patterns=current), True), else_=False)
     stmt = (
-        select(severity, vuln.external_id, Component.name, ComponentVersion.version)
-        .select_from(finding)
-        .join(verdict, verdict.c.vulnerability_finding_id == finding.id)
-        .join(vuln, vuln.id == finding.vulnerability_id)
+        _sca_open_rows(
+            select(severity, vuln.external_id, Component.name, ComponentVersion.version),
+            check.scan_id,
+            identity,
+            check.gate_result.reachable_relaxation_applied,
+        )
         .join(ComponentVersion, ComponentVersion.id == finding.component_version_id)
         .join(Component, Component.id == ComponentVersion.component_id)
-        .outerjoin(identity, identity.id == verdict.c.security_finding_id)
-        .where(finding.scan_id == check.scan_id)
-        .where(gate_open_condition(verdict))
-        .where(*not_excluded(finding.scan_id, finding.component_version_id))
         .where(severity.in_(counted), excepted.is_(False))
         .order_by(_rank(severity), vuln.external_id, Component.name, finding.id)
         .limit(limit)
     )
-    if check.gate_result.reachable_relaxation_applied:
-        stmt = stmt.where(~and_(severity == "critical", finding.reachable.is_(False)))
     return [
         Violation(SCA, sev, f"{external_id} {name}@{version}")
         for sev, external_id, name, version in (await session.execute(stmt)).all()
@@ -888,7 +883,7 @@ async def _upload_violations(
     per_finding = _per_finding(project_id, check.run_ids, candidates)
     counted = [
         i
-        for i, severity in enumerate(_WORST_FIRST)
+        for i, severity in enumerate(WORST_FIRST)
         if counts_against(severity, check.policy.block_severity)
     ]
     F = SecurityFinding
@@ -900,13 +895,13 @@ async def _upload_violations(
             per_finding.c.excepted.is_(False),
             per_finding.c.rank.in_(counted),
         )
-        .order_by(per_finding.c.rank, F.rule_id, F.location_uri, F.id)
+        .order_by(per_finding.c.rank, F.rule_id, F.location_uri, F.start_line, F.id)
         .limit(limit)
     )
     found: list[Violation] = []
     for rank, rule_id, location, line, purl in (await session.execute(stmt)).all():
         where = f"{location}:{line}" if location and line else location or purl or ""
-        found.append(Violation(check.check_type, _WORST_FIRST[rank], f"{rule_id} {where}".strip()))
+        found.append(Violation(check.check_type, WORST_FIRST[rank], f"{rule_id} {where}".strip()))
     return found
 
 
@@ -921,16 +916,17 @@ async def top_violations(
     gates that block the commit status first within a severity, and how many
     more there are. Read in the caller's snapshot."""
     failing = [c for c in checks if c.state == "violation" and c.blocking_count > 0]
-    found: list[tuple[int, int, str, str, Violation]] = []
+    found: list[tuple[int, int, str, Violation]] = []
     for check in failing:
         read = _sca_violations if check.check_type == SCA else _upload_violations
         blocks = 0 if check.policy.commit_status_enforcement_mode == "block" else 1
         found.extend(
-            (_WORST_FIRST.index(v.severity), blocks, v.check_type, v.title, v)
+            (WORST_FIRST.index(v.severity), blocks, v.check_type, v)
             for v in await read(session, project_id, check, limit)
         )
-    found.sort(key=lambda item: item[:4])
-    shown = tuple(item[4] for item in found[: max(limit, 0)])
+    # Stable: within a gate and severity the order the database cut by stays.
+    found.sort(key=lambda item: item[:3])
+    shown = tuple(item[3] for item in found[: max(limit, 0)])
     total = sum(c.blocking_count for c in failing)
     return shown, max(total - len(shown), 0)
 

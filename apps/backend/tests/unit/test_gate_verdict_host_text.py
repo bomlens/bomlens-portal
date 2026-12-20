@@ -5,6 +5,7 @@ links (stage 4, unit 4-19)."""
 
 from __future__ import annotations
 
+import unicodedata
 import uuid
 
 import pytest
@@ -129,7 +130,7 @@ def test_the_job_log_in_korean(monkeypatch: pytest.MonkeyPatch) -> None:
         "게이트가 실패해도 이 잡은 실패하지 않습니다. 결과는 커밋 상태에서 확인하세요.",
         "전체: fail (커밋 상태: failure, 게시: true)",
         "  sca: violation [block] 차단 대상=2",
-        "심각한 순 탐지 결과:",
+        "심각도가 높은 탐지 결과:",
         "  [critical] sca: CVE-1 a@1",
         "  그 밖에 1건",
         "게이트 판정 상세: https://p/v",
@@ -168,3 +169,24 @@ def test_the_korean_comment_has_the_verdict_list_and_both_links() -> None:
 
 def test_the_top_list_is_five() -> None:
     assert TOP_VIOLATIONS == 5
+
+
+def test_a_finding_of_a_gate_that_was_not_evaluated_gets_no_exception_link(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PORTAL_PUBLIC_URL", "https://portal.example.com")
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    links = verdict_links(PROJECT, VERDICT, [gate("sca")], [Violation("iac", "critical", "r")])
+    assert links.verdict and links.exception is None and links.exception_check is None
+
+
+def test_a_value_is_composed_before_it_is_cut() -> None:
+    decomposed = unicodedata.normalize("NFD", "é" * 8)
+    assert clean(decomposed, 10) == "é" * 8
+    assert clean(unicodedata.normalize("NFD", "é" * 12), 10) == "é" * 7 + "..."
+
+
+def test_the_cut_keeps_a_mark_with_its_character() -> None:
+    # No composed form exists for x with a circumflex: 2 code points each.
+    marked = "x\u0302" * 8
+    assert clean(marked, 10) == "x\u0302" * 3 + "..."

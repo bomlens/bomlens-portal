@@ -15,7 +15,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from core.config import security_finding_states_enabled
-from services.gate_checks import CheckResult, Violation, counts_against
+from services.gate_checks import WORST_FIRST, CheckResult, Violation, counts_against
 from services.portal_urls import gate_findings_url, gate_verdict_url
 
 #: Findings named one by one; the rest are counted.
@@ -23,8 +23,6 @@ TOP_VIOLATIONS = 5
 
 #: Longest finding value shown.
 VALUE_MAX = 120
-
-_SEVERITIES = ("critical", "high", "medium", "unknown", "low", "info")
 
 TEXT: dict[str, dict[str, str]] = {
     "en": {
@@ -90,7 +88,7 @@ TEXT: dict[str, dict[str, str]] = {
         "log_note": "게이트가 실패해도 이 잡은 실패하지 않습니다. 결과는 커밋 상태에서 확인하세요.",
         "log_overall": "전체: {overall} (커밋 상태: {state}, 게시: {posted})",
         "log_gate": "  {check}: {state} [{mode}] 차단 대상={count}",
-        "violations": "심각한 순 탐지 결과:",
+        "violations": "심각도가 높은 탐지 결과:",
         "remaining": "그 밖에 {count}건",
         "details": "게이트 판정 상세",
         "exception": "예외 신청({check} 게이트의 탐지 결과)",
@@ -127,14 +125,21 @@ def words(language: str) -> dict[str, str]:
 def clean(value: str, limit: int = VALUE_MAX) -> str:
     """One line of a report value: no control or formatting characters, no
     backtick (it ends a code span), no run a job runner reads as a command
-    (``::``, ``##[``), at most ``limit`` characters."""
-    text = "".join(" " if unicodedata.category(c)[0] in "CZ" else c for c in value).replace(
+    (``::``, ``##[``), at most ``limit`` characters. Composed (NFC) before it
+    is cut, and the cut does not separate a character from its marks."""
+    composed = unicodedata.normalize("NFC", value)
+    text = "".join(" " if unicodedata.category(c)[0] in "CZ" else c for c in composed).replace(
         "`", "'"
     )
     while "::" in text:
         text = text.replace("::", ":")
     text = " ".join(text.replace("##[", "#[").split())
-    return text if len(text) <= limit else text[: limit - 3] + "..."
+    if len(text) <= limit:
+        return text
+    end = limit - 3
+    while end > 0 and unicodedata.category(text[end])[0] == "M":
+        end -= 1
+    return text[:end] + "..."
 
 
 @dataclass(frozen=True)
@@ -157,9 +162,10 @@ def verdict_links(
     exception = check_type = None
     if violations and security_finding_states_enabled():
         check_type = violations[0].check_type
-        policy = next(c.policy for c in checks if c.check_type == check_type)
-        counted = tuple(s for s in _SEVERITIES if counts_against(s, policy.block_severity))
-        exception = gate_findings_url(project_id, check_type, counted)
+        policy = next((c.policy for c in checks if c.check_type == check_type), None)
+        if policy is not None:
+            counted = tuple(s for s in WORST_FIRST if counts_against(s, policy.block_severity))
+            exception = gate_findings_url(project_id, check_type, counted)
     return Links(link, exception, check_type if exception else None)
 
 

@@ -17,6 +17,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import uuid
+from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -1063,3 +1064,92 @@ async def test_an_sca_path_exception_releases_only_the_current_scan(world, db_fa
     assert named.scan_id == old != newer
     assert (named.state, named.excepted_count, named.counts.critical) == ("violation", 0, 1)
     assert named.exception_ids == ()
+
+
+# ---------------------------------------------------------------------------
+# The findings named behind the counts (unit 4-19)
+# ---------------------------------------------------------------------------
+
+
+async def listed(
+    factory: async_sessionmaker[Any], project_id: uuid.UUID, limit: int = 1000
+) -> tuple[ChecksEvaluation, tuple[gate_checks.Violation, ...], int]:
+    async with factory() as session:
+        evaluation = await evaluate_checks(session, project_id, commit_sha=SHA)
+        found, remaining = await gate_checks.top_violations(
+            session, project_id, evaluation.checks, limit=limit
+        )
+    return evaluation, found, remaining
+
+
+def assert_list_agrees_with_counts(
+    evaluation: ChecksEvaluation, found: tuple[gate_checks.Violation, ...], check_type: str
+) -> None:
+    check = evaluation.check(check_type)
+    by_severity = Counter(v.severity for v in found if v.check_type == check_type)
+    counted = {
+        severity: getattr(check.counts, severity)
+        for severity in gate_checks.WORST_FIRST
+        if gate_checks.counts_against(severity, check.policy.block_severity)
+    }
+    assert by_severity == {s: n for s, n in counted.items() if n}
+    assert sum(by_severity.values()) == check.blocking_count
+
+
+async def test_the_listed_upload_findings_are_the_counted_ones(world, db_factory) -> None:
+    policy(world, "sast", block_severity="high")
+    upload(world, SEMGREP)
+    evaluation, found, remaining = await listed(db_factory, world.project.id)
+    assert evaluation.check("sast").state == "violation"
+    assert len(found) == 3 and remaining == 0
+    assert all(v.title and ":" in v.title for v in found)
+    assert_list_agrees_with_counts(evaluation, found, "sast")
+
+    _, first, rest = await listed(db_factory, world.project.id, limit=2)
+    assert first == found[:2] and rest == 1
+
+
+async def test_an_excepted_upload_finding_is_not_listed(world, db_factory) -> None:
+    policy(world, "sast", block_severity="high")
+    upload(world, SEMGREP)
+    _, before, _ = await listed(db_factory, world.project.id)
+    released = next(f for f in counted_sast(world) if f.status == "new")
+    record_exception(
+        world,
+        released.id,
+        exception(
+            world,
+            days=10,
+            check_type="sast",
+            scope_kind="finding",
+            security_finding_id=released.id,
+        ),
+    )
+    evaluation, found, remaining = await listed(db_factory, world.project.id)
+    assert evaluation.check("sast").excepted_count == 1
+    assert len(found) == len(before) - 1 and remaining == 0
+    assert set(found) < set(before)
+    assert_list_agrees_with_counts(evaluation, found, "sast")
+
+
+async def test_an_excepted_sca_finding_is_not_listed(world, db_factory) -> None:
+    policy(world, "sca", block_severity="high")
+    scan_id, identities = _sca_world(world)
+    evaluation, before, _ = await listed(db_factory, world.project.id)
+    assert_list_agrees_with_counts(evaluation, before, "sca")
+    worst = f"{world.cve('CVE-2021-44906')} "
+    assert any(v.title.startswith(worst) for v in before)
+
+    rows = world.rows(scan_id)
+    critical = next(k for k in keys_of(rows, MINIMIST) if k[0] == world.cve("CVE-2021-44906"))
+    fid = identities[critical]
+    record_exception(
+        world,
+        fid,
+        exception(world, days=10, check_type="sca", scope_kind="finding", security_finding_id=fid),
+    )
+    evaluation, found, _ = await listed(db_factory, world.project.id)
+    assert evaluation.check("sca").excepted_count == 1
+    assert len(found) == len(before) - 1
+    assert not any(v.title.startswith(worst) and "minimist" in v.title for v in found)
+    assert_list_agrees_with_counts(evaluation, found, "sca")
