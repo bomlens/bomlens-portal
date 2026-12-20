@@ -255,7 +255,7 @@ every count is zero until verdicts are stored.
 
 | Parameter | Meaning |
 |---|---|
-| `days` | Window in days, 1 to 365. Default 30. |
+| `days` | Window in days, 1 to 90. Default 30. |
 | `group_id` | Only the projects this group's policy reaches: the group's own and, unless `GROUP_CASCADE_ENABLED=false`, those of its subgroups. A group you cannot read answers 404. |
 | `organization_id` | Only the projects of this organization. |
 

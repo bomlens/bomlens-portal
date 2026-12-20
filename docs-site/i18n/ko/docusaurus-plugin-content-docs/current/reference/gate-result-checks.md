@@ -243,7 +243,7 @@ GET /v1/gate-verdicts/observation-counts?days=30&group_id={group_id}
 
 | 매개변수 | 뜻 |
 |---|---|
-| `days` | 조회 기간(일)이며 1에서 365까지입니다. 기본값은 30입니다. |
+| `days` | 조회 기간(일)이며 1에서 90까지입니다. 기본값은 30입니다. |
 | `group_id` | 이 그룹의 정책이 적용되는 프로젝트만 봅니다. 그 그룹의 프로젝트와, `GROUP_CASCADE_ENABLED=false`가 아니면 하위 그룹의 프로젝트입니다. 읽을 수 없는 그룹은 404입니다. |
 | `organization_id` | 이 조직의 프로젝트만 봅니다. |
 

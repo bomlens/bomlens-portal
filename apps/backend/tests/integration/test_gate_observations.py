@@ -165,6 +165,24 @@ async def _seed(db_factory, world: PolicyWorld) -> None:
     await _verdict(db_factory, sib, "a", _gate("dast", "warn", "fail"))
 
 
+async def test_a_stored_gate_outside_the_vocabulary_is_left_out(
+    client: AsyncClient, db_factory, world: PolicyWorld
+) -> None:
+    await _verdict(
+        db_factory,
+        world.p_root,
+        "a",
+        _gate("fuzzing", "observe", "fail"),
+        {"state": "violation", "verdict": "fail", "policy": {"enforcement_mode": "observe"}},
+        _gate("sast", "observe", "fail"),
+    )
+    await _verdict(db_factory, world.p_sibling, "a", _gate("fuzzing", "warn", "fail"))
+    body = await _get(client, world.super_admin, organization_id=world.org.id)
+    assert list(_by_type(body["totals"])) == list(CHECK_TYPE_VALUES)
+    assert _by_type(body["totals"])["sast"] == (1, 1, 1, 1)
+    assert [g["group_id"] for g in body["groups"]] == [str(world.root.id)]
+
+
 async def test_switched_off_the_path_is_unknown(
     client: AsyncClient, app, world: PolicyWorld, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -238,12 +256,12 @@ async def test_the_window_is_bounded_and_applied(
     assert _by_type(wide["totals"])["sast"] == (6, 3, 2, 2)
     narrow = await _get(client, world.root_admin, organization_id=world.org.id, days=39)
     assert _by_type(narrow["totals"])["sast"] == (5, 2, 2, 2)
-    for days in (0, 366, -1, "x"):
+    for days in (0, 91, -1, "x"):
         response = await client.get(
             URL, params={"days": str(days)}, headers=_bearer(world.root_admin)
         )
         assert response.status_code == 422, days
-    assert (await _get(client, world.root_admin, days=365))["window_days"] == 365
+    assert (await _get(client, world.root_admin, days=90))["window_days"] == 90
 
 
 async def test_scoping_follows_what_the_caller_can_read(

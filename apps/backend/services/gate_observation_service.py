@@ -44,7 +44,7 @@ from models.security_check_vocab import CHECK_TYPE_VALUES
 from services.group_inheritance import inherited_path
 
 DEFAULT_WINDOW_DAYS = 30
-MAX_WINDOW_DAYS = 365
+MAX_WINDOW_DAYS = 90
 #: The enforcement modes that let a failing gate through.
 NON_BLOCKING_MODES: tuple[str, ...] = ("observe", "warn")
 
@@ -168,7 +168,9 @@ async def observation_counts(
         )
         .select_from(heads)
         .join(entry, true())
-        .where(observed)
+        # ``checks`` is stored JSON: a gate name outside today's vocabulary
+        # (another release wrote it) is not one the response can carry.
+        .where(observed, check_type.in_(CHECK_TYPE_VALUES))
         .group_by(heads.c.group_id, check_type)
     )
 
