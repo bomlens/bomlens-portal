@@ -9,8 +9,9 @@ What this pins:
   project once the transaction commits; a project's not-applicable
   declaration reaches its project; an exception counts only when it comes
   into force or stops being so; a new organisation sends nothing and a
-  change of its settings does; a rollback, a released savepoint and the
-  setting off send nothing;
+  change of its settings does; a rollback, a released savepoint, a row set
+  to the value it had, an empty project list and the setting off send
+  nothing;
 * the writes made with Core statements send their own: a person's verdict on
   a package finding, a stage 2a status, a baseline source switch;
 * a real worker (hardening rule 6) runs ``trustedoss.gate_verdict_reevaluate``
@@ -204,8 +205,30 @@ def test_a_new_organisation_sends_nothing_and_its_settings_do(
 def test_nothing_is_sent_while_the_setting_is_off(
     world: World, sent: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from services import gate_verdict_triggers
+
     monkeypatch.setenv("GATE_VERDICTS_ENABLED", "false")
     policy(world)
+    world.s.flush()
+    assert gate_verdict_triggers._PENDING_KEY not in world.s.info  # nothing noted
+    world.s.commit()
+    gate_verdict_triggers.request_reevaluation([world.project.id], cause="direct")
+    gate_verdict_triggers.request_reevaluation(None, cause="direct")
+    assert sent == []
+
+
+def test_an_empty_project_list_or_an_unchanged_row_sends_nothing(
+    world: World, sent: list[dict[str, Any]]
+) -> None:
+    from services import gate_verdict_triggers
+
+    gate_verdict_triggers.request_reevaluation([], cause="direct")
+    assert sent == []
+    row = policy(world)
+    world.s.commit()
+    sent.clear()
+    row.block_severity = row.block_severity  # dirty, but nothing changed
+    assert row in world.s.dirty
     world.s.commit()
     assert sent == []
 

@@ -268,11 +268,18 @@ the status is posted again only when the result is different:
 The new judgement uses the same SCA scan as the stored verdict and the
 upload runs the commit has now. A verdict that was judged without a scan
 is left alone once a scan of the commit exists: the next verdict from CI
-decides. When the status, its description and `overall` are the same,
-nothing is stored or posted. Otherwise a new verdict is stored, created by
-neither a person nor a key, and posted with the stored `pipeline_id`. A
-change and a CI request for the same commit wait for each other as two
-requests do.
+decides. When the status, its description, `overall` and the exceptions
+the verdict records are the same, nothing is stored or posted. Otherwise a
+new verdict is stored, created by neither a person nor a key, and posted
+with the stored `pipeline_id`. A change and a CI request for the same
+commit wait for each other as two requests do.
+
+Every verdict records the exceptions that released a result it counted:
+for the SCA gate the exception in force on each released finding, for an
+upload gate each exception that released an occurrence of a finding all of
+whose occurrences were released. An exception past its last day or revoked
+is not recorded, so the verdict a re-evaluation stores after it no longer
+names it.
 
 The repost task also runs a safety net every 5 minutes:
 

@@ -89,7 +89,7 @@ from __future__ import annotations
 import asyncio
 import re
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -117,6 +117,7 @@ from models import Project, Scan, SecurityCheckUploadRejection
 from models.gate_verdict import (
     DELIVERY_DESCRIPTION_MAX_LENGTH,
     GATE_VERDICT_DELIVERY_REASONS,
+    MAX_EXCEPTION_IDS,
     GateVerdict,
 )
 from services import vcs_connection_service
@@ -811,6 +812,7 @@ async def submit_verdict(
                     delivery_app_credential_id=target.app_credential_id if target else None,
                     delivery_pipeline_id=pipeline_id,
                     delivery_description=plan.description,
+                    exception_ids=verdict_exception_ids(checks),
                 )
             except EvidenceMissing as exc:
                 raise VerdictEvidenceChanged() from exc
@@ -942,10 +944,27 @@ class Reevaluation:
     delivery: Delivery | None = None
 
 
-def _result_of(target_state: str, overall: str, description: str | None) -> tuple[str, str, str]:
-    """What a re-evaluation compares: the status, the stored answer and the
-    description as stored (clipped like the column)."""
-    return target_state, overall, (description or "")[:DELIVERY_DESCRIPTION_MAX_LENGTH]
+def verdict_exception_ids(checks: Sequence[CheckResult]) -> list[uuid.UUID]:
+    """The exceptions a verdict records (unit 4-13): those that released a
+    result of any gate, sorted, at most ``MAX_EXCEPTION_IDS`` (the column's
+    cap; the per-gate counts stay whole)."""
+    ids = {i for check in checks for i in check.exception_ids}
+    return sorted(ids, key=str)[:MAX_EXCEPTION_IDS]
+
+
+def _result_of(
+    target_state: str, overall: str, description: str | None, exception_ids: Iterable[uuid.UUID]
+) -> tuple[str, str, str, tuple[uuid.UUID, ...]]:
+    """What a re-evaluation compares: the status, the stored answer, the
+    description as stored (clipped like the column) and the exceptions
+    recorded, so a verdict never keeps naming one that no longer releases
+    anything."""
+    return (
+        target_state,
+        overall,
+        (description or "")[:DELIVERY_DESCRIPTION_MAX_LENGTH],
+        tuple(sorted(exception_ids, key=str)),
+    )
 
 
 async def reevaluate_head(
@@ -1001,7 +1020,9 @@ async def reevaluate_head(
         # Read before the snapshot: its rollback expires loaded rows.
         head_id = head.id
         previous_state = head.target_state
-        previous = _result_of(head.target_state, head.overall, head.delivery_description)
+        previous = _result_of(
+            head.target_state, head.overall, head.delivery_description, head.exception_ids
+        )
         pipeline_id = head.delivery_pipeline_id
         pinned = pinned_scan_id(head)
         carried = carried_rejection_codes(head.delivery_description)
@@ -1027,7 +1048,10 @@ async def reevaluate_head(
         checks = evaluation.checks
         plan = plan_status(checks, carried)
         overall = enforced_overall(checks)
-        if _result_of(plan.target_state, overall, plan.description) == previous:
+        if (
+            _result_of(plan.target_state, overall, plan.description, verdict_exception_ids(checks))
+            == previous
+        ):
             await session.execute(
                 update(GateVerdict)
                 .where(GateVerdict.id == head_id)
@@ -1054,6 +1078,7 @@ async def reevaluate_head(
                     delivery_app_credential_id=target.app_credential_id if target else None,
                     delivery_pipeline_id=pipeline_id,
                     delivery_description=plan.description,
+                    exception_ids=verdict_exception_ids(checks),
                 )
             except EvidenceMissing:
                 await session.rollback()
@@ -1112,5 +1137,6 @@ __all__ = [
     "reevaluate_head",
     "repost_head",
     "submit_verdict",
+    "verdict_exception_ids",
     "verdict_sha_source",
 ]

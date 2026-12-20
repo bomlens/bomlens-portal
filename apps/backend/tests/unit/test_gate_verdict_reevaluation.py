@@ -6,6 +6,7 @@ helpers a re-evaluation reads from a stored verdict. No database."""
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
 import pytest
 from sqlalchemy import inspect as sa_inspect
@@ -127,3 +128,45 @@ def test_the_watched_tables_and_columns_exist() -> None:
             assert watch.project_column in columns, (table, watch.project_column)
         for name in watch.fields or ():
             assert name in columns, (table, name)
+
+
+def test_a_chunk_with_heads_left_sends_the_next_from_its_last_head(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The trigger task re-sends itself with the cursor after the last head
+    it started, and only when heads are left."""
+    from services.gate_verdict_reevaluation import HeadKey, RunSummary
+    from services.gate_verdict_triggers import REEVALUATE_TASK
+    from tasks import gate_verdict_repost
+
+    monkeypatch.setenv("GATE_VERDICTS_ENABLED", "true")
+    monkeypatch.setattr(gate_verdict_repost, "gate_verdicts_enabled", lambda: True)
+    last = HeadKey(uuid.uuid4(), "a" * 40, "bomlens/gate")
+    summaries = [RunSummary(remaining=[last], last=last), RunSummary(remaining=[], last=last)]
+    seen: list[tuple[Any, Any]] = []
+
+    async def fake(ids: Any, cursor: Any) -> RunSummary:
+        seen.append((ids, cursor))
+        return summaries.pop(0)
+
+    sent: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr(gate_verdict_repost, "_reevaluate", fake)
+    from tasks.celery_app import celery_app
+
+    monkeypatch.setattr(
+        celery_app,
+        "send_task",
+        lambda name, kwargs: sent.append((name, kwargs)),
+    )
+    project = str(last.project_id)
+
+    first = gate_verdict_repost.gate_verdict_reevaluate_task.run(project_ids=[project], cause="x")
+    assert first["continued"] is True
+    assert sent == [
+        (REEVALUATE_TASK, {"project_ids": [project], "cause": "x", "after": last.as_list()})
+    ]
+    second = gate_verdict_repost.gate_verdict_reevaluate_task.run(
+        project_ids=[project], cause="x", after=last.as_list()
+    )
+    assert second["continued"] is False and len(sent) == 1
+    assert seen[1][1] == last

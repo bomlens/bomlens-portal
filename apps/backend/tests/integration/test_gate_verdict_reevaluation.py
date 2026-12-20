@@ -229,6 +229,7 @@ async def test_an_approved_exception_passes_the_commit_and_its_expiry_fails_it_a
     scan_id, finding_id = critical_scan_and_finding(world)
     first = await write(engine, world, host, scan_id=scan_id)
     assert first.target_state == "failure"
+    assert first.exception_ids == []
     assert [p["state"] for p in host.posts] == ["failed"]
 
     exception_id = requested_exception(world, finding_id)
@@ -247,6 +248,7 @@ async def test_an_approved_exception_passes_the_commit_and_its_expiry_fails_it_a
     )
     assert (passed.created_by_user_id, passed.created_by_api_key_id) == (None, None)
     assert (passed.delivery_pipeline_id, passed.evidence_scan_id) == (PIPELINE, scan_id)
+    assert passed.exception_ids == [exception_id]
     assert [p["state"] for p in host.posts] == ["failed", "success"]
     assert host.posts[-1]["pipeline_id"] == PIPELINE
 
@@ -263,6 +265,7 @@ async def test_an_approved_exception_passes_the_commit_and_its_expiry_fails_it_a
     assert swept.changed == 1
     failed_again = head_of(world.project.id)
     assert (failed_again.target_state, failed_again.overall) == ("failure", "fail")
+    assert failed_again.exception_ids == []
     assert [p["state"] for p in host.posts] == ["failed", "success", "failed"]
 
     # The daily expiry sweep then ends the exception and sends the trigger;
@@ -273,8 +276,9 @@ async def test_an_approved_exception_passes_the_commit_and_its_expiry_fails_it_a
     monkeypatch.setattr(tasks.notify.send_notification_task, "delay", lambda *a, **k: None)
     sent.clear()
     security_finding_exception_expiry_task.run()
-    assert [c["cause"] for c in sent] == ["exception_expired"]
-    assert sent[0]["project_ids"] == [str(world.project.id)]
+    # The sweep is global: other tests' expired exceptions send their own.
+    mine = [c for c in sent if str(world.project.id) in (c["project_ids"] or [])]
+    assert mine == [{"project_ids": [str(world.project.id)], "cause": "exception_expired"}]
     again = await reevaluate_projects(engine, [world.project.id], seams=seams(host))
     assert (again.unchanged, again.changed) == (1, 0)
     assert len(host.posts) == 3
@@ -283,6 +287,66 @@ async def test_an_approved_exception_passes_the_commit_and_its_expiry_fails_it_a
             select(FindingException.status).where(FindingException.id == exception_id)
         )
     assert status == "expired"
+
+
+async def test_a_verdict_from_the_ci_records_the_exception_that_released_a_result(
+    world: World, db_factory: async_sessionmaker[Any], host: Host
+) -> None:
+    """The 4-11 write path records it too, and a re-evaluation of that
+    verdict finds the same and changes nothing."""
+    engine = engine_of(db_factory)
+    scan_id, finding_id = critical_scan_and_finding(world)
+    exception_id = requested_exception(world, finding_id)
+    approve(world, exception_id, finding_id)
+
+    verdict = await write(engine, world, host, scan_id=scan_id)
+    assert (verdict.target_state, verdict.exception_ids) == ("success", [exception_id])
+    result = await reevaluate_head(
+        engine,
+        project_id=world.project.id,
+        commit_sha=SHA,
+        status_name=verdict.status_name,
+        resolver=resolver_for(),
+        adapter_factory=host.factory,
+    )
+    assert result.outcome == "unchanged"
+
+
+async def test_an_exception_on_a_finding_that_did_not_block_is_still_recorded(
+    world: World, db_factory: async_sessionmaker[Any], host: Host
+) -> None:
+    """The status and its text stay, the exceptions recorded change: a new
+    verdict is stored, so none keeps naming an exception that no longer
+    releases anything, or misses one that does."""
+    engine = engine_of(db_factory)
+    scan_id = scan_of(world, SHA)
+    identities = world.link(world.persist(scan_id))
+    world.cut_over()
+    rows = world.rows(scan_id)
+    critical = world.cve("CVE-2021-44906")
+    other = next(identities[k] for k in keys_of(rows, MINIMIST) if k[0] != critical)
+    first = await write(engine, world, host, scan_id=scan_id)
+    assert first.target_state == "failure"
+
+    exception_id = requested_exception(world, other)
+    approve(world, exception_id, other)
+    result = await reevaluate_head(
+        engine,
+        project_id=world.project.id,
+        commit_sha=SHA,
+        status_name=first.status_name,
+        resolver=resolver_for(),
+        adapter_factory=host.factory,
+    )
+
+    assert result.outcome == "changed"
+    head = head_of(world.project.id)
+    assert (head.target_state, head.overall, head.delivery_description) == (
+        first.target_state,
+        first.overall,
+        first.delivery_description,
+    )
+    assert head.exception_ids == [exception_id]
 
 
 async def test_the_same_result_posts_nothing_and_stamps_evaluated_at(
@@ -576,6 +640,16 @@ async def test_the_retry_wait_grows_with_the_attempts(
         sa.update(GateVerdict)
         .where(GateVerdict.id == verdict.id)
         .values(delivery_attempted_at=datetime.now(tz=UTC) - timedelta(minutes=21))
+    )
+    world.s.commit()
+    async with db_factory() as session:
+        due = await reevaluation.heads_to_repost(session, now=datetime.now(tz=UTC))
+    assert any(k.project_id == world.project.id for k in due)
+    # A head never attempted is due at once, whatever its attempts say.
+    world.s.execute(
+        sa.update(GateVerdict)
+        .where(GateVerdict.id == verdict.id)
+        .values(delivery_attempted_at=None)
     )
     world.s.commit()
     async with db_factory() as session:

@@ -118,7 +118,6 @@ def _remember(session: Session, project_ids: set[uuid.UUID] | None, cause: str) 
         pending = session.info[_PENDING_KEY] = {"projects": set(), "all": False, "causes": set()}
         if not event.contains(session, "after_commit", _send_pending):
             event.listen(session, "after_commit", _send_pending)
-            event.listen(session, "after_rollback", _drop_pending)
             event.listen(session, "after_transaction_end", _drop_on_end)
     if project_ids is None:
         pending["all"] = True
@@ -139,15 +138,11 @@ def _send_pending(session: Session) -> None:
     )
 
 
-def _drop_pending(session: Session) -> None:
-    if session.in_nested_transaction():
-        return  # a savepoint rolled back; the transaction goes on
-    session.info.pop(_PENDING_KEY, None)
-
-
 def _drop_on_end(session: Session, transaction: Any) -> None:
-    # A top-level transaction that ends without a commit leaves nothing
-    # behind for the next one.
+    # A top-level transaction that ends without a commit (a rollback, a
+    # failed commit, a close) leaves nothing behind for the next one. A
+    # savepoint rolled back keeps what was noted: re-evaluating once too
+    # often changes nothing.
     if transaction.parent is None and not transaction.nested:
         session.info.pop(_PENDING_KEY, None)
 

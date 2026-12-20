@@ -118,7 +118,9 @@ from services.security_finding_read_service import (
     GateExceptionCandidate,
     gate_exception_candidates,
     gate_exception_in_force,
+    gate_exception_in_force_id,
     gate_occurrence_released,
+    gate_occurrence_releasing_ids,
 )
 
 log = structlog.get_logger("services.gate_checks")
@@ -230,6 +232,9 @@ class CheckResult:
     evidence_truncated: bool = False
     #: SCA: the legacy result for the same scan, from the same snapshot.
     gate_result: GateResult | None = None
+    #: The exceptions that released the findings of ``excepted_counts``
+    #: (unit 4-13: recorded on the gate verdict), sorted.
+    exception_ids: tuple[uuid.UUID, ...] = ()
 
     @property
     def excepted_count(self) -> int:
@@ -409,36 +414,64 @@ async def _sca_counts(
     current_scan: bool,
 ) -> tuple[SeverityCounts, SeverityCounts]:
     """Open findings of the scan by the gate's verdict, by severity: those no
-    exception releases, and those one does. One statement.
+    exception releases, and those one does. One statement; a second one
+    (:func:`_sca_exception_ids`) only when an exception released any.
 
     The exception is the one recorded on the finding's identity. A
     ``path_pattern`` exception was matched on the identity's latest
     location, which comes from the current scan; the scan's own rows keep no
     path. So for an older scan the caller names, path exceptions release
     nothing (finding and rule exceptions still do)."""
-    verdict = gate_verdict_view()
-    vuln = VulnerabilityModel
-    finding = VulnerabilityFinding
     identity = aliased(SecurityFinding, name="sca_identity")
-    severity = cast(vuln.severity, String)
     excepted = case(
         (gate_exception_in_force(identity, path_patterns=current_scan), True), else_=False
     )
+    severity = cast(VulnerabilityModel.severity, String)
+    stmt = _sca_open_rows(
+        select(severity, excepted, func.count()), scan_id, identity, relax_unreachable_criticals
+    ).group_by(severity, excepted)
+    return _split((await session.execute(stmt)).all())
+
+
+async def _sca_exception_ids(
+    session: AsyncSession,
+    scan_id: uuid.UUID,
+    *,
+    relax_unreachable_criticals: bool,
+    current_scan: bool,
+) -> tuple[uuid.UUID, ...]:
+    """The exceptions that released the findings :func:`_sca_counts` counts
+    as excepted, on the same rows and the same rule."""
+    identity = aliased(SecurityFinding, name="sca_identity")
+    released_by = gate_exception_in_force_id(identity, path_patterns=current_scan)
+    stmt = _sca_open_rows(
+        select(released_by.label("exception_id")).distinct(),
+        scan_id,
+        identity,
+        relax_unreachable_criticals,
+    )
+    rows = (await session.execute(stmt)).scalars()
+    return tuple(sorted((r for r in rows if r is not None), key=str))
+
+
+def _sca_open_rows(stmt: Any, scan_id: uuid.UUID, identity: Any, relax: bool) -> Any:
+    """The scan's open rows by the gate's verdict, joined to their identity."""
+    verdict = gate_verdict_view()
+    finding = VulnerabilityFinding
     stmt = (
-        select(severity, excepted, func.count())
-        .select_from(finding)
+        stmt.select_from(finding)
         .join(verdict, verdict.c.vulnerability_finding_id == finding.id)
-        .join(vuln, vuln.id == finding.vulnerability_id)
+        .join(VulnerabilityModel, VulnerabilityModel.id == finding.vulnerability_id)
         .outerjoin(identity, identity.id == verdict.c.security_finding_id)
         .where(finding.scan_id == scan_id)
         .where(gate_open_condition(verdict))
         .where(*not_excluded(finding.scan_id, finding.component_version_id))
-        .group_by(severity, excepted)
     )
-    if relax_unreachable_criticals:
+    if relax:
         # evaluate_gate's reachable-only relaxation, on the same rows.
+        severity = cast(VulnerabilityModel.severity, String)
         stmt = stmt.where(~and_(severity == "critical", finding.reachable.is_(False)))
-    return _split((await session.execute(stmt)).all())
+    return stmt
 
 
 def _split(rows: Iterable[Any]) -> tuple[SeverityCounts, SeverityCounts]:
@@ -472,11 +505,13 @@ async def _sca_check(
     assert resolved.scan_id is not None
     gate = await evaluate_gate(session, project_id, scan_id=resolved.scan_id)
     current = await latest_succeeded_scan_id(session, project_id)
-    counts, excepted = await _sca_counts(
-        session,
-        resolved.scan_id,
-        relax_unreachable_criticals=gate.reachable_relaxation_applied,
-        current_scan=resolved.scan_id == current,
+    rows = {
+        "relax_unreachable_criticals": gate.reachable_relaxation_applied,
+        "current_scan": resolved.scan_id == current,
+    }
+    counts, excepted = await _sca_counts(session, resolved.scan_id, **rows)
+    exception_ids = (
+        await _sca_exception_ids(session, resolved.scan_id, **rows) if excepted.total else ()
     )
     blocking = counts.at_or_above(policy.block_severity)
     blockers = sca_blockers(gate)
@@ -489,6 +524,7 @@ async def _sca_check(
         blocking_count=blocking,
         blocked_by=blockers,
         gate_result=gate,
+        exception_ids=exception_ids,
         **base,
     )
 
@@ -664,13 +700,7 @@ async def _upload_counts(
             case((released, True), else_=False).label("released"),
         )
         .join(SecurityFinding, SecurityFinding.id == occurrence.finding_id)
-        .where(
-            occurrence.project_id == project_id,
-            occurrence.run_id.in_(list(run_ids)),
-            occurrence.tool_suppressed.is_(False),
-            SecurityFinding.project_id == project_id,
-            ~_human_closed(SecurityFinding),
-        )
+        .where(*_counted_occurrences(project_id, run_ids))
         .subquery("judged_occurrences")
     )
     kept_rank = func.min(judged.c.rank).filter(judged.c.released.is_(False))
@@ -690,6 +720,68 @@ async def _upload_counts(
     for check_type, rank, exc, count in (await session.execute(stmt)).all():
         grouped.setdefault(check_type, []).append((_WORST_FIRST[rank], exc, count))
     return {t: _split(rows) for t, rows in grouped.items()}
+
+
+def _counted_occurrences(
+    project_id: uuid.UUID, run_ids: Sequence[uuid.UUID]
+) -> tuple[ColumnElement[bool], ...]:
+    occurrence = SecurityCheckResult
+    return (
+        occurrence.project_id == project_id,
+        occurrence.run_id.in_(list(run_ids)),
+        occurrence.tool_suppressed.is_(False),
+        SecurityFinding.project_id == project_id,
+        ~_human_closed(SecurityFinding),
+    )
+
+
+async def _upload_exception_ids(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    run_ids: Sequence[uuid.UUID],
+    candidates: Sequence[GateExceptionCandidate],
+) -> dict[str, tuple[uuid.UUID, ...]]:
+    """By gate, the exceptions that released the findings
+    :func:`_upload_counts` counts as excepted (every occurrence released):
+    each exception that releases one of their occurrences. One statement."""
+    if not run_ids or not candidates:
+        return {}
+    occurrence = SecurityCheckResult
+    judged = (
+        select(
+            occurrence.finding_id.label("finding_id"),
+            occurrence.check_type.label("check_type"),
+            gate_occurrence_releasing_ids(
+                candidates, rule_id=occurrence.rule_id, location_uri=occurrence.location_uri
+            ).label("released_by"),
+        )
+        .join(SecurityFinding, SecurityFinding.id == occurrence.finding_id)
+        .where(*_counted_occurrences(project_id, run_ids))
+        .subquery("judged_releases")
+    )
+    excepted = (
+        select(judged.c.finding_id, judged.c.check_type)
+        .group_by(judged.c.finding_id, judged.c.check_type)
+        .having(func.bool_and(func.cardinality(judged.c.released_by) > 0))
+        .subquery("excepted_findings")
+    )
+    ids = (
+        select(judged.c.check_type, func.unnest(judged.c.released_by).label("exception_id"))
+        .join(
+            excepted,
+            and_(
+                excepted.c.finding_id == judged.c.finding_id,
+                excepted.c.check_type == judged.c.check_type,
+            ),
+        )
+        .subquery("releases")
+    )
+    found: dict[str, set[uuid.UUID]] = {}
+    for check_type, exception_id in (
+        await session.execute(select(ids.c.check_type, ids.c.exception_id).distinct())
+    ).all():
+        found.setdefault(check_type, set()).add(exception_id)
+    return {t: tuple(sorted(v, key=str)) for t, v in found.items()}
 
 
 async def _stored_counts(
@@ -742,6 +834,11 @@ async def _upload_checks(
     run_ids = [r.id for t in judged for r in evidence[t].counted]
     candidates = await gate_exception_candidates(session, project_id, judged) if run_ids else ()
     counts = await _upload_counts(session, project_id, run_ids, candidates)
+    released_by = (
+        await _upload_exception_ids(session, project_id, run_ids, candidates)
+        if any(released.total for _kept, released in counts.values())
+        else {}
+    )
     truncated_ids = [r.id for t in judged for r in evidence[t].counted if r.truncated]
     stored = await _stored_counts(session, project_id, truncated_ids)
 
@@ -781,6 +878,7 @@ async def _upload_checks(
                 run_ids=tuple(r.id for r in found.counted),
                 reason=reason,
                 evidence_truncated=bool(truncated),
+                exception_ids=released_by.get(check_type, ()) if released.total else (),
                 **base,
             )
         )
