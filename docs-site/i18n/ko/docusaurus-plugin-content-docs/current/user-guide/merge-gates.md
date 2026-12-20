@@ -44,7 +44,7 @@ sidebar_label: 병합 게이트와 판정
 | 실행 누락 | `failed`(차단) 또는 `pending`(대기) | `failed` |
 
 조직의 값은 하한입니다. 그룹은 더 엄격하게만 정할 수 있고 느슨하게는 정할 수
-없습니다. 그룹 행은 그룹 관리자가, 조직 행은 최고 관리자가 편집합니다. API는
+없습니다. 조직이 정하지 않은 항목은 기본값이 하한입니다. 그룹 행은 그룹 관리자가, 조직 행은 최고 관리자가 편집합니다. API는
 [검사 정책 API](../reference/check-policies-api.md)입니다. EPSS나 승인 상태 같은
 빌드 게이트 조건은 별도의
 [빌드 게이트 정책](../reference/check-policies-api.md#other-writes)입니다.

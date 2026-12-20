@@ -45,7 +45,8 @@ above, the organization, or the built-in default).
 | Enforcement | `observe` (record only), `warn` (succeed with a warning), `block` | SCA `block`, other gates `observe` |
 | Missing run | `failed` (block) or `pending` (wait) | `failed` |
 
-The organization's value is a floor: a group can be stricter, not weaker. Group
+The organization's value is a floor: a group can be stricter, not weaker. Where
+the organization set nothing, the built-in default is the floor. Group
 admins edit group rows, super admins edit organization rows. The API is the
 [check policies API](../reference/check-policies-api.md). The build gate
 conditions such as EPSS or approval statuses are a separate

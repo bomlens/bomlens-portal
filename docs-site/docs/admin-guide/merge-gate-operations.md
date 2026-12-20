@@ -108,12 +108,14 @@ they are zero until verdicts are stored.
 
 1. Keep your exit code job as it is. It goes on blocking as before, whatever you
    set below, because `gate` does not read the per-gate policies.
-2. Set the SCA gate of one group to `observe` or `warn` on the **Policies**
-   screen. SCA is `block` by default, and lowering it may need a second admin.
-3. Store verdicts for that group's commits without requiring the status: add a
-   CI step that calls
+2. A super admin sets the **organization's** SCA gate to `observe` or `warn` on
+   the **Policies** screen. SCA is `block` by default, and the organization row is
+   the floor of every group, so no group can observe it on its own. The change
+   lowers the floor and may need a second super admin.
+3. Store verdicts without requiring the status: add a CI step that calls
    [`POST gate-verdicts`](../reference/gate-verdicts-api.md#request) after the
-   scan. Pin the scan to the commit (`TRUSTEDOSS_PIN_COMMIT: "true"`), so the
+   scan. Pin the scan to the commit (`TRUSTEDOSS_PIN_COMMIT: "true"`, or
+   `pin-commit: 'true'` in the Action), so the
    gate judges the commit the request names. In a GitLab merged results pipeline
    the upload jobs of the exit code mode record the source branch head, so the
    upload gates read as no run for the merge result commit.
@@ -121,10 +123,12 @@ they are zero until verdicts are stored.
    [`observation-counts`](../reference/gate-result-checks.md#observation-counts).
    `would_block_commits` is what `block` would have stopped. Fix or except those
    findings first.
-5. Set the SCA gate to `block`, switch the job to commit status mode, and only
-   then require the status on the host. Keep that order: requiring the status
-   first blocks every commit that has no verdict.
-6. Repeat for the next group.
+5. Set the SCA gate of one group to `block` (a group may be stricter than the
+   organization), switch that group's jobs to commit status mode, and only then
+   require the status on the host. Keep that order: requiring the status first
+   blocks every commit that has no verdict.
+6. Repeat for the next group. When every group blocks, set the organization's
+   SCA gate back to `block`, so new groups start blocking too.
 
 `warn` keeps the status `success` and adds `Warning:` to its description.
 
