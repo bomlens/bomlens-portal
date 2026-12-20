@@ -41,7 +41,7 @@
     },
     "method": "GET",
     "path": "/v1/projects/project-1/gate-result",
-    "query": "ref=refs%2fpull%2f7%2fmerge"
+    "query": "ref=refs%2Fpull%2F7%2Fmerge"
    },
    {
     "body": "{\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}",
@@ -108,7 +108,7 @@
     },
     "method": "GET",
     "path": "/v1/projects/project-1/gate-result",
-    "query": "ref=refs%2fpull%2f7%2fmerge"
+    "query": "ref=refs%2Fpull%2F7%2Fmerge"
    },
    {
     "body": "{\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}",
@@ -175,7 +175,7 @@
     },
     "method": "GET",
     "path": "/v1/projects/project-1/gate-result",
-    "query": "ref=refs%2fpull%2f7%2fmerge"
+    "query": "ref=refs%2Fpull%2F7%2Fmerge"
    },
    {
     "body": "{\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}",
@@ -240,7 +240,7 @@
     },
     "method": "GET",
     "path": "/v1/projects/project-1/gate-result",
-    "query": "ref=refs%2fheads%2fmain"
+    "query": "ref=refs%2Fheads%2Fmain"
    }
   ],
   "stderr": "",
@@ -295,7 +295,7 @@
     },
     "method": "GET",
     "path": "/v1/projects/project-1/gate-result",
-    "query": "ref=refs%2fpull%2f7%2fmerge"
+    "query": "ref=refs%2Fpull%2F7%2Fmerge"
    },
    {
     "body": "",
@@ -305,7 +305,7 @@
     },
     "method": "GET",
     "path": "/v1/projects/project-1/gate-result/sarif",
-    "query": "ref=refs%2fpull%2f7%2fmerge"
+    "query": "ref=refs%2Fpull%2F7%2Fmerge"
    },
    {
     "body": "{\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}",
@@ -399,7 +399,7 @@
     },
     "method": "GET",
     "path": "/v1/projects/project-1/gate-result",
-    "query": "ref=feature%2fx"
+    "query": "ref=feature%2Fx"
    },
    {
     "body": "{\"provider\":\"gitlab\",\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}",
@@ -457,7 +457,7 @@
     },
     "method": "GET",
     "path": "/v1/projects/project-1/gate-result",
-    "query": "ref=feature%2fx"
+    "query": "ref=feature%2Fx"
    },
    {
     "body": "{\"provider\":\"gitlab\",\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}",
@@ -515,7 +515,7 @@
     },
     "method": "GET",
     "path": "/v1/projects/project-1/gate-result",
-    "query": "ref=feature%2fx"
+    "query": "ref=feature%2Fx"
    },
    {
     "body": "{\"provider\":\"gitlab\",\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}",
@@ -573,7 +573,7 @@
     },
     "method": "GET",
     "path": "/v1/projects/project-1/gate-result",
-    "query": "ref=feature%2fx"
+    "query": "ref=feature%2Fx"
    },
    {
     "body": "{\"provider\":\"gitlab\",\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}",
@@ -631,7 +631,7 @@
     },
     "method": "GET",
     "path": "/v1/projects/project-1/gate-result",
-    "query": "ref=feature%2fx"
+    "query": "ref=feature%2Fx"
    },
    {
     "body": "{\"provider\":\"gitlab\",\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}",
@@ -688,7 +688,7 @@
     },
     "method": "GET",
     "path": "/v1/projects/project-1/gate-result",
-    "query": "ref=feature%2fx"
+    "query": "ref=feature%2Fx"
    }
   ],
   "stderr": "",
@@ -755,7 +755,7 @@
     },
     "method": "GET",
     "path": "/v1/projects/project-1/gate-result",
-    "query": "ref=refs%2fpull%2f7%2fmerge"
+    "query": "ref=refs%2Fpull%2F7%2Fmerge"
    }
   ],
   "stderr": "+ set +x\n",
@@ -776,7 +776,7 @@
     },
     "method": "GET",
     "path": "/v1/projects/project-1/gate-result",
-    "query": "ref=refs%2fpull%2f7%2fmerge"
+    "query": "ref=refs%2Fpull%2F7%2Fmerge"
    }
   ],
   "stderr": "+ set +x\n",

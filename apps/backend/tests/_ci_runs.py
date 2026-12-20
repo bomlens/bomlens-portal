@@ -450,6 +450,9 @@ _CLOCK = re.compile(r"\[\d\d:\d\d:\d\d\]")
 #: A temporary file: its directory depends on the system (macOS `mktemp`
 #: ignores TMPDIR), its name on chance.
 _TEMP = re.compile(r"[^\s'\"]*/tmp\.[A-Za-z0-9]+")
+#: A percent escape: curl 7.81 (ubuntu-22.04) writes `%2F`, curl 8 `%2f`. Both mean
+#: the same byte (RFC 3986 2.1), so the recording keeps the upper case.
+_ESCAPE = re.compile(r"%[0-9A-Fa-f]{2}")
 #: curl's own error line: the wording after the code changes between versions.
 _CURL_ERROR = re.compile(r"^curl: \((\d+)\) .*$", re.M)
 
@@ -477,7 +480,7 @@ def record(run: Run, portal: Portal, tmp: Path, ran: list[str] | None = None) ->
             {
                 "method": r.method,
                 "path": r.path,
-                "query": r.query,
+                "query": _ESCAPE.sub(lambda m: m.group(0).upper(), r.query),
                 "headers": r.headers,
                 "body": r.body,
             }
