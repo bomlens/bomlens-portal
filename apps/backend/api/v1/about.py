@@ -29,6 +29,7 @@ from core.config import (
     change_requests_enabled,
     check_policies_write_enabled,
     external_package_lookup_enabled,
+    gate_checks_enabled,
     group_cascade_enabled,
     intake_requests_enabled,
     priority_storage_enabled,
@@ -103,6 +104,9 @@ async def get_about(
             # requests only while their routes answer (unit 4-16).
             "check_policies": check_policies_write_enabled(),
             "change_requests": change_requests_enabled(),
+            # The policy screen shows what a gate would have blocked only
+            # while the observation counts answer (unit 4-15).
+            "gate_checks": gate_checks_enabled(),
         },
     )
 

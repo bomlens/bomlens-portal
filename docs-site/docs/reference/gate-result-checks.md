@@ -242,7 +242,9 @@ in earlier releases.
 ## Observation counts {#observation-counts}
 
 Before you switch a gate to `block`, you can read how many commits it would
-have stopped while it only observed or warned:
+have stopped while it only observed or warned. The **Policies** screen shows the
+30-day count beside the enforcement of each gate that does not block, and the
+same numbers come from the API:
 
 ```
 GET /v1/gate-verdicts/observation-counts?days=30&group_id={group_id}

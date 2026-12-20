@@ -214,7 +214,9 @@ function Section({ groups }: { groups: ScopeGroup[] }) {
                           ) : null}
                           <ObservationCountSlot
                             checkType={policy.check_type}
+                            enforcementMode={policy.enforcement_mode}
                             groupId={onOrg ? null : groupId}
+                            organizationId={group.data.organization_id}
                           />
                         </>
                       ) : null}

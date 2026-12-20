@@ -119,6 +119,7 @@ async def test_about_reports_the_findings_flag_at_request_time(
         ("group_cascade", "GROUP_CASCADE_ENABLED"),
         ("check_policies", "CHECK_POLICIES_WRITE_ENABLED"),
         ("change_requests", "CHANGE_REQUESTS_ENABLED"),
+        ("gate_checks", "GATE_CHECKS_ENABLED"),
         ("risk_v2", "RISK_V2_ENABLED"),
         ("vcs_connections", "VCS_CONNECTIONS_ENABLED"),
     ],

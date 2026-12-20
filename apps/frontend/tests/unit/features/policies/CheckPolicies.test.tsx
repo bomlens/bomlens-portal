@@ -5,7 +5,7 @@
  * thresholds: a request is never shown as a saved value.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -49,6 +49,7 @@ function effective(
 }
 
 let features: Record<string, boolean>;
+let observations: () => unknown;
 let approval: string;
 let memberRole: string;
 
@@ -56,9 +57,25 @@ beforeEach(() => {
   features = { check_policies: true };
   approval = "loosening_only";
   memberRole = "group_admin";
+  observations = () => ({
+    data: {
+      window_days: 30,
+      since: "2026-11-20T00:00:00Z",
+      totals: [
+        {
+          check_type: "sast",
+          observed_commits: 5,
+          would_block_commits: 2,
+          observed_projects: 2,
+          would_block_projects: 1,
+        },
+      ],
+    },
+  });
   vi.restoreAllMocks();
   vi.spyOn(api, "get").mockImplementation((async (url: string) => {
     if (url === "/v1/about") return { data: { features, documents: [] } };
+    if (url === "/v1/gate-verdicts/observation-counts") return observations();
     if (url === "/v1/groups/g1/members") {
       return { data: { direct: [], inherited: [{ user_id: "u1", role: memberRole }] } };
     }
@@ -202,6 +219,64 @@ describe("CheckPolicySection", () => {
     renderNode(<CheckPolicySection groups={groups} />);
     await waitFor(() => expect(api.get).toHaveBeenCalledWith("/v1/about"));
     expect(screen.queryByTestId("check-policy-section")).not.toBeInTheDocument();
+  });
+
+  it("says what an observing gate would have blocked, for the scope shown", async () => {
+    features = { check_policies: true, gate_checks: true };
+    signIn("group_admin");
+    renderNode(<CheckPolicySection groups={groups} />);
+    expect(await screen.findByTestId("check-policy-observation")).toHaveTextContent(
+      "Would have blocked 2 of 5 commits (30 days)",
+    );
+    expect(api.get).toHaveBeenCalledWith("/v1/gate-verdicts/observation-counts", {
+      params: { group_id: "g1" },
+    });
+    await userEvent.click(screen.getByTestId("check-policy-scope-organization"));
+    await waitFor(() =>
+      expect(api.get).toHaveBeenCalledWith("/v1/gate-verdicts/observation-counts", {
+        params: { organization_id: "o1" },
+      }),
+    );
+  });
+
+  it("says so when nothing was observed, and when the counts cannot be read", async () => {
+    features = { check_policies: true, gate_checks: true };
+    signIn("group_admin");
+    observations = () => ({ data: { window_days: 30, since: "", totals: [
+      { check_type: "sast", observed_commits: 0, would_block_commits: 0, observed_projects: 0, would_block_projects: 0 },
+    ] } });
+    renderNode(<CheckPolicySection groups={groups} />);
+    expect(await screen.findByTestId("check-policy-observation")).toHaveTextContent(
+      "No commits observed in 30 days",
+    );
+    cleanup();
+    observations = () => {
+      throw new Error("boom");
+    };
+    renderNode(<CheckPolicySection groups={groups} />);
+    expect(await screen.findByTestId("check-policy-observation")).toHaveTextContent(
+      "Observation counts unavailable",
+    );
+  });
+
+  it("shows a placeholder while the counts load", async () => {
+    features = { check_policies: true, gate_checks: true };
+    signIn("group_admin");
+    observations = () => new Promise(() => {});
+    renderNode(<CheckPolicySection groups={groups} />);
+    expect(await screen.findByTestId("check-policy-observation-loading")).toBeInTheDocument();
+    expect(screen.queryByTestId("check-policy-observation")).not.toBeInTheDocument();
+  });
+
+  it("asks for no counts while the switch is off", async () => {
+    signIn("group_admin");
+    renderNode(<CheckPolicySection groups={groups} />);
+    await screen.findByTestId("check-policy-row");
+    expect(screen.queryByTestId("check-policy-observation")).not.toBeInTheDocument();
+    expect(api.get).not.toHaveBeenCalledWith(
+      "/v1/gate-verdicts/observation-counts",
+      expect.anything(),
+    );
   });
 
   it("shows each value with its source and offers no edit to a developer", async () => {

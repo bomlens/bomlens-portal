@@ -193,6 +193,11 @@
       "default": "Default",
       "floored": "Organization floor overrides the group"
     },
+    "observation": {
+      "would_block": "Would have blocked {{blocked}} of {{observed}} commits ({{days}} days)",
+      "none": "No commits observed in {{days}} days",
+      "unavailable": "Observation counts unavailable"
+    },
     "commit_status_observe": "Commit status observes only",
     "edit": "Edit",
     "edit_aria": "Edit the policy for {{check}}",

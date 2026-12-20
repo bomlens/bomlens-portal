@@ -38,6 +38,24 @@ export class PolicyChangesHarness {
   }
 
   /** Whether this backend serves both APIs; the scenario skips where it does not. */
+  /** Whether this backend serves the observation counts. */
+  async apiObservationCountsServed(token: string): Promise<boolean> {
+    const about = (await this.call(token, "get", "/v1/about")) as {
+      features?: Record<string, boolean>;
+    };
+    return Boolean(about.features?.check_policies && about.features?.gate_checks);
+  }
+
+  /** The observation line of one gate, for the selected group. */
+  async expectObservation(groupId: string, check: string, text: string): Promise<void> {
+    await this.page.getByTestId("check-policy-group").selectOption(groupId);
+    await expect(
+      this.page
+        .locator(`[data-testid="check-policy-row"][data-check="${check}"]`)
+        .getByTestId("check-policy-observation"),
+    ).toHaveText(text);
+  }
+
   async apiPolicyChangesServed(token: string): Promise<boolean> {
     const about = (await this.call(token, "get", "/v1/about")) as {
       features?: Record<string, boolean>;

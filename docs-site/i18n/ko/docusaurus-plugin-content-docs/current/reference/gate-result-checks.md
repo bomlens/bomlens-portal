@@ -231,7 +231,8 @@ passes pass && ! passes pending && ! passes fail && ! passes null
 ## 관찰 건수 {#observation-counts}
 
 게이트를 `block`으로 바꾸기 전에, 관찰하거나 경고만 하던 동안 그 게이트가
-막았을 커밋 수를 읽을 수 있습니다.
+막았을 커밋 수를 읽을 수 있습니다. **정책** 화면은 차단하지 않는 게이트의 적용 방식
+옆에 30일 건수를 보여 주며, 같은 수를 API로도 읽을 수 있습니다.
 
 ```
 GET /v1/gate-verdicts/observation-counts?days=30&group_id={group_id}

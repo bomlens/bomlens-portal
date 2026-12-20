@@ -19,6 +19,23 @@ test.describe("@policy-changes a loosening two people agree on", () => {
     await new AuthHarness(page).clearAuthState();
   });
 
+  test("an observing gate says what it would have blocked", async ({ page }, testInfo) => {
+    const seed = seedE2eUser({ projectNames: [`p415-${Date.now().toString(36)}`] });
+    const policies = new PolicyChangesHarness(page);
+    const token = await policies.apiLogin(seed.email, seed.password);
+    testInfo.skip(
+      !(await policies.apiObservationCountsServed(token)),
+      "the backend does not serve the observation counts",
+    );
+
+    const auth = new AuthHarness(page);
+    await auth.gotoLogin();
+    await auth.login(seed.email, seed.password);
+    await policies.gotoPolicies();
+    // A new project has no stored verdict.
+    await policies.expectObservation(seed.team_id, "sast", "No commits observed in 30 days");
+  });
+
   test("one administrator asks, another approves, then it applies", async ({
     page,
   }, testInfo) => {
