@@ -1437,7 +1437,7 @@ async def test_the_gates_and_the_description_come_from_one_snapshot(
     in the next one."""
     from models import SecurityCheckUploadRejection
 
-    real = posting.evaluate_checks_in_snapshot
+    real = getattr(posting, "evaluate_checks_in_snapshot")  # noqa: B009 (imported name)
     refused = False
 
     async def evaluate_then_refuse(*args: Any, **kwargs: Any) -> Any:
