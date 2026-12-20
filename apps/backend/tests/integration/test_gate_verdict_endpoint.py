@@ -1385,3 +1385,44 @@ async def test_no_session_lock_outlives_a_write_or_a_refusal(
     monkeypatch.setattr(posting, "evaluate_checks_in_snapshot", boom)
     assert (await post(client, world)).status_code == 500
     assert await _session_locks(db_factory) == 0
+
+
+async def test_route_writes_of_several_commits_share_a_pool_of_two_with_a_slow_host(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Through the route: the request's own session ends its transaction
+    before the write takes its connection, so four requests on a pool of
+    two finish instead of each holding one connection while waiting for a
+    second."""
+    monkeypatch.setenv("DB_POOL_SIZE", "2")
+    monkeypatch.setenv("DB_MAX_OVERFLOW", "0")
+    monkeypatch.setenv("DB_POOL_TIMEOUT", "5")
+    monkeypatch.setenv("GATE_VERDICT_RATE_LIMIT", "100/minute")
+    monkeypatch.setattr(posting, "POST_DEADLINE_SECONDS", 0.5)
+    monkeypatch.setattr(posting, "adapter_for", _SlowHost().factory)
+    monkeypatch.setattr(vcs_connection_service, "resolve_status_publisher", resolver_for())
+    app = build_app()
+    app.include_router(verdict_router)
+    transport = ASGITransport(app=app, raise_app_exceptions=False)
+    shas = [hashlib.sha1(f"route pool {i}".encode()).hexdigest() for i in range(4)]
+    try:
+        async with AsyncClient(transport=transport, base_url="http://testserver") as http:
+            answers = await asyncio.wait_for(
+                asyncio.gather(
+                    *(
+                        http.post(
+                            url(world),
+                            headers=member(world),
+                            json={"commit_sha": sha, "pipeline_id": 7},
+                        )
+                        for sha in shas
+                    )
+                ),
+                60,
+            )
+    finally:
+        engine = getattr(app.state, "engine", None)
+        if engine is not None:
+            await engine.dispose()
+    assert [a.status_code for a in answers] == [201] * 4, [a.text[:200] for a in answers]
+    assert {a.json()["delivery_state"] for a in answers} == {"unknown"}
