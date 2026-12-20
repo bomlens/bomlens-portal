@@ -58,6 +58,7 @@ from core.config import (
     change_requests_enabled,
     check_policies_write_enabled,
     commit_pinned_scans_enabled,
+    deployment_priority_enabled,
     deployment_records_enabled,
     gate_checks_enabled,
     priority_storage_enabled,
@@ -288,13 +289,13 @@ SWITCHED_PARAMETERS: tuple[tuple[str, str, str, Any], ...] = (
 SWITCHED_QUERY_VALUES: tuple[tuple[str, str, str, str, str, Any], ...] = (
     (*_FINDINGS_LIST, "sort", "priority", SORT_DESCRIPTION_PRIORITY, priority_storage_enabled),
     # The reason code of priority model p2 (unit 3-14): refused like an
-    # unknown value while deployment records are off.
+    # unknown value while model p2 is not in force.
     (
         *_FINDINGS_LIST,
         "priority_reason",
         "deployed_production",
         "",
-        deployment_records_enabled,
+        deployment_priority_enabled,
     ),
 )
 

@@ -110,7 +110,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.orm import Session
 
-from core.config import deployment_records_enabled, priority_storage_enabled
+from core.config import deployment_priority_enabled, priority_storage_enabled
 from models import Project, SecurityFinding, VulnerabilityFinding
 from models.security_finding_vocab import (
     PRIORITY_MODEL_DEPLOYMENT,
@@ -158,14 +158,15 @@ _PENDING_KEY = "finding_priority.pending"
 
 def current_priority_model() -> str:
     """The model every priority is computed with now: ``p2`` while
-    ``DEPLOYMENT_RECORDS_ENABLED`` is on (unit 3-14), ``p1`` otherwise.
+    ``DEPLOYMENT_RECORDS_ENABLED`` and ``SERVICES_ENABLED`` are both on (unit
+    3-14), ``p1`` otherwise.
 
     A stored value of the other model is recomputed by the next trigger of
     its pair or the daily backfill; until then a reader shows its stored
     tier and computes no service tier from it (``services.
     finding_priority_read.for_service``).
     """
-    return PRIORITY_MODEL_DEPLOYMENT if deployment_records_enabled() else PRIORITY_MODEL_VERSION
+    return PRIORITY_MODEL_DEPLOYMENT if deployment_priority_enabled() else PRIORITY_MODEL_VERSION
 
 
 # ---------------------------------------------------------------------------

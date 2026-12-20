@@ -36,6 +36,12 @@ from services.finding_priority_store import current_priority_model, encode_prior
 SWITCH = "DEPLOYMENT_RECORDS_ENABLED"
 
 
+@pytest.fixture(autouse=True)
+def _services_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Model p2 needs services on as well; the tests below flip SWITCH."""
+    monkeypatch.setenv("SERVICES_ENABLED", "true")
+
+
 def _bundles() -> list[dict[str, Any]]:
     """A spread of inputs: every gate and severity, with and without the
     inputs that raise, lower or floor."""
@@ -149,6 +155,27 @@ def test_the_model_in_force_follows_the_switch(
     else:
         monkeypatch.setenv(SWITCH, value)
     assert current_priority_model() == model
+
+
+@pytest.mark.parametrize(
+    ("deployments", "services", "model"),
+    [("true", "true", "p2"), ("true", None, "p1"), ("true", "false", "p1"), (None, "true", "p1")],
+)
+def test_model_p2_needs_both_switches(
+    monkeypatch: pytest.MonkeyPatch,
+    deployments: str | None,
+    services: str | None,
+    model: str,
+) -> None:
+    from api.v1 import security_findings as api
+
+    for name, value in ((SWITCH, deployments), ("SERVICES_ENABLED", services)):
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+    assert current_priority_model() == model
+    assert ("deployed_production" in api._reason_codes_in_force()) is (model == "p2")
 
 
 def test_a_stored_p2_priority_is_rebuilt_from_its_key_and_reasons() -> None:
