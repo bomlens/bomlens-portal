@@ -377,3 +377,21 @@ def test_0136_adds_authorship_checked_at_and_existing_rows_read_null(
             sa.text("SELECT authorship_checked_at, delivery_state, is_head FROM gate_verdicts")
         ).one()
     assert tuple(row) == (None, "none", True)
+    from models import CommitStatusHookReceipt, CommitStatusPending
+
+    for model in (CommitStatusPending, CommitStatusHookReceipt):
+        new = model.__table__
+        assert isinstance(new, sa.Table)
+        assert {c["name"] for c in inspector.get_columns(new.name)} == set(new.columns.keys())
+    checks = {
+        c["name"]: c["sqltext"] for c in inspector.get_check_constraints("commit_status_pendings")
+    }
+    reasons = checks["ck_commit_status_pendings_delivery_reason"]
+    for reason in (
+        "observe_only",
+        "name_changed",
+        "other_target",
+        "status_canceled",
+        "verdict_carried",
+    ):
+        assert f"'{reason}'" in reasons

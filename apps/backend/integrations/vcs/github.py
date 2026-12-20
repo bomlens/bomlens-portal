@@ -29,6 +29,7 @@ from integrations.vcs.base import (
     MergeSettings,
     NoteResult,
     PostedStatus,
+    StatusAuthor,
     TokenUser,
     VcsAdapter,
     VcsBadGateway,
@@ -85,6 +86,49 @@ def _status_from(payload: Any) -> CommitStatus:
         target_url=payload.get("target_url"),
         author=author_from(payload.get("creator"), name_key="login"),
         created_at=payload.get("created_at"),
+    )
+
+
+_CHECK_CONCLUSIONS = {
+    "success": "success",
+    "neutral": "success",
+    "skipped": "success",
+    "failure": "failed",
+    "timed_out": "failed",
+    "action_required": "failed",
+    "startup_failure": "failed",
+    "stale": "failed",
+    "cancelled": "canceled",
+}
+
+
+def _check_run_from(payload: dict[str, Any]) -> CommitStatus:
+    raw_app = payload.get("app")
+    app: dict[str, Any] = raw_app if isinstance(raw_app, dict) else {}
+    app_id = app.get("id")
+    slug = app.get("slug")
+    raw_status = str(payload.get("status") or "")
+    conclusion = payload.get("conclusion")
+    host_state: str | None
+    if raw_status == "completed" and isinstance(conclusion, str):
+        state = _CHECK_CONCLUSIONS.get(conclusion, "failed")
+        host_state = conclusion
+    else:
+        state = "running" if raw_status == "in_progress" else "pending"
+        host_state = raw_status or None
+    raw_id = payload.get("id")
+    return CommitStatus(
+        id=str(raw_id) if raw_id is not None else None,
+        name=str(payload.get("name") or ""),
+        state=state,
+        host_state=host_state,
+        description=None,
+        target_url=payload.get("html_url"),
+        author=StatusAuthor(
+            id=f"app:{app_id}" if app_id is not None else None,
+            username=str(slug) if slug else None,
+        ),
+        created_at=payload.get("started_at"),
     )
 
 
@@ -153,6 +197,29 @@ class GitHubAdapter(VcsAdapter):
         if not isinstance(payload, list):
             raise VcsBadGateway("github statuses response was not a list")
         return [_status_from(entry) for entry in payload]
+
+    async def list_check_runs(
+        self, *, repo_full_name: str, sha: str, name: str
+    ) -> list[CommitStatus]:
+        """The latest check runs on the commit named ``name``, as statuses.
+
+        A required check matches by name across commit statuses and check
+        runs, so a workflow job named like the portal's status satisfies it
+        (unit 4-14). The author is the app that created the run
+        (``app:<id>``, its slug as the login); the state is the conclusion
+        once completed, else ``pending``. Needs the checks read permission:
+        a 403 raises :class:`VcsUnauthorized` like any other call."""
+        repo = _repo(repo_full_name)
+        payload = await self._json(
+            "GET",
+            f"{self._base}/repos/{repo}/commits/{validate_sha(sha)}/check-runs",
+            what="list-check-runs",
+            params={"check_name": validate_status_name(name), "filter": "latest", "per_page": 100},
+        )
+        runs = payload.get("check_runs") if isinstance(payload, dict) else None
+        if not isinstance(runs, list):
+            raise VcsBadGateway("github check-runs response had no list")
+        return [_check_run_from(run) for run in runs if isinstance(run, dict)]
 
     async def get_merge_settings(self, *, repo_full_name: str) -> MergeSettings:
         """The default branch and its required status checks.

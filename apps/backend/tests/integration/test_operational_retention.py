@@ -200,6 +200,38 @@ def test_report_download_deleted_only_past_retention_window(
     assert _exists(session, ReportDownload, row_id) is (not should_be_deleted)
 
 
+@pytest.mark.parametrize(
+    ("age_days", "should_be_deleted"),
+    [(31, True), (10, False)],
+)
+def test_commit_status_pending_deleted_past_the_repost_window(
+    session: Session, age_days: int, should_be_deleted: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unit 4-14: a pending row past GATE_VERDICT_REPOST_WINDOW_DAYS is never
+    read again and goes."""
+    from models import CommitStatusPending
+    from tasks.operational_retention import operational_retention_task
+
+    monkeypatch.setenv("GATE_VERDICT_REPOST_WINDOW_DAYS", "30")
+    project_id, _ = _seed_project(session)
+    row = CommitStatusPending(
+        project_id=project_id,
+        commit_sha="a" * 40,
+        status_name="bomlens-portal/retention",
+        pipeline_id=1,
+        source="gitlab_pipeline_hook",
+        created_at=datetime.now(UTC) - timedelta(days=age_days),
+    )
+    session.add(row)
+    session.commit()
+    row_id = row.id
+
+    result = operational_retention_task()
+
+    assert _exists(session, CommitStatusPending, row_id) is (not should_be_deleted)
+    assert ("deleted_commit_status_pendings" in result) is True
+
+
 def test_operational_retention_is_idempotent(session: Session) -> None:
     from tasks.operational_retention import operational_retention_task
 

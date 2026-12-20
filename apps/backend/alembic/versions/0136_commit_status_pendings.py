@@ -1,11 +1,11 @@
-"""commit_status_pendings, gate_verdicts.authorship_checked_at, a notification kind
+"""commit_status_pendings, hook receipts, gate_verdicts.authorship_checked_at, a kind
 
 Revision ID: 0136
 Revises: 0135
 Create Date: 2026-12-20
 
 Phase: DevSecOps stage 4, unit 4-14 (G5-5)
-Kind: schema (one new table, one nullable column, one enum value; no data migration)
+Kind: schema (two new tables, one nullable column, one enum value; no data migration)
 Forward-only: yes
 
 What:
@@ -15,6 +15,9 @@ What:
     installation write it; a worker posts it. Unique on
     ``(project_id, commit_sha, status_name, COALESCE(pipeline_id, 0))``: one
     pending per head. Goes with its project (CASCADE).
+  - ``commit_status_hook_receipts``: when a verified pending webhook last
+    reached the portal, per project and receiver, so an admin can see that
+    a host stopped sending (a host disables a webhook that keeps failing).
   - ``gate_verdicts.authorship_checked_at TIMESTAMPTZ NULL``: when forgery
     detection last read the host's statuses of a head verdict.
   - ``notification_kind`` gets ``commit_status_forged``: the project's team
@@ -28,13 +31,13 @@ Why:
   pending closes the first; reading the statuses' authors finds the second.
 
 Notes:
-  - Additive only: a new table, a nullable column without default (a
+  - Additive only: new tables, a nullable column without default (a
     catalogue change, no rewrite) and an enum value.
   - ADD VALUE runs in an autocommit block with its own lock_timeout, as in
     0122.
-  - GRANT SELECT, INSERT, UPDATE, DELETE on the new table to
-    ``trustedoss_app`` (rows are updated by the worker and removed with
-    their project).
+  - GRANT SELECT, INSERT, UPDATE, DELETE on both new tables to
+    ``trustedoss_app`` (rows are updated by the worker or upserted by the
+    receivers, removed by retention and with their project).
 """
 
 from __future__ import annotations
@@ -63,6 +66,11 @@ _REASONS = (
     "host_refused",
     "host_timeout",
     "credential_unavailable",
+    "observe_only",
+    "name_changed",
+    "other_target",
+    "status_canceled",
+    "verdict_carried",
 )
 _COMMIT_SHA_PATTERN = "^([0-9a-f]{40}|[0-9a-f]{64})$"
 _STATUS_NAME_PATTERN = "^bomlens-portal/[a-z0-9]([a-z0-9._-]*[a-z0-9])?$"
@@ -151,6 +159,28 @@ def _create_pendings() -> None:
     )
 
 
+def _create_receipts() -> None:
+    op.create_table(
+        "commit_status_hook_receipts",
+        sa.Column(
+            "project_id",
+            postgresql.UUID(as_uuid=True),
+            sa.ForeignKey("projects.id", ondelete="CASCADE"),
+            primary_key=True,
+        ),
+        sa.Column("source", sa.String(24), primary_key=True),
+        sa.Column(
+            "received_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.text("now()"),
+        ),
+        sa.CheckConstraint(
+            f"source IN {_in(_SOURCES)}", name="ck_commit_status_hook_receipts_source"
+        ),
+    )
+
+
 def _grant() -> None:
     # 0014's default privileges give SELECT and INSERT on new tables.
     op.execute(
@@ -159,6 +189,8 @@ def _grant() -> None:
         BEGIN
             IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'trustedoss_app') THEN
                 GRANT SELECT, INSERT, UPDATE, DELETE ON commit_status_pendings TO trustedoss_app;
+                GRANT SELECT, INSERT, UPDATE, DELETE
+                    ON commit_status_hook_receipts TO trustedoss_app;
             ELSE
                 RAISE NOTICE 'trustedoss_app role not found - '
                     'single-role legacy mode (no-op)';
@@ -183,6 +215,7 @@ def upgrade() -> None:
         sa.Column("authorship_checked_at", sa.DateTime(timezone=True), nullable=True),
     )
     _create_pendings()
+    _create_receipts()
     _grant()
     # Later revisions in the same run keep the server's setting.
     op.execute("RESET lock_timeout")

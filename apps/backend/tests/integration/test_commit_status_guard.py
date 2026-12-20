@@ -69,7 +69,7 @@ from services.gate_verdict_posting import submit_verdict
 from services.gate_verdict_reevaluation import HeadKey, Seams
 from services.gate_verdict_service import reservation_key, status_name_of
 from services.vcs_connection_service import PublisherTarget, ResolvedPublisher
-from services.webhook_service import WebhookSignatureInvalid
+from services.webhook_service import WebhookHeaderMissing, WebhookSignatureInvalid
 from tests._db_required import migrate_to_head
 from tests.integration._sca_verdict_world import World
 from tests.integration.test_gate_verdict_endpoint import engine_of, policy
@@ -174,7 +174,8 @@ def admin_of(world: World) -> uuid.UUID:
 @dataclass
 class FakeGitLab:
     """Statuses as GitLab keeps them (4-00 a): shown is the newest per name
-    and pipeline; a same-state pending or running is refused with 400."""
+    and pipeline; a same-state pending or running by the same account is
+    refused with 400 (another account's post is a status of its own)."""
 
     statuses: list[dict[str, Any]] = field(default_factory=list)
     posts: list[dict[str, Any]] = field(default_factory=list)
@@ -212,6 +213,17 @@ class FakeGitLab:
         self.statuses.append(entry)
         return entry
 
+    def cancel(self, pipeline_id: int) -> None:
+        """The pipeline is cancelled (or auto-cancelled by a newer one):
+        GitLab moves its waiting generic statuses to ``canceled`` and keeps
+        their author, as recorded in 4-00 (``list_statuses_default``)."""
+        recorded = GITLAB_API["list_statuses_default"][0]
+        assert recorded["status"] == "canceled"
+        for entry in self.statuses:
+            if entry["pipeline_id"] == pipeline_id and entry["status"] in ("pending", "running"):
+                entry["status"] = recorded["status"]
+                entry["finished_at"] = recorded["finished_at"]
+
     def __call__(self, request: httpx.Request) -> httpx.Response:
         token = request.headers["private-token"]
         path = request.url.raw_path.decode().split("?", 1)[0]
@@ -223,6 +235,7 @@ class FakeGitLab:
                 current is not None
                 and current["status"] == body["state"]
                 and body["state"] in ("pending", "running")
+                and current["author"]["id"] == self.users[token][0]
             ):
                 return httpx.Response(400, json=GITLAB_API["same_state_400_pending"])
             self.posts.append({**body, "sha": sha, "token": token})
@@ -249,6 +262,7 @@ class FakeGitHub:
 
     statuses: list[dict[str, Any]] = field(default_factory=list)
     posts: list[dict[str, Any]] = field(default_factory=list)
+    check_runs: list[dict[str, Any]] = field(default_factory=list)
     users: dict[str, tuple[int, str]] = field(
         default_factory=lambda: {
             TOKEN: (7001, "portal-app[bot]"),
@@ -282,7 +296,28 @@ class FakeGitHub:
             sha = path.split("/commits/", 1)[1].split("/", 1)[0]
             rows = [s for s in self.statuses if s["sha"] == sha]
             return httpx.Response(200, json=list(reversed(rows)))
+        if request.method == "GET" and path.endswith("/check-runs"):
+            sha = path.split("/commits/", 1)[1].split("/", 1)[0]
+            name = request.url.params.get("check_name")
+            runs = [r for r in self.check_runs if r["head_sha"] == sha and r["name"] == name]
+            return httpx.Response(200, json={"total_count": len(runs), "check_runs": runs})
         return httpx.Response(404, json={"message": "Not Found"})
+
+    def add_check_run(self, sha: str, name: str, conclusion: str = "success") -> None:
+        """A workflow job named like our status (the shape of GitHub's
+        documented check run, reduced)."""
+        self.check_runs.append(
+            {
+                "id": 4 + len(self.check_runs),
+                "head_sha": sha,
+                "name": name,
+                "status": "completed",
+                "conclusion": conclusion,
+                "started_at": "2026-12-20T00:01:00Z",
+                "html_url": "https://github.com/acme/app/runs/4",
+                "app": {"id": 15368, "slug": "github-actions", "name": "GitHub Actions"},
+            }
+        )
 
 
 def gitlab_target(token_user_id: str | None = str(PORTAL_USER)) -> Any:
@@ -682,14 +717,21 @@ def hook_body(**attributes: Any) -> bytes:
     return json.dumps(payload).encode()
 
 
-def gitlab_headers(token: str = SECRET, delivery: str | None = None) -> dict[str, str]:
-    headers = {
+DELIVERY_HEADERS = {k: v for k, v in HOOKS["gitlab_delivery_headers"].items() if k[0] != "_"}
+
+
+def gitlab_headers(token: str = SECRET, key: str | None = None) -> dict[str, str]:
+    """A Pipeline Hook's headers as GitLab sends them: a fresh
+    ``X-Gitlab-Webhook-UUID`` on every request, and ``Idempotency-Key`` (a
+    fresh one, or ``key`` for a resend) as 17.4+ does."""
+    return {
+        **DELIVERY_HEADERS,
         "Content-Type": "application/json",
         "X-Gitlab-Token": token,
-        "X-Gitlab-Event": "Pipeline Hook",
+        "X-Gitlab-Webhook-UUID": str(uuid.uuid4()),
+        "X-Gitlab-Event-UUID": str(uuid.uuid4()),
+        "Idempotency-Key": key or str(uuid.uuid4()),
     }
-    headers["X-Gitlab-Webhook-UUID"] = delivery or str(uuid.uuid4())
-    return headers
 
 
 def hook_url(project_id: uuid.UUID | str) -> str:
@@ -742,7 +784,7 @@ async def test_a_wrong_token_is_refused_before_the_body_is_read(
                 project_ref=str(world.project.id),
                 token="not-the-secret",
                 event="Pipeline Hook",
-                delivery_header=str(uuid.uuid4()),
+                idempotency_key=str(uuid.uuid4()),
                 read_body=read_body,
             )
     assert read == []
@@ -782,16 +824,17 @@ async def test_an_unknown_project_answers_like_a_wrong_token(
 async def test_a_replayed_delivery_does_nothing(
     world: World, client: AsyncClient, gitlab: Any, sent: list[uuid.UUID]
 ) -> None:
-    """Defence alone: the delivery id. The same delivery again is a
-    duplicate; the row and the send happen once."""
+    """Defence alone: the delivery id. A resend keeps ``Idempotency-Key``
+    (the documented header set) and gets a new ``X-Gitlab-Webhook-UUID``:
+    it is a duplicate; the row and the send happen once."""
     reserve(world)
-    delivery = str(uuid.uuid4())
+    key = str(uuid.uuid4())
     body = hook_body()
     first = await client.post(
-        hook_url(world.project.id), content=body, headers=gitlab_headers(delivery=delivery)
+        hook_url(world.project.id), content=body, headers=gitlab_headers(key=key)
     )
     again = await client.post(
-        hook_url(world.project.id), content=body, headers=gitlab_headers(delivery=delivery)
+        hook_url(world.project.id), content=body, headers=gitlab_headers(key=key)
     )
     assert first.json()["status"] == "queued"
     assert again.json() == {"status": "duplicate", "reason": None}
@@ -812,15 +855,55 @@ async def test_an_old_event_under_a_new_delivery_id_is_ignored(
     assert pendings(world.project.id) == [] and sent == []
 
 
-async def test_a_delivery_without_an_id_is_refused(
-    world: World, client: AsyncClient, gitlab: Any
+async def test_without_a_key_the_delivery_is_named_by_pipeline_and_status(
+    world: World, client: AsyncClient, gitlab: Any, sent: list[uuid.UUID]
 ) -> None:
+    """A GitLab before 17.4 sends no ``Idempotency-Key``: the delivery is
+    named by the pipeline and the status it announces. A resend of one
+    status change is a duplicate although its ``X-Gitlab-Webhook-UUID`` is
+    new; the next status change of the pipeline is a delivery of its own
+    (the pending was already written, so it is ignored, not refused)."""
     reserve(world)
-    headers = gitlab_headers()
-    del headers["X-Gitlab-Webhook-UUID"]
-    response = await client.post(hook_url(world.project.id), content=hook_body(), headers=headers)
-    assert response.status_code == 400
-    assert pendings(world.project.id) == []
+
+    def old_gitlab() -> dict[str, str]:
+        headers = gitlab_headers()
+        del headers["Idempotency-Key"], headers["X-Gitlab-Event-UUID"]
+        return headers
+
+    body = hook_body()
+    first = await client.post(hook_url(world.project.id), content=body, headers=old_gitlab())
+    again = await client.post(hook_url(world.project.id), content=body, headers=old_gitlab())
+    running = await client.post(
+        hook_url(world.project.id), content=hook_body(status="running"), headers=old_gitlab()
+    )
+    assert first.json()["status"] == "queued"
+    assert again.json()["status"] == "duplicate"
+    assert running.json() == {"status": "ignored", "reason": "pending_exists"}
+    ids = sorted(d.delivery_id for d in deliveries(world.project.id))
+    assert ids == sorted(
+        [
+            f"pipeline:{world.project.id.hex}:{PIPELINE}:pending",
+            f"pipeline:{world.project.id.hex}:{PIPELINE}:running",
+        ]
+    )
+    assert len(sent) == 1
+
+
+def test_the_delivery_id_prefers_the_retry_key() -> None:
+    """``Idempotency-Key`` (or ``webhook-id``) names the delivery when sent;
+    ``X-Gitlab-Event-UUID`` only narrows the pipeline name; a malformed key
+    is refused."""
+    project_id = uuid.UUID(int=7)
+    payload = json.loads(hook_body())
+    key = DELIVERY_HEADERS["Idempotency-Key"]
+    event = DELIVERY_HEADERS["X-Gitlab-Event-UUID"]
+    assert hooks.gitlab_delivery_id(project_id, payload, key, event) == f"pipeline:key:{key}"
+    assert hooks.gitlab_delivery_id(project_id, payload, None, event) == (
+        f"pipeline:{project_id.hex}:{PIPELINE}:pending:{event}"
+    )
+    assert hooks.gitlab_delivery_id(project_id, {"object_kind": "pipeline"}, None, None) is None
+    with pytest.raises(WebhookHeaderMissing):
+        hooks.gitlab_delivery_id(project_id, payload, "x" * 200, None)
 
 
 async def test_a_hook_for_another_repository_is_ignored(
@@ -838,14 +921,22 @@ async def test_a_hook_for_another_repository_is_ignored(
 async def test_the_rate_limit_answers_429(
     world: World, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Defence alone: the rate limit, even for requests that would be 401."""
-    monkeypatch.setenv("WEBHOOK_RATE_LIMIT", "2/minute")
+    """Defence alone: the rate limit, even for requests that would be 401.
+    The Pipeline Hook has its own budget (``PIPELINE_WEBHOOK_RATE_LIMIT``):
+    a GitLab instance sends every project's status changes from one
+    address, and the shared ``WEBHOOK_RATE_LIMIT`` does not apply to it."""
+    monkeypatch.setenv("WEBHOOK_RATE_LIMIT", "1/minute")
+    monkeypatch.setenv("PIPELINE_WEBHOOK_RATE_LIMIT", "2/minute")
     unknown = uuid.uuid4()
     seen = [
         (await client.post(hook_url(unknown), content=b"{}", headers=gitlab_headers())).status_code
         for _ in range(3)
     ]
     assert seen == [401, 401, 429]
+    app = [
+        (await client.post("/v1/webhooks/github-app", content=b"{}")).status_code for _ in range(2)
+    ]
+    assert app == [401, 429]
 
 
 async def test_the_switch_off_hides_both_routes(
@@ -1162,3 +1253,342 @@ def test_both_tasks_carry_the_gate_verdict_time_limits() -> None:
         assert task.soft_time_limit == GATE_VERDICT_TASK_TIME_LIMITS["soft_time_limit"]
     entry = celery_app.conf.beat_schedule[COMMIT_STATUS_GUARD_BEAT_ENTRY_NAME]
     assert entry["task"] == COMMIT_STATUS_GUARD_TASK
+
+
+# ---------------------------------------------------------------------------
+# Review fixes (PR #880)
+# ---------------------------------------------------------------------------
+
+
+def receipts(project_id: uuid.UUID) -> dict[str, datetime]:
+    from models import CommitStatusHookReceipt
+
+    with sync_session_scope() as s:
+        return {
+            r.source: r.received_at
+            for r in s.execute(
+                select(CommitStatusHookReceipt).where(
+                    CommitStatusHookReceipt.project_id == project_id
+                )
+            ).scalars()
+        }
+
+
+async def test_a_verified_delivery_stamps_the_receipt_and_a_refused_one_does_not(
+    world: World, client: AsyncClient, gitlab: Any
+) -> None:
+    """Item 8: the last verified delivery per project is recorded, so an
+    admin can see when GitLab stopped sending (it disables a webhook that
+    keeps failing). A wrong token stamps nothing."""
+    reserve(world)
+    await client.post(hook_url(world.project.id), content=hook_body(), headers=gitlab_headers("x"))
+    assert receipts(world.project.id) == {}
+    await client.post(hook_url(world.project.id), content=hook_body(), headers=gitlab_headers())
+    first = receipts(world.project.id)["gitlab_pipeline_hook"]
+    await client.post(
+        hook_url(world.project.id), content=hook_body(status="running"), headers=gitlab_headers()
+    )
+    assert receipts(world.project.id)["gitlab_pipeline_hook"] >= first
+
+
+async def test_a_retry_after_the_policy_turned_observe_posts_nothing(
+    world: World,
+    gitlab: tuple[FakeGitLab, Seams],
+    db_factory: async_sessionmaker[Any],
+) -> None:
+    """Item 1: the first post failed; an admin then set every gate to
+    observe. The retry judges the project again and posts nothing."""
+    host, seams = gitlab
+    name = reserve(world)
+    engine = engine_of(db_factory)
+    pending_id = await queue(db_factory, world, name)
+
+    def down(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(down)) as broken:
+        failing = Seams(seams.resolver, seams.adapter_factory, broken)
+        assert (await guard.post_pending(engine, pending_id, seams=failing)).outcome == "failed"
+    policy(world, "sca", enforcement_mode="observe")
+    result = await guard.post_pending(engine, pending_id, seams=seams)
+    assert (result.outcome, result.reason) == ("skipped", "observe_only")
+    assert host.posts == [] and host.lists == 0
+    [row] = pendings(world.project.id)
+    assert (row.delivery_state, row.delivery_reason) == ("skipped", "observe_only")
+
+
+async def test_our_pending_cancelled_with_its_pipeline_is_not_a_forgery(
+    world: World,
+    gitlab: tuple[FakeGitLab, Seams],
+    db_factory: async_sessionmaker[Any],
+) -> None:
+    """Item 2: GitLab cancels the pending statuses of a cancelled (or
+    auto-cancelled) pipeline and keeps their author (4-00 recording). Our
+    own cancelled pending is left, the row is closed, nothing is reported
+    or posted onto the dead pipeline; a retry of the row does the same."""
+    host, seams = gitlab
+    admin = admin_of(world)
+    name = reserve(world)
+    engine = engine_of(db_factory)
+    pending_id = await queue(db_factory, world, name)
+    await guard.post_pending(engine, pending_id, seams=seams)
+    host.cancel(PIPELINE)
+
+    assert await guard.check_pending(engine, pending_id, seams=seams) == "canceled"
+    assert len(host.posts) == 1
+    [row] = pendings(world.project.id)
+    assert (row.delivery_state, row.delivery_reason) == ("skipped", "status_canceled")
+    assert forgery_rows(pending_id) == [] and notifications(admin) == []
+
+    retry = await queue(db_factory, world, name, pipeline_id=PIPELINE + 5)
+    host.add(TOKEN, SHA, name, "pending", PIPELINE + 5)
+    host.cancel(PIPELINE + 5)
+    result = await guard.post_pending(engine, retry, seams=seams)
+    assert (result.outcome, result.reason) == ("skipped", "status_canceled")
+    assert len(host.posts) == 1 and forgery_rows(retry) == []
+
+
+async def test_a_pending_another_account_posted_first_is_replaced_and_watched(
+    world: World,
+    gitlab: tuple[FakeGitLab, Seams],
+    db_factory: async_sessionmaker[Any],
+) -> None:
+    """Item 6 (GitLab): a developer posts a pending under our name before
+    ours. It is not ours: ours goes over it and it is reported. Later the
+    developer turns theirs to success: the check catches it."""
+    host, seams = gitlab
+    name = reserve(world)
+    engine = engine_of(db_factory)
+    pending_id = await queue(db_factory, world, name)
+    host.add(ATTACKER, SHA, name, "pending", PIPELINE)
+
+    result = await guard.post_pending(engine, pending_id, seams=seams)
+    assert result.outcome == "posted" and result.forged
+    assert [p["token"] for p in host.posts] == [TOKEN]
+    assert len(forgery_rows(pending_id)) == 1
+
+    host.add(ATTACKER, SHA, name, "success", PIPELINE)
+    assert await guard.check_pending(engine, pending_id, seams=seams) == "forged"
+    shown = host.shown(SHA, name, PIPELINE)
+    assert shown is not None and shown["author"]["id"] == PORTAL_USER
+
+
+async def test_our_own_pending_found_on_the_host_is_still_checked(
+    world: World,
+    gitlab: tuple[FakeGitLab, Seams],
+    db_factory: async_sessionmaker[Any],
+) -> None:
+    """Item 6: a row skipped because our own pending was already shown
+    (``status_on_host``) stays in the beat's checks, so a later forged
+    success on that commit is found."""
+    host, seams = gitlab
+    name = reserve(world)
+    engine = engine_of(db_factory)
+    pending_id = await queue(db_factory, world, name)
+    host.add(TOKEN, SHA, name, "pending", PIPELINE)
+    result = await guard.post_pending(engine, pending_id, seams=seams)
+    assert (result.outcome, result.reason) == ("skipped", "status_on_host")
+    [row] = pendings(world.project.id)
+    assert row.poster_user_id == str(PORTAL_USER)
+    only_this_project(world)
+
+    host.add(ATTACKER, SHA, name, "success", PIPELINE)
+    summary = await guard.run_guard(engine, seams=seams)
+    assert summary.forged == 1
+    assert len(forgery_rows(pending_id)) == 1
+
+
+@pytest.fixture
+async def github(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[tuple[FakeGitHub, Seams, uuid.UUID]]:
+    """An app installation target whose credential's slug names the bot."""
+    host = FakeGitHub()
+    credential = GitHubAppCredential(
+        team_id=world.group.id,
+        app_id=str(800000 + int(world.suffix[:4], 16)),
+        app_slug="portal-app",
+        private_key_encrypted=encrypt_secret("unused in these tests"),
+    )
+    world.s.add(credential)
+    world.s.commit()
+    resolver = app_target(credential.id, REPO)
+    monkeypatch.setattr(vcs_connection_service, "resolve_status_target", resolver)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(host)) as http:
+        yield (
+            host,
+            Seams(
+                resolver=resolver,
+                adapter_factory=lambda credential, **kw: GitHubAdapter(credential, **kw),
+                http_client=http,
+            ),
+            credential.id,
+        )
+
+
+async def test_a_pending_another_account_posted_first_is_replaced_on_the_app_host(
+    world: World,
+    github: tuple[FakeGitHub, Seams, uuid.UUID],
+    db_factory: async_sessionmaker[Any],
+) -> None:
+    """Item 6 (app installation): before any post of ours the bot's id is
+    not known; its login (``<slug>[bot]``) tells ours from another
+    account's pending, which is replaced and reported."""
+    host, seams, _ = github
+    name = reserve(world)
+    engine = engine_of(db_factory)
+    async with db_factory() as session:
+        pending_id = await guard.record_pending(
+            session,
+            project_id=world.project.id,
+            commit_sha=SHA,
+            status_name=name,
+            pipeline_id=None,
+            source="github_pull_request",
+        )
+        await session.commit()
+    assert pending_id is not None
+    host.add(ATTACKER, SHA, name, "pending")
+    result = await guard.post_pending(engine, pending_id, seams=seams)
+    assert result.outcome == "posted" and result.forged
+    assert host.statuses[-1]["creator"]["id"] == 7001
+    [row] = pendings(world.project.id)
+    assert row.poster_user_id == "7001"
+
+    host.add(TOKEN, SHA, name, "pending")
+    assert await guard.check_pending(engine, pending_id, seams=seams) == "ours"
+
+
+async def test_a_check_run_named_like_our_status_is_reported(
+    world: World,
+    github: tuple[FakeGitHub, Seams, uuid.UUID],
+    db_factory: async_sessionmaker[Any],
+) -> None:
+    """Item 3: a required check matches by name across statuses and check
+    runs. A workflow job named like our status is never ours: reported
+    (kind ``check_run``) although our own status is in place."""
+    host, seams, _ = github
+    admin = admin_of(world)
+    engine = engine_of(db_factory)
+    submitted = await submit_verdict(
+        engine,
+        project_id=world.project.id,
+        commit_sha=SHA,
+        resolver=seams.resolver,
+        adapter_factory=seams.adapter_factory,
+        http_client=seams.http_client,
+    )
+    verdict = submitted.verdict
+    key = HeadKey(world.project.id, SHA, verdict.status_name)
+    assert await guard.check_head(engine, key, seams=seams) == "ours"
+    host.add_check_run(SHA, verdict.status_name)
+    posts = len(host.posts)
+
+    assert await guard.check_head(engine, key, seams=seams) == "forged"
+    [audit] = forgery_rows(verdict.id)
+    diff = note_params(audit.diff)
+    assert diff["forged_kind"] == "check_run"
+    assert diff["forged_author_username"] == "github-actions"
+    assert diff["forged_state"] == "success"
+    assert len(host.posts) == posts
+    assert len(notifications(admin)) == 1
+
+
+async def test_a_repeated_forgery_is_reposted_but_reported_once_an_hour(
+    world: World,
+    gitlab: tuple[FakeGitLab, Seams],
+    db_factory: async_sessionmaker[Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Item 4: the same account forging the same row again is reposted over
+    every time, written to the audit log and told once per hour."""
+    host, seams = gitlab
+    admin = admin_of(world)
+    engine = engine_of(db_factory)
+    submitted = await submit_verdict(
+        engine,
+        project_id=world.project.id,
+        commit_sha=SHA,
+        pipeline_id=PIPELINE,
+        resolver=seams.resolver,
+        adapter_factory=seams.adapter_factory,
+        http_client=seams.http_client,
+    )
+    verdict = submitted.verdict
+    key = HeadKey(world.project.id, SHA, verdict.status_name)
+    for _ in range(2):
+        host.add(ATTACKER, SHA, verdict.status_name, "success", PIPELINE)
+        assert await guard.check_head(engine, key, seams=seams) == "forged"
+    assert [p["state"] for p in host.posts] == ["failed", "failed", "failed"]
+    assert len(forgery_rows(verdict.id)) == 1
+    assert len(notifications(admin)) == 1
+
+    # Past the window (audit rows cannot be aged: they are immutable).
+    monkeypatch.setattr(guard, "REPORT_WINDOW", timedelta(0))
+    host.add(ATTACKER, SHA, verdict.status_name, "success", PIPELINE)
+    assert await guard.check_head(engine, key, seams=seams) == "forged"
+    assert len(forgery_rows(verdict.id)) == 2
+
+
+async def test_a_newer_pipeline_of_a_judged_commit_gets_the_verdict(
+    world: World,
+    gitlab: tuple[FakeGitLab, Seams],
+    db_factory: async_sessionmaker[Any],
+) -> None:
+    """Item 9: a verdict was posted on pipeline A; the commit runs again in
+    pipeline B (run again, or with rules that skip the verdict job). The
+    merge request reads B's statuses only, so without more the verdict is
+    not among them and the gate is bypassed. The verdict is posted on B and
+    the head follows B; a late hook of an older pipeline changes nothing."""
+    host, seams = gitlab
+    engine = engine_of(db_factory)
+    submitted = await submit_verdict(
+        engine,
+        project_id=world.project.id,
+        commit_sha=SHA,
+        pipeline_id=PIPELINE,
+        resolver=seams.resolver,
+        adapter_factory=seams.adapter_factory,
+        http_client=seams.http_client,
+    )
+    name = submitted.verdict.status_name
+    newer = await queue(db_factory, world, name, pipeline_id=PIPELINE + 10)
+
+    result = await guard.post_pending(engine, newer, seams=seams)
+    assert (result.outcome, result.reason) == ("skipped", "verdict_carried")
+    assert [(p["state"], p["pipeline_id"]) for p in host.posts] == [
+        ("failed", PIPELINE),
+        ("failed", PIPELINE + 10),
+    ]
+    with sync_session_scope() as s:
+        head = s.get(GateVerdict, submitted.verdict.id)
+        assert head is not None
+        assert (head.delivery_pipeline_id, head.delivery_state) == (PIPELINE + 10, "posted")
+
+    older = await queue(db_factory, world, name, pipeline_id=PIPELINE - 1)
+    result = await guard.post_pending(engine, older, seams=seams)
+    assert (result.outcome, result.reason) == ("skipped", "verdict_exists")
+    assert len(host.posts) == 2
+
+
+async def test_an_app_event_resent_under_a_new_id_writes_nothing(
+    app_world: tuple[World, uuid.UUID], client: AsyncClient, sent: list[uuid.UUID]
+) -> None:
+    """Item 10: the same pull request update under a new delivery id gets
+    past the delivery record, and the unique index keeps it to one row."""
+    world, _ = app_world
+    body = app_body()
+    first = await client.post(
+        "/v1/webhooks/github-app",
+        content=body,
+        headers=app_headers(world.app_id, body),  # type: ignore[attr-defined]
+    )
+    again = await client.post(
+        "/v1/webhooks/github-app",
+        content=body,
+        headers=app_headers(world.app_id, body),  # type: ignore[attr-defined]
+    )
+    assert first.json()["status"] == "queued"
+    assert again.json()["status"] == "ignored"
+    assert len(pendings(world.project.id)) == 1 and len(sent) == 1
+    assert "github_pull_request" in receipts(world.project.id)

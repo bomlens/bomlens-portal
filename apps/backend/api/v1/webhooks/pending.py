@@ -31,7 +31,11 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.routing import Match
 from starlette.types import Receive, Scope, Send
 
-from core.config import commit_status_pending_enabled, webhook_rate_limit
+from core.config import (
+    commit_status_pending_enabled,
+    pipeline_webhook_rate_limit,
+    webhook_rate_limit,
+)
 from core.db import get_db
 from core.errors import problem_response
 from core.ratelimit import limiter
@@ -78,7 +82,12 @@ _RESPONSES: dict[int | str, dict[str, str]] = {
             "not post verdicts)."
         )
     },
-    400: {"description": "No delivery id header, or a body that is not a JSON object."},
+    400: {
+        "description": (
+            "A body that is not a JSON object, or a malformed delivery id header "
+            "(app: ``X-GitHub-Delivery`` is required)."
+        )
+    },
     401: {
         "description": (
             "Token or signature mismatch. Also the answer for a project or app "
@@ -88,7 +97,12 @@ _RESPONSES: dict[int | str, dict[str, str]] = {
     },
     404: {"description": "COMMIT_STATUS_PENDING_ENABLED is off."},
     413: {"description": "Body over WEBHOOK_MAX_BODY_BYTES."},
-    429: {"description": "Source address over WEBHOOK_RATE_LIMIT."},
+    429: {
+        "description": (
+            "Source address over PIPELINE_WEBHOOK_RATE_LIMIT (Pipeline Hook) or "
+            "WEBHOOK_RATE_LIMIT (app)."
+        )
+    },
 }
 
 
@@ -112,13 +126,15 @@ def _answer(request: Request, result: HookResult | WebhookError) -> Response:
     summary="Receive a GitLab Pipeline Hook (pending commit status)",
     responses=_RESPONSES,
 )
-@limiter.limit(webhook_rate_limit)
+@limiter.limit(pipeline_webhook_rate_limit)
 async def gitlab_pipeline_webhook(
     request: Request,
     project_id: str,
     x_gitlab_token: str | None = Header(default=None, alias="X-Gitlab-Token"),
     x_gitlab_event: str | None = Header(default=None, alias="X-Gitlab-Event"),
-    x_gitlab_webhook_uuid: str | None = Header(default=None, alias="X-Gitlab-Webhook-UUID"),
+    webhook_id: str | None = Header(default=None, alias="webhook-id"),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    x_gitlab_event_uuid: str | None = Header(default=None, alias="X-Gitlab-Event-UUID"),
     session: AsyncSession = Depends(get_db),
 ) -> Response:
     try:
@@ -127,7 +143,8 @@ async def gitlab_pipeline_webhook(
             project_ref=project_id,
             token=x_gitlab_token,
             event=x_gitlab_event,
-            delivery_header=x_gitlab_webhook_uuid,
+            idempotency_key=webhook_id or idempotency_key,
+            event_uuid=x_gitlab_event_uuid,
             read_body=lambda: read_capped_body(request),
         )
     except WebhookError as exc:

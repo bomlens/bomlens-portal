@@ -274,6 +274,7 @@ Both receivers are public: the signature covers the body, so the body is read an
 |---|---|---|---|
 | `WEBHOOK_MAX_BODY_BYTES` | `2097152` (2 MiB) | `config.py` | Bodies over this are refused with `413` before being buffered. Clamped to `65536`–`26214400`; the ceiling is what GitHub itself refuses to deliver above. |
 | `WEBHOOK_RATE_LIMIT` | `120/minute` | `config.py` | slowapi limit string, keyed on source IP (the only identity available before the signature is checked). A `429` costs a delivery (no Git host retries a 4xx on its own), so raise this rather than lose events. |
+| `PIPELINE_WEBHOOK_RATE_LIMIT` | `1200/minute` | `config.py` | Rate limit of the GitLab Pipeline Hook receiver of the [commit status guard](../admin-guide/commit-status-guard.md#webhooks-gitlab), keyed on source IP, in place of `WEBHOOK_RATE_LIMIT`. A Pipeline Hook fires on every status change of every pipeline, all from the GitLab instance's one address, and GitLab disables a webhook after four failed deliveries in a row, a `429` included. |
 
 ## WebSocket gateway
 

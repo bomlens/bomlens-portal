@@ -86,8 +86,15 @@ from core.config import (
     gate_verdict_max_concurrent_per_project,
     gate_verdict_repost_window_days,
 )
-from integrations.vcs import CommitStatus, VcsAdapter, VcsError, adapter_for
-from models import AuditLog, CommitStatusPending, GateVerdict, NotificationPreferences, Project
+from integrations.vcs import CommitStatus, GitHubAdapter, VcsAdapter, VcsError, adapter_for
+from models import (
+    AuditLog,
+    CommitStatusPending,
+    GateVerdict,
+    GitHubAppCredential,
+    NotificationPreferences,
+    Project,
+)
 from models.commit_status_pending import PENDING_RETRY_STATES
 from services import vcs_connection_service
 from services.gate_verdict_posting import (
@@ -128,6 +135,19 @@ AUDIT_ACTION = "commit_status.forged"
 NOTIFICATION_KIND = "commit_status_forged"
 #: States of a listed status that leave a pending in place.
 _WAITING_STATES = frozenset({"pending", "running"})
+#: A forgery of the same row by the same account is written to the audit
+#: log and told once in this window; the status is reposted every time.
+REPORT_WINDOW = timedelta(hours=1)
+#: Why :func:`pending_status_name` refused, as the pending row's reason.
+_INELIGIBLE_REASONS = {
+    "archived": "not_enabled",
+    "no_status_name": "name_changed",
+    "observe_only": "observe_only",
+    "no_connection": "no_connection",
+    "other_host": "other_target",
+    "other_credential": "other_target",
+    "other_repository": "other_target",
+}
 
 T = TypeVar("T")
 
@@ -288,9 +308,81 @@ def same_state(listed: str, ours: str) -> bool:
     return ours == "canceled" and listed == "failed"
 
 
+@dataclass(frozen=True)
+class Account:
+    """The host account the portal posts as: its id when known (the
+    connection's token account, or the id recorded from an earlier post),
+    and for an app installation its bot login (``<slug>[bot]``)."""
+
+    id: str | None
+    login: str | None = None
+
+
+async def our_account(
+    session: AsyncSession, target: PublisherTarget, recorded: str | None
+) -> Account:
+    login = None
+    if target.app_credential_id is not None:
+        slug = await session.scalar(
+            select(GitHubAppCredential.app_slug).where(
+                GitHubAppCredential.id == target.app_credential_id
+            )
+        )
+        if slug:
+            login = f"{slug}[bot]"
+    return Account(recorded or target.token_user_id, login)
+
+
+def is_ours(status: CommitStatus, account: Account) -> bool | None:
+    """Whether ``status`` was written by ``account``; None when neither the
+    id nor the login can be compared."""
+    if account.id and status.author.id:
+        return status.author.id == account.id
+    if account.login and status.author.username:
+        return status.author.username.casefold() == account.login.casefold()
+    return None
+
+
+async def foreign_check_runs(
+    adapter: VcsAdapter, repo: str, sha: str, name: str
+) -> list[CommitStatus]:
+    """Check runs named like our status (GitHub only). A required check
+    matches by name across statuses and check runs, and the portal never
+    writes a check run, so every one is someone else's. An app without the
+    checks permission cannot read them: logged, and treated as none."""
+    if not isinstance(adapter, GitHubAdapter):
+        return []
+    try:
+        return await adapter.list_check_runs(repo_full_name=repo, sha=sha, name=name)
+    except VcsError as exc:
+        log.warning(
+            "commit_status_guard.check_runs_unreadable",
+            error=type(exc).__name__,
+            response_code=exc.response_code,
+        )
+        return []
+
+
 # ---------------------------------------------------------------------------
 # Forgery report
 # ---------------------------------------------------------------------------
+
+
+async def _reported_recently(
+    session: AsyncSession, target_table: str, target_id: uuid.UUID, author: str
+) -> bool:
+    found = await session.scalar(
+        select(AuditLog.id)
+        .where(
+            AuditLog.action == AUDIT_ACTION,
+            AuditLog.target_table == target_table,
+            AuditLog.target_id == str(target_id),
+            AuditLog.created_at >= func.now() - REPORT_WINDOW,
+            AuditLog.diff["forged_author_key"].astext == author,
+        )
+        .limit(1)
+    )
+    return found is not None
 
 
 async def _report_forgery(
@@ -305,17 +397,30 @@ async def _report_forgery(
     forged: CommitStatus,
     reposted_state: str,
     delivery_state: str,
-) -> None:
+    kind: str = "status",
+) -> bool:
     """One audit row, and a notification to each team admin of the project
     who has in-app notifications on. Committed here; a failure is logged
-    and never undoes the repost."""
+    and never undoes the repost. The same account forging the same row
+    again within :data:`REPORT_WINDOW` is not written or told again (the
+    caller reposts anyway). Returns whether it was reported."""
     from services.notification_service import create_notification
     from services.security_check_alerts import _admins
 
     project = await session.get(Project, project_id)
     if project is None:  # pragma: no cover - deleted between the post and here
-        return
+        return False
     author = forged.author.username or forged.author.id or "unknown"
+    author_key = f"{kind}:{forged.author.id or forged.author.username or 'unknown'}"
+    if await _reported_recently(session, target_table, target_id, author_key):
+        await session.commit()
+        log.info(
+            "commit_status_guard.forgery_repeated",
+            project_id=str(project_id),
+            target_table=target_table,
+            target_id=str(target_id),
+        )
+        return False
     session.add(
         AuditLog(
             action=AUDIT_ACTION,
@@ -332,6 +437,8 @@ async def _report_forgery(
                 "forged_state": forged.host_state or forged.state,
                 "forged_author_id": forged.author.id,
                 "forged_author_username": forged.author.username,
+                "forged_author_key": author_key,
+                "forged_kind": kind,
                 "reposted_state": reposted_state,
                 "delivery_state": delivery_state,
             },
@@ -380,7 +487,9 @@ async def _report_forgery(
         target_table=target_table,
         target_id=str(target_id),
         delivery_state=delivery_state,
+        kind=kind,
     )
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -408,6 +517,9 @@ async def _mark(
     if state == "posted":
         values["posted_at"] = func.now()
         values["poster_user_id"] = author_id[:64] if author_id else None
+    elif author_id:
+        # Our own pending already on the host: whose it is, for the checks.
+        values["poster_user_id"] = author_id[:64]
     await session.execute(
         update(CommitStatusPending).where(CommitStatusPending.id == pending_id).values(**values)
     )
@@ -439,6 +551,45 @@ class PendingResult:
     forged: bool = False
 
 
+async def _still_owed(
+    session: AsyncSession, project: Project, target: PublisherTarget, name: str
+) -> str | None:
+    """Why the pending is no longer owed, as a row reason, or None. The
+    receiver judged it when the event came; an admin may since have set
+    every gate to observe, or the project's name or target moved, so a
+    retry or a check judges it again before it posts."""
+
+    async def fixed(*_: Any, **__: Any) -> PublisherTarget:
+        return target
+
+    eligibility = await pending_status_name(
+        session,
+        project,
+        host_kind=target.host_kind,
+        app_credential_ids=[target.app_credential_id] if target.app_credential_id else (),
+        resolver=fixed,
+    )
+    if eligibility.status_name is None:
+        return _INELIGIBLE_REASONS.get(eligibility.reason or "", "not_enabled")
+    if eligibility.status_name != name:
+        return "name_changed"
+    return None
+
+
+def _carries(head: GateVerdict, target: PublisherTarget | None, pipeline_id: int | None) -> bool:
+    """A newer GitLab pipeline of a commit that already has a verdict: the
+    merge request reads the statuses of its newest pipeline only, and a
+    verdict posted on an older one is not among them, so the verdict is
+    posted on the newer pipeline too (question 9 of the 4-14 review)."""
+    return (
+        target is not None
+        and target.host_kind == "gitlab"
+        and pipeline_id is not None
+        and head.delivery_pipeline_id is not None
+        and pipeline_id > head.delivery_pipeline_id
+    )
+
+
 async def post_pending(
     engine: AsyncEngine, pending_id: uuid.UUID, *, seams: Seams | None = None
 ) -> PendingResult:
@@ -455,12 +606,37 @@ async def post_pending(
             row.status_name,
             row.pipeline_id,
         )
+        recorded = row.poster_user_id
         await session.commit()
         await _hold(session, project_id, sha, name)
         row = await _load_pending(session, pending_id)
         if row is None or row.delivery_state not in PENDING_RETRY_STATES:
             return PendingResult("nothing")
         if await head_verdict(session, project_id, sha, name) is not None:
+            resolve = seams.resolver or vcs_connection_service.resolve_status_target
+            target = await resolve(session, project_id)
+            await session.commit()
+            head = await lock_head(session, project_id, sha, name)
+            if head is not None and _carries(head, target, pipeline_id):
+                head.delivery_pipeline_id = pipeline_id
+                await session.commit()
+                delivery = await _post_and_record(
+                    session,
+                    head,
+                    target,
+                    adapter_factory=seams.adapter_factory,
+                    http_client=seams.http_client,
+                )
+                await _mark(
+                    session, pending_id, state="skipped", reason="verdict_carried", attempted=True
+                )
+                log.info(
+                    "commit_status_guard.verdict_carried",
+                    project_id=str(project_id),
+                    delivery_state=delivery.state,
+                )
+                return PendingResult("skipped", "verdict_carried")
+            await session.commit()
             await _mark(
                 session, pending_id, state="skipped", reason="verdict_exists", attempted=False
             )
@@ -477,6 +653,13 @@ async def post_pending(
                 session, pending_id, state="skipped", reason="no_connection", attempted=False
             )
             return PendingResult("skipped", "no_connection")
+        refused = await _still_owed(session, project, target, name)
+        if refused is not None:
+            await session.commit()
+            await _mark(session, pending_id, state="skipped", reason=refused, attempted=False)
+            return PendingResult("skipped", refused)
+        account = await our_account(session, target, recorded)
+        await session.commit()
 
         async def work(
             adapter: VcsAdapter, repo: str
@@ -485,8 +668,21 @@ async def post_pending(
                 repo_full_name=repo, sha=sha, pipeline_id=pipeline_id
             )
             shown = newest_named(listed, name, pipeline_id)
-            if shown is not None and shown.state in _WAITING_STATES:
-                return "skipped", None, None
+            if shown is not None:
+                ours = is_ours(shown, account)
+                waiting = shown.state in _WAITING_STATES
+                if ours is True:
+                    # Ours already: waiting (our own post looping through the
+                    # hook, 4-00 c), or closed by the host with its pipeline
+                    # (GitLab cancels the pending statuses of a cancelled
+                    # pipeline): nothing to post, nothing to report.
+                    return (
+                        ("status_canceled" if shown.state == "canceled" else "status_on_host"),
+                        shown.author.id,
+                        None,
+                    )
+                if ours is None and waiting:
+                    return "status_on_host", None, None
             posted = await adapter.post_commit_status(
                 repo_full_name=repo,
                 sha=sha,
@@ -496,7 +692,7 @@ async def post_pending(
                 pipeline_id=pipeline_id,
             )
             author = posted.status.author.id if posted.status is not None else None
-            return "posted", author or target.token_user_id, shown
+            return "posted", author or account.id, shown
 
         try:
             outcome, author_id, forged = await _with_adapter(session, target, seams, work)
@@ -509,11 +705,16 @@ async def post_pending(
                 attempted=failure.attempted,
             )
             return PendingResult(failure.state, failure.reason)
-        if outcome == "skipped":
+        if outcome != "posted":
             await _mark(
-                session, pending_id, state="skipped", reason="status_on_host", attempted=True
+                session,
+                pending_id,
+                state="skipped",
+                reason=outcome,
+                attempted=True,
+                author_id=author_id,
             )
-            return PendingResult("skipped", "status_on_host")
+            return PendingResult("skipped", outcome)
         await _mark(
             session, pending_id, state="posted", reason=None, attempted=True, author_id=author_id
         )
@@ -561,11 +762,44 @@ async def _stamp_pending(session: AsyncSession, pending_id: uuid.UUID) -> None:
     await session.commit()
 
 
+async def _report_check_runs(
+    session: AsyncSession,
+    runs: Sequence[CommitStatus],
+    *,
+    project_id: uuid.UUID,
+    target_table: str,
+    target_id: uuid.UUID,
+    commit_sha: str,
+    status_name: str,
+    reposted_state: str,
+) -> bool:
+    reported = False
+    for run in runs:
+        reported |= await _report_forgery(
+            session,
+            project_id=project_id,
+            target_table=target_table,
+            target_id=target_id,
+            commit_sha=commit_sha,
+            status_name=status_name,
+            pipeline_id=None,
+            forged=run,
+            reposted_state=reposted_state,
+            delivery_state="not_reposted",
+            kind="check_run",
+        )
+    return reported
+
+
 async def check_head(engine: AsyncEngine, key: HeadKey, *, seams: Seams | None = None) -> str:
     """Read who wrote the status of a posted head verdict and post ours
     again over another account's. Returns ``ours``, ``forged``,
     ``absent`` (nothing under our name), ``skipped`` (nothing to read) or
-    ``host_failed``. Raises :class:`VerdictBusy`."""
+    ``host_failed``. Raises :class:`VerdictBusy`.
+
+    On GitHub it also lists the check runs named like our status: a
+    required check is met by either, and a check run is never ours. One
+    cannot be replaced by a status; it is reported (``forged``)."""
     seams = seams or Seams()
     async with _pinned_session(engine) as session:
         await _hold(session, key.project_id, key.commit_sha, key.status_name)
@@ -581,27 +815,40 @@ async def check_head(engine: AsyncEngine, key: HeadKey, *, seams: Seams | None =
         if target is None or (target.host_kind == "gitlab" and head.delivery_pipeline_id is None):
             return "skipped"
         pipeline_id = head.delivery_pipeline_id
-        ours = HOST_STATES[head.target_state]
+        ours_state = HOST_STATES[head.target_state]
+        account = await our_account(session, target, head.delivery_poster_user_id)
+        await session.commit()
 
-        async def work(adapter: VcsAdapter, repo: str) -> list[CommitStatus]:
-            return await adapter.list_commit_statuses(
+        async def work(
+            adapter: VcsAdapter, repo: str
+        ) -> tuple[list[CommitStatus], list[CommitStatus]]:
+            listed = await adapter.list_commit_statuses(
                 repo_full_name=repo, sha=key.commit_sha, pipeline_id=pipeline_id
             )
+            runs = await foreign_check_runs(adapter, repo, key.commit_sha, key.status_name)
+            return listed, runs
 
         try:
-            listed = await _with_adapter(session, target, seams, work)
+            listed, runs = await _with_adapter(session, target, seams, work)
         except HostFailure:
             return "host_failed"
+        await _report_check_runs(
+            session,
+            runs,
+            project_id=key.project_id,
+            target_table="gate_verdicts",
+            target_id=head.id,
+            commit_sha=key.commit_sha,
+            status_name=key.status_name,
+            reposted_state=head.target_state,
+        )
         shown = newest_named(listed, key.status_name, pipeline_id)
         if shown is None:
-            return "absent"
-        expected = head.delivery_poster_user_id or target.token_user_id
-        if expected is not None:
-            foreign = shown.author.id != expected
-        else:
-            foreign = not same_state(shown.state, ours)
+            return "forged" if runs else "absent"
+        ours = is_ours(shown, account)
+        foreign = not same_state(shown.state, ours_state) if ours is None else not ours
         if not foreign:
-            return "ours"
+            return "forged" if runs else "ours"
         delivery = await _post_and_record(
             session,
             head,
@@ -624,17 +871,37 @@ async def check_head(engine: AsyncEngine, key: HeadKey, *, seams: Seams | None =
     return "forged"
 
 
+#: Pending rows the forgery check reads: posted, or skipped because our own
+#: waiting status was already on the host.
+_CHECKED_PENDING = (CommitStatusPending.delivery_state == "posted") | (
+    (CommitStatusPending.delivery_state == "skipped")
+    & (CommitStatusPending.delivery_reason == "status_on_host")
+)
+
+
+def _checked(row: CommitStatusPending) -> bool:
+    return row.delivery_state == "posted" or (
+        row.delivery_state == "skipped" and row.delivery_reason == "status_on_host"
+    )
+
+
 async def check_pending(
     engine: AsyncEngine, pending_id: uuid.UUID, *, seams: Seams | None = None
 ) -> str:
-    """Read the status of a posted pending whose commit has no verdict of
-    ours; anything but a pending under our name is someone else's and the
-    pending goes back on. Returns as :func:`check_head`, or
-    ``verdict_exists``."""
+    """Read the status of a pending whose commit has no verdict of ours
+    (posted, or our own already on the host). Another account's status
+    under our name, waiting or not, is replaced by our pending and
+    reported; our own pending closed by the host (GitLab cancels it with a
+    cancelled pipeline) is left and the row closed (``canceled``); when the
+    author cannot be compared, anything but a waiting status is someone
+    else's. A pending no longer owed (every gate set to observe, the name
+    or target moved) is left alone (``skipped``). On GitHub, check runs
+    named like our status are reported. Returns as :func:`check_head`, or
+    ``verdict_exists`` or ``canceled``."""
     seams = seams or Seams()
     async with _pinned_session(engine) as session:
         row = await _load_pending(session, pending_id)
-        if row is None or row.delivery_state != "posted":
+        if row is None or not _checked(row):
             return "skipped"
         project_id, sha, name, pipeline_id = (
             row.project_id,
@@ -642,25 +909,41 @@ async def check_pending(
             row.status_name,
             row.pipeline_id,
         )
+        recorded = row.poster_user_id
         await session.commit()
         await _hold(session, project_id, sha, name)
         await _stamp_pending(session, pending_id)
         if await head_verdict(session, project_id, sha, name) is not None:
             await session.commit()
             return "verdict_exists"
+        project = await session.get(Project, project_id)
         resolve = seams.resolver or vcs_connection_service.resolve_status_target
         target = await resolve(session, project_id)
         await session.commit()
-        if target is None:
+        if target is None or project is None:
             return "skipped"
+        if await _still_owed(session, project, target, name) is not None:
+            await session.commit()
+            return "skipped"
+        account = await our_account(session, target, recorded)
+        await session.commit()
 
-        async def work(adapter: VcsAdapter, repo: str) -> tuple[CommitStatus | None, str | None]:
+        async def work(
+            adapter: VcsAdapter, repo: str
+        ) -> tuple[CommitStatus | None, str, str | None, list[CommitStatus]]:
             listed = await adapter.list_commit_statuses(
                 repo_full_name=repo, sha=sha, pipeline_id=pipeline_id
             )
+            runs = await foreign_check_runs(adapter, repo, sha, name)
             shown = newest_named(listed, name, pipeline_id)
-            if shown is None or shown.state in _WAITING_STATES:
-                return shown, None
+            if shown is None:
+                return None, "absent", None, runs
+            ours = is_ours(shown, account)
+            waiting = shown.state in _WAITING_STATES
+            if ours is True:
+                return shown, ("canceled" if shown.state == "canceled" else "ours"), None, runs
+            if ours is None and waiting:
+                return shown, "ours", None, runs
             posted = await adapter.post_commit_status(
                 repo_full_name=repo,
                 sha=sha,
@@ -670,20 +953,34 @@ async def check_pending(
                 pipeline_id=pipeline_id,
             )
             author = posted.status.author.id if posted.status is not None else None
-            return shown, author or target.token_user_id
+            return shown, "forged", author or account.id, runs
 
         try:
-            shown, author_id = await _with_adapter(session, target, seams, work)
+            shown, verdict, author_id, runs = await _with_adapter(session, target, seams, work)
         except HostFailure as failure:
             if failure.attempted and failure.state == "unknown":
                 await _mark(
                     session, pending_id, state="unknown", reason=failure.reason, attempted=True
                 )
             return "host_failed"
-        if shown is None:
-            return "absent"
-        if shown.state in _WAITING_STATES:
-            return "ours"
+        await _report_check_runs(
+            session,
+            runs,
+            project_id=project_id,
+            target_table="commit_status_pendings",
+            target_id=pending_id,
+            commit_sha=sha,
+            status_name=name,
+            reposted_state="pending",
+        )
+        if verdict == "canceled":
+            await _mark(
+                session, pending_id, state="skipped", reason="status_canceled", attempted=False
+            )
+            return "canceled"
+        if verdict != "forged":
+            return "forged" if runs else verdict
+        assert shown is not None
         await _mark(
             session, pending_id, state="posted", reason=None, attempted=True, author_id=author_id
         )
@@ -791,8 +1088,9 @@ async def heads_to_check(
 async def pendings_to_check(
     session: AsyncSession, *, now: datetime, limit: int = AUTHORSHIP_BATCH
 ) -> list[uuid.UUID]:
-    """Posted pendings of commits with no verdict of ours, read longest ago
-    first."""
+    """Pendings of commits with no verdict of ours, posted or found ours on
+    the host (a waiting status another account had put there first is
+    replaced, so the row is posted), read longest ago first."""
     cutoff = now - timedelta(days=gate_verdict_repost_window_days())
     has_verdict = exists().where(
         GateVerdict.project_id == CommitStatusPending.project_id,
@@ -804,7 +1102,7 @@ async def pendings_to_check(
         select(CommitStatusPending.id)
         .join(Project, Project.id == CommitStatusPending.project_id)
         .where(
-            CommitStatusPending.delivery_state == "posted",
+            _CHECKED_PENDING,
             CommitStatusPending.created_at >= cutoff,
             Project.archived_at.is_(None),
             ~has_verdict,

@@ -79,6 +79,11 @@ PENDING_DELIVERY_REASONS: tuple[str, ...] = (
     "host_refused",
     "host_timeout",
     "credential_unavailable",
+    "observe_only",
+    "name_changed",
+    "other_target",
+    "status_canceled",
+    "verdict_carried",
 )
 
 
@@ -154,7 +159,37 @@ class CommitStatusPending(Base):
     )
 
 
+#: Which receiver a receipt is from. Frozen in migration 0136's CHECK.
+HOOK_RECEIPT_SOURCES: tuple[str, ...] = PENDING_SOURCES
+
+
+class CommitStatusHookReceipt(Base):
+    """When a verified pending webhook last reached the portal for a
+    project. A host disables a webhook that keeps failing (GitLab after
+    four failures in a row), and nothing of ours shows that it stopped;
+    this row lets an admin see when the deliveries ended. Upserted with a
+    Core statement on each verified delivery; goes with its project."""
+
+    __tablename__ = "commit_status_hook_receipts"
+    __table_args__ = (
+        CheckConstraint(
+            f"source IN {sql_in_list(HOOK_RECEIPT_SOURCES)}",
+            name="ck_commit_status_hook_receipts_source",
+        ),
+    )
+
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID_PK, ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True
+    )
+    source: Mapped[str] = mapped_column(String(24), primary_key=True)
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=NOW
+    )
+
+
 __all__ = [
+    "HOOK_RECEIPT_SOURCES",
+    "CommitStatusHookReceipt",
     "PENDING_DELIVERY_REASONS",
     "PENDING_DELIVERY_STATES",
     "PENDING_RETRY_STATES",

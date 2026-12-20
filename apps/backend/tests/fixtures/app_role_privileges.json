@@ -87,6 +87,12 @@
       "SELECT",
       "UPDATE"
     ],
+    "commit_status_hook_receipts": [
+      "DELETE",
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
     "commit_status_pendings": [
       "DELETE",
       "INSERT",

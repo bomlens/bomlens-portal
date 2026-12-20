@@ -94,12 +94,39 @@ pull request's head commit when it is opened, reopened or updated.
 - A wrong token or signature, an unknown project or app, and a project without
   a webhook secret all get the same `401`, so the answer does not tell which
   projects exist.
-- Each delivery id is accepted once; a repeat answers `duplicate`. An event
-  older than 24 hours is ignored, so a captured body sent again under a new
-  id posts nothing.
-- Requests are limited per source address by `WEBHOOK_RATE_LIMIT`, and the
-  body by `WEBHOOK_MAX_BODY_BYTES`.
+- Each delivery is accepted once; a repeat answers `duplicate`. A GitLab
+  delivery is known by its `Idempotency-Key` header (GitLab 17.4 and later),
+  which stays the same when GitLab retries or you resend it; an older GitLab
+  sends none, and the delivery is then known by its pipeline and the status it
+  announces. An app delivery is known by `X-GitHub-Delivery`. An event older
+  than 24 hours is ignored, so a captured body sent again under a new id posts
+  nothing, and a commit gets one pending row however often its event comes.
+- Requests are limited per source address: the Pipeline Hook by
+  `PIPELINE_WEBHOOK_RATE_LIMIT` (default `1200/minute`, because the hook fires
+  on every status change of every pipeline, all from the GitLab instance's
+  address), the app by `WEBHOOK_RATE_LIMIT`. The body is limited by
+  `WEBHOOK_MAX_BODY_BYTES`.
 - Secrets and tokens are never written to the log.
+
+### When GitLab stops sending {#webhook-disabled}
+
+GitLab disables a webhook whose deliveries keep failing. A failure is any
+`4xx` or `5xx` answer (a wrong token's `401`, an unknown project's `401`, a
+`429` from the rate limit), a timeout or a connection error. After four
+failures in a row the webhook is disabled for a while, from one minute up to
+24 hours, and then tried again; after 40 in a row it stays disabled (GitLab
+17.11 and later). On a self-managed GitLab this depends on the
+`auto_disabling_web_hooks` feature flag.
+
+While it is disabled no pending status is posted, so a pipeline whose
+verdict job does not run is not blocked. The portal records when the last
+verified delivery arrived for each project (`commit_status_hook_receipts`);
+compare it with the project's recent pipelines to see when deliveries stopped.
+
+To turn the webhook on again, fix the cause (the token, the URL, the portal's
+reachability), then open **Settings > Webhooks** in the GitLab project, and
+use **Test > Pipeline events** on the webhook. A `2xx` answer turns it back
+on. The webhook's **Recent events** list shows each answer GitLab received.
 
 ## What a pending status means {#pending}
 
@@ -129,6 +156,20 @@ when the host reports an author other than the account the portal posts with
 portal's own post). When the portal does not know its account for an older
 head, a status in another state than the verdict counts as foreign.
 
+A `pending` status another account wrote before the portal's own is foreign
+too: the portal posts its own over it and keeps checking the commit. The
+portal's own `pending` that GitLab cancelled with its pipeline (a cancelled
+pipeline, or one auto-cancelled by a newer pipeline) is not a forgery and is
+left as it is. When a commit that already has a verdict runs in a newer GitLab
+pipeline, the portal posts the verdict on that pipeline too, because a merge
+request reads the statuses of its newest pipeline.
+
+On GitHub the check also lists check runs under the gate's name. A required
+check is met by a commit status or a check run of that name, and the portal
+never writes check runs, so every such check run is reported. It cannot be
+replaced by a status; see [Limits](#limits). Reading check runs needs the
+app's **Checks** read permission; without it they are skipped and logged.
+
 When it finds one, the portal:
 
 - posts its own status again (the verdict, or `pending` if there is none yet);
@@ -136,6 +177,9 @@ When it finds one, the portal:
   author's id and name;
 - sends the notification "Commit status overwritten" to the group admins who
   have in-app notifications on.
+
+The same account forging the same commit again within an hour is posted over
+each time but recorded and notified once.
 
 The status that was written under the gate's name points at someone who can
 write commit statuses on the repository: a person with that permission, a CI
@@ -147,6 +191,11 @@ who may write statuses on the protected branches.
 - Between a forged status and the next guard run (up to 5 minutes, longer if
   the host is slow) the forged status is what the host shows. A merge in that
   window is possible; GitLab merge trains and GitHub merge queues narrow it.
+- On GitHub a check run named like the gate's status meets a required check
+  of that name, and the portal can report it but not replace it. In the branch
+  protection rule (or ruleset) of each protected branch, set the expected
+  source of the required check to the GitHub App the portal posts with, so a
+  check run or status from anyone else does not count.
 - On GitHub only the newest 100 statuses of a commit are read. A commit with
   more statuses than that may hide an older forged one.
 - A project that stops using commit status mode keeps its reserved status name

@@ -270,6 +270,7 @@ superseded·노후 스캔 스냅샷을 회수하는 자동 보존 sweep을 조�
 |---|---|---|---|
 | `WEBHOOK_MAX_BODY_BYTES` | `2097152`(2 MiB) | `config.py` | 이 크기를 넘는 본문은 버퍼에 담기 전에 `413`으로 거부합니다. `65536`~`26214400` 범위로 조정되며, 상한은 GitHub이 그 위로는 전송하지 않는 크기입니다. |
 | `WEBHOOK_RATE_LIMIT` | `120/minute` | `config.py` | slowapi 한도 문자열이며 출발 IP를 기준으로 셉니다(서명 확인 전에 알 수 있는 신원은 IP뿐입니다). `429`는 전송 하나를 잃는 것이고 어느 Git 호스트도 4xx를 스스로 재시도하지 않으므로, 이벤트를 잃기보다 값을 올리세요. |
+| `PIPELINE_WEBHOOK_RATE_LIMIT` | `1200/minute` | `config.py` | [커밋 상태 보호](../admin-guide/commit-status-guard.md#webhooks-gitlab)의 GitLab Pipeline Hook 수신 엔드포인트에 `WEBHOOK_RATE_LIMIT` 대신 적용하는 한도이며 출발 IP를 기준으로 셉니다. Pipeline Hook은 모든 파이프라인의 상태가 바뀔 때마다 GitLab 인스턴스의 한 주소에서 전송되고, GitLab은 `429`를 포함해 전송이 네 번 연속 실패한 웹훅을 비활성화합니다. |
 
 ## WebSocket 게이트웨이
 

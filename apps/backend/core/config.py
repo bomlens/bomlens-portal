@@ -801,6 +801,21 @@ def webhook_rate_limit() -> str:
     return os.getenv("WEBHOOK_RATE_LIMIT", "120/minute")
 
 
+def pipeline_webhook_rate_limit() -> str:
+    """slowapi limit string for the Pipeline Hook receiver of unit 4-14,
+    keyed on source IP.
+
+    A GitLab instance sends every project's hooks from its own address, and
+    a Pipeline Hook fires on each status change of each pipeline (created,
+    pending, running, success and so on), several per pipeline. The shared
+    ``WEBHOOK_RATE_LIMIT`` would answer 429 to a busy instance, and GitLab
+    disables a project webhook that fails four times in a row. So this route
+    has its own, higher budget. Each request still costs one indexed lookup
+    and one constant-time compare before anything is read.
+    """
+    return os.getenv("PIPELINE_WEBHOOK_RATE_LIMIT", "1200/minute")
+
+
 def placeholder_secret_reason(value: str) -> str | None:
     """Why ``value`` is unusable as key material, or ``None`` if it is fine.
 

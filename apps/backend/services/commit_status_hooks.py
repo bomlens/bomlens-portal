@@ -26,14 +26,18 @@ Defences, each on its own (rule 8):
   has no secret, or whose secret cannot be decrypted is answered exactly as a
   wrong token or signature (401), after the same comparison against a
   throwaway key, so the answer does not tell which projects or apps exist.
-* Replay: the delivery id (``X-Gitlab-Webhook-UUID``, ``X-GitHub-Delivery``)
-  is required and recorded in ``webhook_deliveries``; a delivery seen before
-  is answered ``duplicate`` and does nothing. An event whose own time
+* Replay: every delivery is recorded in ``webhook_deliveries`` under its id
+  (GitLab: :func:`gitlab_delivery_id`; app: ``X-GitHub-Delivery``, required);
+  a delivery seen before is answered ``duplicate`` and does nothing. An event whose own time
   (``object_attributes.created_at``, ``pull_request.updated_at``) is older
   than :data:`EVENT_MAX_AGE` is recorded and ignored, so a captured body
   sent again under a new id cannot post onto an old commit.
-* Rate limit: per source address, ``WEBHOOK_RATE_LIMIT``, before anything
-  else (the route's decorator).
+* Rate limit: per source address, before anything else (the route's
+  decorator): ``PIPELINE_WEBHOOK_RATE_LIMIT`` for the Pipeline Hook, which
+  fires on every status change of every pipeline of a GitLab instance from
+  one address, ``WEBHOOK_RATE_LIMIT`` for the app.
+* Receipts: a verified delivery stamps ``commit_status_hook_receipts`` for
+  its projects, so an admin can see when a host stopped sending.
 * Size: ``WEBHOOK_MAX_BODY_BYTES`` before buffering (``_body.read_capped_body``).
 
 Neither the token, the signature nor the body is logged.
@@ -44,19 +48,20 @@ from __future__ import annotations
 import json
 import secrets
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.config import COMMIT_STATUS_PENDING_TASK
 from core.crypto import SecretDecryptionError, decrypt_secret
 from integrations.vcs.base import SHA_RE
-from models import GitHubAppCredential, GitHubAppInstallation, Project
+from models import CommitStatusHookReceipt, GitHubAppCredential, GitHubAppInstallation, Project
 from services.commit_status_guard import pending_status_name, record_pending
 from services.gate_verdict_service import repository_key
 from services.webhook_service import (
@@ -169,6 +174,60 @@ def _delivery_id(value: str | None, prefix: str) -> str:
     return f"{prefix}:{value}"
 
 
+async def record_receipt(
+    session: AsyncSession, project_ids: Sequence[uuid.UUID], source: str
+) -> None:
+    """Stamp when a verified delivery last reached the portal for each
+    project (``commit_status_hook_receipts``), committed. Bookkeeping: a
+    Core upsert, outside the audit log."""
+    if not project_ids:
+        return
+    statement = pg_insert(CommitStatusHookReceipt).values(
+        [{"project_id": project_id, "source": source} for project_id in project_ids]
+    )
+    await session.execute(
+        statement.on_conflict_do_update(
+            index_elements=["project_id", "source"], set_={"received_at": func.now()}
+        )
+    )
+    await session.commit()
+
+
+def gitlab_delivery_id(
+    project_id: uuid.UUID,
+    payload: dict[str, Any],
+    idempotency_key: str | None,
+    event_uuid: str | None,
+) -> str | None:
+    """The id one Pipeline Hook delivery is recorded under.
+
+    GitLab keeps one id across the retries and the manual resends of a
+    delivery: ``webhook-id`` (19.0+), equal to ``Idempotency-Key`` (17.4+).
+    ``X-Gitlab-Webhook-UUID`` is a fresh random value on every request
+    (``SecureRandom.uuid`` in GitLab's ``WebHookService``), so it does not
+    catch a resend, and is not used. Without the key, the delivery is named
+    by the pipeline and the status it announces, with ``X-Gitlab-Event-UUID``
+    (shared by the hooks of one request chain, so not unique on its own)
+    when sent: a resend of the same status change is then a duplicate, and
+    each later status change of the pipeline is new. None when the payload
+    names no pipeline."""
+    if idempotency_key:
+        return _delivery_id(idempotency_key, "pipeline:key")
+    attributes = payload.get("object_attributes")
+    if not isinstance(attributes, dict):
+        return None
+    pipeline_id = attributes.get("id")
+    raw_status = attributes.get("status")
+    if not isinstance(pipeline_id, int) or isinstance(pipeline_id, bool) or pipeline_id <= 0:
+        return None
+    pipeline_status = raw_status if isinstance(raw_status, str) else ""
+    pipeline_status = "".join(c for c in pipeline_status[:24] if c.isalnum() or c == "_")
+    event = ""
+    if event_uuid and len(event_uuid) <= 40 and event_uuid.isprintable():
+        event = f":{event_uuid}"
+    return f"pipeline:{project_id.hex}:{pipeline_id}:{pipeline_status}{event}"
+
+
 # ---------------------------------------------------------------------------
 # GitLab Pipeline Hook
 # ---------------------------------------------------------------------------
@@ -207,12 +266,17 @@ async def receive_gitlab_pipeline(
     project_ref: str,
     token: str | None,
     event: str | None,
-    delivery_header: str | None,
     read_body: BodyReader,
+    idempotency_key: str | None = None,
+    event_uuid: str | None = None,
     now: datetime | None = None,
 ) -> HookResult:
     """Verify, record and turn one Pipeline Hook into a pending row (see
-    the module text). Raises a :class:`WebhookError` for the answer."""
+    the module text). Raises a :class:`WebhookError` for the answer.
+
+    ``idempotency_key``: ``webhook-id`` or ``Idempotency-Key``, the one id
+    GitLab keeps across retries and resends. ``event_uuid``:
+    ``X-Gitlab-Event-UUID``. See :func:`gitlab_delivery_id`."""
     project = await _gitlab_project(session, project_ref)
     secret = None if project is None else _readable_webhook_secret(project, delivery_id=None)
     if project is None or secret is None:
@@ -224,9 +288,13 @@ async def receive_gitlab_pipeline(
         raise WebhookSignatureInvalid("X-Gitlab-Token mismatch")
     project_id = project.id
 
-    delivery_id = _delivery_id(delivery_header, "pipeline")
     body = await _read(read_body)
     payload = _parse(body)
+    await record_receipt(session, [project_id], "gitlab_pipeline_hook")
+    delivery_id = gitlab_delivery_id(project_id, payload, idempotency_key, event_uuid)
+    if delivery_id is None:
+        log.info("commit_status_hooks.ignored", project_id=str(project_id), reason="malformed")
+        return HookResult("ignored", "malformed")
     delivery, is_new = await _record_delivery(
         session,
         provider="gitlab",
@@ -398,6 +466,9 @@ async def receive_github_app(
             ).all()
         )
     )
+    await record_receipt(
+        session, [pid for pid in project_ids if pid is not None], "github_pull_request"
+    )
     written: list[uuid.UUID] = []
     for project_id in project_ids:
         project = await session.get(Project, project_id)
@@ -434,6 +505,8 @@ async def receive_github_app(
 
 __all__ = [
     "EVENT_MAX_AGE",
+    "gitlab_delivery_id",
+    "record_receipt",
     "GITLAB_PIPELINE_EVENT",
     "PULL_REQUEST_ACTIONS",
     "HookResult",
