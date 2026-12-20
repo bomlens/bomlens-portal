@@ -981,6 +981,8 @@ def _app_target(
     async def opener(
         session: AsyncSession | None, http_client: httpx.AsyncClient | None
     ) -> ResolvedPublisher:
+        import jwt
+
         from services.github_app_service import GitHubAppError, mint_installation_token
 
         assert session is not None, "an installation token is minted on the caller's session"
@@ -989,7 +991,10 @@ def _app_target(
             minted = await mint_installation_token(
                 session, credential_id, installation_id, http_client=http_client
             )
-        except GitHubAppError as exc:
+        except (GitHubAppError, SecretEncryptionError, jwt.PyJWTError, ValueError) as exc:
+            # Nothing was sent: a refused or unreachable token endpoint, an
+            # encryption key that is missing or malformed, or a private key
+            # the JWT signer cannot use (PyJWT or cryptography errors).
             log.warning(
                 "vcs_connection.app_token_unavailable",
                 credential_id=str(credential_id),

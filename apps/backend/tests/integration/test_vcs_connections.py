@@ -1306,3 +1306,101 @@ async def test_a_connection_target_screens_its_host_only_when_opened(client, hos
     assert opened.credential.pinned_address == ADDRESS
     assert host["screened"] == ["gitlab.example.test"]
     assert opened.credential.connection_id == target.connection_id
+
+
+async def _app_target_for(client, monkeypatch, *, pem: str | None = None):  # noqa: ANN001, ANN202
+    _, group, _, admin, _ = await _seed(client)
+    factory = await _factory(client)
+    async with factory() as session:
+        project = await make_project(
+            session, team=group, git_url="https://github.com/acme/payments.git"
+        )
+        credential = await _app_credential(session, group, admin)
+        if pem is not None:
+            from core.crypto import encrypt_secret
+
+            credential.private_key_encrypted = encrypt_secret(pem)
+        session.add(
+            GitHubAppInstallation(
+                credential_id=credential.id,
+                installation_id="902",
+                repository_full_name="acme/payments",
+                project_id=project.id,
+            )
+        )
+        await session.commit()
+    url = f"/v1/admin/github-app-credentials/{credential.id}/commit-statuses"
+    assert (
+        await client.put(url, headers=_bearer(admin), json={"enabled": True})
+    ).status_code == 200
+    return factory, project
+
+
+@pytest.mark.usefixtures("enabled", "host")
+@pytest.mark.parametrize("error", ["encryption", "jwt", "value"])
+async def test_a_mint_that_cannot_build_its_key_is_credential_unavailable(
+    client, monkeypatch, error: str
+) -> None:
+    """Errors raised before the token request is sent (the encryption key,
+    the JWT signer) are a failed attempt like a refused mint, not a 500
+    that leaves the verdict unknown."""
+    import jwt
+
+    from core.crypto import SecretEncryptionError
+    from services import github_app_service
+    from services.vcs_connection_service import PublisherUnavailable, resolve_status_target
+
+    raised = {
+        "encryption": SecretEncryptionError("GITHUB_APP_ENCRYPTION_KEY entry 1 is not valid"),
+        "jwt": jwt.InvalidKeyError("not a key"),
+        "value": ValueError("Could not deserialize key data"),
+    }[error]
+
+    async def failing_mint(session, credential_id, installation_id, *, http_client=None):  # noqa: ANN001, ANN202, ARG001
+        raise raised
+
+    monkeypatch.setattr(github_app_service, "mint_installation_token", failing_mint)
+    factory, project = await _app_target_for(client, monkeypatch)
+    async with factory() as session:
+        target = await resolve_status_target(session, project.id)
+        assert target is not None
+        with pytest.raises(PublisherUnavailable) as refused:
+            await target.open(session)
+    assert refused.value.reason == "credential_unavailable"
+    assert refused.value.__cause__ is raised
+
+
+@pytest.mark.usefixtures("enabled", "host")
+async def test_a_real_mint_with_a_bad_private_key_is_credential_unavailable(
+    client, monkeypatch
+) -> None:
+    """Through the real mint: a stored key that is not a PEM makes the JWT
+    signer raise before anything is sent."""
+    from services.vcs_connection_service import PublisherUnavailable, resolve_status_target
+
+    factory, project = await _app_target_for(client, monkeypatch, pem="-----BEGIN KEY-----x")
+    async with factory() as session:
+        target = await resolve_status_target(session, project.id)
+        assert target is not None
+        with pytest.raises(PublisherUnavailable) as refused:
+            await target.open(session)
+    assert refused.value.reason == "credential_unavailable"
+
+
+@pytest.mark.usefixtures("enabled", "host")
+async def test_a_real_mint_with_a_malformed_encryption_key_is_credential_unavailable(
+    client, monkeypatch
+) -> None:
+    """Through the real mint: an encryption key that does not parse raises
+    ``SecretEncryptionError`` from ``decrypt_secret``."""
+    from services.vcs_connection_service import PublisherUnavailable, resolve_status_target
+
+    factory, project = await _app_target_for(client, monkeypatch)
+    monkeypatch.setenv("GITHUB_APP_ENCRYPTION_KEY", "not-a-fernet-key")
+    async with factory() as session:
+        target = await resolve_status_target(session, project.id)
+        assert target is not None
+        with pytest.raises(PublisherUnavailable) as refused:
+            await target.open(session)
+    assert refused.value.reason == "credential_unavailable"
+    assert type(refused.value.__cause__).__name__ == "SecretEncryptionError"
