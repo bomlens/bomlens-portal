@@ -1,0 +1,836 @@
+{
+ "action-pr-fail": {
+  "code": 1,
+  "curl": [
+   "--fail-with-body -sS -X POST -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/pull/7/merge\",\"pull_request_number\":7}}",
+   "--fail-with-body -sS -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1",
+   "--fail-with-body -sS -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=refs/pull/7/merge",
+   "--fail-with-body -sS -X POST -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Content-Type: application/json -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1/post-pr-comment -d {\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}"
+  ],
+  "files": {
+   "outputs": "{\n \"critical-cve-count\": \"0\",\n \"eol-gate-count\": \"0\",\n \"eol-outcome\": \"not_configured\",\n \"epss-gate-count\": \"0\",\n \"forbidden-license-count\": \"0\",\n \"gate\": \"fail\",\n \"kev-gate-count\": \"0\",\n \"kev-outcome\": \"not_configured\",\n \"malicious-component-count\": \"0\",\n \"reason\": \"1 critical CVE; 1 forbidden license\",\n \"scan-id\": \"scan-1\"\n}",
+   "summary": "## BomLens Portal Gate\n\n| Field | Value |\n|---|---|\n| Verdict | **fail** |\n| Critical CVEs | 0 |\n| Forbidden licenses | 0 |\n| Known-malicious packages | not assessed on this scan |\n| Reason | 1 critical CVE; 1 forbidden license |\n"
+  },
+  "requests": [
+   {
+    "body": "{\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/pull/7/merge\",\"pull_request_number\":7}}",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "path": "/v1/projects/project-1/scans",
+    "query": ""
+   },
+   {
+    "body": "",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1"
+    },
+    "method": "GET",
+    "path": "/v1/scans/scan-1",
+    "query": ""
+   },
+   {
+    "body": "",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1"
+    },
+    "method": "GET",
+    "path": "/v1/projects/project-1/gate-result",
+    "query": "ref=refs%2fpull%2f7%2fmerge"
+   },
+   {
+    "body": "{\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "path": "/v1/scans/scan-1/post-pr-comment",
+    "query": ""
+   }
+  ],
+  "stderr": "",
+  "stdout": "TrustedOSS scan enqueued: scan-1\n[hh:mm:ss] status=succeeded progress=0% step=?\nTrustedOSS gate=fail critical=0 forbidden=0 malicious=0 components=unknown\nPR comment posted\n::error::TrustedOSS gate FAILED: critical_cve_count=0, forbidden_license_count=0. Reason: 1 critical CVE; 1 forbidden license\n",
+  "steps": [
+   "Verify jq is available",
+   "Trigger TrustedOSS scan",
+   "Wait for scan to finish",
+   "Evaluate build gate",
+   "Post SCA report to PR",
+   "Apply gate verdict"
+  ]
+ },
+ "action-pr-fail-advisory": {
+  "code": 0,
+  "curl": [
+   "--fail-with-body -sS -X POST -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/pull/7/merge\",\"pull_request_number\":7}}",
+   "--fail-with-body -sS -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1",
+   "--fail-with-body -sS -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=refs/pull/7/merge",
+   "--fail-with-body -sS -X POST -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Content-Type: application/json -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1/post-pr-comment -d {\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}"
+  ],
+  "files": {
+   "outputs": "{\n \"critical-cve-count\": \"0\",\n \"eol-gate-count\": \"0\",\n \"eol-outcome\": \"not_configured\",\n \"epss-gate-count\": \"0\",\n \"forbidden-license-count\": \"0\",\n \"gate\": \"fail\",\n \"kev-gate-count\": \"0\",\n \"kev-outcome\": \"not_configured\",\n \"malicious-component-count\": \"0\",\n \"reason\": \"1 critical CVE; 1 forbidden license\",\n \"scan-id\": \"scan-1\"\n}",
+   "summary": "## BomLens Portal Gate\n\n| Field | Value |\n|---|---|\n| Verdict | **fail** |\n| Critical CVEs | 0 |\n| Forbidden licenses | 0 |\n| Known-malicious packages | not assessed on this scan |\n| Reason | 1 critical CVE; 1 forbidden license |\n"
+  },
+  "requests": [
+   {
+    "body": "{\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/pull/7/merge\",\"pull_request_number\":7}}",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "path": "/v1/projects/project-1/scans",
+    "query": ""
+   },
+   {
+    "body": "",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1"
+    },
+    "method": "GET",
+    "path": "/v1/scans/scan-1",
+    "query": ""
+   },
+   {
+    "body": "",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1"
+    },
+    "method": "GET",
+    "path": "/v1/projects/project-1/gate-result",
+    "query": "ref=refs%2fpull%2f7%2fmerge"
+   },
+   {
+    "body": "{\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "path": "/v1/scans/scan-1/post-pr-comment",
+    "query": ""
+   }
+  ],
+  "stderr": "",
+  "stdout": "TrustedOSS scan enqueued: scan-1\n[hh:mm:ss] status=succeeded progress=0% step=?\nTrustedOSS gate=fail critical=0 forbidden=0 malicious=0 components=unknown\nPR comment posted\n::warning::TrustedOSS gate FAILED: critical_cve_count=0, forbidden_license_count=0. Reason: 1 critical CVE; 1 forbidden license\nfail-on-gate is false, so the job continues with a failed gate.\n",
+  "steps": [
+   "Verify jq is available",
+   "Trigger TrustedOSS scan",
+   "Wait for scan to finish",
+   "Evaluate build gate",
+   "Post SCA report to PR",
+   "Apply gate verdict"
+  ]
+ },
+ "action-pr-pass": {
+  "code": 0,
+  "curl": [
+   "--fail-with-body -sS -X POST -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/pull/7/merge\",\"pull_request_number\":7}}",
+   "--fail-with-body -sS -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1",
+   "--fail-with-body -sS -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=refs/pull/7/merge",
+   "--fail-with-body -sS -X POST -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Content-Type: application/json -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1/post-pr-comment -d {\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}"
+  ],
+  "files": {
+   "outputs": "{\n \"critical-cve-count\": \"0\",\n \"eol-gate-count\": \"0\",\n \"eol-outcome\": \"not_configured\",\n \"epss-gate-count\": \"0\",\n \"forbidden-license-count\": \"0\",\n \"gate\": \"pass\",\n \"kev-gate-count\": \"0\",\n \"kev-outcome\": \"not_configured\",\n \"malicious-component-count\": \"0\",\n \"scan-id\": \"scan-1\"\n}",
+   "summary": "## BomLens Portal Gate\n\n| Field | Value |\n|---|---|\n| Verdict | **pass** |\n| Critical CVEs | 0 |\n| Forbidden licenses | 0 |\n| Known-malicious packages | not assessed on this scan |\n"
+  },
+  "requests": [
+   {
+    "body": "{\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/pull/7/merge\",\"pull_request_number\":7}}",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "path": "/v1/projects/project-1/scans",
+    "query": ""
+   },
+   {
+    "body": "",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1"
+    },
+    "method": "GET",
+    "path": "/v1/scans/scan-1",
+    "query": ""
+   },
+   {
+    "body": "",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1"
+    },
+    "method": "GET",
+    "path": "/v1/projects/project-1/gate-result",
+    "query": "ref=refs%2fpull%2f7%2fmerge"
+   },
+   {
+    "body": "{\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "path": "/v1/scans/scan-1/post-pr-comment",
+    "query": ""
+   }
+  ],
+  "stderr": "",
+  "stdout": "TrustedOSS scan enqueued: scan-1\n[hh:mm:ss] status=succeeded progress=0% step=?\nTrustedOSS gate=pass critical=0 forbidden=0 malicious=0 components=unknown\nPR comment posted\n",
+  "steps": [
+   "Verify jq is available",
+   "Trigger TrustedOSS scan",
+   "Wait for scan to finish",
+   "Evaluate build gate",
+   "Post SCA report to PR"
+  ]
+ },
+ "action-push-pass": {
+  "code": 0,
+  "curl": [
+   "--fail-with-body -sS -X POST -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/heads/main\"}}",
+   "--fail-with-body -sS -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1",
+   "--fail-with-body -sS -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=refs/heads/main"
+  ],
+  "files": {
+   "outputs": "{\n \"critical-cve-count\": \"0\",\n \"eol-gate-count\": \"0\",\n \"eol-outcome\": \"not_configured\",\n \"epss-gate-count\": \"0\",\n \"forbidden-license-count\": \"0\",\n \"gate\": \"pass\",\n \"kev-gate-count\": \"0\",\n \"kev-outcome\": \"not_configured\",\n \"malicious-component-count\": \"0\",\n \"scan-id\": \"scan-1\"\n}",
+   "summary": "## BomLens Portal Gate\n\n| Field | Value |\n|---|---|\n| Verdict | **pass** |\n| Critical CVEs | 0 |\n| Forbidden licenses | 0 |\n| Known-malicious packages | not assessed on this scan |\n"
+  },
+  "requests": [
+   {
+    "body": "{\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/heads/main\"}}",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "path": "/v1/projects/project-1/scans",
+    "query": ""
+   },
+   {
+    "body": "",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1"
+    },
+    "method": "GET",
+    "path": "/v1/scans/scan-1",
+    "query": ""
+   },
+   {
+    "body": "",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1"
+    },
+    "method": "GET",
+    "path": "/v1/projects/project-1/gate-result",
+    "query": "ref=refs%2fheads%2fmain"
+   }
+  ],
+  "stderr": "",
+  "stdout": "TrustedOSS scan enqueued: scan-1\n[hh:mm:ss] status=succeeded progress=0% step=?\nTrustedOSS gate=pass critical=0 forbidden=0 malicious=0 components=unknown\n",
+  "steps": [
+   "Verify jq is available",
+   "Trigger TrustedOSS scan",
+   "Wait for scan to finish",
+   "Evaluate build gate"
+  ]
+ },
+ "action-sarif": {
+  "code": 0,
+  "curl": [
+   "--fail-with-body -sS -X POST -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/pull/7/merge\",\"pull_request_number\":7}}",
+   "--fail-with-body -sS -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1",
+   "--fail-with-body -sS -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=refs/pull/7/merge",
+   "--fail-with-body -sS -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Accept: application/sarif+json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result/sarif --data-urlencode ref=refs/pull/7/merge",
+   "--fail-with-body -sS -X POST -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Content-Type: application/json -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1/post-pr-comment -d {\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}"
+  ],
+  "files": {
+   "outputs": "{\n \"critical-cve-count\": \"0\",\n \"eol-gate-count\": \"0\",\n \"eol-outcome\": \"not_configured\",\n \"epss-gate-count\": \"0\",\n \"forbidden-license-count\": \"0\",\n \"gate\": \"pass\",\n \"kev-gate-count\": \"0\",\n \"kev-outcome\": \"not_configured\",\n \"malicious-component-count\": \"0\",\n \"sarif-file\": \"out/scan.sarif\",\n \"scan-id\": \"scan-1\"\n}",
+   "summary": "## BomLens Portal Gate\n\n| Field | Value |\n|---|---|\n| Verdict | **pass** |\n| Critical CVEs | 0 |\n| Forbidden licenses | 0 |\n| Known-malicious packages | not assessed on this scan |\n"
+  },
+  "requests": [
+   {
+    "body": "{\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/pull/7/merge\",\"pull_request_number\":7}}",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "path": "/v1/projects/project-1/scans",
+    "query": ""
+   },
+   {
+    "body": "",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1"
+    },
+    "method": "GET",
+    "path": "/v1/scans/scan-1",
+    "query": ""
+   },
+   {
+    "body": "",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1"
+    },
+    "method": "GET",
+    "path": "/v1/projects/project-1/gate-result",
+    "query": "ref=refs%2fpull%2f7%2fmerge"
+   },
+   {
+    "body": "",
+    "headers": {
+     "Accept": "application/sarif+json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1"
+    },
+    "method": "GET",
+    "path": "/v1/projects/project-1/gate-result/sarif",
+    "query": "ref=refs%2fpull%2f7%2fmerge"
+   },
+   {
+    "body": "{\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "path": "/v1/scans/scan-1/post-pr-comment",
+    "query": ""
+   }
+  ],
+  "stderr": "",
+  "stdout": "TrustedOSS scan enqueued: scan-1\n[hh:mm:ss] status=succeeded progress=0% step=?\nwrote SARIF to out/scan.sarif (0 results)\nTrustedOSS gate=pass critical=0 forbidden=0 malicious=0 components=unknown\nPR comment posted\n",
+  "steps": [
+   "Verify jq is available",
+   "Trigger TrustedOSS scan",
+   "Wait for scan to finish",
+   "Evaluate build gate",
+   "Post SCA report to PR"
+  ]
+ },
+ "action-trigger-422": {
+  "code": 1,
+  "curl": [
+   "--fail-with-body -sS -X POST -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/pull/7/merge\",\"pull_request_number\":7}}"
+  ],
+  "files": {
+   "outputs": "{}",
+   "summary": "<absent>"
+  },
+  "requests": [
+   {
+    "body": "{\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/pull/7/merge\",\"pull_request_number\":7}}",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "path": "/v1/projects/project-1/scans",
+    "query": ""
+   }
+  ],
+  "stderr": "curl: (22) <message>\n",
+  "stdout": "::error::Unexpected HTTP 422 from scan trigger:\n{\"detail\":\"no\"}\n",
+  "steps": [
+   "Verify jq is available",
+   "Trigger TrustedOSS scan"
+  ]
+ },
+ "gitlab-attach-409": {
+  "code": 0,
+  "curl": [
+   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"feature/x\",\"merge_request_iid\":7}}",
+   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-0",
+   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=feature/x",
+   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-0/post-pr-comment -d {\"provider\":\"gitlab\",\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}"
+  ],
+  "files": {
+   "trustedoss.env": "TRUSTEDOSS_SCAN_ID=scan-0\nTRUSTEDOSS_GATE=pass\nTRUSTEDOSS_COMPONENT_OUTCOME=\nTRUSTEDOSS_GATE_CRITICAL=0\nTRUSTEDOSS_GATE_FORBIDDEN=0\nTRUSTEDOSS_GATE_REASON=\n"
+  },
+  "requests": [
+   {
+    "body": "{\"kind\":\"source\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"feature/x\",\"merge_request_iid\":7}}",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "path": "/v1/projects/project-1/scans",
+    "query": ""
+   },
+   {
+    "body": "",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1"
+    },
+    "method": "GET",
+    "path": "/v1/scans/scan-0",
+    "query": ""
+   },
+   {
+    "body": "",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1"
+    },
+    "method": "GET",
+    "path": "/v1/projects/project-1/gate-result",
+    "query": "ref=feature%2fx"
+   },
+   {
+    "body": "{\"provider\":\"gitlab\",\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "path": "/v1/scans/scan-0/post-pr-comment",
+    "query": ""
+   }
+  ],
+  "stderr": "curl: (22) <message>\n",
+  "stdout": "Attaching to the scan already running for this ref: scan-0\n[hh:mm:ss] status=succeeded progress=0% step=?\nTrustedOSS gate=pass critical=0 forbidden=0 components=unknown\nMR comment posted\nTrustedOSS gate passed.\n"
+ },
+ "gitlab-container": {
+  "code": 0,
+  "curl": [
+   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"container\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"feature/x\",\"merge_request_iid\":7,\"image_ref\":\"registry.example/a:1\"}}",
+   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1",
+   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=feature/x",
+   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1/post-pr-comment -d {\"provider\":\"gitlab\",\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}"
+  ],
+  "files": {
+   "trustedoss.env": "TRUSTEDOSS_SCAN_ID=scan-1\nTRUSTEDOSS_GATE=pass\nTRUSTEDOSS_COMPONENT_OUTCOME=\nTRUSTEDOSS_GATE_CRITICAL=0\nTRUSTEDOSS_GATE_FORBIDDEN=0\nTRUSTEDOSS_GATE_REASON=\n"
+  },
+  "requests": [
+   {
+    "body": "{\"kind\":\"container\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"feature/x\",\"merge_request_iid\":7,\"image_ref\":\"registry.example/a:1\"}}",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "path": "/v1/projects/project-1/scans",
+    "query": ""
+   },
+   {
+    "body": "",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1"
+    },
+    "method": "GET",
+    "path": "/v1/scans/scan-1",
+    "query": ""
+   },
+   {
+    "body": "",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1"
+    },
+    "method": "GET",
+    "path": "/v1/projects/project-1/gate-result",
+    "query": "ref=feature%2fx"
+   },
+   {
+    "body": "{\"provider\":\"gitlab\",\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "path": "/v1/scans/scan-1/post-pr-comment",
+    "query": ""
+   }
+  ],
+  "stderr": "",
+  "stdout": "TrustedOSS scan enqueued: scan-1\n[hh:mm:ss] status=succeeded progress=0% step=?\nTrustedOSS gate=pass critical=0 forbidden=0 components=unknown\nMR comment posted\nTrustedOSS gate passed.\n"
+ },
+ "gitlab-mr-fail": {
+  "code": 1,
+  "curl": [
+   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"feature/x\",\"merge_request_iid\":7}}",
+   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1",
+   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=feature/x",
+   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1/post-pr-comment -d {\"provider\":\"gitlab\",\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}"
+  ],
+  "files": {
+   "trustedoss.env": "TRUSTEDOSS_SCAN_ID=scan-1\nTRUSTEDOSS_GATE=fail\nTRUSTEDOSS_COMPONENT_OUTCOME=\nTRUSTEDOSS_GATE_CRITICAL=0\nTRUSTEDOSS_GATE_FORBIDDEN=0\nTRUSTEDOSS_GATE_REASON=1 critical CVE; 1 forbidden license\n"
+  },
+  "requests": [
+   {
+    "body": "{\"kind\":\"source\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"feature/x\",\"merge_request_iid\":7}}",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "path": "/v1/projects/project-1/scans",
+    "query": ""
+   },
+   {
+    "body": "",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1"
+    },
+    "method": "GET",
+    "path": "/v1/scans/scan-1",
+    "query": ""
+   },
+   {
+    "body": "",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1"
+    },
+    "method": "GET",
+    "path": "/v1/projects/project-1/gate-result",
+    "query": "ref=feature%2fx"
+   },
+   {
+    "body": "{\"provider\":\"gitlab\",\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "path": "/v1/scans/scan-1/post-pr-comment",
+    "query": ""
+   }
+  ],
+  "stderr": "",
+  "stdout": "TrustedOSS scan enqueued: scan-1\n[hh:mm:ss] status=succeeded progress=0% step=?\nTrustedOSS gate=fail critical=0 forbidden=0 components=unknown\nMR comment posted\nTrustedOSS gate FAILED: critical=0 forbidden=0\nReason: 1 critical CVE; 1 forbidden license\n"
+ },
+ "gitlab-mr-fail-advisory": {
+  "code": 0,
+  "curl": [
+   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"feature/x\",\"merge_request_iid\":7}}",
+   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1",
+   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=feature/x",
+   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1/post-pr-comment -d {\"provider\":\"gitlab\",\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}"
+  ],
+  "files": {
+   "trustedoss.env": "TRUSTEDOSS_SCAN_ID=scan-1\nTRUSTEDOSS_GATE=fail\nTRUSTEDOSS_COMPONENT_OUTCOME=\nTRUSTEDOSS_GATE_CRITICAL=0\nTRUSTEDOSS_GATE_FORBIDDEN=0\nTRUSTEDOSS_GATE_REASON=1 critical CVE; 1 forbidden license\n"
+  },
+  "requests": [
+   {
+    "body": "{\"kind\":\"source\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"feature/x\",\"merge_request_iid\":7}}",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "path": "/v1/projects/project-1/scans",
+    "query": ""
+   },
+   {
+    "body": "",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1"
+    },
+    "method": "GET",
+    "path": "/v1/scans/scan-1",
+    "query": ""
+   },
+   {
+    "body": "",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1"
+    },
+    "method": "GET",
+    "path": "/v1/projects/project-1/gate-result",
+    "query": "ref=feature%2fx"
+   },
+   {
+    "body": "{\"provider\":\"gitlab\",\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "path": "/v1/scans/scan-1/post-pr-comment",
+    "query": ""
+   }
+  ],
+  "stderr": "",
+  "stdout": "TrustedOSS scan enqueued: scan-1\n[hh:mm:ss] status=succeeded progress=0% step=?\nTrustedOSS gate=fail critical=0 forbidden=0 components=unknown\nMR comment posted\nTrustedOSS gate FAILED: critical=0 forbidden=0\nReason: 1 critical CVE; 1 forbidden license\nTRUSTEDOSS_FAIL_ON_GATE is false, so the job continues with a failed gate.\n"
+ },
+ "gitlab-mr-pass": {
+  "code": 0,
+  "curl": [
+   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"feature/x\",\"merge_request_iid\":7}}",
+   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1",
+   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=feature/x",
+   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1/post-pr-comment -d {\"provider\":\"gitlab\",\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}"
+  ],
+  "files": {
+   "trustedoss.env": "TRUSTEDOSS_SCAN_ID=scan-1\nTRUSTEDOSS_GATE=pass\nTRUSTEDOSS_COMPONENT_OUTCOME=\nTRUSTEDOSS_GATE_CRITICAL=0\nTRUSTEDOSS_GATE_FORBIDDEN=0\nTRUSTEDOSS_GATE_REASON=\n"
+  },
+  "requests": [
+   {
+    "body": "{\"kind\":\"source\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"feature/x\",\"merge_request_iid\":7}}",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "path": "/v1/projects/project-1/scans",
+    "query": ""
+   },
+   {
+    "body": "",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1"
+    },
+    "method": "GET",
+    "path": "/v1/scans/scan-1",
+    "query": ""
+   },
+   {
+    "body": "",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1"
+    },
+    "method": "GET",
+    "path": "/v1/projects/project-1/gate-result",
+    "query": "ref=feature%2fx"
+   },
+   {
+    "body": "{\"provider\":\"gitlab\",\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "path": "/v1/scans/scan-1/post-pr-comment",
+    "query": ""
+   }
+  ],
+  "stderr": "",
+  "stdout": "TrustedOSS scan enqueued: scan-1\n[hh:mm:ss] status=succeeded progress=0% step=?\nTrustedOSS gate=pass critical=0 forbidden=0 components=unknown\nMR comment posted\nTrustedOSS gate passed.\n"
+ },
+ "gitlab-push-pass": {
+  "code": 0,
+  "curl": [
+   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"feature/x\",\"merge_request_iid\":7}}",
+   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1",
+   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=feature/x"
+  ],
+  "files": {
+   "trustedoss.env": "TRUSTEDOSS_SCAN_ID=scan-1\nTRUSTEDOSS_GATE=pass\nTRUSTEDOSS_COMPONENT_OUTCOME=\nTRUSTEDOSS_GATE_CRITICAL=0\nTRUSTEDOSS_GATE_FORBIDDEN=0\nTRUSTEDOSS_GATE_REASON=\n"
+  },
+  "requests": [
+   {
+    "body": "{\"kind\":\"source\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"feature/x\",\"merge_request_iid\":7}}",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "path": "/v1/projects/project-1/scans",
+    "query": ""
+   },
+   {
+    "body": "",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1"
+    },
+    "method": "GET",
+    "path": "/v1/scans/scan-1",
+    "query": ""
+   },
+   {
+    "body": "",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1"
+    },
+    "method": "GET",
+    "path": "/v1/projects/project-1/gate-result",
+    "query": "ref=feature%2fx"
+   }
+  ],
+  "stderr": "",
+  "stdout": "TrustedOSS scan enqueued: scan-1\n[hh:mm:ss] status=succeeded progress=0% step=?\nTrustedOSS gate=pass critical=0 forbidden=0 components=unknown\nNot a merge_request_event pipeline (source=push); skipping MR comment\nTrustedOSS gate passed.\n"
+ },
+ "gitlab-trigger-422": {
+  "code": 1,
+  "curl": [
+   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"feature/x\",\"merge_request_iid\":7}}"
+  ],
+  "files": {
+   "trustedoss.env": "<absent>"
+  },
+  "requests": [
+   {
+    "body": "{\"kind\":\"source\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"feature/x\",\"merge_request_iid\":7}}",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "path": "/v1/projects/project-1/scans",
+    "query": ""
+   }
+  ],
+  "stderr": "curl: (22) <message>\n",
+  "stdout": "FATAL: unexpected HTTP 422 from scan trigger:\n{\"detail\":\"no\"}\n"
+ },
+ "jenkins-comment": {
+  "code": 0,
+  "curl": [
+   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1/post-pr-comment -d {\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}"
+  ],
+  "files": {},
+  "requests": [
+   {
+    "body": "{\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "path": "/v1/scans/scan-1/post-pr-comment",
+    "query": ""
+   }
+  ],
+  "stderr": "+ set +x\n",
+  "stdout": "PR comment posted\n"
+ },
+ "jenkins-gate-fail": {
+  "code": 0,
+  "curl": [
+   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=refs/pull/7/merge"
+  ],
+  "files": {},
+  "requests": [
+   {
+    "body": "",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1"
+    },
+    "method": "GET",
+    "path": "/v1/projects/project-1/gate-result",
+    "query": "ref=refs%2fpull%2f7%2fmerge"
+   }
+  ],
+  "stderr": "+ set +x\n",
+  "stdout": "{\"gate\": \"fail\", \"reason\": \"1 critical CVE; 1 forbidden license\"}\n"
+ },
+ "jenkins-gate-pass": {
+  "code": 0,
+  "curl": [
+   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=refs/pull/7/merge"
+  ],
+  "files": {},
+  "requests": [
+   {
+    "body": "",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1"
+    },
+    "method": "GET",
+    "path": "/v1/projects/project-1/gate-result",
+    "query": "ref=refs%2fpull%2f7%2fmerge"
+   }
+  ],
+  "stderr": "+ set +x\n",
+  "stdout": "{\"gate\":\"pass\"}\n"
+ },
+ "jenkins-preflight": {
+  "code": 0,
+  "curl": [],
+  "files": {},
+  "requests": [],
+  "stderr": "+ set -eu\n+ command -v jq\n+ command -v curl\n+ rm -rf trustedoss-sarif\n+ mkdir trustedoss-sarif\n",
+  "stdout": ""
+ },
+ "jenkins-status": {
+  "code": 0,
+  "curl": [
+   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1"
+  ],
+  "files": {},
+  "requests": [
+   {
+    "body": "",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1"
+    },
+    "method": "GET",
+    "path": "/v1/scans/scan-1",
+    "query": ""
+   }
+  ],
+  "stderr": "+ set +x\n",
+  "stdout": "[hh:mm:ss] status=succeeded progress=0% step=?\n"
+ },
+ "jenkins-trigger": {
+  "code": 0,
+  "curl": [
+   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"jenkins\",\"ref\":\"refs/pull/7/merge\"}}"
+  ],
+  "files": {},
+  "requests": [
+   {
+    "body": "{\"kind\":\"source\",\"metadata\":{\"source\":\"jenkins\",\"ref\":\"refs/pull/7/merge\"}}",
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "Bearer tos_abc_S3cr3t-value.1",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "path": "/v1/projects/project-1/scans",
+    "query": ""
+   }
+  ],
+  "stderr": "+ set +x\n",
+  "stdout": "scan-1\n"
+ }
+}
