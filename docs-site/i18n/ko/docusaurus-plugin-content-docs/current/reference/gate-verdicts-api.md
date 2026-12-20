@@ -102,6 +102,8 @@ gate-result`와 그 종료 코드는 이 게이트들도 `enforcement_mode`대�
 설명은 `HOST_TEXT_LANGUAGE`(`en`(기본값) 또는 `ko`)로 작성합니다(위 표의 단어는
 영어 기준입니다). 색 없이 읽을 수 있으며 GitHub은 140자, GitLab은 255자를 넘지
 않습니다. 실패한 게이트마다 사유를 적습니다. 차단 심각도 이상으로 아직 세는 결과 수,
+심각도는 그보다 낮지만 [우선순위](check-policies-api.md#block-priority)로 세는 결과
+수(`2 at priority high or above`, `BLOCK_PRIORITY_ENABLED`가 켜져 있을 때만),
 다른 차단 사유(`forbidden license`, `EPSS`, `KEV`, `end of life`, `incomplete scan`,
 `malicious package`), 예외로 해제한 결과 수이며, 예를 들면
 `Blocked: sca forbidden license, 2 released by exception`입니다. `observe` 게이트
@@ -263,6 +265,9 @@ WHERE 'bomlens-portal/payments-api' ~ pattern
 - 판정의 근거 스캔을 재매칭했을 때
 - 기준 출처를 전환했거나 기준 업로드 키를 지정하거나 철회했을 때
 - 프로젝트를 다른 그룹으로 옮겼거나 그룹을 다른 그룹 아래로 옮겼을 때
+- 다시 계산한 탐지 결과의 우선순위 등급이 바뀌었을 때(`BLOCK_PRIORITY_ENABLED`가 켜져
+  있고 그 게이트의 정책 중 [우선순위 기준](check-policies-api.md#block-priority)을 정한
+  것이 있는 경우만)
 
 변경은 그것이 바꿀 수 있는 판정에만 닿습니다. 프로젝트의 행은 그 프로젝트에, 그룹의 정책은
 그 그룹과 하위 그룹의 프로젝트에, 조직의 정책이나 설정은 그 조직의 프로젝트에 닿습니다. 1분

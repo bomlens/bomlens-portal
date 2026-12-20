@@ -438,6 +438,16 @@ def _soft_delete_action(instance: object, diff: dict[str, Any]) -> str | None:
 # ---------------------------------------------------------------------------
 
 
+#: Columns a create or delete row leaves out while they are NULL, by table:
+#: columns added behind a switch that is off by default, so the audit trail
+#: of a write that does not use them reads as it did before they existed.
+#: ``security_check_policies.block_priority``: unit 4-23,
+#: ``BLOCK_PRIORITY_ENABLED`` (``test_existing_policy_writes_golden``).
+NULL_OMITTED_COLUMNS: dict[str, frozenset[str]] = {
+    "security_check_policies": frozenset({"block_priority"}),
+}
+
+
 def _column_dict(instance: object) -> dict[str, Any]:
     """Return {column_name: current_value} for a mapped instance."""
     state: InstanceState[Any] = inspect(instance)  # type: ignore[assignment]
@@ -588,6 +598,9 @@ def _build_audit_row(*, op: str, instance: object, ctx: dict[str, Any]) -> dict[
 
     else:
         diff = _column_dict(instance)
+        for name in NULL_OMITTED_COLUMNS.get(table, ()):
+            if diff.get(name) is None:
+                diff.pop(name, None)
     diff = _augment_one_shot_extras(instance, diff)
 
     diff = mask_sensitive_columns(diff)

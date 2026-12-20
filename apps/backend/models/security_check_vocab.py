@@ -200,6 +200,11 @@ CHECK_POLICY_ENFORCEMENT_MODE_VALUES: tuple[str, ...] = ("observe", "warn", "blo
 #: What a gate reports when the run it needs is missing (D4-4). There is no
 #: value that passes.
 CHECK_POLICY_MISSING_RUN_MODE_VALUES: tuple[str, ...] = ("pending", "failed")
+#: The stored finding priority (stage 3, unit 3-06) at or above which a finding
+#: counts against a gate (unit 4-23, migration 0138). The values are the
+#: priority tiers, loosest first: ``urgent`` blocks the fewest findings and
+#: ``low`` the most. NULL (no priority threshold) is looser than all of them.
+CHECK_POLICY_BLOCK_PRIORITY_VALUES: tuple[str, ...] = ("urgent", "high", "medium", "low")
 
 
 def sql_in_list(values: tuple[str, ...]) -> str:
@@ -233,6 +238,7 @@ __all__ = [
     "BASELINE_SOURCE_ORIGIN_VALUES",
     "BASELINE_SOURCE_VALUES",
     "BASELINE_STATE_VALUES",
+    "CHECK_POLICY_BLOCK_PRIORITY_VALUES",
     "CHECK_POLICY_BLOCK_SEVERITY_VALUES",
     "CHECK_POLICY_ENFORCEMENT_MODE_VALUES",
     "CHECK_POLICY_MISSING_RUN_MODE_VALUES",

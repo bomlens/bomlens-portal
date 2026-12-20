@@ -55,6 +55,7 @@ from fastapi import FastAPI
 from fastapi.openapi.utils import get_openapi
 
 from core.config import (
+    block_priority_enabled,
     change_requests_enabled,
     check_policies_write_enabled,
     commit_pinned_scans_enabled,
@@ -271,6 +272,21 @@ SWITCHED_FIELDS: tuple[tuple[str, str, Any, tuple[str, ...]], ...] = (
         ("VulnerabilityListItem", field, priority_storage_enabled, ())
         for field in VULNERABILITY_PRIORITY_FIELDS
     ),
+    # A priority threshold on the check policies (unit 4-23). The models
+    # leave the fields out of the answers (``schemas.check_policy``,
+    # ``schemas.policy_gate``), and the write refuses the field as unknown.
+    *(
+        (model, "block_priority", block_priority_enabled, ())
+        for model in (
+            "CheckPolicyWriteIn",
+            "CheckPolicyRowOut",
+            "EffectiveCheckPolicyOut",
+            "GateCheckPolicy",
+            "StoredGateCheckPolicy",
+        )
+    ),
+    ("GateCheck", "priority_blocking_count", block_priority_enabled, ()),
+    ("StoredGateCheck", "priority_blocking_count", block_priority_enabled, ()),
 )
 
 _FINDINGS_LIST = ("/v1/projects/{project_id}/findings", "get")
@@ -396,7 +412,8 @@ def install_openapi(app: FastAPI) -> None:
         # ``VCS_CONNECTIONS_ENABLED``, see ``api.v1.admin.vcs_connections``;
         # ``DEPLOYMENT_RECORDS_ENABLED``, see ``api.v1.deployments`` and
         # :data:`SWITCHED_QUERY_VALUES`; ``GATE_VERDICTS_ENABLED``, see
-        # ``api.v1.gate_verdicts``), so a document built under one value is
+        # ``api.v1.gate_verdicts``; ``BLOCK_PRIORITY_ENABLED``, see
+        # :data:`SWITCHED_FIELDS`), so a document built under one value is
         # not served under the other.
         key = (
             services_enabled(),
@@ -411,6 +428,7 @@ def install_openapi(app: FastAPI) -> None:
             deployment_records_enabled(),
             gate_verdicts_enabled(),
             commit_status_pending_enabled(),
+            block_priority_enabled(),
         )
         if app.openapi_schema and getattr(app.state, "openapi_schema_key", None) == key:
             return app.openapi_schema

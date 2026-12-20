@@ -314,8 +314,10 @@ def _gate_check(check: CheckResult) -> GateCheck:
         excepted_counts=_counts(check.excepted_counts),
         excepted_count=check.excepted_count,
         blocking_count=check.blocking_count,
+        priority_blocking_count=check.priority_blocking_count,
         policy=GateCheckPolicy(
             block_severity=policy.block_severity,
+            block_priority=policy.block_priority,
             enforcement_mode=policy.enforcement_mode,  # type: ignore[arg-type]
             missing_run_mode=policy.missing_run_mode,
             commit_status_enforcement_mode=policy.commit_status_enforcement_mode,

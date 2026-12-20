@@ -112,7 +112,9 @@ missing run can be told apart from a refused upload.
 The description is written in `HOST_TEXT_LANGUAGE` (`en`, the default, or
 `ko`; the table above shows the English words), readable without colour, and
 at most 140 characters for GitHub or 255 for GitLab. Each failing gate gives
-its reasons: the findings still counted at or above its block severity, the
+its reasons: the findings still counted at or above its block severity, those
+below it that count by their [priority](check-policies-api.md#block-priority)
+(`2 at priority high or above`, only with `BLOCK_PRIORITY_ENABLED` on), the
 other blockers in words (`forbidden license`, `EPSS`, `KEV`, `end of life`,
 `incomplete scan`, `malicious package`) and how many results an exception
 released, for example
@@ -294,7 +296,10 @@ the status is posted again only when the result is different:
 - a rematch of the scan the verdict was judged on;
 - a baseline source switched, or a baseline upload key designated or
   revoked;
-- a project moved to another group, or a group moved under another one.
+- a project moved to another group, or a group moved under another one;
+- a recomputed finding priority moved to another tier, while
+  `BLOCK_PRIORITY_ENABLED` is on and a policy of that gate sets a
+  [priority threshold](check-policies-api.md#block-priority).
 
 A change reaches the verdicts it can move: a project's own row its
 project, a group's policy the projects of that group and its subgroups, an

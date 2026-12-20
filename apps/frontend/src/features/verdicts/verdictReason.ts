@@ -4,9 +4,10 @@
  * Why a stored verdict blocks, waits or passes, in one plain line (unit
  * 4-22a). The status text keeps what the code host was sent; this line reads
  * the same gates for a person: which deciding gates fail and why (findings
- * still counted at the block severity, other blockers such as a forbidden
- * license, results an exception released). When the stored answer is a
- * failure no gate explains, the evidence was removed and the line says so.
+ * still counted at the block severity or by their priority, other blockers
+ * such as a forbidden license, results an exception released). When the
+ * stored answer is a failure no gate explains, the evidence was removed and
+ * the line says so.
  */
 import type { TFunction } from "i18next";
 
@@ -22,11 +23,21 @@ export function gateStateKey(check: VerdictCheck): string {
 function why(check: VerdictCheck, t: TFunction): string {
   if (check.state !== "violation") return t(`devsecops:verdicts.gate_state.${check.state}`);
   const parts: string[] = [];
-  if (check.blocking_count > 0) {
+  const byPriority = check.priority_blocking_count ?? 0;
+  const bySeverity = check.blocking_count - byPriority;
+  if (bySeverity > 0) {
     parts.push(
       t("devsecops:verdicts.plain.findings", {
-        count: check.blocking_count,
+        count: bySeverity,
         severity: t(`common:risk.${check.policy.block_severity}`),
+      }),
+    );
+  }
+  if (byPriority > 0) {
+    parts.push(
+      t("devsecops:verdicts.plain.priority_findings", {
+        count: byPriority,
+        priority: t(`priority:tier.${check.policy.block_priority}`),
       }),
     );
   }

@@ -31,7 +31,16 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+    model_validator,
+)
+
+from core.config import block_priority_enabled
 
 GateOutcome = Literal["pass", "fail"]
 
@@ -68,10 +77,39 @@ class GateCheckPolicySource(BaseModel):
     )
 
 
-class GateCheckPolicy(BaseModel):
+#: The fields ``BLOCK_PRIORITY_ENABLED`` switches on a gate check (unit
+#: 4-23). While it is off the answer leaves them out, the policy source of
+#: ``block_priority`` included, so it is what it was before they existed.
+GATE_CHECK_PRIORITY_FIELDS: tuple[str, ...] = ("block_priority", "priority_blocking_count")
+
+
+class _SwitchedPriorityFields(BaseModel):
+    @model_serializer(mode="wrap")
+    def _without_switched_off_fields(  # type: ignore[no-untyped-def]
+        self, handler: SerializerFunctionWrapHandler
+    ):
+        data = handler(self)
+        if isinstance(data, dict) and not block_priority_enabled():
+            for name in GATE_CHECK_PRIORITY_FIELDS:
+                data.pop(name, None)
+            sources = data.get("sources")
+            if isinstance(sources, dict):
+                sources.pop("block_priority", None)
+        return data
+
+
+class GateCheckPolicy(_SwitchedPriorityFields):
     """The gate's effective policy and where each value came from."""
 
     block_severity: str
+    block_priority: str | None = Field(
+        default=None,
+        description=(
+            "The stored finding priority at or above which a finding also "
+            "counts, besides `block_severity`; null for no priority threshold. "
+            "Present only while BLOCK_PRIORITY_ENABLED is on."
+        ),
+    )
     enforcement_mode: Literal["observe", "warn", "block"]
     missing_run_mode: str
     commit_status_enforcement_mode: str = Field(
@@ -86,7 +124,7 @@ class GateCheckPolicy(BaseModel):
     )
 
 
-class GateCheck(BaseModel):
+class GateCheck(_SwitchedPriorityFields):
     """One gate's result for the commit or scan asked about."""
 
     check_type: str
@@ -111,7 +149,21 @@ class GateCheck(BaseModel):
     excepted_counts: GateCheckCounts = Field(description="Open findings an exception released.")
     excepted_count: int = Field(ge=0)
     blocking_count: int = Field(
-        ge=0, description="`counts` at or above the policy's `block_severity`."
+        ge=0,
+        description=(
+            "Findings that count against the gate: `counts` at or above the "
+            "policy's `block_severity`, plus `priority_blocking_count` while "
+            "BLOCK_PRIORITY_ENABLED is on."
+        ),
+    )
+    priority_blocking_count: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "Findings below `block_severity` whose stored priority is at or "
+            "above the policy's `block_priority`. Present only while "
+            "BLOCK_PRIORITY_ENABLED is on."
+        ),
     )
     policy: GateCheckPolicy
     scan_id: uuid.UUID | None = Field(

@@ -946,6 +946,7 @@
       "block": "Block"
     },
     "blocks_at": "from {{severity}}",
+    "blocks_at_priority": "from priority {{priority}}",
     "link": {
       "vulnerabilities": "Open vulnerabilities",
       "findings": "Open findings",
@@ -975,6 +976,7 @@
       "passed_released": "Every deciding gate passed; {{count}} result(s) released by exception.",
       "gate": "{{gate}} ({{why}})",
       "findings": "{{count}} finding(s) at or above {{severity}}",
+      "priority_findings": "{{count}} finding(s) at priority {{priority}} or above",
       "released": "{{count}} released by exception"
     },
     "reevaluation_note": {

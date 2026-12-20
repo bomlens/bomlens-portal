@@ -95,6 +95,13 @@ function GateRow({
             severity: t(`common:risk.${check.policy.block_severity}`),
           })}
         </span>
+        {check.policy.block_priority ? (
+          <span className="block text-xs text-muted-foreground">
+            {t("verdicts.blocks_at_priority", {
+              priority: t(`priority:tier.${check.policy.block_priority}`),
+            })}
+          </span>
+        ) : null}
         {check.policy.commit_status_enforcement_mode !== check.policy.enforcement_mode ? (
           <span className="block text-xs text-muted-foreground">
             {t("verdicts.status_mode", {

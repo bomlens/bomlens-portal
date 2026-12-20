@@ -18,6 +18,7 @@ sidebar_label: 검사 정책 API
 
 검사 정책은 게이트 하나(`sca`, `sast`, `secret_detection`, `iac`, `container`,
 `dast`)를 어떻게 적용할지 정합니다. 어느 심각도부터 막을지(`block_severity`),
+선택으로 어느 저장 우선순위부터 막을지([`block_priority`](#block-priority)),
 막을지, 경고할지, 관찰만 할지(`enforcement_mode`), 필요한 실행이 없을 때 무엇을
 보고할지(`missing_run_mode`)입니다. 조직과 각 그룹이 게이트마다 행 하나를 둘 수
 있습니다.
@@ -51,6 +52,39 @@ SCA는 `critical`부터 막고, 다른 게이트는 관찰만 하며, 실행이 
 `GET .../groups/{group_id}`는 그룹 자신의 행과 그 그룹의 프로젝트에 적용되는 정책을
 돌려줍니다. `GET .../organizations/{organization_id}`는 조직의 행, 게이트별 하한,
 변경 설정, `policy_revision`을 돌려줍니다.
+
+## 우선순위 기준 {#block-priority}
+
+:::note 설정으로 켭니다
+`block_priority`는 `BLOCK_PRIORITY_ENABLED=true`(Helm은
+`env.blockPriority=true`)인 동안에만 있습니다. 설정이 꺼져 있으면
+`block_priority`를 담은 쓰기는 값이 `null`이어도 모르는 필드와 같이 422로
+거절되고, 쓰기는 행에 이미 있는 값을 그대로 둡니다. 응답과 OpenAPI 문서에서도 이
+필드가 빠지고, 게이트별 결과는 심각도로만 셉니다.
+:::
+
+`block_priority`는 `block_severity`와 함께 쓰는 두 번째 기준입니다. 저장된 결과
+[우선순위](../user-guide/devsecops-findings.md#priority-storage)(`urgent`,
+`high`, `medium`, `low`)가 이 값 이상이면 그 결과도 게이트에 걸립니다. 두 기준
+중 하나라도 걸리면 차단하므로, 둘을 함께 정하면 막는 범위는 넓어지기만 합니다.
+`urgent`가 가장 적게, `low`가 가장 많이 셉니다. `null`은 우선순위 기준이 없다는
+뜻이며, 어떤 행도 정하지 않은 게이트도 이 값이 됩니다. 우선순위에는 내장 기본값이
+없습니다.
+
+다른 필드와 같은 방식으로 정해집니다. 가장 가까운 그룹 값을 쓰고, 조직 값을 하한으로
+두어 둘 중 엄격한 쪽을 남깁니다. 이 값을 지우거나 `urgent` 쪽으로 옮기면 완화이며,
+다른 완화와 같이 [승인](#approval)을 거칩니다.
+
+저장된 우선순위가 없는 결과는 심각도로만 셉니다. 우선순위 저장이 꺼져 있거나
+(`PRIORITY_STORAGE_ENABLED=false`) 아직 계산되지 않은 경우입니다. 저장된 우선순위는
+입력(EPSS, KEV, 프로젝트가 속한 서비스)이 바뀌면 다시 계산되므로, 기준을 정해 두면
+같은 커밋의 [게이트 결과](gate-result-checks.md)가 두 번 조회하는 사이에 바뀔 수
+있습니다. 저장된 [게이트 판정](gate-verdicts-api.md#reevaluation)은 우선순위 등급이
+바뀌면 다시 평가합니다.
+
+[제외 컴포넌트](../user-guide/components-and-licenses.md#excluded-scope)의 결과는
+우선순위로도 세지 않습니다. 정책 화면에는 아직 이 필드를 고치는 칸이 없으며, 화면에서
+다른 필드를 저장해도 저장된 값은 그대로 남습니다.
 
 ## 쓰기 {#write}
 
@@ -91,7 +125,8 @@ super admin이 씁니다. 조직 행과 설정은 super admin이 씁니다. 그�
 ## 승인을 기다리는 쓰기 {#approval}
 
 쓰기 뒤에 조직의 어느 그룹이든 어느 필드든 더 약하게 정해지면 완화입니다. 막는
-심각도가 낮아지는 경우(`critical`은 `high`보다 덜 막습니다), 모드가 약해지는
+심각도가 낮아지는 경우(`critical`은 `high`보다 덜 막습니다), 우선순위 기준을
+지우거나 `urgent` 쪽으로 옮기는 경우, 모드가 약해지는
 경우(`observe`는 `warn`보다, `warn`은 `block`보다 약합니다), `failed` 대신
 `pending`이 되는 경우가 해당합니다. 아직 프로젝트가 없는 그룹도 비교하므로, 나중에
 만든 프로젝트가 승인받지 않은 완화를 물려받지 않습니다. 조직 행 쓰기는 조직의 하한

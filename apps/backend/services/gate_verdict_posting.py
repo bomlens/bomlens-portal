@@ -296,16 +296,22 @@ class StatusPlan:
 
 def _gate_detail(check: CheckResult, t: dict[str, str]) -> str:
     """Why one gate does not pass, in a few words: for a violation the
-    findings still counted at or above the block severity, the other
-    blockers (a forbidden license, ...), then how many results an exception
-    released (unit 4-22a), so a gate an exception brought to zero findings
-    says what still blocks it."""
+    findings still counted at or above the block severity, those below it
+    that count by their stored priority (unit 4-23), the other blockers (a
+    forbidden license, ...), then how many results an exception released
+    (unit 4-22a), so a gate an exception brought to zero findings says what
+    still blocks it."""
     if check.state == "violation":
         parts: list[str] = []
-        if check.blocking_count:
+        by_severity = check.blocking_count - check.priority_blocking_count
+        if by_severity:
             parts.append(
-                t["at_or_above"].format(
-                    count=check.blocking_count, severity=check.policy.block_severity
+                t["at_or_above"].format(count=by_severity, severity=check.policy.block_severity)
+            )
+        if check.priority_blocking_count:
+            parts.append(
+                t["priority_at_or_above"].format(
+                    count=check.priority_blocking_count, priority=check.policy.block_priority
                 )
             )
         parts.extend(t.get(f"blocker_{code}", code) for code in check.blocked_by)

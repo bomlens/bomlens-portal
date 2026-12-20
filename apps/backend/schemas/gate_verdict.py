@@ -138,6 +138,13 @@ class StoredGateCheckPolicy(BaseModel):
     is not stored."""
 
     block_severity: str
+    block_priority: str | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description=(
+            "The priority threshold the verdict was judged with; absent when it had none."
+        ),
+    )
     enforcement_mode: Literal["observe", "warn", "block"]
     missing_run_mode: str
     commit_status_enforcement_mode: str
@@ -158,6 +165,15 @@ class StoredGateCheck(BaseModel):
     excepted_counts: GateCheckCounts
     excepted_count: int = Field(ge=0)
     blocking_count: int = Field(ge=0)
+    priority_blocking_count: int | None = Field(
+        default=None,
+        ge=0,
+        exclude_if=lambda value: value is None,
+        description=(
+            "The part of `blocking_count` that counts by stored priority alone; absent on "
+            "a verdict stored while BLOCK_PRIORITY_ENABLED was off."
+        ),
+    )
     policy: StoredGateCheckPolicy
     scan_id: uuid.UUID | None = None
     run_ids: list[uuid.UUID] = Field(default_factory=list)

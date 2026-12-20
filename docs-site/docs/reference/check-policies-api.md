@@ -19,9 +19,10 @@ the exit code CI jobs use, does not read them.
 
 A check policy says how one gate (`sca`, `sast`, `secret_detection`, `iac`,
 `container`, `dast`) is enforced: from which severity it blocks
-(`block_severity`), whether it blocks, warns or only observes
-(`enforcement_mode`), and what it reports when the run it needs is missing
-(`missing_run_mode`). The organization and each group can set a row per gate.
+(`block_severity`), optionally from which stored priority
+([`block_priority`](#block-priority)), whether it blocks, warns or only
+observes (`enforcement_mode`), and what it reports when the run it needs is
+missing (`missing_run_mode`). The organization and each group can set a row per gate.
 
 ```
 GET    /v1/check-policies/projects/{project_id}
@@ -56,6 +57,42 @@ value the floor overrode. `GET .../groups/{group_id}` returns the group's own
 rows and what a project in that group resolves to.
 `GET .../organizations/{organization_id}` returns the organization's rows, its
 floor per gate, its change settings and its `policy_revision`.
+
+## Priority threshold {#block-priority}
+
+:::note Switched by a setting
+`block_priority` exists only while `BLOCK_PRIORITY_ENABLED=true`
+(`env.blockPriority=true` for Helm). While the setting is off, a write that
+names `block_priority`, even as `null`, is refused with 422 as an unknown field
+is, a write keeps the value the row already has, the answers and the OpenAPI
+document leave the field out, and the per-gate checks count findings by
+severity only.
+:::
+
+`block_priority` is a second threshold beside `block_severity`: the stored
+finding [priority](../user-guide/devsecops-findings.md#priority-storage)
+(`urgent`, `high`, `medium`, `low`) at or above which a finding also counts
+against the gate. A finding counts when either threshold says so, so setting
+both can only block more. `urgent` counts the fewest findings and `low` the
+most. `null` means no priority threshold, which is also what a gate resolves
+to when no row sets it: there is no built-in priority default.
+
+It is resolved like every other field: the nearest group value, with the
+organization's value as a floor, keeping the stricter of the two. Removing it,
+or moving it towards `urgent`, is a loosening and goes through
+[approval](#approval) like any other.
+
+A finding with no stored priority (stored priorities are off,
+`PRIORITY_STORAGE_ENABLED=false`, or not computed yet) counts by severity
+only. A stored priority is recomputed when its inputs change (EPSS, KEV, the
+services a project serves), so with a threshold set the
+[gate result](gate-result-checks.md) for the same commit can change between
+two calls. A stored [gate verdict](gate-verdicts-api.md#reevaluation) is judged
+again when a priority moves to another tier.
+
+Findings of [excluded](../user-guide/components-and-licenses.md#excluded-scope)
+components do not count by priority either. The policy screen has no control
+for this field yet; saving another field there keeps the stored value.
 
 ## Writing {#write}
 
@@ -99,7 +136,7 @@ fields that would resolve weaker, per group, at most 100), `loosened_count`,
 
 A write loosens when any field of any group of the organization would resolve
 weaker afterwards: a lower blocking severity (`critical` blocks less than
-`high`), a weaker mode (`observe` is weaker than `warn`, which is weaker than
+`high`), a priority threshold removed or moved towards `urgent`, a weaker mode (`observe` is weaker than `warn`, which is weaker than
 `block`), or `pending` instead of `failed`. Every group is compared, including
 groups without projects yet, so a project created later does not inherit an
 unapproved loosening. A write to an organization row also loosens when the

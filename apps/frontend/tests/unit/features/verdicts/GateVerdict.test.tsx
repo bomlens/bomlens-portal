@@ -162,6 +162,47 @@ describe("GateVerdictPage", () => {
     );
   });
 
+  it("names the findings that count by their priority", async () => {
+    const base = check();
+    const gate = check({
+      excepted_count: 0,
+      blocking_count: 3,
+      priority_blocking_count: 1,
+      policy: { ...base.policy, block_priority: "urgent" },
+    });
+    detail = () => ({ data: { ...verdict, checks: [gate] } });
+    mount(<GateVerdictPage />);
+    expect((await screen.findByTestId("verdict-reason")).textContent).toBe(
+      "Blocked by SAST (2 finding(s) at or above High, 1 finding(s) at priority Urgent or above).",
+    );
+    expect(screen.getByTestId("verdict-gate").textContent).toContain("from priority Urgent");
+    // Such a finding can have any severity, so the link leaves none out.
+    expect(findingLinks("p1", gate, true)[0].to).toContain(
+      "gate_severity=critical,high,medium,unknown,low,info",
+    );
+  });
+
+  it("leaves the severity out of the reason when only the priority blocks", async () => {
+    const base = check();
+    detail = () => ({
+      data: {
+        ...verdict,
+        checks: [
+          check({
+            excepted_count: 0,
+            blocking_count: 1,
+            priority_blocking_count: 1,
+            policy: { ...base.policy, block_priority: "high" },
+          }),
+        ],
+      },
+    });
+    mount(<GateVerdictPage />);
+    expect((await screen.findByTestId("verdict-reason")).textContent).toBe(
+      "Blocked by SAST (1 finding(s) at priority High or above).",
+    );
+  });
+
   it("does not name the scope exclusion as a reason to block", async () => {
     detail = () => ({
       data: {

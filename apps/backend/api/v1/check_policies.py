@@ -116,6 +116,7 @@ def _effective(resolved: ResolvedCheckPolicy) -> EffectiveCheckPolicyOut:
         block_severity=resolved.block_severity,  # type: ignore[arg-type]
         enforcement_mode=resolved.enforcement_mode,  # type: ignore[arg-type]
         missing_run_mode=resolved.missing_run_mode,  # type: ignore[arg-type]
+        block_priority=resolved.block_priority,  # type: ignore[arg-type]
         commit_status_enforcement_mode=resolved.commit_status_enforcement_mode,  # type: ignore[arg-type]
         commit_status_observe_reason=resolved.commit_status_observe_reason,
         sources={

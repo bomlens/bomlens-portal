@@ -47,6 +47,8 @@ TEXT: dict[str, dict[str, str]] = {
         ),
         "more": " +{count} more",
         "at_or_above": "{count} at or above {severity}",
+        "priority_at_or_above": "{count} at priority {priority} or above",
+        "priority": "priority {priority}",
         "violation": "violation",
         "no_run": "no completed run",
         "processing": "in progress",
@@ -104,6 +106,8 @@ TEXT: dict[str, dict[str, str]] = {
         ),
         "more": " 외 {count}개",
         "at_or_above": "{severity} 이상 {count}건",
+        "priority_at_or_above": "우선순위 {priority} 이상 {count}건",
+        "priority": "우선순위 {priority}",
         "violation": "위반",
         "no_run": "완료된 실행 없음",
         "processing": "실행 중",
@@ -186,9 +190,14 @@ def verdict_links(
     exception = check_type = None
     if violations and security_finding_states_enabled():
         check_type = violations[0].check_type
-        policy = next((c.policy for c in checks if c.check_type == check_type), None)
-        if policy is not None:
-            counted = tuple(s for s in WORST_FIRST if counts_against(s, policy.block_severity))
+        check = next((c for c in checks if c.check_type == check_type), None)
+        if check is not None:
+            # A finding that counts by priority can have any severity.
+            counted = tuple(
+                s
+                for s in WORST_FIRST
+                if check.priority_blocking_count or counts_against(s, check.policy.block_severity)
+            )
             exception = gate_findings_url(project_id, check_type, counted)
     return Links(link, exception, check_type if exception else None)
 
@@ -204,10 +213,13 @@ def violation_lines(
     lines = [t["violations"]]
     for v in violations:
         title = clean(v.title)
+        label = v.severity
+        if v.priority is not None:
+            label += ", " + t["priority"].format(priority=v.priority)
         lines.append(
-            f"- [{v.severity}] {v.check_type}: `{title}`"
+            f"- [{label}] {v.check_type}: `{title}`"
             if code_spans
-            else f"  [{v.severity}] {v.check_type}: {title}"
+            else f"  [{label}] {v.check_type}: {title}"
         )
     if remaining:
         more = t["remaining"].format(count=remaining)

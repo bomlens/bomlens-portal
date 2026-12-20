@@ -7,6 +7,7 @@
  */
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import type { PriorityTier } from "@/features/priority/priorityVocabulary";
 import { api } from "@/lib/api";
 import { ProblemError } from "@/lib/problem";
 
@@ -38,8 +39,13 @@ export interface VerdictCheck {
   excepted_counts: VerdictCounts;
   excepted_count: number;
   blocking_count: number;
+  /** The part of `blocking_count` that counts by stored priority alone.
+   * Absent on a verdict judged without priority thresholds. */
+  priority_blocking_count?: number;
   policy: {
     block_severity: "critical" | "high" | "medium" | "low" | "info";
+    /** The priority threshold; absent when the gate had none. */
+    block_priority?: PriorityTier;
     enforcement_mode: "observe" | "warn" | "block";
     missing_run_mode: string;
     commit_status_enforcement_mode: string;

@@ -30,6 +30,8 @@ ORDERS: dict[str, tuple[str, ...]] = {
     "block_severity": ("critical", "high", "medium", "low", "info"),
     "enforcement_mode": ("observe", "warn", "block"),
     "missing_run_mode": ("pending", "failed"),
+    # None (no threshold) is looser than every tier (unit 4-23).
+    "block_priority": ("urgent", "high", "medium", "low"),
 }
 
 NEAR, MID, FAR = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
@@ -40,9 +42,12 @@ def row(**values: str | None) -> Any:
     return SimpleNamespace(**{name: values.get(name) for name in CHECK_POLICY_FIELDS})
 
 
-def stricter_by_hand(field: str, a: str, b: str) -> str:
-    order = ORDERS[field]
-    return a if order.index(a) >= order.index(b) else b
+def rank(field: str, value: str | None) -> int:
+    return -1 if value is None else ORDERS[field].index(value)
+
+
+def stricter_by_hand(field: str, a: str | None, b: str | None) -> str | None:
+    return a if rank(field, a) >= rank(field, b) else b
 
 
 @pytest.mark.parametrize("check_type", CHECK_TYPE_VALUES)
@@ -64,7 +69,7 @@ def test_organization_value_is_a_floor_for_every_pair(field: str) -> None:
         expected = stricter_by_hand(field, group_value, org_value)
         assert getattr(resolved, field) == expected, (group_value, org_value)
         source = resolved.sources[field]
-        if ORDERS[field].index(group_value) >= ORDERS[field].index(org_value):
+        if rank(field, group_value) >= rank(field, org_value):
             assert source == CheckFieldSource(origin="group", group_id=NEAR)
         else:
             assert source == CheckFieldSource(origin="organization", floored_group_id=NEAR)
@@ -77,7 +82,7 @@ def test_without_an_organization_value_the_default_is_the_floor(field: str) -> N
         resolved = fold_check_policy("sca", CHAIN, {MID: row(**{field: group_value})}, None)
         assert getattr(resolved, field) == stricter_by_hand(field, group_value, default)
         source = resolved.sources[field]
-        if ORDERS[field].index(group_value) >= ORDERS[field].index(default):
+        if rank(field, group_value) >= rank(field, default):
             assert source == CheckFieldSource(origin="group", group_id=MID)
         else:
             assert source == CheckFieldSource(origin="default", floored_group_id=MID)
@@ -117,6 +122,7 @@ def test_a_null_column_falls_through_to_the_next_group() -> None:
         "enforcement_mode": CheckFieldSource(origin="group", group_id=NEAR),
         "block_severity": CheckFieldSource(origin="group", group_id=MID),
         "missing_run_mode": CheckFieldSource(origin="group", group_id=FAR),
+        "block_priority": CheckFieldSource(origin="default"),
     }
 
 

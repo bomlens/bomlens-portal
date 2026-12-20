@@ -55,6 +55,7 @@ from core.audit import (
     get_audit_context,
     set_audit_extras,
 )
+from core.config import block_priority_enabled
 from models import AuditLog, Project, Scan, SecurityCheckRun
 from models.gate_verdict import (
     DELIVERY_DESCRIPTION_MAX_LENGTH,
@@ -474,7 +475,7 @@ def check_record(check: CheckResult) -> dict[str, Any]:
         if check.excluded_component_count
         else {}
     )
-    return {
+    record: dict[str, Any] = {
         "check_type": check.check_type,
         "state": check.state,
         "verdict": check.verdict,
@@ -497,6 +498,11 @@ def check_record(check: CheckResult) -> dict[str, Any]:
         "reason_codes": check.reason_codes,
         **excluded,
     }
+    if block_priority_enabled():
+        # Unit 4-23, as the GateCheck answer: absent while the switch is off.
+        record["priority_blocking_count"] = check.priority_blocking_count
+        record["policy"]["block_priority"] = policy.block_priority
+    return record
 
 
 def evidence_of(checks: Iterable[CheckResult]) -> tuple[uuid.UUID | None, list[uuid.UUID]]:

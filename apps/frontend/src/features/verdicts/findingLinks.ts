@@ -3,8 +3,8 @@
 /**
  * Where to look at the findings a failing gate counted. The verdict stored
  * counts, not finding ids, so a link filters the project's current findings
- * of that gate at or above the gate's block severity, leaving out the ones a
- * person closed or an exception released.
+ * of that gate at or above the gate's block severity (at every severity when
+ * some counted by their priority), leaving out the ones a person closed or an exception released.
  */
 import type { VerdictCheck } from "./verdictsApi";
 
@@ -40,7 +40,11 @@ export function findingLinks(
 ): FindingLink[] {
   const links: FindingLink[] = [];
   const base = `/projects/${projectId}`;
-  const severities = severitiesAtOrAbove(check.policy.block_severity).join(",");
+  // A finding that counts by its priority can have any severity.
+  const byPriority = (check.priority_blocking_count ?? 0) > 0;
+  const severities = severitiesAtOrAbove(
+    byPriority ? "info" : check.policy.block_severity,
+  ).join(",");
   if (check.state === "violation" && check.blocking_count > 0) {
     if (check.check_type === "sca") {
       links.push({

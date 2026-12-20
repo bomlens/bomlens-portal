@@ -92,7 +92,12 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 - `decides_overall`: 게이트의 `enforcement_mode`가 `block`이면 `true`입니다.
 - `counts`는 닫힌 결과와 예외로 풀린 결과를 뺀 열린 결과 수를 심각도별로 셉니다.
   `excepted_counts`와 `excepted_count`는 예외로 풀린 결과 수, `blocking_count`는
-  `counts` 중 `block_severity` 이상인 수입니다.
+  `counts` 중 `block_severity` 이상인 수입니다. `BLOCK_PRIORITY_ENABLED`가 켜져
+  있으면 `blocking_count`에 `priority_blocking_count`도 더합니다. 심각도는
+  `block_severity`보다 낮지만 저장된 우선순위가 정책의
+  [`block_priority`](check-policies-api.md#block-priority) 이상인 결과 수입니다.
+  이때 `policy`에도 `block_priority`가 실립니다. 꺼져 있으면 두 필드 모두 응답에
+  없습니다.
 - `policy`: 게이트에 적용되는 정책입니다. `sources`는 값마다 어디서 왔는지(`group`,
   `organization`, `default`)를 알려 줍니다.
 - `scan_id`(SCA)나 `run_ids`(업로드 게이트): 판정에 쓴 근거입니다. `commit_sha`와

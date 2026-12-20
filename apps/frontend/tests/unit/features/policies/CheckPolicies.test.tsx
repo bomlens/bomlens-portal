@@ -52,11 +52,13 @@ let features: Record<string, boolean>;
 let observations: () => unknown;
 let approval: string;
 let memberRole: string;
+let storedPriority: { block_priority?: string };
 
 beforeEach(() => {
   features = { check_policies: true };
   approval = "loosening_only";
   memberRole = "group_admin";
+  storedPriority = {};
   observations = () => ({
     data: {
       window_days: 30,
@@ -94,6 +96,7 @@ beforeEach(() => {
               enforcement_mode: "warn",
               block_severity: null,
               missing_run_mode: null,
+              ...storedPriority,
             },
           ],
           effective: [effective("sast", "warn", "group")],
@@ -322,6 +325,36 @@ describe("CheckPolicySection", () => {
       missing_run_mode: null,
       justification: "noisy",
     });
+  });
+
+  it.each([
+    ["another field is changed", "block", "block"],
+    ["every other field inherits", "", null],
+  ])("sends the stored priority threshold back when %s", async (_name, picked, sent) => {
+    // The dialog has no control for it, and a write that omits it clears it.
+    approval = "off";
+    storedPriority = { block_priority: "high" };
+    const put = vi
+      .spyOn(api, "put")
+      .mockResolvedValue({ status: 200, data: { outcome: "applied" } } as never);
+    const del = vi.spyOn(api, "delete");
+    signIn("group_admin");
+    renderNode(<CheckPolicySection groups={groups} />);
+    await userEvent.click(await screen.findByTestId("check-policy-edit"));
+    await userEvent.selectOptions(
+      screen.getByTestId("check-policy-enforcement_mode"),
+      picked,
+    );
+    await userEvent.click(screen.getByTestId("check-policy-save"));
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith("/v1/check-policies/groups/g1/gates/sast", {
+        enforcement_mode: sent,
+        block_severity: null,
+        missing_run_mode: null,
+        block_priority: "high",
+      }),
+    );
+    expect(del).not.toHaveBeenCalled();
   });
 
   it("removes the row when everything inherits", async () => {

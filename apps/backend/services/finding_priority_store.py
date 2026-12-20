@@ -82,7 +82,10 @@ returns without reading, the enqueue helpers send nothing, the tasks return.
 
 What a caller must not do: read these columns on the build gate path. A
 tier moves with EPSS and the model; a scan-pinned gate verdict must not
-(revision 1, D4-2; ``tests/unit/test_judgment_read_sites.py``).
+(revision 1, D4-2; ``tests/unit/test_judgment_read_sites.py``). The one
+reader is a policy's priority threshold (unit 4-23,
+``services.gate_checks``); a recompute that moves a tier then asks for the
+project's gate verdicts to be computed again.
 """
 
 from __future__ import annotations
@@ -110,7 +113,12 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.orm import Session
 
-from core.config import deployment_priority_enabled, priority_storage_enabled
+from core.config import (
+    block_priority_enabled,
+    deployment_priority_enabled,
+    gate_verdicts_enabled,
+    priority_storage_enabled,
+)
 from models import Project, SecurityFinding, VulnerabilityFinding
 from models.security_finding_vocab import (
     PRIORITY_MODEL_DEPLOYMENT,
@@ -361,6 +369,7 @@ def recompute_pair(
         deployed = deployed_finding_ids(session, project_id, check_type, ids)
 
     changed: list[tuple[uuid.UUID, StoredPriority]] = []
+    tier_moved = False
     for finding_id, severity, secret, ref, tier, key, reasons, model in rows:
         v = vulnerability[ref]
         facts = snapshot.get(finding_id)
@@ -386,9 +395,12 @@ def recompute_pair(
         stored = (tier, key, tuple(reasons) if reasons is not None else None, model)
         if stored != (computed.tier, computed.key, computed.reasons, computed.model):
             changed.append((finding_id, computed))
+            tier_moved = tier_moved or tier != computed.tier
 
     if changed:
         _write(session, project_id, check_type, changed, now=now)
+    if tier_moved:
+        _request_gate_reevaluation(session, project_id, check_type)
     log.info(
         "finding_priority.recomputed",
         project_id=str(project_id),
@@ -397,6 +409,21 @@ def recompute_pair(
         changed=len(changed),
     )
     return PairRecompute("recomputed", rows=len(rows), changed=len(changed))
+
+
+def _request_gate_reevaluation(session: Session, project_id: uuid.UUID, check_type: str) -> None:
+    """A moved tier can move a gate that blocks by priority (unit 4-23): ask
+    for the project's open verdicts to be computed again after the commit
+    (unit 4-13). Nothing is read or sent unless both settings are on and
+    some policy of the gate sets a priority threshold."""
+    if not (block_priority_enabled() and gate_verdicts_enabled()):
+        return
+    from services.check_policy_service import any_priority_threshold
+    from services.gate_verdict_triggers import request_reevaluation_after_commit
+
+    if not any_priority_threshold(session, check_type):
+        return
+    request_reevaluation_after_commit(session, [project_id], cause="priority_recomputed")
 
 
 def _write(

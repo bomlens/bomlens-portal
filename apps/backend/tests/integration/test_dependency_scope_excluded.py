@@ -35,6 +35,7 @@ from models import (
     Scan,
     ScanComponent,
     SecurityCheckPolicy,
+    SecurityFinding,
     Team,
     Vulnerability,
     VulnerabilityFinding,
@@ -52,7 +53,7 @@ from tests._helpers import (
     principal_for,
     unique_suffix,
 )
-from tests._verdicts import give_verdict
+from tests._verdicts import give_verdict, identity_of
 
 pytestmark = pytest.mark.integration
 
@@ -834,6 +835,56 @@ async def test_nothing_is_said_when_nothing_counted_was_left_out(
     assert _said(await _sca(session, scanned)) == (None, False)
     await _block_at(session, scanned, "high")
     assert _said(await _sca(session, scanned)) == (1, True)
+
+
+async def test_a_finding_that_counts_by_priority_is_left_out_and_said(
+    scanned: Scanned, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unit 4-23: the exclusion applies to the priority threshold as it does
+    to the severity one, in the count and in what is said about it."""
+    monkeypatch.setenv(SETTING, "true")
+    monkeypatch.setenv("BLOCK_PRIORITY_ENABLED", "true")
+
+    async def low_but_urgent(cv_id: uuid.UUID) -> None:
+        identity = await identity_of(
+            session, await _critical_on(session, scanned, cv_id, severity="low")
+        )
+        await session.execute(
+            update(SecurityFinding)
+            .where(SecurityFinding.id == identity.id)
+            .values(
+                priority_tier="urgent",
+                priority_key=1,
+                priority_reasons=[],
+                priority_model="p1",
+                priority_computed_at=datetime.now(tz=UTC),
+            )
+        )
+        await session.commit()
+
+    await low_but_urgent(scanned.excluded_cv)
+    # No threshold: neither counted nor missed.
+    assert _said(await _sca(session, scanned)) == (None, False)
+    await session.refresh(scanned.org)
+    session.add(
+        SecurityCheckPolicy(organization_id=scanned.org.id, check_type="sca", block_priority="high")
+    )
+    await session.commit()
+
+    left_out = await _sca(session, scanned)
+    assert (left_out.verdict, left_out.priority_blocking_count) == ("pass", 0)
+    assert _said(left_out) == (1, True)
+
+    await low_but_urgent(scanned.required_cv)
+    counted = await _sca(session, scanned)
+    assert (counted.verdict, counted.blocking_count) == ("fail", 1)
+    assert counted.priority_blocking_count == 1
+    assert _said(counted) == (1, True)
+
+    monkeypatch.setenv("BLOCK_PRIORITY_ENABLED", "false")
+    off = await _sca(session, scanned)
+    assert (off.verdict, off.blocking_count, off.priority_blocking_count) == ("pass", 0, 0)
+    assert _said(off) == (None, False)
 
 
 @pytest.mark.parametrize("what", ["license", "epss", "kev"])

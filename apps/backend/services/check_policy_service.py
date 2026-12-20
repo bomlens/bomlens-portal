@@ -71,17 +71,19 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import structlog
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
 
 from core.audit import bind_audit_team
 from core.authz import can_access_group, super_admin_reaches
 from core.config import (
+    block_priority_enabled,
     change_requests_enabled,
     check_policies_write_enabled,
     group_cascade_enabled,
@@ -98,6 +100,7 @@ from models import (
 from models.auth import POLICY_CHANGE_APPROVAL_VALUES
 from models.change_request import ChangeRequest
 from models.security_check_vocab import (
+    CHECK_POLICY_BLOCK_PRIORITY_VALUES,
     CHECK_POLICY_BLOCK_SEVERITY_VALUES,
     CHECK_POLICY_ENFORCEMENT_MODE_VALUES,
     CHECK_POLICY_MISSING_RUN_MODE_VALUES,
@@ -132,6 +135,7 @@ FIELD_VALUES: Mapping[str, tuple[str, ...]] = {
     "block_severity": CHECK_POLICY_BLOCK_SEVERITY_VALUES,
     "enforcement_mode": CHECK_POLICY_ENFORCEMENT_MODE_VALUES,
     "missing_run_mode": CHECK_POLICY_MISSING_RUN_MODE_VALUES,
+    "block_priority": CHECK_POLICY_BLOCK_PRIORITY_VALUES,
 }
 
 _BUSY_MESSAGE = "another policy change holds the organization; try again"
@@ -195,11 +199,12 @@ class CheckPolicyBusy(CheckPolicyError):
 
 @dataclass(frozen=True)
 class RowValues:
-    """The three policy columns of one row; None is "inherit"."""
+    """The policy columns of one row; None is "inherit"."""
 
     block_severity: str | None = None
     enforcement_mode: str | None = None
     missing_run_mode: str | None = None
+    block_priority: str | None = None
 
     @classmethod
     def of(cls, row: Any) -> RowValues:
@@ -207,6 +212,16 @@ class RowValues:
 
     def as_dict(self) -> dict[str, str | None]:
         return {name: getattr(self, name) for name in CHECK_POLICY_FIELDS}
+
+    def payload(self) -> dict[str, str | None]:
+        """The row as a change request stores it. ``block_priority`` (unit
+        4-23) is left out while None, so a request made without a priority
+        threshold reads as it did before the column existed; applying reads
+        a missing key as None (:func:`validate_values`)."""
+        values = self.as_dict()
+        if values["block_priority"] is None:
+            del values["block_priority"]
+        return values
 
 
 def validate_values(values: Mapping[str, Any]) -> RowValues:
@@ -415,6 +430,20 @@ def _group_rows(rows: Mapping[uuid.UUID | None, RowValues]) -> dict[uuid.UUID, R
 def _floor(row: RowValues | None, name: str, defaults: Any) -> object:
     value = getattr(row, name) if row is not None else None
     return value if value is not None else getattr(defaults, name)
+
+
+def any_priority_threshold(session: Session, check_type: str) -> bool:
+    """Whether any row of the gate sets ``block_priority`` (unit 4-23): with
+    none, a moved finding priority moves no gate."""
+    row = session.execute(
+        select(SecurityCheckPolicy.id)
+        .where(
+            SecurityCheckPolicy.check_type == check_type,
+            SecurityCheckPolicy.block_priority.is_not(None),
+        )
+        .limit(1)
+    )
+    return row.first() is not None
 
 
 async def _organization_groups(
@@ -726,6 +755,37 @@ async def _write_row(
     return existing
 
 
+async def _keep_block_priority(
+    session: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    group_id: uuid.UUID | None,
+    check_type: str,
+    values: RowValues,
+) -> RowValues:
+    """``values`` with the row's stored ``block_priority`` (unit 4-23).
+
+    With ``BLOCK_PRIORITY_ENABLED`` off the API refuses the field, so a
+    caller cannot send it; an upsert must not clear a value written while
+    the switch was on (that would be a loosening nobody asked for). The
+    caller holds the organization's lock."""
+    group_clause = (
+        SecurityCheckPolicy.group_id == group_id
+        if group_id is not None
+        else SecurityCheckPolicy.group_id.is_(None)
+    )
+    stored = (
+        await session.execute(
+            select(SecurityCheckPolicy.block_priority).where(
+                SecurityCheckPolicy.organization_id == organization_id,
+                SecurityCheckPolicy.check_type == check_type,
+                group_clause,
+            )
+        )
+    ).scalar_one_or_none()
+    return replace(values, block_priority=stored)
+
+
 # ---------------------------------------------------------------------------
 # Results
 # ---------------------------------------------------------------------------
@@ -836,6 +896,14 @@ async def _write_policy(
             session, actor, organization_id=organization_id, group_id=group_id
         )
         revision = organization.policy_revision
+        if values is not None and not block_priority_enabled():
+            values = await _keep_block_priority(
+                session,
+                organization_id=organization_id,
+                group_id=group_id,
+                check_type=check_type,
+                values=values,
+            )
         judgment, previous = await judge_write(
             session,
             organization_id=organization_id,
@@ -857,8 +925,8 @@ async def _write_policy(
                 "scope": "group" if group_id is not None else "organization",
                 "check_type": check_type,
                 "operation": "delete" if values is None else "upsert",
-                "values": values.as_dict() if values is not None else None,
-                "previous": previous.as_dict() if previous is not None else None,
+                "values": values.payload() if values is not None else None,
+                "previous": previous.payload() if previous is not None else None,
                 # What the judgment depended on besides the rows; an approval
                 # under different settings is refused (see _refuse_if_judged_otherwise).
                 "judged_with": _judged_with(),
@@ -1334,6 +1402,7 @@ __all__ = [
     "ResolvedCheckPolicy",
     "RowValues",
     "WriteResult",
+    "any_priority_threshold",
     "apply_check_policy_request",
     "apply_org_setting_request",
     "group_view",

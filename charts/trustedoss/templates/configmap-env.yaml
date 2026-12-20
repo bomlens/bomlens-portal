@@ -55,6 +55,8 @@ data:
   # Per-gate checks on the build gate (stage 4). Off by default.
   GATE_CHECKS_ENABLED: {{ .Values.env.gateChecks | quote }}
   DEPENDENCY_SCOPE_EXCLUDED_ENABLED: {{ .Values.env.dependencyScopeExcluded | quote }}
+  # Priority threshold on the check policies (stage 4). Off by default.
+  BLOCK_PRIORITY_ENABLED: {{ .Values.env.blockPriority | quote }}
   # Code host connections (stage 4). Off by default: the admin routes are 404.
   VCS_CONNECTIONS_ENABLED: {{ .Values.env.vcsConnections | quote }}
   # Deployment records (stage 3). Off by default: the routes are 404.

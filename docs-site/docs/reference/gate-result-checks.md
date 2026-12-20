@@ -96,7 +96,12 @@ The new fields come after the existing ones:
 - `decides_overall`: `true` when the gate's `enforcement_mode` is `block`.
 - `counts`: open findings by severity after closed and excepted ones;
   `excepted_counts` and `excepted_count`: the findings an exception
-  released; `blocking_count`: `counts` at or above `block_severity`.
+  released; `blocking_count`: `counts` at or above `block_severity`. While
+  `BLOCK_PRIORITY_ENABLED` is on, `blocking_count` also includes
+  `priority_blocking_count`: findings below `block_severity` whose stored
+  priority is at or above the policy's
+  [`block_priority`](check-policies-api.md#block-priority), and `policy`
+  carries `block_priority`. While it is off neither field is in the answer.
 - `policy`: the gate's effective policy, and in `sources` where each value
   came from (`group`, `organization` or `default`).
 - `scan_id` (SCA) or `run_ids` (upload gates): the evidence that was read.

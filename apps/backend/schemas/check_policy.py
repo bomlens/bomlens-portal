@@ -12,17 +12,55 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+)
+from pydantic_core import PydanticCustomError
 
+from core.config import block_priority_enabled
 from schemas.security_check_read import CheckType
 
 BlockSeverity = Literal["critical", "high", "medium", "low", "info"]
 EnforcementMode = Literal["observe", "warn", "block"]
 MissingRunMode = Literal["pending", "failed"]
+BlockPriority = Literal["urgent", "high", "medium", "low"]
 PolicyChangeApproval = Literal["off", "loosening_only", "all"]
 WriteOutcome = Literal["applied", "requested"]
 Classification = Literal["loosening", "other"]
 Origin = Literal["group", "organization", "default"]
+
+#: The field ``BLOCK_PRIORITY_ENABLED`` switches (unit 4-23). While it is off
+#: the answers leave it out, from the rows, the effective values and their
+#: sources alike, so they are what they were before the column existed.
+BLOCK_PRIORITY_FIELD = "block_priority"
+
+_BLOCK_PRIORITY_DESCRIPTION = (
+    "The stored finding priority at or above which a finding also counts "
+    "against the gate, besides `block_severity`; null for no priority "
+    "threshold. Present only while BLOCK_PRIORITY_ENABLED is on."
+)
+
+
+class _SwitchedBlockPriority(BaseModel):
+    """Leaves ``block_priority`` out of the answer while its switch is off."""
+
+    @model_serializer(mode="wrap")
+    def _without_switched_off_fields(  # type: ignore[no-untyped-def]
+        self, handler: SerializerFunctionWrapHandler
+    ):
+        data = handler(self)
+        if isinstance(data, dict) and not block_priority_enabled():
+            data.pop(BLOCK_PRIORITY_FIELD, None)
+            sources = data.get("sources")
+            if isinstance(sources, dict):
+                sources.pop(BLOCK_PRIORITY_FIELD, None)
+        return data
+
 
 _JUSTIFICATION = Field(
     default=None,
@@ -40,7 +78,24 @@ class CheckPolicyWriteIn(BaseModel):
     block_severity: BlockSeverity | None = None
     enforcement_mode: EnforcementMode | None = None
     missing_run_mode: MissingRunMode | None = None
+    block_priority: BlockPriority | None = Field(
+        default=None,
+        description=_BLOCK_PRIORITY_DESCRIPTION
+        + " While it is off the field is refused with 422, even as null, and a "
+        "write keeps the value the row has.",
+    )
     justification: str | None = _JUSTIFICATION
+
+    @field_validator("block_priority", mode="before")
+    @classmethod
+    def _refuse_while_switched_off(cls, value: object) -> object:
+        """With ``BLOCK_PRIORITY_ENABLED`` off the field does not exist: its
+        presence, even as ``null``, gets the error any unknown field gets
+        (``extra="forbid"``), as before 0138. Runs only when the key is in
+        the request; an absent field keeps its default without validation."""
+        if not block_priority_enabled():
+            raise PydanticCustomError("extra_forbidden", "Extra inputs are not permitted")
+        return value
 
 
 class CheckPolicyDeleteIn(BaseModel):
@@ -59,7 +114,7 @@ class PolicyChangeSettingsIn(BaseModel):
     justification: str | None = _JUSTIFICATION
 
 
-class CheckPolicyRowOut(BaseModel):
+class CheckPolicyRowOut(_SwitchedBlockPriority):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
@@ -69,6 +124,9 @@ class CheckPolicyRowOut(BaseModel):
     block_severity: BlockSeverity | None
     enforcement_mode: EnforcementMode | None
     missing_run_mode: MissingRunMode | None
+    block_priority: BlockPriority | None = Field(
+        default=None, description=_BLOCK_PRIORITY_DESCRIPTION
+    )
     created_by_user_id: uuid.UUID | None
     created_at: datetime
     updated_at: datetime
@@ -86,13 +144,16 @@ class CheckFieldSourceOut(BaseModel):
     )
 
 
-class EffectiveCheckPolicyOut(BaseModel):
+class EffectiveCheckPolicyOut(_SwitchedBlockPriority):
     model_config = ConfigDict(from_attributes=True)
 
     check_type: CheckType
     block_severity: BlockSeverity
     enforcement_mode: EnforcementMode
     missing_run_mode: MissingRunMode
+    block_priority: BlockPriority | None = Field(
+        default=None, description=_BLOCK_PRIORITY_DESCRIPTION
+    )
     commit_status_enforcement_mode: EnforcementMode
     commit_status_observe_reason: str | None
     sources: dict[str, CheckFieldSourceOut]
@@ -176,6 +237,7 @@ class PolicyWriteOut(BaseModel):
 
 
 __all__ = [
+    "BLOCK_PRIORITY_FIELD",
     "CheckFieldSourceOut",
     "CheckPolicyDeleteIn",
     "CheckPolicyRowOut",

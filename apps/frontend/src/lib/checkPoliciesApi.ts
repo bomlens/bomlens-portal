@@ -19,6 +19,9 @@ export interface CheckPolicyValues {
   enforcement_mode: string | null;
   block_severity: string | null;
   missing_run_mode: string | null;
+  /** The priority threshold; answered and accepted only while
+   * BLOCK_PRIORITY_ENABLED is on. */
+  block_priority?: string | null;
 }
 
 export interface CheckPolicyRow extends CheckPolicyValues {

@@ -946,6 +946,7 @@
       "block": "차단"
     },
     "blocks_at": "{{severity}} 이상",
+    "blocks_at_priority": "우선순위 {{priority}} 이상",
     "link": {
       "vulnerabilities": "취약점 열기",
       "findings": "탐지 결과 열기",
@@ -975,6 +976,7 @@
       "passed_released": "결정하는 게이트를 모두 통과했습니다. 예외로 해제한 결과 {{count}}건이 있습니다.",
       "gate": "{{gate}}({{why}})",
       "findings": "{{severity}} 이상 탐지 결과 {{count}}건",
+      "priority_findings": "우선순위 {{priority}} 이상 탐지 결과 {{count}}건",
       "released": "예외로 해제 {{count}}건"
     },
     "reevaluation_note": {
