@@ -133,6 +133,10 @@ x-backend-env: &backend-env
   INTAKE_REQUESTS_ENABLED: ${INTAKE_REQUESTS_ENABLED:-false}
   # Services API and screens; ci.yml turns it on for the e2e stack.
   SERVICES_ENABLED: ${SERVICES_ENABLED:-false}
+  # Per-gate policy API and change requests (stage 4); ci.yml turns both on
+  # for the e2e stack.
+  CHECK_POLICIES_WRITE_ENABLED: ${CHECK_POLICIES_WRITE_ENABLED:-false}
+  CHANGE_REQUESTS_ENABLED: ${CHANGE_REQUESTS_ENABLED:-false}
   # Code host connections (stage 4, unit 4-07), off unless .env says so.
   VCS_CONNECTIONS_ENABLED: ${VCS_CONNECTIONS_ENABLED:-false}
   # BomLens 1.15.13+ shape in uploaded SBOMs and imported VEX, off unless .env says so.

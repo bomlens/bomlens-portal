@@ -375,6 +375,29 @@ describe("status view", () => {
     );
   });
 
+  it("keeps the declaration dialog open when it became a change request", async () => {
+    vi.spyOn(api, "put").mockResolvedValue({ status: 202, data: {} });
+    tab("group_admin");
+    await userEvent.click(await screen.findByTestId("devsecops-expand-dast"));
+    await userEvent.click(screen.getByTestId("devsecops-declare-dast"));
+    await userEvent.type(
+      screen.getByTestId("devsecops-reason-input"),
+      "nothing deployed",
+    );
+    const reads = vi.mocked(api.get).mock.calls.length;
+    await userEvent.click(screen.getByTestId("devsecops-reason-confirm"));
+    expect(
+      await screen.findByTestId("devsecops-write-requested"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("devsecops-reason-input")).toHaveValue(
+      "nothing deployed",
+    );
+    expect(screen.getByTestId("devsecops-reason-confirm")).toBeDisabled();
+    await waitFor(() =>
+      expect(vi.mocked(api.get).mock.calls.length).toBeGreaterThan(reads),
+    );
+  });
+
   it.each([
     ["developer", "dast"],
     ["group_admin", "sca"],
@@ -501,6 +524,44 @@ describe("CI view", () => {
       await within(dialog).findByText(/Choose a service account key/),
     ).toBeInTheDocument();
   });
+
+  it.each(["revoke", "replace"] as const)(
+    "keeps the %s dialog open when it became a change request",
+    async (action) => {
+      vi.spyOn(api, "post").mockResolvedValue({ status: 202, data: {} });
+      tab("group_admin", CI);
+      await userEvent.click(
+        await screen.findByTestId(`devsecops-${action}-key`),
+      );
+      if (action === "revoke") {
+        await userEvent.type(
+          screen.getByTestId("devsecops-reason-input"),
+          "rotated",
+        );
+      } else {
+        await userEvent.click(
+          screen.getByTestId("devsecops-designate-option-tos_bbbb"),
+        );
+        for (const name of ["default_branch", "full_scope", "unfiltered"]) {
+          await userEvent.click(screen.getByTestId(`devsecops-declare-${name}`));
+        }
+      }
+      const confirm = screen.getByTestId(
+        action === "revoke"
+          ? "devsecops-reason-confirm"
+          : "devsecops-designate-confirm",
+      );
+      const reads = vi.mocked(api.get).mock.calls.length;
+      await userEvent.click(confirm);
+      expect(
+        await screen.findByTestId("devsecops-write-requested"),
+      ).toBeInTheDocument();
+      expect(confirm).toBeDisabled();
+      await waitFor(() =>
+        expect(vi.mocked(api.get).mock.calls.length).toBeGreaterThan(reads),
+      );
+    },
+  );
 
   it("revokes a designation with a reason", async () => {
     const post = vi.spyOn(api, "post").mockResolvedValue({ data: {} });

@@ -699,6 +699,15 @@ EXCLUDED: Mapping[str, str] = {
         "Read by the services form for policy_change_approval; the demo runs "
         "with approval off, and an unanswered read means off."
     ),
+    "/v1/check-policies/groups/{group_id}": (
+        "Read only while features.check_policies is on; the demo runs with it off."
+    ),
+    "/v1/change-requests": (
+        "Read only while features.change_requests is on; the demo runs with it off."
+    ),
+    "/v1/change-requests/{change_request_id}": (
+        "Read only while features.change_requests is on; the demo runs with it off."
+    ),
     "/v1/services": "Imitated by the static adapter (demoStatic/services.ts).",
     "/v1/admin/vcs-connections": "The demo answers the features flag off, so no screen asks.",
     "/v1/admin/github-app-credentials/commit-statuses": "Same: the connections screen is off.",
