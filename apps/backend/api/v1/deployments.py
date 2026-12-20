@@ -40,7 +40,7 @@ from core.db import get_db
 from core.errors import problem_response
 from core.pagination import Page, PageParams
 from core.security import CurrentUser, require_role
-from core.security_check_auth import require_security_check_reader
+from core.security_check_auth import reauthenticate_uploader, require_security_check_reader
 from schemas.deployment_record import (
     DeploymentEnvironment,
     DeploymentRecordOut,
@@ -200,6 +200,12 @@ async def report_deployment_endpoint(
         project = await records.authorize_project(session, caller, project_id)
         await records.enforce_rate_limit(caller)
         report = await _read_report(request)
+        # A caller controls how long its body takes: a key revoked, narrowed
+        # or orphaned meanwhile, or a role lost, must not still get its report
+        # stored. Judged again as the SARIF upload does (401 or 403, then the
+        # project's 404 and 403 once more).
+        caller = await reauthenticate_uploader(request, session, caller)
+        project = await records.authorize_project(session, caller, project_id)
         view = await records.report_deployment(session, caller, project, report)
     except records.DeploymentRecordError as exc:
         return _problem(request, exc)
