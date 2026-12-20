@@ -80,6 +80,28 @@ In GitHub Actions:
 Make the commit status a required check in the host's merge settings. A status
 that nobody requires blocks nothing.
 
+## What the job log shows {#job-log}
+
+Once the portal has stored a verdict, the job prints a summary with the
+overall result, each gate's state and commit status mode, and the link to the
+verdict page:
+
+```text
+=== BomLens Portal gate verdict ===
+Overall: fail (commit status: failure, posted: true)
+  sca: violation [block] blocking=2
+  sast: no_run [observe] blocking=0
+Details: https://portal.example.com/projects/<project>/gate-verdicts/<verdict>
+===================================
+```
+
+The words carry the result, so nothing depends on colour. The link appears
+only when the portal has an https `PORTAL_PUBLIC_URL`. In GitHub Actions the
+same lines are added to the step summary.
+
+Text on the code host (the status description, the job log and the merge
+request comment) is in English only; it is not localised.
+
 ## Which commit {#which-commit}
 
 The status is posted on the commit the pipeline built, because that is where

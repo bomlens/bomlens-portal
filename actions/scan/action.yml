@@ -180,6 +180,11 @@ outputs:
       Status mode: the per-gate results of the verdict as a JSON array (the
       `checks` of POST gate-verdicts). Empty in exit-code mode.
     value: ${{ steps.verdict.outputs.checks }}
+  verdict-url:
+    description: >-
+      Status mode: the verdict's page in the portal. Empty in exit-code mode
+      and when the portal has no https `PORTAL_PUBLIC_URL`.
+    value: ${{ steps.verdict.outputs.verdict_url }}
 
 # -----------------------------------------------------------------------------
 # Steps
@@ -819,6 +824,19 @@ runs:
               overall=$(echo "$json_body" | jq -r '.overall // ""')
               description=$(echo "$json_body" | jq -r '.description // ""' | tr -d '\r\n')
               checks=$(echo "$json_body" | jq -c '.checks // []')
+              # One line per gate, portal words only, for the job log.
+              gate_lines=$(echo "$json_body" | jq -r '
+                def word: tostring | gsub("[^a-z_]"; "");
+                (.checks // []) | if type == "array" then .[] else empty end
+                | "  " + (.check_type | word) + ": " + (.state | word)
+                  + " [" + (.policy.commit_status_enforcement_mode? // "" | word) + "]"
+                  + " blocking=" + (.blocking_count | numbers // 0 | floor | tostring)' 2>/dev/null) || gate_lines=""
+              verdict_url=$(echo "$json_body" | jq -r '.verdict_url // "" | strings' 2>/dev/null) || verdict_url=""
+              # Only an https link made of plain URL characters is printed.
+              case "${verdict_url}" in
+                https://*) [ -z "$(printf '%s' "${verdict_url}" | tr -d 'A-Za-z0-9._~:/%-')" ] || verdict_url="" ;;
+                *) verdict_url="" ;;
+              esac
               case "${state}" in
                 success|failure|error)
                   done_waiting=true
@@ -899,6 +917,7 @@ runs:
           echo "waiting_for=${waiting_for}"
           echo "description=${description}"
           echo "checks=${checks}"
+          echo "verdict_url=${verdict_url:-}"
         } >> "$GITHUB_OUTPUT"
         {
           echo "## BomLens Portal commit status"
@@ -915,8 +934,28 @@ runs:
           if [ -n "${description}" ]; then
             echo "| Description | ${description} |"
           fi
+          if [ -n "${verdict_url:-}" ]; then
+            echo "| Details | ${verdict_url} |"
+          fi
+          if [ -n "${gate_lines:-}" ]; then
+            echo ""
+            echo '```'
+            printf '%s\n' "${gate_lines}"
+            echo '```'
+          fi
         } >> "$GITHUB_STEP_SUMMARY"
         echo "TrustedOSS verdict overall=${overall:-unknown} status=${state:-none} posted=${posted}"
+        if [ -n "${state}" ]; then
+          echo "=== BomLens Portal gate verdict ==="
+          echo "Overall: ${overall:-unknown} (commit status: ${state}, posted: ${posted})"
+          if [ -n "${gate_lines:-}" ]; then
+            printf '%s\n' "${gate_lines}"
+          fi
+          if [ -n "${verdict_url:-}" ]; then
+            echo "Details: ${verdict_url}"
+          fi
+          echo "==================================="
+        fi
 
     # -------------------------------------------------------------------------
     # 4) Post PR comment — only on pull_request events, only when caller

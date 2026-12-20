@@ -109,6 +109,20 @@ no scan at all. When uploads to the project were refused in the current or
 the previous hour, the description names their HTTP status codes, so a
 missing run can be told apart from a refused upload.
 
+The description is English only (text on a code host is not localised),
+readable without colour, and at most 140 characters for GitHub or 255 for
+GitLab. When the gates do not fit, the detail of each gate is left out first,
+then the names past the first two; the result word at the start stays. With
+no connection the 140 character form is stored.
+
+The status links to the verdict's page,
+`<PORTAL_PUBLIC_URL>/projects/{project_id}/gate-verdicts/{verdict_id}`, when
+`PORTAL_PUBLIC_URL` is an https address without user information, query or
+fragment and the link is at most 255 characters. Otherwise the status is
+posted without a link. While gate verdicts are on, the merge request or pull
+request comment of a scan also starts with the commit status of the scanned
+commit and the same link.
+
 ## Status name {#status-name}
 
 The status is posted as `bomlens-portal/<project slug>`. The slug is made
@@ -151,6 +165,7 @@ A stored verdict answers `201 Created`:
   "overall": "fail",
   "target_state": "failure",
   "description": "Blocked: sca 2 at or above critical",
+  "verdict_url": "https://portal.example.com/projects/5d1a…/gate-verdicts/0b6e…",
   "sha_source": "ref_head",
   "evidence_scan_id": "6f1c…",
   "evidence_run_ids": [],

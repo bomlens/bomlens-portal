@@ -464,6 +464,19 @@
               reason=$(echo "$json_body" | jq -r '.reason // ""' | tr -cd 'a-z_')
               overall=$(echo "$json_body" | jq -r '.overall // ""')
               description=$(echo "$json_body" | jq -r '.description // ""' | tr -d '\r\n')
+              # One line per gate, portal words only, for the job log.
+              gate_lines=$(echo "$json_body" | jq -r '
+                def word: tostring | gsub("[^a-z_]"; "");
+                (.checks // []) | if type == "array" then .[] else empty end
+                | "  " + (.check_type | word) + ": " + (.state | word)
+                  + " [" + (.policy.commit_status_enforcement_mode? // "" | word) + "]"
+                  + " blocking=" + (.blocking_count | numbers // 0 | floor | tostring)' 2>/dev/null) || gate_lines=""
+              verdict_url=$(echo "$json_body" | jq -r '.verdict_url // "" | strings' 2>/dev/null) || verdict_url=""
+              # Only an https link made of plain URL characters is printed.
+              case "$verdict_url" in
+                https://*) [ -z "$(printf '%s' "$verdict_url" | tr -d 'A-Za-z0-9._~:/%-')" ] || verdict_url="" ;;
+                *) verdict_url="" ;;
+              esac
               case "$state" in
                 success | failure | error)
                   TRUSTEDOSS_VERDICT_DONE=true
@@ -539,6 +552,9 @@
         TRUSTEDOSS_VERDICT_REASON="$reason"
         TRUSTEDOSS_VERDICT_STATE="$state"
         TRUSTEDOSS_VERDICT_DESCRIPTION="$description"
+        TRUSTEDOSS_VERDICT_OVERALL="$overall"
+        TRUSTEDOSS_VERDICT_GATES="${gate_lines:-}"
+        TRUSTEDOSS_VERDICT_URL="${verdict_url:-}"
         TRUSTEDOSS_VERDICT_WAITING_FOR="$waiting_for"
         echo "TrustedOSS verdict overall=${overall:-unknown} status=${state:-none} posted=$posted"
         {
@@ -620,6 +636,18 @@
     - |
       set -euo pipefail
       if [ "$TRUSTEDOSS_GATE_MODE" = "status" ]; then
+        # The job log summary of the verdict, when the portal stored one.
+        if [ -n "${TRUSTEDOSS_VERDICT_STATE:-}" ]; then
+          echo "=== BomLens Portal gate verdict ==="
+          echo "Overall: ${TRUSTEDOSS_VERDICT_OVERALL:-unknown} (commit status: $TRUSTEDOSS_VERDICT_STATE, posted: $TRUSTEDOSS_VERDICT_POSTED)"
+          if [ -n "${TRUSTEDOSS_VERDICT_GATES:-}" ]; then
+            printf '%s\n' "$TRUSTEDOSS_VERDICT_GATES"
+          fi
+          if [ -n "${TRUSTEDOSS_VERDICT_URL:-}" ]; then
+            echo "Details: $TRUSTEDOSS_VERDICT_URL"
+          fi
+          echo "==================================="
+        fi
         if [ "$TRUSTEDOSS_VERDICT_DONE" != "true" ]; then
           echo "FATAL: still waiting for $TRUSTEDOSS_VERDICT_WAITING_FOR after ${TRUSTEDOSS_VERDICT_TIMEOUT:-600}s (TRUSTEDOSS_VERDICT_TIMEOUT)."
           echo "The commit status is ${TRUSTEDOSS_VERDICT_STATE:-not posted}. Raise TRUSTEDOSS_VERDICT_TIMEOUT, or re-run the job once the gates have finished."

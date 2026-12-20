@@ -65,6 +65,7 @@ from schemas.gate_verdict import (
 from services import gate_verdict_posting as posting
 from services import gate_verdict_service
 from services.gate_checks import normalize_commit_sha
+from services.portal_urls import gate_verdict_url
 from services.security_check_access import Uploader, authorize_upload
 from services.security_check_errors import UploadProjectNotFound, UploadRoleInsufficient
 from services.security_check_project_access import VIEW_MIN_ROLE, authorize_project
@@ -246,7 +247,8 @@ def _answer(submitted: posting.SubmittedVerdict) -> GateVerdictOut:
         status_name=verdict.status_name,
         overall=verdict.overall,  # type: ignore[arg-type]
         target_state=verdict.target_state,  # type: ignore[arg-type]
-        description=submitted.plan.description[:255],
+        description=submitted.plan.description,
+        verdict_url=gate_verdict_url(verdict.project_id, verdict.id),
         sha_source=verdict.sha_source,
         evidence_scan_id=verdict.evidence_scan_id,
         evidence_run_ids=list(verdict.evidence_run_ids or []),

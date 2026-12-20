@@ -54,7 +54,10 @@ head only when the result differs. ``GATE_VERDICTS_ENABLED`` is treated as
 off, with a configuration error in the log, while the beat schedule lacks
 that task (``core.config.gate_verdicts_enabled``).
 
-What the status says (:func:`plan_status`). Each gate counts with its
+What the status says (:func:`plan_status`). The text is English only (text
+on a code host is not localised) and fits the host's limit (GitHub 140,
+GitLab 255 characters). The status links to the verdict's page when
+``PORTAL_PUBLIC_URL`` is an https address (:mod:`services.portal_urls`). Each gate counts with its
 ``commit_status_enforcement_mode`` (unit 4-04: container, DAST and the upload
 gates are capped at ``observe`` until a protected verdict key exists):
 
@@ -115,6 +118,7 @@ from integrations.vcs import (
     VcsUnauthorized,
     adapter_for,
 )
+from integrations.vcs.base import DESCRIPTION_MAX, clip_description, description_limit
 from models import Project, Scan, SecurityCheckUploadRejection
 from models.gate_verdict import (
     DELIVERY_DESCRIPTION_MAX_LENGTH,
@@ -146,6 +150,7 @@ from services.gate_verdict_service import (
     status_name_for,
     try_hold_slot,
 )
+from services.portal_urls import gate_verdict_url
 from services.vcs_connection_service import PublisherTarget, PublisherUnavailable
 
 log = structlog.get_logger("services.gate_verdict_posting")
@@ -300,11 +305,28 @@ def _listed(checks: Sequence[CheckResult]) -> str:
     return "; ".join(f"{c.check_type} {_gate_detail(c)}" for c in checks)
 
 
-def plan_status(checks: Sequence[CheckResult], rejection_codes: Sequence[int] = ()) -> StatusPlan:
+#: Gates named per group in the shortest form of a description.
+_SHORT_NAMES = 2
+
+
+def _names(checks: Sequence[CheckResult], limit: int | None = None) -> str:
+    names = [c.check_type for c in checks]
+    if limit is None or len(names) <= limit:
+        return ", ".join(names)
+    return ", ".join(names[:limit]) + f" +{len(names) - limit} more"
+
+
+def plan_status(
+    checks: Sequence[CheckResult],
+    rejection_codes: Sequence[int] = (),
+    limit: int = DESCRIPTION_MAX,
+) -> StatusPlan:
     """The status and its description for ``checks`` (see the module text).
 
-    The description is plain ASCII; the adapter clips it to the host's
-    limit (255 characters)."""
+    The description is plain ASCII, English only, and at most ``limit``
+    characters: the result word comes first and is never dropped; the detail
+    of each gate is, then the names past the first two, before the text is
+    cut."""
     blocking: list[CheckResult] = []
     waiting: list[CheckResult] = []
     warned: list[CheckResult] = []
@@ -318,21 +340,39 @@ def plan_status(checks: Sequence[CheckResult], rejection_codes: Sequence[int] = 
         elif check.verdict == "fail":
             (warned if mode == "warn" else observed).append(check)
     if blocking:
-        target, head = "failure", f"Blocked: {_listed(blocking)}"
+        target, word, decisive = "failure", "Blocked", blocking
     elif waiting:
-        target, head = "pending", f"Waiting: {_listed(waiting)}"
+        target, word, decisive = "pending", "Waiting", waiting
     else:
-        target, head = "success", "Passed"
-    parts = [head]
-    if warned:
-        parts.append(f"Warning: {_listed(warned)}")
-    if observed:
-        would_block = sum(c.blocking_count for c in observed)
-        parts.append(f"Observed, would block: {would_block} finding(s); {_listed(observed)}")
+        target, word, decisive = "success", "Passed", []
     codes = sorted({int(code) for code in rejection_codes})
-    if codes and any(c.state in _PENDING_STATES for c in checks):
-        parts.append("Upload refused: HTTP " + ", ".join(str(code) for code in codes))
-    return StatusPlan(target_state=target, description=". ".join(parts))
+    refused = (
+        "Upload refused: HTTP " + ", ".join(str(code) for code in codes)
+        if codes and any(c.state in _PENDING_STATES for c in checks)
+        else None
+    )
+    would_block = sum(c.blocking_count for c in observed)
+
+    def compose(level: int) -> str:
+        """Level 0 explains each gate, 1 names them, 2 names the first two."""
+        short = _SHORT_NAMES if level == 2 else None
+        show = _listed if level == 0 else lambda group: _names(group, short)
+        parts = [f"{word}: {show(decisive)}" if decisive else word]
+        if warned:
+            parts.append(f"Warning: {show(warned)}")
+        if observed:
+            count = f"Observed, would block: {would_block} finding(s)"
+            parts.append(f"{count}; {_listed(observed)}" if level == 0 else count)
+        if refused:
+            parts.append(refused)
+        return ". ".join(parts)
+
+    description = compose(0)
+    for level in (1, 2):
+        if len(description) <= limit:
+            break
+        description = compose(level)
+    return StatusPlan(target_state=target, description=clip_description(description, limit) or "")
 
 
 def enforced_overall(checks: Sequence[CheckResult]) -> Overall:
@@ -462,6 +502,7 @@ async def deliver(
     host_state: str,
     description: str,
     pipeline_id: int | None,
+    target_url: str | None = None,
     session: AsyncSession | None = None,
     adapter_factory: AdapterFactory | None = None,
     http_client: httpx.AsyncClient | None = None,
@@ -501,6 +542,7 @@ async def deliver(
                     state=host_state,
                     name=status_name,
                     description=description,
+                    target_url=target_url,
                     pipeline_id=pipeline_id,
                 )
     except TimeoutError:
@@ -693,6 +735,7 @@ async def _post_and_record(
         host_state=HOST_STATES[verdict.target_state],
         description=verdict.delivery_description or "",
         pipeline_id=verdict.delivery_pipeline_id,
+        target_url=gate_verdict_url(verdict.project_id, verdict.id),
         session=session,
         adapter_factory=adapter_factory,
         http_client=http_client,
@@ -805,7 +848,8 @@ async def submit_verdict(
             )
             rejection_codes = await recent_rejection_codes(session, project_id)
         checks = evaluation.checks
-        plan = plan_status(checks, rejection_codes)
+        limit = description_limit(target.host_kind if target else None)
+        plan = plan_status(checks, rejection_codes, limit)
 
         async with _busy_on_lock_timeout():
             try:

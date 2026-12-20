@@ -270,6 +270,7 @@ async def test_a_post_sends_the_plan_with_a_short_timeout() -> None:
             "state": "failed",
             "name": "bomlens-portal/app",
             "description": "Blocked",
+            "target_url": None,
             "pipeline_id": 5,
         }
     ]

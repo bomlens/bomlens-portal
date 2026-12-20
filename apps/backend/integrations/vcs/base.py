@@ -67,9 +67,14 @@ COMMIT_STATES: tuple[str, ...] = ("pending", "running", "success", "failed", "ca
 #: sets the limit. ASCII only, so a name never renders oddly in a host's UI.
 STATUS_NAME_RE = re.compile(r"\A[A-Za-z0-9._/+-]{1,255}\Z")
 
-#: GitLab rejects a description over 255 characters (4-00 f). GitHub's limit
-#: is larger; one limit for both keeps the adapters interchangeable.
+#: Longest status description, in characters, each host accepts: GitLab
+#: rejects over 255 (4-00 f), GitHub over 140.
 DESCRIPTION_MAX = 255
+GITHUB_DESCRIPTION_MAX = 140
+DESCRIPTION_LIMITS: dict[str, int] = {
+    "gitlab": DESCRIPTION_MAX,
+    "github": GITHUB_DESCRIPTION_MAX,
+}
 
 #: A full commit id, SHA-1 or SHA-256, lower-case.
 SHA_RE = re.compile(r"\A([0-9a-f]{40}|[0-9a-f]{64})\Z")
@@ -258,10 +263,16 @@ def validate_target_url(target_url: str | None) -> str | None:
     return target_url
 
 
-def clip_description(description: str | None) -> str | None:
-    if description is None:
-        return None
-    return description[:DESCRIPTION_MAX]
+def description_limit(host_kind: str | None) -> int:
+    """The description limit of a host; the smallest one when unknown."""
+    return DESCRIPTION_LIMITS.get(host_kind or "", GITHUB_DESCRIPTION_MAX)
+
+
+def clip_description(description: str | None, limit: int = DESCRIPTION_MAX) -> str | None:
+    """``description`` cut to ``limit`` characters, ending in ``...``."""
+    if description is None or len(description) <= limit:
+        return description
+    return description[: limit - 3] + "..."
 
 
 def validate_state(state: str) -> str:
@@ -501,7 +512,9 @@ def author_from(payload: Any, *, id_key: str = "id", name_key: str) -> StatusAut
 
 __all__ = [
     "COMMIT_STATES",
+    "DESCRIPTION_LIMITS",
     "DESCRIPTION_MAX",
+    "GITHUB_DESCRIPTION_MAX",
     "HTTP_TIMEOUT_SECONDS",
     "STATUS_NAME_RE",
     "CommitState",
@@ -523,6 +536,7 @@ __all__ = [
     "VcsUnauthorized",
     "author_from",
     "clip_description",
+    "description_limit",
     "validate_sha",
     "validate_state",
     "validate_status_name",

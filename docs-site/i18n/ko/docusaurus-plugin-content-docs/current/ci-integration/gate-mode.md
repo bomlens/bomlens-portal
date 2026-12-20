@@ -76,6 +76,27 @@ GitHub Actions에서는 다음과 같이 씁니다.
 호스트의 병합 설정에서 이 커밋 상태를 필수 검사로 지정하세요. 필수로 지정하지
 않은 상태는 아무것도 막지 않습니다.
 
+## 잡 로그에 나오는 내용 {#job-log}
+
+포털이 판정을 저장하면 잡은 전체 결과, 게이트별 상태와 커밋 상태 모드, 판정
+화면 링크를 담은 요약을 출력합니다.
+
+```text
+=== BomLens Portal gate verdict ===
+Overall: fail (commit status: failure, posted: true)
+  sca: violation [block] blocking=2
+  sast: no_run [observe] blocking=0
+Details: https://portal.example.com/projects/<project>/gate-verdicts/<verdict>
+===================================
+```
+
+결과는 글자로 표시되므로 색 없이도 읽을 수 있습니다. 링크는 포털의
+`PORTAL_PUBLIC_URL`이 https 주소일 때만 나옵니다. GitHub Actions에서는 같은
+내용이 단계 요약에도 들어갑니다.
+
+코드 호스트에 표시되는 글(커밋 상태 설명, 잡 로그, 머지 요청 코멘트)은 영어로만
+작성하며 번역하지 않습니다.
+
 ## 어느 커밋에 게시하나 {#which-commit}
 
 코드 호스트는 파이프라인이 빌드한 커밋에서 상태를 찾으므로, 상태도 그 커밋에

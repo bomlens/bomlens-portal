@@ -138,6 +138,7 @@ jobs:
 | `commit-status` | status 모드에서 BomLens Portal이 게시한 커밋 상태(`success`, `failure`, `error`)이고, 기다리는 시간이 끝났으면 `pending`입니다. exit-code 모드에서는 비어 있습니다. |
 | `status-posted` | status 모드에서 코드 호스트가 커밋 상태를 받아들였으면 `true`입니다. exit-code 모드에서는 비어 있습니다. |
 | `checks` | status 모드에서 판정의 게이트별 결과를 담은 JSON 배열입니다. exit-code 모드에서는 비어 있습니다. |
+| `verdict-url` | status 모드에서 포털의 판정 화면 주소이며 커밋 상태의 링크와 같습니다. exit-code 모드이거나 포털의 `PORTAL_PUBLIC_URL`이 https 주소가 아니면 비어 있습니다. |
 
 후속 스텝에서 사용:
 

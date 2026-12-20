@@ -54,7 +54,7 @@ from integrations.vcs import (
 )
 from models import GateVerdict, Membership, Project, Scan, SecurityCheckPolicy
 from services import gate_verdict_posting as posting
-from services import gate_verdict_service, vcs_connection_service
+from services import gate_verdict_service, sca_comment, vcs_connection_service
 from services.gate_verdict_posting import submit_verdict
 from services.gate_verdict_service import HEAD_LOCK_CLASS
 from services.vcs_connection_service import (
@@ -346,6 +346,7 @@ async def test_a_blocking_sca_violation_posts_failed_and_records_the_delivery(
         "state": "failed",
         "name": body["status_name"],
         "description": body["description"],
+        "target_url": None,
         "pipeline_id": 7,
     }
     [row] = await heads(db_factory, world.project.id)
@@ -361,6 +362,38 @@ async def test_a_blocking_sca_violation_posts_failed_and_records_the_delivery(
     assert row.delivery_pipeline_id == 7
     assert row.delivery_description == body["description"]
     assert row.delivery_attempted_at is not None
+
+
+async def test_the_status_links_to_the_verdict_page_and_the_comment_says_it(
+    world: World, client: AsyncClient, host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PORTAL_PUBLIC_URL", "https://portal.example.com/")
+    scan_id = critical_scan(world)
+    body = (await post(client, world)).json()
+    link = f"https://portal.example.com/projects/{world.project.id}/gate-verdicts/{body['id']}"
+    assert body["verdict_url"] == link
+    assert host.posts[0]["target_url"] == link
+
+    # The response previews only the first lines, so keep the summary too.
+    summaries: list[Any] = []
+    real = sca_comment.post_pr_comment
+
+    async def spy(**values: Any) -> Any:
+        summaries.append(values["summary"])
+        return await real(**values)
+
+    monkeypatch.setattr("api.v1.policy_gate.post_pr_comment", spy)
+    comment = {"repo_full_name": "acme/app", "pr_number": 1, "dry_run": True}
+    path = f"/v1/scans/{scan_id}/post-pr-comment"
+    said = await client.post(path, headers=member(world), json=comment)
+    assert said.status_code == 200, said.text
+    assert "**Commit status**: **FAILED**. Blocked: sca " in said.json()["body_preview"]
+    assert summaries[-1].commit_status.verdict_url == link
+
+    monkeypatch.setenv("GATE_VERDICTS_ENABLED", "false")
+    silent = await client.post(path, headers=member(world), json=comment)
+    assert "Commit status" not in silent.json()["body_preview"]
+    assert summaries[-1].commit_status is None
 
 
 async def test_a_missing_scan_fails_where_the_legacy_gate_passes(

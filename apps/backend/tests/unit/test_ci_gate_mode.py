@@ -1033,3 +1033,93 @@ def test_the_nightly_yaml_install_updates_the_package_list_first() -> None:
     workflow = (root / ".github/workflows/docs-uat.yml").read_text()
     line = next(x for x in workflow.splitlines() if "python3-yaml" in x)
     assert line.index("apt-get update") < line.index("apt-get install")
+
+
+# ---------------------------------------------------------------------------
+# Job log summary (unit 4-19)
+# ---------------------------------------------------------------------------
+
+LINK = "https://portal.example.com/projects/p1/gate-verdicts/v1"
+
+
+def _check(check_type: str, state: str, mode: str, blocking: int) -> dict[str, Any]:
+    return {
+        "check_type": check_type,
+        "state": state,
+        "blocking_count": blocking,
+        "policy": {"commit_status_enforcement_mode": mode},
+    }
+
+
+def _summary_verdict(**changes: Any) -> tuple[int, str]:
+    values: dict[str, Any] = {
+        "overall": "fail",
+        "target_state": "failure",
+        "checks": [
+            _check("sca", "violation", "block", 2),
+            _check("sast", "no_run", "observe", 0),
+        ],
+        "verdict_url": LINK,
+        **changes,
+    }
+    return verdict(**values)
+
+
+SUMMARY = f"""=== BomLens Portal gate verdict ===
+Overall: fail (commit status: failure, posted: true)
+  sca: violation [block] blocking=2
+  sast: no_run [observe] blocking=0
+Details: {LINK}
+===================================
+"""
+
+
+def test_gitlab_status_mode_prints_the_verdict_summary(tmp_path: Path, portal: Portal) -> None:
+    portal.answers = {"verdict": [_summary_verdict()]}
+
+    run = run_gitlab(tmp_path, portal, **STATUS)
+
+    assert run.code == 0, run.stdout + run.stderr
+    assert SUMMARY in run.stdout
+
+
+def test_action_status_mode_prints_the_verdict_summary(tmp_path: Path, portal: Portal) -> None:
+    portal.answers = {"verdict": [_summary_verdict()]}
+
+    run, _ = run_action(tmp_path, portal, inputs=ACTION_STATUS)
+
+    assert run.code == 0, run.stdout + run.stderr
+    assert SUMMARY in run.stdout
+    assert action_outputs(run)["verdict-url"] == LINK
+    assert f"| Details | {LINK} |" in run.files["summary"]
+    assert "  sca: violation [block] blocking=2" in run.files["summary"]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://portal.example.com/x",
+        "https://portal.example.com/x y",
+        "https://portal.example.com/x\n::set-output name=a::b",
+        "https://portal.example.com/$(touch pwned)",
+        12,
+    ],
+)
+def test_the_summary_prints_only_a_plain_https_link(
+    url: object, tmp_path: Path, portal: Portal
+) -> None:
+    portal.answers = {
+        "verdict": [
+            _summary_verdict(
+                verdict_url=url,
+                checks=[_check("sca\n::error::x", "violation", "block", 1)],
+            )
+        ]
+    }
+
+    run = run_gitlab(tmp_path, portal, **STATUS)
+
+    assert run.code == 0, run.stdout + run.stderr
+    assert "Details:" not in run.stdout
+    assert not any(line.startswith("::") for line in run.stdout.splitlines())
+    assert "  scaerrorx: violation [block] blocking=1" in run.stdout

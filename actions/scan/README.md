@@ -76,6 +76,7 @@ That's it. The action:
 | `commit-status` | Status mode: the commit status BomLens Portal posted, or `pending` when the wait ran out. |
 | `status-posted` | Status mode: `true` when the code host accepted the commit status. |
 | `checks` | Status mode: the per-gate results of the verdict as a JSON array. |
+| `verdict-url` | Status mode: the verdict's page in the portal (needs an https `PORTAL_PUBLIC_URL` on the portal). |
 
 ---
 

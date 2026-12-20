@@ -139,6 +139,38 @@ class RecommendedUpgrade:
 
 
 @dataclass(frozen=True)
+class CommitStatusNote:
+    """The gate verdict of the scanned commit (stage 4, unit 4-19). Its text
+    is built by the portal from gate names, counts and status codes."""
+
+    #: ``gate_verdicts.target_state``: success, failure, pending or error.
+    target_state: str
+    description: str
+    #: ``gate_verdicts.delivery_state``.
+    delivery_state: str
+    verdict_url: str | None = None
+
+
+#: Words, not colour or glyphs, so the line reads the same everywhere.
+_COMMIT_STATUS_WORDS: dict[str, str] = {
+    "success": "PASSED",
+    "failure": "FAILED",
+    "pending": "PENDING",
+    "error": "ERROR",
+}
+
+
+def _commit_status_lines(note: CommitStatusNote) -> list[str]:
+    word = _COMMIT_STATUS_WORDS.get(note.target_state, "UNKNOWN")
+    unposted = "" if note.delivery_state == "posted" else " (not confirmed on the code host)"
+    lines = [f"**Commit status**: **{word}**{unposted}. {note.description}".rstrip()]
+    if note.verdict_url:
+        lines.append(f"[Gate verdict details]({note.verdict_url})")
+    lines.append("")
+    return lines
+
+
+@dataclass(frozen=True)
 class CommentSummary:
     """Numbers the Markdown body needs beyond the gate result.
 
@@ -154,6 +186,8 @@ class CommentSummary:
     # scan, already sorted (most urgent first) and capped by the router. Empty
     # when no actionable upgrade was found; the comment then omits the section.
     recommended_upgrades: tuple[RecommendedUpgrade, ...] = ()
+    #: Set only while gate verdicts are on and the commit has one.
+    commit_status: CommitStatusNote | None = None
 
 
 def _format_severity_line(label: str, glyph: str, count: int) -> str:
@@ -252,6 +286,8 @@ def build_pr_comment_markdown(
     lines.append(COMMENT_MARKER)
     lines.append(f"## {PRODUCT_NAME} SCA Report")
     lines.append("")
+    if summary.commit_status is not None:
+        lines.extend(_commit_status_lines(summary.commit_status))
     lines.append(f"**Gate**: **{_gate_badge(gate_result.gate)}**")
     if gate_result.reason:
         lines.append(f"**Reason**: {gate_result.reason}")
