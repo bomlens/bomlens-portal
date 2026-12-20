@@ -93,6 +93,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Sequen
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
@@ -101,6 +102,7 @@ from sqlalchemy import String, cast, func, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from core.audit import audit_context
 from core.config import gate_verdict_max_concurrent_per_project, gate_verdict_repost_window_days
 from core.logging import mask_pii
 from integrations.vcs import (
@@ -640,19 +642,25 @@ async def _pinned_session(engine: AsyncEngine) -> AsyncIterator[AsyncSession]:
                 await session.close()
 
 
-async def _unsettled_since(session: AsyncSession, verdict: GateVerdict, *, now: datetime) -> bool:
+async def _unsettled_since(
+    session: AsyncSession, verdict: GateVerdict, *, now: datetime, own: datetime | None
+) -> bool:
     """Whether a request of the key, ``verdict``'s own earlier ones
     included, may have reached the host without an answer within
     :data:`SETTLE_SECONDS` and so may still land. Read from
     ``delivery_maybe_sent_at``, which a later success of a row does not
-    clear; the attempt being judged is not recorded yet."""
+    clear. ``own`` is the verdict's value before the attempt being judged
+    (whose own mark is not an earlier request)."""
     cutoff = now - timedelta(seconds=SETTLE_SECONDS)
+    if own is not None and own >= cutoff:
+        return True
     found = await session.scalar(
         select(GateVerdict.id)
         .where(
             GateVerdict.project_id == verdict.project_id,
             GateVerdict.commit_sha == verdict.commit_sha,
             GateVerdict.status_name == verdict.status_name,
+            GateVerdict.id != verdict.id,
             GateVerdict.delivery_maybe_sent_at >= cutoff,
         )
         .limit(1)
@@ -674,8 +682,9 @@ async def _post_and_record(
     will_send = target is not None and not (
         target.host_kind == "gitlab" and verdict.delivery_pipeline_id is None
     )
+    previous = verdict.delivery_maybe_sent_at
     if will_send:
-        await mark_sending(session, verdict)
+        previous = await mark_sending(session, verdict)
         await session.commit()
     delivery = await deliver(
         target,
@@ -692,7 +701,9 @@ async def _post_and_record(
     # the loaded rows, a rollback would expire them) so now() is after the post.
     await session.commit()
     now = await session.scalar(select(text("now()")))
-    if delivery.state == "posted" and await _unsettled_since(session, verdict, now=now):
+    if delivery.state == "posted" and await _unsettled_since(
+        session, verdict, now=now, own=previous
+    ):
         delivery = Delivery(
             state="unknown",
             posted=True,
@@ -711,6 +722,7 @@ async def _post_and_record(
         response_code=delivery.response_code,
         poster_user_id=target.token_user_id if target else None,
         maybe_sent=delivery.maybe_sent,
+        previous_maybe_sent_at=previous,
     )
     await session.commit()
     return delivery
@@ -873,10 +885,19 @@ async def repost_head(
     as a write, so it cannot overtake one. Returns None when there is
     nothing to do: no head, the head is ``posted`` or ``none``, or a
     request of the key (the head's own earlier ones included) may still
-    land (it would only stay ``unknown``)."""
+    land (it would only stay ``unknown``). Raises :class:`VerdictBusy` when
+    no write slot of the project is free or the lock is not free in time."""
     sha = normalize_commit_sha(commit_sha)
     assert sha is not None
     async with _pinned_session(engine) as session:
+        # A write slot first, as a CI write takes: background reposts count
+        # against GATE_VERDICT_MAX_CONCURRENT_PER_PROJECT and never crowd CI
+        # writes out. Refused: VerdictBusy, and the next run tries again.
+        if (
+            await try_hold_slot(session, project_id, gate_verdict_max_concurrent_per_project())
+            is None
+        ):
+            raise VerdictBusy()
         async with _busy_on_lock_timeout():
             await hold_head_lock(session, project_id, sha, status_name)
         await session.commit()
@@ -884,7 +905,7 @@ async def repost_head(
         if head is None or head.delivery_state not in REPOST_STATES:
             return None
         now = await session.scalar(select(text("now()")))
-        if await _unsettled_since(session, head, now=now):
+        if await _unsettled_since(session, head, now=now, own=head.delivery_maybe_sent_at):
             return None
         await session.commit()
         resolve = resolver or vcs_connection_service.resolve_status_target
@@ -967,6 +988,32 @@ def _result_of(
     )
 
 
+#: ``request_id`` of the audit rows a re-evaluation writes: no person or
+#: key, and no request, asked for them (the cause is in the row's diff).
+REEVALUATION_REQUEST_ID = "gate_verdict_reevaluation"
+#: The status a head gets when the scan or runs it was judged on are gone:
+#: it can no longer be checked, so it no longer passes.
+EVIDENCE_REMOVED_DESCRIPTION = (
+    "Blocked: the scan or runs this verdict was judged on were removed; run the pipeline again"
+)
+
+
+@dataclass(frozen=True)
+class _Head:
+    """What a re-evaluation reads of the head before its snapshot (whose
+    rollback expires loaded rows)."""
+
+    id: uuid.UUID
+    target_state: str
+    description: str | None
+    result: tuple[str, str, str, tuple[uuid.UUID, ...]]
+    pipeline_id: int | None
+    pinned: uuid.UUID | None
+    carried: list[int]
+    checks: list[dict[str, Any]]
+    sha_source: str | None
+
+
 async def reevaluate_head(
     engine: AsyncEngine,
     *,
@@ -976,93 +1023,148 @@ async def reevaluate_head(
     resolver: PublisherResolver | None = None,
     adapter_factory: AdapterFactory | None = None,
     http_client: httpx.AsyncClient | None = None,
+    cause: str = "unspecified",
 ) -> Reevaluation:
     """Compute the head verdict of the key again and post it only when the
     result differs (unit 4-13).
 
-    Under the same session-level head lock as a write, so a re-evaluation
-    and a CI write of the commit take turns, and the snapshot begins after
-    the lock as in :func:`submit_verdict`. The evaluation is pinned to the
-    SCA scan the head was evaluated on; the upload gates read the commit's
-    runs as a new write would. Skipped, with nothing written: no head, an
-    archived or missing project, a head outside the repost window
-    (``closed``), a head evaluated without an SCA scan while the commit
-    now has one (``scan_appeared``: the CI's next write decides, not a
-    re-evaluation), a pinned scan or a passing verdict's evidence that is
-    gone (``evidence_gone``), and a project now posting under another
-    status name (``status_name_moved``).
+    Takes one of the project's write slots
+    (``GATE_VERDICT_MAX_CONCURRENT_PER_PROJECT``) as a CI write does, then
+    the same session-level head lock, so a re-evaluation and a CI write of
+    the commit take turns and background work never crowds CI writes out.
+    The snapshot begins after the lock as in :func:`submit_verdict`. The
+    evaluation is pinned to the SCA scan the head was evaluated on; the
+    upload gates read the commit's runs as a new write would.
 
-    The result is the status, its description and the stored ``overall``.
-    When they are the same nothing is written or posted; only the head's
-    ``evaluated_at`` is stamped (a Core UPDATE: a check ran, nothing was
-    decided). Otherwise a new head is written (created by neither a person
-    nor a key) with the old head's pipeline id, and posted through the
+    Skipped, with nothing written: no head, an archived or missing project,
+    a head outside the repost window (``closed``), a head evaluated without
+    an SCA scan while the commit now has one (``scan_appeared``: the CI's
+    next write decides, not a re-evaluation), and a project now posting
+    under another status name (``status_name_moved``). The last two stamp
+    the head's ``evaluated_at``, so the safety net moves on to other heads.
+
+    When the pinned scan, or the evidence of a passing result, is gone, the
+    head can no longer be checked: a ``failure`` with
+    :data:`EVIDENCE_REMOVED_DESCRIPTION` is written and posted (once;
+    ``evidence_gone``).
+
+    The result is the status, its description, the stored ``overall`` and
+    the exceptions recorded. When they are the same nothing is written or
+    posted; only the head's ``evaluated_at`` is stamped (a Core UPDATE: a
+    check ran, nothing was decided). Otherwise a new head is written
+    (created by neither a person nor a key; its audit row carries
+    ``cause``) with the old head's pipeline id, and posted through the
     project's connection while the lock is held. A post that cannot settle
     yet stays ``unknown`` and the repost picks it up.
 
-    Raises :class:`VerdictBusy` when the lock is not free in time."""
+    Raises :class:`VerdictBusy` when no slot is free or the lock is not
+    free in time; the head is left to the next trigger or the safety net."""
+    token = audit_context.set({"request_id": REEVALUATION_REQUEST_ID})
+    try:
+        return await _reevaluate_head(
+            engine,
+            project_id=project_id,
+            commit_sha=commit_sha,
+            status_name=status_name,
+            resolver=resolver,
+            adapter_factory=adapter_factory,
+            http_client=http_client,
+            cause=cause,
+        )
+    finally:
+        audit_context.reset(token)
+
+
+async def _stamp(session: AsyncSession, head_id: uuid.UUID) -> None:
+    await session.execute(
+        update(GateVerdict)
+        .where(GateVerdict.id == head_id)
+        .values(evaluated_at=func.now())
+        .execution_options(synchronize_session=False)
+    )
+    await session.commit()
+
+
+async def _reevaluate_head(
+    engine: AsyncEngine,
+    *,
+    project_id: uuid.UUID,
+    commit_sha: str,
+    status_name: str,
+    resolver: PublisherResolver | None,
+    adapter_factory: AdapterFactory | None,
+    http_client: httpx.AsyncClient | None,
+    cause: str,
+) -> Reevaluation:
     sha = normalize_commit_sha(commit_sha)
     assert sha is not None
     async with _pinned_session(engine) as session:
+        if (
+            await try_hold_slot(session, project_id, gate_verdict_max_concurrent_per_project())
+            is None
+        ):
+            raise VerdictBusy()
         async with _busy_on_lock_timeout():
             await hold_head_lock(session, project_id, sha, status_name)
         await session.commit()
-        head = await head_verdict(session, project_id, sha, status_name)
-        if head is None:
+        row = await head_verdict(session, project_id, sha, status_name)
+        if row is None:
             return Reevaluation("skipped", "no_head")
         project = await session.get(Project, project_id)
         if project is None or project.archived_at is not None:
-            return Reevaluation("skipped", "archived", head.id)
+            return Reevaluation("skipped", "archived", row.id)
         now = await session.scalar(select(func.now()))
         assert isinstance(now, datetime)
-        if head.created_at < now - timedelta(days=gate_verdict_repost_window_days()):
-            return Reevaluation("skipped", "closed", head.id)
-        # Read before the snapshot: its rollback expires loaded rows.
-        head_id = head.id
-        previous_state = head.target_state
-        previous = _result_of(
-            head.target_state, head.overall, head.delivery_description, head.exception_ids
+        if row.created_at < now - timedelta(days=gate_verdict_repost_window_days()):
+            return Reevaluation("skipped", "closed", row.id)
+        head = _Head(
+            id=row.id,
+            target_state=row.target_state,
+            description=row.delivery_description,
+            result=_result_of(
+                row.target_state, row.overall, row.delivery_description, row.exception_ids
+            ),
+            pipeline_id=row.delivery_pipeline_id,
+            pinned=pinned_scan_id(row),
+            carried=carried_rejection_codes(row.delivery_description),
+            checks=[dict(c) for c in row.checks],
+            sha_source=row.sha_source,
         )
-        pipeline_id = head.delivery_pipeline_id
-        pinned = pinned_scan_id(head)
-        carried = carried_rejection_codes(head.delivery_description)
         await session.commit()
+        extras = {"reevaluation_cause": cause[:200], "previous_verdict_id": str(head.id)}
+        seams = (resolver, adapter_factory, http_client)
 
         try:
             async with _snapshot(session):
                 appeared = (
-                    pinned is None
+                    head.pinned is None
                     and await newest_scan_of_commit(session, project_id, sha) is not None
                 )
                 evaluation = (
                     None
                     if appeared
                     else await evaluate_checks_in_snapshot(
-                        session, project_id, commit_sha=sha, scan_id=pinned
+                        session, project_id, commit_sha=sha, scan_id=head.pinned
                     )
                 )
         except ChecksScanNotFound:
-            return Reevaluation("skipped", "evidence_gone", head_id)
-        if evaluation is None:
-            return Reevaluation("skipped", "scan_appeared", head_id)
-        checks = evaluation.checks
-        plan = plan_status(checks, carried)
-        overall = enforced_overall(checks)
-        if (
-            _result_of(plan.target_state, overall, plan.description, verdict_exception_ids(checks))
-            == previous
-        ):
-            await session.execute(
-                update(GateVerdict)
-                .where(GateVerdict.id == head_id)
-                .values(evaluated_at=func.now())
-                .execution_options(synchronize_session=False)
+            return await _evidence_removed(
+                session, project_id, sha, status_name, head, extras, seams
             )
-            await session.commit()
-            return Reevaluation("unchanged", None, head_id)
+        if evaluation is None:
+            await _stamp(session, head.id)
+            return Reevaluation("skipped", "scan_appeared", head.id)
+        checks = evaluation.checks
+        plan = plan_status(checks, head.carried)
+        overall = enforced_overall(checks)
+        exception_ids = verdict_exception_ids(checks)
+        if _result_of(plan.target_state, overall, plan.description, exception_ids) == head.result:
+            await _stamp(session, head.id)
+            return Reevaluation("unchanged", None, head.id)
 
-        resolve = resolver or vcs_connection_service.resolve_status_target
-        target = await resolve(session, project_id)
+        target = await (resolver or vcs_connection_service.resolve_status_target)(
+            session, project_id
+        )
         async with _busy_on_lock_timeout():
             try:
                 verdict = await record_verdict(
@@ -1076,34 +1178,99 @@ async def reevaluate_head(
                     sha_source=verdict_sha_source(checks),
                     delivery_connection_id=target.connection_id if target else None,
                     delivery_app_credential_id=target.app_credential_id if target else None,
-                    delivery_pipeline_id=pipeline_id,
+                    delivery_pipeline_id=head.pipeline_id,
                     delivery_description=plan.description,
-                    exception_ids=verdict_exception_ids(checks),
+                    exception_ids=exception_ids,
+                    audit_extras=extras,
                 )
             except EvidenceMissing:
                 await session.rollback()
-                return Reevaluation("skipped", "evidence_gone", head_id)
+                return await _evidence_removed(
+                    session, project_id, sha, status_name, head, extras, seams
+                )
             except StatusNameTaken:
                 await session.rollback()
-                return Reevaluation("skipped", "status_name_moved", head_id)
-        if target is None:
-            verdict.delivery_reason = "no_connection"
-        elif target.host_kind == "gitlab" and pipeline_id is None:
-            verdict.delivery_reason = "pipeline_id_required"
-        await session.commit()
-        delivery = await _post_and_record(
-            session, verdict, target, adapter_factory=adapter_factory, http_client=http_client
+                await _stamp(session, head.id)
+                return Reevaluation("skipped", "status_name_moved", head.id)
+        delivery = await _record_and_post(
+            session, verdict, target, head.pipeline_id, adapter_factory, http_client
         )
     log.info(
         "gate_verdict.reevaluated",
         project_id=str(project_id),
         verdict_id=str(verdict.id),
-        previous_state=previous_state,
+        previous_state=head.target_state,
         target_state=plan.target_state,
         delivery_state=delivery.state,
         reason=delivery.reason,
+        cause=cause,
     )
     return Reevaluation("changed", None, verdict.id, delivery)
+
+
+async def _record_and_post(
+    session: AsyncSession,
+    verdict: GateVerdict,
+    target: PublisherTarget | None,
+    pipeline_id: int | None,
+    adapter_factory: AdapterFactory | None,
+    http_client: httpx.AsyncClient | None,
+) -> Delivery:
+    if target is None:
+        verdict.delivery_reason = "no_connection"
+    elif target.host_kind == "gitlab" and pipeline_id is None:
+        verdict.delivery_reason = "pipeline_id_required"
+    await session.commit()
+    return await _post_and_record(
+        session, verdict, target, adapter_factory=adapter_factory, http_client=http_client
+    )
+
+
+async def _evidence_removed(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    sha: str,
+    status_name: str,
+    head: _Head,
+    extras: dict[str, Any],
+    seams: tuple[PublisherResolver | None, AdapterFactory | None, httpx.AsyncClient | None],
+) -> Reevaluation:
+    """The head's evidence is gone: write and post a ``failure`` saying so,
+    unless the head already is that failure."""
+    if head.target_state == "failure" and head.description == EVIDENCE_REMOVED_DESCRIPTION:
+        await _stamp(session, head.id)
+        return Reevaluation("skipped", "evidence_gone", head.id)
+    resolver, adapter_factory, http_client = seams
+    target = await (resolver or vcs_connection_service.resolve_status_target)(session, project_id)
+    async with _busy_on_lock_timeout():
+        verdict = await record_verdict(
+            session,
+            project_id=project_id,
+            commit_sha=sha,
+            status_name=status_name,
+            # As stored: the scan and runs it names are dropped from the
+            # evidence where they are gone.
+            checks=head.checks,
+            overall="fail",
+            target_state="failure",
+            sha_source=head.sha_source,
+            delivery_connection_id=target.connection_id if target else None,
+            delivery_app_credential_id=target.app_credential_id if target else None,
+            delivery_pipeline_id=head.pipeline_id,
+            delivery_description=EVIDENCE_REMOVED_DESCRIPTION,
+            audit_extras={**extras, "evidence_removed": True},
+        )
+    delivery = await _record_and_post(
+        session, verdict, target, head.pipeline_id, adapter_factory, http_client
+    )
+    log.warning(
+        "gate_verdict.evidence_removed",
+        project_id=str(project_id),
+        verdict_id=str(verdict.id),
+        previous_state=head.target_state,
+        delivery_state=delivery.state,
+    )
+    return Reevaluation("changed", "evidence_gone", verdict.id, delivery)
 
 
 __all__ = [

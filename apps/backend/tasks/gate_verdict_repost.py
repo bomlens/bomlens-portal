@@ -28,19 +28,22 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 import structlog
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.config import GATE_VERDICT_REPOST_TASK, gate_verdicts_enabled
 from core.db import build_engine
 from services.gate_verdict_reevaluation import (
     HeadKey,
     RunSummary,
+    projects_in_scope,
     reevaluate_projects,
     run_repost_sweep,
 )
-from services.gate_verdict_triggers import REEVALUATE_TASK
+from services.gate_verdict_triggers import REEVALUATE_TASK, record_repost_run, take_pending
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.gate_verdict_repost")
@@ -54,20 +57,40 @@ async def _sweep() -> RunSummary:
         await engine.dispose()
 
 
-async def _reevaluate(project_ids: list[uuid.UUID] | None, after: HeadKey | None) -> RunSummary:
+async def _reevaluate(
+    project_ids: list[uuid.UUID] | None,
+    after: HeadKey | None,
+    cause: str = "unspecified",
+    group_ids: list[uuid.UUID] | None = None,
+    organization_ids: list[uuid.UUID] | None = None,
+) -> tuple[RunSummary, list[uuid.UUID] | None]:
+    """The chunk's summary and the projects it covered (None: every one)."""
     engine = build_engine()
     try:
-        return await reevaluate_projects(engine, project_ids, after=after)
+        ids = project_ids
+        if ids is not None and (group_ids or organization_ids):
+            async with AsyncSession(engine) as session:
+                ids = await projects_in_scope(
+                    session,
+                    ids,
+                    group_ids=group_ids or (),
+                    organization_ids=organization_ids or (),
+                )
+            if not ids:
+                return RunSummary(), ids
+        return await reevaluate_projects(engine, ids, after=after, cause=cause), ids
     finally:
         await engine.dispose()
 
 
 @celery_app.task(name=GATE_VERDICT_REPOST_TASK)  # type: ignore[misc]
 def gate_verdict_repost_task() -> dict[str, Any]:
-    """Reposts that are due, then the safety net batch."""
+    """Reposts that are due, then the safety net batch. Notes the time it
+    finished for the admin health panel."""
     if not gate_verdicts_enabled():
         return {"enabled": False}
     summary = asyncio.run(_sweep())
+    record_repost_run(datetime.now(tz=UTC))
     result: dict[str, Any] = {"enabled": True, **summary.as_dict()}
     log.info("gate_verdict.repost_run_done", **result)
     return result
@@ -78,19 +101,39 @@ def gate_verdict_reevaluate_task(
     project_ids: list[str] | None = None,
     cause: str = "unspecified",
     after: list[str] | None = None,
+    group_ids: list[str] | None = None,
+    organization_ids: list[str] | None = None,
+    pending: bool = False,
 ) -> dict[str, Any]:
-    """One chunk of a trigger's re-evaluation; sends the next chunk."""
+    """One chunk of a trigger's re-evaluation; sends the next chunk.
+
+    ``pending``: the task the merged requests scheduled
+    (``gate_verdict_triggers._send``); it takes what they reach first.
+    Groups and organisations are resolved to their projects once, and a
+    next chunk carries the project ids."""
     if not gate_verdicts_enabled():
         return {"enabled": False}
+    if pending:
+        taken = take_pending()
+        if taken is None:
+            return {"enabled": True, "pending": "empty"}
+        project_ids = taken["project_ids"]
+        group_ids = taken["group_ids"]
+        organization_ids = taken["organization_ids"]
+        cause = taken["cause"]
     ids = [uuid.UUID(p) for p in project_ids] if project_ids is not None else None
+    groups = [uuid.UUID(g) for g in group_ids or ()]
+    organizations = [uuid.UUID(o) for o in organization_ids or ()]
     cursor = HeadKey.from_list(after) if after is not None else None
-    summary = asyncio.run(_reevaluate(ids, cursor))
+    summary, covered = asyncio.run(_reevaluate(ids, cursor, cause, groups, organizations))
     result: dict[str, Any] = {"enabled": True, **summary.as_dict(), "continued": False}
     if summary.remaining and summary.last is not None:
-        # The next chunk starts after the last head this one started.
+        # The next chunk starts after the last head this one started; the
+        # scope is the projects this chunk resolved.
+        reached = None if covered is None else [str(p) for p in covered]
         celery_app.send_task(
             REEVALUATE_TASK,
-            kwargs={"project_ids": project_ids, "cause": cause, "after": summary.last.as_list()},
+            kwargs={"project_ids": reached, "cause": cause, "after": summary.last.as_list()},
         )
         result["continued"] = True
     log.info("gate_verdict.reevaluate_run_done", cause=cause, **result)

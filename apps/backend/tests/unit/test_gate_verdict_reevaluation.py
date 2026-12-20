@@ -145,9 +145,9 @@ def test_a_chunk_with_heads_left_sends_the_next_from_its_last_head(
     summaries = [RunSummary(remaining=[last], last=last), RunSummary(remaining=[], last=last)]
     seen: list[tuple[Any, Any]] = []
 
-    async def fake(ids: Any, cursor: Any) -> RunSummary:
+    async def fake(ids: Any, cursor: Any, *_: Any) -> tuple[RunSummary, Any]:
         seen.append((ids, cursor))
-        return summaries.pop(0)
+        return summaries.pop(0), ids
 
     sent: list[tuple[str, dict[str, Any]]] = []
     monkeypatch.setattr(gate_verdict_repost, "_reevaluate", fake)
@@ -170,3 +170,79 @@ def test_a_chunk_with_heads_left_sends_the_next_from_its_last_head(
     )
     assert second["continued"] is False and len(sent) == 1
     assert seen[1][1] == last
+
+
+def test_the_merged_task_takes_the_pending_set_and_resolves_groups(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``pending=True``: what the merged requests reached, and the next
+    chunk carries the projects the groups resolved to, not the groups."""
+    import uuid
+
+    from services.gate_verdict_reevaluation import HeadKey, RunSummary
+    from tasks import gate_verdict_repost
+    from tasks.celery_app import celery_app
+
+    group, project = uuid.uuid4(), uuid.uuid4()
+    monkeypatch.setattr(gate_verdict_repost, "gate_verdicts_enabled", lambda: True)
+    monkeypatch.setattr(
+        gate_verdict_repost,
+        "take_pending",
+        lambda: {
+            "project_ids": [],
+            "group_ids": [str(group)],
+            "organization_ids": [],
+            "cause": "gate_policies_write",
+        },
+    )
+    seen: list[tuple[Any, ...]] = []
+    last = HeadKey(project, "b" * 40, "bomlens/gate")
+
+    async def fake(ids: Any, cursor: Any, cause: Any, groups: Any, orgs: Any) -> Any:
+        seen.append((ids, cause, groups, orgs))
+        return RunSummary(remaining=[last], last=last), [project]
+
+    sent: list[dict[str, Any]] = []
+    monkeypatch.setattr(gate_verdict_repost, "_reevaluate", fake)
+    monkeypatch.setattr(celery_app, "send_task", lambda name, kwargs: sent.append(kwargs))
+
+    gate_verdict_repost.gate_verdict_reevaluate_task.run(pending=True)
+
+    assert seen == [([], "gate_policies_write", [group], [])]
+    assert sent == [
+        {"project_ids": [str(project)], "cause": "gate_policies_write", "after": last.as_list()}
+    ]
+
+
+def test_the_merged_task_with_nothing_pending_does_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tasks import gate_verdict_repost
+
+    monkeypatch.setattr(gate_verdict_repost, "gate_verdicts_enabled", lambda: True)
+    monkeypatch.setattr(gate_verdict_repost, "take_pending", lambda: None)
+
+    def never(*_: Any) -> Any:
+        raise AssertionError("nothing to run")
+
+    monkeypatch.setattr(gate_verdict_repost, "_reevaluate", never)
+    assert gate_verdict_repost.gate_verdict_reevaluate_task.run(pending=True) == {
+        "enabled": True,
+        "pending": "empty",
+    }
+
+
+def test_the_repost_run_notes_when_it_finished(monkeypatch: pytest.MonkeyPatch) -> None:
+    from services.gate_verdict_reevaluation import RunSummary
+    from tasks import gate_verdict_repost
+
+    monkeypatch.setattr(gate_verdict_repost, "gate_verdicts_enabled", lambda: True)
+
+    async def sweep() -> RunSummary:
+        return RunSummary()
+
+    noted: list[Any] = []
+    monkeypatch.setattr(gate_verdict_repost, "_sweep", sweep)
+    monkeypatch.setattr(gate_verdict_repost, "record_repost_run", noted.append)
+    gate_verdict_repost.gate_verdict_repost_task.run()
+    assert len(noted) == 1 and noted[0].tzinfo is not None

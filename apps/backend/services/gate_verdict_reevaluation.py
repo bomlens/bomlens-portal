@@ -43,6 +43,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from core.config import gate_verdict_repost_window_days, gate_verdicts_enabled
 from models import Project
+from models.auth import Group
 from models.gate_verdict import GateVerdict
 from services.gate_verdict_posting import (
     REPOST_STATES,
@@ -66,6 +67,11 @@ TRIGGER_BATCH = 500
 #: head lock wait (10 s) plus a post (6 s) after it, so a run ends well
 #: inside the task's soft time limit (``tasks.celery_app``).
 RUN_SECONDS = 120.0
+#: The beat run's two parts each have their own budget, so reposts that
+#: use theirs up never starve the safety net (which recovers a lost
+#: trigger). Together they stay inside the task's soft time limit.
+REPOST_SECONDS = 90.0
+SAFETY_NET_SECONDS = 90.0
 #: The longest wait between two reposts of a head (seconds).
 RETRY_MAX_SECONDS = 6 * 3600
 #: Attempts past which the wait no longer doubles.
@@ -136,9 +142,11 @@ async def open_heads(
 
 
 async def stale_heads(
-    session: AsyncSession, *, now: datetime, limit: int = SAFETY_NET_BATCH
+    session: AsyncSession, *, now: datetime, limit: int | None = None
 ) -> list[HeadKey]:
-    """The open heads whose result was computed longest ago."""
+    """The open heads whose result was computed longest ago,
+    :data:`SAFETY_NET_BATCH` of them unless ``limit`` says."""
+    limit = SAFETY_NET_BATCH if limit is None else limit
     computed = func.coalesce(GateVerdict.evaluated_at, GateVerdict.created_at)
     statement = (
         select(GateVerdict.project_id, GateVerdict.commit_sha, GateVerdict.status_name)
@@ -260,7 +268,7 @@ async def _each(
             )
 
 
-def _counter(summary: RunSummary, seams: Seams, engine: AsyncEngine) -> Any:
+def _counter(summary: RunSummary, seams: Seams, engine: AsyncEngine, cause: str) -> Any:
     async def reevaluate(key: HeadKey) -> None:
         result = await reevaluate_head(
             engine,
@@ -270,6 +278,7 @@ def _counter(summary: RunSummary, seams: Seams, engine: AsyncEngine) -> Any:
             resolver=seams.resolver,
             adapter_factory=seams.adapter_factory,
             http_client=seams.http_client,
+            cause=cause,
         )
         if result.outcome == "changed":
             summary.changed += 1
@@ -281,6 +290,30 @@ def _counter(summary: RunSummary, seams: Seams, engine: AsyncEngine) -> Any:
     return reevaluate
 
 
+async def projects_in_scope(
+    session: AsyncSession,
+    project_ids: Iterable[uuid.UUID],
+    *,
+    group_ids: Iterable[uuid.UUID] = (),
+    organization_ids: Iterable[uuid.UUID] = (),
+) -> list[uuid.UUID]:
+    """``project_ids``, the projects of the subtrees of ``group_ids`` and
+    those of ``organization_ids``, sorted."""
+    found = set(project_ids)
+    groups, organizations = list(set(group_ids)), list(set(organization_ids))
+    reached = []
+    if groups:
+        reached.append(or_(Group.id.in_(groups), Group.path.overlap(groups)))
+    if organizations:
+        reached.append(Group.organization_id.in_(organizations))
+    if reached:
+        rows = await session.scalars(
+            select(Project.id).join(Group, Group.id == Project.group_id).where(or_(*reached))
+        )
+        found.update(rows)
+    return sorted(found, key=str)
+
+
 async def reevaluate_projects(
     engine: AsyncEngine,
     project_ids: Iterable[uuid.UUID] | None,
@@ -288,10 +321,12 @@ async def reevaluate_projects(
     after: HeadKey | None = None,
     seams: Seams | None = None,
     run_seconds: float = RUN_SECONDS,
+    cause: str = "unspecified",
 ) -> RunSummary:
     """One trigger chunk: the open heads of ``project_ids`` (None: every
     project) in key order after ``after``. Heads not reached in time, or
-    past the chunk size, are in ``remaining`` for the next chunk."""
+    past the chunk size, are in ``remaining`` for the next chunk. ``cause``
+    goes to the audit rows of the verdicts it writes."""
     started = time.monotonic()
     summary = RunSummary()
     if not gate_verdicts_enabled():
@@ -307,7 +342,7 @@ async def reevaluate_projects(
         keys[:TRIGGER_BATCH],
         summary,
         deadline=started + run_seconds,
-        work=_counter(summary, seams, engine),
+        work=_counter(summary, seams, engine, cause),
         kind="trigger",
     )
     if more and not summary.remaining:
@@ -316,12 +351,16 @@ async def reevaluate_projects(
 
 
 async def run_repost_sweep(
-    engine: AsyncEngine, *, seams: Seams | None = None, run_seconds: float = RUN_SECONDS
+    engine: AsyncEngine,
+    *,
+    seams: Seams | None = None,
+    repost_seconds: float = REPOST_SECONDS,
+    safety_net_seconds: float = SAFETY_NET_SECONDS,
 ) -> RunSummary:
-    """The beat run: reposts that are due, then the safety net batch, in
-    one time budget."""
-    started = time.monotonic()
-    deadline = started + run_seconds
+    """The beat run: reposts that are due, then the safety net batch, each
+    in its own time budget. The safety net always starts: reposts left over
+    wait for the next run (``remaining``)."""
+    deadline = time.monotonic() + repost_seconds
     summary = RunSummary()
     if not gate_verdicts_enabled():
         return summary
@@ -346,13 +385,18 @@ async def run_repost_sweep(
             summary.reposted += 1
 
     await _each(due, summary, deadline=deadline, work=repost, kind="repost")
-    if summary.remaining or time.monotonic() >= deadline:
-        return summary
+    left = summary.remaining
+    summary.remaining = []
     async with AsyncSession(engine) as session:
         stale = await stale_heads(session, now=now)
     await _each(
-        stale, summary, deadline=deadline, work=_counter(summary, seams, engine), kind="safety_net"
+        stale,
+        summary,
+        deadline=time.monotonic() + safety_net_seconds,
+        work=_counter(summary, seams, engine, "safety_net"),
+        kind="safety_net",
     )
+    summary.remaining = left + summary.remaining
     return summary
 
 
@@ -360,13 +404,16 @@ __all__ = [
     "REPOST_BATCH",
     "RETRY_MAX_SECONDS",
     "RUN_SECONDS",
+    "REPOST_SECONDS",
     "SAFETY_NET_BATCH",
+    "SAFETY_NET_SECONDS",
     "TRIGGER_BATCH",
     "HeadKey",
     "RunSummary",
     "Seams",
     "heads_to_repost",
     "open_heads",
+    "projects_in_scope",
     "reevaluate_projects",
     "retry_wait_seconds",
     "run_repost_sweep",

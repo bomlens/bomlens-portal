@@ -163,9 +163,7 @@ _SENSITIVE_COLUMNS = frozenset(
 # security-reviewer sweep of every model for the same defect shape found a
 # second instance: ``projects.owner_contact`` (free-text "a name, a team
 # alias or an address", tested with an email value) - same fix, same reason.
-_PII_COLUMNS = frozenset(
-    {"email", "full_name", "email_recipients", "owner_contact"}
-)
+_PII_COLUMNS = frozenset({"email", "full_name", "email_recipients", "owner_contact"})
 
 
 # URL columns whose userinfo segment may carry a credential (e.g. a PAT a user
@@ -762,6 +760,14 @@ __all__ = [
     "is_audited_table",
     "mask_sensitive_columns",
 ]
+
+
+def audit_listeners_installed(session_class: type[Session] = Session) -> bool:
+    """Whether :func:`install_audit_listeners` ran for ``session_class``
+    in this process. The API installs them at startup; a Celery worker does
+    not, so a service that writes from a task records its own row where it
+    must have one (unit 4-13)."""
+    return event.contains(session_class, "after_flush", _after_flush)
 
 
 def install_audit_listeners(session_factory: async_sessionmaker[Any]) -> None:

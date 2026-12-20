@@ -39,11 +39,13 @@ from sqlalchemy.orm import Session
 from core.db import sync_session_scope
 from integrations.vcs import VcsError
 from models import AuditLog, FindingException, GateVerdict, Project, Scan
+from services import gate_verdict_posting as posting
 from services import gate_verdict_reevaluation as reevaluation
 from services import gate_verdict_service
 from services.gate_verdict_posting import (
     VerdictBusy,
     reevaluate_head,
+    repost_head,
     submit_verdict,
 )
 from services.gate_verdict_reevaluation import (
@@ -505,23 +507,68 @@ async def test_a_scan_that_appeared_after_a_verdict_without_one_is_left_to_the_c
     assert result.reason == "scan_appeared"
     assert [v.id for v in heads(world.project.id)] == [verdict.id]
     assert len(host.posts) == 1
+    # Stamped, so the safety net moves on instead of choosing it forever.
+    assert head_of(world.project.id).evaluated_at is not None
 
 
-async def test_a_pinned_scan_that_is_gone_is_left(
+async def test_a_safety_net_batch_of_skipped_heads_moves_on(
+    world: World, db_factory: async_sessionmaker[Any], host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex 2: the oldest heads all skipped (scan_appeared) must not be
+    chosen again on the next run."""
+    engine = engine_of(db_factory)
+    await write(engine, world, host)
+    await write(engine, world, host, commit_sha=OTHER_SHA)
+    scan_of(world, SHA)
+    scan_of(world, OTHER_SHA)
+    only_mine(world)
+    monkeypatch.setattr(reevaluation, "SAFETY_NET_BATCH", 1)
+
+    first = await run_repost_sweep(engine, seams=seams(host))
+    second = await run_repost_sweep(engine, seams=seams(host))
+
+    assert (first.skipped, second.skipped) == (1, 1)
+    assert first.last is not None and second.last is not None
+    assert first.last != second.last
+
+
+async def test_a_passing_head_whose_scan_is_gone_posts_failure_once(
     world: World, db_factory: async_sessionmaker[Any], host: Host
 ) -> None:
+    """security-reviewer 6: it can no longer be checked, so it no longer
+    passes on the host."""
     engine = engine_of(db_factory)
-    scan_id = critical_scan(world, SHA)
+    scan_id, finding_id = critical_scan_and_finding(world)
+    exception_id = requested_exception(world, finding_id)
+    approve(world, exception_id, finding_id)
     verdict = await write(engine, world, host, scan_id=scan_id)
+    assert verdict.target_state == "success"
     world.s.execute(sa.update(Scan).where(Scan.id == scan_id).values(status="failed"))
     world.s.commit()
 
-    result = await reevaluate_head(
-        engine, project_id=world.project.id, commit_sha=SHA, status_name=verdict.status_name
-    )
+    async def again() -> Any:
+        return await reevaluate_head(
+            engine,
+            project_id=world.project.id,
+            commit_sha=SHA,
+            status_name=verdict.status_name,
+            resolver=resolver_for(),
+            adapter_factory=host.factory,
+        )
 
-    assert result.reason == "evidence_gone"
-    assert [v.id for v in heads(world.project.id)] == [verdict.id]
+    result = await again()
+    assert (result.outcome, result.reason) == ("changed", "evidence_gone")
+    head = head_of(world.project.id)
+    assert (head.target_state, head.overall) == ("failure", "fail")
+    assert head.delivery_description == posting.EVIDENCE_REMOVED_DESCRIPTION
+    assert head.delivery_pipeline_id == PIPELINE
+    assert [p["state"] for p in host.posts] == ["success", "failed"]
+    assert host.posts[-1]["description"] == posting.EVIDENCE_REMOVED_DESCRIPTION
+
+    repeated = await again()
+    assert (repeated.outcome, repeated.reason) == ("skipped", "evidence_gone")
+    assert len(host.posts) == 2
+    assert head_of(world.project.id).evaluated_at is not None
 
 
 async def test_a_re_evaluation_waits_for_the_head_lock(
@@ -615,6 +662,214 @@ async def test_a_post_that_may_still_land_waits_out_the_settle_window(
     swept = await run_repost_sweep(engine, seams=seams(host))
     assert swept.reposted == 1
     assert head_of(world.project.id).delivery_state == "posted"
+
+
+class WorkerDied(BaseException):
+    """A process that stops mid-post: nothing after the request runs."""
+
+
+async def test_a_worker_dying_between_send_and_record_leaves_the_mark(
+    world: World, db_factory: async_sessionmaker[Any], host: Host
+) -> None:
+    """Codex 3: the request may have landed, so the next verdict accepted
+    within the settle window stays unknown instead of posted."""
+    engine = engine_of(db_factory)
+    critical_scan(world, SHA)
+    host.error = WorkerDied()  # type: ignore[assignment]
+    with pytest.raises(WorkerDied):
+        await write(engine, world, host)
+    stored = head_of(world.project.id)
+    assert stored.delivery_state == "unknown"
+    assert stored.delivery_maybe_sent_at is not None
+    assert stored.delivery_maybe_sent_at == stored.delivery_attempted_at
+
+    host.error = None
+    later = await write(engine, world, host)
+    assert (later.delivery_state, later.delivery_reason) == ("unknown", "earlier_post_unsettled")
+
+
+async def test_an_answered_post_puts_the_mark_back(
+    world: World, db_factory: async_sessionmaker[Any], host: Host
+) -> None:
+    """The mark set before sending goes back to what it was once the host
+    answers: an answered request cannot land late."""
+    engine = engine_of(db_factory)
+    critical_scan(world, SHA)
+    verdict = await write(engine, world, host)
+    stored = head_of(world.project.id)
+    assert (stored.delivery_state, stored.delivery_maybe_sent_at) == ("posted", None)
+    host.error = VcsError("refused")
+    await write(engine, world, host)
+    assert head_of(world.project.id).delivery_maybe_sent_at is None
+    assert verdict.id != head_of(world.project.id).id
+
+
+async def test_the_safety_net_runs_when_reposts_use_up_their_time(
+    world: World, db_factory: async_sessionmaker[Any], host: Host
+) -> None:
+    """Codex 2: reposts out of time leave the rest for the next run, and the
+    safety net still starts."""
+    engine = engine_of(db_factory)
+    critical_scan(world, SHA)
+    critical_scan(world, OTHER_SHA)
+    host.error = VcsError("refused")
+    await write(engine, world, host)
+    await write(engine, world, host, commit_sha=OTHER_SHA)
+    host.error = None
+    only_mine(world)
+    world.s.execute(
+        sa.update(GateVerdict)
+        .where(GateVerdict.project_id == world.project.id)
+        .values(delivery_attempted_at=datetime.now(tz=UTC) - timedelta(minutes=6))
+    )
+    world.s.commit()
+
+    swept = await run_repost_sweep(engine, seams=seams(host), repost_seconds=0)
+
+    assert swept.reposted == 1
+    assert len(swept.remaining) == 1
+    assert swept.unchanged >= 1  # the safety net ran
+
+
+async def test_background_work_takes_a_write_slot_and_yields_when_none_is_free(
+    world: World, db_factory: async_sessionmaker[Any], host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """security-reviewer 5: reposts and re-evaluations count against
+    GATE_VERDICT_MAX_CONCURRENT_PER_PROJECT."""
+    engine = engine_of(db_factory)
+    critical_scan(world, SHA)
+    host.error = VcsError("refused")
+    verdict = await write(engine, world, host)
+    host.error = None
+    monkeypatch.setenv("GATE_VERDICT_MAX_CONCURRENT_PER_PROJECT", "1")
+    async with engine.connect() as connection:
+        from sqlalchemy.ext.asyncio import AsyncSession
+
+        holder = AsyncSession(bind=connection)
+        assert await gate_verdict_service.try_hold_slot(holder, world.project.id, 1) == 0
+        await holder.commit()
+        with pytest.raises(VerdictBusy):
+            await reevaluate_head(
+                engine, project_id=world.project.id, commit_sha=SHA, status_name=verdict.status_name
+            )
+        with pytest.raises(VerdictBusy):
+            await repost_head(
+                engine, project_id=world.project.id, commit_sha=SHA, status_name=verdict.status_name
+            )
+        only_mine(world)
+        world.s.execute(
+            sa.update(GateVerdict)
+            .where(GateVerdict.id == verdict.id)
+            .values(delivery_attempted_at=datetime.now(tz=UTC) - timedelta(minutes=6))
+        )
+        world.s.commit()
+        swept = await run_repost_sweep(engine, seams=seams(host))
+        assert swept.busy >= 1 and swept.reposted == 0
+        await gate_verdict_service.release_session_locks(holder)
+        await holder.close()
+    assert host.posts == []
+
+
+@pytest.fixture
+def audit_listeners(request: pytest.FixtureRequest) -> Iterator[bool]:
+    """Run with the audit listeners on ``Session`` installed (the API) or
+    not (a Celery worker), and leave them as they were."""
+    from core import audit
+
+    pairs = (("before_flush", audit._before_flush), ("after_flush", audit._after_flush))
+    before = {name: sa.event.contains(Session, name, fn) for name, fn in pairs}
+    wanted = bool(request.param)
+    for name, fn in pairs:
+        if wanted and not before[name]:
+            sa.event.listen(Session, name, fn)
+        if not wanted and before[name]:
+            sa.event.remove(Session, name, fn)
+    try:
+        yield wanted
+    finally:
+        for name, fn in pairs:
+            now = sa.event.contains(Session, name, fn)
+            if before[name] and not now:
+                sa.event.listen(Session, name, fn)
+            if not before[name] and now:
+                sa.event.remove(Session, name, fn)
+
+
+@pytest.mark.parametrize("audit_listeners", [True, False], ids=["api", "worker"], indirect=True)
+async def test_a_re_evaluation_audit_row_names_the_cause(
+    world: World, db_factory: async_sessionmaker[Any], host: Host, audit_listeners: bool
+) -> None:
+    """security-reviewer 7: the verdict nobody requested says why, whether
+    the process has the audit listener (the API) or not (a Celery worker,
+    where the service writes the row itself). One create row either way."""
+    engine = engine_of(db_factory)
+    scan_id, finding_id = critical_scan_and_finding(world)
+    await write(engine, world, host, scan_id=scan_id)
+    exception_id = requested_exception(world, finding_id)
+    approve(world, exception_id, finding_id)
+
+    summary = await reevaluate_projects(
+        engine, [world.project.id], seams=seams(host), cause="finding_exceptions_write"
+    )
+
+    assert summary.changed == 1
+    head = head_of(world.project.id)
+    with sync_session_scope() as s:
+        row = s.scalars(
+            select(AuditLog).where(
+                AuditLog.target_table == "gate_verdicts",
+                AuditLog.target_id == str(head.id),
+                AuditLog.action == "create",
+            )
+        ).one()
+        assert row.actor_user_id is None
+        assert row.request_id == posting.REEVALUATION_REQUEST_ID
+        assert row.diff["reevaluation_cause"] == "finding_exceptions_write"
+        assert row.diff["previous_verdict_id"]
+        assert row.team_id == world.project.group_id
+
+
+# ---------------------------------------------------------------------------
+# Rematch selection (Codex 1)
+# ---------------------------------------------------------------------------
+
+
+def _due_rematches(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    from tasks import vulnerability_rematch
+
+    queued: list[str] = []
+    monkeypatch.setattr(vulnerability_rematch, "preserved_tarball_has_sbom", lambda **_: True)
+    monkeypatch.setattr(vulnerability_rematch, "vuln_rematch_batch_size", lambda: 100_000)
+    monkeypatch.setattr(vulnerability_rematch.rematch_scan_findings, "delay", queued.append)
+    vulnerability_rematch.enqueue_due_rematches.run()
+    return queued
+
+
+async def test_a_scan_a_head_verdict_stands_on_is_rematched_after_the_branch_moved(
+    world: World, db_factory: async_sessionmaker[Any], host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The branch's tip is a newer commit, so the scan is not the ref's live
+    result; inside the repost window the verdict keeps it matched, past the
+    window (or with verdicts off) it drops out."""
+    engine = engine_of(db_factory)
+    scan_id = critical_scan(world, SHA)
+    world.s.execute(sa.update(Scan).where(Scan.id == scan_id).values(ref_tip_sha=OTHER_SHA))
+    world.s.commit()
+    verdict = await write(engine, world, host, scan_id=scan_id)
+
+    assert str(scan_id) in _due_rematches(monkeypatch)
+
+    monkeypatch.setenv("GATE_VERDICTS_ENABLED", "false")
+    assert str(scan_id) not in _due_rematches(monkeypatch)
+    monkeypatch.setenv("GATE_VERDICTS_ENABLED", "true")
+
+    world.s.execute(
+        sa.update(GateVerdict)
+        .where(GateVerdict.id == verdict.id)
+        .values(created_at=datetime.now(tz=UTC) - timedelta(days=31))
+    )
+    world.s.commit()
+    assert str(scan_id) not in _due_rematches(monkeypatch)
 
 
 async def test_the_retry_wait_grows_with_the_attempts(

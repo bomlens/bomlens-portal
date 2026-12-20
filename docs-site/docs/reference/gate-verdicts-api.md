@@ -265,14 +265,31 @@ the status is posted again only when the result is different:
 - a baseline source switched, or a baseline upload key designated or
   revoked.
 
+A change reaches the verdicts it can move: a project's own row its
+project, a group's policy the projects of that group and its subgroups, an
+organisation's policy or settings the projects of the organisation. The
+signals of one minute are merged into one run, so a burst of saves or a
+rematch over many scans judges each verdict once. The scan a verdict inside
+the repost window was judged on stays in the periodic vulnerability rematch
+after its branch has moved on to newer commits, so a new vulnerability
+still reaches that verdict.
+
 The new judgement uses the same SCA scan as the stored verdict and the
 upload runs the commit has now. A verdict that was judged without a scan
 is left alone once a scan of the commit exists: the next verdict from CI
 decides. When the status, its description, `overall` and the exceptions
 the verdict records are the same, nothing is stored or posted. Otherwise a
 new verdict is stored, created by neither a person nor a key, and posted
-with the stored `pipeline_id`. A change and a CI request for the same
-commit wait for each other as two requests do.
+with the stored `pipeline_id`; its audit row has request id
+`gate_verdict_reevaluation` and the change that caused it. A change and a
+CI request for the same commit wait for each other as two requests do, and
+a re-evaluation or repost takes one of the project's
+`GATE_VERDICT_MAX_CONCURRENT_PER_PROJECT` write slots like a request: when
+none is free it waits for the next run instead of holding CI requests up.
+
+When the scan or runs a verdict was judged on are gone (removed, or a
+passing verdict's runs pruned), the verdict can no longer be checked: a
+`failure` saying the evidence was removed is stored and posted once.
 
 Every verdict records the exceptions that released a result it counted:
 for the SCA gate the exception in force on each released finding, for an
@@ -287,11 +304,21 @@ The repost task also runs a safety net every 5 minutes:
   first 5 minutes after the last attempt, then waiting twice as long after
   each attempt, up to 6 hours. A post that may still land waits out its
   5 minutes first;
-- the 50 open verdicts judged longest ago are judged again. This catches a
-  change that sent no signal, such as an exception reaching its last day
-  before the daily expiry sweep, and a signal lost with the broker. Until
-  then the status can stay as it was for up to the time it takes the safety
-  net to reach that verdict.
+- the 50 open verdicts judged longest ago are judged again, in a time
+  budget of their own, so reposts never use it up. This catches a change
+  that sent no signal, such as an exception reaching its last day before
+  the daily expiry sweep, and a signal lost with the broker. A verdict
+  skipped this way counts as judged, so the next run moves on to others.
+  Until then the status can stay as it was for up to the time it takes the
+  safety net to reach that verdict.
+
+The admin [system health](../admin-guide/disk-and-health.md) page shows
+when the repost task last finished a run, and marks it degraded once that
+is 15 minutes ago or more.
+
+The portal records that a status request may have reached the host before
+it sends it, so a worker that stops before the answer still counts as a
+request that may land late.
 
 Only open verdicts are judged or posted again: the newest verdict of the
 commit, of a project that is not archived, stored within

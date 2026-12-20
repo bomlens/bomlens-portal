@@ -47,6 +47,7 @@ from models import (
 )
 from services.gate_verdict_posting import submit_verdict
 from services.gate_verdict_triggers import REEVALUATE_TASK
+from services.gate_verdict_triggers import _send as REAL_SEND
 from tests._celery_worker import celery_command
 from tests._db_required import migrate_to_head
 from tests._helpers import principal_for
@@ -107,14 +108,64 @@ def policy(world: World, **values: Any) -> SecurityCheckPolicy:
 # ---------------------------------------------------------------------------
 
 
-def test_a_policy_write_asks_once_for_every_project_after_the_commit(
+def test_a_group_policy_write_asks_once_for_its_group_after_the_commit(
     world: World, sent: list[dict[str, Any]]
 ) -> None:
+    """security-reviewer 4: a group's row reaches its subtree, not the
+    whole organisation; an organisation row reaches the organisation."""
     policy(world)
     world.s.flush()
     assert sent == []  # not before the commit
     world.s.commit()
-    assert sent == [{"project_ids": None, "cause": "security_check_policies_write"}]
+    assert sent == [
+        {
+            "project_ids": [],
+            "cause": "security_check_policies_write",
+            "group_ids": [str(world.group.id)],
+        }
+    ]
+    sent.clear()
+    row = policy(world)
+    row.group_id = None
+    row.check_type = "iac"
+    world.s.commit()
+    assert sent == [
+        {
+            "project_ids": [],
+            "cause": "security_check_policies_write",
+            "organization_ids": [str(world.group.organization_id)],
+        }
+    ]
+
+
+async def test_a_group_reaches_the_projects_of_its_subtree_only(
+    world: World, db_factory: async_sessionmaker[Any]
+) -> None:
+    from models import Project, Team
+    from services.gate_verdict_reevaluation import projects_in_scope
+
+    suffix = uuid.uuid4().hex[:8]
+    child = Team(
+        organization_id=world.group.organization_id,
+        name=f"C {suffix}",
+        slug=f"c-{suffix}",
+        parent_group_id=world.group.id,
+    )
+    other = Team(
+        organization_id=world.group.organization_id, name=f"O {suffix}", slug=f"o-{suffix}"
+    )
+    world.s.add_all([child, other])
+    world.s.flush()
+    below = Project(team_id=child.id, name=f"B {suffix}", slug=f"b-{suffix}", visibility="team")
+    beside = Project(team_id=other.id, name=f"S {suffix}", slug=f"s-{suffix}", visibility="team")
+    world.s.add_all([below, beside])
+    world.s.commit()
+
+    async with db_factory() as session:
+        reached = await projects_in_scope(session, [], group_ids=[world.group.id])
+        whole = await projects_in_scope(session, [], organization_ids=[world.group.organization_id])
+    assert set(reached) == {world.project.id, below.id}
+    assert {world.project.id, below.id, beside.id} <= set(whole)
 
 
 def test_a_rollback_and_a_released_savepoint_send_nothing(
@@ -199,7 +250,9 @@ def test_a_new_organisation_sends_nothing_and_its_settings_do(
     assert sent == []
     org.settings = {**(org.settings or {}), "gate_policy_floor": True}
     world.s.commit()
-    assert sent == [{"project_ids": None, "cause": "organizations_write"}]
+    assert sent == [
+        {"project_ids": [], "cause": "organizations_write", "organization_ids": [str(org.id)]}
+    ]
 
 
 def test_nothing_is_sent_while_the_setting_is_off(
@@ -231,6 +284,95 @@ def test_an_empty_project_list_or_an_unchanged_row_sends_nothing(
     assert row in world.s.dirty
     world.s.commit()
     assert sent == []
+
+
+# ---------------------------------------------------------------------------
+# Merging requests (security-reviewer 4)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def merged(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[tuple[str, Any, Any]]]:
+    """The real ``_send`` on the test's Redis index, with the broker call
+    recorded. Leaves none of its keys behind."""
+    from services import gate_verdict_triggers as triggers
+    from tasks.celery_app import celery_app
+
+    keys = [*triggers.PENDING_KEYS.values(), triggers.EVERYTHING_KEY, triggers.SCHEDULED_KEY]
+    client = triggers._redis()
+    assert client.exists(*keys) == 0
+    queued: list[tuple[str, Any, Any]] = []
+    monkeypatch.setattr(triggers, "_send", REAL_SEND)
+    monkeypatch.setattr(
+        celery_app,
+        "send_task",
+        lambda name, kwargs=None, countdown=None, **_: queued.append((name, kwargs, countdown)),
+    )
+    try:
+        yield queued
+    finally:
+        client.delete(*keys)
+
+
+def test_requests_within_the_window_make_one_task(
+    world: World, merged: list[tuple[str, Any, Any]]
+) -> None:
+    """A burst of saves, or a rematch run over many scans, sends one task;
+    it takes what they all reached."""
+    from services import gate_verdict_triggers as triggers
+
+    one, two = uuid.uuid4(), uuid.uuid4()
+    triggers.request_reevaluation([one], cause="rematch")
+    triggers.request_reevaluation([two], cause="rematch")
+    triggers.request_reevaluation([], cause="gate_policies_write", group_ids=[world.group.id])
+    assert merged == [(REEVALUATE_TASK, {"pending": True}, triggers.COLLAPSE_SECONDS)]
+
+    taken = triggers.take_pending()
+    assert taken == {
+        "project_ids": sorted([str(one), str(two)]),
+        "group_ids": [str(world.group.id)],
+        "organization_ids": [],
+        "cause": "gate_policies_write,rematch",
+    }
+    assert triggers.take_pending() is None
+    # Taken: the next request schedules a task of its own.
+    triggers.request_reevaluation(None, cause="organizations_write")
+    assert len(merged) == 2
+    assert triggers.take_pending() == {
+        "project_ids": None,
+        "group_ids": [],
+        "organization_ids": [],
+        "cause": "organizations_write",
+    }
+
+
+def test_without_redis_a_request_goes_on_its_own(
+    world: World, merged: list[tuple[str, Any, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from services import gate_verdict_triggers as triggers
+
+    def down() -> Any:
+        raise ConnectionError("redis down")
+
+    monkeypatch.setattr(triggers, "_redis", down)
+    triggers.request_reevaluation([world.project.id], cause="rematch")
+    assert merged == [
+        (REEVALUATE_TASK, {"project_ids": [str(world.project.id)], "cause": "rematch"}, None)
+    ]
+
+
+def test_a_failed_schedule_lets_the_next_request_schedule(
+    world: World, merged: list[tuple[str, Any, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from services import gate_verdict_triggers as triggers
+    from tasks.celery_app import celery_app
+
+    def broken(*_: Any, **__: Any) -> None:
+        raise ConnectionError("broker down")
+
+    monkeypatch.setattr(celery_app, "send_task", broken)
+    triggers.request_reevaluation([world.project.id], cause="rematch")  # never raises
+    assert triggers._redis().exists(triggers.SCHEDULED_KEY) == 0
 
 
 # ---------------------------------------------------------------------------
