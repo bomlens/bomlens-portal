@@ -68,7 +68,7 @@ CycloneDX SBOM은 컴포넌트에 `scope: excluded`를 표시할 수 있습니�
 
 이런 컴포넌트의 Critical CVE, EPSS·KEV 해당 항목, 금지 라이선스는 게이트가 세지 않습니다. 게이트별 SCA 결과(더 낮은 `block_severity`와 예외 처리 건수 포함)와 대시보드의 차단된 빌드 목록도 같습니다. 판정에서 뺀 것이 있으면 게이트 결과의 `excluded_component_count`와 판정 사유에 컴포넌트 수가 표시되며, 게이트를 통과한 경우에도 표시됩니다. 판정 사유는 PR 댓글에도 나타납니다.
 
-게이트별 SCA 결과는 `block_severity`와 예외가 다를 수 있어 따로 셉니다. 원래 셌을 항목이 제외되었으면 이 게이트의 `reason_codes`에 `scope_excluded`가 들어가고, `excluded_component_count`에 뺀 컴포넌트 수가 표시됩니다. 저장되는 [게이트 판정](../reference/gate-verdicts-api.md)에 두 값이 함께 남고, SCA 게이트를 통과한 커밋 상태에도 그 수가 표시됩니다.
+게이트별 SCA 결과는 `block_severity`와 예외가 다를 수 있어 따로 셉니다. 원래 셌을 항목이 제외되었으면 이 게이트의 `reason_codes`에 `scope_excluded`가 들어가고, `excluded_component_count`에 뺀 컴포넌트 수가 표시됩니다. 저장되는 [게이트 판정](../reference/gate-verdicts-api.md)에 두 값이 함께 남고, 게이트를 통과하든 실패하든 같습니다. 커밋 상태에는 SCA 게이트를 통과한 경우에만 그 수가 표시되며, 호스트의 길이 제한 때문에 자리가 없으면 생략합니다.
 
 제외된 Go 모듈은 컴포넌트 상세 창과 전체 화면의 **용도** 옆에 BomLens가 알려 준 플랫폼(`bomlens:go-build-platforms` 속성, 예: `windows/amd64`)도 함께 표시합니다.
 

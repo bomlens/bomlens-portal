@@ -317,6 +317,42 @@ describe("ComponentDrawer", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("names no platforms for a component that is not a Go module", async () => {
+    mockedGet.mockResolvedValueOnce(
+      detail({
+        ...windowsOnly,
+        purl: "pkg:npm/alpha@1.0.0",
+        dependency_scope: "excluded",
+      }),
+    );
+    renderDrawer("alpha-id");
+    await screen.findByTestId("component-drawer-usage");
+    expect(
+      screen.queryByTestId("component-drawer-build-platforms"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("takes the first value that is not blank", async () => {
+    const name = "bomlens:go-build-platforms";
+    mockedGet.mockResolvedValueOnce(
+      detail({
+        purl: windowsOnly.purl,
+        dependency_scope: "excluded",
+        raw_data: {
+          properties: [
+            { name, value: "  " },
+            { name, value: "darwin/arm64" },
+            { name, value: "windows/amd64" },
+          ],
+        },
+      }),
+    );
+    renderDrawer("alpha-id");
+    expect(
+      await screen.findByTestId("component-drawer-build-platforms"),
+    ).toHaveTextContent("Built for: darwin/arm64");
+  });
+
   it.each([
     ["no properties", {}],
     ["properties that are not a list", { properties: 5 }],
@@ -327,7 +363,11 @@ describe("ComponentDrawer", () => {
     ],
   ])("names no platforms for %s", async (_label, raw_data) => {
     mockedGet.mockResolvedValueOnce(
-      detail({ raw_data, dependency_scope: "excluded" }),
+      detail({
+        purl: windowsOnly.purl,
+        raw_data,
+        dependency_scope: "excluded",
+      }),
     );
     renderDrawer("alpha-id");
     await screen.findByTestId("component-drawer-usage");

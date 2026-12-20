@@ -34,6 +34,8 @@ from integrations.vcs import (
     VcsRefused,
     VcsUnauthorized,
 )
+from integrations.vcs.base import GITHUB_DESCRIPTION_MAX
+from schemas.policy_gate import GateCheck
 from services import gate_checks
 from services import gate_verdict_posting as posting
 from services.gate_checks import CheckResult, SeverityCounts, sca_blockers, verdict_of
@@ -796,6 +798,23 @@ def test_a_passing_sca_gate_says_what_the_scope_exclusion_left_out(
     assert carried_rejection_codes(plan.description) == [413]
 
 
+@pytest.mark.parametrize("language", ["en", "ko"])
+def test_the_scope_note_gives_way_to_the_refusal_note_at_the_github_limit(
+    language: str,
+) -> None:
+    checks = [
+        replace(gate(), excluded_component_count=3),
+        gate("sast", "no_run", missing="pending"),
+        gate("secret_detection", "no_run", missing="pending"),
+        gate("iac", "violation", mode="warn", blocking=1),
+        gate("container", "violation", mode="observe", blocking=1),
+        gate("dast", "violation", mode="observe", blocking=1),
+    ]
+    plan = plan_status(checks, [413, 422], GITHUB_DESCRIPTION_MAX, language)
+    assert len(plan.description) <= GITHUB_DESCRIPTION_MAX
+    assert carried_rejection_codes(plan.description) == [413, 422]
+
+
 def test_a_failing_sca_gate_does_not_say_it_as_the_reason_to_pass() -> None:
     failing = replace(gate(state="violation", blocking=1), excluded_component_count=2)
     assert plan_status([failing]).description == "Blocked: sca 1 at or above critical"
@@ -809,3 +828,5 @@ def test_every_reason_code_the_checks_give_has_a_label(language: str) -> None:
     path = ROOT / "apps/frontend/src/locales" / language / "devsecops.json"
     labels = json.loads(path.read_text(encoding="utf-8"))["verdicts"]["reason"]
     assert codes == set(labels)
+    description = GateCheck.model_fields["reason_codes"].description or ""
+    assert codes <= set(re.findall(r"`(\w+)`", description))

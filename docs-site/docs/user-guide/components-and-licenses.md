@@ -68,7 +68,7 @@ The engine decides `excluded` for the platform it built for, which is the `GOOS`
 
 For such a component the gate does not count critical CVEs, EPSS or KEV matches, or a forbidden license. The same applies to the per-gate SCA check, including a lower `block_severity` and its excepted counts, and to the dashboard list of blocked builds. When something was left out, the gate result says how many components in `excluded_component_count` and in its reason, which the PR comment shows, even when the gate passes.
 
-The per-gate SCA result counts separately, because its `block_severity` and exceptions can differ. When the exclusion took something from it that would have counted, the gate's `reason_codes` hold `scope_excluded` and `excluded_component_count` says how many components were left out. The stored [gate verdict](../reference/gate-verdicts-api.md) keeps both, and the commit status of a passing SCA gate says the number.
+The per-gate SCA result counts separately, because its `block_severity` and exceptions can differ. When the exclusion took something from it that would have counted, the gate's `reason_codes` hold `scope_excluded` and `excluded_component_count` says how many components were left out. The stored [gate verdict](../reference/gate-verdicts-api.md) keeps both, whether that gate passes or fails. The commit status names the number only when the SCA gate passes, and leaves it out when the host's length limit has no room for it.
 
 For an excluded Go module, the component drawer and the full component page also show under **Usage** the platforms BomLens names for it (the `bomlens:go-build-platforms` property, for example `windows/amd64`).
 

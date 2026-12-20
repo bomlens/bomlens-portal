@@ -70,7 +70,7 @@ stateDiagram-v2
 
 VEX 분류는 조건 1에 직접 반영됩니다. 발견 항목을 제외 상태로 옮기면 다음 스캔에서 집계에서 빠집니다. 컴포넌트 승인은 **어느 조건에도** 반영되지 않습니다.
 
-[`DEPENDENCY_SCOPE_EXCLUDED_ENABLED`](./components-and-licenses.md#excluded-scope)를 켜면 Critical CVE와 금지 라이선스 조건에서 BomLens 엔진 스캔이 `excluded`로 표시한 Go 모듈을 건너뜁니다. 업로드한 SBOM은 기존처럼 판정합니다. 이때 [게이트별 SCA 결과](../reference/gate-result-checks.md)에는 사유 코드 `scope_excluded`와 뺀 컴포넌트 수가 담기고, SCA 게이트를 통과한 커밋 상태에도 그 수가 표시됩니다.
+[`DEPENDENCY_SCOPE_EXCLUDED_ENABLED`](./components-and-licenses.md#excluded-scope)를 켜면 Critical CVE와 금지 라이선스 조건에서 BomLens 엔진 스캔이 `excluded`로 표시한 Go 모듈을 건너뜁니다. 업로드한 SBOM은 기존처럼 판정합니다. 이때 [게이트별 SCA 결과](../reference/gate-result-checks.md)에는 사유 코드 `scope_excluded`와 뺀 컴포넌트 수가 담기고, 게이트가 위반 상태여도 담깁니다. 커밋 상태에는 통과한 경우에만 그 수가 표시됩니다.
 
 이 설정을 켜거나 끈 뒤에도 커밋에 이미 저장된 게이트 판정은 다시 평가할 때까지 그대로입니다. 판정을 근거로 삼기 전에 게이트 확인을 다시 실행하거나 다시 스캔합니다.
 

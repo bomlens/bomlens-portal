@@ -98,8 +98,12 @@ function goBuildPlatforms(raw: Record<string, unknown>): string | null {
       name?: unknown;
       value?: unknown;
     };
-    if (name === GO_BUILD_PLATFORMS_PROPERTY && typeof value === "string") {
-      return value.trim() || null;
+    if (
+      name === GO_BUILD_PLATFORMS_PROPERTY &&
+      typeof value === "string" &&
+      value.trim()
+    ) {
+      return value.trim();
     }
   }
   return null;
@@ -119,7 +123,8 @@ export function ComponentDetailBody({ detail }: ComponentDetailBodyProps) {
   // Only an excluded component names them, and `excluded` is only answered
   // while the server's DEPENDENCY_SCOPE_EXCLUDED_ENABLED is on.
   const platforms =
-    detail.dependency_scope === "excluded"
+    detail.dependency_scope === "excluded" &&
+    detail.purl?.startsWith("pkg:golang/")
       ? goBuildPlatforms(detail.raw_data)
       : null;
 

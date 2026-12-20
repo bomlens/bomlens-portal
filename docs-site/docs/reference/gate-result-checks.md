@@ -107,7 +107,8 @@ The new fields come after the existing ones:
   `kev`, `eol`, `incomplete_scan`, `malicious`). `scope_excluded` (SCA) comes
   with `excluded_component_count`: components with a finding or forbidden
   license that would have counted, left out as
-  [excluded](../user-guide/components-and-licenses.md#excluded-scope). Both are
+  [excluded](../user-guide/components-and-licenses.md#excluded-scope). A gate in
+  violation carries them too. Both are
   absent when there is none. Ignore codes you do not know.
 
 <!-- docs-uat: id=gate-checks-fields kind=manual tier=manual -->
