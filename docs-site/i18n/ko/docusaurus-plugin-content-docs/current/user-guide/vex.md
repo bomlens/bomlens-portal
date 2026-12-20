@@ -138,6 +138,8 @@ VEX import는 **대량 분류** 행위로(업로드 한 번이 다수의 결과�
 statement(해당 스캔에 CVE가 없거나 purl이 일치하지 않음)는 **사유와 함께 skip**되며,
 전체 import를 실패시키지 않습니다.
 
+`BOMLENS_FORMAT_COMPAT_ENABLED=true`로 켜면(기본값은 꺼짐), Go 표준 라이브러리를 `pkg:github/golang/go@go<version>`(BomLens 1.15.13 이상)으로 적은 statement가 `pkg:golang/stdlib@<version>`으로 저장된 발견 항목에도 일치합니다. 다른 purl은 바꾸지 않습니다.
+
 ### 상태 매핑 (VEX → 포털)
 
 import는 각 VEX 상태를 하나의 정규 포털 상태로 역매핑합니다:

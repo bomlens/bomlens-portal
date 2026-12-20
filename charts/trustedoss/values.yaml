@@ -112,6 +112,10 @@ env:
   # reposted and keeps its scan and runs out of retention (1 to 3650).
   gateVerdictRepostWindowDays: 30
 
+  # BOMLENS_FORMAT_COMPAT_ENABLED: read the SBOM shape of BomLens 1.15.13+ in
+  # uploaded SBOMs and imported VEX documents. Off by default.
+  bomlensFormatCompat: false
+
   # PRIORITY_STORAGE_ENABLED: stored finding priorities, recomputed when an
   # input changes and backfilled daily. Off by default; off means nothing
   # writes them. Not supported before 0.31.0.
