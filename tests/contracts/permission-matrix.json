@@ -809,6 +809,16 @@
     },
     {
       "method": "GET",
+      "path": "/v1/projects/{project_id}/gate-verdicts",
+      "gate": "role>=viewer"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/{project_id}/gate-verdicts/{verdict_id}",
+      "gate": "role>=viewer"
+    },
+    {
+      "method": "GET",
       "path": "/v1/projects/{project_id}/governance",
       "gate": "role>=viewer"
     },

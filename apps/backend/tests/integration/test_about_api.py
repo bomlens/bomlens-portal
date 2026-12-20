@@ -140,6 +140,25 @@ async def test_about_reports_the_services_screen_flags(
     assert features[key] is expected
 
 
+@pytest.mark.parametrize(("value", "expected"), [("true", True), ("false", False)])
+async def test_about_reports_the_gate_verdict_screens(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, value: str, expected: bool
+) -> None:
+    """The verdict history and pages; the switch also needs the repost task."""
+    from core.config import GATE_VERDICT_REPOST_TASK
+    from tasks.celery_app import celery_app
+
+    monkeypatch.setenv("GATE_VERDICTS_ENABLED", value)
+    monkeypatch.setitem(
+        celery_app.conf.beat_schedule,
+        "gate-verdict-repost",
+        {"task": GATE_VERDICT_REPOST_TASK, "schedule": 60.0},
+    )
+    features = (await client.get("/v1/about")).json()["features"]
+
+    assert features["gate_verdicts"] is expected
+
+
 async def test_about_document_list_carries_sizes(client: AsyncClient) -> None:
     """Sizes are real in a complete deployment — a null would mean a missing file."""
     response = await client.get("/v1/about")

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 BomLens Portal contributors
-"""``POST /v1/projects/{project_id}/gate-verdicts`` (stage 4, unit 4-11, G5-3).
+"""``POST /v1/projects/{project_id}/gate-verdicts`` (stage 4, unit 4-11, G5-3)
+and the two reads of what it stored (unit 4-17).
 
 A CI job calls this when its pipeline is done. The portal judges every gate
 for the commit, stores the verdict and posts it as a commit status through
@@ -15,6 +16,10 @@ it (422), a repository that is not where the status goes (422). Then the
 states: an archived project, a busy commit, no free status name, evidence
 that changed while writing (409). A post that fails is not an error: the
 verdict is stored and the answer is 201 with ``posted: false`` and a reason.
+
+The reads (``GET .../gate-verdicts`` and ``.../gate-verdicts/{verdict_id}``)
+take a JWT and follow the other project reads: 404 for a caller who may not see
+the project, and the same 404 for a verdict of another project.
 
 Behind ``GATE_VERDICTS_ENABLED`` (off by default): while it is off the route
 answers 404 like a path that does not exist and is left out of the OpenAPI
@@ -31,7 +36,7 @@ import uuid
 from typing import Any
 
 import structlog
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from limits import parse as parse_limit
@@ -45,13 +50,25 @@ from api.v1.policy_gate import _gate_check
 from core.config import gate_verdict_rate_limit, gate_verdicts_enabled
 from core.db import get_db
 from core.errors import problem_response
+from core.pagination import Page, PageParams
 from core.ratelimit import _authenticated_user_key, limiter
+from core.security import CurrentUser, require_role
 from core.security_check_auth import require_gate_verdict_poster
-from schemas.gate_verdict import GateVerdictCreate, GateVerdictOut
+from models.gate_verdict import GateVerdict
+from schemas.gate_verdict import (
+    GateVerdictCreate,
+    GateVerdictDetailOut,
+    GateVerdictOut,
+    GateVerdictSummaryOut,
+    StoredGateCheck,
+)
 from services import gate_verdict_posting as posting
+from services import gate_verdict_service
 from services.gate_checks import normalize_commit_sha
 from services.security_check_access import Uploader, authorize_upload
 from services.security_check_errors import UploadProjectNotFound, UploadRoleInsufficient
+from services.security_check_project_access import VIEW_MIN_ROLE, authorize_project
+from services.security_check_project_errors import SecurityCheckProblem
 
 log = structlog.get_logger("api.gate_verdicts")
 
@@ -321,6 +338,127 @@ async def post_gate_verdict(
 
     return JSONResponse(
         _answer(submitted).model_dump(mode="json"), status_code=status.HTTP_201_CREATED
+    )
+
+
+def _checks(verdict: GateVerdict) -> list[StoredGateCheck]:
+    return [StoredGateCheck.model_validate(record) for record in verdict.checks]
+
+
+def _summary_fields(verdict: GateVerdict, checks: list[StoredGateCheck]) -> dict[str, Any]:
+    return {
+        "id": verdict.id,
+        "project_id": verdict.project_id,
+        "commit_sha": verdict.commit_sha,
+        "status_name": verdict.status_name,
+        "is_head": verdict.is_head,
+        "overall": verdict.overall,
+        "target_state": verdict.target_state,
+        "posted": verdict.delivery_posted,
+        "delivery_state": verdict.delivery_state,
+        "reason": verdict.delivery_reason,
+        "failed_checks": [
+            c.check_type for c in checks if c.decides_overall and c.verdict == "fail"
+        ],
+        "excepted_count": sum(c.excepted_count for c in checks),
+        "created_at": verdict.created_at,
+    }
+
+
+def _read_refused(request: Request, exc: SecurityCheckProblem) -> JSONResponse:
+    return problem_response(
+        status_code=exc.status_code,
+        title=exc.title,
+        detail=exc.detail,
+        instance=request.url.path,
+        type_=exc.type_uri,
+        **exc.extensions,
+    )
+
+
+_READ_RESPONSES: dict[int | str, dict[str, Any]] = {
+    404: {
+        "description": "No such project or verdict for the caller, or GATE_VERDICTS_ENABLED "
+        "is off."
+    },
+}
+
+
+@router.get(
+    "/projects/{project_id}/gate-verdicts",
+    response_model=Page[GateVerdictSummaryOut],
+    responses=_READ_RESPONSES,
+    summary="The stored gate verdicts of a project, newest first",
+)
+async def list_gate_verdicts(
+    project_id: uuid.UUID,
+    request: Request,
+    commit_sha: str | None = Query(None, description="Only the verdicts of this commit."),
+    heads_only: bool = Query(False, description="Only the verdict in force per commit."),
+    page: PageParams = Depends(),
+    session: AsyncSession = Depends(get_db),
+    actor: CurrentUser = Depends(require_role(VIEW_MIN_ROLE)),
+) -> Page[GateVerdictSummaryOut] | JSONResponse:
+    try:
+        await authorize_project(session, actor, project_id, minimum_role=VIEW_MIN_ROLE)
+    except SecurityCheckProblem as exc:
+        return _read_refused(request, exc)
+    if commit_sha is not None:
+        try:
+            commit_sha = normalize_commit_sha(commit_sha)
+        except ValueError:
+            return _problem(
+                request,
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                "Invalid Request",
+                "commit_sha must be a full 40 or 64 character hex commit id",
+                "invalid-commit-sha",
+            )
+    rows, total = await gate_verdict_service.verdict_page(
+        session,
+        project_id,
+        commit_sha=commit_sha,
+        heads_only=heads_only,
+        limit=page.limit,
+        offset=page.offset,
+    )
+    return Page[GateVerdictSummaryOut].of(
+        [GateVerdictSummaryOut(**_summary_fields(v, _checks(v))) for v in rows],
+        total=total,
+        params=page,
+    )
+
+
+@router.get(
+    "/projects/{project_id}/gate-verdicts/{verdict_id}",
+    response_model=GateVerdictDetailOut,
+    responses=_READ_RESPONSES,
+    summary="One stored gate verdict with its gates and evidence",
+)
+async def get_gate_verdict(
+    project_id: uuid.UUID,
+    verdict_id: uuid.UUID,
+    request: Request,
+    session: AsyncSession = Depends(get_db),
+    actor: CurrentUser = Depends(require_role(VIEW_MIN_ROLE)),
+) -> GateVerdictDetailOut | JSONResponse:
+    try:
+        await authorize_project(session, actor, project_id, minimum_role=VIEW_MIN_ROLE)
+    except SecurityCheckProblem as exc:
+        return _read_refused(request, exc)
+    verdict = await gate_verdict_service.project_verdict(session, project_id, verdict_id)
+    if verdict is None:
+        return _problem(
+            request, status.HTTP_404_NOT_FOUND, "Verdict Not Found", "Verdict not found."
+        )
+    checks = _checks(verdict)
+    return GateVerdictDetailOut(
+        **_summary_fields(verdict, checks),
+        description=verdict.delivery_description,
+        sha_source=verdict.sha_source,
+        evidence_scan_id=verdict.evidence_scan_id,
+        evidence_run_ids=list(verdict.evidence_run_ids or []),
+        checks=checks,
     )
 
 

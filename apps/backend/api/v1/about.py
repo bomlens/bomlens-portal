@@ -31,6 +31,7 @@ from core.config import (
     deployment_records_enabled,
     external_package_lookup_enabled,
     gate_checks_enabled,
+    gate_verdicts_enabled,
     group_cascade_enabled,
     intake_requests_enabled,
     priority_storage_enabled,
@@ -108,6 +109,9 @@ async def get_about(
             # The policy screen shows what a gate would have blocked only
             # while the observation counts answer (unit 4-15).
             "gate_checks": gate_checks_enabled(),
+            # The verdict pages and the history on the DevSecOps tab exist
+            # only while the verdict routes answer (unit 4-17).
+            "gate_verdicts": gate_verdicts_enabled(),
             # The service page shows reported deployments only while the
             # deployment routes answer (they also need `services`).
             "deployment_records": services_enabled() and deployment_records_enabled(),

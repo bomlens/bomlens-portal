@@ -1682,3 +1682,117 @@ async def test_the_gates_and_the_description_come_from_one_snapshot(
     assert first.plan.target_state == second.plan.target_state == "failure"
     assert "Upload refused" not in first.plan.description
     assert "Upload refused: HTTP 413" in second.plan.description
+
+
+# ---------------------------------------------------------------------------
+# Reads (unit 4-17)
+# ---------------------------------------------------------------------------
+
+
+async def read(
+    client: AsyncClient, world: World, suffix: str = "", headers: dict[str, str] | None = None
+) -> httpx.Response:
+    return await client.get(
+        url(world) + suffix, headers=member(world) if headers is None else headers
+    )
+
+
+async def test_the_reads_answer_the_stored_verdicts(
+    world: World, client: AsyncClient, host: Host
+) -> None:
+    critical_scan(world)
+    first = (await post(client, world)).json()
+    second = (await post(client, world)).json()
+    other = (await post(client, world, commit_sha=OTHER_SHA)).json()
+
+    listed = (await read(client, world)).json()
+    assert [i["id"] for i in listed["items"]] == [other["id"], second["id"], first["id"]]
+    assert (listed["total"], listed["page"]) == (3, 1)
+    assert [i["is_head"] for i in listed["items"]] == [True, True, False]
+    assert "sca" in listed["items"][1]["failed_checks"]
+    assert listed["items"][1]["posted"] is True
+
+    heads_only = (await read(client, world, "?heads_only=true")).json()
+    assert [i["id"] for i in heads_only["items"]] == [other["id"], second["id"]]
+    assert heads_only["total"] == 2
+
+    of_commit = (await read(client, world, f"?commit_sha={SHA.upper()}")).json()
+    assert [i["id"] for i in of_commit["items"]] == [second["id"], first["id"]]
+
+    paged = (await read(client, world, "?page=2&page_size=2")).json()
+    assert [i["id"] for i in paged["items"]] == [first["id"]]
+    assert paged["total"] == 3
+
+    bad = await read(client, world, "?commit_sha=zz")
+    assert bad.status_code == 422 and bad.json()["type"] == PROBLEM + "invalid-commit-sha"
+
+    detail = (await read(client, world, f"/{second['id']}")).json()
+    assert detail["description"] == second["description"]
+    assert detail["evidence_scan_id"] == second["evidence_scan_id"]
+    sca = next(c for c in detail["checks"] if c["check_type"] == "sca")
+    assert (sca["state"], sca["verdict"]) == ("violation", "fail")
+    assert sca["policy"]["block_severity"] == "critical"
+    assert detail["excepted_count"] == sum(c["excepted_count"] for c in detail["checks"])
+    # Only a blocking gate that fails is named; a warning gate is not.
+    assert detail["failed_checks"] == [
+        c["check_type"]
+        for c in detail["checks"]
+        if c["decides_overall"] and c["verdict"] == "fail"
+    ]
+
+
+async def test_a_warning_gate_is_not_listed_as_failed(
+    world: World, client: AsyncClient, host: Host
+) -> None:
+    critical_scan(world)
+    policy(world, "sca", enforcement_mode="warn")
+    verdict = (await post(client, world)).json()
+    detail = (await read(client, world, f"/{verdict['id']}")).json()
+    sca = next(c for c in detail["checks"] if c["check_type"] == "sca")
+    assert (sca["verdict"], sca["decides_overall"]) == ("fail", False)
+    assert "sca" not in detail["failed_checks"]
+
+
+async def test_a_viewer_reads_and_hidden_reads_are_404(
+    world: World, client: AsyncClient, host: Host
+) -> None:
+    critical_scan(world)
+    verdict = (await post(client, world)).json()
+    sibling = Project(
+        team_id=world.group.id, name=f"S {world.suffix}", slug=f"s-{world.suffix.lower()}"
+    )
+    world.s.add(sibling)
+    world.s.commit()
+    world.s.execute(
+        sa.update(Membership).where(Membership.user_id == world.member.id).values(role="viewer")
+    )
+    world.s.commit()
+    assert (await read(client, world)).status_code == 200
+    assert (await read(client, world, f"/{verdict['id']}")).status_code == 200
+
+    stranger = bearer(jwt_for(world.stranger))
+    for suffix in ("", f"/{verdict['id']}", f"/{uuid.uuid4()}", "?commit_sha=zz"):
+        hidden = await read(client, world, suffix, stranger)
+        assert hidden.status_code == 404, (suffix, hidden.text)
+    missing = await read(client, world, f"/{uuid.uuid4()}")
+    assert missing.status_code == 404 and missing.json()["title"] == "Verdict Not Found"
+    # A verdict of one project is not another's, even for a member of both.
+    through_sibling = await client.get(
+        f"/v1/projects/{sibling.id}/gate-verdicts/{verdict['id']}", headers=member(world)
+    )
+    assert through_sibling.status_code == 404
+    assert (await client.get(url(world))).status_code == 401
+
+
+async def test_the_switch_off_hides_the_reads(
+    world: World, client: AsyncClient, host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from main import app
+
+    critical_scan(world)
+    verdict = (await post(client, world)).json()
+    monkeypatch.setenv("GATE_VERDICTS_ENABLED", "false")
+    for suffix in ("", f"/{verdict['id']}"):
+        assert (await read(client, world, suffix)).status_code == 404
+    paths = app.openapi()["paths"]
+    assert "/v1/projects/{project_id}/gate-verdicts/{verdict_id}" not in paths
