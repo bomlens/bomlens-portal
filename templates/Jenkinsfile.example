@@ -56,6 +56,14 @@ pipeline {
         TRUSTEDOSS_POST_PR_COMMENT = 'true'
         TRUSTEDOSS_POLL_TIMEOUT   = '1800'
         TRUSTEDOSS_POLL_INTERVAL  = '30'
+        // 'true' scans exactly the commit this build checked out (GIT_COMMIT)
+        // instead of the branch's latest state. Needs COMMIT_PINNED_SCANS_ENABLED
+        // on the portal. A pull request build that merges the target branch
+        // locally has a GIT_COMMIT the host never saw, which the portal cannot
+        // fetch: build the pull request's own revision when you turn this on.
+        // This example always gates on the exit code; commit statuses come
+        // from the GitLab template and the GitHub Action.
+        TRUSTEDOSS_PIN_COMMIT     = 'false'
         // SARIF upload: the branch whose builds may use the baseline key, and
         // the credential id of that key (empty = no evidence uploads).
         TRUSTEDOSS_DEFAULT_BRANCH = 'main'
@@ -126,12 +134,26 @@ pipeline {
                             set +x
                             set -eu
                             api="${TRUSTEDOSS_API_URL%/}"
+                            # Checked here, before any request. Only a source
+                            # scan checks out a commit.
+                            pin=""
+                            if [ "${TRUSTEDOSS_PIN_COMMIT:-false}" = "true" ] && [ "$TRUSTEDOSS_SCAN_KIND" = "source" ]; then
+                                pin="${GIT_COMMIT:-}"
+                                case "$pin" in
+                                    *[!0-9a-fA-F]*) pin="" ;;
+                                esac
+                                if [ "${#pin}" -ne 40 ] && [ "${#pin}" -ne 64 ]; then
+                                    echo "FATAL: GIT_COMMIT is not a full commit id, so the commit cannot be pinned." >&2
+                                    exit 1
+                                fi
+                            fi
                             body=$(jq -nc --arg kind "$TRUSTEDOSS_SCAN_KIND" \
                                 --arg ref "${TRUSTEDOSS_REF:-}" \
+                                --arg sha "$pin" \
                                 '{kind: $kind, metadata: (
                                     {source: "jenkins"}
                                     + (if $ref == "" then {} else {ref: $ref} end)
-                                )}')
+                                )} + (if $sha == "" then {} else {commit_sha: $sha} end)')
 
                             # The key goes to curl on stdin as a config line. A
                             # portal key has only these characters. The later
@@ -194,6 +216,9 @@ pipeline {
                                     *)
                                         echo "FATAL: unexpected HTTP $http_code from scan trigger:" >&2
                                         printf '%s\\n' "$json_body" >&2
+                                        if [ -n "$pin" ] && [ "$http_code" = "422" ]; then
+                                            echo "The scan was pinned to commit $pin. A portal without COMMIT_PINNED_SCANS_ENABLED refuses commit_sha." >&2
+                                        fi
                                         exit 1
                                         ;;
                                 esac

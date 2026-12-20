@@ -112,13 +112,17 @@ jobs:
 | `sarif-file` | no | - | 스캔의 미해결 결과를 SARIF 2.1.0 문서로 쓸 경로입니다. 저장소의 Code scanning 탭에 올리는 데 씁니다. 비워 두면 아무것도 쓰지 않습니다. [코드 스캐닝에 결과 게시](#코드-스캐닝에-결과-게시)를 보세요. |
 | `poll-timeout-seconds` | no | `1800` | 스캔이 최종 상태에 도달할 때까지 기다리는 최대 초. |
 | `poll-interval-seconds` | no | `30` | 스캔 상태 폴링 간격(초). |
+| `gate-mode` | no | `exit-code` | `exit-code`는 게이트가 실패하면 1로 끝납니다. `status`는 BomLens Portal에 커밋 상태 게시를 요청하고, 게시하지 못했을 때만 1로 끝납니다. [커밋 상태 모드](gate-mode.md)를 보세요. |
+| `commit-sha` | no | - | status 모드에서 스캔하고 판정할 커밋의 전체 id입니다. 비워 두면 풀 리퀘스트의 헤드 커밋이나 푸시한 커밋을 씁니다. |
+| `pin-commit` | no | `false` | `true`이면 exit-code 모드의 스캔도 ref 대신 그 커밋을 정확히 체크아웃합니다. |
+| `verdict-timeout-seconds` | no | `600` | status 모드에서 게이트가 아직 실행 중일 때 기다리는 최대 초. |
 
 ## 출력
 
 | 이름 | 설명 |
 |---|---|
 | `scan-id` | 큐에 넣고 평가한 스캔의 UUID. |
-| `gate` | `pass` 또는 `fail`. |
+| `gate` | `pass` 또는 `fail`. status 모드에서는 커밋 상태를 게시한 판정입니다. |
 | `reason` | `gate == 'fail'`일 때 사람이 읽는 사유, 그 외에는 빈 문자열. |
 | `critical-cve-count` | 평가된 스캔의 미해결 critical 발견 수. |
 | `forbidden-license-count` | 금지 분류 라이선스를 가진 고유 컴포넌트 수. |
@@ -131,6 +135,9 @@ jobs:
 | `eol-gate-count` | 평가한 스캔에서 지원 종료된 릴리스 라인을 쓰는 컴포넌트 수입니다. 지원 종료 축이 꺼져 있으면(기본) `0`입니다. |
 | `eol-outcome` | 지원 종료 축이 무엇을 판단할 수 있었는지이며 값 네 개는 같습니다. 여기서는 `partial`이 통상적인 상태입니다. 수명 카탈로그가 런타임과 프레임워크를 추린 목록이라 대부분의 애플리케이션 의존성에는 항목이 없습니다. |
 | `component-outcome` | 스캔의 SBOM에 무엇이 담겼는지입니다. `components_found`가 통상적인 경우입니다. `empty_no_manifests`와 `empty_with_manifests`는 둘 다 컴포넌트가 하나도 나오지 않았다는 뜻이라, 게이트 통과는 깨끗하다는 판정이 아니라 판단할 대상이 없었다는 뜻입니다. 앞은 BomLens Portal이 읽지 못하는 빌드 시스템에서 정상적으로 나오는 값이고, 뒤는 스캔이 실패했다는 신호입니다. 이 값을 보고하지 못하는 구버전 포털에서는 비어 있습니다. |
+| `commit-status` | status 모드에서 BomLens Portal이 게시한 커밋 상태(`success`, `failure`, `error`)이고, 기다리는 시간이 끝났으면 `pending`입니다. exit-code 모드에서는 비어 있습니다. |
+| `status-posted` | status 모드에서 코드 호스트가 커밋 상태를 받아들였으면 `true`입니다. exit-code 모드에서는 비어 있습니다. |
+| `checks` | status 모드에서 판정의 게이트별 결과를 담은 JSON 배열입니다. exit-code 모드에서는 비어 있습니다. |
 
 후속 스텝에서 사용:
 

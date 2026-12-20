@@ -9,6 +9,18 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Added
 
+- Commit status mode for the GitLab CI template (`TRUSTEDOSS_GATE_MODE: status`)
+  and the scan action (`gate-mode: status`). The job scans exactly the commit
+  it built, sends it to `POST gate-verdicts`, asks again while the verdict is
+  pending (`TRUSTEDOSS_VERDICT_TIMEOUT` / `verdict-timeout-seconds`, default
+  600 seconds), and exits 0 when the commit status is posted, whatever the
+  verdict. In this mode the GitLab SARIF upload job records `CI_COMMIT_SHA`,
+  the merge result commit in a merged results pipeline. Needs
+  `GATE_VERDICTS_ENABLED` and `COMMIT_PINNED_SCANS_ENABLED`. The default mode
+  is unchanged: the same requests, output and exit codes as before.
+- `TRUSTEDOSS_PIN_COMMIT` (GitLab, Jenkins) and `pin-commit` (action), off by
+  default, pin an exit code mode scan to the built commit.
+
 - `BOMLENS_FORMAT_COMPAT_ENABLED` (off by default) reads the SBOM shape of
   BomLens 1.15.13+ outside the engine's own scans. An uploaded BomLens SBOM
   leaves the scanned image out of the components and stores the Go standard

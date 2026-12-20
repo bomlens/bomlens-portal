@@ -59,6 +59,10 @@ That's it. The action:
 | `post-pr-comment` | no | `true` | If `true` (and the workflow was triggered by `pull_request`), posts the SCA report as a PR comment. |
 | `poll-timeout-seconds` | no | `1800` | Max seconds to wait for the scan to reach a terminal state. Real source scans typically finish in 1–10 min (cdxgen + Trivy). |
 | `poll-interval-seconds` | no | `30` | Seconds between scan-status polls. |
+| `gate-mode` | no | `exit-code` | `exit-code` exits 1 when the gate fails. `status` asks BomLens Portal to post a commit status and exits 1 only when it could not. See the commit status mode guide in the documentation. |
+| `commit-sha` | no | none | Commit to scan and judge in status mode, a full commit id. Empty means the pull request's head commit, or the pushed commit. |
+| `pin-commit` | no | `false` | `true` makes an exit-code mode scan check out exactly that commit instead of the ref. |
+| `verdict-timeout-seconds` | no | `600` | Status mode: seconds to wait while a gate is still running. |
 
 ## Outputs
 
@@ -69,6 +73,9 @@ That's it. The action:
 | `reason` | Human-readable reason when `gate == 'fail'`. On a pass it is empty, unless the portal has `DEPENDENCY_SCOPE_EXCLUDED_ENABLED` on and left components out of the verdict, in which case it says how many. Use `gate`, not an empty `reason`, to tell pass from fail. |
 | `critical-cve-count` | Open critical-severity findings on the evaluated scan. |
 | `forbidden-license-count` | Distinct components with at least one forbidden-classification license. |
+| `commit-status` | Status mode: the commit status BomLens Portal posted, or `pending` when the wait ran out. |
+| `status-posted` | Status mode: `true` when the code host accepted the commit status. |
+| `checks` | Status mode: the per-gate results of the verdict as a JSON array. |
 
 ---
 

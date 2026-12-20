@@ -114,6 +114,7 @@ const sidebars: SidebarsConfig = {
         "ci-integration/github-actions",
         "ci-integration/gitlab-ci",
         "ci-integration/jenkins",
+        "ci-integration/gate-mode",
         "ci-integration/webhooks",
         "ci-integration/scheduled-scans",
         "ci-integration/sbom-upload",

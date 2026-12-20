@@ -36,6 +36,25 @@
 #   TRUSTEDOSS_POST_MR_COMMENT    true | false                (default: true)
 #   TRUSTEDOSS_POLL_TIMEOUT       seconds                     (default: 1800)
 #   TRUSTEDOSS_POLL_INTERVAL      seconds                     (default: 30)
+#   TRUSTEDOSS_GATE_MODE          exit_code | status          (default: exit_code)
+#                                 exit_code: the job fails when the gate fails.
+#                                 status: BomLens Portal judges the commit
+#                                 (CI_COMMIT_SHA) and posts a commit status;
+#                                 the job fails only when that status could not
+#                                 be posted. Needs GATE_VERDICTS_ENABLED and
+#                                 COMMIT_PINNED_SCANS_ENABLED on the portal.
+#                                 Set it as a project CI/CD variable or under
+#                                 the top-level `variables:`, so the upload
+#                                 job below sees it too.
+#   TRUSTEDOSS_PIN_COMMIT         true | false                (default: false)
+#                                 exit_code mode: scan exactly CI_COMMIT_SHA.
+#                                 Status mode always does.
+#   TRUSTEDOSS_VERDICT_TIMEOUT    seconds                     (default: 600)
+#                                 status mode: how long to wait while a gate
+#                                 is still running.
+# These three are read with their defaults in the script rather than set
+# under `variables:` below, because a job's own variables would override a
+# value set under the top-level `variables:`.
 # =============================================================================
 
 # Hidden base job — `extends: .trustedoss-sca` to materialize it. Keeping the
@@ -107,16 +126,59 @@
         echo "Set it to the image the portal should pull, e.g. registry.example.com/acme/api:1.4.0."
         exit 1
       fi
+      # Gate mode. Every value is checked here, before any request, and none
+      # is read from a file in the job's folder.
+      case "${TRUSTEDOSS_GATE_MODE:-exit_code}" in
+        exit_code) TRUSTEDOSS_GATE_MODE=exit_code ;;
+        status) TRUSTEDOSS_GATE_MODE=status ;;
+        *)
+          echo "FATAL: TRUSTEDOSS_GATE_MODE must be exit_code or status."
+          exit 1
+          ;;
+      esac
+      TRUSTEDOSS_VERDICT_SHA=""
+      TRUSTEDOSS_PIN_SHA=""
+      if [ "$TRUSTEDOSS_GATE_MODE" = "status" ] || [ "${TRUSTEDOSS_PIN_COMMIT:-false}" = "true" ]; then
+        TRUSTEDOSS_VERDICT_SHA="${CI_COMMIT_SHA:-}"
+        case "$TRUSTEDOSS_VERDICT_SHA" in
+          *[!0-9a-fA-F]*) TRUSTEDOSS_VERDICT_SHA="" ;;
+        esac
+        if [ "${#TRUSTEDOSS_VERDICT_SHA}" -ne 40 ] && [ "${#TRUSTEDOSS_VERDICT_SHA}" -ne 64 ]; then
+          echo "FATAL: CI_COMMIT_SHA is not a full commit id, so the commit cannot be pinned."
+          exit 1
+        fi
+        # Only a source scan checks out a commit.
+        if [ "$TRUSTEDOSS_SCAN_KIND" = "source" ]; then
+          TRUSTEDOSS_PIN_SHA="$TRUSTEDOSS_VERDICT_SHA"
+        fi
+      fi
+      if [ "$TRUSTEDOSS_GATE_MODE" = "status" ]; then
+        # Both are used as numbers below, and shell arithmetic would evaluate
+        # anything but digits as an expression. Short, so sums cannot wrap.
+        case "${TRUSTEDOSS_VERDICT_TIMEOUT:-600}" in
+          '' | *[!0-9]* | ??????*)
+            echo "FATAL: TRUSTEDOSS_VERDICT_TIMEOUT must be a number of seconds (at most 5 digits)."
+            exit 1
+            ;;
+        esac
+        case "${TRUSTEDOSS_POLL_INTERVAL:-}" in
+          '' | *[!0-9]* | ?????*)
+            echo "FATAL: TRUSTEDOSS_POLL_INTERVAL must be a number of seconds (at most 4 digits)."
+            exit 1
+            ;;
+        esac
+      fi
       body=$(jq -nc --arg kind "$TRUSTEDOSS_SCAN_KIND" \
         --arg ref "${CI_COMMIT_REF_NAME:-}" \
         --arg mr "${CI_MERGE_REQUEST_IID:-}" \
         --arg image "${TRUSTEDOSS_IMAGE_REF:-}" \
+        --arg sha "$TRUSTEDOSS_PIN_SHA" \
         '{kind: $kind, metadata: (
             {source: "gitlab-ci"}
             + (if $ref == "" then {} else {ref: $ref} end)
             + (if $mr  == "" then {} else {merge_request_iid: ($mr | tonumber)} end)
             + (if $image == "" then {} else {image_ref: $image} end)
-        )}')
+        )} + (if $sha == "" then {} else {commit_sha: $sha} end)')
 
       # The key goes to curl on stdin as a config line. A portal key has only
       # these characters. Every later step shares this shell and this key.
@@ -174,6 +236,9 @@
           *)
             echo "FATAL: unexpected HTTP $http_code from scan trigger:"
             echo "$json_body"
+            if [ -n "$TRUSTEDOSS_PIN_SHA" ] && [ "$http_code" = "422" ]; then
+              echo "The scan was pinned to commit $TRUSTEDOSS_PIN_SHA. A portal without COMMIT_PINNED_SCANS_ENABLED refuses commit_sha."
+            fi
             exit 1
             ;;
         esac
@@ -242,6 +307,9 @@
     # -------------------------------------------------------------------------
     # 3) Evaluate gate
     #
+    # exit_code mode reads GET gate-result. Status mode sends the verdict
+    # request instead (POST gate-verdicts) and asks again while it is pending.
+    #
     # The `ref` query pins the verdict to the branch this pipeline scanned.
     # Omit it and the portal answers with its main line's newest succeeded
     # scan, so a merge-request pipeline that just waited out its own scan
@@ -251,75 +319,234 @@
     - |
       set -euo pipefail
       api="${TRUSTEDOSS_API_URL%/}"
-      # --get + --data-urlencode, not concatenation: a ref like
-      # `feature/oauth` carries a slash that must stay in the query value.
-      # Positional parameters rather than a bash array — this template runs
-      # under the image's /bin/sh, which has no arrays.
-      set -- -q -K - --fail-with-body -sS \
-        -H "Accept: application/json" \
-        -w "\n%{http_code}" \
-        --get "${api}/v1/projects/${TRUSTEDOSS_PROJECT_ID}/gate-result"
-      if [ -n "${CI_COMMIT_REF_NAME:-}" ]; then
-        set -- "$@" --data-urlencode "ref=${CI_COMMIT_REF_NAME}"
-      fi
-      response=$(printf 'header = "Authorization: Bearer %s"\n' "$TRUSTEDOSS_API_KEY" |
-        curl "$@") || {
-          echo "FATAL: gate-result fetch failed:"
-          echo "$response"
-          exit 1
-        }
-      http_code=$(echo "$response" | tail -n1)
-      json_body=$(echo "$response" | sed '$d')
-      if [ "$http_code" != "200" ]; then
-        echo "FATAL: unexpected HTTP $http_code from gate-result:"
-        echo "$json_body"
-        exit 1
-      fi
-      gate=$(echo "$json_body" | jq -r '.gate')
-      reason=$(echo "$json_body" | jq -r '.reason // ""')
-      critical=$(echo "$json_body" | jq -r '.critical_cve_count // 0')
-      forbidden=$(echo "$json_body" | jq -r '.forbidden_license_count // 0')
-      outcome=$(echo "$json_body" | jq -r '.component_outcome // ""')
-      # Only known words reach trustedoss.env, which later jobs read. A
-      # verdict that is neither pass nor fail closes the gate: the job stops
-      # here rather than letting step 5 read it as a pass. An unknown
-      # component outcome is only informative and is written empty.
-      case "$gate" in
-        pass|fail) ;;
-        *)
-          echo "FATAL: unexpected gate value from gate-result (expected pass or fail):"
+      if [ "$TRUSTEDOSS_GATE_MODE" = "exit_code" ]; then
+        # --get + --data-urlencode, not concatenation: a ref like
+        # `feature/oauth` carries a slash that must stay in the query value.
+        # Positional parameters rather than a bash array: this template runs
+        # under the image's /bin/sh, which has no arrays.
+        set -- -q -K - --fail-with-body -sS \
+          -H "Accept: application/json" \
+          -w "\n%{http_code}" \
+          --get "${api}/v1/projects/${TRUSTEDOSS_PROJECT_ID}/gate-result"
+        if [ -n "${CI_COMMIT_REF_NAME:-}" ]; then
+          set -- "$@" --data-urlencode "ref=${CI_COMMIT_REF_NAME}"
+        fi
+        response=$(printf 'header = "Authorization: Bearer %s"\n' "$TRUSTEDOSS_API_KEY" |
+          curl "$@") || {
+            echo "FATAL: gate-result fetch failed:"
+            echo "$response"
+            exit 1
+          }
+        http_code=$(echo "$response" | tail -n1)
+        json_body=$(echo "$response" | sed '$d')
+        if [ "$http_code" != "200" ]; then
+          echo "FATAL: unexpected HTTP $http_code from gate-result:"
           echo "$json_body"
           exit 1
-          ;;
-      esac
-      case "$outcome" in
-        components_found|empty_no_manifests|empty_with_manifests) ;;
-        *) outcome="" ;;
-      esac
-      echo "TrustedOSS gate=$gate critical=$critical forbidden=$forbidden components=${outcome:-unknown}"
-      # A warning, not a failure: whether an empty scan fails the build is the
-      # portal's GATE_INCOMPLETE_SCAN_ENABLED decision, already in `gate`.
-      case "$outcome" in
-        empty_with_manifests)
-          echo "WARNING: BomLens Portal found no components although the source declares dependencies (empty_with_manifests). Every count is 0 for that reason, so gate=$gate is not a clean result. Check the scan log."
-          ;;
-        empty_no_manifests)
-          echo "WARNING: BomLens Portal found no components and no dependency manifest it reads (empty_no_manifests). Check that BomLens Portal supports this build system before treating gate=$gate as a pass."
-          ;;
-      esac
-      # The steps below share this shell and read these variables.
-      TRUSTEDOSS_GATE="$gate"
-      TRUSTEDOSS_GATE_CRITICAL="$critical"
-      TRUSTEDOSS_GATE_FORBIDDEN="$forbidden"
-      TRUSTEDOSS_GATE_REASON="$(printf '%s' "$reason" | tr -d '\r\n')"
-      {
-        echo "TRUSTEDOSS_GATE=$gate"
-        echo "TRUSTEDOSS_COMPONENT_OUTCOME=$outcome"
-        echo "TRUSTEDOSS_GATE_CRITICAL=$critical"
-        echo "TRUSTEDOSS_GATE_FORBIDDEN=$forbidden"
-        # Newlines in `reason` are stripped — the contract is single-line.
-        echo "TRUSTEDOSS_GATE_REASON=$TRUSTEDOSS_GATE_REASON"
-      } >> trustedoss.env
+        fi
+        gate=$(echo "$json_body" | jq -r '.gate')
+        reason=$(echo "$json_body" | jq -r '.reason // ""')
+        critical=$(echo "$json_body" | jq -r '.critical_cve_count // 0')
+        forbidden=$(echo "$json_body" | jq -r '.forbidden_license_count // 0')
+        outcome=$(echo "$json_body" | jq -r '.component_outcome // ""')
+        # Only known words reach trustedoss.env, which later jobs read. A
+        # verdict that is neither pass nor fail closes the gate: the job stops
+        # here rather than letting step 5 read it as a pass. An unknown
+        # component outcome is only informative and is written empty.
+        case "$gate" in
+          pass|fail) ;;
+          *)
+            echo "FATAL: unexpected gate value from gate-result (expected pass or fail):"
+            echo "$json_body"
+            exit 1
+            ;;
+        esac
+        case "$outcome" in
+          components_found|empty_no_manifests|empty_with_manifests) ;;
+          *) outcome="" ;;
+        esac
+        echo "TrustedOSS gate=$gate critical=$critical forbidden=$forbidden components=${outcome:-unknown}"
+        # A warning, not a failure: whether an empty scan fails the build is the
+        # portal's GATE_INCOMPLETE_SCAN_ENABLED decision, already in `gate`.
+        case "$outcome" in
+          empty_with_manifests)
+            echo "WARNING: BomLens Portal found no components although the source declares dependencies (empty_with_manifests). Every count is 0 for that reason, so gate=$gate is not a clean result. Check the scan log."
+            ;;
+          empty_no_manifests)
+            echo "WARNING: BomLens Portal found no components and no dependency manifest it reads (empty_no_manifests). Check that BomLens Portal supports this build system before treating gate=$gate as a pass."
+            ;;
+        esac
+        # The steps below share this shell and read these variables.
+        TRUSTEDOSS_GATE="$gate"
+        TRUSTEDOSS_GATE_CRITICAL="$critical"
+        TRUSTEDOSS_GATE_FORBIDDEN="$forbidden"
+        TRUSTEDOSS_GATE_REASON="$(printf '%s' "$reason" | tr -d '\r\n')"
+        {
+          echo "TRUSTEDOSS_GATE=$gate"
+          echo "TRUSTEDOSS_COMPONENT_OUTCOME=$outcome"
+          echo "TRUSTEDOSS_GATE_CRITICAL=$critical"
+          echo "TRUSTEDOSS_GATE_FORBIDDEN=$forbidden"
+          # Newlines in `reason` are stripped: the contract is single-line.
+          echo "TRUSTEDOSS_GATE_REASON=$TRUSTEDOSS_GATE_REASON"
+        } >> trustedoss.env
+      else
+        # Status mode: BomLens Portal judges the commit this pipeline built
+        # and posts the commit status itself. While a gate it waits for is
+        # still running the verdict is pending, and the job asks again.
+        pipeline="${CI_PIPELINE_ID:-}"
+        case "$pipeline" in
+          '' | *[!0-9]*) pipeline="" ;;
+        esac
+        body=$(jq -nc \
+          --arg sha "$TRUSTEDOSS_VERDICT_SHA" \
+          --arg scan "$TRUSTEDOSS_SCAN_ID" \
+          --arg pinned "$TRUSTEDOSS_PIN_SHA" \
+          --arg pipeline "$pipeline" \
+          --arg repo "${CI_PROJECT_PATH:-}" \
+          '{commit_sha: $sha}
+            + (if $pinned == "" then {} else {scan_id: $scan} end)
+            + (if $pipeline == "" then {} else {pipeline_id: ($pipeline | tonumber)} end)
+            + (if $repo == "" then {} else {repository: $repo} end)')
+        limit="${TRUSTEDOSS_VERDICT_TIMEOUT:-600}"
+        deadline=$(( $(date +%s) + limit ))
+        # Checked in step 1: digits only, at most 4. Asking more rarely than
+        # every 5 minutes only delays the job.
+        interval="$TRUSTEDOSS_POLL_INTERVAL"
+        [ "$interval" -le 300 ] || interval=300
+        # A refusal body goes to the job log. Only its problem title and
+        # detail are shown, on one line, cut short, with the API key masked
+        # in case a proxy echoed the request headers back.
+        problem_text() {
+          printf '%s' "$1" |
+            jq -r 'if type == "object" then [.title, .detail] | map(select(type == "string")) | join(": ") else "" end' 2>/dev/null |
+            tr '\r\n\t' '   ' |
+            awk 'BEGIN { k = ENVIRON["TRUSTEDOSS_API_KEY"] }
+              { if (k != "") { o = ""; while ((i = index($0, k)) > 0) { o = o substr($0, 1, i - 1) "[masked]"; $0 = substr($0, i + length(k)) } $0 = o $0 } print }' |
+            cut -c1-300 || true
+        }
+        FAILURES=0
+        TRUSTEDOSS_VERDICT_DONE=false
+        state=""
+        posted=false
+        reason=""
+        overall=""
+        description=""
+        waiting_for="a decided verdict"
+        while :; do
+          : > "$HEADERS"
+          # A stalled answer must not outlast the wait limit.
+          budget=$(( deadline - $(date +%s) ))
+          [ "$budget" -ge 1 ] || budget=1
+          [ "$budget" -le 60 ] || budget=60
+          connect=10
+          [ "$budget" -ge 10 ] || connect="$budget"
+          response=$(printf 'header = "Authorization: Bearer %s"\n' "$TRUSTEDOSS_API_KEY" |
+            curl -q -K - -sS -X POST \
+            --connect-timeout "$connect" --max-time "$budget" \
+            -H "Content-Type: application/json" \
+            -H "Accept: application/json" \
+            -D "$HEADERS" \
+            -w "\n%{http_code}" \
+            "${api}/v1/projects/${TRUSTEDOSS_PROJECT_ID}/gate-verdicts" \
+            -d "$body") || true
+          http_code=$(echo "$response" | tail -n1)
+          json_body=$(echo "$response" | sed '$d')
+          WAIT="$interval"
+          case "$http_code" in
+            201)
+              FAILURES=0
+              if ! echo "$json_body" | jq -e 'type == "object"' >/dev/null 2>&1; then
+                echo "FATAL: gate-verdicts answered 201 with a body that is not a verdict."
+                exit 1
+              fi
+              state=$(echo "$json_body" | jq -r '.target_state // ""')
+              posted=$(echo "$json_body" | jq -r 'if .posted == true then "true" else "false" end')
+              reason=$(echo "$json_body" | jq -r '.reason // ""' | tr -cd 'a-z_')
+              overall=$(echo "$json_body" | jq -r '.overall // ""')
+              description=$(echo "$json_body" | jq -r '.description // ""' | tr -d '\r\n')
+              case "$state" in
+                success | failure | error)
+                  TRUSTEDOSS_VERDICT_DONE=true
+                  break
+                  ;;
+                pending)
+                  waiting_for="a decided verdict"
+                  echo "[$(date -u +%H:%M:%S)] verdict pending: $description"
+                  ;;
+                *)
+                  echo "FATAL: unexpected target_state from gate-verdicts: $(printf '%s' "$state" | tr -cd 'a-z_' | cut -c1-40)"
+                  exit 1
+                  ;;
+              esac
+              ;;
+            409)
+              FAILURES=0
+              problem=$(echo "$json_body" | jq -r '.type // ""' 2>/dev/null) || problem=""
+              case "$problem" in
+                *gate-verdict-verdict-busy | *gate-verdict-evidence-changed)
+                  waiting_for="the verdict write to go through"
+                  echo "WARN: the portal is writing another verdict for this commit; asking again"
+                  ;;
+                *)
+                  echo "FATAL: gate-verdicts refused the verdict (HTTP 409): $(problem_text "$json_body")"
+                  exit 1
+                  ;;
+              esac
+              ;;
+            429)
+              FAILURES=0
+              waiting_for="the portal's verdict rate limit"
+              # No header is an answer too: grep then fails, and pipefail
+              # would stop the job before the default applies.
+              WAIT=$(grep -i '^retry-after:' "$HEADERS" | tail -n1 | tr -d '\r' | awk '{print $2}' || true)
+              case "$WAIT" in
+                '' | *[!0-9]*) WAIT=60 ;;
+                ??????*) WAIT=99999 ;;
+              esac
+              echo "WARN: rate-limited by the portal; asking again in ${WAIT}s"
+              ;;
+            404)
+              echo "FATAL: gate-verdicts answered 404. Either GATE_VERDICTS_ENABLED is off on the portal, or the project id and API key do not match."
+              exit 1
+              ;;
+            000)
+              FAILURES=$((FAILURES + 1))
+              waiting_for="an answer from BomLens Portal"
+              if [ "$FAILURES" -ge 3 ]; then
+                echo "FATAL: BomLens Portal could not be reached ${FAILURES}x in a row, so no commit status was posted."
+                exit 1
+              fi
+              echo "WARN: gate-verdicts request failed (${FAILURES}/3); retrying"
+              ;;
+            *)
+              echo "FATAL: unexpected HTTP $(printf '%s' "$http_code" | tr -cd '0-9') from gate-verdicts: $(problem_text "$json_body")"
+              exit 1
+              ;;
+          esac
+          # Ask once more at the limit rather than giving up early.
+          left=$(( deadline - $(date +%s) ))
+          if [ "$left" -le 0 ]; then
+            break
+          fi
+          [ "$WAIT" -le "$left" ] || WAIT="$left"
+          sleep "$WAIT"
+        done
+        case "$overall" in
+          pass | fail) ;;
+          *) overall="" ;;
+        esac
+        TRUSTEDOSS_VERDICT_POSTED="$posted"
+        TRUSTEDOSS_VERDICT_REASON="$reason"
+        TRUSTEDOSS_VERDICT_STATE="$state"
+        TRUSTEDOSS_VERDICT_DESCRIPTION="$description"
+        TRUSTEDOSS_VERDICT_WAITING_FOR="$waiting_for"
+        echo "TrustedOSS verdict overall=${overall:-unknown} status=${state:-none} posted=$posted"
+        {
+          echo "TRUSTEDOSS_GATE=$overall"
+          echo "TRUSTEDOSS_COMMIT_STATUS=$state"
+          echo "TRUSTEDOSS_VERDICT_POSTED=$posted"
+        } >> trustedoss.env
+      fi
 
     # -------------------------------------------------------------------------
     # 4) Post MR comment (only on merge_request_event pipelines)
@@ -386,10 +613,26 @@
 
     # -------------------------------------------------------------------------
     # 5) Apply gate result — last step, single source of truth on the verdict
+    #
+    # Status mode leaves the merge decision to the commit status: the job
+    # fails only when no decided status was posted.
     # -------------------------------------------------------------------------
     - |
       set -euo pipefail
-      if [ "$TRUSTEDOSS_GATE" = "fail" ]; then
+      if [ "$TRUSTEDOSS_GATE_MODE" = "status" ]; then
+        if [ "$TRUSTEDOSS_VERDICT_DONE" != "true" ]; then
+          echo "FATAL: still waiting for $TRUSTEDOSS_VERDICT_WAITING_FOR after ${TRUSTEDOSS_VERDICT_TIMEOUT:-600}s (TRUSTEDOSS_VERDICT_TIMEOUT)."
+          echo "The commit status is ${TRUSTEDOSS_VERDICT_STATE:-not posted}. Raise TRUSTEDOSS_VERDICT_TIMEOUT, or re-run the job once the gates have finished."
+          exit 1
+        fi
+        if [ "$TRUSTEDOSS_VERDICT_POSTED" != "true" ]; then
+          echo "FATAL: BomLens Portal stored the verdict ($TRUSTEDOSS_VERDICT_STATE) but did not post the commit status (reason: ${TRUSTEDOSS_VERDICT_REASON:-unknown})."
+          exit 1
+        fi
+        echo "BomLens Portal posted the commit status: $TRUSTEDOSS_VERDICT_STATE. ${TRUSTEDOSS_VERDICT_DESCRIPTION}"
+        echo "NOTE: in status mode this job passes even when the gate fails; the commit status carries the result."
+        echo "If the merge check requires this job rather than the BomLens Portal status, failing gates no longer block merges."
+      elif [ "$TRUSTEDOSS_GATE" = "fail" ]; then
         echo "TrustedOSS gate FAILED: critical=$TRUSTEDOSS_GATE_CRITICAL forbidden=$TRUSTEDOSS_GATE_FORBIDDEN"
         echo "Reason: ${TRUSTEDOSS_GATE_REASON:-(none)}"
         case "${TRUSTEDOSS_FAIL_ON_GATE:-}" in
@@ -475,6 +718,11 @@
         *) TRUSTEDOSS_TRIGGER=other ;;
       esac
       TRUSTEDOSS_COMMIT_SHA="${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
+      # Status mode: the commit this pipeline built, where the commit status
+      # goes. In a merged results pipeline that is the merge result commit.
+      if [ "${TRUSTEDOSS_GATE_MODE:-}" = "status" ]; then
+        TRUSTEDOSS_COMMIT_SHA="$CI_COMMIT_SHA"
+      fi
       TRUSTEDOSS_UPLOAD_REF="${CI_COMMIT_REF_NAME:-}"
       TRUSTEDOSS_UPLOAD_RUN="$CI_PIPELINE_ID-$CI_JOB_ID"
       TRUSTEDOSS_CI_RUN_URL="${CI_JOB_URL:-}"
