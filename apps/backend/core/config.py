@@ -1135,6 +1135,31 @@ def priority_storage_enabled() -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
+def deployment_records_enabled() -> bool:
+    """``DEPLOYMENT_RECORDS_ENABLED``: deployment records of DevSecOps stage 3
+    (unit 3-14, D3-11).
+
+    Off by default. While it is off the deployment record routes answer 404
+    like a path that does not exist and are left out of the OpenAPI document,
+    nothing writes ``deployment_records``, and stored priorities are computed
+    with model p1 exactly as before. While it is on together with
+    ``SERVICES_ENABLED`` (and ``PRIORITY_STORAGE_ENABLED`` for stored
+    values) priorities are computed with model p2, which adds the reason code
+    ``deployed_production`` (:func:`deployment_priority_enabled`). The routes
+    also need ``SERVICES_ENABLED``. Only ``true`` / ``1`` / ``yes`` / ``on`` turn it
+    on. Read at call time (rule #11).
+    """
+    raw = os.getenv("DEPLOYMENT_RECORDS_ENABLED", "false").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
+def deployment_priority_enabled() -> bool:
+    """Priority model p2 is in force (unit 3-14): ``DEPLOYMENT_RECORDS_ENABLED``
+    and ``SERVICES_ENABLED`` are both on. With services off no record can be
+    written or read and no link explains a raise, so the model stays p1."""
+    return deployment_records_enabled() and services_enabled()
+
+
 def risk_v2_enabled() -> bool:
     """``RISK_V2_ENABLED``: the per-axis risk model of DevSecOps stage 3 (unit
     3-08), ``risk_v2`` on the project overview and governance responses.

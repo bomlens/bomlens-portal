@@ -51,7 +51,7 @@ limit, since each waits for the judgment lock too.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
@@ -71,7 +71,11 @@ from core.db import get_db
 from core.errors import problem_response
 from core.ratelimit import security_finding_mutation_limit, ticket_status_refresh_limit
 from core.security import CurrentUser, require_role
-from models.security_finding_vocab import PRIORITY_REASON_CODES, PRIORITY_TIER_VALUES
+from models.security_finding_vocab import (
+    PRIORITY_REASON_CODE_MODEL,
+    PRIORITY_REASON_CODES,
+    PRIORITY_TIER_VALUES,
+)
 from schemas.security_check_read import CheckType
 from schemas.security_finding_hold import (
     HoldStatus,
@@ -108,6 +112,7 @@ from services import security_finding_hold_service as hold_service
 from services import security_finding_read_service as reads
 from services import security_finding_sla as sla_service
 from services import security_finding_write_service as writes
+from services.finding_priority_store import current_priority_model
 from services.project_service import ProjectError
 from services.security_check_errors import PROBLEM_BASE
 from services.security_check_project_access import VIEW_MIN_ROLE, authorize_project
@@ -152,31 +157,48 @@ def _sort_switch(value: str) -> str:
     return value
 
 
-def _closed_value(values: tuple[str, ...]) -> Any:
+def _closed_value(values: tuple[str, ...] | Callable[[], tuple[str, ...]]) -> Any:
     """A value of *values* while ``PRIORITY_STORAGE_ENABLED`` is on, anything
     while it is off: the parameter does not exist then, and an unknown
-    parameter is ignored, whatever its value."""
+    parameter is ignored, whatever its value. A callable is read per request
+    (the reason codes of the model in force, unit 3-14)."""
 
     def check(value: str) -> str:
-        if priority_storage_enabled() and value not in values:
-            raise _refused_like_an_unknown_value(", ".join(repr(v) for v in values))
+        allowed = values() if callable(values) else values
+        if priority_storage_enabled() and value not in allowed:
+            raise _refused_like_an_unknown_value(", ".join(repr(v) for v in allowed))
         return value
 
     return check
 
 
-def _at_most(cap: int) -> Any:
+def _reason_codes_in_force() -> tuple[str, ...]:
+    """The reason codes the model in force can give: ``deployed_production``
+    only while ``DEPLOYMENT_RECORDS_ENABLED`` is on, refused like an unknown
+    value while it is off (and left out of the document,
+    ``core.openapi.SWITCHED_QUERY_VALUES``)."""
+    model = current_priority_model()
+    return tuple(
+        code
+        for code in PRIORITY_REASON_CODES
+        if PRIORITY_REASON_CODE_MODEL.get(code) in (None, model)
+    )
+
+
+def _at_most(cap: int | Callable[[], int]) -> Any:
     """At most *cap* repeats while ``PRIORITY_STORAGE_ENABLED`` is on: one per
     value of the closed list, so no useful query is refused. While it is off
     the parameter does not exist and any number of repeats is ignored. The
-    error is the one ``Query(max_length=...)`` raises."""
+    error is the one ``Query(max_length=...)`` raises. A callable is read per
+    request, like :func:`_closed_value`'s list."""
 
     def check(values: Sequence[str]) -> Sequence[str]:
-        if priority_storage_enabled() and len(values) > cap:
+        limit = cap() if callable(cap) else cap
+        if priority_storage_enabled() and len(values) > limit:
             raise PydanticCustomError(
                 "too_long",
                 "List should have at most {max_length} items after validation, not {actual_length}",
-                {"field_type": "List", "max_length": cap, "actual_length": len(values)},
+                {"field_type": "List", "max_length": limit, "actual_length": len(values)},
             )
         return values
 
@@ -190,7 +212,7 @@ PriorityTierParam = Annotated[
 ]
 PriorityReasonParam = Annotated[
     str,
-    AfterValidator(_closed_value(PRIORITY_REASON_CODES)),
+    AfterValidator(_closed_value(_reason_codes_in_force)),
     WithJsonSchema({"type": "string", "enum": list(PRIORITY_REASON_CODES)}),
 ]
 
@@ -286,7 +308,7 @@ async def list_security_findings(
     ] = (),
     priority_reason: Annotated[
         Sequence[PriorityReasonParam],
-        AfterValidator(_at_most(len(PRIORITY_REASON_CODES))),
+        AfterValidator(_at_most(lambda: len(_reason_codes_in_force()))),
         Query(
             description=(
                 "Repeatable. The stored reason codes hold any of these. Only while "

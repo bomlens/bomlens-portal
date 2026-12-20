@@ -87,6 +87,8 @@ docker-compose -f docker-compose.yml logs --tail=50 beat \
 
 저장된 판정이 없으면 이 규칙은 아무것도 바꾸지 않습니다. 스캔 보존과 보안 검사 보존은 이전과 똑같은 행을 지웁니다.
 
+[배포 기록](../reference/deployment-records-api.md)도 같은 행 규칙을 따릅니다. 매일 도는 작업(`trustedoss.deployment_record_retention`, 04:25 UTC)이 서비스, 프로젝트, 환경이 같은 새 기록으로 대체되었고 `AUDIT_LOG_RETENTION_DAYS`보다 오래된 기록을 지우고, 지운 기록마다 감사 로그 행을 남깁니다. 현재 기록은 아무리 오래되어도 남깁니다. `0`이면 모두 남깁니다. 배포 기록은 스캔을 붙잡지 않습니다. 보존 정리가 보고된 스캔을 지울 수 있고, 그러면 새 기록이 보고될 때까지 그 기록은 아무 스캔도 가리키지 않습니다.
+
 ## 정상 동작 확인
 
 <!-- docs-uat: id=data-retention-verify-expired-token kind=manual tier=manual -->

@@ -10,6 +10,22 @@
     "restricted": "Restricted",
     "unknown": "Unknown"
   },
+  "deployments": {
+    "by_ci": "CI (key removed)",
+    "by_key": "CI, key {{prefix}}",
+    "by_person": "A person",
+    "empty": "No deployment reported for the projects you can see.",
+    "load_failed": "Could not load the deployments.",
+    "project": "Project",
+    "release": "Release {{label}}",
+    "reported_note": "Reported by a person or by CI. The portal shows what was reported and does not check that this is what runs.",
+    "reporter": "Reported by",
+    "scan": "Scan {{id}}",
+    "title": "Reported deployments",
+    "unresolved": "No matching scan",
+    "version": "Version",
+    "when": "Reported"
+  },
   "detail": {
     "back": "All services",
     "capped": "Checks and findings cover the first {{shown}} of {{total}} projects.",
@@ -123,6 +139,7 @@
     "summary": "Page {{page}} of {{pages}}"
   },
   "reason": {
+    "deployed_production": "Deployed to production",
     "environment_unknown": "Environment unknown",
     "epss_high": "High EPSS",
     "epss_unknown": "EPSS unknown",

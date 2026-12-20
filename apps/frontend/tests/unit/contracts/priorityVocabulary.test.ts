@@ -32,10 +32,10 @@ function tuple(name: string): string[] {
   return literals(match![1]);
 }
 
-/** The codes of the rule table, in its order. */
+/** The codes of model p2's rule table (every code), in its order. */
 function ruleCodes(): string[] {
-  const match = /^PRIORITY_RULES[^=]*=\s*\(\n([\s\S]*?)\n\)/m.exec(VOCAB);
-  expect(match, "PRIORITY_RULES not found").not.toBeNull();
+  const match = /^PRIORITY_RULES_P2[^=]*=\s*\(\n([\s\S]*?)\n\)/m.exec(VOCAB);
+  expect(match, "PRIORITY_RULES_P2 not found").not.toBeNull();
   return [...match![1].matchAll(/^\s*\("([a-z_]+)",/gm)].map((m) => m[1]);
 }
 
@@ -46,8 +46,8 @@ const INDEX_MODEL = readFileSync(
 
 /** `code` to raise group, or null for a rule that raises nothing. */
 function raiseGroups(): Map<string, string | null> {
-  const match = /^PRIORITY_RULES[^=]*=\s*\(\n([\s\S]*?)\n\)/m.exec(VOCAB);
-  expect(match, "PRIORITY_RULES not found").not.toBeNull();
+  const match = /^PRIORITY_RULES_P2[^=]*=\s*\(\n([\s\S]*?)\n\)/m.exec(VOCAB);
+  expect(match, "PRIORITY_RULES_P2 not found").not.toBeNull();
   return new Map(
     [...match![1].matchAll(/^\s*\("([a-z_]+)",\s*"([a-z]+)",\s*(?:"([a-z_]+)"|None)\)/gm)].map(
       (m) => [m[1], m[2] === "raise" ? m[3] : null],
@@ -60,10 +60,12 @@ const GROUP_SENTENCE = {
   en: {
     exploitability: "Exploitability evidence: these reasons together raise the tier one step at most.",
     context: "Service context: these reasons together raise the tier one step at most.",
+    deployment: "Deployment: raises the tier one step.",
   },
   ko: {
     exploitability: "악용 가능성 근거입니다. 이 근거가 여러 개여도 모두 합쳐 한 단계만 올립니다.",
     context: "서비스 환경 근거입니다. 이 근거가 여러 개여도 모두 합쳐 한 단계만 올립니다.",
+    deployment: "배포 근거입니다. 등급을 한 단계 올립니다.",
   },
 } as const;
 

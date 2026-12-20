@@ -8,6 +8,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { DeploymentRecord } from "@/features/services/api";
 import { ServiceDetailPage } from "@/features/services/ServiceDetailPage";
 import { ServicesGate } from "@/features/services/ServicesGate";
 import { api } from "@/lib/api";
@@ -32,12 +33,31 @@ const service = {
   ],
 };
 
+const deployment: DeploymentRecord = {
+  id: "d1",
+  service_id: "s1",
+  service_name: "Web shop",
+  project_id: "p1",
+  project_name: "shop-api",
+  environment: "production",
+  scan_id: null,
+  release_label: "v2.4.0",
+  resolved_scan_ids: [],
+  source: "ci",
+  reported_by_user_id: null,
+  reported_by_api_key_prefix: "tdo_ab12",
+  reported_at: "2026-12-19T00:00:00Z",
+  current: true,
+};
+
+let deployments: DeploymentRecord[];
 let features: Record<string, boolean>;
 let detail: () => Promise<unknown>;
 let approval: string;
 
 beforeEach(() => {
   features = { services: true };
+  deployments = [];
   detail = async () => service;
   approval = "off";
   vi.restoreAllMocks();
@@ -59,6 +79,9 @@ beforeEach(() => {
     if (url === "/v1/services/s1") return { data: await detail() };
     if (url === "/v1/services/s1/history") {
       return { data: { items: [], total: 0, page: 1, page_size: 50 } };
+    }
+    if (url === "/v1/services/s1/deployments") {
+      return { data: { items: deployments, total: deployments.length, page: 1, page_size: 20 } };
     }
     return { data: { gates: [] } };
   }) as never);
@@ -286,5 +309,55 @@ describe("Services screens", () => {
     await waitFor(() => expect(screen.getByTestId("service-history-empty")).toBeInTheDocument());
     const urls = vi.mocked(api.get).mock.calls.map((call) => call[0]);
     expect(urls).not.toContain("/v1/projects/p1/findings");
+  });
+
+  it("leave reported deployments out while DEPLOYMENT_RECORDS_ENABLED is off", async () => {
+    signIn("developer");
+    renderAt();
+    expect(await screen.findByTestId("service-read-only")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("service-history-empty")).toBeInTheDocument());
+    expect(screen.queryByTestId("service-deployments-section")).toBeNull();
+    const urls = vi.mocked(api.get).mock.calls.map((call) => call[0]);
+    expect(urls).not.toContain("/v1/services/s1/deployments");
+  });
+
+  it("show reported deployments as reported, with who reported them", async () => {
+    features = { services: true, deployment_records: true };
+    deployments = [
+      deployment,
+      {
+        ...deployment,
+        id: "d2",
+        environment: "non_production",
+        scan_id: "0123456789abcdef",
+        release_label: null,
+        resolved_scan_ids: ["0123456789abcdef"],
+        source: "human",
+        reported_by_user_id: "u9",
+        reported_by_api_key_prefix: null,
+      },
+    ];
+    signIn("viewer");
+    renderAt();
+    const rows = await screen.findAllByTestId("service-deployment-row");
+    expect(rows).toHaveLength(2);
+    expect(screen.getByTestId("service-deployments-reported")).toBeInTheDocument();
+    expect(rows[0]).toHaveAttribute("data-source", "ci");
+    expect(rows[0]).toHaveTextContent("v2.4.0");
+    expect(rows[0]).toHaveTextContent("tdo_ab12");
+    // A release with no scan carrying it yet is said to name nothing.
+    expect(
+      rows[0].querySelector("[data-testid='service-deployment-unresolved']"),
+    ).not.toBeNull();
+    expect(rows[1]).toHaveAttribute("data-source", "human");
+    expect(rows[1]).toHaveTextContent("01234567");
+    expect(rows[1].querySelector("[data-testid='service-deployment-unresolved']")).toBeNull();
+  });
+
+  it("say so when no deployment was reported", async () => {
+    features = { services: true, deployment_records: true };
+    signIn("viewer");
+    renderAt();
+    expect(await screen.findByTestId("service-deployments-empty")).toBeInTheDocument();
   });
 });

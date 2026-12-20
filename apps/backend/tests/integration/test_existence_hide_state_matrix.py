@@ -207,6 +207,13 @@ reach a state-derived 409:
                                           key of another project) (not the
                                           422 or the scan 404 a member or the
                                           project's key gets)
+  - deployment report (3-14) × archived project, service not linked,
+    another project's scan, malformed body
+                                       → Project Not Found 404 (outsider, a
+                                          key of another project) /
+                                          403 (viewer, a read-only key of the
+                                          project) (not the 409 or 422 a
+                                          developer or the project's key gets)
   - policy change request cancel (4-03) × decided, expired
                                        → ChangeRequestNotFound (other subtree,
                                           other organization) /
@@ -1491,6 +1498,105 @@ async def test_gate_checks_hide_the_project_before_any_state(
     for who in ("member", "own-key"):
         assert answers[who].status_code == member_status, (who, answers[who].text)
         assert answers[who].json()["title"] == member_title
+
+
+# ---------------------------------------------------------------------------
+# deployment report (3-14): an outsider or another project's key gets the
+# hidden project's 404, a viewer or a read-only key the 403, before the
+# archived or not-linked 409 and the foreign-scan or body 422.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("probe", "member_status"),
+    [("archived", 409), ("not-linked", 409), ("foreign-scan", 422), ("bad-body", 422)],
+)
+async def test_deployment_report_hides_the_project_before_any_state(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    probe: str,
+    member_status: int,
+) -> None:
+    from datetime import UTC, datetime
+
+    from httpx import ASGITransport, AsyncClient
+
+    from api.v1.deployments import router
+    from models.service import Service, ServiceProject
+    from tests._security_check_upload import build_app, issue_key, jwt_for
+
+    monkeypatch.setenv("SERVICES_ENABLED", "true")
+    monkeypatch.setenv("DEPLOYMENT_RECORDS_ENABLED", "true")
+    monkeypatch.setattr("services.finding_priority_store.request_recompute", lambda **_kw: None)
+    org = await make_organization(db_session)
+    team = await make_team(db_session, organization=org)
+    elsewhere = await make_team(db_session, organization=org)
+    project = await make_project(db_session, team=team)
+    sibling = await make_project(db_session, team=team)
+    foreign = await make_scan(db_session, project=sibling, status="succeeded")
+    service = Service(organization_id=org.id, owner_group_id=team.id, name="svc")
+    db_session.add(service)
+    await db_session.flush()
+    if probe != "not-linked":
+        db_session.add(ServiceProject(service_id=service.id, project_id=project.id))
+    if probe == "archived":
+        project.archived_at = datetime.now(tz=UTC)
+    await db_session.commit()
+    people = {}
+    for name, group, role in (
+        ("developer", team, "developer"),
+        ("viewer", team, "viewer"),
+        ("outsider", elsewhere, "group_admin"),
+    ):
+        people[name] = await make_user(db_session)
+        await make_membership(db_session, user=people[name], team=group, role=role)
+    factory = async_sessionmaker(db_session.bind, expire_on_commit=False, class_=AsyncSession)
+    _, own_key = await issue_key(factory, issuer=people["developer"], project_id=project.id)
+    _, sibling_key = await issue_key(factory, issuer=people["developer"], project_id=sibling.id)
+    _, read_key = await issue_key(
+        factory, issuer=people["developer"], project_id=project.id, breadth="read_only"
+    )
+    body: dict[str, Any] = {
+        "service_id": str(service.id),
+        "environment": "production",
+        "release_label": "v1",
+    }
+    if probe == "foreign-scan":
+        body["scan_id"] = str(foreign.id)
+    if probe == "bad-body":
+        body["environment"] = "staging"
+
+    app = build_app()
+    app.include_router(router)
+    bearers = {
+        "outsider": jwt_for(people["outsider"]),
+        "sibling-key": sibling_key,
+        "viewer": jwt_for(people["viewer"]),
+        "read-key": read_key,
+        "developer": jwt_for(people["developer"]),
+        "own-key": own_key,
+    }
+    answers = {}
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        for who, bearer in bearers.items():
+            answers[who] = await client.post(
+                f"/v1/projects/{project.id}/deployments",
+                json=body,
+                headers={"authorization": f"Bearer {bearer}"},
+            )
+    if getattr(app.state, "engine", None) is not None:
+        await app.state.engine.dispose()
+
+    for who in ("outsider", "sibling-key"):
+        assert answers[who].status_code == 404, (who, answers[who].text)
+        assert answers[who].json()["title"] == "Project Not Found"
+    for who in ("viewer", "read-key"):
+        assert answers[who].status_code == 403, (who, answers[who].text)
+    # The state really answers differently for a caller who may write.
+    for who in ("developer", "own-key"):
+        assert answers[who].status_code == member_status, (who, answers[who].text)
 
 
 # ---------------------------------------------------------------------------

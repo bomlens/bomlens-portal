@@ -536,6 +536,14 @@ async def create_service(
     return await _view(session, actor, service)
 
 
+def _recompute_after_unlink(session: AsyncSession, project_ids: list[uuid.UUID]) -> None:
+    """Unit 3-14: a link that goes takes its service's deployment raise with
+    it at the next recompute, sent once the transaction commits."""
+    from services.deployment_records import request_recompute_after_unlink
+
+    request_recompute_after_unlink(session, project_ids)
+
+
 def _in_structural_tree(owner_group_id: uuid.UUID, organization_id: uuid.UUID) -> Any:
     """The projects whose group is the owner group or below it by the stored
     path, in the same organization: the 0119 triggers' rule. Unlike
@@ -573,6 +581,7 @@ async def _prune_stale_links(session: AsyncSession, service: Service) -> int:
     )
     for link in stale:
         await session.delete(link)
+    _recompute_after_unlink(session, [link.project_id for link in stale])
     if stale:
         # Flushed now: the unit of work would send the service's UPDATE
         # before these DELETEs, and the owner scope trigger would still see
@@ -1025,6 +1034,7 @@ async def _unlink_project(
     bind_audit_team(service.owner_group_id)
     # An ORM delete, so the audit listener records it.
     await session.delete(link)
+    _recompute_after_unlink(session, [project_id])
     await session.commit()
     log.info("service.project_unlinked", service_id=str(service_id), project_id=str(project_id))
     return None

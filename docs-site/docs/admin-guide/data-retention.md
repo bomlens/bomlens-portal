@@ -87,6 +87,8 @@ Retention treats verdicts in two ways:
 
 With no stored verdicts these rules change nothing: the scan and security check sweeps remove exactly what they removed before.
 
+[Deployment records](../reference/deployment-records-api.md) follow the same row rule. A daily beat (`trustedoss.deployment_record_retention`, 04:25 UTC) removes records that a newer record of the same service, project and environment replaced and that are older than `AUDIT_LOG_RETENTION_DAYS`, with an audit row for each. The current record is kept however old it is. `0` keeps every record. A deployment record pins no scan: scan retention may remove a reported scan, and the record then names nothing until a newer one is reported.
+
 ## Verify it worked
 
 <!-- docs-uat: id=data-retention-verify-expired-token kind=manual tier=manual -->

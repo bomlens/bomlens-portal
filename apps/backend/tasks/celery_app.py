@@ -184,6 +184,10 @@ _TASK_INCLUDES = [
     # Stage 4 (4-10): removes non-head gate verdict rows older than the audit
     # log retention. Head rows and the evidence they pin are kept.
     "tasks.gate_verdict_retention",
+    # Stage 3 (3-14): removes replaced deployment records older than the
+    # audit log retention. The current record of each service, project and
+    # environment is kept.
+    "tasks.deployment_record_retention",
     # S7 (concurrency-scaling-plan-2026-08-22.md §3.2/§4) - bounded, backed-
     # off retry for a webhook-triggered scan turned away by the team
     # concurrency cap or the disk guard, dispatched by
@@ -470,6 +474,7 @@ def _build_beat_schedule() -> dict[str, dict[str, object]]:
       - ``trustedoss.operational_retention``        : daily at 03:30 UTC
       - ``trustedoss.audit_log_retention_report``   : daily at 03:45 UTC
       - ``trustedoss.gate_verdict_retention``       : daily at 04:20 UTC
+      - ``trustedoss.deployment_record_retention``  : daily at 04:25 UTC
 
     chore PR #4 wires a `celery-beat` sidecar in
     ``docker-compose.dev.yml`` so these schedules actually fire.
@@ -838,6 +843,13 @@ def _base_beat_schedule() -> dict[str, dict[str, object]]:
         "gate-verdict-retention-daily": {
             "task": "trustedoss.gate_verdict_retention",
             "schedule": crontab(minute=20, hour=4),
+        },
+        # Stage 3 (3-14) - replaced deployment records, on the audit log
+        # retention like the gate verdicts. 04:25 UTC: the same hour, on a
+        # minute lane nothing else uses.
+        "deployment-record-retention-daily": {
+            "task": "trustedoss.deployment_record_retention",
+            "schedule": crontab(minute=25, hour=4),
         },
     }
 

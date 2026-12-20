@@ -37,6 +37,9 @@ The findings list shows each finding's tier for every service of its project
 you can see, computed from these two values when the list is read
 (`service_priorities`, see
 [Ordering by priority](./security-findings-api.md#priority)).
+Which scan or release of a project a service runs is reported separately,
+as a [deployment record](./deployment-records-api.md); it does not change
+the declared attributes.
 
 ```
 GET    /v1/services

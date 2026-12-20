@@ -86,7 +86,7 @@ API는 다음 중 처음 해당하는 것으로 응답합니다. 인증(401), �
 | `sla` | `overdue`, `due_soon`, `paused`, `none` | 조치 기한에 따른 결과. [조치 기한](#sla)에서 설명합니다 |
 | `due_within_days` | 1~365, 기본값 7 | `sla=due_soon`의 기간 |
 | `priority_tier` | `urgent`, `high`, `medium`, `low` | 저장된 우선순위 등급이 이 가운데 하나인 결과. [우선순위 정렬](#priority)에서 설명합니다. 값은 최대 4개 |
-| `priority_reason` | `kev`, `secret` 같은 [근거 코드](../user-guide/devsecops-findings.md#priority-rules) | 저장된 근거 코드에 이 가운데 하나라도 있는 결과. 값은 최대 15개 |
+| `priority_reason` | `kev`, `secret` 같은 [근거 코드](../user-guide/devsecops-findings.md#priority-rules) | 저장된 근거 코드에 이 가운데 하나라도 있는 결과. 값은 최대 15개. `DEPLOYMENT_RECORDS_ENABLED`가 켜져 있으면 16개이고, 이때만 `deployed_production`을 받음 |
 | `sort` | `severity`(기본값), `last_seen`, `first_seen`, `priority` | 정렬 순서. 아래에서 설명합니다 |
 | `limit` | 1~100, 기본값 50 | 한 페이지의 결과 수 |
 | `cursor` | 직전 페이지의 `next_cursor` | 다음 페이지 |
@@ -142,7 +142,7 @@ id 순으로 놓이고, 계산되면 앞으로 올라갑니다. 어떤 결과를
 |---|---|
 | `priority_tier` | 서비스 없이 계산해 저장한 등급. 포털이 처음 계산하기 전에는 null |
 | `priority_reasons` | 근거 코드. 규칙 순서입니다 |
-| `priority_model` | 계산한 모델. 예: `p1` |
+| `priority_model` | 계산한 모델. `p1`, [배포 기록](./deployment-records-api.md)이 켜져 있으면 `p2` |
 | `priority_computed_at` | 저장된 값이 마지막으로 바뀐 시각. 같은 값이 나온 계산은 이 시각을 바꾸지 않습니다 |
 | `service_priorities` | 프로젝트가 속한 서비스 가운데 내가 볼 수 있는 서비스마다, 서비스 이름 순으로 `service_id`, `service_name`, 서비스의 `exposure`와 `environment`, 그 서비스 기준의 `priority_tier`와 `priority_reasons`. 해당 서비스가 없으면 빈 목록이고, 결과에 현재 모델의 저장값이 없으면 null |
 

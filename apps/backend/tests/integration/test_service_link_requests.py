@@ -244,6 +244,24 @@ async def test_another_team_admin_approves_and_the_unlink_applies(client: AsyncC
     assert await _linked(client, x.w.p_grand.id) == {low}
 
 
+async def test_an_applied_unlink_asks_for_a_priority_recompute_under_model_p2(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unit 3-14: a deployment raise must not outlive the link it came with."""
+    from services import finding_priority_store as store
+
+    x = await seed_service_world(client)
+    _low, request_id = await _requested_unlink(client, x)
+    monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "true")
+    monkeypatch.setenv("DEPLOYMENT_RECORDS_ENABLED", "true")
+    sent: list[dict[str, Any]] = []
+    monkeypatch.setattr(store, "request_recompute", lambda **kw: sent.append(kw))
+    response = await decide(client, x.w.child_admin2, request_id)
+    assert response.status_code == 200, response.text
+    assert response.json()["state"] == "applied"
+    assert {"project_ids": [x.w.p_grand.id], "check_types": None, "cause": "service_unlink"} in sent
+
+
 async def test_an_approved_link_applies(client: AsyncClient) -> None:
     x = await seed_service_world(client)
     low = await _low_service(client, x)

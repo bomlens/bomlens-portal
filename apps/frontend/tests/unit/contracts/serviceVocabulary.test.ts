@@ -32,9 +32,13 @@ function block(name: string): string {
 const values = (name: string) =>
   [...block(name).matchAll(/"([a-z_]+)"/g)].map((m) => m[1]);
 
-/** The first string of each row of `PRIORITY_RULES`. */
+/**
+ * The first string of each row of `PRIORITY_RULES_P2`, the table that holds
+ * every reason code (`PRIORITY_REASON_CODES` derives from it). Read from
+ * model p1's table this missed `deployed_production` (unit 3-14 review).
+ */
 const reasonCodes = () =>
-  [...block("PRIORITY_RULES").matchAll(/^\s*\("([a-z_]+)",/gm)].map((m) => m[1]);
+  [...block("PRIORITY_RULES_P2").matchAll(/^\s*\("([a-z_]+)",/gm)].map((m) => m[1]);
 
 describe("service vocabularies", () => {
   it.each([

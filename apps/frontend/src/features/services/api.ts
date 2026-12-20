@@ -83,6 +83,44 @@ export interface ServiceInput {
 
 export const SERVICES_PAGE_SIZE = 50;
 const HISTORY_PAGE_SIZE = 50;
+
+/**
+ * A deployment as a person or CI reported it (unit 3-14). The portal keeps
+ * what was reported and does not check that the scan is what runs.
+ */
+export interface DeploymentRecord {
+  id: string;
+  service_id: string;
+  service_name: string;
+  project_id: string;
+  project_name: string;
+  environment: "production" | "non_production";
+  scan_id: string | null;
+  release_label: string | null;
+  /** The project's scans the record names now, newest first. */
+  resolved_scan_ids: string[];
+  source: "human" | "ci";
+  reported_by_user_id: string | null;
+  reported_by_api_key_prefix: string | null;
+  reported_at: string;
+  current: boolean;
+}
+
+const DEPLOYMENT_PAGE_SIZE = 20;
+
+/** The current record of each linked project and environment the caller sees. */
+export function useServiceDeployments(serviceId: string, page: number, enabled: boolean) {
+  return useQuery({
+    queryKey: [...KEY, "deployments", serviceId, page],
+    queryFn: async () =>
+      (
+        await api.get<Page<DeploymentRecord>>(`/v1/services/${serviceId}/deployments`, {
+          params: { page, page_size: DEPLOYMENT_PAGE_SIZE },
+        })
+      ).data,
+    enabled,
+  });
+}
 const KEY = ["services"] as const;
 
 /** How a panel that reads many services at once asks for them. */

@@ -56,6 +56,8 @@ data:
   GATE_CHECKS_ENABLED: {{ .Values.env.gateChecks | quote }}
   # Code host connections (stage 4). Off by default: the admin routes are 404.
   VCS_CONNECTIONS_ENABLED: {{ .Values.env.vcsConnections | quote }}
+  # Deployment records (stage 3). Off by default: the routes are 404.
+  DEPLOYMENT_RECORDS_ENABLED: {{ .Values.env.deploymentRecords | quote }}
   GATE_VERDICT_REPOST_WINDOW_DAYS: {{ .Values.env.gateVerdictRepostWindowDays | quote }}
 
   # BomLens 1.15.13+ shape in uploaded SBOMs and imported VEX. Read by the
