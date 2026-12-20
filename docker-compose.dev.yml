@@ -217,6 +217,7 @@ x-backend-env: &backend-env
   GITHUB_TOKEN: ${GITHUB_TOKEN:-}
   TRUSTEDOSS_GITHUB_TOKEN: ${TRUSTEDOSS_GITHUB_TOKEN:-}
   PORTAL_PUBLIC_URL: ${PORTAL_PUBLIC_URL:-}
+  HOST_TEXT_LANGUAGE: ${HOST_TEXT_LANGUAGE:-en}
   # compose-env-var wiring audit: vulnerability matching (KEV catalog,
   # malicious-package snapshot, reachability analysis), the license/malicious
   # build gate, and vulnerability SLA alerting. Documented in .env.example but

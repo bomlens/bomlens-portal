@@ -82,25 +82,35 @@ that nobody requires blocks nothing.
 
 ## What the job log shows {#job-log}
 
-Once the portal has stored a verdict, the job prints a summary with the
-overall result, each gate's state and commit status mode, and the link to the
-verdict page:
+Once the portal has stored a verdict, the job prints a summary written by the
+portal: the overall result, each gate's state and commit status mode, the five
+most severe findings behind failing gates with the number of the rest, and two
+links: the verdict page, and the findings of the failing gate, where an
+exception is requested.
 
 ```text
 === BomLens Portal gate verdict ===
+This job does not fail on a failing gate; read the result on the commit status.
 Overall: fail (commit status: failure, posted: true)
   sca: violation [block] blocking=2
   sast: no_run [observe] blocking=0
-Details: https://portal.example.com/projects/<project>/gate-verdicts/<verdict>
+Most severe findings:
+  [critical] sca: CVE-2025-0001 left-pad@1.0.0
+  [high] sca: CVE-2025-0002 openssl@3.0.1
+Gate verdict details: https://portal.example.com/projects/<project>/gate-verdicts/<verdict>
+Request an exception (findings of the sca gate): https://portal.example.com/projects/<project>?tab=devsecops&view=findings&gate_check=sca&gate_severity=critical,high
 ===================================
 ```
 
-The words carry the result, so nothing depends on colour. The link appears
-only when the portal has an https `PORTAL_PUBLIC_URL`. In GitHub Actions the
+The words carry the result, so nothing depends on colour. The findings are
+read when the verdict is written, so an exception granted later is not
+reflected. The links appear only when the portal has an https
+`PORTAL_PUBLIC_URL`, and the exception link only while finding states are on.
+There is no address that opens the request form itself. In GitHub Actions the
 same lines are added to the step summary.
 
-Text on the code host (the status description, the job log and the merge
-request comment) is in English only; it is not localised.
+The text is written in `HOST_TEXT_LANGUAGE` (`en` or `ko`), as are the commit
+status description and the merge request comment.
 
 ## Which commit {#which-commit}
 

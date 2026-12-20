@@ -205,12 +205,18 @@ WALKED_PACKAGES = ("services", "api", "core", "integrations", "tasks")
 GATE_READER_CALLERS: dict[str, dict[str, frozenset[str]]] = {
     "services/gate_checks.py": {
         "_sca_counts": frozenset({"gate_exception_in_force"}),
-        "_upload_counts": frozenset({"gate_occurrence_released"}),
+        # The judged occurrences the counts and the list of the worst
+        # findings share (unit 4-19).
+        "_per_finding": frozenset({"gate_occurrence_released"}),
         "_upload_checks": frozenset({"gate_exception_candidates"}),
         # Unit 4-13: which exceptions released what was counted, for the
         # gate verdict; the same rules as the two readers above.
         "_sca_exception_ids": frozenset({"gate_exception_in_force_id"}),
         "_upload_exception_ids": frozenset({"gate_occurrence_releasing_ids"}),
+        # The findings named in the comment and job log (unit 4-19): what an
+        # exception releases is left out as in the counts.
+        "_sca_violations": frozenset({"gate_exception_in_force"}),
+        "_upload_violations": frozenset({"gate_exception_candidates"}),
     },
 }
 

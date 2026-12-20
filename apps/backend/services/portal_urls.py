@@ -43,4 +43,19 @@ def gate_verdict_url(project_id: uuid.UUID, verdict_id: uuid.UUID) -> str | None
     return url if len(url) <= URL_MAX else None
 
 
-__all__ = ["URL_MAX", "gate_verdict_url"]
+def gate_findings_url(
+    project_id: uuid.UUID, check_type: str, severities: tuple[str, ...]
+) -> str | None:
+    """The findings of one gate, where an exception is requested today (there
+    is no address that opens the request form itself)."""
+    base = _public_base()
+    if base is None:
+        return None
+    url = (
+        f"{base}/projects/{project_id}?tab=devsecops&view=findings"
+        f"&gate_check={check_type}&gate_severity={','.join(severities)}"
+    )
+    return url if len(url) <= URL_MAX else None
+
+
+__all__ = ["URL_MAX", "gate_findings_url", "gate_verdict_url"]

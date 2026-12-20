@@ -96,8 +96,8 @@ class GateVerdictOut(BaseModel):
     )
     description: str = Field(
         description=(
-            "The status description, English only: at most 140 characters for "
-            "GitHub or without a connection, 255 for GitLab."
+            "The status description in `HOST_TEXT_LANGUAGE`: at most 140 "
+            "characters for GitHub or without a connection, 255 for GitLab."
         )
     )
     verdict_url: str | None = Field(
@@ -105,6 +105,13 @@ class GateVerdictOut(BaseModel):
         description=(
             "The verdict's page in the portal, the status link; `null` unless "
             "`PORTAL_PUBLIC_URL` is an https address."
+        ),
+    )
+    summary_lines: list[str] = Field(
+        default_factory=list,
+        description=(
+            "The job log summary in `HOST_TEXT_LANGUAGE`: the result, each gate, "
+            "the most severe findings and the links. Plain lines, safe to print."
         ),
     )
     sha_source: str | None

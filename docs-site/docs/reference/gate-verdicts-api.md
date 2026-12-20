@@ -109,11 +109,12 @@ no scan at all. When uploads to the project were refused in the current or
 the previous hour, the description names their HTTP status codes, so a
 missing run can be told apart from a refused upload.
 
-The description is English only (text on a code host is not localised),
-readable without colour, and at most 140 characters for GitHub or 255 for
-GitLab. When the gates do not fit, the detail of each gate is left out first,
-then the names past the first two; the result word at the start stays. With
-no connection the 140 character form is stored.
+The description is written in `HOST_TEXT_LANGUAGE` (`en`, the default, or
+`ko`; the table above shows the English words), readable without colour, and
+at most 140 characters for GitHub or 255 for GitLab. When the gates do not
+fit, the detail of each gate is left out first, then the names past the first
+two; the result word at the start stays. With no connection the 140 character
+form is stored.
 
 The status links to the verdict's page,
 `<PORTAL_PUBLIC_URL>/projects/{project_id}/gate-verdicts/{verdict_id}`, when
@@ -121,7 +122,11 @@ The status links to the verdict's page,
 fragment and the link is at most 255 characters. Otherwise the status is
 posted without a link. While gate verdicts are on, the merge request or pull
 request comment of a scan also starts with the commit status of the scanned
-commit and the same link.
+commit, the five most severe findings behind failing gates and the rest
+counted, the same link, and a link to the findings of the failing gate, where
+an exception is requested. The findings are read when the comment is written,
+so they can differ from the counts in the stored description. The response's
+`summary_lines` carries the same list for the job log.
 
 ## Status name {#status-name}
 
@@ -166,6 +171,7 @@ A stored verdict answers `201 Created`:
   "target_state": "failure",
   "description": "Blocked: sca 2 at or above critical",
   "verdict_url": "https://portal.example.com/projects/5d1a…/gate-verdicts/0b6e…",
+  "summary_lines": ["=== BomLens Portal gate verdict ===", "…"],
   "sha_source": "ref_head",
   "evidence_scan_id": "6f1c…",
   "evidence_run_ids": [],
@@ -259,8 +265,8 @@ findings an exception released, links to the findings of a failing gate (the
 project's current findings at the blocking level, which can differ from the
 counts stored with the verdict) and the other verdicts of the commit. A gate
 whose commit status mode is not `block` is marked as not having decided the
-result. The status text is written in English for the code host and is shown
-as it was posted, in the Korean interface too. A link
+result. The status text is written in `HOST_TEXT_LANGUAGE` and is shown
+as it was posted, whatever the interface language. A link
 to that page keeps its address through sign-in, password or single sign-on.
 
 <!-- docs-uat: id=gate-verdicts-list-off-404 kind=api auth=admin url=/v1/projects/00000000-0000-0000-0000-000000000000/gate-verdicts expect=status:404 tier=nightly -->

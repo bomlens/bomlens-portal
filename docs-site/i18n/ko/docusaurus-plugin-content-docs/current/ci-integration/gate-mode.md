@@ -78,24 +78,33 @@ GitHub Actions에서는 다음과 같이 씁니다.
 
 ## 잡 로그에 나오는 내용 {#job-log}
 
-포털이 판정을 저장하면 잡은 전체 결과, 게이트별 상태와 커밋 상태 모드, 판정
-화면 링크를 담은 요약을 출력합니다.
+포털이 판정을 저장하면 잡은 포털이 작성한 요약을 출력합니다. 전체 결과, 게이트별
+상태와 커밋 상태 모드, 실패한 게이트의 가장 심각한 탐지 결과 5건과 나머지 건수,
+그리고 링크 두 개(판정 화면, 예외를 신청하는 실패 게이트의 탐지 결과 화면)를
+담습니다.
 
 ```text
-=== BomLens Portal gate verdict ===
-Overall: fail (commit status: failure, posted: true)
-  sca: violation [block] blocking=2
-  sast: no_run [observe] blocking=0
-Details: https://portal.example.com/projects/<project>/gate-verdicts/<verdict>
+=== BomLens Portal 게이트 판정 ===
+게이트가 실패해도 이 잡은 실패하지 않습니다. 결과는 커밋 상태에서 확인하세요.
+전체: fail (커밋 상태: failure, 게시: true)
+  sca: violation [block] 차단 대상=2
+  sast: no_run [observe] 차단 대상=0
+심각한 순 탐지 결과:
+  [critical] sca: CVE-2025-0001 left-pad@1.0.0
+  [high] sca: CVE-2025-0002 openssl@3.0.1
+게이트 판정 상세: https://portal.example.com/projects/<project>/gate-verdicts/<verdict>
+예외 신청(sca 게이트의 탐지 결과): https://portal.example.com/projects/<project>?tab=devsecops&view=findings&gate_check=sca&gate_severity=critical,high
 ===================================
 ```
 
-결과는 글자로 표시되므로 색 없이도 읽을 수 있습니다. 링크는 포털의
-`PORTAL_PUBLIC_URL`이 https 주소일 때만 나옵니다. GitHub Actions에서는 같은
-내용이 단계 요약에도 들어갑니다.
+결과는 글자로 표시되므로 색 없이도 읽을 수 있습니다. 탐지 결과는 판정을 저장할 때
+읽으므로 나중에 승인한 예외는 반영되지 않습니다. 링크는 포털의 `PORTAL_PUBLIC_URL`이
+https 주소일 때만 나오고, 예외 신청 링크는 탐지 결과 상태 기능이 켜져 있을 때만
+나옵니다. 신청 양식을 바로 여는 주소는 없습니다. GitHub Actions에서는 같은 내용이
+단계 요약에도 들어갑니다.
 
-코드 호스트에 표시되는 글(커밋 상태 설명, 잡 로그, 머지 요청 코멘트)은 영어로만
-작성하며 번역하지 않습니다.
+글은 커밋 상태 설명, 머지 요청 코멘트와 마찬가지로 `HOST_TEXT_LANGUAGE`(`en` 또는
+`ko`)로 작성합니다.
 
 ## 어느 커밋에 게시하나 {#which-commit}
 

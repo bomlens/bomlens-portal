@@ -396,6 +396,52 @@ async def test_the_status_links_to_the_verdict_page_and_the_comment_says_it(
     assert summaries[-1].commit_status is None
 
 
+async def test_the_answer_names_the_worst_findings_and_where_to_except_them(
+    world: World, client: AsyncClient, host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PORTAL_PUBLIC_URL", "https://portal.example.com")
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    policy(world, "sca", block_severity="low")
+    scan_id = critical_scan(world)
+    upload(world, SEMGREP, received_at=datetime.now(tz=UTC))
+    policy(world, "sast", block_severity="low")
+    body = (await post(client, world)).json()
+
+    lines = body["summary_lines"]
+    assert lines[0] == "=== BomLens Portal gate verdict ==="
+    listed = lines[lines.index("Most severe findings:") + 1 :]
+    findings = [line for line in listed if line.startswith("  [")]
+    assert len(findings) == 5
+    ranks = [
+        ["critical", "high", "medium", "unknown", "low"].index(f.split("]")[0][3:])
+        for f in findings
+    ]
+    assert ranks == sorted(ranks)
+    total = sum(c["blocking_count"] for c in body["checks"] if c["state"] == "violation")
+    assert listed[len(findings)] == f"  and {total - len(findings)} more"
+    assert any(f.startswith("  [") and "sca: CVE-" in f for f in findings)
+    assert any("gate-verdicts/" + body["id"] in line for line in lines)
+    assert any("gate_check=" in line and "view=findings" in line for line in lines)
+
+    comment = await client.post(
+        f"/v1/scans/{scan_id}/post-pr-comment",
+        headers=member(world),
+        json={"repo_full_name": "acme/app", "pr_number": 1, "dry_run": True},
+    )
+    assert comment.status_code == 200, comment.text
+
+
+async def test_the_korean_setting_reaches_the_status_and_the_log(
+    world: World, client: AsyncClient, host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOST_TEXT_LANGUAGE", "ko")
+    critical_scan(world)
+    body = (await post(client, world)).json()
+    assert body["description"].startswith("차단: sca ")
+    assert host.posts[0]["description"] == body["description"]
+    assert body["summary_lines"][0] == "=== BomLens Portal 게이트 판정 ==="
+
+
 async def test_a_missing_scan_fails_where_the_legacy_gate_passes(
     world: World, client: AsyncClient, host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -208,3 +208,9 @@ def test_an_unconfirmed_post_is_said_and_no_link_is_invented() -> None:
 def test_without_a_verdict_the_comment_is_unchanged() -> None:
     body = build_pr_comment_markdown(gate_result=_gate_result(), summary=_summary(None))
     assert "Commit status" not in body
+
+
+@pytest.mark.parametrize("limit", [GITHUB_DESCRIPTION_MAX, DESCRIPTION_MAX])
+def test_one_character_over_the_limit_is_clipped(limit: int) -> None:
+    assert clip_description("a" * limit, limit) == "a" * limit
+    assert clip_description("a" * (limit + 1), limit) == "a" * (limit - 3) + "..."

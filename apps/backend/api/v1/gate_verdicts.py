@@ -65,7 +65,7 @@ from schemas.gate_verdict import (
 from services import gate_verdict_posting as posting
 from services import gate_verdict_service
 from services.gate_checks import normalize_commit_sha
-from services.portal_urls import gate_verdict_url
+from services.host_text import job_log_summary, verdict_links
 from services.security_check_access import Uploader, authorize_upload
 from services.security_check_errors import UploadProjectNotFound, UploadRoleInsufficient
 from services.security_check_project_access import VIEW_MIN_ROLE, authorize_project
@@ -240,6 +240,7 @@ async def _read_body(request: Request) -> GateVerdictCreate:
 
 def _answer(submitted: posting.SubmittedVerdict) -> GateVerdictOut:
     verdict = submitted.verdict
+    links = verdict_links(verdict.project_id, verdict.id, submitted.checks, submitted.violations)
     return GateVerdictOut(
         id=verdict.id,
         project_id=verdict.project_id,
@@ -248,7 +249,17 @@ def _answer(submitted: posting.SubmittedVerdict) -> GateVerdictOut:
         overall=verdict.overall,  # type: ignore[arg-type]
         target_state=verdict.target_state,  # type: ignore[arg-type]
         description=submitted.plan.description,
-        verdict_url=gate_verdict_url(verdict.project_id, verdict.id),
+        verdict_url=links.verdict,
+        summary_lines=job_log_summary(
+            language=submitted.language,
+            overall=verdict.overall,
+            target_state=verdict.target_state,
+            posted=submitted.delivery.posted,
+            checks=submitted.checks,
+            violations=submitted.violations,
+            remaining=submitted.remaining,
+            links=links,
+        ),
         sha_source=verdict.sha_source,
         evidence_scan_id=verdict.evidence_scan_id,
         evidence_run_ids=list(verdict.evidence_run_ids or []),

@@ -55,7 +55,12 @@ from api.v1._snapshot_anchor import _principal_for_anchor, snapshot_anchor
 from core.api_key_auth import get_api_key_principal
 from core.audit import bind_audit_team, get_audit_context, mask_sensitive_columns
 from core.authz import assert_team_access
-from core.config import gate_checks_enabled, gate_verdicts_enabled, slsa_builder_version
+from core.config import (
+    gate_checks_enabled,
+    gate_verdicts_enabled,
+    host_text_language,
+    slsa_builder_version,
+)
 from core.db import get_db
 from core.errors import problem_response
 from core.security import CurrentUser, get_optional_current_user
@@ -93,14 +98,15 @@ from services.gate_checks import (
     newest_scan_of_commit,
     normalize_commit_sha,
     overall_verdict,
+    top_violations,
 )
 from services.gate_sarif import build_sarif
+from services.host_text import TOP_VIOLATIONS, verdict_links
 from services.policy_gate import (
     _CLOSED_FINDING_STATUSES,
     GateResult,
     evaluate_gate,
 )
-from services.portal_urls import gate_verdict_url
 from services.project_service import ProjectError, ProjectNotFound
 from services.sca_comment import (
     CommentSummary,
@@ -748,9 +754,12 @@ async def get_gate_result_sarif_endpoint(
 
 
 async def _commit_status_note(
-    session: AsyncSession, project_id: uuid.UUID, commit_sha: str
+    session: AsyncSession, project_id: uuid.UUID, commit_sha: str, scan_id: uuid.UUID
 ) -> CommitStatusNote | None:
-    """The verdict in force for the commit, for the comment (unit 4-19)."""
+    """The verdict in force for the commit, for the comment (unit 4-19).
+
+    The findings named are read now, from the caller's snapshot, so an
+    exception granted since the verdict was stored already releases them."""
     verdict = (
         await session.execute(
             select(GateVerdict)
@@ -765,11 +774,22 @@ async def _commit_status_note(
     ).scalar_one_or_none()
     if verdict is None:
         return None
+    evaluation = await evaluate_checks_in_snapshot(
+        session, project_id, commit_sha=commit_sha, scan_id=scan_id
+    )
+    violations, remaining = await top_violations(
+        session, project_id, evaluation.checks, limit=TOP_VIOLATIONS
+    )
+    links = verdict_links(project_id, verdict.id, evaluation.checks, violations)
     return CommitStatusNote(
         target_state=verdict.target_state,
         description=verdict.delivery_description or "",
         delivery_state=verdict.delivery_state,
-        verdict_url=gate_verdict_url(project_id, verdict.id),
+        verdict_url=links.verdict,
+        violations=violations,
+        remaining=remaining,
+        exception_url=links.exception,
+        exception_check=links.exception_check,
     )
 
 
@@ -1067,11 +1087,12 @@ async def post_pr_comment_endpoint(
         project_id=scan_row.project_id,
         scan_id=gate_result.scan_id,
     )
+    summary = replace(summary, language=host_text_language())
     if gate_verdicts_enabled() and scan_row.status == "succeeded" and scan_row.scanned_sha:
         summary = replace(
             summary,
             commit_status=await _commit_status_note(
-                session, scan_row.project_id, scan_row.scanned_sha
+                session, scan_row.project_id, scan_row.scanned_sha, scan_row.id
             ),
         )
     # End the snapshot here: the forge call and the audit row below run in a

@@ -1040,38 +1040,28 @@ def test_the_nightly_yaml_install_updates_the_package_list_first() -> None:
 # ---------------------------------------------------------------------------
 
 LINK = "https://portal.example.com/projects/p1/gate-verdicts/v1"
-
-
-def _check(check_type: str, state: str, mode: str, blocking: int) -> dict[str, Any]:
-    return {
-        "check_type": check_type,
-        "state": state,
-        "blocking_count": blocking,
-        "policy": {"commit_status_enforcement_mode": mode},
-    }
+LINES = [
+    "=== BomLens Portal gate verdict ===",
+    "This job does not fail on a failing gate; read the result on the commit status.",
+    "Overall: fail (commit status: failure, posted: true)",
+    "  sca: violation [block] blocking=2",
+    "Most severe findings:",
+    "  [critical] sca: CVE-1 a@1",
+    "  and 1 more",
+    f"Gate verdict details: {LINK}",
+    "===================================",
+]
 
 
 def _summary_verdict(**changes: Any) -> tuple[int, str]:
     values: dict[str, Any] = {
         "overall": "fail",
         "target_state": "failure",
-        "checks": [
-            _check("sca", "violation", "block", 2),
-            _check("sast", "no_run", "observe", 0),
-        ],
+        "summary_lines": LINES,
         "verdict_url": LINK,
         **changes,
     }
     return verdict(**values)
-
-
-SUMMARY = f"""=== BomLens Portal gate verdict ===
-Overall: fail (commit status: failure, posted: true)
-  sca: violation [block] blocking=2
-  sast: no_run [observe] blocking=0
-Details: {LINK}
-===================================
-"""
 
 
 def test_gitlab_status_mode_prints_the_verdict_summary(tmp_path: Path, portal: Portal) -> None:
@@ -1080,7 +1070,7 @@ def test_gitlab_status_mode_prints_the_verdict_summary(tmp_path: Path, portal: P
     run = run_gitlab(tmp_path, portal, **STATUS)
 
     assert run.code == 0, run.stdout + run.stderr
-    assert SUMMARY in run.stdout
+    assert "\n".join(LINES) + "\n" in run.stdout
 
 
 def test_action_status_mode_prints_the_verdict_summary(tmp_path: Path, portal: Portal) -> None:
@@ -1089,10 +1079,38 @@ def test_action_status_mode_prints_the_verdict_summary(tmp_path: Path, portal: P
     run, _ = run_action(tmp_path, portal, inputs=ACTION_STATUS)
 
     assert run.code == 0, run.stdout + run.stderr
-    assert SUMMARY in run.stdout
+    assert "\n".join(LINES) + "\n" in run.stdout
     assert action_outputs(run)["verdict-url"] == LINK
     assert f"| Details | {LINK} |" in run.files["summary"]
-    assert "  sca: violation [block] blocking=2" in run.files["summary"]
+    assert "  [critical] sca: CVE-1 a@1" in run.files["summary"]
+
+
+@pytest.mark.parametrize("runner", ["gitlab", "action"])
+def test_a_summary_line_cannot_act_as_a_runner_command(
+    runner: str, tmp_path: Path, portal: Portal
+) -> None:
+    hostile = [
+        "::set-output name=a::b",
+        "   ::error::x",
+        "##[group]y",
+        "a\n::warning::z",
+        "```\n::stop-commands::t",
+        7,
+        None,
+    ]
+    portal.answers = {"verdict": [_summary_verdict(summary_lines=hostile)]}
+
+    if runner == "gitlab":
+        run = run_gitlab(tmp_path, portal, **STATUS)
+    else:
+        run, _ = run_action(tmp_path, portal, inputs=ACTION_STATUS)
+
+    assert run.code == 0, run.stdout + run.stderr
+    lines = run.stdout.splitlines()
+    assert not any(line.lstrip().startswith("::") for line in lines if "masked" not in line)
+    assert "##[" not in run.stdout
+    if runner == "action":
+        assert run.files["summary"].count("```") == 2
 
 
 @pytest.mark.parametrize(
@@ -1105,21 +1123,12 @@ def test_action_status_mode_prints_the_verdict_summary(tmp_path: Path, portal: P
         12,
     ],
 )
-def test_the_summary_prints_only_a_plain_https_link(
+def test_the_verdict_url_output_is_a_plain_https_link_or_empty(
     url: object, tmp_path: Path, portal: Portal
 ) -> None:
-    portal.answers = {
-        "verdict": [
-            _summary_verdict(
-                verdict_url=url,
-                checks=[_check("sca\n::error::x", "violation", "block", 1)],
-            )
-        ]
-    }
+    portal.answers = {"verdict": [_summary_verdict(verdict_url=url, summary_lines=[])]}
 
-    run = run_gitlab(tmp_path, portal, **STATUS)
+    run, _ = run_action(tmp_path, portal, inputs=ACTION_STATUS)
 
     assert run.code == 0, run.stdout + run.stderr
-    assert "Details:" not in run.stdout
-    assert not any(line.startswith("::") for line in run.stdout.splitlines())
-    assert "  scaerrorx: violation [block] blocking=1" in run.stdout
+    assert not action_outputs(run).get("verdict-url")

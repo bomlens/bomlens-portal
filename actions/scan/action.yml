@@ -824,13 +824,13 @@ runs:
               overall=$(echo "$json_body" | jq -r '.overall // ""')
               description=$(echo "$json_body" | jq -r '.description // ""' | tr -d '\r\n')
               checks=$(echo "$json_body" | jq -c '.checks // []')
-              # One line per gate, portal words only, for the job log.
-              gate_lines=$(echo "$json_body" | jq -r '
-                def word: tostring | gsub("[^a-z_]"; "");
-                (.checks // []) | if type == "array" then .[] else empty end
-                | "  " + (.check_type | word) + ": " + (.state | word)
-                  + " [" + (.policy.commit_status_enforcement_mode? // "" | word) + "]"
-                  + " blocking=" + (.blocking_count | numbers // 0 | floor | tostring)' 2>/dev/null) || gate_lines=""
+              # The job log summary, written by the portal. A line a runner
+              # would read as a command, or a backtick, never gets through.
+              summary_lines=$(echo "$json_body" | jq -r '
+                (.summary_lines // []) | if type == "array" then .[] else empty end
+                | strings
+                | gsub("[[:cntrl:]]"; " ") | gsub("`"; "") | gsub("##\\["; "#[")
+                | sub("^\\s*::+"; "")' 2>/dev/null) || summary_lines=""
               verdict_url=$(echo "$json_body" | jq -r '.verdict_url // "" | strings' 2>/dev/null) || verdict_url=""
               # Only an https link made of plain URL characters is printed.
               case "${verdict_url}" in
@@ -937,24 +937,16 @@ runs:
           if [ -n "${verdict_url:-}" ]; then
             echo "| Details | ${verdict_url} |"
           fi
-          if [ -n "${gate_lines:-}" ]; then
+          if [ -n "${summary_lines:-}" ]; then
             echo ""
             echo '```'
-            printf '%s\n' "${gate_lines}"
+            printf '%s\n' "${summary_lines}"
             echo '```'
           fi
         } >> "$GITHUB_STEP_SUMMARY"
         echo "TrustedOSS verdict overall=${overall:-unknown} status=${state:-none} posted=${posted}"
-        if [ -n "${state}" ]; then
-          echo "=== BomLens Portal gate verdict ==="
-          echo "Overall: ${overall:-unknown} (commit status: ${state}, posted: ${posted})"
-          if [ -n "${gate_lines:-}" ]; then
-            printf '%s\n' "${gate_lines}"
-          fi
-          if [ -n "${verdict_url:-}" ]; then
-            echo "Details: ${verdict_url}"
-          fi
-          echo "==================================="
+        if [ -n "${summary_lines:-}" ]; then
+          printf '%s\n' "${summary_lines}"
         fi
 
     # -------------------------------------------------------------------------

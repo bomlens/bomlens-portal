@@ -90,6 +90,8 @@ from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
 from models import (
+    Component,
+    ComponentVersion,
     Project,
     ProjectSecurityCheckSetting,
     Scan,
@@ -688,6 +690,23 @@ async def _upload_counts(
     counted."""
     if not run_ids:
         return {}
+    per_finding = _per_finding(project_id, run_ids, candidates)
+    stmt = select(
+        per_finding.c.check_type, per_finding.c.rank, per_finding.c.excepted, func.count()
+    ).group_by(per_finding.c.check_type, per_finding.c.rank, per_finding.c.excepted)
+    grouped: dict[str, list[Any]] = {}
+    for check_type, rank, exc, count in (await session.execute(stmt)).all():
+        grouped.setdefault(check_type, []).append((_WORST_FIRST[rank], exc, count))
+    return {t: _split(rows) for t, rows in grouped.items()}
+
+
+def _per_finding(
+    project_id: uuid.UUID,
+    run_ids: Sequence[uuid.UUID],
+    candidates: Sequence[GateExceptionCandidate],
+) -> Any:
+    """One row per finding of the runs: its gate, the rank it counts at and
+    whether every occurrence was released (see :func:`_upload_counts`)."""
     occurrence = SecurityCheckResult
     released = gate_occurrence_released(
         candidates, rule_id=occurrence.rule_id, location_uri=occurrence.location_uri
@@ -704,8 +723,9 @@ async def _upload_counts(
         .subquery("judged_occurrences")
     )
     kept_rank = func.min(judged.c.rank).filter(judged.c.released.is_(False))
-    per_finding = (
+    return (
         select(
+            judged.c.finding_id,
             judged.c.check_type,
             func.coalesce(kept_rank, func.min(judged.c.rank)).label("rank"),
             (kept_rank.is_(None)).label("excepted"),
@@ -713,13 +733,6 @@ async def _upload_counts(
         .group_by(judged.c.finding_id, judged.c.check_type)
         .subquery("per_finding")
     )
-    stmt = select(
-        per_finding.c.check_type, per_finding.c.rank, per_finding.c.excepted, func.count()
-    ).group_by(per_finding.c.check_type, per_finding.c.rank, per_finding.c.excepted)
-    grouped: dict[str, list[Any]] = {}
-    for check_type, rank, exc, count in (await session.execute(stmt)).all():
-        grouped.setdefault(check_type, []).append((_WORST_FIRST[rank], exc, count))
-    return {t: _split(rows) for t, rows in grouped.items()}
 
 
 def _counted_occurrences(
@@ -811,6 +824,115 @@ async def _stored_counts(
     for run_id, sev, count in rows:
         by_run.setdefault(run_id, {})[sev] = int(count)
     return {run_id: SeverityCounts.of(counts) for run_id, counts in by_run.items()}
+
+
+# ---------------------------------------------------------------------------
+# The findings behind the counts (unit 4-19)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Violation:
+    """One finding that counts against a failing gate. ``title`` holds
+    values from scan reports; whoever renders it cleans it."""
+
+    check_type: str
+    severity: str
+    title: str
+
+
+async def _sca_violations(
+    session: AsyncSession, project_id: uuid.UUID, check: CheckResult, limit: int
+) -> list[Violation]:
+    """The worst findings behind the SCA count, by the same conditions as
+    :func:`_sca_counts`."""
+    if check.scan_id is None or check.gate_result is None:
+        return []
+    verdict = gate_verdict_view()
+    vuln = VulnerabilityModel
+    finding = VulnerabilityFinding
+    identity = aliased(SecurityFinding, name="sca_identity")
+    severity = cast(vuln.severity, String)
+    current = check.scan_id == await latest_succeeded_scan_id(session, project_id)
+    counted = [s for s in VULN_SEVERITY_VALUES if counts_against(s, check.policy.block_severity)]
+    excepted = case((gate_exception_in_force(identity, path_patterns=current), True), else_=False)
+    stmt = (
+        select(severity, vuln.external_id, Component.name, ComponentVersion.version)
+        .select_from(finding)
+        .join(verdict, verdict.c.vulnerability_finding_id == finding.id)
+        .join(vuln, vuln.id == finding.vulnerability_id)
+        .join(ComponentVersion, ComponentVersion.id == finding.component_version_id)
+        .join(Component, Component.id == ComponentVersion.component_id)
+        .outerjoin(identity, identity.id == verdict.c.security_finding_id)
+        .where(finding.scan_id == check.scan_id)
+        .where(gate_open_condition(verdict))
+        .where(*not_excluded(finding.scan_id, finding.component_version_id))
+        .where(severity.in_(counted), excepted.is_(False))
+        .order_by(_rank(severity), vuln.external_id, Component.name, finding.id)
+        .limit(limit)
+    )
+    if check.gate_result.reachable_relaxation_applied:
+        stmt = stmt.where(~and_(severity == "critical", finding.reachable.is_(False)))
+    return [
+        Violation(SCA, sev, f"{external_id} {name}@{version}")
+        for sev, external_id, name, version in (await session.execute(stmt)).all()
+    ]
+
+
+async def _upload_violations(
+    session: AsyncSession, project_id: uuid.UUID, check: CheckResult, limit: int
+) -> list[Violation]:
+    if not check.run_ids:
+        return []
+    candidates = await gate_exception_candidates(session, project_id, [check.check_type])
+    per_finding = _per_finding(project_id, check.run_ids, candidates)
+    counted = [
+        i
+        for i, severity in enumerate(_WORST_FIRST)
+        if counts_against(severity, check.policy.block_severity)
+    ]
+    F = SecurityFinding
+    stmt = (
+        select(per_finding.c.rank, F.rule_id, F.location_uri, F.start_line, F.package_purl)
+        .join(F, F.id == per_finding.c.finding_id)
+        .where(
+            per_finding.c.check_type == check.check_type,
+            per_finding.c.excepted.is_(False),
+            per_finding.c.rank.in_(counted),
+        )
+        .order_by(per_finding.c.rank, F.rule_id, F.location_uri, F.id)
+        .limit(limit)
+    )
+    found: list[Violation] = []
+    for rank, rule_id, location, line, purl in (await session.execute(stmt)).all():
+        where = f"{location}:{line}" if location and line else location or purl or ""
+        found.append(Violation(check.check_type, _WORST_FIRST[rank], f"{rule_id} {where}".strip()))
+    return found
+
+
+async def top_violations(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    checks: Sequence[CheckResult],
+    *,
+    limit: int,
+) -> tuple[tuple[Violation, ...], int]:
+    """The ``limit`` most severe findings counting against the failing gates,
+    gates that block the commit status first within a severity, and how many
+    more there are. Read in the caller's snapshot."""
+    failing = [c for c in checks if c.state == "violation" and c.blocking_count > 0]
+    found: list[tuple[int, int, str, str, Violation]] = []
+    for check in failing:
+        read = _sca_violations if check.check_type == SCA else _upload_violations
+        blocks = 0 if check.policy.commit_status_enforcement_mode == "block" else 1
+        found.extend(
+            (_WORST_FIRST.index(v.severity), blocks, v.check_type, v.title, v)
+            for v in await read(session, project_id, check, limit)
+        )
+    found.sort(key=lambda item: item[:4])
+    shown = tuple(item[4] for item in found[: max(limit, 0)])
+    total = sum(c.blocking_count for c in failing)
+    return shown, max(total - len(shown), 0)
 
 
 async def _not_applicable(session: AsyncSession, project_id: uuid.UUID) -> frozenset[str]:
@@ -1016,6 +1138,7 @@ __all__ = [
     "ChecksScanNotFound",
     "SeverityCounts",
     "SnapshotNotFresh",
+    "Violation",
     "checks_snapshot",
     "choose_runs",
     "counts_against",
@@ -1025,5 +1148,6 @@ __all__ = [
     "normalize_commit_sha",
     "overall_verdict",
     "sca_blockers",
+    "top_violations",
     "verdict_of",
 ]
