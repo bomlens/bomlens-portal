@@ -28,8 +28,8 @@ from fastapi.responses import PlainTextResponse
 from core.config import (
     change_requests_enabled,
     check_policies_write_enabled,
-    deployment_records_enabled,
     dependency_scope_excluded_enabled,
+    deployment_records_enabled,
     external_package_lookup_enabled,
     gate_checks_enabled,
     group_cascade_enabled,
