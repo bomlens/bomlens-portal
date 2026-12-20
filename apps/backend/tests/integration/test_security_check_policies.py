@@ -667,6 +667,8 @@ _GATE_DEFAULTS: dict[str, Any] = {
     "eol_on_missing_data": "allow",
     "eol_outcome": "not_configured",
     "epss_gate_count": 0,
+    # Only counted while DEPENDENCY_SCOPE_EXCLUDED_ENABLED is on.
+    "excluded_component_count": None,
     "epss_on_missing_data": "allow",
     "epss_outcome": "not_configured",
     "epss_threshold": None,
