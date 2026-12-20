@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -22,6 +23,7 @@ import pytest
 import yaml  # type: ignore[import-untyped]  # PyYAML ships no stubs
 
 from tests._ci_runs import (
+    KEY,
     PR_HEAD_SHA,
     SHA,
     Portal,
@@ -677,3 +679,328 @@ def test_action_status_mode_wait_is_bounded_in_time(tmp_path: Path, portal: Port
 
     assert run.code == 1
     assert 1 <= portal.steps().count("verdict") <= 3
+
+
+# ---------------------------------------------------------------------------
+# Review fixes of PR #875: the wait loop, refusal bodies and the key
+# ---------------------------------------------------------------------------
+
+
+def _hostile_number(tmp_path: Path) -> str:
+    return f"a[$(touch {tmp_path}/pwned)]"
+
+
+@pytest.mark.parametrize("name", ["TRUSTEDOSS_POLL_INTERVAL", "TRUSTEDOSS_VERDICT_TIMEOUT"])
+def test_gitlab_refuses_a_wait_value_shell_arithmetic_would_run(
+    name: str, tmp_path: Path, portal: Portal
+) -> None:
+    portal.defaults["verdict"] = verdict(overall="pending", target_state="pending")
+
+    run = run_gitlab(tmp_path, portal, **{name: _hostile_number(tmp_path)}, **STATUS)
+
+    assert run.code == 1
+    assert f"FATAL: {name} must be a number of seconds" in run.stdout
+    assert portal.requests == []
+    assert not (tmp_path / "pwned").exists()
+
+
+@pytest.mark.parametrize("name", ["poll-interval-seconds", "verdict-timeout-seconds"])
+def test_action_refuses_a_wait_value_shell_arithmetic_would_run(
+    name: str, tmp_path: Path, portal: Portal
+) -> None:
+    portal.defaults["verdict"] = verdict(overall="pending", target_state="pending")
+
+    run, _ = run_action(tmp_path, portal, inputs={**ACTION_STATUS, name: _hostile_number(tmp_path)})
+
+    assert run.code == 1
+    assert f"::error::{name} must be a number of seconds" in run.stdout
+    assert portal.requests == []
+    assert not (tmp_path / "pwned").exists()
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("TRUSTEDOSS_POLL_INTERVAL", "12345"), ("TRUSTEDOSS_VERDICT_TIMEOUT", "123456")],
+)
+def test_gitlab_refuses_a_wait_value_too_long_to_add(
+    name: str, value: str, tmp_path: Path, portal: Portal
+) -> None:
+    run = run_gitlab(tmp_path, portal, **{name: value}, **STATUS)
+
+    assert run.code == 1
+    assert f"FATAL: {name} must be a number of seconds" in run.stdout
+    assert portal.requests == []
+
+
+def test_the_verdict_step_checks_the_wait_values_again(tmp_path: Path, portal: Portal) -> None:
+    """The verdict step must not rely on the trigger step for its arithmetic."""
+    definition = action_definition()
+    step = next(s for s in definition["runs"]["steps"] if s.get("id") == "verdict")
+    env = {
+        "TOS_API_URL": portal.url,
+        "TOS_API_KEY": KEY,
+        "TOS_PROJECT_ID": "project-1",
+        "TOS_VERDICT_SHA": SHA,
+        "VERDICT_TIMEOUT": "5",
+        "POLL_INTERVAL": _hostile_number(tmp_path),
+        "GITHUB_OUTPUT": str(tmp_path / "out"),
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+    }
+    for name in ("TOS_SCAN_ID", "TOS_PIN_SHA", "TOS_REPOSITORY"):
+        env[name] = ""
+
+    done = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
+        cwd=tmp_path,
+        env={"PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", **env},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+    assert done.returncode == 1
+    assert "poll-interval-seconds must be a number of seconds" in done.stdout
+    assert portal.requests == []
+    assert not (tmp_path / "pwned").exists()
+
+
+def _sleep_shim(tmp_path: Path, *, real: bool) -> Path:
+    """A `sleep` that records how long it was asked to wait."""
+    log = tmp_path / "slept"
+    real_sleep = shutil.which("sleep")
+    assert real_sleep
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    then = f'exec "{real_sleep}" "$1"' if real else "exit 0"
+    (bin_dir / "sleep").write_text(f'#!/bin/sh\necho "$1" >> "{log}"\n{then}\n')
+    (bin_dir / "sleep").chmod(0o755)
+    return log
+
+
+def _slept(log: Path) -> list[int]:
+    return [int(x) for x in log.read_text().split()] if log.exists() else []
+
+
+def test_gitlab_last_wait_is_cut_to_the_time_left(tmp_path: Path, portal: Portal) -> None:
+    log = _sleep_shim(tmp_path, real=True)
+    portal.defaults["verdict"] = verdict(overall="pending", target_state="pending")
+
+    run = run_gitlab(
+        tmp_path, portal, TRUSTEDOSS_VERDICT_TIMEOUT="2", TRUSTEDOSS_POLL_INTERVAL="50", **STATUS
+    )
+
+    assert run.code == 1
+    assert "still waiting for a decided verdict after 2s" in run.stdout
+    # Asked, waited what was left, asked once more at the limit.
+    assert portal.steps().count("verdict") == 2
+    assert all(1 <= s <= 2 for s in _slept(log)[-1:])
+
+
+def test_action_last_wait_is_cut_to_the_time_left(tmp_path: Path, portal: Portal) -> None:
+    log = _sleep_shim(tmp_path, real=True)
+    portal.defaults["verdict"] = verdict(overall="pending", target_state="pending")
+
+    run, _ = run_action(
+        tmp_path,
+        portal,
+        inputs={**ACTION_STATUS, "verdict-timeout-seconds": "2", "poll-interval-seconds": "50"},
+    )
+
+    assert run.code == 1
+    assert "Still waiting for a decided verdict after 2s" in run.stdout
+    assert portal.steps().count("verdict") == 2
+    assert all(1 <= s <= 2 for s in _slept(log)[-1:])
+
+
+def test_gitlab_poll_interval_is_capped(tmp_path: Path, portal: Portal) -> None:
+    log = _sleep_shim(tmp_path, real=False)
+    pending = verdict(overall="pending", target_state="pending")
+    portal.answers = {"verdict": [pending, verdict()]}
+
+    run = run_gitlab(
+        tmp_path,
+        portal,
+        TRUSTEDOSS_VERDICT_TIMEOUT="3600",
+        TRUSTEDOSS_POLL_INTERVAL="9999",
+        **STATUS,
+    )
+
+    assert run.code == 0, run.stdout + run.stderr
+    assert _slept(log)[-1] == 300
+
+
+def test_action_poll_interval_is_capped(tmp_path: Path, portal: Portal) -> None:
+    log = _sleep_shim(tmp_path, real=False)
+    pending = verdict(overall="pending", target_state="pending")
+    portal.answers = {"verdict": [pending, verdict()]}
+
+    run, _ = run_action(
+        tmp_path,
+        portal,
+        inputs={
+            **ACTION_STATUS,
+            "verdict-timeout-seconds": "3600",
+            "poll-interval-seconds": "9999",
+        },
+    )
+
+    assert run.code == 0, run.stdout + run.stderr
+    assert _slept(log)[-1] == 300
+
+
+STALLED = (201, json.dumps({}), {"Stall": "6"})
+
+
+def test_gitlab_a_stalled_answer_does_not_outlast_the_limit(tmp_path: Path, portal: Portal) -> None:
+    portal.answers = {"verdict": [STALLED]}
+
+    started = time.monotonic()
+    run = run_gitlab(tmp_path, portal, TRUSTEDOSS_VERDICT_TIMEOUT="2", **STATUS)
+    took = time.monotonic() - started
+
+    assert run.code == 1
+    assert "still waiting for an answer from BomLens Portal after 2s" in run.stdout
+    assert took < 5.5
+
+
+def test_action_a_stalled_answer_does_not_outlast_the_limit(tmp_path: Path, portal: Portal) -> None:
+    portal.answers = {"verdict": [STALLED]}
+
+    started = time.monotonic()
+    run, _ = run_action(tmp_path, portal, inputs={**ACTION_STATUS, "verdict-timeout-seconds": "2"})
+    took = time.monotonic() - started
+
+    assert run.code == 1
+    assert "Still waiting for an answer from BomLens Portal after 2s" in run.stdout
+    assert took < 5.5
+
+
+@pytest.mark.parametrize(
+    "retry_after",
+    [{"Retry-After": ""}, {"Retry-After": "99999999999999999999"}],
+    ids=["missing", "20-digits"],
+)
+def test_a_429_waits_within_the_limit_and_asks_again(
+    retry_after: dict[str, str], tmp_path: Path, portal: Portal
+) -> None:
+    for name, run_it in (
+        ("g", lambda: run_gitlab(tmp_path / "g", portal, TRUSTEDOSS_VERDICT_TIMEOUT="2", **STATUS)),
+        (
+            "a",
+            lambda: run_action(
+                tmp_path / "a", portal, inputs={**ACTION_STATUS, "verdict-timeout-seconds": "2"}
+            )[0],
+        ),
+    ):
+        portal.requests.clear()
+        portal.answers = {"verdict": [(429, "{}", retry_after), verdict()]}
+
+        run = run_it()
+
+        assert run.code == 0, (name, run.stdout + run.stderr)
+        assert portal.steps().count("verdict") == 2, name
+        expected = "60s" if not retry_after["Retry-After"] else "99999s"
+        assert f"again in {expected}" in run.stdout, name
+
+
+ECHOED = json.dumps(
+    {
+        "type": "https://proxy.example/errors/blocked",
+        "title": "Blocked",
+        "detail": f"Authorization: Bearer {KEY}\n::stop-commands::x\n::error::forged",
+        "headers": {"Authorization": f"Bearer {KEY}"},
+    }
+)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [(409, ECHOED), (502, ECHOED), (502, f"<html>Authorization: Bearer {KEY}</html>")],
+    ids=["409", "502", "502-html"],
+)
+def test_a_refusal_body_shows_no_key_and_no_workflow_command(
+    answer: tuple[int, str], tmp_path: Path, portal: Portal
+) -> None:
+    portal.defaults["verdict"] = answer
+
+    gitlab = run_gitlab(tmp_path / "g", portal, **STATUS)
+    action, _ = run_action(tmp_path / "a", portal, inputs=ACTION_STATUS)
+
+    for run in (gitlab, action):
+        assert run.code == 1
+        assert KEY not in run.stdout + run.stderr
+        lines = (run.stdout + run.stderr).splitlines()
+        assert not any(line.startswith(("::stop-commands", "::error::forged")) for line in lines)
+        assert '"headers"' not in run.stdout
+    if answer[1] == ECHOED:
+        shown = "Blocked: Authorization: Bearer [masked] ::stop-commands::x ::error::forged"
+        assert shown in gitlab.stdout
+        assert shown in action.stdout
+
+
+def test_a_refusal_body_is_cut_short(tmp_path: Path, portal: Portal) -> None:
+    portal.defaults["verdict"] = (409, json.dumps({"title": "Busy", "detail": "x" * 5000}))
+
+    run = run_gitlab(tmp_path, portal, **STATUS)
+
+    assert run.code == 1
+    line = next(x for x in run.stdout.splitlines() if "refused the verdict" in x)
+    assert "Busy: " + "x" * 290 in line
+    assert "x" * 300 not in line
+
+
+def test_action_verdict_request_keeps_the_key_off_the_command_line(
+    tmp_path: Path, portal: Portal
+) -> None:
+    run, _ = run_action(tmp_path, portal, inputs=ACTION_STATUS)
+
+    assert run.code == 0, run.stdout + run.stderr
+    verdict_calls = [c for c in run.calls if "gate-verdicts" in c]
+    assert verdict_calls
+    assert not any(KEY in c for c in verdict_calls)
+    assert "--max-time" in verdict_calls[0]
+    assert portal.requests[2].headers["Authorization"] == f"Bearer {KEY}"
+
+
+def test_gitlab_verdict_request_has_a_time_limit(tmp_path: Path, portal: Portal) -> None:
+    run = run_gitlab(tmp_path, portal, **STATUS)
+
+    assert run.code == 0, run.stdout + run.stderr
+    verdict_calls = [c for c in run.calls if "gate-verdicts" in c]
+    assert "--connect-timeout" in verdict_calls[0]
+    assert "--max-time" in verdict_calls[0]
+    assert KEY not in verdict_calls[0]
+
+
+def test_status_mode_warns_that_the_job_passes_on_a_failing_gate(
+    tmp_path: Path, portal: Portal
+) -> None:
+    portal.defaults["verdict"] = verdict(overall="fail", target_state="failure")
+
+    gitlab = run_gitlab(tmp_path / "g", portal, **STATUS)
+    action, _ = run_action(tmp_path / "a", portal, inputs=ACTION_STATUS)
+
+    assert gitlab.code == 0
+    assert "this job passes even when the gate fails" in gitlab.stdout
+    assert action.code == 0
+    assert "> [!WARNING]" in action.files["summary"]
+    assert "this job passes even when the gate fails" in action.files["summary"]
+
+
+def test_the_guide_warns_before_switching() -> None:
+    root = Path(__file__).resolve().parents[4]
+    for path in (
+        "docs-site/docs/ci-integration/gate-mode.md",
+        "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/ci-integration/gate-mode.md",
+    ):
+        text = (root / path).read_text()
+        assert text.index(":::warning") < text.index("## ", text.index(":::warning"))
+        assert text.index(":::warning") < text.index("```yaml")
+
+
+def test_the_nightly_yaml_install_updates_the_package_list_first() -> None:
+    root = Path(__file__).resolve().parents[4]
+    workflow = (root / ".github/workflows/docs-uat.yml").read_text()
+    line = next(x for x in workflow.splitlines() if "python3-yaml" in x)
+    assert line.index("apt-get update") < line.index("apt-get install")

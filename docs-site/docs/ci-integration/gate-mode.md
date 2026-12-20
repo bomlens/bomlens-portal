@@ -36,6 +36,16 @@ In commit status mode the job:
 
 ## Turning it on {#turn-on}
 
+:::warning The job passes when the gate fails
+In commit status mode the job exits 0 even when the gate fails; only the commit
+status carries the result. If the host's merge settings require the CI job
+itself (a required check on the job, or "pipelines must succeed" with no
+required status), switching to this mode lets merge requests and pull requests
+with failing gates through. Require the BomLens Portal commit status before you
+switch. Requiring the job as well is fine, as long as the commit status is
+required too.
+:::
+
 On the portal, commit status mode needs `GATE_VERDICTS_ENABLED` and
 `COMMIT_PINNED_SCANS_ENABLED`, and a code host connection that may post
 statuses for the project's repository. Without the first, the verdict request
@@ -95,8 +105,10 @@ not finished. The job then asks again every `TRUSTEDOSS_POLL_INTERVAL` seconds
 most `TRUSTEDOSS_VERDICT_TIMEOUT` seconds (`verdict-timeout-seconds`, default
 600). When the portal answers that another verdict of the same commit is being
 written (409) or that the rate limit is reached (429), the job waits and asks
-again within the same limit. When the time runs out the job fails with a
-message that names the setting, and the commit status stays pending.
+again within the same limit. A request that gets no answer is cut off at the
+time left (at most 60 seconds a request), and the last wait is shortened so
+the job asks once more at the limit. When the time runs out the job fails with
+a message that names the setting, and the commit status stays pending.
 
 ## Exit codes {#exit-codes}
 
@@ -112,10 +124,20 @@ message that names the setting, and the commit status stays pending.
 | `status` | A gate is still running when the wait runs out | 1 |
 | `status` | The portal cannot be reached | 1 |
 | `status` | Gate verdicts are switched off on the portal | 1 |
-| either | The gate mode or the commit id is not valid | 1 |
+| `status` | The commit id is not valid | 1 |
+| `status` | The wait limit or the poll interval is not valid | 1 |
+| `exit_code` | The commit id is not valid, and the pin is on | 1 |
+| `exit_code` | The commit id is not valid, and the pin is off | 0 |
+| either | The gate mode is not valid | 1 |
 
 In the Action the first mode is spelled `exit-code`, and fail-on-gate is the
 `fail-on-gate` input; in the GitLab template it is `TRUSTEDOSS_FAIL_ON_GATE`.
+The pin is `TRUSTEDOSS_PIN_COMMIT` in GitLab and `pin-commit` in the Action
+(see [below](#pinning)); with the pin off, the exit code mode does not read the
+commit id at all. The wait limit is `TRUSTEDOSS_VERDICT_TIMEOUT` (at most 5
+digits) and the poll interval `TRUSTEDOSS_POLL_INTERVAL` (at most 4 digits,
+asked at most every 300 seconds); in the Action they are
+`verdict-timeout-seconds` and `poll-interval-seconds`.
 
 To check this table against the templates in a checkout of the repository
 (needs Python 3 with PyYAML, bash, dash, curl and jq), run from its root:

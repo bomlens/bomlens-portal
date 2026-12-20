@@ -35,6 +35,15 @@ sidebar_label: 커밋 상태 모드
 
 ## 켜는 방법 {#turn-on}
 
+:::warning 게이트가 실패해도 잡은 통과합니다
+커밋 상태 모드에서는 게이트가 실패해도 잡이 0으로 끝나고, 결과는 커밋 상태에만
+나타납니다. 호스트의 병합 설정이 CI 잡 자체를 요구하는 경우, 예를 들어 잡을 필수
+검사로 지정했거나 필수 상태 없이 "파이프라인 성공 필요"만 켰다면, 이 모드로 바꾸는
+순간 게이트에 실패한 병합 요청과 풀 리퀘스트가 그대로 병합될 수 있습니다. 바꾸기
+전에 BomLens Portal 커밋 상태를 필수 검사로 지정하세요. 잡을 함께 필수로 두어도
+되지만, 커밋 상태는 반드시 필수여야 합니다.
+:::
+
 포털에는 `GATE_VERDICTS_ENABLED`와 `COMMIT_PINNED_SCANS_ENABLED`가 켜져 있어야
 하고, 프로젝트 저장소에 상태를 게시할 수 있는 코드 호스트 연결이 있어야 합니다.
 앞의 설정이 꺼져 있으면 판정 요청이 404로, 뒤의 설정이 꺼져 있으면 스캔 요청이
@@ -90,7 +99,9 @@ GitHub Actions에서는 다음과 같이 씁니다.
 (Action에서는 `poll-interval-seconds`)마다 다시 요청하며, 최대
 `TRUSTEDOSS_VERDICT_TIMEOUT`초(`verdict-timeout-seconds`, 기본 600)까지
 기다립니다. 같은 커밋의 다른 판정을 쓰는 중이라는 답(409)이나 요청 한도에
-걸렸다는 답(429)을 받아도 같은 한도 안에서 기다렸다가 다시 요청합니다. 시간이
+걸렸다는 답(429)을 받아도 같은 한도 안에서 기다렸다가 다시 요청합니다. 답이
+오지 않는 요청은 남은 시간(요청 하나에 최대 60초)이 지나면 끊고, 마지막 대기는
+줄여서 한도 시점에 한 번 더 요청합니다. 시간이
 다 되면 설정 이름을 알려 주는 메시지와 함께 잡이 실패하고, 커밋 상태는 대기
 중으로 남습니다.
 
@@ -108,10 +119,19 @@ GitHub Actions에서는 다음과 같이 씁니다.
 | `status` | 기다리는 시간이 끝날 때까지 게이트가 실행 중 | 1 |
 | `status` | 포털에 연결할 수 없음 | 1 |
 | `status` | 포털에서 게이트 판정이 꺼져 있음 | 1 |
-| 둘 다 | 게이트 모드나 커밋 id가 올바르지 않음 | 1 |
+| `status` | 커밋 id가 올바르지 않음 | 1 |
+| `status` | 대기 한도나 요청 간격이 올바르지 않음 | 1 |
+| `exit_code` | 커밋 id가 올바르지 않고 고정이 켜져 있음 | 1 |
+| `exit_code` | 커밋 id가 올바르지 않고 고정이 꺼져 있음 | 0 |
+| 둘 다 | 게이트 모드가 올바르지 않음 | 1 |
 
 Action에서는 첫 모드를 `exit-code`로 쓰고, fail-on-gate는 `fail-on-gate`
 입력입니다. GitLab 템플릿에서는 `TRUSTEDOSS_FAIL_ON_GATE`입니다.
+고정은 GitLab의 `TRUSTEDOSS_PIN_COMMIT`, Action의 `pin-commit`입니다
+([아래](#pinning) 참고). 고정이 꺼져 있으면 종료 코드 모드는 커밋 id를 읽지
+않습니다. 대기 한도는 `TRUSTEDOSS_VERDICT_TIMEOUT`(최대 5자리), 요청 간격은
+`TRUSTEDOSS_POLL_INTERVAL`(최대 4자리, 300초보다 길게 잡아도 300초마다 요청)이며,
+Action에서는 `verdict-timeout-seconds`와 `poll-interval-seconds`입니다.
 
 저장소를 체크아웃한 곳에서 이 표를 템플릿과 대조하려면 저장소 루트에서 다음을
 실행합니다(PyYAML이 있는 Python 3, bash, dash, curl, jq가 필요합니다).

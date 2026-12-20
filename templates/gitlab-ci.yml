@@ -153,9 +153,17 @@
         fi
       fi
       if [ "$TRUSTEDOSS_GATE_MODE" = "status" ]; then
+        # Both are used as numbers below, and shell arithmetic would evaluate
+        # anything but digits as an expression. Short, so sums cannot wrap.
         case "${TRUSTEDOSS_VERDICT_TIMEOUT:-600}" in
-          '' | *[!0-9]*)
-            echo "FATAL: TRUSTEDOSS_VERDICT_TIMEOUT must be a number of seconds."
+          '' | *[!0-9]* | ??????*)
+            echo "FATAL: TRUSTEDOSS_VERDICT_TIMEOUT must be a number of seconds (at most 5 digits)."
+            exit 1
+            ;;
+        esac
+        case "${TRUSTEDOSS_POLL_INTERVAL:-}" in
+          '' | *[!0-9]* | ?????*)
+            echo "FATAL: TRUSTEDOSS_POLL_INTERVAL must be a number of seconds (at most 4 digits)."
             exit 1
             ;;
         esac
@@ -401,6 +409,21 @@
             + (if $repo == "" then {} else {repository: $repo} end)')
         limit="${TRUSTEDOSS_VERDICT_TIMEOUT:-600}"
         deadline=$(( $(date +%s) + limit ))
+        # Checked in step 1: digits only, at most 4. Asking more rarely than
+        # every 5 minutes only delays the job.
+        interval="$TRUSTEDOSS_POLL_INTERVAL"
+        [ "$interval" -le 300 ] || interval=300
+        # A refusal body goes to the job log. Only its problem title and
+        # detail are shown, on one line, cut short, with the API key masked
+        # in case a proxy echoed the request headers back.
+        problem_text() {
+          printf '%s' "$1" |
+            jq -r 'if type == "object" then [.title, .detail] | map(select(type == "string")) | join(": ") else "" end' 2>/dev/null |
+            tr '\r\n\t' '   ' |
+            awk 'BEGIN { k = ENVIRON["TRUSTEDOSS_API_KEY"] }
+              { if (k != "") { o = ""; while ((i = index($0, k)) > 0) { o = o substr($0, 1, i - 1) "[masked]"; $0 = substr($0, i + length(k)) } $0 = o $0 } print }' |
+            cut -c1-300 || true
+        }
         FAILURES=0
         TRUSTEDOSS_VERDICT_DONE=false
         state=""
@@ -411,8 +434,15 @@
         waiting_for="a decided verdict"
         while :; do
           : > "$HEADERS"
+          # A stalled answer must not outlast the wait limit.
+          budget=$(( deadline - $(date +%s) ))
+          [ "$budget" -ge 1 ] || budget=1
+          [ "$budget" -le 60 ] || budget=60
+          connect=10
+          [ "$budget" -ge 10 ] || connect="$budget"
           response=$(printf 'header = "Authorization: Bearer %s"\n' "$TRUSTEDOSS_API_KEY" |
             curl -q -K - -sS -X POST \
+            --connect-timeout "$connect" --max-time "$budget" \
             -H "Content-Type: application/json" \
             -H "Accept: application/json" \
             -D "$HEADERS" \
@@ -421,13 +451,12 @@
             -d "$body") || true
           http_code=$(echo "$response" | tail -n1)
           json_body=$(echo "$response" | sed '$d')
-          WAIT="$TRUSTEDOSS_POLL_INTERVAL"
+          WAIT="$interval"
           case "$http_code" in
             201)
               FAILURES=0
               if ! echo "$json_body" | jq -e 'type == "object"' >/dev/null 2>&1; then
-                echo "FATAL: gate-verdicts answered 201 with a body that is not a verdict:"
-                echo "$json_body"
+                echo "FATAL: gate-verdicts answered 201 with a body that is not a verdict."
                 exit 1
               fi
               state=$(echo "$json_body" | jq -r '.target_state // ""')
@@ -445,8 +474,7 @@
                   echo "[$(date -u +%H:%M:%S)] verdict pending: $description"
                   ;;
                 *)
-                  echo "FATAL: unexpected target_state from gate-verdicts:"
-                  echo "$json_body"
+                  echo "FATAL: unexpected target_state from gate-verdicts: $(printf '%s' "$state" | tr -cd 'a-z_' | cut -c1-40)"
                   exit 1
                   ;;
               esac
@@ -460,8 +488,7 @@
                   echo "WARN: the portal is writing another verdict for this commit; asking again"
                   ;;
                 *)
-                  echo "FATAL: gate-verdicts refused the verdict (HTTP 409):"
-                  echo "$json_body"
+                  echo "FATAL: gate-verdicts refused the verdict (HTTP 409): $(problem_text "$json_body")"
                   exit 1
                   ;;
               esac
@@ -469,9 +496,12 @@
             429)
               FAILURES=0
               waiting_for="the portal's verdict rate limit"
-              WAIT=$(grep -i '^retry-after:' "$HEADERS" | tail -n1 | tr -d '\r' | awk '{print $2}')
+              # No header is an answer too: grep then fails, and pipefail
+              # would stop the job before the default applies.
+              WAIT=$(grep -i '^retry-after:' "$HEADERS" | tail -n1 | tr -d '\r' | awk '{print $2}' || true)
               case "$WAIT" in
                 '' | *[!0-9]*) WAIT=60 ;;
+                ??????*) WAIT=99999 ;;
               esac
               echo "WARN: rate-limited by the portal; asking again in ${WAIT}s"
               ;;
@@ -481,6 +511,7 @@
               ;;
             000)
               FAILURES=$((FAILURES + 1))
+              waiting_for="an answer from BomLens Portal"
               if [ "$FAILURES" -ge 3 ]; then
                 echo "FATAL: BomLens Portal could not be reached ${FAILURES}x in a row, so no commit status was posted."
                 exit 1
@@ -488,14 +519,16 @@
               echo "WARN: gate-verdicts request failed (${FAILURES}/3); retrying"
               ;;
             *)
-              echo "FATAL: unexpected HTTP $http_code from gate-verdicts:"
-              echo "$json_body"
+              echo "FATAL: unexpected HTTP $(printf '%s' "$http_code" | tr -cd '0-9') from gate-verdicts: $(problem_text "$json_body")"
               exit 1
               ;;
           esac
-          if [ $(( $(date +%s) + WAIT )) -ge "$deadline" ]; then
+          # Ask once more at the limit rather than giving up early.
+          left=$(( deadline - $(date +%s) ))
+          if [ "$left" -le 0 ]; then
             break
           fi
+          [ "$WAIT" -le "$left" ] || WAIT="$left"
           sleep "$WAIT"
         done
         case "$overall" in
@@ -597,6 +630,8 @@
           exit 1
         fi
         echo "BomLens Portal posted the commit status: $TRUSTEDOSS_VERDICT_STATE. ${TRUSTEDOSS_VERDICT_DESCRIPTION}"
+        echo "NOTE: in status mode this job passes even when the gate fails; the commit status carries the result."
+        echo "If the merge check requires this job rather than the BomLens Portal status, failing gates no longer block merges."
       elif [ "$TRUSTEDOSS_GATE" = "fail" ]; then
         echo "TrustedOSS gate FAILED: critical=$TRUSTEDOSS_GATE_CRITICAL forbidden=$TRUSTEDOSS_GATE_FORBIDDEN"
         echo "Reason: ${TRUSTEDOSS_GATE_REASON:-(none)}"

@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import textwrap
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -151,12 +152,17 @@ def running_portal() -> Iterator[Portal]:
                 )
             )
             status, text, headers = stub.answer(step)
+            # "Stall": seconds to wait before answering, as a stuck proxy would.
+            if headers.get("Stall"):
+                time.sleep(float(headers["Stall"]))
             if status == 0:
                 # Hang up without an answer, as an unreachable portal would.
                 self.close_connection = True
                 return
             self.send_response(status)
-            self.send_header("Retry-After", headers.get("Retry-After", "0"))
+            # An empty Retry-After leaves the header out.
+            if headers.get("Retry-After", "0"):
+                self.send_header("Retry-After", headers.get("Retry-After", "0"))
             self.send_header("Content-Length", str(len(text.encode())))
             self.end_headers()
             self.wfile.write(text.encode())

@@ -107,18 +107,58 @@ def scenarios(runs: ModuleType) -> dict[str, tuple[str, list[dict[str, Any]]]]:
             "status",
             [{"answers": {"verdict": [(404, "{}")]}, "gitlab": status[0], "action": status[1]}],
         ),
-        "The gate mode or the commit id is not valid": (
+        "The commit id is not valid": (
+            "status",
+            [
+                {
+                    "answers": {},
+                    "gitlab": {**status[0], "CI_COMMIT_SHA": "abc123"},
+                    "action": {**status[1], "commit-sha": "abc123"},
+                },
+            ],
+        ),
+        "The wait limit or the poll interval is not valid": (
+            "status",
+            [
+                {
+                    "answers": {},
+                    "gitlab": {**status[0], "TRUSTEDOSS_VERDICT_TIMEOUT": "10m"},
+                    "action": {**status[1], "verdict-timeout-seconds": "10m"},
+                },
+                {
+                    "answers": {},
+                    "gitlab": {**status[0], "TRUSTEDOSS_POLL_INTERVAL": "a[0]"},
+                    "action": {**status[1], "poll-interval-seconds": "a[0]"},
+                },
+            ],
+        ),
+        "The commit id is not valid, and the pin is on": (
+            "exit_code",
+            [
+                {
+                    "answers": {},
+                    "gitlab": {"TRUSTEDOSS_PIN_COMMIT": "true", "CI_COMMIT_SHA": "abc123"},
+                    "action": {"pin-commit": "true", "commit-sha": "abc123"},
+                },
+            ],
+        ),
+        "The commit id is not valid, and the pin is off": (
+            "exit_code",
+            [
+                {
+                    "answers": {},
+                    "gitlab": {"CI_COMMIT_SHA": "abc123"},
+                    "action": {"commit-sha": "abc123"},
+                },
+            ],
+        ),
+        "The gate mode is not valid": (
             "any",
             [
                 {
                     "answers": {},
                     "gitlab": {"TRUSTEDOSS_GATE_MODE": "block"},
                     "action": {"gate-mode": "block"},
-                },
-                {
-                    "answers": {},
-                    "gitlab": {**status[0], "CI_COMMIT_SHA": "abc123"},
-                    "action": {**status[1], "commit-sha": "abc123"},
                 },
             ],
         ),

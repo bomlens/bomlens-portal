@@ -257,7 +257,7 @@ jobs:
       # bash, dash, curl and jq come with the runner image.
       - name: docs-uat nightly - CI exit codes
         run: |
-          python3 -c 'import yaml' 2>/dev/null || sudo apt-get install -y python3-yaml
+          python3 -c 'import yaml' 2>/dev/null || { sudo apt-get update && sudo apt-get install -y python3-yaml; }
           node tools/docs-uat/run.mjs --tier=nightly --doc=ci-integration/gate-mode.md
 
       - name: Run nightly assertions — admin-guide/users-and-teams.md

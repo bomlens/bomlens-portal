@@ -230,6 +230,7 @@ runs:
         TOS_PIN_COMMIT: ${{ inputs.pin-commit }}
         TOS_COMMIT_SHA: ${{ inputs.commit-sha || github.event.pull_request.head.sha || github.sha }}
         TOS_VERDICT_TIMEOUT: ${{ inputs.verdict-timeout-seconds }}
+        TOS_POLL_INTERVAL: ${{ inputs.poll-interval-seconds }}
       run: |
         set -euo pipefail
         # Strip trailing slash so we never construct a URL with `//v1/...`.
@@ -264,8 +265,15 @@ runs:
             pin_sha="${verdict_sha}"
           fi
         fi
-        if [ "${gate_mode}" = "status" ] && ! [[ "${TOS_VERDICT_TIMEOUT:-}" =~ ^[0-9]+$ ]]; then
-          echo "::error::verdict-timeout-seconds must be a number of seconds."
+        # Both reach shell arithmetic in the verdict step, which would
+        # evaluate anything but digits as an expression. Short, so the sums
+        # cannot wrap.
+        if [ "${gate_mode}" = "status" ] && ! [[ "${TOS_VERDICT_TIMEOUT:-}" =~ ^[0-9]{1,5}$ ]]; then
+          echo "::error::verdict-timeout-seconds must be a number of seconds (at most 5 digits)."
+          exit 1
+        fi
+        if [ "${gate_mode}" = "status" ] && ! [[ "${TOS_POLL_INTERVAL:-}" =~ ^[0-9]{1,4}$ ]]; then
+          echo "::error::poll-interval-seconds must be a number of seconds (at most 4 digits)."
           exit 1
         fi
         {
@@ -747,7 +755,26 @@ runs:
             + (if $repo == "" then {} else {repository: $repo} end)')
         headers="$(mktemp)"
         trap 'rm -f "${headers}"' EXIT
+        # Checked in the trigger step; checked again here because this step
+        # puts them in shell arithmetic.
+        [[ "${VERDICT_TIMEOUT}" =~ ^[0-9]{1,5}$ ]] || { echo "::error::verdict-timeout-seconds must be a number of seconds."; exit 1; }
+        [[ "${POLL_INTERVAL}" =~ ^[0-9]{1,4}$ ]] || { echo "::error::poll-interval-seconds must be a number of seconds."; exit 1; }
         deadline=$(( $(date +%s) + VERDICT_TIMEOUT ))
+        # Asking more rarely than every 5 minutes only delays the job.
+        interval="${POLL_INTERVAL}"
+        [ "${interval}" -le 300 ] || interval=300
+        # A refusal body goes to the job log. Only its problem title and
+        # detail are shown, on one line, cut short, with the API key masked
+        # in case a proxy echoed the request headers back. The line never
+        # starts with "::", so it cannot be read as a workflow command.
+        problem_text() {
+          printf '%s' "$1" |
+            jq -r 'if type == "object" then [.title, .detail] | map(select(type == "string")) | join(": ") else "" end' 2>/dev/null |
+            tr '\r\n\t' '   ' |
+            awk 'BEGIN { k = ENVIRON["TOS_API_KEY"] }
+              { if (k != "") { o = ""; while ((i = index($0, k)) > 0) { o = o substr($0, 1, i - 1) "[masked]"; $0 = substr($0, i + length(k)) } $0 = o $0 } print }' |
+            cut -c1-300 || true
+        }
         failures=0
         done_waiting=false
         state=""
@@ -759,8 +786,17 @@ runs:
         waiting_for="a decided verdict"
         while :; do
           : > "${headers}"
-          response=$(curl -sS -X POST \
-            -H "Authorization: Bearer ${TOS_API_KEY}" \
+          # A stalled answer must not outlast the wait limit.
+          budget=$(( deadline - $(date +%s) ))
+          [ "${budget}" -ge 1 ] || budget=1
+          [ "${budget}" -le 60 ] || budget=60
+          connect=10
+          [ "${budget}" -ge 10 ] || connect="${budget}"
+          # The key goes on stdin, not on a command line other processes
+          # can read.
+          response=$(printf 'header = "Authorization: Bearer %s"\n' "${TOS_API_KEY}" |
+            curl -q -K - -sS -X POST \
+            --connect-timeout "${connect}" --max-time "${budget}" \
             -H "Content-Type: application/json" \
             -H "Accept: application/json" \
             -D "${headers}" \
@@ -769,13 +805,12 @@ runs:
             -d "$body") || true
           http_code=$(echo "$response" | tail -n1)
           json_body=$(echo "$response" | sed '$d')
-          wait_for="${POLL_INTERVAL}"
+          wait_for="${interval}"
           case "${http_code}" in
             201)
               failures=0
               if ! echo "$json_body" | jq -e 'type == "object"' >/dev/null 2>&1; then
-                echo "::error::gate-verdicts answered 201 with a body that is not a verdict:"
-                echo "${json_body}"
+                echo "::error::gate-verdicts answered 201 with a body that is not a verdict."
                 exit 1
               fi
               state=$(echo "$json_body" | jq -r '.target_state // ""')
@@ -794,8 +829,7 @@ runs:
                   echo "[$(date -u +%H:%M:%S)] verdict pending: ${description}"
                   ;;
                 *)
-                  echo "::error::Unexpected target_state from gate-verdicts:"
-                  echo "${json_body}"
+                  echo "::error::Unexpected target_state from gate-verdicts: $(printf '%s' "${state}" | tr -cd 'a-z_' | cut -c1-40)"
                   exit 1
                   ;;
               esac
@@ -809,8 +843,7 @@ runs:
                   echo "::warning::The portal is writing another verdict for this commit; asking again"
                   ;;
                 *)
-                  echo "::error::gate-verdicts refused the verdict (HTTP 409):"
-                  echo "${json_body}"
+                  echo "::error::gate-verdicts refused the verdict (HTTP 409): $(problem_text "${json_body}")"
                   exit 1
                   ;;
               esac
@@ -818,9 +851,12 @@ runs:
             429)
               failures=0
               waiting_for="the portal's verdict rate limit"
-              wait_for=$(grep -i '^retry-after:' "${headers}" | tail -n1 | tr -d '\r' | awk '{print $2}')
+              # No header is an answer too: grep then fails, and pipefail
+              # would stop the step before the default applies.
+              wait_for=$(grep -i '^retry-after:' "${headers}" | tail -n1 | tr -d '\r' | awk '{print $2}' || true)
               case "${wait_for}" in
                 ''|*[!0-9]*) wait_for=60 ;;
+                ??????*) wait_for=99999 ;;
               esac
               echo "::warning::Rate-limited by the portal; asking again in ${wait_for}s"
               ;;
@@ -830,6 +866,7 @@ runs:
               ;;
             000)
               failures=$((failures + 1))
+              waiting_for="an answer from BomLens Portal"
               if [ "${failures}" -ge 3 ]; then
                 echo "::error::BomLens Portal could not be reached ${failures}x in a row, so no commit status was posted."
                 exit 1
@@ -837,14 +874,16 @@ runs:
               echo "::warning::gate-verdicts request failed (${failures}/3); retrying"
               ;;
             *)
-              echo "::error::Unexpected HTTP ${http_code} from gate-verdicts:"
-              echo "${json_body}"
+              echo "::error::Unexpected HTTP $(printf '%s' "${http_code}" | tr -cd '0-9') from gate-verdicts: $(problem_text "${json_body}")"
               exit 1
               ;;
           esac
-          if [ $(( $(date +%s) + wait_for )) -ge "${deadline}" ]; then
+          # Ask once more at the limit rather than giving up early.
+          left=$(( deadline - $(date +%s) ))
+          if [ "${left}" -le 0 ]; then
             break
           fi
+          [ "${wait_for}" -le "${left}" ] || wait_for="${left}"
           sleep "${wait_for}"
         done
         case "${overall}" in
@@ -863,6 +902,10 @@ runs:
         } >> "$GITHUB_OUTPUT"
         {
           echo "## BomLens Portal commit status"
+          echo ""
+          echo "> [!WARNING]"
+          echo "> In status mode this job passes even when the gate fails; the commit status carries the result."
+          echo "> If branch protection requires this job rather than the BomLens Portal status, failing gates no longer block merges."
           echo ""
           echo "| Field | Value |"
           echo "|---|---|"
