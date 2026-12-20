@@ -119,6 +119,15 @@ class VcsHostNotAllowed(VcsError):
     title = "Code Host Not Allowed"
 
 
+class VcsRefused(VcsError):
+    """The host received the request and refused it (a 4xx other than an
+    authentication failure or 404), for example a GitLab status transition
+    to a state other than the current one."""
+
+    status_code = 502
+    title = "Code Host Refused The Request"
+
+
 class VcsInputError(VcsError):
     """The caller passed something the adapter refuses before any request."""
 
@@ -510,6 +519,7 @@ __all__ = [
     "VcsHostNotAllowed",
     "VcsInputError",
     "VcsNotFound",
+    "VcsRefused",
     "VcsUnauthorized",
     "author_from",
     "clip_description",

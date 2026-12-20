@@ -27,6 +27,7 @@ from integrations.vcs import (
     VcsHostNotAllowed,
     VcsInputError,
     VcsNotFound,
+    VcsRefused,
     VcsUnauthorized,
     adapter_for,
 )
@@ -128,9 +129,17 @@ async def test_gitlab_post_without_a_pipeline_is_refused_before_any_request(
     assert recorder.calls == []
 
 
+def _listed(name: str, state: str, pipeline_id: int) -> list[dict[str, Any]]:
+    return [{"id": 1, "name": name, "status": state, "pipeline_id": pipeline_id}]
+
+
 @pytest.mark.parametrize("answer", ["same_state_400_pending", "same_state_400_running"])
 async def test_gitlab_same_state_400_is_success(answer: str) -> None:
-    recorder = Recorder([(400, GITLAB[answer])])
+    """The transition message, and the status read back in the asked-for
+    state on that pipeline."""
+    recorder = Recorder(
+        [(400, GITLAB[answer]), (200, _listed("bomlens-portal/probe-a", "pending", 3045182))]
+    )
     posted = await _gitlab(recorder).post_commit_status(
         repo_full_name="osp/gate-probe",
         sha=SHA,
@@ -140,6 +149,45 @@ async def test_gitlab_same_state_400_is_success(answer: str) -> None:
     )
     assert posted.unchanged is True
     assert posted.status is None
+
+
+@pytest.mark.parametrize(
+    "listed",
+    [
+        # Another state: GitLab refused a real transition (success to pending).
+        [{"id": 1, "name": "bomlens-portal/probe-a", "status": "success", "pipeline_id": 3045182}],
+        # Another status name in the asked-for state.
+        [{"id": 1, "name": "bomlens-portal/other", "status": "pending", "pipeline_id": 3045182}],
+        # Another pipeline.
+        [{"id": 1, "name": "bomlens-portal/probe-a", "status": "pending", "pipeline_id": 7}],
+        [],
+    ],
+)
+async def test_gitlab_refused_transition_to_another_state_is_refused(
+    listed: list[dict[str, Any]],
+) -> None:
+    recorder = Recorder([(400, GITLAB["same_state_400_pending"]), (200, listed)])
+    with pytest.raises(VcsRefused) as caught:
+        await _gitlab(recorder).post_commit_status(
+            repo_full_name="osp/gate-probe",
+            sha=SHA,
+            state="pending",
+            name="bomlens-portal/probe-a",
+            pipeline_id=3045182,
+        )
+    assert caught.value.response_code == 400
+
+
+async def test_gitlab_refused_transition_with_a_failed_read_back_is_refused() -> None:
+    recorder = Recorder([(400, GITLAB["same_state_400_pending"]), (500, {"message": "x"})])
+    with pytest.raises(VcsRefused):
+        await _gitlab(recorder).post_commit_status(
+            repo_full_name="osp/gate-probe",
+            sha=SHA,
+            state="pending",
+            name="bomlens-portal/probe-a",
+            pipeline_id=3045182,
+        )
 
 
 @pytest.mark.parametrize(
@@ -176,7 +224,12 @@ async def test_gitlab_400_body_that_is_not_json_is_not_same_state() -> None:
 
 
 async def test_gitlab_same_state_message_as_a_list() -> None:
-    recorder = Recorder([(400, {"message": ["Cannot transition status via :run from :running"]})])
+    recorder = Recorder(
+        [
+            (400, {"message": ["Cannot transition status via :run from :running"]}),
+            (200, _listed("n", "running", 1)),
+        ]
+    )
     posted = await _gitlab(recorder).post_commit_status(
         repo_full_name="osp/gate-probe", sha=SHA, state="running", name="n", pipeline_id=1
     )
