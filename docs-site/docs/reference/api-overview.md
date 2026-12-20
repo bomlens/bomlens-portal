@@ -265,6 +265,7 @@ PUT    /v1/projects/{id}/obligations/{obligation_id}/fulfilment   # If-Match opt
 DELETE /v1/projects/{id}/obligations/{obligation_id}/fulfilment
 GET    /v1/projects/{id}/obligation-fulfilments
 GET    /v1/projects/{id}/gate-result          ?commit_sha= and checks[] with GATE_CHECKS_ENABLED
+POST   /v1/projects/{id}/gate-verdicts        stores and posts a commit status, with GATE_VERDICTS_ENABLED
 
 GET    /v1/gate-policies/teams/{team_id}     returns ETag
 PUT    /v1/gate-policies/teams/{team_id}     # If-Match / If-None-Match optional, 409 on mismatch

@@ -35,8 +35,10 @@ from integrations.vcs.base import (
     TokenUser,
     VcsAdapter,
     VcsBadGateway,
+    VcsError,
     VcsInputError,
     VcsNotFound,
+    VcsRefused,
     VcsUnauthorized,
     author_from,
     clip_description,
@@ -145,25 +147,48 @@ class GitLabAdapter(VcsAdapter):
         except httpx.HTTPError as exc:
             raise VcsBadGateway(f"gitlab post-status failed: {type(exc).__name__}") from exc
         if response.status_code == 400 and _is_same_state(response):
-            return PostedStatus(status=None, unchanged=True)
-        if response.status_code in (401, 403):
+            # GitLab gives the same message for any transition it refuses
+            # (success to pending, say), so the state is read back: only a
+            # status already in the asked-for state is unchanged.
+            current = await self._current_state(repo_full_name, sha, name, pipeline_id)
+            if current == body["state"]:
+                return PostedStatus(status=None, unchanged=True)
+            raise VcsRefused("gitlab refused the status transition", response_code=400)
+        code = response.status_code
+        if code in (401, 403):
             raise VcsUnauthorized(
-                f"gitlab rejected the token for post-status: {response.status_code}"
+                f"gitlab rejected the token for post-status: {code}", response_code=code
             )
-        if response.status_code == 404:
+        if code == 404:
             # 4-00 a: also the answer when pipeline_id belongs to another commit.
-            raise VcsNotFound("gitlab returned 404 for post-status")
-        if response.status_code >= 500:
-            raise VcsBadGateway(f"gitlab returned {response.status_code} for post-status")
-        if response.status_code != 201:
+            raise VcsNotFound("gitlab returned 404 for post-status", response_code=code)
+        if code >= 500:
+            raise VcsBadGateway(f"gitlab returned {code} for post-status", response_code=code)
+        if code != 201:
             raise VcsBadGateway(
-                f"gitlab returned unexpected {response.status_code} for post-status"
+                f"gitlab returned unexpected {code} for post-status", response_code=code
             )
         try:
             payload = response.json()
         except ValueError as exc:
             raise VcsBadGateway("gitlab post-status response was not JSON") from exc
         return PostedStatus(status=_status_from(payload))
+
+    async def _current_state(
+        self, repo_full_name: str, sha: str, name: str, pipeline_id: int
+    ) -> str | None:
+        """The state of the status ``name`` on the pipeline, or None when it
+        is not there or the read fails (then nothing is assumed)."""
+        try:
+            statuses = await self.list_commit_statuses(
+                repo_full_name=repo_full_name, sha=sha, pipeline_id=pipeline_id
+            )
+        except VcsError:
+            return None
+        for status in statuses:
+            if status.name == name and status.pipeline_id in (None, pipeline_id):
+                return status.state
+        return None
 
     async def list_commit_statuses(
         self,

@@ -27,6 +27,7 @@ from integrations.vcs.base import (
     VcsHostNotAllowed,
     VcsInputError,
     VcsNotFound,
+    VcsRefused,
     VcsUnauthorized,
 )
 from integrations.vcs.github import GitHubAdapter
@@ -64,6 +65,7 @@ __all__ = [
     "VcsHostNotAllowed",
     "VcsInputError",
     "VcsNotFound",
+    "VcsRefused",
     "VcsUnauthorized",
     "adapter_for",
 ]

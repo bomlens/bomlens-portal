@@ -1,0 +1,244 @@
+---
+id: gate-verdicts-api
+title: 게이트 판정과 커밋 상태
+description: POST gate-verdicts로 커밋의 게이트 판정을 기록하고 GitHub나 GitLab에 커밋 상태로 게시합니다.
+sidebar_label: 게이트 판정
+---
+
+# 게이트 판정과 커밋 상태
+
+:::note 설정으로 켜는 기능
+이 엔드포인트는 기본으로 꺼져 있습니다. `GATE_VERDICTS_ENABLED=true`
+(Helm은 `env.gateVerdicts=true`)로 켭니다. 꺼져 있는 동안
+`POST /v1/projects/{project_id}/gate-verdicts`는 404로 답하고 OpenAPI 문서에도
+나오지 않습니다. 상태를 게시하려면
+[코드 호스트 연결](../admin-guide/vcs-connections.md)(`VCS_CONNECTIONS_ENABLED=true`)도
+필요합니다. 연결이 없으면 판정만 저장하고, 응답에 게시하지 않았다고 적습니다.
+
+결과를 모르거나 실패한 상태를 주기적으로 다시 게시하는 기능이 들어가는 릴리스 전까지는
+설정해도 꺼진 상태로 남습니다. 백엔드는 시작할 때 설정 오류
+`config.gate_verdicts_without_repost`를 로그에 남기고 엔드포인트를 꺼진 것으로 다룹니다.
+그 재게시가 없으면 제한 시간을 넘기거나 실패한 게시의 상태가 호스트에 잘못 남은 채로
+있기 때문입니다.
+:::
+
+CI 잡은 파이프라인이 끝나면 이 엔드포인트를 부릅니다. 포털은 그 커밋의 모든
+게이트를 평가하고([게이트별 결과](gate-result-checks.md)와 같은 결과), 판정을
+저장한 뒤, 프로젝트의 코드 호스트 연결로 그 커밋에 커밋 상태를 게시합니다.
+머지 요청이나 풀 리퀘스트에는 파이프라인의 상태 옆에 포털의 상태가 함께
+보이고, 이 상태를 필수로 지정한 브랜치 규칙은 상태가 실패인 동안 병합을
+막습니다.
+
+## 요청 {#request}
+
+API 키나 사용자의 액세스 토큰을 받습니다. 호출자는 SARIF 업로드와 마찬가지로
+프로젝트에서 `developer` 역할이 있어야 합니다. 프로젝트 API 키는 자기 프로젝트에만
+쓸 수 있고, 읽기 전용 키는 거절됩니다.
+
+본문은 JSON입니다.
+
+- `commit_sha`(필수): 파이프라인이 빌드한 커밋입니다. 16진수 40자나 64자입니다
+  (GitLab `CI_COMMIT_SHA`, GitHub `github.sha`).
+- `pipeline_id`: 호스트의 파이프라인 id입니다(GitLab `CI_PIPELINE_ID`). GitLab은
+  상태를 파이프라인에 붙이므로, GitLab에서는 이 값이 있을 때만 게시합니다.
+  GitHub에서는 쓰지 않습니다.
+- `scan_id`: 잡이 시작한 스캔입니다. `commit_sha`를 체크아웃해 성공한 이 프로젝트의
+  스캔이어야 하고, 그중 가장 최근 스캔이어야 합니다. 없으면 SCA 게이트는 그 커밋의
+  가장 최근 스캔을 씁니다.
+- `repository`: 잡이 실행된 저장소입니다(GitLab `CI_PROJECT_PATH`, GitHub
+  `github.repository`). 값을 보내면 대소문자를 구분하지 않고 상태를 게시할 저장소와
+  비교합니다. 다른 프로젝트의 id를 보낸 파이프라인은 아무것도 쓰기 전에 거절됩니다.
+
+상태를 게시할 저장소는 프로젝트가 정합니다. 프로젝트의 코드 호스트 연결이, 연결이
+없으면 프로젝트의 저장소 주소가 그 저장소입니다. `repository`는 프로젝트 id를 잘못
+설정한 파이프라인을 잡아내는 일관성 검사입니다. 선택 필드이고 경로만 비교하며 보안
+경계가 아닙니다. 이 필드를 빼도 상태가 다른 저장소로 가지는 않습니다.
+
+`developer` 역할이 있는 호출자(또는 프로젝트 API 키)는 프로젝트의 어느 커밋에든 판정을
+기록할 수 있습니다. 그래서 스캔이 없는 커밋에 `scan_id`를 빼고 보내는 식으로 `failed`
+상태를 붙일 수도 있습니다. 이는 허용합니다. developer 키를 가진 CI 잡은 이미 자기
+파이프라인을 실패시킬 수 있고, 상태는 언제나 그 커밋에 대한 프로젝트 게이트의 결과만
+나타냅니다. 실패하는 커밋을 통과시킬 수는 없고, 판정에는 요청한 사용자나 키가 남습니다.
+
+<!-- docs-uat: id=gate-verdicts-request kind=manual tier=manual -->
+```bash
+printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+  curl -q -K - -fsS -X POST \
+    "${TRUSTEDOSS_API_URL}/v1/projects/${TRUSTEDOSS_PROJECT_ID}/gate-verdicts" \
+    -H "Content-Type: application/json" \
+    -d "{\"commit_sha\":\"${CI_COMMIT_SHA}\",\"pipeline_id\":${CI_PIPELINE_ID},\"repository\":\"${CI_PROJECT_PATH}\"}"
+```
+
+## 상태가 말하는 것 {#status}
+
+게이트마다 커밋 상태 모드(`checks[].policy.commit_status_enforcement_mode`)에 따라
+셉니다.
+
+| 모드 | 게이트가 실패하면 | 게이트가 대기 중이면 |
+|---|---|---|
+| `block` | 상태는 `failed`, 설명은 `Blocked:`로 시작합니다 | 상태는 `pending`입니다(다른 게이트가 실패하지 않았을 때) |
+| `warn` | 상태는 `success`로 두고 설명에 `Warning:`을 더합니다 | 영향 없음 |
+| `observe` | 상태는 `success`로 두고 설명에 차단했을 결과 수를 적습니다 | 영향 없음 |
+
+커밋 상태 모드는 게이트의 `enforcement_mode`와 같습니다. 다만 컨테이너와 DAST,
+그리고 지금은 SAST, 시크릿 탐지, IaC도 `observe`로 제한됩니다. 업로드는 CI 잡이
+보고하는 값이라, 상태를 정하는 업로드에 쓸 보호된 키를 프로젝트가 지정할 수 있기
+전까지는 푸시 권한이 있는 사람이 빈 보고서를 보낼 수 있기 때문입니다. `GET
+gate-result`와 그 종료 코드는 이 게이트들도 `enforcement_mode`대로 정하지만, 여기에
+저장하는 `overall`은 커밋 상태와 같은 제한을 따릅니다.
+
+같은 커밋과 같은 스캔 대상에 새 업로드가 오면, 결과가 하나도 없는 업로드라도 다음
+판정은 이전 업로드 대신 새 업로드를 씁니다. `block` 정책에서는 이 때문에 업로드
+게이트 자체의 판정이 실패에서 통과로, 또는 그 반대로 바뀔 수 있습니다. 게이트가
+`observe`로 제한되어 있는 동안에는 커밋 상태도 저장하는 `overall`도 바뀌지 않습니다.
+
+실행이 없는 것은 통과가 아닙니다. 그 커밋에 완료된 실행이 없는 게이트는
+`no_run`이고, `missing_run_mode`(기본값 `failed`)에 따라 실패 판정이 됩니다.
+아직 진행 중인 스캔은 `pending`입니다. 스캔이 아예 없을 때 `gate` 필드가 통과로
+답하는 `GET gate-result`와 다른 점입니다. 이번 시간대나 직전 시간대에 이
+프로젝트로 올린 업로드가 거절된 적이 있으면 설명에 HTTP 상태 코드를 적어, 실행이
+없는 경우와 업로드가 거절된 경우를 구분할 수 있게 합니다.
+
+## 상태 이름 {#status-name}
+
+상태는 `bomlens-portal/<프로젝트 슬러그>`라는 이름으로 게시합니다. 슬러그는 ASCII로
+바꿉니다. 소문자로 쓰고, 영문자·숫자·`.`·`_`·`-`가 아닌 글자가 이어진 부분은 `-`
+하나로 바꾸며, 영문자나 숫자로 시작하고 끝납니다. 같은 저장소의 다른 프로젝트가
+같은 슬러그로 먼저 만들어졌거나 이미 그 이름으로 게시하고 있으면 id 앞 8자를
+붙입니다(`bomlens-portal/payments-api-1a2b3c4d`). 프로젝트는 처음 게시한 이름을
+계속 씁니다. 나중에 슬러그를 바꿔도 이름은 그대로이므로, 이 이름을 필수로 지정한
+브랜치 규칙이 계속 동작합니다. 이름은 255자를 넘지 않습니다.
+
+저장된 판정은 이 형식의 이름만 받습니다. 아래 쿼리가 데이터베이스 규칙과 대조합니다.
+
+<!-- docs-uat: id=gate-verdicts-status-name-rule kind=sql ctx=postgres expect=rows:1 tier=nightly -->
+```sql
+WITH rule AS (
+  SELECT substring(pg_get_constraintdef(oid) FROM '''(\^[^'']+)''') AS pattern
+  FROM pg_constraint WHERE conname = 'ck_gate_verdicts_status_name'
+)
+SELECT count(*) FROM rule
+WHERE 'bomlens-portal/payments-api' ~ pattern
+  AND 'bomlens-portal/payments-api-1a2b3c4d' ~ pattern
+  AND 'bomlens-portal/payments.api_v2' ~ pattern
+  AND NOT 'bomlens-portal/Payments' ~ pattern
+  AND NOT 'bomlens-portal/-api' ~ pattern
+  AND NOT 'other/payments-api' ~ pattern;
+```
+
+## 응답 {#response}
+
+판정을 저장하면 `201 Created`로 답합니다.
+
+```json
+{
+  "id": "0b6e…",
+  "project_id": "5d1a…",
+  "commit_sha": "4f2c9a1b7d3e5081ac6420f9e8b1d7c3a5920e64",
+  "status_name": "bomlens-portal/payments-api",
+  "overall": "fail",
+  "target_state": "failure",
+  "description": "Blocked: sca 2 at or above critical",
+  "sha_source": "ref_head",
+  "evidence_scan_id": "6f1c…",
+  "evidence_run_ids": [],
+  "checks": [{"check_type": "sca", "state": "violation", "verdict": "fail"}],
+  "posted": true,
+  "delivery_state": "posted",
+  "reason": null,
+  "created_at": "2026-12-20T09:14:03.120Z"
+}
+```
+
+`checks`는 [게이트별 결과](gate-result-checks.md#response)와 같은 필드입니다(여기서는
+줄였습니다). `overall`은 커밋 상태를 막는 게이트들의 결론(`pass`, `fail`,
+`pending`)이고 `target_state`는 커밋 상태입니다.
+
+`delivery_state`는 호스트에서 상태가 어떻게 되어 있는지 나타냅니다.
+
+| `delivery_state` | 뜻 |
+|---|---|
+| `posted` | 호스트가 받아들였고, 그 커밋의 이전 게시가 이보다 늦게 반영될 일이 없습니다. |
+| `unknown` | 요청은 보냈지만 결과를 모릅니다(제한 시간 안에 답이 없거나, 게이트웨이가 502, 503, 504로 답함). 또는 호스트가 받아들였지만 그 커밋의 이전 요청(이 판정 자신의 이전 요청 포함)이 아직 늦게 반영될 수 있습니다. 포털이 가장 최근 판정을 다시 게시합니다. |
+| `failed` | 호스트가 거절했거나 닿지 못했습니다. 다음 판정이나 재게시가 가장 최근 판정을 다시 보냅니다. |
+| `none` | 아무것도 보내지 않았습니다(연결이 없거나, GitLab인데 `pipeline_id`가 없음). |
+
+게시에 실패해도 요청은 실패하지 않습니다. 판정은 저장되고 `reason`은 다음 중
+하나입니다.
+
+| `reason` | 뜻 |
+|---|---|
+| `no_connection` | 프로젝트에 쓸 연결이 없습니다. `VCS_CONNECTIONS_ENABLED`가 꺼져 있거나, 프로젝트에 저장소 주소가 없거나, 그 저장소를 맡는 연결이나 앱 설치가 없습니다. |
+| `pipeline_id_required` | GitLab 연결인데 요청에 `pipeline_id`가 없습니다. |
+| `host_unauthorized` | 호스트가 연결의 자격 증명을 거절했습니다(401, 403). |
+| `host_not_found` | 호스트가 404로 답했습니다. 저장소나 커밋이 없거나, 파이프라인이 다른 커밋의 것입니다. |
+| `host_unavailable` | 호스트에 닿지 못했거나, 연결이 끊겼거나, 오류로 답했습니다. 요청을 보낸 뒤 연결이 끊기거나 게이트웨이가 502, 503, 504로 답하면 `unknown`으로 둡니다. |
+| `host_refused` | 포털이 요청을 보내기 전에 거절했거나, GitLab이 상태를 지금 상태에서 다른 상태로 바꾸는 것을 거절했습니다. |
+| `host_timeout` | 6초 안에 답이 없었습니다. 요청을 보낸 뒤라면 호스트가 나중에 반영할 수 있고(`unknown`), 보내기 전(자격 증명을 만드는 중)이었다면 `failed`입니다. |
+| `credential_unavailable` | 이번 게시에 쓸 자격 증명을 만들지 못했습니다. 설치 토큰을 발급받지 못했거나 토큰을 복호화하지 못한 경우입니다. 게시 대상은 그대로 두고 다음 게시에서 다시 시도합니다. |
+| `earlier_post_unsettled` | 받아들여졌지만(`posted: true`), 제한 시간을 넘긴 그 커밋의 이전 게시가 이보다 늦게 반영될 수 있습니다(`unknown`). |
+
+응답과 서버 로그에는 호스트의 응답 본문이나 연결의 토큰이 들어가지 않고, 서버
+로그에 남기는 `repository`에서는 사용자 정보와 쿼리를 뺍니다. 판정 행에는 게시 상태,
+호스트의 상태 코드, 시도 횟수, 게시한 계정, 게시할 때 쓴 파이프라인 id와 설명을 남겨
+같은 상태를 다시 게시할 수 있게 합니다.
+
+## 쓰기 순서 {#ordering}
+
+같은 커밋에 대한 두 요청은 하나씩 처리합니다. 두 번째 요청은 첫 번째 요청이 판정을
+저장하고 게시를 마칠 때까지 기다린 뒤, 그 시점의 상태로 게이트를 평가합니다. 그래서
+상태는 판정을 저장한 순서대로 호스트에 도착하고, 오래된 판정이 새 판정을 호스트에서
+덮어쓰지 않습니다. 10초 넘게 기다린 두 번째 요청은 409 `verdict-busy`로 거절되므로
+다시 보냅니다. 이미 저장된 판정은 평가에 쓴 스캔과 실행을 그대로 가리킵니다.
+
+포털이 포기한 게시만은 이 순서로 막을 수 없습니다. 호스트가 그 요청을 나중에, 새
+판정의 게시보다 늦게 반영할 수 있기 때문입니다. 그래서 판정은 요청을 보내기 전에
+`unknown`으로 저장되고 결과를 모르면 그대로 남습니다. 그 뒤 5분 안에 받아들여진 새
+판정도 `unknown`으로 두며, 이전 요청이 더는 반영될 수 없게 되면 포털이 가장 최근 판정을
+다시 게시합니다. 이때 그 커밋에서 답 없이 나갔을 수 있는 요청을 모두 셉니다. 판정 자신의
+이전 요청도 포함하므로, 자기 요청이 제한 시간을 넘긴 뒤 다시 게시해도 기다림이 끝나지
+않습니다. 게시에 실패한 가장 최근 판정도 같은 방식으로 다시 게시합니다.
+
+요청 하나는 처음부터 끝까지 데이터베이스 연결 하나만 쓰고, 호스트 호출은 설치 토큰 발급과
+이름 확인을 포함해 모두 6초가 지나면 포기합니다. 그래서 느린 호스트나 토큰 발급 엔드포인트도
+연결을 정해진 시간 넘게 잡지 못하고, 커밋 잠금도 그 시간을 넘겨 잡지 못합니다. 상태를 게시할
+곳은 쓰기 슬롯을 잡기 전에 설정만으로 정하고, 자격 증명은 그 6초 안에서만 만듭니다.
+
+## 한도 {#limits}
+
+`GATE_VERDICT_RATE_LIMIT`(기본값 `60/minute`)는 API 키마다, 사용자 토큰이면 사람마다
+쓰기 횟수를 제한합니다. 넘으면 429 `rate-limited`와 `Retry-After`로 답합니다.
+`GATE_VERDICT_MAX_CONCURRENT_PER_PROJECT`(기본값 4)는 모든 백엔드 프로세스를 합쳐 한
+프로젝트에서 동시에 진행하는 쓰기 수를 제한합니다. 넘는 요청은 데이터베이스 연결을
+기다리지 않고 바로 429 `too-many-writes`(`Retry-After: 1`)로 거절합니다. 둘 다
+프로젝트의 404와 역할의 403 뒤에 판정합니다.
+
+## 오류 {#errors}
+
+오류는 `application/problem+json`이며 다음 순서로 판정합니다.
+
+| 경우 | 상태 | `type` |
+|---|---|---|
+| 토큰이 없거나 유효하지 않음 | `401` | `about:blank` |
+| 읽기 전용 API 키 | `403` | `about:blank` |
+| 없는 프로젝트, 호출자가 볼 수 없는 프로젝트, 다른 프로젝트의 API 키 | `404`(`Project Not Found`) | `about:blank` |
+| `developer` 미만의 역할 | `403` | `…/gate-verdict-role-insufficient` |
+| `GATE_VERDICT_RATE_LIMIT` 초과 | `429` | `…/gate-verdict-rate-limited` |
+| JSON 객체가 아닌 본문, 모르는 필드나 형식이 틀린 필드, 16KiB를 넘는 본문 | `422` | `…/gate-verdict-invalid-body` |
+| 40~64자이지만 16진수 커밋 id가 아닌 `commit_sha` | `422` | `…/gate-verdict-invalid-commit-sha` |
+| 이 프로젝트의 성공한 스캔이 아닌 `scan_id` | `404` | `…/gate-verdict-scan-not-found` |
+| 다른 커밋을 체크아웃한 `scan_id` | `422` | `…/gate-verdict-commit-mismatch` |
+| 그 커밋의 가장 최근 스캔이 아닌 `scan_id` | `422` | `…/gate-verdict-scan-not-selectable` |
+| 상태를 게시할 저장소가 아닌 `repository` | `422` | `…/gate-verdict-repository-mismatch` |
+| 보관된 프로젝트 | `409` | `…/gate-verdict-project-archived` |
+| 프로젝트의 쓰기 슬롯이 모두 사용 중 | `429` | `…/gate-verdict-too-many-writes` |
+| 쓰기에 필요한 잠금(그 커밋의 잠금, 또는 보존 정리 작업이 잡은 근거)이 10초 넘게 잡혀 있음 | `409` | `…/gate-verdict-verdict-busy` |
+| 그 저장소에서 프로젝트가 쓸 상태 이름이 남아 있지 않음 | `409` | `…/gate-verdict-status-name-unavailable` |
+| 판정을 쓰는 사이에 근거가 바뀜 | `409` | `…/gate-verdict-evidence-changed` |
+
+`…`는 `https://docs.trustedoss.io/errors`를 줄인 것입니다. 프로젝트의 404와 역할의
+403이 언제나 먼저이므로, 프로젝트 밖의 호출자는 본문의 형식이나 프로젝트의 상태를
+알 수 없습니다.
+
+<!-- docs-uat: id=gate-verdicts-off-404 kind=api method=POST auth=admin url=/v1/projects/00000000-0000-0000-0000-000000000000/gate-verdicts expect=status:404 tier=nightly -->
+- 기본값처럼 설정이 꺼져 있으면 이 경로는 누구에게나 404로 답합니다.

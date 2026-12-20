@@ -61,6 +61,7 @@ from core.config import (
     deployment_priority_enabled,
     deployment_records_enabled,
     gate_checks_enabled,
+    gate_verdicts_enabled,
     priority_storage_enabled,
     risk_v2_enabled,
     security_check_reported_service_enabled,
@@ -393,8 +394,9 @@ def install_openapi(app: FastAPI) -> None:
         # :data:`SWITCHED_REQUEST_FIELDS` and ``api.v1.services``;
         # ``VCS_CONNECTIONS_ENABLED``, see ``api.v1.admin.vcs_connections``;
         # ``DEPLOYMENT_RECORDS_ENABLED``, see ``api.v1.deployments`` and
-        # :data:`SWITCHED_QUERY_VALUES`), so a document built under one value
-        # is not served under the other.
+        # :data:`SWITCHED_QUERY_VALUES`; ``GATE_VERDICTS_ENABLED``, see
+        # ``api.v1.gate_verdicts``), so a document built under one value is
+        # not served under the other.
         key = (
             services_enabled(),
             change_requests_enabled(),
@@ -406,6 +408,7 @@ def install_openapi(app: FastAPI) -> None:
             gate_checks_enabled(),
             vcs_connections_enabled(),
             deployment_records_enabled(),
+            gate_verdicts_enabled(),
         )
         if app.openapi_schema and getattr(app.state, "openapi_schema_key", None) == key:
             return app.openapi_schema

@@ -2872,6 +2872,85 @@ def vcs_connections_enabled() -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
+def gate_verdicts_enabled() -> bool:
+    """``GATE_VERDICTS_ENABLED``: the gate verdict endpoint (stage 4, unit
+    4-11).
+
+    Off by default. While it is off ``POST /v1/projects/{id}/gate-verdicts``
+    answers 404 like a path that does not exist and is left out of the
+    OpenAPI document, so nothing writes a verdict or posts a commit status.
+    While it is on the route stores a verdict for a commit and posts it as a
+    commit status through the project's code host connection, which also
+    needs ``VCS_CONNECTIONS_ENABLED`` (without it the verdict is stored and
+    answered with ``posted: false``). Only ``true`` / ``1`` / ``yes`` /
+    ``on`` turn it on. Read at call time (rule #11).
+
+    Not before unit 4-13: a post whose outcome is not known, or a failed
+    post of the newest verdict, is put right only by the periodic repost
+    (:data:`GATE_VERDICT_REPOST_TASK`). While the beat schedule has no such
+    entry the setting is treated as off and a configuration error is
+    logged (once per process), so turning it on early cannot leave a stale
+    status on the host for good.
+    """
+    raw = os.getenv("GATE_VERDICTS_ENABLED", "false").strip().lower()
+    if raw not in ("1", "true", "yes", "on"):
+        return False
+    if gate_verdict_repost_scheduled():
+        return True
+    global _gate_verdict_repost_missing_logged
+    if not _gate_verdict_repost_missing_logged:
+        _gate_verdict_repost_missing_logged = True
+        import structlog
+
+        structlog.get_logger("config").error(
+            "config.gate_verdicts_without_repost",
+            env_var="GATE_VERDICTS_ENABLED",
+            missing_task=GATE_VERDICT_REPOST_TASK,
+            effect="treated as off",
+        )
+    return False
+
+
+#: The periodic task that posts unsettled or failed newest verdicts again
+#: (unit 4-13). ``GATE_VERDICTS_ENABLED`` needs it in the beat schedule.
+GATE_VERDICT_REPOST_TASK = "trustedoss.gate_verdict_repost"
+_gate_verdict_repost_missing_logged = False
+
+
+def gate_verdict_repost_scheduled() -> bool:
+    """Whether the beat schedule fires :data:`GATE_VERDICT_REPOST_TASK`."""
+    from tasks.celery_app import celery_app
+
+    schedule = celery_app.conf.beat_schedule or {}
+    return any(entry.get("task") == GATE_VERDICT_REPOST_TASK for entry in schedule.values())
+
+
+def gate_verdict_rate_limit() -> str:
+    """``GATE_VERDICT_RATE_LIMIT``: gate verdict writes per API key, or per
+    person for a user token (limits-library syntax, unit 4-11).
+
+    Each write holds a pooled database connection while it waits for the
+    commit's head lock and while it posts to the code host, so the limit
+    keeps one caller's retries from taking many connections. 60/minute is a
+    write per pipeline for about one pipeline a second. Keyed per actor via
+    ``_authenticated_user_key``. Read at call time (rule #11).
+    """
+    return os.getenv("GATE_VERDICT_RATE_LIMIT", "60/minute")
+
+
+def gate_verdict_max_concurrent_per_project() -> int:
+    """``GATE_VERDICT_MAX_CONCURRENT_PER_PROJECT``: gate verdict writes of one
+    project in progress at once, over all backend processes (unit 4-11).
+
+    A write past it is refused with 429 at once instead of waiting for a
+    database connection. 4 covers a few pipelines of different commits
+    finishing together; writes of the same commit wait for each other on
+    the head lock and count here while they wait. Between 1 and 64. Read at
+    call time (rule #11).
+    """
+    return _int_env("GATE_VERDICT_MAX_CONCURRENT_PER_PROJECT", 4, minimum=1, maximum=64)
+
+
 def gate_verdict_repost_window_days() -> int:
     """``GATE_VERDICT_REPOST_WINDOW_DAYS``: how long a stored gate verdict
     stays live (stage 4, unit 4-10, D4-13).
@@ -3592,10 +3671,7 @@ def trivy_db_refresh_task_soft_time_limit_seconds() -> int:
 def trivy_db_refresh_task_time_limit_seconds() -> int:
     """Hard (SIGKILL) limit paired with
     :func:`trivy_db_refresh_task_soft_time_limit_seconds`."""
-    return (
-        trivy_db_refresh_task_soft_time_limit_seconds()
-        + DEFAULT_TASK_TIMEOUT_MIN_GRACE_SECONDS
-    )
+    return trivy_db_refresh_task_soft_time_limit_seconds() + DEFAULT_TASK_TIMEOUT_MIN_GRACE_SECONDS
 
 
 # ---------------------------------------------------------------------------

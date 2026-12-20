@@ -140,6 +140,7 @@ const sidebars: SidebarsConfig = {
         "reference/check-policies-api",
         "reference/commit-pinned-scans",
         "reference/gate-result-checks",
+        "reference/gate-verdicts-api",
         "reference/postman-collection",
         "reference/python-sdk",
         "reference/data-sources",

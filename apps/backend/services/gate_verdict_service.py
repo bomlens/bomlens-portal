@@ -51,6 +51,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.audit import bind_audit_team
 from models import AuditLog, Project, Scan, SecurityCheckRun
 from models.gate_verdict import (
+    DELIVERY_DESCRIPTION_MAX_LENGTH,
+    GATE_VERDICT_DELIVERY_REASONS,
+    GATE_VERDICT_DELIVERY_STATES,
     GATE_VERDICT_OVERALL_VALUES,
     GATE_VERDICT_SHA_SOURCES,
     GATE_VERDICT_TARGET_STATES,
@@ -176,6 +179,61 @@ async def _lock_head_row(
         .execution_options(populate_existing=True)
     )
     return head
+
+
+_SESSION_LOCK_SQL = text("SELECT pg_advisory_lock(:class_id, hashtext(:key))")
+_TRY_SESSION_LOCK_SQL = text("SELECT pg_try_advisory_lock(:class_id, hashtext(:key))")
+#: ``pg_try_advisory_lock`` class of the write slots of a project ("GVSW").
+SLOT_LOCK_CLASS = 0x47565357
+
+
+def head_key(project_id: uuid.UUID, commit_sha: str, status_name: str) -> str:
+    """The advisory lock key of a head (``hashtext`` of this, class
+    :data:`HEAD_LOCK_CLASS`)."""
+    return f"{project_id}:{commit_sha}:{status_name}"
+
+
+async def hold_head_lock(
+    session: AsyncSession, project_id: uuid.UUID, commit_sha: str, status_name: str
+) -> None:
+    """Take the head lock of the key at session level: it outlives the
+    transaction, so one connection can read in a fresh snapshot, commit the
+    verdict and post while still holding it. Same lock space as
+    :func:`lock_head`, which a session holding this takes at once.
+
+    The caller must hold one connection for the whole time (a session bound
+    to a connection, not to the engine) and release with
+    :func:`release_session_locks`. Waits at most
+    :data:`HEAD_LOCK_TIMEOUT_SECONDS` (``lock_timeout``, SQLSTATE 55P03)."""
+    sha = normalize_commit_sha(commit_sha)
+    assert sha is not None
+    async with _lock_timeout(session):
+        await session.execute(
+            _SESSION_LOCK_SQL,
+            {"class_id": HEAD_LOCK_CLASS, "key": head_key(project_id, sha, status_name)},
+        )
+
+
+async def try_hold_slot(session: AsyncSession, project_id: uuid.UUID, slots: int) -> int | None:
+    """Take one of the project's ``slots`` write slots at session level
+    without waiting; the slot number, or None when all are held."""
+    for slot in range(slots):
+        taken = await session.scalar(
+            _TRY_SESSION_LOCK_SQL, {"class_id": SLOT_LOCK_CLASS, "key": f"{project_id}:{slot}"}
+        )
+        if taken:
+            return slot
+    return None
+
+
+async def release_session_locks(session: AsyncSession) -> None:
+    """Give back every session-level advisory lock the session's connection
+    holds and commit. A caller that cannot run this must close the
+    connection instead (closing releases them)."""
+    if session.in_transaction():
+        await session.rollback()
+    await session.execute(text("SELECT pg_advisory_unlock_all()"))
+    await session.commit()
 
 
 async def lock_head(
@@ -621,6 +679,8 @@ async def record_verdict(
     created_by_api_key_id: uuid.UUID | None = None,
     delivery_connection_id: uuid.UUID | None = None,
     delivery_app_credential_id: uuid.UUID | None = None,
+    delivery_pipeline_id: int | None = None,
+    delivery_description: str | None = None,
 ) -> GateVerdict:
     """Insert a verdict as the new head and demote the previous one.
 
@@ -646,6 +706,8 @@ async def record_verdict(
         raise ValueError("a verdict is created by a user or an API key, not both")
     if delivery_connection_id is not None and delivery_app_credential_id is not None:
         raise ValueError("a verdict is delivered through a connection or a credential, not both")
+    if delivery_pipeline_id is not None and not 0 < delivery_pipeline_id < 2**63:
+        raise ValueError("delivery_pipeline_id must be a positive 64-bit integer")
     records = _check_records(checks)
     named_scan = (
         [_uuid(evidence_scan_id, "evidence_scan_id")] if evidence_scan_id is not None else []
@@ -695,6 +757,8 @@ async def record_verdict(
             created_by_api_key_id=created_by_api_key_id,
             delivery_connection_id=delivery_connection_id,
             delivery_app_credential_id=delivery_app_credential_id,
+            delivery_pipeline_id=delivery_pipeline_id,
+            delivery_description=delivery_description,
         )
 
 
@@ -715,6 +779,8 @@ async def _write_verdict(
     created_by_api_key_id: uuid.UUID | None,
     delivery_connection_id: uuid.UUID | None,
     delivery_app_credential_id: uuid.UUID | None,
+    delivery_pipeline_id: int | None = None,
+    delivery_description: str | None = None,
 ) -> GateVerdict:
     project_id = project.id
     async with _lock_timeout(session):
@@ -745,10 +811,79 @@ async def _write_verdict(
         created_by_api_key_id=created_by_api_key_id,
         delivery_connection_id=delivery_connection_id,
         delivery_app_credential_id=delivery_app_credential_id,
+        delivery_pipeline_id=delivery_pipeline_id,
+        delivery_description=(
+            delivery_description[:DELIVERY_DESCRIPTION_MAX_LENGTH]
+            if delivery_description is not None
+            else None
+        ),
     )
     session.add(verdict)
     await session.flush()
     return verdict
+
+
+async def mark_sending(session: AsyncSession, verdict: GateVerdict) -> None:
+    """Before a post is sent: the verdict's state becomes ``unknown`` with
+    the time, and the caller commits, so a process that stops mid-post
+    leaves a row the next write or 4-13 posts again."""
+    verdict.delivery_state = "unknown"
+    verdict.delivery_reason = None
+    verdict.delivery_attempted_at = await session.scalar(select(func.now()))
+    await session.flush()
+
+
+async def record_delivery(
+    session: AsyncSession,
+    verdict: GateVerdict,
+    *,
+    state: str,
+    reason: str | None,
+    posted: bool,
+    attempted: bool,
+    response_code: int | None,
+    poster_user_id: str | None,
+    maybe_sent: bool = False,
+) -> None:
+    """Write the outcome of one post of ``verdict`` (unit 4-11).
+
+    Called while the head lock taken for the verdict is still held, so the
+    row records the post that reached the host for it and no later one.
+    ``state`` is one of :data:`GATE_VERDICT_DELIVERY_STATES`; ``posted`` is
+    whether the host accepted this request (a post can be accepted while
+    its state stays ``unknown``: an earlier post may still land).
+    ``delivery_posted_at`` is set only when it was accepted (CHECK
+    ``ck_gate_verdicts_delivery_posted``), and ``delivery_poster_user_id``
+    only then: it is the host account the status was posted as.
+    ``maybe_sent`` says the request may have reached the host without an
+    answer: ``delivery_maybe_sent_at`` becomes the attempt's time and stays
+    through later posts of the row, so the settle check of the key sees it.
+    The caller commits."""
+    if response_code is not None and not 100 <= response_code <= 599:
+        raise ValueError("response_code must be an HTTP status")
+    _one_of(state, GATE_VERDICT_DELIVERY_STATES, "state")
+    if reason is not None:
+        _one_of(reason, GATE_VERDICT_DELIVERY_REASONS, "reason")
+    if state == "posted" and (not posted or reason is not None):
+        raise ValueError("a posted state needs an accepted post and no reason")
+    if maybe_sent and (state != "unknown" or verdict.delivery_attempted_at is None):
+        raise ValueError("a request that may have been sent is unknown, after mark_sending")
+    group_id = await session.scalar(
+        select(Project.group_id).where(Project.id == verdict.project_id)
+    )
+    if group_id is not None:
+        bind_audit_team(group_id)
+    if attempted:
+        verdict.delivery_attempts = (verdict.delivery_attempts or 0) + 1
+    verdict.delivery_state = state
+    verdict.delivery_reason = reason
+    verdict.delivery_posted = posted
+    verdict.delivery_posted_at = await session.scalar(select(func.now())) if posted else None
+    verdict.delivery_response_code = response_code
+    verdict.delivery_poster_user_id = poster_user_id[:64] if posted and poster_user_id else None
+    if maybe_sent:
+        verdict.delivery_maybe_sent_at = verdict.delivery_attempted_at
+    await session.flush()
 
 
 async def record_project_deletion(session: AsyncSession, project: Project) -> int:
@@ -824,6 +959,7 @@ async def verdict_history(
 
 __all__ = [
     "HEAD_LOCK_CLASS",
+    "SLOT_LOCK_CLASS",
     "PROJECT_DELETION_REQUEST_ID",
     "EvidenceForeign",
     "EvidenceMissing",
@@ -835,8 +971,14 @@ __all__ = [
     "checks_size",
     "stored_checks_size",
     "evidence_of",
+    "head_key",
     "head_verdict",
+    "hold_head_lock",
     "lock_head",
+    "mark_sending",
+    "record_delivery",
+    "release_session_locks",
+    "try_hold_slot",
     "record_project_deletion",
     "record_verdict",
     "repository_key",

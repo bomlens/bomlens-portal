@@ -65,7 +65,7 @@ from __future__ import annotations
 import asyncio
 import re
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal, cast
@@ -200,6 +200,9 @@ class ResolvedPublisher:
     credential: VcsCredential
     repo_full_name: str
     project_id: uuid.UUID
+    #: The app credential an installation token was minted from, for the
+    #: verdict's delivery record; None on a token connection.
+    app_credential_id: uuid.UUID | None = None
 
 
 async def _view(session: AsyncSession, row: VcsConnection) -> VcsConnectionView:
@@ -816,6 +819,7 @@ async def _app_publisher(
         ),
         repo_full_name=repo,
         project_id=project.id,
+        app_credential_id=credential.id,
     )
 
 
@@ -901,6 +905,192 @@ async def _connection_publisher(
         repo_full_name=repo,
         project_id=project.id,
     )
+
+
+class PublisherUnavailable(Exception):
+    """The target's credential could not be opened for this post: a token
+    that could not be minted or decrypted (``credential_unavailable``), or a
+    host the address screen refused (``host_refused``). The target stays;
+    the next post tries again."""
+
+    def __init__(self, reason: Literal["credential_unavailable", "host_refused"]) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+PublisherOpener = Callable[
+    ["AsyncSession | None", "httpx.AsyncClient | None"], Awaitable[ResolvedPublisher]
+]
+
+
+@dataclass(frozen=True)
+class PublisherTarget:
+    """Where a status post for one project goes, chosen from the database
+    alone (no host call, no token). :meth:`open` then makes the credential:
+    it mints an installation token or screens the connection's address and
+    decrypts its token, and raises :class:`PublisherUnavailable` when that
+    fails, so a caller can bound it with its own deadline and keep the
+    target for a later attempt."""
+
+    host_kind: Literal["github", "gitlab"]
+    repo_full_name: str
+    project_id: uuid.UUID
+    source: str
+    opener: PublisherOpener
+    connection_id: uuid.UUID | None = None
+    app_credential_id: uuid.UUID | None = None
+    #: The host account the status is posted as, when the target records one.
+    token_user_id: str | None = None
+
+    async def open(
+        self, session: AsyncSession | None, *, http_client: httpx.AsyncClient | None = None
+    ) -> ResolvedPublisher:
+        return await self.opener(session, http_client)
+
+    @classmethod
+    def fixed(cls, publisher: ResolvedPublisher) -> PublisherTarget:
+        """A target whose credential is already open."""
+
+        async def opener(
+            _session: AsyncSession | None, _client: httpx.AsyncClient | None
+        ) -> ResolvedPublisher:
+            return publisher
+
+        credential = publisher.credential
+        return cls(
+            host_kind=credential.host_kind,
+            repo_full_name=publisher.repo_full_name,
+            project_id=publisher.project_id,
+            source=credential.source,
+            opener=opener,
+            connection_id=credential.connection_id,
+            app_credential_id=publisher.app_credential_id,
+            token_user_id=credential.token_user_id,
+        )
+
+
+def _app_target(
+    project: Project,
+    installation: GitHubAppInstallation,
+    credential: GitHubAppCredential,
+    repo: str,
+) -> PublisherTarget:
+    credential_id = credential.id
+    installation_id = installation.installation_id
+
+    async def opener(
+        session: AsyncSession | None, http_client: httpx.AsyncClient | None
+    ) -> ResolvedPublisher:
+        import jwt
+
+        from services.github_app_service import GitHubAppError, mint_installation_token
+
+        assert session is not None, "an installation token is minted on the caller's session"
+
+        try:
+            minted = await mint_installation_token(
+                session, credential_id, installation_id, http_client=http_client
+            )
+        except (GitHubAppError, SecretEncryptionError, jwt.PyJWTError, ValueError) as exc:
+            # Nothing was sent: a refused or unreachable token endpoint, an
+            # encryption key that is missing or malformed, or a private key
+            # the JWT signer cannot use (PyJWT or cryptography errors).
+            log.warning(
+                "vcs_connection.app_token_unavailable",
+                credential_id=str(credential_id),
+                reason=type(exc).__name__,
+            )
+            raise PublisherUnavailable("credential_unavailable") from exc
+        return ResolvedPublisher(
+            credential=VcsCredential(
+                host_kind="github",
+                api_base_url=github_api_url().rstrip("/"),
+                token=str(minted["token"]),
+                source="app_installation",
+            ),
+            repo_full_name=repo,
+            project_id=project.id,
+            app_credential_id=credential_id,
+        )
+
+    return PublisherTarget(
+        host_kind="github",
+        repo_full_name=repo,
+        project_id=project.id,
+        source="app_installation",
+        opener=opener,
+        app_credential_id=credential_id,
+    )
+
+
+def _connection_target(project: Project, connection: VcsConnection, repo: str) -> PublisherTarget:
+    connection_id = connection.id
+    api_base_url = connection.api_base_url
+    token_encrypted = connection.token_encrypted
+    host_kind = cast('Literal["github", "gitlab"]', connection.host_kind)
+    token_user_id = connection.token_user_id
+
+    async def opener(
+        _session: AsyncSession | None, _client: httpx.AsyncClient | None
+    ) -> ResolvedPublisher:
+        try:
+            address = await _screen(api_base_url)
+        except VcsConnectionError as exc:
+            log.warning("vcs_connection.host_refused", connection_id=str(connection_id))
+            raise PublisherUnavailable("host_refused") from exc
+        try:
+            token = decrypt_secret(token_encrypted)
+        except (SecretDecryptionError, SecretEncryptionError) as exc:
+            log.warning("vcs_connection.token_undecryptable", connection_id=str(connection_id))
+            raise PublisherUnavailable("credential_unavailable") from exc
+        return ResolvedPublisher(
+            credential=VcsCredential(
+                host_kind=host_kind,
+                api_base_url=api_base_url,
+                token=token,
+                source="connection",
+                connection_id=connection_id,
+                token_user_id=token_user_id,
+                pinned_address=address,
+            ),
+            repo_full_name=repo,
+            project_id=project.id,
+        )
+
+    return PublisherTarget(
+        host_kind=host_kind,
+        repo_full_name=repo,
+        project_id=project.id,
+        source="connection",
+        opener=opener,
+        connection_id=connection_id,
+        token_user_id=token_user_id,
+    )
+
+
+async def resolve_status_target(
+    session: AsyncSession, project_id: uuid.UUID
+) -> PublisherTarget | None:
+    """Where a status post for ``project_id`` goes, from configuration alone:
+    the same choice as :func:`preview_status_publisher` (an allowed app
+    installation, else the nearest group's token connection). ``None`` when
+    the switch is off, the project has no usable ``git_url`` or nothing
+    serves its host. A credential that fails to open later does not move
+    the target to another one."""
+    if not vcs_connections_enabled():
+        return None
+    project = await _project(session, project_id)
+    if project is None or not project.git_url:
+        return None
+    match = await _matching_installation(session, project)
+    if match is not None:
+        installation, credential, repo = match
+        return _app_target(project, installation, credential, repo)
+    selected = await _select_binding(session, project)
+    if isinstance(selected, str):
+        return None
+    connection, repo = selected
+    return _connection_target(project, connection, repo)
 
 
 @dataclass(frozen=True)
@@ -998,7 +1188,10 @@ async def resolve_status_publisher(
 __all__ = [
     "AppCredentialNotFound",
     "Binding",
+    "PublisherOpener",
     "PublisherPreview",
+    "PublisherTarget",
+    "PublisherUnavailable",
     "ResolvedPublisher",
     "VcsConnectionConflict",
     "VcsConnectionError",
@@ -1015,6 +1208,7 @@ __all__ = [
     "namespace_covers",
     "preview_status_publisher",
     "resolve_status_publisher",
+    "resolve_status_target",
     "rotate_token",
     "set_app_commit_statuses",
     "update_connection",

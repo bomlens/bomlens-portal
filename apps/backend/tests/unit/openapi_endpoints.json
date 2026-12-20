@@ -952,6 +952,9 @@
   "POST /v1/projects/{project_id}/findings:bulk-transition": [
     "project_id"
   ],
+  "POST /v1/projects/{project_id}/gate-verdicts": [
+    "project_id"
+  ],
   "POST /v1/projects/{project_id}/remediation/npm/dry-run": [
     "project_id"
   ],

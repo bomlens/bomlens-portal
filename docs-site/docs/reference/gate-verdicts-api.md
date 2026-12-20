@@ -1,0 +1,264 @@
+---
+id: gate-verdicts-api
+title: Gate verdicts and commit statuses
+description: Record the gate verdict for a commit with POST gate-verdicts and post it as a commit status on GitHub or GitLab.
+sidebar_label: Gate verdicts
+---
+
+# Gate verdicts and commit statuses
+
+:::note Switched by a setting
+The endpoint is off by default. `GATE_VERDICTS_ENABLED=true`
+(`env.gateVerdicts=true` for Helm) turns it on. While the setting is off,
+`POST /v1/projects/{project_id}/gate-verdicts` answers 404 and the OpenAPI
+document leaves it out. Posting the status also needs a
+[code host connection](../admin-guide/vcs-connections.md)
+(`VCS_CONNECTIONS_ENABLED=true`); without one the verdict is stored and the
+answer says it was not posted.
+
+Until the release that adds the periodic repost of unsettled and failed
+statuses, the setting stays off even when set: the backend logs the
+configuration error `config.gate_verdicts_without_repost` at startup and
+treats the endpoint as off, since without that repost a status whose post
+timed out or failed would stay wrong on the host.
+:::
+
+A CI job calls this endpoint when its pipeline has finished. The portal
+judges every gate for the commit (the same results as
+[per-gate checks](gate-result-checks.md)), stores the verdict, and posts it
+on the commit as a commit status through the project's code host
+connection. A merge request or pull request then shows the portal's status
+next to the pipeline's own, and a branch rule that requires it blocks the
+merge while it is failing.
+
+## Request {#request}
+
+The endpoint takes an API key or a user's access token. The caller needs the
+`developer` role on the project, as for a SARIF upload; a project API key
+reaches only its own project, and a read-only key is refused.
+
+The body is JSON:
+
+- `commit_sha` (required): the commit the pipeline built, 40 or 64
+  hexadecimal characters (GitLab `CI_COMMIT_SHA`, GitHub `github.sha`).
+- `pipeline_id`: the host pipeline id (GitLab `CI_PIPELINE_ID`). GitLab
+  attaches a status to a pipeline, so the portal posts on GitLab only when
+  this is given. GitHub ignores it.
+- `scan_id`: the scan the job started. It must be a succeeded scan of the
+  project that checked out `commit_sha`, and the newest such scan. Without
+  it the SCA gate uses the newest scan of the commit.
+- `repository`: the repository the job runs in (GitLab `CI_PROJECT_PATH`,
+  GitHub `github.repository`). When given, it must be the repository the
+  status is posted to, compared without regard to case, so a pipeline that
+  sends another project's id is refused before anything is written.
+
+The repository a status goes to is fixed by the project: its code host
+connection, or without one its repository address. `repository` is a
+consistency check that catches a pipeline configured with the wrong project
+id; it is optional, compares only the path, and is not a security boundary.
+Leaving it out never lets a status reach another repository.
+
+Any caller with the `developer` role (or a project API key) can record a
+verdict for any commit of the project, and so put a `failed` status on it,
+for example by leaving out `scan_id` for a commit with no scan. This is
+accepted: a CI job that holds a developer key can already fail its own
+pipeline, and the status only ever reflects the project's gates for that
+commit. It cannot make a failing commit pass, and the verdict records the
+user or key that asked for it.
+
+<!-- docs-uat: id=gate-verdicts-request kind=manual tier=manual -->
+```bash
+printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+  curl -q -K - -fsS -X POST \
+    "${TRUSTEDOSS_API_URL}/v1/projects/${TRUSTEDOSS_PROJECT_ID}/gate-verdicts" \
+    -H "Content-Type: application/json" \
+    -d "{\"commit_sha\":\"${CI_COMMIT_SHA}\",\"pipeline_id\":${CI_PIPELINE_ID},\"repository\":\"${CI_PROJECT_PATH}\"}"
+```
+
+## What the status says {#status}
+
+Each gate counts with its commit status mode
+(`checks[].policy.commit_status_enforcement_mode`):
+
+| Mode | A failing gate | A pending gate |
+|---|---|---|
+| `block` | Status `failed`, the description starts with `Blocked:` | Status `pending` (unless another gate failed) |
+| `warn` | Status stays `success`, the description adds `Warning:` | No effect |
+| `observe` | Status stays `success`, the description counts the findings that would block | No effect |
+
+The commit status mode is the gate's `enforcement_mode`, except that
+container and DAST, and for now SAST, secret detection and IaC, are capped
+at `observe`. An upload is reported by the CI job, and until a project can
+name a protected key for the uploads that decide a status, anyone who can
+push could send an empty report. `GET gate-result` and its exit code still
+follow `enforcement_mode` for those gates; the `overall` stored here uses the
+same cap as the status.
+
+A newer upload for the same commit and scan target replaces the older one in
+the next verdict, even an upload with no results. Under a `block` policy that
+can turn an upload gate's own verdict from fail to pass or back; while the
+gate is capped at `observe` it moves neither the status nor the stored
+`overall`.
+
+A missing run is not a pass. A gate with no completed run for the commit is
+`no_run`, which `missing_run_mode` (`failed` by default) turns into a
+failing verdict, and a scan that is still running is `pending`. This is the
+difference from `GET gate-result`, whose `gate` field passes when there is
+no scan at all. When uploads to the project were refused in the current or
+the previous hour, the description names their HTTP status codes, so a
+missing run can be told apart from a refused upload.
+
+## Status name {#status-name}
+
+The status is posted as `bomlens-portal/<project slug>`. The slug is made
+ASCII: lower case, runs of characters other than letters, digits, `.`, `_`
+and `-` become one `-`, and it starts and ends with a letter or digit. When
+another project of the same repository was created earlier with the same
+slug, or already posts under that name, an 8-character id suffix is added
+(`bomlens-portal/payments-api-1a2b3c4d`). A project keeps the name it first
+posted under, even when its slug changes later, so a branch rule that
+requires the name keeps working. The name is at most 255 characters.
+
+The stored verdicts accept only names of this form, which this query checks
+against the database rule:
+
+<!-- docs-uat: id=gate-verdicts-status-name-rule kind=sql ctx=postgres expect=rows:1 tier=nightly -->
+```sql
+WITH rule AS (
+  SELECT substring(pg_get_constraintdef(oid) FROM '''(\^[^'']+)''') AS pattern
+  FROM pg_constraint WHERE conname = 'ck_gate_verdicts_status_name'
+)
+SELECT count(*) FROM rule
+WHERE 'bomlens-portal/payments-api' ~ pattern
+  AND 'bomlens-portal/payments-api-1a2b3c4d' ~ pattern
+  AND 'bomlens-portal/payments.api_v2' ~ pattern
+  AND NOT 'bomlens-portal/Payments' ~ pattern
+  AND NOT 'bomlens-portal/-api' ~ pattern
+  AND NOT 'other/payments-api' ~ pattern;
+```
+
+## Response {#response}
+
+A stored verdict answers `201 Created`:
+
+```json
+{
+  "id": "0b6e…",
+  "project_id": "5d1a…",
+  "commit_sha": "4f2c9a1b7d3e5081ac6420f9e8b1d7c3a5920e64",
+  "status_name": "bomlens-portal/payments-api",
+  "overall": "fail",
+  "target_state": "failure",
+  "description": "Blocked: sca 2 at or above critical",
+  "sha_source": "ref_head",
+  "evidence_scan_id": "6f1c…",
+  "evidence_run_ids": [],
+  "checks": [{"check_type": "sca", "state": "violation", "verdict": "fail"}],
+  "posted": true,
+  "delivery_state": "posted",
+  "reason": null,
+  "created_at": "2026-12-20T09:14:03.120Z"
+}
+```
+
+`checks` has the fields of [per-gate checks](gate-result-checks.md#response)
+(shortened here). `overall` is the answer of the gates that block the
+status (`pass`, `fail` or `pending`), `target_state` the commit status.
+
+`delivery_state` says where the status stands on the host:
+
+| `delivery_state` | Meaning |
+|---|---|
+| `posted` | The host accepted it, and no earlier post of the commit can land after it. |
+| `unknown` | The request was sent but its outcome is not known (no answer in time, or a gateway answer 502, 503 or 504), or the host accepted it while an earlier request of the commit, this verdict's own included, may still land after it. The portal posts the newest verdict again. |
+| `failed` | The host refused it or was not reached. The next verdict, or the repost, sends the newest one again. |
+| `none` | Nothing was sent (no connection, or GitLab without `pipeline_id`). |
+
+A post that fails does not fail the request. The verdict is stored, and
+`reason` is one of:
+
+| `reason` | Meaning |
+|---|---|
+| `no_connection` | No connection serves the project: `VCS_CONNECTIONS_ENABLED` is off, the project has no repository address, or no binding or app installation covers its repository. |
+| `pipeline_id_required` | The connection is a GitLab one and the request had no `pipeline_id`. |
+| `host_unauthorized` | The host rejected the connection's credential (401 or 403). |
+| `host_not_found` | The host answered 404: the repository or the commit is not there, or the pipeline belongs to another commit. |
+| `host_unavailable` | The host was not reached, the connection broke, or it answered with an error. A broken connection after the request was written, or a gateway answer (502, 503, 504), leaves it `unknown`. |
+| `host_refused` | The portal refused the request before sending it, or GitLab refused the change from the state the status has to another one. |
+| `host_timeout` | No answer within 6 seconds. When the request had gone out the host may still apply it (`unknown`); when the time ran out before (making the credential), it is `failed`. |
+| `credential_unavailable` | The credential could not be made for this post: an installation token that could not be minted, or a token that could not be decrypted. The target stays and the next post tries again. |
+| `earlier_post_unsettled` | Accepted (`posted: true`), but an earlier post of the commit that timed out may still land after it (`unknown`). |
+
+The answer and the server log never carry the host's response body or the
+connection's token, and a `repository` the server logs is written without
+user information or query. The verdict row records the delivery state, the
+host's status code, the number of attempts, the account it was posted as,
+and the pipeline id and text it was posted with, so the same status can be
+posted again.
+
+## Order of writes {#ordering}
+
+Two requests for the same commit are handled one after the other. The second
+waits until the first has stored its verdict and posted it, then judges the
+gates on what is there now. So statuses reach the host in the order their
+verdicts were stored, and an older verdict never replaces a newer one on the
+host. A second request that waits longer than 10 seconds is refused with
+409 `verdict-busy`; send it again. A stored verdict keeps the scan and runs
+it was judged on.
+
+A post the portal gave up on is the one case the order cannot cover: the
+host may apply it later, after a newer verdict's post. The verdict is then
+stored as `unknown` before the request goes out and stays so, a newer
+verdict accepted within the next 5 minutes stays `unknown` too, and the
+portal posts the newest verdict again once the older request can no longer
+land. This counts every request of the commit that may have gone out
+without an answer, the verdict's own earlier ones included, so a verdict
+posted again after its own timeout does not end the wait. A newest verdict
+whose post failed is posted again the same way.
+
+Each request uses one database connection from start to end and gives up on
+the host after 6 seconds in all (minting an installation token and name
+resolution included), so a slow host or token endpoint holds a connection
+for a bounded time and cannot hold the commit's lock past it. Where the
+status goes is decided from the configuration before the write takes its
+slot; the credential is made only within those 6 seconds.
+
+## Limits {#limits}
+
+`GATE_VERDICT_RATE_LIMIT` (default `60/minute`) bounds the writes per API key,
+or per person for a user token; past it the answer is 429 `rate-limited`
+with `Retry-After`. `GATE_VERDICT_MAX_CONCURRENT_PER_PROJECT` (default 4)
+bounds the writes of one project in progress at once, over all backend
+processes; one past it is refused at once with 429 `too-many-writes`
+(`Retry-After: 1`) instead of waiting for a database connection. Both come
+after the project's 404 and the role's 403.
+
+## Errors {#errors}
+
+Errors are `application/problem+json`, judged in this order:
+
+| Case | Status | `type` |
+|---|---|---|
+| No token, or an invalid one | `401` | `about:blank` |
+| Read-only API key | `403` | `about:blank` |
+| Project that does not exist, that the caller may not see, or another project's API key | `404` (`Project Not Found`) | `about:blank` |
+| Role below `developer` | `403` | `…/gate-verdict-role-insufficient` |
+| Over `GATE_VERDICT_RATE_LIMIT` | `429` | `…/gate-verdict-rate-limited` |
+| Body that is not a JSON object, an unknown or malformed field, or over 16 KiB | `422` | `…/gate-verdict-invalid-body` |
+| `commit_sha` of 40 to 64 characters that is not a full hex commit id | `422` | `…/gate-verdict-invalid-commit-sha` |
+| `scan_id` that is not a succeeded scan of the project | `404` | `…/gate-verdict-scan-not-found` |
+| `scan_id` that checked out another commit | `422` | `…/gate-verdict-commit-mismatch` |
+| `scan_id` that is not the newest scan of the commit | `422` | `…/gate-verdict-scan-not-selectable` |
+| `repository` that is not where the status goes | `422` | `…/gate-verdict-repository-mismatch` |
+| Archived project | `409` | `…/gate-verdict-project-archived` |
+| Every write slot of the project taken | `429` | `…/gate-verdict-too-many-writes` |
+| A lock the write needs (the commit's, or evidence a retention sweep holds) was held over 10 seconds | `409` | `…/gate-verdict-verdict-busy` |
+| No status name free for the project on its repository | `409` | `…/gate-verdict-status-name-unavailable` |
+| The evidence changed while the verdict was written | `409` | `…/gate-verdict-evidence-changed` |
+
+`…` stands for `https://docs.trustedoss.io/errors`. The project's 404 and the
+role's 403 always come first, so a caller outside the project learns nothing
+from a malformed body or the project's state.
+
+<!-- docs-uat: id=gate-verdicts-off-404 kind=api method=POST auth=admin url=/v1/projects/00000000-0000-0000-0000-000000000000/gate-verdicts expect=status:404 tier=nightly -->
+- With the setting off (the default), the route answers 404 to everyone.

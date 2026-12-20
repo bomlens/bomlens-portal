@@ -1,0 +1,921 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+"""Write a gate verdict for a commit and post it as a commit status (stage
+4, unit 4-11, G5-3). ``POST /v1/projects/{id}/gate-verdicts`` calls
+:func:`submit_verdict` once the caller is authorised.
+
+One database connection carries the whole write, held from start to end and
+never alongside a second one, so concurrent writes cannot wait on each other
+for the pool:
+
+1. the request checks: a named scan is a succeeded scan of the project
+   (:class:`VerdictScanNotFound`), it checked out the commit
+   (:class:`VerdictCommitMismatch`, D4-1) and it is the newest scan of that
+   commit (:class:`VerdictScanNotSelectable`); the repository the caller
+   names is the one the status would be posted to
+   (:class:`VerdictRepositoryMismatch`); then an archived project (409) and
+   a project with all its write slots taken (:class:`VerdictTooManyWrites`,
+   429, ``GATE_VERDICT_MAX_CONCURRENT_PER_PROJECT``);
+2. the head lock at session level (``gate_verdict_service.hold_head_lock``):
+   an advisory lock on ``(project, commit, status name)`` that outlives the
+   transactions below. A second writer of the same key waits here until the
+   first has posted (:class:`VerdictBusy` past the wait limit);
+3. the per-gate checks (unit 4-08) in a REPEATABLE READ snapshot begun after
+   the lock is held, so a later writer always reads a state at least as new
+   as an earlier one;
+4. the verdict row (unit 4-10), committed with its delivery state
+   ``unknown`` before anything is sent, so a process that stops mid-post
+   leaves a row that says so;
+5. still under the lock, the post through the project's connection, bounded
+   as a whole by :data:`POST_DEADLINE_SECONDS` (minting the installation
+   token, address screening and the request), and its outcome on the row.
+   The target is chosen from the database before the slot is taken; its
+   credential is made only here, so a token endpoint that is slow holds
+   neither a slot nor the lock past the deadline, and a credential that
+   fails to open marks the attempt ``failed`` (``credential_unavailable``)
+   and keeps the target for the next one.
+
+So two writes for one commit post in the order their verdicts were written.
+A post the portal gave up on (timeout, a gateway answer 502, 503 or 504, or
+the connection broke after the request was written) is ``unknown``: the
+host may still apply it after a newer post. Its time is kept on the row
+(``delivery_maybe_sent_at``) through later posts of that row, and while any
+such request of the key may still land (:data:`SETTLE_SECONDS`) an accepted
+post stays ``unknown`` (reason ``earlier_post_unsettled``), the row's own
+repost included. :func:`repost_head` posts the newest verdict again from
+what the row kept once nothing can land after it.
+
+Nothing calls :func:`repost_head` yet: the periodic task is unit 4-13
+(``core.config.GATE_VERDICT_REPOST_TASK``). Until it is scheduled an
+``unknown`` or ``failed`` head would stay so, so ``GATE_VERDICTS_ENABLED``
+is treated as off, with a configuration error in the log, while the beat
+schedule lacks that task (``core.config.gate_verdicts_enabled``).
+
+What the status says (:func:`plan_status`). Each gate counts with its
+``commit_status_enforcement_mode`` (unit 4-04: container, DAST and the upload
+gates are capped at ``observe`` until a protected verdict key exists):
+
+- ``block``: a failing gate makes the status ``failed``; a pending one
+  (a scan in flight, or a missing run under ``missing_run_mode=pending``)
+  makes it ``pending`` unless another gate failed;
+- ``warn``: a failing gate leaves ``success`` and adds a note;
+- ``observe``: a failing gate leaves ``success`` and the description counts
+  what would block.
+
+The stored ``overall`` is :func:`enforced_overall`: the build's answer with
+the same cap, so a newer upload replacing an older one for the commit (the
+newest usable run of a target counts) changes neither the status nor the
+stored answer while upload gates cannot enforce.
+
+A missing run follows D4-4: a gate with no completed run is ``no_run``, which
+``missing_run_mode`` (``failed`` by default) turns into a failing verdict.
+There is no "no scan means pass" here, unlike ``evaluate_gate``. When the
+project has refused uploads in the current or the previous hour, the
+description names their status codes, so "no run" can be told apart from
+"the upload was refused".
+
+A post that fails keeps the verdict: the answer carries ``posted: false`` and
+a reason code (:data:`DELIVERY_REASONS`). No host response body, token or
+exception text reaches the answer or the log; only the exception class and
+the host's status code are logged, and a repository the caller named is
+logged without user information or query.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from urllib.parse import urlsplit
+
+import httpx
+import structlog
+from sqlalchemy import String, cast, select, text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+
+from core.config import gate_verdict_max_concurrent_per_project
+from core.logging import mask_pii
+from integrations.vcs import (
+    VcsAdapter,
+    VcsCredential,
+    VcsError,
+    VcsInputError,
+    VcsNotFound,
+    VcsRefused,
+    VcsUnauthorized,
+    adapter_for,
+)
+from models import Project, Scan, SecurityCheckUploadRejection
+from models.gate_verdict import GATE_VERDICT_DELIVERY_REASONS, GateVerdict
+from services import vcs_connection_service
+from services.gate_checks import (
+    CheckResult,
+    Overall,
+    evaluate_checks_in_snapshot,
+    newest_scan_of_commit,
+    normalize_commit_sha,
+)
+from services.gate_verdict_service import (
+    EvidenceMissing,
+    StatusNameUnavailable,
+    hold_head_lock,
+    lock_head,
+    mark_sending,
+    record_delivery,
+    record_verdict,
+    release_session_locks,
+    repository_key,
+    status_name_for,
+    try_hold_slot,
+)
+from services.vcs_connection_service import PublisherTarget, PublisherUnavailable
+
+log = structlog.get_logger("services.gate_verdict_posting")
+
+#: Per-request host timeout of a post (seconds, httpx).
+POST_TIMEOUT_SECONDS = 5.0
+#: The whole host call of a post, address screening and a host that trickles
+#: its answer included (seconds). Shorter than the head lock wait (10
+#: seconds), so a second writer of the same commit normally gets its turn
+#: instead of a 409.
+POST_DEADLINE_SECONDS = 6.0
+#: How long a post the portal gave up on may still land on the host
+#: (seconds). A newer post accepted within this time stays ``unknown``.
+SETTLE_SECONDS = 300
+
+#: ``target_state`` (``gate_verdicts``) to the adapter's state word.
+HOST_STATES: dict[str, str] = {
+    "success": "success",
+    "failure": "failed",
+    "pending": "pending",
+    "error": "canceled",
+}
+
+#: Why a verdict is not ``posted`` (``posted: false`` or ``delivery_state``
+#: other than ``posted``), one of ``gate_verdicts.delivery_reason``:
+#:
+#: - ``no_connection``: no connection serves the project
+#:   (VCS_CONNECTIONS_ENABLED is off, no git_url, or no binding or app
+#:   installation covers it);
+#: - ``pipeline_id_required``: a GitLab connection and no pipeline_id;
+#: - ``host_unauthorized``: the host rejected the credential (401, 403);
+#: - ``host_not_found``: 404 (repository, commit, or a pipeline of another
+#:   commit);
+#: - ``host_unavailable``: not reached, 5xx or another answer;
+#: - ``host_refused``: the adapter refused before sending, or the host
+#:   refused the transition (GitLab 400 to another state);
+#: - ``host_timeout``: no answer in time; the host may still apply it
+#:   (``unknown``);
+#: - ``earlier_post_unsettled``: accepted, but an earlier post of the same
+#:   commit that timed out may still land after it (``unknown``).
+DELIVERY_REASONS: tuple[str, ...] = GATE_VERDICT_DELIVERY_REASONS
+
+#: How long upload refusals are named in the description: the hour bucket
+#: they are counted in, and the one before.
+REJECTION_LOOKBACK = timedelta(hours=1)
+
+_PENDING_STATES = frozenset({"processing", "no_run"})
+
+
+# ---------------------------------------------------------------------------
+# Refusals the route answers
+# ---------------------------------------------------------------------------
+
+
+class VerdictRequestError(Exception):
+    """A refusal before anything is written. ``code`` names it."""
+
+    code = "invalid"
+
+
+class VerdictScanNotFound(VerdictRequestError):
+    """The named scan is not a succeeded scan of the project (404)."""
+
+    code = "scan_not_found"
+
+
+class VerdictCommitMismatch(VerdictRequestError):
+    """The named scan checked out another commit, or none recorded (422)."""
+
+    code = "commit_mismatch"
+
+
+class VerdictScanNotSelectable(VerdictRequestError):
+    """The named scan is not the newest scan of the commit (422)."""
+
+    code = "scan_not_selectable"
+
+
+class VerdictRepositoryMismatch(VerdictRequestError):
+    """The repository the caller named is not where the status goes (422)."""
+
+    code = "repository_mismatch"
+
+
+class VerdictProjectArchived(VerdictRequestError):
+    """The project is archived (409)."""
+
+    code = "project_archived"
+
+
+class VerdictTooManyWrites(VerdictRequestError):
+    """Every write slot of the project is taken (429)."""
+
+    code = "too_many_writes"
+
+
+class VerdictBusy(VerdictRequestError):
+    """Another write of the same commit held the head lock too long (409)."""
+
+    code = "verdict_busy"
+
+
+class VerdictNameUnavailable(VerdictRequestError):
+    """No status name was free for the project on its repository (409)."""
+
+    code = "status_name_unavailable"
+
+
+class VerdictEvidenceChanged(VerdictRequestError):
+    """The evidence of a passing verdict went between reading and writing
+    it (409); asking again reads the state that is there now."""
+
+    code = "evidence_changed"
+
+
+# ---------------------------------------------------------------------------
+# What to post
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class StatusPlan:
+    """The commit status for a set of gate results."""
+
+    #: ``gate_verdicts.target_state``: success, failure or pending.
+    target_state: str
+    description: str
+
+    @property
+    def host_state(self) -> str:
+        return HOST_STATES[self.target_state]
+
+
+def _gate_detail(check: CheckResult) -> str:
+    """Why one gate does not pass, in a few words."""
+    if check.state == "violation":
+        if check.blocking_count:
+            return f"{check.blocking_count} at or above {check.policy.block_severity}"
+        if check.blocked_by:
+            return ", ".join(check.blocked_by)
+        return "violation"
+    if check.state == "no_run":
+        return "no completed run"
+    if check.state == "processing":
+        return "in progress"
+    if check.state == "baseline_sha_mismatch":
+        return "scan of another commit"
+    return check.state
+
+
+def _listed(checks: Sequence[CheckResult]) -> str:
+    return "; ".join(f"{c.check_type} {_gate_detail(c)}" for c in checks)
+
+
+def plan_status(checks: Sequence[CheckResult], rejection_codes: Sequence[int] = ()) -> StatusPlan:
+    """The status and its description for ``checks`` (see the module text).
+
+    The description is plain ASCII; the adapter clips it to the host's
+    limit (255 characters)."""
+    blocking: list[CheckResult] = []
+    waiting: list[CheckResult] = []
+    warned: list[CheckResult] = []
+    observed: list[CheckResult] = []
+    for check in checks:
+        mode = check.policy.commit_status_enforcement_mode
+        if check.verdict == "pass":
+            continue
+        if mode == "block":
+            (blocking if check.verdict == "fail" else waiting).append(check)
+        elif check.verdict == "fail":
+            (warned if mode == "warn" else observed).append(check)
+    if blocking:
+        target, head = "failure", f"Blocked: {_listed(blocking)}"
+    elif waiting:
+        target, head = "pending", f"Waiting: {_listed(waiting)}"
+    else:
+        target, head = "success", "Passed"
+    parts = [head]
+    if warned:
+        parts.append(f"Warning: {_listed(warned)}")
+    if observed:
+        would_block = sum(c.blocking_count for c in observed)
+        parts.append(f"Observed, would block: {would_block} finding(s); {_listed(observed)}")
+    codes = sorted({int(code) for code in rejection_codes})
+    if codes and any(c.state in _PENDING_STATES for c in checks):
+        parts.append("Upload refused: HTTP " + ", ".join(str(code) for code in codes))
+    return StatusPlan(target_state=target, description=". ".join(parts))
+
+
+def enforced_overall(checks: Sequence[CheckResult]) -> Overall:
+    """The build's answer as the status can enforce it: only gates whose
+    ``commit_status_enforcement_mode`` is ``block`` decide (one failing is
+    ``fail``, else one pending is ``pending``, else ``pass``). Like
+    ``gate_checks.overall_verdict`` with the commit status cap, so a gate
+    capped at ``observe`` (an upload gate until a protected verdict key
+    exists) changes neither the status nor the stored answer, whichever run
+    of the commit counts."""
+    deciding = [c.verdict for c in checks if c.policy.commit_status_enforcement_mode == "block"]
+    if "fail" in deciding:
+        return "fail"
+    if "pending" in deciding:
+        return "pending"
+    return "pass"
+
+
+def verdict_sha_source(checks: Sequence[CheckResult]) -> str | None:
+    """One ``sha_source`` for the verdict: ``caller`` when an upload run the
+    CI reported is part of it (the weakest source), else the SCA scan's."""
+    if any(c.sha_source == "caller" and c.run_ids for c in checks):
+        return "caller"
+    for check in checks:
+        if check.check_type == "sca":
+            return check.sha_source
+    return None
+
+
+async def recent_rejection_codes(
+    session: AsyncSession, project_id: uuid.UUID, *, now: datetime | None = None
+) -> list[int]:
+    """Status codes of uploads to the project refused in the current or the
+    previous hour bucket. Only refusals recorded with the project (the caller
+    could see it) are here; a hidden 404 never is."""
+    cutoff = (now or datetime.now(tz=UTC)) - REJECTION_LOOKBACK
+    rows = (
+        await session.execute(
+            select(SecurityCheckUploadRejection.status_code)
+            .where(
+                SecurityCheckUploadRejection.project_id == project_id,
+                SecurityCheckUploadRejection.last_rejected_at >= cutoff,
+            )
+            .distinct()
+        )
+    ).scalars()
+    return sorted(int(code) for code in rows)
+
+
+# ---------------------------------------------------------------------------
+# Posting
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Delivery:
+    """The outcome of one post."""
+
+    #: ``gate_verdicts.delivery_state``: none, unknown, posted or failed.
+    state: str
+    #: The host accepted this request.
+    posted: bool = False
+    reason: str | None = None
+    response_code: int | None = None
+    #: Whether a request was sent to the host (counts in ``delivery_attempts``).
+    attempted: bool = False
+    #: The host refused the post as the state it already had (GitLab).
+    unchanged: bool = False
+
+    @property
+    def maybe_sent(self) -> bool:
+        """This request may have reached the host without an answer."""
+        return self.state == "unknown" and self.reason != "earlier_post_unsettled"
+
+
+AdapterFactory = Callable[..., VcsAdapter]
+PublisherResolver = Callable[..., Awaitable[PublisherTarget | None]]
+
+#: Transport errors after which the request may have reached the host.
+_MAYBE_SENT = (httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError, httpx.ReadTimeout)
+#: Gateway answers: a proxy or load balancer in front of the host may have
+#: passed the request on before it gave up.
+_GATEWAY_CODES = frozenset({502, 503, 504})
+
+
+def _reason_for(exc: VcsError) -> str:
+    if isinstance(exc, VcsUnauthorized):
+        return "host_unauthorized"
+    if isinstance(exc, VcsNotFound):
+        return "host_not_found"
+    if isinstance(exc, VcsInputError | VcsRefused):
+        return "host_refused"
+    return "host_unavailable"
+
+
+def _failed_delivery(exc: VcsError, target: PublisherTarget) -> Delivery:
+    cause = exc.__cause__
+    maybe_sent = (
+        isinstance(cause, _MAYBE_SENT)
+        or isinstance(cause, httpx.WriteTimeout)
+        or exc.response_code in _GATEWAY_CODES
+    )
+    timed_out = isinstance(cause, httpx.TimeoutException) and maybe_sent
+    reason = "host_timeout" if timed_out else _reason_for(exc)
+    log.warning(
+        "gate_verdict.post_failed",
+        reason=reason,
+        error=type(exc).__name__,
+        cause=type(cause).__name__ if cause is not None else None,
+        response_code=exc.response_code,
+        credential_source=target.source,
+        connection_id=str(target.connection_id) if target.connection_id else None,
+    )
+    return Delivery(
+        state="unknown" if maybe_sent else "failed",
+        reason=reason,
+        response_code=exc.response_code,
+        attempted=maybe_sent or exc.response_code is not None or not isinstance(exc, VcsInputError),
+    )
+
+
+async def deliver(
+    target: PublisherTarget | None,
+    *,
+    commit_sha: str,
+    status_name: str,
+    host_state: str,
+    description: str,
+    pipeline_id: int | None,
+    session: AsyncSession | None = None,
+    adapter_factory: AdapterFactory | None = None,
+    http_client: httpx.AsyncClient | None = None,
+) -> Delivery:
+    """Open ``target``'s credential and post the status; never raises for
+    the host.
+
+    The whole call, minting the token or screening the address through the
+    answer, runs under :data:`POST_DEADLINE_SECONDS`. A credential that
+    fails to open, or a deadline passed before the request went out, is
+    ``failed`` (nothing reached the host); a deadline passed after it went
+    out is ``unknown`` (``host_timeout``). ``session`` is the caller's,
+    for an installation token mint."""
+    if target is None:
+        return Delivery(state="none", reason="no_connection")
+    if target.host_kind == "gitlab" and pipeline_id is None:
+        return Delivery(state="none", reason="pipeline_id_required")
+    factory = adapter_factory or adapter_for
+    sending = False
+    try:
+        async with asyncio.timeout(POST_DEADLINE_SECONDS):
+            try:
+                publisher = await target.open(session, http_client=http_client)
+            except PublisherUnavailable as exc:
+                return Delivery(state="failed", reason=exc.reason)
+            credential: VcsCredential = publisher.credential
+            async with factory(
+                credential,
+                http_client=http_client,
+                agent="gate-verdict",
+                timeout=POST_TIMEOUT_SECONDS,
+            ) as adapter:
+                sending = True
+                posted = await adapter.post_commit_status(
+                    repo_full_name=publisher.repo_full_name,
+                    sha=commit_sha,
+                    state=host_state,
+                    name=status_name,
+                    description=description,
+                    pipeline_id=pipeline_id,
+                )
+    except TimeoutError:
+        log.warning(
+            "gate_verdict.post_failed",
+            reason="host_timeout",
+            error="TimeoutError",
+            sent=sending,
+            credential_source=target.source,
+            connection_id=str(target.connection_id) if target.connection_id else None,
+        )
+        if not sending:
+            return Delivery(state="failed", reason="host_timeout")
+        return Delivery(state="unknown", reason="host_timeout", attempted=True)
+    except VcsError as exc:
+        return _failed_delivery(exc, target)
+    if posted.unchanged:
+        return Delivery(
+            state="posted", posted=True, response_code=400, attempted=True, unchanged=True
+        )
+    return Delivery(state="posted", posted=True, response_code=201, attempted=True)
+
+
+# ---------------------------------------------------------------------------
+# The whole write
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SubmittedVerdict:
+    verdict: GateVerdict
+    checks: tuple[CheckResult, ...]
+    plan: StatusPlan
+    delivery: Delivery
+    repository: str | None = None
+    host_kind: str | None = None
+
+
+def _expected_repository(project: Project, target: PublisherTarget | None) -> str | None:
+    """Where a status for the project goes: the connection's repository, or
+    without one the path of the project's ``git_url``; None when neither."""
+    if target is not None:
+        return target.repo_full_name
+    key = repository_key(project.git_url)
+    return key.split("/", 1)[1] if key else None
+
+
+def loggable_repository(value: str) -> str:
+    """A repository the caller named, fit for the log: user information,
+    query and fragment taken out of a URL (``https://user:token@host/a?t=x``
+    and ``user@host:a/b`` forms alike), then masked."""
+    text_value = value.strip()
+    if "://" in text_value:
+        try:
+            parts = urlsplit(text_value)
+            host = parts.hostname or ""
+            port = f":{parts.port}" if parts.port else ""
+            text_value = f"{parts.scheme}://{host}{port}{parts.path}"
+        except ValueError:
+            text_value = text_value.split("://", 1)[0] + "://"
+    else:
+        text_value = text_value.split("?", 1)[0].split("#", 1)[0]
+        if "@" in text_value:
+            text_value = text_value.rsplit("@", 1)[1]
+    return mask_pii(text_value)
+
+
+async def _check_scan(
+    session: AsyncSession, project_id: uuid.UUID, scan_id: uuid.UUID, commit_sha: str
+) -> None:
+    row = (
+        await session.execute(
+            select(Scan.id, Scan.scanned_sha).where(
+                Scan.id == scan_id,
+                Scan.project_id == project_id,
+                cast(Scan.status, String) == "succeeded",
+            )
+        )
+    ).one_or_none()
+    if row is None:
+        raise VerdictScanNotFound()
+    if row.scanned_sha != commit_sha:
+        raise VerdictCommitMismatch()
+    if await newest_scan_of_commit(session, project_id, commit_sha) != scan_id:
+        raise VerdictScanNotSelectable()
+
+
+def _is_lock_timeout(exc: DBAPIError) -> bool:
+    code = getattr(getattr(exc, "orig", None), "sqlstate", None) or getattr(
+        getattr(exc, "orig", None), "pgcode", None
+    )
+    return code == "55P03"
+
+
+@asynccontextmanager
+async def _busy_on_lock_timeout() -> AsyncIterator[None]:
+    """A lock wait past ``lock_timeout`` (SQLSTATE 55P03), whichever lock it
+    was (the head, a status name, evidence a retention sweep holds), is
+    :class:`VerdictBusy`: asking again later is the answer."""
+    try:
+        yield
+    except DBAPIError as exc:
+        if _is_lock_timeout(exc):
+            raise VerdictBusy() from exc
+        raise
+
+
+@asynccontextmanager
+async def _snapshot(session: AsyncSession) -> AsyncIterator[None]:
+    """One REPEATABLE READ, READ ONLY transaction on the pinned connection,
+    begun now (its snapshot is taken at its first read) and rolled back.
+    Set with ``SET TRANSACTION`` rather than connection options, which on a
+    pinned connection would outlive the transaction."""
+    assert not session.in_transaction(), "the snapshot needs a fresh transaction"
+    await session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+    try:
+        yield
+    finally:
+        await session.rollback()
+
+
+@asynccontextmanager
+async def _pinned_session(engine: AsyncEngine) -> AsyncIterator[AsyncSession]:
+    """A session on one connection held until the end, whose session-level
+    advisory locks are given back on the way out. When that fails (or the
+    exit is interrupted) the connection is closed instead of returned to
+    the pool, which releases them on the server."""
+    async with engine.connect() as connection:
+        session = AsyncSession(bind=connection, expire_on_commit=False)
+        try:
+            yield session
+        finally:
+            try:
+                await release_session_locks(session)
+            except BaseException:
+                await connection.invalidate()
+                raise
+            finally:
+                await session.close()
+
+
+async def _unsettled_since(session: AsyncSession, verdict: GateVerdict, *, now: datetime) -> bool:
+    """Whether a request of the key, ``verdict``'s own earlier ones
+    included, may have reached the host without an answer within
+    :data:`SETTLE_SECONDS` and so may still land. Read from
+    ``delivery_maybe_sent_at``, which a later success of a row does not
+    clear; the attempt being judged is not recorded yet."""
+    cutoff = now - timedelta(seconds=SETTLE_SECONDS)
+    found = await session.scalar(
+        select(GateVerdict.id)
+        .where(
+            GateVerdict.project_id == verdict.project_id,
+            GateVerdict.commit_sha == verdict.commit_sha,
+            GateVerdict.status_name == verdict.status_name,
+            GateVerdict.delivery_maybe_sent_at >= cutoff,
+        )
+        .limit(1)
+    )
+    return found is not None
+
+
+async def _post_and_record(
+    session: AsyncSession,
+    verdict: GateVerdict,
+    target: PublisherTarget | None,
+    *,
+    adapter_factory: AdapterFactory | None,
+    http_client: httpx.AsyncClient | None,
+) -> Delivery:
+    """Post ``verdict`` as stored and write the outcome. Runs under the head
+    lock held at session level, with no transaction open on entry; commits
+    before sending (state ``unknown``) and after."""
+    will_send = target is not None and not (
+        target.host_kind == "gitlab" and verdict.delivery_pipeline_id is None
+    )
+    if will_send:
+        await mark_sending(session, verdict)
+        await session.commit()
+    delivery = await deliver(
+        target,
+        commit_sha=verdict.commit_sha,
+        status_name=verdict.status_name,
+        host_state=HOST_STATES[verdict.target_state],
+        description=verdict.delivery_description or "",
+        pipeline_id=verdict.delivery_pipeline_id,
+        session=session,
+        adapter_factory=adapter_factory,
+        http_client=http_client,
+    )
+    # A token mint read in a transaction of its own; end it (commit keeps
+    # the loaded rows, a rollback would expire them) so now() is after the post.
+    await session.commit()
+    now = await session.scalar(select(text("now()")))
+    if delivery.state == "posted" and await _unsettled_since(session, verdict, now=now):
+        delivery = Delivery(
+            state="unknown",
+            posted=True,
+            reason="earlier_post_unsettled",
+            response_code=delivery.response_code,
+            attempted=True,
+            unchanged=delivery.unchanged,
+        )
+    await record_delivery(
+        session,
+        verdict,
+        state=delivery.state,
+        reason=delivery.reason,
+        posted=delivery.posted,
+        attempted=delivery.attempted,
+        response_code=delivery.response_code,
+        poster_user_id=target.token_user_id if target else None,
+        maybe_sent=delivery.maybe_sent,
+    )
+    await session.commit()
+    return delivery
+
+
+async def submit_verdict(
+    engine: AsyncEngine,
+    *,
+    project_id: uuid.UUID,
+    commit_sha: str,
+    scan_id: uuid.UUID | None = None,
+    pipeline_id: int | None = None,
+    repository: str | None = None,
+    created_by_user_id: uuid.UUID | None = None,
+    created_by_api_key_id: uuid.UUID | None = None,
+    resolver: PublisherResolver | None = None,
+    adapter_factory: AdapterFactory | None = None,
+    http_client: httpx.AsyncClient | None = None,
+    after_lock: Callable[[], Awaitable[None]] | None = None,
+) -> SubmittedVerdict:
+    """Write and post one verdict (see the module text) on one connection of
+    ``engine``. The caller must not hold a connection of the same pool
+    while it waits. On a :class:`VerdictRequestError` nothing is written.
+
+    ``resolver``, ``adapter_factory`` and ``http_client`` are the code host
+    seams; ``after_lock`` runs once the head lock is held, for tests that
+    interleave two writers."""
+    sha = normalize_commit_sha(commit_sha)
+    if sha is None:  # pragma: no cover - the route always passes one
+        raise ValueError("commit_sha is required")
+    async with _pinned_session(engine) as session:
+        project = await session.get(Project, project_id)
+        if project is None:  # pragma: no cover - the route authorised it
+            raise VerdictScanNotFound()
+        if scan_id is not None:
+            await _check_scan(session, project_id, scan_id, sha)
+
+        # The target only (database reads): its credential is made inside
+        # the post's deadline, after the slot and the lock.
+        resolve = resolver or vcs_connection_service.resolve_status_target
+        target = await resolve(session, project_id)
+        if repository is not None:
+            expected = _expected_repository(project, target)
+            if expected is not None and expected.casefold() != repository.strip().casefold():
+                log.warning(
+                    "gate_verdict.repository_mismatch",
+                    project_id=str(project_id),
+                    named=loggable_repository(repository),
+                )
+                raise VerdictRepositoryMismatch()
+
+        if project.archived_at is not None:
+            raise VerdictProjectArchived()
+        if (
+            await try_hold_slot(session, project_id, gate_verdict_max_concurrent_per_project())
+            is None
+        ):
+            raise VerdictTooManyWrites()
+        async with _busy_on_lock_timeout():
+            try:
+                status_name = await status_name_for(session, project)
+            except StatusNameUnavailable as exc:
+                raise VerdictNameUnavailable() from exc
+            await hold_head_lock(session, project_id, sha, status_name)
+        # The status name reservation commits; the session-level locks stay.
+        await session.commit()
+        if after_lock is not None:
+            await after_lock()
+
+        # The snapshot begins only now, after the lock: a later writer of
+        # this commit reads a state at least as new as this one.
+        async with _snapshot(session):
+            if (
+                scan_id is not None
+                and await newest_scan_of_commit(session, project_id, sha) != scan_id
+            ):
+                raise VerdictScanNotSelectable()
+            evaluation = await evaluate_checks_in_snapshot(
+                session, project_id, commit_sha=sha, scan_id=scan_id
+            )
+            rejection_codes = await recent_rejection_codes(session, project_id)
+        checks = evaluation.checks
+        plan = plan_status(checks, rejection_codes)
+
+        async with _busy_on_lock_timeout():
+            try:
+                verdict = await record_verdict(
+                    session,
+                    project_id=project_id,
+                    commit_sha=sha,
+                    status_name=status_name,
+                    checks=list(checks),
+                    overall=enforced_overall(checks),
+                    target_state=plan.target_state,
+                    sha_source=verdict_sha_source(checks),
+                    created_by_user_id=created_by_user_id,
+                    created_by_api_key_id=created_by_api_key_id,
+                    delivery_connection_id=target.connection_id if target else None,
+                    delivery_app_credential_id=target.app_credential_id if target else None,
+                    delivery_pipeline_id=pipeline_id,
+                    delivery_description=plan.description,
+                )
+            except EvidenceMissing as exc:
+                raise VerdictEvidenceChanged() from exc
+        no_send_reason = (
+            "no_connection"
+            if target is None
+            else "pipeline_id_required"
+            if target.host_kind == "gitlab" and pipeline_id is None
+            else None
+        )
+        if no_send_reason is not None:
+            verdict.delivery_reason = no_send_reason
+        await session.commit()
+
+        # Still under the head lock: the post lands before any later verdict's.
+        delivery = await _post_and_record(
+            session,
+            verdict,
+            target,
+            adapter_factory=adapter_factory,
+            http_client=http_client,
+        )
+    log.info(
+        "gate_verdict.submitted",
+        project_id=str(project_id),
+        verdict_id=str(verdict.id),
+        target_state=plan.target_state,
+        delivery_state=delivery.state,
+        reason=delivery.reason,
+    )
+    return SubmittedVerdict(
+        verdict=verdict,
+        checks=checks,
+        plan=plan,
+        delivery=delivery,
+        repository=target.repo_full_name if target else None,
+        host_kind=target.host_kind if target else None,
+    )
+
+
+#: States of the newest verdict that :func:`repost_head` posts again.
+REPOST_STATES = frozenset({"unknown", "failed"})
+
+
+async def repost_head(
+    engine: AsyncEngine,
+    *,
+    project_id: uuid.UUID,
+    commit_sha: str,
+    status_name: str,
+    resolver: PublisherResolver | None = None,
+    adapter_factory: AdapterFactory | None = None,
+    http_client: httpx.AsyncClient | None = None,
+) -> Delivery | None:
+    """Post the newest verdict of the key again, unchanged, when its post is
+    ``unknown`` or ``failed`` (the repost of 4-13 and a recovery after a
+    post that may have landed late). Under the same session-level head lock
+    as a write, so it cannot overtake one. Returns None when there is
+    nothing to do: no head, the head is ``posted`` or ``none``, or a
+    request of the key (the head's own earlier ones included) may still
+    land (it would only stay ``unknown``)."""
+    sha = normalize_commit_sha(commit_sha)
+    assert sha is not None
+    async with _pinned_session(engine) as session:
+        async with _busy_on_lock_timeout():
+            await hold_head_lock(session, project_id, sha, status_name)
+        await session.commit()
+        head = await lock_head(session, project_id, sha, status_name)
+        if head is None or head.delivery_state not in REPOST_STATES:
+            return None
+        now = await session.scalar(select(text("now()")))
+        if await _unsettled_since(session, head, now=now):
+            return None
+        await session.commit()
+        resolve = resolver or vcs_connection_service.resolve_status_target
+        target = await resolve(session, project_id)
+        await session.commit()
+        delivery = await _post_and_record(
+            session, head, target, adapter_factory=adapter_factory, http_client=http_client
+        )
+    log.info(
+        "gate_verdict.reposted",
+        project_id=str(project_id),
+        verdict_id=str(head.id),
+        delivery_state=delivery.state,
+        reason=delivery.reason,
+    )
+    return delivery
+
+
+__all__ = [
+    "DELIVERY_REASONS",
+    "HOST_STATES",
+    "POST_DEADLINE_SECONDS",
+    "POST_TIMEOUT_SECONDS",
+    "REPOST_STATES",
+    "SETTLE_SECONDS",
+    "Delivery",
+    "StatusPlan",
+    "SubmittedVerdict",
+    "VerdictBusy",
+    "VerdictCommitMismatch",
+    "VerdictEvidenceChanged",
+    "VerdictNameUnavailable",
+    "VerdictProjectArchived",
+    "VerdictRepositoryMismatch",
+    "VerdictRequestError",
+    "VerdictScanNotFound",
+    "VerdictScanNotSelectable",
+    "VerdictTooManyWrites",
+    "deliver",
+    "enforced_overall",
+    "loggable_repository",
+    "plan_status",
+    "recent_rejection_codes",
+    "repost_head",
+    "submit_verdict",
+    "verdict_sha_source",
+]

@@ -51,6 +51,10 @@ reach a state-derived 409:
                                           UploadRoleInsufficient (not
                                           UploadProjectArchived /
                                           UploadRunKeyConflict)
+  - gate verdict write × archived project, busy commit, no free status name,
+    evidence changed, write slots taken (unit 4-11)
+                                       → project 404 / role 403 (not the 409s or
+                                          the 429)
   - baseline key write × archived project, already designated, already revoked
                                        → ProjectNotVisible / RoleInsufficient (not
                                           DesignationProjectArchived /
@@ -4384,3 +4388,127 @@ async def test_service_link_suggestions_answer_visibility_then_grade(
         await suggestions.link_suggestions(db_session, actor, service_id, limit=50, offset=0)
     assert type(caught.value).__name__ == expected, caught.value
     assert name not in str(caught.value)
+
+
+# ---------------------------------------------------------------------------
+# gate verdicts (unit 4-11) x the four 409s
+#
+# POST /v1/projects/{id}/gate-verdicts answers project_archived,
+# verdict_busy, status_name_unavailable and evidence_changed with 409. Each
+# comes after the project's 404 (outsider, another project's key) and the
+# role's 403 (viewer). Archived and busy are produced by real state; the
+# other two are produced by the service function that raises them.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "state",
+    ["archived", "busy", "status-name-unavailable", "evidence-changed", "too-many-writes"],
+)
+async def test_gate_verdict_conflicts_stay_behind_the_permission_gate(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    from datetime import UTC, datetime
+
+    from httpx import ASGITransport, AsyncClient
+    from sqlalchemy import text, update
+
+    from api.v1.gate_verdicts import router
+    from models import Project
+    from services import gate_verdict_posting, gate_verdict_service
+    from services.gate_verdict_service import (
+        HEAD_LOCK_CLASS,
+        SLOT_LOCK_CLASS,
+        EvidenceMissing,
+        StatusNameUnavailable,
+        status_name_for,
+    )
+    from tests._security_check_upload import build_app, issue_key, jwt_for
+
+    monkeypatch.setenv("GATE_VERDICTS_ENABLED", "true")
+    from core.config import GATE_VERDICT_REPOST_TASK
+    from tasks.celery_app import celery_app
+
+    monkeypatch.setitem(
+        celery_app.conf.beat_schedule,
+        "gate-verdict-repost",
+        {"task": GATE_VERDICT_REPOST_TASK, "schedule": 60.0},
+    )
+    monkeypatch.setenv("VCS_CONNECTIONS_ENABLED", "false")
+    monkeypatch.setattr(gate_verdict_service, "HEAD_LOCK_TIMEOUT_SECONDS", 1)
+    org = await make_organization(db_session)
+    team = await make_team(db_session, organization=org)
+    elsewhere = await make_team(db_session, organization=org)
+    project = await make_project(db_session, team=team)
+    sibling = await make_project(db_session, team=team)
+    member = await make_user(db_session)
+    await make_membership(db_session, user=member, team=team, role="developer")
+    viewer = await make_user(db_session)
+    await make_membership(db_session, user=viewer, team=team, role="viewer")
+    outsider = await make_user(db_session)
+    await make_membership(db_session, user=outsider, team=elsewhere, role="group_admin")
+    factory = async_sessionmaker(db_session.bind, expire_on_commit=False, class_=AsyncSession)
+    _, sibling_key = await issue_key(factory, issuer=member, project_id=sibling.id)
+    sha = "c" * 40
+    name = await status_name_for(db_session, project)
+    await db_session.commit()
+
+    if state == "archived":
+        await db_session.execute(
+            update(Project).where(Project.id == project.id).values(archived_at=datetime.now(UTC))
+        )
+        await db_session.commit()
+    elif state == "status-name-unavailable":
+
+        async def no_name(*_: Any, **__: Any) -> str:
+            raise StatusNameUnavailable()
+
+        monkeypatch.setattr(gate_verdict_posting, "status_name_for", no_name)
+    elif state == "evidence-changed":
+
+        async def gone(*_: Any, **__: Any) -> Any:
+            raise EvidenceMissing(True, ())
+
+        monkeypatch.setattr(gate_verdict_posting, "record_verdict", gone)
+
+    app = build_app()
+    app.include_router(router)
+    bearers = {
+        "outsider": (jwt_for(outsider), 404),
+        "sibling-key": (sibling_key, 404),
+        "viewer": (jwt_for(viewer), 403),
+        "member": (jwt_for(member), 429 if state == "too-many-writes" else 409),
+    }
+    answers = {}
+    async with factory() as holder:
+        if state == "busy":
+            await holder.execute(
+                text("SELECT pg_advisory_xact_lock(:c, hashtext(:k))"),
+                {"c": HEAD_LOCK_CLASS, "k": f"{project.id}:{sha}:{name}"},
+            )
+        if state == "too-many-writes":
+            monkeypatch.setenv("GATE_VERDICT_MAX_CONCURRENT_PER_PROJECT", "1")
+            await holder.execute(
+                text("SELECT pg_advisory_xact_lock(:c, hashtext(:k))"),
+                {"c": SLOT_LOCK_CLASS, "k": f"{project.id}:0"},
+            )
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            for who, (bearer, _) in bearers.items():
+                answers[who] = await client.post(
+                    f"/v1/projects/{project.id}/gate-verdicts",
+                    json={"commit_sha": sha},
+                    headers={"authorization": f"Bearer {bearer}"},
+                )
+        await holder.rollback()
+    if getattr(app.state, "engine", None) is not None:
+        await app.state.engine.dispose()
+
+    for who, (_, expected) in bearers.items():
+        assert answers[who].status_code == expected, (who, answers[who].text)
+        if expected not in (409, 429):
+            text_ = answers[who].text
+            assert "409" not in text_ and "archived" not in text_ and "429" not in text_, who
+    slug = {"busy": "verdict-busy", "archived": "project-archived"}.get(state, state)
+    assert answers["member"].json()["type"].endswith("gate-verdict-" + slug)

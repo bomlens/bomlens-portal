@@ -332,6 +332,7 @@
     ["PUT", "/v1/projects/{project_id}/security-checks/{check_type}/settings"],
     ["PUT", "/v1/projects/{project_id}/security-checks/{check_type}/baseline-source"],
     ["POST", "/v1/projects/{project_id}/security-checks/sarif"],
+    ["POST", "/v1/projects/{project_id}/gate-verdicts"],
     [
       "GET",
       "/v1/projects/{project_id}/assignable-members"

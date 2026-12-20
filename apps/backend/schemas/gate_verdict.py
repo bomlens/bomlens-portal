@@ -1,0 +1,116 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+"""Request and response of ``POST /v1/projects/{id}/gate-verdicts`` (stage
+4, unit 4-11)."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from schemas.policy_gate import GateCheck
+
+DeliveryReason = Literal[
+    "no_connection",
+    "pipeline_id_required",
+    "host_unauthorized",
+    "host_not_found",
+    "host_unavailable",
+    "host_refused",
+    "host_timeout",
+    "credential_unavailable",
+    "earlier_post_unsettled",
+]
+DeliveryState = Literal["none", "unknown", "posted", "failed"]
+
+
+class GateVerdictCreate(BaseModel):
+    """What a CI job sends when its pipeline has finished."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    commit_sha: str = Field(
+        min_length=40,
+        max_length=64,
+        description=(
+            "The commit the pipeline built: the full 40 or 64 character hex id "
+            "(GitLab `CI_COMMIT_SHA`, GitHub `github.sha`). The verdict is stored "
+            "for it and the commit status is posted on it."
+        ),
+    )
+    scan_id: uuid.UUID | None = Field(
+        default=None,
+        description=(
+            "Optional: the scan the job started. It must be a succeeded scan of "
+            "the project whose checked-out commit is `commit_sha`, and the newest "
+            "such scan. Without it the SCA gate uses the newest scan of the commit."
+        ),
+    )
+    pipeline_id: int | None = Field(
+        default=None,
+        ge=1,
+        le=9_223_372_036_854_775_807,
+        description=(
+            "The host pipeline id (GitLab `CI_PIPELINE_ID`). Required to post on "
+            "GitLab, which attaches a status to a pipeline; ignored on GitHub."
+        ),
+    )
+    repository: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=1024,
+        description=(
+            "Optional: the repository the job runs in (GitLab `CI_PROJECT_PATH`, "
+            "GitHub `github.repository`). When given it must be the repository "
+            "the status is posted to, compared case-insensitively, or the request "
+            "is refused before anything is written."
+        ),
+    )
+
+
+class GateVerdictOut(BaseModel):
+    """The stored verdict and what happened to its commit status."""
+
+    id: uuid.UUID
+    project_id: uuid.UUID
+    commit_sha: str
+    status_name: str = Field(
+        description=(
+            "The commit status name, `bomlens-portal/<project slug>`; with an id "
+            "suffix when another project of the same repository has that name. A "
+            "project keeps the name it first posted under."
+        )
+    )
+    overall: Literal["pass", "fail", "pending"] = Field(
+        description="The build's answer, as `overall` of GET gate-result."
+    )
+    target_state: Literal["success", "failure", "pending", "error"] = Field(
+        description=(
+            "The commit status. Only gates whose commit-status mode is `block` can "
+            "make it `failure` or `pending`; `warn` and `observe` gates add to the "
+            "description."
+        )
+    )
+    description: str = Field(description="The status description (at most 255 characters).")
+    sha_source: str | None
+    evidence_scan_id: uuid.UUID | None
+    evidence_run_ids: list[uuid.UUID]
+    checks: list[GateCheck]
+    posted: bool = Field(description="Whether the host accepted the commit status.")
+    delivery_state: DeliveryState = Field(
+        description=(
+            "Where the status stands on the host: none (nothing sent), unknown (sent "
+            "without a known outcome, or an earlier post of the commit may still land "
+            "after it; the portal posts the newest verdict again), posted, or failed."
+        )
+    )
+    reason: DeliveryReason | None = Field(
+        default=None, description="Why the status is not posted; null when it is."
+    )
+    created_at: datetime
+
+
+__all__ = ["DeliveryReason", "DeliveryState", "GateVerdictCreate", "GateVerdictOut"]

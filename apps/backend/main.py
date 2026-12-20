@@ -40,6 +40,7 @@ from api.v1 import (
     external_packages_router,
     gate_observations_router,
     gate_policies_router,
+    gate_verdicts_router,
     github_app_router,
     groups_router,
     health_router,
@@ -91,6 +92,7 @@ from core.config import (
     cors_allowed_origins,
     demo_allow_sandbox_scans,
     demo_read_only,
+    gate_verdicts_enabled,
     log_level,
     secret_key,
     validate_cors_origins,
@@ -135,6 +137,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # serving the sandbox with production defaults. No-op when the carve-out is
     # off (production, plain read-only demo). Raises RuntimeError on violation.
     validate_demo_sandbox_limits()
+
+    # The gate verdict switch is read per request; reading it once here puts
+    # its configuration error (on before the 4-13 repost task) in the boot log.
+    gate_verdicts_enabled()
 
     engine = build_engine()
     app.state.engine = engine
@@ -527,6 +533,7 @@ app.include_router(webhooks_gitlab_router)
 # Phase 5 PR #17: build-gate result + SCA PR-comment endpoints. Both routes
 # accept JWT or API-key bearer tokens so CI runners can call them.
 app.include_router(policy_gate_router)
+app.include_router(gate_verdicts_router)
 # Chore A2: in-app notification center + per-user notification preferences.
 # /v1/notifications and /v1/users/me/notification-prefs.
 app.include_router(notifications_router)

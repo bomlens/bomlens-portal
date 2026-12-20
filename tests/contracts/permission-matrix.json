@@ -803,6 +803,11 @@
       "gate": "authed"
     },
     {
+      "method": "POST",
+      "path": "/v1/projects/{project_id}/gate-verdicts",
+      "gate": "role_or_key>=developer"
+    },
+    {
       "method": "GET",
       "path": "/v1/projects/{project_id}/governance",
       "gate": "role>=viewer"

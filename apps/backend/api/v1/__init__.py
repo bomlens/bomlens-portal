@@ -21,6 +21,7 @@ from .dashboard import router as dashboard_router
 from .external_packages import router as external_packages_router
 from .gate_observations import router as gate_observations_router
 from .gate_policies import router as gate_policies_router
+from .gate_verdicts import router as gate_verdicts_router
 from .github_app import router as github_app_router
 from .groups import router as groups_router
 from .health import router as health_router
@@ -88,6 +89,7 @@ __all__ = [
     "notifications_router",
     "oauth_router",
     "obligations_router",
+    "gate_verdicts_router",
     "policy_gate_router",
     "projects_router",
     "remediation_router",
