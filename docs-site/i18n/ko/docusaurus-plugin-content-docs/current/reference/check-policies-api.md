@@ -11,8 +11,9 @@ sidebar_label: 검사 정책 API
 검사 정책 API는 기본적으로 꺼져 있습니다. `CHECK_POLICIES_WRITE_ENABLED=true`
 (Helm은 `env.checkPoliciesWrite=true`)로 켭니다. 설정이 꺼져 있는 동안 아래 모든
 경로는 없는 경로와 똑같이 404로 응답하고, OpenAPI 문서(`/openapi.json`)에서도
-빠집니다. 아직 이 정책을 읽는 게이트가 없으므로 API를 켜도 빌드 결과는 바뀌지
-않습니다.
+빠집니다. 이 정책은 [게이트별 검사](gate-result-checks.md)와
+[게이트 판정](gate-verdicts-api.md)이 읽습니다. 종료 코드 방식의 CI 잡이 사용하는
+`gate-result`의 `gate` 필드는 읽지 않습니다.
 :::
 
 검사 정책은 게이트 하나(`sca`, `sast`, `secret_detection`, `iac`, `container`,

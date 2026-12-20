@@ -253,6 +253,11 @@ jobs:
           DOCS_UAT_API_BASE: http://localhost:8000
         run: node tools/docs-uat/run.mjs --tier=nightly --doc=reference/gate-verdicts-api.md
 
+      - name: docs-uat nightly - merge gate operations
+        env:
+          DOCS_UAT_API_BASE: http://localhost:8000
+        run: node tools/docs-uat/run.mjs --tier=nightly --doc=admin-guide/merge-gate-operations.md
+
       # Runs the CI templates against a local stub, so it needs no stack;
       # bash, dash, curl and jq come with the runner image.
       - name: docs-uat nightly - CI exit codes

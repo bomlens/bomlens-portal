@@ -403,9 +403,67 @@ A service shows only the linked projects the reader can see, filtered again on
 every read, and a finding's tier per service is computed only for services the
 reader can see ([Services API](../reference/services-api.md#visibility)).
 
+## Gate verdicts and commit statuses {#gate-verdicts}
+
+The merge gates add ways to write a result that a code host acts on. The aim is
+that nobody can turn a failing commit into a passing one through the portal, and
+that the ways around it on the host are known. See
+[Running merge gates](./merge-gate-operations.md).
+
+| Surface | Who can use it | What it can do |
+|---|---|---|
+| `POST /v1/projects/{id}/gate-verdicts` | A `developer` or a project API key | Store a verdict and post a status for any commit of the project, including `failed` |
+| Pipeline and app webhooks | A holder of the project's or app's webhook secret | Post `pending` on a commit of an eligible project |
+| Posting account (connection token or GitHub App) | The portal; anyone who obtains the token | Write commit statuses on every repository the token reaches |
+| The status itself | Anyone allowed to write commit statuses on the repository | Post `success` under the gate's name |
+
+**Verdict endpoint.** The result is computed by the portal from its own policy
+and evidence; the request chooses only the commit, the scan and the pipeline.
+`scan_id` must be a succeeded scan that checked out that commit. A caller can
+block a commit (for example by naming one with no scan) but cannot make it pass.
+The uploaded results of the CI job are caller-reported, so the upload gates stay
+at `observe` on the status; a push-only actor cannot turn a status green with an
+empty report. `repository` is a consistency check, not a boundary: the project
+fixes where a status goes. Writes are rate limited per key or person and capped
+per project. Text taken from findings is stripped of control characters and CI
+command prefixes before it reaches a comment or a job log.
+
+**Webhooks.** They take no login. GitLab's secret token is compared in constant
+time before the body is read; GitHub's signature is checked before the body is
+parsed; unknown projects get the same `401`. A delivery id is accepted once, an
+event older than 24 hours is ignored, and requests and bodies are limited. A
+webhook can only add a `pending` status, which blocks. It never posts `success`
+and never posts over a stored verdict.
+
+**Posting accounts.** Only a super admin registers a connection or allows an app
+credential to post. Tokens are stored encrypted and never returned. The host's
+address is checked at storage and at use, redirects are not followed, and
+`allowed_namespaces` keeps a changed project Git address from writing to another
+team's repository. A token also lets its holder write statuses directly, so give
+the connection an account nobody else uses, with the narrowest access that posts.
+
+**Forged statuses.** The portal cannot prevent another actor with write access
+from posting under the gate's name. With
+`COMMIT_STATUS_FORGERY_CHECK_ENABLED`, it notices and posts its own again,
+with an audit entry and a notification to the group admins. Accepted: the forged
+status is visible until the next check (5 minutes or more), a merge in that
+window is possible, on GitHub only the newest 100 statuses of a commit are read,
+and a head verdict older than the recorded posting account is compared by state
+only. Protect who may write statuses on the host, and use merge trains or merge
+queues to narrow the window.
+
+**Ways the gate stays open.** Each of these is a host or CI setting the portal
+cannot enforce: the status is not required on the host; on GitLab the verdict job
+is removed and no pending webhook exists; the job passes by design in commit
+status mode; an administrator bypasses the rule. A policy can also be weakened
+without a second person while `policy_change_approval` is `off`, the default.
+A change to a result that sends no signal is corrected by the safety net later,
+so a status can lag behind an expired exception for a while.
+
 ## See also
 
 - [DevSecOps findings](../user-guide/devsecops-findings.md)
+- [Running merge gates](./merge-gate-operations.md)
 - [Security check uploads](./security-check-uploads.md)
 - [Upload security check results](../ci-integration/sarif-upload.md)
 - [Security findings API](../reference/security-findings-api.md)

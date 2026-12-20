@@ -11,8 +11,10 @@ sidebar_label: Check policies API
 The check policies API is off by default. `CHECK_POLICIES_WRITE_ENABLED=true`
 (`env.checkPoliciesWrite=true` for Helm) turns it on. While the setting is off,
 every path below answers 404 exactly as a path that does not exist, and the
-OpenAPI document (`/openapi.json`) leaves the paths out. No gate reads these
-policies yet, so turning the API on changes no build result.
+OpenAPI document (`/openapi.json`) leaves the paths out. These policies are
+read by the [per-gate checks](gate-result-checks.md) and the
+[gate verdicts](gate-verdicts-api.md); the `gate` field of `gate-result`, which
+the exit code CI jobs use, does not read them.
 :::
 
 A check policy says how one gate (`sca`, `sast`, `secret_detection`, `iac`,
