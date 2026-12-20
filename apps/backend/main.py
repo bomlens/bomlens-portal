@@ -112,6 +112,11 @@ from core.middleware import (
 from core.openapi import install_openapi
 from core.ratelimit import limiter, rate_limit_exceeded_handler
 
+# Stage 4 (4-13): installs the session listener that asks for gate verdicts to
+# be re-evaluated when a request commits a policy, an exception or another row
+# the gates read. The worker and beat get it through tasks.celery_app.
+from services import gate_verdict_triggers as _gate_verdict_triggers  # noqa: F401
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:

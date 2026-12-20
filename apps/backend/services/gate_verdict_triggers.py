@@ -17,8 +17,9 @@ those tables needs nothing more. Writes made with Core statements (finding
 statuses and verdicts, the exception expiry, a baseline source switch) and
 the rematch call the request functions where they happen.
 
-Kept free of imports beyond SQLAlchemy and the settings: ``core.db`` imports
-it so the listener is installed in every process that writes.
+Kept free of imports beyond SQLAlchemy and the settings: ``main`` and
+``tasks.celery_app`` import it, so the listener is installed in the API, the
+workers and the beat.
 
 Nothing is sent while ``GATE_VERDICTS_ENABLED`` is off, and the listener
 returns before it reads the setting when the flush touched no watched table.

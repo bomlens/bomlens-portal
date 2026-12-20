@@ -48,6 +48,9 @@ from core.config import (
     trivy_db_refresh_task_time_limit_seconds,
 )
 from core.logging import configure_logging
+
+# Stage 4 (4-13): importing it also installs the session listener that asks for
+# gate verdicts to be re-evaluated, in every worker and beat process.
 from services.gate_verdict_triggers import REEVALUATE_TASK
 
 # Importing for the side effect: the module connects the three Celery signals
