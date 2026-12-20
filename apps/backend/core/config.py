@@ -801,6 +801,21 @@ def webhook_rate_limit() -> str:
     return os.getenv("WEBHOOK_RATE_LIMIT", "120/minute")
 
 
+def pipeline_webhook_rate_limit() -> str:
+    """slowapi limit string for the Pipeline Hook receiver of unit 4-14,
+    keyed on source IP.
+
+    A GitLab instance sends every project's hooks from its own address, and
+    a Pipeline Hook fires on each status change of each pipeline (created,
+    pending, running, success and so on), several per pipeline. The shared
+    ``WEBHOOK_RATE_LIMIT`` would answer 429 to a busy instance, and GitLab
+    disables a project webhook that fails four times in a row. So this route
+    has its own, higher budget. Each request still costs one indexed lookup
+    and one constant-time compare before anything is read.
+    """
+    return os.getenv("PIPELINE_WEBHOOK_RATE_LIMIT", "1200/minute")
+
+
 def placeholder_secret_reason(value: str) -> str | None:
     """Why ``value`` is unusable as key material, or ``None`` if it is fine.
 
@@ -3003,6 +3018,82 @@ def gate_verdict_repost_window_days() -> int:
     state. Default 30, at least 1, at most 3650. Read at call time (rule #11).
     """
     return _int_env("GATE_VERDICT_REPOST_WINDOW_DAYS", 30, minimum=1, maximum=3650)
+
+
+#: The periodic task of unit 4-14: posts the pendings still owed (queued,
+#: failed or unknown) and reads who wrote the statuses under the portal's
+#: names. The two 4-14 switches need it in the beat schedule.
+COMMIT_STATUS_GUARD_TASK = "trustedoss.commit_status_guard"
+#: The task a pipeline or pull request event sends to post one pending.
+COMMIT_STATUS_PENDING_TASK = "trustedoss.commit_status_pending"
+_commit_status_guard_missing_logged: set[str] = set()
+
+
+def commit_status_guard_scheduled() -> bool:
+    """Whether the beat schedule fires :data:`COMMIT_STATUS_GUARD_TASK`."""
+    from tasks.celery_app import celery_app
+
+    schedule = celery_app.conf.beat_schedule or {}
+    return any(entry.get("task") == COMMIT_STATUS_GUARD_TASK for entry in schedule.values())
+
+
+def _commit_status_switch(env_var: str) -> bool:
+    raw = os.getenv(env_var, "false").strip().lower()
+    if raw not in ("1", "true", "yes", "on"):
+        return False
+    if not gate_verdicts_enabled():
+        return False
+    if commit_status_guard_scheduled():
+        return True
+    if env_var not in _commit_status_guard_missing_logged:
+        _commit_status_guard_missing_logged.add(env_var)
+        import structlog
+
+        structlog.get_logger("config").error(
+            "config.commit_status_guard_missing",
+            env_var=env_var,
+            missing_task=COMMIT_STATUS_GUARD_TASK,
+            effect="treated as off",
+        )
+    return False
+
+
+def commit_status_pending_enabled() -> bool:
+    """``COMMIT_STATUS_PENDING_ENABLED``: post a ``pending`` commit status
+    when a pipeline or a pull request starts (stage 4, unit 4-14, G5-5).
+
+    Off by default. While it is on, ``POST
+    /v1/webhooks/gitlab/projects/{id}/pipeline`` (a token host's Pipeline
+    Hook) and ``POST /v1/webhooks/github-app`` (an app installation's
+    ``pull_request`` event) exist, and each verified event leaves a pending
+    under the project's status name on the commit, for a project that
+    already posts verdicts there. While it is off both paths answer 404
+    like paths that do not exist.
+
+    Needs ``GATE_VERDICTS_ENABLED`` (treated as off without it) and
+    :data:`COMMIT_STATUS_GUARD_TASK` in the beat schedule (treated as off
+    without it, with a configuration error logged once): the beat posts a
+    pending whose first attempt did not go through. Only ``true`` / ``1``
+    / ``yes`` / ``on`` turn it on. Read at call time (rule #11).
+    """
+    return _commit_status_switch("COMMIT_STATUS_PENDING_ENABLED")
+
+
+def commit_status_forgery_check_enabled() -> bool:
+    """``COMMIT_STATUS_FORGERY_CHECK_ENABLED``: read who wrote the statuses
+    under the portal's names and post ours again over another account's
+    (stage 4, unit 4-14, G5-5).
+
+    Off by default. While it is on the guard beat
+    (:data:`COMMIT_STATUS_GUARD_TASK`) lists the statuses of open head
+    verdicts and of posted pendings; a status under the project's name
+    written by an account other than the one the portal posts as is
+    replaced by the portal's own, written to the audit log and told to the
+    project's team admins. Same prerequisites as
+    :func:`commit_status_pending_enabled`, and independent of it. Read at
+    call time (rule #11).
+    """
+    return _commit_status_switch("COMMIT_STATUS_FORGERY_CHECK_ENABLED")
 
 
 def commit_pinned_scan_max_ancestry_commits() -> int:

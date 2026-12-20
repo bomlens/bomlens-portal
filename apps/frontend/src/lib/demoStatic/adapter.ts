@@ -114,6 +114,20 @@ const HEALTH_BODY = {
 };
 
 const JSON_HEADERS = { "content-type": "application/json" };
+
+/**
+ * `GET /v1/admin/commit-status-hooks` as an installation with pending
+ * statuses off answers it: the demo posts no commit statuses, so the admin
+ * health panel has nothing to show and draws nothing.
+ */
+export const COMMIT_STATUS_HOOKS_OFF = {
+  enabled: false,
+  stale_total: 0,
+  stale: [],
+  truncated: false,
+  check_runs_refused_total: 0,
+  check_runs_refused: [],
+};
 const PROBLEM_HEADERS = { "content-type": "application/problem+json" };
 
 function problem(
@@ -560,6 +574,12 @@ export function createStaticDemoAdapter(
     }
     if (!role) {
       return unauthorized(path);
+    }
+    if (path === "/v1/admin/commit-status-hooks") {
+      // Super admin only, like the live route: the developer role gets 404.
+      return role === "explore"
+        ? { status: 200, headers: JSON_HEADERS, body: COMMIT_STATUS_HOOKS_OFF }
+        : problem(404, "Not Found", "Not Found", path);
     }
     const key = canonicalRequestKey(method, pathAndQuery);
     const stored =

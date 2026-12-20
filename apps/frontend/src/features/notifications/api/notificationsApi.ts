@@ -38,6 +38,7 @@ export const NOTIFICATION_KINDS = [
   "account_security",
   "security_check",
   "change_request_decided",
+  "commit_status_forged",
 ] as const;
 
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];

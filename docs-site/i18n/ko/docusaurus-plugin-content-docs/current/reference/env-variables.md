@@ -145,6 +145,8 @@ CI 빌드 게이트는 기본적으로 Critical CVE와 금지 라이선스에서
 | `PORTAL_PUBLIC_URL` | _(비어 있음)_ | `policy_gate.py`, `portal_urls.py` | 코드 호스트에 보내는 링크에 쓰는 이 포털의 주소입니다. 머지 요청·풀 리퀘스트 코멘트의 프로젝트 링크와, 게이트 판정 커밋 상태에서 판정 화면으로 가는 링크에 씁니다. 커밋 상태 링크는 사용자 정보, 쿼리, 조각이 없는 https 주소일 때만 보냅니다. 비어 있으면 링크가 없습니다. |
 | `HOST_TEXT_LANGUAGE` | `en` | `config.py` | 포털이 코드 호스트에 쓰는 글의 언어입니다. 게이트 판정 커밋 상태 설명, 머지 요청·풀 리퀘스트 코멘트, CI 잡 로그 요약에 적용합니다. `en` 또는 `ko`이며, 다른 값은 `en`으로 처리하고 한 번 로그에 남깁니다. 배포 전체에 하나의 값을 씁니다. 코멘트의 게이트 사유 줄과 탐지 결과의 값은 영어 그대로입니다. |
 | `GATE_VERDICT_RATE_LIMIT` | `60/minute` | `config.py` | [게이트 판정](gate-verdicts-api.md#limits) 쓰기 횟수 한도입니다. API 키마다, 사용자 토큰이면 사람마다 세며 권한 확인 뒤에 검사합니다(429와 `Retry-After`). 쓰기 하나는 커밋 잠금을 기다리는 동안과 게시하는 동안 데이터베이스 연결 하나를 씁니다. |
+| `COMMIT_STATUS_PENDING_ENABLED` | `false` | `config.py` | [대기 상태](../admin-guide/commit-status-guard.md)입니다. GitLab 파이프라인 훅이 `POST /v1/webhooks/gitlab/projects/{id}/pipeline`으로, GitHub App의 `pull_request` 이벤트가 `POST /v1/webhooks/github-app`으로 들어오면 파이프라인 커밋에 게이트 이름으로 `pending` 상태를 게시하고, 판정이 나오면 판정이 그 자리를 대신합니다. 이미 판정을 게시하고 차단 게이트가 있는 프로젝트에만 적용합니다. 기본값은 꺼짐이며 `true`, `1`, `yes`, `on`만 켭니다. 꺼져 있으면 두 경로 모두 404로 답하고 OpenAPI 문서에서 빠집니다. `GATE_VERDICTS_ENABLED`가 적용 중이고 beat 프로세스가 `trustedoss.commit_status_guard`(5분마다, 기본 일정에 포함)를 돌릴 때만 켜진 것으로 봅니다. 이 작업은 첫 게시에 실패한 대기 상태도 다시 게시합니다. 조건이 맞지 않으면 꺼진 상태로 남고 로그에 설정 오류 `config.commit_status_guard_missing`을 남깁니다. |
+| `COMMIT_STATUS_FORGERY_CHECK_ENABLED` | `false` | `config.py` | [위조 검사](../admin-guide/commit-status-guard.md#forgery)입니다. 5분마다 최근 머리 커밋의 상태를 읽어, 다른 계정이 게이트 이름으로 쓴 상태가 있으면 우리 상태를 다시 게시하고 감사 동작 `commit_status.forged`를 기록하며 그룹 관리자에게 알립니다. 기본값은 꺼짐이며 조건은 `COMMIT_STATUS_PENDING_ENABLED`와 같습니다. |
 | `GATE_VERDICT_MAX_CONCURRENT_PER_PROJECT` | `4` | `config.py` | 한 프로젝트에서 동시에 진행할 수 있는 [게이트 판정](gate-verdicts-api.md#limits) 쓰기 수입니다. 모든 백엔드 프로세스를 합쳐 세며, 넘는 요청은 기다리지 않고 429로 거절합니다. 1에서 64 사이입니다. |
 | `GATE_VERDICT_REPOST_WINDOW_DAYS` | `30` | `config.py` | 저장한 게이트 판정이 유효한 기간(일)입니다. 이 기간 안의 머리 판정은 다시 게시할 수 있고, 보존 정리는 그 판정의 근거인 스캔과 보안 검사 실행을 지우지 않습니다. 기간이 지나면 판정의 게이트별 결과만 남습니다. 1에서 3650 사이입니다. [데이터 보존 → 게이트 판정](../admin-guide/data-retention.md#gate-verdicts)을 참고하세요. |
 | `GATE_MALICIOUS_ENABLED` | `true` | `policy_gate.py` | 빌드 게이트가 알려진 악성 패키지를 차단할지 정합니다. 다른 `GATE_*` 설정과 달리 기본값이 켜짐입니다. 나머지는 이미 있는 신호를 얼마나 엄격히 읽을지 조정하지만 이것은 공격이 그대로 배포될지를 정하기 때문입니다. 심각도와 무관하게 차단합니다. 악성 패키지에는 올라갈 정상 버전이 없습니다. 끄면 `malicious_component_count`가 0이 되는데 이는 확인하지 않았다는 뜻이며 `malicious_gate_enforced`가 그것을 알려 줍니다. `false` / `0` / `no`만 끕니다. |
@@ -268,6 +270,7 @@ superseded·노후 스캔 스냅샷을 회수하는 자동 보존 sweep을 조�
 |---|---|---|---|
 | `WEBHOOK_MAX_BODY_BYTES` | `2097152`(2 MiB) | `config.py` | 이 크기를 넘는 본문은 버퍼에 담기 전에 `413`으로 거부합니다. `65536`~`26214400` 범위로 조정되며, 상한은 GitHub이 그 위로는 전송하지 않는 크기입니다. |
 | `WEBHOOK_RATE_LIMIT` | `120/minute` | `config.py` | slowapi 한도 문자열이며 출발 IP를 기준으로 셉니다(서명 확인 전에 알 수 있는 신원은 IP뿐입니다). `429`는 전송 하나를 잃는 것이고 어느 Git 호스트도 4xx를 스스로 재시도하지 않으므로, 이벤트를 잃기보다 값을 올리세요. |
+| `PIPELINE_WEBHOOK_RATE_LIMIT` | `1200/minute` | `config.py` | [커밋 상태 보호](../admin-guide/commit-status-guard.md#webhooks-gitlab)의 GitLab Pipeline Hook 수신 엔드포인트에 `WEBHOOK_RATE_LIMIT` 대신 적용하는 한도이며 출발 IP를 기준으로 셉니다. Pipeline Hook은 모든 파이프라인의 상태가 바뀔 때마다 GitLab 인스턴스의 한 주소에서 전송되고, GitLab은 `429`를 포함해 전송이 네 번 연속 실패한 웹훅을 비활성화합니다. |
 
 ## WebSocket 게이트웨이
 

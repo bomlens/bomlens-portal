@@ -1370,6 +1370,13 @@
       "posts": "Commit statuses would be posted for this project.",
       "account": "Posting account: {{account}}.",
       "load_failed": "The posting connection could not be loaded.",
+      "hooks": {
+        "recent": "Pipeline webhook deliveries arrive.",
+        "recent_at": "Last pipeline webhook delivery: {{when}}.",
+        "stale": "No pipeline webhook delivery for more than 24 hours; the code host may have disabled the webhook.",
+        "stale_at": "No pipeline webhook delivery since {{when}}; the code host may have disabled the webhook.",
+        "none": "No pipeline webhook delivery has arrived yet, so no pending status is posted."
+      },
       "reason": {
         "no_git_url": "No commit status would be posted: the project has no Git URL.",
         "git_url_unsupported": "No commit status would be posted: the Git URL does not name a repository the host recognizes.",

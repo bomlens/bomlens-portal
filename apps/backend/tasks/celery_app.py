@@ -29,6 +29,8 @@ from celery.schedules import crontab
 from celery.schedules import schedule as _schedule
 
 from core.config import (
+    COMMIT_STATUS_GUARD_TASK,
+    COMMIT_STATUS_PENDING_TASK,
     GATE_VERDICT_REPOST_TASK,
     backup_task_soft_time_limit_seconds,
     backup_task_time_limit_seconds,
@@ -193,6 +195,10 @@ _TASK_INCLUDES = [
     # known or failed, re-evaluates the oldest results (beat), and the
     # re-evaluation a trigger sends. No-ops while GATE_VERDICTS_ENABLED is off.
     "tasks.gate_verdict_repost",
+    # Stage 4 (4-14): posts the pending a pipeline or pull request event owes,
+    # and the beat that retries owed pendings and reads who wrote the statuses
+    # under the portal's names. No-ops while both 4-14 switches are off.
+    "tasks.commit_status_guard",
     # Stage 3 (3-14): removes replaced deployment records older than the
     # audit log retention. The current record of each service, project and
     # environment is kept.
@@ -430,6 +436,8 @@ _TASK_ANNOTATIONS = [
         # ended long before the next five-minute tick queues behind it.
         GATE_VERDICT_REPOST_TASK: GATE_VERDICT_TASK_TIME_LIMITS,
         REEVALUATE_TASK: GATE_VERDICT_TASK_TIME_LIMITS,
+        COMMIT_STATUS_GUARD_TASK: GATE_VERDICT_TASK_TIME_LIMITS,
+        COMMIT_STATUS_PENDING_TASK: GATE_VERDICT_TASK_TIME_LIMITS,
     },
     _FallbackTaskTimeLimit(),
 ]
@@ -455,6 +463,7 @@ MALICIOUS_BEAT_ENTRY_NAME = "malicious-catalog-refresh-weekly"
 
 # Stage 4 (4-13): the gate verdict repost beat entry.
 GATE_VERDICT_REPOST_BEAT_ENTRY_NAME = "gate-verdict-repost-five-minutely"
+COMMIT_STATUS_GUARD_BEAT_ENTRY_NAME = "commit-status-guard-five-minutely"
 
 
 def _build_beat_schedule() -> dict[str, dict[str, object]]:
@@ -496,6 +505,7 @@ def _build_beat_schedule() -> dict[str, dict[str, object]]:
       - ``trustedoss.gate_verdict_retention``       : daily at 04:20 UTC
       - ``trustedoss.deployment_record_retention``  : daily at 04:25 UTC
       - ``trustedoss.gate_verdict_repost``          : every 5 minutes
+      - ``trustedoss.commit_status_guard``          : every 5 minutes
 
     chore PR #4 wires a `celery-beat` sidecar in
     ``docker-compose.dev.yml`` so these schedules actually fire.
@@ -879,6 +889,13 @@ def _base_beat_schedule() -> dict[str, dict[str, object]]:
         # (core.config.gate_verdicts_enabled).
         GATE_VERDICT_REPOST_BEAT_ENTRY_NAME: {
             "task": GATE_VERDICT_REPOST_TASK,
+            "schedule": _schedule(timedelta(minutes=5)),
+        },
+        # Stage 4 (4-14) - owed pending statuses and forgery detection. Both
+        # 4-14 switches are treated as off without this entry
+        # (core.config.commit_status_pending_enabled).
+        COMMIT_STATUS_GUARD_BEAT_ENTRY_NAME: {
+            "task": COMMIT_STATUS_GUARD_TASK,
             "schedule": _schedule(timedelta(minutes=5)),
         },
     }

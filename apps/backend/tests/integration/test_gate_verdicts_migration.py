@@ -44,6 +44,8 @@ ADDED_BY_0134_COLUMNS = {
 }
 #: What migration 0135 (unit 4-13) added.
 ADDED_BY_0135_COLUMNS = {"evaluated_at"}
+#: What migration 0136 (unit 4-14) added.
+ADDED_BY_0136_COLUMNS = {"authorship_checked_at"}
 ADDED_BY_0134_CHECKS = {
     "ck_gate_verdicts_delivery_state",
     "ck_gate_verdicts_delivery_reason",
@@ -196,7 +198,12 @@ def test_the_schema_matches_the_model(
     assert isinstance(table, sa.Table)
     inspector = sa.inspect(engine)
     # The model is at head; what 0134 and 0135 added is checked after them.
-    columns = set(table.columns.keys()) - ADDED_BY_0134_COLUMNS - ADDED_BY_0135_COLUMNS
+    columns = (
+        set(table.columns.keys())
+        - ADDED_BY_0134_COLUMNS
+        - ADDED_BY_0135_COLUMNS
+        - ADDED_BY_0136_COLUMNS
+    )
     assert {c["name"] for c in inspector.get_columns("gate_verdicts")} == columns
     declared_checks = {
         c.name for c in table.constraints if isinstance(c, sa.CheckConstraint)
@@ -307,7 +314,7 @@ def test_0134_adds_the_delivery_state_and_existing_rows_read_none(
     assert isinstance(table, sa.Table)
     inspector = sa.inspect(engine)
     assert {c["name"] for c in inspector.get_columns("gate_verdicts")} == (
-        set(table.columns.keys()) - ADDED_BY_0135_COLUMNS
+        set(table.columns.keys()) - ADDED_BY_0135_COLUMNS - ADDED_BY_0136_COLUMNS
     )
     declared = {c.name for c in table.constraints if isinstance(c, sa.CheckConstraint)}
     assert {c["name"] for c in inspector.get_check_constraints("gate_verdicts")} == declared
@@ -340,9 +347,51 @@ def test_0135_adds_evaluated_at_and_existing_rows_read_null(
     table = GateVerdict.__table__
     assert isinstance(table, sa.Table)
     inspector = sa.inspect(engine)
-    assert {c["name"] for c in inspector.get_columns("gate_verdicts")} == set(table.columns.keys())
+    assert {c["name"] for c in inspector.get_columns("gate_verdicts")} == (
+        set(table.columns.keys()) - ADDED_BY_0136_COLUMNS
+    )
     with engine.connect() as conn:
         row = conn.execute(
             sa.text("SELECT evaluated_at, delivery_state, is_head FROM gate_verdicts")
         ).one()
     assert tuple(row) == (None, "none", True)
+
+
+def test_0136_adds_authorship_checked_at_and_existing_rows_read_null(
+    before: tuple[sa.Engine, Callable[[str], subprocess.CompletedProcess[str]]],
+    upgraded: tuple[sa.Engine, dict[str, list[tuple[object, ...]]]],
+) -> None:
+    """Migration 0136 (unit 4-14), after 0135 on the same database: the
+    verdict keeps its values and reads ``authorship_checked_at`` NULL (the
+    forgery check reads that as never checked), and the table matches the
+    model at head."""
+    engine, upgrade = before
+    result = upgrade("0136")
+    assert result.returncode == 0, result.stderr[-2000:]
+    table = GateVerdict.__table__
+    assert isinstance(table, sa.Table)
+    inspector = sa.inspect(engine)
+    assert {c["name"] for c in inspector.get_columns("gate_verdicts")} == set(table.columns.keys())
+    with engine.connect() as conn:
+        row = conn.execute(
+            sa.text("SELECT authorship_checked_at, delivery_state, is_head FROM gate_verdicts")
+        ).one()
+    assert tuple(row) == (None, "none", True)
+    from models import CommitStatusHookReceipt, CommitStatusPending
+
+    for model in (CommitStatusPending, CommitStatusHookReceipt):
+        new = model.__table__
+        assert isinstance(new, sa.Table)
+        assert {c["name"] for c in inspector.get_columns(new.name)} == set(new.columns.keys())
+    checks = {
+        c["name"]: c["sqltext"] for c in inspector.get_check_constraints("commit_status_pendings")
+    }
+    reasons = checks["ck_commit_status_pendings_delivery_reason"]
+    for reason in (
+        "observe_only",
+        "name_changed",
+        "other_target",
+        "status_canceled",
+        "verdict_carried",
+    ):
+        assert f"'{reason}'" in reasons

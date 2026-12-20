@@ -74,6 +74,7 @@ from api.v1 import (
     vulnerabilities_router,
     webhooks_github_router,
     webhooks_gitlab_router,
+    webhooks_pending_router,
     ws_router,
 )
 from api.v1.deployments import router as deployments_router
@@ -535,6 +536,9 @@ app.include_router(api_keys_router)
 app.include_router(github_app_router)
 app.include_router(webhooks_github_router)
 app.include_router(webhooks_gitlab_router)
+# Stage 4 (4-14): Pipeline Hook and app pull_request receivers that leave a
+# pending commit status; absent while COMMIT_STATUS_PENDING_ENABLED is off.
+app.include_router(webhooks_pending_router)
 # Phase 5 PR #17: build-gate result + SCA PR-comment endpoints. Both routes
 # accept JWT or API-key bearer tokens so CI runners can call them.
 app.include_router(policy_gate_router)

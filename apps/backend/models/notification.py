@@ -99,6 +99,10 @@ NOTIFICATION_KIND_VALUES = (
     # Stage 4 (unit 4-03): the requester's policy change request was applied,
     # rejected or expired (migration 0122).
     "change_request_decided",
+    # Stage 4 (unit 4-14): a commit status under a project's name was written
+    # by an account other than the portal's, and the portal posted its own
+    # again (migration 0136). Sent to the project's team admins.
+    "commit_status_forged",
 )
 
 

@@ -27,7 +27,8 @@
     "malicious_detected": "악성 패키지",
     "account_security": "계정 보안",
     "security_check": "보안 검사",
-    "change_request_decided": "변경 요청"
+    "change_request_decided": "변경 요청",
+    "commit_status_forged": "커밋 상태 덮어쓰기"
   },
   "message": {
     "scan_scheduled_completed": {
@@ -157,6 +158,10 @@
     "change_request_expired": {
       "title": "변경 요청 만료됨",
       "body": "{{target}} 변경 요청이 기한 안에 결정되지 않아 만료되었습니다. {{unchanged}}"
+    },
+    "commit_status_forged": {
+      "title": "커밋 상태 덮어쓰기: {{project_name}}",
+      "body": "{{author}} 계정이 커밋 {{commit}}에 {{status_name}} 이름으로 {{state}} 상태를 올렸습니다. 포털이 자기 상태를 다시 게시했습니다."
     }
   },
   "prefs": {

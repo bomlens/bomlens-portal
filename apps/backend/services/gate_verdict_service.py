@@ -414,6 +414,16 @@ async def _claim_status_name(session: AsyncSession, project: Project, wanted: st
     raise StatusNameUnavailable()
 
 
+async def reserved_status_name(session: AsyncSession, project: Project) -> str | None:
+    """The name the project already posts under on its current repository,
+    or None when it has never posted there (unit 4-14). Reads only: a
+    project that never wrote a verdict reserves nothing here."""
+    current = await _reservation(session, project.id)
+    if current is None or current.repository_key != reservation_key(project.git_url, project.id):
+        return None
+    return current.status_name
+
+
 async def status_name_for(session: AsyncSession, project: Project) -> str:
     """The status name the project posts under (D4-9), reserved for it.
 
@@ -1080,6 +1090,7 @@ __all__ = [
     "record_verdict",
     "repository_key",
     "reservation_key",
+    "reserved_status_name",
     "status_name_for",
     "status_name_of",
     "status_slug",

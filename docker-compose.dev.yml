@@ -150,6 +150,9 @@ x-backend-env: &backend-env
   GATE_CHECKS_ENABLED: ${GATE_CHECKS_ENABLED:-false}
   # The gate verdict endpoint, off unless .env says so.
   GATE_VERDICTS_ENABLED: ${GATE_VERDICTS_ENABLED:-false}
+  # Pending statuses on pipeline start and the forgery check, off unless .env says so.
+  COMMIT_STATUS_PENDING_ENABLED: ${COMMIT_STATUS_PENDING_ENABLED:-false}
+  COMMIT_STATUS_FORGERY_CHECK_ENABLED: ${COMMIT_STATUS_FORGERY_CHECK_ENABLED:-false}
   # Excluded-scope components shown as such and left out of the gate.
   DEPENDENCY_SCOPE_EXCLUDED_ENABLED: ${DEPENDENCY_SCOPE_EXCLUDED_ENABLED:-false}
   GATE_VERDICT_REPOST_WINDOW_DAYS: ${GATE_VERDICT_REPOST_WINDOW_DAYS:-30}

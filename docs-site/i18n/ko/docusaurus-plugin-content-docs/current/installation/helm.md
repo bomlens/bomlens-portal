@@ -471,6 +471,8 @@ pre-upgrade 마이그레이션 Job이 새 파드 롤아웃 전에 새 스키마�
 | `env.portalPublicUrl` | `""` | 코드 호스트에 보내는 링크에 쓰는 포털 주소인 `PORTAL_PUBLIC_URL`입니다. 커밋 상태 링크는 https 주소가 필요합니다. 비어 있으면 링크가 없습니다. |
 | `env.hostTextLanguage` | `en` | 코드 호스트에 쓰는 글의 언어인 `HOST_TEXT_LANGUAGE`입니다. `en` 또는 `ko`입니다. |
 | `env.gateVerdictRepostWindowDays` | `30` | `GATE_VERDICT_REPOST_WINDOW_DAYS`입니다. 저장한 [게이트 판정](../admin-guide/data-retention.md#gate-verdicts)을 다시 게시할 수 있고 그 스캔과 실행을 보존 정리에서 빼는 기간(일)입니다. |
+| `env.commitStatusPending` | `false` | 파이프라인이 시작될 때 [대기 상태](../admin-guide/commit-status-guard.md)를 게시하는 `COMMIT_STATUS_PENDING_ENABLED`입니다. `env.gateVerdicts`도 켜야 합니다. `false`이면 파이프라인 웹훅과 앱 웹훅 경로가 404로 답합니다. |
+| `env.commitStatusForgeryCheck` | `false` | 게이트 커밋 상태의 [위조 검사](../admin-guide/commit-status-guard.md#forgery)를 켜는 `COMMIT_STATUS_FORGERY_CHECK_ENABLED`입니다. `env.gateVerdicts`도 켜야 합니다. |
 | `env.securityFindingStates` | `true` | 보안 검사 결과 관리 기능인 `SECURITY_FINDING_STATES_ENABLED`입니다. `false`로 두면 업로드와 적용 범위만 씁니다. 운영 중인 설치에서 바꾸기 전에 [결과 관리 기능 켜기](../admin-guide/security-check-uploads.md#findings-workflow-first-boot)를 보십시오. |
 | `env.services` | `false` | [서비스 API](../reference/services-api.md)를 켜는 `SERVICES_ENABLED`입니다. 꺼져 있으면 `/v1/services` 아래 모든 경로가 404로 응답합니다. 0.31.0 전에는 지원하지 않습니다. |
 | `env.priorityStorage` | `false` | [결과 우선순위](../user-guide/devsecops-findings.md#priority-storage) 저장을 켜는 `PRIORITY_STORAGE_ENABLED`입니다. 꺼져 있으면 아무것도 이 값을 쓰지 않습니다. 0.31.0 전에는 지원하지 않습니다. |

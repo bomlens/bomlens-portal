@@ -249,6 +249,59 @@ describe("StatusPublisherNotice", () => {
     expect(notice).toHaveTextContent("portal-bot");
   });
 
+  it("shows the last pipeline webhook delivery to a developer", async () => {
+    vi.mocked(connectionsApi.getStatusPublisher).mockResolvedValue({
+      ...none,
+      would_post: true,
+      source: "connection",
+      reason: null,
+      name: "Company GitLab",
+      repo_full_name: "platform/api",
+      base_url: "https://gitlab.example.test",
+      hook_deliveries: "recent",
+      last_hook_delivery_at: "2026-12-20T09:30:00Z",
+    });
+    wrap(<StatusPublisherNotice projectId="p-1" />);
+    const notice = await screen.findByTestId("status-publisher");
+    expect(notice).toHaveAttribute("data-hook-deliveries", "recent");
+    expect(screen.getByTestId("status-publisher-hooks")).toHaveTextContent("2026");
+  });
+
+  it("warns when deliveries stopped, and tells a viewer no time", async () => {
+    vi.mocked(connectionsApi.getStatusPublisher).mockResolvedValue({
+      would_post: true,
+      reason: null,
+      hook_deliveries: "stale",
+    });
+    wrap(<StatusPublisherNotice projectId="p-1" />);
+    const notice = await screen.findByTestId("status-publisher");
+    expect(notice).toHaveAttribute("data-hook-deliveries", "stale");
+    const line = screen.getByTestId("status-publisher-hooks");
+    expect(line).toHaveTextContent("24 hours");
+    expect(line).not.toHaveTextContent("undefined");
+  });
+
+  it("says when no delivery has arrived, and draws no line without the field", async () => {
+    vi.mocked(connectionsApi.getStatusPublisher).mockResolvedValueOnce({
+      would_post: true,
+      reason: null,
+      hook_deliveries: "none",
+    });
+    const first = wrap(<StatusPublisherNotice projectId="p-1" />);
+    expect(await screen.findByTestId("status-publisher-hooks")).toHaveTextContent(
+      "No pipeline webhook delivery has arrived yet",
+    );
+    first.unmount();
+    vi.mocked(connectionsApi.getStatusPublisher).mockResolvedValueOnce({
+      would_post: true,
+      reason: null,
+    });
+    wrap(<StatusPublisherNotice projectId="p-2" />);
+    const notice = await screen.findByTestId("status-publisher");
+    expect(notice).toHaveAttribute("data-hook-deliveries", "");
+    expect(screen.queryByTestId("status-publisher-hooks")).toBeNull();
+  });
+
   it("tells a viewer only that statuses post", async () => {
     vi.mocked(connectionsApi.getStatusPublisher).mockResolvedValue({
       would_post: true,

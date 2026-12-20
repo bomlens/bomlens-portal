@@ -587,6 +587,23 @@
       "parties": "Requested by {{requester}}, approved by {{approver}}",
       "static_demo": "The static demo leaves this queue out. It lists people waiting for their data to be erased, so no copy of it is published. On your own installation this panel lists approved requests that still need the operator command."
     },
+    "commit_status_hooks": {
+      "title": "Pipeline webhooks",
+      "subtitle": "Whether the webhooks behind pending commit statuses still arrive.",
+      "source": "A code host disables a webhook that keeps failing; the pending statuses then stop without an error here.",
+      "limit": "Showing {{shown}} projects.",
+      "stale": {
+        "label": "Projects with no delivery for 24 hours",
+        "description": "These projects posted a verdict in the last 24 hours, so their pipelines ran, but no webhook delivery arrived. Check the webhook in the code host and send a test request.",
+        "row": "Last delivery {{when}}",
+        "row_never": "No delivery has arrived yet"
+      },
+      "check_runs": {
+        "label": "Projects whose check runs cannot be read",
+        "description": "The code host refused to list check runs, so a check run named like the gate is not detected. Give the GitHub App read access to checks.",
+        "row": "Refused {{when}}"
+      }
+    },
     "sca_cutover": {
       "title": "Vulnerability verdicts on the finding layer",
       "subtitle": "{{count}} project gate left",

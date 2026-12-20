@@ -26,5 +26,6 @@ from __future__ import annotations
 
 from .github import router as github_router
 from .gitlab import router as gitlab_router
+from .pending import router as pending_router
 
-__all__ = ["github_router", "gitlab_router"]
+__all__ = ["github_router", "gitlab_router", "pending_router"]

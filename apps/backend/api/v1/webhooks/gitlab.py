@@ -8,7 +8,8 @@ Endpoint:
 
 Required headers:
   X-Gitlab-Token:        <secret>          # constant-time compared to project secret
-  X-Gitlab-Webhook-UUID: <uuid>            # idempotency key (newer GitLab)
+  Idempotency-Key:       <uuid>            # same across retries and resends (17.4+)
+  X-Gitlab-Webhook-UUID: <uuid>            # new on every request
   X-Gitlab-Event:        "Push Hook" | "Merge Request Hook" | ...
 
 Public endpoint — no JWT. Authentication is the X-Gitlab-Token header
@@ -59,14 +60,44 @@ def _problem_for_webhook_error(request: Request, exc: WebhookError) -> Response:
     )
 
 
+#: Longest retry key taken from ``Idempotency-Key`` / ``webhook-id``; a
+#: longer or unprintable value is not a GitLab key and is passed over.
+_RETRY_KEY_MAX = 64
+
+
+def _payload_project(payload: dict[str, Any]) -> str:
+    """GitLab's id of the project the hook is about (``project_id`` on a
+    push, ``project.id`` on a merge request), or ``-``."""
+    raw = payload.get("project_id")
+    if raw is None and isinstance(payload.get("project"), dict):
+        raw = payload["project"].get("id")
+    if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0:
+        return str(raw)
+    return "-"
+
+
+def _retry_key(value: str | None, payload: dict[str, Any]) -> str | None:
+    """``key:<gitlab project>:<Idempotency-Key>``: scoped by project so a
+    key sent with one project's hook cannot claim another project's."""
+    if value and len(value) <= _RETRY_KEY_MAX and value.isprintable():
+        return f"key:{_payload_project(payload)}:{value}"
+    return None
+
+
 def _extract_delivery_id(
     explicit: str | None,
     payload: dict[str, Any],
+    retry_key: str | None = None,
 ) -> str | None:
     """Resolve the delivery id from the header, falling back to payload fields.
 
     Order of preference:
-      1. X-Gitlab-Webhook-UUID header (newer GitLab installs).
+      0. ``Idempotency-Key`` (GitLab 17.4+; ``webhook-id`` from 19.0 is the
+         same value). GitLab keeps it across its automatic retries and a
+         manual resend, so a resent push is recognised as a duplicate.
+      1. X-Gitlab-Webhook-UUID header. GitLab generates it per request
+         (``SecureRandom.uuid`` in ``WebHookService#build_headers``), so it
+         separates deliveries but changes on a resend.
       2. ``object_attributes.id`` plus the head SHA (merge request hooks).
       3. ``checkout_sha`` (push hooks — at least unique per push).
 
@@ -80,6 +111,9 @@ def _extract_delivery_id(
 
     Returns None if none of these are usable.
     """
+    key = _retry_key(retry_key, payload)
+    if key is not None:
+        return key
     if explicit:
         return explicit
     obj = payload.get("object_attributes")
@@ -140,6 +174,8 @@ async def gitlab_webhook_endpoint(
     x_gitlab_token: str | None = Header(default=None, alias="X-Gitlab-Token"),
     x_gitlab_event: str | None = Header(default=None, alias="X-Gitlab-Event"),
     x_gitlab_webhook_uuid: str | None = Header(default=None, alias="X-Gitlab-Webhook-UUID"),
+    webhook_id: str | None = Header(default=None, alias="webhook-id"),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     session: AsyncSession = Depends(get_db),
 ) -> Response:
     body = await read_capped_body(request)
@@ -179,7 +215,9 @@ async def gitlab_webhook_endpoint(
             instance=request.url.path,
         )
 
-    delivery_id = _extract_delivery_id(x_gitlab_webhook_uuid, payload)
+    delivery_id = _extract_delivery_id(
+        x_gitlab_webhook_uuid, payload, webhook_id or idempotency_key
+    )
 
     try:
         result = await process_gitlab_webhook(

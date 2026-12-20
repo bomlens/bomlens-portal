@@ -1,0 +1,163 @@
+{
+  "_comment": "Pipeline Hook bodies recorded in unit 4-00 item c (devsecops-stage4-gitlab-probe-2026-12-18.md: hook event log of a temporary project webhook, GitLab 19.5). Reduced to the fields the receiver reads plus the recorded neighbours; ids, SHAs, host and names are replaced, the shapes are as recorded. merged_results: object_attributes.sha is the merge result commit and ref is the source branch; detached: sha is the source head; branch: merge_request is null. The app event is GitHub's documented pull_request example with installation added (GitHub was not measured in 4-00, user decision 12-18).",
+  "gitlab_pipeline_merged_results": {
+    "object_kind": "pipeline",
+    "object_attributes": {
+      "id": 3045192,
+      "iid": 41,
+      "name": null,
+      "ref": "probe-4-00-c",
+      "tag": false,
+      "sha": "49116661aa0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d",
+      "before_sha": "49116661aa0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d",
+      "source": "merge_request_event",
+      "status": "pending",
+      "detailed_status": "pending",
+      "stages": [
+        "test"
+      ],
+      "created_at": "2026-12-18 05:20:11 UTC",
+      "finished_at": null,
+      "duration": null,
+      "queued_duration": null,
+      "variables": []
+    },
+    "merge_request": {
+      "id": 911205,
+      "iid": 5,
+      "title": "probe c",
+      "source_branch": "probe-4-00-c",
+      "source_project_id": 45031,
+      "target_branch": "main",
+      "target_project_id": 45031,
+      "state": "opened",
+      "merge_status": "can_be_merged",
+      "detailed_merge_status": "ci_still_running",
+      "url": "https://gitlab.example/acme/app/-/merge_requests/5"
+    },
+    "user": {
+      "id": 4021,
+      "name": "Probe Owner",
+      "username": "probe-owner"
+    },
+    "project": {
+      "id": 45031,
+      "name": "app",
+      "web_url": "https://gitlab.example/acme/app",
+      "path_with_namespace": "acme/app",
+      "git_ssh_url": "git@gitlab.example:acme/app.git",
+      "git_http_url": "https://gitlab.example/acme/app.git",
+      "default_branch": "main"
+    },
+    "commit": {
+      "id": "49116661aa0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d",
+      "message": "Merge branch 'probe-4-00-c' into 'main'"
+    },
+    "builds": []
+  },
+  "gitlab_pipeline_detached": {
+    "object_kind": "pipeline",
+    "object_attributes": {
+      "id": 3045194,
+      "ref": "probe-4-00-c2",
+      "tag": false,
+      "sha": "b5758d5a0011223344556677889900aabbccddee",
+      "before_sha": "0000000000000000000000000000000000000000",
+      "source": "merge_request_event",
+      "status": "created",
+      "created_at": "2026-12-18 05:24:40 UTC",
+      "finished_at": null
+    },
+    "merge_request": {
+      "id": 911206,
+      "iid": 6,
+      "source_branch": "probe-4-00-c2",
+      "target_branch": "main",
+      "state": "opened",
+      "merge_status": "cannot_be_merged",
+      "detailed_merge_status": "broken_status"
+    },
+    "user": {
+      "id": 4021,
+      "name": "Probe Owner",
+      "username": "probe-owner"
+    },
+    "project": {
+      "id": 45031,
+      "web_url": "https://gitlab.example/acme/app",
+      "path_with_namespace": "acme/app",
+      "git_http_url": "https://gitlab.example/acme/app.git"
+    },
+    "builds": []
+  },
+  "gitlab_pipeline_branch": {
+    "object_kind": "pipeline",
+    "object_attributes": {
+      "id": 3045181,
+      "ref": "probe-4-00-c",
+      "tag": false,
+      "sha": "01638f42a1b2c3d4e5f60718293a4b5c6d7e8f90",
+      "before_sha": "0000000000000000000000000000000000000000",
+      "source": "push",
+      "status": "pending",
+      "created_at": "2026-12-18 05:19:58 UTC",
+      "finished_at": null
+    },
+    "merge_request": null,
+    "user": {
+      "id": 4021,
+      "name": "Probe Owner",
+      "username": "probe-owner"
+    },
+    "project": {
+      "id": 45031,
+      "web_url": "https://gitlab.example/acme/app",
+      "path_with_namespace": "acme/app",
+      "git_http_url": "https://gitlab.example/acme/app.git"
+    },
+    "builds": []
+  },
+  "github_pull_request_synchronize": {
+    "action": "synchronize",
+    "number": 2,
+    "pull_request": {
+      "id": 279147437,
+      "number": 2,
+      "state": "open",
+      "title": "Update the README with new information.",
+      "created_at": "2019-05-15T15:20:33Z",
+      "updated_at": "2019-05-15T15:20:33Z",
+      "head": {
+        "label": "Codertocat:changes",
+        "ref": "changes",
+        "sha": "ec26c3e57ca3a959ca5aad62de7213c562f8c821"
+      },
+      "base": {
+        "label": "Codertocat:master",
+        "ref": "master",
+        "sha": "f95f852bd8fca8fcc58a9a2d6c842781e32a215e"
+      }
+    },
+    "repository": {
+      "id": 186853002,
+      "full_name": "Codertocat/Hello-World"
+    },
+    "installation": {
+      "id": 2311213,
+      "node_id": "MDIzOkludGVncmF0aW9uSW5zdGFsbGF0aW9uMjMxMTIxMw=="
+    },
+    "sender": {
+      "login": "Codertocat",
+      "id": 21031067,
+      "type": "User"
+    }
+  },
+  "gitlab_delivery_headers": {
+    "_comment": "Delivery headers of one Pipeline Hook as GitLab's webhook documentation lists them (values are the documented examples). X-Gitlab-Webhook-UUID is SecureRandom.uuid per request in WebHookService#build_headers, so a resend carries a new one; Idempotency-Key (17.4+) and webhook-id (19.0+, equal to it) stay the same across retries and resends; X-Gitlab-Event-UUID is shared by recursive hooks.",
+    "X-Gitlab-Event": "Pipeline Hook",
+    "Idempotency-Key": "f5e5f430-f57b-4e6e-9fac-d9128cd7232f",
+    "X-Gitlab-Event-UUID": "13792a34-cac6-4fda-95a8-c58e00a3954e",
+    "X-Gitlab-Webhook-UUID": "02affd2d-2cba-4033-917d-ec22d5dc4b38",
+    "X-Gitlab-Instance": "https://gitlab.example.com"
+  }
+}

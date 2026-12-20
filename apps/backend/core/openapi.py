@@ -58,6 +58,7 @@ from core.config import (
     change_requests_enabled,
     check_policies_write_enabled,
     commit_pinned_scans_enabled,
+    commit_status_pending_enabled,
     deployment_priority_enabled,
     deployment_records_enabled,
     gate_checks_enabled,
@@ -409,6 +410,7 @@ def install_openapi(app: FastAPI) -> None:
             vcs_connections_enabled(),
             deployment_records_enabled(),
             gate_verdicts_enabled(),
+            commit_status_pending_enabled(),
         )
         if app.openapi_schema and getattr(app.state, "openapi_schema_key", None) == key:
             return app.openapi_schema
