@@ -15,6 +15,12 @@ document leaves it out. Posting the status also needs a
 [code host connection](../admin-guide/vcs-connections.md)
 (`VCS_CONNECTIONS_ENABLED=true`); without one the verdict is stored and the
 answer says it was not posted.
+
+Until the release that adds the periodic repost of unsettled and failed
+statuses, the setting stays off even when set: the backend logs the
+configuration error `config.gate_verdicts_without_repost` at startup and
+treats the endpoint as off, since without that repost a status whose post
+timed out or failed would stay wrong on the host.
 :::
 
 A CI job calls this endpoint when its pipeline has finished. The portal
@@ -164,7 +170,7 @@ status (`pass`, `fail` or `pending`), `target_state` the commit status.
 | `delivery_state` | Meaning |
 |---|---|
 | `posted` | The host accepted it, and no earlier post of the commit can land after it. |
-| `unknown` | The request was sent but its outcome is not known (no answer in time), or the host accepted it while an earlier post that timed out may still land after it. The portal posts the newest verdict again. |
+| `unknown` | The request was sent but its outcome is not known (no answer in time, or a gateway answer 502, 503 or 504), or the host accepted it while an earlier request of the commit, this verdict's own included, may still land after it. The portal posts the newest verdict again. |
 | `failed` | The host refused it or was not reached. The next verdict, or the repost, sends the newest one again. |
 | `none` | Nothing was sent (no connection, or GitLab without `pipeline_id`). |
 
@@ -177,9 +183,10 @@ A post that fails does not fail the request. The verdict is stored, and
 | `pipeline_id_required` | The connection is a GitLab one and the request had no `pipeline_id`. |
 | `host_unauthorized` | The host rejected the connection's credential (401 or 403). |
 | `host_not_found` | The host answered 404: the repository or the commit is not there, or the pipeline belongs to another commit. |
-| `host_unavailable` | The host was not reached, the connection broke, or it answered with an error. |
+| `host_unavailable` | The host was not reached, the connection broke, or it answered with an error. A broken connection after the request was written, or a gateway answer (502, 503, 504), leaves it `unknown`. |
 | `host_refused` | The portal refused the request before sending it, or GitLab refused the change from the state the status has to another one. |
-| `host_timeout` | No answer within 6 seconds; the host may still apply it (`unknown`). |
+| `host_timeout` | No answer within 6 seconds. When the request had gone out the host may still apply it (`unknown`); when the time ran out before (making the credential), it is `failed`. |
+| `credential_unavailable` | The credential could not be made for this post: an installation token that could not be minted, or a token that could not be decrypted. The target stays and the next post tries again. |
 | `earlier_post_unsettled` | Accepted (`posted: true`), but an earlier post of the commit that timed out may still land after it (`unknown`). |
 
 The answer and the server log never carry the host's response body or the
@@ -204,12 +211,17 @@ host may apply it later, after a newer verdict's post. The verdict is then
 stored as `unknown` before the request goes out and stays so, a newer
 verdict accepted within the next 5 minutes stays `unknown` too, and the
 portal posts the newest verdict again once the older request can no longer
-land. A newest verdict whose post failed is posted again the same way.
+land. This counts every request of the commit that may have gone out
+without an answer, the verdict's own earlier ones included, so a verdict
+posted again after its own timeout does not end the wait. A newest verdict
+whose post failed is posted again the same way.
 
 Each request uses one database connection from start to end and gives up on
-the host after 6 seconds in all (name resolution included), so a slow host
-holds a connection for a bounded time and cannot hold the commit's lock
-past it.
+the host after 6 seconds in all (minting an installation token and name
+resolution included), so a slow host or token endpoint holds a connection
+for a bounded time and cannot hold the commit's lock past it. Where the
+status goes is decided from the configuration before the write takes its
+slot; the credential is made only within those 6 seconds.
 
 ## Limits {#limits}
 
