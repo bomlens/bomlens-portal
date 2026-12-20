@@ -1169,6 +1169,8 @@ async def test_a_rows_own_timed_out_post_still_counts_after_its_repost_succeeds(
         "earlier_post_unsettled",
         True,
     )
+    # B was accepted: not a request that may have gone out unanswered.
+    assert (await heads(db_factory, world.project.id))[1].delivery_maybe_sent_at is None
     host.land_late()
     assert host.state[name] == "success"  # A's first request, landed last
     assert await _repost(db_factory, world, name, host) is None
