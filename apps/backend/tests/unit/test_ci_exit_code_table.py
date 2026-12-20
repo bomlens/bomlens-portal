@@ -66,15 +66,33 @@ def test_an_unknown_or_missing_row_is_a_problem(tmp_path: Path) -> None:
     assert any(p.startswith("missing from the table:") for p in problems)
 
 
-def test_a_wrong_code_is_a_problem(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("codes", [(1, 1), (0, 1), (1, 0)])
+def test_a_wrong_code_is_a_problem(
+    codes: tuple[int, int], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     checker = _checker()
     doc = tmp_path / "doc.md"
     doc.write_text(
         "## Exit codes\n\n| Mode | Situation | Exit code |\n|---|---|---|\n"
         "| `exit_code` | The gate fails | 0 |\n"
     )
+    monkeypatch.setattr(checker, "run_case", lambda runs, case: codes)
+
+    problems = checker.check(doc)
+
+    expected = f"the table says 0, GitLab exits {codes[0]}, the action {codes[1]}"
+    assert f"'The gate fails': {expected}" in problems
+
+
+def test_a_wrong_mode_is_a_problem(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    checker = _checker()
+    doc = tmp_path / "doc.md"
+    doc.write_text(
+        "## Exit codes\n\n| Mode | Situation | Exit code |\n|---|---|---|\n"
+        "| `status` | The gate fails | 1 |\n"
+    )
     monkeypatch.setattr(checker, "run_case", lambda runs, case: (1, 1))
 
     problems = checker.check(doc)
 
-    assert "'The gate fails': the table says 0, GitLab exits 1, the action 1" in problems
+    assert "'The gate fails': mode is `status`, expected `exit_code`" in problems

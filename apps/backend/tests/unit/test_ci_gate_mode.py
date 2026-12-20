@@ -428,6 +428,19 @@ def test_action_commit_sha_input_wins(tmp_path: Path, portal: Portal) -> None:
     assert portal.bodies("verdict")[0]["commit_sha"] == chosen
 
 
+def test_action_container_scan_is_not_pinned(tmp_path: Path, portal: Portal) -> None:
+    run, _ = run_action(
+        tmp_path,
+        portal,
+        inputs={**ACTION_STATUS, "scan-kind": "container", "image-ref": "ghcr.io/acme/a:1"},
+    )
+
+    assert run.code == 0, run.stdout + run.stderr
+    assert "commit_sha" not in portal.bodies("trigger")[0]
+    assert "scan_id" not in portal.bodies("verdict")[0]
+    assert portal.bodies("verdict")[0]["commit_sha"] == PR_HEAD_SHA
+
+
 def test_action_pin_commit_in_exit_code_mode(tmp_path: Path, portal: Portal) -> None:
     run, ran = run_action(tmp_path, portal, inputs={"pin-commit": "true"})
 
@@ -623,6 +636,9 @@ def test_a_portal_answer_cannot_add_outputs_or_dotenv_lines(tmp_path: Path, port
     assert found["TRUSTEDOSS_GATE"] == ""
     assert gitlab.files["trustedoss.env"].count("TRUSTEDOSS_VERDICT_POSTED") == 1
     assert action_outputs(action)["status-posted"] == "false"
+    # A reason is a code word; anything else in it is dropped before it is shown.
+    assert "(reason: no_connectionstatus_postedtrue)" in gitlab.stdout
+    assert "(reason: no_connectionstatus_postedtrue)" in action.stdout
     raw = read_outputs(
         next(p for p in (tmp_path / "a" / "outputs").iterdir() if "status_posted" in p.read_text())
     )

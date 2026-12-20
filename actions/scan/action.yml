@@ -851,10 +851,6 @@ runs:
           pass|fail) ;;
           *) overall="" ;;
         esac
-        case "${state}" in
-          success|failure|error|pending) ;;
-          *) state="" ;;
-        esac
         {
           echo "gate=${overall}"
           echo "commit_status=${state}"

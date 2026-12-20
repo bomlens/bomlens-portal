@@ -502,10 +502,6 @@
           pass | fail) ;;
           *) overall="" ;;
         esac
-        case "$state" in
-          success | failure | error | pending) ;;
-          *) state="" ;;
-        esac
         TRUSTEDOSS_VERDICT_POSTED="$posted"
         TRUSTEDOSS_VERDICT_REASON="$reason"
         TRUSTEDOSS_VERDICT_STATE="$state"
