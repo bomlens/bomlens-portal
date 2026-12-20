@@ -238,3 +238,44 @@ in earlier releases.
 <!-- docs-uat: id=gate-checks-404-first kind=api auth=admin url=/v1/projects/00000000-0000-0000-0000-000000000000/gate-result?commit_sha=zz&scan_id=00000000-0000-0000-0000-000000000000 expect=status:404 tier=nightly -->
 - A project that does not exist answers 404 before the malformed commit and
   the pinned scan are looked at.
+
+## Observation counts {#observation-counts}
+
+Before you switch a gate to `block`, you can read how many commits it would
+have stopped while it only observed or warned. The **Policies** screen shows the
+30-day count beside the enforcement of each gate that does not block, and the
+same numbers come from the API:
+
+```
+GET /v1/gate-verdicts/observation-counts?days=30&group_id={group_id}
+```
+
+The endpoint exists only while `GATE_CHECKS_ENABLED` is on. With the setting
+off it answers 404 like a path that does not exist, and the OpenAPI document
+leaves it out. It reads stored commit verdicts and evaluates nothing again, so
+every count is zero until verdicts are stored.
+
+| Parameter | Meaning |
+|---|---|
+| `days` | Window in days, 1 to 90. Default 30. |
+| `group_id` | Only the projects this group's policy reaches: the group's own and, unless `GROUP_CASCADE_ENABLED=false`, those of its subgroups. A group you cannot read answers 404. |
+| `organization_id` | Only the projects of this organization. |
+
+`totals` lists all six gates. `groups` breaks the same numbers down by the
+group each project is in now, and leaves out groups with nothing observed. You
+see only projects you can read; a key scoped to one project sees that project.
+
+| Field | Meaning |
+|---|---|
+| `observed_commits` | Commits whose latest verdict ran the gate in `observe` or `warn`. |
+| `would_block_commits` | Of those, the commits whose gate verdict was `fail`, so `block` would have stopped them. `pending` is not counted. |
+| `observed_projects`, `would_block_projects` | The projects those commits belong to. |
+
+A commit counts once, by its newest verdict. Verdicts of a gate that already
+blocks, and archived projects, are not counted. The counts follow the policy's
+mode. A gate whose commit status stays at `observe` whatever its policy says
+(`commit_status_observe_reason`, see [Response](#response)) is counted the same
+way, although switching it to `block` does not change the commit status.
+
+<!-- docs-uat: id=gate-observation-auth kind=manual tier=manual -->
+- With the setting on, a request without a token answers 401.

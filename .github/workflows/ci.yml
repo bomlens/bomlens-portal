@@ -1731,6 +1731,8 @@ jobs:
       # policy_changes.spec.ts drives a loosening through two administrators.
       CHECK_POLICIES_WRITE_ENABLED: "true"
       CHANGE_REQUESTS_ENABLED: "true"
+      # The same spec reads the observation counts beside an observing gate.
+      GATE_CHECKS_ENABLED: "true"
     steps:
       - uses: actions/checkout@v4
 

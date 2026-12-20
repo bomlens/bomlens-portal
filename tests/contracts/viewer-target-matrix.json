@@ -273,6 +273,10 @@
     ],
     [
       "GET",
+      "/v1/gate-verdicts/observation-counts"
+    ],
+    [
+      "GET",
       "/v1/check-policies/groups/{group_id}"
     ],
     [
