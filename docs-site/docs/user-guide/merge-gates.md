@@ -89,7 +89,9 @@ when something it rests on changes (an exception approved, revoked or expired, a
 policy change, a decision on a finding, a new vulnerability found by rematching)
 and posts again only if the result differs. This takes about a minute after the
 change, or a few minutes where the change sends no signal; see
-[Re-evaluation](../reference/gate-verdicts-api.md#reevaluation).
+[Re-evaluation](../reference/gate-verdicts-api.md#reevaluation). With pending
+statuses on, a commit that runs again in a newer GitLab pipeline gets its
+verdict posted on that pipeline too.
 
 The findings links filter the project's **current** findings, so their count can
 differ from the count stored with the verdict.

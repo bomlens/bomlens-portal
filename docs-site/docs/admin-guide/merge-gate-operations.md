@@ -49,7 +49,11 @@ post them. Then:
 - Use an account for the connection that no person and no CI job uses. The
   forgery check tells your status from others by the account that wrote it.
 - Open each project's **Settings** tab. It says which connection would post
-  statuses, or why none would. It does not contact the host.
+  statuses, or why none would. It does not contact the host. With pending
+  statuses on, it also says when the last pipeline webhook delivery arrived, and
+  the **Pipeline webhooks** panel of the admin health page lists the projects
+  whose deliveries stopped
+  ([details](./commit-status-guard.md#webhook-disabled)).
 
 The environment tokens `GITHUB_TOKEN` and `GITLAB_TOKEN` keep posting merge
 request comments but never commit statuses.
@@ -68,8 +72,10 @@ exact name is in the verdict response (`status_name`) and on the commit.
 3. Turn on **Require status checks to pass** and add
    `bomlens-portal/<project-slug>`. GitHub offers a name in its search only
    after it was reported in the repository recently.
-4. Where GitHub lets you choose the source of a required check and the portal
-   posts through a GitHub App, choose that app.
+4. When the portal posts through a GitHub App, set the expected source of the
+   required check to that app. Otherwise a check run of the same name, which the
+   portal can report but not replace, meets the requirement
+   ([Limits](./commit-status-guard.md#limits)).
 5. Decide who may bypass the rule. If administrators are allowed to bypass it,
    it does not bind them.
 
@@ -88,7 +94,9 @@ GitLab has no list of required status names. An external status counts as part
 of the pipeline: a `failed` or `pending` status blocks the merge, but a
 pipeline that succeeds **without** our status can be merged. If the job that
 asks for the verdict is removed, only the pending status from step 4 keeps the
-merge blocked.
+merge blocked. GitLab disables a webhook whose deliveries keep failing, and
+from then on no pending status is posted; see
+[When GitLab stops sending](./commit-status-guard.md#webhook-disabled).
 
 ### Without a required status {#without-required}
 
@@ -96,7 +104,8 @@ merge blocked.
 |---|---|
 | No required status check on GitHub | The status shows as failed, and the merge button stays available |
 | GitLab without "Pipelines must succeed" | Same: a failed status does not stop the merge |
-| GitLab without the pending webhook | Removing the verdict job lets a successful pipeline merge |
+| Required check on GitHub with no expected source | A check run named like the status meets it |
+| GitLab without the pending webhook, or with a webhook GitLab disabled | Removing the verdict job lets a successful pipeline merge |
 | Status mode without any of the above | Nothing blocks: the CI job itself exits 0 whatever the verdict |
 
 ## From observe to block {#rollout}
@@ -148,8 +157,8 @@ Try these in order, and stop at the first that works.
    and back on. The portal cannot see this, so record who did it, why and which
    change in your ticket system; the host keeps its own audit log.
 
-Do not post `success` under the gate's name yourself: the forgery check replaces
-it within 5 minutes and alerts the group admins. Turning
+Do not post `success` under the gate's name yourself: with the forgery check on,
+the portal replaces it at its next run and alerts the group admins. Turning
 `GATE_VERDICTS_ENABLED` off is not a bypass either: the last status stays on the
 host and the requirement still applies.
 

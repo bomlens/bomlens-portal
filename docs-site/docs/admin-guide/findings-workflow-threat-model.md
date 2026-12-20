@@ -413,7 +413,7 @@ that the ways around it on the host are known. See
 | Surface | Who can use it | What it can do |
 |---|---|---|
 | `POST /v1/projects/{id}/gate-verdicts` | A `developer` or a project API key | Store a verdict and post a status for any commit of the project, including `failed` |
-| Pipeline and app webhooks | A holder of the project's or app's webhook secret | Post `pending` on a commit of an eligible project |
+| Pipeline and app webhooks | A holder of the project's or app's webhook secret | Post `pending` on a commit of an eligible project, or have its stored verdict posted on a newer GitLab pipeline |
 | Posting account (connection token or GitHub App) | The portal; anyone who obtains the token | Write commit statuses on every repository the token reaches |
 | The status itself | Anyone allowed to write commit statuses on the repository | Post `success` under the gate's name |
 
@@ -428,12 +428,13 @@ fixes where a status goes. Writes are rate limited per key or person and capped
 per project. Text taken from findings is stripped of control characters and CI
 command prefixes before it reaches a comment or a job log.
 
-**Webhooks.** They take no login. GitLab's secret token is compared in constant
-time before the body is read; GitHub's signature is checked before the body is
-parsed; unknown projects get the same `401`. A delivery id is accepted once, an
-event older than 24 hours is ignored, and requests and bodies are limited. A
-webhook can only add a `pending` status, which blocks. It never posts `success`
-and never posts over a stored verdict.
+**Webhooks.** They take no login and are checked before anything is read or
+written; the checks, replay handling and rate limits are described in
+[How the receivers check a delivery](./commit-status-guard.md#webhook-checks).
+A webhook cannot choose a result. It adds `pending`, which blocks, or, when a
+commit with a verdict runs in a newer GitLab pipeline, has that same verdict
+posted there. That verdict may be `success`, so the pipeline id in the hook is
+checked on GitLab first: it must be a pipeline of the project on that commit.
 
 **Posting accounts.** Only a super admin registers a connection or allows an app
 credential to post. Tokens are stored encrypted and never returned. The host's
@@ -444,17 +445,19 @@ the connection an account nobody else uses, with the narrowest access that posts
 
 **Forged statuses.** The portal cannot prevent another actor with write access
 from posting under the gate's name. With
-`COMMIT_STATUS_FORGERY_CHECK_ENABLED`, it notices and posts its own again,
-with an audit entry and a notification to the group admins. Accepted: the forged
-status is visible until the next check (5 minutes or more), a merge in that
-window is possible, on GitHub only the newest 100 statuses of a commit are read,
-and a head verdict older than the recorded posting account is compared by state
-only. Protect who may write statuses on the host, and use merge trains or merge
-queues to narrow the window.
+`COMMIT_STATUS_FORGERY_CHECK_ENABLED` it judges a status by its author, posts
+its own again, records an audit entry and notifies the group admins
+([Forgery alerts](./commit-status-guard.md#forgery)). On GitHub a check run of
+the same name is reported but cannot be replaced; pin the expected source of the
+required check to the portal's app. Accepted: the forged status is visible until
+the next check, a merge in that window is possible, and the other
+[limits](./commit-status-guard.md#limits). Protect who may write statuses on the
+host, and use merge trains or merge queues to narrow the window.
 
 **Ways the gate stays open.** Each of these is a host or CI setting the portal
 cannot enforce: the status is not required on the host; on GitLab the verdict job
-is removed and no pending webhook exists; the job passes by design in commit
+is removed and no pending webhook exists, or GitLab has
+[disabled it](./commit-status-guard.md#webhook-disabled); the job passes by design in commit
 status mode; an administrator bypasses the rule. A policy can also be weakened
 without a second person while `policy_change_approval` is `off`, the default.
 A change to a result that sends no signal is corrected by the safety net later,
