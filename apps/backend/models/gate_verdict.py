@@ -26,7 +26,10 @@ and posts them; unit 4-13 re-evaluates and reposts. Writes go through
 * ``target_state``: what the host is told: ``success``, ``failure``,
   ``pending`` or ``error``. A verdict whose evidence is gone keeps its state
   (closed: it never becomes success).
-* ``delivery_*``: how the status was posted. The connection or credential id
+* ``delivery_*``: how the status was posted. ``delivery_state`` says where
+  the status stands on the host (``none``, ``unknown``, ``posted``,
+  ``failed``); the pipeline id and description are kept so the newest
+  verdict can be posted again unchanged (4-11, 4-13). The connection or credential id
   carries no foreign key, so the verdict keeps naming it after it is removed.
   ``delivery_poster_user_id`` is the host account the status was posted as
   (unit 4-07), which forgery detection (4-14) compares with.
@@ -45,6 +48,7 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -75,6 +79,27 @@ GATE_VERDICT_TARGET_STATES: tuple[str, ...] = ("success", "failure", "pending", 
 #: How the commit was learnt: a scan's ``sha_source``, or ``caller`` when the
 #: CI reported it (an upload gate, D4-1).
 GATE_VERDICT_SHA_SOURCES: tuple[str, ...] = (*SHA_SOURCE_VALUES, "caller")
+#: Where the status stands on the host (migration 0133). ``none``: nothing
+#: was sent; ``unknown``: a request was sent and its outcome is not known (a
+#: timeout, or the process stopped mid-post), or an earlier post of the same
+#: key that is unknown may still land after this one; ``posted``: the host
+#: accepted it and no earlier post can land later; ``failed``: the host
+#: refused it, or it was not sent because of the host.
+GATE_VERDICT_DELIVERY_STATES: tuple[str, ...] = ("none", "unknown", "posted", "failed")
+#: Why a verdict is not ``posted`` (``delivery_reason``, the answer's
+#: ``reason``). Frozen in migration 0133's CHECK.
+GATE_VERDICT_DELIVERY_REASONS: tuple[str, ...] = (
+    "no_connection",
+    "pipeline_id_required",
+    "host_unauthorized",
+    "host_not_found",
+    "host_unavailable",
+    "host_refused",
+    "host_timeout",
+    "earlier_post_unsettled",
+)
+#: Longest stored description (the hosts' limit).
+DELIVERY_DESCRIPTION_MAX_LENGTH = 255
 #: Prefix of every status name (D4-9).
 STATUS_NAME_PREFIX = "bomlens-portal/"
 #: A status name: the prefix and an ASCII slug that starts and ends with a
@@ -143,6 +168,23 @@ class GateVerdict(Base):
             "created_by_user_id IS NULL OR created_by_api_key_id IS NULL",
             name="ck_gate_verdicts_one_creator",
         ),
+        CheckConstraint(
+            f"delivery_state IN {sql_in_list(GATE_VERDICT_DELIVERY_STATES)}",
+            name="ck_gate_verdicts_delivery_state",
+        ),
+        CheckConstraint(
+            "delivery_reason IS NULL OR delivery_reason IN "
+            f"{sql_in_list(GATE_VERDICT_DELIVERY_REASONS)}",
+            name="ck_gate_verdicts_delivery_reason",
+        ),
+        CheckConstraint(
+            "delivery_state <> 'posted' OR (delivery_posted AND delivery_reason IS NULL)",
+            name="ck_gate_verdicts_posted_state",
+        ),
+        CheckConstraint(
+            "delivery_pipeline_id IS NULL OR delivery_pipeline_id > 0",
+            name="ck_gate_verdicts_delivery_pipeline_id",
+        ),
         Index(
             "uq_gate_verdicts_head",
             "project_id",
@@ -195,6 +237,20 @@ class GateVerdict(Base):
         Integer, nullable=False, default=0, server_default=text("0")
     )
     delivery_poster_user_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    delivery_state: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="none", server_default=text("'none'")
+    )
+    delivery_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    #: The host pipeline the status is attached to (GitLab), kept for a repost.
+    delivery_pipeline_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    #: The status text as posted, kept for a repost.
+    delivery_description: Mapped[str | None] = mapped_column(
+        String(DELIVERY_DESCRIPTION_MAX_LENGTH), nullable=True
+    )
+    #: When the last post of this verdict was sent.
+    delivery_attempted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID_PK, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
@@ -262,6 +318,9 @@ class GateVerdictStatusName(Base):
 
 
 __all__ = [
+    "DELIVERY_DESCRIPTION_MAX_LENGTH",
+    "GATE_VERDICT_DELIVERY_REASONS",
+    "GATE_VERDICT_DELIVERY_STATES",
     "GATE_VERDICT_OVERALL_VALUES",
     "GATE_VERDICT_SHA_SOURCES",
     "GATE_VERDICT_TARGET_STATES",

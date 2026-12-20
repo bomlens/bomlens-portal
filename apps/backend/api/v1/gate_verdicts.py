@@ -23,7 +23,10 @@ document.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import math
+import time
 import uuid
 from typing import Any
 
@@ -31,18 +34,19 @@ import structlog
 from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
+from limits import parse as parse_limit
 from pydantic import ValidationError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.routing import Match
 from starlette.types import Receive, Scope, Send
 
 from api.v1.policy_gate import _gate_check
-from core.config import gate_verdicts_enabled
+from core.config import gate_verdict_rate_limit, gate_verdicts_enabled
 from core.db import get_db
 from core.errors import problem_response
+from core.ratelimit import _authenticated_user_key, limiter
 from core.security_check_auth import require_gate_verdict_poster
-from models import Project
 from schemas.gate_verdict import GateVerdictCreate, GateVerdictOut
 from services import gate_verdict_posting as posting
 from services.gate_checks import normalize_commit_sha
@@ -81,6 +85,11 @@ _REFUSALS: dict[type[posting.VerdictRequestError], tuple[int, str, str]] = {
         status.HTTP_409_CONFLICT,
         "Project Archived",
         "The project is archived; restore it to record verdicts.",
+    ),
+    posting.VerdictTooManyWrites: (
+        status.HTTP_429_TOO_MANY_REQUESTS,
+        "Too Many Verdict Writes",
+        "Too many verdicts of this project are being written at once. Try again shortly.",
     ),
     posting.VerdictBusy: (
         status.HTTP_409_CONFLICT,
@@ -143,6 +152,35 @@ def _problem(
     )
 
 
+_RATE_SCOPE = "gate_verdict_write"
+
+
+def _hit_rate_limit(key: str) -> int | None:
+    """None when allowed, else the seconds to wait."""
+    item = parse_limit(gate_verdict_rate_limit())
+    if limiter.limiter.hit(item, _RATE_SCOPE, key):
+        return None
+    reset_at = limiter.limiter.get_window_stats(item, _RATE_SCOPE, key).reset_time
+    return max(1, math.ceil(reset_at - time.time()))
+
+
+async def _rate_limited(request: Request) -> int | None:
+    """``GATE_VERDICT_RATE_LIMIT`` per actor (``_authenticated_user_key``),
+    checked after authorization so its place in the answer order is fixed;
+    fails open when Redis is unreachable, like every limit here."""
+    if not limiter.enabled:
+        return None
+    return await asyncio.to_thread(_hit_rate_limit, _authenticated_user_key(request))
+
+
+def _too_many(request: Request, detail: str, retry_after: int, slug: str) -> JSONResponse:
+    response = _problem(
+        request, status.HTTP_429_TOO_MANY_REQUESTS, "Too Many Requests", detail, slug
+    )
+    response.headers["Retry-After"] = str(retry_after)
+    return response
+
+
 def _not_found(request: Request) -> JSONResponse:
     return _problem(request, status.HTTP_404_NOT_FOUND, "Project Not Found", "Project not found.")
 
@@ -197,6 +235,7 @@ def _answer(submitted: posting.SubmittedVerdict) -> GateVerdictOut:
         evidence_run_ids=list(verdict.evidence_run_ids or []),
         checks=[_gate_check(c) for c in submitted.checks],
         posted=submitted.delivery.posted,
+        delivery_state=submitted.delivery.state,  # type: ignore[arg-type]
         reason=submitted.delivery.reason,  # type: ignore[arg-type]
         created_at=verdict.created_at,
     )
@@ -216,6 +255,7 @@ _REQUEST_BODY: dict[str, Any] = {
     responses={
         404: {"description": "Not found, or GATE_VERDICTS_ENABLED is off."},
         409: {"description": "Archived project, busy commit, or no free status name."},
+        429: {"description": "Over GATE_VERDICT_RATE_LIMIT, or the project's write slots taken."},
     },
     summary="Record the gate verdict for a commit and post it as a commit status",
 )
@@ -243,20 +283,28 @@ async def post_gate_verdict(
     if key_project is not None and key_project != project_id:
         return _not_found(request)
 
+    retry_after = await _rate_limited(request)
+    if retry_after is not None:
+        return _too_many(
+            request, "Too many gate verdict writes; try again later.", retry_after, "rate-limited"
+        )
+
     try:
         body = await _read_body(request)
     except _BodyRefused as exc:
         return _problem(
             request, status.HTTP_422_UNPROCESSABLE_CONTENT, "Invalid Request", exc.detail, exc.slug
         )
-    project = await session.get(Project, project_id)
-    if project is None:  # pragma: no cover - authorize_upload found it
-        return _not_found(request)
+    # The write runs on one connection of its own: end this session's
+    # transaction first, so a request never holds two connections of the pool.
+    engine = session.bind
+    assert isinstance(engine, AsyncEngine)
+    await session.commit()
 
     try:
         submitted = await posting.submit_verdict(
-            session,
-            project=project,
+            engine,
+            project_id=project_id,
             commit_sha=body.commit_sha,
             scan_id=body.scan_id,
             pipeline_id=body.pipeline_id,
@@ -265,9 +313,10 @@ async def post_gate_verdict(
             created_by_api_key_id=poster.key.id if poster.key else None,
         )
     except posting.VerdictRequestError as exc:
-        await session.rollback()
         status_code, title, detail = _REFUSALS[type(exc)]
         log.info("gate_verdict.refused", code=exc.code, status_code=status_code)
+        if status_code == status.HTTP_429_TOO_MANY_REQUESTS:
+            return _too_many(request, detail, 1, exc.code.replace("_", "-"))
         return _problem(request, status_code, title, detail, exc.code.replace("_", "-"))
 
     return JSONResponse(

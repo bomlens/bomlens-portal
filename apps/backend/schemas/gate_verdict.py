@@ -20,7 +20,10 @@ DeliveryReason = Literal[
     "host_not_found",
     "host_unavailable",
     "host_refused",
+    "host_timeout",
+    "earlier_post_unsettled",
 ]
+DeliveryState = Literal["none", "unknown", "posted", "failed"]
 
 
 class GateVerdictCreate(BaseModel):
@@ -96,10 +99,17 @@ class GateVerdictOut(BaseModel):
     evidence_run_ids: list[uuid.UUID]
     checks: list[GateCheck]
     posted: bool = Field(description="Whether the host accepted the commit status.")
+    delivery_state: DeliveryState = Field(
+        description=(
+            "Where the status stands on the host: none (nothing sent), unknown (sent "
+            "without a known outcome, or an earlier post of the commit may still land "
+            "after it; the portal posts the newest verdict again), posted, or failed."
+        )
+    )
     reason: DeliveryReason | None = Field(
-        default=None, description="Why the status was not posted; null when it was."
+        default=None, description="Why the status is not posted; null when it is."
     )
     created_at: datetime
 
 
-__all__ = ["DeliveryReason", "GateVerdictCreate", "GateVerdictOut"]
+__all__ = ["DeliveryReason", "DeliveryState", "GateVerdictCreate", "GateVerdictOut"]

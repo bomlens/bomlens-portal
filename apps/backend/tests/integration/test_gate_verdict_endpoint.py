@@ -38,7 +38,7 @@ import pytest
 import sqlalchemy as sa
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select, text
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Session
 
 from api.v1.gate_verdicts import router as verdict_router
@@ -162,6 +162,12 @@ def resolver_for(host_kind: str = "gitlab", repo: str = REPO) -> Any:
         )
 
     return resolve
+
+
+def engine_of(factory: async_sessionmaker[Any]) -> AsyncEngine:
+    bind = factory.kw["bind"]
+    assert isinstance(bind, AsyncEngine)
+    return bind
 
 
 async def no_publisher(*_: Any, **__: Any) -> None:
@@ -334,6 +340,12 @@ async def test_a_blocking_sca_violation_posts_failed_and_records_the_delivery(
     assert row.delivery_poster_user_id == "42"
     assert row.delivery_connection_id == CONNECTION_ID
     assert row.created_by_user_id == world.member.id
+    # What a repost needs is kept on the row.
+    assert (row.delivery_state, row.delivery_reason) == ("posted", None)
+    assert body["delivery_state"] == "posted"
+    assert row.delivery_pipeline_id == 7
+    assert row.delivery_description == body["description"]
+    assert row.delivery_attempted_at is not None
 
 
 async def test_a_missing_scan_fails_where_the_legacy_gate_passes(
@@ -393,7 +405,8 @@ async def test_a_blocking_upload_gate_is_capped_at_observe_for_the_status(
     world: World, client: AsyncClient, host: Host
 ) -> None:
     """Stage 3 plan revision 1, D4-1: no protected verdict key yet, so a
-    failing upload gate set to block fails ``overall`` but not the status."""
+    failing upload gate set to block fails neither the status nor the stored
+    overall (which uses the same cap)."""
     scan_of(world, SHA)
     policy(world, "sast", enforcement_mode="block", block_severity="low")
     upload(world, SEMGREP, received_at=datetime.now(tz=UTC) - timedelta(minutes=5))
@@ -401,7 +414,7 @@ async def test_a_blocking_upload_gate_is_capped_at_observe_for_the_status(
     sast = next(c for c in body["checks"] if c["check_type"] == "sast")
     assert sast["state"] == "violation"
     assert sast["policy"]["commit_status_enforcement_mode"] == "observe"
-    assert (body["overall"], body["target_state"]) == ("fail", "success")
+    assert (body["overall"], body["target_state"]) == ("pass", "success")
     assert "sast " in body["description"] and "Observed" in body["description"]
     assert body["sha_source"] == "caller"
 
@@ -424,6 +437,33 @@ async def test_a_newer_upload_replaces_the_older_in_the_next_verdict(
     old, new = await heads(db_factory, world.project.id)
     assert (old.is_head, new.is_head) == (False, True)
     assert first in old.evidence_run_ids
+
+
+@pytest.mark.parametrize("direction", ["fail_to_pass", "pass_to_fail"])
+async def test_a_replacing_upload_moves_neither_status_nor_stored_overall_under_block(
+    world: World, client: AsyncClient, host: Host, direction: str
+) -> None:
+    """Review item 6. Under a block policy an empty upload replaces a run
+    with findings (and the other way round), which flips the gate's own
+    verdict; the status and the stored overall stay where they were, since
+    the upload gate is capped at observe for both."""
+    scan_of(world, SHA)
+    policy(world, "sast", enforcement_mode="block", block_severity="low")
+    now = datetime.now(tz=UTC)
+    older, newer = (SEMGREP, EMPTY_SARIF) if direction == "fail_to_pass" else (EMPTY_SARIF, SEMGREP)
+    upload(world, older, received_at=now - timedelta(minutes=10))
+    one = (await post(client, world)).json()
+    upload(world, newer, received_at=now - timedelta(minutes=1))
+    two = (await post(client, world)).json()
+
+    def sast(body: dict[str, Any]) -> str:
+        return str(next(c["verdict"] for c in body["checks"] if c["check_type"] == "sast"))
+
+    flipped = ("fail", "pass") if direction == "fail_to_pass" else ("pass", "fail")
+    assert (sast(one), sast(two)) == flipped
+    assert (one["overall"], two["overall"]) == ("pass", "pass")
+    assert (one["target_state"], two["target_state"]) == ("success", "success")
+    assert [p["state"] for p in host.posts] == ["success", "success"]
 
 
 # ---------------------------------------------------------------------------
@@ -465,6 +505,8 @@ async def test_a_failed_post_keeps_the_verdict_and_hides_the_host(
     assert not row.delivery_posted and row.delivery_posted_at is None
     assert (row.delivery_response_code, row.delivery_attempts) == (code, 1)
     assert row.delivery_poster_user_id is None
+    assert (row.delivery_state, row.delivery_reason) == ("failed", reason)
+    assert body["delivery_state"] == "failed"
 
 
 async def test_without_a_connection_the_verdict_is_stored_unposted(
@@ -476,9 +518,18 @@ async def test_without_a_connection_the_verdict_is_stored_unposted(
 ) -> None:
     monkeypatch.setattr(vcs_connection_service, "resolve_status_publisher", no_publisher)
     body = (await post(client, world)).json()
-    assert (body["posted"], body["reason"]) == (False, "no_connection")
+    assert (body["posted"], body["reason"], body["delivery_state"]) == (
+        False,
+        "no_connection",
+        "none",
+    )
     [row] = await heads(db_factory, world.project.id)
     assert (row.delivery_attempts, row.delivery_connection_id) == (0, None)
+    assert (row.delivery_state, row.delivery_reason, row.delivery_attempted_at) == (
+        "none",
+        "no_connection",
+        None,
+    )
 
 
 async def test_the_real_resolver_with_connections_off_posts_nothing(
@@ -530,18 +581,15 @@ async def test_the_real_gitlab_adapter_sends_the_status(
         return httpx.Response(201, json={"id": 1, "name": "x", "status": "failed"})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as http:
-        async with db_factory() as session:
-            project = await session.get(Project, world.project.id)
-            assert project is not None
-            submitted = await submit_verdict(
-                session,
-                project=project,
-                commit_sha=SHA,
-                pipeline_id=99,
-                resolver=resolver_for(),
-                adapter_factory=lambda credential, **kw: GitLabAdapter(credential, **kw),
-                http_client=http,
-            )
+        submitted = await submit_verdict(
+            engine_of(db_factory),
+            project_id=world.project.id,
+            commit_sha=SHA,
+            pipeline_id=99,
+            resolver=resolver_for(),
+            adapter_factory=lambda credential, **kw: GitLabAdapter(credential, **kw),
+            http_client=http,
+        )
     assert submitted.delivery.posted
     [request] = seen
     assert request.url.raw_path.decode() == f"/api/v4/projects/acme%2Fapp/statuses/{SHA}"
@@ -768,17 +816,14 @@ async def test_two_writes_post_in_verdict_order(
     host = Host(hold=asyncio.Event())
 
     async def write() -> posting.SubmittedVerdict:
-        async with db_factory() as session:
-            project = await session.get(Project, world.project.id)
-            assert project is not None
-            return await submit_verdict(
-                session,
-                project=project,
-                commit_sha=SHA,
-                pipeline_id=1,
-                resolver=resolver_for(),
-                adapter_factory=host.factory,
-            )
+        return await submit_verdict(
+            engine_of(db_factory),
+            project_id=world.project.id,
+            commit_sha=SHA,
+            pipeline_id=1,
+            resolver=resolver_for(),
+            adapter_factory=host.factory,
+        )
 
     # The status name is reserved beforehand, so the second writer meets the
     # head lock itself rather than the repository's name lock.
@@ -839,17 +884,14 @@ async def test_a_writer_that_read_first_cannot_post_last(
     monkeypatch.setattr(posting, "recent_rejection_codes", held_on_first_read)
 
     async def write() -> posting.SubmittedVerdict:
-        async with db_factory() as session:
-            project = await session.get(Project, world.project.id)
-            assert project is not None
-            return await submit_verdict(
-                session,
-                project=project,
-                commit_sha=SHA,
-                pipeline_id=1,
-                resolver=resolver_for(),
-                adapter_factory=host.factory,
-            )
+        return await submit_verdict(
+            engine_of(db_factory),
+            project_id=world.project.id,
+            commit_sha=SHA,
+            pipeline_id=1,
+            resolver=resolver_for(),
+            adapter_factory=host.factory,
+        )
 
     async with db_factory() as session:
         project = await session.get(Project, world.project.id)
@@ -878,28 +920,468 @@ async def test_a_failed_first_post_does_not_block_the_second(
     world: World, db_factory: async_sessionmaker[Any]
 ) -> None:
     host = Host(error=VcsBadGateway("timeout"))
-    async with db_factory() as session:
-        project = await session.get(Project, world.project.id)
-        assert project is not None
-        one = await submit_verdict(
-            session,
-            project=project,
-            commit_sha=SHA,
-            pipeline_id=1,
-            resolver=resolver_for(),
-            adapter_factory=host.factory,
-        )
+    one = await submit_verdict(
+        engine_of(db_factory),
+        project_id=world.project.id,
+        commit_sha=SHA,
+        pipeline_id=1,
+        resolver=resolver_for(),
+        adapter_factory=host.factory,
+    )
     host.error = None
-    async with db_factory() as session:
-        project = await session.get(Project, world.project.id)
-        assert project is not None
-        two = await submit_verdict(
-            session,
-            project=project,
-            commit_sha=SHA,
-            pipeline_id=1,
-            resolver=resolver_for(),
-            adapter_factory=host.factory,
-        )
+    two = await submit_verdict(
+        engine_of(db_factory),
+        project_id=world.project.id,
+        commit_sha=SHA,
+        pipeline_id=1,
+        resolver=resolver_for(),
+        adapter_factory=host.factory,
+    )
     assert (one.delivery.posted, two.delivery.posted) == (False, True)
     assert len(host.posts) == 1
+
+
+# ---------------------------------------------------------------------------
+# Unknown posts and the repost (review item 1)
+# ---------------------------------------------------------------------------
+
+
+def _timed_out() -> VcsBadGateway:
+    try:
+        raise VcsBadGateway("gitlab post-status failed: ReadTimeout") from httpx.ReadTimeout("t")
+    except VcsBadGateway as exc:
+        return exc
+
+
+@dataclass
+class LateHost:
+    """A host that keeps the status per name, and can apply a post later
+    than the portal gave up on it (the request timed out for the portal)."""
+
+    state: dict[str, str] = field(default_factory=dict)
+    posts: list[dict[str, Any]] = field(default_factory=list)
+    late: list[dict[str, Any]] = field(default_factory=list)
+    time_out_next: bool = False
+    fail_next: bool = False
+
+    def factory(self, credential: VcsCredential, **_: Any) -> Any:
+        host = self
+
+        class _Adapter:
+            async def __aenter__(self) -> Any:
+                return self
+
+            async def __aexit__(self, *_: object) -> None:
+                return None
+
+            async def post_commit_status(self, **values: Any) -> PostedStatus:
+                host.posts.append(values)
+                if host.time_out_next:
+                    host.time_out_next = False
+                    host.late.append(values)
+                    raise _timed_out()
+                if host.fail_next:
+                    host.fail_next = False
+                    raise VcsBadGateway("503", response_code=503)
+                host.state[values["name"]] = values["state"]
+                return PostedStatus(status=None)
+
+        return _Adapter()
+
+    def land_late(self) -> None:
+        for values in self.late:
+            self.state[values["name"]] = values["state"]
+        self.late.clear()
+
+
+async def _write(db_factory: async_sessionmaker[Any], world: World, host: Any) -> Any:
+    return await submit_verdict(
+        engine_of(db_factory),
+        project_id=world.project.id,
+        commit_sha=SHA,
+        pipeline_id=7,
+        resolver=resolver_for(),
+        adapter_factory=host.factory,
+    )
+
+
+async def test_an_older_post_that_lands_late_is_corrected_by_the_repost(
+    world: World, db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The interleaving the lock cannot order: writer A posts success and
+    times out for the portal, writer B posts failure, then A's request lands
+    on the host. A is ``unknown`` (host_timeout), B is accepted but stays
+    ``unknown`` (earlier_post_unsettled) while A may still land; once A has
+    settled, ``repost_head`` posts B again with the pipeline id and text it
+    kept, and the host ends on the newest verdict."""
+    host = LateHost()
+    scan_of(world, SHA, created_at=datetime.now(tz=UTC) - timedelta(days=1))
+    host.time_out_next = True
+    a = await _write(db_factory, world, host)
+    critical_scan(world)
+    b = await _write(db_factory, world, host)
+    host.land_late()
+    name = b.verdict.status_name
+    assert host.state[name] == "success"  # the stale status the lock could not stop
+
+    assert (a.delivery.state, a.delivery.reason, a.delivery.posted) == (
+        "unknown",
+        "host_timeout",
+        False,
+    )
+    assert (b.delivery.state, b.delivery.reason, b.delivery.posted) == (
+        "unknown",
+        "earlier_post_unsettled",
+        True,
+    )
+    # While A may still land, a repost would settle nothing.
+    assert (
+        await posting.repost_head(
+            engine_of(db_factory),
+            project_id=world.project.id,
+            commit_sha=SHA,
+            status_name=name,
+            resolver=resolver_for(),
+            adapter_factory=host.factory,
+        )
+        is None
+    )
+    monkeypatch.setattr(posting, "SETTLE_SECONDS", 0)
+    delivery = await posting.repost_head(
+        engine_of(db_factory),
+        project_id=world.project.id,
+        commit_sha=SHA,
+        status_name=name,
+        resolver=resolver_for(),
+        adapter_factory=host.factory,
+    )
+    assert delivery is not None and delivery.state == "posted"
+    assert host.state[name] == "failed"
+    assert host.posts[-1] == {**host.posts[1], "pipeline_id": 7}
+    old, new = await heads(db_factory, world.project.id)
+    assert (old.delivery_state, old.delivery_reason) == ("unknown", "host_timeout")
+    assert (new.delivery_state, new.delivery_reason, new.delivery_attempts) == ("posted", None, 2)
+
+
+async def test_a_failed_post_of_the_newest_verdict_is_posted_again(
+    world: World, db_factory: async_sessionmaker[Any]
+) -> None:
+    """The older success stays on the host when the newer failure's post
+    fails; the newest verdict is ``failed`` and the repost replaces it."""
+    host = LateHost()
+    scan_of(world, SHA, created_at=datetime.now(tz=UTC) - timedelta(days=1))
+    a = await _write(db_factory, world, host)
+    critical_scan(world)
+    host.fail_next = True
+    b = await _write(db_factory, world, host)
+    name = b.verdict.status_name
+    assert (a.delivery.state, b.delivery.state, host.state[name]) == ("posted", "failed", "success")
+
+    delivery = await posting.repost_head(
+        engine_of(db_factory),
+        project_id=world.project.id,
+        commit_sha=SHA,
+        status_name=name,
+        resolver=resolver_for(),
+        adapter_factory=host.factory,
+    )
+    assert delivery is not None and delivery.state == "posted"
+    assert host.state[name] == "failed"
+    assert host.posts[-1]["description"] == b.plan.description
+    # A posted head is left alone.
+    assert (
+        await posting.repost_head(
+            engine_of(db_factory),
+            project_id=world.project.id,
+            commit_sha=SHA,
+            status_name=name,
+            resolver=resolver_for(),
+            adapter_factory=host.factory,
+        )
+        is None
+    )
+
+
+async def test_the_row_says_unknown_while_its_post_is_in_flight(
+    world: World, db_factory: async_sessionmaker[Any]
+) -> None:
+    """The verdict is committed as ``unknown`` before the request goes out,
+    so a process that stops mid-post leaves a row a repost picks up."""
+    release = asyncio.Event()
+    host = Host(hold=release)
+    task = asyncio.create_task(_write(db_factory, world, host))
+    await asyncio.wait_for(host.entered.wait(), 30)
+    [row] = await heads(db_factory, world.project.id)
+    assert (row.delivery_state, row.delivery_posted) == ("unknown", False)
+    assert row.delivery_attempted_at is not None and row.delivery_pipeline_id == 7
+    release.set()
+    done = await asyncio.wait_for(task, 30)
+    assert done.delivery.state == "posted"
+
+
+# ---------------------------------------------------------------------------
+# One connection per write, and a deadline on the host (review items 2, 8)
+# ---------------------------------------------------------------------------
+
+
+class _SlowHost:
+    """A host that never answers in time."""
+
+    def factory(self, credential: VcsCredential, **_: Any) -> Any:
+        class _Adapter:
+            async def __aenter__(self) -> Any:
+                return self
+
+            async def __aexit__(self, *_: object) -> None:
+                return None
+
+            async def post_commit_status(self, **values: Any) -> PostedStatus:
+                await asyncio.sleep(60)
+                raise AssertionError("unreachable")
+
+        return _Adapter()
+
+
+async def test_writes_of_several_commits_share_a_pool_of_two_with_a_slow_host(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Four writes of four commits on a pool of two connections, against a
+    host that never answers: each write holds one connection at a time and
+    gives up on the host at the deadline, so all four finish (``unknown``)
+    instead of waiting on each other for a second connection until the pool
+    times out."""
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from core.config import database_url
+
+    monkeypatch.setattr(posting, "POST_DEADLINE_SECONDS", 0.5)
+    engine = create_async_engine(database_url(), pool_size=2, max_overflow=0, pool_timeout=5)
+    shas = [hashlib.sha1(f"pool {i}".encode()).hexdigest() for i in range(4)]
+    started = asyncio.get_running_loop().time()
+    try:
+        results = await asyncio.wait_for(
+            asyncio.gather(
+                *(
+                    submit_verdict(
+                        engine,
+                        project_id=world.project.id,
+                        commit_sha=sha,
+                        pipeline_id=7,
+                        resolver=resolver_for(),
+                        adapter_factory=_SlowHost().factory,
+                    )
+                    for sha in shas
+                )
+            ),
+            60,
+        )
+    finally:
+        await engine.dispose()
+    assert [r.delivery.state for r in results] == ["unknown"] * 4
+    assert {r.delivery.reason for r in results} == {"host_timeout"}
+    assert asyncio.get_running_loop().time() - started < 15
+
+
+async def test_evidence_held_by_a_retention_sweep_is_409_busy(
+    world: World,
+    client: AsyncClient,
+    host: Host,
+    db_factory: async_sessionmaker[Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review item 3. A success verdict locks its scan ``FOR KEY SHARE``; a
+    sweep holding the row ``FOR UPDATE`` past the wait limit is 409 busy,
+    not a 500, and nothing is written or posted."""
+    monkeypatch.setattr(gate_verdict_service, "HEAD_LOCK_TIMEOUT_SECONDS", 1)
+    scan_id = scan_of(world, SHA)
+    async with db_factory() as sweep:
+        await sweep.execute(text("SELECT id FROM scans WHERE id = :id FOR UPDATE"), {"id": scan_id})
+        response = await post(client, world)
+        await sweep.rollback()
+    assert (response.status_code, response.json()["type"]) == (409, PROBLEM + "verdict-busy")
+    assert host.posts == [] and await heads(db_factory, world.project.id) == []
+
+
+# ---------------------------------------------------------------------------
+# GitLab's refused transition (review item 4)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("current", "posted", "reason", "state"),
+    [
+        ("failed", True, None, "posted"),
+        ("success", False, "host_refused", "failed"),
+        (None, False, "host_refused", "failed"),
+    ],
+)
+async def test_a_refused_gitlab_transition_is_same_state_only_when_read_back(
+    world: World,
+    db_factory: async_sessionmaker[Any],
+    current: str | None,
+    posted: bool,
+    reason: str | None,
+    state: str,
+) -> None:
+    """GitLab answers 400 "Cannot transition status" for any refused
+    transition. Only a status that already has the asked-for state counts
+    as posted; one in another state (or none) is refused."""
+    name = f"bomlens-portal/p-{world.suffix.lower()}"
+    reads: list[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            return httpx.Response(
+                400, json={"message": "Cannot transition status via :drop from :success"}
+            )
+        reads.append(request)
+        listed = (
+            []
+            if current is None
+            else [{"id": 3, "name": name, "status": current, "pipeline_id": 99}]
+        )
+        return httpx.Response(200, json=listed)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as http:
+        submitted = await submit_verdict(
+            engine_of(db_factory),
+            project_id=world.project.id,
+            commit_sha=SHA,
+            pipeline_id=99,
+            resolver=resolver_for(),
+            adapter_factory=lambda credential, **kw: GitLabAdapter(credential, **kw),
+            http_client=http,
+        )
+    assert submitted.plan.target_state == "failure"
+    assert (submitted.delivery.posted, submitted.delivery.reason, submitted.delivery.state) == (
+        posted,
+        reason,
+        state,
+    )
+    assert submitted.delivery.response_code == 400
+    [read] = reads
+    assert read.url.params["pipeline_id"] == "99"
+
+
+# ---------------------------------------------------------------------------
+# The log (review item 5)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "named",
+    [
+        "https://ci:SECRET-userinfo@gitlab.example/other/app?private_token=SECRET-query",
+        "other/app?access_token=SECRET-query",
+    ],
+)
+async def test_a_refused_repository_is_logged_without_userinfo_or_query(
+    world: World,
+    client: AsyncClient,
+    host: Host,
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+    named: str,
+) -> None:
+    with caplog.at_level(logging.DEBUG):
+        response = await post(client, world, repository=named)
+    assert response.status_code == 422
+    captured = capsys.readouterr()
+    logged = caplog.text + captured.out + captured.err
+    assert "repository_mismatch" in logged
+    assert "SECRET" not in logged and "SECRET" not in response.text
+
+
+# ---------------------------------------------------------------------------
+# Limits (review item 7)
+# ---------------------------------------------------------------------------
+
+
+async def test_a_caller_over_the_rate_limit_gets_429_after_access(
+    world: World, client: AsyncClient, host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GATE_VERDICT_RATE_LIMIT", "1/minute")
+    first = await post(client, world)
+    second = await post(client, world)
+    assert first.status_code == 201
+    assert (second.status_code, second.json()["type"]) == (429, PROBLEM + "rate-limited")
+    assert int(second.headers["retry-after"]) >= 1
+    # The limit is checked after access: a stranger still learns nothing.
+    for _ in range(2):
+        hidden = await post(client, world, headers=bearer(jwt_for(world.stranger)))
+        assert hidden.status_code == 404
+
+
+async def test_a_project_with_its_write_slots_taken_gets_429(
+    world: World,
+    client: AsyncClient,
+    host: Host,
+    db_factory: async_sessionmaker[Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from services.gate_verdict_service import SLOT_LOCK_CLASS
+
+    monkeypatch.setenv("GATE_VERDICT_MAX_CONCURRENT_PER_PROJECT", "2")
+    async with db_factory() as holder:
+        for slot in range(2):
+            await holder.execute(
+                text("SELECT pg_advisory_lock(:c, hashtext(:k))"),
+                {"c": SLOT_LOCK_CLASS, "k": f"{world.project.id}:{slot}"},
+            )
+        refused = await post(client, world)
+        await holder.execute(text("SELECT pg_advisory_unlock_all()"))
+        await holder.commit()
+    assert (refused.status_code, refused.json()["type"]) == (429, PROBLEM + "too-many-writes")
+    assert refused.headers["retry-after"] == "1"
+    assert host.posts == [] and await heads(db_factory, world.project.id) == []
+    assert (await post(client, world)).status_code == 201
+
+
+async def _session_locks(factory: async_sessionmaker[Any]) -> int:
+    from services.gate_verdict_service import SLOT_LOCK_CLASS
+
+    async with factory() as session:
+        return int(
+            await session.scalar(
+                text(
+                    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' "
+                    "AND classid IN (:head, :slot) AND granted"
+                ),
+                {"head": HEAD_LOCK_CLASS, "slot": SLOT_LOCK_CLASS},
+            )
+            or 0
+        )
+
+
+async def test_no_session_lock_outlives_a_write_or_a_refusal(
+    world: World,
+    client: AsyncClient,
+    host: Host,
+    db_factory: async_sessionmaker[Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The head lock and the write slot are held at session level on a
+    pooled connection; they are given back after a write, a refusal after
+    they were taken (busy), and an unexpected error."""
+    critical_scan(world)
+    assert (await post(client, world)).status_code == 201
+    assert await _session_locks(db_factory) == 0
+
+    monkeypatch.setattr(gate_verdict_service, "HEAD_LOCK_TIMEOUT_SECONDS", 1)
+    name = f"bomlens-portal/p-{world.suffix.lower()}"
+    async with db_factory() as holder:
+        await holder.execute(
+            text("SELECT pg_advisory_xact_lock(:c, hashtext(:k))"),
+            {"c": HEAD_LOCK_CLASS, "k": f"{world.project.id}:{SHA}:{name}"},
+        )
+        busy = await post(client, world)
+        await holder.rollback()
+    assert busy.status_code == 409
+    assert await _session_locks(db_factory) == 0
+
+    async def boom(*_: Any, **__: Any) -> Any:
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(posting, "evaluate_checks_in_snapshot", boom)
+    assert (await post(client, world)).status_code == 500
+    assert await _session_locks(db_factory) == 0

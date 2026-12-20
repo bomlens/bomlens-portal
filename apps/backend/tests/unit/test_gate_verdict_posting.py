@@ -6,29 +6,42 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
+import time
 import uuid
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
-from core.config import gate_verdicts_enabled
+from core.config import (
+    gate_verdict_max_concurrent_per_project,
+    gate_verdict_rate_limit,
+    gate_verdicts_enabled,
+)
 from integrations.vcs import (
+    GitHubAdapter,
     PostedStatus,
     VcsBadGateway,
     VcsCredential,
     VcsInputError,
     VcsNotFound,
+    VcsRefused,
     VcsUnauthorized,
 )
+from services import gate_verdict_posting as posting
 from services.gate_checks import CheckResult, SeverityCounts, verdict_of
 from services.gate_verdict_posting import (
     DELIVERY_REASONS,
     HOST_STATES,
+    POST_DEADLINE_SECONDS,
     POST_TIMEOUT_SECONDS,
     StatusPlan,
     deliver,
+    enforced_overall,
+    loggable_repository,
     plan_status,
     verdict_sha_source,
 )
@@ -233,7 +246,8 @@ async def _deliver(outcome: Any, *, pipeline_id: int | None = 5, host_kind: str 
         publisher(host_kind),
         commit_sha=SHA,
         status_name="bomlens-portal/app",
-        plan=StatusPlan("failure", "Blocked"),
+        host_state="failed",
+        description="Blocked",
         pipeline_id=pipeline_id,
         adapter_factory=factory,
     )
@@ -264,6 +278,7 @@ async def test_a_post_sends_the_plan_with_a_short_timeout() -> None:
         (VcsBadGateway("x", response_code=502), "host_unavailable", True),
         (VcsBadGateway("ConnectError"), "host_unavailable", True),
         (VcsInputError("bad name"), "host_refused", False),
+        (VcsRefused("x", response_code=400), "host_refused", True),
     ],
 )
 async def test_a_host_error_is_a_reason_code(
@@ -271,6 +286,7 @@ async def test_a_host_error_is_a_reason_code(
 ) -> None:
     result, _, _ = await _deliver(error)
     assert (result.posted, result.reason, result.attempted) == (False, reason, attempted)
+    assert result.state == "failed"
     assert result.response_code == getattr(error, "response_code", None)
     assert reason in DELIVERY_REASONS
 
@@ -280,12 +296,14 @@ async def test_no_publisher_and_a_gitlab_post_without_pipeline_send_nothing() ->
         None,
         commit_sha=SHA,
         status_name="bomlens-portal/app",
-        plan=StatusPlan("success", "Passed"),
+        host_state="success",
+        description="Passed",
         pipeline_id=None,
     )
     assert (result.posted, result.reason, result.attempted) == (False, "no_connection", False)
+    assert result.state == "none"
     result, calls, _ = await _deliver(PostedStatus(status=None), pipeline_id=None)
-    assert (result.reason, calls) == ("pipeline_id_required", [])
+    assert (result.reason, result.state, calls) == ("pipeline_id_required", "none", [])
     result, calls, _ = await _deliver(
         PostedStatus(status=None), pipeline_id=None, host_kind="github"
     )
@@ -297,12 +315,233 @@ async def test_the_same_state_answer_is_posted() -> None:
     assert (result.posted, result.unchanged, result.response_code) == (True, True, 400)
 
 
+def _caused(cause: Exception) -> VcsBadGateway:
+    try:
+        raise VcsBadGateway(f"gitlab post-status failed: {type(cause).__name__}") from cause
+    except VcsBadGateway as exc:
+        return exc
+
+
+@pytest.mark.parametrize(
+    ("cause", "state", "reason"),
+    [
+        # Sent, no answer in time: the host may still apply it.
+        (httpx.ReadTimeout("t"), "unknown", "host_timeout"),
+        (httpx.WriteTimeout("t"), "unknown", "host_timeout"),
+        # Sent, the connection broke: maybe applied.
+        (httpx.ReadError("r"), "unknown", "host_unavailable"),
+        (httpx.RemoteProtocolError("r"), "unknown", "host_unavailable"),
+        # Never sent.
+        (httpx.ConnectTimeout("c"), "failed", "host_unavailable"),
+        (httpx.ConnectError("c"), "failed", "host_unavailable"),
+    ],
+)
+async def test_a_post_that_may_have_been_sent_is_unknown_not_failed(
+    cause: Exception, state: str, reason: str
+) -> None:
+    result, _, _ = await _deliver(_caused(cause))
+    assert (result.state, result.reason, result.posted, result.attempted) == (
+        state,
+        reason,
+        False,
+        True,
+    )
+
+
+class _SlowAdapter(_Adapter):
+    """A host that trickles: each read arrives within the per-request
+    timeout, so only an overall deadline stops it."""
+
+    def __init__(self, enter_delay: float, post_delay: float) -> None:
+        super().__init__(PostedStatus(status=None), [])
+        self.enter_delay = enter_delay
+        self.post_delay = post_delay
+
+    async def __aenter__(self) -> _Adapter:
+        await asyncio.sleep(self.enter_delay)
+        return self
+
+    async def post_commit_status(self, **values: Any) -> PostedStatus:
+        await asyncio.sleep(self.post_delay)
+        return await super().post_commit_status(**values)
+
+
+@pytest.mark.parametrize(("enter_delay", "post_delay"), [(0.0, 30.0), (30.0, 0.0)])
+async def test_the_whole_host_call_has_a_deadline(
+    monkeypatch: pytest.MonkeyPatch, enter_delay: float, post_delay: float
+) -> None:
+    monkeypatch.setattr(posting, "POST_DEADLINE_SECONDS", 0.2)
+    started = time.monotonic()
+    result = await deliver(
+        publisher(),
+        commit_sha=SHA,
+        status_name="bomlens-portal/app",
+        host_state="failed",
+        description="Blocked",
+        pipeline_id=5,
+        adapter_factory=lambda credential, **_: _SlowAdapter(enter_delay, post_delay),
+    )
+    assert time.monotonic() - started < 2
+    assert (result.state, result.reason, result.posted, result.attempted) == (
+        "unknown",
+        "host_timeout",
+        False,
+        True,
+    )
+
+
+async def test_the_address_screen_is_inside_the_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The real adapter resolves and screens the host in a worker thread;
+    a resolver that hangs ends with the deadline, not with it."""
+    import integrations.vcs.base as base
+
+    def hanging_screen(host: str) -> str:
+        time.sleep(3)
+        return "203.0.113.7"
+
+    monkeypatch.setattr(base, "screen_code_host", hanging_screen)
+    monkeypatch.setattr(base, "environment_proxy_for", lambda url: None)
+    monkeypatch.setattr(posting, "POST_DEADLINE_SECONDS", 0.2)
+    started = time.monotonic()
+    result = await deliver(
+        ResolvedPublisher(
+            credential=VcsCredential(
+                host_kind="github",
+                api_base_url="https://code.example/api/v3",
+                token="t0ken",
+                connection_id=uuid.uuid4(),
+            ),
+            repo_full_name="acme/app",
+            project_id=uuid.uuid4(),
+        ),
+        commit_sha=SHA,
+        status_name="bomlens-portal/app",
+        host_state="failed",
+        description="Blocked",
+        pipeline_id=None,
+        adapter_factory=lambda credential, **kw: GitHubAdapter(credential, **kw),
+    )
+    assert time.monotonic() - started < 2
+    assert (result.state, result.reason) == ("unknown", "host_timeout")
+
+
+def test_the_deadline_is_shorter_than_the_head_lock_wait() -> None:
+    assert POST_TIMEOUT_SECONDS <= POST_DEADLINE_SECONDS < HEAD_LOCK_TIMEOUT_SECONDS
+
+
+# ---------------------------------------------------------------------------
+# What reaches the log
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "named",
+    [
+        "https://ci:glpat-SECRET@gitlab.example/acme/app?private_token=SECRET",
+        "https://gitlab.example/acme/app.git?access_token=SECRET#SECRET",
+        "acme/app?token=SECRET",
+        "acme/app#SECRET",
+        "SECRET@gitlab.example:acme/app",
+        "https://SECRET@gitlab.example:8443/acme/app",
+    ],
+)
+def test_a_logged_repository_carries_no_userinfo_or_query(named: str) -> None:
+    logged = loggable_repository(named)
+    assert "SECRET" not in logged and "glpat" not in logged
+
+
+def test_a_logged_repository_still_masks_the_rest() -> None:
+    assert loggable_repository("acme/app") == "ac***"
+
+
+# ---------------------------------------------------------------------------
+# The stored overall
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("older", "newer"),
+    [
+        # A newer upload with only low results replaces one with a critical.
+        ("violation", "pass"),
+        # And the other way.
+        ("pass", "violation"),
+    ],
+)
+def test_a_replaced_upload_run_changes_neither_status_nor_stored_overall(
+    older: str, newer: str
+) -> None:
+    """Under a block policy the upload gate is capped at observe for the
+    status; the stored overall uses the same cap, so whichever run of the
+    commit counts, neither moves. The uncapped build answer does move."""
+    sca = gate("sca", "pass")
+    before = [
+        sca,
+        gate(
+            "sast", older, mode="block", status_mode="observe", blocking=int(older == "violation")
+        ),
+    ]
+    after = [
+        sca,
+        gate(
+            "sast", newer, mode="block", status_mode="observe", blocking=int(newer == "violation")
+        ),
+    ]
+    from services.gate_checks import overall_verdict
+
+    assert overall_verdict(before) != overall_verdict(after)
+    assert enforced_overall(before) == enforced_overall(after) == "pass"
+    assert plan_status(before).target_state == plan_status(after).target_state == "success"
+
+
+def test_the_stored_overall_follows_the_blocking_gates() -> None:
+    assert enforced_overall([gate("sca", "violation", blocking=1)]) == "fail"
+    assert enforced_overall([gate("sca", "processing")]) == "pending"
+    assert enforced_overall([gate("sca", "violation", mode="warn", blocking=1)]) == "pass"
+    assert (
+        enforced_overall([gate("sca", "pass"), gate("container", "no_run", status_mode="observe")])
+        == "pass"
+    )
+
+
+def test_the_write_limits_have_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GATE_VERDICT_RATE_LIMIT", raising=False)
+    monkeypatch.delenv("GATE_VERDICT_MAX_CONCURRENT_PER_PROJECT", raising=False)
+    assert gate_verdict_rate_limit() == "60/minute"
+    assert gate_verdict_max_concurrent_per_project() == 4
+    monkeypatch.setenv("GATE_VERDICT_MAX_CONCURRENT_PER_PROJECT", "0")
+    assert gate_verdict_max_concurrent_per_project() == 1
+
+
 def test_the_delivery_reasons_match_the_response_schema() -> None:
     from typing import get_args
 
     from schemas.gate_verdict import DeliveryReason
 
     assert set(get_args(DeliveryReason)) == set(DELIVERY_REASONS)
+
+
+def test_the_delivery_vocabularies_match_migration_0133() -> None:
+    import importlib.util
+    from typing import get_args
+
+    from models.gate_verdict import GATE_VERDICT_DELIVERY_STATES
+    from schemas.gate_verdict import DeliveryState
+
+    path = (
+        Path(__file__).resolve().parents[2] / "alembic/versions/0133_gate_verdict_delivery_state.py"
+    )
+    spec = importlib.util.spec_from_file_location("m0133", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module._VOCAB_CHECKS == {
+        "ck_gate_verdicts_delivery_state": GATE_VERDICT_DELIVERY_STATES,
+        "ck_gate_verdicts_delivery_reason": DELIVERY_REASONS,
+    }
+    assert set(get_args(DeliveryState)) == set(GATE_VERDICT_DELIVERY_STATES)
 
 
 # ---------------------------------------------------------------------------
@@ -359,6 +598,23 @@ def test_the_switch_reads_the_environment(
 )
 def test_the_switch_is_wired_everywhere(path: str, pattern: str) -> None:
     assert re.search(pattern, (ROOT / path).read_text(), re.MULTILINE), path
+
+
+@pytest.mark.parametrize(
+    ("name", "default"),
+    [("GATE_VERDICT_RATE_LIMIT", "60/minute"), ("GATE_VERDICT_MAX_CONCURRENT_PER_PROJECT", "4")],
+)
+def test_the_write_limits_are_wired_like_the_other_limits(name: str, default: str) -> None:
+    compose = (ROOT / "docker-compose.yml").read_text()
+    assert f"{name}: ${{{name}:-{default}}}" in compose
+    assert re.search(
+        rf"^# ?{name}={re.escape(default)}$", (ROOT / ".env.example").read_text(), re.M
+    )
+    for doc in (
+        "docs-site/docs/reference/env-variables.md",
+        "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/reference/env-variables.md",
+    ):
+        assert f"| `{name}` | `{default}` |" in (ROOT / doc).read_text(), doc
 
 
 def test_the_openapi_cache_is_keyed_on_the_switch(monkeypatch: pytest.MonkeyPatch) -> None:

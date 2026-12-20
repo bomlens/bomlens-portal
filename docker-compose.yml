@@ -625,6 +625,9 @@ x-backend-env: &backend-env
   # The gate verdict endpoint (stage 4, unit 4-11). Off by default; off means
   # POST gate-verdicts answers 404 and no commit status is posted.
   GATE_VERDICTS_ENABLED: ${GATE_VERDICTS_ENABLED:-false}
+  # Gate verdict writes per actor, and per project in progress at once.
+  GATE_VERDICT_RATE_LIMIT: ${GATE_VERDICT_RATE_LIMIT:-60/minute}
+  GATE_VERDICT_MAX_CONCURRENT_PER_PROJECT: ${GATE_VERDICT_MAX_CONCURRENT_PER_PROJECT:-4}
   # Stored gate verdicts (stage 4, unit 4-10): days a head verdict pins its
   # evidence against retention and may be reposted.
   GATE_VERDICT_REPOST_WINDOW_DAYS: ${GATE_VERDICT_REPOST_WINDOW_DAYS:-30}

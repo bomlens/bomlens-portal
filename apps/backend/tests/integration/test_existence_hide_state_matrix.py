@@ -52,8 +52,9 @@ reach a state-derived 409:
                                           UploadProjectArchived /
                                           UploadRunKeyConflict)
   - gate verdict write × archived project, busy commit, no free status name,
-    evidence changed (unit 4-11)
-                                       → project 404 / role 403 (not the 409s)
+    evidence changed, write slots taken (unit 4-11)
+                                       → project 404 / role 403 (not the 409s or
+                                          the 429)
   - baseline key write × archived project, already designated, already revoked
                                        → ProjectNotVisible / RoleInsufficient (not
                                           DesignationProjectArchived /
@@ -4401,7 +4402,8 @@ async def test_service_link_suggestions_answer_visibility_then_grade(
 
 
 @pytest.mark.parametrize(
-    "state", ["archived", "busy", "status-name-unavailable", "evidence-changed"]
+    "state",
+    ["archived", "busy", "status-name-unavailable", "evidence-changed", "too-many-writes"],
 )
 async def test_gate_verdict_conflicts_stay_behind_the_permission_gate(
     db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, state: str
@@ -4416,6 +4418,7 @@ async def test_gate_verdict_conflicts_stay_behind_the_permission_gate(
     from services import gate_verdict_posting, gate_verdict_service
     from services.gate_verdict_service import (
         HEAD_LOCK_CLASS,
+        SLOT_LOCK_CLASS,
         EvidenceMissing,
         StatusNameUnavailable,
         status_name_for,
@@ -4466,7 +4469,7 @@ async def test_gate_verdict_conflicts_stay_behind_the_permission_gate(
         "outsider": (jwt_for(outsider), 404),
         "sibling-key": (sibling_key, 404),
         "viewer": (jwt_for(viewer), 403),
-        "member": (jwt_for(member), 409),
+        "member": (jwt_for(member), 429 if state == "too-many-writes" else 409),
     }
     answers = {}
     async with factory() as holder:
@@ -4474,6 +4477,12 @@ async def test_gate_verdict_conflicts_stay_behind_the_permission_gate(
             await holder.execute(
                 text("SELECT pg_advisory_xact_lock(:c, hashtext(:k))"),
                 {"c": HEAD_LOCK_CLASS, "k": f"{project.id}:{sha}:{name}"},
+            )
+        if state == "too-many-writes":
+            monkeypatch.setenv("GATE_VERDICT_MAX_CONCURRENT_PER_PROJECT", "1")
+            await holder.execute(
+                text("SELECT pg_advisory_xact_lock(:c, hashtext(:k))"),
+                {"c": SLOT_LOCK_CLASS, "k": f"{project.id}:0"},
             )
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://testserver"
@@ -4490,7 +4499,8 @@ async def test_gate_verdict_conflicts_stay_behind_the_permission_gate(
 
     for who, (_, expected) in bearers.items():
         assert answers[who].status_code == expected, (who, answers[who].text)
-        if expected != 409:
-            assert "409" not in answers[who].text and "archived" not in answers[who].text, who
+        if expected not in (409, 429):
+            text_ = answers[who].text
+            assert "409" not in text_ and "archived" not in text_ and "429" not in text_, who
     slug = {"busy": "verdict-busy", "archived": "project-archived"}.get(state, state)
     assert answers["member"].json()["type"].endswith("gate-verdict-" + slug)
