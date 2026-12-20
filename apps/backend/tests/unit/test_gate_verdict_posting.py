@@ -7,9 +7,12 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
+import json
 import re
 import time
 import uuid
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -31,14 +34,16 @@ from integrations.vcs import (
     VcsRefused,
     VcsUnauthorized,
 )
+from services import gate_checks
 from services import gate_verdict_posting as posting
-from services.gate_checks import CheckResult, SeverityCounts, verdict_of
+from services.gate_checks import CheckResult, SeverityCounts, sca_blockers, verdict_of
 from services.gate_verdict_posting import (
     DELIVERY_REASONS,
     HOST_STATES,
     POST_DEADLINE_SECONDS,
     POST_TIMEOUT_SECONDS,
     StatusPlan,
+    carried_rejection_codes,
     deliver,
     enforced_overall,
     loggable_repository,
@@ -778,3 +783,29 @@ def test_the_switch_stays_off_until_the_repost_task_is_scheduled(
         {"task": config.GATE_VERDICT_REPOST_TASK, "schedule": 60.0},
     )
     assert config.gate_verdicts_enabled() is True
+
+
+@pytest.mark.parametrize(("language", "note"), [("en", "left out: 2"), ("ko", "컴포넌트: 2개")])
+def test_a_passing_sca_gate_says_what_the_scope_exclusion_left_out(
+    language: str, note: str
+) -> None:
+    checks = [replace(gate(), excluded_component_count=2), gate("sast", "no_run")]
+    plan = plan_status(checks, [413], language=language)
+    assert note in plan.description
+    # The refusal note stays last: a re-evaluation reads it back from the end.
+    assert carried_rejection_codes(plan.description) == [413]
+
+
+def test_a_failing_sca_gate_does_not_say_it_as_the_reason_to_pass() -> None:
+    failing = replace(gate(state="violation", blocking=1), excluded_component_count=2)
+    assert plan_status([failing]).description == "Blocked: sca 1 at or above critical"
+
+
+@pytest.mark.parametrize("language", ["en", "ko"])
+def test_every_reason_code_the_checks_give_has_a_label(language: str) -> None:
+    """The codes of ``CheckResult.reason_codes`` and the verdict page's labels."""
+    codes = {v for k, v in vars(gate_checks).items() if k.startswith("REASON_")}
+    codes |= set(re.findall(r'blockers\.append\("(\w+)"\)', inspect.getsource(sca_blockers)))
+    path = ROOT / "apps/frontend/src/locales" / language / "devsecops.json"
+    labels = json.loads(path.read_text(encoding="utf-8"))["verdicts"]["reason"]
+    assert codes == set(labels)

@@ -471,6 +471,7 @@
     "subtitle": "버전 {{version}}",
     "purl_label": "purl",
     "dependency_type_label": "유형",
+    "build_platforms": "빌드 대상 플랫폼: {{platforms}}",
     "usage_label": "용도",
     "eol_label": "지원 종료",
     "currency_label": "버전 최신성",

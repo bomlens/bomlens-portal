@@ -100,7 +100,10 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
   게이트는 CI가 보고한 커밋이라 `caller`입니다).
 - `reason_codes`: `commit_unknown`, `runs_failed`, `evidence_truncated`가 있고,
   SCA에는 기존 게이트의 다른 차단 사유(`forbidden_license`, `epss`, `kev`, `eol`,
-  `incomplete_scan`, `malicious`)도 들어갑니다. 모르는 코드는 무시합니다.
+  `incomplete_scan`, `malicious`)도 들어갑니다. `scope_excluded`(SCA)는
+  `excluded_component_count`와 함께 옵니다. 원래 셌을 취약점이나 금지 라이선스가
+  있지만 [제외 컴포넌트](../user-guide/components-and-licenses.md#excluded-scope)라서
+  뺀 컴포넌트 수입니다. 뺀 것이 없으면 두 값 모두 없습니다. 모르는 코드는 무시합니다.
 
 <!-- docs-uat: id=gate-checks-fields kind=manual tier=manual -->
 - 설정을 켜면 응답에 항목 여섯 개짜리 `checks`, `overall`, `excepted_count`가

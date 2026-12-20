@@ -79,7 +79,10 @@ function GateRow({
           </span>
           {check.reason_codes.map((code) => (
             <span key={code} className="text-xs text-muted-foreground">
-              {t(`verdicts.reason.${code}`, { defaultValue: code })}
+              {t(`verdicts.reason.${code}`, {
+                defaultValue: code,
+                excluded: check.excluded_component_count,
+              })}
             </span>
           ))}
         </div>

@@ -468,10 +468,12 @@ def check_record(check: CheckResult) -> dict[str, Any]:
     """One gate's result as stored in ``gate_verdicts.checks``: the fields of
     the 4-09 ``GateCheck`` answer, JSON-ready."""
     policy = check.policy
-    reason_codes = [check.reason] if check.reason is not None else []
-    if check.evidence_truncated and "evidence_truncated" not in reason_codes:
-        reason_codes.append("evidence_truncated")
-    reason_codes.extend(check.blocked_by)
+    # Only there when something was left out, so other records are unchanged.
+    excluded = (
+        {"excluded_component_count": check.excluded_component_count}
+        if check.excluded_component_count
+        else {}
+    )
     return {
         "check_type": check.check_type,
         "state": check.state,
@@ -492,7 +494,8 @@ def check_record(check: CheckResult) -> dict[str, Any]:
         "run_ids": [str(run_id) for run_id in check.run_ids],
         "commit_sha": check.commit_sha,
         "sha_source": check.sha_source,
-        "reason_codes": reason_codes,
+        "reason_codes": check.reason_codes,
+        **excluded,
     }
 
 

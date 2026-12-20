@@ -364,6 +364,8 @@ def plan_status(
         else None
     )
     would_block = sum(c.blocking_count for c in observed)
+    # Why a passing SCA gate passed, when something was left out of it.
+    left_out = sum(c.excluded_component_count or 0 for c in checks if c.verdict == "pass")
 
     def compose(level: int) -> str:
         """Level 0 explains each gate, 1 names them, 2 names the first two."""
@@ -378,6 +380,9 @@ def plan_status(
         if observed:
             count = t["observed"].format(count=would_block)
             parts.append(f"{count}; {_listed(observed, t)}" if level == 0 else count)
+        # Before the refusal note, which is read back from the end.
+        if left_out:
+            parts.append(t["scope_excluded"].format(count=left_out))
         if refused:
             parts.append(refused)
         return ". ".join(parts)

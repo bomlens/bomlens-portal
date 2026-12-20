@@ -48,6 +48,8 @@ export interface VerdictCheck {
   scan_id: string | null;
   run_ids: string[];
   reason_codes: string[];
+  /** SCA, with `scope_excluded`: components left out. Absent otherwise. */
+  excluded_component_count?: number;
 }
 
 export interface VerdictSummary {

@@ -936,7 +936,8 @@
       "malicious": "Malicious package",
       "commit_unknown": "The commit is not known",
       "runs_failed": "The runs failed",
-      "evidence_truncated": "Results were cut short"
+      "evidence_truncated": "Results were cut short",
+      "scope_excluded": "Scope-excluded components left out: {{excluded}}"
     },
     "mode": {
       "observe": "Observe",

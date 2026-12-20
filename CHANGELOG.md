@@ -20,6 +20,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   where another account wrote one under its name, with the audit action
   `commit_status.forged` and a notification to the group admins. Both need
   `GATE_VERDICTS_ENABLED`. Migration 0136 adds a table and a nullable column.
+- With `DEPENDENCY_SCOPE_EXCLUDED_ENABLED` on, the per-gate SCA result says
+  what it left out: reason code `scope_excluded` with
+  `excluded_component_count`, kept on the stored gate verdict and named in the
+  commit status of a passing SCA gate. The component drawer shows the Go build
+  platforms BomLens names for an excluded module. Verdicts are unchanged.
 - Commit status mode for the GitLab CI template (`TRUSTEDOSS_GATE_MODE: status`)
   and the scan action (`gate-mode: status`). The job scans exactly the commit
   it built, sends it to `POST gate-verdicts`, asks again while the verdict is

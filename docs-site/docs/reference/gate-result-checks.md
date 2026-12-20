@@ -104,8 +104,11 @@ The new fields come after the existing ones:
   (`caller` for upload gates: the commit the CI reported).
 - `reason_codes`: `commit_unknown`, `runs_failed`, `evidence_truncated`, and
   for SCA the other blockers of the legacy gate (`forbidden_license`, `epss`,
-  `kev`, `eol`, `incomplete_scan`, `malicious`). Ignore codes you do not
-  know.
+  `kev`, `eol`, `incomplete_scan`, `malicious`). `scope_excluded` (SCA) comes
+  with `excluded_component_count`: components with a finding or forbidden
+  license that would have counted, left out as
+  [excluded](../user-guide/components-and-licenses.md#excluded-scope). Both are
+  absent when there is none. Ignore codes you do not know.
 
 <!-- docs-uat: id=gate-checks-fields kind=manual tier=manual -->
 - With the setting on, the response carries `checks` with six entries,

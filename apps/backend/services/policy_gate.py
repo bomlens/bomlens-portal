@@ -1178,29 +1178,59 @@ async def _count_left_out(
     excluded = await excluded_component_version_ids(session, scan_id)
     if not excluded:
         return 0
+    vuln = VulnerabilityModel
+    critical = cast(vuln.severity, String) == "critical"
+    if relaxation_applies:
+        critical = and_(critical, VulnerabilityFinding.reachable.isnot(False))
+    left_out = await left_out_component_version_ids(
+        session,
+        project_id=project_id,
+        scan_id=scan_id,
+        excluded=excluded,
+        epss_threshold=epss_threshold,
+        kev=kev,
+        also=(critical,),
+    )
+    return len(left_out)
+
+
+async def left_out_component_version_ids(
+    session: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    scan_id: uuid.UUID,
+    excluded: frozenset[uuid.UUID],
+    epss_threshold: float | None,
+    kev: bool,
+    also: tuple[ColumnElement[bool], ...] = (),
+) -> set[uuid.UUID]:
+    """Those of ``excluded`` with an open finding that meets the EPSS or KEV
+    condition (or one of ``also``), or a forbidden license.
+
+    Shared with the per-gate SCA check (``services.gate_checks``), which
+    replaces the severity clause and so passes no ``also``."""
     verdict = _gate_verdict()
     vuln = VulnerabilityModel
     finding = VulnerabilityFinding
-    critical = cast(vuln.severity, String) == "critical"
-    if relaxation_applies:
-        critical = and_(critical, finding.reachable.isnot(False))
-    judged: list[ColumnElement[bool]] = [critical]
+    judged: list[ColumnElement[bool]] = list(also)
     if epss_threshold is not None:
         judged.append(vuln.epss_score >= epss_threshold)
     if kev:
         judged.append(vuln.kev.is_(True))
-    rows = await session.execute(
-        select(finding.component_version_id)
-        .select_from(finding)
-        .join(verdict, verdict.c.vulnerability_finding_id == finding.id)
-        .join(vuln, vuln.id == finding.vulnerability_id)
-        .where(finding.scan_id == scan_id)
-        .where(_open(verdict))
-        .where(finding.component_version_id.in_(excluded))
-        .where(or_(*judged))
-        .distinct()
-    )
-    left_out = set(rows.scalars())
+    left_out: set[uuid.UUID] = set()
+    if judged:
+        rows = await session.execute(
+            select(finding.component_version_id)
+            .select_from(finding)
+            .join(verdict, verdict.c.vulnerability_finding_id == finding.id)
+            .join(vuln, vuln.id == finding.vulnerability_id)
+            .where(finding.scan_id == scan_id)
+            .where(_open(verdict))
+            .where(finding.component_version_id.in_(excluded))
+            .where(or_(*judged))
+            .distinct()
+        )
+        left_out.update(rows.scalars())
 
     team_id = await _team_id_for_project(session, project_id)
     policy = None if team_id is None else await get_effective_policy(session, team_id=team_id)
@@ -1218,7 +1248,7 @@ async def _count_left_out(
         left_out.update(
             cv_id for cv_id in excluded & verdicts.keys() if verdicts[cv_id].category == "forbidden"
         )
-    return len(left_out)
+    return left_out
 
 
 def _build_reason(
