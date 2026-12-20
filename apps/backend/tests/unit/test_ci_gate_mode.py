@@ -635,3 +635,29 @@ def test_action_steps_take_values_through_env_only() -> None:
     reads it, so a value would become code. Every value goes through `env:`."""
     for step in action_definition()["runs"]["steps"]:
         assert "${{" not in step["run"], step["name"]
+
+
+@pytest.mark.parametrize("posted", ["true", 1, None])
+def test_only_a_json_true_counts_as_posted(posted: Any, tmp_path: Path, portal: Portal) -> None:
+    portal.defaults["verdict"] = verdict(posted=posted)
+
+    gitlab = run_gitlab(tmp_path / "g", portal, **STATUS)
+    action, _ = run_action(tmp_path / "a", portal, inputs=ACTION_STATUS)
+
+    assert gitlab.code == 1
+    assert action.code == 1
+    assert "did not post the commit status" in gitlab.stdout
+    assert "did not post the commit status" in action.stdout
+
+
+def test_action_status_mode_wait_is_bounded_in_time(tmp_path: Path, portal: Portal) -> None:
+    portal.defaults["verdict"] = verdict(overall="pending", target_state="pending")
+
+    run, _ = run_action(
+        tmp_path,
+        portal,
+        inputs={**ACTION_STATUS, "verdict-timeout-seconds": "2", "poll-interval-seconds": "1"},
+    )
+
+    assert run.code == 1
+    assert 1 <= portal.steps().count("verdict") <= 3
