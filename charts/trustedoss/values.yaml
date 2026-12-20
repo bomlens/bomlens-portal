@@ -106,6 +106,8 @@ env:
   gateChecks: false
   # DEPENDENCY_SCOPE_EXCLUDED_ENABLED: show CycloneDX scope "excluded" and
   # leave Go modules a BomLens engine scan marks so out of the build gate.
+  # The mark is relative to the platform the engine built for (its GOOS/GOARCH):
+  # leave this off for a project that ships binaries for other platforms.
   # Off by default.
   dependencyScopeExcluded: false
   # VCS_CONNECTIONS_ENABLED: code host connections (tokens a super_admin

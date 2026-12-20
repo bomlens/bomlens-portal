@@ -23,6 +23,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   comment say how many components were left out. Counts, risk score, NOTICE
   and the malicious and end-of-life conditions do not change. Scans stored
   before this version are not affected until they are scanned again.
+- API contract change while that setting is on: the gate result's `reason`
+  (and the scan action's `reason` output) can be set on a pass, saying how many
+  components were left out. Read `gate`, not the presence of `reason`.
 
 ## [0.30.1] - 2026-12-18
 

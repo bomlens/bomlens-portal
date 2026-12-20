@@ -152,7 +152,7 @@ from services.component_approval_service import (
 from services.dependency_scope import (
     EXCLUDED_SCOPE,
     SCOPE_RULE_KEY,
-    SCOPE_RULE_VERSION,
+    scope_mark,
 )
 from services.eol import eol_catalog
 from services.license_expression import evaluate_expression
@@ -3990,7 +3990,7 @@ def _record_scope_rule(session: Session, scan_uuid: uuid.UUID, *, engine_result:
         return
     metadata = dict(scan.scan_metadata or {})
     if engine_result:
-        metadata[SCOPE_RULE_KEY] = SCOPE_RULE_VERSION
+        metadata[SCOPE_RULE_KEY] = scope_mark(scan_uuid)
     elif metadata.pop(SCOPE_RULE_KEY, None) is None:
         return
     scan.scan_metadata = metadata

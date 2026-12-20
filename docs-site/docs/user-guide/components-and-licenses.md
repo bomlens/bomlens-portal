@@ -64,6 +64,8 @@ The [build gate](./triage.md#gate-reach) leaves a component out only when all of
 - The component is a Go module (`pkg:golang/`).
 - The scan was stored by a portal version that has this setting. Earlier scans may have merged a required and an excluded entry into one, so scan the project again. Scans stored since then are covered as soon as you turn the setting on, including those stored while it was off.
 
+The engine decides `excluded` for the platform it built for, which is the `GOOS`/`GOARCH` of the BomLens runtime. If your project ships binaries for other platforms, leave the setting off: modules only those builds use would stop blocking.
+
 For such a component the gate does not count critical CVEs, EPSS or KEV matches, or a forbidden license. The same applies to the per-gate SCA check, including a lower `block_severity` and its excepted counts, and to the dashboard list of blocked builds. When something was left out, the gate result says how many components in `excluded_component_count` and in its reason, which the PR comment shows, even when the gate passes.
 
 The components and their findings stay listed. Component counts, the risk score, the NOTICE file, SARIF output and PR comment totals do not change. Known-malicious packages and end-of-life components still count.

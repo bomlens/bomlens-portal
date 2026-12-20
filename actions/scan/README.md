@@ -66,7 +66,7 @@ That's it. The action:
 |---|---|
 | `scan-id` | UUID of the scan that was enqueued and evaluated. |
 | `gate` | `pass` or `fail`. |
-| `reason` | Human-readable reason when `gate == 'fail'`; empty string otherwise. |
+| `reason` | Human-readable reason when `gate == 'fail'`. On a pass it is empty, unless the portal has `DEPENDENCY_SCOPE_EXCLUDED_ENABLED` on and left components out of the verdict, in which case it says how many. Use `gate`, not an empty `reason`, to tell pass from fail. |
 | `critical-cve-count` | Open critical-severity findings on the evaluated scan. |
 | `forbidden-license-count` | Distinct components with at least one forbidden-classification license. |
 

@@ -73,7 +73,7 @@ outputs:
     description: 'Final gate verdict (pass | fail).'
     value: ${{ steps.gate.outputs.gate }}
   reason:
-    description: 'Human-readable reason for the gate verdict (null when pass).'
+    description: 'Human-readable reason for the gate verdict. Empty on a pass, unless scope-excluded components were left out of the verdict.'
     value: ${{ steps.gate.outputs.reason }}
   critical-cve-count:
     description: 'Number of open critical-severity findings on the evaluated scan.'

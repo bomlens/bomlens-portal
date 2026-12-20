@@ -12,8 +12,9 @@ from __future__ import annotations
 import asyncio
 import shutil
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -36,7 +37,8 @@ from models import (
     Vulnerability,
     VulnerabilityFinding,
 )
-from services.dependency_scope import SCOPE_RULE_KEY
+from schemas.finding_exception import ProjectExceptionCreate
+from services.dependency_scope import SCOPE_RULE_KEY, scope_mark
 from tests._db_required import migrate_to_head
 from tests._helpers import (
     make_membership,
@@ -142,7 +144,7 @@ async def _critical_on(
     *,
     epss: float | None = None,
     severity: str = "critical",
-) -> None:
+) -> uuid.UUID:
     vuln = Vulnerability(
         external_id=f"CVE-2026-{unique_suffix()}",
         source="NVD",
@@ -158,10 +160,15 @@ async def _critical_on(
     session.add(finding)
     await session.commit()
     await give_verdict(session, finding, status="new")
+    return finding.id
 
 
 async def _forbidden_license_on(
-    session: AsyncSession, scanned: Scanned, *, category: str = "forbidden"
+    session: AsyncSession,
+    scanned: Scanned,
+    *,
+    category: str = "forbidden",
+    cv_id: uuid.UUID | None = None,
 ) -> str:
     suffix = unique_suffix()
     lic = License(spdx_id=f"LicenseRef-{suffix}", name=f"Fixture {suffix}", category=category)
@@ -170,7 +177,7 @@ async def _forbidden_license_on(
     session.add(
         LicenseFinding(
             scan_id=scanned.scan_id,
-            component_version_id=scanned.excluded_cv,
+            component_version_id=cv_id or scanned.excluded_cv,
             license_id=lic.id,
             kind="concluded",
             source_path=f"path-{suffix}",
@@ -438,7 +445,7 @@ async def test_a_scan_stored_before_the_rule_is_never_exempted(
 
     monkeypatch.setenv(SETTING, "true")
     scan = await session.get(Scan, scanned.scan_id)
-    assert scan is not None and scan.scan_metadata[SCOPE_RULE_KEY] == 1
+    assert scan is not None and scan.scan_metadata[SCOPE_RULE_KEY] == scope_mark(scan.id)
     scan.scan_metadata = {k: v for k, v in scan.scan_metadata.items() if k != SCOPE_RULE_KEY}
     await session.commit()
     await _critical_on(session, scanned, scanned.excluded_cv)
@@ -575,6 +582,159 @@ async def test_the_scan_response_does_not_carry_the_mark(
 
     assert SCOPE_RULE_KEY not in ScanPublic.model_validate(scan).metadata
     assert SCOPE_RULE_KEY in scan.scan_metadata
+
+
+# --- the mark ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "forged",
+    [
+        lambda scan_id: 1,
+        lambda scan_id: True,
+        lambda scan_id: "1",
+        lambda scan_id: {"rule": 1},
+        lambda scan_id: {"rule": 1, "scan_id": str(uuid.uuid4())},
+        lambda scan_id: {"rule": "1", "scan_id": str(scan_id)},
+        lambda scan_id: {"rule": True, "scan_id": str(scan_id)},
+        lambda scan_id: {"rule": 2, "scan_id": str(scan_id)},
+    ],
+    ids=["one", "true", "text", "no-id", "other-scan", "text-rule", "true-rule", "other-rule"],
+)
+async def test_only_the_scans_own_mark_is_honoured(
+    scanned: Scanned,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    forged: Callable[[uuid.UUID], Any],
+) -> None:
+    monkeypatch.setenv(SETTING, "true")
+    scan = await session.get(Scan, scanned.scan_id)
+    assert scan is not None
+    # An UPDATE, not an attribute write: the ORM reads {"rule": True} as equal
+    # to the {"rule": 1} already there and would save nothing.
+    await session.execute(
+        update(Scan)
+        .where(Scan.id == scan.id)
+        .values(scan_metadata={**scan.scan_metadata, SCOPE_RULE_KEY: forged(scan.id)})
+    )
+    await session.commit()
+    await _critical_on(session, scanned, scanned.excluded_cv)
+    # A team policy, so the path that reads the excluded ids is judged too.
+    spdx_id = await _forbidden_license_on(session, scanned, category="allowed")
+    session.add(
+        LicensePolicy(
+            organization_id=scanned.org.id,
+            team_id=scanned.team.id,
+            category_overrides={spdx_id: "forbidden"},
+        )
+    )
+    await session.commit()
+
+    gate, queue, sca = await _verdicts(session, scanned)
+
+    assert (gate.critical_cve_count, gate.forbidden_license_count) == (1, 1)
+    assert queue and sca.blocking_count == 1
+    assert gate.excluded_component_count == 0
+
+
+async def test_an_engine_result_marks_a_new_scan_with_the_setting_off(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from tasks.bomlens_result import apply_bomlens_result
+
+    monkeypatch.setenv(SETTING, "false")
+    org = await make_organization(session)
+    team = await make_team(session, organization=org)
+    project = await make_project(session, team=team)
+    scan = await make_scan(session, project=project, status="running")
+    assert SCOPE_RULE_KEY not in scan.scan_metadata
+    folder = tmp_path / "result"
+    shutil.copytree(FIXTURE, folder, ignore=shutil.ignore_patterns("source"))
+
+    await asyncio.to_thread(apply_bomlens_result, scan_uuid=scan.id, output_dir=folder)
+
+    await session.refresh(scan)
+    assert scan.scan_metadata[SCOPE_RULE_KEY] == {"rule": 1, "scan_id": str(scan.id)}
+
+
+async def test_a_team_policy_still_blocks_an_excluded_maven_component(
+    scanned: Scanned, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(SETTING, "true")
+    cv_id, stored = await _persist_entries(session, scanned, "excluded", ecosystem="maven")
+    assert stored == "excluded"
+    spdx_id = await _forbidden_license_on(session, scanned, category="allowed", cv_id=cv_id)
+    session.add(
+        LicensePolicy(
+            organization_id=scanned.org.id,
+            team_id=scanned.team.id,
+            category_overrides={spdx_id: "forbidden"},
+        )
+    )
+    await session.commit()
+
+    gate, queue, _ = await _verdicts(session, scanned)
+
+    assert gate.forbidden_license_count == 1
+    assert [q.forbidden_license_count for q in queue] == [1]
+
+
+async def test_an_approved_exception_on_an_excluded_component(
+    enabled: bool, scanned: Scanned, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from core.db import sync_session_scope
+    from services.finding_approval_service import decide_approval
+    from services.finding_exception_service import create_project_exception
+    from services.gate_checks import evaluate_checks
+    from services.sca_identity_link import link_scan_findings
+
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    session.add(
+        SecurityCheckPolicy(organization_id=scanned.org.id, check_type="sca", block_severity="high")
+    )
+    admin = await make_user(session)
+    await make_membership(session, user=admin, team=scanned.team, role="group_admin")
+    await session.commit()
+    finding_id = await _critical_on(session, scanned, scanned.excluded_cv, severity="high")
+
+    def _link() -> None:
+        with sync_session_scope() as s:
+            link_scan_findings(s, scan_uuid=scanned.scan_id)
+            s.commit()
+
+    await asyncio.to_thread(_link)
+    identity = await session.scalar(
+        select(VulnerabilityFinding.security_finding_id).where(
+            VulnerabilityFinding.id == finding_id
+        )
+    )
+    await session.commit()
+    requested = await create_project_exception(
+        session,
+        scanned.actor,
+        scanned.project_id,
+        ProjectExceptionCreate(
+            scope_kind="finding",
+            security_finding_id=identity,
+            justification="Not reachable in the deployed build",
+            decision_kind="accept",
+            expires_on=datetime.now(tz=UTC).date() + timedelta(days=30),
+        ),
+    )
+    assert requested.approval_id is not None
+    await decide_approval(
+        session,
+        principal_for(admin, team_ids=[scanned.team.id], role="group_admin"),
+        approval_id=requested.approval_id,
+        approve=True,
+        note=None,
+    )
+    await session.commit()
+
+    sca = (await evaluate_checks(session, scanned.project_id)).check("sca")
+
+    assert sca.blocking_count == 0
+    assert sca.excepted_counts.high == (0 if enabled else 1)
 
 
 # --- the feature list ----------------------------------------------------------
