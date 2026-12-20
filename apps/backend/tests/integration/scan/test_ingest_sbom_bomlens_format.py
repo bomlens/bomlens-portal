@@ -30,6 +30,7 @@ from models import (
     Vulnerability,
     VulnerabilityFinding,
 )
+from services.sbom_component_walk import MAX_NESTING_DEPTH, iter_components
 from tests._db_required import migrate_to_head
 from tests.integration.scan.test_ingest_sbom_pipeline import _seed_queued_sbom_scan
 
@@ -57,14 +58,20 @@ def _workspace(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("LICENSE_FETCH_ENABLED", "false")
 
 
+#: What Trivy was handed; the scan workspace is emptied when the task ends.
+_READ: dict[Path, bytes] = {}
+
+
 def _stub_trivy(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
     seen: list[Path] = []
 
     def _fake_run(sbom_path: Path, output_dir: Path, **_kwargs: object) -> TrivyResult:
         seen.append(sbom_path)
+        _READ[sbom_path] = sbom_path.read_bytes()
         components = json.loads(sbom_path.read_bytes())["components"]
+        stdlib = [c for c in iter_components(components) if c.get("name") == "stdlib"]
         report = json.loads(TRIVY_REPORT.read_text())
-        if any(str(c.get("purl", "")).startswith("pkg:github/golang/go@") for c in components):
+        if not any(c.get("purl") == STDLIB for c in stdlib):
             for block in report["Results"]:
                 block["Vulnerabilities"] = [
                     v for v in block.get("Vulnerabilities", []) if v["PkgName"] != "stdlib"
@@ -110,6 +117,13 @@ def _findings(session: Session, scan_id: uuid.UUID) -> list[tuple[str, str]]:
     return sorted((cve, purl) for cve, purl in rows)
 
 
+def _record(session: Session, scan_id: uuid.UUID) -> dict[str, int] | None:
+    session.expire_all()
+    scan = session.get(Scan, scan_id)
+    assert scan is not None
+    return (scan.scan_metadata or {}).get("bomlens_format_compat")
+
+
 def _assert_compat_result(session: Session, scan_id: uuid.UUID) -> None:
     stored = _stored(session, scan_id)
     assert STDLIB in stored and NEW_STDLIB not in stored
@@ -136,10 +150,129 @@ def test_a_next_release_upload_is_stored_and_matched_like_the_previous_one(
     scan_id, ingested = _ingest(tmp_path, upload)
 
     _assert_compat_result(sync_session, scan_id)
+    assert _record(sync_session, scan_id) == {"scan_targets_removed": 1, "stdlib_renamed": 1}
     assert ingested.read_bytes() == upload.read_bytes()
     assert seen[0] != ingested
     before, _ = _ingest(tmp_path, OLD_SBOM)
     assert _stored(sync_session, scan_id) == _stored(sync_session, before)
+
+
+def _purls(path: Path) -> list[str]:
+    raw = _READ.get(path) or path.read_bytes()
+    components = json.loads(raw)["components"]
+    return [c["purl"] for c in iter_components(components) if "purl" in c]
+
+
+def test_what_the_scan_target_contains_is_kept(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sync_session: Session
+) -> None:
+    """The capture with a library moved under the scan target."""
+    monkeypatch.setenv("BOMLENS_FORMAT_COMPAT_ENABLED", "true")
+    seen = _stub_trivy(monkeypatch)
+    document = json.loads(NEW_SBOM.read_text())
+    components = document["components"]
+    target = next(c for c in components if c["name"] == "traefik/whoami")
+    moved = next(c for c in components if c.get("purl") == WEBSOCKET)
+    components.remove(moved)
+    target["components"] = [moved]
+    upload = tmp_path / "nested.json"
+    upload.write_text(json.dumps(document))
+
+    scan_id, _ = _ingest(tmp_path, upload)
+
+    _assert_compat_result(sync_session, scan_id)
+    assert WEBSOCKET in _stored(sync_session, scan_id)
+    assert not any(p.startswith("pkg:oci/") for p in _purls(seen[0]))
+
+
+@pytest.mark.parametrize("place", ["nested under a library", "not under the root"])
+def test_a_mark_outside_the_engines_shape_is_an_ordinary_component(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sync_session: Session, place: str
+) -> None:
+    monkeypatch.setenv("BOMLENS_FORMAT_COMPAT_ENABLED", "true")
+    _stub_trivy(monkeypatch)
+    document = json.loads(NEW_SBOM.read_text())
+    components = document["components"]
+    target = next(c for c in components if c["name"] == "traefik/whoami")
+    if place == "nested under a library":
+        components.remove(target)
+        next(c for c in components if c.get("purl") == WHOAMI)["components"] = [target]
+    else:
+        root = document["metadata"]["component"]["bom-ref"]
+        entry = next(d for d in document["dependencies"] if d["ref"] == root)
+        entry["dependsOn"] = []
+    upload = tmp_path / "moved.json"
+    upload.write_text(json.dumps(document))
+
+    scan_id, _ = _ingest(tmp_path, upload)
+
+    assert any(p.startswith("pkg:oci/") for p in _stored(sync_session, scan_id))
+    assert _record(sync_session, scan_id) == {"scan_targets_removed": 0, "stdlib_renamed": 1}
+
+
+@pytest.mark.parametrize(
+    ("first", "removed"), [(True, 1), (False, 0)], ids=["first", "later"]
+)
+def test_without_a_graph_only_the_first_component_can_be_the_target(
+    monkeypatch: pytest.MonkeyPatch, first: bool, removed: int
+) -> None:
+    from tasks.ingest_sbom import _apply_bomlens_format_compat
+
+    monkeypatch.setenv("BOMLENS_FORMAT_COMPAT_ENABLED", "true")
+    document = json.loads(NEW_SBOM.read_text())
+    del document["dependencies"]
+    components = document["components"]
+    target = next(c for c in components if c["name"] == "traefik/whoami")
+    components.remove(target)
+    components.insert(0 if first else 1, target)
+
+    assert _apply_bomlens_format_compat(document) == (removed, 1)
+
+
+def test_a_copy_that_cannot_be_written_fails_the_scan_and_says_why(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sync_session: Session
+) -> None:
+    from tasks.ingest_sbom import ingest_sbom_task
+
+    monkeypatch.setenv("BOMLENS_FORMAT_COMPAT_ENABLED", "true")
+    seen = _stub_trivy(monkeypatch)
+    scan_id, _ = _seed_queued_sbom_scan(tmp_path, sbom_src=NEW_SBOM)
+    real_write = Path.write_text
+
+    def _full_disk(self: Path, *args: Any, **kwargs: Any) -> int:
+        if self.parent.name == "bomlens-format":
+            raise OSError("no space left on device")
+        return real_write(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", _full_disk)
+
+    ingest_sbom_task.apply(args=[str(scan_id)])
+
+    sync_session.expire_all()
+    scan = sync_session.get(Scan, scan_id)
+    assert scan is not None and scan.status == "failed"
+    assert scan.error_message is not None
+    assert "Go standard library (OSError)" in scan.error_message
+    assert seen == []
+
+
+def test_trivys_copy_skips_what_the_persist_walk_skips(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from tasks.ingest_sbom import _bomlens_trivy_copy
+
+    deep: dict[str, Any] = {"name": "stdlib", "purl": NEW_STDLIB}
+    for _ in range(MAX_NESTING_DEPTH + 1):
+        deep = {"name": "layer", "components": [deep]}
+    path = tmp_path / "deep.json"
+    path.write_text(
+        json.dumps({"components": [{"name": "stdlib", "purl": NEW_STDLIB}, deep]})
+    )
+
+    copy = _bomlens_trivy_copy(path, workspace=tmp_path / "w")
+
+    assert _purls(copy) == [STDLIB]
+    assert NEW_STDLIB in copy.read_text()
 
 
 def test_with_the_setting_off_the_upload_is_read_as_it_is(
@@ -155,6 +288,7 @@ def test_with_the_setting_off_the_upload_is_read_as_it_is(
     assert any(purl.startswith("pkg:oci/") for purl in stored)
     assert [purl for _, purl in _findings(sync_session, scan_id)] == [WEBSOCKET]
     assert seen == [ingested]
+    assert _record(sync_session, scan_id) is None
 
 
 def test_another_tools_component_named_stdlib_is_left_alone(
@@ -183,8 +317,9 @@ def test_hostile_shapes_are_skipped_not_raised_on(monkeypatch: pytest.MonkeyPatc
         "type": "container",
         "properties": [None, "x", {"name": "bomlens:scan-target", "value": "true"}],
     }
+    metadata = {"tools": [None, {"name": "BomLens"}], "component": {"bom-ref": "root"}}
     sbom: dict[str, Any] = {
-        "metadata": {"tools": [None, {"name": "BomLens"}], "component": "root"},
+        "metadata": metadata,
         "components": [
             None,
             "text",
@@ -192,18 +327,30 @@ def test_hostile_shapes_are_skipped_not_raised_on(monkeypatch: pytest.MonkeyPatc
             {"name": "stdlib", "purl": ["pkg:github/golang/go@go1.0"]},
             {"name": ["stdlib"], "type": ["container"], "properties": 3},
             {**target, "bom-ref": {"a": 1}},
-            {**target, "bom-ref": "t"},
+            {**target, "bom-ref": "t", "components": 7},
             {"name": "x", "components": [{"name": "stdlib", "purl": NEW_STDLIB}]},
         ],
-        "dependencies": [None, {"ref": ["t"], "dependsOn": [{"a": 1}, ["t"], "t"]}],
+        "dependencies": [
+            None,
+            {"ref": ["root"], "dependsOn": 3},
+            {"ref": "root", "dependsOn": [{"a": 1}, ["t"], "t"]},
+            # A plain string ref, so only dependsOn's members are hostile.
+            {"ref": "parent", "dependsOn": [{"a": 1}, ["t"], "t"]},
+        ],
     }
 
-    assert _apply_bomlens_format_compat(sbom) == 1
+    assert _apply_bomlens_format_compat(sbom) == (1, 1)
     assert sbom["components"][-1]["components"][0]["purl"] == STDLIB
-    assert sbom["dependencies"][1]["dependsOn"] == [{"a": 1}, ["t"]]
+    assert sbom["dependencies"][-2:] == [
+        {"ref": "root", "dependsOn": [{"a": 1}, ["t"]]},
+        {"ref": "parent", "dependsOn": [{"a": 1}, ["t"]]},
+    ]
     for components in (None, {"a": 1}):
-        other = {"metadata": sbom["metadata"], "components": components}
-        assert _apply_bomlens_format_compat(other) == 0
+        other = {"metadata": metadata, "components": components}
+        assert _apply_bomlens_format_compat(other) == (0, 0)
+    for root in ("root", {"bom-ref": ["root"]}):
+        other = {**sbom, "metadata": {**metadata, "component": root}}
+        assert _apply_bomlens_format_compat(other) == (0, 0)
 
 
 def _trivy_database_present() -> bool:

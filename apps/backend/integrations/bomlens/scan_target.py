@@ -5,9 +5,9 @@
 BomLens (1.15.13+) keeps the scanned image, binary or firmware as a component
 with the ``bomlens:scan-target`` property under a root named after the product.
 It is what was scanned, not a dependency, and upstream leaves it out of its
-counts. Used for a BomLens run's result and for an uploaded BomLens SBOM, so
-the second is untrusted input: a shape that is not the engine's is skipped,
-never raised on.
+counts. :func:`is_scan_target` is shared by a BomLens run's result and an
+uploaded BomLens SBOM. The pruning below is the upload's, which is untrusted
+input: a shape that is not the engine's is skipped, never raised on.
 """
 
 from __future__ import annotations
@@ -28,27 +28,65 @@ def is_scan_target(component: Any) -> bool:
     )
 
 
-def without_scan_targets(
+def _root_ref(sbom: dict[str, Any]) -> str | None:
+    metadata = sbom.get("metadata")
+    root = metadata.get("component") if isinstance(metadata, dict) else None
+    ref = root.get("bom-ref") if isinstance(root, dict) else None
+    return ref if isinstance(ref, str) else None
+
+
+def _engine_scan_targets(sbom: dict[str, Any], components: list[Any]) -> list[Any]:
+    """The marked components that sit where the engine puts its scan target.
+
+    The mark alone is only a property anyone can write. BomLens lists the
+    target at the top level as a component the product root
+    (``metadata.component``) depends on, or, in a document with no dependency
+    graph, first. A marked component anywhere else is kept as an ordinary one.
+    """
+    dependencies = sbom.get("dependencies")
+    if not isinstance(dependencies, list) or not dependencies:
+        return components[:1] if components and is_scan_target(components[0]) else []
+    root_ref = _root_ref(sbom)
+    if root_ref is None:
+        return []
+    direct: set[str] = set()
+    for entry in dependencies:
+        if isinstance(entry, dict) and entry.get("ref") == root_ref:
+            depends_on = entry.get("dependsOn")
+            if isinstance(depends_on, list):
+                direct.update(r for r in depends_on if isinstance(r, str))
+    return [
+        c
+        for c in components
+        if is_scan_target(c) and isinstance(c.get("bom-ref"), str) and c["bom-ref"] in direct
+    ]
+
+
+def without_uploaded_scan_targets(
     sbom: dict[str, Any], components: list[Any]
 ) -> tuple[list[Any], Any, int]:
-    """``components`` and the dependency graph without the scan target, and how
-    many targets were left out.
+    """``components`` and the dependency graph of an uploaded document without
+    its scan target, and how many were left out.
 
-    The engine links the product root to the target and the target to what has
-    no other parent. With both entries gone, the graph is the one the engine
-    wrote before 1.15.13, so direct dependencies stay at depth 1.
+    Only the target itself goes: what it contains takes its place, with its
+    refs and graph entries. Edges to and from it are dropped, as the product
+    root's only edge leads to it.
     """
-    targets = [c for c in components if is_scan_target(c)]
+    targets = _engine_scan_targets(sbom, components)
     dependencies = sbom.get("dependencies")
     if not targets:
         return components, dependencies, 0
-    kept = [c for c in components if not is_scan_target(c)]
+    target_ids = {id(c) for c in targets}
+    kept: list[Any] = []
+    for component in components:
+        if id(component) not in target_ids:
+            kept.append(component)
+        elif isinstance(component.get("components"), list):
+            kept.extend(component["components"])
     refs = {c["bom-ref"] for c in targets if isinstance(c.get("bom-ref"), str) and c["bom-ref"]}
     if not isinstance(dependencies, list):
         return kept, dependencies, len(targets)
-    metadata = sbom.get("metadata")
-    root = metadata.get("component") if isinstance(metadata, dict) else None
-    root_ref = root.get("bom-ref") if isinstance(root, dict) else None
+    root_ref = _root_ref(sbom)
 
     def is_target(ref: Any) -> bool:
         return isinstance(ref, str) and ref in refs
@@ -69,4 +107,4 @@ def without_scan_targets(
     return kept, pruned, len(targets)
 
 
-__all__ = ["is_scan_target", "without_scan_targets"]
+__all__ = ["is_scan_target", "without_uploaded_scan_targets"]

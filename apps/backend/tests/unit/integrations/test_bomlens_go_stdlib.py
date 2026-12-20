@@ -156,3 +156,29 @@ def test_the_format_setting_is_off_unless_clearly_on(
     else:
         monkeypatch.setenv("BOMLENS_FORMAT_COMPAT_ENABLED", value)
     assert bomlens_format_compat_enabled() is enabled
+
+
+def _scan_target_document(ref: Any) -> dict[str, Any]:
+    return {
+        "components": [
+            {
+                "bom-ref": ref,
+                "type": "container",
+                "properties": [{"name": "bomlens:scan-target", "value": "true"}],
+            }
+        ],
+        "dependencies": [{"ref": ref, "dependsOn": []}, {"ref": "p", "dependsOn": [ref]}],
+    }
+
+
+def test_the_engine_path_still_removes_a_numeric_scan_target_ref() -> None:
+    """The result path does not read the upload setting and keeps its own
+    handling of shapes the engine never writes."""
+    document, left_out = sbom_for_persistence(_scan_target_document(7))
+    assert left_out == 1
+    assert document["dependencies"] == [{"ref": "p", "dependsOn": []}]
+
+
+def test_the_engine_path_still_raises_on_a_list_scan_target_ref() -> None:
+    with pytest.raises(TypeError):
+        sbom_for_persistence(_scan_target_document(["x"]))

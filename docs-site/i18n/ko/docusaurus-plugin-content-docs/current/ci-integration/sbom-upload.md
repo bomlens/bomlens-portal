@@ -225,10 +225,10 @@ BomLens Portal은 EU 인공지능법, AI 기본법, EU 사이버복원력법을 
 
 BomLens 1.15.13부터는 스캔한 이미지·바이너리·펌웨어를 별도 컴포넌트로 적고, Go 표준 라이브러리를 `pkg:github/golang/go@go<version>`으로 적습니다. Trivy는 이 이름을 매칭하지 못합니다. `BOMLENS_FORMAT_COMPAT_ENABLED=true`로 켜면(기본값은 꺼짐, [환경 변수](../reference/env-variables.md) 참고) `metadata.tools`에 BomLens가 적힌 CycloneDX 업로드를 엔진이 직접 수행한 스캔과 같은 방식으로 읽습니다.
 
-- 스캔 대상(`bomlens:scan-target` 컴포넌트)은 컴포넌트와 의존성 그래프에서 뺍니다.
+- 스캔 대상은 컴포넌트와 의존성 그래프에서 뺍니다. 문서의 `metadata.component`가 의존하는 `bomlens:scan-target` 컴포넌트를 스캔 대상으로 봅니다(의존성 그래프가 없으면 첫 번째 컴포넌트). 그 안에 든 컴포넌트는 남기고, 다른 위치의 표시는 무시합니다.
 - 표준 라이브러리는 `pkg:golang/stdlib@<version>`으로 저장하고, Trivy에도 같은 이름을 쓴 사본을 넘기므로 취약점이 연결됩니다.
 
-업로드한 파일은 고치지 않습니다. SPDX 업로드와 다른 도구가 만든 문서는 이전과 같이 읽습니다.
+업로드한 파일은 고치지 않습니다. 뺀 컴포넌트와 이름을 바꾼 컴포넌트의 수는 스캔 메타데이터(`bomlens_format_compat`)에 기록합니다. SPDX 업로드와 다른 도구가 만든 문서는 이전과 같이 읽습니다.
 
 ## 운영체제 패키지
 

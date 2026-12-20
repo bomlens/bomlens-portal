@@ -120,7 +120,7 @@ def written_by_bomlens(document: dict[str, Any]) -> bool:
     )
 
 
-def trivy_view(sbom_path: Path, *, workspace: Path, require_marker: bool = True) -> Path:
+def trivy_view(sbom_path: Path, *, workspace: Path) -> Path:
     """The SBOM Trivy should read: ``sbom_path``, or a rewritten copy.
 
     For the rematch beat, which runs Trivy on the preserved SBOM exactly as the
@@ -128,10 +128,6 @@ def trivy_view(sbom_path: Path, *, workspace: Path, require_marker: bool = True)
     such a document as it is would let the reconcile delete the standard
     library's findings. Raises :class:`GoStdlibRewriteError` when the document
     may need the rewrite and it cannot be made; the caller must then not match.
-
-    ``require_marker`` skips the parse of a file whose bytes never spell the new
-    purl. A caller that has parsed the document and found the standard library
-    passes ``False``: an uploaded file may write ``/`` as ``\\/``.
     """
     try:
         try:
@@ -139,7 +135,7 @@ def trivy_view(sbom_path: Path, *, workspace: Path, require_marker: bool = True)
         except FileNotFoundError:
             # Nothing to match: ``run_trivy_sbom`` reports the missing file.
             return sbom_path
-        if require_marker and _NEW_PREFIX.encode() not in data:
+        if _NEW_PREFIX.encode() not in data:
             return sbom_path
         document = json.loads(data)
         if not written_by_bomlens(document):

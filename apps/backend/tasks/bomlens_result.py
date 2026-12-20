@@ -308,6 +308,42 @@ def _filter_components(
     return kept, dropped
 
 
+def _without_scan_targets(
+    sbom: dict[str, Any], components: list[Any]
+) -> tuple[list[Any], Any, int]:
+    """``components`` and the dependency graph without the scan target.
+
+    The engine links the product root to the target and the target to what has
+    no other parent. With both entries gone, the graph is the one the engine
+    wrote before 1.15.13, so direct dependencies stay at depth 1.
+    """
+    targets = [c for c in components if scan_target.is_scan_target(c)]
+    dependencies = sbom.get("dependencies")
+    if not targets:
+        return components, dependencies, 0
+    kept = [c for c in components if not scan_target.is_scan_target(c)]
+    refs = {c.get("bom-ref") for c in targets if c.get("bom-ref")}
+    if not isinstance(dependencies, list):
+        return kept, dependencies, len(targets)
+    metadata = sbom.get("metadata")
+    root = metadata.get("component") if isinstance(metadata, dict) else None
+    root_ref = root.get("bom-ref") if isinstance(root, dict) else None
+    pruned: list[Any] = []
+    for entry in dependencies:
+        if not isinstance(entry, dict):
+            pruned.append(entry)
+            continue
+        depends_on = entry.get("dependsOn")
+        if entry.get("ref") in refs:
+            continue
+        if isinstance(depends_on, list) and any(r in refs for r in depends_on):
+            if entry.get("ref") == root_ref and all(r in refs for r in depends_on):
+                continue
+            entry = {**entry, "dependsOn": [r for r in depends_on if r not in refs]}
+        pruned.append(entry)
+    return kept, pruned, len(targets)
+
+
 def sbom_for_persistence(
     sbom: dict[str, Any], *, container_image: bool = False
 ) -> tuple[dict[str, Any], int]:
@@ -322,7 +358,7 @@ def sbom_for_persistence(
     components = sbom.get("components")
     if not isinstance(components, list):
         return document, 0
-    components, dependencies, targets = scan_target.without_scan_targets(sbom, components)
+    components, dependencies, targets = _without_scan_targets(sbom, components)
     if targets:
         document["dependencies"] = dependencies
     kept, dropped = _filter_components(components, container_image=container_image)
