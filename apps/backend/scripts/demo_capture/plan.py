@@ -719,6 +719,10 @@ EXCLUDED: Mapping[str, str] = {
     "/v1/services/{service_id}/history": (
         "Imitated by the static adapter (demoStatic/services.ts)."
     ),
+    "/v1/services/{service_id}/deployments": (
+        "Deployment records are off in the demo; the service page asks only "
+        "when /about reports them on."
+    ),
 }
 
 # Never captured, whatever the plan says. Matched against the path template

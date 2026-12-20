@@ -58,6 +58,7 @@ from core.config import (
     change_requests_enabled,
     check_policies_write_enabled,
     commit_pinned_scans_enabled,
+    deployment_records_enabled,
     gate_checks_enabled,
     priority_storage_enabled,
     risk_v2_enabled,
@@ -286,6 +287,15 @@ SWITCHED_PARAMETERS: tuple[tuple[str, str, str, Any], ...] = (
 #: the document drops it from the enum and the suffix from the description.
 SWITCHED_QUERY_VALUES: tuple[tuple[str, str, str, str, str, Any], ...] = (
     (*_FINDINGS_LIST, "sort", "priority", SORT_DESCRIPTION_PRIORITY, priority_storage_enabled),
+    # The reason code of priority model p2 (unit 3-14): refused like an
+    # unknown value while deployment records are off.
+    (
+        *_FINDINGS_LIST,
+        "priority_reason",
+        "deployed_production",
+        "",
+        deployment_records_enabled,
+    ),
 )
 
 
@@ -332,9 +342,12 @@ def _hide_switched_off_parameters(schema: dict[str, Any]) -> None:
             for holder in (parameter, parameter.get("schema", {})):
                 if isinstance(holder.get("description"), str):
                     holder["description"] = holder["description"].replace(suffix, "")
-            enum = parameter.get("schema", {}).get("enum")
-            if isinstance(enum, list):
-                parameter["schema"]["enum"] = [v for v in enum if v != value]
+            schema_ = parameter.get("schema", {})
+            # A repeatable parameter carries its values on ``items``.
+            for holder in (schema_, schema_.get("items", {})):
+                enum = holder.get("enum")
+                if isinstance(enum, list):
+                    holder["enum"] = [v for v in enum if v != value]
 
 
 def hide_switched_off_fields(schema: dict[str, Any]) -> dict[str, Any]:
@@ -373,8 +386,10 @@ def install_openapi(app: FastAPI) -> None:
         # :data:`SWITCHED_PARAMETERS`;
         # ``SECURITY_CHECK_REPORTED_SERVICE_ENABLED``, see
         # :data:`SWITCHED_REQUEST_FIELDS` and ``api.v1.services``;
-        # ``VCS_CONNECTIONS_ENABLED``, see ``api.v1.admin.vcs_connections``),
-        # so a document built under one value is not served under the other.
+        # ``VCS_CONNECTIONS_ENABLED``, see ``api.v1.admin.vcs_connections``;
+        # ``DEPLOYMENT_RECORDS_ENABLED``, see ``api.v1.deployments`` and
+        # :data:`SWITCHED_QUERY_VALUES`), so a document built under one value
+        # is not served under the other.
         key = (
             services_enabled(),
             change_requests_enabled(),
@@ -385,6 +400,7 @@ def install_openapi(app: FastAPI) -> None:
             security_check_reported_service_enabled(),
             gate_checks_enabled(),
             vcs_connections_enabled(),
+            deployment_records_enabled(),
         )
         if app.openapi_schema and getattr(app.state, "openapi_schema_key", None) == key:
             return app.openapi_schema

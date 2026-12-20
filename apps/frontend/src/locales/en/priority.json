@@ -27,6 +27,10 @@
     "tier": "Tier"
   },
   "reason": {
+    "deployed_production": {
+      "label": "Deployed to production",
+      "text": "A deployment record reports that the scan with this finding runs in production. A reported value, not checked by the portal. Deployment: raises the tier one step."
+    },
     "environment_unknown": {
       "label": "Environment unknown",
       "text": "No service declares the environment, so it counts as production. Service context: these reasons together raise the tier one step at most."

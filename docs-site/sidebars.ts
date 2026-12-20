@@ -135,6 +135,7 @@ const sidebars: SidebarsConfig = {
         "reference/sarif-upload-api",
         "reference/security-findings-api",
         "reference/services-api",
+        "reference/deployment-records-api",
         "reference/change-requests-api",
         "reference/check-policies-api",
         "reference/commit-pinned-scans",

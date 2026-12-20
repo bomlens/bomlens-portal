@@ -364,7 +364,8 @@ conditions, and a change of priority does not change a gate result.
 The priority answers "what should be fixed first". Each finding gets one of
 four tiers, `urgent`, `high`, `medium` and `low`, and a list of reason codes
 that say which inputs moved it. The model is versioned; this page describes
-model `p1`. How priority relates to services and risk model v2 is in
+model `p1`, and model `p2`, which adds one rule for
+[reported deployments](#priority-deployments). How priority relates to services and risk model v2 is in
 [What to fix first](./prioritisation.md).
 
 ### Priority on the screens {#priority-screens}
@@ -421,6 +422,7 @@ A severity nobody could normalise is not treated as the lowest one.
 | `exposure_unknown` | No service declares the exposure | `+1`, group `context` |
 | `production` | The service is declared production | `+1`, group `context` |
 | `environment_unknown` | No service declares the environment | `+1`, group `context` |
+| `deployed_production` | Model `p2` only: a current deployment record reports the scan with this finding as running in production | `+1`, group `deployment` |
 | `unreachable` | Reachability analysis proved there is no call path | `-1` |
 | `severity_unknown` | The severity is `unknown` | None, the base tier already places it |
 | `kev_unknown` | An SCA or container finding whose KEV status is not known | None |
@@ -448,6 +450,24 @@ the tier is computed again from the stored reason codes and what the
 service declares, when the findings are read, and only for the services you
 can see. The [Security findings API](../reference/security-findings-api.md#priority)
 returns both.
+
+### Reported deployments, model p2 {#priority-deployments}
+
+With `DEPLOYMENT_RECORDS_ENABLED` on, priorities are computed with model
+`p2`; with it off they stay on model `p1`, and `p1` is what this page
+describes everywhere else. Model `p2` is `p1` plus one rule. A person or CI
+[reports which scan or release of a project a service runs](../reference/deployment-records-api.md).
+A finding that a scan of a current production record saw gets
+`deployed_production` and one tier up, in its own group, so among findings
+whose other inputs are the same the ones running in production come first.
+
+A deployment record is a reported value: the portal does not check that the
+scan is what runs. It only raises. A newer record that names another scan
+takes the raise away from findings that are not in that scan, and puts them
+back where model `p1` would put them, never lower. Turning the setting on or
+off changes the model; each stored value moves to the other model at its
+next recompute or the daily backfill, and until then its service tiers are
+not shown.
 
 ### Order inside a tier {#priority-order}
 

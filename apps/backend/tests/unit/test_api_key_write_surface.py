@@ -31,6 +31,9 @@ EXPECTED_KEY_WRITE_ROUTES: set[tuple[str, str]] = {
     ("POST", "/v1/projects/{project_id}/sbom-ingest"),
     ("POST", "/v1/scans/{scan_id}/post-pr-comment"),
     ("POST", "/v1/projects/{project_id}/security-checks/sarif"),
+    # Unit 3-14: a read-only key gets 403, pinned in
+    # tests/integration/test_deployment_records_api.py and the existence-hide matrix.
+    ("POST", "/v1/projects/{project_id}/deployments"),
 }
 
 

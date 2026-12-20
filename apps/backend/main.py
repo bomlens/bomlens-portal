@@ -75,6 +75,7 @@ from api.v1 import (
     webhooks_gitlab_router,
     ws_router,
 )
+from api.v1.deployments import router as deployments_router
 from api.v1.finding_exceptions import group_router as finding_exceptions_group_router
 from api.v1.finding_exceptions import project_router as finding_exceptions_project_router
 from api.v1.project_evidence import router as project_evidence_router
@@ -491,6 +492,7 @@ app.include_router(security_findings_router)
 # Services (stage 3, unit 3-05). Off with SERVICES_ENABLED (the default),
 # when every route answers 404 like a path that is not there.
 app.include_router(services_router)
+app.include_router(deployments_router)
 # Their exceptions (unit 2a-11), off with the same flag.
 app.include_router(finding_exceptions_project_router)
 app.include_router(finding_exceptions_group_router)

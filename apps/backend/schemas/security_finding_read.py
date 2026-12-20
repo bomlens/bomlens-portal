@@ -67,6 +67,7 @@ PriorityReason = Literal[
     "exposure_unknown",
     "production",
     "environment_unknown",
+    "deployed_production",
     "unreachable",
     "severity_unknown",
     "kev_unknown",

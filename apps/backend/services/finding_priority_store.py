@@ -33,7 +33,12 @@ The inputs, per finding of one ``(project_id, check_type)`` pair:
   Reachable when any such row is, unreachable when every one was analysed
   unreachable, unknown otherwise; a fix is available when any row names a
   fixed version and not available when none does. A finding no portal scan
-  saw (an upload's) has both unknown.
+  saw (an upload's) has both unknown;
+* under model p2 only (``DEPLOYMENT_RECORDS_ENABLED``, unit 3-14), whether a
+  scan of one of the project's current production deployment records saw
+  the finding (:func:`services.deployment_records.deployed_finding_ids`).
+  The model in force is :func:`current_priority_model`; a row stored under
+  the other one counts as changed and is rewritten.
 
 Every row of the pair is computed, open or closed, so a finding a person
 reopens has its value at once.
@@ -105,9 +110,11 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.orm import Session
 
-from core.config import priority_storage_enabled
+from core.config import deployment_records_enabled, priority_storage_enabled
 from models import Project, SecurityFinding, VulnerabilityFinding
 from models.security_finding_vocab import (
+    PRIORITY_MODEL_DEPLOYMENT,
+    PRIORITY_MODEL_VERSION,
     PRIORITY_SEVERITY_ORDER,
     PRIORITY_TIER_VALUES,
 )
@@ -147,6 +154,19 @@ DEADLOCK_SQLSTATE = "40P01"
 #: ``session.info`` key of the recompute requests waiting for the session's
 #: top-level transaction to commit (:func:`request_recompute_after_commit`).
 _PENDING_KEY = "finding_priority.pending"
+
+
+def current_priority_model() -> str:
+    """The model every priority is computed with now: ``p2`` while
+    ``DEPLOYMENT_RECORDS_ENABLED`` is on (unit 3-14), ``p1`` otherwise.
+
+    A stored value of the other model is recomputed by the next trigger of
+    its pair or the daily backfill; until then a reader shows its stored
+    tier and computes no service tier from it (``services.
+    finding_priority_read.for_service``).
+    """
+    return PRIORITY_MODEL_DEPLOYMENT if deployment_records_enabled() else PRIORITY_MODEL_VERSION
+
 
 # ---------------------------------------------------------------------------
 # The key
@@ -332,6 +352,12 @@ def recompute_pair(
         return PairRecompute("recomputed")
     vulnerability = load_vulnerability_inputs(session, {row[3] for row in rows})
     snapshot = _snapshot_facts(session, project_id, check_type, ids)
+    in_force = current_priority_model()
+    deployed: set[uuid.UUID] = set()
+    if in_force == PRIORITY_MODEL_DEPLOYMENT:
+        from services.deployment_records import deployed_finding_ids
+
+        deployed = deployed_finding_ids(session, project_id, check_type, ids)
 
     changed: list[tuple[uuid.UUID, StoredPriority]] = []
     for finding_id, severity, secret, ref, tier, key, reasons, model in rows:
@@ -351,7 +377,9 @@ def recompute_pair(
                     secret=bool(secret),
                     reachable=facts.reachable if facts else None,
                     fix_available=facts.fix_available if facts else None,
-                )
+                    deployed_production=finding_id in deployed,
+                ),
+                model=in_force,
             )
         )
         stored = (tier, key, tuple(reasons) if reasons is not None else None, model)
@@ -750,6 +778,7 @@ __all__ = [
     "RecomputeSummary",
     "SnapshotFacts",
     "StoredPriority",
+    "current_priority_model",
     "decode_priority_key",
     "encode_priority_key",
     "is_deadlock",

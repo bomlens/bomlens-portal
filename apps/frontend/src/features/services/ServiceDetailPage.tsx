@@ -25,6 +25,7 @@ import {
   type ServiceDetail,
 } from "./api";
 import { ChecksMatrix } from "./ChecksMatrix";
+import { Deployments } from "./Deployments";
 import { serviceErrorMessage, serviceErrorToken } from "./errors";
 import { History } from "./History";
 import { LinkProjectDialog } from "./LinkProjectDialog";
@@ -96,7 +97,9 @@ export function ServiceDetailPage() {
 function Detail({ service }: { service: ServiceDetail }) {
   const { t } = useTranslation("services");
   const user = useAuthStore((s) => s.user);
-  const cascade = useDeploymentFeatures().group_cascade === true;
+  const features = useDeploymentFeatures();
+  const cascade = features.group_cascade === true;
+  const deployments = features.deployment_records === true;
   // Parents matter only for a Team Admin elsewhere with no role on the owner.
   const ancestors = useOwnerAncestors(
     service.owner_group_id,
@@ -237,6 +240,12 @@ function Detail({ service }: { service: ServiceDetail }) {
               <TopFindings serviceId={service.id} projects={shown} />
             </Section>
           </>
+        ) : null}
+
+        {deployments ? (
+          <Section title={t("deployments.title")} testId="service-deployments-section">
+            <Deployments serviceId={service.id} />
+          </Section>
         ) : null}
 
         <Section title={t("history.title")} testId="service-history-section">

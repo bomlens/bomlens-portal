@@ -57,7 +57,7 @@ from sqlalchemy import BigInteger, DateTime, and_, false, literal, tuple_
 from sqlalchemy.sql.elements import ColumnElement
 
 from models import SecurityFinding
-from models.security_finding_vocab import PRIORITY_MODEL_VERSION, PRIORITY_SEVERITY_ORDER
+from models.security_finding_vocab import PRIORITY_SEVERITY_ORDER
 from services.finding_priority import (
     EPSS_GROUP_AT_OR_ABOVE_THRESHOLD,
     EPSS_GROUP_BELOW_THRESHOLD,
@@ -66,7 +66,7 @@ from services.finding_priority import (
     PriorityResult,
     compute_priority,
 )
-from services.finding_priority_store import decode_priority_key
+from services.finding_priority_store import current_priority_model, decode_priority_key
 from services.security_check_project_errors import InvalidCursor
 
 F = SecurityFinding
@@ -178,10 +178,11 @@ def stored_inputs(check_type: str, priority_key: int, reasons: Sequence[str]) ->
 
     The key holds KEV, the severity, the EPSS group and the EPSS score; the
     reason codes hold whether KEV, EPSS, reachability and a fix were known,
-    and the secret flag. An EPSS percentile is not stored: the group says
-    which side of the threshold it was on, and that is all the model reads
-    of it. :func:`compute_priority` of the result gives back the stored tier,
-    key and reasons (``tests/unit/test_finding_priority_read.py``).
+    the secret flag and (model p2) ``deployed_production``. An EPSS
+    percentile is not stored: the group says which side of the threshold it
+    was on, and that is all the model reads of it. :func:`compute_priority`
+    of the result gives back the stored tier, key and reasons
+    (``tests/unit/test_finding_priority_read.py``).
     """
     _tier, kev_bit, severity, group, negative_score = decode_priority_key(priority_key)
     if group not in (
@@ -220,18 +221,17 @@ def stored_inputs(check_type: str, priority_key: int, reasons: Sequence[str]) ->
         secret="secret" in codes,
         reachable=reachable,
         fix_available=fix,
+        deployed_production="deployed_production" in codes,
     )
 
 
 def for_service(row: SecurityFinding, *, exposure: str, environment: str) -> PriorityResult | None:
     """The priority of *row* for a service that declares *exposure* and
     *environment*, or None when the row has no stored priority of the
-    current model (a value of an older model is not rebuilt with new rules)."""
-    if (
-        row.priority_key is None
-        or row.priority_reasons is None
-        or row.priority_model != PRIORITY_MODEL_VERSION
-    ):
+    current model (:func:`services.finding_priority_store.current_priority_model`:
+    a value of the other model is not rebuilt with the rules in force)."""
+    model = current_priority_model()
+    if row.priority_key is None or row.priority_reasons is None or row.priority_model != model:
         return None
     base = stored_inputs(row.check_type, row.priority_key, row.priority_reasons)
     return compute_priority(
@@ -244,9 +244,11 @@ def for_service(row: SecurityFinding, *, exposure: str, environment: str) -> Pri
             secret=base.secret,
             reachable=base.reachable,
             fix_available=base.fix_available,
+            deployed_production=base.deployed_production,
             exposure=exposure,
             environment=environment,
-        )
+        ),
+        model=model,
     )
 
 
@@ -254,7 +256,7 @@ def item_fields(row: SecurityFinding, services: Sequence[Any]) -> dict[str, Any]
     """The priority fields of one list or detail item. *services* are the
     caller's visible services of the project, by name."""
     service_priorities: list[dict[str, Any]] | None = None
-    if row.priority_key is not None and row.priority_model == PRIORITY_MODEL_VERSION:
+    if row.priority_key is not None and row.priority_model == current_priority_model():
         service_priorities = []
         for service in services:
             result = for_service(row, exposure=service.exposure, environment=service.environment)

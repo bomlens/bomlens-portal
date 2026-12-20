@@ -49,6 +49,9 @@ from .component_approval import (  # noqa: E402,F401  (imported for metadata sid
 from .component_intake import (  # noqa: E402,F401  (imported for metadata side effects)
     ComponentIntakeRequest,
 )
+from .deployment_record import (  # noqa: E402,F401  (imported for metadata side effects)
+    DeploymentRecord,
+)
 from .eol_sync_state import (  # noqa: E402,F401  (imported for metadata side effects)
     EolSyncState,
 )
@@ -204,6 +207,7 @@ __all__ = [
     "ComponentDependencyEdge",
     "ComponentVersion",
     "EolSyncState",
+    "DeploymentRecord",
     "GateVerdict",
     "GateVerdictStatusName",
     "MaliciousSyncState",

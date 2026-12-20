@@ -10,6 +10,22 @@
     "restricted": "제한",
     "unknown": "알 수 없음"
   },
+  "deployments": {
+    "by_ci": "CI(키 삭제됨)",
+    "by_key": "CI, 키 {{prefix}}",
+    "by_person": "사람",
+    "empty": "볼 수 있는 프로젝트에 보고된 배포가 없습니다.",
+    "load_failed": "배포 기록을 불러오지 못했습니다.",
+    "project": "프로젝트",
+    "release": "릴리스 {{label}}",
+    "reported_note": "사람이나 CI가 보고한 값입니다. 포털은 보고된 내용을 보여 줄 뿐, 실제로 이 버전이 돌고 있는지는 확인하지 않습니다.",
+    "reporter": "보고자",
+    "scan": "스캔 {{id}}",
+    "title": "보고된 배포",
+    "unresolved": "맞는 스캔 없음",
+    "version": "버전",
+    "when": "보고 시각"
+  },
   "detail": {
     "back": "전체 서비스",
     "capped": "게이트 현황과 결과는 프로젝트 {{total}}개 중 앞의 {{shown}}개만 다룹니다.",

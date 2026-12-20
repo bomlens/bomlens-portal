@@ -307,8 +307,16 @@ EXCEPTION_EFFECTIVE_STATUS = "suppressed"
 # ``tests/unit/test_judgment_read_sites.py`` keeps it that way. Changing a
 # value below changes the model, so it needs a new model version.
 
-#: The version every priority computed from this table carries.
+#: The version every priority computed from this table carries, and the
+#: model in force while ``DEPLOYMENT_RECORDS_ENABLED`` is off.
 PRIORITY_MODEL_VERSION: Final = "p1"
+
+#: Model p2 (unit 3-14, D3-11): p1 plus one rule, ``deployed_production``.
+#: In force while ``DEPLOYMENT_RECORDS_ENABLED`` is on.
+PRIORITY_MODEL_DEPLOYMENT: Final = "p2"
+
+#: Every model version, oldest first.
+PRIORITY_MODEL_VALUES: tuple[str, ...] = (PRIORITY_MODEL_VERSION, PRIORITY_MODEL_DEPLOYMENT)
 
 #: Tiers, most urgent first.
 PRIORITY_TIER_VALUES: tuple[str, ...] = ("urgent", "high", "medium", "low")
@@ -359,8 +367,10 @@ PRIORITY_EFFECT_VALUES: tuple[str, ...] = ("floor", "raise", "lower", "none")
 #: ``context`` is where the code runs. An unknown exposure or environment
 #: raises like a declared internet-facing production service (revision 1,
 #: D3-4: unknown is not zero), so declaring a service internal and
-#: non-production is what takes the context raise away.
-PRIORITY_RAISE_GROUPS: tuple[str, ...] = ("exploitability", "context")
+#: non-production is what takes the context raise away. ``deployment``
+#: (model p2 only) is a reported deployment: the finding is in the scan a
+#: person or CI reported as running in production.
+PRIORITY_RAISE_GROUPS: tuple[str, ...] = ("exploitability", "context", "deployment")
 
 #: The rule table: ``(reason code, effect, argument)``. The argument is the
 #: tier of a ``floor`` and the group of a ``raise``, and None otherwise. The
@@ -383,8 +393,45 @@ PRIORITY_RULES: tuple[tuple[str, str, str | None], ...] = (
     ("fix_unknown", "none", None),
 )
 
-#: The closed vocabulary of reason codes.
-PRIORITY_REASON_CODES: tuple[str, ...] = tuple(code for code, _effect, _arg in PRIORITY_RULES)
+#: Model p2's rule table (unit 3-14, D3-11): p1's with ``deployed_production``
+#: after the environment rules, written out so the guides and the screens
+#: read one literal table (a unit test holds it to p1 plus that one row).
+#: The finding is in the scan that a deployment record reports as running in
+#: production now (``services.deployment_records``). One tier up, in its own
+#: raise group, so among findings with the same other inputs the deployed
+#: ones rank first. The record is a reported value (D3-8): it only raises,
+#: and a newer record that names another scan takes the raise away again,
+#: never lower than model p1 would put the finding.
+PRIORITY_RULES_P2: tuple[tuple[str, str, str | None], ...] = (
+    ("kev", "floor", "urgent"),
+    ("secret", "floor", "high"),
+    ("epss_high", "raise", "exploitability"),
+    ("reachable", "raise", "exploitability"),
+    ("internet_exposed", "raise", "context"),
+    ("exposure_unknown", "raise", "context"),
+    ("production", "raise", "context"),
+    ("environment_unknown", "raise", "context"),
+    ("deployed_production", "raise", "deployment"),
+    ("unreachable", "lower", None),
+    ("severity_unknown", "none", None),
+    ("kev_unknown", "none", None),
+    ("epss_unknown", "none", None),
+    ("reachability_unknown", "none", None),
+    ("fix_available", "none", None),
+    ("fix_unknown", "none", None),
+)
+
+#: The rule table of each model version.
+PRIORITY_RULES_BY_MODEL: Final[dict[str, tuple[tuple[str, str, str | None], ...]]] = {
+    PRIORITY_MODEL_VERSION: PRIORITY_RULES,
+    PRIORITY_MODEL_DEPLOYMENT: PRIORITY_RULES_P2,
+}
+
+#: The closed vocabulary of reason codes, of every model, in rule order.
+PRIORITY_REASON_CODES: tuple[str, ...] = tuple(code for code, _effect, _arg in PRIORITY_RULES_P2)
+
+#: The reason codes only a later model gives, with the model that adds each.
+PRIORITY_REASON_CODE_MODEL: Final[dict[str, str]] = {"deployed_production": "p2"}
 
 #: Gates whose findings name a vulnerability, so KEV, EPSS, reachability and a
 #: fixed version are expected and their absence is reported as unknown. On the
@@ -423,10 +470,15 @@ __all__ = [
     "PRIORITY_ENVIRONMENT_VALUES",
     "PRIORITY_EPSS_PERCENTILE_THRESHOLD",
     "PRIORITY_EXPOSURE_VALUES",
+    "PRIORITY_MODEL_DEPLOYMENT",
+    "PRIORITY_MODEL_VALUES",
     "PRIORITY_MODEL_VERSION",
     "PRIORITY_RAISE_GROUPS",
     "PRIORITY_REASON_CODES",
+    "PRIORITY_REASON_CODE_MODEL",
     "PRIORITY_RULES",
+    "PRIORITY_RULES_BY_MODEL",
+    "PRIORITY_RULES_P2",
     "PRIORITY_SEVERITY_ORDER",
     "PRIORITY_TIER_VALUES",
     "PRIORITY_VULNERABILITY_CHECK_TYPES",

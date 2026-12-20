@@ -33,6 +33,8 @@ sidebar_label: 서비스 API
 결과 목록은 프로젝트가 속한 서비스 가운데 내가 볼 수 있는 서비스마다, 목록을 읽을 때
 이 두 값으로 계산한 결과의 등급을 보여 줍니다(`service_priorities`.
 [우선순위 정렬](./security-findings-api.md#priority) 참고).
+서비스가 프로젝트의 어떤 스캔이나 릴리스를 돌리는지는 [배포 기록](./deployment-records-api.md)으로
+따로 보고하며, 선언한 속성을 바꾸지 않습니다.
 
 ```
 GET    /v1/services

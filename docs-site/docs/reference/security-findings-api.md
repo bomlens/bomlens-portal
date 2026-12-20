@@ -89,7 +89,7 @@ cursor of the next page.
 | `sla` | `overdue`, `due_soon`, `paused`, `none` | Findings by remediation deadline, described in [Remediation SLA](#sla) |
 | `due_within_days` | 1 to 365, default 7 | The window of `sla=due_soon` |
 | `priority_tier` | `urgent`, `high`, `medium`, `low` | Findings whose stored priority tier is one of these, described in [Ordering by priority](#priority). At most 4 values |
-| `priority_reason` | A [reason code](../user-guide/devsecops-findings.md#priority-rules), such as `kev` or `secret` | Findings whose stored reason codes include any of these. At most 15 values |
+| `priority_reason` | A [reason code](../user-guide/devsecops-findings.md#priority-rules), such as `kev` or `secret` | Findings whose stored reason codes include any of these. At most 16 values. `deployed_production` is taken only while `DEPLOYMENT_RECORDS_ENABLED` is on |
 | `sort` | `severity` (default), `last_seen`, `first_seen`, `priority` | The order, described below |
 | `limit` | 1 to 100, default 50 | Findings per page |
 | `cursor` | The `next_cursor` of the previous page | The next page |
@@ -155,7 +155,7 @@ Each finding then carries:
 |---|---|
 | `priority_tier` | The stored tier, computed without a service. Null until the portal first computes it |
 | `priority_reasons` | Its reason codes, in rule order |
-| `priority_model` | The model that computed it, such as `p1` |
+| `priority_model` | The model that computed it: `p1`, or `p2` while [deployment records](./deployment-records-api.md) are on |
 | `priority_computed_at` | When the stored value last changed. A computation that finds the same value does not move it |
 | `service_priorities` | For each service the project belongs to and you can see, by service name: `service_id`, `service_name`, the service's `exposure` and `environment`, and the `priority_tier` and `priority_reasons` for that service. Empty when there is none; null while the finding has no stored value of the current model |
 

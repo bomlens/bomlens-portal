@@ -56,6 +56,11 @@
       "SELECT",
       "UPDATE"
     ],
+    "deployment_records": [
+      "DELETE",
+      "INSERT",
+      "SELECT"
+    ],
     "eol_sync_state": [
       "INSERT",
       "SELECT",
