@@ -475,6 +475,8 @@ def test_retention_removes_old_replaced_rows_and_keeps_current_ones() -> None:
                 select(AuditLog).where(
                     AuditLog.target_table == "deployment_records",
                     AuditLog.target_id == str(old_replaced),
+                    # The row's own insert may be audited too.
+                    AuditLog.action == "delete",
                 )
             ).scalars()
         )

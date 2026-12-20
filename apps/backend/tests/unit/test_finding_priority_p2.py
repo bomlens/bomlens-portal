@@ -216,3 +216,23 @@ def test_the_findings_filter_takes_the_code_only_while_the_switch_is_on(
     with pytest.raises(Exception, match="Input should be"):
         check("deployed_production")
     assert check("kev") == "kev"
+
+
+@pytest.mark.parametrize(("value", "count"), [(None, 15), ("true", 16)])
+def test_the_document_lists_and_caps_the_codes_in_force(
+    monkeypatch: pytest.MonkeyPatch, value: str | None, count: int
+) -> None:
+    from main import app
+
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "true")
+    if value is None:
+        monkeypatch.delenv(SWITCH, raising=False)
+    else:
+        monkeypatch.setenv(SWITCH, value)
+    operation = app.openapi()["paths"]["/v1/projects/{project_id}/findings"]["get"]
+    [parameter] = [p for p in operation["parameters"] if p["name"] == "priority_reason"]
+    schema = parameter["schema"]
+    assert len(schema["items"]["enum"]) == count
+    assert ("deployed_production" in schema["items"]["enum"]) is (value is not None)
+    assert schema["maxItems"] == count

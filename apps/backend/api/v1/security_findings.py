@@ -185,18 +185,20 @@ def _reason_codes_in_force() -> tuple[str, ...]:
     )
 
 
-def _at_most(cap: int) -> Any:
+def _at_most(cap: int | Callable[[], int]) -> Any:
     """At most *cap* repeats while ``PRIORITY_STORAGE_ENABLED`` is on: one per
     value of the closed list, so no useful query is refused. While it is off
     the parameter does not exist and any number of repeats is ignored. The
-    error is the one ``Query(max_length=...)`` raises."""
+    error is the one ``Query(max_length=...)`` raises. A callable is read per
+    request, like :func:`_closed_value`'s list."""
 
     def check(values: Sequence[str]) -> Sequence[str]:
-        if priority_storage_enabled() and len(values) > cap:
+        limit = cap() if callable(cap) else cap
+        if priority_storage_enabled() and len(values) > limit:
             raise PydanticCustomError(
                 "too_long",
                 "List should have at most {max_length} items after validation, not {actual_length}",
-                {"field_type": "List", "max_length": cap, "actual_length": len(values)},
+                {"field_type": "List", "max_length": limit, "actual_length": len(values)},
             )
         return values
 
@@ -306,7 +308,7 @@ async def list_security_findings(
     ] = (),
     priority_reason: Annotated[
         Sequence[PriorityReasonParam],
-        AfterValidator(_at_most(len(PRIORITY_REASON_CODES))),
+        AfterValidator(_at_most(lambda: len(_reason_codes_in_force()))),
         Query(
             description=(
                 "Repeatable. The stored reason codes hold any of these. Only while "

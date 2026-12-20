@@ -348,6 +348,10 @@ def _hide_switched_off_parameters(schema: dict[str, Any]) -> None:
                 enum = holder.get("enum")
                 if isinstance(enum, list):
                     holder["enum"] = [v for v in enum if v != value]
+            # A cap of one repeat per value shrinks with the list.
+            items = schema_.get("items", {}).get("enum")
+            if isinstance(items, list) and isinstance(schema_.get("maxItems"), int):
+                schema_["maxItems"] = min(schema_["maxItems"], len(items))
 
 
 def hide_switched_off_fields(schema: dict[str, Any]) -> dict[str, Any]:

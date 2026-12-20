@@ -89,7 +89,7 @@ cursor of the next page.
 | `sla` | `overdue`, `due_soon`, `paused`, `none` | Findings by remediation deadline, described in [Remediation SLA](#sla) |
 | `due_within_days` | 1 to 365, default 7 | The window of `sla=due_soon` |
 | `priority_tier` | `urgent`, `high`, `medium`, `low` | Findings whose stored priority tier is one of these, described in [Ordering by priority](#priority). At most 4 values |
-| `priority_reason` | A [reason code](../user-guide/devsecops-findings.md#priority-rules), such as `kev` or `secret` | Findings whose stored reason codes include any of these. At most 16 values. `deployed_production` is taken only while `DEPLOYMENT_RECORDS_ENABLED` is on |
+| `priority_reason` | A [reason code](../user-guide/devsecops-findings.md#priority-rules), such as `kev` or `secret` | Findings whose stored reason codes include any of these. At most 15 values, or 16 while `DEPLOYMENT_RECORDS_ENABLED` is on, the only time `deployed_production` is taken |
 | `sort` | `severity` (default), `last_seen`, `first_seen`, `priority` | The order, described below |
 | `limit` | 1 to 100, default 50 | Findings per page |
 | `cursor` | The `next_cursor` of the previous page | The next page |

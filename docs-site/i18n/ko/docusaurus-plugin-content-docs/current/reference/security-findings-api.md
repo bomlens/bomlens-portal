@@ -86,7 +86,7 @@ API는 다음 중 처음 해당하는 것으로 응답합니다. 인증(401), �
 | `sla` | `overdue`, `due_soon`, `paused`, `none` | 조치 기한에 따른 결과. [조치 기한](#sla)에서 설명합니다 |
 | `due_within_days` | 1~365, 기본값 7 | `sla=due_soon`의 기간 |
 | `priority_tier` | `urgent`, `high`, `medium`, `low` | 저장된 우선순위 등급이 이 가운데 하나인 결과. [우선순위 정렬](#priority)에서 설명합니다. 값은 최대 4개 |
-| `priority_reason` | `kev`, `secret` 같은 [근거 코드](../user-guide/devsecops-findings.md#priority-rules) | 저장된 근거 코드에 이 가운데 하나라도 있는 결과. 값은 최대 16개. `deployed_production`은 `DEPLOYMENT_RECORDS_ENABLED`가 켜져 있을 때만 받음 |
+| `priority_reason` | `kev`, `secret` 같은 [근거 코드](../user-guide/devsecops-findings.md#priority-rules) | 저장된 근거 코드에 이 가운데 하나라도 있는 결과. 값은 최대 15개. `DEPLOYMENT_RECORDS_ENABLED`가 켜져 있으면 16개이고, 이때만 `deployed_production`을 받음 |
 | `sort` | `severity`(기본값), `last_seen`, `first_seen`, `priority` | 정렬 순서. 아래에서 설명합니다 |
 | `limit` | 1~100, 기본값 50 | 한 페이지의 결과 수 |
 | `cursor` | 직전 페이지의 `next_cursor` | 다음 페이지 |
