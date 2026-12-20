@@ -27,6 +27,8 @@ Sub-routers:
     #385: per-organization ticket-tracker logins for the ticket-status read-back)
   - ``sca_verdict_cutover`` (``/v1/admin/sca-verdict-cutover``, stage 2b-10a:
     the SCA verdict cutover's pairs by state and the default branches to set)
+  - ``commit_status_hooks`` (``/v1/admin/commit-status-hooks``, unit 4-14:
+    pending webhooks that stopped arriving, check runs the host refused)
   - ``vcs_connections`` (``/v1/admin/vcs-connections/*`` and the app
     credential commit-status switch, stage 4-07, behind
     ``VCS_CONNECTIONS_ENABLED``)
@@ -49,6 +51,7 @@ from . import (
     api_keys,
     audit,
     backup,
+    commit_status_hooks,
     disk,
     eol,
     health,
@@ -92,6 +95,7 @@ router.include_router(eol.router)
 router.include_router(malicious.router)
 router.include_router(sca_verdict_cutover.router)
 router.include_router(vcs_connections.router)
+router.include_router(commit_status_hooks.router)
 
 
 __all__ = ["router"]

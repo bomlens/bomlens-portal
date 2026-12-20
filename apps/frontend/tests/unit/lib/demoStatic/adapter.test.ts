@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { accessTokenSubject, api } from "@/lib/api";
 import {
+  COMMIT_STATUS_HOOKS_OFF,
   STATIC_DEMO_ADAPTER_MARKER,
   createStaticDemoAdapter,
   demoAccessToken,
@@ -218,6 +219,17 @@ describe("static demo adapter", () => {
     it("reports no OAuth providers", async () => {
       const res = await client.get("/auth/oauth/providers");
       expect(res.data).toEqual({ providers: [] });
+    });
+
+    it("answers the pipeline webhook health as off, and 404 to the developer role", async () => {
+      storage.setItem(STATIC_DEMO_ROLE_STORAGE_KEY, "explore");
+      const res = await client.get("/v1/admin/commit-status-hooks");
+      expect(res.data).toEqual(COMMIT_STATUS_HOOKS_OFF);
+      expect(res.data.enabled).toBe(false);
+      expect(fetchStub).not.toHaveBeenCalled();
+      storage.setItem(STATIC_DEMO_ROLE_STORAGE_KEY, "dev");
+      expect(await statusOf(client.get("/v1/admin/commit-status-hooks"))).toBe(404);
+      expect(reportMissing).not.toHaveBeenCalled();
     });
 
     it("drops client error reports with 204", async () => {

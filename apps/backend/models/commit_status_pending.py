@@ -84,6 +84,7 @@ PENDING_DELIVERY_REASONS: tuple[str, ...] = (
     "other_target",
     "status_canceled",
     "verdict_carried",
+    "pipeline_mismatch",
 )
 
 

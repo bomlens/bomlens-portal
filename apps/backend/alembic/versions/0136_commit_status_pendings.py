@@ -71,6 +71,7 @@ _REASONS = (
     "other_target",
     "status_canceled",
     "verdict_carried",
+    "pipeline_mismatch",
 )
 _COMMIT_SHA_PATTERN = "^([0-9a-f]{40}|[0-9a-f]{64})$"
 _STATUS_NAME_PATTERN = "^bomlens-portal/[a-z0-9]([a-z0-9._-]*[a-z0-9])?$"

@@ -134,6 +134,7 @@
   "GET /v1/admin/backup/{name}/download": [
     "name"
   ],
+  "GET /v1/admin/commit-status-hooks": [],
   "GET /v1/admin/disk": [],
   "GET /v1/admin/eol/health": [],
   "GET /v1/admin/health": [],

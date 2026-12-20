@@ -10,11 +10,19 @@ It is readable by whoever can read the project, and is not there while
 ``would_post`` and ``reason``: a connection is a credential surface, which the
 viewer grade does not see (tests/contracts/viewer-target-matrix.json). The
 other fields are left out of the response, and developers and above get them.
+
+While ``COMMIT_STATUS_PENDING_ENABLED`` is on and the project posts verdicts
+(it has a reserved status name), ``hook_deliveries`` says whether the
+pending webhook's deliveries arrive: ``none`` (never), ``recent`` (within 24
+hours) or ``stale``. Everyone who can read the view gets it; the time of the
+last delivery (``last_hook_delivery_at``) goes to developers and above with
+the other details.
 """
 
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Request, Response, status
@@ -26,6 +34,7 @@ from core.db import get_db
 from core.errors import problem_response
 from core.security import CurrentUser, require_role
 from services import vcs_connection_service as svc
+from services.commit_status_hook_health import project_hook_delivery
 from services.project_service import ProjectError, get_project
 from services.security_check_access import effective_project_role
 
@@ -55,6 +64,10 @@ class StatusPublisherOut(BaseModel):
     base_url: str | None = None
     name: str | None = None
     posting_account: str | None = None
+    # Present while pending statuses are on and the project posts verdicts.
+    hook_deliveries: Literal["none", "recent", "stale"] | None = None
+    # Developer and above only, with hook_deliveries.
+    last_hook_delivery_at: datetime | None = None
 
 
 @router.get(
@@ -86,7 +99,12 @@ async def get_status_publisher_endpoint(
         would_post=preview.source is not None,
         reason=preview.reason,  # type: ignore[arg-type]
     )
+    delivery = await project_hook_delivery(session, project)
+    if delivery is not None:
+        body.hook_deliveries = delivery.state
     if await effective_project_role(session, actor, project.team_id) in _DETAIL_ROLES:
+        if delivery is not None:
+            body.last_hook_delivery_at = delivery.last_received_at
         body.source = preview.source  # type: ignore[assignment]
         body.repo_full_name = preview.repo_full_name
         body.host_kind = preview.host_kind

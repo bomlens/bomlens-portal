@@ -60,6 +60,13 @@ export interface StatusPublisher {
   base_url?: string | null;
   name?: string | null;
   posting_account?: string | null;
+  /**
+   * Whether the pending webhook's deliveries arrive (unit 4-14). Present
+   * while pending statuses are on and the project posts verdicts.
+   */
+  hook_deliveries?: "none" | "recent" | "stale" | null;
+  /** When the last one arrived; developer and above only. */
+  last_hook_delivery_at?: string | null;
 }
 
 export interface CreateConnectionInput {

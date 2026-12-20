@@ -212,6 +212,19 @@ class GitLabAdapter(VcsAdapter):
             raise VcsBadGateway("gitlab statuses response was not a list")
         return [_status_from(entry) for entry in payload]
 
+    async def get_pipeline_sha(self, *, repo_full_name: str, pipeline_id: int) -> str | None:
+        """The commit a pipeline of the project ran on (unit 4-14: a
+        pipeline id from a hook body is checked here before it is trusted).
+        A pipeline of another project answers 404 (:class:`VcsNotFound`)."""
+        project = _project(repo_full_name)
+        payload = await self._json(
+            "GET",
+            f"{self._base}/projects/{project}/pipelines/{int(pipeline_id)}",
+            what="get-pipeline",
+        )
+        sha = payload.get("sha") if isinstance(payload, dict) else None
+        return sha if isinstance(sha, str) else None
+
     async def get_merge_settings(self, *, repo_full_name: str) -> MergeSettings:
         project = _project(repo_full_name)
         info = await self._json("GET", f"{self._base}/projects/{project}", what="get-project")

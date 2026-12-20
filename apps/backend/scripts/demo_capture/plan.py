@@ -721,6 +721,10 @@ EXCLUDED: Mapping[str, str] = {
     "/v1/admin/vcs-connections": "The demo answers the features flag off, so no screen asks.",
     "/v1/admin/github-app-credentials/commit-statuses": "Same: the connections screen is off.",
     "/v1/projects/{project_id}/status-publisher": "Same: the project notice is off.",
+    "/v1/admin/commit-status-hooks": (
+        "Imitated by the static adapter (demoStatic/adapter.ts), which answers "
+        "pending statuses off, so the admin health panel draws nothing."
+    ),
     "/v1/services/{service_id}": "Imitated by the static adapter (demoStatic/services.ts).",
     "/v1/services/{service_id}/history": (
         "Imitated by the static adapter (demoStatic/services.ts)."

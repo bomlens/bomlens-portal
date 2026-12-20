@@ -87,6 +87,9 @@ PULL_REQUEST_ACTIONS = frozenset({"opened", "synchronize", "reopened"})
 GITLAB_PIPELINE_EVENT = "Pipeline Hook"
 #: Longest delivery id kept (``webhook_deliveries.delivery_id`` is 128).
 _DELIVERY_ID_MAX = 100
+#: Longest ``Idempotency-Key`` taken (GitLab sends a UUID); with the project
+#: prefix the id stays inside ``webhook_deliveries.delivery_id`` (128).
+_RETRY_KEY_MAX = 64
 
 BodyReader = Callable[[], Awaitable[bytes | None]]
 
@@ -212,7 +215,11 @@ def gitlab_delivery_id(
     each later status change of the pipeline is new. None when the payload
     names no pipeline."""
     if idempotency_key:
-        return _delivery_id(idempotency_key, "pipeline:key")
+        # Scoped by project like the fallback: one project's token cannot
+        # take a key another project's delivery will use.
+        if len(idempotency_key) > _RETRY_KEY_MAX:
+            raise WebhookHeaderMissing("the Idempotency-Key header is too long")
+        return _delivery_id(idempotency_key, f"pipeline:key:{project_id.hex}")
     attributes = payload.get("object_attributes")
     if not isinstance(attributes, dict):
         return None
@@ -290,6 +297,9 @@ async def receive_gitlab_pipeline(
 
     body = await _read(read_body)
     payload = _parse(body)
+    # Stamped before the duplicate check on purpose: the receipt says that
+    # verified deliveries arrive (a resend or retry counts), not that a
+    # new event was processed.
     await record_receipt(session, [project_id], "gitlab_pipeline_hook")
     delivery_id = gitlab_delivery_id(project_id, payload, idempotency_key, event_uuid)
     if delivery_id is None:

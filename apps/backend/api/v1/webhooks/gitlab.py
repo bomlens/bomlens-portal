@@ -65,9 +65,22 @@ def _problem_for_webhook_error(request: Request, exc: WebhookError) -> Response:
 _RETRY_KEY_MAX = 64
 
 
-def _retry_key(value: str | None) -> str | None:
+def _payload_project(payload: dict[str, Any]) -> str:
+    """GitLab's id of the project the hook is about (``project_id`` on a
+    push, ``project.id`` on a merge request), or ``-``."""
+    raw = payload.get("project_id")
+    if raw is None and isinstance(payload.get("project"), dict):
+        raw = payload["project"].get("id")
+    if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0:
+        return str(raw)
+    return "-"
+
+
+def _retry_key(value: str | None, payload: dict[str, Any]) -> str | None:
+    """``key:<gitlab project>:<Idempotency-Key>``: scoped by project so a
+    key sent with one project's hook cannot claim another project's."""
     if value and len(value) <= _RETRY_KEY_MAX and value.isprintable():
-        return f"key:{value}"
+        return f"key:{_payload_project(payload)}:{value}"
     return None
 
 
@@ -98,7 +111,7 @@ def _extract_delivery_id(
 
     Returns None if none of these are usable.
     """
-    key = _retry_key(retry_key)
+    key = _retry_key(retry_key, payload)
     if key is not None:
         return key
     if explicit:

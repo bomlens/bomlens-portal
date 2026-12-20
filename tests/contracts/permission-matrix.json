@@ -176,6 +176,11 @@
     },
     {
       "method": "GET",
+      "path": "/v1/admin/commit-status-hooks",
+      "gate": "super_admin_404"
+    },
+    {
+      "method": "GET",
       "path": "/v1/admin/scans",
       "gate": "super_admin_404"
     },

@@ -86,7 +86,15 @@ from core.config import (
     gate_verdict_max_concurrent_per_project,
     gate_verdict_repost_window_days,
 )
-from integrations.vcs import CommitStatus, GitHubAdapter, VcsAdapter, VcsError, adapter_for
+from integrations.vcs import (
+    CommitStatus,
+    GitHubAdapter,
+    GitLabAdapter,
+    VcsAdapter,
+    VcsError,
+    VcsUnauthorized,
+    adapter_for,
+)
 from models import (
     AuditLog,
     CommitStatusPending,
@@ -97,6 +105,7 @@ from models import (
 )
 from models.commit_status_pending import PENDING_RETRY_STATES
 from services import vcs_connection_service
+from services.commit_status_guard_problems import note_check_runs
 from services.gate_verdict_posting import (
     HOST_STATES,
     POST_TIMEOUT_SECONDS,
@@ -344,23 +353,28 @@ def is_ours(status: CommitStatus, account: Account) -> bool | None:
 
 
 async def foreign_check_runs(
-    adapter: VcsAdapter, repo: str, sha: str, name: str
+    adapter: VcsAdapter, repo: str, sha: str, name: str, project_id: uuid.UUID
 ) -> list[CommitStatus]:
     """Check runs named like our status (GitHub only). A required check
     matches by name across statuses and check runs, and the portal never
     writes a check run, so every one is someone else's. An app without the
-    checks permission cannot read them: logged, and treated as none."""
+    checks permission cannot read them: logged, noted for the admin health
+    panel as a configuration problem, and treated as none."""
     if not isinstance(adapter, GitHubAdapter):
         return []
     try:
-        return await adapter.list_check_runs(repo_full_name=repo, sha=sha, name=name)
+        runs = await adapter.list_check_runs(repo_full_name=repo, sha=sha, name=name)
     except VcsError as exc:
         log.warning(
             "commit_status_guard.check_runs_unreadable",
             error=type(exc).__name__,
             response_code=exc.response_code,
         )
+        if isinstance(exc, VcsUnauthorized):
+            await asyncio.to_thread(note_check_runs, project_id, refused=True)
         return []
+    await asyncio.to_thread(note_check_runs, project_id, refused=False)
+    return runs
 
 
 # ---------------------------------------------------------------------------
@@ -411,7 +425,12 @@ async def _report_forgery(
     if project is None:  # pragma: no cover - deleted between the post and here
         return False
     author = forged.author.username or forged.author.id or "unknown"
-    author_key = f"{kind}:{forged.author.id or forged.author.username or 'unknown'}"
+    # Per commit, and per run for a check run: every workflow run of a shared
+    # app (the Actions app) has the same author, and one forger must not
+    # hide another behind that author's earlier report.
+    who = forged.author.id or forged.author.username or "unknown"
+    run = f":{forged.id}" if kind == "check_run" and forged.id else ""
+    author_key = f"{kind}:{who}:{commit_sha}{run}"
     if await _reported_recently(session, target_table, target_id, author_key):
         await session.commit()
         log.info(
@@ -576,6 +595,50 @@ async def _still_owed(
     return None
 
 
+async def _carry_refused(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    target: PublisherTarget,
+    name: str,
+    sha: str,
+    pipeline_id: int,
+    seams: Seams,
+) -> tuple[str, str, bool] | None:
+    """Why a verdict is not carried to the hook's pipeline, as the row's
+    ``(state, reason, attempted)``, or None to carry it.
+
+    The pipeline id comes from the hook body, which anyone holding the
+    project's webhook token can write; the head keeps the highest id it was
+    carried to, so a made-up id (2^62) would stop every later carry. The
+    pipeline is read on the host first and must be this project's pipeline
+    of this commit. The project must also still be owed statuses (not
+    archived, a gate in block mode, the same name and target)."""
+    project = await session.get(Project, project_id)
+    if project is None or project.archived_at is not None:
+        await session.commit()
+        return "skipped", "not_enabled", False
+    refused = await _still_owed(session, project, target, name)
+    await session.commit()
+    if refused is not None:
+        return "skipped", refused, False
+
+    async def read(adapter: VcsAdapter, repo: str) -> str | None:
+        if not isinstance(adapter, GitLabAdapter):
+            return None
+        return await adapter.get_pipeline_sha(repo_full_name=repo, pipeline_id=pipeline_id)
+
+    try:
+        host_sha = await _with_adapter(session, target, seams, read)
+    except HostFailure as failure:
+        if failure.reason == "host_not_found":
+            return "skipped", "pipeline_mismatch", True
+        return failure.state, failure.reason, failure.attempted
+    if host_sha is None or host_sha.lower() != sha.lower():
+        log.warning("commit_status_guard.pipeline_mismatch", project_id=str(project_id))
+        return "skipped", "pipeline_mismatch", True
+    return None
+
+
 def _carries(head: GateVerdict, target: PublisherTarget | None, pipeline_id: int | None) -> bool:
     """A newer GitLab pipeline of a commit that already has a verdict: the
     merge request reads the statuses of its newest pipeline only, and a
@@ -617,7 +680,23 @@ async def post_pending(
             target = await resolve(session, project_id)
             await session.commit()
             head = await lock_head(session, project_id, sha, name)
-            if head is not None and _carries(head, target, pipeline_id):
+            carry = head is not None and _carries(head, target, pipeline_id)
+            await session.commit()
+            if carry:
+                assert target is not None and pipeline_id is not None
+                blocked = await _carry_refused(
+                    session, project_id, target, name, sha, pipeline_id, seams
+                )
+                if blocked is not None:
+                    state, reason, attempted = blocked
+                    await _mark(
+                        session, pending_id, state=state, reason=reason, attempted=attempted
+                    )
+                    return PendingResult(state, reason)
+                head = await lock_head(session, project_id, sha, name)
+                carry = head is not None and _carries(head, target, pipeline_id)
+            if carry:
+                assert head is not None
                 head.delivery_pipeline_id = pipeline_id
                 await session.commit()
                 delivery = await _post_and_record(
@@ -825,7 +904,9 @@ async def check_head(engine: AsyncEngine, key: HeadKey, *, seams: Seams | None =
             listed = await adapter.list_commit_statuses(
                 repo_full_name=repo, sha=key.commit_sha, pipeline_id=pipeline_id
             )
-            runs = await foreign_check_runs(adapter, repo, key.commit_sha, key.status_name)
+            runs = await foreign_check_runs(
+                adapter, repo, key.commit_sha, key.status_name, key.project_id
+            )
             return listed, runs
 
         try:
@@ -922,8 +1003,11 @@ async def check_pending(
         await session.commit()
         if target is None or project is None:
             return "skipped"
-        if await _still_owed(session, project, target, name) is not None:
+        refused = await _still_owed(session, project, target, name)
+        if refused is not None:
             await session.commit()
+            # Not owed any more: the row is closed, so the beat stops reading it.
+            await _mark(session, pending_id, state="skipped", reason=refused, attempted=False)
             return "skipped"
         account = await our_account(session, target, recorded)
         await session.commit()
@@ -934,7 +1018,7 @@ async def check_pending(
             listed = await adapter.list_commit_statuses(
                 repo_full_name=repo, sha=sha, pipeline_id=pipeline_id
             )
-            runs = await foreign_check_runs(adapter, repo, sha, name)
+            runs = await foreign_check_runs(adapter, repo, sha, name, project_id)
             shown = newest_named(listed, name, pipeline_id)
             if shown is None:
                 return None, "absent", None, runs

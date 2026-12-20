@@ -32,6 +32,7 @@ import {
   AnonymisationBacklogPanel,
   AnonymisationBacklogStaticDemo,
 } from "@/features/admin/health/AnonymisationBacklogPanel";
+import { CommitStatusHooksPanel } from "@/features/admin/health/CommitStatusHooksPanel";
 import { EolPanel } from "@/features/admin/health/EolPanel";
 import { MaliciousPanel } from "@/features/admin/health/MaliciousPanel";
 import { ScaVerdictCutoverPanel } from "@/features/admin/health/ScaVerdictCutoverPanel";
@@ -216,6 +217,11 @@ export function AdminHealthPage() {
         {/* Stage 2b: where the vulnerability verdicts live. Not captured for
             the static demo, whose installation has no cutover to report. */}
         {isStaticDemo() ? null : <ScaVerdictCutoverPanel />}
+
+        {/* Unit 4-14: pipeline webhooks that stopped, check runs the host
+            refused. Draws nothing while pending statuses are off, which is
+            what the static demo answers. */}
+        <CommitStatusHooksPanel />
 
         <div
           className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3"

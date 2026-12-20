@@ -180,6 +180,10 @@ class FakeGitLab:
     statuses: list[dict[str, Any]] = field(default_factory=list)
     posts: list[dict[str, Any]] = field(default_factory=list)
     lists: int = 0
+    #: Pipelines of the project (id to commit), for the carry's check; a
+    #: pipeline posted to is added there too.
+    pipelines: dict[int, str] = field(default_factory=dict)
+    pipeline_reads: int = 0
     users: dict[str, tuple[int, str]] = field(
         default_factory=lambda: {
             TOKEN: (PORTAL_USER, "portal-bot"),
@@ -239,8 +243,17 @@ class FakeGitLab:
             ):
                 return httpx.Response(400, json=GITLAB_API["same_state_400_pending"])
             self.posts.append({**body, "sha": sha, "token": token})
+            self.pipelines.setdefault(body["pipeline_id"], sha)
             entry = self.add(token, sha, body["name"], body["state"], body["pipeline_id"])
             return httpx.Response(201, json=entry)
+        if request.method == "GET" and "/pipelines/" in path:
+            self.pipeline_reads += 1
+            asked = int(path.rsplit("/", 1)[1])
+            if asked not in self.pipelines:
+                return httpx.Response(404, json={"message": "404 Not found"})
+            return httpx.Response(
+                200, json={"id": asked, "sha": self.pipelines[asked], "status": "running"}
+            )
         if request.method == "GET" and path.endswith("/statuses"):
             self.lists += 1
             sha = path.split("/commits/", 1)[1].split("/", 1)[0]
@@ -263,6 +276,8 @@ class FakeGitHub:
     statuses: list[dict[str, Any]] = field(default_factory=list)
     posts: list[dict[str, Any]] = field(default_factory=list)
     check_runs: list[dict[str, Any]] = field(default_factory=list)
+    #: The app lacks the checks read permission: listing answers 403.
+    check_runs_forbidden: bool = False
     users: dict[str, tuple[int, str]] = field(
         default_factory=lambda: {
             TOKEN: (7001, "portal-app[bot]"),
@@ -296,6 +311,8 @@ class FakeGitHub:
             sha = path.split("/commits/", 1)[1].split("/", 1)[0]
             rows = [s for s in self.statuses if s["sha"] == sha]
             return httpx.Response(200, json=list(reversed(rows)))
+        if request.method == "GET" and path.endswith("/check-runs") and self.check_runs_forbidden:
+            return httpx.Response(403, json={"message": "Resource not accessible by integration"})
         if request.method == "GET" and path.endswith("/check-runs"):
             sha = path.split("/commits/", 1)[1].split("/", 1)[0]
             name = request.url.params.get("check_name")
@@ -897,13 +914,15 @@ def test_the_delivery_id_prefers_the_retry_key() -> None:
     payload = json.loads(hook_body())
     key = DELIVERY_HEADERS["Idempotency-Key"]
     event = DELIVERY_HEADERS["X-Gitlab-Event-UUID"]
-    assert hooks.gitlab_delivery_id(project_id, payload, key, event) == f"pipeline:key:{key}"
+    assert hooks.gitlab_delivery_id(project_id, payload, key, event) == (
+        f"pipeline:key:{project_id.hex}:{key}"
+    )
     assert hooks.gitlab_delivery_id(project_id, payload, None, event) == (
         f"pipeline:{project_id.hex}:{PIPELINE}:pending:{event}"
     )
     assert hooks.gitlab_delivery_id(project_id, {"object_kind": "pipeline"}, None, None) is None
     with pytest.raises(WebhookHeaderMissing):
-        hooks.gitlab_delivery_id(project_id, payload, "x" * 200, None)
+        hooks.gitlab_delivery_id(project_id, payload, "x" * 65, None)
 
 
 async def test_a_hook_for_another_repository_is_ignored(
@@ -1552,6 +1571,7 @@ async def test_a_newer_pipeline_of_a_judged_commit_gets_the_verdict(
         http_client=seams.http_client,
     )
     name = submitted.verdict.status_name
+    host.pipelines[PIPELINE + 10] = SHA
     newer = await queue(db_factory, world, name, pipeline_id=PIPELINE + 10)
 
     result = await guard.post_pending(engine, newer, seams=seams)
@@ -1592,3 +1612,268 @@ async def test_an_app_event_resent_under_a_new_id_writes_nothing(
     assert again.json()["status"] == "ignored"
     assert len(pendings(world.project.id)) == 1 and len(sent) == 1
     assert "github_pull_request" in receipts(world.project.id)
+
+
+# ---------------------------------------------------------------------------
+# Verification follow-ups (PR #880)
+# ---------------------------------------------------------------------------
+
+
+async def _judged(
+    world: World, seams: Seams, db_factory: async_sessionmaker[Any]
+) -> tuple[Any, str]:
+    engine = engine_of(db_factory)
+    submitted = await submit_verdict(
+        engine,
+        project_id=world.project.id,
+        commit_sha=SHA,
+        pipeline_id=PIPELINE,
+        resolver=seams.resolver,
+        adapter_factory=seams.adapter_factory,
+        http_client=seams.http_client,
+    )
+    return engine, submitted.verdict.status_name
+
+
+def head_pipeline(verdict_name: str, world: World) -> int | None:
+    with sync_session_scope() as s:
+        return s.scalar(
+            select(GateVerdict.delivery_pipeline_id).where(
+                GateVerdict.project_id == world.project.id,
+                GateVerdict.status_name == verdict_name,
+                GateVerdict.is_head.is_(True),
+            )
+        )
+
+
+async def test_a_made_up_pipeline_id_is_not_carried(
+    world: World,
+    gitlab: tuple[FakeGitLab, Seams],
+    db_factory: async_sessionmaker[Any],
+) -> None:
+    """Follow-up 1: the hook body's pipeline id is checked on the host
+    before the head moves. An id the host does not know (2^62), or a
+    pipeline of another commit, is refused (``pipeline_mismatch``) and the
+    head stays, so a real newer pipeline is still carried later."""
+    host, seams = gitlab
+    engine, name = await _judged(world, seams, db_factory)
+    forged = await queue(db_factory, world, name, pipeline_id=2**62)
+    result = await guard.post_pending(engine, forged, seams=seams)
+    assert (result.outcome, result.reason) == ("skipped", "pipeline_mismatch")
+    host.pipelines[PIPELINE + 3] = "f" * 40
+    other = await queue(db_factory, world, name, pipeline_id=PIPELINE + 3)
+    result = await guard.post_pending(engine, other, seams=seams)
+    assert (result.outcome, result.reason) == ("skipped", "pipeline_mismatch")
+    assert head_pipeline(name, world) == PIPELINE
+    assert len(host.posts) == 1
+
+    host.pipelines[PIPELINE + 7] = SHA
+    real = await queue(db_factory, world, name, pipeline_id=PIPELINE + 7)
+    result = await guard.post_pending(engine, real, seams=seams)
+    assert (result.outcome, result.reason) == ("skipped", "verdict_carried")
+    assert head_pipeline(name, world) == PIPELINE + 7
+
+
+async def test_no_carry_once_the_project_is_observe_only(
+    world: World,
+    gitlab: tuple[FakeGitLab, Seams],
+    db_factory: async_sessionmaker[Any],
+) -> None:
+    """Follow-up 1: the carry judges the project again first; an admin who
+    set every gate to observe stops it before the host is asked."""
+    host, seams = gitlab
+    engine, name = await _judged(world, seams, db_factory)
+    policy(world, "sca", enforcement_mode="observe")
+    host.pipelines[PIPELINE + 7] = SHA
+    newer = await queue(db_factory, world, name, pipeline_id=PIPELINE + 7)
+    result = await guard.post_pending(engine, newer, seams=seams)
+    assert (result.outcome, result.reason) == ("skipped", "observe_only")
+    assert host.pipeline_reads == 0 and len(host.posts) == 1
+    assert head_pipeline(name, world) == PIPELINE
+
+
+async def test_a_pending_no_longer_owed_is_closed_by_the_check(
+    world: World,
+    gitlab: tuple[FakeGitLab, Seams],
+    db_factory: async_sessionmaker[Any],
+) -> None:
+    """Follow-up 2: the check refuses a pending no longer owed and closes
+    its row, so the beat stops reading it."""
+    host, seams = gitlab
+    name = reserve(world)
+    engine = engine_of(db_factory)
+    pending_id = await queue(db_factory, world, name)
+    await guard.post_pending(engine, pending_id, seams=seams)
+    policy(world, "sca", enforcement_mode="observe")
+    assert await guard.check_pending(engine, pending_id, seams=seams) == "skipped"
+    [row] = pendings(world.project.id)
+    assert (row.delivery_state, row.delivery_reason) == ("skipped", "observe_only")
+    only_this_project(world)
+    async with db_factory() as session:
+        listed = await guard.pendings_to_check(session, now=datetime.now(tz=UTC))
+    assert pending_id not in listed
+
+
+async def test_two_check_runs_of_one_app_are_reported_apart(
+    world: World,
+    github: tuple[FakeGitHub, Seams, uuid.UUID],
+    db_factory: async_sessionmaker[Any],
+) -> None:
+    """Follow-up 4: every workflow run of the shared app has one author; a
+    second run is reported although the first was within the hour."""
+    host, seams, _ = github
+    engine = engine_of(db_factory)
+    submitted = await submit_verdict(
+        engine,
+        project_id=world.project.id,
+        commit_sha=SHA,
+        resolver=seams.resolver,
+        adapter_factory=seams.adapter_factory,
+        http_client=seams.http_client,
+    )
+    key = HeadKey(world.project.id, SHA, submitted.verdict.status_name)
+    host.add_check_run(SHA, submitted.verdict.status_name)
+    assert await guard.check_head(engine, key, seams=seams) == "forged"
+    assert await guard.check_head(engine, key, seams=seams) == "forged"
+    assert len(forgery_rows(submitted.verdict.id)) == 1
+    host.add_check_run(SHA, submitted.verdict.status_name)
+    assert await guard.check_head(engine, key, seams=seams) == "forged"
+    assert len(forgery_rows(submitted.verdict.id)) == 2
+
+
+def _super_admin() -> tuple[uuid.UUID, dict[str, str]]:
+    from core.security import create_access_token
+    from models import User
+
+    with sync_session_scope() as s:
+        user = User(
+            email=f"root-{uuid.uuid4().hex[:8]}@example.com",
+            hashed_password="x",
+            full_name="Root",
+            is_superuser=True,
+        )
+        s.add(user)
+        s.commit()
+        user_id = user.id
+    token = create_access_token(subject=str(user_id), role="super_admin")
+    return user_id, {"Authorization": f"Bearer {token}"}
+
+
+def _bearer(user_id: uuid.UUID) -> dict[str, str]:
+    from core.security import create_access_token
+
+    return {"Authorization": f"Bearer {create_access_token(subject=str(user_id))}"}
+
+
+async def test_a_refused_check_run_listing_shows_on_the_admin_health_view(
+    world: World,
+    github: tuple[FakeGitHub, Seams, uuid.UUID],
+    db_factory: async_sessionmaker[Any],
+    client: AsyncClient,
+) -> None:
+    """Follow-up 3: a 403 on the check-run listing (no checks permission)
+    is a configuration problem the admin sees; it goes once listing works."""
+    host, seams, _ = github
+    engine = engine_of(db_factory)
+    submitted = await submit_verdict(
+        engine,
+        project_id=world.project.id,
+        commit_sha=SHA,
+        resolver=seams.resolver,
+        adapter_factory=seams.adapter_factory,
+        http_client=seams.http_client,
+    )
+    key = HeadKey(world.project.id, SHA, submitted.verdict.status_name)
+    _, admin = _super_admin()
+    host.check_runs_forbidden = True
+    assert await guard.check_head(engine, key, seams=seams) == "ours"
+    body = (await client.get("/v1/admin/commit-status-hooks", headers=admin)).json()
+    assert str(world.project.id) in {p["project_id"] for p in body["check_runs_refused"]}
+
+    host.check_runs_forbidden = False
+    assert await guard.check_head(engine, key, seams=seams) == "ours"
+    body = (await client.get("/v1/admin/commit-status-hooks", headers=admin)).json()
+    assert str(world.project.id) not in {p["project_id"] for p in body["check_runs_refused"]}
+
+
+async def test_the_status_publisher_view_says_whether_deliveries_arrive(
+    world: World, client: AsyncClient, gitlab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The project settings notice: everyone who can read it learns whether
+    the pending webhook's deliveries arrive; only developers and above see
+    when. Absent while pending statuses are off or the project posts no
+    verdicts."""
+    monkeypatch.setenv("VCS_CONNECTIONS_ENABLED", "true")
+    from models import User
+
+    viewer = User(email=f"viewer-{world.suffix.lower()}@example.com", hashed_password="x")
+    world.s.add(viewer)
+    world.s.flush()
+    world.s.add(Membership(user_id=viewer.id, team_id=world.group.id, role="viewer"))
+    world.s.commit()
+    url = f"/v1/projects/{world.project.id}/status-publisher"
+
+    async def read(user_id: uuid.UUID) -> dict[str, Any]:
+        response = await client.get(url, headers=_bearer(user_id))
+        assert response.status_code == 200, response.text
+        body: dict[str, Any] = response.json()
+        return body
+
+    assert "hook_deliveries" not in await read(world.member.id)
+    reserve(world)
+    assert (await read(world.member.id))["hook_deliveries"] == "none"
+    assert (await read(world.member.id))["last_hook_delivery_at"] is None
+
+    await client.post(hook_url(world.project.id), content=hook_body(), headers=gitlab_headers())
+    developer = await read(world.member.id)
+    assert developer["hook_deliveries"] == "recent"
+    assert developer["last_hook_delivery_at"] is not None
+    seen = await read(viewer.id)
+    assert seen["hook_deliveries"] == "recent"
+    assert "last_hook_delivery_at" not in seen
+
+    with sync_session_scope() as s:
+        s.execute(
+            sa.text(
+                "UPDATE commit_status_hook_receipts SET received_at = now() - interval '25 hours' "
+                "WHERE project_id = :p"
+            ).bindparams(p=world.project.id)
+        )
+        s.commit()
+    assert (await read(viewer.id))["hook_deliveries"] == "stale"
+    monkeypatch.setenv("COMMIT_STATUS_PENDING_ENABLED", "false")
+    assert "hook_deliveries" not in await read(world.member.id)
+
+
+async def test_the_admin_health_view_counts_projects_whose_deliveries_stopped(
+    world: World,
+    gitlab: tuple[FakeGitLab, Seams],
+    db_factory: async_sessionmaker[Any],
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A project that gets pending statuses and posted a verdict in the last
+    24 hours, with no delivery in that time, is stale; a delivery clears it;
+    the view is super admin only and empty while pending statuses are off."""
+    host, seams = gitlab
+    await _judged(world, seams, db_factory)
+    user_id, admin = _super_admin()
+
+    async def stale_ids() -> set[str]:
+        response = await client.get("/v1/admin/commit-status-hooks", headers=admin)
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["enabled"] is True
+        assert body["stale_total"] >= len(body["stale"])
+        return {p["project_id"] for p in body["stale"]}
+
+    assert str(world.project.id) in await stale_ids()
+    await client.post(hook_url(world.project.id), content=hook_body(), headers=gitlab_headers())
+    assert str(world.project.id) not in await stale_ids()
+
+    hidden = await client.get("/v1/admin/commit-status-hooks", headers=_bearer(world.member.id))
+    assert hidden.status_code == 404
+    monkeypatch.setenv("COMMIT_STATUS_PENDING_ENABLED", "false")
+    off = (await client.get("/v1/admin/commit-status-hooks", headers=admin)).json()
+    assert (off["enabled"], off["stale_total"], off["stale"]) == (False, 0, [])
+    del user_id

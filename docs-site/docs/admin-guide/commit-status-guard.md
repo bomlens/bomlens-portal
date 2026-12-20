@@ -120,8 +120,15 @@ failures in a row the webhook is disabled for a while, from one minute up to
 
 While it is disabled no pending status is posted, so a pipeline whose
 verdict job does not run is not blocked. The portal records when the last
-verified delivery arrived for each project (`commit_status_hook_receipts`);
-compare it with the project's recent pipelines to see when deliveries stopped.
+verified delivery arrived for each project, and shows it in two places:
+
+- the commit status posting notice in the project's **Settings** says whether
+  deliveries arrive (none yet, within the last 24 hours, or not for longer),
+  with the time of the last one for developers and above;
+- the **Pipeline webhooks** panel of the admin health page (super admins)
+  counts the projects that posted a verdict in the last 24 hours, so their
+  pipelines ran, but got no delivery in that time, and opens each project's
+  settings.
 
 To turn the webhook on again, fix the cause (the token, the URL, the portal's
 reachability), then open **Settings > Webhooks** in the GitLab project, and
@@ -162,13 +169,17 @@ portal's own `pending` that GitLab cancelled with its pipeline (a cancelled
 pipeline, or one auto-cancelled by a newer pipeline) is not a forgery and is
 left as it is. When a commit that already has a verdict runs in a newer GitLab
 pipeline, the portal posts the verdict on that pipeline too, because a merge
-request reads the statuses of its newest pipeline.
+request reads the statuses of its newest pipeline. The pipeline id in the hook
+is checked on GitLab first: it must be a pipeline of the project on that
+commit, so a made-up id in a forged hook moves nothing.
 
 On GitHub the check also lists check runs under the gate's name. A required
 check is met by a commit status or a check run of that name, and the portal
 never writes check runs, so every such check run is reported. It cannot be
 replaced by a status; see [Limits](#limits). Reading check runs needs the
-app's **Checks** read permission; without it they are skipped and logged.
+app's **Checks** read permission; without it they are skipped, and the
+project is listed on the **Pipeline webhooks** panel of the admin health page
+until a listing works again.
 
 When it finds one, the portal:
 
@@ -179,7 +190,8 @@ When it finds one, the portal:
   have in-app notifications on.
 
 The same account forging the same commit again within an hour is posted over
-each time but recorded and notified once.
+each time but recorded and notified once. Each check run counts on its own,
+because every workflow run of a shared app has the same author.
 
 The status that was written under the gate's name points at someone who can
 write commit statuses on the repository: a person with that permission, a CI
