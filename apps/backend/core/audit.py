@@ -163,7 +163,9 @@ _SENSITIVE_COLUMNS = frozenset(
 # security-reviewer sweep of every model for the same defect shape found a
 # second instance: ``projects.owner_contact`` (free-text "a name, a team
 # alias or an address", tested with an email value) - same fix, same reason.
-_PII_COLUMNS = frozenset({"email", "full_name", "email_recipients", "owner_contact"})
+_PII_COLUMNS = frozenset(
+    {"email", "full_name", "email_recipients", "owner_contact"}
+)
 
 
 # URL columns whose userinfo segment may carry a credential (e.g. a PAT a user

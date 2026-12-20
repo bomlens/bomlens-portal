@@ -456,11 +456,10 @@ def test_probe_gate_verdict_repost_without_a_run_or_redis(monkeypatch: pytest.Mo
 async def test_get_system_health_shows_the_repost_only_while_gate_verdicts_are_on(
     db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from schemas.admin_ops import HealthComponent
     from services import admin_health_service
 
-    probe = admin_health_service.HealthComponent(
-        name="gate_verdict_repost", status="ok", detail=None, value=1
-    )
+    probe = HealthComponent(name="gate_verdict_repost", status="ok", detail=None, value=1)
     monkeypatch.setattr(admin_health_service, "_probe_gate_verdict_repost", lambda: probe)
     monkeypatch.setattr(admin_health_service, "_probe_redis", lambda: probe)
     monkeypatch.setattr(admin_health_service, "_probe_celery", lambda: probe)

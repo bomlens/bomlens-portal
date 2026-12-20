@@ -138,6 +138,32 @@ def test_a_group_policy_write_asks_once_for_its_group_after_the_commit(
     ]
 
 
+def test_a_policy_moved_to_another_group_reaches_both(
+    world: World, sent: list[dict[str, Any]]
+) -> None:
+    from models import Team
+
+    suffix = uuid.uuid4().hex[:8]
+    other = Team(
+        organization_id=world.group.organization_id, name=f"M {suffix}", slug=f"m-{suffix}"
+    )
+    world.s.add(other)
+    row = policy(world)
+    world.s.commit()
+    sent.clear()
+
+    row.group_id = other.id
+    world.s.commit()
+
+    assert sent == [
+        {
+            "project_ids": [],
+            "cause": "security_check_policies_write",
+            "group_ids": sorted([str(world.group.id), str(other.id)]),
+        }
+    ]
+
+
 async def test_a_group_reaches_the_projects_of_its_subtree_only(
     world: World, db_factory: async_sessionmaker[Any]
 ) -> None:

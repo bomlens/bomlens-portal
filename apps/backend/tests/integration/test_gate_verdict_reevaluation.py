@@ -824,6 +824,7 @@ async def test_a_re_evaluation_audit_row_names_the_cause(
         ).one()
         assert row.actor_user_id is None
         assert row.request_id == posting.REEVALUATION_REQUEST_ID
+        assert row.diff is not None
         assert row.diff["reevaluation_cause"] == "finding_exceptions_write"
         assert row.diff["previous_verdict_id"]
         assert row.team_id == world.project.group_id
