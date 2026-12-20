@@ -46,6 +46,20 @@ The body is JSON:
   status is posted to, compared without regard to case, so a pipeline that
   sends another project's id is refused before anything is written.
 
+The repository a status goes to is fixed by the project: its code host
+connection, or without one its repository address. `repository` is a
+consistency check that catches a pipeline configured with the wrong project
+id; it is optional, compares only the path, and is not a security boundary.
+Leaving it out never lets a status reach another repository.
+
+Any caller with the `developer` role (or a project API key) can record a
+verdict for any commit of the project, and so put a `failed` status on it,
+for example by leaving out `scan_id` for a commit with no scan. This is
+accepted: a CI job that holds a developer key can already fail its own
+pipeline, and the status only ever reflects the project's gates for that
+commit. It cannot make a failing commit pass, and the verdict records the
+user or key that asked for it.
+
 <!-- docs-uat: id=gate-verdicts-request kind=manual tier=manual -->
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
@@ -70,8 +84,15 @@ The commit status mode is the gate's `enforcement_mode`, except that
 container and DAST, and for now SAST, secret detection and IaC, are capped
 at `observe`. An upload is reported by the CI job, and until a project can
 name a protected key for the uploads that decide a status, anyone who can
-push could send an empty report. Those gates still decide `overall` and the
-exit code as their `enforcement_mode` says.
+push could send an empty report. `GET gate-result` and its exit code still
+follow `enforcement_mode` for those gates; the `overall` stored here uses the
+same cap as the status.
+
+A newer upload for the same commit and scan target replaces the older one in
+the next verdict, even an upload with no results. Under a `block` policy that
+can turn an upload gate's own verdict from fail to pass or back; while the
+gate is capped at `observe` it moves neither the status nor the stored
+`overall`.
 
 A missing run is not a pass. A gate with no completed run for the commit is
 `no_run`, which `missing_run_mode` (`failed` by default) turns into a
@@ -128,18 +149,27 @@ A stored verdict answers `201 Created`:
   "evidence_run_ids": [],
   "checks": [{"check_type": "sca", "state": "violation", "verdict": "fail"}],
   "posted": true,
+  "delivery_state": "posted",
   "reason": null,
   "created_at": "2026-12-20T09:14:03.120Z"
 }
 ```
 
 `checks` has the fields of [per-gate checks](gate-result-checks.md#response)
-(shortened here). `overall` is the build's answer, `target_state` the commit
-status; they differ when a gate that decides `overall` is capped at
-`observe` for the status, or is set to `warn` or `observe`.
+(shortened here). `overall` is the answer of the gates that block the
+status (`pass`, `fail` or `pending`), `target_state` the commit status.
 
-A post that fails does not fail the request. The verdict is stored, `posted`
-is `false`, and `reason` is one of:
+`delivery_state` says where the status stands on the host:
+
+| `delivery_state` | Meaning |
+|---|---|
+| `posted` | The host accepted it, and no earlier post of the commit can land after it. |
+| `unknown` | The request was sent but its outcome is not known (no answer in time), or the host accepted it while an earlier post that timed out may still land after it. The portal posts the newest verdict again. |
+| `failed` | The host refused it or was not reached. The next verdict, or the repost, sends the newest one again. |
+| `none` | Nothing was sent (no connection, or GitLab without `pipeline_id`). |
+
+A post that fails does not fail the request. The verdict is stored, and
+`reason` is one of:
 
 | `reason` | Meaning |
 |---|---|
@@ -147,13 +177,17 @@ is `false`, and `reason` is one of:
 | `pipeline_id_required` | The connection is a GitLab one and the request had no `pipeline_id`. |
 | `host_unauthorized` | The host rejected the connection's credential (401 or 403). |
 | `host_not_found` | The host answered 404: the repository or the commit is not there, or the pipeline belongs to another commit. |
-| `host_unavailable` | The host was not reached, timed out, or answered with an error. |
-| `host_refused` | The portal refused the request before sending it. |
+| `host_unavailable` | The host was not reached, the connection broke, or it answered with an error. |
+| `host_refused` | The portal refused the request before sending it, or GitLab refused the change from the state the status has to another one. |
+| `host_timeout` | No answer within 6 seconds; the host may still apply it (`unknown`). |
+| `earlier_post_unsettled` | Accepted (`posted: true`), but an earlier post of the commit that timed out may still land after it (`unknown`). |
 
 The answer and the server log never carry the host's response body or the
-connection's token. The verdict row records whether the post succeeded, the
-host's status code, the number of attempts and the account it was posted
-as.
+connection's token, and a `repository` the server logs is written without
+user information or query. The verdict row records the delivery state, the
+host's status code, the number of attempts, the account it was posted as,
+and the pipeline id and text it was posted with, so the same status can be
+posted again.
 
 ## Order of writes {#ordering}
 
@@ -162,11 +196,30 @@ waits until the first has stored its verdict and posted it, then judges the
 gates on what is there now. So statuses reach the host in the order their
 verdicts were stored, and an older verdict never replaces a newer one on the
 host. A second request that waits longer than 10 seconds is refused with
-409 `verdict-busy`; send it again.
+409 `verdict-busy`; send it again. A stored verdict keeps the scan and runs
+it was judged on.
 
-A newer upload for the same commit and scan target replaces the older one
-in the next verdict. A stored verdict keeps the scan and runs it was judged
-on.
+A post the portal gave up on is the one case the order cannot cover: the
+host may apply it later, after a newer verdict's post. The verdict is then
+stored as `unknown` before the request goes out and stays so, a newer
+verdict accepted within the next 5 minutes stays `unknown` too, and the
+portal posts the newest verdict again once the older request can no longer
+land. A newest verdict whose post failed is posted again the same way.
+
+Each request uses one database connection from start to end and gives up on
+the host after 6 seconds in all (name resolution included), so a slow host
+holds a connection for a bounded time and cannot hold the commit's lock
+past it.
+
+## Limits {#limits}
+
+`GATE_VERDICT_RATE_LIMIT` (default `60/minute`) bounds the writes per API key,
+or per person for a user token; past it the answer is 429 `rate-limited`
+with `Retry-After`. `GATE_VERDICT_MAX_CONCURRENT_PER_PROJECT` (default 4)
+bounds the writes of one project in progress at once, over all backend
+processes; one past it is refused at once with 429 `too-many-writes`
+(`Retry-After: 1`) instead of waiting for a database connection. Both come
+after the project's 404 and the role's 403.
 
 ## Errors {#errors}
 
@@ -178,6 +231,7 @@ Errors are `application/problem+json`, judged in this order:
 | Read-only API key | `403` | `about:blank` |
 | Project that does not exist, that the caller may not see, or another project's API key | `404` (`Project Not Found`) | `about:blank` |
 | Role below `developer` | `403` | `…/gate-verdict-role-insufficient` |
+| Over `GATE_VERDICT_RATE_LIMIT` | `429` | `…/gate-verdict-rate-limited` |
 | Body that is not a JSON object, an unknown or malformed field, or over 16 KiB | `422` | `…/gate-verdict-invalid-body` |
 | `commit_sha` of 40 to 64 characters that is not a full hex commit id | `422` | `…/gate-verdict-invalid-commit-sha` |
 | `scan_id` that is not a succeeded scan of the project | `404` | `…/gate-verdict-scan-not-found` |
@@ -185,7 +239,8 @@ Errors are `application/problem+json`, judged in this order:
 | `scan_id` that is not the newest scan of the commit | `422` | `…/gate-verdict-scan-not-selectable` |
 | `repository` that is not where the status goes | `422` | `…/gate-verdict-repository-mismatch` |
 | Archived project | `409` | `…/gate-verdict-project-archived` |
-| Another request for the commit held it over 10 seconds | `409` | `…/gate-verdict-verdict-busy` |
+| Every write slot of the project taken | `429` | `…/gate-verdict-too-many-writes` |
+| A lock the write needs (the commit's, or evidence a retention sweep holds) was held over 10 seconds | `409` | `…/gate-verdict-verdict-busy` |
 | No status name free for the project on its repository | `409` | `…/gate-verdict-status-name-unavailable` |
 | The evidence changed while the verdict was written | `409` | `…/gate-verdict-evidence-changed` |
 

@@ -43,6 +43,17 @@ API 키나 사용자의 액세스 토큰을 받습니다. 호출자는 SARIF 업
   `github.repository`). 값을 보내면 대소문자를 구분하지 않고 상태를 게시할 저장소와
   비교합니다. 다른 프로젝트의 id를 보낸 파이프라인은 아무것도 쓰기 전에 거절됩니다.
 
+상태를 게시할 저장소는 프로젝트가 정합니다. 프로젝트의 코드 호스트 연결이, 연결이
+없으면 프로젝트의 저장소 주소가 그 저장소입니다. `repository`는 프로젝트 id를 잘못
+설정한 파이프라인을 잡아내는 일관성 검사입니다. 선택 필드이고 경로만 비교하며 보안
+경계가 아닙니다. 이 필드를 빼도 상태가 다른 저장소로 가지는 않습니다.
+
+`developer` 역할이 있는 호출자(또는 프로젝트 API 키)는 프로젝트의 어느 커밋에든 판정을
+기록할 수 있습니다. 그래서 스캔이 없는 커밋에 `scan_id`를 빼고 보내는 식으로 `failed`
+상태를 붙일 수도 있습니다. 이는 허용합니다. developer 키를 가진 CI 잡은 이미 자기
+파이프라인을 실패시킬 수 있고, 상태는 언제나 그 커밋에 대한 프로젝트 게이트의 결과만
+나타냅니다. 실패하는 커밋을 통과시킬 수는 없고, 판정에는 요청한 사용자나 키가 남습니다.
+
 <!-- docs-uat: id=gate-verdicts-request kind=manual tier=manual -->
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
@@ -66,8 +77,14 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 커밋 상태 모드는 게이트의 `enforcement_mode`와 같습니다. 다만 컨테이너와 DAST,
 그리고 지금은 SAST, 시크릿 탐지, IaC도 `observe`로 제한됩니다. 업로드는 CI 잡이
 보고하는 값이라, 상태를 정하는 업로드에 쓸 보호된 키를 프로젝트가 지정할 수 있기
-전까지는 푸시 권한이 있는 사람이 빈 보고서를 보낼 수 있기 때문입니다. 이 게이트들도
-`overall`과 종료 코드는 `enforcement_mode`대로 정합니다.
+전까지는 푸시 권한이 있는 사람이 빈 보고서를 보낼 수 있기 때문입니다. `GET
+gate-result`와 그 종료 코드는 이 게이트들도 `enforcement_mode`대로 정하지만, 여기에
+저장하는 `overall`은 커밋 상태와 같은 제한을 따릅니다.
+
+같은 커밋과 같은 스캔 대상에 새 업로드가 오면, 결과가 하나도 없는 업로드라도 다음
+판정은 이전 업로드 대신 새 업로드를 씁니다. `block` 정책에서는 이 때문에 업로드
+게이트 자체의 판정이 실패에서 통과로, 또는 그 반대로 바뀔 수 있습니다. 게이트가
+`observe`로 제한되어 있는 동안에는 커밋 상태도 저장하는 `overall`도 바뀌지 않습니다.
 
 실행이 없는 것은 통과가 아닙니다. 그 커밋에 완료된 실행이 없는 게이트는
 `no_run`이고, `missing_run_mode`(기본값 `failed`)에 따라 실패 판정이 됩니다.
@@ -121,18 +138,27 @@ WHERE 'bomlens-portal/payments-api' ~ pattern
   "evidence_run_ids": [],
   "checks": [{"check_type": "sca", "state": "violation", "verdict": "fail"}],
   "posted": true,
+  "delivery_state": "posted",
   "reason": null,
   "created_at": "2026-12-20T09:14:03.120Z"
 }
 ```
 
 `checks`는 [게이트별 결과](gate-result-checks.md#response)와 같은 필드입니다(여기서는
-줄였습니다). `overall`은 빌드의 결론이고 `target_state`는 커밋 상태입니다.
-`overall`을 정하는 게이트가 커밋 상태에서 `observe`로 제한되거나 `warn`, `observe`로
-설정되어 있으면 둘이 다릅니다.
+줄였습니다). `overall`은 커밋 상태를 막는 게이트들의 결론(`pass`, `fail`,
+`pending`)이고 `target_state`는 커밋 상태입니다.
 
-게시에 실패해도 요청은 실패하지 않습니다. 판정은 저장되고 `posted`는 `false`이며
-`reason`은 다음 중 하나입니다.
+`delivery_state`는 호스트에서 상태가 어떻게 되어 있는지 나타냅니다.
+
+| `delivery_state` | 뜻 |
+|---|---|
+| `posted` | 호스트가 받아들였고, 그 커밋의 이전 게시가 이보다 늦게 반영될 일이 없습니다. |
+| `unknown` | 요청은 보냈지만 결과를 모릅니다(제한 시간 안에 답이 없음). 또는 호스트가 받아들였지만 제한 시간을 넘긴 이전 게시가 아직 늦게 반영될 수 있습니다. 포털이 가장 최근 판정을 다시 게시합니다. |
+| `failed` | 호스트가 거절했거나 닿지 못했습니다. 다음 판정이나 재게시가 가장 최근 판정을 다시 보냅니다. |
+| `none` | 아무것도 보내지 않았습니다(연결이 없거나, GitLab인데 `pipeline_id`가 없음). |
+
+게시에 실패해도 요청은 실패하지 않습니다. 판정은 저장되고 `reason`은 다음 중
+하나입니다.
 
 | `reason` | 뜻 |
 |---|---|
@@ -140,11 +166,15 @@ WHERE 'bomlens-portal/payments-api' ~ pattern
 | `pipeline_id_required` | GitLab 연결인데 요청에 `pipeline_id`가 없습니다. |
 | `host_unauthorized` | 호스트가 연결의 자격 증명을 거절했습니다(401, 403). |
 | `host_not_found` | 호스트가 404로 답했습니다. 저장소나 커밋이 없거나, 파이프라인이 다른 커밋의 것입니다. |
-| `host_unavailable` | 호스트에 닿지 못했거나, 제한 시간을 넘겼거나, 오류로 답했습니다. |
-| `host_refused` | 포털이 요청을 보내기 전에 거절했습니다. |
+| `host_unavailable` | 호스트에 닿지 못했거나, 연결이 끊겼거나, 오류로 답했습니다. |
+| `host_refused` | 포털이 요청을 보내기 전에 거절했거나, GitLab이 상태를 지금 상태에서 다른 상태로 바꾸는 것을 거절했습니다. |
+| `host_timeout` | 6초 안에 답이 없었습니다. 호스트가 나중에 반영할 수 있습니다(`unknown`). |
+| `earlier_post_unsettled` | 받아들여졌지만(`posted: true`), 제한 시간을 넘긴 그 커밋의 이전 게시가 이보다 늦게 반영될 수 있습니다(`unknown`). |
 
-응답과 서버 로그에는 호스트의 응답 본문이나 연결의 토큰이 들어가지 않습니다.
-판정 행에는 게시 성공 여부, 호스트의 상태 코드, 시도 횟수, 게시한 계정을 남깁니다.
+응답과 서버 로그에는 호스트의 응답 본문이나 연결의 토큰이 들어가지 않고, 서버
+로그에 남기는 `repository`에서는 사용자 정보와 쿼리를 뺍니다. 판정 행에는 게시 상태,
+호스트의 상태 코드, 시도 횟수, 게시한 계정, 게시할 때 쓴 파이프라인 id와 설명을 남겨
+같은 상태를 다시 게시할 수 있게 합니다.
 
 ## 쓰기 순서 {#ordering}
 
@@ -152,10 +182,26 @@ WHERE 'bomlens-portal/payments-api' ~ pattern
 저장하고 게시를 마칠 때까지 기다린 뒤, 그 시점의 상태로 게이트를 평가합니다. 그래서
 상태는 판정을 저장한 순서대로 호스트에 도착하고, 오래된 판정이 새 판정을 호스트에서
 덮어쓰지 않습니다. 10초 넘게 기다린 두 번째 요청은 409 `verdict-busy`로 거절되므로
-다시 보냅니다.
+다시 보냅니다. 이미 저장된 판정은 평가에 쓴 스캔과 실행을 그대로 가리킵니다.
 
-같은 커밋과 같은 스캔 대상에 새 업로드가 오면, 다음 판정은 이전 업로드 대신 새
-업로드를 씁니다. 이미 저장된 판정은 평가에 쓴 스캔과 실행을 그대로 가리킵니다.
+포털이 포기한 게시만은 이 순서로 막을 수 없습니다. 호스트가 그 요청을 나중에, 새
+판정의 게시보다 늦게 반영할 수 있기 때문입니다. 그래서 판정은 요청을 보내기 전에
+`unknown`으로 저장되고 결과를 모르면 그대로 남습니다. 그 뒤 5분 안에 받아들여진 새
+판정도 `unknown`으로 두며, 이전 요청이 더는 반영될 수 없게 되면 포털이 가장 최근 판정을
+다시 게시합니다. 게시에 실패한 가장 최근 판정도 같은 방식으로 다시 게시합니다.
+
+요청 하나는 처음부터 끝까지 데이터베이스 연결 하나만 쓰고, 호스트 호출은 이름 확인을
+포함해 모두 6초가 지나면 포기합니다. 그래서 느린 호스트도 연결을 정해진 시간 넘게 잡지
+못하고, 커밋 잠금도 그 시간을 넘겨 잡지 못합니다.
+
+## 한도 {#limits}
+
+`GATE_VERDICT_RATE_LIMIT`(기본값 `60/minute`)는 API 키마다, 사용자 토큰이면 사람마다
+쓰기 횟수를 제한합니다. 넘으면 429 `rate-limited`와 `Retry-After`로 답합니다.
+`GATE_VERDICT_MAX_CONCURRENT_PER_PROJECT`(기본값 4)는 모든 백엔드 프로세스를 합쳐 한
+프로젝트에서 동시에 진행하는 쓰기 수를 제한합니다. 넘는 요청은 데이터베이스 연결을
+기다리지 않고 바로 429 `too-many-writes`(`Retry-After: 1`)로 거절합니다. 둘 다
+프로젝트의 404와 역할의 403 뒤에 판정합니다.
 
 ## 오류 {#errors}
 
@@ -167,6 +213,7 @@ WHERE 'bomlens-portal/payments-api' ~ pattern
 | 읽기 전용 API 키 | `403` | `about:blank` |
 | 없는 프로젝트, 호출자가 볼 수 없는 프로젝트, 다른 프로젝트의 API 키 | `404`(`Project Not Found`) | `about:blank` |
 | `developer` 미만의 역할 | `403` | `…/gate-verdict-role-insufficient` |
+| `GATE_VERDICT_RATE_LIMIT` 초과 | `429` | `…/gate-verdict-rate-limited` |
 | JSON 객체가 아닌 본문, 모르는 필드나 형식이 틀린 필드, 16KiB를 넘는 본문 | `422` | `…/gate-verdict-invalid-body` |
 | 40~64자이지만 16진수 커밋 id가 아닌 `commit_sha` | `422` | `…/gate-verdict-invalid-commit-sha` |
 | 이 프로젝트의 성공한 스캔이 아닌 `scan_id` | `404` | `…/gate-verdict-scan-not-found` |
@@ -174,7 +221,8 @@ WHERE 'bomlens-portal/payments-api' ~ pattern
 | 그 커밋의 가장 최근 스캔이 아닌 `scan_id` | `422` | `…/gate-verdict-scan-not-selectable` |
 | 상태를 게시할 저장소가 아닌 `repository` | `422` | `…/gate-verdict-repository-mismatch` |
 | 보관된 프로젝트 | `409` | `…/gate-verdict-project-archived` |
-| 같은 커밋의 다른 요청이 10초 넘게 처리 중 | `409` | `…/gate-verdict-verdict-busy` |
+| 프로젝트의 쓰기 슬롯이 모두 사용 중 | `429` | `…/gate-verdict-too-many-writes` |
+| 쓰기에 필요한 잠금(그 커밋의 잠금, 또는 보존 정리 작업이 잡은 근거)이 10초 넘게 잡혀 있음 | `409` | `…/gate-verdict-verdict-busy` |
 | 그 저장소에서 프로젝트가 쓸 상태 이름이 남아 있지 않음 | `409` | `…/gate-verdict-status-name-unavailable` |
 | 판정을 쓰는 사이에 근거가 바뀜 | `409` | `…/gate-verdict-evidence-changed` |
 
