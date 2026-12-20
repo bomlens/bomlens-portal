@@ -774,6 +774,12 @@ async def set_source(
                     recompute_touched(
                         sync, project.id, check_type, result.finding_ids, cause="baseline_source"
                     )
+                    # Stage 4 (4-13): the switch moved statuses the gates count.
+                    from services.gate_verdict_triggers import (
+                        request_reevaluation_after_commit,
+                    )
+
+                    request_reevaluation_after_commit(sync, [project.id], cause="baseline_source")
                     return result
 
                 counts = await session.run_sync(_switch)

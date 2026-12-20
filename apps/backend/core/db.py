@@ -320,3 +320,10 @@ def sync_session_scope() -> Iterator[Session]:
         _warn_if_uncommitted(session)
     finally:
         session.close()
+
+
+# Stage 4 (4-13): the listener that asks for gate verdicts to be re-evaluated
+# when a flush writes a policy, an exception or another row a gate reads. It
+# is registered on every Session, so it is imported here, where every process
+# that writes gets it. The module imports only SQLAlchemy and the settings.
+from services import gate_verdict_triggers as _gate_verdict_triggers  # noqa: E402, F401

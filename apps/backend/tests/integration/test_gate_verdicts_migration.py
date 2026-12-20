@@ -42,6 +42,8 @@ ADDED_BY_0134_COLUMNS = {
     "delivery_attempted_at",
     "delivery_maybe_sent_at",
 }
+#: What migration 0135 (unit 4-13) added.
+ADDED_BY_0135_COLUMNS = {"evaluated_at"}
 ADDED_BY_0134_CHECKS = {
     "ck_gate_verdicts_delivery_state",
     "ck_gate_verdicts_delivery_reason",
@@ -193,8 +195,8 @@ def test_the_schema_matches_the_model(
     table = GateVerdict.__table__
     assert isinstance(table, sa.Table)
     inspector = sa.inspect(engine)
-    # The model is at head; what 0134 added is checked after that revision.
-    columns = set(table.columns.keys()) - ADDED_BY_0134_COLUMNS
+    # The model is at head; what 0134 and 0135 added is checked after them.
+    columns = set(table.columns.keys()) - ADDED_BY_0134_COLUMNS - ADDED_BY_0135_COLUMNS
     assert {c["name"] for c in inspector.get_columns("gate_verdicts")} == columns
     declared_checks = {
         c.name for c in table.constraints if isinstance(c, sa.CheckConstraint)
@@ -304,7 +306,9 @@ def test_0134_adds_the_delivery_state_and_existing_rows_read_none(
     table = GateVerdict.__table__
     assert isinstance(table, sa.Table)
     inspector = sa.inspect(engine)
-    assert {c["name"] for c in inspector.get_columns("gate_verdicts")} == set(table.columns.keys())
+    assert {c["name"] for c in inspector.get_columns("gate_verdicts")} == (
+        set(table.columns.keys()) - ADDED_BY_0135_COLUMNS
+    )
     declared = {c.name for c in table.constraints if isinstance(c, sa.CheckConstraint)}
     assert {c["name"] for c in inspector.get_check_constraints("gate_verdicts")} == declared
     with engine.connect() as conn:
@@ -321,3 +325,24 @@ def test_0134_adds_the_delivery_state_and_existing_rows_read_none(
     with pytest.raises(sa.exc.IntegrityError, match="ck_gate_verdicts_delivery_reason"):
         with engine.begin() as conn:
             conn.execute(sa.text("UPDATE gate_verdicts SET delivery_reason = 'other'"))
+
+
+def test_0135_adds_evaluated_at_and_existing_rows_read_null(
+    before: tuple[sa.Engine, Callable[[str], subprocess.CompletedProcess[str]]],
+    upgraded: tuple[sa.Engine, dict[str, list[tuple[object, ...]]]],
+) -> None:
+    """Migration 0135 (unit 4-13), after 0134 on the same database: the
+    verdict keeps its values, reads ``evaluated_at`` NULL (the safety net
+    reads that as ``created_at``), and the table matches the model at head."""
+    engine, upgrade = before
+    result = upgrade("0135")
+    assert result.returncode == 0, result.stderr[-2000:]
+    table = GateVerdict.__table__
+    assert isinstance(table, sa.Table)
+    inspector = sa.inspect(engine)
+    assert {c["name"] for c in inspector.get_columns("gate_verdicts")} == set(table.columns.keys())
+    with engine.connect() as conn:
+        row = conn.execute(
+            sa.text("SELECT evaluated_at, delivery_state, is_head FROM gate_verdicts")
+        ).one()
+    assert tuple(row) == (None, "none", True)

@@ -45,11 +45,14 @@ post stays ``unknown`` (reason ``earlier_post_unsettled``), the row's own
 repost included. :func:`repost_head` posts the newest verdict again from
 what the row kept once nothing can land after it.
 
-Nothing calls :func:`repost_head` yet: the periodic task is unit 4-13
-(``core.config.GATE_VERDICT_REPOST_TASK``). Until it is scheduled an
-``unknown`` or ``failed`` head would stay so, so ``GATE_VERDICTS_ENABLED``
-is treated as off, with a configuration error in the log, while the beat
-schedule lacks that task (``core.config.gate_verdicts_enabled``).
+The periodic task ``core.config.GATE_VERDICT_REPOST_TASK`` (unit 4-13,
+``tasks.gate_verdict_repost``) calls :func:`repost_head` for heads whose post
+is ``unknown`` or ``failed``, and :func:`reevaluate_head` computes a head's
+result again when something it stands on changed (an exception, a policy, a
+person's verdict, a rematch, a baseline source) and writes and posts a new
+head only when the result differs. ``GATE_VERDICTS_ENABLED`` is treated as
+off, with a configuration error in the log, while the beat schedule lacks
+that task (``core.config.gate_verdicts_enabled``).
 
 What the status says (:func:`plan_status`). Each gate counts with its
 ``commit_status_enforcement_mode`` (unit 4-04: container, DAST and the upload
@@ -84,6 +87,7 @@ logged without user information or query.
 from __future__ import annotations
 
 import asyncio
+import re
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
@@ -93,11 +97,11 @@ from urllib.parse import urlsplit
 
 import httpx
 import structlog
-from sqlalchemy import String, cast, select, text
+from sqlalchemy import String, cast, func, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from core.config import gate_verdict_max_concurrent_per_project
+from core.config import gate_verdict_max_concurrent_per_project, gate_verdict_repost_window_days
 from core.logging import mask_pii
 from integrations.vcs import (
     VcsAdapter,
@@ -110,10 +114,15 @@ from integrations.vcs import (
     adapter_for,
 )
 from models import Project, Scan, SecurityCheckUploadRejection
-from models.gate_verdict import GATE_VERDICT_DELIVERY_REASONS, GateVerdict
+from models.gate_verdict import (
+    DELIVERY_DESCRIPTION_MAX_LENGTH,
+    GATE_VERDICT_DELIVERY_REASONS,
+    GateVerdict,
+)
 from services import vcs_connection_service
 from services.gate_checks import (
     CheckResult,
+    ChecksScanNotFound,
     Overall,
     evaluate_checks_in_snapshot,
     newest_scan_of_commit,
@@ -121,7 +130,9 @@ from services.gate_checks import (
 )
 from services.gate_verdict_service import (
     EvidenceMissing,
+    StatusNameTaken,
     StatusNameUnavailable,
+    head_verdict,
     hold_head_lock,
     lock_head,
     mark_sending,
@@ -890,12 +901,193 @@ async def repost_head(
     return delivery
 
 
+# ---------------------------------------------------------------------------
+# Re-evaluation (unit 4-13, G5-4)
+# ---------------------------------------------------------------------------
+
+#: The note :func:`plan_status` adds for refused uploads, read back from a
+#: stored description so a re-evaluation keeps it (the refusal it names is
+#: no longer in the lookback an hour later, and the post it was part of
+#: has not changed for that).
+_REFUSED_NOTE = re.compile(r"Upload refused: HTTP ([0-9, ]+)$")
+
+
+def carried_rejection_codes(description: str | None) -> list[int]:
+    """The upload refusal codes a stored description names, if any."""
+    found = _REFUSED_NOTE.search(description or "")
+    if found is None:
+        return []
+    return sorted({int(code) for code in found.group(1).replace(" ", "").split(",") if code})
+
+
+def pinned_scan_id(verdict: GateVerdict) -> uuid.UUID | None:
+    """The SCA scan the verdict was evaluated on, read from its stored
+    checks (the evidence column goes NULL when the scan is removed; the
+    check keeps the id)."""
+    for check in verdict.checks or []:
+        if check.get("check_type") == "sca" and check.get("scan_id"):
+            return uuid.UUID(str(check["scan_id"]))
+    return None
+
+
+@dataclass(frozen=True)
+class Reevaluation:
+    """What :func:`reevaluate_head` did with one head."""
+
+    #: ``unchanged`` (nothing written or posted), ``changed`` (a new head
+    #: written and posted) or ``skipped`` (see ``reason``).
+    outcome: str
+    reason: str | None = None
+    verdict_id: uuid.UUID | None = None
+    delivery: Delivery | None = None
+
+
+def _result_of(target_state: str, overall: str, description: str | None) -> tuple[str, str, str]:
+    """What a re-evaluation compares: the status, the stored answer and the
+    description as stored (clipped like the column)."""
+    return target_state, overall, (description or "")[:DELIVERY_DESCRIPTION_MAX_LENGTH]
+
+
+async def reevaluate_head(
+    engine: AsyncEngine,
+    *,
+    project_id: uuid.UUID,
+    commit_sha: str,
+    status_name: str,
+    resolver: PublisherResolver | None = None,
+    adapter_factory: AdapterFactory | None = None,
+    http_client: httpx.AsyncClient | None = None,
+) -> Reevaluation:
+    """Compute the head verdict of the key again and post it only when the
+    result differs (unit 4-13).
+
+    Under the same session-level head lock as a write, so a re-evaluation
+    and a CI write of the commit take turns, and the snapshot begins after
+    the lock as in :func:`submit_verdict`. The evaluation is pinned to the
+    SCA scan the head was evaluated on; the upload gates read the commit's
+    runs as a new write would. Skipped, with nothing written: no head, an
+    archived or missing project, a head outside the repost window
+    (``closed``), a head evaluated without an SCA scan while the commit
+    now has one (``scan_appeared``: the CI's next write decides, not a
+    re-evaluation), a pinned scan or a passing verdict's evidence that is
+    gone (``evidence_gone``), and a project now posting under another
+    status name (``status_name_moved``).
+
+    The result is the status, its description and the stored ``overall``.
+    When they are the same nothing is written or posted; only the head's
+    ``evaluated_at`` is stamped (a Core UPDATE: a check ran, nothing was
+    decided). Otherwise a new head is written (created by neither a person
+    nor a key) with the old head's pipeline id, and posted through the
+    project's connection while the lock is held. A post that cannot settle
+    yet stays ``unknown`` and the repost picks it up.
+
+    Raises :class:`VerdictBusy` when the lock is not free in time."""
+    sha = normalize_commit_sha(commit_sha)
+    assert sha is not None
+    async with _pinned_session(engine) as session:
+        async with _busy_on_lock_timeout():
+            await hold_head_lock(session, project_id, sha, status_name)
+        await session.commit()
+        head = await head_verdict(session, project_id, sha, status_name)
+        if head is None:
+            return Reevaluation("skipped", "no_head")
+        project = await session.get(Project, project_id)
+        if project is None or project.archived_at is not None:
+            return Reevaluation("skipped", "archived", head.id)
+        now = await session.scalar(select(func.now()))
+        assert isinstance(now, datetime)
+        if head.created_at < now - timedelta(days=gate_verdict_repost_window_days()):
+            return Reevaluation("skipped", "closed", head.id)
+        # Read before the snapshot: its rollback expires loaded rows.
+        head_id = head.id
+        previous_state = head.target_state
+        previous = _result_of(head.target_state, head.overall, head.delivery_description)
+        pipeline_id = head.delivery_pipeline_id
+        pinned = pinned_scan_id(head)
+        carried = carried_rejection_codes(head.delivery_description)
+        await session.commit()
+
+        try:
+            async with _snapshot(session):
+                appeared = (
+                    pinned is None
+                    and await newest_scan_of_commit(session, project_id, sha) is not None
+                )
+                evaluation = (
+                    None
+                    if appeared
+                    else await evaluate_checks_in_snapshot(
+                        session, project_id, commit_sha=sha, scan_id=pinned
+                    )
+                )
+        except ChecksScanNotFound:
+            return Reevaluation("skipped", "evidence_gone", head_id)
+        if evaluation is None:
+            return Reevaluation("skipped", "scan_appeared", head_id)
+        checks = evaluation.checks
+        plan = plan_status(checks, carried)
+        overall = enforced_overall(checks)
+        if _result_of(plan.target_state, overall, plan.description) == previous:
+            await session.execute(
+                update(GateVerdict)
+                .where(GateVerdict.id == head_id)
+                .values(evaluated_at=func.now())
+                .execution_options(synchronize_session=False)
+            )
+            await session.commit()
+            return Reevaluation("unchanged", None, head_id)
+
+        resolve = resolver or vcs_connection_service.resolve_status_target
+        target = await resolve(session, project_id)
+        async with _busy_on_lock_timeout():
+            try:
+                verdict = await record_verdict(
+                    session,
+                    project_id=project_id,
+                    commit_sha=sha,
+                    status_name=status_name,
+                    checks=list(checks),
+                    overall=overall,
+                    target_state=plan.target_state,
+                    sha_source=verdict_sha_source(checks),
+                    delivery_connection_id=target.connection_id if target else None,
+                    delivery_app_credential_id=target.app_credential_id if target else None,
+                    delivery_pipeline_id=pipeline_id,
+                    delivery_description=plan.description,
+                )
+            except EvidenceMissing:
+                await session.rollback()
+                return Reevaluation("skipped", "evidence_gone", head_id)
+            except StatusNameTaken:
+                await session.rollback()
+                return Reevaluation("skipped", "status_name_moved", head_id)
+        if target is None:
+            verdict.delivery_reason = "no_connection"
+        elif target.host_kind == "gitlab" and pipeline_id is None:
+            verdict.delivery_reason = "pipeline_id_required"
+        await session.commit()
+        delivery = await _post_and_record(
+            session, verdict, target, adapter_factory=adapter_factory, http_client=http_client
+        )
+    log.info(
+        "gate_verdict.reevaluated",
+        project_id=str(project_id),
+        verdict_id=str(verdict.id),
+        previous_state=previous_state,
+        target_state=plan.target_state,
+        delivery_state=delivery.state,
+        reason=delivery.reason,
+    )
+    return Reevaluation("changed", None, verdict.id, delivery)
+
+
 __all__ = [
     "DELIVERY_REASONS",
     "HOST_STATES",
     "POST_DEADLINE_SECONDS",
     "POST_TIMEOUT_SECONDS",
     "REPOST_STATES",
+    "Reevaluation",
     "SETTLE_SECONDS",
     "Delivery",
     "StatusPlan",
@@ -910,11 +1102,14 @@ __all__ = [
     "VerdictScanNotFound",
     "VerdictScanNotSelectable",
     "VerdictTooManyWrites",
+    "carried_rejection_codes",
     "deliver",
     "enforced_overall",
     "loggable_repository",
+    "pinned_scan_id",
     "plan_status",
     "recent_rejection_codes",
+    "reevaluate_head",
     "repost_head",
     "submit_verdict",
     "verdict_sha_source",
