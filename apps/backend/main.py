@@ -92,6 +92,7 @@ from core.config import (
     cors_allowed_origins,
     demo_allow_sandbox_scans,
     demo_read_only,
+    gate_verdicts_enabled,
     log_level,
     secret_key,
     validate_cors_origins,
@@ -136,6 +137,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # serving the sandbox with production defaults. No-op when the carve-out is
     # off (production, plain read-only demo). Raises RuntimeError on violation.
     validate_demo_sandbox_limits()
+
+    # The gate verdict switch is read per request; reading it once here puts
+    # its configuration error (on before the 4-13 repost task) in the boot log.
+    gate_verdicts_enabled()
 
     engine = build_engine()
     app.state.engine = engine

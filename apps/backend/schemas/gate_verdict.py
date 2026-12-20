@@ -21,6 +21,7 @@ DeliveryReason = Literal[
     "host_unavailable",
     "host_refused",
     "host_timeout",
+    "credential_unavailable",
     "earlier_post_unsettled",
 ]
 DeliveryState = Literal["none", "unknown", "posted", "failed"]

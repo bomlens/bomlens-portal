@@ -27,6 +27,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import time
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass, field
@@ -56,7 +57,11 @@ from services import gate_verdict_posting as posting
 from services import gate_verdict_service, vcs_connection_service
 from services.gate_verdict_posting import submit_verdict
 from services.gate_verdict_service import HEAD_LOCK_CLASS
-from services.vcs_connection_service import ResolvedPublisher
+from services.vcs_connection_service import (
+    PublisherTarget,
+    PublisherUnavailable,
+    ResolvedPublisher,
+)
 from tests._db_required import migrate_to_head
 from tests._security_check_ingest import ingest_run, seed_upload
 from tests._security_check_upload import build_app, issue_key, jwt_for
@@ -85,6 +90,14 @@ def _env(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SECURITY_CHECK_STORAGE_PATH", str(tmp_path / "security-checks"))
     monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
     monkeypatch.setenv("GATE_VERDICTS_ENABLED", "true")
+    from core.config import GATE_VERDICT_REPOST_TASK
+    from tasks.celery_app import celery_app
+
+    monkeypatch.setitem(
+        celery_app.conf.beat_schedule,
+        "gate-verdict-repost",
+        {"task": GATE_VERDICT_REPOST_TASK, "schedule": 60.0},
+    )
     for name in (
         "GATE_CHECKS_ENABLED",
         "GATE_EPSS_THRESHOLD",
@@ -147,18 +160,20 @@ CONNECTION_ID = uuid.uuid4()
 
 
 def resolver_for(host_kind: str = "gitlab", repo: str = REPO) -> Any:
-    async def resolve(session: AsyncSession, project_id: uuid.UUID, **_: Any) -> ResolvedPublisher:
+    async def resolve(session: AsyncSession, project_id: uuid.UUID, **_: Any) -> PublisherTarget:
         api = "https://gitlab.example/api/v4" if host_kind == "gitlab" else "https://api.github.com"
-        return ResolvedPublisher(
-            credential=VcsCredential(
-                host_kind=host_kind,  # type: ignore[arg-type]
-                api_base_url=api,
-                token=TOKEN,
-                connection_id=CONNECTION_ID,
-                token_user_id="42",
-            ),
-            repo_full_name=repo,
-            project_id=project_id,
+        return PublisherTarget.fixed(
+            ResolvedPublisher(
+                credential=VcsCredential(
+                    host_kind=host_kind,  # type: ignore[arg-type]
+                    api_base_url=api,
+                    token=TOKEN,
+                    connection_id=CONNECTION_ID,
+                    token_user_id="42",
+                ),
+                repo_full_name=repo,
+                project_id=project_id,
+            )
         )
 
     return resolve
@@ -180,7 +195,7 @@ def host(monkeypatch: pytest.MonkeyPatch) -> Host:
     connection for ``acme/app``."""
     fake = Host()
     monkeypatch.setattr(posting, "adapter_for", fake.factory)
-    monkeypatch.setattr(vcs_connection_service, "resolve_status_publisher", resolver_for())
+    monkeypatch.setattr(vcs_connection_service, "resolve_status_target", resolver_for())
     return fake
 
 
@@ -516,7 +531,7 @@ async def test_without_a_connection_the_verdict_is_stored_unposted(
     monkeypatch: pytest.MonkeyPatch,
     db_factory: async_sessionmaker[Any],
 ) -> None:
-    monkeypatch.setattr(vcs_connection_service, "resolve_status_publisher", no_publisher)
+    monkeypatch.setattr(vcs_connection_service, "resolve_status_target", no_publisher)
     body = (await post(client, world)).json()
     assert (body["posted"], body["reason"], body["delivery_state"]) == (
         False,
@@ -554,7 +569,7 @@ async def test_gitlab_without_a_pipeline_is_not_posted(
 async def test_github_needs_no_pipeline(
     world: World, client: AsyncClient, host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(vcs_connection_service, "resolve_status_publisher", resolver_for("github"))
+    monkeypatch.setattr(vcs_connection_service, "resolve_status_target", resolver_for("github"))
     response = await client.post(url(world), headers=member(world), json={"commit_sha": SHA})
     assert response.json()["posted"] is True
     assert host.posts[0]["pipeline_id"] is None
@@ -739,7 +754,7 @@ async def test_a_repository_that_is_not_the_connection_is_refused(
 async def test_without_a_connection_the_git_url_names_the_repository(
     world: World, client: AsyncClient, host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(vcs_connection_service, "resolve_status_publisher", no_publisher)
+    monkeypatch.setattr(vcs_connection_service, "resolve_status_target", no_publisher)
     world.s.execute(
         sa.update(Project)
         .where(Project.id == world.project.id)
@@ -963,6 +978,7 @@ class LateHost:
     late: list[dict[str, Any]] = field(default_factory=list)
     time_out_next: bool = False
     fail_next: bool = False
+    gateway_next: bool = False
 
     def factory(self, credential: VcsCredential, **_: Any) -> Any:
         host = self
@@ -982,7 +998,12 @@ class LateHost:
                     raise _timed_out()
                 if host.fail_next:
                     host.fail_next = False
-                    raise VcsBadGateway("503", response_code=503)
+                    # A host error answer (not a gateway one): not applied.
+                    raise VcsBadGateway("500", response_code=500)
+                if host.gateway_next:
+                    host.gateway_next = False
+                    host.late.append(values)
+                    raise VcsBadGateway("504", response_code=504)
                 host.state[values["name"]] = values["state"]
                 return PostedStatus(status=None)
 
@@ -1100,6 +1121,198 @@ async def test_a_failed_post_of_the_newest_verdict_is_posted_again(
         )
         is None
     )
+
+
+async def _repost(db_factory: async_sessionmaker[Any], world: World, name: str, host: Any) -> Any:
+    return await posting.repost_head(
+        engine_of(db_factory),
+        project_id=world.project.id,
+        commit_sha=SHA,
+        status_name=name,
+        resolver=resolver_for(),
+        adapter_factory=host.factory,
+    )
+
+
+async def test_a_rows_own_timed_out_post_still_counts_after_its_repost_succeeds(
+    world: World, db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A's success post times out; A is then posted again and accepted. The
+    first request may still land, so B (failure), accepted after that, must
+    stay ``unknown``: the settle check reads A's maybe-sent time, which the
+    successful repost of A does not clear."""
+    host = LateHost()
+    scan_of(world, SHA, created_at=datetime.now(tz=UTC) - timedelta(days=1))
+    host.time_out_next = True
+    a = await _write(db_factory, world, host)
+    name = a.verdict.status_name
+    assert (a.delivery.state, a.delivery.reason) == ("unknown", "host_timeout")
+    # Its own request may still land: nothing to settle by reposting yet.
+    assert await _repost(db_factory, world, name, host) is None
+    [row] = await heads(db_factory, world.project.id)
+    assert row.delivery_maybe_sent_at == row.delivery_attempted_at is not None
+    first_attempt = row.delivery_attempted_at
+
+    monkeypatch.setattr(posting, "SETTLE_SECONDS", 0)
+    again = await _repost(db_factory, world, name, host)
+    assert again is not None and again.state == "posted"
+    [row] = await heads(db_factory, world.project.id)
+    assert row.delivery_state == "posted"
+    assert row.delivery_attempted_at is not None and first_attempt is not None
+    assert row.delivery_maybe_sent_at == first_attempt < row.delivery_attempted_at
+
+    monkeypatch.setattr(posting, "SETTLE_SECONDS", 300)
+    critical_scan(world)
+    b = await _write(db_factory, world, host)
+    assert (b.delivery.state, b.delivery.reason, b.delivery.posted) == (
+        "unknown",
+        "earlier_post_unsettled",
+        True,
+    )
+    host.land_late()
+    assert host.state[name] == "success"  # A's first request, landed last
+    assert await _repost(db_factory, world, name, host) is None
+
+
+async def test_a_gateway_timeout_is_unknown_and_holds_the_repost(
+    world: World, db_factory: async_sessionmaker[Any]
+) -> None:
+    """A proxy 504 may have passed the request on: the verdict is
+    ``unknown``, its maybe-sent time is kept, and a repost waits."""
+    host = LateHost()
+    host.gateway_next = True
+    done = await _write(db_factory, world, host)
+    assert (done.delivery.state, done.delivery.reason, done.delivery.response_code) == (
+        "unknown",
+        "host_unavailable",
+        504,
+    )
+    [row] = await heads(db_factory, world.project.id)
+    assert row.delivery_maybe_sent_at == row.delivery_attempted_at is not None
+    assert await _repost(db_factory, world, row.status_name, host) is None
+
+
+def _target_opening(opener: Any, *, host_kind: str = "gitlab") -> Any:
+    app_credential_id = uuid.uuid4()
+
+    async def resolve(session: AsyncSession, project_id: uuid.UUID, **_: Any) -> PublisherTarget:
+        return PublisherTarget(
+            host_kind=host_kind,  # type: ignore[arg-type]
+            repo_full_name=REPO,
+            project_id=project_id,
+            source="app_installation",
+            opener=opener,
+            app_credential_id=app_credential_id,
+        )
+
+    resolve.app_credential_id = app_credential_id  # type: ignore[attr-defined]
+    return resolve
+
+
+async def test_a_failed_token_mint_keeps_the_target_for_the_repost(
+    world: World, db_factory: async_sessionmaker[Any]
+) -> None:
+    """A mint that fails once is a failed attempt with a reason code; the
+    row keeps the target (its app credential) and ``failed``, so the repost
+    opens the credential again and posts."""
+    host = LateHost()
+    mints: list[str] = []
+
+    async def flaky(session: Any, client: Any) -> ResolvedPublisher:
+        mints.append("mint")
+        if len(mints) == 1:
+            raise PublisherUnavailable("credential_unavailable")
+        return ResolvedPublisher(
+            credential=VcsCredential(
+                host_kind="gitlab",
+                api_base_url="https://gitlab.example/api/v4",
+                token=TOKEN,
+                source="app_installation",
+            ),
+            repo_full_name=REPO,
+            project_id=world.project.id,
+        )
+
+    resolve = _target_opening(flaky)
+    done = await submit_verdict(
+        engine_of(db_factory),
+        project_id=world.project.id,
+        commit_sha=SHA,
+        pipeline_id=7,
+        resolver=resolve,
+        adapter_factory=host.factory,
+    )
+    assert (done.delivery.state, done.delivery.reason, done.delivery.attempted) == (
+        "failed",
+        "credential_unavailable",
+        False,
+    )
+    assert host.posts == []
+    [row] = await heads(db_factory, world.project.id)
+    assert (row.delivery_state, row.delivery_reason) == ("failed", "credential_unavailable")
+    assert row.delivery_app_credential_id == resolve.app_credential_id
+    assert row.delivery_maybe_sent_at is None
+
+    delivery = await posting.repost_head(
+        engine_of(db_factory),
+        project_id=world.project.id,
+        commit_sha=SHA,
+        status_name=row.status_name,
+        resolver=resolve,
+        adapter_factory=host.factory,
+    )
+    assert delivery is not None and delivery.state == "posted"
+    assert len(mints) == 2
+    assert host.state[row.status_name] == posting.HOST_STATES[row.target_state]
+
+
+async def test_a_slow_token_endpoint_runs_after_the_slot_and_within_the_deadline(
+    world: World, db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The token is minted after the write slot and the head lock are held
+    and inside the post's deadline: a token endpoint that hangs ends the
+    write as a failed attempt in about the deadline, with the slot held
+    while it waited."""
+    from services.gate_verdict_service import SLOT_LOCK_CLASS
+
+    monkeypatch.setattr(posting, "POST_DEADLINE_SECONDS", 0.5)
+    held: list[int] = []
+
+    async def hanging(session: Any, client: Any) -> ResolvedPublisher:
+        async with db_factory() as other:
+            held.append(
+                int(
+                    await other.scalar(
+                        text(
+                            "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' "
+                            "AND classid = :c AND granted"
+                        ),
+                        {"c": SLOT_LOCK_CLASS},
+                    )
+                    or 0
+                )
+            )
+        await asyncio.sleep(30)
+        raise AssertionError("unreachable")
+
+    host = LateHost()
+    started = time.monotonic()
+    done = await submit_verdict(
+        engine_of(db_factory),
+        project_id=world.project.id,
+        commit_sha=SHA,
+        pipeline_id=7,
+        resolver=_target_opening(hanging),
+        adapter_factory=host.factory,
+    )
+    assert time.monotonic() - started < 10
+    assert held == [1]
+    assert (done.delivery.state, done.delivery.reason, done.delivery.attempted) == (
+        "failed",
+        "host_timeout",
+        False,
+    )
+    assert host.posts == []
 
 
 async def test_the_row_says_unknown_while_its_post_is_in_flight(
@@ -1400,7 +1613,7 @@ async def test_route_writes_of_several_commits_share_a_pool_of_two_with_a_slow_h
     monkeypatch.setenv("GATE_VERDICT_RATE_LIMIT", "100/minute")
     monkeypatch.setattr(posting, "POST_DEADLINE_SECONDS", 0.5)
     monkeypatch.setattr(posting, "adapter_for", _SlowHost().factory)
-    monkeypatch.setattr(vcs_connection_service, "resolve_status_publisher", resolver_for())
+    monkeypatch.setattr(vcs_connection_service, "resolve_status_target", resolver_for())
     app = build_app()
     app.include_router(verdict_router)
     transport = ASGITransport(app=app, raise_app_exceptions=False)

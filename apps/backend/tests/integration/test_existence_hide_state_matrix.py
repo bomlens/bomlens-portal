@@ -4426,6 +4426,14 @@ async def test_gate_verdict_conflicts_stay_behind_the_permission_gate(
     from tests._security_check_upload import build_app, issue_key, jwt_for
 
     monkeypatch.setenv("GATE_VERDICTS_ENABLED", "true")
+    from core.config import GATE_VERDICT_REPOST_TASK
+    from tasks.celery_app import celery_app
+
+    monkeypatch.setitem(
+        celery_app.conf.beat_schedule,
+        "gate-verdict-repost",
+        {"task": GATE_VERDICT_REPOST_TASK, "schedule": 60.0},
+    )
     monkeypatch.setenv("VCS_CONNECTIONS_ENABLED", "false")
     monkeypatch.setattr(gate_verdict_service, "HEAD_LOCK_TIMEOUT_SECONDS", 1)
     org = await make_organization(db_session)

@@ -843,6 +843,7 @@ async def record_delivery(
     attempted: bool,
     response_code: int | None,
     poster_user_id: str | None,
+    maybe_sent: bool = False,
 ) -> None:
     """Write the outcome of one post of ``verdict`` (unit 4-11).
 
@@ -853,8 +854,11 @@ async def record_delivery(
     its state stays ``unknown``: an earlier post may still land).
     ``delivery_posted_at`` is set only when it was accepted (CHECK
     ``ck_gate_verdicts_delivery_posted``), and ``delivery_poster_user_id``
-    only then: it is the host account the status was posted as. The caller
-    commits."""
+    only then: it is the host account the status was posted as.
+    ``maybe_sent`` says the request may have reached the host without an
+    answer: ``delivery_maybe_sent_at`` becomes the attempt's time and stays
+    through later posts of the row, so the settle check of the key sees it.
+    The caller commits."""
     if response_code is not None and not 100 <= response_code <= 599:
         raise ValueError("response_code must be an HTTP status")
     _one_of(state, GATE_VERDICT_DELIVERY_STATES, "state")
@@ -862,6 +866,8 @@ async def record_delivery(
         _one_of(reason, GATE_VERDICT_DELIVERY_REASONS, "reason")
     if state == "posted" and (not posted or reason is not None):
         raise ValueError("a posted state needs an accepted post and no reason")
+    if maybe_sent and (state != "unknown" or verdict.delivery_attempted_at is None):
+        raise ValueError("a request that may have been sent is unknown, after mark_sending")
     group_id = await session.scalar(
         select(Project.group_id).where(Project.id == verdict.project_id)
     )
@@ -875,6 +881,8 @@ async def record_delivery(
     verdict.delivery_posted_at = await session.scalar(select(func.now())) if posted else None
     verdict.delivery_response_code = response_code
     verdict.delivery_poster_user_id = poster_user_id[:64] if posted and poster_user_id else None
+    if maybe_sent:
+        verdict.delivery_maybe_sent_at = verdict.delivery_attempted_at
     await session.flush()
 
 

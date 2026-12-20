@@ -2884,9 +2884,45 @@ def gate_verdicts_enabled() -> bool:
     needs ``VCS_CONNECTIONS_ENABLED`` (without it the verdict is stored and
     answered with ``posted: false``). Only ``true`` / ``1`` / ``yes`` /
     ``on`` turn it on. Read at call time (rule #11).
+
+    Not before unit 4-13: a post whose outcome is not known, or a failed
+    post of the newest verdict, is put right only by the periodic repost
+    (:data:`GATE_VERDICT_REPOST_TASK`). While the beat schedule has no such
+    entry the setting is treated as off and a configuration error is
+    logged (once per process), so turning it on early cannot leave a stale
+    status on the host for good.
     """
     raw = os.getenv("GATE_VERDICTS_ENABLED", "false").strip().lower()
-    return raw in ("1", "true", "yes", "on")
+    if raw not in ("1", "true", "yes", "on"):
+        return False
+    if gate_verdict_repost_scheduled():
+        return True
+    global _gate_verdict_repost_missing_logged
+    if not _gate_verdict_repost_missing_logged:
+        _gate_verdict_repost_missing_logged = True
+        import structlog
+
+        structlog.get_logger("config").error(
+            "config.gate_verdicts_without_repost",
+            env_var="GATE_VERDICTS_ENABLED",
+            missing_task=GATE_VERDICT_REPOST_TASK,
+            effect="treated as off",
+        )
+    return False
+
+
+#: The periodic task that posts unsettled or failed newest verdicts again
+#: (unit 4-13). ``GATE_VERDICTS_ENABLED`` needs it in the beat schedule.
+GATE_VERDICT_REPOST_TASK = "trustedoss.gate_verdict_repost"
+_gate_verdict_repost_missing_logged = False
+
+
+def gate_verdict_repost_scheduled() -> bool:
+    """Whether the beat schedule fires :data:`GATE_VERDICT_REPOST_TASK`."""
+    from tasks.celery_app import celery_app
+
+    schedule = celery_app.conf.beat_schedule or {}
+    return any(entry.get("task") == GATE_VERDICT_REPOST_TASK for entry in schedule.values())
 
 
 def gate_verdict_rate_limit() -> str:

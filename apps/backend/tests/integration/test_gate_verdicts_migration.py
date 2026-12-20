@@ -40,6 +40,7 @@ ADDED_BY_0133_COLUMNS = {
     "delivery_pipeline_id",
     "delivery_description",
     "delivery_attempted_at",
+    "delivery_maybe_sent_at",
 }
 ADDED_BY_0133_CHECKS = {
     "ck_gate_verdicts_delivery_state",

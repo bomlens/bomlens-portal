@@ -47,7 +47,11 @@ from services.gate_verdict_posting import (
 )
 from services.gate_verdict_service import HEAD_LOCK_TIMEOUT_SECONDS
 from services.security_check_policy import ResolvedCheckPolicy
-from services.vcs_connection_service import ResolvedPublisher
+from services.vcs_connection_service import (
+    PublisherTarget,
+    PublisherUnavailable,
+    ResolvedPublisher,
+)
 
 ROOT = Path(__file__).resolve().parents[4]
 SHA = "a" * 40
@@ -221,16 +225,18 @@ class _Adapter:
         return self.outcome
 
 
-def publisher(host_kind: str = "gitlab") -> ResolvedPublisher:
-    return ResolvedPublisher(
-        credential=VcsCredential(
-            host_kind=host_kind,  # type: ignore[arg-type]
-            api_base_url="https://host.example/api",
-            token="t0ken",
-            token_user_id="9",
-        ),
-        repo_full_name="acme/app",
-        project_id=uuid.uuid4(),
+def publisher(host_kind: str = "gitlab") -> PublisherTarget:
+    return PublisherTarget.fixed(
+        ResolvedPublisher(
+            credential=VcsCredential(
+                host_kind=host_kind,  # type: ignore[arg-type]
+                api_base_url="https://host.example/api",
+                token="t0ken",
+                token_user_id="9",
+            ),
+            repo_full_name="acme/app",
+            project_id=uuid.uuid4(),
+        )
     )
 
 
@@ -275,7 +281,7 @@ async def test_a_post_sends_the_plan_with_a_short_timeout() -> None:
     [
         (VcsUnauthorized("x", response_code=403), "host_unauthorized", True),
         (VcsNotFound("x", response_code=404), "host_not_found", True),
-        (VcsBadGateway("x", response_code=502), "host_unavailable", True),
+        (VcsBadGateway("x", response_code=500), "host_unavailable", True),
         (VcsBadGateway("ConnectError"), "host_unavailable", True),
         (VcsInputError("bad name"), "host_refused", False),
         (VcsRefused("x", response_code=400), "host_refused", True),
@@ -346,6 +352,22 @@ async def test_a_post_that_may_have_been_sent_is_unknown_not_failed(
         False,
         True,
     )
+    assert result.maybe_sent is (state == "unknown")
+
+
+@pytest.mark.parametrize(
+    ("code", "state"), [(502, "unknown"), (503, "unknown"), (504, "unknown"), (500, "failed")]
+)
+async def test_a_gateway_answer_may_have_been_passed_on(code: int, state: str) -> None:
+    """A proxy in front of the host answers 502, 503 or 504 after it may
+    have passed the request on, so the host may still apply it."""
+    result, _, _ = await _deliver(VcsBadGateway(f"gitlab returned {code}", response_code=code))
+    assert (result.state, result.reason, result.response_code, result.attempted) == (
+        state,
+        "host_unavailable",
+        code,
+        True,
+    )
 
 
 class _SlowAdapter(_Adapter):
@@ -366,9 +388,20 @@ class _SlowAdapter(_Adapter):
         return await super().post_commit_status(**values)
 
 
-@pytest.mark.parametrize(("enter_delay", "post_delay"), [(0.0, 30.0), (30.0, 0.0)])
+@pytest.mark.parametrize(
+    ("enter_delay", "post_delay", "expected"),
+    [
+        # The request went out: the host may still apply it.
+        (0.0, 30.0, ("unknown", "host_timeout", False, True)),
+        # Stuck before anything was sent: failed, tried again next time.
+        (30.0, 0.0, ("failed", "host_timeout", False, False)),
+    ],
+)
 async def test_the_whole_host_call_has_a_deadline(
-    monkeypatch: pytest.MonkeyPatch, enter_delay: float, post_delay: float
+    monkeypatch: pytest.MonkeyPatch,
+    enter_delay: float,
+    post_delay: float,
+    expected: tuple[str, str, bool, bool],
 ) -> None:
     monkeypatch.setattr(posting, "POST_DEADLINE_SECONDS", 0.2)
     started = time.monotonic()
@@ -382,12 +415,7 @@ async def test_the_whole_host_call_has_a_deadline(
         adapter_factory=lambda credential, **_: _SlowAdapter(enter_delay, post_delay),
     )
     assert time.monotonic() - started < 2
-    assert (result.state, result.reason, result.posted, result.attempted) == (
-        "unknown",
-        "host_timeout",
-        False,
-        True,
-    )
+    assert (result.state, result.reason, result.posted, result.attempted) == expected
 
 
 async def test_the_address_screen_is_inside_the_deadline(
@@ -406,15 +434,17 @@ async def test_the_address_screen_is_inside_the_deadline(
     monkeypatch.setattr(posting, "POST_DEADLINE_SECONDS", 0.2)
     started = time.monotonic()
     result = await deliver(
-        ResolvedPublisher(
-            credential=VcsCredential(
-                host_kind="github",
-                api_base_url="https://code.example/api/v3",
-                token="t0ken",
-                connection_id=uuid.uuid4(),
-            ),
-            repo_full_name="acme/app",
-            project_id=uuid.uuid4(),
+        PublisherTarget.fixed(
+            ResolvedPublisher(
+                credential=VcsCredential(
+                    host_kind="github",
+                    api_base_url="https://code.example/api/v3",
+                    token="t0ken",
+                    connection_id=uuid.uuid4(),
+                ),
+                repo_full_name="acme/app",
+                project_id=uuid.uuid4(),
+            )
         ),
         commit_sha=SHA,
         status_name="bomlens-portal/app",
@@ -424,7 +454,69 @@ async def test_the_address_screen_is_inside_the_deadline(
         adapter_factory=lambda credential, **kw: GitHubAdapter(credential, **kw),
     )
     assert time.monotonic() - started < 2
+    # The adapter screens on its first request, inside the post call, so
+    # this is counted, conservatively, as a request that may have gone out.
     assert (result.state, result.reason) == ("unknown", "host_timeout")
+
+
+def _opening(opener: Any) -> PublisherTarget:
+    return PublisherTarget(
+        host_kind="github",
+        repo_full_name="acme/app",
+        project_id=uuid.uuid4(),
+        source="app_installation",
+        opener=opener,
+        app_credential_id=uuid.uuid4(),
+    )
+
+
+async def test_a_slow_token_mint_ends_with_the_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The installation token is minted inside the post's deadline: a token
+    endpoint that hangs ends as a failed attempt, nothing posted."""
+    monkeypatch.setattr(posting, "POST_DEADLINE_SECONDS", 0.2)
+    calls: list[dict[str, Any]] = []
+
+    async def hanging(_session: Any, _client: Any) -> ResolvedPublisher:
+        await asyncio.sleep(30)
+        raise AssertionError("unreachable")
+
+    started = time.monotonic()
+    result = await deliver(
+        _opening(hanging),
+        commit_sha=SHA,
+        status_name="bomlens-portal/app",
+        host_state="failed",
+        description="Blocked",
+        pipeline_id=None,
+        adapter_factory=lambda credential, **_: _Adapter(PostedStatus(status=None), calls),
+    )
+    assert time.monotonic() - started < 2
+    assert (result.state, result.reason, result.attempted, calls) == (
+        "failed",
+        "host_timeout",
+        False,
+        [],
+    )
+
+
+@pytest.mark.parametrize("reason", ["credential_unavailable", "host_refused"])
+async def test_a_credential_that_fails_to_open_is_a_failed_attempt(reason: Any) -> None:
+    calls: list[dict[str, Any]] = []
+
+    async def refusing(_session: Any, _client: Any) -> ResolvedPublisher:
+        raise PublisherUnavailable(reason)
+
+    result = await deliver(
+        _opening(refusing),
+        commit_sha=SHA,
+        status_name="bomlens-portal/app",
+        host_state="failed",
+        description="Blocked",
+        pipeline_id=None,
+        adapter_factory=lambda credential, **_: _Adapter(PostedStatus(status=None), calls),
+    )
+    assert (result.state, result.reason, result.attempted, calls) == ("failed", reason, False, [])
+    assert reason in DELIVERY_REASONS
 
 
 def test_the_deadline_is_shorter_than_the_head_lock_wait() -> None:
@@ -554,6 +646,18 @@ def test_the_delivery_vocabularies_match_migration_0133() -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture
+def repost_scheduled(monkeypatch: pytest.MonkeyPatch) -> None:
+    from core.config import GATE_VERDICT_REPOST_TASK
+    from tasks.celery_app import celery_app
+
+    monkeypatch.setitem(
+        celery_app.conf.beat_schedule,
+        "gate-verdict-repost",
+        {"task": GATE_VERDICT_REPOST_TASK, "schedule": 60.0},
+    )
+
+
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [
@@ -567,6 +671,7 @@ def test_the_delivery_vocabularies_match_migration_0133() -> None:
         (" on ", True),
     ],
 )
+@pytest.mark.usefixtures("repost_scheduled")
 def test_the_switch_reads_the_environment(
     monkeypatch: pytest.MonkeyPatch, raw: str | None, expected: bool
 ) -> None:
@@ -622,6 +727,7 @@ def test_the_write_limits_are_wired_like_the_other_limits(name: str, default: st
         assert f"| `{name}` | `{default}` |" in (ROOT / doc).read_text(), doc
 
 
+@pytest.mark.usefixtures("repost_scheduled")
 def test_the_openapi_cache_is_keyed_on_the_switch(monkeypatch: pytest.MonkeyPatch) -> None:
     from main import app
 
@@ -634,3 +740,36 @@ def test_the_openapi_cache_is_keyed_on_the_switch(monkeypatch: pytest.MonkeyPatc
     schema = operation["requestBody"]["content"]["application/json"]["schema"]
     assert schema["required"] == ["commit_sha"]
     assert schema["additionalProperties"] is False
+
+
+def test_the_switch_stays_off_until_the_repost_task_is_scheduled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Before 4-13 schedules the repost, an unknown or failed head would
+    never be put right: the setting is treated as off, with one
+    configuration error per process, and the route stays hidden."""
+    import structlog
+
+    import core.config as config
+    from main import app
+    from tasks.celery_app import celery_app
+
+    assert not any(
+        entry.get("task") == config.GATE_VERDICT_REPOST_TASK
+        for entry in celery_app.conf.beat_schedule.values()
+    ), "4-13 scheduled the repost: drop this test's premise"
+    monkeypatch.setattr(config, "_gate_verdict_repost_missing_logged", False)
+    monkeypatch.setenv("GATE_VERDICTS_ENABLED", "true")
+    with structlog.testing.capture_logs() as logs:
+        assert config.gate_verdicts_enabled() is False
+        assert config.gate_verdicts_enabled() is False
+        paths = app.openapi()["paths"]
+    assert "/v1/projects/{project_id}/gate-verdicts" not in paths
+    errors = [e for e in logs if e["event"] == "config.gate_verdicts_without_repost"]
+    assert len(errors) == 1 and errors[0]["log_level"] == "error"
+    monkeypatch.setitem(
+        celery_app.conf.beat_schedule,
+        "gate-verdict-repost",
+        {"task": config.GATE_VERDICT_REPOST_TASK, "schedule": 60.0},
+    )
+    assert config.gate_verdicts_enabled() is True

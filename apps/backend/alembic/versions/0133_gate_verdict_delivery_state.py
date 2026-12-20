@@ -18,6 +18,8 @@ What:
     attached to.
   - ``delivery_description VARCHAR(255) NULL``: the status text as posted.
   - ``delivery_attempted_at TIMESTAMPTZ NULL``: when the last post was sent.
+  - ``delivery_maybe_sent_at TIMESTAMPTZ NULL``: when the newest post whose
+    outcome is not known was sent; a later success of the row keeps it.
   - CHECKs: the two vocabularies, ``posted`` only with ``delivery_posted``
     and no reason, a positive pipeline id.
 
@@ -57,6 +59,7 @@ _DELIVERY_REASONS: tuple[str, ...] = (
     "host_unavailable",
     "host_refused",
     "host_timeout",
+    "credential_unavailable",
     "earlier_post_unsettled",
 )
 
@@ -84,6 +87,7 @@ def upgrade() -> None:
     op.add_column(t, sa.Column("delivery_pipeline_id", sa.BigInteger(), nullable=True))
     op.add_column(t, sa.Column("delivery_description", sa.String(255), nullable=True))
     op.add_column(t, sa.Column("delivery_attempted_at", sa.DateTime(timezone=True), nullable=True))
+    op.add_column(t, sa.Column("delivery_maybe_sent_at", sa.DateTime(timezone=True), nullable=True))
     op.create_check_constraint(
         f"ck_{t}_delivery_state", t, f"delivery_state IN {_in(_DELIVERY_STATES)}"
     )

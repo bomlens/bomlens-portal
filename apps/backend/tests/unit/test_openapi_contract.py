@@ -41,6 +41,14 @@ def _flagged_routes_on(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "true")
     monkeypatch.setenv("GATE_CHECKS_ENABLED", "true")
     monkeypatch.setenv("GATE_VERDICTS_ENABLED", "true")
+    from core.config import GATE_VERDICT_REPOST_TASK
+    from tasks.celery_app import celery_app
+
+    monkeypatch.setitem(
+        celery_app.conf.beat_schedule,
+        "gate-verdict-repost",
+        {"task": GATE_VERDICT_REPOST_TASK, "schedule": 60.0},
+    )
 
 
 def _signature() -> dict[str, list[str]]:

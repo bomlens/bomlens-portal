@@ -96,6 +96,7 @@ GATE_VERDICT_DELIVERY_REASONS: tuple[str, ...] = (
     "host_unavailable",
     "host_refused",
     "host_timeout",
+    "credential_unavailable",
     "earlier_post_unsettled",
 )
 #: Longest stored description (the hosts' limit).
@@ -249,6 +250,12 @@ class GateVerdict(Base):
     )
     #: When the last post of this verdict was sent.
     delivery_attempted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    #: When the newest post of this verdict whose outcome is not known (a
+    #: request that may have reached the host) was sent. Kept when a later
+    #: post of the row succeeds: that request may still land after it.
+    delivery_maybe_sent_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
     created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
