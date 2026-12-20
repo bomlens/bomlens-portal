@@ -88,7 +88,7 @@ GitLab에는 필수 상태 이름 목록이 없습니다. 외부 상태는 파�
 병합할 수 있습니다. 판정을 요청하는 잡을 지우면 4번의 대기 상태만이 병합을 계속
 막습니다. GitLab은 전달이 계속 실패하는 웹훅을 비활성화하며, 그 뒤에는 대기 상태가
 게시되지 않습니다.
-[GitLab이 전달을 멈춘 경우](./commit-status-guard.md#webhook-disabled)를 참고하세요.
+[GitLab이 전송을 멈출 때](./commit-status-guard.md#webhook-disabled)를 참고하세요.
 
 ### 필수 상태가 없을 때 {#without-required}
 
