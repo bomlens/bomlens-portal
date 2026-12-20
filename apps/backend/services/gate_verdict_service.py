@@ -41,6 +41,7 @@ import re
 import uuid
 from collections.abc import AsyncIterator, Iterable, Sequence
 from contextlib import asynccontextmanager
+from datetime import datetime
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -48,7 +49,12 @@ from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.audit import bind_audit_team
+from core.audit import (
+    audit_listeners_installed,
+    bind_audit_team,
+    get_audit_context,
+    set_audit_extras,
+)
 from models import AuditLog, Project, Scan, SecurityCheckRun
 from models.gate_verdict import (
     DELIVERY_DESCRIPTION_MAX_LENGTH,
@@ -681,6 +687,7 @@ async def record_verdict(
     delivery_app_credential_id: uuid.UUID | None = None,
     delivery_pipeline_id: int | None = None,
     delivery_description: str | None = None,
+    audit_extras: dict[str, Any] | None = None,
 ) -> GateVerdict:
     """Insert a verdict as the new head and demote the previous one.
 
@@ -759,6 +766,7 @@ async def record_verdict(
             delivery_app_credential_id=delivery_app_credential_id,
             delivery_pipeline_id=delivery_pipeline_id,
             delivery_description=delivery_description,
+            audit_extras=audit_extras,
         )
 
 
@@ -781,6 +789,7 @@ async def _write_verdict(
     delivery_app_credential_id: uuid.UUID | None,
     delivery_pipeline_id: int | None = None,
     delivery_description: str | None = None,
+    audit_extras: dict[str, Any] | None = None,
 ) -> GateVerdict:
     project_id = project.id
     async with _lock_timeout(session):
@@ -818,19 +827,62 @@ async def _write_verdict(
             else None
         ),
     )
+    if audit_extras:
+        # Facts the row's columns do not hold, such as why a verdict nobody
+        # requested was written (unit 4-13).
+        set_audit_extras(verdict, audit_extras)
     session.add(verdict)
     await session.flush()
+    if audit_extras and not audit_listeners_installed():
+        # A Celery worker has no audit listener: the creation of a verdict
+        # is in the audit log all the same.
+        session.add(
+            AuditLog(
+                action="create",
+                target_table="gate_verdicts",
+                target_id=str(verdict.id),
+                actor_user_id=None,
+                team_id=project.group_id,
+                request_id=(get_audit_context().get("request_id") or None),
+                diff={
+                    **audit_extras,
+                    "id": str(verdict.id),
+                    "project_id": str(project_id),
+                    "commit_sha": sha,
+                    "status_name": status_name,
+                    "target_state": target_state,
+                    "overall": overall,
+                },
+            )
+        )
+        await session.flush()
     return verdict
 
 
-async def mark_sending(session: AsyncSession, verdict: GateVerdict) -> None:
+async def mark_sending(session: AsyncSession, verdict: GateVerdict) -> datetime | None:
     """Before a post is sent: the verdict's state becomes ``unknown`` with
     the time, and the caller commits, so a process that stops mid-post
-    leaves a row the next write or 4-13 posts again."""
+    leaves a row the next write or 4-13 posts again. The request may reach
+    the host from then on, so ``delivery_maybe_sent_at`` becomes that time
+    too (unit 4-13): a process that stops before :func:`record_delivery`
+    leaves it set, and the settle check of the key waits for it. Returns
+    the value it had, for :func:`record_delivery` to put back when the post
+    gets an answer."""
+    previous = verdict.delivery_maybe_sent_at
+    now = await session.scalar(select(func.now()))
     verdict.delivery_state = "unknown"
     verdict.delivery_reason = None
-    verdict.delivery_attempted_at = await session.scalar(select(func.now()))
+    verdict.delivery_attempted_at = now
+    verdict.delivery_maybe_sent_at = now
     await session.flush()
+    return previous
+
+
+class _Keep:
+    """Default of ``record_delivery(previous_maybe_sent_at=...)``."""
+
+
+_KEEP = _Keep()
 
 
 async def record_delivery(
@@ -844,6 +896,7 @@ async def record_delivery(
     response_code: int | None,
     poster_user_id: str | None,
     maybe_sent: bool = False,
+    previous_maybe_sent_at: datetime | None | _Keep = _KEEP,
 ) -> None:
     """Write the outcome of one post of ``verdict`` (unit 4-11).
 
@@ -858,7 +911,9 @@ async def record_delivery(
     ``maybe_sent`` says the request may have reached the host without an
     answer: ``delivery_maybe_sent_at`` becomes the attempt's time and stays
     through later posts of the row, so the settle check of the key sees it.
-    The caller commits."""
+    Otherwise ``previous_maybe_sent_at`` (what :func:`mark_sending`
+    returned) is put back: the answer came, so this attempt cannot land
+    late. The caller commits."""
     if response_code is not None and not 100 <= response_code <= 599:
         raise ValueError("response_code must be an HTTP status")
     _one_of(state, GATE_VERDICT_DELIVERY_STATES, "state")
@@ -883,6 +938,8 @@ async def record_delivery(
     verdict.delivery_poster_user_id = poster_user_id[:64] if posted and poster_user_id else None
     if maybe_sent:
         verdict.delivery_maybe_sent_at = verdict.delivery_attempted_at
+    elif not isinstance(previous_maybe_sent_at, _Keep):
+        verdict.delivery_maybe_sent_at = previous_maybe_sent_at
     await session.flush()
 
 

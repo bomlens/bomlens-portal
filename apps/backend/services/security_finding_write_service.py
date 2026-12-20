@@ -579,6 +579,10 @@ async def write_transitions(
                 cause="status_write",
             )
         )
+    # Stage 4 (4-13): a status a person set moves what the gates count.
+    from services.gate_verdict_triggers import request_reevaluation_after_commit
+
+    request_reevaluation_after_commit(session, [project_id], cause="status_write")
     return written
 
 

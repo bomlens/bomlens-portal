@@ -59,6 +59,9 @@ from sqlalchemy import (
     union_all,
     values,
 )
+from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+from sqlalchemy.dialects.postgresql import array as pg_array
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
@@ -529,18 +532,38 @@ def gate_exception_in_force(
     :class:`SecurityFinding` or an alias of it in the caller's statement;
     ``today`` defaults to the UTC date, as for :func:`_excepted_now`.
     """
-    day = today if today is not None else datetime.now(tz=UTC).date()
-    pr_only = _gate_pr_only(finding)
     return exists(
         select(literal(1))
-        .where(
-            FindingException.id == finding.active_exception_id,
-            FindingException.status == EXCEPTION_ACTIVE_STATUS,
-            FindingException.expires_on >= day,
-            or_(~pr_only, FindingException.scope_kind != "path_pattern"),
-            *(() if path_patterns else (FindingException.scope_kind != "path_pattern",)),
-        )
+        .where(*_gate_in_force_where(finding, today, path_patterns))
         .correlate(finding)
+    )
+
+
+def gate_exception_in_force_id(
+    finding: Any = F, *, today: date | None = None, path_patterns: bool = True
+) -> ColumnElement[Any]:
+    """The id of the exception that :func:`gate_exception_in_force` finds
+    releasing the finding, NULL when none does (unit 4-13: the exceptions a
+    gate verdict records). The same rule, read the same way."""
+    return (
+        select(FindingException.id)
+        .where(*_gate_in_force_where(finding, today, path_patterns))
+        .correlate(finding)
+        .scalar_subquery()
+    )
+
+
+def _gate_in_force_where(
+    finding: Any, today: date | None, path_patterns: bool
+) -> tuple[ColumnElement[bool], ...]:
+    day = today if today is not None else datetime.now(tz=UTC).date()
+    pr_only = _gate_pr_only(finding)
+    return (
+        FindingException.id == finding.active_exception_id,
+        FindingException.status == EXCEPTION_ACTIVE_STATUS,
+        FindingException.expires_on >= day,
+        or_(~pr_only, FindingException.scope_kind != "path_pattern"),
+        *(() if path_patterns else (FindingException.scope_kind != "path_pattern",)),
     )
 
 
@@ -638,8 +661,40 @@ def gate_occurrence_released(
     the 2a-15 note; D4-14 keeps finding and rule exceptions)."""
     if not candidates:
         return false()
+    covered = _candidates_covering(candidates, rule_id=rule_id, location_uri=location_uri)
+    return and_(_takes_exceptions(), or_(*(cover for _id, cover in covered)))
+
+
+def gate_occurrence_releasing_ids(
+    candidates: Sequence[GateExceptionCandidate],
+    *,
+    rule_id: Any,
+    location_uri: Any,
+) -> ColumnElement[Any]:
+    """The ids of the candidates that release one occurrence, as a UUID
+    array (empty when none does; unit 4-13: the exceptions a gate verdict
+    records). The same rule as :func:`gate_occurrence_released`, which is
+    true exactly when this is not empty."""
+    uuid_type = PG_UUID(as_uuid=True)
+    none: ColumnElement[Any] = literal([], ARRAY(uuid_type))
+    if not candidates:
+        return none
+    covered = _candidates_covering(candidates, rule_id=rule_id, location_uri=location_uri)
+    each = [case((cover, literal(c_id, uuid_type)), else_=None) for c_id, cover in covered]
+    listed: ColumnElement[Any] = pg_array(each, type_=uuid_type)  # type: ignore[no-untyped-call]
+    ids = func.array_remove(listed, None, type_=ARRAY(uuid_type))
+    return case((_takes_exceptions(), ids), else_=none)
+
+
+def _takes_exceptions() -> ColumnElement[bool]:
+    return and_(~portal_observation_condition(), ~row_secondary_condition())
+
+
+def _candidates_covering(
+    candidates: Sequence[GateExceptionCandidate], *, rule_id: Any, location_uri: Any
+) -> list[tuple[uuid.UUID, ColumnElement[bool]]]:
     pr_only = _gate_pr_only(F)
-    covered: list[ColumnElement[bool]] = []
+    covered: list[tuple[uuid.UUID, ColumnElement[bool]]] = []
     for c in candidates:
         gate = true() if c.check_type is None else F.check_type == c.check_type
         if c.scope_kind == "finding":
@@ -655,12 +710,8 @@ def gate_occurrence_released(
             )
             if c.rule_id is not None:
                 cover = and_(rule_id == c.rule_id, cover)
-        covered.append(and_(gate, cover))
-    return and_(
-        ~portal_observation_condition(),
-        ~row_secondary_condition(),
-        or_(*covered),
-    )
+        covered.append((c.id, and_(gate, cover)))
+    return covered
 
 
 def _held_in(project_id: uuid.UUID, reasons: Sequence[str] = ()) -> ColumnElement[bool]:
@@ -1250,7 +1301,9 @@ __all__ = [
     "GateExceptionCandidate",
     "gate_exception_candidates",
     "gate_exception_in_force",
+    "gate_exception_in_force_id",
     "gate_occurrence_released",
+    "gate_occurrence_releasing_ids",
     "list_findings",
     "run_finding_changes",
 ]

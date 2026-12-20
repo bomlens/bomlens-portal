@@ -160,7 +160,8 @@ def expire_one(
         return None
     # Every pair it reaches, sorted, before its row: the order of the API,
     # the ingest and a baseline source change (2a-11 S2, SF-1).
-    for project_id, check_type in apply_mod.pairs_reached(session, current):
+    reached = apply_mod.pairs_reached(session, current)
+    for project_id, check_type in reached:
         _worker_lock(session, project_id, check_type)
     row = session.execute(
         select(X)
@@ -195,6 +196,17 @@ def expire_one(
         ),
     ]
     session.execute(insert(AuditLog), audit)
+    # Stage 4 (4-13): the gates read exceptions in force by date, so a
+    # status posted while it released findings is computed again. A Core
+    # UPDATE above, so the session listener does not see it.
+    from services.gate_verdict_triggers import request_reevaluation_after_commit
+
+    request_reevaluation_after_commit(
+        session,
+        {project_id for project_id, _check in reached}
+        or ([row.project_id] if row.project_id is not None else None),
+        cause="exception_expired",
+    )
     from services.security_check_alerts import admins_sync
 
     named = [p for p in (row.requested_by_user_id, row.approver_user_id) if p is not None]

@@ -399,3 +399,91 @@ async def test_get_system_health_runs_blocking_probes_off_the_loop(
 
     assert set(probe_threads) == {"redis", "celery"}
     assert loop_thread not in probe_threads.values()
+
+
+# ---------------------------------------------------------------------------
+# Gate verdict repost (unit 4-13)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("minutes_ago", "status", "code"),
+    [
+        (4, "ok", "gate_verdict_repost.last_run"),
+        (14, "ok", "gate_verdict_repost.last_run"),
+        (15, "degraded", "gate_verdict_repost.stale"),
+        (60, "degraded", "gate_verdict_repost.stale"),
+    ],
+)
+def test_probe_gate_verdict_repost_marks_an_old_run_stale(
+    monkeypatch: pytest.MonkeyPatch, minutes_ago: int, status: str, code: str
+) -> None:
+    from services import admin_health_service, gate_verdict_triggers
+
+    now = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
+    monkeypatch.setattr(admin_health_service, "_now", lambda: now)
+    monkeypatch.setattr(
+        gate_verdict_triggers,
+        "last_repost_run",
+        lambda: now - timedelta(minutes=minutes_ago, seconds=5),
+    )
+    component = admin_health_service._probe_gate_verdict_repost()
+    assert (component.name, component.status, component.detail_code) == (
+        "gate_verdict_repost",
+        status,
+        code,
+    )
+    assert component.value == minutes_ago
+    assert component.detail_params == {"count": minutes_ago}
+
+
+def test_probe_gate_verdict_repost_without_a_run_or_redis(monkeypatch: pytest.MonkeyPatch) -> None:
+    from services import admin_health_service, gate_verdict_triggers
+
+    monkeypatch.setattr(gate_verdict_triggers, "last_repost_run", lambda: None)
+    never = admin_health_service._probe_gate_verdict_repost()
+    assert (never.status, never.detail_code) == ("degraded", "gate_verdict_repost.never")
+
+    def down() -> None:
+        raise ConnectionError("redis://user:secret@redis:6379/0 refused")
+
+    monkeypatch.setattr(gate_verdict_triggers, "last_repost_run", down)
+    broken = admin_health_service._probe_gate_verdict_repost()
+    assert (broken.status, broken.detail_code) == ("down", None)
+    assert "secret" not in (broken.detail or "")
+
+
+async def test_get_system_health_shows_the_repost_only_while_gate_verdicts_are_on(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from schemas.admin_ops import HealthComponent
+    from services import admin_health_service
+
+    probe = HealthComponent(name="gate_verdict_repost", status="ok", detail=None, value=1)
+    monkeypatch.setattr(admin_health_service, "_probe_gate_verdict_repost", lambda: probe)
+    monkeypatch.setattr(admin_health_service, "_probe_redis", lambda: probe)
+    monkeypatch.setattr(admin_health_service, "_probe_celery", lambda: probe)
+
+    monkeypatch.setattr(admin_health_service, "gate_verdicts_enabled", lambda: False)
+    off = await get_system_health(db_session)
+    assert off.components.count(probe) == 2  # the redis and celery stand-ins
+
+    monkeypatch.setattr(admin_health_service, "gate_verdicts_enabled", lambda: True)
+    on = await get_system_health(db_session)
+    assert on.components[-1] is probe
+    assert on.components.count(probe) == 3
+
+
+def test_the_last_repost_run_round_trips_through_redis(monkeypatch: pytest.MonkeyPatch) -> None:
+    from services import gate_verdict_triggers
+
+    client = gate_verdict_triggers._redis()
+    assert client.exists(gate_verdict_triggers.REPOST_LAST_RUN_KEY) == 0
+    at = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
+    try:
+        gate_verdict_triggers.record_repost_run(at)
+        assert gate_verdict_triggers.last_repost_run() == at
+        assert 0 < client.ttl(gate_verdict_triggers.REPOST_LAST_RUN_KEY) <= 24 * 3600
+    finally:
+        client.delete(gate_verdict_triggers.REPOST_LAST_RUN_KEY)
+    assert gate_verdict_triggers.last_repost_run() is None

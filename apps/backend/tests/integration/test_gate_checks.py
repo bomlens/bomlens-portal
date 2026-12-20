@@ -382,13 +382,10 @@ async def test_an_exception_releases_until_its_last_day_not_after(world, db_fact
     policy(world, "sast", block_severity="high")
     upload(world, SEMGREP)
     a, b, c = [f for f in counted_sast(world) if f.status == "new"]
-    record_exception(
-        world,
-        a.id,
-        exception(
-            world, days=10, check_type="sast", scope_kind="finding", security_finding_id=a.id
-        ),
+    in_force = exception(
+        world, days=10, check_type="sast", scope_kind="finding", security_finding_id=a.id
     )
+    record_exception(world, a.id, in_force)
     # Past its last day; the sweep has not run, so the column is still set.
     record_exception(
         world,
@@ -413,6 +410,8 @@ async def test_an_exception_releases_until_its_last_day_not_after(world, db_fact
     sast = (await checks(db_factory, world.project.id, commit_sha=SHA)).check("sast")
     assert sast.excepted_count == 1 and sast.excepted_counts.high == 1
     assert sast.counts.high == 2 and sast.state == "violation"
+    # Unit 4-13: only the exception in force is the one that released.
+    assert sast.exception_ids == (in_force,)
 
 
 async def test_every_finding_excepted_passes_and_says_how_many(world, db_factory) -> None:
@@ -453,6 +452,7 @@ async def test_a_path_exception_does_not_release_a_pull_request_only_row(world, 
     sast = (await checks(db_factory, world.project.id, commit_sha=SHA)).check("sast")
     assert sast.excepted_count == 1
     assert sast.counts.total == 2
+    assert sast.exception_ids == (scoped,)  # the path exception released nothing
 
 
 async def test_a_path_exception_releases_a_baseline_row(world, db_factory) -> None:
@@ -757,7 +757,7 @@ async def test_an_exception_on_the_latest_path_does_not_release_an_older_path(
     upload(world, _grype(), check_type="container", hours=0)
     upload(world, _grype(_move_paths), check_type="container", commit_sha=OTHER_SHA, hours=1)
     assert {f.location_uri for f in findings_of(world.project.id)} == {GRYPE_MOVED}
-    exception(
+    moved = exception(
         world,
         days=10,
         check_type="container",
@@ -768,6 +768,47 @@ async def test_an_exception_on_the_latest_path_does_not_release_an_older_path(
     b = (await checks(db_factory, world.project.id, commit_sha=OTHER_SHA)).check("container")
     assert (a.state, a.counts.critical, a.excepted_count) == ("violation", 4, 0)
     assert (b.state, b.counts.total, b.excepted_count) == ("pass", 0, 110)
+    assert (a.exception_ids, b.exception_ids) == ((), (moved,))
+
+
+async def test_an_exception_releasing_only_some_occurrences_is_not_recorded(
+    world, db_factory
+) -> None:
+    """Unit 4-13: two images of one commit, the second with every result but
+    one rule's moved under a path an exception covers. Those findings are
+    still counted at their first image's occurrence, so the path exception
+    released no result and the verdict does not name it; the finding
+    released whole by its own exception is named."""
+    kept_rule = sorted(_critical_rules())[0]
+
+    def move_all_but_one_rule(document: dict[str, Any]) -> None:
+        for result in document["runs"][0]["results"]:
+            if result["ruleId"] != kept_rule:
+                result["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] = GRYPE_MOVED
+
+    upload(world, _grype(), check_type="container", scan_target="images/a", hours=0)
+    upload(
+        world,
+        _grype(move_all_but_one_rule),
+        check_type="container",
+        scan_target="images/b",
+        hours=1,
+    )
+    exception(
+        world,
+        days=10,
+        check_type="container",
+        scope_kind="path_pattern",
+        path_pattern="p1-0-sample.tar//usr/lib/moved/**",
+    )
+    whole = next(f for f in findings_of(world.project.id) if f.rule_id == kept_rule)
+    own = exception(
+        world, days=10, check_type="container", scope_kind="finding", security_finding_id=whole.id
+    )
+    container = (await checks(db_factory, world.project.id, commit_sha=SHA)).check("container")
+    assert len(container.run_ids) == 2
+    assert container.excepted_count == 1
+    assert container.exception_ids == (own,)
 
 
 async def test_an_exception_expiring_today_releases_and_a_revoked_one_does_not(
@@ -903,6 +944,7 @@ async def test_an_sca_exception_expiring_today_releases_and_revoked_does_not(
     record_exception(world, fid, today)
     released = (await checks(db_factory, world.project.id, commit_sha=SHA)).check("sca")
     assert (released.state, released.excepted_counts.critical) == ("pass", 1)
+    assert released.exception_ids == (today,)
     world.s.execute(
         sa.update(FindingException)
         .where(FindingException.id == today)
@@ -915,7 +957,7 @@ async def test_an_sca_exception_expiring_today_releases_and_revoked_does_not(
     )
     world.s.commit()
     revoked = (await checks(db_factory, world.project.id, commit_sha=SHA)).check("sca")
-    assert (revoked.state, revoked.excepted_count) == ("violation", 0)
+    assert (revoked.state, revoked.excepted_count, revoked.exception_ids) == ("violation", 0, ())
 
 
 async def test_rule_exceptions_are_judged_on_the_occurrence_rule(world, db_factory) -> None:
@@ -925,10 +967,13 @@ async def test_rule_exceptions_are_judged_on_the_occurrence_rule(world, db_facto
     # Another gate's exception for the same rule id releases nothing here.
     exception(world, days=10, check_type="iac", scope_kind="project_rule", rule_id=rule)
     other = (await checks(db_factory, world.project.id, commit_sha=SHA)).check("sast")
-    assert (other.state, other.excepted_count) == ("violation", 0)
-    exception(world, days=10, check_type="sast", scope_kind="project_rule", rule_id=rule)
+    assert (other.state, other.excepted_count, other.exception_ids) == ("violation", 0, ())
+    sast_rule = exception(
+        world, days=10, check_type="sast", scope_kind="project_rule", rule_id=rule
+    )
     sast = (await checks(db_factory, world.project.id, commit_sha=SHA)).check("sast")
     assert (sast.state, sast.excepted_count) == ("pass", 3)
+    assert sast.exception_ids == (sast_rule,)
 
 
 async def test_a_path_exception_with_a_rule_needs_both(world, db_factory) -> None:
@@ -970,6 +1015,15 @@ async def test_an_sca_exception_past_its_last_day_does_not_release(world, db_fac
     sca = (await checks(db_factory, world.project.id, commit_sha=SHA)).check("sca")
     assert (sca.state, sca.excepted_count) == ("violation", 0)
 
+    # Unit 4-13: another finding's exception in force is the only one named.
+    other = next(identities[k] for k in keys_of(rows, MINIMIST) if k != critical)
+    in_force = exception(
+        world, days=10, check_type="sca", scope_kind="finding", security_finding_id=other
+    )
+    record_exception(world, other, in_force)
+    sca = (await checks(db_factory, world.project.id, commit_sha=SHA)).check("sca")
+    assert (sca.excepted_count, sca.exception_ids) == (1, (in_force,))
+
 
 async def test_a_finding_in_two_targets_counts_once_at_its_most_severe(world, db_factory) -> None:
     """A package finding has no path, so two images of one commit share it:
@@ -1002,8 +1056,10 @@ async def test_an_sca_path_exception_releases_only_the_current_scan(world, db_fa
     world.set_finding(identities[critical], sla_started_at=datetime.now(tz=UTC))
     current = (await checks(db_factory, world.project.id, scan_id=old)).check("sca")
     assert (current.state, current.excepted_counts.critical) == ("pass", 1)
+    assert current.exception_ids == (path,)
 
     newer = world.scan(ref="main", created_at=datetime.now(tz=UTC) + timedelta(hours=1))
     named = (await checks(db_factory, world.project.id, scan_id=old)).check("sca")
     assert named.scan_id == old != newer
     assert (named.state, named.excepted_count, named.counts.critical) == ("violation", 0, 1)
+    assert named.exception_ids == ()

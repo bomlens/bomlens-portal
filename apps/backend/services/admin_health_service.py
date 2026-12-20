@@ -35,7 +35,7 @@ import structlog
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.config import redis_url
+from core.config import gate_verdicts_enabled, redis_url
 from core.plural import count_noun, noun
 from models import Scan
 from schemas.admin_ops import (
@@ -276,6 +276,49 @@ async def _probe_last_24h_errors(session: AsyncSession) -> HealthComponent:
     )
 
 
+#: A repost run older than this reads as stale: the beat runs it every five
+#: minutes, so three missed runs (unit 4-13).
+GATE_VERDICT_REPOST_STALE_MINUTES = 15
+
+
+def _probe_gate_verdict_repost() -> HealthComponent:
+    """When the gate verdict repost beat last finished a run. Without it a
+    status whose post timed out or failed stays wrong on the code host, so a
+    run older than :data:`GATE_VERDICT_REPOST_STALE_MINUTES` (or none in the
+    last day) is ``degraded``. Shown only while ``GATE_VERDICTS_ENABLED`` is
+    on."""
+    from services.gate_verdict_triggers import last_repost_run
+
+    try:
+        last = last_repost_run()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("admin.health.gate_verdict_repost_failed", error=str(exc))
+        return HealthComponent(
+            name="gate_verdict_repost",
+            status="down",
+            detail=_strip_credentials(f"{type(exc).__name__}: {exc}"),
+            value=None,
+        )
+    if last is None:
+        return HealthComponent(
+            name="gate_verdict_repost",
+            status="degraded",
+            detail="No repost run in the last day",
+            detail_code="gate_verdict_repost.never",
+            value=None,
+        )
+    minutes = max(int((_now() - last).total_seconds() // 60), 0)
+    stale = minutes >= GATE_VERDICT_REPOST_STALE_MINUTES
+    return HealthComponent(
+        name="gate_verdict_repost",
+        status="degraded" if stale else "ok",
+        detail=f"Last repost run {minutes} min ago",
+        detail_code="gate_verdict_repost.stale" if stale else "gate_verdict_repost.last_run",
+        detail_params={"count": minutes},
+        value=minutes,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Public entry point
 # ---------------------------------------------------------------------------
@@ -303,6 +346,8 @@ async def get_system_health(session: AsyncSession) -> SystemHealthOut:
         await _probe_active_scans(session),
         await _probe_last_24h_errors(session),
     ]
+    if gate_verdicts_enabled():
+        components.append(await asyncio.to_thread(_probe_gate_verdict_repost))
     return SystemHealthOut(components=components, updated_at=_now())
 
 

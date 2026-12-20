@@ -764,6 +764,14 @@ __all__ = [
 ]
 
 
+def audit_listeners_installed(session_class: type[Session] = Session) -> bool:
+    """Whether :func:`install_audit_listeners` ran for ``session_class``
+    in this process. The API installs them at startup; a Celery worker does
+    not, so a service that writes from a task records its own row where it
+    must have one (unit 4-13)."""
+    return event.contains(session_class, "after_flush", _after_flush)
+
+
 def install_audit_listeners(session_factory: async_sessionmaker[Any]) -> None:
     """
     Register the before_flush listener on the session factory's sync session.

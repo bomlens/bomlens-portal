@@ -21,7 +21,8 @@ export type HealthComponentName =
   | "celery"
   | "disk"
   | "active_scans"
-  | "last_24h_errors";
+  | "last_24h_errors"
+  | "gate_verdict_repost";
 
 export interface HealthComponent {
   name: HealthComponentName;

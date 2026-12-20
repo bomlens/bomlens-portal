@@ -16,11 +16,12 @@ document leaves it out. Posting the status also needs a
 (`VCS_CONNECTIONS_ENABLED=true`); without one the verdict is stored and the
 answer says it was not posted.
 
-Until the release that adds the periodic repost of unsettled and failed
-statuses, the setting stays off even when set: the backend logs the
-configuration error `config.gate_verdicts_without_repost` at startup and
-treats the endpoint as off, since without that repost a status whose post
-timed out or failed would stay wrong on the host.
+The setting also needs the Celery beat process running the repost task
+`trustedoss.gate_verdict_repost` (every 5 minutes, scheduled by default).
+If a deployment's beat schedule leaves that task out, the backend logs the
+configuration error `config.gate_verdicts_without_repost` and treats the
+endpoint as off: without the repost, a status whose post timed out or
+failed would stay wrong on the host.
 :::
 
 A CI job calls this endpoint when its pipeline has finished. The portal
@@ -249,6 +250,82 @@ to that page keeps its address through sign-in, password or single sign-on.
 
 <!-- docs-uat: id=gate-verdicts-list-off-404 kind=api auth=admin url=/v1/projects/00000000-0000-0000-0000-000000000000/gate-verdicts expect=status:404 tier=nightly -->
 - With the setting off (the default), the reads answer 404 to everyone.
+
+## Re-evaluation and repost {#reevaluation}
+
+A stored verdict is judged again when something it stands on changes, and
+the status is posted again only when the result is different:
+
+- an exception approved, revoked, or past its last day;
+- a gate policy, a licence policy, a "does not apply" declaration or the
+  organisation's settings changed, directly or by an approved change
+  request;
+- a person's verdict or status on a finding;
+- a rematch of the scan the verdict was judged on;
+- a baseline source switched, or a baseline upload key designated or
+  revoked;
+- a project moved to another group, or a group moved under another one.
+
+A change reaches the verdicts it can move: a project's own row its
+project, a group's policy the projects of that group and its subgroups, an
+organisation's policy or settings the projects of the organisation. The
+signals of one minute are merged into one run, so a burst of saves or a
+rematch over many scans judges each verdict once. The scan a verdict inside
+the repost window was judged on stays in the periodic vulnerability rematch
+after its branch has moved on to newer commits, so a new vulnerability
+still reaches that verdict.
+
+The new judgement uses the same SCA scan as the stored verdict and the
+upload runs the commit has now. A verdict that was judged without a scan
+is left alone once a scan of the commit exists: the next verdict from CI
+decides. When the status, its description, `overall` and the exceptions
+the verdict records are the same, nothing is stored or posted. Otherwise a
+new verdict is stored, created by neither a person nor a key, and posted
+with the stored `pipeline_id`; its audit row has request id
+`gate_verdict_reevaluation` and the change that caused it. A change and a
+CI request for the same commit wait for each other as two requests do, and
+a re-evaluation or repost takes one of the project's
+`GATE_VERDICT_MAX_CONCURRENT_PER_PROJECT` write slots like a request: when
+none is free it waits for the next run instead of holding CI requests up.
+
+When the scan or runs a verdict was judged on are gone (removed, or a
+passing verdict's runs pruned), the verdict can no longer be checked: a
+`failure` saying the evidence was removed is stored and posted once.
+
+Every verdict records the exceptions that released a result it counted:
+for the SCA gate the exception in force on each released finding, for an
+upload gate each exception that released an occurrence of a finding all of
+whose occurrences were released. An exception past its last day or revoked
+is not recorded, so the verdict a re-evaluation stores after it no longer
+names it.
+
+The repost task also runs a safety net every 5 minutes:
+
+- a newest verdict whose post is `unknown` or `failed` is posted again,
+  first 5 minutes after the last attempt, then waiting twice as long after
+  each attempt, up to 6 hours. A post that may still land waits out its
+  5 minutes first;
+- the 50 open verdicts judged longest ago are judged again, in a time
+  budget of their own, so reposts never use it up. This catches a change
+  that sent no signal, such as an exception reaching its last day before
+  the daily expiry sweep, and a signal lost with the broker. A verdict
+  skipped this way counts as judged, so the next run moves on to others.
+  Until then the status can stay as it was for up to the time it takes the
+  safety net to reach that verdict.
+
+The admin [system health](../admin-guide/disk-and-health.md) page shows
+when the repost task last finished a run, and marks it degraded once that
+is 15 minutes ago or more.
+
+The portal records that a status request may have reached the host before
+it sends it, so a worker that stops before the answer still counts as a
+request that may land late.
+
+Only open verdicts are judged or posted again: the newest verdict of the
+commit, of a project that is not archived, stored within
+`GATE_VERDICT_REPOST_WINDOW_DAYS` (default 30). A verdict stored by a
+re-evaluation starts that window again. Nothing of this runs while
+`GATE_VERDICTS_ENABLED` is off.
 
 ## Limits {#limits}
 

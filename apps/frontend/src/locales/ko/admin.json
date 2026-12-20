@@ -353,7 +353,8 @@
         "celery": "Celery 워커",
         "disk": "디스크",
         "active_scans": "실행 중 스캔",
-        "last_24h_errors": "최근 24시간 오류"
+        "last_24h_errors": "최근 24시간 오류",
+        "gate_verdict_repost": "게이트 판정 재게시"
       },
       "status": {
         "ok": "정상",
@@ -381,6 +382,13 @@
         "last_24h_errors": {
           "count": "최근 24시간 실패한 스캔 {{count}}건",
           "count_other": "최근 24시간 실패한 스캔 {{count}}건"
+        },
+        "gate_verdict_repost": {
+          "last_run": "마지막 실행 {{count}}분 전",
+          "last_run_other": "마지막 실행 {{count}}분 전",
+          "stale": "지연됨: 마지막 실행 {{count}}분 전",
+          "stale_other": "지연됨: 마지막 실행 {{count}}분 전",
+          "never": "최근 하루 동안 실행 기록 없음"
         }
       },
       "updated_at": "갱신 시각: {{when}}",

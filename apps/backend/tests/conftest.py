@@ -248,6 +248,22 @@ def _no_docker_socket_on_the_test_host(monkeypatch: pytest.MonkeyPatch) -> Itera
 
 
 @pytest.fixture(autouse=True)
+def _no_gate_verdict_trigger_on_the_broker(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the gate verdict re-evaluation trigger (unit 4-13) off the broker.
+
+    With ``GATE_VERDICTS_ENABLED`` on, a committed write of a policy, an
+    exception or another row the gates read queues
+    ``trustedoss.gate_verdict_reevaluate`` (``services.gate_verdict_triggers``).
+    Many fixtures write such rows, and the messages would pile up in the
+    test Redis index with no worker for them. Tests that look at the trigger
+    replace ``_send`` themselves; the real-worker test sends to its own queue.
+    """
+    from services import gate_verdict_triggers
+
+    monkeypatch.setattr(gate_verdict_triggers, "_send", lambda kwargs: None)
+
+
+@pytest.fixture(autouse=True)
 def _stub_enqueue_scan(monkeypatch: pytest.MonkeyPatch) -> None:
     """Replace `tasks.enqueue_scan` with a deterministic stub by default.
 

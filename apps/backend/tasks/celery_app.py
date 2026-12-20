@@ -29,6 +29,7 @@ from celery.schedules import crontab
 from celery.schedules import schedule as _schedule
 
 from core.config import (
+    GATE_VERDICT_REPOST_TASK,
     backup_task_soft_time_limit_seconds,
     backup_task_time_limit_seconds,
     bomlens_engine_in_use,
@@ -47,6 +48,10 @@ from core.config import (
     trivy_db_refresh_task_time_limit_seconds,
 )
 from core.logging import configure_logging
+
+# Stage 4 (4-13): importing it also installs the session listener that asks for
+# gate verdicts to be re-evaluated, in every worker and beat process.
+from services.gate_verdict_triggers import REEVALUATE_TASK
 
 # Importing for the side effect: the module connects the three Celery signals
 # that carry ``request_id`` from the dispatching request into the worker and
@@ -184,6 +189,10 @@ _TASK_INCLUDES = [
     # Stage 4 (4-10): removes non-head gate verdict rows older than the audit
     # log retention. Head rows and the evidence they pin are kept.
     "tasks.gate_verdict_retention",
+    # Stage 4 (4-13): posts again the newest gate verdicts whose post is not
+    # known or failed, re-evaluates the oldest results (beat), and the
+    # re-evaluation a trigger sends. No-ops while GATE_VERDICTS_ENABLED is off.
+    "tasks.gate_verdict_repost",
     # Stage 3 (3-14): removes replaced deployment records older than the
     # audit log retention. The current record of each service, project and
     # environment is kept.
@@ -371,6 +380,9 @@ class _FallbackTaskTimeLimit:
 # ceiling (TRIVY_DB_REFRESH_TIMEOUT_SECONDS, up to 3600s) can already exceed
 # the fallback's soft limit, which would let Celery kill it before its own
 # graceful WARN-and-keep-the-prior-DB timeout gets a chance to fire.
+#: Time limits of the two gate verdict tasks (unit 4-13), in seconds.
+GATE_VERDICT_TASK_TIME_LIMITS = {"time_limit": 270, "soft_time_limit": 240}
+
 _TASK_ANNOTATIONS = [
     {
         "trustedoss.scan_source": {
@@ -413,6 +425,11 @@ _TASK_ANNOTATIONS = [
             "time_limit": trivy_db_refresh_task_time_limit_seconds(),
             "soft_time_limit": trivy_db_refresh_task_soft_time_limit_seconds(),
         },
+        # Stage 4 (4-13): a run stops starting heads after 120 seconds and one
+        # head takes at most about 16 (lock wait and post), so a hung run is
+        # ended long before the next five-minute tick queues behind it.
+        GATE_VERDICT_REPOST_TASK: GATE_VERDICT_TASK_TIME_LIMITS,
+        REEVALUATE_TASK: GATE_VERDICT_TASK_TIME_LIMITS,
     },
     _FallbackTaskTimeLimit(),
 ]
@@ -435,6 +452,9 @@ EOL_BEAT_ENTRY_NAME = "eol-catalog-refresh-weekly"
 
 # Same live-crontab derivation for the malicious panel's ``next_refresh_at``.
 MALICIOUS_BEAT_ENTRY_NAME = "malicious-catalog-refresh-weekly"
+
+# Stage 4 (4-13): the gate verdict repost beat entry.
+GATE_VERDICT_REPOST_BEAT_ENTRY_NAME = "gate-verdict-repost-five-minutely"
 
 
 def _build_beat_schedule() -> dict[str, dict[str, object]]:
@@ -475,6 +495,7 @@ def _build_beat_schedule() -> dict[str, dict[str, object]]:
       - ``trustedoss.audit_log_retention_report``   : daily at 03:45 UTC
       - ``trustedoss.gate_verdict_retention``       : daily at 04:20 UTC
       - ``trustedoss.deployment_record_retention``  : daily at 04:25 UTC
+      - ``trustedoss.gate_verdict_repost``          : every 5 minutes
 
     chore PR #4 wires a `celery-beat` sidecar in
     ``docker-compose.dev.yml`` so these schedules actually fire.
@@ -850,6 +871,15 @@ def _base_beat_schedule() -> dict[str, dict[str, object]]:
         "deployment-record-retention-daily": {
             "task": "trustedoss.deployment_record_retention",
             "schedule": crontab(minute=25, hour=4),
+        },
+        # Stage 4 (4-13) - gate verdict reposts and the re-evaluation safety
+        # net. Five minutes is the settle window of a post whose outcome is
+        # not known, so such a post is tried again about when it may be.
+        # ``GATE_VERDICTS_ENABLED`` is treated as off without this entry
+        # (core.config.gate_verdicts_enabled).
+        GATE_VERDICT_REPOST_BEAT_ENTRY_NAME: {
+            "task": GATE_VERDICT_REPOST_TASK,
+            "schedule": _schedule(timedelta(minutes=5)),
         },
     }
 

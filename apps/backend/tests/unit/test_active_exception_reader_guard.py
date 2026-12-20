@@ -175,7 +175,13 @@ GATE_READER_MODULE = "services/security_finding_read_service.py"
 GATE_READER_DOTTED = "services.security_finding_read_service"
 #: Its functions that read an exception for a gate.
 GATE_READERS = frozenset(
-    {"gate_exception_in_force", "gate_exception_candidates", "gate_occurrence_released"}
+    {
+        "gate_exception_in_force",
+        "gate_exception_in_force_id",
+        "gate_exception_candidates",
+        "gate_occurrence_released",
+        "gate_occurrence_releasing_ids",
+    }
 )
 
 #: Entry points of the gate path. The legacy gate route and PR comment are
@@ -201,6 +207,10 @@ GATE_READER_CALLERS: dict[str, dict[str, frozenset[str]]] = {
         "_sca_counts": frozenset({"gate_exception_in_force"}),
         "_upload_counts": frozenset({"gate_occurrence_released"}),
         "_upload_checks": frozenset({"gate_exception_candidates"}),
+        # Unit 4-13: which exceptions released what was counted, for the
+        # gate verdict; the same rules as the two readers above.
+        "_sca_exception_ids": frozenset({"gate_exception_in_force_id"}),
+        "_upload_exception_ids": frozenset({"gate_occurrence_releasing_ids"}),
     },
 }
 

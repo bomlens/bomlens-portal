@@ -320,3 +320,4 @@ def sync_session_scope() -> Iterator[Session]:
         _warn_if_uncommitted(session)
     finally:
         session.close()
+

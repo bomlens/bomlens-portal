@@ -353,7 +353,8 @@
         "celery": "Celery worker",
         "disk": "Disk",
         "active_scans": "Active scans",
-        "last_24h_errors": "Errors (last 24h)"
+        "last_24h_errors": "Errors (last 24h)",
+        "gate_verdict_repost": "Gate verdict repost"
       },
       "status": {
         "ok": "Healthy",
@@ -381,6 +382,13 @@
         "last_24h_errors": {
           "count": "{{count}} failed scan in the last 24h",
           "count_other": "{{count}} failed scans in the last 24h"
+        },
+        "gate_verdict_repost": {
+          "last_run": "Last run {{count}} minute ago",
+          "last_run_other": "Last run {{count}} minutes ago",
+          "stale": "Stale: last run {{count}} minute ago",
+          "stale_other": "Stale: last run {{count}} minutes ago",
+          "never": "No run in the last day"
         }
       },
       "updated_at": "Updated {{when}}",

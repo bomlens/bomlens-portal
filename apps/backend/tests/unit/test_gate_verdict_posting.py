@@ -748,19 +748,20 @@ def test_the_openapi_cache_is_keyed_on_the_switch(monkeypatch: pytest.MonkeyPatc
 def test_the_switch_stays_off_until_the_repost_task_is_scheduled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Before 4-13 schedules the repost, an unknown or failed head would
-    never be put right: the setting is treated as off, with one
-    configuration error per process, and the route stays hidden."""
+    """Without the repost in the beat schedule (a deployment that leaves
+    it out), an unknown or failed head would never be put right: the
+    setting is treated as off, with one configuration error per process,
+    and the route stays hidden. 4-13 schedules it; the entry is taken out
+    here."""
     import structlog
 
     import core.config as config
     from main import app
     from tasks.celery_app import celery_app
 
-    assert not any(
-        entry.get("task") == config.GATE_VERDICT_REPOST_TASK
-        for entry in celery_app.conf.beat_schedule.values()
-    ), "4-13 scheduled the repost: drop this test's premise"
+    for key, entry in list(celery_app.conf.beat_schedule.items()):
+        if entry.get("task") == config.GATE_VERDICT_REPOST_TASK:
+            monkeypatch.delitem(celery_app.conf.beat_schedule, key)
     monkeypatch.setattr(config, "_gate_verdict_repost_missing_logged", False)
     monkeypatch.setenv("GATE_VERDICTS_ENABLED", "true")
     with structlog.testing.capture_logs() as logs:
