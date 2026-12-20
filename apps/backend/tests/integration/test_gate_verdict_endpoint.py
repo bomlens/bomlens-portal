@@ -1426,3 +1426,44 @@ async def test_route_writes_of_several_commits_share_a_pool_of_two_with_a_slow_h
             await engine.dispose()
     assert [a.status_code for a in answers] == [201] * 4, [a.text[:200] for a in answers]
     assert {a.json()["delivery_state"] for a in answers} == {"unknown"}
+
+
+async def test_the_gates_and_the_description_come_from_one_snapshot(
+    world: World, db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Everything the verdict reads is read in one REPEATABLE READ snapshot:
+    an upload refusal committed after the gates were evaluated is not in
+    this verdict's description (it would be under READ COMMITTED), and is
+    in the next one."""
+    from models import SecurityCheckUploadRejection
+
+    real = posting.evaluate_checks_in_snapshot
+    refused = False
+
+    async def evaluate_then_refuse(*args: Any, **kwargs: Any) -> Any:
+        nonlocal refused
+        result = await real(*args, **kwargs)
+        if not refused:
+            refused = True
+            now = datetime.now(tz=UTC)
+            async with db_factory() as other:
+                other.add(
+                    SecurityCheckUploadRejection(
+                        project_id=world.project.id,
+                        user_id=world.member.id,
+                        status_code=413,
+                        problem_type="too-large",
+                        bucket_start=now.replace(minute=0, second=0, microsecond=0),
+                        last_rejected_at=now,
+                    )
+                )
+                await other.commit()
+        return result
+
+    monkeypatch.setattr(posting, "evaluate_checks_in_snapshot", evaluate_then_refuse)
+    host = Host()
+    first = await _write(db_factory, world, host)
+    second = await _write(db_factory, world, host)
+    assert first.plan.target_state == second.plan.target_state == "failure"
+    assert "Upload refused" not in first.plan.description
+    assert "Upload refused: HTTP 413" in second.plan.description

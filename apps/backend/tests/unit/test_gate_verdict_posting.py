@@ -445,6 +445,11 @@ def test_the_deadline_is_shorter_than_the_head_lock_wait() -> None:
         "acme/app#SECRET",
         "SECRET@gitlab.example:acme/app",
         "https://SECRET@gitlab.example:8443/acme/app",
+        # mask_pii keeps what follows an @: a query or fragment holding one,
+        # and userinfo with an unencoded @, must be cut before it.
+        "acme/app?token=x@SECRET",
+        "acme/app#me@SECRET",
+        "user@SECRET@gitlab.example:acme/app",
     ],
 )
 def test_a_logged_repository_carries_no_userinfo_or_query(named: str) -> None:
