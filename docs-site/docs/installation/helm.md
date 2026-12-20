@@ -492,6 +492,8 @@ The values you most often set:
 | `env.portalPublicUrl` | `""` | `PORTAL_PUBLIC_URL`, the address of the portal used in links sent to a code host. The commit status link needs https. Empty: no links. |
 | `env.hostTextLanguage` | `en` | `HOST_TEXT_LANGUAGE`, the language of the text written on a code host: `en` or `ko`. |
 | `env.gateVerdictRepostWindowDays` | `30` | `GATE_VERDICT_REPOST_WINDOW_DAYS`, days a stored [gate verdict](../admin-guide/data-retention.md#gate-verdicts) may be reposted and keeps its scan and runs out of retention. |
+| `env.commitStatusPending` | `false` | `COMMIT_STATUS_PENDING_ENABLED`, [pending statuses](../admin-guide/commit-status-guard.md) on pipeline start. Needs `env.gateVerdicts`. While `false` the pipeline and app webhook routes answer 404. |
+| `env.commitStatusForgeryCheck` | `false` | `COMMIT_STATUS_FORGERY_CHECK_ENABLED`, the [forgery check](../admin-guide/commit-status-guard.md#forgery) on the gate's commit statuses. Needs `env.gateVerdicts`. |
 | `env.securityFindingStates` | `true` | `SECURITY_FINDING_STATES_ENABLED`, the findings workflow of the security checks. `false` keeps uploads and coverage only. See [Turning on the findings workflow](../admin-guide/security-check-uploads.md#findings-workflow-first-boot) before you change it on a running install. |
 | `env.services` | `false` | `SERVICES_ENABLED`, the [services API](../reference/services-api.md). Off means every `/v1/services` route answers 404. Not supported before 0.31.0. |
 | `env.priorityStorage` | `false` | `PRIORITY_STORAGE_ENABLED`, stored [finding priorities](../user-guide/devsecops-findings.md#priority-storage). Off means nothing writes them. Not supported before 0.31.0. |

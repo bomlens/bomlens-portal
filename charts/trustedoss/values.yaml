@@ -131,6 +131,13 @@ env:
   # GATE_VERDICT_REPOST_WINDOW_DAYS: days a stored gate verdict may be
   # reposted and keeps its scan and runs out of retention (1 to 3650).
   gateVerdictRepostWindowDays: 30
+  # COMMIT_STATUS_PENDING_ENABLED: a pending status on each pipeline start
+  # (GitLab Pipeline Hook) or pull request update (GitHub App) until the
+  # verdict replaces it. Off by default; off means both routes answer 404.
+  commitStatusPending: false
+  # COMMIT_STATUS_FORGERY_CHECK_ENABLED: repost our status over one another
+  # account wrote under the gate's name, audited and told to group admins.
+  commitStatusForgeryCheck: false
 
   # BOMLENS_FORMAT_COMPAT_ENABLED: read the SBOM shape of BomLens 1.15.13+ in
   # uploaded SBOMs and imported VEX documents. Off by default.

@@ -91,6 +91,7 @@ const sidebars: SidebarsConfig = {
         "admin-guide/github-app",
         "admin-guide/ticket-integration",
         "admin-guide/vcs-connections",
+        "admin-guide/commit-status-guard",
         "admin-guide/notice-templates",
         "admin-guide/report-format-templates",
       ],

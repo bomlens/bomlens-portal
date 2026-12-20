@@ -262,6 +262,11 @@ class GateVerdict(Base):
     #: unchanged; NULL reads as ``created_at``. The safety net beat takes
     #: the heads with the oldest value first.
     evaluated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: When forgery detection (unit 4-14) last read the host's statuses of
+    #: this head; the guard beat takes the heads read longest ago first.
+    authorship_checked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID_PK, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )

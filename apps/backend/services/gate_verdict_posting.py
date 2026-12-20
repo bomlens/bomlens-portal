@@ -456,6 +456,9 @@ class Delivery:
     attempted: bool = False
     #: The host refused the post as the state it already had (GitLab).
     unchanged: bool = False
+    #: The host account the host says wrote the status (unit 4-14). An app
+    #: installation posts as its bot, which no connection records.
+    author_id: str | None = None
 
     @property
     def maybe_sent(self) -> bool:
@@ -578,7 +581,10 @@ async def deliver(
         return Delivery(
             state="posted", posted=True, response_code=400, attempted=True, unchanged=True
         )
-    return Delivery(state="posted", posted=True, response_code=201, attempted=True)
+    author_id = posted.status.author.id if posted.status is not None else None
+    return Delivery(
+        state="posted", posted=True, response_code=201, attempted=True, author_id=author_id
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -774,6 +780,7 @@ async def _post_and_record(
             response_code=delivery.response_code,
             attempted=True,
             unchanged=delivery.unchanged,
+            author_id=delivery.author_id,
         )
     await record_delivery(
         session,
@@ -783,7 +790,7 @@ async def _post_and_record(
         posted=delivery.posted,
         attempted=delivery.attempted,
         response_code=delivery.response_code,
-        poster_user_id=target.token_user_id if target else None,
+        poster_user_id=(target.token_user_id or delivery.author_id) if target else None,
         maybe_sent=delivery.maybe_sent,
         previous_maybe_sent_at=previous,
     )

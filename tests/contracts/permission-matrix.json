@@ -1363,6 +1363,18 @@
       "why": "Authenticated by a shared token compared inside the handler, not by a principal dependency."
     },
     {
+      "method": "POST",
+      "path": "/v1/webhooks/gitlab/projects/{project_id}/pipeline",
+      "gate": "public",
+      "why": "Pipeline Hook for pending statuses (4-14). Authenticated by the project's webhook token, compared inside the handler before the body is read; an unknown project answers like a wrong token."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/webhooks/github-app",
+      "gate": "public",
+      "why": "GitHub App webhook for pending statuses (4-14). Authenticated by HMAC against the app credential's webhook secret inside the handler, before the body is parsed."
+    },
+    {
       "method": "WEBSOCKET",
       "path": "/ws/scans/{scan_id}",
       "gate": "authed",

@@ -87,6 +87,12 @@
       "SELECT",
       "UPDATE"
     ],
+    "commit_status_pendings": [
+      "DELETE",
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
     "gate_verdicts": [
       "DELETE",
       "INSERT",

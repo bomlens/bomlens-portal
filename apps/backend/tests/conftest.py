@@ -264,6 +264,20 @@ def _no_gate_verdict_trigger_on_the_broker(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 @pytest.fixture(autouse=True)
+def _no_commit_status_pending_tasks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep pending-status tasks (unit 4-14) off the broker.
+
+    A verified Pipeline Hook or app ``pull_request`` event sends
+    ``trustedoss.commit_status_pending``; with no worker the messages would
+    pile up in the test Redis index. Tests that look at the send replace it
+    themselves.
+    """
+    from services import commit_status_hooks
+
+    monkeypatch.setattr(commit_status_hooks, "send_pending_task", lambda pending_id: None)
+
+
+@pytest.fixture(autouse=True)
 def _stub_enqueue_scan(monkeypatch: pytest.MonkeyPatch) -> None:
     """Replace `tasks.enqueue_scan` with a deterministic stub by default.
 

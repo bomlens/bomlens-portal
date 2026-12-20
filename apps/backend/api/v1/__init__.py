@@ -55,6 +55,7 @@ from .vex import router as vex_router
 from .vulnerabilities import router as vulnerabilities_router
 from .webhooks import github_router as webhooks_github_router
 from .webhooks import gitlab_router as webhooks_gitlab_router
+from .webhooks import pending_router as webhooks_pending_router
 from .ws import router as ws_router
 
 __all__ = [
@@ -108,5 +109,6 @@ __all__ = [
     "vulnerabilities_router",
     "webhooks_github_router",
     "webhooks_gitlab_router",
+    "webhooks_pending_router",
     "ws_router",
 ]

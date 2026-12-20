@@ -156,9 +156,12 @@ def test_every_gate_but_sca_is_observe_only_on_commit_statuses() -> None:
 #: projects a group move or delete would loosen. Neither changes a verdict.
 #: Unit 4-08 wires it into the per-gate checks (``services.gate_checks``),
 #: which no route exposes until 4-09 and which leaves ``evaluate_gate`` alone.
+#: Unit 4-14 reads whether any gate blocks to decide if a pipeline gets a
+#: pending status (``services.commit_status_guard``); it judges no gate.
 ALLOWED_IMPORTERS: frozenset[str] = frozenset(
     {
         "services/check_policy_service.py",
+        "services/commit_status_guard.py",
         "services/gate_checks.py",
         "services/policy_loosening_preview.py",
         "services/project_check_changes.py",

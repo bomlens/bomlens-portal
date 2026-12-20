@@ -42,6 +42,9 @@ from .auth import (  # noqa: E402,F401  (imported for metadata side effects)
 from .change_request import (  # noqa: E402,F401  (imported for metadata side effects)
     ChangeRequest,
 )
+from .commit_status_pending import (  # noqa: E402,F401  (imported for metadata side effects)
+    CommitStatusPending,
+)
 from .component_approval import (  # noqa: E402,F401  (imported for metadata side effects)
     ApprovalStatus,
     ComponentApproval,
@@ -206,6 +209,7 @@ __all__ = [
     "ComponentApproval",
     "ComponentDependencyEdge",
     "ComponentVersion",
+    "CommitStatusPending",
     "EolSyncState",
     "DeploymentRecord",
     "GateVerdict",

@@ -9,6 +9,17 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Added
 
+- Pending statuses and forgery alerts for commit status mode, both off by
+  default. `COMMIT_STATUS_PENDING_ENABLED` (Helm `env.commitStatusPending`)
+  adds `POST /v1/webhooks/gitlab/projects/{id}/pipeline` (GitLab Pipeline
+  Hook) and `POST /v1/webhooks/github-app` (GitHub App `pull_request`); each
+  puts a `pending` status under the gate's name on the pipeline's commit until
+  the verdict replaces it, so a pipeline whose verdict job was removed stays
+  blocked. `COMMIT_STATUS_FORGERY_CHECK_ENABLED` (Helm
+  `env.commitStatusForgeryCheck`) reposts the gate's status every 5 minutes
+  where another account wrote one under its name, with the audit action
+  `commit_status.forged` and a notification to the group admins. Both need
+  `GATE_VERDICTS_ENABLED`. Migration 0136 adds a table and a nullable column.
 - Commit status mode for the GitLab CI template (`TRUSTEDOSS_GATE_MODE: status`)
   and the scan action (`gate-mode: status`). The job scans exactly the commit
   it built, sends it to `POST gate-verdicts`, asks again while the verdict is

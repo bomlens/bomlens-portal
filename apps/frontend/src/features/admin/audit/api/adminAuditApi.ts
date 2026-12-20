@@ -74,6 +74,7 @@ export const AUDIT_ACTIONS = [
   "backup.restore_failed",
   "backup.restore_requested",
   "backup.restored",
+  "commit_status.forged",
   "oauth.identity.unlinked",
   "sca_pr_comment.posted",
   "sca_pr_comment.updated",

@@ -631,6 +631,11 @@ x-backend-env: &backend-env
   # Gate verdict writes per actor, and per project in progress at once.
   GATE_VERDICT_RATE_LIMIT: ${GATE_VERDICT_RATE_LIMIT:-60/minute}
   GATE_VERDICT_MAX_CONCURRENT_PER_PROJECT: ${GATE_VERDICT_MAX_CONCURRENT_PER_PROJECT:-4}
+  # Pending statuses and forgery detection (stage 4, unit 4-14). Both off by
+  # default and both need GATE_VERDICTS_ENABLED and the guard beat entry.
+  # Pending: the pipeline and app webhook routes answer 404 while off.
+  COMMIT_STATUS_PENDING_ENABLED: ${COMMIT_STATUS_PENDING_ENABLED:-false}
+  COMMIT_STATUS_FORGERY_CHECK_ENABLED: ${COMMIT_STATUS_FORGERY_CHECK_ENABLED:-false}
   # Stored gate verdicts (stage 4, unit 4-10): days a head verdict pins its
   # evidence against retention and may be reposted.
   GATE_VERDICT_REPOST_WINDOW_DAYS: ${GATE_VERDICT_REPOST_WINDOW_DAYS:-30}
