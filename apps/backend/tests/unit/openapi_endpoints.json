@@ -512,6 +512,17 @@
     "release",
     "scan_id"
   ],
+  "GET /v1/projects/{project_id}/gate-verdicts": [
+    "commit_sha",
+    "heads_only",
+    "page",
+    "page_size",
+    "project_id"
+  ],
+  "GET /v1/projects/{project_id}/gate-verdicts/{verdict_id}": [
+    "project_id",
+    "verdict_id"
+  ],
   "GET /v1/projects/{project_id}/governance": [
     "project_id"
   ],

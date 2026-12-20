@@ -223,6 +223,33 @@ for a bounded time and cannot hold the commit's lock past it. Where the
 status goes is decided from the configuration before the write takes its
 slot; the credential is made only within those 6 seconds.
 
+## Reading stored verdicts {#reads}
+
+Two reads return what was stored. They take a signed-in user's token (not an
+API key) with the `viewer` role on the project, and are off with the setting.
+
+| Request | Answer |
+|---|---|
+| `GET /v1/projects/{project_id}/gate-verdicts` | The verdicts, newest first, as a page (`page`, `page_size`). `heads_only=true` keeps the verdict in force per commit; `commit_sha` keeps one commit. |
+| `GET /v1/projects/{project_id}/gate-verdicts/{verdict_id}` | One verdict with its gates (`checks`) and evidence ids. |
+
+A project the caller may not see, and a verdict that is not the project's,
+answer `404`. An API key is refused with `401`.
+
+In the portal, the DevSecOps tab of a project lists the verdict in force per
+commit under **Verdicts**, and each one opens at
+`/projects/{project_id}/gate-verdicts/{verdict_id}`: the result per gate, the
+findings an exception released, links to the findings of a failing gate (the
+project's current findings at the blocking level, which can differ from the
+counts stored with the verdict) and the other verdicts of the commit. A gate
+whose commit status mode is not `block` is marked as not having decided the
+result. The status text is written in English for the code host and is shown
+as it was posted, in the Korean interface too. A link
+to that page keeps its address through sign-in, password or single sign-on.
+
+<!-- docs-uat: id=gate-verdicts-list-off-404 kind=api auth=admin url=/v1/projects/00000000-0000-0000-0000-000000000000/gate-verdicts expect=status:404 tier=nightly -->
+- With the setting off (the default), the reads answer 404 to everyone.
+
 ## Limits {#limits}
 
 `GATE_VERDICT_RATE_LIMIT` (default `60/minute`) bounds the writes per API key,

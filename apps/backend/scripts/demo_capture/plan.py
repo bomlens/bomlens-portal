@@ -705,6 +705,12 @@ EXCLUDED: Mapping[str, str] = {
     "/v1/gate-verdicts/observation-counts": (
         "Read only while features.gate_checks is on; the demo runs with it off."
     ),
+    "/v1/projects/{project_id}/gate-verdicts": (
+        "Read only while features.gate_verdicts is on; the demo runs with it off."
+    ),
+    "/v1/projects/{project_id}/gate-verdicts/{verdict_id}": (
+        "Read only while features.gate_verdicts is on; the demo runs with it off."
+    ),
     "/v1/change-requests": (
         "Read only while features.change_requests is on; the demo runs with it off."
     ),

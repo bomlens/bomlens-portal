@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 BomLens Portal contributors
 """Request and response of ``POST /v1/projects/{id}/gate-verdicts`` (stage
-4, unit 4-11)."""
+4, unit 4-11), and the two reads of the stored verdicts (unit 4-17)."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from schemas.policy_gate import GateCheck
+from schemas.policy_gate import GateCheck, GateCheckCounts
 
 DeliveryReason = Literal[
     "no_connection",
@@ -113,4 +113,81 @@ class GateVerdictOut(BaseModel):
     created_at: datetime
 
 
-__all__ = ["DeliveryReason", "DeliveryState", "GateVerdictCreate", "GateVerdictOut"]
+class StoredGateCheckPolicy(BaseModel):
+    """The policy a stored verdict was judged by. Where each value came from
+    is not stored."""
+
+    block_severity: str
+    enforcement_mode: Literal["observe", "warn", "block"]
+    missing_run_mode: str
+    commit_status_enforcement_mode: str
+    commit_status_observe_reason: str | None = None
+
+
+class StoredGateCheck(BaseModel):
+    """One gate as the verdict stored it (``services.gate_verdict_service.
+    check_record``), the ``GateCheck`` shape without the policy sources."""
+
+    check_type: str
+    state: Literal[
+        "pass", "violation", "no_run", "processing", "not_applicable", "baseline_sha_mismatch"
+    ]
+    verdict: Literal["pass", "fail", "pending"]
+    decides_overall: bool
+    counts: GateCheckCounts
+    excepted_counts: GateCheckCounts
+    excepted_count: int = Field(ge=0)
+    blocking_count: int = Field(ge=0)
+    policy: StoredGateCheckPolicy
+    scan_id: uuid.UUID | None = None
+    run_ids: list[uuid.UUID] = Field(default_factory=list)
+    commit_sha: str | None = None
+    sha_source: str | None = None
+    reason_codes: list[str] = Field(default_factory=list)
+
+
+class GateVerdictSummaryOut(BaseModel):
+    """One stored verdict in a list."""
+
+    id: uuid.UUID
+    project_id: uuid.UUID
+    commit_sha: str
+    status_name: str
+    is_head: bool = Field(
+        description="Whether this is the verdict in force for the commit and status name."
+    )
+    overall: Literal["pass", "fail", "pending"]
+    target_state: Literal["success", "failure", "pending", "error"]
+    posted: bool
+    delivery_state: DeliveryState
+    reason: DeliveryReason | None = None
+    failed_checks: list[str] = Field(
+        description=(
+            "Gates that decide `overall` (commit status mode `block`) and whose verdict "
+            "is `fail`."
+        )
+    )
+    excepted_count: int = Field(ge=0, description="Findings an exception released.")
+    created_at: datetime
+
+
+class GateVerdictDetailOut(GateVerdictSummaryOut):
+    """One stored verdict with its gates and evidence."""
+
+    description: str | None = Field(description="The status description as posted.")
+    sha_source: str | None
+    evidence_scan_id: uuid.UUID | None
+    evidence_run_ids: list[uuid.UUID]
+    checks: list[StoredGateCheck]
+
+
+__all__ = [
+    "DeliveryReason",
+    "DeliveryState",
+    "GateVerdictCreate",
+    "GateVerdictDetailOut",
+    "GateVerdictOut",
+    "GateVerdictSummaryOut",
+    "StoredGateCheck",
+    "StoredGateCheckPolicy",
+]

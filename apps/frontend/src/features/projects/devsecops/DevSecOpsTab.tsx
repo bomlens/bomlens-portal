@@ -8,6 +8,7 @@ import { SegmentedControl } from "@/components/primer/SegmentedControl";
 import { Skeleton } from "@/components/primer/Skeleton";
 import type { TeamScopedRole } from "@/features/projects/api/projectDetailApi";
 import { useAbout } from "@/features/about/api/useAbout";
+import { VerdictsView } from "@/features/verdicts/VerdictsView";
 import { useDemoMode } from "@/hooks/useDemoMode";
 import { problemMessage } from "@/lib/problemMessage";
 import type { ProjectVerdictCutover } from "@/lib/projectsApi";
@@ -19,13 +20,17 @@ import { EvidenceView } from "./EvidenceView";
 import { EXCEPTION_PARAM, EXCEPTIONS_PARAM } from "./exceptionsApi";
 import { FINDING_PARAM, type FindingsAvailability } from "./findingsApi";
 import { FindingsView } from "./FindingsView";
+import { GATE_CHECK_PARAM, GATE_SEVERITY_PARAM } from "./gateFilter";
 import { HOLDS_PARAM } from "./holdsApi";
 import { PostureView } from "./PostureView";
 
-type View = "posture" | "findings" | "ci" | "evidence";
+type View = "posture" | "findings" | "ci" | "evidence" | "verdicts";
 
 function readView(value: string | null): View {
-  return value === "ci" || value === "evidence" || value === "findings"
+  return value === "ci" ||
+    value === "evidence" ||
+    value === "findings" ||
+    value === "verdicts"
     ? value
     : "posture";
 }
@@ -69,6 +74,11 @@ export function DevSecOpsTab({
       ? "unknown"
       : "pending";
   const findingsOffered = findings === "on" || view === "findings";
+  // GATE_VERDICTS_ENABLED: offered only when `/v1/about` says so; a link to
+  // `?view=verdicts` still opens the view, which explains.
+  const verdicts = about.data?.features?.gate_verdicts === true;
+  const verdictsAvailable = about.isSuccess || about.isError ? verdicts : undefined;
+  const verdictsOffered = verdicts || view === "verdicts";
 
   function setView(next: View) {
     setParams(
@@ -81,6 +91,8 @@ export function DevSecOpsTab({
           merged.delete(HOLDS_PARAM);
           merged.delete(EXCEPTIONS_PARAM);
           merged.delete(EXCEPTION_PARAM);
+          merged.delete(GATE_CHECK_PARAM);
+          merged.delete(GATE_SEVERITY_PARAM);
         }
         return merged;
       },
@@ -113,6 +125,15 @@ export function DevSecOpsTab({
                 },
               ]
             : []),
+          ...(verdictsOffered
+            ? [
+                {
+                  value: "verdicts" as const,
+                  label: t("view.verdicts"),
+                  testId: "devsecops-view-verdicts",
+                },
+              ]
+            : []),
           { value: "ci", label: t("view.ci"), testId: "devsecops-view-ci" },
           {
             value: "evidence",
@@ -123,7 +144,9 @@ export function DevSecOpsTab({
       />
       {/* The evidence and findings views read their own endpoints and do not
           wait on the check summary. */}
-      {view === "evidence" ? (
+      {view === "verdicts" ? (
+        <VerdictsView projectId={projectId} available={verdictsAvailable} />
+      ) : view === "evidence" ? (
         <EvidenceView projectId={projectId} />
       ) : view === "findings" ? (
         <FindingsView

@@ -5,6 +5,8 @@
     ["GET", "/v1/projects/{project_id}/security-checks/runs"],
     ["GET", "/v1/projects/{project_id}/security-checks/runs/{run_id}/rules"],
     ["GET", "/v1/projects/{project_id}/security-checks/runs/{run_id}/finding-changes"],
+    ["GET", "/v1/projects/{project_id}/gate-verdicts"],
+    ["GET", "/v1/projects/{project_id}/gate-verdicts/{verdict_id}"],
     ["GET", "/v1/projects/{project_id}/findings"],
     ["GET", "/v1/projects/{project_id}/findings/{finding_id}"],
     ["GET", "/v1/projects/{project_id}/security-checks/{check_type}/baseline-source"],

@@ -26,6 +26,8 @@ export const NOT_WALKED: Readonly<Record<string, string>> = {
   "/*": "the not-found page; any unknown path reaches it",
   "/admin/*": "the admin section's not-found page",
   "/dev/design-preview": "routed only in development builds",
+  "/projects/:id/gate-verdicts/:verdictId":
+    "gate verdicts are off in the demo (GATE_VERDICTS_ENABLED), so no verdict exists",
 };
 
 function attribute(

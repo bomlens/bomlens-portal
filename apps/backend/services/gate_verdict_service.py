@@ -957,6 +957,44 @@ async def verdict_history(
     return list((await session.execute(statement)).scalars())
 
 
+async def verdict_page(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    *,
+    commit_sha: str | None = None,
+    heads_only: bool = False,
+    limit: int,
+    offset: int,
+) -> tuple[list[GateVerdict], int]:
+    """One page of a project's verdicts, newest first, and how many match."""
+    conditions = [GateVerdict.project_id == project_id]
+    if commit_sha is not None:
+        conditions.append(GateVerdict.commit_sha == normalize_commit_sha(commit_sha))
+    if heads_only:
+        conditions.append(GateVerdict.is_head.is_(True))
+    total = await session.scalar(select(func.count()).select_from(GateVerdict).where(*conditions))
+    rows = await session.execute(
+        select(GateVerdict)
+        .where(*conditions)
+        .order_by(GateVerdict.created_at.desc(), GateVerdict.id.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    return list(rows.scalars()), int(total or 0)
+
+
+async def project_verdict(
+    session: AsyncSession, project_id: uuid.UUID, verdict_id: uuid.UUID
+) -> GateVerdict | None:
+    """The verdict with that id, only if it is this project's."""
+    verdict: GateVerdict | None = await session.scalar(
+        select(GateVerdict).where(
+            GateVerdict.id == verdict_id, GateVerdict.project_id == project_id
+        )
+    )
+    return verdict
+
+
 __all__ = [
     "HEAD_LOCK_CLASS",
     "SLOT_LOCK_CLASS",
@@ -977,6 +1015,8 @@ __all__ = [
     "lock_head",
     "mark_sending",
     "record_delivery",
+    "project_verdict",
+    "verdict_page",
     "release_session_locks",
     "try_hold_slot",
     "record_project_deletion",
