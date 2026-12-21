@@ -306,7 +306,7 @@ export function FindingsView({
         projectId={projectId}
         groupId={groupId}
         currentUserId={currentUserId}
-        canRequest={canManage}
+        canRequest={canManage && !archived}
         onOpen={showException}
       />
       <Filters filters={filters} priorityOn={priorityOn} onChange={update} />

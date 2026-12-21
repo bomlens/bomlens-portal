@@ -678,6 +678,17 @@ describe("the finding drawer", () => {
     expect(screen.queryByTestId("finding-exception-request")).toBeNull();
   });
 
+  it("offers a Team Admin no new exception in the panel of an archived project", async () => {
+    renderTab("group_admin", "?tab=devsecops&view=findings&exceptions=1", true);
+    await screen.findByTestId("exceptions-list");
+    expect(screen.queryByTestId("exceptions-new")).toBeNull();
+  });
+
+  it("offers a Team Admin the new exception in the panel of a live project", async () => {
+    renderTab("group_admin", "?tab=devsecops&view=findings&exceptions=1");
+    expect(await screen.findByTestId("exceptions-new")).toBeInTheDocument();
+  });
+
   it("asks the server for this finding's waiting request, once, not page after page", async () => {
     exceptionPages.first.items.push(
       exception("e7", { scope_kind: "finding", security_finding_id: "f1", status: "requested", approved_at: null }),
@@ -826,6 +837,21 @@ describe("the request form", () => {
     await userEvent.type(expires, "2028-02-29");
     expect(screen.queryByTestId("exception-expires-error")).toBeNull();
     expect(submit).toBeEnabled();
+  });
+
+  it("ties the date error to the field, besides the hint", async () => {
+    await openForm("developer");
+    const expires = screen.getByTestId("exception-expires");
+    const hint = screen.getByText(/Write it as YYYY-MM-DD/);
+    expect(expires.getAttribute("aria-describedby")).toBe(hint.id);
+    await userEvent.clear(expires);
+    await userEvent.type(expires, "2027-02-31");
+    const error = screen.getByTestId("exception-expires-error");
+    expect(error.id).not.toBe("");
+    expect(expires.getAttribute("aria-describedby")?.split(" ")).toEqual([hint.id, error.id]);
+    await userEvent.clear(expires);
+    await userEvent.type(expires, addDays(TODAY, 5));
+    expect(expires.getAttribute("aria-describedby")).toBe(hint.id);
   });
 
   it("names a day that is not after today, and says it in Korean on a Korean page", async () => {

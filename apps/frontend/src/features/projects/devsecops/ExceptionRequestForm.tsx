@@ -102,6 +102,7 @@ export function ExceptionRequestForm({
     justificationHint: useId(),
     expires: useId(),
     expiresHint: useId(),
+    expiresError: useId(),
     approver: useId(),
     approverHint: useId(),
   };
@@ -378,7 +379,9 @@ export function ExceptionRequestForm({
             size="small"
             value={expiresOn}
             aria-invalid={badExpiry}
-            aria-describedby={ids.expiresHint}
+            aria-describedby={
+              expiryProblem ? `${ids.expiresHint} ${ids.expiresError}` : ids.expiresHint
+            }
             onChange={(event) => setExpiresOn(event.target.value)}
             data-testid="exception-expires"
           />
@@ -388,6 +391,7 @@ export function ExceptionRequestForm({
           <div aria-live="polite">
             {expiryProblem ? (
               <p
+                id={ids.expiresError}
                 className="text-xs text-status-danger-foreground"
                 data-testid="exception-expires-error"
                 data-error={expiryProblem}
