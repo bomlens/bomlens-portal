@@ -338,12 +338,13 @@ def test_a_merge_leaves_the_pair_owing_its_priorities(
         world.s.commit()
 
     settle()
-    recompute(world.s, world.project.id)
+    world.s.commit()
+    backfill._recompute_one(world.project.id, "container")
     assert not priority_debt.read(world.s, world.project.id, "container").settled
     assert "identity_recompute" in [c["cause"] for c in asked]
     settle()
     asked.clear()
-    recompute(world.s, world.project.id)
+    backfill._recompute_one(world.project.id, "container")
     assert priority_debt.read(world.s, world.project.id, "container").settled
     assert asked == []
 

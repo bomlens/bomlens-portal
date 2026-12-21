@@ -583,10 +583,11 @@ async def test_a_first_scan_with_a_kev_finding_waits_and_then_blocks(
     assert _sca_record(head)["priority_unjudged_count"] == 0
 
 
-async def test_the_safety_net_asks_again_for_a_priority_that_never_came(
+async def test_the_catch_up_ends_the_wait_of_a_verdict_whose_priority_never_came(
     world, db_factory, switch, verdicts_on, monkeypatch
 ) -> None:
-    import tasks.finding_priority as recompute_task
+    from services import priority_debt
+    from tasks.finding_priority import run_catch_up
 
     switch(True)
     with nothing_computed(monkeypatch):
@@ -595,27 +596,16 @@ async def test_the_safety_net_asks_again_for_a_priority_that_never_came(
     policy(world, "sca", block_priority="urgent")
     first = await submitted(db_factory, world.project.id, scan_id)
     assert first.target_state == "pending"
-    asked: list[dict[str, Any]] = []
-    monkeypatch.setattr(recompute_task, "enqueue_recompute", lambda **kw: asked.append(kw))
     only_mine(world)
     seams = Seams(resolver=_no_connection)
     engine = engine_of(db_factory)
     await run_repost_sweep(engine, seams=seams)
-    assert asked == [
-        {
-            "project_ids": [str(world.project.id)],
-            "check_types": ["sca"],
-            "naming_a_vulnerability": False,
-            "cause": "gate_priority_pending",
-        }
-    ]
     assert head_of(world.project.id).id == first.id, "still pending: nothing new is stored"
 
-    recomputed(world.project.id)
-    asked.clear()
+    monkeypatch.setattr(priority_debt, "owed_pairs", lambda s, limit: [(world.project.id, "sca")])
+    assert run_catch_up()["pairs"] == 1
     await run_repost_sweep(engine, seams=seams)
     assert head_of(world.project.id).target_state == "success"
-    assert asked == []
 
 
 async def test_moved_tiers_post_only_when_the_status_or_the_reason_changes(

@@ -157,10 +157,14 @@ def test_an_existing_pair_owes_a_priority_computation(
         rows = conn.execute(
             sa.text(
                 "SELECT check_type, priority_inputs_revision, priority_settled_revision, "
-                "priority_settled_model FROM security_check_judgment_states ORDER BY 1"
+                "priority_settled_model, priority_attempted_at "
+                "FROM security_check_judgment_states ORDER BY 1"
             )
         ).all()
-    assert [tuple(r) for r in rows] == [("sast", 0, None, None), ("sca", 0, None, None)]
+    assert [tuple(r) for r in rows] == [
+        ("sast", 0, None, None, None),
+        ("sca", 0, None, None, None),
+    ]
 
 
 def test_the_check_is_validated_and_lists_the_vocabulary(

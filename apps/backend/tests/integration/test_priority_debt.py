@@ -605,3 +605,182 @@ def test_the_test_helper_settles(monkeypatch: pytest.MonkeyPatch) -> None:
         settled(s, finding_id)
         assert s.get(SecurityFinding, finding_id) is not None
     assert not _owes(project_id)
+
+
+# ---------------------------------------------------------------------------
+# The catch-up beat
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def only_mine(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
+    """The database holds other tests' projects: show the catch-up some of it."""
+    real = priority_debt.owed_pairs
+
+    def narrow(*project_ids: uuid.UUID) -> None:
+        monkeypatch.setattr(
+            priority_debt,
+            "owed_pairs",
+            lambda s, limit: [p for p in real(s, 1_000_000) if p[0] in project_ids][:limit],
+        )
+
+    return narrow
+
+
+def _attempted_at(project_id: uuid.UUID, check_type: str = "sca") -> datetime | None:
+    with sync_session_scope() as s:
+        return s.execute(
+            sa.select(J.priority_attempted_at).where(
+                J.project_id == project_id, J.check_type == check_type
+            )
+        ).scalar_one_or_none()
+
+
+def _owed_of(*project_ids: uuid.UUID, limit: int = 1_000_000) -> list[tuple[uuid.UUID, str]]:
+    with sync_session_scope() as s:
+        return [p for p in priority_debt.owed_pairs(s, limit) if p[0] in project_ids]
+
+
+def test_the_catch_up_computes_what_is_owed_without_gate_verdicts(
+    monkeypatch: pytest.MonkeyPatch, switch, only_mine, sent
+) -> None:
+    """A lost request: nothing else runs for the pair, and no gate verdict
+    asks. It queues nothing, and a settled pair is left alone."""
+    from tasks.finding_priority import finding_priority_catch_up_task as task
+
+    monkeypatch.setenv("GATE_VERDICTS_ENABLED", "false")
+    switch(True)
+    owed, settled_, unknown = (_project()[0] for _ in range(3))
+    for project_id in (owed, settled_, unknown):
+        _finding(project_id, ref=_cve())
+    for project_id in (owed, settled_):
+        _recompute(project_id, "sca")
+    with sync_session_scope() as s:
+        priority_debt.inputs_changed(s, [(owed, "sca")])
+        s.commit()
+    assert _state(unknown) is None, "a pair with no row owes one as well"
+    only_mine(owed, settled_, unknown)
+
+    result = task.run()
+
+    assert (result["pairs"], result["failed"], result["busy"]) == (2, 0, 0)
+    assert not _owes(owed) and not _owes(unknown)
+    assert _attempted_at(settled_) is None
+    assert sent == []
+    assert task.run()["pairs"] == 0
+
+
+@pytest.mark.parametrize("off", [SWITCH, STORAGE])
+def test_the_catch_up_reads_nothing_while_a_setting_is_off(
+    monkeypatch: pytest.MonkeyPatch, switch, off: str
+) -> None:
+    from tasks import finding_priority as task
+
+    switch(True)
+    monkeypatch.setenv(off, "false")
+
+    def refuse(*_: Any, **__: Any) -> Any:
+        raise AssertionError("a session was opened")
+
+    monkeypatch.setattr(task, "sync_session_scope", refuse)
+    assert task.run_catch_up() == {"enabled": False}
+
+
+def test_a_pair_that_always_fails_goes_behind_the_others(
+    monkeypatch: pytest.MonkeyPatch, switch, only_mine
+) -> None:
+    """One pair per run: the failing one is tried first, then every other
+    before it is tried again."""
+    from tasks import finding_priority as task
+
+    switch(True)
+    monkeypatch.setattr(task, "CATCH_UP_BATCH", 1)
+    projects = [_project()[0] for _ in range(3)]
+    for project_id in projects:
+        _finding(project_id, ref=_cve())
+        with sync_session_scope() as s:
+            priority_debt.inputs_changed(s, [(project_id, "sca")])
+            s.commit()
+    failing = projects[0]
+    assert [p for p, _ in _owed_of(*projects)] == projects, "oldest first"
+    only_mine(*projects)
+    tried: list[uuid.UUID] = []
+    marked_first: list[bool] = []
+    real = store.recompute_pair
+
+    def compute(session: Session, project_id: uuid.UUID, check_type: str, **kw: Any) -> Any:
+        tried.append(project_id)
+        if project_id == failing:
+            marked_first.append(_attempted_at(failing) is not None)
+            raise RuntimeError("always")
+        return real(session, project_id, check_type, **kw)
+
+    monkeypatch.setattr(store, "recompute_pair", compute)
+    results = [task.run_catch_up() for _ in range(4)]
+    assert tried == [*projects, failing]
+    assert [r["failed"] for r in results] == [1, 0, 0, 1]
+    assert marked_first == [True, True], "marked as tried before the attempt"
+    assert _owes(failing)
+    # A pair that owes one again after its turn does not overtake it.
+    with sync_session_scope() as s:
+        priority_debt.inputs_changed(s, [(projects[1], "sca")])
+        s.commit()
+    task.run_catch_up()
+    assert tried[-1] == projects[1], "tried longer ago than the failing one"
+
+
+def test_the_catch_up_stops_at_its_deadline_and_the_rest_comes_first(
+    monkeypatch: pytest.MonkeyPatch, switch, only_mine
+) -> None:
+    from tasks import finding_priority as task
+
+    switch(True)
+    projects = [_project()[0] for _ in range(2)]
+    for project_id in projects:
+        _finding(project_id, ref=_cve())
+        with sync_session_scope() as s:
+            priority_debt.inputs_changed(s, [(project_id, "sca")])
+            s.commit()
+    only_mine(*projects)
+    monkeypatch.setattr(task, "chunk_seconds", lambda: 0.0)
+    first = task.run_catch_up()
+    assert (first["pairs"], first["remaining"]) == (1, 1)
+    assert _attempted_at(projects[1]) is None, "not reached, so not marked as tried"
+    assert task.run_catch_up()["remaining"] == 0
+    assert not _owes(projects[1])
+
+
+def test_archived_and_empty_pairs_are_not_taken(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(STORAGE, "true")
+    archived, empty, live = (_project()[0] for _ in range(3))
+    for project_id in (archived, live):
+        _finding(project_id, ref=_cve())
+    with sync_session_scope() as s:
+        priority_debt.inputs_changed(s, [(empty, "sca")])
+        s.execute(sa.text("UPDATE projects SET archived_at = now() WHERE id = :p"), {"p": archived})
+        s.commit()
+    assert _owed_of(archived, empty, live) == [(live, "sca")]
+    with sync_session_scope() as s:
+        assert len(priority_debt.owed_pairs(s, 1)) == 1
+
+
+def test_a_locked_state_row_does_not_stop_the_catch_up(
+    monkeypatch: pytest.MonkeyPatch, switch, only_mine
+) -> None:
+    from tasks import finding_priority as task
+
+    switch(True)
+    monkeypatch.setattr(task, "_ATTEMPT_LOCK_TIMEOUT_MS", 50)
+    locked, other = _project()[0], _project()[0]
+    for project_id in (locked, other):
+        _finding(project_id, ref=_cve())
+        with sync_session_scope() as s:
+            priority_debt.inputs_changed(s, [(project_id, "sca")])
+            s.commit()
+    only_mine(locked, other)
+    monkeypatch.setattr(store, "recompute_pair", lambda *a, **kw: store.PairRecompute("recomputed"))
+    with sync_session_scope() as holding:
+        holding.execute(sa.select(J).where(J.project_id == locked).with_for_update())
+        assert task.run_catch_up()["pairs"] == 2
+        holding.rollback()
+    assert _attempted_at(locked) is None and _attempted_at(other) is not None

@@ -342,8 +342,7 @@ blocker. When only the counts moved, a new verdict with the new counts is
 stored without a post: it keeps the description that was posted and the repost window of the
 verdict it replaces. A verdict that waits for a priority
 (`priority_pending`) is judged again when the
-[wait ends](check-policies-api.md#priority-wait), and the
-periodic sweep asks for a computation that never came. A verdict stored while
+[wait ends](check-policies-api.md#priority-wait). A verdict stored while
 `BLOCK_PRIORITY_ENABLED` was on keeps its priority fields in the answer after
 the setting is turned off: they are the reason it had.
 

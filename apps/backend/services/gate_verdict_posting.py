@@ -1115,8 +1115,6 @@ class Reevaluation:
     reason: str | None = None
     verdict_id: uuid.UUID | None = None
     delivery: Delivery | None = None
-    #: Gates of the result just computed that wait for a finding priority.
-    awaiting_priority: tuple[str, ...] = ()
 
 
 def _threshold_of(record: dict[str, Any]) -> str | None:
@@ -1477,7 +1475,6 @@ async def _reevaluate_head(
         same = plan_status(checks, head.carried, limit, described_language(head.description))
         result = _result_of(same.target_state, overall, same.description, exception_ids)
         records = [check_record(check) for check in checks]
-        awaiting = tuple(c.check_type for c in checks if c.reason == REASON_PRIORITY_PENDING)
         # Priorities moved nothing the host has to hear of: the status,
         # ``overall``, the exceptions and the kinds of reason stay. The
         # counts in the text may differ.
@@ -1489,7 +1486,7 @@ async def _reevaluate_head(
         )
         if (result == head.result or quiet) and _details_of(records) == _details_of(head.checks):
             await _stamp(session, head.id)
-            return Reevaluation("unchanged", None, head.id, awaiting_priority=awaiting)
+            return Reevaluation("unchanged", None, head.id)
 
         # The host already shows this state and text: nothing to post.
         shown = quiet or (result[0], result[2]) == (head.result[0], head.result[2])
@@ -1538,7 +1535,7 @@ async def _reevaluate_head(
                 target_state=plan.target_state,
                 cause=cause,
             )
-            return Reevaluation("changed", "details_only", verdict.id, awaiting_priority=awaiting)
+            return Reevaluation("changed", "details_only", verdict.id)
         delivery = await _record_and_post(
             session, verdict, target, head.pipeline_id, adapter_factory, http_client
         )
@@ -1552,7 +1549,7 @@ async def _reevaluate_head(
         reason=delivery.reason,
         cause=cause,
     )
-    return Reevaluation("changed", None, verdict.id, delivery, awaiting)
+    return Reevaluation("changed", None, verdict.id, delivery)
 
 
 async def _record_and_post(

@@ -498,7 +498,8 @@ when an input changes:
 - reachability analysis finishes;
 - a scan is deleted, by hand or by scan retention, so the inputs it gave are gone;
 - with deployment records on, a production deployment is reported, a scan of a
-  deployed release finishes, or a service is linked or unlinked.
+  deployed release finishes, a service is linked or unlinked, or a group move
+  changes which production deployments count.
 
 A daily pass at 03:35 UTC computes every finding of every project that is not
 archived, which covers the first values after the setting is turned on and

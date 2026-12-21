@@ -285,6 +285,11 @@ class SecurityCheckJudgmentState(Base):
     )
     priority_settled_revision: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     priority_settled_model: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    #: When the catch-up beat last started on the pair: it takes the one it
+    #: tried longest ago first, so a pair that keeps failing goes behind.
+    priority_attempted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=NOW
     )

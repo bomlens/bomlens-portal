@@ -329,6 +329,26 @@ async def _resolved_scans(
     return out
 
 
+async def counted_production_links(
+    session: AsyncSession, group_ids: Sequence[uuid.UUID]
+) -> set[tuple[uuid.UUID, uuid.UUID]]:
+    """``(project, service)`` of the production records that count now, for
+    the projects of these groups. Read before and after a group move: a link
+    whose project the move takes out of, or back into, the service's owner
+    tree is the one input of a priority it changes."""
+    rows = await session.execute(
+        select(DR.project_id, DR.service_id)
+        .join(Project, Project.id == DR.project_id)
+        .where(
+            Project.group_id.in_(list(group_ids)),
+            DR.environment == DEPLOYMENT_PRODUCTION,
+            _linked_now(),
+        )
+        .distinct()
+    )
+    return {(row[0], row[1]) for row in rows}
+
+
 async def request_recompute_after_link_change(
     session: AsyncSession, project_ids: Sequence[uuid.UUID]
 ) -> None:

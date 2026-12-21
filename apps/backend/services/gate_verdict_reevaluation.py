@@ -206,9 +206,6 @@ class RunSummary:
     remaining: list[HeadKey] = field(default_factory=list)
     #: The last head started: the cursor of the next trigger chunk.
     last: HeadKey | None = None
-    #: Projects and gates that wait for a priority the recompute task owes
-    #: (unit 4-23, ``priority_pending``).
-    awaiting_priority: set[tuple[uuid.UUID, str]] = field(default_factory=set)
 
     def as_dict(self) -> dict[str, int]:
         return {
@@ -289,26 +286,8 @@ def _counter(summary: RunSummary, seams: Seams, engine: AsyncEngine, cause: str)
             summary.unchanged += 1
         else:
             summary.skipped += 1
-        summary.awaiting_priority.update((key.project_id, t) for t in result.awaiting_priority)
 
     return reevaluate
-
-
-def _ask_for_priorities(summary: RunSummary) -> None:
-    """Send the recompute of the pairs whose heads still wait for a priority
-    (unit 4-23). The task that owed it may have found the pair busy or
-    failed, and the next one would be the daily backfill. Sent by the beat
-    run only, once per run, so a pair that keeps failing costs one attempt
-    per beat; a recompute that stores nothing new triggers nothing."""
-    if not summary.awaiting_priority:
-        return
-    from services.finding_priority_store import request_recompute
-
-    request_recompute(
-        project_ids={project_id for project_id, _ in summary.awaiting_priority},
-        check_types={check_type for _, check_type in summary.awaiting_priority},
-        cause="gate_priority_pending",
-    )
 
 
 async def projects_in_scope(
@@ -417,7 +396,6 @@ async def run_repost_sweep(
         work=_counter(summary, seams, engine, "safety_net"),
         kind="safety_net",
     )
-    _ask_for_priorities(summary)
     summary.remaining = left + summary.remaining
     return summary
 

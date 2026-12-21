@@ -31,14 +31,19 @@ tiers from current ones after the setting is turned on again. No computation
 runs then, so nothing can be missed for a pair with no settled row.
 
 What clears it: a computation of the whole pair, from the task a change
-requests, from the re-evaluation beat for a gate that waits (with
-``GATE_VERDICTS_ENABLED`` on) or from the daily pass. None of them runs
-while the worker is down, so the gate waits until it is back; what bounds a
-build is the CI step's own wait. A computation that fails or finds the pair
-busy leaves it owing.
+requests, from the catch-up beat (``tasks.finding_priority``, every five
+minutes while ``BLOCK_PRIORITY_ENABLED`` is on, :func:`owed_pairs`) or from
+the daily pass. None of them runs while the worker is down, so the gate waits
+until it is back; what bounds a build is the CI step's own wait. A
+computation that fails or finds the pair busy leaves it owing.
 
-Lock order: call these last in a transaction, after its writes to finding
-rows, because a computation locks finding rows first and this row last.
+Lock order: finding rows first, this row last. A computation and a scan
+delete take them in that order, so every writer of the pair does: call these
+after the transaction's last write to a finding row, and after its audit rows
+(their foreign key waits for a move of the group, which marks pairs too).
+One writer inserts the row first, the save that gives a new pair its verdict
+layer (``services.sca_verdict_new_pair``): no finding of that pair names a
+portal scan yet, so no delete can hold one.
 """
 
 from __future__ import annotations
@@ -48,12 +53,26 @@ from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import ColumnElement, String, any_, case, func, literal, select, tuple_, update
+from sqlalchemy import (
+    ColumnElement,
+    String,
+    and_,
+    any_,
+    case,
+    func,
+    literal,
+    or_,
+    select,
+    true,
+    tuple_,
+    update,
+)
 from sqlalchemy.dialects.postgresql import ARRAY, insert
 from sqlalchemy.orm import Session
 
 from core.config import deployment_priority_enabled, priority_storage_enabled
-from models import SecurityCheckJudgmentState, SecurityFinding
+from models import Project, SecurityCheckJudgmentState, SecurityFinding
+from models.security_check_vocab import CHECK_TYPE_VALUES
 from models.security_finding_vocab import (
     PRIORITY_EPSS_PERCENTILE_THRESHOLD,
     PRIORITY_MODEL_DEPLOYMENT,
@@ -123,9 +142,56 @@ def read(session: Session, project_id: uuid.UUID, check_type: str) -> Debt:
     return Debt(row[0], settled=row[1] == row[0] and row[2] == current_priority_model())
 
 
+def owed_pairs(session: Session, limit: int) -> list[Pair]:
+    """The pairs of live projects with findings that owe a computation, the
+    one :func:`attempted` longest ago first and one never tried before it.
+    A pair with no state row owes one as well."""
+    gates = func.unnest(literal(sorted(CHECK_TYPE_VALUES), ARRAY(String)))
+    gate = gates.table_valued("check_type", name="gate").render_derived()
+    has_findings = (
+        select(F.id).where(F.project_id == Project.id, F.check_type == gate.c.check_type).exists()
+    )
+    query = (
+        select(Project.id, gate.c.check_type)
+        .select_from(Project)
+        .join(gate, true())
+        .outerjoin(J, and_(J.project_id == Project.id, J.check_type == gate.c.check_type))
+        .where(
+            Project.archived_at.is_(None),
+            or_(
+                J.priority_settled_revision.is_distinct_from(J.priority_inputs_revision),
+                J.priority_settled_model.is_distinct_from(current_priority_model()),
+            ),
+            has_findings,
+        )
+        .order_by(
+            J.priority_attempted_at.asc().nulls_first(),
+            J.updated_at.asc().nulls_first(),
+            Project.id,
+            gate.c.check_type,
+        )
+        .limit(limit)
+    )
+    return [(row[0], row[1]) for row in session.execute(query)]
+
+
 # ---------------------------------------------------------------------------
 # Write
 # ---------------------------------------------------------------------------
+
+
+def attempted(session: Session, project_id: uuid.UUID, check_type: str) -> None:
+    """The catch-up is about to compute the pair. Committed before it starts,
+    so a computation that fails, or takes the worker with it, still leaves
+    the pair behind the others."""
+    session.execute(
+        insert(J)
+        .values(project_id=project_id, check_type=check_type, priority_attempted_at=func.now())
+        .on_conflict_do_update(
+            index_elements=[J.project_id, J.check_type],
+            set_={"priority_attempted_at": func.now()},
+        )
+    )
 
 
 def settle(session: Session, project_id: uuid.UUID, check_type: str, debt: Debt) -> None:
@@ -244,11 +310,13 @@ def epss_tier_input(percentile: Any) -> bool:
 
 __all__ = [
     "Debt",
+    "attempted",
     "current_priority_model",
     "current_tier",
     "deployment_inputs_changed",
     "epss_tier_input",
     "inputs_changed",
+    "owed_pairs",
     "pairs_read_from",
     "project_inputs_changed",
     "read",

@@ -1096,8 +1096,9 @@ def apply_run(session: Session, run: SecurityCheckRun, plan: UnitPlan) -> Outcom
     outcome = Outcome()
     audit = AuditBatch(team_of(session, run.project_id))
     if plan.start_judgment:
-        # R1: a pair without baseline history.
-        recorded = set_flag(session, run.project_id, run.check_type)
+        # R1: a pair without baseline history. The judgment below reads the
+        # source recorded here; the flag itself is set after it.
+        recorded = baseline_source.freeze_automatic(session, run.project_id, run.check_type)
         outcome.baseline_source_recorded = recorded
         audit.add(
             "create",
@@ -1137,6 +1138,10 @@ def apply_run(session: Session, run: SecurityCheckRun, plan: UnitPlan) -> Outcom
     _judge_secrets(session, run, plan, unit, observed, audit, outcome)
     outcome.exception_changes = apply_exceptions(session, run.project_id, run.check_type, audit)
     outcome.audit_rows = audit.flush(session)
+    if plan.start_judgment:
+        # Last: the pair's state row is locked after its finding rows
+        # (services.priority_debt).
+        set_flag(session, run.project_id, run.check_type)
     return outcome
 
 

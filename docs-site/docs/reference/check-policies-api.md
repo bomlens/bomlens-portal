@@ -110,17 +110,21 @@ judged by its old tier. A computation is owed after:
   percentile that can move a tier;
 - a change made while stored priorities were off, once they are on again;
 - the first time stored priorities are on, and after turning deployment
-  records on or off.
+  records on or off;
+- with deployment records on, a production deployment, a service link, or a
+  group move that changes which production deployments count.
 
-The change asks the recompute task for it. If that attempt fails or finds the
-findings locked, another one follows:
-
-- with `GATE_VERDICTS_ENABLED=true` and an open [gate verdict](gate-verdicts-api.md)
-  that waits, the periodic sweep asks again, about every five minutes;
-- with gate verdicts off, or no open verdict for the project, only the next
-  change of the same gate or the daily pass at 03:35 UTC does. An
-  administrator can start that pass by hand
-  ([Turning on prioritisation](../admin-guide/prioritisation.md)).
+The change asks the recompute task for it. If that request is lost, fails or
+finds the findings locked, a catch-up task
+(`trustedoss.finding_priority_catch_up`) tries again. While
+`BLOCK_PRIORITY_ENABLED` and `PRIORITY_STORAGE_ENABLED` are on, it runs every
+five minutes, whether or not gate verdicts are on. One run starts at most 200
+computations and starts none after 60 seconds, the one tried longest ago
+first, so a project whose computation fails every time does not hold up the
+others. With many projects waiting, such as right after you turn stored
+priorities on, this can take several runs. The daily pass at 03:35 UTC computes
+all of them, and an administrator can start that pass by hand
+([Turning on prioritisation](../admin-guide/prioritisation.md)).
 
 While the worker is down nothing is computed, so the gate keeps waiting until
 it is back. A CI job does not wait with it: the job stops, without passing,

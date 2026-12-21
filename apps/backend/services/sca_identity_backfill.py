@@ -201,6 +201,13 @@ class PairRecompute:
     deferred_scans: int = 0
     audit_rows_omitted: int = 0
 
+    @property
+    def moved_priorities(self) -> bool:
+        """Merged and relinked findings read other snapshot rows (unit 4-23)."""
+        return bool(
+            self.changed or self.relinked_rows or self.relinked_scans or self.deferred_scans
+        )
+
     def as_dict(self) -> dict[str, int]:
         return dict(self.__dict__)
 
@@ -720,8 +727,11 @@ def recompute_pair(
 ) -> PairRecompute:
     """Move the pair's rule 1 package rows to rule 2 (module docstring).
 
-    The caller holds the pair's judgment lock, writes ``audit_batch`` and
-    commits. Rows already under rule 2 take part only as merge partners.
+    The caller holds the pair's judgment lock, writes ``audit_batch``, marks
+    the pair's priorities when ``moved_priorities`` says so
+    (``services.priority_debt.inputs_changed``, after its last write to a
+    finding row) and commits. Rows already under rule 2 take part only as
+    merge partners.
     """
     result = PairRecompute()
     if not pair_pending(session, project_id, check_type):
@@ -775,9 +785,7 @@ def recompute_pair(
         result=result,
         link_scans_here=link_scans_here,
     )
-    if result.changed or result.relinked_rows or result.deferred_scans:
-        # Unit 4-23: merged and relinked findings read other snapshot rows.
-        inputs_changed(session, [(project_id, check_type)])
+    if result.moved_priorities:
         request_recompute_after_commit(
             session, project_ids=[project_id], check_types=[check_type], cause="identity_recompute"
         )
@@ -888,7 +896,11 @@ def _relink(
         if here and _scan_scope(session, scan_id) == (project_id, check_type):
             lock = PairLock(scan_id, project_id, check_type, "held")
             link_scan_findings(
-                session, scan_uuid=scan_id, lock=lock, observed_at=_scan_time(session, scan_id)
+                session,
+                scan_uuid=scan_id,
+                lock=lock,
+                observed_at=_scan_time(session, scan_id),
+                priorities=False,
             )
             result.relinked_scans += 1
         else:
@@ -928,11 +940,13 @@ class CutOverRelinkTooLarge(RuntimeError):
     allow under the judgment lock. Nothing is written: the caller rolls back."""
 
 
-def recompute_pair_if_pending(session: Session, project_id: uuid.UUID, check_type: str) -> None:
+def recompute_pair_if_pending(session: Session, project_id: uuid.UUID, check_type: str) -> bool:
     """The upload ingest's call, under the lock it already holds: its pair
-    moves to rule 2 before the upload writes rule 2 fingerprints."""
+    moves to rule 2 before the upload writes rule 2 fingerprints. Returns
+    ``moved_priorities``: the caller marks the pair once it wrote its own
+    findings."""
     if not pair_pending(session, project_id, check_type):
-        return
+        return False
     from services.security_finding_ingest import AuditBatch, team_of
 
     audit = AuditBatch(team_of(session, project_id))
@@ -947,6 +961,7 @@ def recompute_pair_if_pending(session: Session, project_id: uuid.UUID, check_typ
         trigger="upload",
         **outcome.as_dict(),
     )
+    return outcome.moved_priorities
 
 
 def _link_after_commit(session: Session, scan_id: uuid.UUID) -> None:
@@ -1077,6 +1092,8 @@ def _recompute_one(project_id: uuid.UUID, check_type: str) -> PairRecompute:
         audit = AuditBatch(team_of(session, project_id))
         outcome = recompute_pair(session, project_id, check_type, audit)
         audit.flush(session)
+        if outcome.moved_priorities:
+            inputs_changed(session, [(project_id, check_type)])
         session.commit()
     return outcome
 

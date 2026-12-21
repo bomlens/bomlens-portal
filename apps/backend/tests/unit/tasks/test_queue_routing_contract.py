@@ -117,6 +117,7 @@ def test_the_security_check_queue_and_task_match_the_contract() -> None:
     )
     from tasks.finding_priority import (
         finding_priority_backfill_task,
+        finding_priority_catch_up_task,
         finding_priority_recompute_task,
     )
     from tasks.sca_identity_backfill import sca_identity_backfill_task
@@ -147,6 +148,7 @@ def test_the_security_check_queue_and_task_match_the_contract() -> None:
         sca_identity_backfill_task.name,
         finding_priority_recompute_task.name,
         finding_priority_backfill_task.name,
+        finding_priority_catch_up_task.name,
         run_backup_task.name,
         restore_backup_task.name,
     }

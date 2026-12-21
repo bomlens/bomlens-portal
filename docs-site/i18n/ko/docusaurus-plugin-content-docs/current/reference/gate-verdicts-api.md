@@ -299,8 +299,7 @@ SCA 게이트가 차단 모드이면 실패합니다(`baseline_sha_mismatch`). �
 우선순위로 센 결과, 우선순위 대기, 그 밖의 차단 사유입니다. 건수만 바뀌면 새 건수를 담은
 판정을 저장하되 게시하지 않습니다. 이 판정은 게시한 설명과 앞 판정의 재게시 기간을 그대로 이어받습니다.
 우선순위를 기다리는 판정(`priority_pending`)은
-[대기가 끝나면](check-policies-api.md#priority-wait) 다시 평가하고, 계산이
-오지 않으면 주기 작업이 다시 요청합니다. `BLOCK_PRIORITY_ENABLED`가 켜져 있을 때 저장한
+[대기가 끝나면](check-policies-api.md#priority-wait) 다시 평가합니다. `BLOCK_PRIORITY_ENABLED`가 켜져 있을 때 저장한
 판정은 설정을 끈 뒤에도 응답에 우선순위 필드를 그대로 담습니다. 그 판정의 근거이기
 때문입니다.
 

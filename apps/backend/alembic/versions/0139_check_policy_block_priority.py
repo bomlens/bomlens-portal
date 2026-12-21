@@ -17,8 +17,9 @@ What:
   - ``ck_security_check_policies_block_priority``: NULL or one of the
     priority tiers ``urgent``, ``high``, ``medium``, ``low``.
   - ``security_check_judgment_states``: ``priority_inputs_revision`` BIGINT
-    NOT NULL DEFAULT 0, ``priority_settled_revision`` BIGINT NULL and
-    ``priority_settled_model`` VARCHAR(8) NULL. They say whether the stored
+    NOT NULL DEFAULT 0, ``priority_settled_revision`` BIGINT NULL,
+    ``priority_settled_model`` VARCHAR(8) NULL and ``priority_attempted_at``
+    TIMESTAMPTZ NULL (the catch-up beat's last try). They say whether the stored
     priority tiers of a project and gate are up to date
     (``services.priority_debt``). Every existing row reads NULL, "owes a
     computation", until the next one of the whole pair.
@@ -98,6 +99,10 @@ def upgrade() -> None:
     op.add_column(
         "security_check_judgment_states",
         sa.Column("priority_settled_model", sa.String(8), nullable=True),
+    )
+    op.add_column(
+        "security_check_judgment_states",
+        sa.Column("priority_attempted_at", sa.DateTime(timezone=True), nullable=True),
     )
 
 
