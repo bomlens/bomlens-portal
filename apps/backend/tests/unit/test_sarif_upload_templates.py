@@ -243,6 +243,8 @@ def test_a_refusal_shows_the_problem_on_one_line(ci: str, tmp_path: Path, server
         "<html>\n::error::x</html>",
         '["title", "detail"]',
         '{"title": 1, "detail": null}',
+        '{"detail": {"reason": "nested"}}',
+        '<p>{"title": "nested"}</p>',
         '{"errors": [{"title": "nested", "detail": "nested"}]}',
         '{"detail": "cut off ' + BASELINE_KEY,
         "",

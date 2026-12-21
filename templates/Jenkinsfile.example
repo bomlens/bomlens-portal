@@ -497,7 +497,7 @@ pipeline {
                               one_line() {
                                 tr '\\000-\\037\\\\' ' ' |
                                   SENT_KEY="$key" awk 'BEGIN { k = ENVIRON["SENT_KEY"] }
-                                    { o = ""; while ((i = index($0, k)) > 0) { o = o substr($0, 1, i - 1) "[masked]"; $0 = substr($0, i + length(k)) } $0 = o $0; sub(/ +$/, ""); print }' |
+                                    { o = ""; while (k != "" && (i = index($0, k)) > 0) { o = o substr($0, 1, i - 1) "[masked]"; $0 = substr($0, i + length(k)) } $0 = o $0; sub(/ +$/, ""); print }' |
                                   cut -c1-"$1"
                               }
                               # The title and detail of an error body, and nothing of any other body. In

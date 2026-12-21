@@ -403,6 +403,35 @@ async def test_an_unreachable_critical_the_relaxation_left_out_is_not_released_t
     assert await reflected(db_factory, before) is before
 
 
+async def test_the_relaxation_and_an_exception_leave_nothing_to_block(
+    world, db_factory, monkeypatch
+) -> None:
+    """The unreachable critical is outside both counts, so the excepted one
+    is the only one left to subtract."""
+    monkeypatch.setenv("GATE_REACHABLE_CRITICAL_ONLY", "true")
+    scan_id, identities = _sca_world(world)
+    _set_malicious(world, scan_id, None)
+    promoted, critical = _promoted(world, scan_id), _critical(world, scan_id)
+    rows = world.rows(scan_id)
+    world.set_snapshot(rows[critical], reachable=True)
+    world.set_snapshot(rows[promoted], reachable=False)
+    _except(world, identities[critical])
+    before = await legacy(db_factory, world.project.id)
+    assert (before.gate, before.critical_cve_count) == ("fail", 1)
+    after = await reflected(db_factory, before)
+    assert (after.gate, after.critical_cve_count) == ("pass", 0)
+
+
+async def test_a_reachable_critical_left_stays_in_the_reachable_count(world, db_factory) -> None:
+    scan_id, identities = _sca_world(world)
+    promoted, critical = _promoted(world, scan_id), _critical(world, scan_id)
+    world.set_snapshot(world.rows(scan_id)[critical], reachable=True)
+    _except(world, identities[promoted])
+    after = await reflected(db_factory, await legacy(db_factory, world.project.id))
+    assert (after.gate, after.critical_cve_count) == ("fail", 1)
+    assert after.reachable_critical_cve_count == 1
+
+
 # ---------------------------------------------------------------------------
 # Where gate and checks[] still differ, on the default policy
 # ---------------------------------------------------------------------------
