@@ -75,17 +75,17 @@ variables:
 
 그러면 BomLens Portal이 `CI_COMMIT_SHA`에 커밋 상태를 게시합니다.
 
-2번의 병합 설정을 마치기 전까지는 아무것도 병합을 막지 않습니다. 커밋 상태
-모드의 잡은 판정과 상관없이 통과하기 때문입니다. 그러므로 종료 코드 잡을 그대로 두고 다음
-순서로 바꾸십시오.
+커밋 상태 모드의 잡은 판정과 상관없이 통과하므로, 1번부터 3번까지 마치기 전에는 아무것도
+막지 않습니다. 종료 코드 잡을 그대로 두고 다음 순서로 바꾸십시오.
 
-1. 종료 코드 잡 옆에 판정을 요청하는 단계를 추가합니다([전환 절차 3번](../admin-guide/merge-gate-operations.md#rollout)).
+1. 프로젝트의 병합 설정에서 **Pipelines must succeed**를 켜고 **Skipped pipelines are
+   considered successful**를 끕니다. 앞의 설정이 없으면 종료 코드 잡도 병합을 막지 못합니다.
+2. 종료 코드 잡 옆에 판정을 요청하는 단계를 추가합니다([전환 절차 3번](../admin-guide/merge-gate-operations.md#rollout)).
    그러면 모든 파이프라인이 상태를 게시하고, 병합은 종료 코드 잡이 계속 막습니다.
-2. GitLab에는 필수 상태 목록이 없습니다. **Pipelines must succeed**를 켜고 **Skipped
-   pipelines are considered successful**를 끈 다음, 포털 관리자에게 대기 상태와 파이프라인
-   웹훅 설정을 요청합니다. 대기 상태가 없으면 판정을 요청하지 않은 파이프라인도 병합할 수
+3. GitLab에는 필수 상태 목록이 없으므로, 포털 관리자에게 대기 상태와 파이프라인 웹훅
+   설정을 요청합니다. 대기 상태가 없으면 판정을 요청하지 않은 파이프라인도 병합할 수
    있습니다.
-3. 그다음에 잡을 커밋 상태 모드로 바꾸고 추가했던 단계를 없앱니다.
+4. 그다음에 잡을 커밋 상태 모드로 바꾸고 추가했던 단계를 없앱니다.
 
 절차는 [호스트에서 상태를 필수로 지정하기](../admin-guide/merge-gate-operations.md#require-gitlab)에,
 잡의 동작은 [커밋 상태 모드](gate-mode.md)에 있습니다.

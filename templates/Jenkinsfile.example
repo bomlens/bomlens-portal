@@ -229,9 +229,15 @@ pipeline {
                                             echo "FATAL: still rate-limited after $ATTEMPT attempts: $(problem_text "$json_body")" >&2
                                             exit 1
                                         fi
-                                        WAIT=$(grep -i '^retry-after:' "$HEADERS" | tail -n1 | tr -d '\\r' | awk '{print $2}')
+                                        WAIT=$(grep -i '^retry-after:' "$HEADERS" | tail -n1 | cut -d: -f2- | tr -d ' \\t\\r')
+                                        # As in the SARIF upload step: whole seconds without leading
+                                        # zeros, and at most 9999 of them.
+                                        while :; do
+                                          case "$WAIT" in 0?*) WAIT="${WAIT#0}" ;; *) break ;; esac
+                                        done
                                         case "$WAIT" in
-                                            ''|*[!0-9]*) WAIT=60 ;;
+                                          '' | *[!0-9]*) WAIT=60 ;;
+                                          ?????*) WAIT=9999 ;;
                                         esac
                                         echo "WARN: rate-limited by the portal; retrying in ${WAIT}s" >&2
                                         sleep "$WAIT"
@@ -361,7 +367,16 @@ pipeline {
                                 echo "FATAL: unexpected gate value from gate-result (expected pass or fail)." >&2
                                 exit 1
                             fi
-                            printf '%s\\n' "$json_body"
+                            # What Groovy prints below: the reason on one line,
+                            # and only numbers as counts. `gate` alone decides.
+                            reason=$(one_line "$(printf '%s\\n' "$json_body" | jq -r '.reason // ""')")
+                            printf '%s\\n' "$json_body" | jq -c --arg reason "$reason" '
+                                def count: if . == null or type == "number" then . else "unknown" end;
+                                if .reason then .reason = $reason else . end
+                                | if has("critical_cve_count") then .critical_cve_count |= count else . end
+                                | if has("forbidden_license_count") then .forbidden_license_count |= count else . end
+                                | if has("component_outcome") then .component_outcome |=
+                                    (if type == "string" then gsub("[^a-z_]"; "") else null end) else . end'
                         '''
                     ).trim()
 
@@ -460,6 +475,8 @@ pipeline {
                     fi
                     status_value=$(printf '%s\\n' "$json_body" | jq -r '.status')
                     url=$(printf '%s\\n' "$json_body" | jq -r '.comment_url // ""')
+                    status_value=$(one_line "$status_value")
+                    url=$(one_line "$url")
                     echo "PR comment $status_value${url:+ — $url}"
                 '''
             }
@@ -562,7 +579,7 @@ pipeline {
                                         else if (depth == 1 && c == ",") value = 0
                                       }
                                       if (want == "run") {
-                                        if (found["run_id"] ~ /^[A-Za-z0-9-]+$/) print found["run_id"]
+                                        if (depth == 0 && found["run_id"] ~ /^[A-Za-z0-9-]+$/) print found["run_id"]
                                         exit
                                       }
                                       t = found["title"]
@@ -659,7 +676,8 @@ pipeline {
                                 case "$status" in
                                   200 | 202)
                                     # A proxy can answer 200 with a page of its own, and an answer can
-                                    # break off. Only a complete one with a run id is the portal's.
+                                    # break off, which curl does not always see. Only a closed JSON object
+                                    # with a run id is the portal's.
                                     run=""
                                     [ "$sent" -ne 0 ] || run="$(answer_text run)"
                                     if [ -z "$run" ]; then

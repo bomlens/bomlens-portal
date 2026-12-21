@@ -78,18 +78,19 @@ variables:
 
 BomLens Portal then posts a commit status on `CI_COMMIT_SHA`.
 
-Until the merge settings of step 2 are in place, nothing blocks: a commit status
-mode job passes whatever the verdict. So keep the exit code job, and change over in
-this order:
+A commit status mode job passes whatever the verdict, so until steps 1 to 3 are
+done it blocks nothing. Keep the exit code job, and change over in this order:
 
-1. Next to the exit code job, add the step that asks for a verdict
+1. In the project's merge settings, turn on **Pipelines must succeed** and turn off
+   **Skipped pipelines are considered successful**. Without the first, not even the
+   exit code job blocks a merge.
+2. Next to the exit code job, add the step that asks for a verdict
    ([rollout step 3](../admin-guide/merge-gate-operations.md#rollout)), so every
    pipeline posts the status and the exit code job still blocks.
-2. GitLab has no list of required statuses. Turn on **Pipelines must succeed**,
-   turn off **Skipped pipelines are considered successful**, and have the portal
-   administrator set up the pending status and its pipeline webhook. Without the
-   pending status, a pipeline that never asks for a verdict can be merged.
-3. Only then switch the job to commit status mode and remove the extra step.
+3. GitLab has no list of required statuses, so have the portal administrator set
+   up the pending status and its pipeline webhook. Without the pending status, a
+   pipeline that never asks for a verdict can be merged.
+4. Only then switch the job to commit status mode and remove the extra step.
 
 [Require the status on the host](../admin-guide/merge-gate-operations.md#require-gitlab)
 has the steps, and [Commit status mode](gate-mode.md) what the job does.

@@ -9,6 +9,7 @@ takes out what a terminal, a job log or a comment would act on."""
 
 from __future__ import annotations
 
+import re
 import unicodedata
 import uuid
 from collections.abc import Sequence
@@ -142,7 +143,7 @@ def clean(value: str, limit: int = VALUE_MAX) -> str:
     )
     while "::" in text:
         text = text.replace("::", ":")
-    text = " ".join(text.replace("##[", "#[").split())
+    text = " ".join(re.sub(r"#+\[", "#[", text).split())
     if len(text) <= limit:
         return text
     end = limit - 3

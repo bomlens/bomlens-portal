@@ -52,7 +52,7 @@
             else if (depth == 1 && c == ",") value = 0
           }
           if (want == "run") {
-            if (found["run_id"] ~ /^[A-Za-z0-9-]+$/) print found["run_id"]
+            if (depth == 0 && found["run_id"] ~ /^[A-Za-z0-9-]+$/) print found["run_id"]
             exit
           }
           t = found["title"]
@@ -149,7 +149,8 @@
     case "$status" in
       200 | 202)
         # A proxy can answer 200 with a page of its own, and an answer can
-        # break off. Only a complete one with a run id is the portal's.
+        # break off, which curl does not always see. Only a closed JSON object
+        # with a run id is the portal's.
         run=""
         [ "$sent" -ne 0 ] || run="$(answer_text run)"
         if [ -z "$run" ]; then

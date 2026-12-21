@@ -340,6 +340,9 @@ NOT_ACCEPTED = {
     "run id null": '{"run_id": null, "detail": "nested"}',
     "nested run id": '{"data": {"run_id": "r"}}',
     "run id of other characters": '{"run_id": "::error::x"}',
+    "cut after the run id": '{"run_id": "r", "status_url": "/v1/',
+    "cut between fields": '{"run_id": "r",',
+    "not closed": '{"run_id": "r", "ignored_fields": []',
     "in a page": '<p>{"run_id": "r"}</p>',
 }
 

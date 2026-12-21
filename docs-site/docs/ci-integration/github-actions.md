@@ -106,7 +106,8 @@ this order:
 
 1. Next to the exit code job, add the step that asks for a verdict
    ([rollout step 3](../admin-guide/merge-gate-operations.md#rollout)), so every
-   pipeline posts the status and the exit code job still blocks.
+   pipeline posts the status. The exit code job still blocks, provided it is a
+   required check of the target branch.
 2. Add the status to the required checks of the target branch. GitHub offers a
    status name there only after it was reported in the repository.
 3. Only then switch the job to commit status mode and remove the extra step.

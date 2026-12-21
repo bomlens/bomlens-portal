@@ -759,7 +759,7 @@
    }
   ],
   "stderr": "+ set +x\n",
-  "stdout": "{\"gate\": \"fail\", \"reason\": \"1 critical CVE; 1 forbidden license\"}\n"
+  "stdout": "{\"gate\":\"fail\",\"reason\":\"1 critical CVE; 1 forbidden license\"}\n"
  },
  "jenkins-gate-pass": {
   "code": 0,
