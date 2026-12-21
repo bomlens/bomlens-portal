@@ -641,8 +641,10 @@ async def reflect_exceptions(
     subtracted and ``result`` stays, so ``fail`` never turns into ``pass`` on
     a finding ``evaluate_gate`` did not count.
 
-    It only reads, one statement (two when a critical was counted), so a
-    caller holding a snapshot gets an answer from that snapshot."""
+    Which scan is current and the counts are two reads, so call it inside
+    :func:`checks_snapshot`, together with the ``evaluate_gate`` call that
+    made ``result``: a scan finishing in between could otherwise renew a
+    ``path_pattern`` exception for a finding of ``result``'s older scan."""
     if result.scan_id is None or result.critical_cve_count == 0:
         return result
     current = await latest_succeeded_scan_id(session, project_id)

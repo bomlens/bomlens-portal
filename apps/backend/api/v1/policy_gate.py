@@ -39,7 +39,7 @@ import os
 import typing
 import uuid
 from collections.abc import AsyncGenerator, Callable, Coroutine
-from contextlib import aclosing
+from contextlib import aclosing, nullcontext
 from dataclasses import replace
 from typing import Any
 
@@ -554,32 +554,35 @@ async def get_gate_result_endpoint(
             commit_sha=commit_sha,
         )
 
-    # Resolve the snapshot anchor AFTER the project access check so a cross-team
-    # caller is rejected by the project guard before any scan lookup. An invalid
-    # pinned scan_id (cross-project / non-succeeded / nonexistent) → existence-
-    # hide 404. ``None`` → latest succeeded (unchanged CI default).
-    try:
-        resolved_scan_id = await resolve_snapshot_scan_id(
-            session, project_id, scan_id, ref=normalize_ref(ref)
-        )
-    except SnapshotScanNotFound:
-        return problem_response(
-            status_code=status.HTTP_404_NOT_FOUND,
-            title="Scan Snapshot Not Found",
-            detail="No succeeded scan with that id exists for this project.",
-            instance=request.url.path,
-        )
-
-    # Pass the ref as well: `resolved_scan_id` is None both when nothing was
-    # pinned and when the named branch has no succeeded scan, and only the ref
-    # tells evaluate_gate which of the two it is.
-    gate_result = await evaluate_gate(
-        session, project_id, scan_id=resolved_scan_id, ref=normalize_ref(ref)
-    )
     # D4-10: the 0.32.0 switch. Off, ``gate`` counts what an exception
-    # released, as it always did.
-    if gate_field_reflects_exceptions_enabled():
-        gate_result = await reflect_exceptions(session, project_id, gate_result)
+    # released, as it always did. On, which scan is current, the counts and
+    # the exceptions have to come from one snapshot: a scan finishing between
+    # two reads could renew a path exception for a finding of this older scan.
+    reflects = gate_field_reflects_exceptions_enabled()
+    if reflects:
+        # Ends the access checks' transaction, which wrote nothing.
+        await session.commit()
+    async with checks_snapshot(session) if reflects else nullcontext():
+        # Resolve the snapshot anchor AFTER the project access check so a
+        # cross-team caller is rejected by the project guard before any scan
+        # lookup. An invalid pinned scan_id (cross-project / non-succeeded /
+        # nonexistent) → existence-hide 404. ``None`` → latest succeeded
+        # (unchanged CI default).
+        try:
+            resolved_scan_id = await resolve_snapshot_scan_id(
+                session, project_id, scan_id, ref=normalize_ref(ref)
+            )
+        except SnapshotScanNotFound:
+            return _scan_snapshot_not_found(request)
+
+        # Pass the ref as well: `resolved_scan_id` is None both when nothing was
+        # pinned and when the named branch has no succeeded scan, and only the ref
+        # tells evaluate_gate which of the two it is.
+        gate_result = await evaluate_gate(
+            session, project_id, scan_id=resolved_scan_id, ref=normalize_ref(ref)
+        )
+        if reflects:
+            gate_result = await reflect_exceptions(session, project_id, gate_result)
     body = _build_response_body(gate_result)
     return Response(
         content=body.model_dump_json(exclude=set(_CHECKS_FIELDS)),

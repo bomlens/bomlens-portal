@@ -25,8 +25,10 @@ from sqlalchemy.orm import Session
 
 from api.v1.policy_gate import router as gate_router
 from models import ComponentVersion, Scan, ScanComponent
+from services import gate_checks
 from services.gate_checks import evaluate_checks, reflect_exceptions
 from services.policy_gate import GateResult, evaluate_gate
+from services.scan_resolution import latest_succeeded_scan_id
 from tests._db_required import migrate_to_head
 from tests._security_check_upload import build_app
 from tests.integration._sca_verdict_world import AXIOS, MINIMIST, World, keys_of
@@ -279,6 +281,42 @@ def _set_malicious(world: World, scan_id: uuid.UUID, state: str | None) -> None:
         )
     )
     world.s.commit()
+
+
+@pytest.mark.parametrize("checks", [None, "true"])
+@pytest.mark.parametrize("pinned", [False, True])
+async def test_a_scan_finishing_mid_request_cannot_release_the_older_scan(
+    world, db_factory, client, monkeypatch, checks: str | None, pinned: bool
+) -> None:
+    """PR #886 review: a new scan records a path exception on the finding right
+    after the request read which scan is current. The older scan's critical
+    is still the same row, so the counts agree, and it was released."""
+    monkeypatch.setenv(SWITCH, "true")
+    if checks is not None:
+        monkeypatch.setenv("GATE_CHECKS_ENABLED", checks)
+    s = await scene(world, db_factory, excepted=False)
+    target = world.link(world.rows(s.current))[_critical(world, s.current)]
+    path = exception(world, days=10, check_type="sca", scope_kind="path_pattern", path_pattern="**")
+    fired: list[uuid.UUID | None] = []
+
+    async def then_a_new_scan(*args: Any, **kwargs: Any) -> uuid.UUID | None:
+        current = await latest_succeeded_scan_id(*args, **kwargs)
+        if not fired:
+            fired.append(current)
+            world.persist(world.scan(ref="main", created_at=T0 + timedelta(hours=2)))
+            world.set_finding(target, sla_started_at=datetime.now(tz=UTC))
+            record_exception(world, target, path)
+        return current
+
+    monkeypatch.setattr(gate_checks, "latest_succeeded_scan_id", then_a_new_scan)
+    params = {"scan_id": str(s.current)} if pinned else {}
+    response = await client.get(s.url, headers=s.api_key(), params=params)
+
+    assert fired == [s.current]
+    body = response.json()
+    assert (body["scan_id"], body["gate"], body["critical_cve_count"]) == (
+        str(s.current), "fail", 1,
+    )  # fmt: skip
 
 
 async def test_another_blocker_keeps_the_gate_failed(world, db_factory) -> None:
