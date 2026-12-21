@@ -4508,7 +4508,9 @@ async def test_gate_verdict_conflicts_stay_behind_the_permission_gate(
     for who, (_, expected) in bearers.items():
         assert answers[who].status_code == expected, (who, answers[who].text)
         if expected not in (409, 429):
-            text_ = answers[who].text
+            # The problem's instance echoes the path, and a project id can
+            # contain "409" or "429" by chance.
+            text_ = answers[who].text.replace(str(project.id), "")
             assert "409" not in text_ and "archived" not in text_ and "429" not in text_, who
     slug = {"busy": "verdict-busy", "archived": "project-archived"}.get(state, state)
     assert answers["member"].json()["type"].endswith("gate-verdict-" + slug)
